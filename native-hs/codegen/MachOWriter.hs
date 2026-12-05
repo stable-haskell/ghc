@@ -31,6 +31,8 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 import System.CPUTime (getCPUTime)
 import CodeAtom
@@ -762,8 +764,16 @@ patchMachOAtomInPlace atoms _entry img new = do
     patchPure :: Either String B.ByteString
     patchPure = do
       lay <- layoutAtoms atoms
-      let ids = map atomId (alAtoms lay)
-      idx <- maybe (Left ("patchMachOAtomInPlace: unknown atom: " ++ atomId new)) Right (findIdx (atomId new) ids)
+      -- Note [B3 Multi-Arch NCG Perf]
+      -- Single-pass O(N log N) multi-arch NCG emission: every writer in
+      -- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and
+      -- repeated chunk copying with 'Data.ByteString.Builder' single-pass
+      -- folds and strict 'Map'\/'Set' indexes. Here the atom patch path
+      -- resolves its target atom and every reloc target through one
+      -- 'Map' each ('atomIdx', 'symMap') instead of the linear
+      -- 'findIdx'\/'lookup' scans per probe.
+      let atomIdx = Map.fromList (zip (map atomId (alAtoms lay)) [0 :: Int ..])
+      idx <- maybe (Left ("patchMachOAtomInPlace: unknown atom: " ++ atomId new)) Right (Map.lookup (atomId new) atomIdx)
       old <- maybe (Left "patchMachOAtomInPlace: index out of bounds") Right (indexAt (alAtoms lay) idx)
       coff <- maybe (Left "patchMachOAtomInPlace: index out of bounds") Right (indexAt (alCodeOffs lay) idx)
       if atomArch new /= atomArch old
@@ -788,15 +798,17 @@ patchMachOAtomInPlace atoms _entry img new = do
       let codeBase = segBase + fromIntegral textOff
           rodataOff = alignUp (textOff + alCodeSize lay) 8
           rodataBase = segBase + fromIntegral rodataOff
-          symVmas =
-            concat
-              [ [(e, vma) | e <- atomExports a]
-              | (a, co, ro) <- zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay)
-              , let vma = if B.null (atomCode a) then rodataBase + fromIntegral ro else codeBase + fromIntegral co
-              ]
+          symMap =
+            Map.fromList
+              ( concat
+                  [ [(e, vma) | e <- atomExports a]
+                  | (a, co, ro) <- zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay)
+                  , let vma = if B.null (atomCode a) then rodataBase + fromIntegral ro else codeBase + fromIntegral co
+                  ]
+              )
           atomVma = codeBase + fromIntegral coff
           padded = B.concat [repCode, B.replicate (slotLen - B.length repCode) 0]
-      linked <- foldRelocs symVmas atomVma repCode padded (atomRelocs new)
+      linked <- foldRelocs symMap atomVma repCode padded (atomRelocs new)
       let codeAbs = textOff + coff
       if codeAbs < 0 || codeAbs + slotLen > codeLimit
         then Left "patchMachOAtomInPlace: patch span outside codeLimit"
@@ -815,8 +827,8 @@ patchMachOAtomInPlace atoms _entry img new = do
     -- Re-patch one atom's relocs at its unchanged VMA. Reloc sites must lie
     -- within the replacement code (not the zero tail).
     foldRelocs _ _ _ acc [] = Right acc
-    foldRelocs symVmas atomVma repCode acc (r : rs) = do
-      tvma <- maybe (Left ("patchMachOAtomInPlace: unresolved reloc target: " ++ rfTarget r)) Right (lookup (rfTarget r) symVmas)
+    foldRelocs symMap atomVma repCode acc (r : rs) = do
+      tvma <- maybe (Left ("patchMachOAtomInPlace: unresolved reloc target: " ++ rfTarget r)) Right (Map.lookup (rfTarget r) symMap)
       let target = tvma + fromIntegral (rfAddend r)
           place = atomVma + fromIntegral (rfOffset r)
           need = if rfKind r == Abs64 then 8 else 4
@@ -830,13 +842,8 @@ patchMachOAtomInPlace atoms _entry img new = do
           oldW <- getW32le acc off
           newW <- applyCodeReloc place k target oldW
           putW32le acc off newW
-      foldRelocs symVmas atomVma repCode acc' rs
+      foldRelocs symMap atomVma repCode acc' rs
     -- Total list helpers (CodeAtom's are not exported).
-    findIdx :: String -> [String] -> Maybe Int
-    findIdx _ [] = Nothing
-    findIdx w (x : xs)
-      | w == x = Just 0
-      | otherwise = fmap (+ 1) (findIdx w xs)
     indexAt :: [a] -> Int -> Maybe a
     indexAt [] _ = Nothing
     indexAt (x : _) 0 = Just x
@@ -1041,7 +1048,8 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
       hasRodata = rodataLen > 0
       nsectsText = (if hasRodata then 2 else 1) + 1
       linkNames = concatMap atomExports atoms
-      extraNames = [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `notElem` linkNames]
+      linkSet = Set.fromList linkNames
+      extraNames = [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `Set.notMember` linkSet]
       fullNames = linkNames ++ extraNames
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- fullNames])
       strLen = B.length strtab
@@ -1101,6 +1109,7 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
       linkeditLen = sigDataOff + sigSize + rebaseLen
   entryCodeOff <- maybe (Left "emitMachOWithGot: entry atom missing") Right (lookup entry [(e, paCodeOff p) | p <- liPlaced img, e <- atomExports (paAtom p)])
   let liNames = [n | (n, _, _) <- liSymbols img]
+      liSet = Set.fromList liNames
       toSect n v k
         | n == ghcEntryGotSymbol = (n, gotVma, nsectsText + 1)
         | n == ghcColdTableSymbol = (n, constVma, if hasRodata then 3 else 2)
@@ -1108,12 +1117,13 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
         | otherwise = (n, v, 1)
       fullSyms =
         [toSect n v k | (n, v, k) <- liSymbols img]
-          ++ [(ghcEntryGotSymbol, gotVma, nsectsText + 1) | ghcEntryGotSymbol `notElem` liNames]
-          ++ [(ghcColdTableSymbol, constVma, if hasRodata then 3 else 2) | ghcColdTableSymbol `notElem` liNames]
+          ++ [(ghcEntryGotSymbol, gotVma, nsectsText + 1) | ghcEntryGotSymbol `Set.notMember` liSet]
+          ++ [(ghcColdTableSymbol, constVma, if hasRodata then 3 else 2) | ghcColdTableSymbol `Set.notMember` liSet]
   if map (\(n, _, _) -> n) fullSyms /= fullNames
     then Left "emitMachOWithGot: symbol order drift"
     else Right ()
-  slotVmas <- mapM (\s -> maybe (Left ("emitMachOWithGot: unresolvable GOT symbol: " ++ s)) Right (lookup s [(n, v) | (n, v, _) <- fullSyms])) gotSyms
+  let symTab = Map.fromList [(n, v) | (n, v, _) <- fullSyms]
+  slotVmas <- mapM (\s -> maybe (Left ("emitMachOWithGot: unresolvable GOT symbol: " ++ s)) Right (Map.lookup s symTab)) gotSyms
   let gotBytes = buildGotSlots slotVmas
       symtab = buildSymtabGot fullSyms strtab
       linkPrefix =

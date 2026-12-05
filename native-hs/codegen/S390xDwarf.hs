@@ -78,7 +78,8 @@ module S390xDwarf
 
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Int (Int64)
-import Data.List (nub, sortBy)
+import Data.List (sortBy)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 
 import S390xBinaryEncode
@@ -214,14 +215,22 @@ frameProgram frameSize saved = do
 -- register (including odd caller-saved FPRs such as @%f1@, which the
 -- ABI never spills), or a slot the frame does not cover.
 prologueProgram :: Int -> [Reg] -> [FReg] -> Either String [Word8]
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every encoder in this
+-- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated chunk
+-- copying with 'Data.ByteString.Builder' single-pass folds and strict
+-- 'Map'\/'IntMap'\/'Set' indexes. Here the duplicate-register and
+-- duplicate-column checks build one 'Set' per list (O(N log N)) instead
+-- of the quadratic @length (nub xs)@ \/ @`notElem`@ scans, and the
+-- column-membership probe reuses the same index.
 prologueProgram frameSize gprs fprs = do
   if frameSize <= 0 || frameSize `mod` 8 /= 0
     then Left "s390x-dwarf: frame size must be a positive multiple of 8"
     else Right ()
-  if length (nub gprNums) /= length gprNums
+  if Set.size (Set.fromList gprNums) /= length gprNums
     then Left "s390x-dwarf: duplicate saved GPR"
     else Right ()
-  if length (nub fprNums) /= length fprNums
+  if Set.size (Set.fromList fprNums) /= length fprNums
     then Left "s390x-dwarf: duplicate saved FPR"
     else Right ()
   gRules <- mapM gprRule gprs
@@ -982,10 +991,11 @@ checkFrameRestore progs = do
     checkOne :: (Word64, [(Word64, Int64)]) -> Either String Int
     checkOne (_, rules) = do
       let cols = map fst rules
-      if length (nub cols) /= length cols
+          colSet = Set.fromList cols
+      if Set.size colSet /= length cols
         then Left "s390x-dwarf: duplicate CFI column in FDE program"
         else Right ()
-      if returnAddrColumn `notElem` cols
+      if returnAddrColumn `Set.notMember` colSet
         then Left "s390x-dwarf: FDE program has no %r14 restore rule"
         else Right ()
       Right (length rules)

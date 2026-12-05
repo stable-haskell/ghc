@@ -23,7 +23,10 @@ module X86_64ImageEmit
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.List (sortOn)
 import Data.Word (Word16, Word32, Word64)
 import ElfWriter (ElfKind (..), ElfMachine (..), emitElfWithGot)
 import MstgToX86_64Atoms (CompiledX86 (..), x86LinkReachable, x86ResolveAll)
@@ -160,9 +163,39 @@ patchElfGotSlot bs slot vma = do
   if (slot + 1) * 24 > relaSize
     then Left "x86emit: .rela.dyn entry out of bounds"
     else Right ()
-  let writeAt img at = B.concat [B.take at img, putU64 vma, B.drop (at + 8) img]
-      bs1 = writeAt bs (off + slot * 8)
-   in Right (writeAt bs1 (relaOff + slot * 24 + 16))
+  -- Note [B3 Multi-Arch NCG Perf]
+  -- Single-pass O(N log N) multi-arch NCG emission: every writer in this
+  -- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated
+  -- chunk copying with 'Data.ByteString.Builder' single-pass folds and
+  -- strict 'Map'\/'Set' indexes. Here the GOT-slot hot patch applies
+  -- both 8-byte splices in one 'Builder' traversal ('splicePatches')
+  -- instead of copying the whole image once per splice.
+  let patches = sortOn fst [(off + slot * 8, putU64 vma), (relaOff + slot * 24 + 16, putU64 vma)]
+   in splicePatches bs patches
+
+-- | Apply ascending @(offset, replacement)@ splices to an image in one
+-- 'Builder' pass. Offsets must be ascending and non-overlapping (callers
+-- sort them); out-of-order or overlapping splices fail closed.
+splicePatches :: B.ByteString -> [(Int, B.ByteString)] -> Either String B.ByteString
+splicePatches bs patches = do
+  let ordered = sortOn fst patches
+  mapM_ checkPatch ordered
+  checkOrder 0 ordered
+  Right (BL.toStrict (BB.toLazyByteString (go 0 ordered)))
+  where
+    checkPatch (at, rep)
+      | at < 0 || B.length rep /= 8 || at + 8 > B.length bs =
+          Left "x86emit: patch splice out of bounds"
+      | otherwise = Right ()
+    checkOrder _ [] = Right ()
+    checkOrder cur ((at, rep) : rest)
+      | at < cur = Left "x86emit: overlapping patch splices"
+      | otherwise = checkOrder (at + B.length rep) rest
+    go cur [] = BB.byteString (B.drop cur bs)
+    go cur ((at, rep) : rest) =
+      BB.byteString (B.take (at - cur) (B.drop cur bs))
+        <> BB.byteString rep
+        <> go (at + B.length rep) rest
 
 -- ------------------------------------------------------------ PE readers
 

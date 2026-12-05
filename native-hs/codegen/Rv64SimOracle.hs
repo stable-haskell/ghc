@@ -19,6 +19,7 @@ module Rv64SimOracle
   , runRv64ImageIO
   , simSlideUnslid
   , simSlideAslr
+  , sectIndex
   ) where
 
 import qualified Data.ByteString as B
@@ -26,6 +27,7 @@ import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, testBit, xor)
 import Data.Int (Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word64)
 
 -- ------------------------------------------------------------ result types
@@ -658,6 +660,19 @@ runLoop mem cpu fuel steps
 -- | Load the given ELF64 bytes with the given slide added to every guest
 -- VMA, then execute from @e_entry + slide@ with the given instruction
 -- fuel budget. Returns the exit code and captured stdout on @exit(2)@.
+--
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every simulator in
+-- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated
+-- chunk copying with strict 'Map'\/'Set' single-pass folds. Here the
+-- section-name probe goes through 'sectIndex', a single strict index
+-- build with first-occurrence wins (the exact 'lookup' semantics) and
+-- O(log N) probes, instead of a linear scan per named section.
+sectIndex :: [(String, a)] -> Map.Map String a
+sectIndex = foldl' ins Map.empty
+  where
+    ins m (k, v) = Map.insertWith (\_ old -> old) k v m
+
 runRv64ImageIO :: B.ByteString -> Word64 -> Int -> IO (Either String SimResult)
 runRv64ImageIO bs slide fuel = runSimIO $ do
   eh <- hoistE (parseHeader bs)
@@ -682,7 +697,8 @@ runRv64ImageIO bs slide fuel = runSimIO $ do
   hoistE (checkRange fileLen (toInteger (shOffI shstrSec)) (toInteger (shSizeI shstrSec)) "shstrtab")
   let shstr = B.take (fromIntegral (shSizeI shstrSec)) (B.drop (fromIntegral (shOffI shstrSec)) bs)
   named <- mapM (\s -> do nm <- hoistE (getCStr shstr (fromIntegral (shNameI s))); return (nm, s)) secs
-  relaSec <- case lookup ".rela.dyn" named of
+  let secIdx = sectIndex named
+  relaSec <- case Map.lookup ".rela.dyn" secIdx of
     Nothing -> simFail "sim: missing .rela.dyn section"
     Just s -> return s
   let relaSize = shSizeI relaSec

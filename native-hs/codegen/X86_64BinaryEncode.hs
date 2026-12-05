@@ -31,6 +31,7 @@
 module X86_64BinaryEncode
   ( Reg (..)
   , regCode
+  , needsRexLow8
   , Cond (..)
   , condJccCode
   , condSetccCode
@@ -136,6 +137,17 @@ low3 r = regCode r .&. 7
 -- | Extension (high) bit of a register code (REX R\/X\/B field).
 extBit :: Reg -> Int
 extBit r = (regCode r `shiftR` 3) .&. 1
+
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every encoder in this
+-- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated chunk
+-- copying with 'Data.ByteString.Builder' single-pass folds and strict
+-- 'Map'\/'IntMap'\/'Set' indexes. Here 'needsRexLow8' replaces the
+-- per-encoding @`elem` [RSP, RBP, RSI, RDI]@ list scan (a linear walk on
+-- every byte-store and @setcc@ encoding) with one constant-time
+-- comparison chain over the four legacy low-byte registers.
+needsRexLow8 :: Reg -> Bool
+needsRexLow8 r = r == RSP || r == RBP || r == RSI || r == RDI
 
 -- ------------------------------------------------------------ conditions
 
@@ -362,7 +374,7 @@ encStoreM8 src base disp =
     (mrm, suffix) = memEnc (low3 src) base disp
     needRex =
       extBit src == 1
-        || src `elem` [RSP, RBP, RSI, RDI]
+        || needsRexLow8 src
         || extBit base == 1
     prefix
       | needRex = B.singleton (rexByte False (extBit src) 0 (extBit base))
@@ -665,7 +677,7 @@ encCvttsd2siR64 rd xn =
 encSetCC :: Cond -> Reg -> B.ByteString
 encSetCC cc r = prefix <> B.pack [0x0F, condSetccCode cc, modRM 3 0 (low3 r)]
   where
-    needRex = extBit r == 1 || r `elem` [RSP, RBP, RSI, RDI]
+    needRex = extBit r == 1 || needsRexLow8 r
     prefix
       | needRex = B.singleton (rexByte False 0 0 (extBit r))
       | otherwise = B.empty

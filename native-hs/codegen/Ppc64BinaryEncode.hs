@@ -486,6 +486,7 @@ module Ppc64BinaryEncode
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Int (Int64)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castFloatToWord32, castWord32ToFloat)
 
@@ -1199,31 +1200,42 @@ instrLen i = case i of
   PLD_GOTTPREL _ _ -> 4
   _ -> 4
 
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every encoder in this
+-- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated chunk
+-- copying with 'Data.ByteString.Builder' single-pass folds and strict
+-- 'Map'\/'IntMap'\/'Set' indexes. Here 'encodeProc' and 'collectLabels'
+-- use a strict tail-recursive accumulator (constant stack, one final
+-- 'reverse') instead of the right-nested @fmap ((n, w) :)@ \/ @(:)@
+-- shape, which holds O(N) stack and O(N) pending thunks on large
+-- procedures; and 'checkPltR2Save' resolves its external-call set once
+-- into 'pltExtSet' instead of scanning the list per instruction.
+--
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
 encodeProc :: [PpcInstr] -> Maybe [(Int, PEnc)]
-encodeProc = go 0
+encodeProc = go 0 []
   where
-    go :: Int -> [PpcInstr] -> Maybe [(Int, PEnc)]
-    go _ [] = Just []
-    go n (x : xs) = case encodeInstr x of
+    go :: Int -> [(Int, PEnc)] -> [PpcInstr] -> Maybe [(Int, PEnc)]
+    go _ acc [] = Just (reverse acc)
+    go n acc (x : xs) = case encodeInstr x of
       Nothing -> Nothing
-      Just Nothing -> go n xs
-      Just (Just w) -> fmap ((n, w) :) (go (n + instrLen x) xs)
+      Just Nothing -> go n acc xs
+      Just (Just w) -> go (n + instrLen x) ((n, w) : acc) xs
 
 -- | Map code labels to byte offsets. Mirrors 'encodeProc': an
 -- instruction contributes bytes exactly when 'encodeInstr' yields
 -- 'Just (Just _)'.
 collectLabels :: [PpcInstr] -> [(String, Int)]
-collectLabels = go 0
+collectLabels = go 0 []
   where
-    go :: Int -> [PpcInstr] -> [(String, Int)]
-    go _ [] = []
-    go n (x : xs) = case x of
-      PLabel l -> (l, n) : go n xs
+    go :: Int -> [(String, Int)] -> [PpcInstr] -> [(String, Int)]
+    go _ acc [] = reverse acc
+    go n acc (x : xs) = case x of
+      PLabel l -> go n ((l, n) : acc) xs
       _ -> case encodeInstr x of
-        Just (Just _) -> go (n + instrLen x) xs
-        _ -> go n xs
+        Just (Just _) -> go (n + instrLen x) acc xs
+        _ -> go n acc xs
 
 -- | 64-bit materialisation with 'PLI', 'PORI' and 'PSLD' only; at most
 -- nine instructions. Signed-16 values are a single 'PLI'; values below
@@ -1322,6 +1334,9 @@ rel24VariantForLocalEntry off
 checkPltR2Save :: [String] -> [PpcInstr] -> Either String ()
 checkPltR2Save exts is = go (stripMeta is)
   where
+    -- Single O(N log N) index shared by every call site below.
+    pltExtSet :: Set.Set String
+    pltExtSet = Set.fromList exts
     stripMeta :: [PpcInstr] -> [PpcInstr]
     stripMeta xs = case xs of
       [] -> []
@@ -1332,10 +1347,10 @@ checkPltR2Save exts is = go (stripMeta is)
     go xs = case xs of
       [] -> Right ()
       (PSTD s d b : PBL t : PNOP : PLD s2 d2 b2 : rest)
-        | regNum s == 2 && d == 24 && b == r1 && t `elem` exts
+        | regNum s == 2 && d == 24 && b == r1 && t `Set.member` pltExtSet
         , regNum s2 == 2 && d2 == 24 && b2 == r1 -> go rest
       (PBL t : rest)
-        | t `elem` exts ->
+        | t `Set.member` pltExtSet ->
             Left ("ppc64: missing r2 save across R_PPC64_REL24 external call " ++ t)
         | otherwise -> go rest
       (_ : rest) -> go rest

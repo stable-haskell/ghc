@@ -31,8 +31,9 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.|.), shiftL)
-import Data.List (nub, sort)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word16, Word32, Word64)
 import CodeAtom
 import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
@@ -266,7 +267,15 @@ emitPeWithGot arch kind atoms entry imports coldBytes gotSyms = do
   mapM_ (requireArch want) atoms
   lay <- layoutAtoms atoms
   atomExps <- sortedExports atoms
-  mapM_ (rejectTableClash atomExps) [ghcEntryGotSymbol, ghcColdTableSymbol]
+  -- Note [B3 Multi-Arch NCG Perf]
+  -- Single-pass O(N log N) multi-arch NCG emission: every writer in this
+  -- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated
+  -- chunk copying with strict 'Map'\/'Set' single-pass folds. Here the
+  -- table-clash gate probes one export 'Set', and every per-symbol
+  -- resolution below ('resolveGot', 'funcRVA', 'funcRVA'') reuses one
+  -- symbol 'Map' per image instead of a linear scan per symbol.
+  let expSet = Set.fromList atomExps
+  mapM_ (rejectTableClash expSet) [ghcEntryGotSymbol, ghcColdTableSymbol]
   let expNames = sort (atomExps ++ [ghcEntryGotSymbol, ghcColdTableSymbol])
   normImps <- normImports imports
   if null atomExps then Left "emitPeWithGot: no exported symbols" else Right ()
@@ -369,17 +378,24 @@ emitPeWithGot arch kind atoms entry imports coldBytes gotSyms = do
           )
   Right body
   where
-    rejectTableClash exps t =
-      if t `elem` exps
+    rejectTableClash expSet t =
+      if Set.member t expSet
         then Left ("emitPeWithGot: table symbol already exported: " ++ t)
         else Right ()
-    resolveGot li s = case lookup s [(n, v) | (n, v, _) <- liSymbols li] of
-      Just v -> Right v
-      Nothing -> Left ("emitPeWithGot: unresolvable " ++ ghcEntryGotSymbol ++ " symbol: " ++ s)
-    funcRVA' b syms gotRVA coldRVA n
-      | n == ghcEntryGotSymbol = Right (fromIntegral gotRVA)
-      | n == ghcColdTableSymbol = Right (fromIntegral coldRVA)
-      | otherwise = funcRVA b syms n
+    resolveGot li =
+      let symMap = Map.fromList [(n, v) | (n, v, _) <- liSymbols li]
+       in \s -> case Map.lookup s symMap of
+            Just v -> Right v
+            Nothing -> Left ("emitPeWithGot: unresolvable " ++ ghcEntryGotSymbol ++ " symbol: " ++ s)
+    funcRVA' b syms gotRVA coldRVA =
+      let fallback = funcRVA b syms
+       in \n ->
+              if n == ghcEntryGotSymbol
+                then Right (fromIntegral gotRVA)
+                else
+                  if n == ghcColdTableSymbol
+                    then Right (fromIntegral coldRVA)
+                    else fallback n
 
 -- | Reject atoms of the wrong architecture.
 requireArch :: ArchABI -> CodeAtom -> Either String ()
@@ -404,21 +420,29 @@ sortedExports atoms = do
 
 -- | Sort DLLs by name, sort each symbol list, merge duplicate DLL
 -- entries, drop duplicate symbols. Empty DLL or symbol names fail.
+-- Duplicate DLL rows merge through one 'Set' union per DLL and emit
+-- ascending symbol lists (See Note [B3 Multi-Arch NCG Perf]).
 normImports :: [(String, [String])] -> Either String [(String, [String])]
 normImports imps = do
   mapM_ checkDll imps
-  let merged = Map.toList (Map.fromListWith (++) [(d, ss) | (d, ss) <- imps])
-  Right [(d, nub (sort ss)) | (d, ss) <- merged]
+  let merged = Map.toList (Map.fromListWith Set.union [(d, Set.fromList ss) | (d, ss) <- imps])
+  Right [(d, Set.toAscList s) | (d, s) <- merged]
   where
     checkDll (d, ss) = do
       if null d then Left "emitPe: empty DLL name" else Right ()
       mapM_ (\s -> if null s then Left "emitPe: empty import symbol" else Right ()) ss
 
 -- | Absolute RVA of an exported symbol in the linked image.
+-- The partial application @funcRVA base syms@ builds its symbol 'Map'
+-- once and shares it across every per-name probe (See Note [B3
+-- Multi-Arch NCG Perf]), so resolving @N@ exports costs O(N log N)
+-- instead of O(N) linear scans per name.
 funcRVA :: Word64 -> [(String, Word64, SymKind)] -> String -> Either String Word32
-funcRVA base syms n = case lookup n [(x, v) | (x, v, _) <- syms] of
-  Just v -> Right (fromIntegral (v - base))
-  Nothing -> Left ("emitPe: export missing from image: " ++ n)
+funcRVA base syms =
+  let symMap = Map.fromList [(x, v) | (x, v, _) <- syms]
+   in \n -> case Map.lookup n symMap of
+        Just v -> Right (fromIntegral (v - base))
+        Nothing -> Left ("emitPe: export missing from image: " ++ n)
 
 -- ------------------------------------------------------------ .edata (exports)
 

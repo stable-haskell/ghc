@@ -256,7 +256,7 @@ readMemDbl cpu a = castWord64ToDouble (readMem64 cpu a)
 
 -- | Big-endian 64-bit RAM load.
 readMem64 :: Cpu -> Word64 -> Word64
-readMem64 cpu a = foldl step 0 [0 .. 7]
+readMem64 cpu a = foldl' step 0 [0 .. 7]
   where
     step :: Word64 -> Word64 -> Word64
     step acc k = (acc `shiftL` 8)
@@ -266,14 +266,14 @@ readMem64 cpu a = foldl step 0 [0 .. 7]
 writeMem64 :: Cpu -> Word64 -> Word64 -> Cpu
 writeMem64 cpu a v = cpu{cpuMem = mem'}
   where
-    mem' = foldl step (cpuMem cpu) [0 .. 7]
+    mem' = foldl' step (cpuMem cpu) [0 .. 7]
     step :: Mem -> Int -> Mem
     step m k = Map.insert (a + fromIntegral k)
       (fromIntegral (v `shiftR` (8 * (7 - k)))) m
 
 -- | Big-endian 32-bit RAM load (for @CS@).
 readMem32 :: Cpu -> Word64 -> Word32
-readMem32 cpu a = foldl step 0 [0 .. 3]
+readMem32 cpu a = foldl' step 0 [0 .. 3]
   where
     step :: Word32 -> Word64 -> Word32
     step acc k = (acc `shiftL` 8)
@@ -302,7 +302,7 @@ spillAddr c b disp = do
 -- | Wrapping per-lane add of width @w@ bits (8 = byte lanes, 32 =
 -- word lanes) across a 64-bit doubleword half.
 laneAddW :: Int -> Word64 -> Word64 -> Word64
-laneAddW w x y = foldl step 0 [0 .. 64 `div` w - 1]
+laneAddW w x y = foldl' step 0 [0 .. 64 `div` w - 1]
   where
     mask :: Word64
     mask = (1 `shiftL` w) - 1
@@ -315,7 +315,7 @@ laneAddW w x y = foldl step 0 [0 .. 64 `div` w - 1]
 writeMem32 :: Cpu -> Word64 -> Word32 -> Cpu
 writeMem32 cpu a v = cpu{cpuMem = mem'}
   where
-    mem' = foldl step (cpuMem cpu) [0 .. 3]
+    mem' = foldl' step (cpuMem cpu) [0 .. 3]
     step :: Mem -> Int -> Mem
     step m k = Map.insert (a + fromIntegral k)
       (fromIntegral (v `shiftR` (8 * (3 - k)))) m
@@ -330,7 +330,7 @@ vToBytes (hi, lo) =
 bytesToV :: [Word8] -> Either String (Word64, Word64)
 bytesToV bs
   | length bs /= 16 = Left "s390x: bad vector byte length"
-  | otherwise = Right (foldl step 0 (take 8 bs), foldl step 0 (drop 8 bs))
+  | otherwise = Right (foldl' step 0 (take 8 bs), foldl' step 0 (drop 8 bs))
   where
     step :: Word64 -> Word8 -> Word64
     step acc b = (acc `shiftL` 8) .|. fromIntegral b
@@ -932,6 +932,14 @@ decodeAt code pc = do
 -- | Assemble @is@ at @base@: resolve labels, patch PC-relative
 -- relocations. Fails closed on unencodable instructions, unknown or
 -- out-of-range relocations, and misaligned bases.
+--
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every simulator in
+-- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated
+-- chunk copying with strict 'Map'\/'Set' single-pass folds. Here every
+-- loader fold is a strict 'foldl'' (the procedure-image fold and the
+-- per-instruction byte-insertion fold alike), so loading a large
+-- procedure cannot pile up O(N) pending thunks.
 loadProc :: Word64 -> [S390xInstr] -> Either String Prog
 loadProc base is
   | base `mod` 2 /= 0 = Left "s390x: misaligned code base"
@@ -940,7 +948,7 @@ loadProc base is
       let labelOffs = collectLabels is
           syms = Map.fromList
             [ (l, base + fromIntegral off) | (l, off) <- labelOffs ]
-      code <- foldl (step syms) (Right Map.empty) enc
+      code <- foldl' (step syms) (Right Map.empty) enc
       Right (Prog code syms)
   where
     step :: Map String Word64 -> Either String (Map Word64 Word8)
@@ -965,7 +973,7 @@ loadProc base is
               then Left "s390x: relocation size mismatch"
               else Right (take at ph ++ patch ++ drop (at + length patch) ph)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
-      Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+      Right (foldl' (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
 -- | Look up an entry label.
 entryAddr :: Prog -> String -> Maybe Word64
@@ -1423,7 +1431,7 @@ execOp prog op len cpu = case op of
         bytes = vToBytes (readVReg cpu v)
         step c (k, byte) =
           c{cpuMem = Map.insert (a + fromIntegral k) byte (cpuMem c)}
-        cpu' = foldl step cpu (zip [0 .. n - 1] bytes)
+        cpu' = foldl' step cpu (zip [0 .. n - 1] bytes)
     Right (advance cpu')
   MWFADB d a b m ->
     if m > 7
@@ -1529,14 +1537,14 @@ execOp prog op len cpu = case op of
   MSTMG r1 r3 disp b ->
     let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
         regs = wrapRange r1 r3
-        cpu' = foldl
+        cpu' = foldl'
           (\c (k, r) -> writeMem64 c (a + 8 * fromIntegral k) (readReg c r))
           cpu (zip [(0 :: Int) ..] regs)
     in Right (advance cpu')
   MLMG r1 r3 disp b ->
     let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
         regs = wrapRange r1 r3
-        cpu' = foldl
+        cpu' = foldl'
           (\c (k, r) -> writeReg c r (readMem64 c (a + 8 * fromIntegral k)))
           cpu (zip [(0 :: Int) ..] regs)
     in Right (advance cpu')

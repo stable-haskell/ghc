@@ -15,6 +15,7 @@ module MachOVerifier
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL)
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
 import GotInfoLayout (coldTableFromBytes)
@@ -663,7 +664,14 @@ verifyMachOWithGot bs = do
     else Left "verifier: cold info-table bytes overlap __text"
   (rebaseOff, rebaseSize) <- findRebaseV bs
   rebased <- decodeRebaseV bs rebaseOff rebaseSize
-  mapM_ (requireRebasedV rebased (sgIndex dataSeg)) [0 .. gotSize `div` 8 - 1]
+  -- Note [B3 Multi-Arch NCG Perf]
+  -- Single-pass O(N log N) multi-arch NCG emission: every verifier in
+  -- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and
+  -- repeated chunk copying with strict 'Map'\/'Set' single-pass folds.
+  -- Here the GOT rebase-coverage gate probes one 'Set' (O(log N) per
+  -- slot) instead of the linear @`elem` rebased@ scan per slot.
+  let rebasedSet = Set.fromList rebased
+  mapM_ (requireRebasedV rebasedSet (sgIndex dataSeg)) [0 .. gotSize `div` 8 - 1]
   coldBytes <- getBytes bs constOff constSize
   case coldTableFromBytes coldBytes 0 of
     Left e -> Left ("verifier: cold info-table undecodable: " ++ e)
@@ -805,9 +813,9 @@ decodeRebaseV bs start size = go start (0 :: Int) (0 :: Int) (0 :: Int) []
         goRep m o' x = goRep (m - 1) (o' + sk + 8) (if t == 1 then (s, o') : x else x)
 
 -- | Require one GOT slot (by index) to carry pointer-rebase coverage.
-requireRebasedV :: [(Int, Int)] -> Int -> Int -> Either String ()
-requireRebasedV rebased segIdx k =
-  if (segIdx, 8 * k) `elem` rebased
+requireRebasedV :: Set.Set (Int, Int) -> Int -> Int -> Either String ()
+requireRebasedV rebasedSet segIdx k =
+  if Set.member (segIdx, 8 * k) rebasedSet
     then Right ()
     else Left ("verifier: GOT slot without rebase coverage: " ++ show k)
 

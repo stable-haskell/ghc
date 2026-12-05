@@ -75,10 +75,13 @@ module Rv64BinaryEncode
   , gotHi20
   , gotLo12
   , encodeWord32LE
+  , encodeWordsLE
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Word (Word8, Word32, Word64)
 
 -- ------------------------------------------------------------ registers
@@ -569,3 +572,15 @@ encodeWord32LE w = B.pack [byte 0, byte 8, byte 16, byte 24]
   where
     byte :: Int -> Word8
     byte s = fromIntegral (w `shiftR` s)
+
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every encoder in this
+-- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated chunk
+-- copying with 'Data.ByteString.Builder' single-pass folds and strict
+-- 'Map'\/'IntMap'\/'Set' indexes. Here 'encodeWordsLE' replaces the
+-- per-word @B.pack@ plus @B.concat@ chunk-copying batch shape (one small
+-- allocation per word plus a second copy pass) with a single 'BB.Builder'
+-- fold emitting all @4N@ bytes in one pass, bit-identical to
+-- @B.concat (map encodeWord32LE ws)@.
+encodeWordsLE :: [Word32] -> B.ByteString
+encodeWordsLE ws = BL.toStrict (BB.toLazyByteString (foldMap BB.word32LE ws))

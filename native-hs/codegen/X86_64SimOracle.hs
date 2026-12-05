@@ -14,6 +14,7 @@ module X86_64SimOracle
   , simSlideUnslid
   , simSlideAslr
   , SimCpuError (..)
+  , sectIndex
   ) where
 
 import qualified Data.ByteString as B
@@ -21,6 +22,7 @@ import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
 import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, testBit, xor)
 import Data.Int (Int8, Int32, Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64, byteSwap64)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 
@@ -1360,6 +1362,19 @@ runLoop mem cpu textOff textSize fuel steps
 -- | Load the given ELF64 bytes with the given slide added to every guest
 -- VMA, then execute from @e_entry + slide@ with the given instruction
 -- fuel budget. Returns the exit code and captured stdout on @exit(2)@.
+--
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every simulator in
+-- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated
+-- chunk copying with strict 'Map'\/'Set' single-pass folds. Here the
+-- three section-name probes go through 'sectIndex', a single strict
+-- index build with first-occurrence wins (the exact 'lookup' semantics)
+-- and O(log N) probes, instead of three linear scans per image.
+sectIndex :: [(String, a)] -> Map.Map String a
+sectIndex = foldl' ins Map.empty
+  where
+    ins m (k, v) = Map.insertWith (\_ old -> old) k v m
+
 runX86ImageIO :: B.ByteString -> Word64 -> Int -> IO (Either String SimResult)
 runX86ImageIO bs slide fuel = runSimIO $ do
   eh <- hoistE (parseHeader bs)
@@ -1386,13 +1401,14 @@ runX86ImageIO bs slide fuel = runSimIO $ do
   hoistE (checkRange fileLen (toInteger (shOffI shstrSec)) (toInteger (shSizeI shstrSec)) "shstrtab")
   let shstr = B.take (fromIntegral (shSizeI shstrSec)) (B.drop (fromIntegral (shOffI shstrSec)) bs)
   named <- mapM (\s -> do nm <- hoistE (getCStr shstr (fromIntegral (shNameI s))); return (nm, s)) secs
-  relaSec <- case lookup ".rela.dyn" named of
+  let secIdx = sectIndex named
+  relaSec <- case Map.lookup ".rela.dyn" secIdx of
     Nothing -> simFail "sim: missing .rela.dyn section"
     Just s -> return s
-  case lookup ".got" named of
+  case Map.lookup ".got" secIdx of
     Nothing -> simFail "sim: missing .got section"
     Just _ -> return ()
-  let textPair = case lookup ".text" named of
+  let textPair = case Map.lookup ".text" secIdx of
         Nothing -> (0, 0)
         Just s -> (shOffI s, shSizeI s)
       (textOff, textSize) = textPair

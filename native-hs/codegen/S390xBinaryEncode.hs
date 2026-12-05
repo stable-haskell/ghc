@@ -1543,31 +1543,41 @@ instrLen i = case i of
   STLS_LDCall _ _ -> 6
   SLGRL20 _ _ -> 6
   SGOT64Slot _ -> 8
+-- Note [B3 Multi-Arch NCG Perf]
+-- Single-pass O(N log N) multi-arch NCG emission: every encoder in this
+-- slice replaces quadratic @(++)@\/'nub'\/'elem' scans and repeated chunk
+-- copying with 'Data.ByteString.Builder' single-pass folds and strict
+-- 'Map'\/'IntMap'\/'Set' indexes. Here 'encodeProc' and 'collectLabels'
+-- use a strict tail-recursive accumulator (constant stack, one final
+-- 'reverse') instead of the right-nested @fmap ((n, w) :)@ \/ @(:)@
+-- shape, which holds O(N) stack and O(N) pending thunks on large
+-- procedures.
+--
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
 encodeProc :: [S390xInstr] -> Maybe [(Int, SEnc)]
-encodeProc = go 0
+encodeProc = go 0 []
   where
-    go :: Int -> [S390xInstr] -> Maybe [(Int, SEnc)]
-    go _ [] = Just []
-    go n (i : is) = case encodeInstr i of
+    go :: Int -> [(Int, SEnc)] -> [S390xInstr] -> Maybe [(Int, SEnc)]
+    go _ acc [] = Just (reverse acc)
+    go n acc (i : is) = case encodeInstr i of
       Nothing -> Nothing
-      Just Nothing -> go n is
-      Just (Just w) -> fmap ((n, w) :) (go (n + instrLen i) is)
+      Just Nothing -> go n acc is
+      Just (Just w) -> go (n + instrLen i) ((n, w) : acc) is
 
 -- | Map code labels to byte offsets. Mirrors 'encodeProc': an
 -- instruction contributes bytes exactly when 'encodeInstr' yields
 -- 'Just (Just _)'.
 collectLabels :: [S390xInstr] -> [(String, Int)]
-collectLabels = go 0
+collectLabels = go 0 []
   where
-    go :: Int -> [S390xInstr] -> [(String, Int)]
-    go _ [] = []
-    go n (i : is) = case i of
-      SLabel l -> (l, n) : go n is
+    go :: Int -> [(String, Int)] -> [S390xInstr] -> [(String, Int)]
+    go _ acc [] = reverse acc
+    go n acc (i : is) = case i of
+      SLabel l -> go n ((l, n) : acc) is
       _ -> case encodeInstr i of
-        Just (Just _) -> go (n + instrLen i) is
-        _ -> go n is
+        Just (Just _) -> go (n + instrLen i) acc is
+        _ -> go n acc is
 
 -- | Literal-pool-free 64-bit materialisation: @LGHI@ for signed-16,
 -- @LGFI@ for signed-32, otherwise an @IIHF@+@IILF@ pair (disjoint

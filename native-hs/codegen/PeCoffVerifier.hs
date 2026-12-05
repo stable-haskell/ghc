@@ -22,6 +22,7 @@ module PeCoffVerifier
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
 import GotInfoLayout (ColdInfoEntry, coldTableFromBytes)
@@ -593,7 +594,15 @@ verifyPeWithGot arch kind bs = do
             then Right ()
             else Left "pe: GOT slots without relocations"
         Just _ -> Right ()
-      mapM_ (requireSlotRelocated dir64s gotRVA) [0 .. nSlots - 1]
+      -- Note [B3 Multi-Arch NCG Perf]
+      -- Single-pass O(N log N) multi-arch NCG emission: every verifier in
+      -- this slice replaces quadratic @(++)@\/'nub'\/'elem' scans and
+      -- repeated chunk copying with strict 'Map'\/'Set' single-pass
+      -- folds. Here the GOT relocation-coverage gate probes one 'Set'
+      -- (O(log N) per slot) instead of the linear @`elem` dir64s@ scan
+      -- per slot.
+      let relocSet = Set.fromList dir64s
+      mapM_ (requireSlotRelocated relocSet gotRVA) [0 .. nSlots - 1]
       Right (PeGotInfo (PeInfo arch kind entry exports imports (length dir64s)) cold slots)
     [] -> Left "pe: no sections"
   where
@@ -607,9 +616,9 @@ verifyPeWithGot arch kind bs = do
         then Right ()
         else Left "pe: GOT slot outside .text"
     -- | Every GOT slot RVA must be covered by a @DIR64@ base relocation.
-    requireSlotRelocated dir64s gotRVA i =
+    requireSlotRelocated relocSet gotRVA i =
       let rva = gotRVA + fromIntegral i * 8
-       in if rva `elem` dir64s
+       in if Set.member rva relocSet
             then Right ()
             else Left "pe: GOT slot without base relocation"
 
