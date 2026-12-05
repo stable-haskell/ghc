@@ -129,6 +129,27 @@ atIx xs i ctx
     go (y : _) 0 = Right y
     go (_ : ys) n = go ys (n - 1)
 
+-- | Index a dense id list by position (ids from 0).
+--
+-- Note [B7 indexed environments]: every per-decode value environment
+-- ('CEnv', 'GEnv', 'FEnv') stores its id-indexed lists as strict
+-- 'Map Int' tables built once per region instead of rescanning and
+-- re-measuring lists per operand. The old code recomputed
+-- @length@ and walked @atIx@ from the head for every constant,
+-- global and instruction operand (quadratic in the value count, and
+-- 'resolveAbsF' measured four lists per switch case); indexed
+-- lookups are logarithmic and lengths are 'Map.size'. Tables are
+-- built with 'indexMap', so ids and order agree exactly with the
+-- list indexing they replace.
+indexMap :: [a] -> Map Int a
+indexMap = Map.fromList . zip [0 ..]
+
+-- | Total indexed lookup.
+idxAt :: Map Int a -> String -> Int -> Either String a
+idxAt m ctx i = case Map.lookup i m of
+  Just x -> Right x
+  Nothing -> Left ("bitcode " ++ ctx ++ ": index out of range")
+
 -- | A block id that must fit a 'Word32'.
 toWord32 :: String -> Word64 -> Either String Word32
 toWord32 ctx w
@@ -253,32 +274,39 @@ runElems e n c = do
             Left "bitcode: blob inside array is not supported"
 
 -- | Apply an abbreviation: walk its operands, collecting values.
+--
+-- Note [B7 constant-stack abbreviations]: the walk runs in constant
+-- stack (tail-recursive accumulator, single 'reverse' at the end).
+-- The pre-B7 code consed after the recursive call, so a hostile
+-- @DEFINE_ABBREV@ with thousands of operands exhausted the stack
+-- instead of failing closed; the accepted @(values, blob)@ pair is
+-- unchanged.
 runOps :: [AOp] -> Cursor -> Either String ([Word64], Maybe ByteString, Cursor)
-runOps [] c = Right ([], Nothing, c)
-runOps (AOLit _ : ops) c = runOps ops c
-runOps (AOFixed w : ops) c = do
-  (v, c1) <- BR.readBits w c
-  (rest, b, c2) <- runOps ops c1
-  Right (v : rest, b, c2)
-runOps (AOVBR w : ops) c = do
-  (v, c1) <- BR.readVBR w c
-  (rest, b, c2) <- runOps ops c1
-  Right (v : rest, b, c2)
-runOps (AOChar6 : ops) c = do
-  (v, c1) <- BR.readBits 6 c
-  (rest, b, c2) <- runOps ops c1
-  Right (v : rest, b, c2)
-runOps (AOArray e : ops) c = do
-  (n64, c1) <- BR.readVBR 6 c
-  n <- checkCount "array" n64
-  (elems, c2) <- runElems e n c1
-  (rest, b, c3) <- runOps ops c2
-  Right (elems ++ rest, b, c3)
-runOps (AOBlob : ops) c = do
-  (bs, c1) <- BR.readBlob c
-  case ops of
-    [] -> Right ([], Just bs, c1)
-    _ -> Left "bitcode: blob must end the abbreviation"
+runOps ops0 c0 = go [] ops0 c0
+  where
+    go :: [Word64] -> [AOp] -> Cursor
+       -> Either String ([Word64], Maybe ByteString, Cursor)
+    go acc [] c = Right (reverse acc, Nothing, c)
+    go acc (AOLit _ : ops) c = go acc ops c
+    go acc (AOFixed w : ops) c = do
+      (v, c1) <- BR.readBits w c
+      go (v : acc) ops c1
+    go acc (AOVBR w : ops) c = do
+      (v, c1) <- BR.readVBR w c
+      go (v : acc) ops c1
+    go acc (AOChar6 : ops) c = do
+      (v, c1) <- BR.readBits 6 c
+      go (v : acc) ops c1
+    go acc (AOArray e : ops) c = do
+      (n64, c1) <- BR.readVBR 6 c
+      n <- checkCount "array" n64
+      (elems, c2) <- runElems e n c1
+      go (reverse elems ++ acc) ops c2
+    go acc (AOBlob : ops) c = do
+      (bs, c1) <- BR.readBlob c
+      case ops of
+        [] -> Right (reverse acc, Just bs, c1)
+        _ -> Left "bitcode: blob must end the abbreviation"
 
 -- | Apply a defined abbreviation to the cursor.
 applyAbbrev :: Abbrev -> Cursor -> Either String (Record, Cursor)
@@ -324,39 +352,46 @@ lookupAid abMap aid = case Map.lookup aid abMap of
 -- list with a linear scan per record. 'nextAid' is the next id to
 -- assign; both sides agree ids are dense from 4, so a miss is a bad
 -- id and every refusal the list version produced is preserved.
+--
+-- Note [B7 constant-stack items]: the item walk runs in constant
+-- stack (tail-recursive accumulator, single 'reverse' at the
+-- @END_BLOCK@). The pre-B7 code consed after the recursive call, so
+-- a hostile block with hundreds of thousands of records exhausted
+-- the stack instead of failing closed; item order is unchanged.
 parseItems
   :: Word32 -> Int -> Int -> Word64 -> Map Word64 Abbrev -> Cursor
   -> Either String ([Item], Cursor)
-parseItems bid w end nextAid abMap c
-  | BR.cursorPos c > end =
-      Left ("bitcode block " ++ show bid ++ ": record extends past block end")
-  | BR.cursorPos c == end =
-      Left ("bitcode block " ++ show bid ++ ": missing END_BLOCK")
-  | otherwise = do
-      (code, c1) <- BR.readBits w c
-      case code of
-        0 -> do
-          let c2 = BR.alignTo32 c1
-          if BR.cursorPos c2 == end
-            then Right ([], c2)
-            else Left ("bitcode block " ++ show bid
-                       ++ ": END_BLOCK misaligned")
-        1 -> do
-          (blk, c2) <- parseBlock c1
-          (rest, c3) <- parseItems bid w end nextAid abMap c2
-          Right (ItBlk blk : rest, c3)
-        2 -> do
-          (ab, c2) <- parseAbbrevDef c1
-          parseItems bid w end (nextAid + 1) (Map.insert nextAid ab abMap) c2
-        3 -> do
-          (rc, c2) <- parseUnabbrev c1
-          (rest, c3) <- parseItems bid w end nextAid abMap c2
-          Right (ItRec rc : rest, c3)
-        _ -> do
-          ab <- lookupAid abMap code
-          (rc, c2) <- applyAbbrev ab c1
-          (rest, c3) <- parseItems bid w end nextAid abMap c2
-          Right (ItRec rc : rest, c3)
+parseItems bid w end nextAid abMap c = go [] nextAid abMap c
+  where
+    go :: [Item] -> Word64 -> Map Word64 Abbrev -> Cursor
+       -> Either String ([Item], Cursor)
+    go acc na am cur
+      | BR.cursorPos cur > end =
+          Left ("bitcode block " ++ show bid ++ ": record extends past block end")
+      | BR.cursorPos cur == end =
+          Left ("bitcode block " ++ show bid ++ ": missing END_BLOCK")
+      | otherwise = do
+          (code, c1) <- BR.readBits w cur
+          case code of
+            0 -> do
+              let c2 = BR.alignTo32 c1
+              if BR.cursorPos c2 == end
+                then Right (reverse acc, c2)
+                else Left ("bitcode block " ++ show bid
+                           ++ ": END_BLOCK misaligned")
+            1 -> do
+              (blk, c2) <- parseBlock c1
+              go (ItBlk blk : acc) na am c2
+            2 -> do
+              (ab, c2) <- parseAbbrevDef c1
+              go acc (na + 1) (Map.insert na ab am) c2
+            3 -> do
+              (rc, c2) <- parseUnabbrev c1
+              go (ItRec rc : acc) na am c2
+            _ -> do
+              ab <- lookupAid am code
+              (rc, c2) <- applyAbbrev ab c1
+              go (ItRec rc : acc) na am c2
 
 -- | Parse one sub-block. The caller has already consumed the
 -- @ENTER_SUBBLOCK@ code with the parent width; the cursor sits at the
@@ -378,17 +413,22 @@ parseBlock c = do
       Right (Block bid items, c6)
 
 -- | Parse top-level blocks (abbrev width 2) until the input ends.
+--
+-- Note [B7 constant-stack items]: see 'parseItems'; the top-level
+-- walk accumulates blocks in reverse and reverses once at the end.
 parseTop :: Cursor -> Either String ([Item], Cursor)
-parseTop c
-  | BR.cursorAtEnd c = Right ([], c)
-  | otherwise = do
-      (code, c1) <- BR.readBits 2 c
-      case code of
-        1 -> do
-          (blk, c2) <- parseBlock c1
-          (rest, c3) <- parseTop c2
-          Right (ItBlk blk : rest, c3)
-        _ -> Left ("bitcode: unexpected top-level code: " ++ show code)
+parseTop c0 = go [] c0
+  where
+    go :: [Item] -> Cursor -> Either String ([Item], Cursor)
+    go acc c
+      | BR.cursorAtEnd c = Right (reverse acc, c)
+      | otherwise = do
+          (code, c1) <- BR.readBits 2 c
+          case code of
+            1 -> do
+              (blk, c2) <- parseBlock c1
+              go (ItBlk blk : acc) c2
+            _ -> Left ("bitcode: unexpected top-level code: " ++ show code)
 
 -- ---------------------------------------------------------------------------
 -- * Entry point
@@ -496,11 +536,17 @@ opBytes = mapM byteChar
       | w <= 0x10FFFF = Right (chr (fromIntegral w))
       | otherwise = Left "bitcode: string byte out of range"
 
--- | Look up a type id.
-typeAt :: [LlvmType] -> Word64 -> Either String LlvmType
-typeAt tys w = do
+-- | Look up a type id in a 'GEnv' table.
+geTypeAt :: GEnv -> Word64 -> Either String LlvmType
+geTypeAt ge w = do
   i <- checkIx "type id" w
-  atIx tys i "type id"
+  idxAt (geTypes ge) "type id" i
+
+-- | Look up a type id in a 'CEnv' table.
+ceTypeAt :: CEnv -> Word64 -> Either String LlvmType
+ceTypeAt ce w = do
+  i <- checkIx "type id" w
+  idxAt (ceTypes ce) "type id" i
 
 -- | Decode an alignment exponent (@0@ is none, else @2^(w-1)@).
 decAlign :: String -> Word64 -> Either String (Maybe Int)
@@ -771,29 +817,36 @@ globalName stab ops = case ops of
 -- ---------------------------------------------------------------------------
 
 -- | Decode @TYPE_BLOCK_NEW@: @NUMENTRY@ followed by type records.
-decTypes :: Block -> Either String [LlvmType]
+--
+-- Note [B7 indexed type table]: types accumulate in an id-keyed
+-- 'Map' (constant-time snoc, logarithmic reference) instead of a
+-- snoc-grown list. The old @acc ++ [t]@ snoc copied the whole table
+-- per entry and every forward reference walked it from the head
+-- (quadratic in the type count); table order and the @NUMENTRY@
+-- check are unchanged.
+decTypes :: Block -> Either String (Map Int LlvmType)
 decTypes blk = case blkItems blk of
   (ItRec n : rest) | recCode n == 1 -> case recNums n of
     [countW] -> do
       count <- checkCount "type entries" countW
-      tys <- go [] rest
-      if length tys == count
-        then Right tys
+      m <- go Map.empty 0 rest
+      if Map.size m == count
+        then Right m
         else Left "bitcode type block: NUMENTRY mismatch"
     _ -> Left "bitcode type block: bad NUMENTRY record"
   _ -> Left "bitcode type block: missing NUMENTRY"
   where
-    go :: [LlvmType] -> [Item] -> Either String [LlvmType]
-    go acc [] = Right acc
-    go _ (ItBlk b : _) =
+    go :: Map Int LlvmType -> Int -> [Item] -> Either String (Map Int LlvmType)
+    go m _ [] = Right m
+    go _ _ (ItBlk b : _) =
       Left ("bitcode type block: unexpected subblock " ++ show (blkId b))
-    go acc (ItRec r : rest) = do
-      t <- decType acc r
-      go (acc ++ [t]) rest
+    go m next (ItRec r : rest) = do
+      t <- decType (\w -> checkIx "type id" w >>= idxAt m "type id") r
+      go (Map.insert next t m) (next + 1) rest
 
 -- | Decode one type record; earlier entries are referenced by id.
-decType :: [LlvmType] -> Record -> Either String LlvmType
-decType acc r = case recCode r of
+decType :: (Word64 -> Either String LlvmType) -> Record -> Either String LlvmType
+decType look r = case recCode r of
   2 -> needNone r >> Right TyVoid
   3 -> needNone r >> Right TyFloat
   4 -> needNone r >> Right TyDouble
@@ -803,10 +856,10 @@ decType acc r = case recCode r of
     [w] | w >= 1 && w <= 16777216 -> Right (TyInt (fromIntegral w))
     _ -> Left "bitcode type block: bad INTEGER record"
   11 -> case recNums r of
-    [n, e] -> TyArray n <$> typeAt acc e
+    [n, e] -> TyArray n <$> look e
     _ -> Left "bitcode type block: bad ARRAY record"
   12 -> case recNums r of
-    [n, e] -> TyVector n <$> typeAt acc e
+    [n, e] -> TyVector n <$> look e
     _ -> Left "bitcode type block: bad VECTOR record"
   25 -> case recNums r of
     [a] -> do
@@ -815,13 +868,13 @@ decType acc r = case recCode r of
     _ -> Left "bitcode type block: bad OPAQUEPOINTER record"
   18 -> case recNums r of
     (p : es) -> do
-      ets <- mapM (typeAt acc) es
+      ets <- mapM look es
       Right (TyStruct (p /= 0) ets)
     [] -> Left "bitcode type block: bad STRUCT record"
   21 -> case recNums r of
     (va : rt : ps) -> do
-      ret <- typeAt acc rt
-      args <- mapM (typeAt acc) ps
+      ret <- look rt
+      args <- mapM look ps
       Right (TyFun ret args (va /= 0))
     _ -> Left "bitcode type block: bad FUNCTION record"
   c -> Left ("bitcode type block: unknown record code " ++ show c)
@@ -874,11 +927,20 @@ decAttr (1 : k : v : rest) = case k of
 decAttr _ = Left "bitcode: malformed attribute encoding"
 
 -- | Decode a whole encoded attribute list.
+--
+-- Note [B7 constant-stack attributes]: the walk runs in constant
+-- stack (tail-recursive accumulator, single 'reverse' at the end).
+-- The pre-B7 code consed after the recursive call, so a hostile
+-- attribute group with thousands of entries exhausted the stack
+-- instead of failing closed; the decoded list is unchanged.
 decAttrs :: [Word64] -> Either String [LlvmAttr]
-decAttrs [] = Right []
-decAttrs ws = do
-  (a, rest) <- decAttr ws
-  (a :) <$> decAttrs rest
+decAttrs ws0 = reverse <$> go [] ws0
+  where
+    go :: [LlvmAttr] -> [Word64] -> Either String [LlvmAttr]
+    go acc [] = Right acc
+    go acc ws = do
+      (a, rest) <- decAttr ws
+      go (a : acc) rest
 
 -- | Decode @PARAMATTR_GROUP_BLOCK@: @ENTRY@ records @[gid, index, ...]@.
 decGroups :: Block -> Either String (Map Int (Int, [LlvmAttr]))
@@ -940,10 +1002,13 @@ unrotWord w
 -- and @ceDone@ that name no constant (function arguments while decoding
 -- function constants, zero for module constants); @ceDone@ is the
 -- growing region.
+--
+-- Id-indexed tables are 'Map Int' (see Note [B7 indexed
+-- environments]); @ceGap@ stays a plain count.
 data CEnv = CEnv
-  { ceTypes :: ![LlvmType]
-  , ceNames :: ![String]
-  , ceLower :: ![(LlvmType, LlvmConst)]
+  { ceTypes :: !(Map Int LlvmType)
+  , ceNames :: !(Map Int String)
+  , ceLower :: !(Map Int (LlvmType, LlvmConst))
   , ceGap   :: !Int
   , ceDone  :: !(Map Int (LlvmType, LlvmConst))
   , ceNext  :: !Int
@@ -955,20 +1020,21 @@ resolveAbsC :: CEnv -> Int -> Either String (LlvmType, LlvmConst)
 resolveAbsC ce absId
   | absId < 0 = Left "bitcode: negative value id"
   | absId < nN = do
-      name <- atIx (ceNames ce) absId "global id"
+      name <- idxAt (ceNames ce) "global id" absId
       Right (TyPtr, ConstGlobalAddr name)
-  | absId < nN + length (ceLower ce) =
-      atIx (ceLower ce) (absId - nN) "module constant id"
-  | absId < nN + length (ceLower ce) + ceGap ce =
+  | absId < nN + nL =
+      idxAt (ceLower ce) "module constant id" (absId - nN)
+  | absId < nN + nL + ceGap ce =
       Left ("bitcode: constant id names a function argument: "
             ++ show absId)
   | otherwise =
-      case Map.lookup (absId - nN - length (ceLower ce) - ceGap ce)
+      case Map.lookup (absId - nN - nL - ceGap ce)
                       (ceDone ce) of
         Just tc -> Right tc
         Nothing -> Left ("bitcode: constant id out of range: " ++ show absId)
   where
-    nN = length (ceNames ce)
+    nN = Map.size (ceNames ce)
+    nL = Map.size (ceLower ce)
 
 -- | Append a decoded constant to the growing region.
 appendConst :: CEnv -> (LlvmType, LlvmConst) -> CEnv
@@ -997,7 +1063,7 @@ decConstItems ce cur items = do
     go c curTy (ItRec r : rest)
       | recCode r == 1 = case recNums r of
           [tidW] -> do
-            t <- typeAt (ceTypes c) tidW
+            t <- ceTypeAt c tidW
             go c (Just t) rest
           _ -> Left "bitcode constants block: bad SETTYPE record"
       | otherwise = do
@@ -1029,7 +1095,7 @@ decConstRec ce site r = do
         let nwords = (w + 63) `div` 64
         if length (recNums r) /= nwords
           then Left "bitcode: bad WIDE_INTEGER record"
-          else Right (ConstInt site (wideVal (recNums r) 0))
+          else Right (ConstInt site (wideVal (recNums r)))
       _ -> Left "bitcode: WIDE_INTEGER constant with small-int type"
     6 -> case (site, recNums r) of
       (TyFloat, [b]) | b <= 0xFFFFFFFF ->
@@ -1061,7 +1127,7 @@ decConstRec ce site r = do
       _ -> Left "bitcode: bad CE_BINOP record"
     11 -> case recNums r of
       [opc, styW, opW] -> do
-        sty <- typeAt (ceTypes ce) styW
+        sty <- ceTypeAt ce styW
         op <- checkIx "constant id" opW
         (rt, c) <- resolveAbsC ce op
         if rt /= sty
@@ -1085,9 +1151,19 @@ decConstRec ce site r = do
       [] -> Right ()
       _ -> Left ("bitcode: unexpected operands for code "
                  ++ show (recCode r))
-    wideVal :: [Word64] -> Int -> Integer
-    wideVal [] _ = 0
-    wideVal (w : ws) i = unrotWord w * (2 ^ (64 * i)) + wideVal ws (i + 1)
+    -- Note [B7 strict wide words]: the pre-B7 recursion rebuilt
+    -- its power with @(^)@ per word and stacked pending additions;
+    -- a strict left fold with a running power is linear in the word
+    -- count with the identical sum.
+    wideVal :: [Word64] -> Integer
+    wideVal ws0 = go 0 1 ws0
+      where
+        go :: Integer -> Integer -> [Word64] -> Integer
+        go acc _ [] = acc
+        go acc pw (w : ws) =
+          let acc' = acc + unrotWord w * pw
+              pw' = pw * 18446744073709551616
+          in acc' `seq` pw' `seq` go acc' pw' ws
 
 -- | A record operand byte.
 checkByte :: Word64 -> Either String Word8
@@ -1154,7 +1230,7 @@ decData site ws = case site of
 decConstGep :: CEnv -> LlvmType -> [Word64] -> Either String LlvmConst
 decConstGep ce site ws = case ws of
   (sW : inbW : rest) -> do
-    s <- typeAt (ceTypes ce) sW
+    s <- ceTypeAt ce sW
     case site of
       TyPtr -> Right ()
       TyPtrAddr _ -> Right ()
@@ -1169,7 +1245,7 @@ decConstGep ce site ws = case ws of
     decPairs acc [] = Right acc
     decPairs _ [_] = Left "bitcode: bad CE_GEP record"
     decPairs acc (tW : iW : more) = do
-      t <- typeAt (ceTypes ce) tW
+      t <- ceTypeAt ce tW
       i <- checkIx "constant id" iW
       (rt, c) <- resolveAbsC ce i
       if rt /= t
@@ -1181,25 +1257,31 @@ decConstGep ce site ws = case ws of
 -- ---------------------------------------------------------------------------
 
 -- | Module decoding environment (everything but bodies).
+--
+-- Id-indexed tables are 'Map Int' (see Note [B7 indexed
+-- environments]).
 data GEnv = GEnv
-  { geTypes    :: ![LlvmType]
+  { geTypes    :: !(Map Int LlvmType)
   , geGroups   :: !(Map Int (Int, [LlvmAttr]))
   , geLists    :: !(Map Int [Int])
-  , geSections :: ![String]
-  , geNames    :: ![String]
-  , geConsts   :: ![(LlvmType, LlvmConst)]
+  , geSections :: !(Map Int String)
+  , geNames    :: !(Map Int String)
+  , geConsts   :: !(Map Int (LlvmType, LlvmConst))
   }
 
 -- | Resolve an absolute module value id to a @(type, constant)@ pair.
 resolveAbsM :: GEnv -> Int -> Either String (LlvmType, LlvmConst)
 resolveAbsM ge absId
   | absId < 0 = Left "bitcode: negative value id"
-  | absId < length (geNames ge) = do
-      name <- atIx (geNames ge) absId "global id"
+  | absId < nN = do
+      name <- idxAt (geNames ge) "global id" absId
       Right (TyPtr, ConstGlobalAddr name)
-  | absId < length (geNames ge) + length (geConsts ge) =
-      atIx (geConsts ge) (absId - length (geNames ge)) "module constant id"
+  | absId < nN + nC =
+      idxAt (geConsts ge) "module constant id" (absId - nN)
   | otherwise = Left ("bitcode: value id out of range: " ++ show absId)
+  where
+    nN = Map.size (geNames ge)
+    nC = Map.size (geConsts ge)
 
 -- | Resolve an attribute-list id to its groups (0 is empty).
 attrGroups :: GEnv -> Word64 -> Either String [Int]
@@ -1223,14 +1305,14 @@ decSection ge secW
   | secW == 0 = Right Nothing
   | otherwise = do
       i <- checkIx "section id" secW
-      Just <$> atIx (geSections ge) (i - 1) "section id"
+      Just <$> idxAt (geSections ge) "section id" (i - 1)
 
 -- | Decode a @GLOBALVAR@ record (20 operands).
 decGlobal :: GEnv -> RawGlobal -> Either String LlvmGlobal
 decGlobal ge rg = case rgOps rg of
   [_, _, tyW, vf, initW, lnkW, alW, secW, visW, _, unW,
    _, _, _, attrW, _, _, _, _, _] -> do
-    ty <- typeAt (geTypes ge) tyW
+    ty <- geTypeAt ge tyW
     initC <- case initW of
       0 -> Right Nothing
       _ -> do
@@ -1273,10 +1355,20 @@ attrFunIndex :: Int
 attrFunIndex = 4294967295
 
 -- | Split attribute groups into return, parameter, and function sets.
+--
+-- Note [B7 single-pass attribute sets]: groups file into an
+-- index-keyed map in one left-to-right pass instead of rescanning
+-- the pair list per queried index (quadratic in the parameter
+-- count). Chunks file reversed and flip back at lookup, so each
+-- index spells the same concatenation order as the old
+-- per-index filter.
 splitAttrSets :: GEnv -> [Int] -> Int -> Either String ([LlvmAttr], [[LlvmAttr]], [LlvmAttr])
 splitAttrSets ge gids nParams = do
   pairs <- mapM (groupAttrs ge) gids
-  let atIdx i = concat [ as | (j, as) <- pairs, j == i ]
+  let filed :: Map Int [LlvmAttr]
+      filed = foldl' file Map.empty pairs
+      file m (j, as) = Map.insertWith (++) j (reverse as) m
+      atIdx i = reverse (Map.findWithDefault [] i filed)
       params = [ atIdx i | i <- [1 .. nParams] ]
   Right (atIdx 0, params, atIdx attrFunIndex)
 
@@ -1289,7 +1381,7 @@ decFuncDecl
 decFuncDecl ge rf = case rfOps rf of
   [_, _, ftyW, ccW, _, lnkW, attrW, alW, secW, visW, _,
    unW, _, _, _, prefixW, _, _, _, _, _] -> do
-    fty <- typeAt (geTypes ge) ftyW
+    fty <- geTypeAt ge ftyW
     (ret, ps) <- case fty of
       TyFun r args _ -> Right (r, args)
       _ -> Left "bitcode: FUNCTION record with non-function type"
@@ -1314,9 +1406,9 @@ decFuncDecl ge rf = case rfOps rf of
 decAlias :: GEnv -> RawAlias -> Either String LlvmAlias
 decAlias ge ra = case raOps ra of
   [_, _, tyW, _, targetW, lnkW, visW, _, _, unW, _, _, _] -> do
-    ty <- typeAt (geTypes ge) tyW
+    ty <- geTypeAt ge tyW
     targetI <- checkIx "alias target" targetW
-    target <- atIx (geNames ge) targetI "alias target"
+    target <- idxAt (geNames ge) "alias target" targetI
     lnk <- decLinkage lnkW
     vis <- decVisibility visW
     un <- decUnnamedAddr unW
@@ -1354,12 +1446,14 @@ decodeModule blk stab = do
   types <- maybe (Left "bitcode: missing TYPE_BLOCK") decTypes (rmTypeBlk rm)
   groups <- maybe (Right Map.empty) decGroups (rmGrpBlk rm)
   lists <- maybe (Right Map.empty) decLists (rmAttrBlk rm)
-  let names = map rgName (rmGlobals rm)
+  let names = indexMap
+        (map rgName (rmGlobals rm)
          ++ map rfName (rmFuncs rm)
-         ++ map raName (rmAliases rm)
-      ce0 = CEnv types names [] 0 Map.empty 0
+         ++ map raName (rmAliases rm))
+      ce0 = CEnv types names Map.empty 0 Map.empty 0
   consts <- decConstItems ce0 Nothing (rmConstItems rm)
-  let ge = GEnv types groups lists (rmSections rm) names consts
+  let ge = GEnv types groups lists
+            (indexMap (rmSections rm)) names (indexMap consts)
   globals <- mapM (decGlobal ge) (rmGlobals rm)
   aliases <- mapM (decAlias ge) (rmAliases rm)
   funcs <- decFuncList ge (rmFuncs rm) (rmFuncBlks rm)
@@ -1378,10 +1472,13 @@ decodeModule blk stab = do
 -- ---------------------------------------------------------------------------
 
 -- | Function decoding environment.
+--
+-- Id-indexed tables are 'Map Int' (see Note [B7 indexed
+-- environments]).
 data FEnv = FEnv
   { feMod      :: !GEnv
-  , feFConsts  :: ![(LlvmType, LlvmConst)]
-  , feArgTys   :: ![LlvmType]
+  , feFConsts  :: !(Map Int (LlvmType, LlvmConst))
+  , feArgTys   :: !(Map Int LlvmType)
   , feBase     :: !Int
   , feBlocks   :: !Int
   , feInstTys  :: !(Map Int LlvmType)
@@ -1390,7 +1487,7 @@ data FEnv = FEnv
 
 -- | Absolute id of the first function-local value (first result).
 funcBase :: FEnv -> Int
-funcBase fe = feBase fe + length (feArgTys fe) + length (feFConsts fe)
+funcBase fe = feBase fe + Map.size (feArgTys fe) + Map.size (feFConsts fe)
 
 -- | Inverse of @relId@: unsigned wrap subtraction. The flag reports a
 -- forward reference (@rel > nextId@), which carries an explicit type
@@ -1434,22 +1531,22 @@ mkConstVal expected (t, c)
 toValAbs :: FEnv -> LlvmType -> Int -> Either String (LlvmValue, LlvmType)
 toValAbs fe expected absId
   | absId < nN = do
-      name <- atIx (geNames (feMod fe)) absId "global id"
+      name <- idxAt (geNames (feMod fe)) "global id" absId
       checkPtr expected
       Right (ValGlobal name, TyPtr)
-  | absId < nN + length (geConsts (feMod fe)) = do
-      tc <- atIx (geConsts (feMod fe)) (absId - nN) "module constant id"
+  | absId < nN + nC = do
+      tc <- idxAt (geConsts (feMod fe)) "module constant id" (absId - nN)
       mkConstVal expected tc
   | absId < feBase fe =
       Left ("bitcode: value id in module gap: " ++ show absId)
-  | absId < feBase fe + length (feArgTys fe) = do
-      t <- atIx (feArgTys fe) (absId - feBase fe) "argument id"
+  | absId < feBase fe + nA = do
+      t <- idxAt (feArgTys fe) "argument id" (absId - feBase fe)
       if t == expected
         then Right (ValArg (absId - feBase fe), t)
         else Left "bitcode: argument type mismatch"
   | absId < funcBase fe = do
-      tc <- atIx (feFConsts fe) (absId - feBase fe - length (feArgTys fe))
-              "function constant id"
+      tc <- idxAt (feFConsts fe)
+              "function constant id" (absId - feBase fe - nA)
       mkConstVal expected tc
   | otherwise = do
       let k = absId - funcBase fe
@@ -1461,7 +1558,9 @@ toValAbs fe expected absId
         Nothing -> Right expected
       Right (ValTmp k, t)
   where
-    nN = length (geNames (feMod fe))
+    nN = Map.size (geNames (feMod fe))
+    nC = Map.size (geConsts (feMod fe))
+    nA = Map.size (feArgTys fe)
 
 -- | Resolve an absolute id where the type is inferred from the target.
 -- Null-like constants keep their recorded type ascription: the writer
@@ -1470,21 +1569,21 @@ toValAbs fe expected absId
 toValAbsUnknown :: FEnv -> Int -> Either String (LlvmValue, LlvmType)
 toValAbsUnknown fe absId
   | absId < nN = do
-      name <- atIx (geNames (feMod fe)) absId "global id"
+      name <- idxAt (geNames (feMod fe)) "global id" absId
       Right (ValGlobal name, TyPtr)
-  | absId < nN + length (geConsts (feMod fe)) = do
-      (t, c) <- atIx (geConsts (feMod fe)) (absId - nN) "module constant id"
+  | absId < nN + nC = do
+      (t, c) <- idxAt (geConsts (feMod fe)) "module constant id" (absId - nN)
       if isNullLike c
         then Right (ValConstTy t c, t)
         else Right (ValConst c, t)
   | absId < feBase fe =
       Left ("bitcode: value id in module gap: " ++ show absId)
-  | absId < feBase fe + length (feArgTys fe) = do
-      t <- atIx (feArgTys fe) (absId - feBase fe) "argument id"
+  | absId < feBase fe + nA = do
+      t <- idxAt (feArgTys fe) "argument id" (absId - feBase fe)
       Right (ValArg (absId - feBase fe), t)
   | absId < funcBase fe = do
-      (t, c) <- atIx (feFConsts fe) (absId - feBase fe - length (feArgTys fe))
-                  "function constant id"
+      (t, c) <- idxAt (feFConsts fe)
+                  "function constant id" (absId - feBase fe - nA)
       if isNullLike c
         then Right (ValConstTy t c, t)
         else Right (ValConst c, t)
@@ -1494,7 +1593,9 @@ toValAbsUnknown fe absId
         Just t -> Right (ValTmp k, t)
         Nothing -> Left "bitcode: forward reference without type"
   where
-    nN = length (geNames (feMod fe))
+    nN = Map.size (geNames (feMod fe))
+    nC = Map.size (geConsts (feMod fe))
+    nA = Map.size (feArgTys fe)
 
 -- | Decode one pair operand (@[rel]@, plus @[type]@ when forward).
 -- A known expected type is checked; 'Nothing' accepts the type word
@@ -1508,7 +1609,7 @@ decPairMaybe fe nextId mt (r : rest) = do
   if fwd
     then case rest of
       (tw : rest1) -> do
-        ty <- typeAt (geTypes (feMod fe)) tw
+        ty <- geTypeAt (feMod fe) tw
         case mt of
           Just expected
             | ty /= expected ->
@@ -1743,7 +1844,7 @@ decCast fe nextId ws = do
   ((a, _), r1) <- decPairMaybe fe nextId Nothing ws
   case r1 of
     [dtW, opcW] -> do
-      dt <- typeAt (geTypes (feMod fe)) dtW
+      dt <- geTypeAt (feMod fe) dtW
       opc <- decCastOp opcW
       Right (ICast opc a dt, Just dt)
     _ -> Left "bitcode: bad CAST record"
@@ -1780,8 +1881,8 @@ decVSelect fe nextId ws = do
 decAlloca :: FEnv -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decAlloca fe ws = case ws of
   [etW, ctW, cntW, alW] -> do
-    et <- typeAt (geTypes (feMod fe)) etW
-    ct <- typeAt (geTypes (feMod fe)) ctW
+    et <- geTypeAt (feMod fe) etW
+    ct <- geTypeAt (feMod fe) ctW
     case ct of
       TyInt _ -> Right ()
       _ -> Left "bitcode: ALLOCA count with non-integer type"
@@ -1801,7 +1902,7 @@ decAllocaAlign w
 decGep :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decGep fe nextId ws = case ws of
   (inbW : stW : rest) -> do
-    st <- typeAt (geTypes (feMod fe)) stW
+    st <- geTypeAt (feMod fe) stW
     ((b, _), r1) <- decPair fe nextId TyPtr rest
     idxs <- decOperandList fe nextId r1
     Right (IGetElementPtr (inbW /= 0) st b idxs, Just TyPtr)
@@ -1813,7 +1914,7 @@ decLoad fe nextId ws = do
   ((p, _), r1) <- decPair fe nextId TyPtr ws
   case r1 of
     [tyW, alW, volW] -> do
-      ty <- typeAt (geTypes (feMod fe)) tyW
+      ty <- geTypeAt (feMod fe) tyW
       al <- decAlign "load" alW
       Right (ILoad ty p al (volW /= 0), Just ty)
     _ -> Left "bitcode: bad LOAD record"
@@ -1835,7 +1936,7 @@ decLoadAtomic fe nextId ws = do
   ((p, _), r1) <- decPair fe nextId TyPtr ws
   case r1 of
     [tyW, alW, zW, ordW, ssW] -> do
-      ty <- typeAt (geTypes (feMod fe)) tyW
+      ty <- geTypeAt (feMod fe) tyW
       al <- decAlignReq "load-atomic" alW
       if zW /= 0
         then Left "bitcode: bad LOADATOMIC record"
@@ -1918,7 +2019,7 @@ decAtomicRMW fe nextId ws = do
 decPhi :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decPhi fe nextId ws = case ws of
   (tyW : rest) -> do
-    ty <- typeAt (geTypes (feMod fe)) tyW
+    ty <- geTypeAt (feMod fe) tyW
     pairs <- decPhiPairs fe nextId ty rest
     Right (IPhi ty pairs, Just ty)
   _ -> Left "bitcode: bad PHI record"
@@ -2006,7 +2107,7 @@ decShuffleVec fe nextId ws = do
 decCall :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decCall fe nextId ws = case ws of
   (lidW : ccW : ftW : rest) -> do
-    ft <- typeAt (geTypes (feMod fe)) ftW
+    ft <- geTypeAt (feMod fe) ftW
     (ret, ps, va) <- case ft of
       TyFun r args varg -> Right (r, args, varg)
       _ -> Left "bitcode: CALL with non-function type"
@@ -2077,7 +2178,7 @@ decBr fe nextId ws = case ws of
 decSwitch :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decSwitch fe nextId ws = case ws of
   (tyW : cW : defW : rest) -> do
-    ty <- typeAt (geTypes (feMod fe)) tyW
+    ty <- geTypeAt (feMod fe) tyW
     (cabs, _) <- relAbs nextId cW
     (c, _) <- toValAbs fe ty cabs
     def <- blkName fe defW
@@ -2109,19 +2210,20 @@ decCases fe ty ws = reverse <$> go [] ws
 resolveAbsF :: FEnv -> Int -> Either String (LlvmType, LlvmConst)
 resolveAbsF fe absId
   | absId < nN = Left "bitcode: switch case is not a constant"
-  | absId < nN + length (geConsts (feMod fe)) =
-      atIx (geConsts (feMod fe)) (absId - nN) "module constant id"
-  | absId < nN + length (geConsts (feMod fe)) + length (feArgTys fe) =
+  | absId < nN + nC =
+      idxAt (geConsts (feMod fe)) "module constant id" (absId - nN)
+  | absId < nN + nC + nA =
       Left ("bitcode: switch case names a function argument: "
             ++ show absId)
-  | absId < nN + length (geConsts (feMod fe)) + length (feArgTys fe)
-             + length (feFConsts fe) =
-      atIx (feFConsts fe)
-           (absId - nN - length (geConsts (feMod fe)) - length (feArgTys fe))
-        "function constant id"
+  | absId < nN + nC + nA + nF =
+      idxAt (feFConsts fe)
+        "function constant id" (absId - nN - nC - nA)
   | otherwise = Left ("bitcode: switch case id out of range: " ++ show absId)
   where
-    nN = length (geNames (feMod fe))
+    nN = Map.size (geNames (feMod fe))
+    nC = Map.size (geConsts (feMod fe))
+    nA = Map.size (feArgTys fe)
+    nF = Map.size (feFConsts fe)
 
 -- ---------------------------------------------------------------------------
 -- * Body assembly
@@ -2158,8 +2260,8 @@ decFunction ge rf params blk = case blkItems blk of
     n <- declareCount d
     let (citems, others) = partitionConsts rest
     fconsts <- decFuncConsts ge (length params) citems
-    let nMod = length (geNames ge) + length (geConsts ge)
-        fe = FEnv ge fconsts (map fst params) nMod n Map.empty 0
+    let nMod = Map.size (geNames ge) + Map.size (geConsts ge)
+        fe = FEnv ge fconsts (indexMap (map fst params)) nMod n Map.empty 0
         recs = [ r | ItRec r <- others ]
     (insts, fe1) <- decInstSeq fe (funcBase fe) recs
     blks <- splitBlocks n (map fst insts)
@@ -2172,23 +2274,31 @@ decFunction ge rf params blk = case blkItems blk of
     declareCount d = case recNums d of
       [nW] -> checkCount "block count" nW
       _ -> Left "bitcode: bad DECLAREBLOCKS record"
+    -- Note [B7 constant-stack partition]: the pre-B7 code
+    -- partitioned after the recursive call (and re-prepended each
+    -- constants block), stacking a frame per function-block item on
+    -- hostile inputs; the tail-recursive walk keeps both outputs in
+    -- reverse and flips them once, in the same order.
     partitionConsts :: [Item] -> ([Item], [Item])
-    partitionConsts [] = ([], [])
-    partitionConsts (ItBlk b : rest)
-      | blkId b == blkConstants =
-          let (c, o) = partitionConsts rest in (blkItems b ++ c, o)
-      | otherwise =
-          let (c, o) = partitionConsts rest in (c, ItBlk b : o)
-    partitionConsts (ItRec r : rest) =
-      let (c, o) = partitionConsts rest in (c, ItRec r : o)
+    partitionConsts items0 = case go [] [] items0 of
+      (cRev, oRev) -> (reverse cRev, reverse oRev)
+      where
+        go :: [Item] -> [Item] -> [Item] -> ([Item], [Item])
+        go cRev oRev [] = (cRev, oRev)
+        go cRev oRev (ItBlk b : rest)
+          | blkId b == blkConstants =
+              go (reverse (blkItems b) ++ cRev) oRev rest
+          | otherwise = go cRev (ItBlk b : oRev) rest
+        go cRev oRev (ItRec r : rest) = go cRev (ItRec r : oRev) rest
 
 -- | Decode function-local constants over the module constants. The
 -- argument count positions the local region past the argument ids
 -- (mirroring the writer's rebased function-constant table).
-decFuncConsts :: GEnv -> Int -> [Item] -> Either String [(LlvmType, LlvmConst)]
+decFuncConsts :: GEnv -> Int -> [Item]
+              -> Either String (Map Int (LlvmType, LlvmConst))
 decFuncConsts ge nArgs citems = do
   let ce = CEnv (geTypes ge) (geNames ge) (geConsts ge) nArgs Map.empty 0
-  decConstItems ce Nothing citems
+  indexMap <$> decConstItems ce Nothing citems
 
 -- | Decode an instruction sequence, threading result ids (see
 -- Note [B3 bounded stack]: constant stack in the record count; the
@@ -2218,24 +2328,29 @@ decInstSeq fe0 next0 rs0 = do
 
 -- | Split instructions into blocks at terminators. Block names are
 -- generated (@entry@, @bb1@, ...): the writer never emits them.
+--
+-- Note [B7 block index counter]: the block index rides along as a
+-- counter instead of re-measuring @length done@ per terminator
+-- (quadratic in the block count); generated names are unchanged.
 splitBlocks :: Int -> [LlvmInst] -> Either String [LlvmBlock]
 splitBlocks n insts = do
-  blks <- go [] [] insts
+  blks <- go [] [] 0 insts
   if length blks == n
     then Right blks
     else Left "bitcode: DECLAREBLOCKS count mismatch"
   where
-    go :: [LlvmBlock] -> [LlvmInst] -> [LlvmInst] -> Either String [LlvmBlock]
-    go done cur []
+    go :: [LlvmBlock] -> [LlvmInst] -> Int -> [LlvmInst]
+       -> Either String [LlvmBlock]
+    go done cur _ []
       | not (null cur) =
           Left "bitcode: function body does not end with a terminator"
       | null done = Left "bitcode: function body without instructions"
       | otherwise = Right (reverse done)
-    go done cur (i : is)
+    go done cur k (i : is)
       | isTerminator i =
-          let name = blockLabel (length done)
-          in go (LlvmBlock name (reverse (i : cur)) : done) [] is
-      | otherwise = go done (i : cur) is
+          let name = blockLabel k
+          in go (LlvmBlock name (reverse (i : cur)) : done) [] (k + 1) is
+      | otherwise = go done (i : cur) k is
 
 -- | A terminator instruction.
 isTerminator :: LlvmInst -> Bool

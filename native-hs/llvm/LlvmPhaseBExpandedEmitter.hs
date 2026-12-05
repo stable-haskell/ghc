@@ -942,7 +942,16 @@ infoRow (a, b, c, d) = ConstStruct
 mkGhcModule :: String -> [GotEntry] -> [LlvmFunc] -> [LlvmGlobal]
             -> [LlvmFunc] -> LlvmModule
 mkGhcModule source entries extraFuncs extraGlobals decls =
-  let n = length entries
+  let -- Note [B7 single-pass assembly]: the entry functions, GOT
+      -- constants and info rows file in one left-to-right pass over
+      -- the entries (each reversed back once) instead of three
+      -- separate traversals spelling the same three lists.
+      (revFuncs, revGot, revInfo) =
+        foldl' fileEntry ([], [], []) entries
+      fileEntry (fs, gs, is) e =
+        (geFunc e : fs, ConstGlobalAddr (geName e) : gs, infoRow (geInfo e) : is)
+      funcs = reverse revFuncs
+      n = length funcs
       gotTy = TyArray (fromIntegral n) ptr
       gotGlobal = LlvmGlobal
         { globName = "__ghc_entry_got"
@@ -950,8 +959,7 @@ mkGhcModule source entries extraFuncs extraGlobals decls =
         , globVisibility = VDefault
         , globIsConst = True
         , globType = gotTy
-        , globInit = Just (ConstArray
-            [ ConstGlobalAddr (geName e) | e <- entries ])
+        , globInit = Just (ConstArray (reverse revGot))
         , globSection = Just "__DATA,__got"
         , globAlign = Just 8
         , globUnnamedAddr = UANone
@@ -964,8 +972,7 @@ mkGhcModule source entries extraFuncs extraGlobals decls =
         , globVisibility = VDefault
         , globIsConst = True
         , globType = infoTy
-        , globInit = Just (ConstArray [ infoRow (geInfo e)
-                                     | e <- entries ])
+        , globInit = Just (ConstArray (reverse revInfo))
         , globSection = Nothing
         , globAlign = Just 8
         , globUnnamedAddr = UANone
@@ -977,7 +984,7 @@ mkGhcModule source entries extraFuncs extraGlobals decls =
     , modSourceFile = source
     , modGlobals = [gotGlobal, infoGlobal, seedSlotGlobal] ++ extraGlobals
     , modAliases = []
-    , modFuncs = [geFunc e | e <- entries]
+    , modFuncs = funcs
         ++ extraFuncs
         ++ [printU64Func, printI64Func]
         ++ [putcharDecl, clockGettimeDecl, schedYieldDecl]

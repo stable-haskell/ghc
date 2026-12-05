@@ -190,13 +190,18 @@ atomicWriteFile final bs = do
 -- ---------------------------------------------------------------------------
 
 -- | Hook environment, captured once at install time.
+--
+-- Note [B7 direct set accumulation]: emitted module names file
+-- directly into a set (deduplicated and sorted on read) instead of
+-- an intermediate list rebuilt into a set at the end; the reported
+-- module list is unchanged.
 data HookEnv = HookEnv
   { heOutDir :: !FilePath
   , heThin :: !Bool
   , heDump :: !Bool
   , heLayout :: !String
   , heLogger :: !Logger
-  , heEmitted :: !(IORef [String])
+  , heEmitted :: !(IORef (Set.Set String))
   }
 
 -- | Query the pinned clang for the host data layout. The pinned GHC
@@ -274,7 +279,7 @@ bitcodeHook he dflags mbMod srtStream = do
       (initDUniqSupply 'L' 0) replay
   let bcPath = heOutDir he </> name <.> "bc"
   atomicWriteFile bcPath bs
-  atomicModifyIORef' (heEmitted he) (\ms -> (name : ms, ()))
+  atomicModifyIORef' (heEmitted he) (\ms -> (Set.insert name ms, ()))
   case heDump he of
     False -> return ()
     True -> do
@@ -389,7 +394,7 @@ main = do
   -- beside the sources or in shared build dirs.
   let scratch = outDir </> "ghc-tmp"
   layout <- clangDataLayout (optClangBin opts)
-  emitted <- newIORef []
+  emitted <- newIORef Set.empty
   compiled <- G.runGhc (Just (optLibdir opts)) $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
@@ -447,7 +452,7 @@ main = do
   unless (G.succeeded flag) $ do
     hPutStrLn stderr "llvm-bitcode-driver: compilation failed"
     exitWith (ExitFailure 1)
-  mods <- Set.toList . Set.fromList <$> readIORef emitted
+  mods <- Set.toList <$> readIORef emitted
   case mods of
     [] -> do
       hPutStrLn stderr "llvm-bitcode-driver: no modules emitted bitcode; refusing"

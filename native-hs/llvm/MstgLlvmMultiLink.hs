@@ -294,11 +294,26 @@ definedAliases :: LlvmModule -> Map String LlvmAlias
 definedAliases m =
   Map.fromList [(aliasName a, a) | a <- modAliases m]
 
+-- | Index a member's globals by name, once per sealing query.
+--
+-- Note [B7 indexed member globals]: sealing queries ('collectGot',
+-- 'checkTablesShape') used to run 'findGlobal' -- a full scan of the
+-- member's globals -- per table per member (quadratic in the member
+-- count times the global count across a link unit). Indexing once
+-- answers each table with one lookup. Duplicate internal names keep
+-- the first definition, exactly as the old linear scan did.
+globalByName :: LlvmModule -> Map String LlvmGlobal
+globalByName m = Map.fromListWith keepFirst
+  [(globName g, g) | g <- modGlobals m]
+  where
+    -- 'insertWith' hands the combine function the new value first,
+    -- so keeping the second argument keeps the first definition in
+    -- module order, exactly as the old linear scan did.
+    keepFirst _new old = old
+
 -- | Look up a global (defined or declared) by name.
-findGlobal :: String -> LlvmModule -> Maybe LlvmGlobal
-findGlobal name m = case filter ((== name) . globName) (modGlobals m) of
-  (g : _) -> Just g
-  [] -> Nothing
+findGlobal :: String -> Map String LlvmGlobal -> Maybe LlvmGlobal
+findGlobal = Map.lookup
 
 -- ---------------------------------------------------------------------------
 -- * Sealing
@@ -507,8 +522,12 @@ unifyGot :: Int -> [LinkMember] -> Either String [LinkMember]
 unifyGot entryIx members = case collectGot members of
   Nothing -> Right members
   Just (templateGot, templateInfo, gotElems, infoElems) ->
-    mapM (patchOne templateGot templateInfo) (zip [0 :: Int ..] members)
+    mapM (patchOne templateGot templateInfo)
+      (zip3 [0 :: Int ..] members gmaps)
     where
+      -- One global index per member, shared by the shape check (see
+      -- Note [B7 indexed member globals]).
+      gmaps = map (globalByName . lmModule) members
       n = length gotElems
       reindexedInfo = zipWith reindexInfoRow [0 :: Int ..] infoElems
       entryGot = templateGot
@@ -527,19 +546,18 @@ unifyGot entryIx members = case collectGot members of
               , arity
               ]
       reindexInfoRow _ other = other
-      patchOne templateGot_ templateInfo_ (ix, member)
+      patchOne templateGot_ templateInfo_ (ix, member, gm)
         | ix == entryIx = Right member
             { lmModule = replaceGot (lmModule member) entryGot entryInfo }
         | otherwise = do
-            checkTablesShape (lmName member) templateGot_ templateInfo_
-              (lmModule member)
+            checkTablesShape (lmName member) templateGot_ templateInfo_ gm
             Right member
               { lmModule = externGot (lmModule member) n }
       -- See Note [Link-Unit Shape Agreement]: both tables, parallel
       -- rows, and template row types, or a loud refusal.
-      checkTablesShape user templateGot_ templateInfo_ m = do
-        gotRows <- tableRows m gotEntryGlobal
-        infoRows <- tableRows m gotInfoGlobal
+      checkTablesShape user templateGot_ templateInfo_ gm = do
+        gotRows <- tableRows gm gotEntryGlobal
+        infoRows <- tableRows gm gotInfoGlobal
         case (gotRows, infoRows) of
           (Just (gotTy, gotEs), Just (infoTy, infoEs)) -> do
             if arrayElem gotTy /= arrayElem (globType templateGot_)
@@ -562,7 +580,7 @@ unifyGot entryIx members = case collectGot members of
       -- Defined (initializer-bearing) table rows, or 'Nothing' for a
       -- missing table or a bare external declaration (which
       -- contributes no rows).
-      tableRows m table = case findGlobal table m of
+      tableRows gm table = case findGlobal table gm of
         Just g -> case globInit g of
           Just (ConstArray elems) -> Right (Just (globType g, elems))
           Just other ->
@@ -583,22 +601,25 @@ collectGot members = case templates of
   (templateGot, templateInfo) : _ ->
     Just (templateGot, templateInfo, gotElems, infoElems)
   where
+    -- One global index per member, shared by all three queries (see
+    -- Note [B7 indexed member globals]).
+    gmaps = map (globalByName . lmModule) members
     templates =
       [ (got, info)
-      | member <- members
-      , Just got <- [findGlobal gotEntryGlobal (lmModule member)]
-      , Just info <- [findGlobal gotInfoGlobal (lmModule member)]
+      | gm <- gmaps
+      , Just got <- [findGlobal gotEntryGlobal gm]
+      , Just info <- [findGlobal gotInfoGlobal gm]
       , Just _ <- [globInit got]
       , Just _ <- [globInit info]
       ]
-    gotElems = concatMap gotElemsOf members
-    infoElems = concatMap infoElemsOf members
-    gotElemsOf member = case findGlobal gotEntryGlobal (lmModule member) of
+    gotElems = concatMap gotElemsOf gmaps
+    infoElems = concatMap infoElemsOf gmaps
+    gotElemsOf gm = case findGlobal gotEntryGlobal gm of
       Just g -> case globInit g of
         Just (ConstArray elems) -> elems
         _ -> []
       Nothing -> []
-    infoElemsOf member = case findGlobal gotInfoGlobal (lmModule member) of
+    infoElemsOf gm = case findGlobal gotInfoGlobal gm of
       Just g -> case globInit g of
         Just (ConstArray elems) -> elems
         _ -> []
@@ -651,10 +672,22 @@ promoteCrossModule members =
           ++ Map.keys (definedGlobals (lmModule member))
       ]
     singleOwner name = Map.findWithDefault 0 name defCounts == 1
+    -- Note [B7 indexed cross-module references]: every member's
+    -- reference set files once into an owner map (member indices per
+    -- name) instead of re-scanning all members' reference sets for
+    -- every promoted definition. The old @any@ scan walked every
+    -- member's whole set per candidate (quadratic in the member
+    -- count times the reference-set size); the map answers each
+    -- candidate with one lookup, naming the same elsewhere-users.
+    refOwners :: Map String (Set Int)
+    refOwners = Map.fromListWith Set.union
+      [ (name, Set.singleton ix)
+      | (ix, refs) <- zip [0 :: Int ..] refsByMember
+      , name <- Set.toList refs
+      ]
     referencedElsewhere ix name =
       singleOwner name
-        && any (\(jx, refs) -> jx /= ix && Set.member name refs)
-          (zip [0 :: Int ..] refsByMember)
+        && maybe False (any (/= ix)) (Map.lookup name refOwners)
     promote ix member = member
       { lmModule = (lmModule member)
           { modFuncs = map (promoteFunc ix) (modFuncs (lmModule member))

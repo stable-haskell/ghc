@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- | Hard automated LLVM IR-quality gate ('auditModuleQuality').
 --
 -- Inspects an 'LlvmModule' (and, via the external proof in
@@ -76,6 +77,19 @@ exemptNames = AuditExemptions . Set.fromList
 -- * Queries
 -- ---------------------------------------------------------------------------
 
+-- | Whether one direct call agrees with its target's prototype and
+-- convention. Calls to undeclared symbols agree: the gate only
+-- demands agreement with known targets. Shared by
+-- 'prototypeAgreement' and 'moduleQualityMetrics' so the metric and
+-- the gate verdict can never disagree on a site.
+callAgrees :: Map String LlvmFunc -> CallConv -> LlvmType -> String -> Bool
+callAgrees fnMap cc ty name = case Map.lookup name fnMap of
+  Just target -> cc == funCallConv target
+    && ty == TyFun (funRetType target)
+                   (map fst (funParams target))
+                   False
+  Nothing -> True
+
 -- | @(agreeing, total)@ direct-call sites: how many 'ICall's with a
 -- 'ValGlobal' callee match their target's prototype and convention.
 --
@@ -92,33 +106,38 @@ prototypeAgreement m = foldl' count (0, 0) sites
       , ICall _ cc ty (ValGlobal name) _ _ <- blockInsts blk
       ]
     count (agree, total) (cc, ty, name)
-      | checkCall cc ty name = (agree + 1, total + 1)
+      | callAgrees fns cc ty name = (agree + 1, total + 1)
       | otherwise = (agree, total + 1)
-    checkCall cc ty name = case Map.lookup name fns of
-      Just target -> cc == funCallConv target
-        && ty == TyFun (funRetType target)
-                       (map fst (funParams target))
-                       False
-      Nothing -> True
+
+-- | Spurious casts in one function (exempt functions count zero).
+-- Shared by 'spuriousCastCount' and 'moduleQualityMetrics' so the
+-- metric and the gate verdict can never disagree on a function.
+funcSpuriousCasts :: Set String -> Map String () -> LlvmFunc -> Int
+funcSpuriousCasts exempt fnNames f
+  | Set.member (funName f) exempt = 0
+  | Just blocks <- funBody f =
+      let (atys, itys) = funcTypeEnv fnNames f
+      in foldl' (\n blk -> foldl' (\m i -> m + countInst atys itys i)
+                                  n (blockInsts blk)) 0 blocks
+  | otherwise = 0
 
 -- | Count of spurious pointer\/integer laundering casts, honouring
 -- exemptions (function bodies named in the set are skipped).
+--
+-- Note [B7 fused counting]: strict left folds count each function
+-- and global with no intermediate lists (see 'funcSpuriousCasts').
+-- The old nested @sum@ comprehensions allocated a list per block
+-- plus one per module; the counts are unchanged.
 spuriousCastCount :: AuditExemptions -> LlvmModule -> Int
 spuriousCastCount ex m =
-  sum [countFunc f | f <- modFuncs m, not (isExemptFunc f)] +
-  sum [countConstInit g | g <- modGlobals m]
+  foldl' (\n f -> n + funcSpuriousCasts (exemptSet ex) fnNames f)
+    0 (modFuncs m)
+    + foldl' countOneConst 0 (modGlobals m)
   where
-    isExemptFunc f = Set.member (funName f) (exemptSet ex)
     fnNames = Map.fromList [(funName g, ()) | g <- modFuncs m]
-    countFunc f = case funBody f of
-      Just blocks ->
-        let (atys, itys) = funcTypeEnv fnNames f
-        in sum [countInst atys itys i
-               | blk <- blocks, i <- blockInsts blk]
-      Nothing -> 0
-    countConstInit g = case globInit g of
-      Just c -> countConst c
-      Nothing -> 0
+    countOneConst n g = case globInit g of
+      Just c -> n + countConst c
+      Nothing -> n
 
 -- ---------------------------------------------------------------------------
 -- * Quality metrics
@@ -146,21 +165,43 @@ data ModuleQualityMetrics = ModuleQualityMetrics
 
 -- | Measure a module. Shares the gate's own queries, so a metric and
 -- the corresponding gate verdict can never disagree.
+--
+-- Note [B7 fused metrics]: one strict left fold over the functions
+-- measures every count. The old code traversed the function list
+-- once per record field plus full extra traversals inside
+-- 'spuriousCastCount' and 'prototypeAgreement'; each leg reuses the
+-- gate's own per-function queries ('funcSpuriousCasts',
+-- 'callAgrees'), so values agree exactly.
 moduleQualityMetrics :: AuditExemptions -> LlvmModule
                      -> ModuleQualityMetrics
-moduleQualityMetrics ex m = ModuleQualityMetrics
-  { mqmFuncs = length (modFuncs m)
-  , mqmDefined = length [f | f <- modFuncs m, funBody f /= Nothing]
-  , mqmBlocks = sum [length blocks | f <- modFuncs m, Just blocks <- [funBody f]]
-  , mqmInsts = sum [ length (blockInsts blk)
-                   | f <- modFuncs m, Just blocks <- [funBody f]
-                   , blk <- blocks ]
-  , mqmSpuriousCasts = spuriousCastCount ex m
-  , mqmProtoAgree = agree
-  , mqmProtoTotal = total
-  }
+moduleQualityMetrics ex m = finalize (foldl' step (0, 0, 0, 0, 0, 0, 0) fns)
   where
-    (agree, total) = prototypeAgreement m
+    fns = modFuncs m
+    fnMap = Map.fromList [(funName f, f) | f <- fns]
+    fnNames = Map.fromList [(funName g, ()) | g <- fns]
+    exempt = exemptSet ex
+    finalize (nf, nd, nb, ni, nc, ag, to) =
+      ModuleQualityMetrics nf nd nb ni nc ag to
+    step (!nf, !nd, !nb, !ni, !nc, !ag, !to) f =
+      ( nf + 1, nd + defined1, nb + nBlocks, ni + nInsts
+      , nc + funcSpuriousCasts exempt fnNames f, ag + sAgree, to + sTotal
+      )
+      where
+        body = funBody f
+        defined1 = case body of
+          Just _ -> 1
+          Nothing -> 0
+        blocks = case body of
+          Just bs -> bs
+          Nothing -> []
+        nBlocks = length blocks
+        nInsts = foldl' (\n blk -> n + length (blockInsts blk)) 0 blocks
+        (sAgree, sTotal) = foldl' overBlock (0, 0) blocks
+        overBlock (!a, !t) blk = foldl' overInst (a, t) (blockInsts blk)
+        overInst (!a, !t) inst = case inst of
+          ICall _ cc ty (ValGlobal name) _ _ ->
+            (if callAgrees fnMap cc ty name then a + 1 else a, t + 1)
+          _ -> (a, t)
 
 -- ---------------------------------------------------------------------------
 -- * Internal counters
@@ -181,9 +222,13 @@ funcTypeEnv funcNames f = (args, insts)
     -- the way out of the recursion (inserting into both the threaded
     -- environment and a fresh result). Threading one map is the same
     -- left-to-right accumulation in a single pass.
+    --
+    -- Note [B7 strict environment]: the accumulator and the index
+    -- are forced at every step, so a long function cannot stack
+    -- suspended 'Map.insert' and @(k + 1)@ thunks behind the walk.
     go :: Map Int LlvmType -> Int -> [LlvmInst] -> Map Int LlvmType
-    go env _ [] = env
-    go env k (i : is) =
+    go !env !_ [] = env
+    go !env !k (i : is) =
       let r (ValArg n) = Map.lookup n args
           r (ValTmp j) = Map.lookup j env
           r (ValConst c) = constTypeOf c

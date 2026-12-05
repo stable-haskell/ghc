@@ -380,15 +380,23 @@ data FuncEnv = FuncEnv
   }
 
 -- | Register a type, returning its id and the updated list.
+--
+-- Note [B7 linear type numbering]: the accumulator holds types in
+-- reverse first-use order (constant-time cons) and 'collectTypes'
+-- reverses it back exactly once. The old @order ++ [t]@ snoc copied
+-- the whole list per new type (quadratic in the type count) and the
+-- old @length order@ id walked it again; the id is now 'Map.size',
+-- which is constant-time and agrees with the dense numbering.
 internType :: LlvmType -> [LlvmType] -> Map LlvmType Int -> (Int, [LlvmType], Map LlvmType Int)
-internType t order tab = case Map.lookup t tab of
-  Just i  -> (i, order, tab)
-  Nothing -> let i = length order in (i, order ++ [t], Map.insert t i tab)
+internType t revOrder tab = case Map.lookup t tab of
+  Just i  -> (i, revOrder, tab)
+  Nothing -> let i = Map.size tab in (i, t : revOrder, Map.insert t i tab)
 
 -- | Collect every type reachable from the module, in deterministic
 -- first-use order.
 collectTypes :: LlvmModule -> ([LlvmType], Map LlvmType Int)
-collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
+collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.empty)))
+                 in (reverse revOrder, tab)
   where
     add t (order, tab) =
       let (_, o, tb) = internType t order tab in (o, tb)
@@ -548,8 +556,16 @@ funcType :: LlvmFunc -> LlvmType
 funcType f = TyFun (funRetType f) (map fst (funParams f)) False
 
 -- | Collect attribute groups and lists in deterministic first-use order.
+--
+-- Note [B7 linear attribute collection]: group and list accumulators
+-- hold entries in reverse first-use order (constant-time cons) and
+-- are reversed back exactly once at the end. The old @gs ++ [..]@
+-- and @ls ++ [..]@ snocs copied the whole accumulator per new group
+-- or list (quadratic in the group\/list count); ids are assigned at
+-- creation from 'Map.size', so the reversed-back order keeps the
+-- exact 1-based first-use ids.
 collectAttrs :: LlvmModule -> ([(Int, [Word64])], [[Int]])
-collectAttrs m = (gls, lls)
+collectAttrs m = (reverse gs1, reverse ls1)
   where
     addGroup idx attrs (gs, gm) =
       let enc = concatMap encAttr (sortAttrs attrs)
@@ -557,12 +573,12 @@ collectAttrs m = (gls, lls)
            Just _  -> ((gs, gm), enc)
            Nothing ->
              let gid = Map.size gm + 1
-             in ((gs ++ [(idx, enc)], Map.insert (idx, enc) gid gm), enc)
+             in (((idx, enc) : gs, Map.insert (idx, enc) gid gm), enc)
     sortAttrs = sortBy (comparing encAttr)
     addList gids (ls, lm) = case Map.lookup gids lm of
       Just _  -> (ls, lm)
       Nothing -> let lid = Map.size lm + 1
-                 in (ls ++ [gids], Map.insert gids lid lm)
+                 in (gids : ls, Map.insert gids lid lm)
     encOf = concatMap encAttr . sortAttrs
     addSets sets (gs, gm) =
       foldl' (\(a, b) (idx, as) -> fst (addGroup idx as (a, b))) (gs, gm) sets
@@ -596,8 +612,6 @@ collectAttrs m = (gls, lls)
           in (gs', gm', ls', lm')
     (gs0, gm0, ls0, lm0) = foldl' go ([], Map.empty, [], Map.empty) (modGlobals m)
     (gs1, _gm1, ls1, _lm1) = foldl' goFunc (gs0, gm0, ls0, lm0) (modFuncs m)
-    gls = gs1
-    lls = ls1
 
 -- | Look up an attribute-list id (0 when the group list is empty or all
 -- attribute sets are empty).
@@ -614,6 +628,13 @@ listId lm gm sets =
 -- | Build the string table: global\/function\/alias names in emission
 -- order, each followed by its (possibly empty) partition string.
 -- Empty strings take zero bytes at the current offset (matches LLVM).
+--
+-- Note [B7 linear string table]: the byte-chunk accumulator holds
+-- chunks in reverse emission order (constant-time cons) and is
+-- reversed back exactly once before concatenation. The old
+-- @acc ++ [bs]@ snoc copied the whole chunk list per new name
+-- (quadratic in the name count); offsets are assigned incrementally
+-- during the walk, so the reversed-back order keeps the exact table.
 buildStrtab :: LlvmModule -> (Map String Int, Int, ByteString)
 buildStrtab m = (tab, size, bytes)
   where
@@ -622,13 +643,13 @@ buildStrtab m = (tab, size, bytes)
     names = concatMap (\g -> [globName g, ""]) (modGlobals m)
          ++ concatMap (\f -> [funName f, ""]) (modFuncs m)
          ++ concatMap (\a -> [aliasName a, ""]) (modAliases m)
-    (tab, size, bss) = foldl' add (Map.empty, 0, []) names
-    add (t, off, acc) s = case Map.lookup s t of
-      Just _  -> (t, off, acc)
+    (tab, size, revBss) = foldl' add (Map.empty, 0, []) names
+    add (t, off, racc) s = case Map.lookup s t of
+      Just _  -> (t, off, racc)
       Nothing ->
         let bs = strBytes s
-        in (Map.insert s off t, off + BS.length bs, acc ++ [bs])
-    bytes = BS.concat bss
+        in (Map.insert s off t, off + BS.length bs, bs : racc)
+    bytes = BS.concat (reverse revBss)
 
 -- | String bytes (ASCII\/UTF-8 raw bytes; the reader indexes by byte).
 strBytes :: String -> ByteString
@@ -691,10 +712,19 @@ descendType t (_ : _) = werr ("cannot index into type: " ++ show t)
 -- | Number module-level constants: post-order walk from global
 -- initializers and prefix data, deduplicated on @(type, const)@ pairs.
 -- 'ConstGlobalAddr' resolves to a global id and consumes no constant id.
+--
+-- Note [B7 linear constant numbering]: the order accumulator holds
+-- entries in reverse numbering order (constant-time cons) and is
+-- reversed back exactly once. The old @order' ++ [(actual, c)]@ snoc
+-- copied the whole order per new constant (quadratic in the constant
+-- count) and the old @length order'@ id walked it again; the id is
+-- now 'Map.size', which agrees with the dense numbering.
 numberModConsts
   :: LlvmModule -> Map String Int
   -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
-numberModConsts m names = foldl' goRoot (Map.empty, []) roots
+numberModConsts m names =
+  let (tab, revOrder) = foldl' goRoot (Map.empty, []) roots
+  in (tab, reverse revOrder)
   where
     roots = [ (globType g, c) | g <- modGlobals m, Just c <- [globInit g] ]
          ++ [ (t, c) | f <- modFuncs m, Just (t, c) <- [funPrefixData f] ]
@@ -714,11 +744,11 @@ numberModConsts m names = foldl' goRoot (Map.empty, []) roots
                   Just _  -> acc
                   Nothing ->
                     -- Post-order: children first (matches llvm-as), then self.
-                    let (tab', order') =
+                    let (tab', revOrder') =
                           foldr (uncurry go2)
                                 (tab, order) (children actual c)
-                        i = length order'
-                    in (Map.insert (actual, c) i tab', order' ++ [(actual, c)])
+                        i = Map.size tab'
+                    in (Map.insert (actual, c) i tab', (actual, c) : revOrder')
     go2 :: LlvmType -> LlvmConst
         -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
         -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
@@ -933,9 +963,17 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     -- are reused by id). Instruction ids must start after ALL function
     -- constants, whose count is only known once the walk finishes, so
     -- the provisional ids are rebased below.
-    (_, _, ids0, tys, ctab0, clist) =
+    --
+    -- Note [B7 linear function constants]: the constant-order
+    -- accumulator holds entries in reverse numbering order
+    -- (constant-time cons) and is reversed back exactly once (see
+    -- 'goC'). The old @l' ++ [(actual, c)]@ snoc copied the whole
+    -- order per new constant (quadratic in the function-constant
+    -- count) and the old @length l'@ id walked it again.
+    (_, _, ids0, tys, ctab0, revClist) =
       foldl' goBlock (0, 0, Map.empty, Map.empty,
                       Map.empty, []) blocks
+    clist = reverse revClist
     baseArgs = base + length argTys
     ctab = Map.map (baseArgs +) ctab0
     ids = Map.map (baseArgs + length clist +) ids0
@@ -965,7 +1003,10 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
                     else case Map.lookup (actual, c) m of
                       Just _  -> acc
                       Nothing ->
-                        -- Post-order: children first, then self.
+                        -- Post-order: children first, then self (see
+                        -- Note [B7 linear function constants]: @l@ is
+                        -- reverse-numbering order, @m@ assigns the
+                        -- dense ids, so @Map.size m'@ is the next id).
                         let (m', l') = foldl' (\(a, b) (t, x) ->
                                                  let (a', b') = goC2 t x (a, b)
                                                  in (a', b'))
@@ -973,8 +1014,8 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
                             -- Provisional 0-based id; rebased past the
                             -- arguments (and, for results, past all
                             -- function constants) after the walk.
-                            i = length l'
-                        in (Map.insert (actual, c) i m', l' ++ [(actual, c)])
+                            i = Map.size m'
+                        in (Map.insert (actual, c) i m', (actual, c) : l')
         goC2 ty c acc = goC ty c acc
     -- (type, const) for every 'ValConst' operand.
     valConstOperands :: LlvmInst -> [(LlvmType, LlvmConst)]
@@ -1548,7 +1589,19 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
             werr ("terminator in the middle of block: " ++ blockName blk)
         | otherwise -> ()
     -- Pass 2: phi placement and entries.
+    --
+    -- Note [B7 linear phi check]: predecessor lists are filed once
+    -- into 'predMap' (each block files itself under each of its
+    -- successors) instead of re-scanning every successor list for
+    -- every @phi@ block. The old @[blockName b | b <- blocks, ...]@
+    -- comprehension re-ran 'succs' (and its @elem@ walk) per @phi@,
+    -- quadratic in the block count; the map holds the same
+    -- predecessor sets (order is irrelevant: only lengths and
+    -- membership are checked).
     pass2 = foldl' (\() b -> validatePhis b) () blocks
+    predMap = foldl' filePred Map.empty blocks
+    filePred m b =
+      foldl' (\m' s -> Map.insertWith (++) s [blockName b] m') m (succs b)
     validatePhis blk =
       let is = blockInsts blk
           (phis, rest) = span isPhi is
@@ -1559,7 +1612,7 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
     isPhi _          = False
     checkPhi blk (IPhi _ pairs) =
       let blkName = blockName blk
-          preds = [ blockName b | b <- blocks, blkName `elem` succs b ]
+          preds = Map.findWithDefault [] blkName predMap
           got = map snd pairs
           dup = length got /= Map.size (Map.fromList (zip got (repeat () :: [()])) )
       in if length got /= length preds || any (`notElem` preds) got || dup
