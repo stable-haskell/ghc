@@ -74,99 +74,117 @@ public final class OffAddr64Family implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_long, CD_long);
   private static final MethodTypeDesc MT_WRITE64 =
       MethodTypeDesc.of(CD_void, CD_long, CD_long);
-  private static final MethodTypeDesc MT_READ64_AT =
-      MethodTypeDesc.of(CD_long, CD_long);
-  private static final MethodTypeDesc MT_WRITE64_AT =
-      MethodTypeDesc.of(CD_void, CD_long, CD_long);
+  // B3 descriptor dedup (see Note [B3 Mem Families Perf] in {@code
+  // OffAddrFamily}): the byte-offset rows name the same element
+  // descriptors above instead of carrying identical duplicates; every
+  // 64-bit lane in this profile shares the same 8-byte cell shape.
+
+  /**
+   * B3 cold arity-refusal builder shared by all offaddr64 lanes (see Note
+   * [B3 Mem Families Perf] in {@code OffAddrFamily}). The {@code checked}
+   * guard keeps only the length tests plus the throw on the hot path; the
+   * message concat and the {@code IllegalArgumentException} construction
+   * live here so every hot entry stays well under the 325 B C2 inline
+   * budget. Previously a short slot array surfaced as the JVM's own
+   * bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "offaddr64 " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // B3 fused shapes (see Note [B3 Mem Families Perf] in {@code
+  // OffAddrFamily}): the 30 rows below collapse to 4 shared checked
+  // instances. Element reads and indexes (F-P1 same load) share one
+  // instance, as do the byte-offset read/index twins; all five 64-bit
+  // lanes share the element shapes. Emission is byte-identical to the
+  // pre-slice per-row lambdas.
+  /** Element 64-bit load (helper scales the element index x8). */
+  private static final Primops.Emitter READ_ELEM = checked("read:elem64", 2, 1, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokevirtual(CD_ADDR, "readInt64Off", MT_READ64);
+    cb.lstore(r[0]);
+  });
+
+  /** Element 64-bit store (all 64 bits at token + index*8). */
+  private static final Primops.Emitter WRITE_ELEM = checked("write:elem64", 3, 0, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.lload(a[2]);
+    cb.invokevirtual(CD_ADDR, "writeInt64Off", MT_WRITE64);
+  });
+
+  /** Byte-offset 64-bit load (raw byte offset, unaligned-tolerant LE). */
+  private static final Primops.Emitter READ_AT = checked("read:at64", 2, 1, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_READ64);
+    cb.lstore(r[0]);
+  });
+
+  /** Byte-offset 64-bit store (all 64 bits at token + offset). */
+  private static final Primops.Emitter WRITE_AT = checked("write:at64", 3, 0, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.lload(a[2]);
+    cb.invokevirtual(CD_ADDR, "writeInt64OffAt", MT_WRITE64);
+  });
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    // Element read: Addr# -> Int# -> State# s -> (# State# s, <64-bit lane> #)
-    // (3, 2); helper scales the element index x8. Full 64 bits preserved.
-    Primops.Emitter elemRead = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt64Off", MT_READ64);
-      cb.lstore(r[0]);
-    };
-    // Element write: Addr# -> Int# -> <64-bit lane> -> State# s -> State# s
-    // (4, 1); stores all 64 bits at token + index*8.
-    Primops.Emitter elemWrite = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt64Off", MT_WRITE64);
-    };
-    // Element index: Addr# -> Int# -> <64-bit lane> (2, 1); F-P1 same load.
-    Primops.Emitter elemIndex = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt64Off", MT_READ64);
-      cb.lstore(r[0]);
-    };
-    // Byte-offset read: Addr# -> Int# -> State# s -> (# State# s, <lane> #)
-    // (3, 2); raw byte offset, unaligned-tolerant 8-byte LE access.
-    Primops.Emitter atRead = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_READ64_AT);
-      cb.lstore(r[0]);
-    };
-    // Byte-offset write (4, 1); stores all 64 bits at token + offset.
-    Primops.Emitter atWrite = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt64OffAt", MT_WRITE64_AT);
-    };
-    // Byte-offset index (2, 1); F-P1 same load as the read sibling.
-    Primops.Emitter atIndex = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_READ64_AT);
-      cb.lstore(r[0]);
-    };
     // Element group: Int, Word, Int64, Word64, Double (64-bit cells).
-    out.put("readIntOffAddr#", elemRead);
-    out.put("writeIntOffAddr#", elemWrite);
-    out.put("indexIntOffAddr#", elemIndex);
-    out.put("readWordOffAddr#", elemRead);
-    out.put("writeWordOffAddr#", elemWrite);
-    out.put("indexWordOffAddr#", elemIndex);
-    out.put("readInt64OffAddr#", elemRead);
-    out.put("writeInt64OffAddr#", elemWrite);
-    out.put("indexInt64OffAddr#", elemIndex);
-    out.put("readWord64OffAddr#", elemRead);
-    out.put("writeWord64OffAddr#", elemWrite);
-    out.put("indexWord64OffAddr#", elemIndex);
+    out.put("readIntOffAddr#", READ_ELEM);
+    out.put("writeIntOffAddr#", WRITE_ELEM);
+    out.put("indexIntOffAddr#", READ_ELEM);
+    out.put("readWordOffAddr#", READ_ELEM);
+    out.put("writeWordOffAddr#", WRITE_ELEM);
+    out.put("indexWordOffAddr#", READ_ELEM);
+    out.put("readInt64OffAddr#", READ_ELEM);
+    out.put("writeInt64OffAddr#", WRITE_ELEM);
+    out.put("indexInt64OffAddr#", READ_ELEM);
+    out.put("readWord64OffAddr#", READ_ELEM);
+    out.put("writeWord64OffAddr#", WRITE_ELEM);
+    out.put("indexWord64OffAddr#", READ_ELEM);
     // Double: raw-bits identity (DOUBLE rides the long lane; no conversion).
-    out.put("readDoubleOffAddr#", elemRead);
-    out.put("writeDoubleOffAddr#", elemWrite);
-    out.put("indexDoubleOffAddr#", elemIndex);
+    out.put("readDoubleOffAddr#", READ_ELEM);
+    out.put("writeDoubleOffAddr#", WRITE_ELEM);
+    out.put("indexDoubleOffAddr#", READ_ELEM);
     // Word8As group: byte-offset AsInt, AsWord, AsInt64, AsWord64, AsDouble.
-    out.put("readWord8OffAddrAsInt#", atRead);
-    out.put("writeWord8OffAddrAsInt#", atWrite);
-    out.put("indexWord8OffAddrAsInt#", atIndex);
-    out.put("readWord8OffAddrAsWord#", atRead);
-    out.put("writeWord8OffAddrAsWord#", atWrite);
-    out.put("indexWord8OffAddrAsWord#", atIndex);
-    out.put("readWord8OffAddrAsInt64#", atRead);
-    out.put("writeWord8OffAddrAsInt64#", atWrite);
-    out.put("indexWord8OffAddrAsInt64#", atIndex);
-    out.put("readWord8OffAddrAsWord64#", atRead);
-    out.put("writeWord8OffAddrAsWord64#", atWrite);
-    out.put("indexWord8OffAddrAsWord64#", atIndex);
-    out.put("readWord8OffAddrAsDouble#", atRead);
-    out.put("writeWord8OffAddrAsDouble#", atWrite);
-    out.put("indexWord8OffAddrAsDouble#", atIndex);
+    out.put("readWord8OffAddrAsInt#", READ_AT);
+    out.put("writeWord8OffAddrAsInt#", WRITE_AT);
+    out.put("indexWord8OffAddrAsInt#", READ_AT);
+    out.put("readWord8OffAddrAsWord#", READ_AT);
+    out.put("writeWord8OffAddrAsWord#", WRITE_AT);
+    out.put("indexWord8OffAddrAsWord#", READ_AT);
+    out.put("readWord8OffAddrAsInt64#", READ_AT);
+    out.put("writeWord8OffAddrAsInt64#", WRITE_AT);
+    out.put("indexWord8OffAddrAsInt64#", READ_AT);
+    out.put("readWord8OffAddrAsWord64#", READ_AT);
+    out.put("writeWord8OffAddrAsWord64#", WRITE_AT);
+    out.put("indexWord8OffAddrAsWord64#", READ_AT);
+    out.put("readWord8OffAddrAsDouble#", READ_AT);
+    out.put("writeWord8OffAddrAsDouble#", WRITE_AT);
+    out.put("indexWord8OffAddrAsDouble#", READ_AT);
     return Map.copyOf(out);
   }
 

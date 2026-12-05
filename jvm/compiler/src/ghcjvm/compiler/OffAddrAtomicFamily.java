@@ -67,86 +67,98 @@ public final class OffAddrAtomicFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_CAS =
       MethodTypeDesc.of(CD_long, CD_long, CD_long);
 
+  /**
+   * B3 cold arity-refusal builder shared by all offaddratomic lanes (see
+   * Note [B3 Mem Families Perf] in {@code OffAddrFamily}). The {@code
+   * checked} guard keeps only the length tests plus the throw on the hot
+   * path; the message concat and the {@code IllegalArgumentException}
+   * construction live here so every hot entry stays well under the 325 B
+   * C2 inline budget. Previously a short slot array surfaced as the
+   * JVM's own bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "offaddratomic " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // B3 fused RMW rows (see Note [B3 Mem Families Perf] in {@code
+  // OffAddrFamily}): the exchange/fetch lanes share one read-modify-write
+  // shape apart from the RTS entry name, so they are enumerated in the
+  // table below and lowered by the single shared helper. Emission is
+  // byte-identical to the pre-slice per-row lambdas.
+  /** B3 RMW row table: {primop, Addr word-atomic entry}. */
+  private static final String[][] RMW_ROWS = {
+    {"atomicExchangeWordAddr#", "exchangeWord"},
+    {"fetchAddWordAddr#", "fetchAddWord"},
+    {"fetchSubWordAddr#", "fetchSubWord"},
+    {"fetchAndWordAddr#", "fetchAndWord"},
+    {"fetchOrWordAddr#", "fetchOrWord"},
+    {"fetchXorWordAddr#", "fetchXorWord"},
+  };
+
+  /**
+   * Shared (address, word) read-modify-write lowering: checked address
+   * lane plus word lane, one {@code invokevirtual}, prior word on the
+   * word lane. B3 table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter rmwEmitter(String method) {
+    return checked("rmw:" + method, 2, 1, (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.invokevirtual(CD_ADDR, method, MT_RMW);
+      cb.lstore(r[0]);
+    });
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // atomicReadWordAddr#: Addr# -> State# s -> (# State# s, Word# #)
     // (2, 2); volatile 64-bit load at the address lane.
-    out.put("atomicReadWordAddr#", (cb, a, r) -> {
+    out.put("atomicReadWordAddr#", checked("read:atomic", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.invokevirtual(CD_ADDR, "atomicReadWord", MT_READ);
       cb.lstore(r[0]);
-    });
+    }));
     // atomicWriteWordAddr#: Addr# -> Word# -> State# s -> State# s
     // (3, 1); volatile 64-bit store at the address lane.
-    out.put("atomicWriteWordAddr#", (cb, a, r) -> {
+    out.put("atomicWriteWordAddr#", checked("write:atomic", 2, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
       cb.invokevirtual(CD_ADDR, "atomicWriteWord", MT_WRITE);
-    });
+    }));
     // atomicCasWordAddr#: Addr# -> Word# -> Word# -> State# s ->
     // (# State# s, Word# #) (4, 2); single-witness CAS, returns the
     // observed prior word. Operand order is expect then update.
-    out.put("atomicCasWordAddr#", (cb, a, r) -> {
+    out.put("atomicCasWordAddr#", checked("cas:atomic", 3, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
       cb.lload(a[2]);
       cb.invokevirtual(CD_ADDR, "casWord", MT_CAS);
       cb.lstore(r[0]);
-    });
-    // atomicExchangeWordAddr#: Addr# -> Word# -> State# s ->
-    // (# State# s, Word# #) (3, 2); swap, returns the prior word.
-    out.put("atomicExchangeWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "exchangeWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
-    // fetchAddWordAddr#: (3, 2); add, returns prior word (wraps mod 2^64).
-    out.put("fetchAddWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "fetchAddWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
-    // fetchSubWordAddr#: (3, 2); subtract, returns prior word (wraps).
-    out.put("fetchSubWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "fetchSubWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
-    // fetchAndWordAddr#: (3, 2); bitwise AND, returns the prior word.
-    out.put("fetchAndWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "fetchAndWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
-    // fetchOrWordAddr#: (3, 2); bitwise OR, returns the prior word.
-    out.put("fetchOrWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "fetchOrWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
-    // fetchXorWordAddr#: (3, 2); bitwise XOR, returns the prior word.
-    out.put("fetchXorWordAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "fetchXorWord", MT_RMW);
-      cb.lstore(r[0]);
-    });
+    }));
+    // B3: the exchange/fetch lanes share one RMW shape (see RMW_ROWS).
+    for (String[] row : RMW_ROWS) {
+      out.put(row[0], rmwEmitter(row[1]));
+    }
     return Map.copyOf(out);
   }
 

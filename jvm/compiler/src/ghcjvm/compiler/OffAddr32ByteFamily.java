@@ -67,137 +67,116 @@ public final class OffAddr32ByteFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_WRITE_32 =
       MethodTypeDesc.of(CD_void, CD_long, CD_long);
 
+  /**
+   * B3 cold arity-refusal builder shared by all offaddr32byte lanes (see
+   * Note [B3 Mem Families Perf] in {@code OffAddrFamily}). The {@code
+   * checked} guard keeps only the length tests plus the throw on the hot
+   * path; the message concat and the {@code IllegalArgumentException}
+   * construction live here so every hot entry stays well under the 325 B
+   * C2 inline budget. Previously a short slot array surfaced as the
+   * JVM's own bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "offaddr32byte " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // B3 fused shapes (see Note [B3 Mem Families Perf] in {@code
+  // OffAddrFamily}): the 13 rows below collapse to 4 shared checked
+  // instances. Masked 4-byte loads (WideChar/Word32/Float share the
+  // zero-extending mask), sign-extending Int32 loads, low-32 stores, and
+  // the element passthrough share identity; emission is byte-identical
+  // to the pre-slice per-row lambdas.
+  /** Zero-extending 4-byte load ({@code readInt32OffAt} + {@code & 0xFFFFFFFFL}). */
+  private static final Primops.Emitter MASK_READ = checked("read:mask32", 2, 1, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
+    cb.ldc(0xFFFF_FFFFL);
+    cb.land();
+    cb.lstore(r[0]);
+  });
+
+  /** Sign-extending 4-byte load ({@code readInt32OffAt} + {@code l2i}/{@code i2l}). */
+  private static final Primops.Emitter SIGN_READ = checked("read:sign32", 2, 1, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
+    cb.l2i();
+    cb.i2l();
+    cb.lstore(r[0]);
+  });
+
+  /** Low-32-bit store via {@code writeInt32OffAt}. */
+  private static final Primops.Emitter WRITE32 = checked("write:low32", 3, 0, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.lload(a[2]);
+    cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_WRITE_32);
+  });
+
+  /** Element passthrough ({@code readWideCharOff}, already zero-extended). */
+  private static final Primops.Emitter WIDE_PASS = checked("read:wide-pass", 2, 1, (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokevirtual(CD_ADDR, "readWideCharOff", MT_READ_32);
+    cb.lstore(r[0]);
+  });
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // readWord8OffAddrAsWideChar#: Addr# -> Int# -> State# s -> (# State# s, Char# #)
     // (3, 2); byte offset, no scaling; Char# rides WORD (zero-extended).
-    out.put("readWord8OffAddrAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("readWord8OffAddrAsWideChar#", MASK_READ);
     // writeWord8OffAddrAsWideChar#: Addr# -> Int# -> Char# -> State# s -> State# s
     // (4, 1); low32 store via writeInt32OffAt.
-    out.put("writeWord8OffAddrAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_WRITE_32);
-    });
+    out.put("writeWord8OffAddrAsWideChar#", WRITE32);
     // indexWord8OffAddrAsWideChar#: Addr# -> Int# -> Char# (2, 1); F-P1 same load.
-    out.put("indexWord8OffAddrAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("indexWord8OffAddrAsWideChar#", MASK_READ);
     // readWord8OffAddrAsInt32#: Addr# -> Int# -> State# s -> (# State# s, Int32# #)
     // (3, 2); byte offset; l2i/i2l re-establishes sign-extended INT32 form.
-    out.put("readWord8OffAddrAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.l2i();
-      cb.i2l();
-      cb.lstore(r[0]);
-    });
+    out.put("readWord8OffAddrAsInt32#", SIGN_READ);
     // writeWord8OffAddrAsInt32#: (4, 1); low32 store.
-    out.put("writeWord8OffAddrAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_WRITE_32);
-    });
+    out.put("writeWord8OffAddrAsInt32#", WRITE32);
     // indexWord8OffAddrAsInt32#: (2, 1); F-P1 same load, sign-extended.
-    out.put("indexWord8OffAddrAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.l2i();
-      cb.i2l();
-      cb.lstore(r[0]);
-    });
+    out.put("indexWord8OffAddrAsInt32#", SIGN_READ);
     // readWord8OffAddrAsWord32#: (3, 2); byte offset; zero-extended WORD32 lane.
-    out.put("readWord8OffAddrAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("readWord8OffAddrAsWord32#", MASK_READ);
     // writeWord8OffAddrAsWord32#: (4, 1); low32 store.
-    out.put("writeWord8OffAddrAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_WRITE_32);
-    });
+    out.put("writeWord8OffAddrAsWord32#", WRITE32);
     // indexWord8OffAddrAsWord32#: (2, 1); F-P1 same load, zero-extended.
-    out.put("indexWord8OffAddrAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("indexWord8OffAddrAsWord32#", MASK_READ);
     // readWord8OffAddrAsFloat#: (3, 2); raw LE bits zero-extended = FLOAT lane.
     // Bit-exact reinterpret is the identity plus the lane mask
     // (castWord32ToFloat# precedent); no arithmetic, no Loader change.
-    out.put("readWord8OffAddrAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("readWord8OffAddrAsFloat#", MASK_READ);
     // writeWord8OffAddrAsFloat#: (4, 1); low32 raw-bits store, bit-exact.
-    out.put("writeWord8OffAddrAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_WRITE_32);
-    });
+    out.put("writeWord8OffAddrAsFloat#", WRITE32);
     // indexWord8OffAddrAsFloat#: (2, 1); F-P1 same load, bit-exact.
-    out.put("indexWord8OffAddrAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_READ_32);
-      cb.ldc(0xFFFF_FFFFL);
-      cb.land();
-      cb.lstore(r[0]);
-    });
+    out.put("indexWord8OffAddrAsFloat#", MASK_READ);
     // indexWideCharOffAddr#: Addr# -> Int# -> Char# (2, 1); element index
     // scaled x4 in readWideCharOff (R-32, P3 precedent); helper already
     // zero-extends, so the emitter passes the WORD-lane value through.
-    out.put("indexWideCharOffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readWideCharOff", MT_READ_32);
-      cb.lstore(r[0]);
-    });
+    out.put("indexWideCharOffAddr#", WIDE_PASS);
     return Map.copyOf(out);
   }
 

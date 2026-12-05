@@ -85,65 +85,90 @@ public final class OffAddrPointerFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_PURE =
       MethodTypeDesc.of(CD_ADDR, CD_long);
 
+  /**
+   * B3 cold arity-refusal builder shared by all offaddrpointer lanes (see
+   * Note [B3 Mem Families Perf] in {@code OffAddrFamily}). The {@code
+   * checked} guard keeps only the length tests plus the throw on the hot
+   * path; the message concat and the {@code IllegalArgumentException}
+   * construction live here so every hot entry stays well under the 325 B
+   * C2 inline budget. Previously a short slot array surfaced as the
+   * JVM's own bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "offaddrpointer " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /**
+   * Shared (address, index, address) raw-word store lowering over the
+   * frozen pointer ops. The element and byte-offset rows differ only in
+   * the entry name; each row keeps its own checked instance. B3
+   * table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter writeEmitter(String method) {
+    return checked("write:" + method, 3, 0, (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.aload(a[2]);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_OPS, method, MT_WRITE);
+    });
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // indexAddrOffAddr#: Addr# -> Int# -> Addr# (2, 1); F-P1 same F-A2 load
     // as the stateful element sibling.
-    Primops.Emitter elemIndex = (cb, a, r) -> {
+    Primops.Emitter elemIndex = checked("read:elem-addr", 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
       cb.invokevirtual(CD_ADDR, "readAddrOff", MT_READ_ADDR);
       cb.astore(r[0]);
-    };
+    });
     // readWord8OffAddrAsAddr# / indexWord8OffAddrAsAddr#: byte-offset views
     // (F-P1: index issues the same load as read).
-    Primops.Emitter atRead = (cb, a, r) -> {
+    Primops.Emitter atRead = checked("read:at-addr", 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
       cb.invokestatic(CD_OPS, "readAddrOffAt", MT_READ_AT);
       cb.astore(r[0]);
-    };
-    // writeAddrOffAddr#: Addr# -> Int# -> Addr# -> State# s -> State# s
-    // (4, 1); raw-word store at token + index*8.
-    Primops.Emitter elemWrite = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "writeAddrOff", MT_WRITE);
-    };
-    // writeWord8OffAddrAsAddr#: raw-word store at token + byteOffset.
-    Primops.Emitter atWrite = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "writeAddrOffAt", MT_WRITE);
-    };
+    });
     // addr2Int#: Addr# -> Int# (1, 1); bit-preserving token read, no call.
-    Primops.Emitter addr2Int = (cb, a, r) -> {
+    Primops.Emitter addr2Int = checked("coerce:addr2int", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.getfield(CD_ADDR, "token", CD_long);
       cb.lstore(r[0]);
-    };
+    });
     // int2Addr#: Int# -> Addr# (1, 1); bit-preserving pure token factory.
-    Primops.Emitter int2Addr = (cb, a, r) -> {
+    Primops.Emitter int2Addr = checked("coerce:int2addr", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_ADDR, "pure", MT_PURE);
       cb.astore(r[0]);
-    };
+    });
     out.put("indexAddrOffAddr#", elemIndex);
-    out.put("writeAddrOffAddr#", elemWrite);
+    out.put("writeAddrOffAddr#", writeEmitter("writeAddrOff"));
     out.put("indexWord8OffAddrAsAddr#", atRead);
     out.put("readWord8OffAddrAsAddr#", atRead);
-    out.put("writeWord8OffAddrAsAddr#", atWrite);
+    out.put("writeWord8OffAddrAsAddr#", writeEmitter("writeAddrOffAt"));
     out.put("addr2Int#", addr2Int);
     out.put("int2Addr#", int2Addr);
     return Map.copyOf(out);
