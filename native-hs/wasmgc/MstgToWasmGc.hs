@@ -107,9 +107,10 @@
 --   See Note [Bottom globals trap in WasmGC]) trap with
 --   'unreachable' at nullary 'Int' positions; calls with arguments
 --   stay refused.
--- * Non-recursive single-binding 'MLetNoEscape' groups lower exactly
---   like ordinary lets (See Note [No-escape lets in WasmGC]);
---   recursive or multi-binding no-escape groups stay refused.
+-- * Non-recursive single-binding 'MLetNoEscape' groups over values
+--   and functions lower exactly like ordinary lets (See Note
+--   [No-escape lets in WasmGC]); groups over suspensions,
+--   recursive groups, and multi-binding groups stay refused.
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
@@ -480,6 +481,16 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleForWasmGc)
 refuse :: String -> Either String a
 refuse reason = Left ("refuse-wasmgc: " ++ reason)
 
+-- | Refuse a no-escape binder over a suspension cell: thunks and
+-- single-entry closures are heap-allocated and entered through the
+-- force/update protocol, so they can never be join points and a
+-- no-escape annotation on one is unsatisfiable (See Note [No-escape
+-- lets in WasmGC]).
+checkNoEscapeRhs :: MstgRhs -> Either String ()
+checkNoEscapeRhs (MThunk _) = refuse "no-escape lets over suspensions are unsupported"
+checkNoEscapeRhs (MSingleEntry _) = refuse "no-escape lets over suspensions are unsupported"
+checkNoEscapeRhs _ = Right ()
+
 orRefuse :: Maybe a -> String -> Either String a
 orRefuse (Just x) _ = Right x
 orRefuse Nothing reason = refuse reason
@@ -655,13 +666,18 @@ printNwrittenAddr = 65544
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MLetNoEscape' marks join points whose closures never escape.
 -- The backend keeps no stack-allocated join-point representation,
--- so non-recursive single-binding no-escape lets lower exactly
--- like ordinary lets in every pass (inference, constraint
--- collection, classification, layout, code generation); the
--- annotation is a sound-to-ignore allocation hint. Recursive
--- no-escape groups and multi-binding groups stay refused. This
--- mirrors 'JvmProductionLower', where 'MLetNoEscape False' rides
--- the ordinary let path and 'True' is refused.
+-- so non-recursive single-binding no-escape lets over values and
+-- functions lower exactly like ordinary lets in every pass
+-- (inference, constraint collection, classification, layout, code
+-- generation); for those shapes the annotation is a sound-to-ignore
+-- allocation hint. Suspensions ('MThunk' or 'MSingleEntry') can
+-- never be join points: they are heap-allocated cells entered
+-- through the force/update protocol, never jumped to, so a
+-- no-escape annotation on one is unsatisfiable and every pass fails
+-- it closed ('checkNoEscapeRhs'). Recursive no-escape groups and
+-- multi-binding groups stay refused. This mirrors
+-- 'JvmProductionLower', where 'MLetNoEscape False' rides the
+-- ordinary let path and 'True' is refused.
 
 -- Note [Exhaustive cases without a default in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1722,6 +1738,7 @@ rawValueSorts te callee env expr = case expr of
       rawValueSorts te callee (Map.insert (binderIdent binder) sort env) body
     _ -> refuse "only single-binding lets supported"
   MLetNoEscape False [MstgBind binder rhs] body -> do
+    _ <- checkNoEscapeRhs rhs
     sort <- rawRhsSort rhs
     rawValueSorts te callee (Map.insert (binderIdent binder) sort env) body
   MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
@@ -2012,14 +2029,16 @@ tailLanes te callee env expr = case expr of
           [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
           _ -> refuse "let-bound right-hand side must produce exactly one value"
     _ -> refuse "only single-binding lets supported"
-  MLetNoEscape False [MstgBind binder rhs] body -> case rhs of
-    MClosure _ _ _ (_ : _) _ _ _ ->
-      tailLanes te callee (Map.insert (binderIdent binder) RRawFun env) body
-    _ -> do
-      sorts <- rawValueSorts te callee env (rhsExpr rhs)
-      case sorts of
-        [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
-        _ -> refuse "let-bound right-hand side must produce exactly one value"
+  MLetNoEscape False [MstgBind binder rhs] body -> do
+    _ <- checkNoEscapeRhs rhs
+    case rhs of
+      MClosure _ _ _ (_ : _) _ _ _ ->
+        tailLanes te callee (Map.insert (binderIdent binder) RRawFun env) body
+      _ -> do
+        sorts <- rawValueSorts te callee env (rhsExpr rhs)
+        case sorts of
+          [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
+          _ -> refuse "let-bound right-hand side must produce exactly one value"
   MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
   MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
   MCase scrut binder altType alts -> case altType of
@@ -2310,6 +2329,7 @@ collectWalk te rawRes defs globOf liftBind key = do
           return (appendConstraints rhsWalk rest)
         _ -> refuse "only single-binding lets supported"
       MLetNoEscape False [MstgBind binder rhs] body -> do
+        _ <- checkNoEscapeRhs rhs
         sort <- letRaw rhs
         rest <- walkExpr (Map.insert (binderIdent binder) sort env) paramPos body
         rhsWalk <- walkRhs env paramPos rhs
@@ -2596,6 +2616,7 @@ classifyAll te callee liftBind keys defs = go keys emptySt
         walkExpr key body st2
       MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
       MLetNoEscape False [MstgBind binder rhs] body -> do
+        _ <- checkNoEscapeRhs rhs
         cls <- classifyLet te callee liftBind key binder rhs
         -- A nullary join point that survived nullary join splicing has
         -- a non-jump use (See Note [Nullary Join Splicing] in
@@ -2870,7 +2891,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MCase scrut binder altType alts -> walkCase st scrut binder altType alts
       MLet False [MstgBind binder rhs] body -> walkLet st binder rhs body
       MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-      MLetNoEscape False [MstgBind binder rhs] body -> walkLet st binder rhs body
+      MLetNoEscape False [MstgBind binder rhs] body -> do
+        _ <- checkNoEscapeRhs rhs
+        walkLet st binder rhs body
       MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
       MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
       MTick _ sub -> walkLay st sub
@@ -3151,7 +3174,7 @@ data Ctx = Ctx
 checkStraightLine :: MstgExpr -> Either String ()
 checkStraightLine expr = case expr of
   MLet _ binds body -> mapM_ checkRhs binds >> checkStraightLine body
-  MLetNoEscape False binds body -> mapM_ checkRhs binds >> checkStraightLine body
+  MLetNoEscape False binds body -> mapM_ checkRhs binds >> mapM_ checkNoEscapeBind binds >> checkStraightLine body
   MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
   MCase scrut _ _ alts -> checkStraightLine scrut >> mapM_ checkAlt alts
   MApp _ _ -> Right ()
@@ -3179,6 +3202,7 @@ checkStraightLine expr = case expr of
       MThunk sub -> checkStraightLine sub
       MSingleEntry sub -> checkStraightLine sub
       _ -> Right ()
+    checkNoEscapeBind (MstgBind _ rhs) = checkNoEscapeRhs rhs
 
 -- ------------------------------------------------------------ code generation
 
@@ -4567,7 +4591,9 @@ cmpExpr ctx env expr tail = case expr of
     MPolyAlt -> cmpPolyCase ctx env scrut binder alts tail
   MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
   MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-  MLetNoEscape False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
+  MLetNoEscape False [MstgBind binder rhs] body -> do
+    _ <- checkNoEscapeRhs rhs
+    cmpLet ctx env binder rhs body tail
   MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
   MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
   MTick _ sub -> cmpExpr ctx env sub tail
@@ -5361,16 +5387,20 @@ isPureDeadExpr expr = case expr of
 -- and copy instructions, never capability.
 --
 -- Only one shape propagates: @MLet False [b = rhs] body@ where @rhs@
--- is @MThunk (MVar x)@, @MThunk (MLit l)@, @MSingleEntry (MVar x)@ or
--- @MSingleEntry (MLit l)@ ('copyOf'). Propagating a variable
+-- is @MThunk (MVar x)@, @MSingleEntry (MVar x)@ or @MSingleEntry
+-- (MLit l)@ ('copyOf'). A @MThunk (MLit l)@ never propagates: the
+-- stock lowering materializes a literal thunk as a memoized cell
+-- ('LCMemo'), so propagating it would delete the backend's only
+-- memoization point and change the observed exactly-once forcing
+-- the writer check pins at every opt level. Propagating a variable
 -- duplicates only variable references (never code), so the rewrite
 -- strictly decreases the binding count and terminates in one pass;
 -- chains collapse inside out (the right-hand side is rewritten with
 -- the outer environment first). Substituting the copy is sound
--- because a thunk of a value is already a value: strict evaluation
--- copies it unchanged, and a memoized force of the alias observes
--- the same value as a force of the original (forces are idempotent,
--- so entry counts are unchanged).
+-- because a variable alias delegates every force to the aliased
+-- cell (forces are idempotent, so entry counts are unchanged) and a
+-- single-entry cell is entered at most once by construction, so its
+-- substitution evaluates exactly as the cell would.
 --
 -- Three shapes never propagate, however trivial they look. Binders
 -- with no representation lanes (STG's zero-width @void@, See Note
@@ -5561,22 +5591,34 @@ optCopyExpr env scope depth under expr = case expr of
     in MLetNoEscape rec (map (optCopyBindOther Map.empty scopeNext depthNext under) binds)
          (optCopyExpr Map.empty scopeNext depthNext under body)
 
--- | The copy a right-hand side denotes, if any: a thunk or
--- single-entry cell around a bare variable or literal (See Note
--- [Copy propagation in WasmGC]). Void binders carry no value and
--- never copy (See Note [Zero-width void binders in WasmGC]).
+-- | The copy a right-hand side denotes, if any: a single-entry
+-- cell around a bare variable or literal, or a thunk around a bare
+-- variable (See Note [Copy propagation in WasmGC]). A thunk around a
+-- literal is its own memoized cell, never a copy. Void binders carry
+-- no value and never copy (See Note [Zero-width void binders in
+-- WasmGC]).
 copyOf :: MstgBinder -> MstgRhs -> Maybe MstgArg
 copyOf binder rhs
   | null (binderReps binder) = Nothing
   | otherwise = case rhs of
       MClosure _upd _ccs _free _args _body _treps _dead -> Nothing
       MConRhs _tag _con _args _reps -> Nothing
-      MThunk sub -> copyOfBody sub
+      MThunk sub -> copyOfThunkBody sub
       MSingleEntry sub -> copyOfBody sub
       MSelector _field _con _scrut -> Nothing
 
--- | The copy a thunk or single-entry body denotes, if any: a bare
--- variable or literal (See Note [Copy propagation in WasmGC]).
+-- | The copy a thunk body denotes, if any: a bare variable. A thunk
+-- around a variable delegates every force to the aliased cell, so
+-- entry counts are unchanged; a thunk around a literal is its own
+-- memoized cell ('LCMemo') and never copies (See Note [Copy
+-- propagation in WasmGC]).
+copyOfThunkBody :: MstgExpr -> Maybe MstgArg
+copyOfThunkBody sub = case sub of
+  MVar ident -> Just (MVarArg ident)
+  _ -> Nothing
+
+-- | The copy a single-entry body denotes, if any: a bare variable
+-- or literal (See Note [Copy propagation in WasmGC]).
 copyOfBody :: MstgExpr -> Maybe MstgArg
 copyOfBody sub = case sub of
   MVar ident -> Just (MVarArg ident)
