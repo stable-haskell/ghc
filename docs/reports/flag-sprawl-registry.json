@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 390,
+    "total": 393,
     "keep-user": 47,
     "keep-diagnostic": 78,
     "retire-commit-default": 40,
-    "retire-dead": 225,
-    "sysprop": 98,
+    "retire-dead": 228,
+    "sysprop": 101,
     "env": 278,
     "compiler-flag": 14
   },
@@ -53,14 +53,16 @@
       "default": "driver default linker (aot and cas-condy are the exercised modes)",
       "production_reads": 13,
       "production_mentions": 0,
-      "test_refs": 12,
+      "test_refs": 15,
       "override_refs": 0,
       "hot_reads": 13,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:473",
       "values_seen": [
+        "a",
         "aot",
         "aot|cas-condy]",
         "aot}",
+        "b",
         "cas-condy",
         "cas-condy}",
         "cas-condy}.</li>"
@@ -187,6 +189,24 @@
           "detail": "value=cas-condy"
         },
         {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 376,
+          "role": "read",
+          "detail": "value=a,b"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 379,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 388,
+          "role": "read",
+          "detail": "value=a"
+        },
+        {
           "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
           "line": 147,
           "role": "read",
@@ -263,19 +283,19 @@
         },
         {
           "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
-          "line": 59,
+          "line": 60,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
-          "line": 62,
+          "line": 63,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
-          "line": 65,
+          "line": 66,
           "role": "read",
           "detail": "flag"
         },
@@ -17369,7 +17389,7 @@
         },
         {
           "file": "native-hs/driver/StackageTestRunner.hs",
-          "line": 76,
+          "line": 97,
           "role": "mention",
           "detail": "mention"
         },
@@ -23700,6 +23720,114 @@
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
           "line": 282,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.foo",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 397,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 407,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.fooBar",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "d",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 6,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 340,
+          "role": "read",
+          "detail": "System.getProperty=d"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 341,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 345,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 348,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 357,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 387,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.ghostFlag",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 363,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_dashboard_b3_triad.py",
+          "line": 369,
           "role": "mention",
           "detail": "literal"
         }
