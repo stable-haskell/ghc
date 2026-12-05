@@ -280,12 +280,23 @@ public final class MutVar {
 
     @Override
     public int run(int label, Fiber f) {
+      // See Note [B3 Sched MVar Inline Budget] in {@link SparkPrimopOps}:
+      // the unknown-label refusal concatenates its message out of line, so
+      // this hot resume dispatch keeps zero `invokedynamic` concatenation.
       return switch (label) {
         case 0 -> runZ(f);
         case 1 -> runNew(f);
         case 2 -> runRes(f);
-        default -> f.fault("mutvar-strict: bad resume label " + label);
+        default -> refuseLabelSlow(f, label);
       };
+    }
+
+    /**
+     * Cold unknown-label refusal of {@link #run} (see Note above). Same
+     * fault text as the inline shape.
+     */
+    private static int refuseLabelSlow(Fiber f, int label) {
+      return f.fault("mutvar-strict: bad resume label " + label);
     }
 
     private static int runZ(Fiber f) {

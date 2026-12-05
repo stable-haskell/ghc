@@ -153,16 +153,38 @@ public final class SparkPrimopOps {
    * convert-before-classify trace residuals are documented above.
    * The emitter maps null to {@code (0, False)}.
    */
+  /*
+   * Note [B3 Sched MVar Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * C2 `FreqInlineSize` (325 B) budget on the hot scheduler/MVar/spark
+   * paths: every hot entry below (`par`, `spark`, `getSpark`,
+   * `numSparks`, plus the `MVar` take/put/tryTake/tryPut family, the
+   * `MutVar` read/write/cas/compareAndExchange/casStatus/getAndSet cells,
+   * the `Capability` bind/unbind/drain paths, and the `SparkPool`
+   * push/pop/count paths) keeps its hot trajectory free of `NEW` (other
+   * than the pushed `Spark` product itself and refusal throws, which
+   * never execute on the hot trajectory), free of `invokedynamic`
+   * string concatenation, and under 325 B of bytecode, so C2 can still
+   * inline the uncontended trajectories. Every contention, blocking,
+   * trace-format, and refusal-message construction lives in an outlined
+   * cold tail (`getSparkCapRefuseSlow` here; the `MVar` slow/park/spill
+   * tails; the `StrictResume` label refusal in `MutVar`) with byte-identical
+   * exception types and messages. Pure code motion under the same locks
+   * and VarHandle/JMM ordering (INV-RTS-001..004, INV-STACK-001..005);
+   * zero new flags and zero workload identity anywhere on these paths
+   * (INV-QUAL-006).
+   */
   public static SparkPool.Spark getSpark(SparkPool pool, int cap) {
     if (pool == null) {
       throw new NullPointerException("getSpark#: SparkPool");
     }
-    // See Note [B3 RTS Spark/Spec Inline Budget] in {@link UnpackClosureOps}:
-    // the pool count is allocation-free here; the boxing snapshot stays on
-    // the diagnostic path only.
+    // See Notes [B3 RTS Spark/Spec Inline Budget] in {@link UnpackClosureOps}
+    // and [B3 Sched MVar Inline Budget] above: the pool count is
+    // allocation-free here; the boxing snapshot stays on the diagnostic path
+    // only, and the bounds refusal below stays outlined.
     int ncaps = pool.capCount();
     if (cap < 0 || cap >= ncaps) {
-      throw new IndexOutOfBoundsException("getSpark# cap " + cap + " over " + ncaps);
+      throw getSparkCapRefuseSlow(cap, ncaps);
     }
     SparkPool.Spark live = drainLive(pool, cap, cap);
     if (live != null) {
@@ -178,6 +200,16 @@ public final class SparkPrimopOps {
       }
     }
     return null;
+  }
+
+  /**
+   * Cold bounds refusal of {@link #getSpark} (See Note [B3 Sched MVar Inline
+   * Budget]): the string-concat diagnostic lives out of line so the hot
+   * sweep keeps zero {@code invokedynamic} concatenation. Same type and
+   * message as the inline shape.
+   */
+  private static IndexOutOfBoundsException getSparkCapRefuseSlow(int cap, int ncaps) {
+    return new IndexOutOfBoundsException("getSpark# cap " + cap + " over " + ncaps);
   }
 
   /**
