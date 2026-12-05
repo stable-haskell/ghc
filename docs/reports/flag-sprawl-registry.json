@@ -3044,13 +3044,13 @@
         },
         {
           "file": "tests/foundation/test_pixel_runner_stock_catalog_triad.py",
-          "line": 483,
+          "line": 484,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_pixel_runner_stock_catalog_triad.py",
-          "line": 486,
+          "line": 487,
           "role": "mention",
           "detail": "mention"
         },
@@ -12452,7 +12452,7 @@
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 102,
+          "line": 104,
           "role": "mention",
           "detail": "mention"
         },
@@ -16054,19 +16054,19 @@
         },
         {
           "file": "tests/foundation/test_pixel_runner_stock_catalog_triad.py",
-          "line": 480,
+          "line": 481,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_pixel_runner_stock_catalog_triad.py",
-          "line": 482,
+          "line": 483,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_pixel_runner_stock_catalog_triad.py",
-          "line": 485,
+          "line": 486,
           "role": "mention",
           "detail": "mention"
         },
@@ -17464,7 +17464,7 @@
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 102,
+          "line": 104,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 654,
-      "override_refs": 429,
+      "test_refs": 664,
+      "override_refs": 437,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
