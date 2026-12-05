@@ -62,6 +62,14 @@ public final class TagFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_TAG_PUSH_R = MethodTypeDesc.of(CD_void, CD_Object);
   private static final MethodTypeDesc MT_TAG_PUSH_CONT = MethodTypeDesc.of(CD_void, Codegen.CD_INFO);
 
+  /**
+   * B3 shared empty effect set: the effect query built a fresh empty set per
+   * call; one static serves every call. The handler's cold refusal arms
+   * ({@code failDataToTagArity}/{@code failDataToTagLane}) already sit off
+   * the hot path.
+   */
+  private static final Set<String> NO_FX = Set.of();
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -90,7 +98,7 @@ public final class TagFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_FX;
   }
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */

@@ -30,6 +30,16 @@ public final class PromptTagFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_PROMPT_OPS = ClassDesc.of("ghcjvm.rts.PromptTagOps");
   private static final MethodTypeDesc MT_PROMPT =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_PROMPT_TAG, CD_Object);
+  /**
+   * B3 shared ownership set: {@code controlEffects()} returned a fresh
+   * {@code Set.of("prompt#")} per query; one static serves every call.
+   */
+  private static final Set<String> CONTROL_FX = Set.of("prompt#");
+  /**
+   * B3 hoisted result shape: the handler below rebuilt this single-element
+   * list on every {@code prompt#} emission; the shape is frozen.
+   */
+  private static final List<Rep> LIFTED_RESULTS = List.of(Rep.LIFTED);
   private static final Map<String, Handler> HANDLERS =
       Map.of("prompt#", PromptTagFamily::emitPrompt);
 
@@ -64,7 +74,22 @@ public final class PromptTagFamily implements PrimopFamilySpi {
   }
 
   @Override public Set<String> controlEffects() {
-    return Set.of("prompt#");
+    return CONTROL_FX;
+  }
+
+  /** B3 cold arm: shape refusal construction lives off the hot path. */
+  private static Codegen.Failure failPromptArity() {
+    return new Codegen.Failure("prompt# expects three arguments and one lifted result");
+  }
+
+  /** B3 cold arm: state refusal construction lives off the hot path. */
+  private static Codegen.Failure failPromptState() {
+    return new Codegen.Failure("prompt# expects a zero-width State# argument");
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failPromptLane() {
+    return new Codegen.Failure("prompt# expects reference-lane tag and action locals");
   }
 
   private static void emitPrompt(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
@@ -72,18 +97,18 @@ public final class PromptTagFamily implements PrimopFamilySpi {
     // Normalized OpE resultReps excludes the logical State# result. PromptOp
     // has exactly one LIFTED result, unlike control0#'s held result bundle.
     if (!op.op().name().equals("prompt#") || op.args().size() != 3
-        || !op.resultReps().equals(List.of(Rep.LIFTED))) {
-      throw new Codegen.Failure("prompt# expects three arguments and one lifted result");
+        || !op.resultReps().equals(LIFTED_RESULTS)) {
+      throw failPromptArity();
     }
     Arg state = op.args().get(2);
     if (!(state instanceof VarArg va) || m.locals.containsKey(va.id().key())
         || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
-      throw new Codegen.Failure("prompt# expects a zero-width State# argument");
+      throw failPromptState();
     }
     Codegen.Val tag = ctx.argVal(op.args().get(0), m);
     Codegen.Val action = ctx.argVal(op.args().get(1), m);
     if (!tag.ref() || tag.local() == null || !action.ref() || action.local() == null) {
-      throw new Codegen.Failure("prompt# expects reference-lane tag and action locals");
+      throw failPromptLane();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("prompt#"), 256);
     // Save the enclosing continuation before the helper installs its delimiter.

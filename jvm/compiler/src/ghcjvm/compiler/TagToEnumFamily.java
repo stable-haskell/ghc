@@ -25,6 +25,13 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
     return "tagtoenum";
   }
 
+  /**
+   * B3 shared empty effect set: the effect query built a fresh empty set per
+   * call; one static serves every call. The arity refusal arm
+   * ({@code failTagToEnumArity}) already sits off the hot path.
+   */
+  private static final Set<String> NO_FX = Set.of();
+
   /** B3 row table: the tag-to-enum rows (today one) share the handler shape. */
   private static final List<String> TAGTOENUM_ROWS = List.of("tagToEnum#");
 
@@ -69,7 +76,7 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_FX;
   }
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */

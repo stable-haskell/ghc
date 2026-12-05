@@ -19,6 +19,14 @@ public final class ThreadObserveFamily implements PrimopFamilySpi {
     return "threadobserve";
   }
 
+  /**
+   * B3 shared registries: the empty handler/ownership/effect queries each
+   * built a fresh immutable per call; one static each serves every call.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> NO_OWNED = Set.of();
+  private static final Set<String> NO_FX = Set.of();
+
   private static final ClassDesc CD_OBSERVE_OPS = ClassDesc.of("ghcjvm.rts.ThreadObserveOps");
   private static final MethodTypeDesc MT_LIST_THREADS = MethodTypeDesc.ofDescriptor(
       "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/HsArray;");
@@ -48,16 +56,16 @@ public final class ThreadObserveFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return EMPTY_HANDLERS;
   }
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_FX;
   }
 }

@@ -118,8 +118,14 @@ public final class WeakFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_FX;
   }
+
+  /**
+   * B3 shared empty effect set: the effect query built a fresh empty set per
+   * call; one static serves every call.
+   */
+  private static final Set<String> NO_FX = Set.of();
 
   /** B3 hoisted array descriptor: the word reader below allocated the carrier per emission. */
   private static final ClassDesc CD_LONG_ARR = CD_long.arrayType();

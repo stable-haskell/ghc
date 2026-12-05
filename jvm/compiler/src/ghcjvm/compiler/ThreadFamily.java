@@ -55,6 +55,27 @@ public final class ThreadFamily implements PrimopFamilySpi {
       CD_BYTEARRAY, CD_THREADID);
   private static final MethodTypeDesc MT_IS_BOUND = MethodTypeDesc.of(
       java.lang.constant.ConstantDescs.CD_long, CD_FIBER);
+  /**
+   * B3 shared killThread registries: {@code handlers()}, {@code
+   * codegenOwned()}, and {@code controlEffects()} each built a fresh
+   * single-row immutable per call; one static each serves every call.
+   */
+  private static final Map<String, Handler> HANDLERS =
+      Map.of("killThread#", ThreadFamily::emitKillThreadBlocking);
+  private static final Set<String> OWNED_KILL = Set.of("killThread#");
+  private static final Set<String> CONTROL_KILL = Set.of("killThread#");
+  /**
+   * B3 hoisted resume probe: the non-tail arm of the blocking handler below
+   * rebuilt this descriptor on every emission; the call shape is frozen.
+   */
+  private static final MethodTypeDesc MT_CAN_RESUME =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER);
+  /**
+   * B3 hoisted empty delivery: the tail arm of the blocking handler below
+   * rebuilt this empty result list on every emission; the shape is frozen
+   * (killThread# results are all VOID).
+   */
+  private static final List<Codegen.Val> NO_VALS = List.of();
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -165,18 +186,33 @@ public final class ThreadFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of("killThread#", ThreadFamily::emitKillThreadBlocking);
+    return HANDLERS;
   }
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of("killThread#");
+    return OWNED_KILL;
   }
 
   @Override
   public Set<String> controlEffects() {
     // Self-kill returns RAISE, unwinding the caller through the trampoline.
-    return Set.of("killThread#");
+    return CONTROL_KILL;
+  }
+
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failKillThreadArity() {
+    return new Codegen.Failure("killThread# expects ThreadId#, exception, and State# arguments");
+  }
+
+  /** B3 cold arm: target refusal construction lives off the hot path. */
+  private static Codegen.Failure failKillThreadTid() {
+    return new Codegen.Failure("killThread# expects a ThreadId# reference local");
+  }
+
+  /** B3 cold arm: exception refusal construction lives off the hot path. */
+  private static Codegen.Failure failKillThreadExc() {
+    return new Codegen.Failure("killThread# expects a lifted exception local");
   }
 
   /**
@@ -196,17 +232,17 @@ public final class ThreadFamily implements PrimopFamilySpi {
     String name = "killThread#";
     List<Arg> args = op.args();
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects ThreadId#, exception, and State# arguments");
+      throw failKillThreadArity();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
 
     Codegen.Val tid = ctx.argVal(args.get(0), m);
     if (!tid.ref() || tid.local() == null) {
-      throw new Codegen.Failure(name + " expects a ThreadId# reference local");
+      throw failKillThreadTid();
     }
     Codegen.Val exc = ctx.argVal(args.get(1), m);
     if (!exc.ref() || exc.local() == null) {
-      throw new Codegen.Failure(name + " expects a lifted exception local");
+      throw failKillThreadExc();
     }
 
     boolean nonTail = !(k instanceof Codegen.Tail);
@@ -246,8 +282,7 @@ public final class ThreadFamily implements PrimopFamilySpi {
       if (retFrame != null) {
         Label bounceRet = cb.newLabel();
         cb.aload(1);
-        cb.invokestatic(CD_KILLTHREADOPS, "canResumeInline",
-            MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER));
+        cb.invokestatic(CD_KILLTHREADOPS, "canResumeInline", MT_CAN_RESUME);
         cb.ifeq(bounceRet);
         cg.emitBoundedTailReturnBlock(retFrame.returnLabel(), m);
         cb.labelBinding(bounceRet);
@@ -261,6 +296,6 @@ public final class ThreadFamily implements PrimopFamilySpi {
 
     // Tail: killThread# results are all VOID (no lanes); deliver nothing.
     clearResultBank(cb);
-    ctx.deliver(List.of(), k, m);
+    ctx.deliver(NO_VALS, k, m);
   }
 }

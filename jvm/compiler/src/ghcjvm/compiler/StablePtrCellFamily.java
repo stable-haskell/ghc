@@ -88,9 +88,17 @@ public final class StablePtrCellFamily implements PrimopFamilySpi {
     return "stableptrcell";
   }
 
+  /**
+   * B3 shared registries: the empty handler/ownership/effect queries each
+   * built a fresh immutable per call; one static each serves every call.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> NO_OWNED = Set.of();
+  private static final Set<String> NO_FX = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return EMPTY_HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -107,109 +115,105 @@ public final class StablePtrCellFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 shared array-cell read: the four pinned-carrier reads differ only in
+   * the RTS entry (frozen vs mutable contents, cell vs byte-offset view);
+   * one lowering emits the F-P1 same lifted load for all four rows.
+   */
+  private static void emitBaRead(
+      java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String entry) {
+    cb.aload(a[0]);
+    cb.lload(a[1]);
+    cb.invokestatic(CD_OPS, entry, MT_BA_READ);
+    cb.astore(r[0]);
+  }
+
+  /**
+   * B3 shared array-cell write: the two pinned-carrier registrations differ
+   * only in the RTS entry; one lowering emits the bytes-untouched single
+   * cell store for both rows.
+   */
+  private static void emitBaWrite(
+      java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String entry) {
+    cb.aload(a[0]);
+    cb.lload(a[1]);
+    cb.aload(a[2]);
+    cb.invokestatic(CD_OPS, entry, MT_BA_WRITE);
+  }
+
+  /**
+   * B3 shared off-addr read: the four native-base reads differ only in the
+   * RTS entry; one lowering emits the base checkcast plus the F-P1 same
+   * lifted load for all four rows.
+   */
+  private static void emitOffRead(
+      java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String entry) {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.invokestatic(CD_OPS, entry, MT_OFF_READ);
+    cb.astore(r[0]);
+  }
+
+  /**
+   * B3 shared off-addr write: the two native-base registrations differ only
+   * in the RTS entry; one lowering emits the bytes-untouched single-cell
+   * store for both rows.
+   */
+  private static void emitOffWrite(
+      java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String entry) {
+    cb.aload(a[0]);
+    cb.checkcast(CD_ADDR);
+    cb.lload(a[1]);
+    cb.aload(a[2]);
+    cb.invokestatic(CD_OPS, entry, MT_OFF_WRITE);
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // indexStablePtrArray#: ByteArray# -> Int# -> StablePtr# a (2, 1);
     // frozen pinned carrier, resolved through the immutable-contents path.
-    out.put("indexStablePtrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexStablePtrArray", MT_BA_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexStablePtrArray#", (cb, a, r) -> emitBaRead(cb, a, r, "indexStablePtrArray"));
     // readStablePtrArray#: MutableByteArray# s -> Int# -> State# s ->
     // StablePtr# a (3, 2); mutable pinned carrier, resolved through the
     // mutable-contents path, then the F-P1 same lifted load.
-    out.put("readStablePtrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readStablePtrArray", MT_BA_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readStablePtrArray#", (cb, a, r) -> emitBaRead(cb, a, r, "readStablePtrArray"));
     // indexWord8ArrayAsStablePtr#: byte-offset view over a frozen pinned
     // carrier; any full-8-byte in-span cell (unaligned-tolerant).
-    out.put("indexWord8ArrayAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexWord8ArrayAsStablePtr", MT_BA_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexWord8ArrayAsStablePtr#",
+        (cb, a, r) -> emitBaRead(cb, a, r, "indexWord8ArrayAsStablePtr"));
     // readWord8ArrayAsStablePtr#: byte-offset view over a mutable pinned
     // carrier (F-P1 with the index form).
-    out.put("readWord8ArrayAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readWord8ArrayAsStablePtr", MT_BA_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readWord8ArrayAsStablePtr#",
+        (cb, a, r) -> emitBaRead(cb, a, r, "readWord8ArrayAsStablePtr"));
     // writeStablePtrArray#: MutableByteArray# s -> Int# -> StablePtr# a ->
     // State# s -> State# s (4, 1); bytes-untouched single-cell
     // registration at base + index*8. No checkcast: the RTS validates.
-    out.put("writeStablePtrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.invokestatic(CD_OPS, "writeStablePtrArray", MT_BA_WRITE);
-    });
+    out.put("writeStablePtrArray#", (cb, a, r) -> emitBaWrite(cb, a, r, "writeStablePtrArray"));
     // writeWord8ArrayAsStablePtr#: bytes-untouched single-cell
     // registration at base + byteOffset.
-    out.put("writeWord8ArrayAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.invokestatic(CD_OPS, "writeWord8ArrayAsStablePtr", MT_BA_WRITE);
-    });
+    out.put("writeWord8ArrayAsStablePtr#",
+        (cb, a, r) -> emitBaWrite(cb, a, r, "writeWord8ArrayAsStablePtr"));
     // indexStablePtrOffAddr#: Addr# -> Int# -> StablePtr# a (2, 1); native
     // base only (checkcast on the base; the carrier needs none).
-    out.put("indexStablePtrOffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexStablePtrOffAddr", MT_OFF_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexStablePtrOffAddr#",
+        (cb, a, r) -> emitOffRead(cb, a, r, "indexStablePtrOffAddr"));
     // readStablePtrOffAddr#: the F-P1 same lifted load as the index form.
-    out.put("readStablePtrOffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readStablePtrOffAddr", MT_OFF_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readStablePtrOffAddr#", (cb, a, r) -> emitOffRead(cb, a, r, "readStablePtrOffAddr"));
     // indexWord8OffAddrAsStablePtr#: byte-offset view over a native base.
-    out.put("indexWord8OffAddrAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexWord8OffAddrAsStablePtr", MT_OFF_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexWord8OffAddrAsStablePtr#",
+        (cb, a, r) -> emitOffRead(cb, a, r, "indexWord8OffAddrAsStablePtr"));
     // readWord8OffAddrAsStablePtr#: the F-P1 same lifted load.
-    out.put("readWord8OffAddrAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readWord8OffAddrAsStablePtr", MT_OFF_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readWord8OffAddrAsStablePtr#",
+        (cb, a, r) -> emitOffRead(cb, a, r, "readWord8OffAddrAsStablePtr"));
     // writeStablePtrOffAddr#: Addr# -> Int# -> StablePtr# a -> State# s ->
     // State# s (4, 1); bytes-untouched registration at base + index*8.
-    out.put("writeStablePtrOffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.invokestatic(CD_OPS, "writeStablePtrOffAddr", MT_OFF_WRITE);
-    });
+    out.put("writeStablePtrOffAddr#",
+        (cb, a, r) -> emitOffWrite(cb, a, r, "writeStablePtrOffAddr"));
     // writeWord8OffAddrAsStablePtr#: bytes-untouched registration at
     // base + byteOffset.
-    out.put("writeWord8OffAddrAsStablePtr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.invokestatic(CD_OPS, "writeWord8OffAddrAsStablePtr", MT_OFF_WRITE);
-    });
+    out.put("writeWord8OffAddrAsStablePtr#",
+        (cb, a, r) -> emitOffWrite(cb, a, r, "writeWord8OffAddrAsStablePtr"));
     return Map.copyOf(out);
   }
 
@@ -220,11 +224,11 @@ public final class StablePtrCellFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_FX;
   }
 }
