@@ -474,17 +474,37 @@ public final class ComprehensionSumLowering {
     return b.reps().get(0);
   }
 
+  /*
+   * Note [B3 misc single-pass occurrence gates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `rewriteLet` runs on every `let` group in the document, so its
+   * pre-match gates must not allocate: `singleResult` used to collect the
+   * non-void result reps into a fresh `ArrayList` per closure (called up to
+   * three times per candidate group), and every occurrence gate walked its
+   * subtree twice (once per `countVarUses` deque plus once per
+   * `countFunUses` deque). Both are single indexed passes now with
+   * identical answers: the lane gate returns the unique non-void rep or
+   * null, and `countUses` counts argument and function-position
+   * occurrences in one deque walk. Pinned by `PerfCodegenMiscB3Check`
+   * (`regression-single-result`, `regression-count-uses`).
+   */
   private static Rep singleResult(Closure cl) {
     if (cl.typeReps() == null) {
       return null;
     }
-    List<Rep> out = new ArrayList<>();
-    for (Rep r : cl.typeReps()) {
-      if (!r.isVoid()) {
-        out.add(r);
+    List<Rep> reps = cl.typeReps();
+    Rep found = null;
+    for (int i = 0, n = reps.size(); i < n; i++) {
+      Rep r = reps.get(i);
+      if (r.isVoid()) {
+        continue;
       }
+      if (found != null) {
+        return null;
+      }
+      found = r;
     }
-    return out.size() == 1 ? out.get(0) : null;
+    return found;
   }
 
   // ------------------------------------------------------ shape matching
@@ -873,7 +893,7 @@ public final class ComprehensionSumLowering {
     if (b == null) {
       return;
     }
-    if (countVarUses(body, b.id().key()) != 0 || countFunUses(body, b.id().key()) != 0) {
+    if (countUses(body, b.id().key()) != 0) {
       throw refuse("live case binder");
     }
   }
@@ -1132,8 +1152,14 @@ public final class ComprehensionSumLowering {
     if (c.binder() != null && c.scrut() instanceof LitE le && isWordLit(le.lit(), lane)) {
       words.add(c.binder().id().key());
     }
-    List<Alt> alts = new ArrayList<>();
-    for (Alt a : c.alts()) {
+    // B3 misc: the box key, the lane, and the scrutinee shape are loop
+    // invariants; the old code re-resolved them per alternative.
+    String boxKey = boxKeyOf(ctx);
+    Rep laneOf = ctx.sum.lane();
+    boolean scrutIsApp = c.scrut() instanceof App;
+    List<Alt> alts = new ArrayList<>(c.alts().size());
+    for (int i = 0, n = c.alts().size(); i < n; i++) {
+      Alt a = c.alts().get(i);
       Set<String> branch = new LinkedHashSet<>(words);
       if (a.binders() != null) {
         for (Binder bb : a.binders()) {
@@ -1144,10 +1170,10 @@ public final class ComprehensionSumLowering {
       // per-arm (not per-case): the field is bound only under this
       // alternative, and sibling arms must not see it. The case itself is
       // copied verbatim so any other outcome behaves identically.
-      if (c.scrut() instanceof App && "data".equals(a.c()) && a.con() != null
-          && a.con().key().equals(boxKeyOf(ctx)) && a.binders() != null
+      if (scrutIsApp && "data".equals(a.c()) && a.con() != null
+          && a.con().key().equals(boxKey) && a.binders() != null
           && a.binders().size() == 1
-          && ctx.sum.lane().equals(singleRep(a.binders().get(0)))) {
+          && laneOf.equals(singleRep(a.binders().get(0)))) {
         branch.add(a.binders().get(0).id().key());
       }
       Expr rhs;
@@ -1530,44 +1556,28 @@ public final class ComprehensionSumLowering {
   /**
    * All references to {@code key}: argument occurrences plus nullary
    * applications (a bare variable is {@code App(x, [])}, which carries no
-   * argument for {@link #countVarUses} to see).
+   * argument to scan). Single deque walk with indexed arg loops (see Note
+   * [B3 misc single-pass occurrence gates]).
    */
   private static int countUses(Expr e, String key) {
-    return countVarUses(e, key) + countFunUses(e, key);
-  }
-
-  private static int countVarUses(Expr e, String key) {
     int n = 0;
     Deque<Expr> work = new ArrayDeque<>();
     work.push(e);
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
+        if (a.fun().key().equals(key)) {
+          n++;
         }
+        n += countArgUses(a.args(), key);
       } else if (x instanceof ConE c) {
-        for (Arg arg : c.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
-        }
+        n += countArgUses(c.args(), key);
       } else if (x instanceof OpE o) {
-        for (Arg arg : o.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
-        }
+        n += countArgUses(o.args(), key);
       } else if (x instanceof LetE l) {
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof ConRhs cr) {
-            for (Arg arg : cr.args()) {
-              if (arg instanceof VarArg v && v.id().key().equals(key)) {
-                n++;
-              }
-            }
+            n += countArgUses(cr.args(), key);
           } else if (b.rhs() instanceof Closure cl) {
             work.push(cl.body());
           }
@@ -1585,30 +1595,13 @@ public final class ComprehensionSumLowering {
     return n;
   }
 
-  private static int countFunUses(Expr e, String key) {
+  /** Argument-position occurrences of {@code key} in one arg list. */
+  private static int countArgUses(List<Arg> args, String key) {
     int n = 0;
-    Deque<Expr> work = new ArrayDeque<>();
-    work.push(e);
-    while (!work.isEmpty()) {
-      Expr x = work.pop();
-      if (x instanceof App a) {
-        if (a.fun().key().equals(key)) {
-          n++;
-        }
-      } else if (x instanceof LetE l) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            work.push(cl.body());
-          }
-        }
-        work.push(l.body());
-      } else if (x instanceof CaseE c) {
-        work.push(c.scrut());
-        for (Alt a : c.alts()) {
-          work.push(a.rhs());
-        }
-      } else if (x instanceof TickE t) {
-        work.push(t.body());
+    for (int i = 0, s = args.size(); i < s; i++) {
+      Arg arg = args.get(i);
+      if (arg instanceof VarArg v && v.id().key().equals(key)) {
+        n++;
       }
     }
     return n;

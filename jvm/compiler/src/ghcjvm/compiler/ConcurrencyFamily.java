@@ -64,9 +64,21 @@ public final class ConcurrencyFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /*
+   * Note [B3 misc codegen control effects]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `yield#` never parks (see `emitYieldBlocking`), so this family declares
+   * no control effects. The empty set is a shared static: `controlEffects()`
+   * is consulted per primop during admission, and a per-call `Set.of()`
+   * would allocate one immutable set per query for an answer that never
+   * changes. Identity is pinned by `PerfCodegenMiscB3Check`
+   * (`regression-controlfx-shared` asserts the same instance across calls).
+   */
+  private static final Set<String> NO_CONTROL_FX = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_FX;
   }
 
   /**
@@ -100,7 +112,10 @@ public final class ConcurrencyFamily implements PrimopFamilySpi {
       // or a slotted (INT/ref-lane) variable is a malformed call site.
       throw failYield();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
+    // B3 misc: the deferred budget check keeps the exact refusal while the
+    // hot path skips the eagerly rendered owner string (see Note [B3
+    // misc-b3 deferred owner pretty] on CodegenCtx).
+    ctx.requireMethodCode(name, 128);
 
     ctx.pushReturnFrameIfNeeded(k, m);
 

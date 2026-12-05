@@ -148,8 +148,11 @@ final class DocMemo {
     }
     Doc fresh = Reader.read(bytes);
     synchronized (PARSED) {
-      PARSED.putIfAbsent(hashHex, fresh);
-      return PARSED.get(hashHex);
+      // B3 misc: `putIfAbsent` already returns the raced winner, so the
+      // second lookup the old `putIfAbsent` + `get` pair paid is gone.
+      // The returned instance is identical either way (content-equal).
+      Doc raced = PARSED.putIfAbsent(hashHex, fresh);
+      return raced != null ? raced : fresh;
     }
   }
 
@@ -184,8 +187,9 @@ final class DocMemo {
     }
     Doc fresh = JstgOpt.run(parsed, spec, ctx);
     synchronized (OPTIMIZED) {
-      OPTIMIZED.putIfAbsent(key, fresh);
-      return OPTIMIZED.get(key);
+      // B3 misc: same single-lookup winner take as `parse` above.
+      Doc raced = OPTIMIZED.putIfAbsent(key, fresh);
+      return raced != null ? raced : fresh;
     }
   }
 }

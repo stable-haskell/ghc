@@ -104,7 +104,8 @@ public final class ColdArmOutlining {
         return attempt;
       }
       Admission probe = admission.withOverlay(Map.of(doc.module(), attempt.doc()));
-      List<String> refused = new ArrayList<>();
+      // B3 misc: size the refusal list to the added binds (its max size).
+      List<String> refused = new ArrayList<>(attempt.added().size());
       for (Bind b : attempt.added()) {
         Admission.Verdict v;
         try {
@@ -300,11 +301,44 @@ public final class ColdArmOutlining {
         List<Alt> nalts = new ArrayList<>(c.alts().size());
         boolean dirty = ns != c.scrut();
         for (Alt a : c.alts()) {
-          Map<String, Binder> aenv = new LinkedHashMap<>(armBase);
-          for (Binder b : a.binders()) {
-            aenv.put(b.id().key(), b);
+          // B3 misc: one scope frame reused across arms instead of one
+          // O(env) copy per arm (mega-cases carry 8+ arms). Each arm's
+          // binders are installed over `armBase` with the previous values
+          // saved and restored afterwards, so every lookup during the arm
+          // resolves exactly as the per-arm copy did (`LinkedHashMap.put`
+          // keeps position on overwrite and every saved value is restored).
+          // Env values are never null (only `Binder`s are installed), so a
+          // null `put` result means the key was absent.
+          List<Binder> scope = a.binders();
+          String[] keys = new String[scope.size()];
+          Binder[] saved = new Binder[scope.size()];
+          int claimed = 0;
+          for (int i = 0, n = scope.size(); i < n; i++) {
+            Binder b = scope.get(i);
+            String k = b.id().key();
+            boolean dup = false;
+            for (int j = 0; j < claimed; j++) {
+              if (keys[j].equals(k)) {
+                dup = true;
+                break;
+              }
+            }
+            if (!dup) {
+              keys[claimed] = k;
+              saved[claimed] = armBase.put(k, b);
+              claimed++;
+            } else {
+              armBase.put(k, b);
+            }
           }
-          Expr nr = rewriteExpr(a.rhs(), aenv, joins, ctx);
+          Expr nr = rewriteExpr(a.rhs(), armBase, joins, ctx);
+          for (int j = claimed - 1; j >= 0; j--) {
+            if (saved[j] == null) {
+              armBase.remove(keys[j]);
+            } else {
+              armBase.put(keys[j], saved[j]);
+            }
+          }
           if (nr != a.rhs()) {
             dirty = true;
           }
@@ -334,8 +368,17 @@ public final class ColdArmOutlining {
     boolean lifted = false;
     for (int i = 0; i < n; i++) {
       Alt a = c.alts().get(i);
-      if (weight(a.rhs()) < ARM_OUTLINE_MIN_WEIGHT
-          || ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
+      // B3 misc: refused arms used to repay the O(arm) weight walk on every
+      // fixpoint round before failing the excluded-set lookup. The set is
+      // empty on the common single-round pass, so the guard keeps light-arm
+      // cost identical there (no name is built) while later rounds skip the
+      // walk for refused arms. Same decision (both predicates are pure).
+      if (!ctx.excluded.isEmpty()
+          && ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
+        out.add(a);
+        continue;
+      }
+      if (weight(a.rhs()) < ARM_OUTLINE_MIN_WEIGHT) {
         out.add(a);
         continue;
       }

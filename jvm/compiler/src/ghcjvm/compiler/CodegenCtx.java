@@ -51,6 +51,35 @@ import java.util.function.Consumer;
  * discipline).
  */
 public interface CodegenCtx {
+  /*
+   * Note [B3 misc-b3 deferred owner pretty]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * (Operator decision for the P0 misc-b3 slice; the frozen S2a surface
+   * above is unchanged.) Every blocking handler budgets its emission with
+   * `ClassLimits.requireMethodCode(ctx.ownerPretty(name), N)` for a small
+   * constant `N`, but `ownerPretty` renders the owner name eagerly even
+   * though the budget check only reads it on the failure path. The
+   * additive default below keeps the exact refusal (same exception, same
+   * owner-attributed message via `ClassLimits.requireMethodCode`) while
+   * building the name string only when the budget is actually exceeded;
+   * the hot path pays one constant int compare. It is a `default` method
+   * so `Codegen`'s private `CtxAdapter` needs no change. Handlers adopt it
+   * one by one (misc-b3: `ConcurrencyFamily.emitYieldBlocking`); behavior
+   * is pinned by `PerfCodegenMiscB3Check` (`positive-ctx-deferred-budget`
+   * and `negative-ctx-budget-message`).
+   */
+  /**
+   * Budget {@code codeBytes} against {@link ClassLimits#METHOD_CODE_MAX},
+   * attributing a refusal to {@code op}'s owner exactly as
+   * {@code ClassLimits.requireMethodCode(ownerPretty(op), codeBytes)}
+   * would. The owner string is rendered only on the failure path.
+   */
+  default void requireMethodCode(String op, int codeBytes) throws Codegen.Failure {
+    if (codeBytes > ClassLimits.METHOD_CODE_MAX) {
+      ClassLimits.requireMethodCode(ownerPretty(op), codeBytes);
+    }
+  }
+
   /**
    * Today's {@code Codegen.argVal} (Codegen.java:2687). Used by every handler
    * except {@code retry#}.
