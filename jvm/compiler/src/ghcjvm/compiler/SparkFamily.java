@@ -71,6 +71,12 @@ import java.util.Set;
  * integrator adds the four {@code Spec}s, the {@code spark.json} family
  * claims, and the family-list entry; see {@code SparkEmitCheck} registered
  * mode for the executable wiring pins.
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code Map.of}/{@code
+ * Set.of}); and the physical-slot arity refusal is a shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
  */
 public final class SparkFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -96,6 +102,48 @@ public final class SparkFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_C0_INIT = MethodTypeDesc.of(
       ConstantDescs.CD_void, CD_INFO);
 
+  // B3 prim-misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
+  /**
+   * B3 cold arity-refusal builder shared by all four spark lanes (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "spark " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // B3: one static emitter table (no per-call Map.of); each lane keeps its
+  // exact physical slot arity behind the shared guard.
+  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
+      "par#", checked("par#", 1, 1, SparkFamily::emitPar),
+      "spark#", checked("spark#", 1, 1, SparkFamily::emitSpark),
+      "getSpark#", checked("getSpark#", 0, 2, SparkFamily::emitGetSpark),
+      "numSparks#", checked("numSparks#", 0, 1, SparkFamily::emitNumSparks));
+
   @Override
   public String id() {
     return "spark";
@@ -103,26 +151,22 @@ public final class SparkFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   @Override
   public Map<String, Primops.Emitter> emitters() {
-    return Map.of(
-        "par#", SparkFamily::emitPar,
-        "spark#", SparkFamily::emitSpark,
-        "getSpark#", SparkFamily::emitGetSpark,
-        "numSparks#", SparkFamily::emitNumSparks);
+    return EMITTERS;
   }
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** Pushes the calling fiber's shared pool; scheduler-less fibers NPE loudly. */

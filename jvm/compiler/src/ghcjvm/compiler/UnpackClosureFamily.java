@@ -11,7 +11,6 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +51,13 @@ import java.util.Set;
  * the integrator is {@code new Spec(1, 3, List.of(Rep.LIFTED),
  * List.of(Rep.ADDR, Rep.UNLIFTED, Rep.UNLIFTED), need(e,
  * "unpackClosure#"))} (see {@code UnpackClosureFamilyCheck}).
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code keySet}/{@code
+ * Set.of}); the result triple builds with one {@code List.of} (no
+ * growable {@code ArrayList}); and the refusing emitter keeps its exact
+ * {@code IllegalStateException} contract (Codegen-owned dispatch cannot
+ * live in a plain emitter).
  */
 public final class UnpackClosureFamily implements PrimopFamilySpi {
   @Override
@@ -76,6 +82,12 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_UNPACK =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
 
+  // B3 prim-misc static registries: the S3 gates query these per
+  // instantiation, so fresh per-call sets would allocate with zero
+  // information.
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+  private static final Set<String> CODEGEN_OWNED = HANDLERS.keySet();
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -97,12 +109,12 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
@@ -163,10 +175,12 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
       cb.ireturn();
       return;
     }
-    List<Codegen.Val> results = new ArrayList<>();
-    results.add(new Codegen.Val(readRef(cb, m, 0), null));
-    results.add(new Codegen.Val(readRef(cb, m, 1), null));
-    results.add(new Codegen.Val(readRef(cb, m, 2), null));
-    ctx.deliver(results, k, m);
+    // B3: one fixed-size triple (no growable ArrayList on the emit path).
+    ctx.deliver(
+        List.of(new Codegen.Val(readRef(cb, m, 0), null),
+            new Codegen.Val(readRef(cb, m, 1), null),
+            new Codegen.Val(readRef(cb, m, 2), null)),
+        k,
+        m);
   }
 }

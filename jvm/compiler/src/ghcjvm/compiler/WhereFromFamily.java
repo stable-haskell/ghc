@@ -61,6 +61,12 @@ import java.util.Set;
  * no {@code isControlEffect} arm ({@code NoEffect}; fault dispatch is
  * not a control effect — the {@code deRefWeak#} precedent). The plain
  * emitter below throws (Codegen-owned), mirroring {@code WeakFamily}.
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code keySet}/{@code
+ * Set.of}); and the refusing emitter keeps its exact {@code
+ * IllegalStateException} contract (FAULT dispatch cannot live in a
+ * plain emitter).
  */
 public final class WhereFromFamily implements PrimopFamilySpi {
   @Override
@@ -86,6 +92,12 @@ public final class WhereFromFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_WHERE_FROM =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object, CD_ADDR);
 
+  // B3 prim-misc static registries: the S3 gates query these per
+  // instantiation, so fresh per-call sets would allocate with zero
+  // information.
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+  private static final Set<String> CODEGEN_OWNED = HANDLERS.keySet();
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -105,12 +117,12 @@ public final class WhereFromFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */

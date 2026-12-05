@@ -16,7 +16,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Handler-owned, one-CX-per-dispatch lowering for the two adopted NAND primops. */
+/**
+ * Handler-owned, one-CX-per-dispatch lowering for the two adopted NAND primops.
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code keySet}/{@code
+ * Set.of}); the result-lane shapes are hoisted statics (no per-emit
+ * {@code List.of}); and the refusing emitters keep their exact {@code
+ * IllegalStateException} contract (NAND must be emitted by Codegen).
+ */
 public final class NandFamily implements PrimopFamilySpi {
   private static final String ADDR = "fetchNandWordAddr#";
   private static final String ARRAY = "fetchNandIntArray#";
@@ -32,6 +40,14 @@ public final class NandFamily implements PrimopFamilySpi {
       ARRAY, (op, k, m, ctx) -> emit(op, k, m, ctx, true));
   private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
       ADDR, refusing(ADDR), ARRAY, refusing(ARRAY));
+
+  // B3 prim-misc static registries and lane shapes: the S3 gates and the
+  // handler query these per instantiation/emission, so fresh per-call
+  // sets/lists would allocate with zero information.
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+  private static final Set<String> CODEGEN_OWNED = HANDLERS.keySet();
+  private static final List<Rep> WORD_RESULTS = List.of(Rep.WORD);
+  private static final List<Rep> INT_RESULTS = List.of(Rep.INT);
 
   private static Primops.Emitter refusing(String name) {
     return (cb, args, results) -> {
@@ -56,12 +72,12 @@ public final class NandFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   private static void emit(
@@ -72,7 +88,7 @@ public final class NandFamily implements PrimopFamilySpi {
     // The normalized JSTG OpE carries only physical result lanes. State# is
     // present in the Spec's logical shape, but Reader/Admission elide it from
     // resultReps before this handler sees the operation.
-    List<Rep> results = array ? List.of(Rep.INT) : List.of(Rep.WORD);
+    List<Rep> results = array ? INT_RESULTS : WORD_RESULTS;
     int arity = array ? 4 : 3;
     if (!op.op().name().equals(name) || args.size() != arity
         || !op.resultReps().equals(results)) {

@@ -14,6 +14,12 @@ import java.util.Set;
  * The {@code mutvar} family (SPEC-GEN S2b, R2): MutVar plus pointer identity under {@code stg_call_arity}. Emitters moved from
  * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/mutvar.json}.
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code Map.of}/{@code
+ * Set.of}); and the physical-slot arity refusal is a shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
  */
 public final class MutVarFamily implements PrimopFamilySpi {
   @Override
@@ -21,9 +27,16 @@ public final class MutVarFamily implements PrimopFamilySpi {
     return "mutvar";
   }
 
+  // B3 prim-misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
@@ -42,41 +55,68 @@ public final class MutVarFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
+  /**
+   * B3 cold arity-refusal builder shared by all eight mutvar lanes (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "mutvar " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // newMutVar#: a → State# → (# State#, MutVar# #)
-    out.put("newMutVar#", (cb, a, r) -> {
+    out.put("newMutVar#", checked("newMutVar#", 1, 1, (cb, a, r) -> {
       cb.new_(CD_MUTVAR);
       cb.dup();
       cb.aload(a[0]);
       cb.invokespecial(CD_MUTVAR, "<init>", MT_MUTVAR_INIT);
       cb.astore(r[0]);
-    });
+    }));
 
     // readMutVar#: MutVar# → State# → (# State#, a #)
-    out.put("readMutVar#", (cb, a, r) -> {
+    out.put("readMutVar#", checked("readMutVar#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_MUTVAR);
       cb.invokevirtual(CD_MUTVAR, "read", MT_MUTVAR_READ);
       cb.astore(r[0]);
-    });
+    }));
 
     // writeMutVar#: MutVar# → a → State# → State#
-    out.put("writeMutVar#", (cb, a, r) -> {
+    out.put("writeMutVar#", checked("writeMutVar#", 2, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_MUTVAR);
       cb.aload(a[1]);
       cb.invokevirtual(CD_MUTVAR, "write", MT_MUTVAR_WRITE);
-    });
+    }));
 
     // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
     // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
     // XS-OD-4: the success check resolves published link holders on both
     // sides first (the shared Thunk.derefLinkHolder helper), matching the
     // holder-transparent swap in MutVar.compareAndExchange.
-    out.put("casMutVar#", (cb, a, r) -> {
+    out.put("casMutVar#", checked("casMutVar#", 3, 2, (cb, a, r) -> {
       Label ok = cb.newLabel();
       Label done = cb.newLabel();
       cb.aload(a[0]);
@@ -111,13 +151,13 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.aload(a[2]);
       cb.astore(r[1]);
       cb.labelBinding(done);
-    });
+    }));
 
     // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here).
     // XS-OD-3: both sides resolve published link holders first, so identity
     // through a linked constructor cycle matches native. Ordinary thunks
     // pass through untouched (derefLinkHolder never enters).
-    out.put("reallyUnsafePtrEquality#", (cb, a, r) -> {
+    out.put("reallyUnsafePtrEquality#", checked("reallyUnsafePtrEquality#", 2, 1, (cb, a, r) -> {
       Label yes = cb.newLabel();
       Label done = cb.newLabel();
       cb.aload(a[0]);
@@ -131,18 +171,18 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.lconst_1();
       cb.labelBinding(done);
       cb.lstore(r[0]);
-    });
+    }));
 
     // atomicSwapMutVar#: mv → new → State# → (# State#, a #). Plain volatile
     // exchange; never enters old or new. The value travels the reference
     // lane as a raw Object (levpoly: LIFTED or UNLIFTED carriers alike).
-    out.put("atomicSwapMutVar#", (cb, a, r) -> {
+    out.put("atomicSwapMutVar#", checked("atomicSwapMutVar#", 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_MUTVAR);
       cb.aload(a[1]);
       cb.invokevirtual(CD_MUTVAR, "getAndSet", MT_MUTVAR_XCHG);
       cb.astore(r[0]);
-    });
+    }));
 
     // atomicModifyMutVar2#: mv → (a → c) → State# → (# State#, a, c #).
     // Calls MutVar.modify2 (allocate/install only, raw CAS, never evaluates
@@ -150,11 +190,13 @@ public final class MutVarFamily implements PrimopFamilySpi {
     // Non-parking, non-control-effect: a plain emitter, no handler frame.
     // B3: both modify rows share emitModifyCall (identical bodies apart from
     // the callee name), so the lambdas stay one call each.
-    out.put("atomicModifyMutVar2#", (cb, a, r) -> emitModifyCall(cb, a, r, "modify2"));
+    out.put("atomicModifyMutVar2#",
+        checked("atomicModifyMutVar2#", 2, 2, (cb, a, r) -> emitModifyCall(cb, a, r, "modify2")));
 
     // atomicModifyMutVar_#: mv → (a → a) → State# → (# State#, a, a #).
     // Same call shape via MutVar.modify, which installs z itself.
-    out.put("atomicModifyMutVar_#", (cb, a, r) -> emitModifyCall(cb, a, r, "modify"));
+    out.put("atomicModifyMutVar_#",
+        checked("atomicModifyMutVar_#", 2, 2, (cb, a, r) -> emitModifyCall(cb, a, r, "modify")));
     return Map.copyOf(out);
   }
 
@@ -186,11 +228,11 @@ public final class MutVarFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

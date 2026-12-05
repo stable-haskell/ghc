@@ -13,6 +13,12 @@ import java.util.Set;
  * {@code Int64#}, {@code Word8#} to {@code Word64#}, named as GHC 9.14 names
  * them. Emitters moved from {@code Primops.sized}; {@code Primops} keeps the
  * {@code Spec} shapes. Claims: {@code primops/families/sized.json}.
+ *
+ * <p>B3 prim-misc slice: the width table is a {@code static final} array
+ * (no per-build allocation); the registries are static instances (no
+ * per-call {@code Map.of}/{@code Set.of}); and the physical-slot arity
+ * refusal is a shared cold builder so every hot entry stays well under
+ * the C2 {@code FreqInlineSize} (325 B) budget.
  */
 public final class SizedFamily implements PrimopFamilySpi {
   @Override
@@ -20,16 +26,59 @@ public final class SizedFamily implements PrimopFamilySpi {
     return "sized";
   }
 
+  // B3 prim-misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
+  }
+
+  /** B3 hoisted width table: the eight signed/unsigned lanes share one array. */
+  private static final int[] WIDTHS = {8, 16, 32, 64};
+
+  /**
+   * B3 cold arity-refusal builder shared by every sized lane (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "sized " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /** B3: register one lane with its physical slot arity behind the shared guard. */
+  private static void put(Map<String, Primops.Emitter> out, String name,
+      int wantArgs, int wantResults, Primops.Emitter body) {
+    out.put(name, checked(name, wantArgs, wantResults, body));
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    for (int bits : new int[] {8, 16, 32, 64}) {
+    for (int bits : WIDTHS) {
       sized(bits, true, out);
       sized(bits, false, out);
     }
@@ -44,31 +93,31 @@ public final class SizedFamily implements PrimopFamilySpi {
     String base = signed ? "Int" : "Word";
     String type = base + bits;
     String lower = signed ? "int" : "word";
-    out.put("plus" + type + "#",
+    put(out, "plus" + type + "#", 2, 1,
         EmitterSupport.binary(EmitterSupport.narrowed(CodeBuilder::ladd, bits, signed)));
-    out.put("sub" + type + "#",
+    put(out, "sub" + type + "#", 2, 1,
         EmitterSupport.binary(EmitterSupport.narrowed(CodeBuilder::lsub, bits, signed)));
-    out.put("times" + type + "#",
+    put(out, "times" + type + "#", 2, 1,
         EmitterSupport.binary(EmitterSupport.narrowed(CodeBuilder::lmul, bits, signed)));
     if (signed) {
-      out.put("quot" + type + "#",
+      put(out, "quot" + type + "#", 2, 1,
           EmitterSupport.binary(EmitterSupport.narrowed(CodeBuilder::ldiv, bits, true)));
-      out.put("rem" + type + "#",
+      put(out, "rem" + type + "#", 2, 1,
           EmitterSupport.binary(EmitterSupport.narrowed(CodeBuilder::lrem, bits, true)));
-      out.put("negate" + type + "#",
+      put(out, "negate" + type + "#", 1, 1,
           EmitterSupport.unary(EmitterSupport.narrowed(CodeBuilder::lneg, bits, true)));
     } else if (bits == 64) {
-      out.put("quotWord64#", EmitterSupport.binary(
+      put(out, "quotWord64#", 2, 1, EmitterSupport.binary(
           cb -> cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J)));
-      out.put("remWord64#", EmitterSupport.binary(
+      put(out, "remWord64#", 2, 1, EmitterSupport.binary(
           cb -> cb.invokestatic(CD_Long, "remainderUnsigned", EmitterSupport.JJ_J)));
     } else {
       // Zero-extended operands are non-negative, so signed division is exact.
-      out.put("quot" + type + "#", EmitterSupport.binary(CodeBuilder::ldiv));
-      out.put("rem" + type + "#", EmitterSupport.binary(CodeBuilder::lrem));
+      put(out, "quot" + type + "#", 2, 1, EmitterSupport.binary(CodeBuilder::ldiv));
+      put(out, "rem" + type + "#", 2, 1, EmitterSupport.binary(CodeBuilder::lrem));
     }
     if (bits < 64) {
-      out.put("quotRem" + type + "#", (cb, a, r) -> {
+      put(out, "quotRem" + type + "#", 2, 2, (cb, a, r) -> {
         // Operands already have the ABI's canonical sign/zero extension.
         // Single-division quotRem: q = (a/b) narrowed (including signed
         // MIN / -1, which wraps the quotient lane exactly like the old
@@ -97,15 +146,15 @@ public final class SizedFamily implements PrimopFamilySpi {
     }
     if (bits == 64) {
       String prefix = signed ? "uncheckedIShift" : "uncheckedShift";
-      out.put(prefix + "L64#", EmitterSupport.shift(CodeBuilder::lshl));
-      out.put(prefix + "RL64#", EmitterSupport.shift(CodeBuilder::lushr));
+      put(out, prefix + "L64#", 2, 1, EmitterSupport.shift(CodeBuilder::lshl));
+      put(out, prefix + "RL64#", 2, 1, EmitterSupport.shift(CodeBuilder::lushr));
       if (signed) {
-        out.put(prefix + "RA64#", EmitterSupport.shift(CodeBuilder::lshr));
+        put(out, prefix + "RA64#", 2, 1, EmitterSupport.shift(CodeBuilder::lshr));
       } else {
-        out.put("and64#", EmitterSupport.binary(CodeBuilder::land));
-        out.put("or64#", EmitterSupport.binary(CodeBuilder::lor));
-        out.put("xor64#", EmitterSupport.binary(CodeBuilder::lxor));
-        out.put("not64#", EmitterSupport.unary(cb -> {
+        put(out, "and64#", 2, 1, EmitterSupport.binary(CodeBuilder::land));
+        put(out, "or64#", 2, 1, EmitterSupport.binary(CodeBuilder::lor));
+        put(out, "xor64#", 2, 1, EmitterSupport.binary(CodeBuilder::lxor));
+        put(out, "not64#", 1, 1, EmitterSupport.unary(cb -> {
           // ~x == x ^ -1 with a constant-pool-free -1 (iconst_m1/i2l):
           // 3 bytes and no ldc2_w entry, exact over all 64 bits.
           cb.iconst_m1();
@@ -114,11 +163,11 @@ public final class SizedFamily implements PrimopFamilySpi {
         }));
       }
     } else if (signed) {
-      out.put("uncheckedShiftL" + type + "#",
+      put(out, "uncheckedShiftL" + type + "#", 2, 1,
           EmitterSupport.shift(EmitterSupport.narrowed(CodeBuilder::lshl, bits, true)));
-      out.put("uncheckedShiftRA" + type + "#", EmitterSupport.shift(CodeBuilder::lshr));
+      put(out, "uncheckedShiftRA" + type + "#", 2, 1, EmitterSupport.shift(CodeBuilder::lshr));
       // A logical shift sees the N-bit pattern: zero-extend, shift, sign-extend.
-      out.put("uncheckedShiftRL" + type + "#", (cb, a, r) -> {
+      put(out, "uncheckedShiftRL" + type + "#", 2, 1, (cb, a, r) -> {
         cb.lload(a[0]);
         EmitterSupport.narrow(cb, bits, false);
         cb.lload(a[1]);
@@ -128,13 +177,13 @@ public final class SizedFamily implements PrimopFamilySpi {
         cb.lstore(r[0]);
       });
     } else {
-      out.put("uncheckedShiftL" + type + "#",
+      put(out, "uncheckedShiftL" + type + "#", 2, 1,
           EmitterSupport.shift(EmitterSupport.narrowed(CodeBuilder::lshl, bits, false)));
-      out.put("uncheckedShiftRL" + type + "#", EmitterSupport.shift(CodeBuilder::lushr));
-      out.put("and" + type + "#", EmitterSupport.binary(CodeBuilder::land));
-      out.put("or" + type + "#", EmitterSupport.binary(CodeBuilder::lor));
-      out.put("xor" + type + "#", EmitterSupport.binary(CodeBuilder::lxor));
-      out.put("not" + type + "#", EmitterSupport.unary(EmitterSupport.narrowed(cb -> {
+      put(out, "uncheckedShiftRL" + type + "#", 2, 1, EmitterSupport.shift(CodeBuilder::lushr));
+      put(out, "and" + type + "#", 2, 1, EmitterSupport.binary(CodeBuilder::land));
+      put(out, "or" + type + "#", 2, 1, EmitterSupport.binary(CodeBuilder::lor));
+      put(out, "xor" + type + "#", 2, 1, EmitterSupport.binary(CodeBuilder::lxor));
+      put(out, "not" + type + "#", 1, 1, EmitterSupport.unary(EmitterSupport.narrowed(cb -> {
         // ~x == x ^ -1 with a constant-pool-free -1 (iconst_m1/i2l):
         // 3 bytes and no ldc2_w entry; the narrowing then masks to width.
         cb.iconst_m1();
@@ -144,20 +193,20 @@ public final class SizedFamily implements PrimopFamilySpi {
     }
     // Canonical IntN# order as signed longs, and so do zero-extended WordN# below 64 bits.
     boolean unsigned = !signed && bits == 64;
-    out.put("eq" + type + "#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
-    out.put("ne" + type + "#", EmitterSupport.signedCompare(CodeBuilder::ifne));
-    out.put("lt" + type + "#", EmitterSupport.order(CodeBuilder::iflt, unsigned));
-    out.put("le" + type + "#", EmitterSupport.order(CodeBuilder::ifle, unsigned));
-    out.put("gt" + type + "#", EmitterSupport.order(CodeBuilder::ifgt, unsigned));
-    out.put("ge" + type + "#", EmitterSupport.order(CodeBuilder::ifge, unsigned));
-    out.put(lower + "To" + type + "#",
+    put(out, "eq" + type + "#", 2, 1, EmitterSupport.signedCompare(CodeBuilder::ifeq));
+    put(out, "ne" + type + "#", 2, 1, EmitterSupport.signedCompare(CodeBuilder::ifne));
+    put(out, "lt" + type + "#", 2, 1, EmitterSupport.order(CodeBuilder::iflt, unsigned));
+    put(out, "le" + type + "#", 2, 1, EmitterSupport.order(CodeBuilder::ifle, unsigned));
+    put(out, "gt" + type + "#", 2, 1, EmitterSupport.order(CodeBuilder::ifgt, unsigned));
+    put(out, "ge" + type + "#", 2, 1, EmitterSupport.order(CodeBuilder::ifge, unsigned));
+    put(out, lower + "To" + type + "#", 1, 1,
         EmitterSupport.unary(EmitterSupport.narrowed(cb -> {}, bits, signed)));
-    out.put(lower + bits + "To" + base + "#", EmitterSupport.unary(cb -> {}));
-    out.put(lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#",
+    put(out, lower + bits + "To" + base + "#", 1, 1, EmitterSupport.unary(cb -> {}));
+    put(out, lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", 1, 1,
         EmitterSupport.unary(EmitterSupport.narrowed(cb -> {}, bits, !signed)));
     if (bits < 64) {
       // GHC / W0.5: narrowNInt# :: Int# -> Int# (and Word# -> Word#); result stays wide.
-      out.put("narrow" + bits + base + "#",
+      put(out, "narrow" + bits + base + "#", 1, 1,
           EmitterSupport.unary(EmitterSupport.narrowed(cb -> {}, bits, signed)));
     }
   }
@@ -169,11 +218,11 @@ public final class SizedFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

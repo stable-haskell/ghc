@@ -37,13 +37,54 @@ public final class WriteWord8Family implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   /** WRITEWORD8: the {@code Addr} carrier for OffAddr emitters. */
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final MethodTypeDesc MT_ADDR_WRITE_INT8 =
       MethodTypeDesc.of(CD_void, CD_long, CD_byte);
+
+  /**
+   * B3 prim-misc slice: the row table stays {@code static final}; the
+   * registries are static instances (no per-call {@code Map.of}/{@code
+   * Set.of}); and the physical-slot arity refusal is a shared cold builder
+   * so the hot entry stays well under the C2 {@code FreqInlineSize}
+   * (325 B) budget.
+   */
+
+  // B3 prim-misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
+  /**
+   * B3 cold arity-refusal builder. The {@code checked} guard keeps only the
+   * length tests plus the throw on the hot path; the message concat and the
+   * {@code IllegalArgumentException} construction live here so the hot
+   * entry stays well under the 325 B C2 inline budget. Previously a short
+   * slot array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "writeword8 " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
 
   /**
    * B3 spec table: the write-word8 rows (today one) share the single
@@ -64,7 +105,7 @@ public final class WriteWord8Family implements PrimopFamilySpi {
     // (saturated shape (4, 1); the State# positions are zero-width and elided
     // from the slot arrays).
     for (Word8WriteSpec spec : WRITEWORD8_SPECS) {
-      out.put(spec.op(), (cb, a, r) -> {
+      out.put(spec.op(), checked(spec.op(), 3, 0, (cb, a, r) -> {
         cb.aload(a[0]);
         cb.checkcast(CD_ADDR);
         cb.lload(a[1]);
@@ -72,7 +113,7 @@ public final class WriteWord8Family implements PrimopFamilySpi {
         cb.l2i();
         cb.i2b();
         cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
-      });
+      }));
     }
     return Map.copyOf(out);
   }
@@ -84,11 +125,11 @@ public final class WriteWord8Family implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

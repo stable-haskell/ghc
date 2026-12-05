@@ -22,6 +22,11 @@ import java.util.Set;
  * {@code Abi.CONTINUE} (observed ready inline, fall through to the
  * VOID deliver), or propagates {@code Abi.RAISE}/{@code Abi.FAULT}
  * (bad-fd raise, loud resource/config failure).
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code Set.of}); the
+ * refusing emitters keep their exact {@code IllegalStateException}
+ * contract (blocking waits must be emitted by Codegen).
  */
 public final class FdWaitFamily implements PrimopFamilySpi {
   @Override
@@ -45,19 +50,20 @@ public final class FdWaitFamily implements PrimopFamilySpi {
     return HANDLERS;
   }
 
-  private static final Map<String, Primops.Emitter> EMITTERS;
+  // B3 prim-misc static registries: the S3 gates query these per
+  // instantiation, so fresh per-call sets would allocate with zero
+  // information.
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+  private static final Set<String> CODEGEN_OWNED = HANDLERS.keySet();
 
-  static {
-    java.util.HashMap<String, Primops.Emitter> out = new java.util.HashMap<>();
-    // waitRead#/waitWrite#: Int# -> State# -> State# — blocking; the handler owns emission.
-    out.put("waitRead#", (cb, a, r) -> {
-      throw new IllegalStateException("blocking wait primop must be emitted by Codegen");
-    });
-    out.put("waitWrite#", (cb, a, r) -> {
-      throw new IllegalStateException("blocking wait primop must be emitted by Codegen");
-    });
-    EMITTERS = Map.copyOf(out);
-  }
+  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
+      // waitRead#/waitWrite#: Int# -> State# -> State# — blocking; the handler owns emission.
+      "waitRead#", (cb, a, r) -> {
+        throw new IllegalStateException("blocking wait primop must be emitted by Codegen");
+      },
+      "waitWrite#", (cb, a, r) -> {
+        throw new IllegalStateException("blocking wait primop must be emitted by Codegen");
+      });
 
   @Override
   public Map<String, Primops.Emitter> emitters() {
@@ -66,12 +72,12 @@ public final class FdWaitFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /**

@@ -36,6 +36,12 @@ import java.util.Set;
  * 1) in both orders (target-defined, pre-existing {@code Addr} contract).
  * {@code Primops} keeps the {@code Spec} shapes.
  * Claims: {@code primops/families/eqaddr.json}.
+ *
+ * <p>B3 prim-misc slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code Map.of}/{@code
+ * Set.of}); and the physical-slot arity refusal is a shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
  */
 public final class EqAddrFamily implements PrimopFamilySpi {
   @Override
@@ -43,9 +49,16 @@ public final class EqAddrFamily implements PrimopFamilySpi {
     return "eqaddr";
   }
 
+  // B3 prim-misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   /** HELLO-EQADDR: the {@code Addr} carrier for Addr# emitters. */
@@ -57,49 +70,76 @@ public final class EqAddrFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_ADDR_CARRIER_CMP =
       MethodTypeDesc.of(CD_boolean, CD_Object, CD_Object);
 
+  /**
+   * B3 cold arity-refusal builder shared by all six comparison lanes (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "eqaddr " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("eqAddr#", EmitterSupport.compare((cb, a) -> {
+    out.put("eqAddr#", checked("eqAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.invokestatic(CD_ADDR, "eqCarrier", MT_ADDR_CARRIER_CMP);
-    }, CodeBuilder::ifne));
+    }, CodeBuilder::ifne)));
     // W2-R1 ADDR-ORD: unsigned order row plus inverted-eq neAddr#.
-    out.put("ltAddr#", EmitterSupport.compare((cb, a) -> {
+    out.put("ltAddr#", checked("ltAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.aload(a[1]);
       cb.checkcast(CD_ADDR);
       cb.invokevirtual(CD_ADDR, "lt", MT_ADDR_CMP);
-    }, CodeBuilder::ifne));
-    out.put("leAddr#", EmitterSupport.compare((cb, a) -> {
+    }, CodeBuilder::ifne)));
+    out.put("leAddr#", checked("leAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.aload(a[1]);
       cb.checkcast(CD_ADDR);
       cb.invokevirtual(CD_ADDR, "le", MT_ADDR_CMP);
-    }, CodeBuilder::ifne));
-    out.put("gtAddr#", EmitterSupport.compare((cb, a) -> {
+    }, CodeBuilder::ifne)));
+    out.put("gtAddr#", checked("gtAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.aload(a[1]);
       cb.checkcast(CD_ADDR);
       cb.invokevirtual(CD_ADDR, "gt", MT_ADDR_CMP);
-    }, CodeBuilder::ifne));
-    out.put("geAddr#", EmitterSupport.compare((cb, a) -> {
+    }, CodeBuilder::ifne)));
+    out.put("geAddr#", checked("geAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.aload(a[1]);
       cb.checkcast(CD_ADDR);
       cb.invokevirtual(CD_ADDR, "ge", MT_ADDR_CMP);
-    }, CodeBuilder::ifne));
-    out.put("neAddr#", EmitterSupport.compare((cb, a) -> {
+    }, CodeBuilder::ifne)));
+    out.put("neAddr#", checked("neAddr#", 2, 1, EmitterSupport.compare((cb, a) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.invokestatic(CD_ADDR, "eqCarrier", MT_ADDR_CARRIER_CMP);
-    }, CodeBuilder::ifeq));
+    }, CodeBuilder::ifeq)));
     return Map.copyOf(out);
   }
 
@@ -110,11 +150,11 @@ public final class EqAddrFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

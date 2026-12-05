@@ -12,7 +12,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Codegen-owned keepAlive# lowering; Admission owns the full formal shape. */
+/**
+ * Codegen-owned keepAlive# lowering; Admission owns the full formal shape.
+ *
+ * <p>B3 prim-misc slice: the descriptor stays {@code static final}; the
+ * registries are static instances (no per-call {@code Map.of}/{@code
+ * Set.of}); the refusing emitter keeps its exact {@code
+ * IllegalStateException} contract (Codegen-owned dispatch cannot live in
+ * a plain emitter).
+ */
 public final class KeepAliveFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_KEEP_ALIVE = ClassDesc.of("ghcjvm.rts.KeepAlive");
   private static final MethodTypeDesc MT_APPLY =
@@ -23,6 +31,12 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
       (cb, a, r) -> {
         throw new IllegalStateException("keepAlive# must be emitted by Codegen");
       });
+
+  // B3 prim-misc static registries: the S3 gates query these per
+  // instantiation, so fresh per-call sets would allocate with zero
+  // information.
+  private static final Set<String> CONTROL_EFFECTS = Set.of("keepAlive#");
+  private static final Set<String> CODEGEN_OWNED = HANDLERS.keySet();
 
   @Override
   public String id() {
@@ -41,12 +55,12 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of("keepAlive#");
+    return CONTROL_EFFECTS;
   }
 
   private static void emitKeepAlive(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
