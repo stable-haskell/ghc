@@ -8051,6 +8051,26 @@ final class Codegen {
     return true;
   }
 
+  /*
+   * Note [B3 Loop-Free JSTG Walk Predicates]
+   *
+   * <p>The per-node JSTG walk predicates below ({@code mentionsLoopApp},
+   * {@code mentionsGroupApp}, {@code mentionsLoopCont}, {@code
+   * exprMentionsKey}, {@code rhsMentionsKey}, {@code exprMentionsProt},
+   * {@code exprMentionsFused}, {@code mentionsForeignExpr}, {@code
+   * rhsMentions}, {@code bodyEscapes}, plus the binder-freshness scan in
+   * {@code freshenBinder} and the per-function void-rep filters) run once
+   * per JSTG node during lowering and loop/join analysis. The pre-slice
+   * forms built a {@code Stream} plus a capturing lambda per visited
+   * {@code CaseE}/{@code LetE}/binder list (a stream plus a capturing
+   * lambda per node, plus the terminal collector on the rep filters),
+   * which also kept the predicates above the C2 {@code FreqInlineSize}
+   * (325 B) inlining cliff. Every site below is now a plain loop over the
+   * same list in the same order with the same short-circuit (indexed
+   * where the list supports it), so verdicts and emission are unchanged;
+   * only the per-node stream and lambda allocations are gone.
+   */
+
   /** Any {@code App} of {@code loopFn} in {@code e} (any position: conservative). */
   private static boolean mentionsLoopApp(Expr e, Ident loopFn) {
     return switch (e) {
@@ -8058,10 +8078,30 @@ final class Codegen {
       case LitE l -> false;
       case ConE c -> false;
       case OpE op -> false;
-      case CaseE c -> mentionsLoopApp(c.scrut(), loopFn)
-          || c.alts().stream().anyMatch(a -> mentionsLoopApp(a.rhs(), loopFn));
-      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
-          && mentionsLoopApp(cl.body(), loopFn)) || mentionsLoopApp(l.body(), loopFn);
+      case CaseE c -> {
+        if (mentionsLoopApp(c.scrut(), loopFn)) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsLoopApp(alts.get(i).rhs(), loopFn)) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Rhs rhs = binds.get(i).rhs();
+          if (rhs instanceof Closure cl && mentionsLoopApp(cl.body(), loopFn)) {
+            yield true;
+          }
+        }
+        yield mentionsLoopApp(l.body(), loopFn);
+      }
       case TickE t -> mentionsLoopApp(t.body(), loopFn);
     };
   }
@@ -8078,10 +8118,30 @@ final class Codegen {
       case LitE l -> false;
       case ConE c -> false;
       case OpE op -> false;
-      case CaseE c -> mentionsGroupApp(c.scrut(), group)
-          || c.alts().stream().anyMatch(a -> mentionsGroupApp(a.rhs(), group));
-      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
-          && mentionsGroupApp(cl.body(), group)) || mentionsGroupApp(l.body(), group);
+      case CaseE c -> {
+        if (mentionsGroupApp(c.scrut(), group)) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsGroupApp(alts.get(i).rhs(), group)) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Rhs rhs = binds.get(i).rhs();
+          if (rhs instanceof Closure cl && mentionsGroupApp(cl.body(), group)) {
+            yield true;
+          }
+        }
+        yield mentionsGroupApp(l.body(), group);
+      }
       case TickE t -> mentionsGroupApp(t.body(), group);
     };
   }
@@ -8095,10 +8155,35 @@ final class Codegen {
     return switch (k) {
       case Tail t -> false;
       case ToBlock tb -> false;
-      case Scrut s -> mentionsLoopApp(s.caseE().scrut(), loopFn)
-          || s.caseE().alts().stream().anyMatch(a -> mentionsLoopApp(a.rhs(), loopFn))
-          || mentionsLoopCont(s.outer(), loopFn);
+      case Scrut s -> {
+        if (mentionsLoopApp(s.caseE().scrut(), loopFn)) {
+          yield true;
+        }
+        List<Alt> alts = s.caseE().alts();
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsLoopApp(alts.get(i).rhs(), loopFn)) {
+            yield true;
+          }
+        }
+        yield mentionsLoopCont(s.outer(), loopFn);
+      }
     };
+  }
+
+  /**
+   * The non-void reps of {@code reps}, in order (see Note [B3 Loop-Free
+   * JSTG Walk Predicates]): the pre-slice {@code stream().filter().toList()}
+   * per lifted function built a stream, a lambda, and a collector result.
+   */
+  private static List<Rep> nonVoidReps(List<Rep> reps) {
+    List<Rep> out = new ArrayList<>(reps.size());
+    for (int i = 0, n = reps.size(); i < n; i++) {
+      Rep r = reps.get(i);
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
   }
 
   /** W12-4: maximum members of one multi-join state machine. */
@@ -9294,11 +9379,30 @@ final class Codegen {
       case ConE c -> argsMentionKey(c.args(), key);
       case OpE op -> argsMentionKey(op.args(), key);
       case TickE t -> exprMentionsKey(t.body(), key);
-      case CaseE c -> c.binder().id().key().equals(key) || exprMentionsKey(c.scrut(), key)
-          || c.alts().stream().anyMatch(a -> altMentionsKey(a, key));
-      case LetE l -> l.binds().stream()
-          .anyMatch(b -> b.binder().id().key().equals(key) || rhsMentionsKey(b.rhs(), key))
-          || exprMentionsKey(l.body(), key);
+      case CaseE c -> {
+        if (c.binder().id().key().equals(key) || exprMentionsKey(c.scrut(), key)) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (altMentionsKey(alts.get(i), key)) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Bind b = binds.get(i);
+          if (b.binder().id().key().equals(key) || rhsMentionsKey(b.rhs(), key)) {
+            yield true;
+          }
+        }
+        yield exprMentionsKey(l.body(), key);
+      }
     };
   }
 
@@ -9316,9 +9420,21 @@ final class Codegen {
   private static boolean rhsMentionsKey(Rhs rhs, String key) {
     return switch (rhs) {
       case ConRhs c -> argsMentionKey(c.args(), key);
-      case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
-          || cl.args().stream().anyMatch(b -> b.id().key().equals(key))
-          || exprMentionsKey(cl.body(), key);
+      case Closure cl -> {
+        List<Ident> free = cl.free();
+        for (int i = 0, n = free.size(); i < n; i++) {
+          if (free.get(i).key().equals(key)) {
+            yield true;
+          }
+        }
+        List<Binder> args = cl.args();
+        for (int i = 0, n = args.size(); i < n; i++) {
+          if (args.get(i).id().key().equals(key)) {
+            yield true;
+          }
+        }
+        yield exprMentionsKey(cl.body(), key);
+      }
     };
   }
 
@@ -9368,12 +9484,21 @@ final class Codegen {
     return subst.getOrDefault(v.key(), v);
   }
 
+  /** Whether any freshened value already carries {@code key} (see Note [B3 Loop-Free JSTG Walk Predicates]). */
+  private static boolean substHitsValue(Map<String, Ident> subst, String key) {
+    for (Ident v : subst.values()) {
+      if (v.key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Freshen a binder colliding with the outer scope, extending {@code subst}. */
   private Binder freshenBinder(Binder b, Set<String> taken, Set<String> avoid,
       Map<String, Ident> subst) {
     String key = b.id().key();
-    if (!avoid.contains(key) && !subst.containsKey(key)
-        && subst.values().stream().noneMatch(v -> v.key().equals(key))) {
+    if (!avoid.contains(key) && !subst.containsKey(key) && !substHitsValue(subst, key)) {
       return b;
     }
     Ident to = rekey(b.id(), mintKey(key, taken));
@@ -9587,6 +9712,32 @@ final class Codegen {
     return false;
   }
 
+  /** Whether any bind in {@code binds} mentions a protected key (see Note [B3 Loop-Free JSTG Walk Predicates]). */
+  private boolean bindsMentionProt(List<Bind> binds, Set<String> prot) {
+    for (int i = 0, n = binds.size(); i < n; i++) {
+      Rhs rhs = binds.get(i).rhs();
+      switch (rhs) {
+        case ConRhs con -> {
+          if (argsMentionProt(con.args(), prot)) {
+            return true;
+          }
+        }
+        case Closure cl -> {
+          List<Ident> free = cl.free();
+          for (int j = 0, m = free.size(); j < m; j++) {
+            if (prot.contains(free.get(j).key())) {
+              return true;
+            }
+          }
+          if (exprMentionsProt(cl.body(), prot)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /** Syntactic mention of a protected key anywhere in {@code e} (fail-closed over-approximation). */
   private boolean exprMentionsProt(Expr e, Set<String> prot) {
     return switch (e) {
@@ -9595,14 +9746,48 @@ final class Codegen {
       case ConE c -> argsMentionProt(c.args(), prot);
       case OpE op -> argsMentionProt(op.args(), prot);
       case TickE t -> exprMentionsProt(t.body(), prot);
-      case CaseE c -> exprMentionsProt(c.scrut(), prot)
-          || c.alts().stream().anyMatch(a -> exprMentionsProt(a.rhs(), prot));
-      case LetE l -> l.binds().stream().anyMatch(b -> switch (b.rhs()) {
-        case ConRhs con -> argsMentionProt(con.args(), prot);
-        case Closure cl -> cl.free().stream().anyMatch(v -> prot.contains(v.key()))
-            || exprMentionsProt(cl.body(), prot);
-      }) || exprMentionsProt(l.body(), prot);
+      case CaseE c -> {
+        if (exprMentionsProt(c.scrut(), prot)) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (exprMentionsProt(alts.get(i).rhs(), prot)) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> bindsMentionProt(l.binds(), prot) || exprMentionsProt(l.body(), prot);
     };
+  }
+
+  /** Whether any bind in {@code binds} mentions a plus-bound key (see Note [B3 Loop-Free JSTG Walk Predicates]). */
+  private boolean bindsMentionFused(List<Bind> binds, Map<String, PlusBinding> env) {
+    for (int i = 0, n = binds.size(); i < n; i++) {
+      Rhs rhs = binds.get(i).rhs();
+      switch (rhs) {
+        case ConRhs con -> {
+          if (argsMentionFused(con.args(), env)) {
+            return true;
+          }
+        }
+        case Closure cl -> {
+          List<Ident> free = cl.free();
+          for (int j = 0, m = free.size(); j < m; j++) {
+            if (env.containsKey(free.get(j).key())) {
+              return true;
+            }
+          }
+          if (exprMentionsFused(cl.body(), env)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /** Syntactic mention of a plus-bound (dead-slot) key anywhere in {@code e}. */
@@ -9613,13 +9798,21 @@ final class Codegen {
       case ConE c -> argsMentionFused(c.args(), env);
       case OpE op -> argsMentionFused(op.args(), env);
       case TickE t -> exprMentionsFused(t.body(), env);
-      case CaseE c -> exprMentionsFused(c.scrut(), env)
-          || c.alts().stream().anyMatch(a -> exprMentionsFused(a.rhs(), env));
-      case LetE l -> l.binds().stream().anyMatch(b -> switch (b.rhs()) {
-        case ConRhs con -> argsMentionFused(con.args(), env);
-        case Closure cl -> cl.free().stream().anyMatch(v -> env.containsKey(v.key()))
-            || exprMentionsFused(cl.body(), env);
-      }) || exprMentionsFused(l.body(), env);
+      case CaseE c -> {
+        if (exprMentionsFused(c.scrut(), env)) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (exprMentionsFused(alts.get(i).rhs(), env)) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> bindsMentionFused(l.binds(), env) || exprMentionsFused(l.body(), env);
     };
   }
 
@@ -9766,8 +9959,14 @@ final class Codegen {
         // name fused locals this walk cannot see. Fail closed: demand an
         // inline scrutinee, a single default alternative, and (for algebraic
         // or polymorphic dispatch) no ENTER round trip.
-        boolean altsMentionFused =
-            c.alts().stream().anyMatch(a -> exprMentionsFused(a.rhs(), env));
+        boolean altsMentionFused = false;
+        List<Alt> fusedAlts = c.alts();
+        for (int i = 0, n = fusedAlts.size(); i < n; i++) {
+          if (exprMentionsFused(fusedAlts.get(i).rhs(), env)) {
+            altsMentionFused = true;
+            break;
+          }
+        }
         boolean scrutMentionsFused = exprMentionsFused(c.scrut(), env);
         if (altsMentionFused || (scrutMentionsFused && c.alts().size() > 1)) {
           if (!isInlineScrutinee(c.scrut())) {
@@ -14376,7 +14575,7 @@ final class Codegen {
       }
       vals.add(argVal(args.get(i), m));
     }
-    List<Rep> params = lt.formalReps().stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> params = nonVoidReps(lt.formalReps());
     List<Rep> callParams = new ArrayList<>(lt.freeKeys().size() + params.size());
     for (String fk : lt.freeKeys()) {
       int at = lt.freeKeys().indexOf(fk);
@@ -20753,7 +20952,7 @@ final class Codegen {
       if (target == null) {
         continue;
       }
-      List<Rep> params = target.formalReps().stream().filter(r -> !r.isVoid()).toList();
+      List<Rep> params = nonVoidReps(target.formalReps());
       List<Rep> combined = new ArrayList<>(l.freeReps());
       combined.addAll(target.formalReps());
       List<String> bindKeys = new ArrayList<>(l.freeKeys());
@@ -20765,7 +20964,7 @@ final class Codegen {
       boolean wordResult = result == null || !result.isRef();
       String liftOwner = l.ownerKey();
       pendingLifted.add(new PendingLifted(target.method(),
-          combined.stream().filter(r -> !r.isVoid()).toList(), result, liftOwner,
+          nonVoidReps(combined), result, liftOwner,
           cb -> guarded(() -> {
             String prevOwner = jvmDirectEmitOwner;
             jvmDirectEmitOwner = liftOwner;
@@ -28571,10 +28770,30 @@ final class Codegen {
       case LitE l -> false;
       case ConE c -> false;
       case OpE op -> "foreign".equals(op.op().k());
-      case CaseE c -> mentionsForeignExpr(c.scrut())
-          || c.alts().stream().anyMatch(a -> mentionsForeignExpr(a.rhs()));
-      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
-          && mentionsForeignExpr(cl.body())) || mentionsForeignExpr(l.body());
+      case CaseE c -> {
+        if (mentionsForeignExpr(c.scrut())) {
+          yield true;
+        }
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsForeignExpr(alts.get(i).rhs())) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
+      case LetE l -> {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Rhs rhs = binds.get(i).rhs();
+          if (rhs instanceof Closure cl && mentionsForeignExpr(cl.body())) {
+            yield true;
+          }
+        }
+        yield mentionsForeignExpr(l.body());
+      }
       case TickE t -> mentionsForeignExpr(t.body());
     };
   }
@@ -31907,15 +32126,17 @@ final class Codegen {
   /** Whether a sibling right-hand side captures or embeds {@code key}. */
   private static boolean rhsMentions(Rhs rhs, String key) {
     return switch (rhs) {
-      case ConRhs c -> c.args().stream().anyMatch(a -> argMentions(a, key));
-      case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
-          || bodyEscapes(key, cl.body());
+      case ConRhs c -> argsMentionKey(c.args(), key);
+      case Closure cl -> {
+        List<Ident> free = cl.free();
+        for (int i = 0, n = free.size(); i < n; i++) {
+          if (free.get(i).key().equals(key)) {
+            yield true;
+          }
+        }
+        yield bodyEscapes(key, cl.body());
+      }
     };
-  }
-
-  /** Whether {@code a} names the {@code key}ed variable. */
-  private static boolean argMentions(Arg a, String key) {
-    return a instanceof VarArg va && va.id().key().equals(key);
   }
 
   /**
@@ -31926,15 +32147,31 @@ final class Codegen {
    */
   private static boolean bodyEscapes(String key, Expr body) {
     return switch (body) {
-      case App app -> app.fun().key().equals(key)
-          || app.args().stream().anyMatch(a -> argMentions(a, key));
-      case ConE c -> c.args().stream().anyMatch(a -> argMentions(a, key));
-      case OpE op -> op.args().stream().anyMatch(a -> argMentions(a, key));
+      case App app -> app.fun().key().equals(key) || argsMentionKey(app.args(), key);
+      case ConE c -> argsMentionKey(c.args(), key);
+      case OpE op -> argsMentionKey(op.args(), key);
       case LitE ignored -> false;
       case TickE t -> bodyEscapes(key, t.body());
-      case LetE l -> l.binds().stream().anyMatch(b -> rhsMentions(b.rhs(), key))
-          || bodyEscapes(key, l.body());
-      case CaseE c -> c.alts().stream().anyMatch(a -> bodyEscapes(key, a.rhs()));
+      case LetE l -> {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          if (rhsMentions(binds.get(i).rhs(), key)) {
+            yield true;
+          }
+        }
+        yield bodyEscapes(key, l.body());
+      }
+      case CaseE c -> {
+        List<Alt> alts = c.alts();
+        boolean found = false;
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (bodyEscapes(key, alts.get(i).rhs())) {
+            found = true;
+            break;
+          }
+        }
+        yield found;
+      }
     };
   }
 
