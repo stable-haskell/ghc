@@ -41,16 +41,101 @@ public final class ContinuationFamily implements PrimopFamilySpi {
         throw new IllegalStateException("control0# must be emitted by Codegen");
       });
 
+  /**
+   * B3-CODEGEN-STACK: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS = Set.of("control0#");
+
   @Override public String id() { return "continuation"; }
   @Override public Map<String, Handler> handlers() { return HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
   @Override public Set<String> codegenOwned() { return HANDLERS.keySet(); }
-  @Override public Set<String> controlEffects() { return Set.of("control0#"); }
+  @Override public Set<String> controlEffects() { return CONTROL_EFFECTS; }
+
+  /** B3-CODEGEN-STACK cold arm: bundle refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlTail() {
+    return new Codegen.Failure("tail has no fixed result bundle");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: bundle refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlNoData() {
+    return new Codegen.Failure("control0#: multi-value case without a data alternative");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlArity() {
+    return new Codegen.Failure("control0# expects three logical arguments");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlLane() {
+    return new Codegen.Failure("control0# expects concrete normalized result lanes");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: range refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlRange() {
+    return new Codegen.Failure("control0# result bundle exceeds registers per bank");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: bundle refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlBundle() {
+    return new Codegen.Failure("control0# result bundle differs from its continuation");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: state refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlState() {
+    return new Codegen.Failure("control0# expects a zero-width State# argument");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlTag() {
+    return new Codegen.Failure("control0# expects reference-lane tag and handler locals");
+  }
+
+  /**
+   * B3-CODEGEN-STACK cold arm: result-bundle validation (lane legality,
+   * register-bank range, continuation agreement) lives off the hot path.
+   * The bundle check runs once per site with one call and no allocation.
+   */
+  private static void checkControlBundle(OpE op, Codegen.Cont k) throws Codegen.Failure {
+    int words = 0;
+    int refs = 0;
+    for (Rep rep : op.resultReps()) {
+      if (rep.isVoid() || rep.equals(Rep.BOXED)) {
+        throw failControlLane();
+      }
+      if (rep.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
+      throw failControlRange();
+    }
+    if (!(k instanceof Codegen.Tail) && !op.resultReps().equals(receiver(k))) {
+      throw failControlBundle();
+    }
+  }
+
+  /**
+   * B3-CODEGEN-STACK cold arm: the zero-width {@code State#} declaration
+   * check lives off the hot path; the position is erased, so only the
+   * validation runs.
+   */
+  private static void checkControlState(OpE op, Codegen.Method m) throws Codegen.Failure {
+    Arg state = op.args().get(2);
+    if (!(state instanceof VarArg va) || m.locals.containsKey(va.id().key())
+        || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
+      throw failControlState();
+    }
+  }
 
   /** Same receiver-shape derivation as Codegen's frozen valueReps contract. */
   private static List<Rep> receiver(Codegen.Cont k) throws Codegen.Failure {
     return switch (k) {
-      case Codegen.Tail t -> throw new Codegen.Failure("tail has no fixed result bundle");
+      case Codegen.Tail t -> throw failControlTail();
       case Codegen.ToBlock tb -> tb.valueReps();
       case Codegen.Scrut s -> {
         CaseE c = s.caseE();
@@ -59,7 +144,7 @@ public final class ContinuationFamily implements PrimopFamilySpi {
         }
         Alt alt = c.alts().getLast();
         if (!alt.c().equals("data")) {
-          throw new Codegen.Failure("control0#: multi-value case without a data alternative");
+          throw failControlNoData();
         }
         List<Rep> reps = new ArrayList<>();
         for (Binder b : alt.binders()) {
@@ -74,40 +159,19 @@ public final class ContinuationFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     if (!op.op().k().equals("primop") || !op.op().name().equals("control0#")
         || op.args().size() != 3) {
-      throw new Codegen.Failure("control0# expects three logical arguments");
+      throw failControlArity();
     }
     // Normalized results omit State#/VOID; [] is a real zero-lane result.
     // BOXED is the Spec levity placeholder, not a concrete producer result.
-    int words = 0;
-    int refs = 0;
-    for (Rep rep : op.resultReps()) {
-      if (rep.isVoid() || rep.equals(Rep.BOXED)) {
-        throw new Codegen.Failure("control0# expects concrete normalized result lanes");
-      }
-      if (rep.isRef()) {
-        refs++;
-      } else {
-        words++;
-      }
-    }
-    if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
-      throw new Codegen.Failure("control0# result bundle exceeds registers per bank");
-    }
-    if (!(k instanceof Codegen.Tail) && !op.resultReps().equals(receiver(k))) {
-      throw new Codegen.Failure("control0# result bundle differs from its continuation");
-    }
-    Arg state = op.args().get(2);
     // Prior Reader/Admission checks own exact logical types, including an
     // external zero-width declaration. The frozen SPI exposes local VOID proof
     // and physical lane kinds, not the external declaration table.
-    if (!(state instanceof VarArg va) || m.locals.containsKey(va.id().key())
-        || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
-      throw new Codegen.Failure("control0# expects a zero-width State# argument");
-    }
+    checkControlBundle(op, k);
+    checkControlState(op, m);
     Codegen.Val tag = ctx.argVal(op.args().get(0), m);
     Codegen.Val handler = ctx.argVal(op.args().get(1), m);
     if (!tag.ref() || tag.local() == null || !handler.ref() || handler.local() == null) {
-      throw new Codegen.Failure("control0# expects reference-lane tag and handler locals");
+      throw failControlTag();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("control0#"), 256);
     // Capture must see the entire enclosing receiver and its saved live banks.

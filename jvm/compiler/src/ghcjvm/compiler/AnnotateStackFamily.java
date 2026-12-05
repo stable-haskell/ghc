@@ -66,6 +66,27 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_ANNOTATE_STACK_FRAME =
       ClassDesc.of("ghcjvm.rts.AnnotateStackFrame");
 
+  /**
+   * B3-CODEGEN-STACK: the push descriptor is frozen, so one static constant
+   * serves every emission instead of a fresh {@code MethodTypeDesc.of} per
+   * site.
+   */
+  private static final MethodTypeDesc MT_PUSH = MethodTypeDesc.of(
+      CD_boolean, EmitterSupport.CD_FIBER, CD_Object, CD_int, CD_int);
+
+  /**
+   * B3-CODEGEN-STACK: the reserve-failed descriptor is frozen, so one static
+   * constant serves every emission instead of a fresh {@code
+   * MethodTypeDesc.of} per site.
+   */
+  private static final MethodTypeDesc MT_RESERVE_FAILED = MethodTypeDesc.of(CD_int);
+
+  /**
+   * B3-CODEGEN-STACK: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS = Set.of("annotateStack#");
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -89,29 +110,40 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of("annotateStack#");
+    return CONTROL_EFFECTS;
+  }
+
+  /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failAnnotateArity() {
+    return new Codegen.Failure("annotateStack# expects annotation, action, and State# arguments");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failAnnotateLane() {
+    return new Codegen.Failure("annotateStack# expects reference-lane annotation and action locals");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: geometry refusal construction lives off the hot path. */
+  private static Codegen.Failure failAnnotateGeometry() {
+    return new Codegen.Failure("annotateStack# needs result representations for its site geometry");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: range refusal construction lives off the hot path. */
+  private static Codegen.Failure failAnnotateRange(int words, int refs) {
+    return new Codegen.Failure(
+        "annotateStack# result geometry out of range: " + words + "W/" + refs + "R");
   }
 
   /**
-   * {@code annotateStack# annotation action s}: push the per-site {@link
-   * ghcjvm.rts.AnnotateStackFrame} carrying {@code annotation}, enter {@code
-   * action}. The frame pops itself on return and on unwind and forwards the
-   * {@code a_reppoly} result untouched.
+   * B3-CODEGEN-STACK cold arm: per-site geometry counting and range
+   * validation live off the hot path. The word/ref counts ride one {@code
+   * long} (words high, refs low), so the hot path pays one call and no
+   * allocation for the counts it materializes as push constants.
    */
-  private static void emitAnnotate(
-      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    if (op.args().size() != 3) {
-      throw new Codegen.Failure("annotateStack# expects annotation, action, and State# arguments");
-    }
-    Codegen.Val annotation = ctx.argVal(op.args().get(0), m);
-    Codegen.Val action = ctx.argVal(op.args().get(1), m);
-    if (!annotation.ref() || annotation.local() == null
-        || !action.ref() || action.local() == null) {
-      throw new Codegen.Failure("annotateStack# expects reference-lane annotation and action locals");
-    }
+  private static long geometryBits(OpE op) throws Codegen.Failure {
     List<Rep> results = op.resultReps();
     if (results == null) {
-      throw new Codegen.Failure("annotateStack# needs result representations for its site geometry");
+      throw failAnnotateGeometry();
     }
     int words = 0;
     int refs = 0;
@@ -126,9 +158,31 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
       }
     }
     if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
-      throw new Codegen.Failure(
-          "annotateStack# result geometry out of range: " + words + "W/" + refs + "R");
+      throw failAnnotateRange(words, refs);
     }
+    return ((long) words << 32) | (refs & 0xFFFFFFFFL);
+  }
+
+  /**
+   * {@code annotateStack# annotation action s}: push the per-site {@link
+   * ghcjvm.rts.AnnotateStackFrame} carrying {@code annotation}, enter {@code
+   * action}. The frame pops itself on return and on unwind and forwards the
+   * {@code a_reppoly} result untouched.
+   */
+  private static void emitAnnotate(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 3) {
+      throw failAnnotateArity();
+    }
+    Codegen.Val annotation = ctx.argVal(op.args().get(0), m);
+    Codegen.Val action = ctx.argVal(op.args().get(1), m);
+    if (!annotation.ref() || annotation.local() == null
+        || !action.ref() || action.local() == null) {
+      throw failAnnotateLane();
+    }
+    long geometry = geometryBits(op);
+    int words = (int) (geometry >>> 32);
+    int refs = (int) geometry;
     ClassLimits.requireMethodCode(ctx.ownerPretty("annotateStack#"), 192);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -136,12 +190,11 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
     cb.aload(annotation.local().slot());
     cb.ldc(words);
     cb.ldc(refs);
-    cb.invokestatic(CD_ANNOTATE_STACK_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object, CD_int, CD_int));
+    cb.invokestatic(CD_ANNOTATE_STACK_FRAME, "push", MT_PUSH);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_RESERVE_FAILED);
     cb.ireturn();
     cb.labelBinding(ok);
     ctx.enterNullary(action.local().slot(), m);

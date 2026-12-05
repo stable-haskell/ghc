@@ -99,12 +99,27 @@ public final class ApStackValFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failApStackArity(String name) {
+    return new Codegen.Failure(name + " expects two arguments");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failApStackRef(String what) {
+    return new Codegen.Failure(what + " expects a reference local");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failApStackWord(String what) {
+    return new Codegen.Failure(what + " expects a word local");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failApStackRef(what);
     }
     return v.local().slot();
   }
@@ -115,7 +130,7 @@ public final class ApStackValFamily implements PrimopFamilySpi {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (v.local() != null) {
       if (v.ref()) {
-        throw new Codegen.Failure(what + " expects a word local");
+        throw failApStackWord(what);
       }
       return v.local().slot();
     }
@@ -125,7 +140,7 @@ public final class ApStackValFamily implements PrimopFamilySpi {
       m.cb.lstore(l.slot());
       return l.slot();
     }
-    throw new Codegen.Failure(what + " expects a word local");
+    throw failApStackWord(what);
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
@@ -172,7 +187,7 @@ public final class ApStackValFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects two arguments");
+      throw failApStackArity(name);
     }
     int closure = refArg(ctx, args, 0, m, name + " closure");
     int offset = wordArg(ctx, args, 1, m, name + " offset");

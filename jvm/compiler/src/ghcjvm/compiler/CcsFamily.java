@@ -61,6 +61,22 @@ public final class CcsFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final MethodTypeDesc MT_NULLADDR = MethodTypeDesc.of(CD_ADDR);
 
+  /**
+   * B3-CODEGEN-STACK: the two null-token emitters share one frozen body (the
+   * nullAddr call plus the result store), so one static instance serves both
+   * rows instead of two identical per-row lambdas.
+   */
+  private static final Primops.Emitter EMIT_NULL_ADDR = (cb, a, r) -> {
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
+    cb.astore(r[0]);
+  };
+
+  /**
+   * B3-CODEGEN-STACK: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS = Set.of("clearCCS#");
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -69,17 +85,11 @@ public final class CcsFamily implements PrimopFamilySpi {
     // positions are zero-width, so the slot arrays carry the dummy
     // reference (never read: nonforcing by construction) and the Addr
     // result. Nonprofiling profile: always the null token.
-    out.put("getCurrentCCS#", (cb, a, r) -> {
-      cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
-      cb.astore(r[0]);
-    });
+    out.put("getCurrentCCS#", EMIT_NULL_ADDR);
     // getCCSOf#: a -> State# -> (# State#, Addr#) — ordinary emitter
     // mirroring getCurrentCCS# (nullAddr, unread slot, nonforcing).
     // 1 physical arg slot (unread object ref), 1 physical result slot.
-    out.put("getCCSOf#", (cb, a, r) -> {
-      cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
-      cb.astore(r[0]);
-    });
+    out.put("getCCSOf#", EMIT_NULL_ADDR);
     // clearCCS#: Codegen owns transparent-apply emission.
     out.put("clearCCS#", (cb, a, r) -> {
       throw new IllegalStateException("clearCCS# must be emitted by Codegen");
@@ -99,7 +109,17 @@ public final class CcsFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of("clearCCS#");
+    return CONTROL_EFFECTS;
+  }
+
+  /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failClearCcsArity() {
+    return new Codegen.Failure("clearCCS# expects two arguments and one non-void result");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failClearCcsLane() {
+    return new Codegen.Failure("clearCCS# expects a reference-lane action local");
   }
 
   /**
@@ -114,11 +134,11 @@ public final class CcsFamily implements PrimopFamilySpi {
     // single non-void declared result; arity/void/count still refuse.
     if (op.args().size() != 2 || op.resultReps().size() != 1
         || op.resultReps().get(0) == Rep.VOID) {
-      throw new Codegen.Failure("clearCCS# expects two arguments and one non-void result");
+      throw failClearCcsArity();
     }
     Codegen.Val action = ctx.argVal(op.args().get(0), m);
     if (!action.ref() || action.local() == null) {
-      throw new Codegen.Failure("clearCCS# expects a reference-lane action local");
+      throw failClearCcsLane();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("clearCCS#"), 192);
     ctx.pushReturnFrameIfNeeded(k, m);

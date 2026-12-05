@@ -116,12 +116,32 @@ public final class BcoFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoArity(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoRef(String what) {
+    return new Codegen.Failure(what + " expects a reference local");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoWord(String what) {
+    return new Codegen.Failure(what + " expects a word local");
+  }
+
+  /** B3-CODEGEN-STACK cold arm: missing-value refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoValue(String what) {
+    return new Codegen.Failure(what + " has no value");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failBcoRef(what);
     }
     return v.local().slot();
   }
@@ -131,7 +151,7 @@ public final class BcoFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (v.ref()) {
-      throw new Codegen.Failure(what + " expects a word local");
+      throw failBcoWord(what);
     }
     if (v.local() != null) {
       return v.local().slot();
@@ -142,7 +162,7 @@ public final class BcoFamily implements PrimopFamilySpi {
       m.cb.lstore(t.slot());
       return t.slot();
     }
-    throw new Codegen.Failure(what + " has no value");
+    throw failBcoValue(what);
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
@@ -180,7 +200,7 @@ public final class BcoFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     if (args.size() != 6) {
-      throw new Codegen.Failure(name + " expects instrs, literals, ptrs, arity, bitmap and State#");
+      throw failBcoArity(name, "instrs, literals, ptrs, arity, bitmap and State#");
     }
     int instrs = refArg(ctx, args, 0, m, name + " instrs");
     int lits = refArg(ctx, args, 1, m, name + " literals");
@@ -218,7 +238,7 @@ public final class BcoFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != 1) {
-      throw new Codegen.Failure(name + " expects one argument");
+      throw failBcoArity(name, "one argument");
     }
     int bco = refArg(ctx, args, 0, m, name + " bco");
     boolean nonTail = !(k instanceof Codegen.Tail);
