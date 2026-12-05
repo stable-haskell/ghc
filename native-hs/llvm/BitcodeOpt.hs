@@ -90,7 +90,7 @@ import LlvmProtoTable (canonicalizeModule, emptyInterface, pruneDeadProtos)
 import Data.Bits ((.&.), (.|.), shiftL, xor)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -122,7 +122,7 @@ runBitcodePipeline :: [String] -> LlvmModule
                    -> Either String (LlvmModule, OptStats)
 runBitcodePipeline names m = case traverse expandPass names of
   Left err -> Left err
-  Right groups -> Right (foldl applyPass (m, emptyStats) (concat groups))
+  Right groups -> Right (foldl' applyPass (m, emptyStats) (concat groups))
 
 -- | Expand one pass name (@all@ becomes the four passes in order).
 expandPass :: String -> Either String [String]
@@ -443,14 +443,14 @@ dceFix blocks acc =
         [(k, 1 :: Int) | i <- flat, k <- tmpUsesOf i]
       drops :: Set Int
       drops = Set.fromList
-        -- See Note [Total Indexing]: @ridOf@ maps result ids to
-        -- positions in this very @flat@ list, so the lookup below
-        -- always succeeds; the guard only filters an unreachable
-        -- internal mismatch (kept, never dropped, never a crash).
+        -- See Note [Total Indexing] and Note [B3 linear inst map]:
+        -- one zipped pass pairs positions with instructions
+        -- directly instead of resolving every position with an O(i)
+        -- 'indexList' scan.
         [ rid
-        | (fi, rid) <- Map.toList ridOf
+        | (fi, inst) <- zip [0 ..] flat
+        , Just rid <- [Map.lookup fi ridOf]
         , Map.findWithDefault 0 rid used == 0
-        , Just inst <- [indexList flat fi]
         , producesResult inst
         , not (isEffectInst inst) || isDeadAlloca inst
         ]
@@ -671,23 +671,25 @@ devirtFunc gots fns f = case funBody f of
             Set.fromList [l | l <- loads, isDeadLoad l]
           prodUsers :: Map Int [Int]
           prodUsers = Map.fromListWith (++)
-            -- See Note [Total Indexing]: @ridHere@ maps result ids to
-            -- positions in this very @flatHere@ list, so the lookup
-            -- below always succeeds.
+            -- See Note [Total Indexing] and Note [B3 linear inst
+            -- map]: one zipped pass pairs producer positions with
+            -- their instructions directly (each merged list is a
+            -- singleton, so every merge is O(1)).
             [ (k, [urid])
-            | (fi, urid) <- Map.toList ridHere
-            , Just inst <- [indexList flatHere fi]
+            | (fi, inst) <- zip [0 ..] flatHere
+            , Just urid <- [Map.lookup fi ridHere]
             , k <- tmpUsesOf inst
             ]
           nonProdUse :: Set Int
-          nonProdUse =
-            Set.fromList (concatMap nonProd [0 .. length flatHere - 1])
-          nonProd :: Int -> [Int]
-          nonProd fi = case Map.lookup fi ridHere of
-            Just _ -> []
-            -- See Note [Total Indexing]: @fi@ positions @flatHere@;
-            -- an unreachable mismatch contributes no uses.
-            Nothing -> maybe [] tmpUsesOf (indexList flatHere fi)
+          nonProdUse = Set.fromList
+            -- One zipped pass over non-producer positions instead of
+            -- an 'indexList' scan per position (see Note [B3 linear
+            -- inst map]).
+            [ k
+            | (fi, inst) <- zip [0 ..] flatHere
+            , Nothing <- [Map.lookup fi ridHere]
+            , k <- tmpUsesOf inst
+            ]
           deadGeps :: [Int]
           deadGeps =
             [ g
@@ -1125,8 +1127,6 @@ foldCanon flat ridOf = go Map.empty (zip [0 ..] flat)
 rebuildCanon :: [LlvmBlock] -> Map Int LlvmValue -> [LlvmBlock]
 rebuildCanon blocks fm = buildBlocks 0 blocks
   where
-    flat :: [LlvmInst]
-    flat = concatMap blockInsts blocks
     (_, ridOf, _) = layoutFunc blocks
     keptRids :: [Int]
     keptRids =
@@ -1153,20 +1153,19 @@ rebuildCanon blocks fm = buildBlocks 0 blocks
         -- than inventing one.
         Nothing -> ValTmp k
       _ -> v
-    build :: Int -> LlvmInst
-    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
-    -- this very @flat@ list, so the lookup below always succeeds; an
-    -- unreachable mismatch fails loudly instead of throwing
-    -- 'Prelude.!!'.
-    build fi = substInst resolve
-      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
-        (indexList flat fi))
+    build :: LlvmInst -> LlvmInst
+    -- The instruction travels with its position, so emission is one
+    -- zipped pass with no per-position 'indexList' scan (see Note
+    -- [B3 linear inst map]).
+    build inst = substInst resolve inst
     buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
     buildBlocks _ [] = []
     buildBlocks start (blk : rest) =
       let len = length (blockInsts blk)
           fis = [start .. start + len - 1]
-      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+      in blk { blockInsts = [build inst
+                            | (fi, inst) <- zip fis (blockInsts blk)
+                            , kept fi] }
            : buildBlocks (start + len) rest
     kept :: Int -> Bool
     kept fi = case Map.lookup fi ridOf of
@@ -1269,6 +1268,13 @@ substInst s i = case i of
   IUnreachable -> IUnreachable
 
 -- | Result-index to instruction map for one flat function body.
+--
+-- Note [B3 linear inst map]: the old builder iterated the
+-- flat-index-to-result map and resolved every position with
+-- 'indexList' (an O(i) scan), costing O(n^2) per function body. The
+-- builder below walks the flat list once with its positions and
+-- files each instruction under its result index directly: one pass,
+-- O(n log n) total.
 instMapOf :: [LlvmInst] -> Map Int Int -> Map Int LlvmInst
 instMapOf flat ridOf =
   -- See Note [Total Indexing]: @ridOf@ maps result ids to positions in
@@ -1276,8 +1282,8 @@ instMapOf flat ridOf =
   -- guard only filters an unreachable internal mismatch.
   Map.fromList
     [(rid, inst)
-    | (fi, rid) <- Map.toList ridOf
-    , Just inst <- [indexList flat fi]]
+    | (fi, inst) <- zip [0 ..] flat
+    , Just rid <- [Map.lookup fi ridOf]]
 
 -- | Rebuild blocks dropping the given result indices, renumbering
 -- survivors densely: dropped folds\/dead code vanish and every kept
@@ -1285,8 +1291,6 @@ instMapOf flat ridOf =
 rebuildDrop :: [LlvmBlock] -> Set Int -> [LlvmBlock]
 rebuildDrop blocks drops = buildBlocks 0 blocks
   where
-    flat :: [LlvmInst]
-    flat = concatMap blockInsts blocks
     (_, ridOf, _) = layoutFunc blocks
     kept :: Int -> Bool
     kept fi = case Map.lookup fi ridOf of
@@ -1306,20 +1310,18 @@ rebuildDrop blocks drops = buildBlocks 0 blocks
         -- than inventing one.
         Nothing -> ValTmp k
       _ -> v
-    build :: Int -> LlvmInst
-    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
-    -- this very @flat@ list, so the lookup below always succeeds; an
-    -- unreachable mismatch fails loudly instead of throwing
-    -- 'Prelude.!!'.
-    build fi = substInst resolve
-      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
-        (indexList flat fi))
+    build :: LlvmInst -> LlvmInst
+    -- The instruction travels with its position: one zipped pass, no
+    -- per-position 'indexList' scan (see Note [B3 linear inst map]).
+    build inst = substInst resolve inst
     buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
     buildBlocks _ [] = []
     buildBlocks start (blk : rest) =
       let len = length (blockInsts blk)
           fis = [start .. start + len - 1]
-      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+      in blk { blockInsts = [build inst
+                            | (fi, inst) <- zip fis (blockInsts blk)
+                            , kept fi] }
            : buildBlocks (start + len) rest
 
 -- ---------------------------------------------------------------------------
@@ -1440,7 +1442,7 @@ ridBlockOf blocks ridOf = go blocks 0 Map.empty
     go [] _ acc = acc
     go (blk : rest) start acc =
       let len = length (blockInsts blk)
-          accNext = foldl insert acc [start .. start + len - 1]
+          accNext = foldl' insert acc [start .. start + len - 1]
           insert m fi = case Map.lookup fi ridOf of
             Just r -> Map.insert r (blockName blk) m
             Nothing -> m
@@ -1490,7 +1492,7 @@ blockSuccs blk = concatMap succOf (blockInsts blk)
 -- over-claims dominance.
 blockDominators :: [LlvmBlock] -> Map String (Set String)
 blockDominators [] = Map.empty
-blockDominators blocks@(entryBlk : _) = go initial (length blocks + 1)
+blockDominators blocks@(entryBlk : _) = fixpoint initial
   where
     entry :: String
     entry = blockName entryBlk
@@ -1513,23 +1515,55 @@ blockDominators blocks@(entryBlk : _) = go initial (length blocks + 1)
       , Set.member s reach
       , Set.member p reach
       ]
+    -- Note [B3 RPO dominators]: the old round-robin needed one full
+    -- pass per CFG depth (a long chain iterated thousands of
+    -- rounds). Passes below run in reverse postorder with in-place
+    -- (Gauss-Seidel) updates, so a loop-free region settles in a
+    -- single pass and looping regions in loop-depth-plus-two. The
+    -- equations and the greatest-fixpoint result are unchanged.
+    --
+    -- Reverse postorder by an explicit two-stack walk (heap only, no
+    -- call-stack depth limit).
+    rpo :: [String]
+    rpo = reverse (twoStack (Set.singleton entry) [entry] [])
+    twoStack :: Set String -> [String] -> [String] -> [String]
+    twoStack _ [] s2 = s2
+    twoStack seen (x : s1) s2
+      | Set.member x seen = twoStack seen s1 s2
+      | otherwise =
+          twoStack (Set.insert x seen)
+            (Map.findWithDefault [] x succs ++ s1) (x : s2)
     initial :: Map String (Set String)
     initial = Map.fromList
       [(n, if n == entry then Set.singleton entry else reach)
       | n <- Set.toList reach
       ]
-    go :: Map String (Set String) -> Int -> Map String (Set String)
-    go _ 0 = Map.fromList
-      [(n, Set.singleton n) | n <- Set.toList reach]
-    go doms fuel =
-      let domsNext = Map.mapWithKey refine doms
-          refine n _
-            | n == entry = Set.singleton entry
-            | otherwise = case Map.lookup n preds of
-                Just ps -> Set.insert n (foldr Set.intersection reach
-                  [Map.findWithDefault reach p doms | p <- ps])
-                Nothing -> Set.singleton n
-      in if domsNext == doms then domsNext else go domsNext (fuel - 1)
+    fixpoint :: Map String (Set String) -> Map String (Set String)
+    fixpoint doms =
+      let (domsNext, changed) = foldl' apply (doms, False) rpo
+      in if changed then fixpoint domsNext else domsNext
+      where
+        apply :: (Map String (Set String), Bool) -> String
+              -> (Map String (Set String), Bool)
+        apply (d, chg) n =
+          -- In-place (Gauss-Seidel) update: the refinement reads the
+          -- current pass state, so predecessors settled earlier in
+          -- this same pass are visible immediately.
+          let s = refine d n
+          in case Map.lookup n d of
+            Just old
+              | s == old -> (d, chg)
+              | otherwise -> (Map.insert n s d, True)
+            Nothing -> (Map.insert n s d, True)
+        refine :: Map String (Set String) -> String -> Set String
+        refine d n
+          | n == entry = Set.singleton entry
+          | otherwise = case Map.lookup n preds of
+              -- Strict left fold so long predecessor lists cannot
+              -- stack intersection suspensions.
+              Just ps -> Set.insert n (foldl' Set.intersection reach
+                [Map.findWithDefault reach p d | p <- ps])
+              Nothing -> Set.singleton n
 
 -- ---------------------------------------------------------------------------
 -- * Dead store and stack-cell pruning (B3 Tier-5)
@@ -1652,8 +1686,6 @@ isStoreToDead deadSlots deadGeps i = case i of
 rebuildDropStores :: [LlvmBlock] -> Set Int -> Set Int -> [LlvmBlock]
 rebuildDropStores blocks deadProd deadStoreFis = buildBlocks 0 blocks
   where
-    flat :: [LlvmInst]
-    flat = concatMap blockInsts blocks
     (_, ridOf, _) = layoutFunc blocks
     kept :: Int -> Bool
     kept fi
@@ -1674,20 +1706,18 @@ rebuildDropStores blocks deadProd deadStoreFis = buildBlocks 0 blocks
         -- defensively rather than inventing one.
         Nothing -> ValTmp k
       _ -> v
-    build :: Int -> LlvmInst
-    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
-    -- this very @flat@ list, so the lookup below always succeeds; an
-    -- unreachable mismatch fails loudly instead of throwing
-    -- 'Prelude.!!'.
-    build fi = substInst resolve
-      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
-        (indexList flat fi))
+    build :: LlvmInst -> LlvmInst
+    -- The instruction travels with its position: one zipped pass, no
+    -- per-position 'indexList' scan (see Note [B3 linear inst map]).
+    build inst = substInst resolve inst
     buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
     buildBlocks _ [] = []
     buildBlocks start (blk : rest) =
       let len = length (blockInsts blk)
           fis = [start .. start + len - 1]
-      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+      in blk { blockInsts = [build inst
+                            | (fi, inst) <- zip fis (blockInsts blk)
+                            , kept fi] }
            : buildBlocks (start + len) rest
 
 -- ---------------------------------------------------------------------------

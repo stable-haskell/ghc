@@ -168,12 +168,18 @@ constFold tbl c = case c of
 -- ---------------------------------------------------------------------------
 
 -- | Resolve a value through a fold map (transitively, cycle-safe).
+--
+-- Note [B3 resolve fuel]: the fuel counts down on every hop, so a
+-- resolution cycle in malformed input terminates instead of looping:
+-- the old step re-armed the full budget on every hop, which both
+-- stacked an unbounded chain of suspensions and never expired on a
+-- cycle.
 resolveFold :: Map Int LlvmValue -> LlvmValue -> LlvmValue
 resolveFold fm = go (1000000 :: Int)
   where
     go 0 v = v
-    go _ v@(ValTmp k) = case Map.lookup k fm of
-      Just v' | v' /= v -> go 999999 v'
+    go fuel v@(ValTmp k) = case Map.lookup k fm of
+      Just v' | v' /= v -> go (fuel - 1) v'
       _ -> v
     go _ v = v
 
@@ -388,6 +394,19 @@ instBehind :: Map Int LlvmInst -> LlvmValue -> Maybe LlvmInst
 instBehind im (ValTmp k) = Map.lookup k im
 instBehind _ _ = Nothing
 
+-- Note [B3 linear inst map]: the old builder iterated the
+-- flat-index-to-result map and resolved every position with
+-- 'indexList' (an O(i) scan), costing O(n^2) per function body. The
+-- builder below walks the flat list once with its positions and
+-- files each instruction under its result index directly: one pass,
+-- O(n log n) total.
+linearInstMap :: [LlvmInst] -> Map Int Int -> Map Int LlvmInst
+linearInstMap flat ridOf = Map.fromList
+  [ (rid, inst)
+  | (fi, inst) <- zip [0 ..] flat
+  , Just rid <- [Map.lookup fi ridOf]
+  ]
+
 -- | Phase A: compute the fold map (keyed by result index) and
 -- index-preserving rewrites (keyed by flat index) for the current
 -- instruction list. Operands resolve through the in-progress fold map,
@@ -398,17 +417,15 @@ phaseA :: Ctx -> [LlvmInst] -> Map Int Int -> Map Int (Maybe LlvmType)
        -> (Map Int LlvmValue, Map Int LlvmInst)
 phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
   where
-    im = Map.fromList
-      [(rid, inst)
-      | (fi, rid) <- Map.toList ridOf
-      , Just inst <- [indexList flat fi]
-      ]
+    -- See Note [B3 linear inst map]: one pass, no per-position scan.
+    im = linearInstMap flat ridOf
     go 0 fm rw = (fm, rw)
     go fuel fm rw =
       let step (fmAcc, rwAcc, chg) (fi, inst) =
-            let subst v = case resolveFold fmAcc v of
-                  ValTmp _ -> resolveFold fmAcc v
-                  x -> substConst (ctxTbl ctx) x
+            -- Resolve once and share the result: the old form
+            -- resolved twice on the 'ValTmp' path (once to
+            -- discriminate, once to rewrite).
+            let subst v = substConst (ctxTbl ctx) (resolveFold fmAcc v)
                 sub = substInst subst inst
             in case Map.lookup fi ridOf of
               Just rid -> case foldInst ctx tys im fmAcc sub of
@@ -423,8 +440,11 @@ phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
                     | otherwise -> (fmAcc, rwAcc, chg)
                   Nothing -> (fmAcc, rwAcc, chg)
               Nothing -> (fmAcc, rwAcc, chg)
+          -- Strict left fold: the accumulator triple is forced every
+          -- instruction, so a long body cannot stack (insert, insert,
+          -- ...) suspensions behind a lazy 'foldl'.
           (fm', rw', changed) =
-            foldl step (fm, rw, False) (zip [0 ..] flat)
+            foldl' step (fm, rw, False) (zip [0 ..] flat)
       in if changed then go (fuel - 1) fm' rw' else (fm', rw')
 
 -- | Follow a same-typed @bitcast@ chain to its target: from @v0@,
@@ -448,10 +468,14 @@ chainTarget ctx im tys fm dt v0 =
     walk fuel cur = case cur of
       ValTmp j
         | fuel > 0 -> case Map.lookup j im of
+            -- The hop operand is resolved once and shared between the
+            -- type check and the recursive step (the old form
+            -- resolved it twice per hop).
             Just (ICast CBitCast p hdt)
-              | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
-                  (resolveFold fm p) == Just hdt ->
-                  walk (fuel - 1) (resolveFold fm p)
+              | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys rp
+                  == Just hdt ->
+                  walk (fuel - 1) rp
+              where rp = resolveFold fm p
             _ -> cur
       _ -> cur
 
@@ -697,13 +721,18 @@ deadPure ctx blocks
       in rebuild ctx blocks lens Map.empty drops Map.empty
   where
     flat = concatMap blockInsts blocks
+    -- One layout shared by the use count and the drop set (the old
+    -- form laid out twice), and one zipped pass pairing positions
+    -- with result indices (the old form resolved every position with
+    -- an O(i) 'indexList' scan for O(n^2) total; see Note [B3 linear
+    -- inst map]).
     (_, ridOf, _) = layout blocks
     used = Map.fromListWith (+)
       [(k, 1 :: Int) | i <- flat, k <- usesOf i]
     drops = Set.fromList
-      [ rid | (fi, rid) <- Map.toList ridOf
+      [ rid | (fi, inst) <- zip [0 ..] flat
+            , Just rid <- [Map.lookup fi ridOf]
             , Map.findWithDefault 0 rid used == 0
-            , Just inst <- [indexList flat fi]
             , pureInst inst ]
     -- Every pure constructor is an explicit 'True' and every other
     -- constructor an explicit 'False' (no wildcard) so a future
@@ -839,13 +868,13 @@ narrowFunc funcNames f = case funBody f of
     goNarrow fuel ctx blks acc =
       let (flat, ridOf, lens) = layout blks
           tys = blockTypes ctx flat ridOf
-          im = Map.fromList
-            [(rid, inst)
-            | (fi, rid) <- Map.toList ridOf
-            , Just inst <- [indexList flat fi]
-            ]
-          stepped = foldl (narrowStep ctx tys im ridOf)
-                          (Map.empty, Map.empty) (zip [0 ..] flat)
+          -- See Note [B3 linear inst map]: one pass, no per-position
+          -- scan.
+          im = linearInstMap flat ridOf
+          -- Strict left fold so the map pair cannot stack suspensions
+          -- over a long body.
+          stepped = foldl' (narrowStep ctx tys im ridOf)
+                            (Map.empty, Map.empty) (zip [0 ..] flat)
           (fm, rw) = stepped
       in if Map.null fm && Map.null rw
            then (blks, acc)

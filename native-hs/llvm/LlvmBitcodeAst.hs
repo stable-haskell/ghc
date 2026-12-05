@@ -384,16 +384,35 @@ indexList xs i = case drop i xs of
   (y : _) | i >= 0 -> Just y
   _ -> Nothing
 
+-- Note [B3 linear indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'indexList' is an O(i) scan by construction (positional lookup on a
+-- linked list). Hot loops must therefore never call it once per
+-- element: pairing positions with a single 'zip [0 ..]' pass (or a
+-- 'Map'\/'Array' built once per function body) keeps every consumer
+-- linear. 'lastMay' and 'snocView' below are single strict left folds
+-- for the same reason: the old 'reverse'-based forms allocated a full
+-- intermediate list (two for 'snocView') on every call.
+
 -- | Total trailing element: 'Just' the last element of a non-empty
--- list, 'Nothing' for @[]@.
+-- list, 'Nothing' for @[]@. One strict left-to-right pass, no
+-- intermediate list (see Note [B3 linear indexing]).
 lastMay :: [a] -> Maybe a
-lastMay xs = case reverse xs of
-  (y : _) -> Just y
-  [] -> Nothing
+lastMay = go Nothing
+  where
+    go acc [] = acc
+    go _ (y : ys) = let acc' = Just y in acc' `seq` go acc' ys
 
 -- | Total @(init, last)@ split: 'Just' the leading elements plus the
--- trailing element of a non-empty list, 'Nothing' for @[]@.
+-- trailing element of a non-empty list, 'Nothing' for @[]@. One
+-- strict pass with a single 'reverse' of the leading elements at the
+-- end (the old form reversed twice), so no per-element allocation
+-- beyond the result spine itself (see Note [B3 linear indexing]).
 snocView :: [a] -> Maybe ([a], a)
-snocView xs = case reverse xs of
-  (l : rs) -> Just (reverse rs, l)
-  [] -> Nothing
+snocView [] = Nothing
+snocView (y : ys) = Just (reverse revInit, lastE)
+  where
+    (revInit, lastE) = go [] y ys
+    go acc prev [] = acc `seq` (acc, prev)
+    go acc prev (z : zs) =
+      let acc' = prev : acc in acc' `seq` go acc' z zs

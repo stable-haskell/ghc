@@ -40,6 +40,7 @@ module BitcodeLinter
 import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
+import Data.Array (Array, accumArray, bounds, inRange, listArray, (//), (!))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -125,8 +126,16 @@ lintFunc fnMap syms funcNames f = case funBody f of
         buildTypes (map fst (funParams f)) funcNames flat (concat poss)
       defSite :: Map Int (Int, Int)
       defSite = defSiteOf poss
-      doms :: [Set Int]
+      doms :: Array Int (Set Int)
       doms = dominators (length blocks) (predLists blocks blkIndex)
+      -- Total dominator lookup (see Note [B3 array dominators]): the
+      -- index always ranges over block indices, and the empty-set
+      -- default only fires on an unreachable internal mismatch
+      -- (reported downstream, never a crash).
+      domSet :: Int -> Set Int
+      domSet i
+        | inRange (bounds doms) i = doms ! i
+        | otherwise = Set.empty
       protoIssues :: [LintIssue]
       protoIssues =
         [ LintCallMismatch fname detail
@@ -217,11 +226,8 @@ lintFunc fnMap syms funcNames f = case funBody f of
           | db == bi ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k ++ ": used before definition")]
-          -- See Note [Total Indexing]: @bi@ ranges over block indices
-          -- and @doms@ holds one set per block, so the lookup below
-          -- always succeeds; the empty-set default only fires on an
-          -- unreachable internal mismatch (reported, never a crash).
-          | Set.member db (fromMaybe Set.empty (indexList doms bi)) -> []
+          -- See Note [B3 array dominators]: O(1) lookup.
+          | Set.member db (domSet bi) -> []
           | otherwise ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k
@@ -236,10 +242,8 @@ lintFunc fnMap syms funcNames f = case funBody f of
           [LintScopeViolation fname ("tmp %" ++ show k ++ ": out of range")]
         Just (db, _)
           | db == p -> []
-          -- See Note [Total Indexing]: @p@ is a block index into the
-          -- per-block @doms@ list; the default only fires on an
-          -- unreachable internal mismatch (reported, never a crash).
-          | Set.member db (fromMaybe Set.empty (indexList doms p)) -> []
+          -- See Note [B3 array dominators]: O(1) lookup.
+          | Set.member db (domSet p) -> []
           | otherwise ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k
@@ -510,22 +514,29 @@ predLists blocks idx = map lookupPred [0 .. n - 1]
     fileEdges m ((i, ss) : rest) = fileEdges (fileTargets m i ss) rest
     fileTargets :: Map Int [Int] -> Int -> [Int] -> Map Int [Int]
     fileTargets m _ [] = m
+    -- Prepend (O(1)): the old @(flip (++))@ snoc walked the whole
+    -- target list per edge, quadratic in the fan-in of a join
+    -- block. Targets are filed in ascending source order, so one
+    -- 'reverse' at materialization restores the documented order
+    -- for O(E) total.
     fileTargets m i (j : js) =
-      fileTargets (Map.insertWith (flip (++)) j [i] m) i js
+      fileTargets (Map.insertWith (++) j [i] m) i js
     lookupPred :: Int -> [Int]
-    lookupPred j = fromMaybe [] (Map.lookup j predMap)
+    lookupPred j = reverse (fromMaybe [] (Map.lookup j predMap))
 
 -- | Successor block indices of one block, read off its terminator (the
 -- last instruction; misplaced terminators are reported separately by
 -- 'checkTerm').
 succsOf :: Map String Int -> LlvmBlock -> [Int]
-succsOf idx blk = case reverse (blockInsts blk) of
-  (t : _) -> case t of
+succsOf idx blk = case lastMay (blockInsts blk) of
+  -- 'lastMay' walks the block once with no intermediate list (the
+  -- old 'reverse' allocated a full reversed copy per block).
+  Just t -> case t of
     IBr d -> known d
     ICondBr _ x y -> known x ++ known y
     ISwitch _ _ d cs -> known d ++ concatMap (known . snd) cs
     _ -> []
-  [] -> []
+  Nothing -> []
   where
     known :: String -> [Int]
     known l = case Map.lookup l idx of
@@ -535,32 +546,68 @@ succsOf idx blk = case reverse (blockInsts blk) of
 -- | Dominator sets per block index by standard iterative dataflow. The
 -- entry block is the head block (index 0). Unreachable blocks are
 -- dominated only by themselves.
-dominators :: Int -> [[Int]] -> [Set Int]
-dominators n preds = fixpoint initial
+dominators :: Int -> [[Int]] -> Array Int (Set Int)
+dominators n preds
+  | n <= 0 = listArray (0, -1) []
+  | otherwise = fixpoint initial
   where
     allNodes :: Set Int
     allNodes = Set.fromList [0 .. n - 1]
-    initial :: [Set Int]
-    initial =
+    predsArr :: Array Int [Int]
+    predsArr = listArray (0, n - 1) preds
+    -- Note [B3 array dominators]: the old fixpoint kept
+    -- dominator sets in a positional list and resolved every
+    -- block, predecessor-set and use-site lookup with
+    -- 'indexList' (an O(i) scan), costing O(n^3) per function.
+    -- Sets now live in arrays indexed in O(1). The old round-robin
+    -- additionally needed one full pass per CFG depth (a 3200-block
+    -- chain iterated 3200 rounds); passes below run in reverse
+    -- postorder with in-place (Gauss-Seidel) updates, so a
+    -- loop-free region settles in a single pass and looping
+    -- regions in loop-depth-plus-two. The equations and the
+    -- greatest-fixpoint result are unchanged.
+    --
+    -- Successor lists by filing every predecessor edge once
+    -- (linear); reverse postorder by an explicit two-stack walk
+    -- (heap only, no call-stack depth limit).
+    succArr :: Array Int [Int]
+    succArr = accumArray (flip (:)) [] (0, n - 1)
+      [(p, i) | (i, ps) <- zip [0 ..] preds, p <- ps]
+    (reach, rpo) = twoStack (Set.singleton 0) [0] []
+    twoStack :: Set Int -> [Int] -> [Int] -> (Set Int, [Int])
+    twoStack seen [] s2 = (seen, reverse s2)
+    twoStack seen (i : s1) s2
+      | Set.member i seen = twoStack seen s1 s2
+      | otherwise =
+          twoStack (Set.insert i seen) (succArr ! i ++ s1) (i : s2)
+    -- Pass order: reachable blocks in reverse postorder, then any
+    -- entry-unreachable blocks in numeric order. Unreachable blocks
+    -- keep their exact old treatment (their equations are
+    -- self-contained: no reachable block branches into them, so
+    -- their fixpoint is unaffected by the reachable pass).
+    order :: [Int]
+    order = rpo ++ [i | i <- [0 .. n - 1], not (Set.member i reach)]
+    initial :: Array Int (Set Int)
+    initial = listArray (0, n - 1)
       [if i == 0 then Set.singleton 0 else allNodes | i <- [0 .. n - 1]]
-    fixpoint :: [Set Int] -> [Set Int]
+    fixpoint :: Array Int (Set Int) -> Array Int (Set Int)
     fixpoint ds =
-      let dsNext = map step [0 .. n - 1]
-      in if dsNext == ds then ds else fixpoint dsNext
+      let (dsNext, changed) = foldl' apply (ds, False) order
+      in if changed then fixpoint dsNext else dsNext
       where
-        step :: Int -> Set Int
-        step 0 = Set.singleton 0
-        -- See Note [Total Indexing]: @step@ runs over @[0 .. n - 1]@
-        -- with one predecessor list and dominator set per block, so
-        -- every lookup below succeeds; the defaults only fire on an
-        -- unreachable internal mismatch (treated as an unreachable
-        -- block, reported downstream, never a crash).
-        step i = case indexList preds i of
-          Just (p : ps) ->
-            Set.insert i (foldl Set.intersection
-                            (fromMaybe Set.empty (indexList ds p))
-                            [fromMaybe Set.empty (indexList ds q)
-                            | q <- ps])
+        apply :: (Array Int (Set Int), Bool) -> Int
+              -> (Array Int (Set Int), Bool)
+        apply (arr, chg) i =
+          let s = step arr i
+          in if s == arr ! i then (arr, chg) else (arr // [(i, s)], True)
+        step :: Array Int (Set Int) -> Int -> Set Int
+        step _ 0 = Set.singleton 0
+        step arr i = case predsArr ! i of
+          (p : ps) ->
+            -- Strict left fold so long predecessor lists cannot
+            -- stack intersection suspensions.
+            Set.insert i (foldl' Set.intersection (arr ! p)
+                            [arr ! q | q <- ps])
           _ -> Set.singleton i
 
 -- ---------------------------------------------------------------------------

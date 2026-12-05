@@ -106,7 +106,7 @@ import Data.ByteString (ByteString)
 import Data.Bits ((.&.), shiftR)
 import Data.Char (chr, isDigit, ord)
 import Data.Maybe (fromMaybe)
-import Data.Word (Word32, Word64)
+import Data.Word (Word32, Word64, Word8)
 import GHC.Float (castDoubleToWord64, castFloatToWord32,
                   castWord32ToFloat, castWord64ToDouble)
 
@@ -384,15 +384,21 @@ parseList ts acc = do
 -- | Decode canonical S-expression bytes to a module.
 thawBcSexpr :: ByteString -> Either String LlvmModule
 thawBcSexpr bs = do
-  let ws = BS.unpack bs
-  if any (> 127) ws
-    then Left "sexpr: non-ASCII input"
-    else do
-      toks <- tokenize (map (chr . fromIntegral) ws)
-      ~(e, rest) <- parseExp toks
-      case rest of
-        [] -> exMod e
-        _ -> Left "sexpr: trailing tokens"
+  -- One fused validation\/conversion pass: the old form unpacked,
+  -- then walked the whole spine twice more ('any' plus 'map') even
+  -- for inputs rejected as non-ASCII. 'traverse' over 'Either'
+  -- stops at the first bad byte instead.
+  chars <- traverse byteToChar (BS.unpack bs)
+  toks <- tokenize chars
+  ~(e, rest) <- parseExp toks
+  case rest of
+    [] -> exMod e
+    _ -> Left "sexpr: trailing tokens"
+  where
+    byteToChar :: Word8 -> Either String Char
+    byteToChar w
+      | w > 127 = Left "sexpr: non-ASCII input"
+      | otherwise = Right (chr (fromIntegral w))
 
 -- ---------------------------------------------------------------------------
 -- * Destructuring helpers
@@ -403,10 +409,27 @@ exList :: String -> SExp -> Either String [SExp]
 exList _ (SList xs) = Right xs
 exList ctx _ = Left ("sexpr: expected list for " ++ ctx)
 
+-- | Short-circuiting length check: 'True' exactly when the list
+-- holds @n@ elements. Unlike @length xs == n@ it stops at the first
+-- mismatch instead of walking an arbitrarily long spine before
+-- reporting a bad arity (failing fast keeps hostile inputs linear).
+hasLength :: [a] -> Int -> Bool
+hasLength [] n = n == 0
+hasLength (_ : xs) n
+  | n <= 0 = False
+  | otherwise = hasLength xs (n - 1)
+
+-- | Short-circuiting pairwise length check with the same fail-fast
+-- property as 'hasLength'.
+sameLength :: [a] -> [b] -> Bool
+sameLength [] [] = True
+sameLength (_ : xs) (_ : ys) = sameLength xs ys
+sameLength _ _ = False
+
 -- | Check exact arity.
 exArity :: String -> Int -> [SExp] -> Either String [SExp]
 exArity ctx n xs
-  | length xs == n = Right xs
+  | hasLength xs n = Right xs
   | otherwise = Left ("sexpr: bad arity for " ++ ctx)
 
 -- | Unwrap an atom.
@@ -735,7 +758,7 @@ cexExp _ (ConstDataArray ty vs) =
 cexExp site (ConstVector cs) =
   SList (SAtom "vector" : map (constExp (elemSite site)) cs)
 cexExp site (ConstStruct cs) = case site of
-  TyStruct _ ets | length ets == length cs ->
+  TyStruct _ ets | sameLength ets cs ->
     SList (SAtom "struct" : zipWith constExp ets cs)
   _ -> SList (SAtom "struct" : map (constExp TyVoid) cs)
 cexExp _ (ConstGlobalAddr n) = SList [SAtom "global-addr", SStr n]
