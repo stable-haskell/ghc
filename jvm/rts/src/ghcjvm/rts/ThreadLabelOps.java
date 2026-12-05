@@ -50,9 +50,22 @@ package ghcjvm.rts;
  * fiber fails closed with {@link NullPointerException}; generated code never
  * passes null. Foreign-memo corruption surfaces from {@link ThreadId}
  * before these entries run.
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. Refusal allocation lives in the shared {@link #rejectNull} builder;
+ * messages verbatim, verdicts unchanged.
  */
 public final class ThreadLabelOps {
   private ThreadLabelOps() {}
+
+  /**
+   * Cold refusal builder (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}): the exception object lives out of line so hot entries pay zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNull(String what) {
+    return new NullPointerException(what);
+  }
 
   /**
    * {@code labelThread#}: alias the caller's carrier onto the holder's
@@ -61,10 +74,10 @@ public final class ThreadLabelOps {
    */
   public static void setLabel(ThreadId holder, ByteArray label) {
     if (holder == null) {
-      throw new NullPointerException("ThreadLabelOps.setLabel holder");
+      throw rejectNull("ThreadLabelOps.setLabel holder");
     }
     if (label == null) {
-      throw new NullPointerException("ThreadLabelOps.setLabel label");
+      throw rejectNull("ThreadLabelOps.setLabel label");
     }
     holder.fiber.label = label;
   }
@@ -78,7 +91,7 @@ public final class ThreadLabelOps {
    */
   public static ByteArray label(ThreadId holder) {
     if (holder == null) {
-      throw new NullPointerException("ThreadLabelOps.label holder");
+      throw rejectNull("ThreadLabelOps.label holder");
     }
     return holder.fiber.label;
   }
@@ -90,7 +103,7 @@ public final class ThreadLabelOps {
    */
   public static long isCurrentThreadBound(Fiber current) {
     if (current == null) {
-      throw new NullPointerException("ThreadLabelOps.isCurrentThreadBound fiber");
+      throw rejectNull("ThreadLabelOps.isCurrentThreadBound fiber");
     }
     return current.osBound ? 1L : 0L;
   }

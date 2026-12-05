@@ -23,6 +23,10 @@ package ghcjvm.rts;
  * Scheduler.postHandoffWakeLocked} (single-lock bypass-or-inbox): every MVar
  * waiter wake funnels through it, and the strict-alternation trajectory
  * takes the bypass leg with no per-wake message object.
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. The interface shape is already minimal (one abstract method, zero
+ * state, zero allocation); this file carries the anchor only.
  */
 @FunctionalInterface
 public interface Waker {

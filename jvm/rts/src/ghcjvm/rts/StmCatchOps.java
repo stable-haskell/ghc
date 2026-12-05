@@ -8,6 +8,10 @@ import java.util.List;
 /**
  * Shared {@code catchSTM#} operations (Goal 0028 R5).
  *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. The stale-nest repair faults below live in cold builders; messages
+ * verbatim, verdicts unchanged.
+ *
  * <p>Pinned semantics ({@code rts/PrimOps.cmm} {@code stg_catch_stm_frame} /
  * {@code stg_catchSTMzh}, {@code rts/Exception.cmm} {@code CATCH_STM_FRAME},
  * {@code rts/STM.c} {@code stmAbortTransaction}, {@code rts/Schedule.c} retry
@@ -97,6 +101,25 @@ public final class StmCatchOps {
   }
 
   /**
+   * Cold fault builders (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}): the repair-path string assembly lives out of line so the repair
+   * walk stays small. Messages verbatim.
+   */
+  private static int faultNoAtomically(Fiber f) {
+    return f.fault("catchSTM outer restart without atomically#");
+  }
+
+  /** Cold fault builder: see {@link #faultNoAtomically}. Message verbatim. */
+  private static int faultBadSegment(Fiber f) {
+    return f.fault("catchSTM outer restart: UNDERFLOW without SavedSegment");
+  }
+
+  /** Cold fault builder: see {@link #faultNoAtomically}. Message verbatim. */
+  private static int faultBadUpdate(Fiber f) {
+    return f.fault("catchSTM outer restart: UPDATE without Thunk");
+  }
+
+  /**
    * Outer restart for an invalid ancestor (Goal 0028 R5 HIGH1, R5APSTACK).
    * The {@code catchSTM#} frame was already popped by the caller; unwind
    * the Haskell stack to the enclosing {@code ATOMICALLY} frame, discard
@@ -169,7 +192,7 @@ public final class StmCatchOps {
     accum.add(new ApStack.FrameSnap(R0Seed.frame(), new long[0], new Object[] {completed}));
     while (true) {
       if (f.stackDepthRefs() <= 0) {
-        return f.fault("catchSTM outer restart without atomically#");
+        return faultNoAtomically(f);
       }
       Info top = f.topInfo();
       if (top == AtomicallyFrame.frame()) {
@@ -179,13 +202,13 @@ public final class StmCatchOps {
         f.popR(); // Info
         Object raw = f.popR();
         if (!(raw instanceof Fiber.SavedSegment prev)) {
-          return f.fault("catchSTM outer restart: UNDERFLOW without SavedSegment");
+          return faultBadSegment(f);
         }
         f.restoreSegment(prev);
         continue;
       }
       if (top.kind == Abi.STOP) {
-        return f.fault("catchSTM outer restart without atomically#");
+        return faultNoAtomically(f);
       }
       if (top == MaskFrame.frame()) {
         // Copy the restore frame into the suspended chunk, then apply it
@@ -215,7 +238,7 @@ public final class StmCatchOps {
         f.popR(); // Info
         Object raw = f.popR();
         if (!(raw instanceof Thunk thunk)) {
-          return f.fault("catchSTM outer restart: UPDATE without Thunk");
+          return faultBadUpdate(f);
         }
         List<ApStack.FrameSnap> chunk = new ArrayList<>(accum);
         Collections.reverse(chunk); // bottom-first

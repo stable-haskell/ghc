@@ -67,6 +67,12 @@ import java.util.List;
  * monitors are held across Haskell execution; cancellation never parks;
  * every exit path (normal completion, handler match, handler mismatch,
  * reserve failure before any push) leaves no armed entry behind.
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. Queue maintenance runs one locked scan per mutation ({@link
+ * #removeAndRefresh}, {@link #scrubAfterComplete}, {@link #selectDueLocked}
+ * remove and recompute the minimum together instead of a remove scan plus
+ * a second full refresh scan); verdicts, counts, and minima identical.
  */
 public final class TimeoutOps {
   private TimeoutOps() {}
@@ -205,15 +211,62 @@ public final class TimeoutOps {
       return System.nanoTime() >= min;
     }
 
-    /** Caller holds {@link RtsLock#LOCK}. */
-    void refreshMinLocked() {
+    /**
+     * B3 single-scan abandon (See Note [B3 ThrowTo-Stm Inline Budget] in
+     * {@link Stm}): heap prune plus minimum recompute in one locked pass
+     * instead of a remove scan plus a second full refresh scan. The
+     * resulting set and minimum equal {@code entries.remove(e)} followed by
+     * a full recompute. Caller holds no lock; takes it here.
+     */
+    void removeAndRefresh(TimeoutEntry e) {
+      synchronized (RtsLock.LOCK) {
+        long min = Long.MAX_VALUE;
+        for (int i = entries.size() - 1; i >= 0; i--) {
+          TimeoutEntry c = entries.get(i);
+          if (c == e) {
+            entries.remove(i);
+          } else if (c.deadlineNanos < min) {
+            min = c.deadlineNanos;
+          }
+        }
+        nextDeadlineNanos = min;
+      }
+    }
+
+    /**
+     * B3 single-scan due selection (See Note [B3 ThrowTo-Stm Inline Budget]
+     * in {@link Stm}): settle-plus-remove every due entry and recompute the
+     * minimum over the survivors in the same locked pass. Skipped
+     * (cancelled/consumed/fired) entries stay listed and still bound the
+     * minimum, exactly as the old remove-then-refresh sequence did.
+     * Caller holds {@link RtsLock#LOCK}.
+     *
+     * @return due entries in heap order, or null when none fired.
+     */
+    List<TimeoutEntry> selectDueLocked(long now) {
+      List<TimeoutEntry> due = null;
       long min = Long.MAX_VALUE;
-      for (TimeoutEntry e : entries) {
-        if (e.deadlineNanos < min) {
+      for (int i = entries.size() - 1; i >= 0; i--) {
+        TimeoutEntry e = entries.get(i);
+        if (e.cancelled || e.consumed || e.fired) {
+          if (e.deadlineNanos < min) {
+            min = e.deadlineNanos;
+          }
+          continue;
+        }
+        if (e.deadlineNanos <= now) {
+          e.fired = true;
+          entries.remove(i);
+          if (due == null) {
+            due = new ArrayList<>(4);
+          }
+          due.add(e);
+        } else if (e.deadlineNanos < min) {
           min = e.deadlineNanos;
         }
       }
       nextDeadlineNanos = min;
+      return due;
     }
   }
 
@@ -334,11 +387,7 @@ public final class TimeoutOps {
    */
   static void cancelAndPrune(TimeoutEntry e) {
     e.cancelled = true;
-    Queue q = e.queue;
-    synchronized (RtsLock.LOCK) {
-      q.entries.remove(e);
-      q.refreshMinLocked();
-    }
+    e.queue.removeAndRefresh(e);
   }
 
   /**
@@ -351,22 +400,7 @@ public final class TimeoutOps {
   static void completeAndWrap(Fiber f, TimeoutEntry e) {
     e.consumed = true;
     e.cancelled = true;
-    Queue q = e.queue;
-    synchronized (RtsLock.LOCK) {
-      q.entries.remove(e);
-      q.refreshMinLocked();
-      AsyncReq req = e.req;
-      if (req != null) {
-        req.claimRevoked();
-      }
-      MessageThrowTo msg = e.msg;
-      if (msg != null) {
-        int capId = e.target.capId;
-        if (capId >= 0 && capId < q.sched.caps.size()) {
-          q.sched.caps.get(capId).inbox.removeIf(m -> m == msg);
-        }
-      }
-    }
+    scrubAfterComplete(e);
     Object v = f.r[0];
     f.r[1] = null;
     f.r[0] = new Con.R1((Info) e.justInfo, v);
@@ -378,6 +412,39 @@ public final class TimeoutOps {
       AllocationCharge.chargeAfterSuccess(f, 8L * words);
     } catch (IllegalStateException | ClassCastException refused) {
       // Synthetic test info (or a non-constructor double): no charge.
+    }
+  }
+
+  /**
+   * B3 single-section completion scrub (See Note [B3 ThrowTo-Stm Inline
+   * Budget] in {@link Stm}): heap prune, minimum recompute, request revoke,
+   * and owner-inbox scrub in one locked pass with the same verdicts as the
+   * old remove/refresh/revoke/scrub sequence. Caller holds no lock.
+   */
+  private static void scrubAfterComplete(TimeoutEntry e) {
+    Queue q = e.queue;
+    synchronized (RtsLock.LOCK) {
+      long min = Long.MAX_VALUE;
+      for (int i = q.entries.size() - 1; i >= 0; i--) {
+        TimeoutEntry c = q.entries.get(i);
+        if (c == e) {
+          q.entries.remove(i);
+        } else if (c.deadlineNanos < min) {
+          min = c.deadlineNanos;
+        }
+      }
+      q.nextDeadlineNanos = min;
+      AsyncReq req = e.req;
+      if (req != null) {
+        req.claimRevoked();
+      }
+      MessageThrowTo msg = e.msg;
+      if (msg != null) {
+        int capId = e.target.capId;
+        if (capId >= 0 && capId < q.sched.caps.size()) {
+          q.sched.caps.get(capId).inbox.removeIf(m -> m == msg);
+        }
+      }
     }
   }
 
@@ -444,24 +511,9 @@ public final class TimeoutOps {
     if (nowNanos() < min) {
       return 0;
     }
-    List<TimeoutEntry> due = null;
+    List<TimeoutEntry> due;
     synchronized (RtsLock.LOCK) {
-      long now = nowNanos();
-      for (int i = q.entries.size() - 1; i >= 0; i--) {
-        TimeoutEntry e = q.entries.get(i);
-        if (e.cancelled || e.consumed || e.fired) {
-          continue;
-        }
-        if (e.deadlineNanos <= now) {
-          e.fired = true;
-          q.entries.remove(i);
-          if (due == null) {
-            due = new ArrayList<>(4);
-          }
-          due.add(e);
-        }
-      }
-      q.refreshMinLocked();
+      due = q.selectDueLocked(nowNanos());
     }
     if (due == null) {
       return 0;

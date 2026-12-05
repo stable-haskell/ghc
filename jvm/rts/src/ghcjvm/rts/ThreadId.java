@@ -36,6 +36,11 @@ import java.util.Objects;
  * <p>Runtime-private (INV-HEAP-005 direction): the fiber reference is
  * package-visible for same-package RTS entries and the pass only. Generated
  * code passes the holder opaquely and never touches {@link Fiber} through it.
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. The contended miss (lock, re-check, validate, allocate) lives in
+ * the cold {@link #forFiberCold} builder; the hot entry keeps only the
+ * volatile memo load and the identity fast-hit. Messages verbatim.
  */
 public final class ThreadId implements Comparable<ThreadId> {
   /** The thread. Never null. Same-package RTS only. */
@@ -64,33 +69,64 @@ public final class ThreadId implements Comparable<ThreadId> {
    */
   public static ThreadId forFiber(Fiber f) {
     if (f == null) {
-      throw new NullPointerException("ThreadId.forFiber fiber");
+      throw rejectNullFiber();
     }
     ThreadId have = f.threadId;
     if (have != null) {
       if (have.fiber != f) {
-        throw new IllegalStateException("ThreadId.forFiber: foreign memo on fiber " + f.id);
+        throw foreignMemo(f);
       }
       return have;
     }
+    return forFiberCold(f);
+  }
+
+  /**
+   * Cold miss builder (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}): the locked re-check, allocator-ownership validation, and holder
+   * allocation live out of line so the hot entry stays inline-small. Same
+   * lock, same checks, same order, same messages; exactly one holder per
+   * fiber still escapes.
+   */
+  private static ThreadId forFiberCold(Fiber f) {
     synchronized (RtsLock.LOCK) {
       ThreadId raced = f.threadId;
       if (raced != null) {
         if (raced.fiber != f) {
-          throw new IllegalStateException("ThreadId.forFiber: foreign memo on fiber " + f.id);
+          throw foreignMemo(f);
         }
         return raced;
       }
       if (f.scheduler == null) {
-        throw new IllegalArgumentException("ThreadId.forFiber: fiber " + f.id + " has no scheduler");
+        throw rejectNoScheduler(f);
       }
       if (f.id < 1) {
-        throw new IllegalArgumentException("ThreadId.forFiber: fiber id " + f.id + " unassigned");
+        throw rejectUnassigned(f);
       }
       ThreadId fresh = new ThreadId(f);
       f.threadId = fresh;
       return fresh;
     }
+  }
+
+  /** Cold refusal builder: see {@link #forFiberCold}. Message verbatim. */
+  private static NullPointerException rejectNullFiber() {
+    return new NullPointerException("ThreadId.forFiber fiber");
+  }
+
+  /** Cold refusal builder: see {@link #forFiberCold}. Message verbatim. */
+  private static IllegalStateException foreignMemo(Fiber f) {
+    return new IllegalStateException("ThreadId.forFiber: foreign memo on fiber " + f.id);
+  }
+
+  /** Cold refusal builder: see {@link #forFiberCold}. Message verbatim. */
+  private static IllegalArgumentException rejectNoScheduler(Fiber f) {
+    return new IllegalArgumentException("ThreadId.forFiber: fiber " + f.id + " has no scheduler");
+  }
+
+  /** Cold refusal builder: see {@link #forFiberCold}. Message verbatim. */
+  private static IllegalArgumentException rejectUnassigned(Fiber f) {
+    return new IllegalArgumentException("ThreadId.forFiber: fiber id " + f.id + " unassigned");
   }
 
   /**

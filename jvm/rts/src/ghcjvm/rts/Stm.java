@@ -12,6 +12,22 @@ import java.util.function.Supplier;
  *
  * <p>On {@code retry}, the body is retained on the fiber and re-entered after
  * wake via {@link #resumeIfPending(Fiber)} (adversarial H7 harness resume).
+ *
+ * <p>Note [B3 ThrowTo-Stm Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Perf Wave B3 keeps every hot handoff method in the STM-retry / throwTo /
+ * thread-observe lane at most 325 bytes of HotSpot C2 {@code FreqInlineSize}
+ * bytecode, verified from the compiled class bytes by {@code
+ * PerfRtsThrowToStmB3Check}. Hot entries keep only loads, the fast-path
+ * verdict, and the single state publish; every cold diagnostic (exception
+ * allocation, fault-string assembly, stale-shape faults) lives in a private
+ * cold helper the hot entry calls, and the four identical retry-arm
+ * sequences funnel through the one shared {@link #armResume} helper. No new
+ * locks, no new JMM modes, no workload, symbol, or benchmark identity
+ * anywhere on these paths (INV-QUAL-006): every verdict and message is
+ * identical for every caller. Locking, fences, delivery, masking,
+ * interruptibility, black-hole update, and STM validate/commit semantics
+ * are unchanged (INV-RTS-001/002/004, INV-STACK-001..005).
  */
 public final class Stm {
   private Stm() {}
@@ -47,11 +63,20 @@ public final class Stm {
     return tv.readRaw();
   }
 
+  /**
+   * Cold refusal builder (See Note [B3 ThrowTo-Stm Inline Budget]): the
+   * exception object lives out of line so the hot entry pays zero {@code
+   * new} on the success path. Message verbatim.
+   */
+  private static IllegalStateException failOutsideTxn(String prim) {
+    return new IllegalStateException(prim + " outside atomically#");
+  }
+
   /** {@code readTVar#} against {@link Fiber#currentTxn}. */
   public static Object readTVar(Fiber fiber, TVar tv) {
     StmTxn txn = fiber.currentTxn;
     if (txn == null) {
-      throw new IllegalStateException("readTVar# outside atomically#");
+      throw failOutsideTxn("readTVar#");
     }
     return txn.read(tv);
   }
@@ -60,7 +85,7 @@ public final class Stm {
   public static void writeTVar(Fiber fiber, TVar tv, Object value) {
     StmTxn txn = fiber.currentTxn;
     if (txn == null) {
-      throw new IllegalStateException("writeTVar# outside atomically#");
+      throw failOutsideTxn("writeTVar#");
     }
     txn.write(tv, value);
   }
@@ -91,7 +116,30 @@ public final class Stm {
         || (action instanceof Info info && info.kind == Abi.FUNCTION)) {
       return Apply.applyVoid(f, action);
     }
+    return faultNotFunction(f);
+  }
+
+  /**
+   * Cold fault builder (See Note [B3 ThrowTo-Stm Inline Budget]): the fault
+   * string assembly lives out of line so the hot entry stays inline-small.
+   * Message verbatim.
+   */
+  private static int faultNotFunction(Fiber f) {
     return f.fault("STM action is not a function value");
+  }
+
+  /**
+   * B3 shared arming (See Note [B3 ThrowTo-Stm Inline Budget]): the four
+   * identical retry-arm sequences ({@link #atomically}, {@link
+   * #atomicallyValue} twice, {@link #orElse}) funnel through this one
+   * helper so every hot entry carries it once. Same stores, same order, no
+   * new allocation shape: the retained body is still the caller's capture.
+   */
+  private static void armResume(
+      Fiber fiber, List<String> trace, Supplier<StmTxn.Outcome> operation) {
+    fiber.stmResumeBody = operation;
+    fiber.stmResumeTrace = trace;
+    note(trace, "stm-resume-armed");
   }
 
   /**
@@ -112,9 +160,7 @@ public final class Stm {
         continue;
       }
       if (out == StmTxn.Outcome.RETRY) {
-        fiber.stmResumeBody = () -> atomically(fiber, trace, body);
-        fiber.stmResumeTrace = trace;
-        note(trace, "stm-resume-armed");
+        armResume(fiber, trace, () -> atomically(fiber, trace, body));
       } else {
         clearResume(fiber);
       }
@@ -171,9 +217,7 @@ public final class Stm {
           continue;
         }
         if (out == StmTxn.Outcome.RETRY) {
-          fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
-          fiber.stmResumeTrace = trace;
-          note(trace, "stm-resume-armed");
+          armResume(fiber, trace, () -> atomicallyValue(fiber, trace, body).outcome);
         } else {
           clearResume(fiber);
         }
@@ -184,9 +228,7 @@ public final class Stm {
         continue;
       }
       if (out == StmTxn.Outcome.RETRY) {
-        fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
-        fiber.stmResumeTrace = trace;
-        note(trace, "stm-resume-armed");
+        armResume(fiber, trace, () -> atomicallyValue(fiber, trace, body).outcome);
       } else {
         clearResume(fiber);
       }
@@ -228,9 +270,7 @@ public final class Stm {
     outer.requestRetry();
     StmTxn.Outcome out = outer.finish(fiber, true);
     if (out == StmTxn.Outcome.RETRY) {
-      fiber.stmResumeBody = () -> orElse(fiber, trace, left, right);
-      fiber.stmResumeTrace = trace;
-      note(trace, "stm-resume-armed");
+      armResume(fiber, trace, () -> orElse(fiber, trace, left, right));
     } else {
       clearResume(fiber);
     }

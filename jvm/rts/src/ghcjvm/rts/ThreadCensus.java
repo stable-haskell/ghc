@@ -43,6 +43,11 @@ import java.util.Objects;
  * generation check and the eligibility update are atomic under {@link
  * RtsLock#LOCK} inside {@link Scheduler#censusPublish}; everything else is
  * the owner's private state.
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. The two collect entries share the {@link #publishedResult}, {@link
+ * #staleResult}, and {@link #snapshotFailedResult} builders below (one
+ * outcome-assembly site instead of two inline copies); verdicts unchanged.
  */
 public final class ThreadCensus {
   private ThreadCensus() {}
@@ -84,6 +89,29 @@ public final class ThreadCensus {
   }
 
   /**
+   * B3 shared outcome builders (See Note [B3 ThrowTo-Stm Inline Budget] in
+   * {@link Stm}): {@link #collect} and {@link #collectRuntime} assemble the
+   * same three terminal outcomes, so they share one site each. Verdicts and
+   * reasons verbatim; no new allocation shape (one {@link CollectResult}
+   * per exit either way).
+   */
+  private static final String STALE_REASON =
+      "epoch superseded, consumed, or evidence mismatch";
+
+  private static CollectResult publishedResult(WeakTrace.PassResult pass) {
+    return new CollectResult(Outcome.PUBLISHED, pass, null);
+  }
+
+  private static CollectResult staleResult(WeakTrace.PassResult pass) {
+    return new CollectResult(Outcome.STALE, pass, STALE_REASON);
+  }
+
+  private static CollectResult snapshotFailedResult(
+      RootSnapshot.SnapshotFailedException e) {
+    return new CollectResult(Outcome.SNAPSHOT_FAILED, null, e.getMessage());
+  }
+
+  /**
    * Run one stopped-world collection for {@code sched} and publish the staged
    * census when the semantic pass succeeds.
    *
@@ -106,7 +134,7 @@ public final class ThreadCensus {
       try {
         snap = WeakSnapshotTaker.take(sched);
       } catch (RootSnapshot.SnapshotFailedException e) {
-        return new CollectResult(Outcome.SNAPSHOT_FAILED, null, e.getMessage());
+        return snapshotFailedResult(e);
       }
       epoch.bind(snap);
       WeakTrace.PassResult pass = WeakTrace.runPass(parked, snap);
@@ -114,10 +142,9 @@ public final class ThreadCensus {
         return new CollectResult(Outcome.ABORTED, pass, pass.abortReason);
       }
       if (!epoch.publish(pass)) {
-        return new CollectResult(
-            Outcome.STALE, pass, "epoch superseded, consumed, or evidence mismatch");
+        return staleResult(pass);
       }
-      return new CollectResult(Outcome.PUBLISHED, pass, null);
+      return publishedResult(pass);
     }
   }
 
@@ -145,7 +172,7 @@ public final class ThreadCensus {
       try {
         snap = WeakSnapshotTaker.take(sched);
       } catch (RootSnapshot.SnapshotFailedException e) {
-        return new CollectResult(Outcome.SNAPSHOT_FAILED, null, e.getMessage());
+        return snapshotFailedResult(e);
       }
       epoch.bind(snap);
       IdentityHashMap<Fiber, Integer> ownerIndex =
@@ -158,10 +185,9 @@ public final class ThreadCensus {
         return new CollectResult(Outcome.ABORTED, pass, pass.abortReason);
       }
       if (!epoch.publish(pass)) {
-        return new CollectResult(
-            Outcome.STALE, pass, "epoch superseded, consumed, or evidence mismatch");
+        return staleResult(pass);
       }
-      return new CollectResult(Outcome.PUBLISHED, pass, null);
+      return publishedResult(pass);
     }
   }
 

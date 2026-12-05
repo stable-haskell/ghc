@@ -26,6 +26,11 @@ package ghcjvm.rts;
  * {@link TVar}: this edge is the terminal node of the
  * {@code commitLock -> RtsLock -> edge} order (lock-free CAS settlement or a
  * release store already under {@link RtsLock#LOCK}, never a blocking lock).
+ *
+ * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}. Every settle path is already a single lock-free instruction (CAS or
+ * release store) with no monitor, no box, and no cold leg to outline; this
+ * file carries the anchor only.
  */
 public final class WaitEdge {
   public enum Kind {

@@ -31,9 +31,18 @@ final class StmRetryGroup {
   private final Fiber fiber;
   private final WaitEdge canonical;
 
+  /**
+   * Cold refusal builder (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}): the exception object lives out of line so the constructor pays
+   * zero {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullGroup() {
+    return new NullPointerException("StmRetryGroup(fiber, canonical)");
+  }
+
   StmRetryGroup(Fiber fiber, WaitEdge canonical) {
     if (fiber == null || canonical == null) {
-      throw new NullPointerException("StmRetryGroup(fiber, canonical)");
+      throw rejectNullGroup();
     }
     this.fiber = fiber;
     this.canonical = canonical;
@@ -78,6 +87,10 @@ final class StmRetryGroup {
   }
 
   /*
+   * B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}. Refusal allocation lives in the shared {@link #rejectNullGroup}
+   * builder; message verbatim.
+   *
    * Note [B4 Under-Lock Group Endpoints]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The three transitions above funnel through the unsynchronized cores

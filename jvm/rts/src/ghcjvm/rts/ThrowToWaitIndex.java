@@ -3,7 +3,9 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * O(1) active-{@code throwTo}-wait index (Perf Wave 8, WT 8-1).
@@ -98,6 +100,13 @@ import java.util.List;
  * blocker always names one target. Cold contention and error paths stay
  * outlined; delivery, masking, interruptibility, black-hole update, and
  * fences are unchanged (INV-RTS-001/002/004, INV-STACK-001..005).
+ *
+ * <p>B3 ThrowTo-Stm share (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+ * Stm}): the pair-level {@link #unlink(Fiber, Fiber)} end and {@link
+ * #pruneSenderExcept} drop every matching edge in one iterator pass (no
+ * repeated re-scan per stale edge); the shared byTarget-side removal lives
+ * in {@link #dropFromTarget}. Same edges removed, same counts, same
+ * unspecified multi-waiter order; no new lock, no new JMM mode.
  */
 final class ThrowToWaitIndex {
   /**
@@ -252,28 +261,23 @@ final class ThrowToWaitIndex {
       clearFastEdgeLocked();
     }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
-    if (owned == null) {
+    if (owned == null || owned.isEmpty()) {
       return;
     }
-    WaitEntry found = null;
-    for (WaitEntry e : owned.keySet()) {
+    // B3-ThrowTo-Stm single pass (See Note [B3 ThrowTo-Stm Inline Budget] in
+    // {@link Stm}): remove every edge for this target while iterating (no
+    // repeated re-scan per stale edge). Same edges removed as the old
+    // find-remove-rescan loop; order stays unspecified.
+    Iterator<Map.Entry<WaitEntry, Boolean>> it = owned.entrySet().iterator();
+    while (it.hasNext()) {
+      WaitEntry e = it.next().getKey();
       if (e.target == target) {
-        found = e;
-        break;
+        it.remove();
+        dropFromTarget(e);
       }
     }
-    while (found != null) {
-      removeEntry(found);
-      found = null;
-      IdentityHashMap<WaitEntry, Boolean> rest = bySender.get(sender);
-      if (rest != null) {
-        for (WaitEntry e : rest.keySet()) {
-          if (e.target == target) {
-            found = e;
-            break;
-          }
-        }
-      }
+    if (owned.isEmpty()) {
+      bySender.remove(sender);
     }
   }
 
@@ -433,26 +437,37 @@ final class ThrowToWaitIndex {
     if (owned == null || owned.isEmpty()) {
       return;
     }
-    WaitEntry stale = null;
-    for (WaitEntry e : owned.keySet()) {
+    // B3-ThrowTo-Stm single pass (See Note [B3 ThrowTo-Stm Inline Budget] in
+    // {@link Stm}): same edges pruned as the old find-remove-rescan loop.
+    Iterator<Map.Entry<WaitEntry, Boolean>> it = owned.entrySet().iterator();
+    while (it.hasNext()) {
+      WaitEntry e = it.next().getKey();
       if (e.blocker != keep) {
-        stale = e;
-        break;
+        it.remove();
+        dropFromTarget(e);
       }
     }
-    while (stale != null) {
-      removeEntry(stale);
-      stale = null;
-      IdentityHashMap<WaitEntry, Boolean> rest = bySender.get(sender);
-      if (rest != null) {
-        for (WaitEntry e : rest.keySet()) {
-          if (e.blocker != keep) {
-            stale = e;
-            break;
-          }
-        }
+    if (owned.isEmpty()) {
+      bySender.remove(sender);
+    }
+  }
+
+  /**
+   * B3 shared byTarget-side removal (See Note [B3 ThrowTo-Stm Inline Budget]
+   * in {@link Stm}): drop one entry's target-side registration and account
+   * the live count. The caller already dropped the sender-side registration
+   * (single-pass iterator removal). Same removal, same count, no new lock.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  private void dropFromTarget(WaitEntry e) {
+    IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(e.target);
+    if (targets != null) {
+      targets.remove(e);
+      if (targets.isEmpty()) {
+        byTarget.remove(e.target);
       }
     }
+    waiterCount--;
   }
 
   /**
@@ -474,15 +489,10 @@ final class ThrowToWaitIndex {
     if (owned == null || owned.isEmpty()) {
       return;
     }
+    // B3-ThrowTo-Stm: the detached map iterates exactly once; the shared
+    // target-side removal keeps one accounting site.
     for (WaitEntry e : owned.keySet()) {
-      IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(e.target);
-      if (targets != null) {
-        targets.remove(e);
-        if (targets.isEmpty()) {
-          byTarget.remove(e.target);
-        }
-      }
-      waiterCount--;
+      dropFromTarget(e);
     }
   }
 

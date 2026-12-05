@@ -12,7 +12,9 @@ package ghcjvm.rts;
  * <p>Indexing, cancel granularity, and fence discipline:
  * See Note [ThrowTo wait-index protocol] in {@link ThrowToWaitIndex}.
  * B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
- * {@link ThrowToWaitIndex}).
+ * {@link ThrowToWaitIndex}; See Note [B3 ThrowTo-Stm Inline Budget] in
+ * {@link Stm}: refusal allocation lives in the shared {@link #rejectNull}
+ * builder, messages verbatim).
  */
 public final class ThrowToBlocker implements Blocker {
   private final Scheduler scheduler;
@@ -32,13 +34,22 @@ public final class ThrowToBlocker implements Blocker {
   private volatile WaitEdge linkedEdge;
 
   /**
+   * Cold refusal builder (See Note [B3 ThrowTo-Stm Inline Budget] in {@link
+   * Stm}): the exception object lives out of line so hot entries pay zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNull(String what) {
+    return new NullPointerException(what);
+  }
+
+  /**
    * @param postOnLink true for foreign/unbound (link → {@code postToOwner});
    *     false when the owner already enqueued synchronously
    */
   public ThrowToBlocker(
       Scheduler scheduler, MessageThrowTo message, AsyncReq request, boolean postOnLink) {
     if (scheduler == null || message == null) {
-      throw new NullPointerException("ThrowToBlocker");
+      throw rejectNull("ThrowToBlocker");
     }
     this.scheduler = scheduler;
     this.message = message;
@@ -132,7 +143,7 @@ public final class ThrowToBlocker implements Blocker {
    */
   static void arrangePark(Fiber sender, ThrowToBlocker blocker) {
     if (sender == null || blocker == null) {
-      throw new NullPointerException("arrangePark");
+      throw rejectNull("arrangePark");
     }
     synchronized (RtsLock.LOCK) {
       Scheduler sched = sender.scheduler;
