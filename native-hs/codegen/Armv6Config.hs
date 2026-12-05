@@ -37,6 +37,16 @@ import Arm32Config (ArmTarget (..), FloatMode (..))
 import Arm32Instr (Instr (..))
 import Arm32Regs (Gpr (..), Operand2 (..))
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this descriptor
+-- was audited and needs no complexity change. 'armv6Refuses' is a
+-- total constant-time pattern match per instruction; 'lowerConstV6'
+-- emits at most four instructions by cons and one bounded list
+-- comprehension; 'lowerDivV6' splices fixed fragments. No 'nub', no
+-- membership scan, and no append-in-a-loop appear on any path.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- | Canonical target triple for this slice.
 armv6Triple :: String
 armv6Triple = "armv6l-linux-gnueabihf"

@@ -24,6 +24,10 @@ module MstgToArm64Atoms
   , optimizeMstgModule
   , compileAstDoc
   , nativeEntryFor
+  , nubOrdB3
+  , nubLastB3
+  , sortNubB3
+  , reachSetB3
   ) where
 
 import qualified Data.ByteString as B
@@ -94,6 +98,61 @@ import MstgAst
 import MstgBridge (fromJstgDoc)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgLint (LintError (..))
+import qualified Data.Set as Set
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the module-assembly
+-- passes below used to scan plain association lists once per query.
+-- 'sortNubB3' replaces the quadratic insertion sort plus @foldr@-@elem@
+-- dedup with one 'Set.fromList'/'Set.toAscList' round trip; 'nubOrdB3'
+-- (first occurrence, exactly 'Data.List.nub' for 'Ord' elements) and
+-- 'nubLastB3' (last occurrence, exactly the old @foldr@-@elem@ 'nubStr':
+-- reverse, dedup, reverse) replace the quadratic dedup walks; and
+-- 'reachSetB3' replaces the visited-list graph walk with a
+-- visited-'Set.Set' worklist, so repeated membership tests over function
+-- names, reachability sets, and thunk keys cost O(log N) each. Slot
+-- assignment, emission order, and every refusal diagnostic are
+-- unchanged: 'reachOrdered'/'unreachOrdered' still follow 'allSorted'
+-- order and 'reachSetB3' is consulted for membership only.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
+-- 'Ord' elements, in O(N log N) via a membership set.
+-- See Note [B3 Codegen Atoms Perf].
+nubOrdB3 :: Ord a => [a] -> [a]
+nubOrdB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Last-occurrence-wins deduplication: exactly the old
+-- @foldr (\x acc -> if x `elem` acc then acc else x : acc) []@
+-- 'nubStr', in O(N log N). Reversing turns last-wins into first-wins
+-- and back.
+-- See Note [B3 Codegen Atoms Perf].
+nubLastB3 :: Ord a => [a] -> [a]
+nubLastB3 = reverse . nubOrdB3 . reverse
+
+-- | Ascending unique list: exactly @nubStr (sortStr xs)@ for 'Ord'
+-- elements, in one O(N log N) pass.
+-- See Note [B3 Codegen Atoms Perf].
+sortNubB3 :: Ord a => [a] -> [a]
+sortNubB3 = Set.toAscList . Set.fromList
+
+-- | Reachable-name set over an edge map from entry worklist roots:
+-- exactly the membership accepted by the old visited-list 'reachFrom',
+-- in O((V + E) log V) via a visited set.
+-- See Note [B3 Codegen Atoms Perf].
+reachSetB3 :: Map.Map String [String] -> [String] -> Set.Set String
+reachSetB3 edges = go Set.empty
+  where
+    go seen [] = seen
+    go seen (q : qs)
+      | q `Set.member` seen = go seen qs
+      | otherwise = go (Set.insert q seen) (Map.findWithDefault [] q edges ++ qs)
 
 -- ------------------------------------------------------------ result
 
@@ -1630,30 +1689,34 @@ compileMstgModuleWithCache arch entryName cachedFns mm = do
   entryBinder <- selectEntry entryName binders
   let entryStr = miName (binderIdent entryBinder)
       fnNames = [miName (binderIdent b) | b <- binders]
-      allSorted = nubStr (sortStr fnNames)
+      allSorted = sortNubB3 fnNames
+      allSortedSet = Set.fromList allSorted
       fnEdges =
         Map.fromList
           [ ( miName (binderIdent b)
-            , [miName i | i <- freeVarsExpr body, i `notElem` map binderIdent args, miName i `elem` allSorted]
+            , [miName i | i <- freeVarsExpr body, i `notElem` map binderIdent args, miName i `Set.member` allSortedSet]
             )
           | (b, MClosure _ _ _ args body _ _) <- fns
           ]
       hasFunCon = any (\dc -> conKind dc == KindFun) (mstgDataCons mm)
       directlyCalled = concat (Map.elems fnEdges)
+      directlyCalledSet = Set.fromList directlyCalled
       funConTargets =
         if not hasFunCon
           then []
-          else [miName (binderIdent b) | (b, MClosure _ _ _ (arg0 : _) _ _ _) <- fns, miName (binderIdent b) /= entryStr, miName (binderIdent b) `notElem` directlyCalled, binderReps arg0 == [MstgRep "ptr"]]
-      reachSet = reachFrom fnEdges [] (entryStr : funConTargets)
-      reachOrdered = entryStr : filter (/= entryStr) (filter (`elem` reachSet) allSorted)
-      unreachOrdered = filter (`notElem` reachOrdered) allSorted
+          else [miName (binderIdent b) | (b, MClosure _ _ _ (arg0 : _) _ _ _) <- fns, miName (binderIdent b) /= entryStr, miName (binderIdent b) `Set.notMember` directlyCalledSet, binderReps arg0 == [MstgRep "ptr"]]
+      reachSet = reachSetB3 fnEdges (entryStr : funConTargets)
+      reachOrdered = entryStr : filter (/= entryStr) (filter (`Set.member` reachSet) allSorted)
+      reachOrderedSet = Set.fromList reachOrdered
+      unreachOrdered = filter (`Set.notMember` reachOrderedSet) allSorted
       bodies = [(b, body) | (b, MClosure _ _ _ _ body _ _) <- fns]
       selIds = concatMap (collectSelectorTargets . snd) bodies
-      reachBodies = [(b, body) | (b, body) <- bodies, miName (binderIdent b) `elem` reachOrdered]
+      reachBodies = [(b, body) | (b, body) <- bodies, miName (binderIdent b) `Set.member` reachOrderedSet]
       allThunkPairs = concatMap (collectThunks selIds . snd) bodies
-      allThunkKeys = nubStr (map fst allThunkPairs)
-      reachThunkKeys = nubStr (concatMap (map fst . collectThunks selIds . snd) reachBodies)
-      unreachThunkKeys = filter (`notElem` reachThunkKeys) allThunkKeys
+      allThunkKeys = nubLastB3 (map fst allThunkPairs)
+      reachThunkKeys = nubLastB3 (concatMap (map fst . collectThunks selIds . snd) reachBodies)
+      reachThunkKeySet = Set.fromList reachThunkKeys
+      unreachThunkKeys = filter (`Set.notMember` reachThunkKeySet) allThunkKeys
       nReachFns = length reachOrdered
       nReachThunks = length reachThunkKeys
       nUnreachFns = length unreachOrdered
@@ -1729,17 +1792,9 @@ compileMstgModuleWithCache arch entryName cachedFns mm = do
         Nothing -> do
           fresh <- emitFunction arch ctxF (miName (binderIdent binder) == entryWanted) binder rhs
           Right (fresh, 1)
-    nubStr = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
-    reachFrom _ seen [] = seen
-    reachFrom edges seen (q : qs)
-      | q `elem` seen = reachFrom edges seen qs
-      | otherwise = reachFrom edges (q : seen) (maybe [] id (Map.lookup q edges) ++ qs)
-    sortStr = foldr insert []
-      where
-        insert x [] = [x]
-        insert x (y : ys)
-          | x <= y = x : y : ys
-          | otherwise = y : insert x ys
+    -- See Note [B3 Codegen Atoms Perf]: the old quadratic 'nubStr',
+    -- 'reachFrom', and 'sortStr' locals now live as the indexed top-level
+    -- 'nubLastB3', 'reachSetB3', and 'sortNubB3'.
     assignCons _ [] = Right []
     assignCons next (dc@(MstgDataCon _ _ tag _ _) : rest) = do
       restAssigned <- assignCons (next + 1) rest

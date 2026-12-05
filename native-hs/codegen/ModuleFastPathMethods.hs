@@ -81,6 +81,7 @@ module ModuleFastPathMethods
   , isUnboxedSignature
     -- * Total primops (OptimisticEval TOTAL_PRIMOPS)
   , totalPrimops
+  , totalPrimopSetB3
   , isTotalPrimop
   , isPartialPrimop
     -- * Tier-1 optimistic let classification
@@ -90,6 +91,18 @@ module ModuleFastPathMethods
   ) where
 
 import Data.List (isPrefixOf, isSuffixOf)
+import qualified Data.Set as Set
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the Tier-1
+-- classifier below tested every primop application against the
+-- 'totalPrimops' whitelist with a linear scan ('isTotalPrimop', O(P)
+-- per query over P whitelisted primops). 'totalPrimopSetB3' indexes the
+-- same whitelist once in a strict 'Set.Set' and 'isTotalPrimop' is now
+-- one O(log P) membership test with identical verdicts: the whitelist
+-- contents and every refusal reason are unchanged.
+-- See Note [B3 Codegen Atoms Perf].
 
 -- ------------------------------------------------------------ invokedynamic
 
@@ -640,9 +653,16 @@ totalPrimops =
   , "narrow8Word#", "narrow16Word#", "narrow32Word#"
   ]
 
+-- | The 'totalPrimops' whitelist as a strict membership set, built
+-- once: O(P log P) for P whitelisted primops, O(log P) per query.
+-- See Note [B3 Codegen Atoms Perf].
+totalPrimopSetB3 :: Set.Set String
+totalPrimopSetB3 = Set.fromList totalPrimops
+
 -- | True for whitelisted total primops.
+-- See Note [B3 Codegen Atoms Perf].
 isTotalPrimop :: String -> Bool
-isTotalPrimop name = name `elem` totalPrimops
+isTotalPrimop name = name `Set.member` totalPrimopSetB3
 
 -- | True for primops that are never total: division\/remainder\/
 -- quotients, @raise#@ and friends, and @tagToEnum#@ (needs a range

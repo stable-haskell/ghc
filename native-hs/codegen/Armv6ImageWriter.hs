@@ -78,6 +78,16 @@ import Arm32ElfInterwork (SymInfo (..), applyReloc, LinkResult (..))
 import Arm32Instr (RelocKind (..))
 import Arm32RelocEncode (branchRangeBytes)
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this writer was
+-- audited and needs no complexity change. Headers splice fixed-size
+-- fragments; ULEB128 attribute payloads assemble through one
+-- 'concatMap' with a single 'B.pack'; tag lookup threads the small
+-- attribute table only. No 'nub', no repeated symbol scan, and no
+-- append-in-a-loop appear on any path.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- ---------------------------------------------------------------------------
 -- EABI flags
 -- ---------------------------------------------------------------------------

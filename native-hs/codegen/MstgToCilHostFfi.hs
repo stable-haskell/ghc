@@ -26,6 +26,15 @@ import Data.ByteString (ByteString)
 import CilAst
 import CilDllWriter (writeDllAnyCpuWithExts, writeRuntimeConfig)
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this lowering was
+-- audited and needs no complexity change. Instruction sequences splice
+-- fixed fragments; kernel selection is a constant-time constructor
+-- match; no 'nub', no symbol scan, and no append-in-a-loop appear on
+-- any path.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- | CLR kernel selector. 'CK3Neg' is the negative throw-proof kernel:
 -- it invokes post-dispose and must fail with
 -- 'ObjectDisposedException' on stderr.

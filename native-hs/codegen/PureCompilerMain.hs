@@ -404,6 +404,32 @@ inputKindOf opts path = case lookup path (optXOverrides opts) of
 isHaskellKind :: String -> Bool
 isHaskellKind kind = kind == "hs" || kind == "lhs"
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): envelope input
+-- triage below filtered the input list three times, recomputing
+-- 'inputKindOf' (suffix matching per input) on every pass.
+-- 'partitionEnvelopeInputsB3' classifies each input once in a single
+-- 'foldr' pass into Haskell, JSTG, and MSTG buckets with exactly the
+-- original membership (including the @-@ stdin marker rules), so later
+-- passes never re-derive a kind. Every other scan on this path tests
+-- fixed kind spellings only.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | Single-pass input triage: exactly the @(hsFiles, jstgFiles,
+-- mstgFiles)@ triple the three-comprehension triage below used to
+-- compute, with one 'inputKindOf' evaluation per input.
+-- See Note [B3 Codegen Atoms Perf].
+partitionEnvelopeInputsB3 :: (FilePath -> String) -> [FilePath] -> ([FilePath], [FilePath], [FilePath])
+partitionEnvelopeInputsB3 kindOf = foldr step ([], [], [])
+  where
+    step p (hs, jstg, mstg) = case kindOf p of
+      k | k == "jstg" -> (hs, p : jstg, mstg)
+        | p == "-" -> (hs, jstg, mstg)
+        | isHaskellKind k -> (p : hs, jstg, mstg)
+        | k == "mstg" || k == "bmstg" -> (hs, jstg, p : mstg)
+        | otherwise -> (hs, jstg, mstg)
+
 -- | Whether a positional input is literate Haskell: @-x lhs@ or a
 -- @.lhs@ suffix. Such inputs are unliterated before preprocessing
 -- and before reaching the frontend, whatever the file name.
@@ -999,9 +1025,8 @@ gatherJstgDocs spec opts inputs mStdin dumpDir = do
   case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "lhs", "jstg", "mstg", "bmstg"]] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
     [] -> do
-      let hsFiles = [p | p <- inputs, p /= "-", isHaskellKind (kindOf p)]
-          jstgFiles = [p | p <- inputs, kindOf p == "jstg"]
-          mstgFiles = [p | p <- inputs, p /= "-", kindOf p `elem` ["mstg", "bmstg"]]
+      -- See Note [B3 Codegen Atoms Perf]: one kind evaluation per input.
+      let (hsFiles, jstgFiles, mstgFiles) = partitionEnvelopeInputsB3 kindOf inputs
           hasMstg = any (isMstgPhaseInput opts) inputs
           engaged = mstgRequestEngaged (mstgRequestOf opts) hasMstg
       stdinDocs <- case ("-" `elem` inputs, mStdin) of

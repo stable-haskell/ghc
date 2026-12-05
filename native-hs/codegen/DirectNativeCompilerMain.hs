@@ -30,6 +30,21 @@ import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Files (setFileMode)
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the @win-arm64@
+-- loader-private filter below tested every atom export against a
+-- two-element list through a per-export closure. 'isLoaderPrivateB3'
+-- is the same test as direct O(1) equality with identical filtering:
+-- atoms exporting @__ghc_entry_got@ or @__ghc_info_table@ are dropped,
+-- everything else is kept in order.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | True for the loader-private symbols the @win-arm64@ image drops.
+-- See Note [B3 Codegen Atoms Perf].
+isLoaderPrivateB3 :: String -> Bool
+isLoaderPrivateB3 e = e == ghcEntryGotSymbol || e == ghcColdTableSymbol
+
 -- ------------------------------------------------------------ options
 
 data Target = TargetDarwin | TargetLinux | TargetWin
@@ -190,7 +205,8 @@ emitFor TargetLinux _ reach cn =
 emitFor TargetWin _ reach cn =
   emitPeWithGot PeArm64 PeExe reachPE "_main" [] (cnColdBytes cn) (cnGotSyms cn)
   where
-    reachPE = filter (not . any (`elem` [ghcEntryGotSymbol, ghcColdTableSymbol]) . atomExports) reach
+    -- See Note [B3 Codegen Atoms Perf].
+    reachPE = filter (not . any isLoaderPrivateB3 . atomExports) reach
 
 -- | Structural verification before anything is written.
 verifyFor :: Target -> B.ByteString -> Either String ()

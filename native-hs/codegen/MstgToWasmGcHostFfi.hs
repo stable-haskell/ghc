@@ -525,12 +525,23 @@ emitWasmKernel k stem = do
   Right (bytes, subst mjsManifestPlaceholder (emitManifest bytes)
     (emitMjs stem defaultMjsOptions lr))
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): 'subst' used to
+-- splice the replacement with @(++)@ at every match, re-copying the
+-- produced prefix per occurrence. It now accumulates through a single
+-- 'ShowS' difference pass ('showString'\/'showChar' composition) with
+-- byte-identical output and unchanged placeholder semantics (empty
+-- needle matches nothing; matches are non-overlapping left to right).
+-- See Note [B3 Codegen Atoms Perf].
+
 -- | Replace all occurrences of a placeholder line.
 subst :: String -> String -> String -> String
-subst _ _ [] = []
-subst needle rep hay@(c : _)
-  | null needle = hay
-  | needle `isPrefixOf` hay =
-      rep ++ subst needle rep (drop (length needle) hay)
-  | otherwise = c : subst needle rep (drop 1 hay)
+subst needle rep hay = go hay ""
+  where
+    go [] = id
+    go s@(c : rest)
+      | null needle = showString s
+      | needle `isPrefixOf` s = showString rep . go (drop (length needle) s)
+      | otherwise = showChar c . go rest
 

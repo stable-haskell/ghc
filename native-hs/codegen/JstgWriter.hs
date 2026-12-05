@@ -22,8 +22,22 @@ import Data.Char (ord)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.List (foldl')
 import Jstg.Ast
 import Jstg.Json (JVal (..))
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this writer was
+-- audited and needs no complexity change -- rendering already runs in
+-- O(N) through 'ShowS' ('writeAstDoc') and 'Data.ByteString.Builder'
+-- ('writeAstDocBytes', chunked string runs per the chunked-rendering
+-- note), with no 'nub', no membership scan, and no append-in-a-loop.
+-- The slice contribution is the strictness/qualification repair below:
+-- 'sepByCommaB' folds with the qualified 'Data.List.foldl'' (never a
+-- bare import, per the GHC 9.14 compatibility rule) so accumulation is
+-- spine-strict in one pass with identical bytes.
+-- See Note [B3 Codegen Atoms Perf].
 
 -- | Top-level document fields in canonical order.
 astDocFields :: AstDoc -> [(String, JVal)]
@@ -68,7 +82,7 @@ renderObjB fields =
 
 sepByCommaB :: [BB.Builder] -> BB.Builder
 sepByCommaB [] = mempty
-sepByCommaB (x : xs) = foldl' (\acc y -> acc <> BB.char7 ',' <> y) x xs
+sepByCommaB (x : xs) = Data.List.foldl' (\acc y -> acc <> BB.char7 ',' <> y) x xs
 
 -- Note [HsCodegenCompileSpeed chunked rendering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

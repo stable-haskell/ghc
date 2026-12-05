@@ -38,9 +38,19 @@ import Data.Char (ord)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castDoubleToWord64)
 import JarWriter (writeJar)
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the frame-table
+-- offset census below used an insertion sort with a linear @elem@
+-- membership scan per offset (O(N^2) on methods with many branch
+-- targets). 'sortUnique' is now one 'Set.fromList'/'Set.toAscList'
+-- round trip with byte-identical output: ascending unique offsets.
+-- See Note [B3 Codegen Atoms Perf].
 
 -- ---------------------------------------------------------------
 -- Symbolic assembly model
@@ -594,16 +604,8 @@ emitFrames st labels method = do
     handlerOff (JCatch _ _ h _) = case Map.lookup h labels of
       Just off -> Right off
       Nothing -> Left ("jvm-host-ffi: unresolved handler '" ++ h ++ "'")
-    sortUnique xs = goS xs []
-      where
-        goS [] acc = acc
-        goS (y : ys) acc
-          | y `elem` acc = goS ys acc
-          | otherwise = goS ys (insertSorted y acc)
-        insertSorted y [] = [y]
-        insertSorted y (z : zs)
-          | y <= z = y : z : zs
-          | otherwise = z : insertSorted y zs
+    -- See Note [B3 Codegen Atoms Perf].
+    sortUnique = Set.toAscList . Set.fromList
     stackOf off = case [tp | JCatch _ _ h tp <- jmCatch method
                            , Map.lookup h labels == Just off] of
       (tp : _) -> FStack1 tp

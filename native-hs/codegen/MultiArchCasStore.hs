@@ -27,11 +27,27 @@ module MultiArchCasStore
   , emptyStats
   , CompiledMulti (..)
   , compileWithCasMulti
+  , buildItemIndexB3
   ) where
 
 import qualified Data.ByteString as B
 import CodeAtom (ArchABI (..), CodeAtom (..), RelocFixup (..), RelocKind (..))
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the summary and
+-- bucketing passes below scanned plain association lists once per
+-- query. 'edgeSummary' now tests free variables against one
+-- 'Set.fromList' of function names instead of scanning the name list
+-- per variable; 'ownsAtom'/'ownerOf' test one export 'Set.Set' per atom
+-- instead of scanning binder/export lists per atom; and 'itemIndexOf'
+-- consults 'buildItemIndexB3', a first-wins 'Map.Map' binder index over
+-- module items, instead of re-collecting every item's binders per
+-- query. Bucket contents, slot order, and every refusal diagnostic are
+-- unchanged.
+-- See Note [B3 Codegen Atoms Perf].
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 import GotInfoLayout (ColdInfoEntry (..), InfoId, InfoRegistry (..), coldTableFromBytes)
@@ -96,9 +112,10 @@ hexLower = hashToHex . hashRaw
 -- reordering functions (or changing entry) invalidates slot IDs.
 edgeSummary :: String -> MstgModule -> String
 edgeSummary entry mm =
-  entry ++ ":" ++ unwords [miName (binderIdent b) ++ "=" ++ unwords [miName i | i <- freeVarsExpr body, miName i `elem` fnNames] | MBindGroup _ bs <- mstgItems mm, MstgBind b (MClosure _ _ _ _ body _ _) <- bs]
+  entry ++ ":" ++ unwords [miName (binderIdent b) ++ "=" ++ unwords [miName i | i <- freeVarsExpr body, miName i `Set.member` fnSet] | MBindGroup _ bs <- mstgItems mm, MstgBind b (MClosure _ _ _ _ body _ _) <- bs]
   where
-    fnNames = [miName (binderIdent b) | MBindGroup _ bs <- mstgItems mm, MstgBind b _ <- bs]
+    -- See Note [B3 Codegen Atoms Perf]: one membership set per summary.
+    fnSet = Set.fromList [miName (binderIdent b) | MBindGroup _ bs <- mstgItems mm, MstgBind b _ <- bs]
 
 -- | First binder name bound by an item, if any.
 itemBinderName :: MstgItem -> Maybe String
@@ -438,8 +455,11 @@ unframeBundles magic decode bs = do
 -- binding, otherwise the @"fn.<name>"@ atom.
 ownsAtom :: String -> CodeAtom -> Bool
 ownsAtom name a =
-  ("fn." ++ name) `elem` atomExports a
+  ("fn." ++ name) `Set.member` exportSet
     || atomId a == "prog." ++ name ++ ".entry"
+  where
+    -- See Note [B3 Codegen Atoms Perf]: one export set per atom.
+    exportSet = Set.fromList (atomExports a)
 
 -- | ISA family of a code-generator arch tag. Worker 'CodeAtom's are pure
 -- machine instructions with no syscall prelude (syscalls live only in the
@@ -525,10 +545,13 @@ moduleBinders mm = [nm | Just nm <- map itemBinderName (mstgItems mm)]
 ownerOf :: [String] -> String -> String -> CodeAtom -> String
 ownerOf binders entryBinder entrySym a
   | atomId a == "prog." ++ entryBinder ++ ".entry" = entryBinder
-  | entrySym `elem` atomExports a = entryBinder
-  | otherwise = case [b | b <- binders, ("fn." ++ b) `elem` atomExports a] of
+  | entrySym `Set.member` exportSet = entryBinder
+  | otherwise = case [b | b <- binders, ("fn." ++ b) `Set.member` exportSet] of
       (b : _) -> b
       [] -> entryBinder
+  where
+    -- See Note [B3 Codegen Atoms Perf]: one export set per atom.
+    exportSet = Set.fromList (atomExports a)
 
 -- | Whole-module x86 unit body: atoms with fixups, cold bytes, GOT
 -- symbols, and the entry symbol.
@@ -653,14 +676,25 @@ itemBinders :: MstgItem -> [String]
 itemBinders (MBindGroup _ bs) = [miName (binderIdent b) | MstgBind b _ <- bs]
 itemBinders (MStringItem _ _) = []
 
+-- | First-wins binder-to-item index over a module: O(N log N) to build,
+-- O(log N) per query.
+-- See Note [B3 Codegen Atoms Perf].
+buildItemIndexB3 :: MstgModule -> Map.Map String Int
+buildItemIndexB3 mm =
+  Map.fromListWith (\_ old -> old)
+    [(b, i) | (i, item) <- zip [0 ..] (mstgItems mm), b <- itemBinders item]
+
 -- | Item index owning a binder: the first item binding it, else the entry
 -- item's index, else item zero. Every atom lands in exactly one bucket.
+-- See Note [B3 Codegen Atoms Perf].
 itemIndexOf :: MstgModule -> String -> String -> Int
-itemIndexOf mm entry binder = case [i | (i, item) <- zip [0 ..] (mstgItems mm), binder `elem` itemBinders item] of
-  (i : _) -> i
-  [] -> case [i | (i, item) <- zip [0 ..] (mstgItems mm), entry `elem` itemBinders item] of
-    (i : _) -> i
-    [] -> 0
+itemIndexOf mm entry binder = case Map.lookup binder idx of
+  Just i -> i
+  Nothing -> case Map.lookup entry idx of
+    Just i -> i
+    Nothing -> 0
+  where
+    idx = buildItemIndexB3 mm
 
 -- | Per-key x86 bundles after a fresh compile. Every atom lands in exactly
 -- one bucket (thunk stubs and the shared printer travel with the entry).

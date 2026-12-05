@@ -23,10 +23,22 @@ module MultiArchTarget
   , codegenConfig
   , targetEpoch
   , familyEpoch
+  , targetMapB3
   ) where
 
 import CodeAtom (ArchABI (..))
+import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this module is the
+-- shared target index for the six direct-native lanes. 'parseTargets'
+-- used to scan the six-element target list per parse; 'targetMapB3'
+-- indexes names once in a strict 'Map.Map' so parsing is one O(log N)
+-- lookup with byte-identical diagnostics (the same unknown-target
+-- refusal, the same @"all"@ expansion).
+-- See Note [B3 Codegen Atoms Perf].
 
 -- | Instruction-set family of a target. Pure-instruction worker 'CodeAtom's
 -- are shared across operating systems on the same family whenever the
@@ -69,12 +81,18 @@ targetName TgtLinuxX86_64 = "linux-x86_64"
 targetName TgtWinAmd64 = "win-amd64"
 targetName TgtLinuxRv64 = "linux-riscv64"
 
+-- | Name-to-target index, built once: O(log N) per parse.
+-- See Note [B3 Codegen Atoms Perf].
+targetMapB3 :: Map.Map String MultiTarget
+targetMapB3 = Map.fromList [(targetName t, t) | t <- allTargets]
+
 -- | Parse @--target@: one triple or @all@ for the whole matrix.
+-- See Note [B3 Codegen Atoms Perf].
 parseTargets :: String -> Either String [MultiTarget]
 parseTargets "all" = Right allTargets
-parseTargets name = case [t | t <- allTargets, targetName t == name] of
-  [t] -> Right [t]
-  _ -> Left ("unknown --target: " ++ name ++ " (want darwin-arm64|linux-arm64|win-arm64|linux-x86_64|win-amd64|linux-riscv64|all)")
+parseTargets name = case Map.lookup name targetMapB3 of
+  Just t -> Right [t]
+  Nothing -> Left ("unknown --target: " ++ name ++ " (want darwin-arm64|linux-arm64|win-arm64|linux-x86_64|win-amd64|linux-riscv64|all)")
 
 -- | Instruction-set family of a target.
 targetFamily :: MultiTarget -> ArchFamily

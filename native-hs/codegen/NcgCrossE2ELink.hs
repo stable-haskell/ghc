@@ -63,13 +63,27 @@ module NcgCrossE2ELink
   , auditUnwindIndex
   , emitRelocElf
   , decodeRelocElfSections
+  , dedupB3
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the @.eh_frame@
+-- auditor below scanned the accumulated CIE offset list once per FDE
+-- (@cieStart `elem` cies@, O(CIEs) per FDE), and 'dedup' scanned the
+-- accumulated output once per extern symbol. The audit now threads a
+-- 'Set.Set' of CIE offsets (O(log N) per FDE, same dangling-pointer
+-- refusals), and 'dedupB3' deduplicates externs through one membership
+-- set while preserving first-occurrence order. Record bytes, range
+-- order, and every @x2e-eh:@ diagnostic are unchanged.
+-- See Note [B3 Codegen Atoms Perf].
 
 -- Note [Cross-arch live-link profile]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -262,13 +276,13 @@ auditEhFrameChain arch bs textSize = do
   if B.length bs < 16
     then Left "x2e-eh: section too short for a CIE"
     else Right ()
-  (ncies, nfdes, ranges) <- walk 0 [] 0 0 []
+  (ncies, nfdes, ranges) <- walk 0 Set.empty 0 0 []
   Right (EhChainReport ncies nfdes (reverse ranges))
   where
     total :: Int
     total = B.length bs
     walk
-      :: Int -> [Int] -> Int -> Int -> [(Word64, Word64)] -> Either String (Int, Int, [(Word64, Word64)])
+      :: Int -> Set.Set Int -> Int -> Int -> [(Word64, Word64)] -> Either String (Int, Int, [(Word64, Word64)])
     walk off cies ncies nfdes ranges = do
       len32 <- getU32 bs off
       if len32 == 0 || len32 == 0xFFFFFFFF
@@ -307,16 +321,16 @@ auditEhFrameChain arch bs textSize = do
             else Right ()
           if next == total
             then Right (ncies + 1, nfdes, ranges)
-            else walk next (off : cies) (ncies + 1) nfdes ranges
+            else walk next (Set.insert off cies) (ncies + 1) nfdes ranges
         else do
           if len /= 20
             then Left "x2e-eh: bad FDE length"
             else Right ()
-          if null cies
+          if Set.null cies
             then Left "x2e-eh: FDE before any CIE"
             else Right ()
           let cieStart = off + 4 - fromIntegral cieId :: Int
-          if cieStart `elem` cies
+          if cieStart `Set.member` cies
             then Right ()
             else Left "x2e-eh: FDE with dangling CIE pointer"
           loc <- getU64 bs (off + 8)
@@ -893,13 +907,20 @@ emitRelocElf arch obj = do
     )
 
 -- | Deduplicate preserving first-occurrence order.
+-- See Note [B3 Codegen Atoms Perf].
 dedup :: [String] -> [String]
-dedup = go []
+dedup = dedupB3
+
+-- | 'dedup' through one membership set: O(N log N), byte-identical
+-- output (first-occurrence order preserved).
+-- See Note [B3 Codegen Atoms Perf].
+dedupB3 :: Ord a => [a] -> [a]
+dedupB3 = go Set.empty
   where
     go _ [] = []
     go seen (x : xs)
-      | x `elem` seen = go seen xs
-      | otherwise = x : go (x : seen) xs
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- | Symbol-table bytes: null, @.text@ section symbol, defined globals,
 -- then undefined externals (relocation targets with no definition in

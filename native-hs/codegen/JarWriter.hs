@@ -45,6 +45,17 @@ import Data.List (sortOn)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): this writer was
+-- audited and needs no complexity change. Duplicate entry names
+-- already refuse through one 'Set.fromList' size test (O(N log N));
+-- ordering rides 'sortOn' (O(N log N)); archive assembly runs through
+-- one 'Data.ByteString.Builder' flush; hashing is the single-pass
+-- 'BS.foldl'' CRC-32. No 'nub', no membership scan, and no
+-- append-in-a-loop remain on any path.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- | The IEEE 802.3 CRC-32 (@polynomial 0xEDB88320@).
 --
 -- Note [HsCodegenCompileSpeed CRC-32]

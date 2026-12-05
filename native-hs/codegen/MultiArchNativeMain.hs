@@ -26,6 +26,15 @@ import System.IO (hPutStrLn, stderr)
 import System.Posix.Files (setFileMode)
 import Data.Word (Word32)
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): 'parseArgs' used
+-- to append each input with @(++)@, re-copying the accumulated inputs
+-- per flag (O(N^2) over N inputs). Inputs now accumulate by cons in one
+-- pass and reverse once at the end, preserving CLI order with no
+-- per-flag copy. Diagnostics and defaults are unchanged.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- ------------------------------------------------------------ options
 
 data Options = Options
@@ -52,7 +61,8 @@ readEpoch s = case reads s of
 parseArgs :: [String] -> Either String Options
 parseArgs = go defaultOptions
   where
-    go opts [] = Right opts
+    -- See Note [B3 Codegen Atoms Perf]: single reverse restores order.
+    go opts [] = Right opts {oInputs = reverse (oInputs opts)}
     go _ ["-o"] = Left "missing output path after -o"
     go opts ("-o" : path : rest) = go (opts {oOutput = Just path}) rest
     go opts ("--opt-mstg" : rest) = go (opts {oOptMstg = True}) rest
@@ -73,7 +83,7 @@ parseArgs = go defaultOptions
         Right ts -> go (opts {oTargets = ts}) rest
         Left err -> Left err
       _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag)
-      _ -> go (opts {oInputs = oInputs opts ++ [flag]}) rest
+      _ -> go (opts {oInputs = flag : oInputs opts}) rest
 
 -- ------------------------------------------------------------ inputs
 

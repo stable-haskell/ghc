@@ -734,6 +734,17 @@ resolveSourcesAllowNoMainWith stageDir sources = do
         True -> return (Right resolved)
         False -> return (refuse "duplicate module across source files")
 
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): module-list triage
+-- on this path was audited. Duplicate tests already run through the
+-- 'Set'-backed 'hasNoDupModules' and order-preserving
+-- 'dedupPreserveOrder' (single pass each); entry-module presence below
+-- short-circuits with 'any' instead of materialising a name list per
+-- query, so no pass allocates a throwaway list. Every other scan tests
+-- fixed name/byte spellings only.
+-- See Note [B3 Codegen Atoms Perf].
+
 -- | Resolve each source file to @(absSource, modName, docPath)@,
 -- refusing duplicate module names and a missing entry module
 -- @Main@. The read is strict ('BS.readFile' plus strict UTF-8
@@ -745,8 +756,8 @@ resolveSources stageDir sources = do
   case result of
     Left why -> return (Left why)
     Right resolved -> do
-      let mods = [modName | (_, modName, _) <- resolved]
-      case "Main" `elem` mods of
+      -- See Note [B3 Codegen Atoms Perf]: short-circuit, no name list.
+      case any (\(_, modName, _) -> modName == "Main") resolved of
         True -> return (Right resolved)
         False -> return (refuse "entry module Main is missing among the sources")
 
@@ -1418,7 +1429,8 @@ compileJstgDocsWithBootCachePureBytes spec mCache labeledDocs = do
       [] -> return (Left "pure jstg-to-jar: no JSTG documents given")
       _ -> case parseJstgDocsPure "pure jstg-to-jar: " labeledDocs of
         Left why -> return (Left why)
-        Right docs -> case "Main" `elem` [modName | (modName, _) <- docs] of
+        -- See Note [B3 Codegen Atoms Perf]: short-circuit, no name list.
+      Right docs -> case any (\(modName, _) -> modName == "Main") docs of
           False -> return (Left "pure jstg-to-jar: entry module Main is missing among the JSTG documents")
           True -> do
             envsResult <- stageJstgDocsToEnvelopesPure spec docs
