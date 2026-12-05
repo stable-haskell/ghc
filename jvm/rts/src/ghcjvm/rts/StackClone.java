@@ -147,21 +147,50 @@ public final class StackClone {
   public static void checkPrimcall(
       String label, String unit, boolean stateActualIsVoid, List<String> resultReps)
       throws CloneFailedException {
+    // B3: the bind gate carries no string-concat or exception-construction
+    // sites; every refusal shape is outlined cold below (messages
+    // byte-identical).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
     if (!PRIM_LABEL.equals(label)) {
-      throw new CloneFailedException(FailReason.WRONG_LABEL, String.valueOf(label));
+      throw failWrongLabel(label);
     }
     if (!PRIM_UNIT.equals(unit)) {
-      throw new CloneFailedException(FailReason.WRONG_UNIT, String.valueOf(unit));
+      throw failWrongUnit(unit);
     }
     if (!stateActualIsVoid) {
-      throw new CloneFailedException(FailReason.BAD_STATE_ACTUAL, "State# actual must be zero-width VOID");
+      throw failBadStateActual();
     }
     if (resultReps == null
         || resultReps.size() != 1
         || !RESULT_REP_UNLIFTED.equals(resultReps.get(0))) {
-      throw new CloneFailedException(
-          FailReason.BAD_RESULT_REPS, "expected exactly [unlifted], got " + resultReps);
+      throw failBadResultReps(resultReps);
     }
+  }
+
+  /**
+   * Cold primcall-bind refusal constructors, outlined (See Note [B3 RTS
+   * Stack-Ops Inline Budget] in {@link StackOverflowReportOps}): the hot
+   * bind gate keeps only the comparisons, with byte-identical diagnostics.
+   */
+  private static CloneFailedException failWrongLabel(String label) {
+    return new CloneFailedException(FailReason.WRONG_LABEL, String.valueOf(label));
+  }
+
+  /** Cold wrong-unit refusal, outlined (see {@link #failWrongLabel}). */
+  private static CloneFailedException failWrongUnit(String unit) {
+    return new CloneFailedException(FailReason.WRONG_UNIT, String.valueOf(unit));
+  }
+
+  /** Cold bad-actual refusal, outlined (see {@link #failWrongLabel}). */
+  private static CloneFailedException failBadStateActual() {
+    return new CloneFailedException(
+        FailReason.BAD_STATE_ACTUAL, "State# actual must be zero-width VOID");
+  }
+
+  /** Cold bad-result refusal, outlined (see {@link #failWrongLabel}). */
+  private static CloneFailedException failBadResultReps(List<String> resultReps) {
+    return new CloneFailedException(
+        FailReason.BAD_RESULT_REPS, "expected exactly [unlifted], got " + resultReps);
   }
 
   /** One cloned segment, bottom-up structural copy of the live extent only. */
@@ -586,6 +615,11 @@ public final class StackClone {
    */
   private static Frame[] decodeFrames(Segment[] segments) throws CloneFailedException {
     ArrayList<Frame> out = new ArrayList<>();
+    // B3: hoist the canonical underflow singleton out of the per-frame
+    // decode so the loop compares references with no repeated static
+    // loads (same identity, same accepted/rejected language).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+    Info underflow = UnderflowFrame.frame();
     for (int s = 0; s < segments.length; s++) {
       Segment seg = segments[s];
       List<RawFrame> topFirst =
@@ -594,7 +628,7 @@ public final class StackClone {
         RawFrame rf = topFirst.get(i);
         Object[] fr;
         Segment target = null;
-        if (rf.info == UnderflowFrame.frame()) {
+        if (rf.info == underflow) {
           fr = new Object[0];
           target = seg.child();
         } else {
@@ -652,6 +686,9 @@ public final class StackClone {
       throws CloneFailedException {
     int w = wsp;
     int r = rsp;
+    // B3: hoist the canonical underflow singleton out of the per-frame
+    // validation (see {@link #decodeFrames}).
+    Info underflowFrame = UnderflowFrame.frame();
     while (r > 0) {
       Object top = refs[r - 1];
       if (!(top instanceof Info info) || info.code == null) {
@@ -664,7 +701,7 @@ public final class StackClone {
       if (r < info.refSlots || w < info.wordSlots) {
         throw failFrameNeeds(info.name, info.wordSlots, info.refSlots, w, r);
       }
-      boolean underflow = info == UnderflowFrame.frame();
+      boolean underflow = info == underflowFrame;
       if (underflow) {
         if (r - info.refSlots != 0) {
           throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow mid-segment");

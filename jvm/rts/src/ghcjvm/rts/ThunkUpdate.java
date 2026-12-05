@@ -23,7 +23,7 @@ public final class ThunkUpdate extends Code {
   public int unwind(Fiber f) {
     if (f.deliveringAsync) {
       // Async packaging is owned by AsyncUnwind; this path is sync-only.
-      return f.fault("UPDATE sync unwind entered during async delivery");
+      return refuseAsync(f);
     }
     // B3 (See Note [B3 Thunk Entry Indirection Collapse] in Thunk): the
     // single checked two-slot pop shared with the normal-return path
@@ -84,7 +84,7 @@ public final class ThunkUpdate extends Code {
     // half the stack traffic of two popRs with identical clearing.
     Object raw = f.popThunkUpdatee();
     if (!(raw instanceof Thunk thunk)) {
-      return f.fault("UPDATE frame without a Thunk");
+      return refuseNoThunk(f);
     }
     // S-publish: publish first so waiters wake without waiting on JFR
     // commit, and so no Throwable inside JFR emission can ever leave a
@@ -100,5 +100,21 @@ public final class ThunkUpdate extends Code {
   @Override
   public Info info(int label) {
     return FRAME;
+  }
+
+  /**
+   * Cold async-entry refusal, outlined (See Note [B3 RTS Stack-Ops Inline Budget]): the sync
+   * unwind keeps only the flag test, with a byte-identical diagnostic.
+   */
+  private static int refuseAsync(Fiber f) {
+    return f.fault("UPDATE sync unwind entered during async delivery");
+  }
+
+  /**
+   * Cold missing-updatee refusal, outlined (See Note [B3 RTS Stack-Ops Inline Budget]): the
+   * normal-return path keeps only the type test, with a byte-identical diagnostic.
+   */
+  private static int refuseNoThunk(Fiber f) {
+    return f.fault("UPDATE frame without a Thunk");
   }
 }

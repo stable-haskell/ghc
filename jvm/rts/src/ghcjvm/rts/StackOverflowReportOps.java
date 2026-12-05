@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.Arrays;
-
 /**
  * Stack-overflow report leg: the JVM counterpart of the native overflow
  * report path (Goal 0028 production-link blocker).
@@ -46,6 +44,29 @@ import java.util.Arrays;
 public final class StackOverflowReportOps {
   private StackOverflowReportOps() {}
 
+  // Note [B3 RTS Stack-Ops Inline Budget]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // B3 keeps the hot stack/continuation, underflow-handoff, thunk-update,
+  // lookup, and report paths under the 325B HotSpot FreqInlineSize budget
+  // (verified from real `.class` bytes by `PerfRtsStackOpsB3Check`):
+  //
+  // * hot loops carry only int/long locals and reference comparisons —
+  //   canonical frame singletons are hoisted to loop locals, reference
+  //   lanes are cached out of repeated field loads, and per-iteration
+  //   temporaries (tail slices, intermediate buffers, boxed digits) are
+  //   gone: the overflow report rides one shared STATIC base plus
+  //   `plusAddr` steps, and the message renders in a single pass;
+  // * hot methods hold no string-concat or exception-construction sites —
+  //   every failure arm (bad carriers, corrupt geometry, malformed tags,
+  //   barrier/non-return gates, overruns, bad flags) is outlined into
+  //   cold `fail*`/`refuse*` helpers with byte-identical diagnostics, so
+  //   outlining changes only code layout, never the accepted/rejected
+  //   language.
+  //
+  // The discipline is 100% general-purpose: no workload, symbol, or
+  // constant special-casing, no new flags, and identical bytes/statuses
+  // on every path.
+
   /** Report prefix; ASCII by construction (see {@link #asciiBytes}). */
   private static final byte[] PREFIX = asciiBytes("Stack space overflow: current size ");
 
@@ -65,14 +86,18 @@ public final class StackOverflowReportOps {
    */
   public static void reportOverflow(Fiber f, Object tid) {
     if (!(tid instanceof ThreadId target)) {
-      throw new IllegalStateException(
-          "REFUSED: reportOverflow tid is not a ThreadId carrier: " + tid);
+      throw refuseBadTid(tid);
     }
     String programName = null;
     if (f != null && f.scheduler != null) {
       programName = f.scheduler.programName;
     }
     byte[] msg = formatMessage(programName, targetStackBytes(target));
+    // B3: one shared STATIC base plus `plusAddr` steps — no per-iteration
+    // tail slice and no per-write re-wrap (one small Addr per short write,
+    // zero on the first, which rides the base itself).
+    // See Note [B3 RTS Stack-Ops Inline Budget].
+    Addr base = Addr.staticBytes(msg);
     int off = 0;
     int attempts = 0;
     while (off < msg.length) {
@@ -83,8 +108,7 @@ public final class StackOverflowReportOps {
       }
       attempts++;
       int remaining = msg.length - off;
-      byte[] tail = Arrays.copyOfRange(msg, off, msg.length);
-      long accepted = DeviceWrite.write(2L, Addr.staticBytes(tail), (long) remaining);
+      long accepted = DeviceWrite.write(2L, base.plus(off), (long) remaining);
       if (accepted <= 0) {
         // Host failure (-1 with errno set) or no-progress (0, only from
         // an empty write, excluded here): drop the remainder.
@@ -93,6 +117,15 @@ public final class StackOverflowReportOps {
       }
       off += (int) Math.min(accepted, (long) remaining);
     }
+  }
+
+  /**
+   * Cold bad-carrier refusal, outlined (See Note [B3 RTS Stack-Ops Inline
+   * Budget]): the hot report entry carries no string-concat site.
+   */
+  private static IllegalStateException refuseBadTid(Object tid) {
+    return new IllegalStateException(
+        "REFUSED: reportOverflow tid is not a ThreadId carrier: " + tid);
   }
 
   /**
@@ -116,19 +149,41 @@ public final class StackOverflowReportOps {
    * returned array. Package-visible for exact unit assertion.
    */
   static byte[] formatMessage(String programName, long sizeBytes) {
-    byte[] belch =
-        programName == null || programName.isEmpty() ? new byte[0] : asciiBytes(programName + ": ");
-    byte[] digits = asciiBytes(Long.toString(sizeBytes));
-    byte[] out = new byte[belch.length + PREFIX.length + digits.length + SUFFIX.length];
+    // B3: single-pass render straight into the result — no intermediate
+    // prefix buffer and no digit buffer (one shared Long.toString, encoded
+    // inline). Byte-identical to the three-copy assembly.
+    // See Note [B3 RTS Stack-Ops Inline Budget].
+    String digits = Long.toString(sizeBytes);
+    int head = programName == null || programName.isEmpty() ? 0 : programName.length() + 2;
+    byte[] out = new byte[head + PREFIX.length + digits.length() + SUFFIX.length];
     int at = 0;
-    System.arraycopy(belch, 0, out, at, belch.length);
-    at += belch.length;
+    if (head != 0) {
+      for (int i = 0; i < programName.length(); i++) {
+        char c = programName.charAt(i);
+        if (c > 127) {
+          throw failNonAscii(c);
+        }
+        out[at++] = (byte) c;
+      }
+      out[at++] = (byte) ':';
+      out[at++] = (byte) ' ';
+    }
     System.arraycopy(PREFIX, 0, out, at, PREFIX.length);
     at += PREFIX.length;
-    System.arraycopy(digits, 0, out, at, digits.length);
-    at += digits.length;
+    for (int i = 0; i < digits.length(); i++) {
+      out[at++] = (byte) digits.charAt(i);
+    }
     System.arraycopy(SUFFIX, 0, out, at, SUFFIX.length);
     return out;
+  }
+
+  /**
+   * Cold non-ASCII refusal, outlined (See Note [B3 RTS Stack-Ops Inline
+   * Budget]): the single-pass render carries no string-concat site.
+   */
+  private static IllegalStateException failNonAscii(char c) {
+    return new IllegalStateException(
+        "REFUSED: non-ASCII overflow message char: " + (int) c);
   }
 
   /**

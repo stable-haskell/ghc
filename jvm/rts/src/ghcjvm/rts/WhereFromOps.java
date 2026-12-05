@@ -61,18 +61,18 @@ public final class WhereFromOps {
     if (closure instanceof Pap) {
       return whereFromPap(f, out);
     }
+    // B3: the carrier gate carries no string-concat sites; every refusal
+    // shape is outlined cold below (messages byte-identical).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
     if (!(closure instanceof Con con)) {
-      return f.fault("REFUSED: whereFrom# on a non-constructor value"
-          + (closure == null ? " (null)" : " (" + closure.getClass().getName() + ")"));
+      return refuseNonCon(f, closure);
     }
     if (con.info == null || con.info.kind != Abi.CONSTRUCTOR) {
-      return f.fault("REFUSED: whereFrom# needs a CONSTRUCTOR carrier, got "
-          + (con.info == null ? "null info" : "kind " + con.info.kind + " " + con.info.name));
+      return refuseBadKind(f, con.info);
     }
     Info.HeapInfo heap = con.info.heapInfo();
     if (heap == null) {
-      return f.fault(
-          "REFUSED: whereFrom# needs Linker-attached heap info for " + con.info.name);
+      return refuseNoHeap(f, con.info);
     }
     return lookupAndFill(f, heap.keyAddr(), out);
   }
@@ -87,7 +87,7 @@ public final class WhereFromOps {
     try {
       obs = StackDecodeItbl.validateThunk(thunk, "whereFrom#");
     } catch (StackDecodeItbl.ThunkGateRefusal refused) {
-      return f.fault(refused.getMessage());
+      return refuseThunkGate(f, refused);
     }
     Info.HeapInfo heap;
     try {
@@ -99,8 +99,7 @@ public final class WhereFromOps {
       // encoder refuses (e.g. an unpaired surrogate): fail closed with a
       // named fault, never an uncaught throw. The record stays null: the
       // publish precedes the attach, so nothing is half-published.
-      return f.fault("REFUSED: whereFrom# on a THUNK: attach failed (" + attachFailed.getMessage()
-          + ")");
+      return refuseThunkAttach(f, attachFailed);
     }
     return lookupAndFill(f, heap.keyAddr(), out);
   }
@@ -116,10 +115,54 @@ public final class WhereFromOps {
     try {
       key = StackDecodeItbl.papKeyAddr();
     } catch (StackClone.CloneFailedException | IllegalStateException attachFailed) {
-      return f.fault(
-          "REFUSED: whereFrom# on a PAP: attach failed (" + attachFailed.getMessage() + ")");
+      return refusePapAttach(f, attachFailed);
     }
     return lookupAndFill(f, key, out);
+  }
+
+  /**
+   * Cold refusal constructors, outlined (See Note [B3 RTS Stack-Ops Inline
+   * Budget] in {@link StackOverflowReportOps}): the hot carrier gates
+   * keep only type tests and null checks, with byte-identical
+   * diagnostics on every refusal path.
+   */
+  private static int refuseNonCon(Fiber f, Object closure) {
+    return f.fault("REFUSED: whereFrom# on a non-constructor value"
+        + (closure == null ? " (null)" : " (" + closure.getClass().getName() + ")"));
+  }
+
+  /** Cold non-constructor-kind refusal, outlined (see {@link #refuseNonCon}). */
+  private static int refuseBadKind(Fiber f, Info info) {
+    return f.fault("REFUSED: whereFrom# needs a CONSTRUCTOR carrier, got "
+        + (info == null ? "null info" : "kind " + info.kind + " " + info.name));
+  }
+
+  /** Cold missing-heap-info refusal, outlined (see {@link #refuseNonCon}). */
+  private static int refuseNoHeap(Fiber f, Info info) {
+    return f.fault(
+        "REFUSED: whereFrom# needs Linker-attached heap info for " + info.name);
+  }
+
+  /** Cold thunk-gate refusal mapping, outlined (see {@link #refuseNonCon}). */
+  private static int refuseThunkGate(Fiber f, StackDecodeItbl.ThunkGateRefusal refused) {
+    return f.fault(refused.getMessage());
+  }
+
+  /** Cold thunk-attach refusal, outlined (see {@link #refuseNonCon}). */
+  private static int refuseThunkAttach(Fiber f, Exception attachFailed) {
+    return f.fault("REFUSED: whereFrom# on a THUNK: attach failed (" + attachFailed.getMessage()
+        + ")");
+  }
+
+  /** Cold PAP-attach refusal, outlined (see {@link #refuseNonCon}). */
+  private static int refusePapAttach(Fiber f, Exception attachFailed) {
+    return f.fault(
+        "REFUSED: whereFrom# on a PAP: attach failed (" + attachFailed.getMessage() + ")");
+  }
+
+  /** Cold hit-path buffer refusal mapping, outlined (see {@link #refuseNonCon}). */
+  private static int refuseBadOut(Fiber f, RuntimeException badOut) {
+    return f.fault("REFUSED: whereFrom# out buffer refused: " + badOut.getMessage());
   }
 
   /**
@@ -133,11 +176,15 @@ public final class WhereFromOps {
     } catch (NullPointerException | IllegalStateException | IndexOutOfBoundsException badOut) {
       // Hit-path buffer validation only (IpeOps.lookup never throws on a
       // miss): convert to a named fiber fault, never an uncaught throw.
-      return f.fault("REFUSED: whereFrom# out buffer refused: " + badOut.getMessage());
+      return refuseBadOut(f, badOut);
     }
     f.w[0] = hit ? 1 : 0;
-    for (int i = 0; i < f.r.length; i++) {
-      f.r[i] = null;
+    // B3: cache the reference lane out of the per-slot clear (one field
+    // load, one bounds check) — identical publish, no stale lanes.
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+    Object[] r = f.r;
+    for (int i = 0; i < r.length; i++) {
+      r[i] = null;
     }
     return Abi.RETURN;
   }

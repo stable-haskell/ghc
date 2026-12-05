@@ -60,15 +60,21 @@ public final class StackCapture {
     if (ws == null || rs == null || w < 0 || w > ws.length || r < 0 || r > rs.length) {
       throw failCorruptSegment();
     }
+    // B3: hoist the two canonical singletons out of the per-frame walk so
+    // the loop compares references with no repeated static loads (same
+    // identities, same accepted/rejected language).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+    Info underflow = UnderflowFrame.frame();
+    Info prompt = PromptFrame.frame();
     long totalW = 0;
     long totalR = 0;
     int frames = 0;
     while (r > 0) {
       Info info = topFrame(rs, r, w);
-      if (info == UnderflowFrame.frame()) {
+      if (info == underflow) {
         throw failSegmentLink();
       }
-      if (info == PromptFrame.frame()) {
+      if (info == prompt) {
         Segment hit = promptHit(rs, r, tag, totalW, totalR, frames);
         if (hit != null) {
           return hit;

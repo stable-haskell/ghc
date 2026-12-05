@@ -33,7 +33,7 @@ public final class UnderflowFrame extends Code {
     f.popR();
     Object raw = f.popR();
     if (!(raw instanceof Fiber.SavedSegment prev)) {
-      return f.fault("UNDERFLOW without a SavedSegment");
+      return refuseBrokenLink(f);
     }
     f.restoreSegment(prev);
     return Abi.RETURN;
@@ -44,10 +44,19 @@ public final class UnderflowFrame extends Code {
     f.popR();
     Object raw = f.popR();
     if (!(raw instanceof Fiber.SavedSegment prev)) {
-      return f.fault("UNDERFLOW without a SavedSegment");
+      return refuseBrokenLink(f);
     }
     f.restoreSegment(prev);
     return Abi.RAISE;
+  }
+
+  /**
+   * Cold broken-link fault, outlined (See Note [B3 RTS Stack-Ops Inline Budget]): both handoff
+   * exits share one throw site with the byte-identical diagnostic, keeping the hot restore path
+   * free of string-concat sites.
+   */
+  private static int refuseBrokenLink(Fiber f) {
+    return f.fault("UNDERFLOW without a SavedSegment");
   }
 
   @Override

@@ -32,6 +32,18 @@ public final class UnitPaths {
   private UnitPaths() {}
 
   /**
+   * B3: shared lowercase hex digits for the {@code zx} escape (see {@link
+   * #encodeUnit}). Hoisted out of the per-character encode so the hot
+   * path avoids the {@code Character.forDigit} call pair per escaped
+   * byte; the table is exact lowercase {@code %02x}.
+   * See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+   */
+  private static final char[] HEX = {
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  };
+
+  /**
    * Encode a unit identifier to a string safe as a single class-path
    * segment (no dots or slashes).
    */
@@ -55,8 +67,8 @@ public final class UnitPaths {
       } else {
         sb.append('z');
         sb.append('x');
-        sb.append(Character.forDigit((c >> 4) & 0xF, 16));
-        sb.append(Character.forDigit(c & 0xF, 16));
+        sb.append(HEX[(c >> 4) & 0xF]);
+        sb.append(HEX[c & 0xF]);
       }
     }
     return sb.toString();
@@ -64,6 +76,19 @@ public final class UnitPaths {
 
   /** Internal class prefix for unit/module, matching the compiler's emission. */
   public static String modulePrefix(String unit, String module) {
-    return "hs/" + encodeUnit(unit) + "/" + module.replace('.', '/');
+    // B3: one single-pass builder instead of the intermediate
+    // dot-replaced copy plus two concat temporaries (byte-identical:
+    // every '.' becomes '/', all other chars pass through).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+    String encoded = encodeUnit(unit);
+    StringBuilder sb = new StringBuilder(3 + encoded.length() + 1 + module.length());
+    sb.append("hs/");
+    sb.append(encoded);
+    sb.append('/');
+    for (int i = 0; i < module.length(); i++) {
+      char c = module.charAt(i);
+      sb.append(c == '.' ? '/' : c);
+    }
+    return sb.toString();
   }
 }

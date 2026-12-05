@@ -120,7 +120,7 @@ public final class StackageFfiShims {
       def.setInput(src);
       def.finish();
       ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(src.length + 32, 1 << 20));
-      byte[] buf = new byte[8192];
+      byte[] buf = ioBuffer();
       while (!def.finished()) {
         int n = def.deflate(buf);
         if (n <= 0) {
@@ -155,7 +155,7 @@ public final class StackageFfiShims {
     try {
       inf.setInput(src);
       ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(src.length * 2, 1 << 20));
-      byte[] buf = new byte[8192];
+      byte[] buf = ioBuffer();
       while (!inf.finished()) {
         int n;
         try {
@@ -262,7 +262,7 @@ public final class StackageFfiShims {
     }
 
     private void drain(boolean atEnd) {
-      byte[] buf = new byte[8192];
+      byte[] buf = ioBuffer();
       while ((atEnd && !def.finished()) || (!atEnd && !def.needsInput())) {
         int n = def.deflate(buf);
         if (n <= 0) {
@@ -333,7 +333,7 @@ public final class StackageFfiShims {
     }
 
     private void pump(int maxOut, boolean atEnd) {
-      byte[] buf = new byte[8192];
+      byte[] buf = ioBuffer();
       while (!inf.finished()) {
         int n;
         try {
@@ -396,34 +396,56 @@ public final class StackageFfiShims {
   private static final int MAJOR_TAG = 6;
   private static final int MAJOR_SIMPLE = 7;
 
+  /**
+   * B3: one thread-shared 8 KiB scratch lane for the chunked
+   * deflate/inflate pumps (see {@link #ioBuffer}). The lane never
+   * escapes: it rides only synchronous {@code deflate}/{@code inflate}
+   * calls and synchronous buffer writes within one pump, with no
+   * re-entrant use. Zero per-call allocation on every compression and
+   * decompression path, 100% general-purpose.
+   * See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+   */
+  private static final ThreadLocal<byte[]> IO_BUFFER =
+      ThreadLocal.withInitial(() -> new byte[8192]);
+
+  /** B3: the shared pump scratch lane (see {@link #IO_BUFFER}). */
+  private static byte[] ioBuffer() {
+    return IO_BUFFER.get();
+  }
+
   private static byte[] encodeHead(int major, long value) {
     if (value < 0) {
       throw new ShimException("cbor: negative head argument");
     }
-    ByteArrayOutputStream out = new ByteArrayOutputStream(9);
+    // B3: exact-size direct allocation — no ByteArrayOutputStream
+    // temporary and no virtual write calls on this per-item hot path
+    // (byte-identical output on every width).
+    // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
     int mt = major << 5;
     if (value < 24) {
-      out.write(mt | (int) value);
-    } else if (value < 256) {
-      out.write(mt | 24);
-      out.write((int) value);
-    } else if (value < 65536) {
-      out.write(mt | 25);
-      out.write((int) (value >>> 8));
-      out.write((int) (value & 0xFF));
-    } else if (value < 4294967296L) {
-      out.write(mt | 26);
-      out.write((int) ((value >>> 24) & 0xFF));
-      out.write((int) ((value >>> 16) & 0xFF));
-      out.write((int) ((value >>> 8) & 0xFF));
-      out.write((int) (value & 0xFF));
-    } else {
-      out.write(mt | 27);
-      for (int shift = 56; shift >= 0; shift -= 8) {
-        out.write((int) ((value >>> shift) & 0xFF));
-      }
+      return new byte[] {(byte) (mt | (int) value)};
     }
-    return out.toByteArray();
+    if (value < 256) {
+      return new byte[] {(byte) (mt | 24), (byte) value};
+    }
+    if (value < 65536) {
+      return new byte[] {
+        (byte) (mt | 25), (byte) (value >>> 8), (byte) value
+      };
+    }
+    if (value < 4294967296L) {
+      return new byte[] {
+        (byte) (mt | 26),
+        (byte) (value >>> 24), (byte) (value >>> 16),
+        (byte) (value >>> 8), (byte) value
+      };
+    }
+    byte[] out = new byte[9];
+    out[0] = (byte) (mt | 27);
+    for (int i = 0; i < 8; i++) {
+      out[1 + i] = (byte) (value >>> (56 - 8 * i));
+    }
+    return out;
   }
 
   /**
@@ -681,6 +703,26 @@ public final class StackageFfiShims {
     };
   }
 
+  /**
+   * B3: two-part concatenation without the varargs array temporary.
+   * Overload resolution prefers this fixed-arity entry over {@link
+   * #concat(byte[]...)} for exactly-two-part joins (byte/text string
+   * assembly), with identical bytes and identical cap behavior.
+   * See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
+   */
+  public static byte[] concat(byte[] first, byte[] second) {
+    if (first == null || second == null) {
+      throw new ShimException("cbor: null concat part");
+    }
+    if ((long) first.length + second.length > MAX_CBOR_ITEM_BYTES + 9L) {
+      throw new ShimException("cbor: concatenation exceeds cap");
+    }
+    byte[] out = new byte[first.length + second.length];
+    System.arraycopy(first, 0, out, 0, first.length);
+    System.arraycopy(second, 0, out, first.length, second.length);
+    return out;
+  }
+
   /** Concatenates already-encoded CBOR items (array/map bodies). */
   public static byte[] concat(byte[]... parts) {
     int total = 0;
@@ -910,17 +952,16 @@ public final class StackageFfiShims {
      */
     public double readDouble() {
       if (pos >= buf.length) {
-        throw new ShimException("cbor: truncated float");
+        throw failTruncatedFloat();
       }
       int head = buf[pos] & 0xFF;
       if ((head >>> 5) != MAJOR_SIMPLE) {
-        throw new ShimException("cbor: expected float, found major "
-            + (head >>> 5));
+        throw failExpectedFloat(head);
       }
       int ai = head & 0x1F;
       if (ai == 25) {
         if (pos + 3 > buf.length) {
-          throw new ShimException("cbor: truncated half float");
+          throw failTruncatedHalf();
         }
         int h = ((buf[pos + 1] & 0xFF) << 8) | (buf[pos + 2] & 0xFF);
         pos += 3;
@@ -928,7 +969,7 @@ public final class StackageFfiShims {
       }
       if (ai == 26) {
         if (pos + 5 > buf.length) {
-          throw new ShimException("cbor: truncated single float");
+          throw failTruncatedSingle();
         }
         int w = ((buf[pos + 1] & 0xFF) << 24)
             | ((buf[pos + 2] & 0xFF) << 16)
@@ -939,7 +980,7 @@ public final class StackageFfiShims {
       }
       if (ai == 27) {
         if (pos + 9 > buf.length) {
-          throw new ShimException("cbor: truncated double float");
+          throw failTruncatedDouble();
         }
         long w = 0;
         for (int i = 1; i <= 8; i++) {
@@ -948,7 +989,42 @@ public final class StackageFfiShims {
         pos += 9;
         return Double.longBitsToDouble(w);
       }
-      throw new ShimException("cbor: expected float, found simple ai " + ai);
+      throw failSimpleFloat(ai);
+    }
+
+    /**
+     * Cold float-decode refusals, outlined (See Note [B3 RTS Stack-Ops
+     * Inline Budget] in {@link StackOverflowReportOps}): the hot
+     * width dispatch keeps only bounds checks and conversions, with
+     * byte-identical diagnostics on every refusal path.
+     */
+    private static ShimException failTruncatedFloat() {
+      return new ShimException("cbor: truncated float");
+    }
+
+    /** Cold major-mismatch refusal, outlined (see {@link #failTruncatedFloat}). */
+    private static ShimException failExpectedFloat(int head) {
+      return new ShimException("cbor: expected float, found major " + (head >>> 5));
+    }
+
+    /** Cold truncated-half refusal, outlined (see {@link #failTruncatedFloat}). */
+    private static ShimException failTruncatedHalf() {
+      return new ShimException("cbor: truncated half float");
+    }
+
+    /** Cold truncated-single refusal, outlined (see {@link #failTruncatedFloat}). */
+    private static ShimException failTruncatedSingle() {
+      return new ShimException("cbor: truncated single float");
+    }
+
+    /** Cold truncated-double refusal, outlined (see {@link #failTruncatedFloat}). */
+    private static ShimException failTruncatedDouble() {
+      return new ShimException("cbor: truncated double float");
+    }
+
+    /** Cold non-float-simple refusal, outlined (see {@link #failTruncatedFloat}). */
+    private static ShimException failSimpleFloat(int ai) {
+      return new ShimException("cbor: expected float, found simple ai " + ai);
     }
   }
 

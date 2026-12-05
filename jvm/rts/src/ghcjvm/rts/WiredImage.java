@@ -360,9 +360,17 @@ public final class WiredImage {
     /** Module-table entry at {@code index} (bounds-checked, never null). */
     public String moduleAt(int index) throws Linker.Refused {
       if (index < 0 || index >= modules.size()) {
-        throw new Linker.Refused("wired-image: module index out of range: " + index);
+        throw failModuleIndex(index);
       }
       return modules.get(index);
+    }
+
+    /**
+     * Cold out-of-range refusal, outlined (See Note [B3 RTS Stack-Ops Inline Budget]): the hot
+     * table lookup keeps only the bounds check, with a byte-identical diagnostic.
+     */
+    private static Linker.Refused failModuleIndex(int index) {
+      return new Linker.Refused("wired-image: module index out of range: " + index);
     }
 
     /**
