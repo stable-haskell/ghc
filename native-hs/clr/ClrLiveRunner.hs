@@ -27,6 +27,26 @@
 -- * cold-e2e: fresh-process end-to-end wall nanoseconds of a full run.
 --
 -- Pure Haskell, @base@ only, no 'IO'.
+--
+-- Note [Tier9 B3 Runner Linearization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice linearizes the runner's emission and statistics
+-- passes behind the exact legacy shapes (INV-QUAL-006: no
+-- benchmark-name special-casing anywhere):
+--
+-- * 'meanNsB9': one strict left-to-right pass accumulating the total
+--   and the count (the legacy 'sum' plus 'length' traversed the
+--   sample twice); 'meanNs' delegates to it with identical values,
+--   including the empty-sample @NaN@;
+-- * 'jsonEscapeB9' \/ 'renderJsonB9': 'ShowS' difference-list
+--   rendering (the legacy per-character and separator copies were
+--   quadratic on large summaries); 'jsonEscape' and 'renderJson'
+--   delegate with byte-identical output, including the
+--   @\\u00XX@ control escapes and non-finite @null@;
+-- * 'eqUnlinesB9': allocation-free oracle comparison (the legacy
+--   'unlines' rebuilt the whole oracle text to compare it);
+--   'checkKernelOracle' delegates with the identical verdict and the
+--   identical mismatch message.
 module ClrLiveRunner
   ( -- * Genuine kernel lists
     benchKernels
@@ -34,9 +54,11 @@ module ClrLiveRunner
     -- * Timed-output protocol
   , parseTimedOutput
   , checkKernelOracle
+  , eqUnlinesB9
   , itersPerRun
     -- * Timing statistics
   , meanNs
+  , meanNsB9
   , ratioOf
   , classifyRatio
   , meanNsChecked
@@ -48,7 +70,9 @@ module ClrLiveRunner
     -- * Minimal JSON
   , Json (..)
   , renderJson
+  , renderJsonB9
   , jsonEscape
+  , jsonEscapeB9
     -- * Summary builders
   , BenchCellOut (..)
   , benchCellJson
@@ -65,8 +89,8 @@ import ClrLiveKernelsTier2 (tier2Kernels)
 import ClrLiveKernelsTier2b (tier2bKernels)
 import ClrLiveKernelsTier3 (tier3Kernels)
 import ClrLiveKernelsTier4 (tier4Kernels)
-import Data.Char (ord)
-import Data.List (intercalate)
+import Data.Char (intToDigit, ord)
+import Data.List (stripPrefix)
 
 -- ------------------------------------------------------------ kernel lists
 
@@ -108,14 +132,28 @@ parseTimedOutput out = case break (== timingDelimiter) (lines out) of
 
 -- | Check pre-delimiter oracle lines against the kernel's exact
 -- expected stdout, byte-for-byte.
+-- (see Note [Tier9 B3 Runner Linearization]).
 checkKernelOracle :: RealKernel -> [String] -> Either String ()
 checkKernelOracle kernel oracleLines
-  | unlines oracleLines == rkExpectedStdout kernel = Right ()
+  | eqUnlinesB9 oracleLines (rkExpectedStdout kernel) = Right ()
   | otherwise = Left
       ("ClrLiveRunner: oracle mismatch for "
         ++ rkBenchmark kernel ++ ":" ++ rkVariant kernel
         ++ ": got " ++ show oracleLines
         ++ ", want " ++ show (rkExpectedStdout kernel))
+
+-- | True exactly when @unlines ls == s@, decided line by line with
+-- 'stripPrefix' (no rebuilt oracle text, no per-line length
+-- traversals). Every line must match verbatim and be followed by its
+-- @\\n@ terminator; embedded newlines inside a line match through
+-- the same prefix walk 'unlines' would emit.
+-- (see Note [Tier9 B3 Runner Linearization]).
+eqUnlinesB9 :: [String] -> String -> Bool
+eqUnlinesB9 [] s = null s
+eqUnlinesB9 (l : ls) s = case stripPrefix l s of
+  Just ('\n' : rest) -> eqUnlinesB9 ls rest
+  Just _ -> False
+  Nothing -> False
 
 -- ------------------------------------------------------------ timing statistics
 
@@ -132,8 +170,25 @@ coldBlocks = 5
 
 -- | Arithmetic mean of per-block nanoseconds (caller guarantees
 -- non-empty, finite, positive inputs).
+-- (see Note [Tier9 B3 Runner Linearization]).
 meanNs :: [Double] -> Double
-meanNs xs = sum xs / fromIntegral (length xs)
+meanNs = meanNsB9
+
+-- | Single strict left-to-right mean: one pass accumulates the total
+-- and the count (the legacy 'sum' plus 'length' traversed the sample
+-- twice). Addition order is unchanged, so every finite sample means
+-- exactly what it did; the empty sample still divides @0\/0@ to
+-- @NaN@.
+-- (see Note [Tier9 B3 Runner Linearization]).
+meanNsB9 :: [Double] -> Double
+meanNsB9 xs = go 0 0 xs
+  where
+    go :: Double -> Int -> [Double] -> Double
+    go total count [] = total / fromIntegral count
+    go total count (y : ys) =
+      let total' = total + y
+          count' = count + 1
+      in total' `seq` count' `seq` go total' count' ys
 
 -- | Target-over-native ratio (both means strictly positive).
 ratioOf :: Double -> Double -> Double
@@ -213,59 +268,67 @@ data Json
   deriving (Eq, Show)
 
 -- | Escape a string body (without the surrounding quotes).
+-- (see Note [Tier9 B3 Runner Linearization]).
 jsonEscape :: String -> String
-jsonEscape = concatMap esc
+jsonEscape s = jsonEscapeB9 s ""
+
+-- | Difference-list escape: one left-to-right pass, no per-character
+-- intermediate strings. Control characters below @0x20@ outside the
+-- short-escape table render as @\\u00XX@ with lowercase hex digits,
+-- exactly as before ('intToDigit' agrees with the legacy digit table
+-- on the @0..15@ domain; larger inputs never occur here).
+-- (see Note [Tier9 B3 Runner Linearization]).
+jsonEscapeB9 :: String -> ShowS
+jsonEscapeB9 [] = id
+jsonEscapeB9 (c : cs) = escS c . jsonEscapeB9 cs
   where
-    esc :: Char -> String
-    esc c = case c of
-      '"' -> "\\\""
-      '\\' -> "\\\\"
-      '\n' -> "\\n"
-      '\r' -> "\\r"
-      '\t' -> "\\t"
-      '\b' -> "\\b"
-      '\f' -> "\\f"
-      _ | ord c < 0x20 -> "\\u00" ++ hex (ord c `div` 16) ++ hex (ord c `mod` 16)
-        | otherwise -> [c]
-    hex :: Int -> String
-    hex n = [hexDigit n]
-    hexDigit :: Int -> Char
-    hexDigit n = case n of
-      0 -> '0'
-      1 -> '1'
-      2 -> '2'
-      3 -> '3'
-      4 -> '4'
-      5 -> '5'
-      6 -> '6'
-      7 -> '7'
-      8 -> '8'
-      9 -> '9'
-      10 -> 'a'
-      11 -> 'b'
-      12 -> 'c'
-      13 -> 'd'
-      14 -> 'e'
-      15 -> 'f'
-      _ -> 'x'
+    escS :: Char -> ShowS
+    escS '"' = showString "\\\""
+    escS '\\' = showString "\\\\"
+    escS '\n' = showString "\\n"
+    escS '\r' = showString "\\r"
+    escS '\t' = showString "\\t"
+    escS '\b' = showString "\\b"
+    escS '\f' = showString "\\f"
+    escS ch
+      | ord ch < 0x20 =
+          showString "\\u00"
+            . showChar (intToDigit (ord ch `div` 16))
+            . showChar (intToDigit (ord ch `mod` 16))
+      | otherwise = showChar ch
 
 -- | Render a 'Json' value compactly. Non-finite 'JNum' renders as
 -- @null@ (never @NaN@\/@Infinity@, which are not JSON).
+-- (see Note [Tier9 B3 Runner Linearization]).
 renderJson :: Json -> String
-renderJson val = case val of
-  JStr s -> "\"" ++ jsonEscape s ++ "\""
+renderJson val = renderJsonB9 val ""
+
+-- | Difference-list rendering: separators compose directly, so
+-- large cell summaries render in one linear pass with byte-identical
+-- output.
+-- (see Note [Tier9 B3 Runner Linearization]).
+renderJsonB9 :: Json -> ShowS
+renderJsonB9 val = case val of
+  JStr s -> showChar '"' . jsonEscapeB9 s . showChar '"'
   JNum d
-    | isNaN d || isInfinite d -> "null"
-    | otherwise -> show d
-  JInt n -> show n
-  JBool True -> "true"
-  JBool False -> "false"
-  JNull -> "null"
-  JArr xs -> "[" ++ intercalate "," (map renderJson xs) ++ "]"
-  JObj kvs ->
-    "{" ++ intercalate "," (map renderPair kvs) ++ "}"
-    where
-      renderPair (k, v) = "\"" ++ jsonEscape k ++ "\":" ++ renderJson v
+    | isNaN d || isInfinite d -> showString "null"
+    | otherwise -> showString (show d)
+  JInt n -> showString (show n)
+  JBool True -> showString "true"
+  JBool False -> showString "false"
+  JNull -> showString "null"
+  JArr xs -> showChar '[' . renderSeqB9 (map renderJsonB9 xs) . showChar ']'
+  JObj kvs -> showChar '{' . renderSeqB9 (map renderPairB9 kvs) . showChar '}'
+  where
+    renderPairB9 :: (String, Json) -> ShowS
+    renderPairB9 (k, v) =
+      showChar '"' . jsonEscapeB9 k . showString "\":" . renderJsonB9 v
+    renderSeqB9 :: [ShowS] -> ShowS
+    renderSeqB9 [] = id
+    renderSeqB9 (x : xs) = x . renderRestB9 xs
+    renderRestB9 :: [ShowS] -> ShowS
+    renderRestB9 [] = id
+    renderRestB9 (y : ys) = showChar ',' . y . renderRestB9 ys
 
 -- ------------------------------------------------------------ summary builders
 

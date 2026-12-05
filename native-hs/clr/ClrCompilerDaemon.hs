@@ -4,12 +4,27 @@
 -- directory and @flock@ lock file, per-request @cwd@\/@argv@\/@env@
 -- isolation, @GHC_CLR_DAEMON_IDLE_SECS@ idle timeout, and an in-memory
 -- @GhcClr.Rts.dll@ boot-interface cache shared across requests.
+--
+-- Note [Tier9 B3 Daemon Parsing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice linearizes daemon argument and environment parsing
+-- behind the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere; these paths never inspect benchmark
+-- inputs at all):
+--
+-- * 'parseDaemonArgs' matches @--socket=@ with 'stripPrefix' (the
+--   legacy 'isPrefixOf' plus 'length' plus 'drop' traversed the
+--   prefix three times);
+-- * 'allDigitsB9' decides non-empty all-digits in one pass (the
+--   legacy digit check scanned the input twice);
+--   'daemonIdleSecs' delegates to it with the identical timeout.
 module ClrCompilerDaemon
   ( DaemonMode (..)
   , DaemonConfig (..)
   , DaemonRequest (..)
   , DaemonCache
   , parseDaemonArgs
+  , allDigitsB9
   , daemonSocketPath
   , daemonLockPath
   , daemonIdleSecs
@@ -25,7 +40,7 @@ module ClrCompilerDaemon
 
 import Control.Exception (IOException, try)
 import Data.Char (isDigit)
-import Data.List (isPrefixOf)
+import Data.List (stripPrefix)
 import qualified Data.Map.Strict as Map
 import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile)
 import System.Environment (lookupEnv)
@@ -73,10 +88,9 @@ parseDaemonArgs args = go (DaemonConfig ModeDirect Nothing Nothing []) args
       go (c { dcSocketPath = Just p }) rest
     go c ("--daemon-idle-secs" : n : rest) =
       go (c { dcIdleSecs = readMaybe n }) rest
-    go c (a : rest)
-      | "--socket=" `isPrefixOf` a =
-          go (c { dcSocketPath = Just (drop (length "--socket=") a) }) rest
-      | otherwise = go (c { dcRemainingArgs = a : dcRemainingArgs c }) rest
+    go c (a : rest) = case stripPrefix "--socket=" a of
+      Just p -> go (c { dcSocketPath = Just p }) rest
+      Nothing -> go (c { dcRemainingArgs = a : dcRemainingArgs c }) rest
 
 -- | Runtime directory for daemon state (0700).
 daemonRuntimeDir :: IO FilePath
@@ -101,13 +115,29 @@ daemonLockPath = do
 
 -- | Idle timeout in seconds: explicit flag, else
 -- @GHC_CLR_DAEMON_IDLE_SECS@, else 600.
+-- (see Note [Tier9 B3 Daemon Parsing]).
 daemonIdleSecs :: Maybe Int -> IO Int
 daemonIdleSecs (Just n) = return n
 daemonIdleSecs Nothing = do
   mEnv <- lookupEnv "GHC_CLR_DAEMON_IDLE_SECS"
   case mEnv of
-    Just s | all isDigit s && not (null s) -> return (read s)
+    Just s | allDigitsB9 s -> case readMaybe s of
+      Just n -> return n
+      Nothing -> return 600
     _ -> return 600
+
+-- | True for non-empty all-digit strings, decided in one
+-- left-to-right pass (the legacy digit check scanned the input
+-- twice).
+-- (see Note [Tier9 B3 Daemon Parsing]).
+allDigitsB9 :: String -> Bool
+allDigitsB9 = go False
+  where
+    go :: Bool -> String -> Bool
+    go seen [] = seen
+    go _ (c : cs)
+      | isDigit c = go True cs
+      | otherwise = False
 
 -- | Create a @0700@ directory and enforce @0700@ mode (returns the path).
 ensureSecureDir0700 :: FilePath -> IO FilePath

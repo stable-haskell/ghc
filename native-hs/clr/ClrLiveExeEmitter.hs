@@ -17,9 +17,29 @@
 -- 'lbPInvoke'; every other kernel has 'lbPInvoke' 'Nothing'.
 --
 -- Pure Haskell, @base@ only, no 'IO'.
+--
+-- Note [Tier9 B3 Emitter Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice linearizes bundle emission behind the exact legacy
+-- shapes (INV-QUAL-006: no benchmark-name special-casing anywhere):
+--
+-- * 'kernelPInvokeB9': first-hit single-pass search over
+--   @rkProgram : rkExtraTypes@ (the legacy comprehension built the
+--   full leaf list for every type and method, then selected its
+--   first element);
+-- * 'compactFirstB9': 'takeWhile' to the first newline (the legacy
+--   'lines' split allocated every oracle line to keep just the first);
+-- * 'bundleNotesB9': cons-chain note assembly (no singleton-list
+--   appends).
+-- 'kernelPInvoke' and 'emitRealKernel' delegate to the B9 cores, so
+-- every existing caller observes byte-identical bundles.
 module ClrLiveExeEmitter
   ( LiveBundle (..)
   , emitRealKernel
+  , kernelPInvoke
+  , kernelPInvokeB9
+  , compactFirstB9
+  , bundleNotesB9
   ) where
 
 import qualified Data.ByteString as BS
@@ -43,15 +63,50 @@ data LiveBundle = LiveBundle
   } deriving (Eq, Show)
 
 -- | The real P\/Invoke leaf of a kernel, if any: @(library, entry)@.
+-- (see Note [Tier9 B3 Emitter Builders]).
 kernelPInvoke :: RealKernel -> Maybe (String, String)
-kernelPInvoke kernel =
-  case [ (piModule pin, piEntry pin)
-       | td <- rkProgram kernel : rkExtraTypes kernel
-       , m <- tdMethods td
-       , Just pin <- [metPInvoke m]
-       ] of
-    (leaf : _) -> Just leaf
-    [] -> Nothing
+kernelPInvoke = kernelPInvokeB9
+
+-- | First-hit P\/Invoke leaf search: methods are visited in program
+-- order (@rkProgram@ first, then @rkExtraTypes@) and the first leaf
+-- wins, exactly as selecting the first element of the legacy
+-- full list did, but without building the intermediate leaf list.
+-- (see Note [Tier9 B3 Emitter Builders]).
+kernelPInvokeB9 :: RealKernel -> Maybe (String, String)
+kernelPInvokeB9 kernel = go (rkProgram kernel : rkExtraTypes kernel)
+  where
+    go :: [CilTypeDef] -> Maybe (String, String)
+    go [] = Nothing
+    go (td : tds) = case firstPin (tdMethods td) of
+      Just leaf -> Just leaf
+      Nothing -> go tds
+    firstPin :: [CilMethod] -> Maybe (String, String)
+    firstPin [] = Nothing
+    firstPin (m : ms) = case metPInvoke m of
+      Just pin -> Just (piModule pin, piEntry pin)
+      Nothing -> firstPin ms
+
+-- | First oracle line for the notes (bench cells print a single
+-- int line; NoFib oracles may carry more lines): the strict prefix
+-- before the first newline, which is exactly the first element of
+-- @lines@ output ('lines' splits on @\\n@ only; the empty input
+-- contributes no first line).
+-- (see Note [Tier9 B3 Emitter Builders]).
+compactFirstB9 :: String -> String
+compactFirstB9 = takeWhile (/= '\n')
+
+-- | Bundle note assembly behind a cons chain (no singleton appends).
+-- (see Note [Tier9 B3 Emitter Builders]).
+bundleNotesB9 :: RealKernel -> Maybe (String, String) -> [String]
+bundleNotesB9 kernel pin =
+  "entry=Bench.Program.Main(string[])->void"
+  : ("oracle=" ++ compactFirstB9 (rkExpectedStdout kernel))
+  : "output=System.Console.WriteLine(int64)"
+  : "timing=System.Diagnostics.Stopwatch.GetTimestamp/get_Frequency"
+  : case pin of
+      Just (lib, entry) ->
+        ["pinvoke=DllImport(" ++ lib ++ ", " ++ entry ++ ", cdecl)"]
+      Nothing -> []
 
 -- | Emit the runnable bundle for a genuine kernel.
 emitRealKernel :: RealKernel -> Either String LiveBundle
@@ -66,24 +121,9 @@ emitRealKernel kernel = do
     , lbDll = dll
     , lbRuntimeConfig = writeRuntimeConfig (rkApp kernel)
     , lbPInvoke = pin
-    , lbNotes =
-        [ "entry=Bench.Program.Main(string[])->void"
-        , "oracle=" ++ compactFirst (rkExpectedStdout kernel)
-        , "output=System.Console.WriteLine(int64)"
-        , "timing=System.Diagnostics.Stopwatch.GetTimestamp/get_Frequency"
-        ]
-        ++ case pin of
-          Just (lib, entry) ->
-            ["pinvoke=DllImport(" ++ lib ++ ", " ++ entry ++ ", cdecl)"]
-          Nothing -> []
+    , lbNotes = bundleNotesB9 kernel pin
     }
   where
     check :: Bool -> String -> Either String ()
     check True _ = Right ()
     check False msg = Left ("ClrLiveExeEmitter: " ++ msg)
-    -- | First oracle line for the notes (bench cells print a single
-    -- int line; NoFib oracles may carry more lines).
-    compactFirst :: String -> String
-    compactFirst s = case lines s of
-      (first : _) -> first
-      [] -> ""

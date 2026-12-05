@@ -114,11 +114,30 @@
 -- Method-name matching is exact first, then case-insensitive; when
 -- several same-named methods exist, each is tried in row order and the
 -- first success wins.
+-- Note [Tier9 B3 Oracle Matching]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice linearizes the simulator's dispatch matching
+-- behind the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere; matching is over declaring-type and
+-- method names only):
+--
+-- * 'shortParentB9': difference-list suffix after the final dot in
+--   one left-to-right pass (the legacy @reverse . takeWhile .
+--   reverse@ allocated two reversed copies); 'shortParent' delegates
+--   to it with the identical segment;
+-- * 'eqFoldCaseB9': allocation-free per-character case-insensitive
+--   equality (the legacy @map toLower@ copies reallocated both
+--   comparands on every candidate row); 'runKernel', 'checkHello',
+--   and 'kernelBodies' delegate to it with identical dispatch,
+--   including the exact-then-insensitive row order.
 module CilSimOracle
   ( OracleValue (..)
   , expectedResults
   , kernelArgs
   , fuelBound
+  , shortParent
+  , shortParentB9
+  , eqFoldCaseB9
   , evalDll
   , evalKernel
   , evalMethod
@@ -473,8 +492,35 @@ lookupParent ds rid = case lookup rid (dsMethodParents ds) of
   Nothing -> ""
 
 -- | Short type name: the segment after the last dot.
+-- (see Note [Tier9 B3 Oracle Matching]).
 shortParent :: String -> String
-shortParent = reverse . takeWhile (/= '.') . reverse
+shortParent = shortParentB9
+
+-- | Suffix after the final dot in one left-to-right pass:
+-- characters accumulate into a difference list that resets at every
+-- dot, so no reversed copy is ever built. The result is exactly the
+-- legacy segment (everything after the final dot, or the whole
+-- input when there is none).
+-- (see Note [Tier9 B3 Oracle Matching]).
+shortParentB9 :: String -> String
+shortParentB9 s = go id s
+  where
+    go :: ShowS -> String -> String
+    go cur [] = cur ""
+    go _ ('.' : cs) = go id cs
+    go cur (c : cs) = go (cur . showChar c) cs
+
+-- | Case-insensitive equality in one pass with no lowered copies:
+-- characters compare pairwise under 'toLower' with a length check,
+-- exactly as @(map toLower a == map toLower b)@ decides, since
+-- 'toLower' is per-character.
+-- (see Note [Tier9 B3 Oracle Matching]).
+eqFoldCaseB9 :: String -> String -> Bool
+eqFoldCaseB9 [] [] = True
+eqFoldCaseB9 [] (_ : _) = False
+eqFoldCaseB9 (_ : _) [] = False
+eqFoldCaseB9 (x : xs) (y : ys) =
+  toLower x == toLower y && eqFoldCaseB9 xs ys
 
 -- ---------------------------------------------------------------------------
 -- Native RTS dispatch (Phase 2B)
@@ -1036,7 +1082,7 @@ evalMethod bs name args = do
 runKernel :: ByteString -> DllSummary -> String -> [Integer]
   -> Either String OracleValue
 runKernel raw ds name args
-  | map toLower name == "hello" = checkHello raw ds
+  | eqFoldCaseB9 name "hello" = checkHello raw ds
   | otherwise = do
       codes <- kernelBodies raw ds name
       tryEach codes
@@ -1065,7 +1111,7 @@ checkHello raw ds = do
     matchRva :: Word32 -> (Int, Word32, Word32, String) -> Bool
     matchRva rva (_, r, _, nm) = r == rva && isHello nm
     isHello :: String -> Bool
-    isHello nm = nm == "hello" || map toLower nm == "hello"
+    isHello nm = nm == "hello" || eqFoldCaseB9 nm "hello"
     bodyOk :: DllSummary -> MethodBodyInfo -> Bool
     bodyOk summ b =
       any ((== "ldstr") . diName) (mbiInstrs b)
@@ -1109,7 +1155,7 @@ kernelBodies raw ds name = mapM load rows
   where
     rows = [(rva, sigI) | (_, rva, sigI, nm) <- dsMethodDefs ds, matchName nm]
     matchName :: String -> Bool
-    matchName nm = nm == name || map toLower nm == map toLower name
+    matchName nm = nm == name || eqFoldCaseB9 nm name
     load :: (Word32, Word32) -> Either String MethodCode
     load (rva, sigI) = do
       sig <- parseSigHeader (dsBlobHeap ds) sigI name

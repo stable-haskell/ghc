@@ -4,22 +4,39 @@
 -- Bindist resolution is strictly by program name: a basename containing
 -- @clr-unknown-net10-aot-ghc@ selects the NativeAOT variant, otherwise
 -- the CoreCLR JIT variant. No @--target@ runtime switching exists.
+--
+-- Note [Tier9 B3 Target Probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice linearizes the configure-time probes behind the
+-- exact legacy shapes (INV-QUAL-006: no benchmark-name special-casing
+-- anywhere; these probes never inspect benchmark inputs at all):
+--
+-- * 'isInfixOfFoldCaseB9': single-pass case-insensitive needle
+--   search with no lowered whole-string copy (the legacy 'map
+--   toLower' reallocated the entire program name); 'isAotProgName'
+--   delegates to it with the identical verdict;
+-- * 'parseNatB9': one strict pass validates and accumulates the
+--   @-fclr-target=N@ digits (the legacy 'all isDigit' plus lazy
+--   'foldl' traversed the digits twice and built thunks);
+--   'clrValidateTarget' delegates with identical values and messages,
+--   including wraparound on overflowing digit strings.
 module ClrTargetInfo
   ( clrTargetTriple
   , clrAotTriple
   , clrTargetTripleFor
   , clrValidateTriple
   , isAotProgName
+  , isInfixOfFoldCaseB9
   , clrInfoFields
   , clrCppDefines
   , clrValidateTarget
+  , parseNatB9
   , clrIsFixedSingleCap
   , clrLeakedHostMacros
   , hostileHostMacros
   ) where
 
 import Data.Char (isDigit, toLower)
-import Data.List (isInfixOf)
 import System.FilePath (takeFileName)
 
 -- | Canonical target triple for the CoreCLR JIT bindist.
@@ -50,9 +67,30 @@ clrValidateTriple raw
   | otherwise = Left ("refusing non-CLR target triple: " ++ raw)
 
 -- | True when the invoked program name selects the NativeAOT bindist.
+-- (see Note [Tier9 B3 Target Probes]).
 isAotProgName :: String -> Bool
 isAotProgName argv0 =
-  "clr-unknown-net10-aot-ghc" `isInfixOf` map toLower (takeFileName argv0)
+  isInfixOfFoldCaseB9 "clr-unknown-net10-aot-ghc" (takeFileName argv0)
+
+-- | Case-insensitive infix search in a single pass: the needle and
+-- each haystack window are compared per character with 'toLower',
+-- exactly as comparing against the lowered haystack would, but
+-- without allocating the lowered copy. The empty needle matches
+-- everywhere, as 'isInfixOf' does.
+-- (see Note [Tier9 B3 Target Probes]).
+isInfixOfFoldCaseB9 :: String -> String -> Bool
+isInfixOfFoldCaseB9 needle hay
+  | null needle = True
+  | otherwise = go hay
+  where
+    go :: String -> Bool
+    go [] = False
+    go s@(_ : rest) = startsHere needle s || go rest
+    startsHere :: String -> String -> Bool
+    startsHere [] _ = True
+    startsHere _ [] = False
+    startsHere (n : ns) (h : hs) =
+      toLower n == toLower h && startsHere ns hs
 
 -- | Exact GHC-compatible @--info@ key-value list for the bindist.
 clrInfoFields :: Bool -> [(String, String)]
@@ -86,17 +124,33 @@ clrLeakedHostMacros :: [String] -> [String]
 clrLeakedHostMacros defs = filter (`elem` defs) hostileHostMacros
 
 -- | Validate @-fclr-target=N@: digits only and @N >= 10@ (.NET 10 baseline).
+-- (see Note [Tier9 B3 Target Probes]).
 clrValidateTarget :: String -> Either String Int
-clrValidateTarget raw
-  | null raw = Left "-fclr-target wants a version number (want 10)"
-  | not (all isDigit raw) =
-      Left ("-fclr-target wants a numeric version, got: " ++ raw)
-  | n < 10 =
-      Left ("-fclr-target=" ++ raw ++ " refused: need >= 10 (.NET 10 baseline)")
-  | otherwise = Right n
+clrValidateTarget raw = case parseNatB9 raw of
+  Just n
+    | n >= 10 -> Right n
+    | otherwise ->
+        Left ("-fclr-target=" ++ raw ++ " refused: need >= 10 (.NET 10 baseline)")
+  Nothing
+    | null raw -> Left "-fclr-target wants a version number (want 10)"
+    | otherwise -> Left ("-fclr-target wants a numeric version, got: " ++ raw)
+
+-- | Parse a non-empty digit string in one strict pass: each digit is
+-- validated and accumulated left to right, exactly as the legacy
+-- 'all isDigit' guard plus 'foldl' did (same order, same 'Int'
+-- wraparound on overflow). Anything else is 'Nothing'; the caller
+-- distinguishes the empty input for its message.
+-- (see Note [Tier9 B3 Target Probes]).
+parseNatB9 :: String -> Maybe Int
+parseNatB9 = go 0 False
   where
-    n :: Int
-    n = foldl (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 raw
+    go :: Int -> Bool -> String -> Maybe Int
+    go acc seen [] = if seen then Just acc else Nothing
+    go acc _ (c : cs)
+      | isDigit c =
+          let acc' = acc * 10 + fromEnum c - fromEnum '0'
+          in acc' `seq` go acc' True cs
+      | otherwise = Nothing
 
 -- | 'IsFixedSingleCap' holds only on the AOT bindist with an explicit
 -- @-with-rtsopts=-N1@, since NativeAOT has no JIT deopt.

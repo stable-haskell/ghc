@@ -1,0 +1,815 @@
+from __future__ import annotations
+
+"""P0 mstg-multibackend CLR triad: Tier9 B3 runner/emitter linearization.
+
+Single-pass emission, statistics, probing, parsing, and dispatch
+matching for the unified CLR/.NET 10 backend, all general-purpose
+and benchmark-agnostic (INV-QUAL-006: no benchmark-name
+special-casing anywhere in this slice).
+
+Owned paths (this test plus)::
+
+    native-hs/clr/ClrLiveExeEmitter.hs
+    native-hs/clr/ClrLiveRunner.hs
+    native-hs/clr/ClrNofibHarness.hs
+    native-hs/clr/ClrTargetInfo.hs
+    native-hs/clr/ClrCompilerDaemon.hs
+    native-hs/clr/CilSimOracle.hs
+    native-hs/clr/MbClrTier9B3Check.hs
+    tests/bench/test_mb_clr_tier9_b3_triad.py
+
+Slice overview: the runner/emitter layer replaces whole-list leaf
+searches, ``lines``-to-first-line splits, singleton-list note
+appends, ``concatMap``/``intercalate`` JSON copies, two-pass means,
+``unlines`` oracle rebuilds, quadratic ``sort . nub``
+canonicalizations, two-pass digit checks, triple prefix walks, and
+reversing/``map toLower`` dispatch matching with single-pass
+difference-list cores behind the exact legacy shapes. Legacy entry
+points delegate to the B9 cores with byte-identical output where the
+shape is shared.
+
+Run::
+
+    python3 -m unittest tests.bench.test_mb_clr_tier9_b3_triad -v
+
+The source-shape legs need no toolchain. The slice gate leg rebuilds
+the ``mb-clr-tier9-b3-check`` binary with the strict Tier9 flag set
+(``-Wall -Werror -Wcompat -Wincomplete-uni-patterns
+-Wincomplete-record-updates -Widentities -Wredundant-constraints
+-Wmissing-export-lists`` plus the ``unix`` package for the daemon
+module) and runs it, asserting the exact triad tally (137 asserts).
+Retained legs rebuild and rerun the sibling ``mb-clr-tier8-b3`` /
+``mb-clr-tier7-b3`` / ``mb-clr-cil-emit-b3`` / ``mb-clr-tier6-b3`` /
+``mb-clr-tier5-b3`` gates with their documented flags, asserting
+zero failures (no regressions from the shared-file edits; the
+Tier9 additions are additive and value-identical). Live ``dotnet``
+legs need .NET 10; they skip honestly otherwise. The flag-sprawl leg
+asserts the Tier9 slice introduces zero new flags.
+"""
+
+import glob
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from shutil import which
+
+REPO = Path(__file__).resolve().parents[2]
+EMITTER = REPO / "native-hs" / "clr" / "ClrLiveExeEmitter.hs"
+RUNNER = REPO / "native-hs" / "clr" / "ClrLiveRunner.hs"
+NOFIB = REPO / "native-hs" / "clr" / "ClrNofibHarness.hs"
+TARGET = REPO / "native-hs" / "clr" / "ClrTargetInfo.hs"
+DAEMON = REPO / "native-hs" / "clr" / "ClrCompilerDaemon.hs"
+SIM = REPO / "native-hs" / "clr" / "CilSimOracle.hs"
+CHECK = REPO / "native-hs" / "clr" / "MbClrTier9B3Check.hs"
+EDITED = [EMITTER, RUNNER, NOFIB, TARGET, DAEMON, SIM, CHECK]
+NEW_NOTES = ["Tier9 B3 Emitter Builders", "Tier9 B3 Runner Linearization",
+             "Tier9 B3 NoFib Builders", "Tier9 B3 Target Probes",
+             "Tier9 B3 Daemon Parsing", "Tier9 B3 Oracle Matching"]
+#: Slice commit subject prefix (safe ``git log`` resolution; falls
+#: back to ``git status`` only when the commit is absent, e.g. running
+#: the test before committing).
+SLICE_PREFIX = "mb-clr-tier9-b3:"
+#: Files this slice may touch (the six implementation files, the new
+#: slice check, plus this triad test).
+OWNED = {
+    "native-hs/clr/ClrLiveExeEmitter.hs",
+    "native-hs/clr/ClrLiveRunner.hs",
+    "native-hs/clr/ClrNofibHarness.hs",
+    "native-hs/clr/ClrTargetInfo.hs",
+    "native-hs/clr/ClrCompilerDaemon.hs",
+    "native-hs/clr/CilSimOracle.hs",
+    "native-hs/clr/MbClrTier9B3Check.hs",
+    "tests/bench/test_mb_clr_tier9_b3_triad.py",
+}
+#: Files this lane must never touch (owned by the sibling lowering
+#: lane; ``CilAst``/``CilDllWriter``/``PeCliVerifier`` are consumed
+#: but never edited).
+FORBIDDEN = {
+    "native-hs/clr/CilAst.hs",
+    "native-hs/clr/ClrFfiLowering.hs",
+    "native-hs/clr/ClrIlcPipeline.hs",
+    "native-hs/clr/ClrAotSingleCapOpt.hs",
+    "native-hs/clr/GhcClrRtsGen.hs",
+    "native-hs/clr/CilDllWriter.hs",
+    "native-hs/clr/PeCliVerifier.hs",
+    "native-hs/clr/CilBlobSig.hs",
+    "native-hs/clr/JstgToCil.hs",
+    "native-hs/clr/ClrTelemetryProfiler.hs",
+}
+#: The exact triad tally asserted by the gate binary.
+EXPECTED_TALLY = "tally: asserts=137 failed=0"
+
+
+def find_pinned_ghc() -> str | None:
+    """Resolve the pinned GHC 9.14 frontend (INV-COMP-001)."""
+    candidates: list[str] = []
+    found = which("ghc")
+    if found:
+        candidates.append(found)
+    candidates.extend(
+        sorted(glob.glob("/nix/store/*ghc-jvm-native-oracle-9.14/bin/ghc")))
+    for candidate in candidates:
+        try:
+            proc = subprocess.run([candidate, "--version"],
+                                  capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and "9.14" in (
+                (proc.stdout or b"").decode("utf-8", "replace")):
+            return candidate
+    return None
+
+
+PINNED_GHC = find_pinned_ghc()
+
+
+def find_dotnet() -> str | None:
+    """Resolve a .NET 10 ``dotnet`` (PATH first, then the Nix store)."""
+    found = which("dotnet")
+    if found:
+        return found
+    for candidate in sorted(
+            glob.glob("/nix/store/*dotnet-sdk-10.0.302/share/dotnet/dotnet")):
+        if Path(candidate).is_file():
+            return candidate
+    for candidate in sorted(
+            glob.glob("/nix/store/*dotnet-sdk-wrapped-10.0.302/bin/dotnet")):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def slice_rev() -> str:
+    """The slice intro commit hash, or "" when absent (pre-commit)."""
+    try:
+        proc = subprocess.run(
+            ["git", "log", "-n", "1", f"--grep=^{SLICE_PREFIX}",
+             "--format=%H"],
+            cwd=REPO, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def touched_paths() -> list[str] | None:
+    """Paths touched by the slice commit, or None when the commit is
+    absent (callers fall back to ``git status``)."""
+    rev = slice_rev()
+    if not rev:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "diff-tree", "--no-commit-id", "--name-only",
+             "-r", rev],
+            cwd=REPO, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+
+def status_paths() -> list[str]:
+    """Working-tree paths from ``git status`` (fallback only)."""
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=REPO, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    paths = []
+    for line in proc.stdout.splitlines():
+        path = line[3:] if len(line) > 3 else line
+        path = path.strip().strip('"')
+        if path:
+            paths.append(path)
+    return paths
+
+
+STRICT_FLAGS = ["-O0", "-Wall", "-Werror", "-Wcompat",
+                "-Wincomplete-uni-patterns", "-Wincomplete-record-updates",
+                "-Widentities", "-Wredundant-constraints",
+                "-Wmissing-export-lists"]
+BASE_FLAGS = ["-O0", "-Wall", "-Werror"]
+COMMON_PKGS = ["-hide-all-packages", "-package", "base",
+               "-package", "bytestring", "-package", "containers",
+               "-package", "directory", "-package", "filepath",
+               "-package", "process"]
+TIER9_PKGS = COMMON_PKGS + ["-package", "unix"]
+COMMON_INC = ["-inative-hs/clr", "-inative-hs/jstg",
+              "-inative-hs/mstg", "-inative-hs/codegen"]
+
+
+def compile_check(src: Path, work: Path, tag: str,
+                  flags: list[str] = STRICT_FLAGS,
+                  pkgs: list[str] = TIER9_PKGS) -> tuple[Path, Path]:
+    """Build a gate binary into ``work``.
+
+    Returns the ``(build.log, check-exe)`` pair. Raises SkipTest when
+    no pinned toolchain exists, AssertionError when the present
+    toolchain fails the gate build.
+    """
+    if PINNED_GHC is None:
+        raise unittest.SkipTest("no pinned GHC 9.14 (gate build)")
+    log = work / f"{tag}-build.log"
+    exe = work / f"{tag}-check"
+    cmd = ([PINNED_GHC, "--make"] + flags + ["-threaded", "-rtsopts"]
+           + pkgs + COMMON_INC
+           + ["-main-is", "Main", str(src),
+              "-outputdir", str(work / f"{tag}-obj"), "-o", str(exe)])
+    try:
+        with open(log, "w", encoding="utf-8") as handle:
+            proc = subprocess.run(cmd, cwd=REPO, stdout=handle,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  timeout=1500)
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(
+            f"{tag} build timed out: {exc}")
+    if proc.returncode != 0 or not exe.is_file():
+        raise AssertionError(
+            f"{tag} gate build failed:\n"
+            + log.read_text(encoding="utf-8")[-4000:])
+    return log, exe
+
+
+def run_gate(exe: Path, work: Path, out_name: str,
+             args: list[str] | None = None,
+             timeout: int = 1800) -> str:
+    """Run a gate binary (``+RTS -M512m -RTS`` heap cap). Exit 0/1 both
+    mean "ran to verdicts" (1 = failing legs failed the tally gate);
+    anything else is a crash."""
+    out = work / out_name
+    cmd = [str(exe)] + (args or []) + ["+RTS", "-M512m", "-RTS"]
+    with open(out, "w", encoding="utf-8") as handle:
+        proc = subprocess.run(cmd, cwd=work, stdout=handle,
+                              stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout)
+    text = out.read_text(encoding="utf-8")
+    if proc.returncode not in (0, 1):
+        raise AssertionError(
+            f"check binary crashed (rc={proc.returncode}):\n{text[-3000:]}")
+    return text
+
+
+class SharedLiveWorkdir:
+    """One class-scoped scratch dir shared by a class's live CLR legs."""
+
+    _live_tmp = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._live_tmp = tempfile.TemporaryDirectory(
+            prefix="mb-clr-tier9-b3-")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._live_tmp is not None:
+            cls._live_tmp.cleanup()
+            cls._live_tmp = None
+        super().tearDownClass()
+
+    def live_work(self, *parts: str) -> Path:
+        assert self._live_tmp is not None
+        work = Path(self._live_tmp.name, *parts)
+        work.mkdir(parents=True, exist_ok=True)
+        return work
+
+
+class RegressionTier9B3Tests(unittest.TestCase):
+    """regression leg: every shape this slice adds is pinned present."""
+
+    def test_emitter_builders_present(self) -> None:
+        """The Tier9 emitter builders exist with exact shapes."""
+        text = EMITTER.read_text(encoding="utf-8")
+        for frag in ("kernelPInvokeB9 :: RealKernel -> Maybe (String, String)",
+                     "kernelPInvoke = kernelPInvokeB9",
+                     "compactFirstB9 :: String -> String",
+                     "compactFirstB9 = takeWhile (/= '\\n')",
+                     "bundleNotesB9 :: RealKernel -> Maybe (String, String) -> [String]",  # noqa: E501
+                     "lbNotes = bundleNotesB9 kernel pin",
+                     "Note [Tier9 B3 Emitter Builders]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_emitter_hot_paths_gone(self) -> None:
+        """The old whole-list leaf search, ``lines`` split, and
+        singleton-list note appends are gone from the emitter."""
+        text = EMITTER.read_text(encoding="utf-8")
+        for frag in ("[ (piModule pin, piEntry pin)",
+                     "case lines s of",
+                     "++ case pin of"):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+
+    def test_runner_builders_present(self) -> None:
+        """The Tier9 runner builders exist with exact shapes."""
+        text = RUNNER.read_text(encoding="utf-8")
+        for frag in ("meanNsB9 :: [Double] -> Double",
+                     "meanNs = meanNsB9",
+                     "jsonEscapeB9 :: String -> ShowS",
+                     "jsonEscape s = jsonEscapeB9 s",
+                     "renderJsonB9 :: Json -> ShowS",
+                     "renderJson val = renderJsonB9 val",
+                     "eqUnlinesB9 :: [String] -> String -> Bool",
+                     "Note [Tier9 B3 Runner Linearization]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_runner_hot_paths_gone(self) -> None:
+        """The old ``concatMap``/``intercalate``/two-pass/``unlines``
+        paths are gone from the runner."""
+        text = RUNNER.read_text(encoding="utf-8")
+        for frag in ("concatMap esc",
+                     "intercalate",
+                     "sum xs / fromIntegral (length xs)",
+                     "unlines oracleLines =="):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+
+    def test_nofib_builder_present(self) -> None:
+        """The Tier9 NoFib canonicalizer exists with exact shape."""
+        text = NOFIB.read_text(encoding="utf-8")
+        for frag in ("sortNubB9 :: Ord a => [a] -> [a]",
+                     "nofibKernelCategories = sortNubB9 (map nkCategory nofibKernels)",  # noqa: E501
+                     "show (sortNubB9 (map nrMode results))",
+                     "Note [Tier9 B3 NoFib Builders]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_nofib_quadratic_gone(self) -> None:
+        """The old quadratic ``sort . nub`` sites are gone, and the
+        reference oracles stay untouched ground truth."""
+        text = NOFIB.read_text(encoding="utf-8")
+        for frag in ("sort (nub (map nkCategory nofibKernels))",
+                     "sort (nub (map nrMode results))"):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+        self.assertIn("import Data.List (isInfixOf, permutations, sort)",
+                      text)
+
+    def test_target_probes_present(self) -> None:
+        """The Tier9 target probes exist with exact shapes."""
+        text = TARGET.read_text(encoding="utf-8")
+        for frag in ("isInfixOfFoldCaseB9 :: String -> String -> Bool",
+                     "isInfixOfFoldCaseB9 \"clr-unknown-net10-aot-ghc\"",
+                     "parseNatB9 :: String -> Maybe Int",
+                     "clrValidateTarget raw = case parseNatB9 raw of",
+                     "Note [Tier9 B3 Target Probes]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_target_hot_paths_gone(self) -> None:
+        """The old lowered-copy search and two-pass digit validation
+        are gone from the target probes."""
+        text = TARGET.read_text(encoding="utf-8")
+        for frag in ("`isInfixOf` map toLower (takeFileName argv0)",
+                     "not (all isDigit raw)",
+                     "foldl (\\acc c -> acc"):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+
+    def test_daemon_parsing_present(self) -> None:
+        """The Tier9 daemon parsing exists with exact shapes."""
+        text = DAEMON.read_text(encoding="utf-8")
+        for frag in ("allDigitsB9 :: String -> Bool",
+                     "case stripPrefix \"--socket=\" a of",
+                     "case readMaybe s of",
+                     "Note [Tier9 B3 Daemon Parsing]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_daemon_hot_paths_gone(self) -> None:
+        """The old triple-walk prefix match and two-pass digit check
+        are gone from the daemon."""
+        text = DAEMON.read_text(encoding="utf-8")
+        for frag in ("`isPrefixOf` a",
+                     "drop (length \"--socket=\")",
+                     "all isDigit s && not (null s)"):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+
+    def test_oracle_matching_present(self) -> None:
+        """The Tier9 oracle matching exists with exact shapes."""
+        text = SIM.read_text(encoding="utf-8")
+        for frag in ("shortParentB9 :: String -> String",
+                     "shortParent = shortParentB9",
+                     "eqFoldCaseB9 :: String -> String -> Bool",
+                     "eqFoldCaseB9 name \"hello\"",
+                     "eqFoldCaseB9 nm name",
+                     "Note [Tier9 B3 Oracle Matching]"):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_oracle_hot_paths_gone(self) -> None:
+        """The old reversing parent suffix and per-row lowered copies
+        are gone from the simulator dispatch."""
+        text = SIM.read_text(encoding="utf-8")
+        for frag in ("reverse . takeWhile (/= '.') . reverse",
+                     "map toLower name == \"hello\"",
+                     "map toLower nm == map toLower name"):
+            with self.subTest(frag=frag):
+                self.assertNotIn(frag, text)
+
+    def test_slice_leg_present(self) -> None:
+        """The in-tree ``mb-clr-tier9-b3`` legs exist with the exact
+        triad counts (18 emitter + 43 runner + 20 nofib + 21 target
+        + 17 daemon + 18 sim)."""
+        text = CHECK.read_text(encoding="utf-8")
+        for frag in ("mb-clr-tier9-b3-emitter",
+                     "mb-clr-tier9-b3-runner",
+                     "mb-clr-tier9-b3-nofib",
+                     "mb-clr-tier9-b3-target",
+                     "mb-clr-tier9-b3-daemon",
+                     "mb-clr-tier9-b3-sim",
+                     "expectedAsserts = 18 + 43 + 20 + 21 + 17 + 18",
+                     "\"ProgPin\"",
+                     "\"ExtraPin\"",
+                     "\"MultiPin\"",
+                     "\"exp3_8\"",
+                     "\"bogus\""):
+            with self.subTest(frag=frag):
+                self.assertIn(frag, text)
+
+    def test_slice_commit_scope(self) -> None:
+        """The slice commit (or, pre-commit, the working tree) touches
+        only owned files, never the sibling lowering lane (safe ``git
+        log`` resolution, zero bare ``git status`` when the commit
+        exists)."""
+        paths = touched_paths()
+        if paths is None:
+            paths = status_paths()
+        for path in paths:
+            if not path or path.startswith(".build/") or path == ".build":
+                continue
+            if path.endswith("/"):
+                continue
+            with self.subTest(path=path):
+                self.assertIn(path, OWNED,
+                              msg=f"unowned file touched: {path}")
+                self.assertNotIn(path, FORBIDDEN,
+                                 msg=f"sibling-lane file touched: {path}")
+
+    def test_no_sibling_lane_edits(self) -> None:
+        """The sibling lowering-lane files are byte-identical to HEAD."""
+        try:
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", "HEAD", "--",
+                 "native-hs/clr/CilAst.hs",
+                 "native-hs/clr/ClrFfiLowering.hs",
+                 "native-hs/clr/ClrIlcPipeline.hs",
+                 "native-hs/clr/ClrAotSingleCapOpt.hs",
+                 "native-hs/clr/GhcClrRtsGen.hs",
+                 "native-hs/clr/CilDllWriter.hs",
+                 "native-hs/clr/PeCliVerifier.hs",
+                 "native-hs/clr/CilBlobSig.hs",
+                 "native-hs/clr/JstgToCil.hs",
+                 "native-hs/clr/ClrTelemetryProfiler.hs"],
+                cwd=REPO, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            self.skipTest("git unavailable")
+        if proc.returncode != 0:
+            self.skipTest("git diff unavailable")
+        self.assertEqual(proc.stdout.strip(), "",
+                         msg=f"sibling-lane diff:\n{proc.stdout.strip()}")
+
+    @staticmethod
+    def _added_lines(path: Path) -> list[str]:
+        """Lines this slice adds: the ``+`` hunk lines for tracked
+        files, the whole file for the new (untracked) check/test.
+        Pre-existing partials in untouched hunks are out of scope."""
+        try:
+            proc = subprocess.run(
+                ["git", "diff", "-U0", "--", str(path)],
+                cwd=REPO, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if proc.returncode != 0:
+            return []
+        added = [ln[1:] for ln in proc.stdout.splitlines()
+                 if ln.startswith("+") and not ln.startswith("+++")]
+        if not added and path.is_file():
+            try:
+                proc = subprocess.run(
+                    ["git", "status", "--porcelain=v1", "--", str(path)],
+                    cwd=REPO, capture_output=True, text=True,
+                    timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                return []
+            if proc.stdout.strip().startswith("??"):
+                return path.read_text(encoding="utf-8").splitlines()
+        return added
+
+    def test_zero_partials_and_wildcards(self) -> None:
+        """No partial Prelude names and no catch-all ``_ ->`` on the
+        lines this slice adds (pre-existing wildcards in untouched
+        hunks are out of scope)."""
+        partials = (r"\bhead\b", r"\btail\b", r"\binit\b", r"\blast\b",
+                    r"\bfromJust\b", r"!!", r"\bread\b")
+        for path in EDITED:
+            added = self._added_lines(path)
+            with self.subTest(path=path.name):
+                for frag in partials:
+                    hits = [ln for ln in added
+                            if re.search(
+                                frag, re.sub(r'"[^"]*"', '""', ln))]
+                    self.assertEqual(hits, [],
+                                     msg=f"partial {frag!r} in {path.name}")
+                hits = [ln for ln in added
+                        if re.match(r"^\s*_ ->", ln)]
+                self.assertEqual(hits, [],
+                                 msg=f"catch-all wildcard in {path.name}")
+
+
+class StructuralPositiveTests(unittest.TestCase):
+    """positive (+) leg, unconditional: Tier9 shapes hold in source."""
+
+    @staticmethod
+    def _added_ranges(path: Path) -> list[tuple[int, int]] | None:
+        """1-based ``[start, end)`` added-line ranges for ``path``
+        from unstaged plus staged ``-U0`` hunks; ``None`` means the
+        whole file is new (untracked or newly added)."""
+        ranges: list[tuple[int, int]] = []
+        for cached in ([], ["--cached"]):
+            try:
+                proc = subprocess.run(
+                    ["git", "diff", "-U0"] + cached + ["--", str(path)],
+                    cwd=REPO, capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if proc.returncode != 0:
+                continue
+            for line in proc.stdout.splitlines():
+                match = re.match(
+                    r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+                if not match:
+                    continue
+                start = int(match.group(1))
+                count = int(match.group(2)) if match.group(2) else 1
+                if count > 0:
+                    ranges.append((start, start + count))
+        if ranges:
+            return ranges
+        try:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain=v1", "--", str(path)],
+                cwd=REPO, capture_output=True, text=True,
+                timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        flag = proc.stdout.strip()[:2]
+        if flag in ("??", "A "):
+            return None
+        return []
+
+    @staticmethod
+    def _same_scope_notes(
+    ) -> tuple[dict[str, set[str]], list[tuple[str, int, str]]]:
+        """Note definitions per file plus every in-scope ``See Note``
+        reference (same rule as the sibling triads)."""
+        defs: dict[str, set[str]] = {}
+        refs: list[tuple[str, int, str]] = []
+        for path in EDITED:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            file_defs = set()
+            for i, line in enumerate(lines):
+                match = re.match(r"^-- Note \[([^\]]+)\]", line)
+                if match:
+                    file_defs.add(
+                        re.sub(r"\s+", " ", match.group(1)).strip())
+                for ref in re.finditer(r"[Ss]ee Note \[([^\]]+)\]", line):
+                    rest = line[ref.end():]
+                    if re.match(r"\s+in\s+'?[A-Z]", rest):
+                        continue
+                    refs.append((str(path), i + 1,
+                                 re.sub(r"\s+", " ", ref.group(1)).strip()))
+            defs[str(path)] = file_defs
+        return defs, refs
+
+    def test_note_cross_references_resolve(self) -> None:
+        """INV-QUAL-004: every in-scope ``See Note`` reference on the
+        lines this slice adds resolves to a ``Note`` definition.
+        Pre-existing references in untouched hunks are out of scope
+        (same rule as the partials leg)."""
+        defs, refs = self._same_scope_notes()
+        union = set().union(*defs.values())
+        self.assertTrue(union, msg="no Note definitions found")
+        ranges = {str(path): self._added_ranges(path) for path in EDITED}
+        dangling = [(path, lineno, ref) for path, lineno, ref in refs
+                    if ref not in union
+                    and (ranges[path] is None
+                         or any(start <= lineno < end
+                                for start, end in ranges[path]))]
+        self.assertEqual(dangling, [],
+                         msg=f"dangling Note references: {dangling[:5]}")
+
+    def test_new_notes_are_referenced(self) -> None:
+        """No orphan definitions: each new slice Note is defined once
+        and has at least one inbound ``See`` reference."""
+        defs, refs = self._same_scope_notes()
+        union = set().union(*defs.values())
+        seen = [ref for _, _, ref in refs]
+        for note in NEW_NOTES:
+            with self.subTest(note=note):
+                self.assertIn(note, union)
+                self.assertIn(note, seen)
+
+    def test_no_benchmark_name_special_casing(self) -> None:
+        # Zero benchmark-name special-casing (INV-QUAL-006): no triad
+        # benchmark id may appear as a code literal on the lowering
+        # path in the lines this slice adds. Pre-existing corpus
+        # fixtures in untouched hunks are out of scope; the check
+        # exercises real-corpus kernels (exp3_8, fib20) as data, and
+        # the B9 bodies branch on shapes only.
+        _bench_ids = [
+            "nqueens", "tail-sum", "primes", "word-bitops",
+            "carry-overflow", "bytearray-compare-copy", "fib", "tak",
+            "collatz", "rb-tree-map", "bernoulli", "mvar-pingpong",
+            "atomic-primops-cas", "stm-contended-bank", "thread-ring",
+            "thread-enumerate", "exception-catch-unwind",
+            "ffi-downcall-upcall", "bytestring-builder-binary",
+            "text-utf8-pipeline", "binary-protocol-codec",
+            "huffman-codec-roundtrip", "mtl-service-pipeline",
+            "json-parse-render", "addr-scan-copy",
+        ]
+        quoted = re.compile('"(?:' + "|".join(_bench_ids) + ')"')
+        for path in EDITED:
+            added = RegressionTier9B3Tests._added_lines(path)
+            with self.subTest(path=path.name):
+                hits = quoted.findall("\n".join(added))
+                self.assertEqual(hits, [],
+                                 msg=f"benchmark literals in {path.name}: "
+                                 f"{hits[:5]}")
+
+
+class LiveSliceGateTests(SharedLiveWorkdir, unittest.TestCase):
+    """Scope: the ``mb-clr-tier9-b3-check`` binary, strict-flags
+    build, ``+RTS -M512m -RTS``."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.work = Path(cls._live_tmp.name, "slice-check")
+        cls.work.mkdir(parents=True, exist_ok=True)
+        cls.log, cls.exe = compile_check(CHECK, cls.work, "tier9b3")
+        cls.gate_out = run_gate(cls.exe, cls.work, "tier9b3-check.out")
+
+    def test_build_is_strict_clean(self) -> None:
+        """The slice gate builds clean under the strict Tier9 flags."""
+        self.assertTrue(self.exe.is_file(), msg="gate binary missing")
+        log_text = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("warning", log_text.lower(),
+                         msg=f"warnings in gate build:\n{log_text[-2000:]}")
+
+    def test_emitter_leg_passes(self) -> None:
+        """The emitter leg passes with exact counts (18 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-emitter -- asserts=18 failed=0",
+            self.gate_out)
+
+    def test_runner_leg_passes(self) -> None:
+        """The runner leg passes with exact counts (43 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-runner -- asserts=43 failed=0",
+            self.gate_out)
+
+    def test_nofib_leg_passes(self) -> None:
+        """The NoFib leg passes with exact counts (20 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-nofib -- asserts=20 failed=0",
+            self.gate_out)
+
+    def test_target_leg_passes(self) -> None:
+        """The target leg passes with exact counts (21 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-target -- asserts=21 failed=0",
+            self.gate_out)
+
+    def test_daemon_leg_passes(self) -> None:
+        """The daemon leg passes with exact counts (17 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-daemon -- asserts=17 failed=0",
+            self.gate_out)
+
+    def test_sim_leg_passes(self) -> None:
+        """The sim leg passes with exact counts (18 asserts)."""
+        self.assertIn(
+            "Pass: mb-clr-tier9-b3-sim -- asserts=18 failed=0",
+            self.gate_out)
+
+    def test_tally_exact(self) -> None:
+        """The full tally is exact (137 asserts, zero failures)."""
+        self.assertIn(EXPECTED_TALLY, self.gate_out)
+
+
+class LiveSiblingNoRegressionTests(SharedLiveWorkdir, unittest.TestCase):
+    """Scope: retained sibling gates (shared-file edits must not
+    regress them), documented ``-Wall -Werror`` builds."""
+
+    SIBLINGS = {
+        "tier8b3": (REPO / "native-hs" / "clr" / "MbClrTier8B3Check.hs",
+                    ["tally: asserts=133 failed=0"],
+                    STRICT_FLAGS),
+        "tier7b3": (REPO / "native-hs" / "clr" / "MbClrTier7B3Check.hs",
+                    ["tally: asserts=127 failed=0"],
+                    STRICT_FLAGS),
+        "cilemitb3": (REPO / "native-hs" / "clr" / "MbClrCilEmitB3Check.hs",
+                      ["tally: asserts=53 failed=0"],
+                      BASE_FLAGS),
+        "tier6b3": (REPO / "native-hs" / "clr" / "MbClrTier6B3Check.hs",
+                    ["mb-clr-tier6-b3-determinism",
+                     "mb-clr-tier6-b3-blob",
+                     "mb-clr-tier6-b3-corrupt"],
+                    BASE_FLAGS),
+        "tier5b3": (REPO / "native-hs" / "clr" / "MbClrTier5B3Check.hs",
+                    ["mb-clr-tier5-b3"],
+                    BASE_FLAGS),
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.results: dict[str, str] = {}
+        for tag, (src, _wants, flags) in cls.SIBLINGS.items():
+            work = Path(cls._live_tmp.name, tag)
+            work.mkdir(parents=True, exist_ok=True)
+            _log, exe = compile_check(src, work, tag, flags=flags,
+                                      pkgs=COMMON_PKGS)
+            cls.results[tag] = run_gate(exe, work, f"{tag}-check.out")
+
+    def test_sibling_gates_pass(self) -> None:
+        """Every retained sibling gate passes after this slice: the
+        expected legs print and no leg reports failure."""
+        for tag, (_src, wants, _flags) in self.SIBLINGS.items():
+            with self.subTest(tag=tag):
+                for want in wants:
+                    self.assertIn(want, self.results[tag],
+                                  msg=f"{tag} output suffix:\n"
+                                  f"{self.results[tag][-2000:]}")
+                self.assertNotIn("FAIL", self.results[tag],
+                                 msg=f"{tag} failures:\n"
+                                 f"{self.results[tag][-2000:]}")
+                self.assertNotIn("Fail:", self.results[tag],
+                                 msg=f"{tag} failures:\n"
+                                 f"{self.results[tag][-2000:]}")
+
+
+class FlagSprawlTests(unittest.TestCase):
+    """Zero new flags: the Tier9 slice adds no toggles, so the audit
+    must report no drift attributable to Tier9 files or symbols."""
+
+    TIER9_MARKERS = ("MbClrTier9B3", "kernelPInvokeB9", "compactFirstB9",
+                     "bundleNotesB9", "meanNsB9", "jsonEscapeB9",
+                     "renderJsonB9", "eqUnlinesB9", "sortNubB9",
+                     "isInfixOfFoldCaseB9", "parseNatB9", "allDigitsB9",
+                     "shortParentB9", "eqFoldCaseB9", "Tier9 B3")
+
+    def test_no_tier9_flag_drift(self) -> None:
+        try:
+            proc = subprocess.run(
+                [sys.executable, "scripts/audit_flag_sprawl.py", "--check"],
+                cwd=REPO, capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.skipTest(f"flag audit unavailable: {exc}")
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        for marker in self.TIER9_MARKERS:
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, combined,
+                                 msg=f"Tier9 drift in flag audit: {marker}")
+
+
+class LiveDotnetTests(SharedLiveWorkdir, unittest.TestCase):
+    """Scope: real .NET 10 SDK presence for the Tier9-optimized
+    emission. Skips honestly when the toolchain is absent."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.dotnet = find_dotnet()
+        cls.ghc = PINNED_GHC
+
+    def test_dotnet_sdk_is_10(self) -> None:
+        """A .NET 10 SDK resolves and reports a 10.x version."""
+        if self.dotnet is None:
+            self.skipTest("no dotnet SDK (live .NET leg)")
+        try:
+            proc = subprocess.run([self.dotnet, "--version"],
+                                  capture_output=True, text=True,
+                                  timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.skipTest(f"dotnet unavailable: {exc}")
+        self.assertEqual(proc.returncode, 0, msg="dotnet --version failed")
+        self.assertTrue(proc.stdout.strip().startswith("10."),
+                        msg=f"not .NET 10: {proc.stdout.strip()!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()
+

@@ -34,6 +34,15 @@
 -- identity binding through the real frontend path and checks it the
 -- same way. 'nofibReportJson' emits a JSON report compatible with
 -- @scripts\/perf_dashboard.py --ingest-clr-nofib-json@.
+--
+-- Note [Tier9 B3 NoFib Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-9 slice replaces the two quadratic @sort . nub@
+-- canonicalizations (kernel categories and report modes) with the
+-- single-pass 'sortNubB9' (sort, then adjacent deduplication) behind
+-- the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere; the reference oracles such as 'rpnRef'
+-- are untouched ground truth).
 module ClrNofibHarness
   ( NofibMode (..)
   , NofibKernel (..)
@@ -41,6 +50,7 @@ module ClrNofibHarness
   , nofibKernels
   , nofibKernelNames
   , nofibKernelCategories
+  , sortNubB9
   , nofibKernelClass
   , runNofibKernel
   , runNofibSuite
@@ -74,7 +84,7 @@ import CilSimOracle (OracleValue (..), evalMethod)
 import ClrAotSingleCapOpt (optimizeCilForAotSingleCap)
 import qualified Data.ByteString as BS
 import Data.Int (Int32)
-import Data.List (isInfixOf, nub, permutations, sort)
+import Data.List (isInfixOf, permutations, sort)
 import Data.Word (Word32)
 import qualified Jstg.Ast as Ast
 import JstgToCil (lowerDocWithName)
@@ -1574,9 +1584,25 @@ nofibKernels =
 nofibKernelNames :: [String]
 nofibKernelNames = map nkName nofibKernels
 
+-- | Sorted unique elements: sort once, then drop adjacent
+-- duplicates in a single pass (the legacy @sort . nub@ compared
+-- every pair). Sorting first makes this exactly the legacy set in
+-- the legacy order.
+-- (see Note [Tier9 B3 NoFib Builders]).
+sortNubB9 :: Ord a => [a] -> [a]
+sortNubB9 = dedup . sort
+  where
+    dedup :: Eq a => [a] -> [a]
+    dedup [] = []
+    dedup [x] = [x]
+    dedup (x : y : rest)
+      | x == y = dedup (y : rest)
+      | otherwise = x : dedup (y : rest)
+
 -- | Kernel categories in sorted order.
+-- (see Note [Tier9 B3 NoFib Builders]).
 nofibKernelCategories :: [String]
-nofibKernelCategories = sort (nub (map nkCategory nofibKernels))
+nofibKernelCategories = sortNubB9 (map nkCategory nofibKernels)
 
 -- | The kernels class defining a kernel's entry method (used by the
 -- live-exe wrapper to resolve the entry signature).
@@ -1641,7 +1667,7 @@ nofibReportJson results =
   "{"
   ++ "\"tool\":" ++ jsonStr "clr-nofib-harness"
   ++ ",\"target\":" ++ jsonStr "clr-unknown-net10"
-  ++ ",\"modes\":" ++ show (sort (nub (map nrMode results)))
+  ++ ",\"modes\":" ++ show (sortNubB9 (map nrMode results))
   ++ ",\"kernels\":["
   ++ kernelsJson
   ++ "],\"summary\":{\"total\":" ++ show (length results)
