@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """P0 mstg-multibackend CLR triad: Tier7 B3 optimization & hardening.
 
 Single-pass builder emission, Tier7 CIL peepholes, dead-local pruning,
