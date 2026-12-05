@@ -12,6 +12,11 @@ module Arm32CodeGenCall
   , genForeignCall
   ) where
 
+import Data.Bits (setBit, testBit)
+import qualified Data.Foldable as Foldable
+import qualified Data.Sequence as Seq
+import Data.Word (Word32)
+
 import Arm32Config (FloatMode (..))
 import Arm32Cond (Cond (..))
 import Arm32Instr
@@ -61,57 +66,64 @@ data CallRes
 -- call); 64-bit values take an even\/odd pair (skipping an odd register)
 -- or 8-aligned stack slots. Under HARD, floats back-fill s0-s15\/d0-d7;
 -- under SOFTFP\/SOFT they follow the integer rules with vmov marshalling.
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: VFP occupancy used to be a 16-cell
+-- @[Bool]@ probed with 'drop'-and-match ('slotFree') and updated with
+-- 'take'\/'drop'\/@(++)@ splices per allocated register (O(16) work and
+-- allocation per probe). It is now one strict 'Word32' bitmask (bit @s@
+-- set = S-register @s@ occupied); probes are single bit tests and
+-- updates single bit sets, all O(1). Allocation order (lowest free S,
+-- lowest free even\/odd D pair) and GPR\/stack fallback are unchanged,
+-- so 'assignArgs' returns byte-identical assignments.
+--
+-- Note [Fail-closed VFP occupancy indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Occupancy is one strict 'Word32' threaded from @0@; probes test only
+-- bits 0..15 and updates set only bits 0..15, so every index is in
+-- range on the reachable path by construction. Allocation falls back
+-- to GPR\/stack when the mask is full instead of crashing.
 assignArgs :: FloatMode -> [ArgTy] -> [ArgLoc]
-assignArgs mode tys = go tys 0 0 (replicate 16 False)
+assignArgs mode tys = go tys 0 0 (0 :: Word32)
   where
-    go :: [ArgTy] -> Int -> Int -> [Bool] -> [ArgLoc]
+    go :: [ArgTy] -> Int -> Int -> Word32 -> [ArgLoc]
     go [] _ _ _ = []
-    go (t : ts) ng ns usedS = case t of
-      AInt -> intArg 4 ts ng ns usedS
-      ALong -> longArg ts ng ns usedS
+    go (t : ts) ng ns used = case t of
+      AInt -> intArg 4 ts ng ns used
+      ALong -> longArg ts ng ns used
       AFloat
         | mode == FPHard ->
-            case firstFreeS usedS of
-              Just (s, usedS') -> InS (SReg s) : go ts ng ns usedS'
-              Nothing -> intArg 4 ts ng ns usedS
-        | otherwise -> intArg 4 ts ng ns usedS
+            case firstFreeS used of
+              Just (s, used') -> InS (SReg s) : go ts ng ns used'
+              Nothing -> intArg 4 ts ng ns used
+        | otherwise -> intArg 4 ts ng ns used
       ADouble
         | mode == FPHard ->
-            case firstFreeD usedS of
-              Just (d, usedS') -> InD (DReg d) : go ts ng ns usedS'
-              Nothing -> longArg ts ng ns usedS
-        | otherwise -> longArg ts ng ns usedS
-    intArg n ts ng ns usedS
-      | ng < 4 = InGpr (Gpr ng) : go ts (ng + 1) ns usedS
+            case firstFreeD used of
+              Just (d, used') -> InD (DReg d) : go ts ng ns used'
+              Nothing -> longArg ts ng ns used
+        | otherwise -> longArg ts ng ns used
+    intArg n ts ng ns used
+      | ng < 4 = InGpr (Gpr ng) : go ts (ng + 1) ns used
       | otherwise =
           let off = align ns 4
-          in OnStack off : go ts ng (off + n) usedS
-    longArg ts ng ns usedS =
+          in OnStack off : go ts ng (off + n) used
+    longArg ts ng ns used =
       let ng' = if odd ng then ng + 1 else ng
       in if ng' <= 2
-         then InGprPair (Gpr ng') (Gpr (ng' + 1)) : go ts (ng' + 2) ns usedS
+         then InGprPair (Gpr ng') (Gpr (ng' + 1)) : go ts (ng' + 2) ns used
          else let off = align ns 8
-              in OnStack off : go ts ng (off + 8) usedS
+              in OnStack off : go ts ng (off + 8) used
     align x a = ((x + a - 1) `div` a) * a
-    -- Note [Fail-closed VFP occupancy indexing]
-    -- @used@ is threaded from @replicate 16 False@ and every update below
-    -- preserves its length, so indices 0..15 are always in range on the
-    -- reachable path. 'slotFree' still reads through the total
-    -- 'drop'-and-match instead of the partial '(!!)', so a
-    -- shorter-than-expected list degrades to "slot occupied" -- and
-    -- allocation falls back to GPR\/stack -- instead of crashing.
-    slotFree :: [Bool] -> Int -> Bool
-    slotFree used s = case drop s used of
-      (False : _) -> True
-      _ -> False
+    -- Bit @s@ set means S-register @s@ is occupied.
+    slotFree :: Word32 -> Int -> Bool
+    slotFree used s = not (testBit used s)
     firstFreeS used = case [s | s <- [0 .. 15], slotFree used s] of
-      (s : _) -> Just (s, take s used ++ [True] ++ drop (s + 1) used)
+      (s : _) -> Just (s, setBit used s)
       [] -> Nothing
     firstFreeD used =
       case [d | d <- [0 .. 7], slotFree used (2 * d) && slotFree used (2 * d + 1)] of
-        (d : _) ->
-          let mark u s = take s u ++ [True] ++ drop (s + 1) u
-          in Just (d, mark (mark used (2 * d)) (2 * d + 1))
+        (d : _) -> Just (d, setBit (setBit used (2 * d)) (2 * d + 1))
         [] -> Nothing
 
 -- | Haskell tail jump vs foreign tail jump. Non-Haskell targets go through
@@ -127,31 +139,47 @@ genTailJump isHaskell label
 
 -- | Emit a parallel GPR assignment @[(dst, src)]@ without clobbering any
 -- @src@ still read by a remaining move, breaking cycles through 'regIp' (@r12@).
+--
+-- See Note [B3 Arm32 NCG Perf]: the pre-B3 loop rebuilt the pending
+-- list with @before ++ after@ per emitted move and appended each
+-- cycle-breaking epilogue with a trailing @(++)@ (O(n^2) on the move
+-- count). The pending queue is now a 'Seq' (order-preserving
+-- 'breakl'\/'><' split, O(log n) per step) and cycle epilogues
+-- accumulate in a difference tail, so the whole assignment is a single
+-- pass. Emission order -- and hence the moved words -- is unchanged.
 parallelGprMoves :: [(Gpr, Gpr)] -> [Instr]
-parallelGprMoves raw = go [ (d, s) | (d, s) <- raw, d /= s ]
+parallelGprMoves raw = go (Seq.fromList [(d, s) | (d, s) <- raw, d /= s]) []
   where
-    go [] = []
-    go pending@((d0, s0) : rest) =
-      let srcs = map snd pending
-      in case break (\(d, _) -> d `notElem` srcs) pending of
-           (before, (d, s) : after) ->
-             IMov False C_AL d (OpReg s) : go (before ++ after)
-           (_, []) ->
-             IMov False C_AL regIp (OpReg s0)
-               : go (map (\(d', s') -> (d', if s' == s0 then regIp else s')) rest)
-               ++ [IMov False C_AL d0 (OpReg regIp)]
+    go :: Seq.Seq (Gpr, Gpr) -> [Instr] -> [Instr]
+    go pending epis = case Seq.viewl pending of
+      Seq.EmptyL -> epis
+      (d0, s0) Seq.:< rest ->
+        let srcs = map snd (Foldable.toList pending)
+            (before, after0) = Seq.breakl (\(d, _) -> d `notElem` srcs) pending
+        in case Seq.viewl after0 of
+             (d, s) Seq.:< after ->
+               IMov False C_AL d (OpReg s) : go (before Seq.>< after) epis
+             Seq.EmptyL ->
+               IMov False C_AL regIp (OpReg s0)
+                 : go (fmap (\(d', s') -> (d', if s' == s0 then regIp else s')) rest)
+                      (IMov False C_AL d0 (OpReg regIp) : epis)
 
 -- | Full foreign call: stack spills first (reading caller regs intact),
 -- then cycle-safe parallel GPR marshalling, VFP marshalling, @bl@, and result move.
 genForeignCall :: FloatMode -> String -> [CallArg] -> CallRes -> [Instr]
 genForeignCall mode sym args res =
+  -- See Note [B3 Arm32 NCG Perf]: the pre-B3 body traversed the
+  -- marshalled pair list twice ('concatMap' per move class) and joined
+  -- four segments with a left-nested @(++)@ chain. This version folds
+  -- the pair list once into both move classes and associates the join
+  -- to the right, in a single pass with unchanged order.
   let paired = zip args (assignArgs mode (map caTy args))
-      gprPairs = concatMap extractGprMoves paired
-      otherMoves = concatMap nonGprMove paired
+      (gprPairs, otherMoves) = foldr collect ([], []) paired
+      collect pr (gs, os) = (extractGprMoves pr ++ gs, nonGprMove pr ++ os)
   in otherMoves
-       ++ parallelGprMoves gprPairs
-       ++ [IBl sym]
-       ++ moveRes
+       ++ (parallelGprMoves gprPairs
+          ++ ([IBl sym]
+             ++ moveRes))
   where
     extractGprMoves (CallArg _ (SrcGpr r), InGpr d) = [(d, r)]
     extractGprMoves (CallArg _ (SrcPair lo hi), InGprPair d0 d1) = [(d0, lo), (d1, hi)]

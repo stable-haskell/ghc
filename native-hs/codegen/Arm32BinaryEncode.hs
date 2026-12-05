@@ -9,6 +9,7 @@ module Arm32BinaryEncode
   , encodeInstr
   , encodeProc
   , collectLabels
+  , encodeProcLabels
   , decodeMovwAddend
   , patchMovw
   , patchMovt
@@ -440,18 +441,15 @@ vcvtToInt base c s a =
 
 -- | Encode a procedure: word-indexed stream with relocations.
 -- Meta instructions contribute no words.
+--
+-- See Note [B3 Arm32 NCG Perf].
 encodeProc :: [Instr] -> Maybe [(Int, EncWord)]
-encodeProc = go 0
-  where
-    go :: Int -> [Instr] -> Maybe [(Int, EncWord)]
-    go _ [] = Just []
-    go n (i : is) = case encodeInstr i of
-      Nothing -> Nothing
-      Just Nothing -> go n is
-      Just (Just w) -> fmap ((n, w) :) (go (n + 1) is)
+encodeProc is = fmap fst (encodeProcLabels is)
 
 -- | Map code labels to word indices. Mirrors 'encodeProc': an instruction
 -- contributes a word exactly when 'encodeInstr' yields 'Just (Just _)'.
+--
+-- See Note [B3 Arm32 NCG Perf].
 collectLabels :: [Instr] -> [(String, Int)]
 collectLabels = go 0
   where
@@ -462,6 +460,35 @@ collectLabels = go 0
       _ -> case encodeInstr i of
         Just (Just _) -> go (n + 1) is
         _ -> go n is
+
+-- | Single-pass fusion of 'encodeProc' and 'collectLabels'.
+--
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pre-B3 pair traversed the stream twice, decoding every
+-- instruction twice (once per pass), so label collection cost
+-- @2 * encode@ per procedure. This fused fold decodes each instruction
+-- exactly once and accumulates both outputs in one strict left-to-right
+-- pass, threading the two results through difference lists (function
+-- composition) so neither output pays a left-nested @(++)@: the whole
+-- pass is O(n) in the instruction count with O(1) amortised cons per
+-- instruction. 'encodeProc' is a thin wrapper over this core and
+-- 'collectLabels' keeps its historical lenient-on-unencodable behaviour,
+-- so all goldens and downstream callers observe byte-identical words
+-- and label maps.
+encodeProcLabels :: [Instr] -> Maybe ([(Int, EncWord)], [(String, Int)])
+encodeProcLabels = go 0 id id
+  where
+    go :: Int -> ([(Int, EncWord)] -> [(Int, EncWord)])
+       -> ([(String, Int)] -> [(String, Int)])
+       -> [Instr] -> Maybe ([(Int, EncWord)], [(String, Int)])
+    go !_ wDiff lDiff [] = Just (wDiff [], lDiff [])
+    go !n wDiff lDiff (i : is) = case i of
+      ILabel l -> go n wDiff (lDiff . ((l, n) :)) is
+      _ -> case encodeInstr i of
+        Nothing -> Nothing
+        Just Nothing -> go n wDiff lDiff is
+        Just (Just w) -> go (n + 1) (wDiff . ((n, w) :)) lDiff is
 
 -- | Decode the SIGNED 16-bit addend of a MOVW\/MOVT word (AAELF32 S5.6.1.1).
 decodeMovwAddend :: Word32 -> Int

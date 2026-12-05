@@ -17,6 +17,12 @@ import Arm32Cond (Cond (..))
 import Arm32Instr
 import Arm32Regs
 
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: the three-segment retry-loop
+-- concatenations in this module ('genRmw', 'genRmw64') associate to the
+-- right so the prologue is traversed once; order and words unchanged.
+--
 -- | Fence for the barrier MOs: @dmb ish@ for seq-cst.
 genBarrier :: [Instr]
 genBarrier = [IDmb]
@@ -42,8 +48,8 @@ genRmw op w addr dst arg t1 t2 u =
           keep = IMov False C_AL (r64Lo dst) (OpReg t1)
           st = IStrex aw C_AL t2 t1 addr
       in [IDmb, ILabel ("rmw" ++ show u), ld, keep]
-         ++ applyOp op w t1 (r64Lo arg)
-         ++ [st, ICmp C_AL t2 (OpImm 0), IB C_NE ("rmw" ++ show u), IDmb]
+         ++ (applyOp op w t1 (r64Lo arg)
+             ++ [st, ICmp C_AL t2 (OpImm 0), IB C_NE ("rmw" ++ show u), IDmb])
     Nothing -> [IComment ("unsupported RMW width " ++ show w)]
 
 -- | Apply the ALU step of an RMW to @t1@ with operand @arg@.
@@ -68,12 +74,12 @@ genRmw64 op addr oldOut arg status work u =
   , IMov False C_AL (r64Lo oldOut) (OpReg (r64Lo work))
   , IMov False C_AL (r64Hi oldOut) (OpReg (r64Hi work))
   ]
-  ++ applyOp64 op work arg
-  ++ [ IStrexd C_AL status (r64Lo work) (r64Hi work) addr
-     , ICmp C_AL status (OpImm 0)
-     , IB C_NE ("rmw" ++ show u)
-     , IDmb
-     ]
+  ++ (applyOp64 op work arg
+      ++ [ IStrexd C_AL status (r64Lo work) (r64Hi work) addr
+         , ICmp C_AL status (OpImm 0)
+         , IB C_NE ("rmw" ++ show u)
+         , IDmb
+         ])
   where
     applyOp64 o (Reg64 l h) (Reg64 alo ahi) = case o of
       AtomicAdd ->

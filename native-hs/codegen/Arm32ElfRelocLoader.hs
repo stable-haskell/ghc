@@ -30,6 +30,8 @@ module Arm32ElfRelocLoader
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (chr)
 import Data.Int (Int32)
+import Data.IntMap.Strict (IntMap)
+import qualified Data.IntMap.Strict as IntMap
 import Data.Word (Word8, Word16, Word32)
 
 import Arm32BinaryEncode (decodeMovwAddend)
@@ -151,13 +153,16 @@ parseElf32Object bytes = do
   shdrs <- mapM (readShdr shoff) [0 .. fromIntegral shnum - 1]
   shstrBytes <- sectionBytes shdrs shstrndx
   sections <- mapM (mkSection shstrBytes) (zip [0 ..] shdrs)
+  -- See Note [B3 Arm32 NCG Perf]: one strict section index shared by
+  -- the linked-section probes below (was a linear scan per probe).
+  let secByIdx = IntMap.fromList [(secIndex s, s) | s <- sections]
   let findType t = [s | s <- sections, secType s == t]
   symbols <- case findType 2 of
     [] -> Right []
     (symtab : _) -> do
-      strtab <- sectionBytesByIndex sections (fromIntegral (secLink symtab))
+      strtab <- sectionBytesByIndex secByIdx (fromIntegral (secLink symtab))
       parseSymbols (secBytes symtab) strtab
-  relocs <- fmap concat (mapM (parseRelSection sections) [s | s <- sections, secType s == 9])
+  relocs <- fmap concat (mapM (parseRelSection secByIdx) [s | s <- sections, secType s == 9])
   return (ParsedObject sections symbols relocs)
   where
     u16 off = le16 (drop off bytes)
@@ -174,10 +179,10 @@ parseElf32Object bytes = do
     sectionBytes shdrs idx = do
       (_, _, _, _, off, size, _, _, _, _) <- atIndex shdrs (fromIntegral idx) "section header"
       sliceBytes (fromIntegral off) (fromIntegral size)
-    sectionBytesByIndex sections idx =
-      case [s | s <- sections, secIndex s == idx] of
-        (s : _) -> Right (secBytes s)
-        [] -> Left "linked section index out of range"
+    sectionBytesByIndex secByIdx idx =
+      case IntMap.lookup idx secByIdx of
+        (Just s) -> Right (secBytes s)
+        Nothing -> Left "linked section index out of range"
     sliceBytes off size =
       if length bytes < off + size
         then Left "section extends past end of file"
@@ -197,10 +202,10 @@ parseElf32Object bytes = do
               size = le32 (drop 8 ent)
               shndx = le16 (drop 14 ent)
           Right (ElfSymbol name value size (info `shiftR` 4) (info .&. 0xF) shndx)
-    parseRelSection sections sec = do
-      symtabIdx <- case [s | s <- sections, secIndex s == fromIntegral (secLink sec)] of
-        (_ : _) -> Right ()
-        [] -> Left "rel section links to missing symtab"
+    parseRelSection secByIdx sec = do
+      symtabIdx <- case IntMap.lookup (fromIntegral (secLink sec)) secByIdx of
+        (Just _) -> Right ()
+        Nothing -> Left "rel section links to missing symtab"
       _ <- symtabIdx `seq` Right ()
       mapM (mkRel (fromIntegral (secInfo sec))) (chunksOf 8 (secBytes sec))
     mkRel target ent =
@@ -217,6 +222,14 @@ parseElf32Object bytes = do
 -- (@STT_FUNC@ with bit 0 set) are split into address plus @T@ exactly
 -- like the RTS linker (@S &= ~1@); ARM->Thumb calls come back as
 -- 'VeneerRequest's for the integrator's veneer emitter.
+--
+-- See Note [B3 Arm32 NCG Perf]: the pre-B3 driver resolved every
+-- relocation's section and symbol with linear scans ('findSec' over
+-- the section list, 'length' plus list-'drop' over the symbol table:
+-- O(sections + symbols) per relocation). This version indexes sections
+-- and symbols once into strict 'IntMap's in a single pass and reuses
+-- them, so linking is O((relocs + symbols) log n). Diagnostics and
+-- patch order are unchanged.
 linkObject ::
      ParsedObject
   -> SectionBases
@@ -225,6 +238,11 @@ linkObject ::
   -> Either String ([AppliedPatch], [VeneerRequest])
 linkObject obj bases extSym gotEntry = go (poRelocs obj) [] []
   where
+    -- Single-pass indexes shared by every relocation site below.
+    secMap :: IntMap ElfSection
+    secMap = IntMap.fromList [(secIndex s, s) | s <- poSections obj]
+    symMap :: IntMap ElfSymbol
+    symMap = IntMap.fromList (zip [0 ..] (poSymbols obj))
     go [] patches veneers = Right (reverse patches, reverse veneers)
     go (r : rs) patches veneers = do
       minimo <- applyOne r
@@ -255,22 +273,22 @@ linkObject obj bases extSym gotEntry = go (poRelocs obj) [] []
             RelocError e -> Left (relocTypeName t ++ " at " ++ show (relOffset r) ++ ": " ++ e)
     symAddr 0 = Right (0, False)
     symAddr i
-      | i >= length (poSymbols obj) = Left ("symbol index out of range: " ++ show i)
-      | otherwise = do
-          s <- atIndex (poSymbols obj) i "symbol table"
-          let isFunc = symType s == sttFunc
-              thumb = isFunc && symValue s .&. 1 == 1
-              addr = symValue s .&. 0xFFFFFFFE
-          if symShndx s /= 0
-            then do
-              b <- sectionBase (fromIntegral (symShndx s))
-              return (b + addr, thumb)
-            else case extSym (symName s) of
-              Just a -> Right (a .&. 0xFFFFFFFE, thumb || a .&. 1 == 1)
-              Nothing -> Left ("unresolved symbol: " ++ symName s)
+      | i < 0 = Left "index out of range (symbol table)"
+      | otherwise = case IntMap.lookup i symMap of
+          Nothing -> Left ("symbol index out of range: " ++ show i)
+          Just s -> do
+            let isFunc = symType s == sttFunc
+                thumb = isFunc && symValue s .&. 1 == 1
+                addr = symValue s .&. 0xFFFFFFFE
+            if symShndx s /= 0
+              then do
+                b <- sectionBase (fromIntegral (symShndx s))
+                return (b + addr, thumb)
+              else case extSym (symName s) of
+                Just a -> Right (a .&. 0xFFFFFFFE, thumb || a .&. 1 == 1)
+                Nothing -> Left ("unresolved symbol: " ++ symName s)
     symNameOf i =
-      either (const ("<sym" ++ show i ++ ">")) symName
-        (atIndex (poSymbols obj) i "symbol table")
+      maybe ("<sym" ++ show i ++ ">") symName (IntMap.lookup i symMap)
     symAddrOf sym = symAddrOf' sym
       where
         symAddrOf' (SymInfo a _) = a
@@ -279,14 +297,11 @@ linkObject obj bases extSym gotEntry = go (poRelocs obj) [] []
       Nothing -> Left ("no load address for section " ++ show i)
     sectionWord si off = do
       sec <- maybe (Left ("relocation against missing section " ++ show si)) Right
-        (findSec si)
+        (IntMap.lookup si secMap)
       let i = fromIntegral off
       if length (secBytes sec) < i + 4
         then Left "relocation offset past end of section"
         else Right (le32 (drop i (secBytes sec)))
-    findSec si = case [s | s <- poSections obj, secIndex s == si] of
-      (s : _) -> Just s
-      [] -> Nothing
 
 -- | Map a relocation number to the applier's kind.  @R_ARM_GOT_PREL@
 -- (96) is handled separately in 'linkObject' and rejected here.

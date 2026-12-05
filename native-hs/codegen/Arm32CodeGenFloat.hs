@@ -28,6 +28,13 @@ import Arm32Cond (Cond (..))
 import Arm32Instr
 import Arm32Regs
 
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: fragment concatenations in this
+-- module associate to the right (or cons directly) so each prologue is
+-- traversed once; 'usesVfp' is already a single 'any' pass. Order,
+-- helpers called and words are unchanged.
+--
 -- VFP lanes. SOFT mode never calls these; see the @genSoft*@ builders.
 
 genFAdd, genFSub, genFMul, genFDiv :: FpSize -> FpReg -> FpReg -> FpReg -> [Instr]
@@ -54,23 +61,20 @@ genFConv to from d a = [IVcvt to from C_AL d a]
 -- single-precision scratch (VCVT integer forms address @Sm>>1@).
 genIntToFloat :: FpSize -> FpReg -> SReg -> Gpr -> Bool -> [Instr]
 genIntToFloat sz dst scratch src isSigned =
-  [IVmovCS C_AL scratch src]
-    ++ case (sz, isSigned) of
-      (FS64, True) -> [IVcvtSI FS64 C_AL dst scratch]
-      (FS64, False) -> [IVcvtSU FS64 C_AL dst scratch]
-      (FS32, True) -> [IVcvtSI FS32 C_AL dst scratch]
-      (FS32, False) -> [IVcvtSU FS32 C_AL dst scratch]
+  IVmovCS C_AL scratch src : case (sz, isSigned) of
+    (FS64, True) -> [IVcvtSI FS64 C_AL dst scratch]
+    (FS64, False) -> [IVcvtSU FS64 C_AL dst scratch]
+    (FS32, True) -> [IVcvtSI FS32 C_AL dst scratch]
+    (FS32, False) -> [IVcvtSU FS32 C_AL dst scratch]
 
 -- | Float to integer in a GPR via an even single-precision scratch.
 genFloatToInt :: FpSize -> Gpr -> SReg -> FpReg -> Bool -> [Instr]
 genFloatToInt sz dst scratch src isSigned =
-  ( case (sz, isSigned) of
-      (FS64, True) -> [IVcvtIS FS64 C_AL scratch src]
-      (FS64, False) -> [IVcvtIU FS64 C_AL scratch src]
-      (FS32, True) -> [IVcvtIS FS32 C_AL scratch src]
-      (FS32, False) -> [IVcvtIU FS32 C_AL scratch src]
-  )
-    ++ [IVmovSC C_AL dst scratch]
+  case (sz, isSigned) of
+    (FS64, True) -> [IVcvtIS FS64 C_AL scratch src, IVmovSC C_AL dst scratch]
+    (FS64, False) -> [IVcvtIU FS64 C_AL scratch src, IVmovSC C_AL dst scratch]
+    (FS32, True) -> [IVcvtIS FS32 C_AL scratch src, IVmovSC C_AL dst scratch]
+    (FS32, False) -> [IVcvtIU FS32 C_AL scratch src, IVmovSC C_AL dst scratch]
 
 -- SOFT lane: GPR-pair doubles, AAPCS soft marshalling (r0:r1, r2:r3).
 
@@ -85,15 +89,15 @@ genSoftBin helper (Reg64 dlo dhi) (Reg64 alo ahi) (Reg64 blo bhi) =
     , (Gpr 2, blo)
     , (Gpr 3, bhi)
     ]
-    ++ [IBl helper]
-    ++ parallelGprMoves [(dlo, Gpr 0), (dhi, Gpr 1)]
+    ++ ([IBl helper]
+       ++ parallelGprMoves [(dlo, Gpr 0), (dhi, Gpr 1)])
 
 -- | SOFT binary op on floats (single GPR each): @bl __aeabi_fadd@ etc.
 genSoftBin32 :: String -> Gpr -> Gpr -> Gpr -> [Instr]
 genSoftBin32 helper dst a b =
   parallelGprMoves [(Gpr 0, a), (Gpr 1, b)]
-    ++ [IBl helper]
-    ++ parallelGprMoves [(dst, Gpr 0)]
+    ++ ([IBl helper]
+       ++ parallelGprMoves [(dst, Gpr 0)])
 
 -- | SOFT compare: @bl __aeabi_dcmplt@ etc. Integer result in r0; the caller
 -- compares r0 against zero (the helpers return -1\/0\/1 or 0\/1).

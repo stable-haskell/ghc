@@ -163,6 +163,11 @@ data LitPoolEntry = LitPoolEntry
 
 -- | Lay out @n@ consecutive 4-byte pool slots from @poolBase@. Fails
 -- closed on a misaligned base or a 32-bit address-space overflow.
+--
+-- See Note [B3 Arm32 NCG Perf]: this layout is already a single fused
+-- pass ('zip [0 ..]' streams indices alongside values with no
+-- re-traversal, 'length' runs once for the bounds check); the B3 audit
+-- keeps it as is for byte-identity.
 planLiteralPool :: Word32 -> [Word32] -> Either String [LitPoolEntry]
 planLiteralPool poolBase vals = do
   if poolBase `mod` 4 /= 0

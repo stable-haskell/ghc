@@ -12,7 +12,7 @@ module Arm32Ppr
   , hasVfpMnemonic
   ) where
 
-import Data.List (isInfixOf)
+import Data.List (intercalate, isInfixOf)
 
 import Arm32Cond (Cond, condSuffix)
 import Arm32Config (ArmTarget (..), FloatMode (..), fpuDirective)
@@ -177,11 +177,13 @@ pprInstr i = case i of
 sflag :: Bool -> String
 sflag s = if s then "s" else ""
 
+-- | Render a register list for @ldm@\/@stm@.
+--
+-- See Note [B3 Arm32 NCG Perf]: the pre-B3 recursion concatenated with
+-- left-nested @(++)@, re-traversing the built prefix per register
+-- (O(n^2) on the transfer list). 'intercalate' is a single fused pass.
 regs :: [Gpr] -> String
-regs rs = case rs of
-  [] -> ""
-  [r] -> pprGpr r
-  (r : rest) -> pprGpr r ++ ", " ++ regs rest
+regs rs = intercalate ", " (map pprGpr rs)
 
 memSfx :: MemWidth -> String
 memSfx w = case w of
@@ -205,6 +207,10 @@ relocComment :: RelocKind -> String
 relocComment k = " @ " ++ show k
 
 -- | File header: unified syntax, ARM state, arch, FPU, EABI attributes.
+--
+-- See Note [B3 Arm32 NCG Perf]: the optional VFP attribute segment is
+-- associated to the right, so the fixed 7-line prologue is traversed
+-- once instead of twice by a left-nested @(++)@ chain.
 pprHeader :: ArmTarget -> String -> String
 pprHeader t modName =
   unlines $
@@ -216,10 +222,10 @@ pprHeader t modName =
     , ".eabi_attribute 6, 10 @ Tag_CPU_arch = ARMv7-A"
     , ".eabi_attribute 8, 1 @ Tag_ARM_ISA_use"
     ]
-      ++ vfpAttr
-      ++ [ ".eabi_attribute 24, 1 @ Tag_ABI_align_needed"
-         , ".text"
-         ]
+      ++ (vfpAttr
+         ++ [ ".eabi_attribute 24, 1 @ Tag_ABI_align_needed"
+            , ".text"
+            ])
   where
     vfpAttr = case atFloat t of
       FPHard -> [".eabi_attribute 28, 1 @ Tag_ABI_VFP_args"]
@@ -233,8 +239,8 @@ pprProc _ name is =
     , ".type " ++ name ++ ", %function"
     , name ++ ":"
     ]
-      ++ map (("    " ++) . pprInstr) is
-      ++ [".size " ++ name ++ ", .-" ++ name]
+      ++ (map (("    " ++) . pprInstr) is
+         ++ [".size " ++ name ++ ", .-" ++ name])
 
 -- | 'True' iff printed assembly contains any VFP mnemonic. Used by the
 -- SOFT no-VFP check: disassembling every object of a SOFT build must

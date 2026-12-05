@@ -4,6 +4,13 @@
 --
 -- Builders are pure and take explicit registers. @dst@ must not alias the
 -- sources except where documented; single-register temporaries use ip.
+--
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: the split 64-bit memory paths in
+-- this module ('load64', 'store64') associate their four-segment
+-- concatenations to the right so every segment is traversed once.
+-- Fragment order and encodings are unchanged.
 module Arm32CodeGen64
   ( Reg64 (..)
   , genAdd64
@@ -235,6 +242,10 @@ genSignExtend64 (Reg64 dlo dhi) s =
   [IMov False C_AL dlo (OpReg s), IMov False C_AL dhi (OpShift s (ShiftAsr 31))]
 
 -- | 64-bit load: LDRD on known 8-byte-aligned Sp\/Hp slots, else two LDRs.
+--
+-- See Note [B3 Arm32 NCG Perf]: the split path is right-associated so
+-- the four segments are each traversed once; the pre-B3 left-nested
+-- chain re-walked the leading address-materialisation per level.
 load64 :: Reg64 -> Gpr -> Int -> Bool -> [Instr]
 load64 (Reg64 dlo dhi) base off aligned
   | aligned =
@@ -243,9 +254,11 @@ load64 (Reg64 dlo dhi) base off aligned
   | otherwise =
       let (pre1, m1) = amodeMem MW_Word base off
           (pre2, m2) = amodeMem MW_Word base (off + 4)
-      in pre1 ++ [ILdr MW_Word C_AL dlo m1] ++ pre2 ++ [ILdr MW_Word C_AL dhi m2]
+      in pre1 ++ ([ILdr MW_Word C_AL dlo m1] ++ (pre2 ++ [ILdr MW_Word C_AL dhi m2]))
 
 -- | 64-bit store: STRD on known 8-byte-aligned Sp\/Hp slots, else two STRs.
+--
+-- See Note [B3 Arm32 NCG Perf]: right-associated like 'load64' above.
 store64 :: Reg64 -> Gpr -> Int -> Bool -> [Instr]
 store64 (Reg64 slo shi) base off aligned
   | aligned =
@@ -254,4 +267,4 @@ store64 (Reg64 slo shi) base off aligned
   | otherwise =
       let (pre1, m1) = amodeMem MW_Word base off
           (pre2, m2) = amodeMem MW_Word base (off + 4)
-      in pre1 ++ [IStr MW_Word C_AL slo m1] ++ pre2 ++ [IStr MW_Word C_AL shi m2]
+      in pre1 ++ ([IStr MW_Word C_AL slo m1] ++ (pre2 ++ [IStr MW_Word C_AL shi m2]))

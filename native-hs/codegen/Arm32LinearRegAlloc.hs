@@ -11,7 +11,10 @@ module Arm32LinearRegAlloc
   ) where
 
 import Data.List (sortBy)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 
 import Arm32Regs
 
@@ -62,16 +65,32 @@ data AllocResult = AllocResult
 -- | Linear scan with furthest-end spilling. Intervals are assigned in order
 -- of start position; when a class pool is exhausted, the live interval
 -- (active or incoming) with the furthest end spills to a fresh slot.
+--
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pre-B3 scan resolved each interval's end with a linear 'endOf'
+-- walk over the whole range list (O(n) per interval, O(n^2) total) and
+-- tested pool occupancy with 'notElem' over a list (O(K) per interval).
+-- This version hoists all ends into one strict 'Map' in a single pass
+-- and tracks occupancy with a 'Set', so the whole scan is
+-- O(n log n). Assignment order, tie-breaking (first maximum end wins)
+-- and spill-slot numbering are unchanged: 'activeAt' still walks the
+-- already-decided assignments in order, and 'spillFurthest' still picks
+-- the first live candidate attaining the maximum end.
 allocRegs :: AllocConfig -> [LiveRange] -> AllocResult
 allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
   where
     ordered = sortBy (comparing lrStart) ranges
+    -- Single-pass end table: first occurrence in 'ranges' order wins,
+    -- matching the old linear 'endOf' (which returned the first match).
+    ends :: Map VReg Int
+    ends = foldr (\(LiveRange v _ e) m -> Map.insert v e m) Map.empty ranges
     (assigns, slots) = foldl step ([], 0) ordered
     step :: ([(VReg, Either Int PhysReg)], Int) -> LiveRange -> ([(VReg, Either Int PhysReg)], Int)
     step (done, nSlots) lr =
       let live = [(v, e, p) | (v, e, p) <- activeAt done lr, e > lrStart lr]
-          used = [p | (_, _, Just p) <- live]
-          free = filter (`notElem` used) (poolOf (lrVReg lr))
+          used = Set.fromList [p | (_, _, Just p) <- live]
+          free = filter (`Set.notMember` used) (poolOf (lrVReg lr))
       in case free of
         (p : _) -> ((lrVReg lr, Right p) : done, nSlots)
         [] -> spillFurthest done nSlots live lr
@@ -80,13 +99,9 @@ allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
     activeAt done lr =
       [ (v, e, toPhys a)
       | (v, a) <- done
-      , Just e <- [endOf v]
+      , Just e <- [Map.lookup v ends]
       , e > lrStart lr
       ]
-    endOf :: VReg -> Maybe Int
-    endOf v = case [lrEnd r | r <- ranges, lrVReg r == v] of
-      (e : _) -> Just e
-      [] -> Nothing
     toPhys :: Either Int PhysReg -> Maybe PhysReg
     toPhys a = case a of
       Right p -> Just p

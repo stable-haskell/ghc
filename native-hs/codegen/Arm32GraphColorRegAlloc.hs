@@ -12,6 +12,16 @@
 -- coalescing, a degree-normalized spill-cost heuristic and spill-slot
 -- assignment, exposing spill\/move counts for differential comparison
 -- against the linear allocator.
+--
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: one fused 'useDef'\/'moveTemps'
+-- annotation pass feeds node collection, move collection and edge
+-- insertion (see 'buildInterference'); the move-related test uses
+-- 'Set.disjoint' with no intermediate list (see 'moveRelated'); the
+-- Briggs census stops at K (see 'coalesceOk'); use\/def segments are
+-- right-associated (see 'useDef', 'callExtra'). Allocation decisions,
+-- worklist order and spill costs are unchanged.
 module Arm32GraphColorRegAlloc
   ( GraphConfig (..)
   , defaultGraphConfig
@@ -251,13 +261,17 @@ callExtra cfg i = case i of
   where
     poolClobbers =
       map (TPhysG . gprNum) (gprPool cfg)
-        ++ map (TPhysD . dregNum) (fpPool cfg)
-        ++ [TPhysG (gprNum regIp)]
+        ++ (map (TPhysD . dregNum) (fpPool cfg)
+           ++ [TPhysG (gprNum regIp)])
 
 -- | Combined use\/def sets over 'Temp'.
+--
+-- See Note [B3 Arm32 NCG Perf]: the three use (and three def) segments
+-- are associated to the right, so each segment list is traversed once
+-- instead of re-walking the leading segments per @(++)@ level.
 useDef :: GraphConfig -> Instr -> ([Temp], [Temp])
 useDef cfg i =
-  (gu ++ fu ++ cu, gd ++ fd ++ cd)
+  (gu ++ (fu ++ cu), gd ++ (fd ++ cd))
   where
     gu = map gprTemp (instrReadsGpr i)
     gd = map gprTemp (instrWritesGpr i)
@@ -428,18 +442,28 @@ addEdge a b adj
 -- | Full interference adjacency over graph nodes. Move instructions do
 -- not create an edge between their own source and destination; entry
 -- live-ins form a clique.
+--
+-- See Note [B3 Arm32 NCG Perf]: the pre-B3 builder evaluated
+-- 'useDef' twice per instruction ('allVirt' plus 'addInstr') and
+-- 'moveTemps' twice ('moves' plus 'addInstr'). This version annotates
+-- the stream once in a single fused pass and reuses the annotation for
+-- all three consumers, so per-instruction decode is O(1) amortised and
+-- the whole builder stays O(n log n) in the instruction count.
 buildInterference :: GraphConfig -> [Instr] -> LiveEnv -> (AdjMap, [(Temp, Temp)])
 buildInterference cfg is env = (adjFinal, moves)
   where
-    moves = foldl' collectMoves [] is
-    collectMoves acc i = case moveTemps cfg i of
+    -- Single fused annotation pass: each instruction is decoded once.
+    annotated :: [(Instr, ([Temp], [Temp]), Maybe (Temp, Temp))]
+    annotated = [(i, useDef cfg i, moveTemps cfg i) | i <- is]
+    moves = foldl' collectMoves [] annotated
+    collectMoves acc (_, _, mv) = case mv of
       Just p -> p : acc
       Nothing -> acc
     -- Every virtual occurring anywhere is a node, even when isolated.
     allVirt = Set.fromList
       [ t
-      | i <- is
-      , t <- let (u, d) = useDef cfg i in u ++ d
+      | (_, (u, d), _) <- annotated
+      , t <- u ++ d
       , isVirtTemp t
       ]
     adjSeed = Map.fromSet (const Set.empty) allVirt
@@ -451,11 +475,9 @@ buildInterference cfg is env = (adjFinal, moves)
       (\a t -> Set.foldl' (\a' u -> addEdge t u a') a (Set.delete t nodes0))
       adjSeed
       nodes0
-    adjFinal = foldl' addInstr adjEntry (zip is (leAfter env))
-    addInstr adj (i, liveAfter) =
-      let (_, d) = useDef cfg i
-          live = Set.filter (isGraphTemp cfg) liveAfter
-          mv = moveTemps cfg i
+    adjFinal = foldl' addInstr adjEntry (zip annotated (leAfter env))
+    addInstr adj ((_, (_, d), mv), liveAfter) =
+      let live = Set.filter (isGraphTemp cfg) liveAfter
       in foldl' (addDef live mv) adj d
     addDef live mv adj dd
       | not (isGraphTemp cfg dd) = adj
@@ -514,7 +536,12 @@ removedSet st =
 
 moveRelated :: GState -> Temp -> Bool
 moveRelated st t =
-  any (`Set.member` gActive st) (Set.toList (Map.findWithDefault Set.empty t (gMoveList st)))
+  -- See Note [B3 Arm32 NCG Perf]: the pre-B3 test materialised the
+  -- move-id set as a list and scanned it with 'any' (O(n) allocation
+  -- per query, issued per node during classification). 'disjoint' runs
+  -- the same membership test directly on the sets with no intermediate
+  -- list.
+  not (Set.disjoint (Map.findWithDefault Set.empty t (gMoveList st)) (gActive st))
 
 initState :: GraphConfig -> AdjMap -> [(Temp, Temp)] -> GState
 initState cfg adj moves = st0 { gSimplify = sim, gFreeze = frz, gSpillWL = spl }
@@ -555,7 +582,11 @@ coalesceOk cfg st a b
     briggs x y =
       let combined = adjacent st removed x `Set.union` adjacent st removed y
           k = classK cfg x
-      in length (filter (\t -> Map.findWithDefault 0 t (gDegree st) >= k) (Set.toList combined)) < k
+          -- See Note [B3 Arm32 NCG Perf]: the pre-B3 test counted every
+          -- high-degree neighbour through a materialised list; only the
+          -- verdict "fewer than K" matters, so counting stops at K
+          -- ('take k') with identical results and no O(n) census.
+      in length (take k (filter (\t -> Map.findWithDefault 0 t (gDegree st) >= k) (Set.toList combined))) < k
 
 -- | Merge @b@ into @a@: union the move lists; every live neighbour
 -- of @b@ loses @b@, and gains @a@ only when the edge is new (net

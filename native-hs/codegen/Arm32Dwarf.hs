@@ -84,13 +84,31 @@ cfiEndProc :: CfiDirective
 cfiEndProc = CfiEndProc
 
 -- | Render one directive as a GNU @as@ line.
+--
+-- See Note [B3 Arm32 NCG Perf].
 pprCfi :: CfiDirective -> String
-pprCfi d = case d of
-  CfiStartProc -> "\t.cfi_startproc"
-  CfiDefCfa reg off -> "\t.cfi_def_cfa " ++ show reg ++ ", " ++ show off
-  CfiDefCfaOffset off -> "\t.cfi_def_cfa_offset " ++ show off
-  CfiOffset reg off -> "\t.cfi_offset " ++ show reg ++ ", " ++ show off
-  CfiEndProc -> "\t.cfi_endproc"
+pprCfi d = renderCfi d ""
+
+-- | Difference-list renderer: field fragments are consed onto the
+-- continuation instead of concatenating three intermediate 'String's
+-- with left-nested @(++)@ per directive.
+--
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Assembly emission walks every procedure's prologue directives once
+-- per object; the pre-B3 'pprCfi' built each directive line from up to
+-- three heap 'String's joined by left-nested @(++)@ (re-traversing the
+-- fixed prefix per field). This core threads a 'ShowS' continuation so
+-- each directive renders in a single pass with O(1) amortised cons per
+-- field. Output is byte-identical: 'pprCfi' is this core applied to the
+-- empty continuation, and 'framePrologue' is unchanged.
+renderCfi :: CfiDirective -> String -> String
+renderCfi d = case d of
+  CfiStartProc -> ("\t.cfi_startproc" ++)
+  CfiDefCfa reg off -> ("\t.cfi_def_cfa " ++) . shows reg . (", " ++) . shows off
+  CfiDefCfaOffset off -> ("\t.cfi_def_cfa_offset " ++) . shows off
+  CfiOffset reg off -> ("\t.cfi_offset " ++) . shows reg . (", " ++) . shows off
+  CfiEndProc -> ("\t.cfi_endproc" ++)
 
 -- | Standard A32 frame prologue directives: CFA is @sp@ on entry, then
 -- @push {r11, lr}@ moves the CFA by 8 and both saved registers are

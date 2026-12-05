@@ -20,6 +20,15 @@ import Data.Word (Word16, Word32)
 import Arm32BinaryEncode (decodeMovwAddend, patchMovt, patchMovw)
 import Arm32Instr (RelocKind (..))
 
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audited for the B3 single-pass pass: every entry point in this
+-- module is straight-line word arithmetic over one site word
+-- ('applyReloc', 'siteAddend', 'relocTarget', 'needsVeneer',
+-- 'genArmToThumbVeneer') with no list traversal, 'nub', 'elem' or
+-- lookup anywhere, so there is no quadratic pattern to fuse.
+-- The veneer emitter allocates exactly its two output words.
+--
 -- | Link-time symbol information. @symAddr@ carries the Thumb bit
 -- (@S | T@, @T = 1@ for Thumb-2 targets).
 data SymInfo = SymInfo

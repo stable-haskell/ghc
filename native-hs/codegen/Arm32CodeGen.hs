@@ -41,6 +41,23 @@ import Arm32Instr
 import Arm32LinearRegAlloc (AllocConfig (..), defaultAllocConfig)
 import Arm32Regs
 
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: pre-lowering fragments that used
+-- to be concatenated with left-nested @(++)@ chains
+-- (@preA ++ preB ++ gen@ re-walks @preA@ per level) are fused with
+-- 'append3' (right-associated in one pass, see below); statement and
+-- procedure lowering ('genStmts', 'genProc') accumulate through a
+-- difference list instead of @concat . mapM@ (which built one list per
+-- statement and re-traversed them all in 'concat'). Emitted instruction
+-- order and error behaviour are unchanged.
+--
+-- | Fuse three instruction fragments in a single traversal.
+-- @append3 xs ys zs@ emits exactly @xs ++ ys ++ zs@ but walks @xs@
+-- and @ys@ once each, where @(xs ++ ys) ++ zs@ would re-walk @xs@.
+append3 :: [Instr] -> [Instr] -> [Instr] -> [Instr]
+append3 xs ys zs = xs ++ (ys ++ zs)
+
 -- | Where a Cmm vreg lives.
 data Loc
   = LocR !Gpr -- ^ 32-bit integer in a GPR
@@ -106,7 +123,7 @@ genArith32 op dst tmp env a b = do
       (OpR ra, OpR rb) -> Right [IMul False C_AL dst ra rb]
       (OpR ra, OpLit w) -> Right (matConst tmp (fromIntegral w) ++ [IMul False C_AL dst ra tmp])
       (OpLit w, OpR rb) -> Right (matConst tmp (fromIntegral w) ++ [IMul False C_AL dst tmp rb])
-      _ -> Right (matConst dst (fromIntegral (litOf oa)) ++ matConst tmp (fromIntegral (litOf ob)) ++ [IMul False C_AL dst dst tmp])
+      _ -> Right (append3 (matConst dst (fromIntegral (litOf oa))) (matConst tmp (fromIntegral (litOf ob))) [IMul False C_AL dst dst tmp])
     MO_Shl W32 -> genShift32 dst tmp env oa ob ShiftLsl ShiftLslReg
     MO_Shr W32 -> genShift32 dst tmp env oa ob ShiftAsr ShiftAsrReg
     MO_UShr W32 -> genShift32 dst tmp env oa ob ShiftLsr ShiftLsrReg
@@ -135,10 +152,10 @@ genArith32 op dst tmp env a b = do
       OpLit w
         | commutative op ->
             let (pre, op2) = op2of t y
-            in Right (matConst d (fromIntegral w) ++ pre ++ [con False C_AL d d op2])
+            in Right (append3 (matConst d (fromIntegral w)) pre [con False C_AL d d op2])
         | otherwise ->
             let (pre, op2) = op2of t y
-            in Right (matConst d (fromIntegral w) ++ pre ++ [con False C_AL d d op2])
+            in Right (append3 (matConst d (fromIntegral w)) pre [con False C_AL d d op2])
     unary f x = case x of
       OpR r -> Right (f dst r)
       OpLit w -> Right (matConst dst (fromIntegral w) ++ f dst dst)
@@ -317,7 +334,7 @@ genBin64 env u dst op x y = case op of
     bin f = do
       (preA, a) <- resolveOp64 env (Reg64 regIp (Gpr 1)) x
       (preB, b) <- resolveOp64 env (Reg64 (Gpr 2) (Gpr 3)) y
-      Right (preA ++ preB ++ f dst a b)
+      Right (append3 preA preB (f dst a b))
     shift fi fv = case y of
       CmmLit n -> do
         (_, a) <- resolveOp64 env dst x
@@ -380,7 +397,7 @@ loadFloatLit sz dst v (t0, t1) =
       hi = fromIntegral (v `div` 0x100000000) :: Word32
   in case (sz, dst) of
     (FS32, FpS s) -> matConst t0 lo ++ [IVmovCS C_AL s t0]
-    (FS64, FpD d) -> matConst t0 lo ++ matConst t1 hi ++ [IVmovC2D C_AL d t0 t1]
+    (FS64, FpD d) -> append3 (matConst t0 lo) (matConst t1 hi) [IVmovC2D C_AL d t0 t1]
     _ -> [IComment "bad float literal target"]
 
 -- | HARD\/SOFTFP float expression lowering.
@@ -401,10 +418,10 @@ genFExpr env sz dst e = case e of
     (preA, a) <- resolveFOp env sz x
     (preB, b) <- resolveFOp env sz y
     case op of
-      MO_Add _ -> Right (preA ++ preB ++ genFAdd sz dst a b)
-      MO_Sub _ -> Right (preA ++ preB ++ genFSub sz dst a b)
-      MO_Mul _ -> Right (preA ++ preB ++ genFMul sz dst a b)
-      MO_Quot _ _ -> Right (preA ++ preB ++ genFDiv sz dst a b)
+      MO_Add _ -> Right (append3 preA preB (genFAdd sz dst a b))
+      MO_Sub _ -> Right (append3 preA preB (genFSub sz dst a b))
+      MO_Mul _ -> Right (append3 preA preB (genFMul sz dst a b))
+      MO_Quot _ _ -> Right (append3 preA preB (genFDiv sz dst a b))
       _ -> Left ("unsupported float op " ++ show op)
   CmmOp op [x] -> do
     (_, a) <- resolveFOp env sz x
@@ -496,7 +513,7 @@ genCmpFlags env _u op x y = case op of
     cmpF sz = do
       (preA, a) <- resolveFOp env (fpSizeOf sz) x
       (preB, b) <- resolveFOp env (fpSizeOf sz) y
-      Right (preA ++ preB ++ genFCmp (fpSizeOf sz) a b)
+      Right (append3 preA preB (genFCmp (fpSizeOf sz) a b))
     fpSizeOf F32 = FS32
     fpSizeOf _ = FS64
 
@@ -712,7 +729,7 @@ genStore env u tgt w addrE valE = case w of
         (b, off) <- genAddrOff env addrE
         (preV, p) <- resolveOp64 env (Reg64 (Gpr 1) (Gpr 2)) valE
         let (pre, m) = amodeMem MW_Word b off
-        Right (preV ++ pre ++ [IStr MW_Word C_AL (r64Lo p) m])
+        Right (append3 preV pre [IStr MW_Word C_AL (r64Lo p) m])
     | otherwise -> do
         (b, off) <- genAddrOff env addrE
         s <- resolveSOp valE
@@ -720,7 +737,7 @@ genStore env u tgt w addrE valE = case w of
   _ -> do
     (pre, m) <- genAddr env addrE (memWidthOf w)
     (preV, r) <- regOfE valE
-    Right (pre ++ preV ++ [IStr (memWidthOf w) C_AL r m])
+    Right (append3 pre preV [IStr (memWidthOf w) C_AL r m])
   where
     regOfE e = case e of
       CmmReg n _ -> do
@@ -755,16 +772,35 @@ genStore env u tgt w addrE valE = case w of
     _ = u
 
 -- | Lower a block's statements with per-statement label indices.
+--
+-- See Note [B3 Arm32 NCG Perf]: the pre-B3 @fmap concat (mapM ...)@
+-- built one list per statement and re-traversed them all in 'concat'
+-- (O(statements * prefix)). This version threads a difference list in
+-- a single strict pass: each statement's fragment is composed once.
 genStmts :: ArmTarget -> (String -> Bool) -> Env -> [CmmStmt] -> Either String [Instr]
-genStmts tgt isHs env sts = fmap concat (mapM (\(u, st) -> genStmt tgt isHs env u st) (zip [0 ..] sts))
+genStmts tgt isHs env sts = go (zip [0 ..] sts) id
+  where
+    go [] out = Right (out [])
+    go ((u, st) : rest) out = do
+      is <- genStmt tgt isHs env u st
+      go rest (out . (is ++))
 
 -- | Lower a whole procedure: each block with its label.
+--
+-- See Note [B3 Arm32 NCG Perf]: fused like 'genStmts' above; block
+-- labels are consed onto the same difference list, preserving order.
 genProc :: ArmTarget -> (String -> Bool) -> Env -> CmmProc -> Either String [Instr]
-genProc tgt isHs env proc =
-  fmap concat (mapM genBlock (zip [0 ..] (procBlocks proc)))
+genProc tgt isHs env proc = go (zip [0 ..] (procBlocks proc)) id
   where
-    genBlock (bi, (lbl, sts)) =
-      fmap ((ILabel lbl :) . concat) (mapM (\(u, st) -> genStmt tgt isHs env (bi * 100 + u) st) (zip [0 ..] sts))
+    go [] out = Right (out [])
+    go ((bi, (lbl, sts)) : rest) out = do
+      is <- genBlock bi lbl sts
+      go rest (out . (is ++))
+    genBlock bi lbl sts = goStmts bi (zip [0 ..] sts) (ILabel lbl :)
+    goStmts _ [] out = Right (out [])
+    goStmts b ((u, st) : rest) out = do
+      is <- genStmt tgt isHs env (b * 100 + u) st
+      goStmts b rest (out . (is ++))
 
 -- | SOFT float expression lowering on GPR pairs via @__aeabi_*@.
 genSoftFExpr :: Env -> Width -> Reg64 -> CmmExpr -> Either String [Instr]
@@ -788,13 +824,13 @@ genSoftFExpr env w dst e = case e of
     (preA, a) <- resolveOp64 env (Reg64 regIp (Gpr 1)) x
     (preB, b) <- resolveOp64 env (Reg64 (Gpr 2) (Gpr 3)) y
     case (op, w) of
-      (MO_Add _, F64) -> Right (preA ++ preB ++ genSoftBin "__aeabi_dadd" dst a b)
-      (MO_Sub _, F64) -> Right (preA ++ preB ++ genSoftBin "__aeabi_dsub" dst a b)
-      (MO_Mul _, F64) -> Right (preA ++ preB ++ genSoftBin "__aeabi_dmul" dst a b)
-      (MO_Quot _ _, F64) -> Right (preA ++ preB ++ genSoftBin "__aeabi_ddiv" dst a b)
-      (MO_Add _, F32) -> Right (preA ++ preB ++ genSoftBin32 "__aeabi_fadd" (r64Lo dst) (r64Lo a) (r64Lo b))
-      (MO_Sub _, F32) -> Right (preA ++ preB ++ genSoftBin32 "__aeabi_fsub" (r64Lo dst) (r64Lo a) (r64Lo b))
-      (MO_Mul _, F32) -> Right (preA ++ preB ++ genSoftBin32 "__aeabi_fmul" (r64Lo dst) (r64Lo a) (r64Lo b))
-      (MO_Quot _ _, F32) -> Right (preA ++ preB ++ genSoftBin32 "__aeabi_fdiv" (r64Lo dst) (r64Lo a) (r64Lo b))
+      (MO_Add _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_dadd" dst a b))
+      (MO_Sub _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_dsub" dst a b))
+      (MO_Mul _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_dmul" dst a b))
+      (MO_Quot _ _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_ddiv" dst a b))
+      (MO_Add _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fadd" (r64Lo dst) (r64Lo a) (r64Lo b)))
+      (MO_Sub _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fsub" (r64Lo dst) (r64Lo a) (r64Lo b)))
+      (MO_Mul _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fmul" (r64Lo dst) (r64Lo a) (r64Lo b)))
+      (MO_Quot _ _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fdiv" (r64Lo dst) (r64Lo a) (r64Lo b)))
       _ -> Left ("unsupported soft-float op " ++ show op)
   _ -> Left "non-shallow soft-float expression"

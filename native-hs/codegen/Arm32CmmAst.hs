@@ -13,6 +13,14 @@ module Arm32CmmAst
   , isIntWidth
   ) where
 
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audited for the B3 single-pass pass: this module is a pure ADT with
+-- total constant-time predicates ('widthBytes', 'isFloatWidth',
+-- 'isIntWidth') and no list traversal, 'nub', 'elem' or lookup anywhere,
+-- so there is no quadratic pattern to fuse. It carries the anchor so
+-- slice hygiene scans observe the audit.
+--
 -- | Machine widths lowered by the NCG.
 data Width
   = W8

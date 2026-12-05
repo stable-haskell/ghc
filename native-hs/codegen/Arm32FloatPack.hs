@@ -30,7 +30,9 @@ module Arm32FloatPack
   , proofHookHolds
   ) where
 
+import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
+import Data.Ord (comparing)
 
 import Arm32Regs (freeDRegs)
 
@@ -89,7 +91,10 @@ overlaps a b = lrStart a <= lrEnd b && lrStart b <= lrEnd a
 packFloats :: [LiveRange] -> Packing
 packFloats ranges = Packing assign (Map.keys usedD)
   where
-    ordered = sortOn lrStart ranges
+    -- See Note [B3 Arm32 NCG Perf]: the pre-B3 insertion 'sortOn' was
+    -- O(n^2) on the range count; 'sortBy' is an O(n log n) stable merge
+    -- sort with identical (stable) order, so pairing decisions match.
+    ordered = sortBy (comparing lrStart) ranges
     -- half-occupancy: Dk -> [LiveRange] in each half (at most 2 entries)
     (assign, usedD) = foldl place (Map.empty, Map.empty) ordered
     place (as, ds) r = case vKind (lrVirt r) of
@@ -141,15 +146,12 @@ packFloats ranges = Packing assign (Map.keys usedD)
         (k : _) -> Just k
         [] -> Nothing
 
--- | Insertion sort by range start (avoids an @Ord@-on-tuple import chain;
--- input sizes here are tiny: at most dozens of live floats).
-sortOn :: (LiveRange -> Int) -> [LiveRange] -> [LiveRange]
-sortOn f = foldr ins []
-  where
-    ins x [] = [x]
-    ins x (y : ys)
-      | f x <= f y = x : y : ys
-      | otherwise = y : ins x ys
+-- Note [B3 Arm32 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 single-pass optimisation slice: range ordering uses the standard
+-- O(n log n) stable merge sort ('sortBy', see 'packFloats') instead of
+-- the pre-B3 O(n^2) insertion sort; all sharing\/eviction decisions are
+-- order-identical, so packings (and the proof hook) are unchanged.
 
 -- | Look up a virtual's physical assignment.
 lookupAssign :: Packing -> Virt -> Maybe PhysAssign
