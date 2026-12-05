@@ -224,9 +224,9 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
-      "production_reads": 132,
+      "production_reads": 136,
       "production_mentions": 0,
-      "test_refs": 11,
+      "test_refs": 14,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -234,6 +234,7 @@
         "0",
         "6",
         "7",
+        "a",
         "all",
         "bogus-pass",
         "list",
@@ -774,7 +775,7 @@
         },
         {
           "file": "native-hs/driver/CanonicalMultibackendCompile.hs",
-          "line": 206,
+          "line": 209,
           "role": "read",
           "detail": "flag"
         },
@@ -810,13 +811,13 @@
         },
         {
           "file": "native-hs/mstg/InTreeMstgDriverMain.hs",
-          "line": 134,
+          "line": 138,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/InTreeMstgDriverMain.hs",
-          "line": 185,
+          "line": 189,
           "role": "read",
           "detail": "flag"
         },
@@ -846,19 +847,19 @@
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 168,
+          "line": 169,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 216,
+          "line": 217,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 291,
+          "line": 292,
           "role": "read",
           "detail": "flag"
         },
@@ -2612,13 +2613,13 @@
       "defining": [
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 650,
+          "line": 659,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 654,
+          "line": 663,
           "role": "read",
           "detail": "get"
         }
@@ -2640,13 +2641,13 @@
       "defining": [
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 663,
+          "line": 672,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 668,
+          "line": 677,
           "role": "read",
           "detail": "get"
         },
@@ -2674,13 +2675,13 @@
       "defining": [
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 663,
+          "line": 672,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 669,
+          "line": 678,
           "role": "read",
           "detail": "get"
         }
@@ -2738,13 +2739,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 1342,
+          "line": 1367,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 1343,
+          "line": 1368,
           "role": "mention",
           "detail": "mention"
         },
@@ -3750,13 +3751,13 @@
         },
         {
           "file": "native-hs/codegen/CabalJvmSources.hs",
-          "line": 74,
+          "line": 77,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/CabalJvmSources.hs",
-          "line": 84,
+          "line": 87,
           "role": "read",
           "detail": "get"
         },
@@ -4422,13 +4423,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 290,
+          "line": 309,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 296,
+          "line": 315,
           "role": "mention",
           "detail": "mention"
         }
@@ -5400,13 +5401,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 650,
+          "line": 659,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 655,
+          "line": 664,
           "role": "read",
           "detail": "get"
         },
@@ -5440,13 +5441,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 664,
+          "line": 673,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 670,
+          "line": 679,
           "role": "read",
           "detail": "get"
         },
@@ -6818,13 +6819,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 289,
+          "line": 308,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 299,
+          "line": 318,
           "role": "mention",
           "detail": "mention"
         },
@@ -7288,31 +7289,31 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2533,
+          "line": 2564,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2539,
+          "line": 2570,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2540,
+          "line": 2571,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5576,
+          "line": 5607,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5586,
+          "line": 5617,
           "role": "mention",
           "detail": "mention"
         },
@@ -8104,13 +8105,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3487,
+          "line": 3518,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4248,
+          "line": 4279,
           "role": "mention",
           "detail": "mention"
         },
@@ -8398,13 +8399,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 289,
+          "line": 308,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 302,
+          "line": 321,
           "role": "mention",
           "detail": "mention"
         }
@@ -10180,25 +10181,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2408,
+          "line": 2423,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3750,
+          "line": 3781,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5307,
+          "line": 5338,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5613,
+          "line": 5644,
           "role": "mention",
           "detail": "mention"
         },
@@ -10316,13 +10317,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 623,
+          "line": 626,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 631,
+          "line": 634,
           "role": "read",
           "detail": "get"
         },
@@ -13386,7 +13387,7 @@
         },
         {
           "file": "native-hs/codegen/CabalJvmSources.hs",
-          "line": 80,
+          "line": 83,
           "role": "mention",
           "detail": "mention"
         }
@@ -14838,13 +14839,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 625,
+          "line": 628,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 633,
+          "line": 636,
           "role": "read",
           "detail": "get"
         },
@@ -15846,13 +15847,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 623,
+          "line": 626,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 630,
+          "line": 633,
           "role": "read",
           "detail": "get"
         },
@@ -17362,7 +17363,7 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1411,
+          "line": 1441,
           "role": "mention",
           "detail": "mention"
         },
@@ -18258,13 +18259,13 @@
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 625,
+          "line": 628,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
-          "line": 632,
+          "line": 635,
           "role": "read",
           "detail": "get"
         },
@@ -19088,31 +19089,31 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2408,
+          "line": 2423,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2842,
+          "line": 2873,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3751,
+          "line": 3782,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5307,
+          "line": 5338,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5614,
+          "line": 5645,
           "role": "override",
           "detail": "-D=false"
         },
@@ -19388,7 +19389,7 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2430,
+          "line": 2445,
           "role": "override",
           "detail": "-D=<per-fork-tmp>"
         }
@@ -23774,79 +23775,79 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2845,
+          "line": 2876,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2861,
+          "line": 2892,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2877,
+          "line": 2908,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3486,
+          "line": 3517,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3516,
+          "line": 3547,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3565,
+          "line": 3596,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3569,
+          "line": 3600,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3872,
+          "line": 3903,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4085,
+          "line": 4116,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4227,
+          "line": 4258,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5154,
+          "line": 5185,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5337,
+          "line": 5368,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5340,
+          "line": 5371,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24174,13 +24175,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2844,
+          "line": 2875,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2876,
+          "line": 2907,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25216,7 +25217,7 @@
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1382,
+          "line": 1412,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25764,25 +25765,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 3430,
+          "line": 3445,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3204,
+          "line": 3235,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3225,
+          "line": 3256,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5130,
+          "line": 5161,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28458,7 +28459,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2840,
+          "line": 2871,
           "role": "override",
           "detail": "-Dflag"
         },
