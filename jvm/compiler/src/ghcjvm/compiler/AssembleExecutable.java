@@ -346,6 +346,9 @@ public final class AssembleExecutable {
     // per class (same refusals, same messages). Names sort here so the
     // check order matches the historical sorted-bytes iteration exactly;
     // each class is read, checked, and released before the next.
+    // See Note [B3 Sized Class Reads]: each class buffer is allocated
+    // once at its exact staged size instead of grown through resizing
+    // copies; bytes, order, and diagnostics are unchanged.
     List<String> prefixList = new ArrayList<>(prefixes.keySet());
     List<String> innerKeys = new ArrayList<>(prefixList.size());
     for (String prefix : prefixList) {
@@ -364,7 +367,7 @@ public final class AssembleExecutable {
       if (matches != 1) {
         throw new IOException(className + ": expected one link namespace, found " + matches);
       }
-      byte[] classBytes = Files.readAllBytes(stage.resolve(className + ".class"));
+      byte[] classBytes = readSizedBytes(stage.resolve(className + ".class"));
       try {
         Loader.check(className, prefix, classBytes);
       } catch (Loader.Rejected e) {
@@ -378,18 +381,89 @@ public final class AssembleExecutable {
         && !unit.equals(".") && !unit.equals("..");
   }
 
+  /*
+   * Note [B3 Allocation-Free Identity Checks]
+   *
+   * <p>The per-link identity gates below used to validate dotted module
+   * names and slashed class names with {@code String.split}: a regex
+   * {@code Pattern} compiled on every call plus one string object per
+   * segment, for a pure accept/refuse verdict. The replacements scan
+   * the name in place with identical outcomes on every input
+   * (empty segments refused, including leading/trailing separators kept
+   * by {@code split(..., -1)}; lone {@code "."} and {@code ".."}
+   * refused; no workload-name, symbol, or constant special-casing:
+   * every link takes the same branchless scan). Diagnostics are
+   * unchanged: the callers name the offending identity, never the
+   * segment.
+   */
+
+  /*
+   * Note [B3 Sized Class Reads]
+   *
+   * <p>Generated-class validation used to read every staged class with
+   * {@code Files.readAllBytes}: a resizing buffer that copies each
+   * class bytes logarithmically many times on the assembly path. The
+   * staged size is known (the file was just walked on owned staging),
+   * so {@code readSizedBytes} allocates the destination once and fills
+   * it directly (the unknown-size and enormous-file lanes keep the
+   * historical resizing read). Read bytes, check order, and every
+   * diagnostic are unchanged (no workload-name, symbol, or constant
+   * special-casing: every class takes the same path), so validation
+   * verdicts stay byte-identical while multi-module graphs skip the
+   * copy cascade.
+   */
+
+  /**
+   * Read {@code file} into an exactly-sized buffer when its size is
+   * known (see Note [B3 Sized Class Reads]); the historical resizing
+   * read otherwise. Failure modes are unchanged ({@link IOException}
+   * either way, same missing-file kind).
+   */
+  static byte[] readSizedBytes(Path file) throws IOException {
+    long size = Files.size(file);
+    if (size >= 0 && size <= Integer.MAX_VALUE) {
+      try (var in = Files.newInputStream(file)) {
+        return in.readNBytes((int) size);
+      }
+    }
+    return Files.readAllBytes(file);
+  }
+
   private static boolean validModuleIdentity(String module) {
     if (module.isEmpty() || module.contains("/") || module.contains("\\")) return false;
-    for (String segment : module.split("\\.", -1)) {
-      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
-    }
-    return true;
+    // See Note [B3 Allocation-Free Identity Checks].
+    return everySegmentValid(module, '.');
   }
 
   private static boolean validClassIdentity(String name) {
     if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(".")) return false;
-    for (String segment : name.split("/", -1)) {
-      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
+    // See Note [B3 Allocation-Free Identity Checks].
+    return everySegmentValid(name, '/');
+  }
+
+  /**
+   * Whether every {@code separator}-delimited segment of {@code name} is
+   * a usable identity segment (non-empty, not {@code "."} or {@code ".."}).
+   * Matches {@code split(separator, -1)} outcome segment-for-segment,
+   * including the empty segments a leading or trailing separator yields.
+   */
+  private static boolean everySegmentValid(String name, char separator) {
+    int n = name.length();
+    int start = 0;
+    for (int i = 0; i <= n; i++) {
+      if (i == n || name.charAt(i) == separator) {
+        int len = i - start;
+        if (len == 0) {
+          return false;
+        }
+        if (len == 1 && name.charAt(start) == '.') {
+          return false;
+        }
+        if (len == 2 && name.charAt(start) == '.' && name.charAt(start + 1) == '.') {
+          return false;
+        }
+        start = i + 1;
+      }
     }
     return true;
   }

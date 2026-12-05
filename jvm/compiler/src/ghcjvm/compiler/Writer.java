@@ -305,11 +305,36 @@ public final class Writer {
     return out;
   }
 
+  /*
+   * Note [B3 Hoisted Rep Names]
+   *
+   * <p>Every binder, literal, and signature rep used to re-derive its
+   * lowercase name with {@code kind().name().toLowerCase(ROOT)}: an
+   * enum-name copy plus a lowercased copy per rep occurrence in every
+   * emitted document. The lowercase spellings are fixed per {@code
+   * Rep.Kind}, so they are derived once per JVM lifetime and shared by
+   * every emission. Rendered bytes are unchanged (no workload-name,
+   * symbol, or constant special-casing: every rep takes the same
+   * table); only the per-occurrence copies are gone.
+   */
+
+  /** Lowercase {@code Rep.Kind} spellings by ordinal (see Note [B3 Hoisted Rep Names]). */
+  private static final String[] KIND_LOWER = lowerKindNames();
+
+  private static String[] lowerKindNames() {
+    Rep.Kind[] kinds = Rep.Kind.values();
+    String[] names = new String[kinds.length];
+    for (int i = 0; i < kinds.length; i++) {
+      names[i] = kinds[i].name().toLowerCase(java.util.Locale.ROOT);
+    }
+    return names;
+  }
+
   static String rep(Rep r) {
     if (r.kind() == Rep.Kind.VEC) {
       return "vec:" + r.vecCount() + ":" + r.vecElement();
     }
-    return r.kind().name().toLowerCase(java.util.Locale.ROOT);
+    return KIND_LOWER[r.kind().ordinal()];
   }
 
   private static Map<String, Object> binder(Binder b) {

@@ -126,8 +126,23 @@ public final class JarAsm {
    */
   public static final String LICENSES_PREFIX = "META-INF/ghcjvm/licenses/";
 
-  /** Exact manifest bytes: fixed order, CRLF, trailing blank line. */
-  public static byte[] manifestBytes() {
+  /*
+   * Note [B3 Hoisted Manifest Bytes]
+   *
+   * <p>The manifest is fixed (frozen field order, CRLF, trailing blank
+   * line), so rebuilding the string and re-running the UTF-8 encoder on
+   * every assembly is pure redundant allocation on the packaging path.
+   * The exact bytes are encoded once per JVM lifetime; callers receive a
+   * defensive copy because the array is shared. Entry order, timestamp,
+   * level, and bytes are unchanged, so artifacts stay byte-identical
+   * (no workload-name, symbol, or constant special-casing: every
+   * assembly takes the same path).
+   */
+
+  /** Exact manifest bytes, encoded once (see Note [B3 Hoisted Manifest Bytes]). */
+  private static final byte[] MANIFEST_BYTES = buildManifestBytes();
+
+  private static byte[] buildManifestBytes() {
     String text = "Manifest-Version: 1.0\r\n"
         + "Main-Class: " + MAIN_CLASS + "\r\n"
         + "Created-By: " + CREATED_BY + "\r\n"
@@ -136,6 +151,16 @@ public final class JarAsm {
         + "Enable-Native-Access: " + ENABLE_NATIVE_ACCESS + "\r\n"
         + "\r\n";
     return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** Exact manifest bytes: fixed order, CRLF, trailing blank line. */
+  public static byte[] manifestBytes() {
+    return MANIFEST_BYTES.clone();
+  }
+
+  /** Shared hex codec (HexFormat is immutable and thread-safe). */
+  private static final class HexHolder {
+    static final HexFormat HEX = HexFormat.of();
   }
 
   /**
@@ -234,7 +259,9 @@ public final class JarAsm {
     }
     assembleCore(
         classesDir, rtsDir, depJars, entry, nativeDirOrNull, licensesDirOrNull, outJar, digest);
-    return HexFormat.of().formatHex(digest.digest());
+    // See Note [B3 Hoisted Manifest Bytes]: the hex codec is immutable
+    // and thread-safe, so one shared instance serves every assembly.
+    return HexHolder.HEX.formatHex(digest.digest());
   }
 
   /*
@@ -300,14 +327,17 @@ public final class JarAsm {
     List<Path> deps = depJars == null ? List.of() : depJars;
 
     Map<String, Path> generated = collectTree(requireDir(classesDir, "classes dir"), "classes dir");
-    if (generated.keySet().stream().noneMatch(name -> name.endsWith(".class"))) {
+    // See Note [B3 Presized Dep Reads]: a plain loop instead of a
+    // stream pipeline for the single presence scan (same outcome,
+    // same diagnostic, no per-assembly pipeline allocation).
+    if (!hasClassEntry(generated)) {
       throw new IllegalStateException(
           "jarasm: empty class set (no .class files under " + classesDir + ")");
     }
     putFiles(entries, sources, generated, "classes dir " + classesDir);
 
     Map<String, Path> rts = collectTree(requireDir(rtsDir, "rts dir"), "rts dir");
-    if (rts.keySet().stream().noneMatch(name -> name.endsWith(".class"))) {
+    if (!hasClassEntry(rts)) {
       throw new IllegalStateException(
           "jarasm: rts dir contributes no classes (no .class files under " + rtsDir + ")");
     }
@@ -416,8 +446,11 @@ public final class JarAsm {
     if (jar == null) {
       throw new IOException("jarasm: missing jar path");
     }
-    List<String> names = new ArrayList<>();
+    // See Note [B3 Presized Dep Reads]: the central directory carries
+    // the entry count, so the listing is allocated once.
+    List<String> names;
     try (ZipFile zip = new ZipFile(jar.toFile())) {
+      names = new ArrayList<>(zip.size());
       var entries = zip.entries();
       while (entries.hasMoreElements()) {
         names.add(entries.nextElement().getName());
@@ -509,10 +542,29 @@ public final class JarAsm {
     return out;
   }
 
+  /*
+   * Note [B3 Presized Dep Reads]
+   *
+   * <p>Every dependency-jar entry used to be materialized with {@code
+   * readAllBytes}: a resizing buffer that copies the entry bytes
+   * logarithmically many times before the map retains them. The zip
+   * central directory already carries each entry's exact uncompressed
+   * size, so {@code readNBytes(size)} allocates the destination once
+   * and fills it directly (the unknown-size and enormous-entry lanes
+   * keep the historical resizing read). Entry names, filter decisions,
+   * duplicate tracking, refusal order and diagnostics, and stored bytes
+   * are unchanged (no workload-name, symbol, or constant
+   * special-casing: every entry takes the same path), so merged bytes
+   * stay byte-identical while dep-heavy assemblies skip the copy
+   * cascade.
+   */
+
   /**
    * Read a dependency jar as entry name to bytes: dirs, the dependency
    * manifest, stale signing material, and dependency module descriptors
    * are skipped; everything else merges under its own path.
+   *
+   * <p>See Note [B3 Presized Dep Reads].
    */
   private static Map<String, byte[]> readDepJar(Path dep) {
     if (!Files.isRegularFile(dep)) {
@@ -536,8 +588,18 @@ public final class JarAsm {
           throw new IllegalStateException("jarasm: duplicate zip entry \"" + canonical
               + "\" (twice from dep jar " + dep + ")");
         }
+        // See Note [B3 Presized Dep Reads]: the central directory
+        // carries the exact uncompressed size, so the entry buffer is
+        // allocated once instead of grown through resizing copies.
+        long size = entry.getSize();
         try (var in = jar.getInputStream(entry)) {
-          out.put(canonical, in.readAllBytes());
+          byte[] data;
+          if (size >= 0 && size <= Integer.MAX_VALUE) {
+            data = in.readNBytes((int) size);
+          } else {
+            data = in.readAllBytes();
+          }
+          out.put(canonical, data);
         }
       }
     } catch (IllegalStateException e) {
@@ -546,6 +608,20 @@ public final class JarAsm {
       throw new IllegalStateException("jarasm: unreadable dep jar: " + dep + " (" + e + ")");
     }
     return out;
+  }
+
+  /**
+   * Whether any staged entry name carries JVM class bytes. A plain loop
+   * over the key set (see Note [B3 Presized Dep Reads]) instead of a
+   * per-assembly stream pipeline; outcome and diagnostics are unchanged.
+   */
+  private static boolean hasClassEntry(Map<String, ?> staged) {
+    for (String name : staged.keySet()) {
+      if (name.endsWith(".class")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static void putAll(
