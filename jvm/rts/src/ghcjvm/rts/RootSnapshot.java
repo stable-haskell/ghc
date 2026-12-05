@@ -447,10 +447,19 @@ public final class RootSnapshot {
       return this;
     }
 
+    /**
+     * B3 cold arm of {@link #maxSlots}: the negative-bound refusal (see Note
+     * [B3 Cold-Path Outlining for C2/Graal] in {@link Apply}). Never returns
+     * normally; the message is byte-identical to the inline throw it replaces.
+     */
+    private static Builder rejectMaxSlots(int max) {
+      throw new IllegalArgumentException("maxSlots " + max);
+    }
+
     /** Override the copied-slot bound (default {@link #DEFAULT_MAX_SLOTS}). */
     public Builder maxSlots(int max) {
       if (max < 0) {
-        throw new IllegalArgumentException("maxSlots " + max);
+        return rejectMaxSlots(max);
       }
       maxSlots = max;
       return this;

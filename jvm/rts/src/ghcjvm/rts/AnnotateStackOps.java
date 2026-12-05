@@ -45,6 +45,16 @@ public final class AnnotateStackOps {
     return f.popR(); // annotation
   }
 
+  /**
+   * B3 cold arm of {@link #withAnnotation(Fiber, Object, int, int, Body)}: the
+   * push-failed refusal (see Note [B3 Cold-Path Outlining for C2/Graal] in
+   * {@link Apply}). Never returns normally; the message is byte-identical to
+   * the inline throw it replaces.
+   */
+  private static IllegalStateException pushFailed(Fiber f) {
+    return new IllegalStateException("annotateStack# push failed: " + f.faultMessage());
+  }
+
   /** A Java-side body bracketed by an annotation frame. */
   @FunctionalInterface
   public interface Body<T> {
@@ -72,7 +82,7 @@ public final class AnnotateStackOps {
   public static <T> T withAnnotation(Fiber f, Object annotation, int words, int refs, Body<T> body)
       throws Exception {
     if (!push(f, annotation, words, refs)) {
-      throw new IllegalStateException("annotateStack# push failed: " + f.faultMessage());
+      throw pushFailed(f);
     }
     try {
       return body.run();

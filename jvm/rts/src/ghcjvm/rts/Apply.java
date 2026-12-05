@@ -1146,7 +1146,7 @@ public final class Apply {
    */
   static Object papExtendRR(Pap pap, Object a0, Object a1) {
     if (pap.arityLeft < 2) {
-      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+      rejectOversaturated(pap.arityLeft);
     }
     // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
@@ -1165,7 +1165,7 @@ public final class Apply {
   /** W20-6 combined reference+word extension; see {@link #papExtendRR}. */
   static Object papExtendRW(Pap pap, Object a0, long a1) {
     if (pap.arityLeft < 2) {
-      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+      rejectOversaturated(pap.arityLeft);
     }
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     // W10-2: canonical reps ([REF, INT] in application order), zero byte[]
@@ -1184,7 +1184,7 @@ public final class Apply {
   /** W20-6 combined word+reference extension; see {@link #papExtendRR}. */
   static Object papExtendWR(Pap pap, long a0, Object a1) {
     if (pap.arityLeft < 2) {
-      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+      rejectOversaturated(pap.arityLeft);
     }
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     // W10-2: canonical reps ([INT, REF] in application order), zero byte[]
@@ -1203,7 +1203,7 @@ public final class Apply {
   /** W20-6 combined two-word extension; see {@link #papExtendRR}. */
   static Object papExtendWW(Pap pap, long a0, long a1) {
     if (pap.arityLeft < 2) {
-      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+      rejectOversaturated(pap.arityLeft);
     }
     // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
@@ -1217,6 +1217,15 @@ public final class Apply {
     }
     return Pap.adopt(infoOf(pap), pap.fun, words, refs,
         Pap.concatReps(argRepsOf(pap), 0b00, 2), pap.arityLeft - 2);
+  }
+
+  /**
+   * B3 cold arm of the four {@code papExtend*} guards above: the oversaturation
+   * refusal (see Note [B3 Cold-Path Outlining for C2/Graal]). Never returns
+   * normally; the message is byte-identical to the inline throw it replaces.
+   */
+  private static void rejectOversaturated(int arityLeft) {
+    throw new IllegalStateException("Pap extension oversaturates: arityLeft " + arityLeft);
   }
 
   /**
@@ -2353,20 +2362,46 @@ public final class Apply {
     return forced;
   }
 
+  /**
+   * B3 cold arm of {@link #asPap}: the formal-0 function fault (see Note [B3
+   * Cold-Path Outlining for C2/Graal]). Never returns non-null; the message is
+   * byte-identical to the inline fault it replaces.
+   */
+  private static Pap faultFormalZero(Fiber f, String name) {
+    f.fault("apply of lane argument to formal-0 function (entered, never a value): " + name);
+    return null;
+  }
+
+  /**
+   * B3 cold arm of {@link #asPap}: the non-function fault (see Note [B3
+   * Cold-Path Outlining for C2/Graal]). Never returns non-null; the message is
+   * byte-identical to the inline fault it replaces.
+   */
+  private static Pap faultNonFunction(Fiber f, Object target) {
+    f.fault("apply of non-function: " + (target == null ? "null" : target.getClass().getName()));
+    return null;
+  }
+
+  /**
+   * B3 cold arm of {@link #finish}: the unexpected-result fault (see Note [B3
+   * Cold-Path Outlining for C2/Graal]). Never taken on the Pap/Saturated
+   * paths; the message is byte-identical to the inline fault it replaces.
+   */
+  private static int faultUnexpectedResult(Fiber f, Object result) {
+    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
+  }
+
   private static Pap asPap(Fiber f, Object target) {
     if (target instanceof Pap pap) {
       return pap;
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
       if (info.formalArity < 1) {
-        f.fault("apply of lane argument to formal-0 function (entered, never a value): " + info.name);
-        return null;
+        return faultFormalZero(f, info.name);
       }
       return Pap.ofFunction(info);
     }
-    f.fault(
-        "apply of non-function: " + (target == null ? "null" : target.getClass().getName()));
-    return null;
+    return faultNonFunction(f, target);
   }
 
   private static int finish(Fiber f, Object result) {
@@ -2377,6 +2412,6 @@ public final class Apply {
     if (result instanceof Pap.Saturated sat) {
       return Pap.enter(f, sat);
     }
-    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
+    return faultUnexpectedResult(f, result);
   }
 }
