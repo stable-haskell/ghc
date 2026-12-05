@@ -121,20 +121,27 @@ public final class CountedArrayLoopPass implements JstgPass {
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     Ctx c = new Ctx(ctx, doc);
-    List<Item> items = new ArrayList<>();
+    // Lazy per-group lists: unchanged groups (the common case on
+    // non-matching documents) share the input list instead of paying one
+    // ArrayList plus one defensive copy per visited group. See Note
+    // [Counted-array hot-path allocation].
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        for (Bind b : g.binds()) {
-          binds.add(rewriteBind(c, b));
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteBind(c, src.get(i));
+          if (nb != src.get(i)) {
+            if (binds == null) {
+              binds = new ArrayList<>(src);
+            }
+            binds.set(i, nb);
+            changed = true;
+          }
         }
-        if (sameBinds(binds, g.binds())) {
-          items.add(item);
-        } else {
-          changed = true;
-          items.add(new BindGroup(g.rec(), List.copyOf(binds)));
-        }
+        items.add(binds == null ? item : new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
@@ -144,18 +151,6 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
-  }
-
-  private static boolean sameBinds(List<Bind> a, List<Bind> b) {
-    if (a.size() != b.size()) {
-      return false;
-    }
-    for (int i = 0; i < a.size(); i++) {
-      if (a.get(i) != b.get(i)) {
-        return false;
-      }
-    }
-    return true;
   }
 
   // ------------------------------------------------------------ pass state
@@ -450,6 +445,18 @@ public final class CountedArrayLoopPass implements JstgPass {
   }
 
   /**
+   * Every primop this pass may construct. Hoisted to a shared constant so
+   * the memoized per-document probe ({@link Ctx#lanes}) does not pay one
+   * 19-element array allocation per document. See Note [Counted-array
+   * hot-path allocation].
+   */
+  private static final String[] LANE_PROBES = {"+#", "-#", "<#", ">=#", "andI#",
+      "uncheckedIShiftRA#", "uncheckedIShiftL#", "indexWordArray#",
+      "writeWordArray#", "readWordOffAddr#", "writeWordOffAddr#", "and#",
+      "or#", "xor#", "uncheckedShiftL#", "uncheckedShiftRL#", "plusWord#",
+      "int2Word#", "word2Int#"};
+
+  /**
    * True when every constructed primop below is admitted in this profile.
    * {@code word8ToWord#}/{@code wordToWord8#} are deliberately absent: they
    * are only <em>matched</em> in scalar loop bodies (frontend -O1 emits them
@@ -457,11 +464,7 @@ public final class CountedArrayLoopPass implements JstgPass {
    * packing and byte-sum lanes use {@code int2Word#}/{@code word2Int#}.
    */
   private static boolean lanesAvailable() {
-    for (String p : new String[] {"+#", "-#", "<#", ">=#", "andI#",
-        "uncheckedIShiftRA#", "uncheckedIShiftL#", "indexWordArray#",
-        "writeWordArray#", "readWordOffAddr#", "writeWordOffAddr#", "and#",
-        "or#", "xor#", "uncheckedShiftL#", "uncheckedShiftRL#", "plusWord#",
-        "int2Word#", "word2Int#"}) {
+    for (String p : LANE_PROBES) {
       if (!Primops.supported(p)) {
         return false;
       }
@@ -470,6 +473,118 @@ public final class CountedArrayLoopPass implements JstgPass {
   }
 
   // ------------------------------------------------------------ loop head
+
+  /*
+   * Note [Counted-array hot-path allocation]
+   * ----------------------------------------
+   * Every single-binding {@code rec} let in the document is a counted-loop
+   * candidate, but real loops are rare, so the head matcher must not
+   * allocate on the fail-fast path:
+   *
+   * <ul>
+   *   <li>The per-group rewrite lists are lazy: unchanged groups share the
+   *       input list instead of paying one {@code ArrayList} plus one
+   *       defensive copy per visited group.</li>
+   *   <li>The 19-probe lane gate ({@link #LANE_PROBES}) is a shared
+   *       constant, not a per-document array.</li>
+   *   <li>The unboxing peel below runs only behind the
+   *       {@link #isPeelCandidate} shape precheck and lives in the outlined
+   *       {@link #coldPeelLoopUnboxes} cold method, so the hot head matcher
+   *       stays well under the C2 325-byte inline budget. The peel never
+   *       copies the whole-document key sets: loop-locality is tested
+   *       directly against the formals and head binders
+   *       ({@link #coldIsLocalKey}), and outer visibility against the
+   *       document sets plus the (small) loop capture list
+   *       ({@link #coldIsOuterRef}).</li>
+   *   <li>Binder-frequency gates use capped single-key counts
+   *       ({@link #countKeyBound}) and first-repeat detection
+   *       ({@link #hasDuplicateBinds}) instead of full boxed histograms,
+   *       exiting on the second hit.</li>
+   * </ul>
+   *
+   * <p>All gates still fail closed on exactly the same shapes: the refactor
+   * only removes allocations and redundant walks, never a check.
+   */
+
+  /** Peeled unboxing prefix shared by the plain and affine head paths. */
+  private record Peel(Expr bodyArm, List<CaseE> unboxes, Set<String> keys) {}
+
+  /**
+   * Cheap shape precheck for the loop-invariant unboxing peel: the body arm
+   * opens with a single-alt data case over a bare application. Only then
+   * does the caller enter the allocating {@link #coldPeelLoopUnboxes}.
+   */
+  private static boolean isPeelCandidate(Expr bodyArm) {
+    return bodyArm instanceof CaseE uc && "alg".equals(uc.altType().t())
+        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
+        && uc.scrut() instanceof App ua && ua.args().isEmpty();
+  }
+
+  /** True when {@code sk} is loop-local: a head binder or a loop formal. */
+  private static boolean coldIsLocalKey(List<Binder> args, String loopKey,
+      String keyA, String keyB, String keyC, String sk) {
+    if (sk.equals(loopKey) || sk.equals(keyA)) {
+      return true;
+    }
+    if ((keyB != null && sk.equals(keyB)) || (keyC != null && sk.equals(keyC))) {
+      return true;
+    }
+    return isLoopArgKey(args, sk);
+  }
+
+  /**
+   * True when {@code sk} resolves outside the loop: a document-level name,
+   * an external, the loop capture list, or an already-peeled key.
+   */
+  private static boolean coldIsOuterRef(Ctx c, Closure loop, Set<String> peeledKeys, String sk) {
+    if (c.topKeys.contains(sk) || c.extKeys.contains(sk) || peeledKeys.contains(sk)) {
+      return true;
+    }
+    for (Ident f : loop.free()) {
+      if (f.key().equals(sk)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Outlined cold peel of loop-invariant single-constructor unboxing cases
+   * at the top of a counted-loop body arm. Plain loops pass the exit binder
+   * as {@code keyA} with null {@code keyB}/{@code keyC}; affine loops pass
+   * both exit binders plus the derived index key. Returns the narrowed body
+   * arm with the peeled prefix (possibly empty).
+   */
+  private static Peel coldPeelLoopUnboxes(Ctx c, Closure loop, List<Binder> args,
+      String loopKey, String keyA, String keyB, String keyC, Expr bodyArm) {
+    List<CaseE> peeledUnboxes = new ArrayList<>();
+    Set<String> peeledKeys = new HashSet<>();
+    while (isPeelCandidate(bodyArm)) {
+      CaseE uc = (CaseE) bodyArm;
+      String sk = ((App) uc.scrut()).fun().key();
+      if (coldIsLocalKey(args, loopKey, keyA, keyB, keyC, sk)
+          || !coldIsOuterRef(c, loop, peeledKeys, sk)) {
+        break;
+      }
+      boolean conflict = coldIsLocalKey(args, loopKey, keyA, keyB, keyC,
+          uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        if (coldIsLocalKey(args, loopKey, keyA, keyB, keyC, ub.id().key())) {
+          conflict = true;
+        }
+      }
+      if (conflict) {
+        break;
+      }
+      peeledUnboxes.add(uc);
+      peeledKeys.add(uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        peeledKeys.add(ub.id().key());
+      }
+      bodyArm = uc.alts().get(0).rhs();
+    }
+    return new Peel(bodyArm, peeledUnboxes, peeledKeys);
+  }
 
   /**
    * Note [Affine counted index]
@@ -841,44 +956,17 @@ public final class CountedArrayLoopPass implements JstgPass {
     // Peel loop-invariant single-constructor unboxing cases at the top of the
     // body arm (e.g. `case src of { Ptr addr -> case seed of { I# y -> ... } }`)
     // so `addr` and `y` unbox once on entry to the fast/scalar body arm while
-    // remaining unforced when idx >= len.
-    Set<String> outerScope = new HashSet<>();
-    outerScope.addAll(c.topKeys);
-    outerScope.addAll(c.extKeys);
-    for (Ident f : loop.free()) {
-      outerScope.add(f.key());
-    }
-    Set<String> argSet = new HashSet<>();
-    argSet.add(loopKey);
-    argSet.add(exit.binder().id().key());
-    for (Binder a : args) {
-      argSet.add(a.id().key());
-    }
-    List<CaseE> peeledUnboxes = new ArrayList<>();
-    Set<String> peeledKeys = new HashSet<>();
-    while (bodyArm instanceof CaseE uc && "alg".equals(uc.altType().t())
-        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
-        && uc.scrut() instanceof App ua && ua.args().isEmpty()) {
-      String sk = ua.fun().key();
-      if (argSet.contains(sk)
-          || (!outerScope.contains(sk) && !peeledKeys.contains(sk))) {
-        break;
-      }
-      boolean conflict = argSet.contains(uc.binder().id().key());
-      for (Binder ub : uc.alts().get(0).binders()) {
-        if (argSet.contains(ub.id().key())) {
-          conflict = true;
-        }
-      }
-      if (conflict) {
-        break;
-      }
-      peeledUnboxes.add(uc);
-      peeledKeys.add(uc.binder().id().key());
-      for (Binder ub : uc.alts().get(0).binders()) {
-        peeledKeys.add(ub.id().key());
-      }
-      bodyArm = uc.alts().get(0).rhs();
+    // remaining unforced when idx >= len. The peel is outlined cold behind
+    // its shape precheck (see Note [Counted-array hot-path allocation]); the
+    // empty-prefix case shares immutable empties instead of copying.
+    List<CaseE> peeledUnboxes = List.of();
+    Set<String> peeledKeys = Set.of();
+    if (isPeelCandidate(bodyArm)) {
+      Peel peel = coldPeelLoopUnboxes(c, loop, args, loopKey,
+          exit.binder().id().key(), null, null, bodyArm);
+      bodyArm = peel.bodyArm();
+      peeledUnboxes = peel.unboxes();
+      peeledKeys = peel.keys();
     }
     Set<String> loopBinders = new HashSet<>();
     loopBinders.add(loopKey);
@@ -1052,46 +1140,17 @@ public final class CountedArrayLoopPass implements JstgPass {
         || baseKey.equals(exitBinderKey2))) {
       return null;
     }
-    // Peel loop-invariant unboxing cases exactly as the plain path does.
-    Set<String> outerScope = new HashSet<>();
-    outerScope.addAll(c.topKeys);
-    outerScope.addAll(c.extKeys);
-    for (Ident f : loop.free()) {
-      outerScope.add(f.key());
-    }
-    Set<String> argSet = new HashSet<>();
-    argSet.add(loopKey);
-    argSet.add(exitBinderKey);
-    argSet.add(exitBinderKey2);
-    argSet.add(derivedKey);
-    for (Binder a : args) {
-      argSet.add(a.id().key());
-    }
-    List<CaseE> peeledUnboxes = new ArrayList<>();
-    Set<String> peeledKeys = new HashSet<>();
-    while (bodyArm instanceof CaseE uc && "alg".equals(uc.altType().t())
-        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
-        && uc.scrut() instanceof App ua && ua.args().isEmpty()) {
-      String sk = ua.fun().key();
-      if (argSet.contains(sk)
-          || (!outerScope.contains(sk) && !peeledKeys.contains(sk))) {
-        break;
-      }
-      boolean conflict = argSet.contains(uc.binder().id().key());
-      for (Binder ub : uc.alts().get(0).binders()) {
-        if (argSet.contains(ub.id().key())) {
-          conflict = true;
-        }
-      }
-      if (conflict) {
-        break;
-      }
-      peeledUnboxes.add(uc);
-      peeledKeys.add(uc.binder().id().key());
-      for (Binder ub : uc.alts().get(0).binders()) {
-        peeledKeys.add(ub.id().key());
-      }
-      bodyArm = uc.alts().get(0).rhs();
+    // Peel loop-invariant unboxing cases exactly as the plain path does
+    // (outlined cold behind the shape precheck; see Note [Counted-array
+    // hot-path allocation]).
+    List<CaseE> peeledUnboxes = List.of();
+    Set<String> peeledKeys = Set.of();
+    if (isPeelCandidate(bodyArm)) {
+      Peel peel = coldPeelLoopUnboxes(c, loop, args, loopKey, exitBinderKey,
+          exitBinderKey2, derivedKey, bodyArm);
+      bodyArm = peel.bodyArm();
+      peeledUnboxes = peel.unboxes();
+      peeledKeys = peel.keys();
     }
     Set<String> loopBinders = new HashSet<>();
     loopBinders.add(loopKey);
@@ -2292,10 +2351,11 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (joinKey == null) {
       return matchInlineFillBody(c, loop, h);
     }
-    Map<String, Integer> boundCounts = new HashMap<>();
-    countBoundKeys(h.bodyArm(), boundCounts);
-    if (boundCounts.getOrDefault(joinKey, 0) != 1
-        || boundCounts.getOrDefault(h.loopKey(), 0) != 0) {
+    // Capped single-key counts instead of a full boxed histogram: the gates
+    // only distinguish 0/1/2+ bindings, so the walk exits on the second hit.
+    // See Note [Counted-array hot-path allocation].
+    if (countKeyBound(h.bodyArm(), joinKey, 2) != 1
+        || countKeyBound(h.bodyArm(), h.loopKey(), 1) != 0) {
       return null;
     }
     Bind joinBind = findBind(h.bodyArm(), joinKey);
@@ -2681,35 +2741,66 @@ public final class CountedArrayLoopPass implements JstgPass {
 
   /** True when {@code key} is bound more than once inside {@code e}. */
   private static boolean rebound(Expr e, String key) {
-    Map<String, Integer> counts = new HashMap<>();
-    countBoundKeys(e, counts);
-    return counts.getOrDefault(key, 0) > 1;
+    return countKeyBound(e, key, 2) > 1;
   }
 
-  private static void countBoundKeys(Expr e, Map<String, Integer> out) {
+  /**
+   * Count bindings of {@code key} under {@code e}, saturating at
+   * {@code cap}: the walk exits as soon as {@code cap} hits are seen, so
+   * frequency gates never pay a full-subtree boxed histogram for a
+   * many-binder body. Shadowing-unaware, exactly like the histogram it
+   * replaces: every binder occurrence counts. See Note [Counted-array
+   * hot-path allocation].
+   */
+  private static int countKeyBound(Expr e, String key, int cap) {
+    int[] n = {0};
+    countKeyBoundInto(e, key, cap, n);
+    return n[0];
+  }
+
+  /** Returns true once the saturated count is reached (fail-fast unwind). */
+  private static boolean countKeyBoundInto(Expr e, String key, int cap, int[] n) {
     if (e instanceof CaseE c) {
-      out.merge(c.binder().id().key(), 1, Integer::sum);
-      countBoundKeys(c.scrut(), out);
+      if (c.binder().id().key().equals(key) && ++n[0] >= cap) {
+        return true;
+      }
+      if (countKeyBoundInto(c.scrut(), key, cap, n)) {
+        return true;
+      }
       for (Alt a : c.alts()) {
         for (Binder b : a.binders()) {
-          out.merge(b.id().key(), 1, Integer::sum);
+          if (b.id().key().equals(key) && ++n[0] >= cap) {
+            return true;
+          }
         }
-        countBoundKeys(a.rhs(), out);
+        if (countKeyBoundInto(a.rhs(), key, cap, n)) {
+          return true;
+        }
       }
-    } else if (e instanceof LetE l) {
+      return false;
+    }
+    if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
-        out.merge(b.binder().id().key(), 1, Integer::sum);
+        if (b.binder().id().key().equals(key) && ++n[0] >= cap) {
+          return true;
+        }
         if (b.rhs() instanceof Closure cl) {
           for (Binder a : cl.args()) {
-            out.merge(a.id().key(), 1, Integer::sum);
+            if (a.id().key().equals(key) && ++n[0] >= cap) {
+              return true;
+            }
           }
-          countBoundKeys(cl.body(), out);
+          if (countKeyBoundInto(cl.body(), key, cap, n)) {
+            return true;
+          }
         }
       }
-      countBoundKeys(l.body(), out);
-    } else if (e instanceof TickE t) {
-      countBoundKeys(t.body(), out);
+      return countKeyBoundInto(l.body(), key, cap, n);
     }
+    if (e instanceof TickE t) {
+      return countKeyBoundInto(t.body(), key, cap, n);
+    }
+    return false;
   }
 
   private static Bind findBind(Expr e, String key) {
@@ -4709,46 +4800,61 @@ public final class CountedArrayLoopPass implements JstgPass {
     return keys;
   }
 
-  /** True when some binder key is bound more than once under {@code e}. */
+  /**
+   * True when some binder key is bound more than once under {@code e}.
+   * First-repeat detection with a single set instead of a full boxed
+   * histogram: the walk exits on the first duplicate instead of counting
+   * every binder. Shadowing-unaware, exactly like the histogram it
+   * replaces. See Note [Counted-array hot-path allocation].
+   */
   private static boolean hasDuplicateBinds(Expr e) {
-    Map<String, Integer> counts = new HashMap<>();
-    countBindKeysInto(e, counts);
-    for (int n : counts.values()) {
-      if (n > 1) {
-        return true;
-      }
-    }
-    return false;
+    Set<String> seen = new HashSet<>();
+    return hasDuplicateBindsInto(e, seen);
   }
 
-  private static void countBindKeysInto(Expr e, Map<String, Integer> out) {
+  /** Returns true on the first repeated binder key (fail-fast unwind). */
+  private static boolean hasDuplicateBindsInto(Expr e, Set<String> seen) {
     if (e instanceof CaseE c) {
-      out.merge(c.binder().id().key(), 1, Integer::sum);
-      countBindKeysInto(c.scrut(), out);
+      if (!seen.add(c.binder().id().key())) {
+        return true;
+      }
+      if (hasDuplicateBindsInto(c.scrut(), seen)) {
+        return true;
+      }
       for (Alt a : c.alts()) {
         for (Binder b : a.binders()) {
-          out.merge(b.id().key(), 1, Integer::sum);
+          if (!seen.add(b.id().key())) {
+            return true;
+          }
         }
-        countBindKeysInto(a.rhs(), out);
+        if (hasDuplicateBindsInto(a.rhs(), seen)) {
+          return true;
+        }
       }
-      return;
+      return false;
     }
     if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
-        out.merge(b.binder().id().key(), 1, Integer::sum);
+        if (!seen.add(b.binder().id().key())) {
+          return true;
+        }
         if (b.rhs() instanceof Closure cl) {
           for (Binder a : cl.args()) {
-            out.merge(a.id().key(), 1, Integer::sum);
+            if (!seen.add(a.id().key())) {
+              return true;
+            }
           }
-          countBindKeysInto(cl.body(), out);
+          if (hasDuplicateBindsInto(cl.body(), seen)) {
+            return true;
+          }
         }
       }
-      countBindKeysInto(l.body(), out);
-      return;
+      return hasDuplicateBindsInto(l.body(), seen);
     }
     if (e instanceof TickE t) {
-      countBindKeysInto(t.body(), out);
+      return hasDuplicateBindsInto(t.body(), seen);
     }
+    return false;
   }
 
   /** Count binds introducing {@code key} under {@code e}. */

@@ -127,19 +127,24 @@ public final class TailLoopPass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    List<Item> items = new ArrayList<>();
+    // Lazy per-group lists (see Note [Lazy tail-loop rebuild]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(c, b);
-          binds.add(nb);
-          groupChanged |= nb != b;
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteBind(c, src.get(i));
+          if (nb != src.get(i)) {
+            if (binds == null) {
+              binds = new ArrayList<>(src);
+            }
+            binds.set(i, nb);
+            changed = true;
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
+        items.add(binds == null ? item : new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
@@ -167,38 +172,59 @@ public final class TailLoopPass implements JstgPass {
     return b;
   }
 
+  /**
+   * Note [Lazy tail-loop rebuild]
+   * -----------------------------
+   * Unchanged case and let nodes share their input alt/bind lists instead
+   * of paying one {@code ArrayList} plus one defensive copy per visited
+   * node: the copy is built only on the first changed child. The floated
+   * literal/constructor settle paths share the outlined cold narrowing
+   * ({@link #coldNarrowToTaken}) so the hot float matcher stays under the
+   * C2 inline budget. All budgets and capture gates still fail closed on
+   * exactly the same shapes.
+   */
   private static Expr rewriteExpr(OptCtx ctx, Expr e) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut());
-      List<Alt> alts = new ArrayList<>();
-      boolean altChanged = false;
-      for (Alt a : c.alts()) {
+      List<Alt> alts = null;
+      boolean altChanged = scrut != c.scrut();
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
         Expr rhs = rewriteExpr(ctx, a.rhs());
         if (rhs != a.rhs()) {
-          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           altChanged = true;
-        } else {
-          alts.add(a);
         }
       }
-      CaseE cur = (scrut != c.scrut() || altChanged)
-          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
+      CaseE cur = altChanged
+          ? new CaseE(scrut, c.binder(), c.altType(),
+              alts == null ? c.alts() : List.copyOf(alts))
           : c;
       Expr floated = floatCaseOfCase(ctx, cur);
       return floated;
     } else if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      List<Bind> binds = null;
       boolean bindChanged = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
         Bind nb = rewriteBind(ctx, b);
-        binds.add(nb);
-        bindChanged |= nb != b;
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+          bindChanged = true;
+        }
       }
       Expr body = rewriteExpr(ctx, l.body());
       if (!bindChanged && body == l.body()) {
         return l;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     } else if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body());
       if (body == t.body()) {
@@ -327,16 +353,7 @@ public final class TailLoopPass implements JstgPass {
         return sub;
       }
     }
-    if (moved.alts().size() == 1 && moved.alts().get(0) == taken) {
-      return moved;
-    }
-    CaseE single =
-        new CaseE(moved.scrut(), moved.binder(), moved.altType(), List.of(taken));
-    if (LoopBodyNormalizePass.orphansStoredFree(moved, single)) {
-      return moved;
-    }
-    ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
-    return single;
+    return coldNarrowToTaken(ctx, moved, taken, CASE_LIT_SETTLE);
   }
 
   /**
@@ -402,6 +419,17 @@ public final class TailLoopPass implements JstgPass {
         return sub;
       }
     }
+    return coldNarrowToTaken(ctx, moved, taken, CASE_CON_SETTLE);
+  }
+
+  /**
+   * Outlined cold narrowing for a settled floated arm: a taken arm that is
+   * already the whole dispatch keeps the moved case, otherwise the dispatch
+   * narrows to the single taken arm unless that would orphan a stored free
+   * (see Note [Tail loop]). Shared by both settle paths so the hot float
+   * matcher stays under the C2 inline budget.
+   */
+  private static Expr coldNarrowToTaken(OptCtx ctx, CaseE moved, Alt taken, String rule) {
     if (moved.alts().size() == 1 && moved.alts().get(0) == taken) {
       return moved;
     }
@@ -410,7 +438,7 @@ public final class TailLoopPass implements JstgPass {
     if (LoopBodyNormalizePass.orphansStoredFree(moved, single)) {
       return moved;
     }
-    ctx.recordRewrite(NAME, CASE_CON_SETTLE);
+    ctx.recordRewrite(NAME, rule);
     return single;
   }
 

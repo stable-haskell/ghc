@@ -88,19 +88,24 @@ public final class LoopBodyNormalizePass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    List<Item> items = new ArrayList<>();
+    // Lazy per-group lists (see Note [Lazy loop-body rebuild]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(c, b);
-          binds.add(nb);
-          groupChanged |= nb != b;
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteBind(c, src.get(i));
+          if (nb != src.get(i)) {
+            if (binds == null) {
+              binds = new ArrayList<>(src);
+            }
+            binds.set(i, nb);
+            changed = true;
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
+        items.add(binds == null ? item : new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
@@ -128,35 +133,56 @@ public final class LoopBodyNormalizePass implements JstgPass {
     return b;
   }
 
+  /**
+   * Note [Lazy loop-body rebuild]
+   * -----------------------------
+   * Unchanged case and let nodes share their input alt/bind lists instead
+   * of paying one {@code ArrayList} plus one defensive copy per visited
+   * node: the copy is built only on the first changed child. Tick prefixes
+   * are collected lazily (no list when the scrutinee has no ticks), and
+   * the re-wrap loop is shared cold code ({@link #coldWrapTicks}) so both
+   * float rules keep the hot matcher under the C2 inline budget. All gates
+   * still fail closed on exactly the same shapes.
+   */
   private static Expr rewriteExpr(OptCtx ctx, Expr e) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut());
-      List<Alt> alts = new ArrayList<>();
-      boolean altChanged = false;
-      for (Alt a : c.alts()) {
+      List<Alt> alts = null;
+      boolean altChanged = scrut != c.scrut();
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
         Expr rhs = rewriteExpr(ctx, a.rhs());
         if (rhs != a.rhs()) {
-          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           altChanged = true;
-        } else {
-          alts.add(a);
         }
       }
-      CaseE cur = (scrut != c.scrut() || altChanged)
-          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
+      CaseE cur = altChanged
+          ? new CaseE(scrut, c.binder(), c.altType(),
+              alts == null ? c.alts() : List.copyOf(alts))
           : c;
       return floatCaseOfLet(ctx, cur);
     } else if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      List<Bind> binds = null;
       boolean bindChanged = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
         Bind nb = rewriteBind(ctx, b);
-        binds.add(nb);
-        bindChanged |= nb != b;
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+          bindChanged = true;
+        }
       }
       Expr body = rewriteExpr(ctx, l.body());
       LetE cur = (!bindChanged && body == l.body()) ? l
-          : new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+          : new LetE(l.noEscape(), l.rec(),
+              binds == null ? l.binds() : List.copyOf(binds), body);
       return flattenLet(ctx, cur);
     } else if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body());
@@ -177,9 +203,12 @@ public final class LoopBodyNormalizePass implements JstgPass {
    * groups that are not already single binds (Reader V6.5).
    */
   private static Expr flattenLet(OptCtx ctx, LetE outer) {
-    List<String> ticks = new ArrayList<>();
+    List<String> ticks = null;
     Expr innerBody = outer.body();
     while (innerBody instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>();
+      }
       ticks.add(t.tick());
       innerBody = t.body();
     }
@@ -190,20 +219,16 @@ public final class LoopBodyNormalizePass implements JstgPass {
     if (outer.rec() || inner.rec() || outer.noEscape() || inner.noEscape()) {
       return outer;
     }
-    Set<String> outerKeys = new HashSet<>();
-    for (Bind b : outer.binds()) {
-      outerKeys.add(b.binder().id().key());
+    // Single-bind fast gate first (the wire format allows exactly one bind
+    // per non-recursive let): two single keys compare directly with no set
+    // allocation on the common path. Anything else keeps its nest.
+    if (outer.binds().size() != 1 || inner.binds().size() != 1) {
+      return outer;
     }
-    Set<String> innerKeys = new HashSet<>();
-    for (Bind b : inner.binds()) {
-      if (!innerKeys.add(b.binder().id().key())) {
-        return outer;
-      }
-    }
-    for (String key : innerKeys) {
-      if (outerKeys.contains(key)) {
-        return outer;
-      }
+    String outerKey = outer.binds().get(0).binder().id().key();
+    String innerKey = inner.binds().get(0).binder().id().key();
+    if (outerKey.equals(innerKey)) {
+      return outer;
     }
     // See Note [Loop body normalize]: merged non-recursive siblings are
     // invisible to one another, so an inner right-hand side that reads
@@ -214,7 +239,7 @@ public final class LoopBodyNormalizePass implements JstgPass {
       collectFreeRhs(b.rhs(), scope, innerRefs);
     }
     for (String key : innerRefs) {
-      if (outerKeys.contains(key)) {
+      if (outerKey.equals(key)) {
         return outer;
       }
     }
@@ -227,21 +252,29 @@ public final class LoopBodyNormalizePass implements JstgPass {
       collectStoredFree(b.rhs(), storedRefs);
     }
     for (String key : storedRefs) {
-      if (outerKeys.contains(key)) {
+      if (outerKey.equals(key)) {
         return outer;
       }
     }
-    // See Note [Loop body normalize]: the wire format (Reader V6.5)
-    // allows exactly one bind per non-recursive let, so the merged group
-    // is emitted as nested single-bind lets rather than one multi-bind
-    // group. Each input group already carries exactly one bind (a valid
-    // non-recursive input), and anything else keeps its nest.
-    if (outer.binds().size() != 1 || inner.binds().size() != 1) {
-      return outer;
-    }
+    // Both groups already carry exactly one bind each (checked above), so
+    // the merged group is emitted as nested single-bind lets rather than
+    // one multi-bind group (see Note [Loop body normalize]: Reader V6.5).
     ctx.recordRewrite(NAME, LET_FLATTEN);
     Expr out = new LetE(inner.noEscape(), false, inner.binds(), inner.body());
     out = new LetE(outer.noEscape(), false, outer.binds(), out);
+    return coldWrapTicks(ticks, out);
+  }
+
+  /**
+   * Re-wrap a floated body in its peeled tick prefix (outermost tick
+   * first). The prefix list is null when the scrutinee had no ticks, so
+   * the common path allocates nothing. Outlined cold so both float rules
+   * stay under the C2 inline budget.
+   */
+  private static Expr coldWrapTicks(List<String> ticks, Expr out) {
+    if (ticks == null) {
+      return out;
+    }
     for (int i = ticks.size() - 1; i >= 0; i--) {
       out = new TickE(ticks.get(i), out);
     }
@@ -256,9 +289,12 @@ public final class LoopBodyNormalizePass implements JstgPass {
    * the case binds or reads keeps the shape.
    */
   private static Expr floatCaseOfLet(OptCtx ctx, CaseE c) {
-    List<String> ticks = new ArrayList<>();
+    List<String> ticks = null;
     Expr scrutBody = c.scrut();
     while (scrutBody instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>();
+      }
       ticks.add(t.tick());
       scrutBody = t.body();
     }
@@ -268,6 +304,14 @@ public final class LoopBodyNormalizePass implements JstgPass {
     ctx.recordMatch(NAME, CASE_OF_LET);
     if (l.rec() || l.noEscape()) {
       return c;
+    }
+    // Single-bind fast path: one let key compares directly against the
+    // case binder, every alternative binder, and the alternative reads,
+    // with no set allocation for the key side. Multi-bind groups take
+    // the set path below; anything else keeps its shape.
+    if (l.binds().size() == 1) {
+      return floatCaseOfSingleLet(ctx, c, l, ticks,
+          l.binds().get(0).binder().id().key());
     }
     Set<String> letKeys = new HashSet<>();
     for (Bind b : l.binds()) {
@@ -304,11 +348,40 @@ public final class LoopBodyNormalizePass implements JstgPass {
       }
     }
     ctx.recordRewrite(NAME, CASE_OF_LET);
-    Expr movedScrut = l.body();
-    for (int i = ticks.size() - 1; i >= 0; i--) {
-      movedScrut = new TickE(ticks.get(i), movedScrut);
+    CaseE moved = new CaseE(coldWrapTicks(ticks, l.body()), c.binder(), c.altType(), c.alts());
+    return new LetE(l.noEscape(), false, l.binds(), moved);
+  }
+
+  /**
+   * Single-bind {@code case}-of-let float: the one let key must collide
+   * with nothing the case binds or reads (see Note [Loop body normalize]).
+   */
+  private static Expr floatCaseOfSingleLet(OptCtx ctx, CaseE c, LetE l,
+      List<String> ticks, String letKey) {
+    if (letKey.equals(c.binder().id().key())) {
+      return c;
     }
-    CaseE moved = new CaseE(movedScrut, c.binder(), c.altType(), c.alts());
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        if (letKey.equals(b.id().key())) {
+          return c;
+        }
+      }
+    }
+    Set<String> outerRefs = new HashSet<>();
+    for (Alt a : c.alts()) {
+      Set<String> bound = new HashSet<>();
+      bound.add(c.binder().id().key());
+      for (Binder b : a.binders()) {
+        bound.add(b.id().key());
+      }
+      collectFree(a.rhs(), bound, outerRefs);
+    }
+    if (outerRefs.contains(letKey)) {
+      return c;
+    }
+    ctx.recordRewrite(NAME, CASE_OF_LET);
+    CaseE moved = new CaseE(coldWrapTicks(ticks, l.body()), c.binder(), c.altType(), c.alts());
     return new LetE(l.noEscape(), false, l.binds(), moved);
   }
 

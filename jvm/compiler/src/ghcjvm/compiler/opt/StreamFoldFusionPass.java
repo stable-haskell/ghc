@@ -166,6 +166,184 @@ public final class StreamFoldFusionPass implements JstgPass {
       Ident sieveICon, Ident sieveMkSolo, Ident sieveFoundUnit,
       Ident sieveRealWorld, Ident sieveVoid, boolean sieveArmed) {}
 
+  // Note [Outlined stream-fold diagnostics]
+  //
+  // Every w28d failure diagnostic lives in an outlined cold method below
+  // (mirroring the existing packDebug/w34bDebug sinks): the hot matchers
+  // then issue a single small static call instead of inlining a
+  // System.err string-builder chain, keeping them well under the C2
+  // 325-byte inline budget. Each sink re-checks its own debug flag, so
+  // removing the eager Boolean.getBoolean probes from the hot path
+  // changes nothing when debugging is off (the default) and prints
+  // byte-identical text when it is on. All gates still fail closed on
+  // exactly the same shapes.
+  /**
+   * Capture-list membership as a plain loop: the hot take/drop matchers
+   * probe capture lists per candidate, and a Stream pipeline would pay a
+   * pipeline object plus a lambda plus boxing per probe.
+   */
+  private static boolean freeMentionsKey(List<Ident> free, String key) {
+    for (Ident f : free) {
+      if (f.key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void coldDbgEntry(Expr entry) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: matchEntryBranches null/empty entry="
+          + entry.getClass().getSimpleName());
+    }
+  }
+
+  private static void coldDbgBranchList(String listKey) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: resolveBranchProducer null listKey=" + listKey);
+    }
+  }
+
+  private static void coldDbgEscape() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: checkEscapeAndPurity false");
+    }
+  }
+
+  private static void coldDbgBuildNull() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: buildNestedFused null");
+    }
+  }
+
+  private static void coldDbgTakeNull(String cursor, int prefixes) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: matchTakeTailIterate null cursor=" + cursor
+          + " prefixes=" + prefixes);
+    }
+  }
+
+  private static void coldDbgBranchOk(int prefixes, String tail) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: branch ok prefixes=" + prefixes + " tail=" + tail);
+    }
+  }
+
+  private static void coldDbgScBind() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: sc bind missing/args");
+    }
+  }
+
+  private static void coldDbgScBody() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: sc body not case");
+    }
+  }
+
+  private static void coldDbgGuardAlts(int n) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: guard alts !=2 got " + n);
+    }
+  }
+
+  private static void coldDbgTakeFirstArg() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: take first arg not ww");
+    }
+  }
+
+  private static void coldDbgTakeSecondArg() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: take second arg not var");
+    }
+  }
+
+  private static void coldDbgDropNoCase() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: drop shape without drop case");
+    }
+  }
+
+  private static void coldDbgDropScrut() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: drop scrutinee is not the iterate binder");
+    }
+  }
+
+  private static void coldDbgDropCount() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: drop count not a bounded count");
+    }
+  }
+
+  private static void coldDbgDropSkipped() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: skipped count case does not feed the drop");
+    }
+  }
+
+  private static void coldDbgDropTakeFirst() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: drop take first arg not ww");
+    }
+  }
+
+  private static void coldDbgDropTakeSecond() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: drop take second arg not drop result");
+    }
+  }
+
+  private static void coldDbgSplitArms() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: splitUseWrapperArms null");
+    }
+  }
+
+  private static void coldDbgFusedDirect() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: fusedDirect null");
+    }
+  }
+
+  private static void coldDbgFusedWrapper() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: fusedWrapper null");
+    }
+  }
+
+  private static void coldDbgSkipLoop() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: skipLoop null");
+    }
+  }
+
+  private static void coldDbgSpliceDouble() {
+    if (Boolean.getBoolean("w28d.debug")) {
+      System.err.println("w28d: spliceDoubleFused null");
+    }
+  }
+
+  /**
+   * Outlined fused-loop residual-reference diagnostic: the four
+   * occursFree walks plus the context lookup move out of the hot
+   * builder into this cold sink.
+   */
+  private void coldDbgFusedRefs(Expr guarded, ConsumerSkeleton skel, String prefix) {
+    if (Boolean.getBoolean("w28d.debug")) {
+      boolean hasTail = PeepholeLicmPass.occursFree(guarded, skel.tailKey(), new HashSet<>());
+      boolean hasHead = PeepholeLicmPass.occursFree(guarded, skel.headKey(), new HashSet<>());
+      boolean hasAcc = PeepholeLicmPass.occursFree(guarded, skel.accKey(), new HashSet<>());
+      boolean hasGo = PeepholeLicmPass.occursFree(guarded, skel.goKey(), new HashSet<>());
+      if (hasTail || hasHead || hasAcc || hasGo) {
+        System.err.println("w28d: fused " + prefix + " still refs old tail=" + hasTail
+            + " head=" + hasHead + " acc=" + hasAcc + " go=" + hasGo
+            + " ctx=" + findRefCtx(guarded, skel.tailKey(), new HashSet<>()));
+      }
+    }
+  }
+
   @Override
   public String name() {
     return NAME;
@@ -218,22 +396,29 @@ public final class StreamFoldFusionPass implements JstgPass {
     // hoisting].
     Set<String> taken = new HashSet<>(topKeys);
     taken.addAll(exts.keySet());
-    List<Item> items = new ArrayList<>();
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying one ArrayList plus one defensive copy per visited group.
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     // See Note [Identity-stable no-op passes] in JstgOpt: keep input
     // groups (and the document) identically when nothing fired, so the
     // pipeline skips the carry/verify bookkeeping walks.
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteTopBind(ctx, b, ctors, exts, topKeys, taken, scope, doc, topClosures);
-          binds.add(nb);
-          groupChanged |= nb != b;
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteTopBind(ctx, src.get(i), ctors, exts, topKeys, taken, scope, doc,
+              topClosures);
+          if (nb != src.get(i)) {
+            if (binds == null) {
+              binds = new ArrayList<>(src);
+            }
+            binds.set(i, nb);
+            changed = true;
+          }
         }
-        changed |= groupChanged;
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(binds == null ? item : new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
@@ -480,7 +665,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     List<BranchCall> branches = matchEntryBranches(entry, consumerBind.binder().id().key());
     if (branches == null || branches.isEmpty()) {
       if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: matchEntryBranches null/empty entry=" + entry.getClass().getSimpleName());
+        coldDbgEntry(entry);
       }
       return null;
     }
@@ -490,26 +675,22 @@ public final class StreamFoldFusionPass implements JstgPass {
       BranchProd bp = resolveBranchProducer(br, scope, consumerCl, ctors, exts, chain,
           topKeys);
       if (bp == null) {
-        if (Boolean.getBoolean("w28d.debug")) {
-          System.err.println("w28d: resolveBranchProducer null listKey=" + br.listKey());
-        }
+        coldDbgBranchList(br.listKey());
         return null;
       }
       prods.add(bp);
     }
     // Soundness gates shared across branches.
     if (!checkEscapeAndPurity(branches, prods, scope, consumerCl, exts)) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: checkEscapeAndPurity false");
-      }
+      coldDbgEscape();
       return null;
     }
     // Build fused loops (direct + wrapper when dispatching on useWrapper,
     // else single fused loop).
     Expr nested = buildNestedFused(ctx, chain, consumerLet, consumerBind, consumerCl,
         branches, prods, ctors, exts, topKeys);
-    if (nested == null && Boolean.getBoolean("w28d.debug")) {
-      System.err.println("w28d: buildNestedFused null");
+    if (nested == null) {
+      coldDbgBuildNull();
     }
     return nested;
   }
@@ -652,14 +833,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     TakeIterInfo ti = matchTakeTailIterate(cursor, combined, ctors, exts, topKeys);
     if (ti == null) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: matchTakeTailIterate null cursor=" + cursor + " prefixes=" + prefixes.size());
-      }
+      coldDbgTakeNull(cursor, prefixes.size());
       return null;
     }
-    if (Boolean.getBoolean("w28d.debug")) {
-      System.err.println("w28d: branch ok prefixes=" + prefixes.size() + " tail=" + cursor);
-    }
+    coldDbgBranchOk(prefixes.size(), cursor);
     return new BranchProd(List.copyOf(prefixes), cursor, ti);
   }
 
@@ -714,12 +891,9 @@ public final class StreamFoldFusionPass implements JstgPass {
   private TakeIterInfo matchTailPeel(String scKey, Map<String, Bind> scope,
       Map<String, Constructor> ctors,
       Map<String, ghcjvm.compiler.Jstg.External> exts) {
-    boolean dbg = Boolean.getBoolean("w28d.debug");
     Bind sc = scope.get(scKey);
     if (sc == null || !(sc.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
-      if (dbg) {
-        System.err.println("w28d: sc bind missing/args");
-      }
+      coldDbgScBind();
       return null;
     }
     // Cost-center ticks are semantically transparent: see through them so
@@ -732,15 +906,11 @@ public final class StreamFoldFusionPass implements JstgPass {
       body = tickBody.body();
     }
     if (!(body instanceof CaseE guard)) {
-      if (dbg) {
-        System.err.println("w28d: sc body not case");
-      }
+      coldDbgScBody();
       return null;
     }
     if (guard.alts().size() != 2) {
-      if (dbg) {
-        System.err.println("w28d: guard alts !=2 got " + guard.alts().size());
-      }
+      coldDbgGuardAlts(guard.alts().size());
       return null;
     }
     Alt falseAlt = null;
@@ -856,15 +1026,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (!(takeApp.args().get(0) instanceof VarArg wv)
         || !wv.id().key().equals(wwKey)) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: take first arg not ww");
-      }
+      coldDbgTakeFirstArg();
       return null;
     }
     if (!(takeApp.args().get(1) instanceof VarArg)) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: take second arg not var");
-      }
+      coldDbgTakeSecondArg();
       return null;
     }
     // f must be known (top-level or in scope); x0 must resolve (seedBox let).
@@ -899,7 +1065,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       // matcher level with a wider chain scope may still resolve it.
       Bind scBind = scope.get(scKey);
       if (scBind != null && scBind.rhs() instanceof Closure scCl
-          && scCl.free().stream().anyMatch(f -> f.key().equals(x0Key))) {
+          && freeMentionsKey(scCl.free(), x0Key)) {
         return null;
       }
       // Fallback: x0 itself is the outer seed (synthetic direct).
@@ -925,7 +1091,6 @@ public final class StreamFoldFusionPass implements JstgPass {
   private TakeIterInfo matchTakeDropIterate(String scKey, Map<String, Bind> scope,
       Map<String, Constructor> ctors,
       Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys) {
-    boolean dbg = Boolean.getBoolean("w28d.debug");
     Bind sc = scope.get(scKey);
     if (sc == null || !(sc.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
       return null;
@@ -1042,9 +1207,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       dropExpr = l.body();
     }
     if (!(dropExpr instanceof CaseE dropCase)) {
-      if (dbg) {
-        System.err.println("w28d: drop shape without drop case");
-      }
+      coldDbgDropNoCase();
       return null;
     }
     if (!(dropCase.scrut() instanceof App dapp) || !isDropFun(dapp.fun(), exts)) {
@@ -1055,28 +1218,19 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (!(dapp.args().get(1) instanceof VarArg sv)
         || !sv.id().key().equals(d1Key)) {
-      if (dbg) {
-        System.err.println("w28d: drop scrutinee is not the iterate binder");
-      }
+      coldDbgDropScrut();
       return null;
     }
     // The lifted count source must dominate the fused entry: a chain or
     // branch bind (nested around the entry), a free of the sc thunk
     // (dominating sc's binding site, hence the entry in the same body),
     // or a top-level key. Ident keys are canonical, so same-key rebinding
-    // by an intervening binder cannot occur in valid documents.
-    Set<String> entryKeys = new HashSet<>(scope.keySet());
-    for (Ident f : cl.free()) {
-      entryKeys.add(f.key());
-    }
-    if (topKeys != null) {
-      entryKeys.addAll(topKeys);
-    }
-    DropInfo di = matchDropCount(dapp.args().get(0), wwKey, cl.body(), scope, entryKeys);
+    // by an intervening binder cannot occur in valid documents. The
+    // membership test runs directly against the three sources instead of
+    // copying them into one set per drop candidate.
+    DropInfo di = matchDropCount(dapp.args().get(0), wwKey, cl.body(), scope, cl, topKeys);
     if (di == null) {
-      if (dbg) {
-        System.err.println("w28d: drop count not a bounded count");
-      }
+      coldDbgDropCount();
       return null;
     }
     if (kVarKey != null
@@ -1084,9 +1238,7 @@ public final class StreamFoldFusionPass implements JstgPass {
             || di.liftedKey() == null || !kLiftedKey.equals(di.liftedKey()))) {
       // A skipped count-case must feed the drop it guards; otherwise the
       // lifted count's forcing would be lost with the dead sc.
-      if (dbg) {
-        System.err.println("w28d: skipped count case does not feed the drop");
-      }
+      coldDbgDropSkipped();
       return null;
     }
     if (dropCase.alts().size() != 1) {
@@ -1106,16 +1258,12 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (!(takeApp.args().get(0) instanceof VarArg wv)
         || !wv.id().key().equals(wwKey)) {
-      if (dbg) {
-        System.err.println("w28d: drop take first arg not ww");
-      }
+      coldDbgDropTakeFirst();
       return null;
     }
     if (!(takeApp.args().get(1) instanceof VarArg tv)
         || !tv.id().key().equals(d2Key)) {
-      if (dbg) {
-        System.err.println("w28d: drop take second arg not drop result");
-      }
+      coldDbgDropTakeSecond();
       return null;
     }
     String outerSeedKey = null;
@@ -1141,7 +1289,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       // must resolve through a visible seed box, never by assuming x0 is I#.
       Bind scBind = scope.get(scKey);
       if (scBind != null && scBind.rhs() instanceof Closure scCl
-          && scCl.free().stream().anyMatch(f -> f.key().equals(x0Key))) {
+          && freeMentionsKey(scCl.free(), x0Key)) {
         return null;
       }
       outerSeedKey = x0Key;
@@ -1149,6 +1297,24 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     return new TakeIterInfo(countKey, wwKey, x0Key, fKey, scKey, outerSeedKey,
         countId, seedBoxId, nextWordId, outerSeedId, di);
+  }
+
+  /**
+   * True when {@code key} dominates the fused entry: a chain or branch
+   * bind, a free of the sc thunk, or a top-level key. Direct membership
+   * tests replace the old three-way set copy per drop candidate.
+   */
+  private static boolean entryDominates(Map<String, Bind> scope, Closure scCl,
+      Set<String> topKeys, String key) {
+    if (scope.containsKey(key)) {
+      return true;
+    }
+    for (Ident f : scCl.free()) {
+      if (f.key().equals(key)) {
+        return true;
+      }
+    }
+    return topKeys != null && topKeys.contains(key);
   }
 
   /**
@@ -1160,7 +1326,7 @@ public final class StreamFoldFusionPass implements JstgPass {
    * on an entry-dominating lifted count, floated to the take-guarded entry.
    */
   private DropInfo matchDropCount(Arg darg, String wwKey, Expr scBody,
-      Map<String, Bind> scope, Set<String> entryKeys) {
+      Map<String, Bind> scope, Closure scCl, Set<String> topKeys) {
     if (darg instanceof LitArg la && la.lit() != null && "int".equals(la.lit().type())
         && la.lit().value() != null) {
       try {
@@ -1178,7 +1344,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         return DropInfo.directVar(key, vv.id());
       }
       LiftedSource src = findLiftedCaseSource(scBody, key);
-      if (src != null && entryKeys.contains(src.liftedKey())) {
+      if (src != null && entryDominates(scope, scCl, topKeys, src.liftedKey())) {
         return DropInfo.floatedVar(key, vv.id(), src.liftedKey(), src.liftedId());
       }
       return null;
@@ -1537,17 +1703,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     SplitArms split = splitUseWrapperArms(skel);
     if (split == null) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: splitUseWrapperArms null");
-      }
+      coldDbgSplitArms();
       return null;
     }
     Bind fusedDirect = buildSplitFusedLoop(skel, split.directArm(), true, consumerBind,
         consumerCl, first, prods.get(0), stateRep, taken, ctors, "sfd", topKeys, exts);
     if (fusedDirect == null) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: fusedDirect null");
-      }
+      coldDbgFusedDirect();
       return null;
     }
     // Reserve fusedDirect keys before building wrapper.
@@ -1556,9 +1718,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Bind fusedWrapper = buildSplitFusedLoop(skel, split.wrapperArm(), false, consumerBind,
         consumerCl, first, prods.get(0), stateRep, taken, ctors, "sfw", topKeys, exts);
     if (fusedWrapper == null) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: fusedWrapper null");
-      }
+      coldDbgFusedWrapper();
       return null;
     }
     // See Note [Drop over iterate]: one shared skip loop advances the
@@ -1568,9 +1728,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (first.drop() != null) {
       skipLoop = buildDropSkipLoop(taken, ctors);
       if (skipLoop == null) {
-        if (Boolean.getBoolean("w28d.debug")) {
-          System.err.println("w28d: skipLoop null");
-        }
+        coldDbgSkipLoop();
         return null;
       }
       taken.add(skipLoop.binder().id().key());
@@ -1579,9 +1737,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr spliced = spliceDoubleFused(chain, consumerLet, fusedDirect, fusedWrapper,
         skipLoop, branches, prods, skel, split, ctors, taken);
     if (spliced == null) {
-      if (Boolean.getBoolean("w28d.debug")) {
-        System.err.println("w28d: spliceDoubleFused null");
-      }
+      coldDbgSpliceDouble();
       return null;
     }
     ctx.recordRewrite(NAME, first.drop() != null ? "nested-drop-iterate" : "nested-take-iterate");
@@ -1853,15 +2009,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     // join dispatch costs per iteration. Fail-soft per join: un-inlinable
     // joins stay (correct, just not $pureRec-admissible).
     guarded = inlineFusedJoins(guarded);
-    if (Boolean.getBoolean("w28d.debug")) {
-      boolean hasTail = PeepholeLicmPass.occursFree(guarded, skel.tailKey(), new HashSet<>());
-      boolean hasHead = PeepholeLicmPass.occursFree(guarded, skel.headKey(), new HashSet<>());
-      boolean hasAcc = PeepholeLicmPass.occursFree(guarded, skel.accKey(), new HashSet<>());
-      boolean hasGo = PeepholeLicmPass.occursFree(guarded, skel.goKey(), new HashSet<>());
-      if (hasTail || hasHead || hasAcc || hasGo) {
-        System.err.println("w28d: fused " + prefix + " still refs old tail=" + hasTail + " head=" + hasHead + " acc=" + hasAcc + " go=" + hasGo + " ctx=" + findRefCtx(guarded, skel.tailKey(), new HashSet<>()));
-      }
-    }
+    coldDbgFusedRefs(guarded, skel, prefix);
     // Free for lifting: exactly [self]. The fused body references only its
     // own args, itself, and top-level bindings (wrapPop/wrapClz/wrapCtz/
     // wrapSwap, constructors), which never belong in free; join-point
@@ -3022,7 +3170,7 @@ public final class StreamFoldFusionPass implements JstgPass {
           for (Ident f : cc.free()) {
             if (!oldKeys.contains(f.key())
                 && PeepholeLicmPass.occursFree(body, f.key(), new HashSet<>())
-                && newFree.stream().noneMatch(x -> x.key().equals(f.key()))) {
+                && !freeMentionsKey(newFree, f.key())) {
               newFree.add(f);
             }
           }

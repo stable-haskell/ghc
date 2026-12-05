@@ -356,20 +356,25 @@ public final class ResultWrappedTmcPass implements JstgPass {
     if (!g.rec()) {
       return g;
     }
-    List<Bind> binds = new ArrayList<>();
-    List<Bind> workers = new ArrayList<>();
-    boolean changed = false;
-    for (Bind b : g.binds()) {
-      TmcSite site = matchSite(ctx, b, scope);
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying two ArrayLists plus a defensive copy per visited group.
+    // See Note [Fused histogram and taken walk].
+    List<Bind> binds = null;
+    List<Bind> workers = null;
+    List<Bind> src = g.binds();
+    for (int i = 0; i < src.size(); i++) {
+      TmcSite site = matchSite(ctx, src.get(i), scope);
       if (site == null) {
-        binds.add(b);
         continue;
       }
-      binds.add(site.entry());
+      if (binds == null) {
+        binds = new ArrayList<>(src);
+        workers = new ArrayList<>();
+      }
+      binds.set(i, site.entry());
       workers.add(site.worker());
-      changed = true;
     }
-    if (!changed) {
+    if (binds == null) {
       return g;
     }
     List<Bind> all = new ArrayList<>(binds);
@@ -450,14 +455,16 @@ public final class ResultWrappedTmcPass implements JstgPass {
       return null;
     }
     String fKey = b.binder().id().key();
-    // One histogram per region replaces the ~20 single-key countUses walks
-    // below; counting is shadowing-unaware, so map lookups agree exactly.
-    Map<String, Integer> bodyHist = useHistogram(body);
+    // One fused histogram+taken walk per region replaces both the ~20
+    // single-key countUses scans and the second full binder walk; counting
+    // stays shadowing-unaware, so map lookups agree exactly. Fresh keys
+    // must avoid every binder in this function.
+    // See Note [Fused histogram and taken walk].
+    Map<String, Integer> bodyHist = new HashMap<>();
+    histAndTakenInto(body, bodyHist, taken);
     if (uses(bodyHist, fKey) != 1) {
       return null;
     }
-    // Fresh keys must avoid every binder in this function.
-    collectTakenBinders(cl.body(), taken);
     for (Binder a : cl.args()) {
       taken.add(a.id().key());
     }
@@ -1552,7 +1559,75 @@ public final class ResultWrappedTmcPass implements JstgPass {
   }
 
   private static void bump(Map<String, Integer> out, String key) {
-    out.merge(key, 1, Integer::sum);
+    out.put(key, out.getOrDefault(key, 0) + 1);
+  }
+
+  /**
+   * Note [Fused histogram and taken walk]
+   * -------------------------------------
+   * Every top-level candidate pays one use histogram (for the self-call
+   * and element gates) plus one binder walk (fresh-key avoidance). The
+   * previous code ran those as two full subtree walks per candidate; the
+   * fused {@link #histAndTakenInto} walk computes both outputs in a
+   * single pass with the exact counting discipline of {@link #histInto}
+   * (application heads count as uses; shadowing-unaware) and the exact
+   * binder key set the old second walk collected. Per-group bind/worker lists
+   * are likewise lazy: unchanged groups share the input list instead of
+   * paying two ArrayLists plus a defensive copy per visited group. All
+   * gates still fail closed on exactly the same shapes.
+   */
+  private static void histAndTakenInto(Expr e, Map<String, Integer> hist, Set<String> taken) {
+    if (e instanceof App a) {
+      bump(hist, a.fun().key());
+      histArgsInto(a.args(), hist);
+      return;
+    }
+    if (e instanceof ConE c) {
+      histArgsInto(c.args(), hist);
+      return;
+    }
+    if (e instanceof OpE o) {
+      histArgsInto(o.args(), hist);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      taken.add(c.binder().id().key());
+      histAndTakenInto(c.scrut(), hist, taken);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          taken.add(b.id().key());
+        }
+        histAndTakenInto(a.rhs(), hist, taken);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        taken.add(b.binder().id().key());
+        histAndTakenRhsInto(b.rhs(), hist, taken);
+      }
+      histAndTakenInto(l.body(), hist, taken);
+      return;
+    }
+    if (e instanceof TickE t) {
+      histAndTakenInto(t.body(), hist, taken);
+    }
+  }
+
+  private static void histAndTakenRhsInto(Rhs rhs, Map<String, Integer> hist, Set<String> taken) {
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        bump(hist, f.key());
+      }
+      for (Binder a : c.args()) {
+        taken.add(a.id().key());
+      }
+      histAndTakenInto(c.body(), hist, taken);
+      return;
+    }
+    if (rhs instanceof ConRhs cr) {
+      histArgsInto(cr.args(), hist);
+    }
   }
 
   private static Expr stripTicks(Expr e) {
@@ -1576,37 +1651,6 @@ public final class ResultWrappedTmcPass implements JstgPass {
       }
     }
     return null;
-  }
-
-  /** Collect every binder key in a closure body (for fresh-ident avoidance). */
-  private static void collectTakenBinders(Expr e, Set<String> taken) {
-    if (e instanceof CaseE c) {
-      taken.add(c.binder().id().key());
-      collectTakenBinders(c.scrut(), taken);
-      for (Alt a : c.alts()) {
-        for (Binder b : a.binders()) {
-          taken.add(b.id().key());
-        }
-        collectTakenBinders(a.rhs(), taken);
-      }
-      return;
-    }
-    if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        taken.add(b.binder().id().key());
-        if (b.rhs() instanceof Closure cl) {
-          for (Binder a : cl.args()) {
-            taken.add(a.id().key());
-          }
-          collectTakenBinders(cl.body(), taken);
-        }
-      }
-      collectTakenBinders(l.body(), taken);
-      return;
-    }
-    if (e instanceof TickE t) {
-      collectTakenBinders(t.body(), taken);
-    }
   }
 
   /**

@@ -149,19 +149,26 @@ public final class EnumFoldFusionPass implements JstgPass {
         }
       }
     }
-    List<Item> items = new ArrayList<>();
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying one ArrayList plus one defensive copy per visited group.
+    // See Note [Parent-pointer enum scope].
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteTop(c, b, ctors, taken, tops);
-          binds.add(nb);
-          groupChanged |= nb != b;
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteTop(c, src.get(i), ctors, taken, tops);
+          if (nb != src.get(i)) {
+            if (binds == null) {
+              binds = new ArrayList<>(src);
+            }
+            binds.set(i, nb);
+            changed = true;
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
+        items.add(binds == null ? item : new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
@@ -198,10 +205,35 @@ public final class EnumFoldFusionPass implements JstgPass {
   /**
    * Lexical scope threaded through one top-level body: every visible
    * binding occurrence for producer resolution and shadow gating.
-   * See Note [Enum-fold fusion].
+   * See Note [Enum-fold fusion] and Note [Parent-pointer enum scope].
    */
   private static final class Scope {
+    /**
+     * Note [Parent-pointer enum scope]
+     * --------------------------------
+     * A fusion traversal opens one child scope per {@code CaseE}
+     * alternative, {@code LetE}, and nested closure. The previous
+     * copy-on-fork design duplicated four maps per child, so a function
+     * with {@code n} sequential lets paid O(n) map copying per nested
+     * scope node (quadratic in function size on top of the AST walk).
+     * Scopes now form a parent chain: each level holds only its own
+     * additions plus tombstones hiding shadowed parent entries, and every
+     * lookup walks the (shallow: nesting-depth) chain. Forking a child is
+     * O(1) small-object allocation with zero copying.
+     *
+     * <p>Shadow gating is preserved exactly. The old design compared the
+     * first and innermost occurrence ids per key ({@code first} vs
+     * {@code cur}: equal means bound exactly once on this path). The chain
+     * records the same fact directly: {@code bound} holds every key bound
+     * at this level (removals never un-bind a key), and {@code rebound}
+     * marks keys bound twice or more on the path. A key is shadowed
+     * exactly when it is rebound, and unbound keys resolve exactly as
+     * before.
+     */
+    final Scope parent;
+    /** Binds added at this level (child additions shadow the chain). */
     final Map<String, Bind> lets = new LinkedHashMap<>();
+    /** Case binders added at this level (child additions shadow the chain). */
     final Map<String, CaseE> caseBinders = new LinkedHashMap<>();
     /**
      * Every top-level binding in the document (shape lookup fallback).
@@ -212,54 +244,116 @@ public final class EnumFoldFusionPass implements JstgPass {
      * scope node (tens of thousands of entries on big boot modules).
      */
     final Map<String, Bind> tops;
-    /** Innermost binding occurrence id per key (shadow-aware). */
-    final Map<String, Integer> cur = new LinkedHashMap<>();
-    /** First binding occurrence id per key (never overwritten). */
-    final Map<String, Integer> first = new LinkedHashMap<>();
-    int nextOcc = 1;
+    /** Keys bound at this level (by any of the three bind operations). */
+    final Set<String> bound = new HashSet<>();
+    /** Keys bound twice or more on the path through this level. */
+    final Set<String> rebound = new HashSet<>();
+    /** Parent-chain lets entries hidden by a removal at this level. */
+    final Set<String> unlet = new HashSet<>();
+    /** Parent-chain case binders hidden by a removal at this level. */
+    final Set<String> uncase = new HashSet<>();
 
     /** Fresh scope sharing the document's write-once top-level map. */
     Scope(Map<String, Bind> sharedTops) {
+      parent = null;
       tops = sharedTops;
     }
 
+    /** Child scope: shares the parent chain by reference (no copying). */
     Scope(Scope parent) {
-      lets.putAll(parent.lets);
-      caseBinders.putAll(parent.caseBinders);
+      this.parent = parent;
       tops = parent.tops;
-      cur.putAll(parent.cur);
-      first.putAll(parent.first);
-      nextOcc = parent.nextOcc;
     }
 
     /** Nearest binding for a key: local lets first, then top-level shapes. */
     Bind shapeBind(String key) {
-      Bind b = lets.get(key);
-      return b != null ? b : tops.get(key);
+      for (Scope s = this; s != null; s = s.parent) {
+        Bind b = s.lets.get(key);
+        if (b != null) {
+          return b;
+        }
+        if (s.unlet.contains(key)) {
+          break;
+        }
+      }
+      return tops.get(key);
+    }
+
+    /** Nearest case binder for a key, or null when rebound away. */
+    CaseE caseBinder(String key) {
+      for (Scope s = this; s != null; s = s.parent) {
+        CaseE c = s.caseBinders.get(key);
+        if (c != null) {
+          return c;
+        }
+        if (s.uncase.contains(key)) {
+          break;
+        }
+      }
+      return null;
+    }
+
+    /** True when {@code key} was bound anywhere on the path to this level. */
+    boolean boundOnPath(String key) {
+      for (Scope s = this; s != null; s = s.parent) {
+        if (s.bound.contains(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** True when {@code key} was bound twice or more on this path. */
+    boolean reboundOnPath(String key) {
+      for (Scope s = this; s != null; s = s.parent) {
+        if (s.rebound.contains(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** Record one binding occurrence, marking a second occurrence rebound. */
+    private void bindOcc(String key) {
+      if (boundOnPath(key)) {
+        rebound.add(key);
+      }
+      bound.add(key);
     }
 
     void bindLet(Bind b) {
       String k = b.binder().id().key();
-      first.putIfAbsent(k, nextOcc);
+      bindOcc(k);
       lets.put(k, b);
+      unlet.remove(k);
       caseBinders.remove(k);
-      cur.put(k, nextOcc++);
+      uncase.add(k);
     }
 
     void bindCaseBinder(Binder binder, CaseE owner) {
       String k = binder.id().key();
-      first.putIfAbsent(k, nextOcc);
+      bindOcc(k);
       caseBinders.put(k, owner);
+      uncase.remove(k);
       lets.remove(k);
-      cur.put(k, nextOcc++);
+      unlet.add(k);
     }
 
     void bindFormal(Binder a) {
       String k = a.id().key();
-      first.putIfAbsent(k, nextOcc);
+      bindOcc(k);
       lets.remove(k);
       caseBinders.remove(k);
-      cur.put(k, nextOcc++);
+      unlet.add(k);
+      uncase.add(k);
+    }
+
+    /** Forget one key in this level (resolution helper, not an un-bind). */
+    void removeKey(String key) {
+      lets.remove(key);
+      caseBinders.remove(key);
+      unlet.add(key);
+      uncase.add(key);
     }
   }
 
@@ -571,13 +665,12 @@ public final class EnumFoldFusionPass implements JstgPass {
       }
       return null;
     }
-    CaseE c = scope.caseBinders.get(v);
+    CaseE c = scope.caseBinder(v);
     if (c != null) {
       // The binder denotes the scrutinee value; resolve it with the
       // binder excluded (a force of the same variable is not progress).
       Scope inner = new Scope(scope);
-      inner.caseBinders.remove(v);
-      inner.lets.remove(v);
+      inner.removeKey(v);
       return resolveExpr(c.scrut(), inner, ctx, ctors, entryCKey, depth + 1);
     }
     return null;
@@ -610,7 +703,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       // A local worker or join on the chain: inline its body once so the
       // template carries the decision structure. Fail-closed on capture,
       // ticks, or size (no unbounded unrolling).
-      if (hasTick(pCl.body()) || nodeCount(pCl.body()) > 500) {
+      if (hasTick(pCl.body()) || nodeCountAtMost(pCl.body(), 500) > 500) {
         return null;
       }
       Map<String, Arg> formals = new LinkedHashMap<>();
@@ -1324,39 +1417,71 @@ public final class EnumFoldFusionPass implements JstgPass {
     return Set.of();
   }
 
-  /** Rough node count for inline-size gating. */
-  private static int nodeCount(Expr e) {
+  /**
+   * Rough node count for inline-size gating, saturating at
+   * {@code limit + 1}: the walk unwinds as soon as the count exceeds the
+   * limit, so a huge producer body is never fully counted to answer a
+   * small threshold. Returns the exact count at or below the limit, and
+   * any value above the limit otherwise, so every {@code > limit}
+   * decision is unchanged. See Note [Parent-pointer enum scope].
+   */
+  private static int nodeCountAtMost(Expr e, int limit) {
+    int[] n = {0};
+    nodeCountInto(e, limit, n);
+    return n[0];
+  }
+
+  /** Adds subtree nodes, saturating at {@code limit + 1}; true when saturated. */
+  private static boolean nodeCountInto(Expr e, int limit, int[] n) {
     if (e instanceof App a) {
-      return 1 + a.args().size();
+      return addNodes(1 + a.args().size(), limit, n);
     }
     if (e instanceof ConE c) {
-      return 1 + c.args().size();
+      return addNodes(1 + c.args().size(), limit, n);
     }
     if (e instanceof OpE o) {
-      return 1 + o.args().size();
+      return addNodes(1 + o.args().size(), limit, n);
     }
     if (e instanceof CaseE c) {
-      int n = 1 + nodeCount(c.scrut());
-      for (Alt a : c.alts()) {
-        n += 1 + nodeCount(a.rhs());
+      if (addNodes(1, limit, n) || nodeCountInto(c.scrut(), limit, n)) {
+        return true;
       }
-      return n;
-    }
-    if (e instanceof LetE l) {
-      int n = 1 + nodeCount(l.body());
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl && cl.body() != null) {
-          n += 1 + cl.args().size() + nodeCount(cl.body());
-        } else {
-          n += 2;
+      for (Alt a : c.alts()) {
+        if (addNodes(1, limit, n) || nodeCountInto(a.rhs(), limit, n)) {
+          return true;
         }
       }
-      return n;
+      return false;
+    }
+    if (e instanceof LetE l) {
+      if (nodeCountInto(l.body(), limit, n)) {
+        return true;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.body() != null) {
+          if (addNodes(1 + cl.args().size(), limit, n)
+              || nodeCountInto(cl.body(), limit, n)) {
+            return true;
+          }
+        } else if (addNodes(2, limit, n)) {
+          return true;
+        }
+      }
+      return false;
     }
     if (e instanceof TickE t) {
-      return 1 + nodeCount(t.body());
+      return addNodes(1, limit, n) || nodeCountInto(t.body(), limit, n);
     }
-    return 1;
+    return addNodes(1, limit, n);
+  }
+
+  private static boolean addNodes(int k, int limit, int[] n) {
+    n[0] += k;
+    if (n[0] > limit) {
+      n[0] = limit + 1;
+      return true;
+    }
+    return false;
   }
 
   // ------------------------------------------------------------ gates
@@ -1369,15 +1494,13 @@ public final class EnumFoldFusionPass implements JstgPass {
    */
   private static boolean shadowClosed(Set<String> outerRefs, Scope entryScope) {
     for (String k : outerRefs) {
-      Integer first = entryScope.first.get(k);
-      Integer cur = entryScope.cur.get(k);
-      if (first == null) {
-        if (cur != null) {
-          return false;
-        }
+      // Unbound keys resolve exactly as at their origin; keys bound once
+      // on the entry path denote the same binder; rebound keys would
+      // capture the wrong binder. See Note [Parent-pointer enum scope].
+      if (!entryScope.boundOnPath(k)) {
         continue;
       }
-      if (!first.equals(cur)) {
+      if (entryScope.reboundOnPath(k)) {
         return false;
       }
     }
@@ -2069,8 +2192,10 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (hole.pargs.size() != prod.formals.size()) {
       return null;
     }
-    if (nodeCount(fresh.root) > 1000 || nodeCount(con.consAlt.rhs()) > 1000
-        || nodeCount(con.nilAlt.rhs()) > 500 || nodeCount(prod.testCase) > 1500) {
+    if (nodeCountAtMost(fresh.root, 1000) > 1000
+        || nodeCountAtMost(con.consAlt.rhs(), 1000) > 1000
+        || nodeCountAtMost(con.nilAlt.rhs(), 500) > 500
+        || nodeCountAtMost(prod.testCase, 1500) > 1500) {
       return null;
     }
     String cKey = con.bind.binder().id().key();
@@ -2313,7 +2438,7 @@ public final class EnumFoldFusionPass implements JstgPass {
         return null;
       }
     }
-    if (nodeCount(filled) + nodeCount(loopBody) > 8000) {
+    if (nodeCountAtMost(filled, 8000) + nodeCountAtMost(loopBody, 8000) > 8000) {
       return null;
     }
     return new LetE(true, true, List.of(loopBind), filled);
