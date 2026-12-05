@@ -25,6 +25,12 @@ module WasmGcLeb128
   , encodeU64Fast
   , encodeS32Fast
   , encodeS64Fast
+  , encodeU32AppendB10
+  , encodeU64AppendB10
+  , encodeS32AppendB10
+  , encodeS64AppendB10
+  , encodeVecAppendB10
+  , encodeNameB10
   ) where
 
 import Data.Bits (Bits, shift, shiftL, shiftR, (.&.), (.|.))
@@ -164,6 +170,140 @@ encodeS64Fast = go
             || (vNext == -1 && byte .&. 0x40 /= 0)
            then [byte]
            else (byte .|. 0x80) : go vNext
+
+-- Note [B10 allocation-free LEB128 appends]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The B9 fused writer driver threads every section body through one
+-- difference list, but the LEB128 layer still materialized each
+-- length prefix, index, and name as an intermediate list before the
+-- append ('encodeU32 x ++ rest' traverses the prefix to find its end
+-- on every section). The B10 appends below cons directly onto the
+-- outgoing tail: 'encodeU32AppendB10' is the same unrolled
+-- minimal-width encoding as 'encodeU32Fast' with the tail in place
+-- of '[]', the signed and 64-bit appends recurse with the tail
+-- threaded through, and 'encodeVecAppendB10'/'encodeNameB10' frame
+-- one payload with a single prefix computation. Every append is
+-- byte-identical to its reference encoder with @[]@ as the tail
+-- (pinned by the Tier-10 B3 goldens), so callers can fuse framing
+-- without changing a single emitted byte. 'encodeNameB10' additionally
+-- folds the per-character UTF-8 fragments through one accumulating
+-- builder instead of 'concatMap' over per-character intermediates.
+--
+-- | Unrolled minimal-width unsigned encoding of a 'Word32' consed
+-- directly onto the outgoing tail, byte-identical to
+-- @encodeU32 w ++ tail@
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeU32AppendB10 :: Word32 -> [Word8] -> [Word8]
+encodeU32AppendB10 w out
+  | w < 0x80 = fromIntegral w : out
+  | w < 0x4000 =
+      (fromIntegral (w .&. 0x7F) .|. 0x80)
+        : fromIntegral (w `shiftR` 7)
+        : out
+  | w < 0x200000 =
+      (fromIntegral (w .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        : fromIntegral (w `shiftR` 14)
+        : out
+  | w < 0x10000000 =
+      (fromIntegral (w .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80)
+        : fromIntegral (w `shiftR` 21)
+        : out
+  | otherwise =
+      (fromIntegral (w .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80)
+        : (fromIntegral ((w `shiftR` 21) .&. 0x7F) .|. 0x80)
+        : fromIntegral (w `shiftR` 28)
+        : out
+--
+-- | Minimal-width unsigned encoding of a 'Word64' consed directly onto
+-- the outgoing tail, byte-identical to @encodeU64 w ++ tail@
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeU64AppendB10 :: Word64 -> [Word8] -> [Word8]
+encodeU64AppendB10 v0 = go v0
+  where
+    go v out =
+      let lo7 = fromIntegral (v .&. 0x7F) :: Word8
+          rest = v `shiftR` 7
+      in if rest == 0 then lo7 : out else (lo7 .|. 0x80) : go rest out
+--
+-- | Minimal-width signed encoding of an 'Int32' consed directly onto
+-- the outgoing tail, byte-identical to @encodeS32 v ++ tail@
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeS32AppendB10 :: Int32 -> [Word8] -> [Word8]
+encodeS32AppendB10 v0 = go v0
+  where
+    go v out =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then byte : out
+           else (byte .|. 0x80) : go vNext out
+--
+-- | Minimal-width signed encoding of an 'Int64' consed directly onto
+-- the outgoing tail, byte-identical to @encodeS64 v ++ tail@
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeS64AppendB10 :: Int64 -> [Word8] -> [Word8]
+encodeS64AppendB10 v0 = go v0
+  where
+    go v out =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then byte : out
+           else (byte .|. 0x80) : go vNext out
+--
+-- | Prefix a byte payload with its 'Word32' length as unsigned LEB128
+-- directly onto the outgoing tail, byte-identical to
+-- @encodeVec payload ++ tail@
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeVecAppendB10 :: [Word8] -> [Word8] -> [Word8]
+encodeVecAppendB10 payload out =
+  encodeU32AppendB10 (fromIntegral (length payload)) (payload ++ out)
+--
+-- | Encode one 'Char' as hand-rolled UTF-8 consed directly onto the
+-- outgoing tail. Surrogates and out-of-range code points encode as
+-- U+FFFD, exactly like 'encodeCharUtf8'
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeCharUtf8AppendB10 :: Char -> [Word8] -> [Word8]
+encodeCharUtf8AppendB10 c out
+  | o < 0x80 = fromIntegral o : out
+  | o < 0x800 =
+      (fromIntegral (0xC0 .|. (o `shiftR` 6)))
+        : (fromIntegral (0x80 .|. (o .&. 0x3F)))
+        : out
+  | o < 0xD800 =
+      (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+        : (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+        : (fromIntegral (0x80 .|. (o .&. 0x3F)))
+        : out
+  | o < 0xE000 = 0xEF : 0xBF : 0xBD : out
+  | o < 0x10000 =
+      (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+        : (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+        : (fromIntegral (0x80 .|. (o .&. 0x3F)))
+        : out
+  | o < 0x110000 =
+      (fromIntegral (0xF0 .|. (o `shiftR` 18)))
+        : (fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F)))
+        : (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+        : (fromIntegral (0x80 .|. (o .&. 0x3F)))
+        : out
+  | otherwise = 0xEF : 0xBF : 0xBD : out
+  where
+    o = ord c
+--
+-- | Encode a 'String' as UTF-8 bytes with a U32 length prefix through
+-- one accumulating builder: byte-identical to 'encodeName' with no
+-- per-character intermediate list
+-- (See Note [B10 allocation-free LEB128 appends]).
+encodeNameB10 :: String -> [Word8]
+encodeNameB10 s = encodeVecAppendB10 (foldr encodeCharUtf8AppendB10 [] s) []
 
 -- | Encode a 'Word32' as unsigned LEB128.
 encodeU32 :: Word32 -> [Word8]

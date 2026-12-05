@@ -125,7 +125,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, optWasmBodiesB3, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -192,7 +192,7 @@ import WasmGcAst
   , WasmModule (..)
   )
 import WasmGcHeapLowering (optWasmModuleB3)
-import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleForWasmGc)
+import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normalizeModuleForWasmGc, squeezeDeadTopsB10)
 
 -- ------------------------------------------------------------ utilities
 
@@ -7138,9 +7138,9 @@ compileModuleWithJsExports profile mod_ entry specs = compileWith profile mod_ e
 -- maps every 'isHeapRep' spelling to the same 'RLifted' sort, so the
 -- folded module takes exactly the same lowering path with less
 -- descriptor variance. At the back, 'optWasmBodiesB3' runs the
--- stack-neutral body folds over every emitted function and global
--- init (See Note [B3 dead-local and copy folding over WasmGC bodies]
--- in 'WasmGcHeapLowering'): nops and adjacent get/drop pairs vanish
+-- stack-neutral body folds over every emitted function and global init
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies] in
+-- 'WasmGcHeapLowering'): nops and adjacent get/drop pairs vanish
 -- while validation, summaries, and behavior are unchanged.
 -- 'compileModuleB3' composes the two around 'compileModule', so B3
 -- and stock compilations of the same module verify identically and
@@ -7160,6 +7160,43 @@ compileModuleB3 profile mod_ entry =
   case compileModule profile (foldModuleHeapReps mod_) entry of
     Left err -> Left err
     Right wmod -> Right (optWasmBodiesB3 wmod)
+
+-- Note [B10 tightened WasmGC normalization and dead-table compaction]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'compileModuleB10' keeps the B3 entry shape -- same supported subset,
+-- same refusals, same deterministic order -- and tightens its two
+-- overheads. Up front the fused 'normalizeModuleB10' replaces the
+-- separate completion-plus-fold traversals
+-- (See Note [B10 single-pass rep normalization and dead-table
+-- compaction] in 'WasmGcRepNorm'), and 'squeezeDeadTopsB10' drops
+-- top-level bindings unreachable from the entry plus the tycons only
+-- they could name, so inference, constraint collection, and the type
+-- environment allocate over live tables only. At the back the B3 body
+-- folds run unchanged ('optWasmBodiesB10'). On fully live corpus
+-- modules the squeeze is a no-op and the fused norm equals the
+-- two-pass composition, so B10 agrees with B3 byte-for-byte there
+-- (pinned by the Tier-10 B3 goldens); modules carrying dead test
+-- scaffolding compile to smaller, still verifying modules with
+-- identical observable behavior.
+--
+-- | The B10 body pass over one emitted module: the B3 stack-neutral
+-- nop and get/drop folding, nothing else
+-- (See Note [B10 tightened WasmGC normalization and dead-table compaction]).
+optWasmBodiesB10 :: WasmModule -> WasmModule
+optWasmBodiesB10 = optWasmModuleB3
+--
+-- 'squeezeDeadTopsB10' is re-exported from 'WasmGcRepNorm' so the
+-- whole B10 front end resolves through this entry module.
+--
+-- | Lower a closed module like 'compileModuleB3', with the fused
+-- single-pass normalization and dead-table compaction up front and
+-- the body folds at the back
+-- (See Note [B10 tightened WasmGC normalization and dead-table compaction]).
+compileModuleB10 :: TargetProfile -> MstgModule -> MstgIdent -> Either String WasmModule
+compileModuleB10 profile mod_ entry =
+  case compileModule profile (normalizeModuleB10 (squeezeDeadTopsB10 entry mod_)) entry of
+    Left err -> Left err
+    Right wmod -> Right (optWasmBodiesB10 wmod)
 
 -- | Materialize one @foreign export javascript@ callback: resolve the
 -- backing closure to its compiled function index and refuse
