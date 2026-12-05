@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
@@ -442,11 +443,41 @@ public final class UpstreamTestsuiteBatchDriver {
           root.resolve("s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json"));
       Path extraClosureDir = root.resolve(".build/testsuite-closure");
       if (Files.isDirectory(extraClosureDir)) {
+        // Filename-level coordination with the vendored defaults above
+        // (single-provider rule owned by scripts/build_testsuite_closure.py
+        // via DRIVER_VENDORED_CLOSURE_MODULES): a testsuite-closure file
+        // reusing a selected filename is benign only when it carries the
+        // exact same bytes (harmless double materialization); genuinely
+        // different bytes under one filename stay a fail-closed conflict.
+        Map<String, Path> closureFileNames = new LinkedHashMap<>();
+        for (Path p : closureDocs) {
+          closureFileNames.put(p.getFileName().toString(), p);
+        }
         try (java.util.stream.Stream<Path> s = Files.list(extraClosureDir)) {
-          closureDocs.addAll(
-              s.filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
-                  .sorted()
-                  .toList());
+          for (Path p : s.filter(q -> q.getFileName().toString().endsWith(".jstg.json"))
+              .sorted()
+              .toList()) {
+            String name = p.getFileName().toString();
+            Path prev = closureFileNames.get(name);
+            if (prev != null) {
+              byte[] prevBytes;
+              byte[] curBytes;
+              try {
+                prevBytes = Files.readAllBytes(prev);
+                curBytes = Files.readAllBytes(p);
+              } catch (IOException e) {
+                fatal("cannot read conflicting closure doc " + name + ": " + e.getMessage());
+                return;
+              }
+              if (Arrays.equals(prevBytes, curBytes)) {
+                continue;
+              }
+              fatal("conflicting closure doc " + name + " (" + prev + " vs " + p + ")");
+              return;
+            }
+            closureFileNames.put(name, p);
+            closureDocs.add(p);
+          }
         } catch (IOException e) {
           fatal("cannot list extra closure dir " + extraClosureDir + ": " + e.getMessage());
           return;
@@ -507,6 +538,8 @@ public final class UpstreamTestsuiteBatchDriver {
     // Once per batch: read the boot jar and parse all boot + closure documents.
     Map<String, byte[]> bootEntries = readJar(bootJar);
     Map<String, Doc> frozenBootProgram = new LinkedHashMap<>();
+    Map<String, byte[]> bootBytesByModule = new LinkedHashMap<>();
+    Set<Path> skippedDuplicatePaths = new HashSet<>();
     Map<Path, byte[]> bootBytesByPath = new LinkedHashMap<>();
     Map<Path, Doc> bootDocByPath = new LinkedHashMap<>();
     List<Path> allBoot = new ArrayList<>(baseDocs);
@@ -529,10 +562,23 @@ public final class UpstreamTestsuiteBatchDriver {
         fatal("boot doc refused " + p.getFileName() + ": " + e.getMessage());
         return;
       }
-      if (frozenBootProgram.put(d.module(), d) != null) {
-        fatal("duplicate boot module " + d.module());
-        return;
+      // Module-level coordination: two different files declaring the same
+      // module stay a fail-closed startup refusal, but an exact byte
+      // duplicate (harmless double materialization under different names)
+      // deduplicates to the first copy instead of refusing a healthy tree.
+      byte[] prevBytes = bootBytesByModule.get(d.module());
+      if (prevBytes != null) {
+        if (!Arrays.equals(prevBytes, bytes)) {
+          fatal("duplicate boot module " + d.module());
+          return;
+        }
+        skippedDuplicatePaths.add(p);
+        bootBytesByPath.put(p, bytes);
+        bootDocByPath.put(p, frozenBootProgram.get(d.module()));
+        continue;
       }
+      bootBytesByModule.put(d.module(), bytes);
+      frozenBootProgram.put(d.module(), d);
       bootBytesByPath.put(p, bytes);
       bootDocByPath.put(p, d);
     }
@@ -570,7 +616,11 @@ public final class UpstreamTestsuiteBatchDriver {
         return;
       }
       List<Path> compileTargets = new ArrayList<>(closureDocs.size() + refreshPaths.size());
-      compileTargets.addAll(closureDocs);
+      for (Path p : closureDocs) {
+        if (!skippedDuplicatePaths.contains(p)) {
+          compileTargets.add(p);
+        }
+      }
       compileTargets.addAll(refreshPaths);
       long refreshStart = System.nanoTime();
       compileIntoCacheParallel(frozenAdmission, compileTargets, bootDocByPath, bootBytesByPath);
@@ -578,6 +628,12 @@ public final class UpstreamTestsuiteBatchDriver {
           + " excluded=" + DO_NOT_REFRESH_BOOT_MODULES.size() + " ms="
           + ((System.nanoTime() - refreshStart) / 1_000_000));
       for (Path p : closureDocs) {
+        // Byte-identical duplicates already merged under the canonical path
+        // above; re-merging them would trip the collision check against
+        // their own just-added entries.
+        if (skippedDuplicatePaths.contains(p)) {
+          continue;
+        }
         Doc d = bootDocByPath.get(p);
         Map<String, byte[]> emitted = CLOSURE_CLASS_CACHE.get(d.module());
         for (Map.Entry<String, byte[]> e : emitted.entrySet()) {

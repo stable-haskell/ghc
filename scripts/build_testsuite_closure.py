@@ -637,6 +637,31 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
 ]
 
 
+#: Modules already provided by `UpstreamTestsuiteBatchDriver`'s committed
+#: default closure documents (one file each; see each directory's
+#: PROVENANCE.md). The driver loads these three files explicitly before
+#: scanning `<build>/testsuite-closure/`, and keys its frozen boot program
+#: by module name, so a testsuite-closure document declaring any of these
+#: modules appears twice and trips the driver's fail-closed `duplicate
+#: boot module` refusal at startup (run_nofib P0:
+#: `GHC.Internal.System.Mem` minted from CLOSURE_SPECS vs the vendored
+#: `tests/weak-qual-src/closure/` document, same filename and module).
+#: `ensure_testsuite_closure` therefore never emits documents for these
+#: modules: specs naming them are skipped and any stale file declaring
+#: them is unlinked, exactly like boot-shipped duplicates below. The
+#: vendored documents stay the single provider (their T21141/performGC
+#: link coverage is unchanged: the driver always loads them). The spec
+#: rows themselves stay in CLOSURE_SPECS (pinned by
+#: test_pixel_temurin_closure_units_triad); only emission is skipped.
+#: Genuinely conflicting duplicates are still refused by the driver's
+#: module check (INV-TEST-003).
+DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
+    "GHC.Internal.Prim.Panic",
+    "GHC.Internal.System.Mem",
+    "GHC.Internal.Control.Monad",
+})
+
+
 def _doc_module_name(doc: object) -> str | None:
     """Extract the module name from a `.jstg.json` document.
 
@@ -767,18 +792,38 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             name = mod.get("name") if isinstance(mod, dict) else mod
             if isinstance(name, str) and name:
                 boot_modules.add(name)
+    # Modules the batch driver already loads from its committed vendored
+    # documents must never be emitted here either (same duplicate-module
+    # startup refusal as boot-shipped modules; see
+    # DRIVER_VENDORED_CLOSURE_MODULES). Stale files are matched by
+    # declared module, not just spec filename, so a renamed leftover
+    # cannot linger either.
+    reserved_modules = set(boot_modules) | set(DRIVER_VENDORED_CLOSURE_MODULES)
     for spec in CLOSURE_SPECS:
-        if spec[3] in boot_modules and spec[0] not in boot_doc_names:
+        if spec[3] in reserved_modules and spec[0] not in boot_doc_names:
             dup = closure_dir / spec[0]
             if dup.is_file():
                 try:
                     dup.unlink()
                 except OSError:
                     pass
+    if closure_dir.is_dir():
+        for path in sorted(closure_dir.glob("*.jstg.json")):
+            if path.name in boot_doc_names:
+                continue
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if _doc_module_name(doc) in DRIVER_VENDORED_CLOSURE_MODULES:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
     missing = [
         spec for spec in CLOSURE_SPECS
         if spec[0] not in boot_doc_names
-        and spec[3] not in boot_modules
+        and spec[3] not in reserved_modules
         and not (closure_dir / spec[0]).is_file()
     ]
     # Batched units rebuild as a WHOLE unit when any spec is missing or
@@ -793,7 +838,7 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     rebuild_specs = [
         spec for spec in CLOSURE_SPECS
         if spec[1] in rebuild_units and spec[0] not in boot_doc_names
-        and spec[3] not in boot_modules
+        and spec[3] not in reserved_modules
     ]
     work = [spec for spec in missing if spec not in rebuild_specs]
     if not work and not rebuild_specs:
