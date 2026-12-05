@@ -899,7 +899,44 @@ bcDeadSymbolElim m = (m { modFuncs = fns, modGlobals = globs }, dropped)
     dropped =
       length (modFuncs m) - length fns + length (modGlobals m) - length globs
 
+-- Note [B3 LLVM Core Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The core bitcode lane (AST, writer, reader, optimizer, linter,
+-- sexp, Cmm and Mstg drivers) processes whole modules, so naive
+-- list appends (@xs ++ fresh@, @xs ++ [x]@) cost O(n^2) total and
+-- naive membership scans ('elem', 'notElem', association-list
+-- 'lookup', 'length'-then-'drop') cost O(n) per use. The
+-- discipline below keeps whole-module processing linear
+-- (logarithmic only inside 'Map'/'Set' operations) with output
+-- bytes bit-identical to the naive formulation:
+--
+-- * Reachability worklists ('closure' here) are stacks: fresh
+--   references are prepended (@fresh ++ xs@, walking only the fresh
+--   fringe) instead of appended (@xs ++ fresh@, re-walking the
+--   whole pending list per pop, quadratic in the reachable-symbol
+--   count). The result is a 'Set', so consumption order is
+--   irrelevant.
+-- * Repeatedly probed singletons ('nurseryGlobals' in
+--   'MstgLlvmMultiLink', the 'visiting' path in
+--   'LlvmBitcodeWriter.funcTmpTypes', per-block predecessor lists
+--   in 'validatePhis') keep strict 'Set' indexes for O(log n)
+--   membership tests instead of O(n) 'elem'/'notElem' scans.
+-- * Decimal/integer rendering ('BitcodeSexpr.renderInt') and
+--   summaries ('CmmLlvmToBitcode.bitcodeSummary') are 'ShowS'
+--   difference lists (right-nested composition, no intermediate
+--   strings) instead of left-nested @(++)@ chains.
+-- * Abbreviation array splicing
+--   ('LlvmBitcodeReader.runOps') prepends in one strict left fold
+--   instead of allocating a reversed intermediate copy per array
+--   operand; option-prefix parsing ('MstgLlvmDriver') matches with
+--   'stripPrefix' (single pass) instead of
+--   'length'-then-'drop' plus a double 'reverse'.
+--
 -- | Transitive reference closure over functions, globals, and aliases.
+--
+-- See Note [B3 LLVM Core Perf]: the worklist is a stack, so fresh
+-- references are prepended; the result is a 'Set', hence order is
+-- irrelevant.
 closure :: Map String LlvmFunc -> Map String LlvmGlobal
         -> Map String LlvmAlias -> Set String -> Set String
 closure funcs globs aliases seeds = go seeds (Set.toList seeds)
@@ -908,7 +945,7 @@ closure funcs globs aliases seeds = go seeds (Set.toList seeds)
     go kept [] = kept
     go kept (x : xs) =
       let fresh = [r | r <- refsOf x, not (Set.member r kept)]
-      in go (Set.union kept (Set.fromList fresh)) (xs ++ fresh)
+      in go (Set.union kept (Set.fromList fresh)) (fresh ++ xs)
     refsOf :: String -> [String]
     refsOf x = case Map.lookup x funcs of
       Just f -> refsInFunc f

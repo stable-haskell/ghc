@@ -57,6 +57,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), complement, shiftL, shiftR, xor)
 import Data.Char (chr)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64)
@@ -301,7 +302,12 @@ runOps ops0 c0 = go [] ops0 c0
       (n64, c1) <- BR.readVBR 6 c
       n <- checkCount "array" n64
       (elems, c2) <- runElems e n c1
-      go (reverse elems ++ acc) ops c2
+      -- See Note [B3 LLVM Core Perf]: one strict left fold
+      -- prepends the forward-ordered elements directly onto the
+      -- reversed accumulator (identical to
+      -- @reverse elems ++ acc@) instead of allocating a reversed
+      -- intermediate copy per array operand.
+      go (Data.List.foldl' (flip (:)) acc elems) ops c2
     go acc (AOBlob : ops) c = do
       (bs, c1) <- BR.readBlob c
       case ops of

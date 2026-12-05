@@ -77,9 +77,13 @@ data LinkMember = LinkMember
 -- explicit Fiber root-spill slot (@mstg.fiber.root@). Every other
 -- member's copies become @external@ declarations so the whole unit
 -- shares one slab, one fuel counter, and one safe-point root frame.
-nurseryGlobals :: [String]
+--
+-- See Note [B3 LLVM Core Perf]: a strict 'Set' index, so the
+-- per-global membership tests below are O(log n) instead of O(n)
+-- 'elem' scans over the member list.
+nurseryGlobals :: Set String
 nurseryGlobals =
-  ["mstg.hp", "mstg.hp_lim", "mstg.cap", "mstg.fiber.root"]
+  Set.fromList ["mstg.hp", "mstg.hp_lim", "mstg.cap", "mstg.fiber.root"]
 
 -- | Post-'TNTC' split-table globals unified in the entry module.
 gotEntryGlobal, gotInfoGlobal :: String
@@ -460,7 +464,7 @@ ownNursery entryIx members = do
   let entryTypes = Map.fromList
         [ (globName g, globType g)
         | g <- modGlobals entryMod
-        , globName g `elem` nurseryGlobals
+        , Set.member (globName g) nurseryGlobals
         ]
   mapM (ownOne entryTypes) (zip [0 :: Int ..] members)
   where
@@ -471,7 +475,7 @@ ownNursery entryIx members = do
             (modGlobals (lmModule member))
           Right (member { lmModule = externNursery (lmModule member) })
     agreeOne entryTypes user g
-      | globName g `elem` nurseryGlobals
+      | Set.member (globName g) nurseryGlobals
       , Just _ <- globInit g
       , Just want <- Map.lookup (globName g) entryTypes
       , globType g /= want =
@@ -485,7 +489,7 @@ externNursery :: LlvmModule -> LlvmModule
 externNursery m = m { modGlobals = map extern (modGlobals m) }
   where
     extern g
-      | globName g `elem` nurseryGlobals =
+      | Set.member (globName g) nurseryGlobals =
           g { globLinkage = LExternal, globInit = Nothing }
       | otherwise = g
 

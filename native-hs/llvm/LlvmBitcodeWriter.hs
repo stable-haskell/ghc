@@ -48,6 +48,8 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 
@@ -917,20 +919,23 @@ funcTmpDefs insts = Map.fromList (zip [0..] [i | i <- insts, producesValue i])
 -- a loud internal error rather than an infinite loop.
 funcTmpTypes :: [LlvmType] -> [LlvmInst] -> Map Int LlvmType
 funcTmpTypes pts insts =
-  Map.fromList [(k, defTy [] k) | k <- Map.keys defMap]
+  Map.fromList [(k, defTy Set.empty k) | k <- Map.keys defMap]
   where
+    -- See Note [B3 LLVM Core Perf]: the recursion path is a strict
+    -- 'Set', so the cycle test is O(log n) instead of an O(n)
+    -- 'elem' scan per resolution step.
     defMap :: Map Int LlvmInst
     defMap = funcTmpDefs insts
-    defTy :: [Int] -> Int -> LlvmType
+    defTy :: Set Int -> Int -> LlvmType
     defTy visiting k = case Map.lookup k defMap of
       Nothing -> werr ("unknown ValTmp: ValTmp " ++ show k)
       Just d
-        | k `elem` visiting ->
+        | Set.member k visiting ->
             werr ("cyclic result type: ValTmp " ++ show k)
-        | otherwise -> case instResultType (opTy (k : visiting)) d of
+        | otherwise -> case instResultType (opTy (Set.insert k visiting)) d of
             Just t  -> t
             Nothing -> werr ("instruction produces no value: " ++ show d)
-    opTy :: [Int] -> LlvmValue -> LlvmType
+    opTy :: Set Int -> LlvmValue -> LlvmType
     opTy visiting (ValTmp k) = defTy visiting k
     opTy _ (ValArg i) = case indexList pts i of
       Just t -> t
@@ -1613,9 +1618,13 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
     checkPhi blk (IPhi _ pairs) =
       let blkName = blockName blk
           preds = Map.findWithDefault [] blkName predMap
+          -- See Note [B3 LLVM Core Perf]: one 'Set' per block, so
+          -- every entry test below is O(log n) instead of an O(n)
+          -- 'notElem' scan over the predecessor list.
+          predSet = Set.fromList preds
           got = map snd pairs
           dup = length got /= Map.size (Map.fromList (zip got (repeat () :: [()])) )
-      in if length got /= length preds || any (`notElem` preds) got || dup
+      in if length got /= length preds || any (`Set.notMember` predSet) got || dup
          then werr ("phi entries do not match predecessors of block "
                     ++ blkName ++ ": got " ++ show got
                     ++ " but predecessors are " ++ show preds)

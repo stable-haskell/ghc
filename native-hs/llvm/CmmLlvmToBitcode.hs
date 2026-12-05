@@ -136,20 +136,27 @@ writeCmmBitcode path thin srcLabel logger cfg dus stream = do
 -- | One-line-per-item summary for @-ddump-bitcode@: byte size and
 -- symbol/block inventories. Pure and deterministic.
 bitcodeSummary :: LlvmModule -> ByteString -> String
-bitcodeSummary m bs = unlines (hdr : map funcLine (modFuncs m))
+bitcodeSummary m bs = emitLines (hdrS : map funcLineS (modFuncs m)) ""
   where
+    -- See Note [B3 LLVM Core Perf]: every line is a 'ShowS'
+    -- difference list (right-nested composition, no intermediate
+    -- strings) instead of a left-nested @(++)@ chain, applied once
+    -- per line; the emitted bytes are identical to 'unlines'.
     ndef = length [ f | f <- modFuncs m, funBody f /= Nothing ]
-    hdr = "bitcode " ++ show (BS.length bs) ++ " bytes;"
-      ++ " globals " ++ show (length (modGlobals m))
-      ++ " aliases " ++ show (length (modAliases m))
-      ++ " functions " ++ show (length (modFuncs m))
-      ++ " defined " ++ show ndef
-      ++ (if modThinLtoSummary m then " thinlto" else "")
-    funcLine f =
-      " func " ++ funName f ++ " "
-        ++ show (maybe 0 length (funBody f)) ++ " blocks "
-        ++ show (sum (map (length . blockInsts) (maybe [] id (funBody f))))
-        ++ " insts"
+    emitLines [] = id
+    emitLines (l : ls) = l . showChar '\n' . emitLines ls
+    hdrS =
+      showString "bitcode " . shows (BS.length bs) . showString " bytes;"
+        . showString " globals " . shows (length (modGlobals m))
+        . showString " aliases " . shows (length (modAliases m))
+        . showString " functions " . shows (length (modFuncs m))
+        . showString " defined " . shows ndef
+        . (if modThinLtoSummary m then showString " thinlto" else id)
+    funcLineS f =
+      showString " func " . showString (funName f) . showChar ' '
+        . shows (maybe 0 length (funBody f)) . showString " blocks "
+        . shows (sum (map (length . blockInsts) (maybe [] id (funBody f))))
+        . showString " insts"
 
 -- ---------------------------------------------------------------------------
 -- * Collection inside LlvmM (mirrors llvmGroupLlvmGens/cmmDataLlvmGens)

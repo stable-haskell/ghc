@@ -63,7 +63,8 @@ import MstgToLlvmBitcode
 import qualified Data.Map.Strict as Map
 
 import qualified Data.ByteString as BS
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
+import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
@@ -138,7 +139,11 @@ parseOpts = go defaultOpts
       go opts { optTarget = Just triple } rest
     go opts (flag : rest)
       | "--target=" `isPrefixOf` flag =
-          go opts { optTarget = Just (drop (length "--target=") flag) } rest
+          -- See Note [B3 LLVM Core Perf]: 'stripPrefix' matches in
+          -- a single pass; the guard guarantees the prefix, so the
+          -- fallback never fires.
+          go opts { optTarget =
+            Just (fromMaybe flag (stripPrefix "--target=" flag)) } rest
     go opts ("-o" : out : rest) =
       go opts { optOutput = Just out } rest
     go opts ("--main" : name : rest) =
@@ -155,7 +160,10 @@ parseOpts = go defaultOpts
         Right parsed -> go opts { optInfoLayout = parsed } rest
     go opts (flag : rest)
       | "--info-layout=" `isPrefixOf` flag =
-          case parseInfoLayout (drop (length "--info-layout=") flag) of
+          -- See Note [B3 LLVM Core Perf]: single-pass 'stripPrefix'
+          -- (same guaranteed-prefix fallback as '--target=' above).
+          case parseInfoLayout
+                 (fromMaybe flag (stripPrefix "--info-layout=" flag)) of
             Left err -> Left err
             Right parsed -> go opts { optInfoLayout = parsed } rest
     go opts ("--hs-producer" : rest)
@@ -291,12 +299,18 @@ queryClangLayout clang triple = do
       [value | line <- lines text, Just value <- [stripPrefixLine prefix line]] of
       (value : _) -> Just value
       [] -> Nothing
-    stripPrefixLine prefix line = case splitAt (length prefix) line of
-      (pre, rest)
-        | pre == prefix -> case reverse rest of
-            ('"' : revValue) -> Just (reverse revValue)
-            _ -> Nothing
-        | otherwise -> Nothing
+    -- See Note [B3 LLVM Core Perf]: one left-to-right pass.
+    -- 'stripPrefix' matches without 'length'-then-'drop', and
+    -- 'stripQuote' drops exactly one trailing '"' without either
+    -- reversed copy of the old double-'reverse' form. Same
+    -- contract: 'Just' the value iff the line carries the prefix
+    -- and ends in '"'.
+    stripPrefixLine prefix line =
+      stripPrefix prefix line >>= stripQuote
+      where
+        stripQuote [] = Nothing
+        stripQuote [c] = if c == '"' then Just [] else Nothing
+        stripQuote (c : cs) = (c :) <$> stripQuote cs
 
 compileObj :: Opts -> FilePath -> FilePath -> IO ()
 compileObj opts bcPath objPath = do

@@ -178,15 +178,22 @@ data SExp
 -- ---------------------------------------------------------------------------
 
 -- | Decimal rendering of an integer.
+--
+-- See Note [B3 LLVM Core Perf]: a 'ShowS' difference list
+-- (right-nested composition, most-significant digit first) instead
+-- of the left-nested @(++)@ chain, which re-walked the rendered
+-- prefix per digit.
 renderInt :: Integer -> String
 renderInt n
-  | n < 0 = '-' : renderNat (-n)
-  | otherwise = renderNat n
+  | n < 0 = '-' : renderNatS (-n) ""
+  | otherwise = renderNatS n ""
   where
-    renderNat :: Integer -> String
-    renderNat m
-      | m < 10 = [chr (ord '0' + fromInteger m)]
-      | otherwise = renderNat (m `div` 10) ++ [chr (ord '0' + fromInteger (m `mod` 10))]
+    renderNatS :: Integer -> ShowS
+    renderNatS m rest
+      | m < 10 = chr (ord '0' + fromInteger m) : rest
+      | otherwise =
+          renderNatS (m `div` 10)
+            (chr (ord '0' + fromInteger (m `mod` 10)) : rest)
 
 -- | One lowercase hex digit.
 hexDig :: Int -> Char
@@ -220,8 +227,8 @@ escChar '\t' = showString "\\t"
 escChar '\r' = showString "\\r"
 escChar c
   | o >= 0x20 && o <= 0x7E = showChar c
-  | o < 256 = showString ("\\x" ++ hex2 o)
-  | otherwise = showString ("\\u" ++ hex6 o)
+  | o < 256 = showString "\\x" . showString (hex2 o)
+  | otherwise = showString "\\u" . showString (hex6 o)
   where
     o = ord c
 
