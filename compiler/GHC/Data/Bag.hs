@@ -114,7 +114,7 @@ filterBag pred b@(UnitBag val) = if pred val then b else EmptyBag
 filterBag pred (TwoBags b1 b2) = sat1 `unionBags` sat2
     where sat1 = filterBag pred b1
           sat2 = filterBag pred b2
-filterBag pred (ListBag vs)    = listToBag (filter pred (toList vs))
+filterBag pred (ListBag vs)    = listToBag (filter pred (NE.toList vs))
 
 filterBagM :: Monad m => (a -> m Bool) -> Bag a -> m (Bag a)
 filterBagM _    EmptyBag = return EmptyBag
@@ -127,7 +127,7 @@ filterBagM pred (TwoBags b1 b2) = do
   sat2 <- filterBagM pred b2
   return (sat1 `unionBags` sat2)
 filterBagM pred (ListBag vs) = do
-  sat <- filterM pred (toList vs)
+  sat <- filterM pred (NE.toList vs)
   return (listToBag sat)
 {-# INLINEABLE filterBagM #-}
 
@@ -182,7 +182,7 @@ partitionBag pred (TwoBags b1 b2)
   where (sat1, fail1) = partitionBag pred b1
         (sat2, fail2) = partitionBag pred b2
 partitionBag pred (ListBag vs) = (listToBag sats, listToBag fails)
-  where (sats, fails) = partition pred (toList vs)
+  where (sats, fails) = partition pred (NE.toList vs)
 
 
 partitionBagWith :: (a -> Either b c) -> Bag a
@@ -198,7 +198,7 @@ partitionBagWith pred (TwoBags b1 b2)
   where (sat1, fail1) = partitionBagWith pred b1
         (sat2, fail2) = partitionBagWith pred b2
 partitionBagWith pred (ListBag vs) = (listToBag sats, listToBag fails)
-  where (sats, fails) = partitionWith pred (toList vs)
+  where (sats, fails) = partitionWith pred (NE.toList vs)
 
 foldBag_flip :: (a -> b -> b) -> Bag a -> b -> b
 -- Just foldr with flipped arguments,
@@ -233,7 +233,7 @@ mapMaybeBag f (UnitBag x)     = case f x of
                                   Nothing -> EmptyBag
                                   Just y  -> UnitBag y
 mapMaybeBag f (TwoBags b1 b2) = unionBags (mapMaybeBag f b1) (mapMaybeBag f b2)
-mapMaybeBag f (ListBag xs)    = listToBag $ mapMaybe f (toList xs)
+mapMaybeBag f (ListBag xs)    = listToBag $ mapMaybe f (NE.toList xs)
 
 mapMaybeBagM :: Monad m => (a -> m (Maybe b)) -> Bag a -> m (Bag b)
 mapMaybeBagM _ EmptyBag        = return EmptyBag
@@ -244,7 +244,7 @@ mapMaybeBagM f (UnitBag x)     = do r <- f x
 mapMaybeBagM f (TwoBags b1 b2) = do r1 <- mapMaybeBagM f b1
                                     r2 <- mapMaybeBagM f b2
                                     return $ unionBags r1 r2
-mapMaybeBagM f (ListBag xs)    = listToBag <$> mapMaybeM f (toList xs)
+mapMaybeBagM f (ListBag xs)    = listToBag <$> mapMaybeM f (NE.toList xs)
 
 mapBagM :: Monad m => (a -> m b) -> Bag a -> m (Bag b)
 mapBagM _ EmptyBag        = return EmptyBag
