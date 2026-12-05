@@ -376,6 +376,10 @@ public final class PosixSignalOps {
    * host by the read-back verification in the pipe-open path.
    * Package-visible for the D-054 {@code __hscore_o_nonblock} row in
    * {@link MallocOps#invokeForeign}.
+   *
+   * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}):
+   * anchor: the {@code o*} gates stay per-call sysprop reads (the platform
+   * pin is recomputed, never cached) with cold shared refusal builders.
    */
   static int oNonblock() {
     String os = System.getProperty("os.name", "");

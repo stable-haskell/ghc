@@ -15,7 +15,11 @@ package ghcjvm.rts;
 public final class DeviceThreads {
   private DeviceThreads() {}
 
-  /** True: the threaded profile. */
+  /**
+   * True: the threaded profile.
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}):
+   * anchor: constant-time, allocation-free, errno-free.
+   */
   public static boolean boundThreads() {
     return true;
   }

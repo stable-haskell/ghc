@@ -244,6 +244,7 @@ public final class FdReadySafe {
     // per safe poll). Same enqueue (with the death recheck), same parked
     // wait, same fault rethrow, same -1-only errno rule as
     // call()/outcomeOf() above.
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
     PollTask t = new PollTask(fd, write, msecs, isSock);
     POLL_LANE.submitTask(t);
     t.gate.acquireUninterruptibly();

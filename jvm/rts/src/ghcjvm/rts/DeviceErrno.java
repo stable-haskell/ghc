@@ -99,7 +99,11 @@ public final class DeviceErrno {
   /** W29N: at most 64 entries retained; carriers are process-lifetime platform threads. */
   private static final ErrnoStripe[] STRIPES = new ErrnoStripe[64];
 
-  /** W29N: stripe-cached calling-thread cell (one array load + ref compare on hit). */
+  /**
+   * W29N: stripe-cached calling-thread cell (one array load + ref compare on hit).
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}):
+   * this entry is the anchor: no allocation, no concatenation, no failure text.
+   */
   private static CarrierErrno carrierCell() {
     Thread t = Thread.currentThread();
     int idx = (System.identityHashCode(t) >>> 4) & 63;

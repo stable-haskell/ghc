@@ -87,6 +87,9 @@ public final class DeviceWrite {
    */
   public static long write(long fd, Object addr, long count) {
     MallocOps.flushCStdioIfNeeded();
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}):
+    // fd dispatch first (EBADF before any payload contact), cold payload
+    // refusals out of line, slice rides the lane worker with no copy.
     if (fd != 1L && fd != 2L) {
       DeviceErrno.set(DeviceErrno.EBADF);
       return -1L;

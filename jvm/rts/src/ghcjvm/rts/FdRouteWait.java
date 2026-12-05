@@ -337,6 +337,9 @@ public final class FdRouteWait {
    *     1 or 2
    */
   public static FdRoute route(long fd, Map<Long, Long> dupToStd, Set<Long> closed) {
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+    // PosixFdOps}): std descriptors return before any boxing; the dup leg
+    // shares one box for the table get and the closed-set probe.
     if (fd == STDOUT_FD) {
       return closed != null && closed.contains(Long.valueOf(fd))
           ? FdRoute.reject()

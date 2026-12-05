@@ -135,9 +135,16 @@ public final class DeviceTty {
    * The {@code /proc/self/fd} answer for fd N, or null when
    * {@code /proc} is absent, unreadable or denied (the caller falls
    * back to the console bit). Never faults.
+   *
+   * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+   * PosixFdOps}): the production fd directory ({@link #PROC_SELF_FD}) is
+   * resolved once, not once per probe; tests keep injecting fake roots
+   * through the two-argument overload below.
    */
+  private static final Path PROC_SELF_FD = Path.of("/proc/self/fd");
+
   static Boolean procTerminal(long fd) {
-    return procTerminal(Path.of("/proc/self/fd"), fd);
+    return procTerminal(PROC_SELF_FD, fd);
   }
 
   /**

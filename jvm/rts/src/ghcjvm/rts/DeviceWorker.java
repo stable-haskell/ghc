@@ -367,6 +367,9 @@ public final class DeviceWorker {
    * @param len bytes to write from {@code off}
    */
   public static WriteOutcome write(Lane lane, FileChannel dst, byte[] bytes, int off, int len) {
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+    // PosixFdOps}): one fused range probe (off/len/length together) with
+    // cold refusal builders; the slice rides the task with no copy.
     if (lane == null) {
       throw new IllegalArgumentException("lane");
     }

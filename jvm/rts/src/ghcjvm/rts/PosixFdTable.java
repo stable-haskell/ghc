@@ -93,11 +93,15 @@ public final class PosixFdTable {
    */
   static void noteClosed(int fd) {
     synchronized (LIFECYCLE) {
-      OPEN.remove(Integer.valueOf(fd));
-      SEEN.put(Integer.valueOf(fd), Boolean.TRUE);
+      // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+      // PosixFdOps}): one shared box for the four same-key probes below
+      // (was four per close). Same keys, same removals, same epoch bump.
+      Integer key = Integer.valueOf(fd);
+      OPEN.remove(key);
+      SEEN.put(key, Boolean.TRUE);
       // D-143: closing an fd releases its lock (POSIX close semantics), so
       // the lock registry must not retain a stale hold for a reused number.
-      FD_TO_LOCK.remove(Integer.valueOf(fd));
+      FD_TO_LOCK.remove(key);
       bumpEpochLocked(fd);
     }
   }
@@ -116,15 +120,21 @@ public final class PosixFdTable {
    */
   static void noteAlias(int fd, int fromFd) {
     synchronized (LIFECYCLE) {
-      Long desc = OPEN.get(Integer.valueOf(fromFd));
+      // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+      // PosixFdOps}): one shared box per fd number for the probes below
+      // (was three per number on the materializing path). Same keys, same
+      // materialization, same conditional epoch bump.
+      Integer key = Integer.valueOf(fd);
+      Integer fromKey = Integer.valueOf(fromFd);
+      Long desc = OPEN.get(fromKey);
       if (desc == null) {
         desc = Long.valueOf(NEXT_DESC.getAndIncrement());
-        OPEN.put(Integer.valueOf(fromFd), desc);
-        SEEN.put(Integer.valueOf(fromFd), Boolean.TRUE);
+        OPEN.put(fromKey, desc);
+        SEEN.put(fromKey, Boolean.TRUE);
       }
-      Long prev = OPEN.get(Integer.valueOf(fd));
-      OPEN.put(Integer.valueOf(fd), desc);
-      SEEN.put(Integer.valueOf(fd), Boolean.TRUE);
+      Long prev = OPEN.get(key);
+      OPEN.put(key, desc);
+      SEEN.put(key, Boolean.TRUE);
       // Epoch bumps only when the target's recorded description
       // actually changes. Same-description re-alias (including the
       // dup2(x, x) kernel no-op) is a semantic no-op: waiters
@@ -133,7 +143,7 @@ public final class PosixFdTable {
       if (!desc.equals(prev)) {
         // D-143: dup2 closes the target first (releasing its lock), so a
         // meaning-changed target must not retain the old file's hold.
-        FD_TO_LOCK.remove(Integer.valueOf(fd));
+        FD_TO_LOCK.remove(key);
         bumpEpochLocked(fd);
       }
     }
@@ -149,12 +159,13 @@ public final class PosixFdTable {
    */
   static boolean isKnownClosed(int fd) {
     synchronized (LIFECYCLE) {
-      return !OPEN.containsKey(Integer.valueOf(fd)) && touched(fd);
+      // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+      // PosixFdOps}): one shared box and one fused open-then-seen read
+      // (was a box plus a second box inside the helper). Absent from the
+      // open map means closed-or-unknown; the seen map tells them apart.
+      Integer key = Integer.valueOf(fd);
+      return OPEN.get(key) == null && SEEN.containsKey(key);
     }
-  }
-
-  private static boolean touched(int fd) {
-    return SEEN.containsKey(Integer.valueOf(fd));
   }
 
   /** Test-only reset of one fd entry. Same-package checks only. */

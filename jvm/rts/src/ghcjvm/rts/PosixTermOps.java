@@ -377,7 +377,7 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(termios, "lflag");
     long base = termios.token;
-    requireSpan(seg, base, layout.termiosSize, "lflag termios");
+    requireSpan(seg, base, layout.termiosSize, "lflag", "termios");
     long at = add(base, layout.lflagOff);
     if (layout.lflagWidth == 8) {
       return seg.getLong(at);
@@ -398,9 +398,9 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(termios, "pokeLflag");
     long base = termios.token;
-    requireSpan(seg, base, layout.termiosSize, "pokeLflag termios");
+    requireSpan(seg, base, layout.termiosSize, "pokeLflag", "termios");
     long at = add(base, layout.lflagOff);
-    requireWritableTarget(seg, at, layout.lflagWidth, termios, "pokeLflag c_lflag");
+    requireWritableTarget(seg, at, layout.lflagWidth, termios, "pokeLflag", "c_lflag");
     if (layout.lflagWidth == 8) {
       seg.setLong(at, value);
     } else {
@@ -428,7 +428,7 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(termios, "ccAddr");
     long at = add(termios.token, layout.ccOff);
-    requireSpan(seg, at, layout.ccLen, "ccAddr c_cc");
+    requireSpan(seg, at, layout.ccLen, "ccAddr", "c_cc");
     return Addr.nativeAddr(seg, at);
   }
 
@@ -442,7 +442,7 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(stat, "statSize");
     long base = stat.token;
-    requireSpan(seg, base, layout.statSize, "statSize stat");
+    requireSpan(seg, base, layout.statSize, "statSize", "stat");
     return seg.getLong(add(base, layout.stSizeOff));
   }
 
@@ -457,7 +457,7 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(stat, "statMode");
     long base = stat.token;
-    requireSpan(seg, base, layout.statSize, "statMode stat");
+    requireSpan(seg, base, layout.statSize, "statMode", "stat");
     long at = add(base, layout.stModeOff);
     if (layout.stModeWidth == 2) {
       return seg.getShort(at) & 0xFFFF;
@@ -476,7 +476,7 @@ public final class PosixTermOps {
     Layout layout = layout();
     NativeSegment seg = segOf(stat, "statMtime");
     long base = stat.token;
-    requireSpan(seg, base, layout.statSize, "statMtime stat");
+    requireSpan(seg, base, layout.statSize, "statMtime", "stat");
     return seg.getLong(add(base, layout.stMtimeOff));
   }
 
@@ -493,14 +493,12 @@ public final class PosixTermOps {
   public static int fstat(long fd, Addr stat) {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(stat, layout.statSize, "fstat", "stat");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeFstat(state, (int) fd, buf);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeFstat(state, (int) fd, buf);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   /**
@@ -513,14 +511,12 @@ public final class PosixTermOps {
   public static int tcgetattr(long fd, Addr termios) {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(termios, layout.termiosSize, "tcgetattr", "termios");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeTcgetattr(state, (int) fd, buf);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeTcgetattr(state, (int) fd, buf);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   /**
@@ -534,14 +530,12 @@ public final class PosixTermOps {
   public static int tcsetattr(long fd, long action, Addr termios) {
     Layout layout = layout();
     MemorySegment buf = sliceOf(termios, layout.termiosSize, "tcsetattr", "termios");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeTcsetattr(state, (int) fd, (int) action, buf);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeTcsetattr(state, (int) fd, (int) action, buf);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   /**
@@ -553,14 +547,12 @@ public final class PosixTermOps {
   public static int sigemptyset(Addr set) {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(set, layout.sigsetBytes, "sigemptyset", "set");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeSigemptyset(state, buf);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeSigemptyset(state, buf);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   /**
@@ -573,14 +565,12 @@ public final class PosixTermOps {
   public static int sigaddset(Addr set, long signo) {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(set, layout.sigsetBytes, "sigaddset", "set");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeSigaddset(state, buf, (int) signo);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeSigaddset(state, buf, (int) signo);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   /**
@@ -598,14 +588,12 @@ public final class PosixTermOps {
     Layout layout = layout();
     MemorySegment setSeg = sliceOrNull(set, layout.sigsetBytes, "sigprocmask", "set");
     MemorySegment oldSeg = sliceOrNullOutput(oldset, layout.sigsetBytes, "sigprocmask", "oldset");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = invokeSigprocmask(state, (int) how, setSeg, oldSeg);
-      if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
-      }
-      return rc;
+    MemorySegment state = ERRNO_STATE.get();
+    int rc = invokeSigprocmask(state, (int) how, setSeg, oldSeg);
+    if (rc == -1) {
+      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
+    return rc;
   }
 
   // ---- FFM binding (NativeMath discipline) ----
@@ -653,6 +641,20 @@ public final class PosixTermOps {
 
   /** Capture-state layout and errno member offset (pure layout, no binding). */
   private static final StructLayout CAPTURE_LAYOUT = Linker.Option.captureStateLayout();
+
+  /**
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+   * PosixFdOps}): carrier-thread-local preallocated errno capture
+   * segment. Every facade below used to open a confined arena per call
+   * just to hold the capture state; this segment is allocated once per
+   * carrier thread and reused with zero per-call allocation. Race-free by
+   * construction: each FFM downcall overwrites the segment through the
+   * capture handle and the caller reads {@code errno} from it in the same
+   * straight-line region before returning, so no stale or torn state can
+   * cross calls; the synchronous native transition is the only writer.
+   */
+  private static final ThreadLocal<MemorySegment> ERRNO_STATE =
+      ThreadLocal.withInitial(() -> Arena.ofAuto().allocate(CAPTURE_LAYOUT));
 
   private static final long ERRNO_OFF =
       CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
@@ -1005,7 +1007,10 @@ public final class PosixTermOps {
   private static MemorySegment sliceOf(Addr a, long size, String op, String what) {
     NativeSegment seg = segOf(a, op);
     long base = a.token;
-    requireSpan(seg, base, size, op + " " + what);
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+    // PosixFdOps}): op/what ride separately so the success path builds no
+    // label string; the refusal assembles it cold.
+    requireSpan(seg, base, size, op, what);
     return seg.segment().asSlice(base, size);
   }
 
@@ -1034,8 +1039,8 @@ public final class PosixTermOps {
   private static MemorySegment sliceOfOutput(Addr a, long size, String op, String what) {
     NativeSegment seg = segOf(a, op);
     long base = a.token;
-    requireSpan(seg, base, size, op + " " + what);
-    requireWritableTarget(seg, base, size, a, op + " " + what);
+    requireSpan(seg, base, size, op, what);
+    requireWritableTarget(seg, base, size, a, op, what);
     return seg.segment().asSlice(base, size);
   }
 
@@ -1060,25 +1065,49 @@ public final class PosixTermOps {
    * native call or store; on refusal the caller performs no effect.
    */
   private static void requireWritableTarget(
-      NativeSegment seg, long base, long len, Addr a, String what) {
+      NativeSegment seg, long base, long len, Addr a, String op, String what) {
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: " + what + " target is read-only; refusing output span ["
-              + base + ",+" + len + ")");
+      throw coldReadOnlyTarget(op, what, base, len);
     }
-    a.refuseIfLiftedIntersect(what, base, len);
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+    // PosixFdOps}): the probe (and its label string) runs only when a
+    // lifted table is installed. With no table the shared probe returns
+    // at its own identical fast guard, so skipping the call assembles
+    // nothing and refuses nothing new; with a table the exact original
+    // call (and message) applies.
+    if (seg.hasLiftedCells()) {
+      a.refuseIfLiftedIntersect(op + " " + what, base, len);
+    }
+  }
+
+  /**
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+   * PosixFdOps}): cold read-only-target refusal constructor, out of line
+   * so the success path carries zero concatenation. Same message as the
+   * inline throw it replaces.
+   */
+  private static IllegalStateException coldReadOnlyTarget(
+      String op, String what, long base, long len) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " " + what + " target is read-only; refusing output span ["
+            + base + ",+" + len + ")");
   }
 
   /**
    * Target-defined bounds: the complete declared span {@code [base,
    * base+len)} must lie inside the live segment, else REFUSE before any
    * effect. Overflow-free: no address addition is performed here.
+   *
+   * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+   * PosixFdOps}): op/what ride separately so the success path builds no
+   * label string; the refusal assembles it cold. Same message as the
+   * former single-label throw.
    */
-  private static void requireSpan(NativeSegment seg, long base, long len, String what) {
+  private static void requireSpan(NativeSegment seg, long base, long len, String op, String what) {
     long size = seg.byteSize();
     if (base < 0 || len < 0 || base > size || len > size - base) {
       throw new IllegalStateException(
-          "REFUSED: " + what + " span over [" + base + ",+" + len + ") outside 0.." + size);
+          "REFUSED: " + op + " " + what + " span over [" + base + ",+" + len + ") outside 0.." + size);
     }
   }
 

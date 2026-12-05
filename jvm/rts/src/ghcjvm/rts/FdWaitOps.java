@@ -78,6 +78,10 @@ import java.util.concurrent.locks.LockSupport;
  * the submit faults loudly. Worker death faults nothing silently:
  * unsettled waiters receive {@code blockedIndefinitely} with
  * {@code RESOURCE_CLOSED} (NioWait/TimerService close shape).
+ *
+ * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+ * PosixFdOps}): anchor: bind/classify/ready entries already carry their
+ * cold candidates and phase helpers out of line, above.
  */
 public final class FdWaitOps {
   private FdWaitOps() {}

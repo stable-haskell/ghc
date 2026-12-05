@@ -148,7 +148,12 @@ public final class PosixStatFieldsOps {
    */
   public static long statDevice(Addr stat) {
     Layout layout = layout();
-    if (!layout.name.startsWith("darwin")) {
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
+    // PosixFdOps}): identity against the pinned Darwin instance instead
+    // of a per-call name scan. Equivalent: DARWIN is the only layout
+    // whose name starts with "darwin", and layout() returns the canonical
+    // instances above.
+    if (layout != DARWIN) {
       throw new IllegalStateException(
           "REFUSED: statDevice signed-32 contract is Darwin64-only, have layout "
               + layout.name

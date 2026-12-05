@@ -20,7 +20,11 @@ public final class DeviceLocale {
   /** {@code UTF-8} plus the C string terminator. */
   private static final byte[] UTF8_NUL = new byte[] {'U', 'T', 'F', '-', '8', 0};
 
-  /** A fresh copy of the NUL-terminated codeset name. */
+  /**
+   * A fresh copy of the NUL-terminated codeset name.
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}):
+   * anchor: the six-byte clone is the whole entry (no probe, no errno).
+   */
   public static byte[] encodingBytes() {
     return UTF8_NUL.clone();
   }

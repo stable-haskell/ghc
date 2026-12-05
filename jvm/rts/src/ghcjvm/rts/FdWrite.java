@@ -48,6 +48,7 @@ public final class FdWrite {
     MallocOps.flushCStdioIfNeeded();
     // B3 I/O hot-path cold outlining: refusal construction rides cold
     // helpers so this entry carries zero string concatenation.
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
     if (fd != 1L) {
       throw refuseWriteFd(fd);
     }

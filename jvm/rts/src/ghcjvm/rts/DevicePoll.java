@@ -59,6 +59,7 @@ public final class DevicePoll {
   public static long ready(long fd, long write, long msecs, long isSock) {
     // B3 I/O hot-path cold outlining: refusal construction rides cold
     // helpers so this entry carries zero string concatenation.
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
     if (fd != 0L && fd != 1L && fd != 2L) {
       throw refusePollFd(fd);
     }

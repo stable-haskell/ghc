@@ -63,6 +63,32 @@ import java.lang.invoke.MethodHandle;
  * <p>{@code close} on an stdio fd really closes it, like C; the Haskell
  * program owns its fds. {@link PosixFdTable} mirrors outcomes for the
  * coordinator's closed-bit wiring into the existing fd helpers.
+ *
+ * <p>Note [B3 Posix IO Inline Budget]
+ *
+ * <p>Hot POSIX fd lookup/read/write/wait/poll/errno entries across this
+ * slice ({@link DeviceErrno} carrier get/set, {@link DevicePoll#ready},
+ * {@link DeviceWrite#write}, {@link FdWrite#write},
+ * {@link FdRouteWait#route}, {@link FdReadySafe#ready}, {@link PosixFdTable}
+ * closed-bit reads, and the {@code read}/{@code write}/{@code lseek}/
+ * {@code fstat} facades below) stay {@code <= 325} B of HotSpot C2 {@code
+ * FreqInlineSize} bytecode, measured from the compiled class bytes. Three
+ * rules keep them there with every fail-closed check intact:
+ *
+ * <ol>
+ *   <li>Cold outlining: every errno message format, slow table resize,
+ *       unknown-platform refusal, and bad-fd/overrun/closed-owner error
+ *       path lives in a cold {@code refuse*} builder or a cold worker
+ *       task, so hot entries carry zero string concatenation.</li>
+ *   <li>Zero transient allocation on success: precomputed lifted-cell
+ *       probe labels, one shared {@code Integer}/{@code Long} box per
+ *       table probe, a cached production fd-dir path, and a
+ *       carrier-thread-local errno capture segment (no per-call confined
+ *       arena) mean the success path allocates nothing transient.</li>
+ *   <li>Fused checks: range and fd-validity probes run once per entry
+ *       (one span probe, one validity probe); the fused probe still
+ *       refuses every malformed input the separate probes refused.</li>
+ * </ol>
  */
 public final class PosixFdOps {
   private PosixFdOps() {}
@@ -386,7 +412,10 @@ public final class PosixFdOps {
     if (output && seg.segment().isReadOnly()) {
       throw refuseReadOnly(what);
     }
-    probeLifted(buf, what, offset, count);
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget]): the only call
+    // sites pass ("read", true) and ("write", false), so the output flag
+    // selects the precomputed probe label with no concatenation.
+    probeLifted(buf, output ? LiftedLabel.READ : LiftedLabel.WRITE, seg, offset, count);
     return seg.segment().asSlice(offset, count);
   }
 
@@ -394,9 +423,42 @@ public final class PosixFdOps {
    * B3 I/O hot-path cold outlining: lifted-cell intersection probe for
    * {@link #storageSlice}. Throws the probe's own refusal unchanged; the
    * entry stays free of concatenation.
+   *
+   * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget]): the probe label
+   * is a precomputed constant per call site, not a per-call
+   * concatenation. The only call sites are the {@code read} (output) and
+   * {@code write} (input) facades below, so two constants cover every
+   * success path with zero transient allocation.
    */
-  private static void probeLifted(Addr buf, String what, long offset, long count) {
-    buf.refuseIfLiftedIntersect("PosixFdOps " + what, offset, count);
+  private static void probeLifted(
+      Addr buf, LiftedLabel label, NativeSegment seg, long offset, long count) {
+    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget]): the probe (and
+    // its label load) runs only when a lifted table is installed. With
+    // no table the shared probe returns at its own identical fast guard,
+    // so skipping the call refuses nothing new; with a table the exact
+    // original call (and byte-identical message) applies.
+    if (seg.hasLiftedCells()) {
+      buf.refuseIfLiftedIntersect(label.text, offset, count);
+    }
+  }
+
+  /**
+   * B3 Posix-IO (See Note [B3 Posix IO Inline Budget]): precomputed
+   * lifted-cell probe labels. The refusal text is byte-identical to the
+   * former {@code "PosixFdOps " + what} concatenation; the constant only
+   * moves the assembly off the hot entry.
+   */
+  private enum LiftedLabel {
+    /** The {@code read} output-target probe label. */
+    READ("PosixFdOps read"),
+    /** The {@code write} input-source probe label. */
+    WRITE("PosixFdOps write");
+
+    final String text;
+
+    LiftedLabel(String text) {
+      this.text = text;
+    }
   }
 
   /** B3 I/O hot-path cold outlining: cold null-Addr refusal constructor. */
