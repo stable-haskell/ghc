@@ -224,7 +224,7 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
-      "production_reads": 126,
+      "production_reads": 132,
       "production_mentions": 0,
       "test_refs": 11,
       "override_refs": 0,
@@ -656,7 +656,7 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 67,
+      "production_reads": 68,
       "production_mentions": 0,
       "test_refs": 14,
       "override_refs": 0,
@@ -846,19 +846,19 @@
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 163,
+          "line": 168,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 211,
+          "line": 216,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgDriverPipeline.hs",
-          "line": 286,
+          "line": 291,
           "role": "read",
           "detail": "flag"
         },
@@ -15933,13 +15933,67 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 8,
+      "production_mentions": 15,
       "test_refs": 0,
-      "override_refs": 2,
+      "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 11,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 201,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 202,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 202,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 208,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 209,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 211,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 212,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/mstg/PerfNativePkgCasB3Check.hs",
+          "line": 212,
+          "role": "set",
+          "detail": "set"
+        },
         {
           "file": "native-hs/mstg/PkgCasCheck.hs",
           "line": 6,
@@ -16002,13 +16056,13 @@
         },
         {
           "file": "native-hs/mstg/PkgCasReader.hs",
-          "line": 82,
+          "line": 84,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/mstg/PkgCasReader.hs",
-          "line": 295,
+          "line": 299,
           "role": "read",
           "detail": "get"
         }
@@ -18768,7 +18822,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayPointerOps.java",
-          "line": 72,
+          "line": 85,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19447,7 +19501,7 @@
       "test_refs": 39,
       "override_refs": 32,
       "hot_reads": 6,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:89",
       "values_seen": [],
       "defining": [
         {
@@ -19464,13 +19518,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
-          "line": 81,
+          "line": 89,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
-          "line": 126,
+          "line": 134,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20596,7 +20650,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 29,
+      "test_refs": 31,
       "override_refs": 19,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:348",
@@ -20723,6 +20777,12 @@
           "detail": "literal"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerLoweringV2B3Check.java",
+          "line": 383,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32CApplyThunkForceAndIntegerInlineCheck.java",
           "line": 1754,
           "role": "mention",
@@ -20805,6 +20865,12 @@
           "line": 232,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 152,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -20816,7 +20882,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 39,
+      "test_refs": 40,
       "override_refs": 23,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:153",
@@ -21072,7 +21138,7 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 2,
-      "test_refs": 17,
+      "test_refs": 19,
       "override_refs": 13,
       "hot_reads": 5,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:156",
@@ -21086,7 +21152,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 165,
+          "line": 178,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -21125,6 +21191,12 @@
           "line": 195,
           "role": "read",
           "detail": "System.getProperty=64"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerLoweringV2B3Check.java",
+          "line": 539,
+          "role": "mention",
+          "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29AYCatchMaskFoldAndFastRuntimeCheck.java",
@@ -21225,6 +21297,12 @@
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
           "line": 231,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 151,
           "role": "mention",
           "detail": "literal"
         }
@@ -22042,7 +22120,7 @@
       "default": "true",
       "production_reads": 4,
       "production_mentions": 2,
-      "test_refs": 18,
+      "test_refs": 19,
       "override_refs": 13,
       "hot_reads": 6,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:78",
@@ -22215,6 +22293,12 @@
           "line": 227,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 147,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22226,7 +22310,7 @@
       "default": "true",
       "production_reads": 3,
       "production_mentions": 1,
-      "test_refs": 12,
+      "test_refs": 13,
       "override_refs": 10,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:63",
@@ -22351,6 +22435,12 @@
           "line": 229,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 149,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22422,11 +22512,11 @@
       "name": "ghcjvm.codegen.tailBudget",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default '24') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "24",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 7,
+      "test_refs": 9,
       "override_refs": 6,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java:57",
@@ -22446,9 +22536,9 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java",
-          "line": 331,
+          "line": 343,
           "role": "read",
-          "detail": "System.getProperty=24"
+          "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
@@ -22461,6 +22551,12 @@
           "line": 109,
           "role": "read",
           "detail": "System.getProperty=24"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerLoweringV2B3Check.java",
+          "line": 311,
+          "role": "mention",
+          "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22APromotedIsoAndBootCotuneCheck.java",
@@ -22503,6 +22599,12 @@
           "line": 226,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 146,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22514,7 +22616,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 25,
+      "test_refs": 26,
       "override_refs": 23,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java:94",
@@ -22661,6 +22763,12 @@
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
           "line": 233,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 153,
           "role": "mention",
           "detail": "literal"
         },
@@ -24588,7 +24696,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 29,
+      "test_refs": 30,
       "override_refs": 20,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java:103",
@@ -24777,6 +24885,12 @@
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
           "line": 234,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 154,
           "role": "mention",
           "detail": "literal"
         },
@@ -25678,7 +25792,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 33,
+      "test_refs": 34,
       "override_refs": 29,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java:131",
@@ -25897,6 +26011,12 @@
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
           "line": 235,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 155,
           "role": "mention",
           "detail": "literal"
         },
@@ -27268,7 +27388,7 @@
       "default": "true",
       "production_reads": 4,
       "production_mentions": 2,
-      "test_refs": 15,
+      "test_refs": 16,
       "override_refs": 9,
       "hot_reads": 6,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:81",
@@ -27415,6 +27535,12 @@
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
           "line": 228,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_v2_b3_triad.py",
+          "line": 148,
           "role": "mention",
           "detail": "literal"
         }
