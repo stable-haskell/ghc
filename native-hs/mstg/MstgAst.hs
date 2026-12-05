@@ -305,13 +305,15 @@ freeVarsExprSet expr = case expr of
         frees =
           Set.unions (map (freeVarsRhsSet . rhsOf) binds)
             `Set.union` freeVarsExprSet body
-     in foldr Set.delete frees bound
+     -- B3: bulk binder deletion via Set.difference (linear).
+     in frees `Set.difference` Set.fromList bound
   MLetNoEscape _ binds body ->
     let bound = [binderIdent binder | MstgBind binder _ <- binds]
         frees =
           Set.unions (map (freeVarsRhsSet . rhsOf) binds)
             `Set.union` freeVarsExprSet body
-     in foldr Set.delete frees bound
+     -- B3: bulk binder deletion via Set.difference (linear).
+     in frees `Set.difference` Set.fromList bound
   MTick _ body -> freeVarsExprSet body
   MDirectCall fun args _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
   MPureRecCall fun args _ _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
@@ -340,7 +342,9 @@ freeVarsExprSet expr = case expr of
 freeVarsAltSet :: MstgAlt -> Set.Set MstgIdent
 freeVarsAltSet (MstgAlt altCon binders body) =
   let bound = map binderIdent binders
-   in foldr Set.delete (altConFree altCon `Set.union` freeVarsExprSet body) bound
+   -- B3: bulk binder deletion via Set.difference (linear).
+   in (altConFree altCon `Set.union` freeVarsExprSet body)
+        `Set.difference` Set.fromList bound
   where
     altConFree MDefaultAlt = Set.empty
     altConFree (MDataAlt con) = Set.singleton con
@@ -401,13 +405,15 @@ freeVarsExprStrict expr = case expr of
         frees =
           Set.unions (map (freeVarsRhsStrict . rhsOf) binds)
             `Set.union` freeVarsExprStrict body
-     in foldr Set.delete frees bound
+     -- B3: bulk binder deletion via Set.difference (linear).
+     in frees `Set.difference` Set.fromList bound
   MLetNoEscape _ binds body ->
     let bound = [binderIdent binder | MstgBind binder _ <- binds]
         frees =
           Set.unions (map (freeVarsRhsStrict . rhsOf) binds)
             `Set.union` freeVarsExprStrict body
-     in foldr Set.delete frees bound
+     -- B3: bulk binder deletion via Set.difference (linear).
+     in frees `Set.difference` Set.fromList bound
   MTick _ body -> freeVarsExprStrict body
   MDirectCall fun args _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
   MPureRecCall fun args _ _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
@@ -438,7 +444,9 @@ freeVarsExprStrict expr = case expr of
 freeVarsAltStrict :: MstgAlt -> Set.Set MstgIdent
 freeVarsAltStrict (MstgAlt altCon binders body) =
   let bound = map binderIdent binders
-   in foldr Set.delete (altConFree altCon `Set.union` freeVarsExprStrict body) bound
+   -- B3: bulk binder deletion via Set.difference (linear).
+   in (altConFree altCon `Set.union` freeVarsExprStrict body)
+        `Set.difference` Set.fromList bound
   where
     altConFree MDefaultAlt = Set.empty
     altConFree (MDataAlt con) = Set.singleton con

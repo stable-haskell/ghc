@@ -18,7 +18,7 @@ module MstgEval
   ) where
 
 import qualified Data.Map.Strict as Map
-import Data.List (find, isPrefixOf)
+import Data.List (isPrefixOf)
 import Data.Maybe (mapMaybe)
 import MstgAst
 import MstgTotal (indexList)
@@ -150,21 +150,35 @@ litValue lit = case lit of
   RubbishLit _ -> throwE "rubbish literal has no value"
   LabelLit name what -> return (VLabel name what)
 
+-- B3: single-pass decimal parse (linear): validate and accumulate in one
+-- traversal instead of 'validDigits' + 'digitsValue' (two passes).
+-- Accepts exactly "0" and "-0" plus an optional '-' followed by a
+-- non-zero digit and zero or more digits; "-" alone is refused.
+-- 'read' is banned (INV-QUAL-004 partial Prelude).
 readDecimal :: String -> Maybe Integer
-readDecimal text = case text of
-  ('-' : rest) | validDigits rest -> Just (0 - digitsValue rest)
-  _ | validDigits text -> Just (digitsValue text)
+readDecimal input = case input of
+  "0" -> Just 0
+  "-0" -> Just 0
+  ('-' : c : cs)
+    | isNonZeroDigit c -> goNeg (0 - toInteger (fromEnum c - fromEnum '0')) cs
+  (c : cs)
+    | isNonZeroDigit c -> goPos (toInteger (fromEnum c - fromEnum '0')) cs
   _ -> Nothing
   where
-    validDigits "0" = True
-    validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
-    validDigits _ = False
-    -- Total decimal parse over 'validDigits'-checked input: each
-    -- character is provably '0'..'9', so 'fromEnum' arithmetic cannot
-    -- fail. 'read' is banned (INV-QUAL-004 partial Prelude).
-    digitsValue = go 0
-    go acc [] = acc
-    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
+    isNonZeroDigit :: Char -> Bool
+    isNonZeroDigit c = c >= '1' && c <= '9'
+    isDigit :: Char -> Bool
+    isDigit c = c >= '0' && c <= '9'
+    goPos :: Integer -> String -> Maybe Integer
+    goPos acc [] = Just acc
+    goPos acc (d : ds)
+      | isDigit d = goPos (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
+      | otherwise = Nothing
+    goNeg :: Integer -> String -> Maybe Integer
+    goNeg acc [] = Just acc
+    goNeg acc (d : ds)
+      | isDigit d = goNeg (acc * 10 - toInteger (fromEnum d - fromEnum '0')) ds
+      | otherwise = Nothing
 
 -- Forcing and application.
 
@@ -325,8 +339,14 @@ matchAlts scrut binder alts env = go ordered
   where
     -- GHC Core/STG puts DEFAULT first; it must be tried LAST so that
     -- MLitAlt/MDataAlt alternatives match before the fallthrough.
-    ordered = [a | a@(MstgAlt c _ _) <- alts, c /= MDefaultAlt]
-      ++ [a | a@(MstgAlt MDefaultAlt _ _) <- alts]
+    -- B3: single-pass DEFAULT partition (linear): one stable traversal
+    -- instead of two filter passes plus '(++)'.
+    ordered = nonDef ++ isDef
+    (nonDef, isDef) = part alts
+    part [] = ([], [])
+    part (a@(MstgAlt c _ _) : rest) =
+      let (n, d) = part rest
+       in if c == MDefaultAlt then (n, a : d) else (a : n, d)
     go [] = throwE "no matching case alternative"
     go (MstgAlt con binders rhs : rest) = case con of
       MDefaultAlt -> case binders of
@@ -467,10 +487,17 @@ evalSimd :: LocalEnv -> MstgBinder -> MstgArg -> MstgExpr -> Eval EvalValue
 evalSimd env idx bound body = do
   boundVal <- forceVal =<< evalArg env bound
   case boundVal of
-    VInt n -> do
-      mapM_ (\i -> burnFuel >> (forceVal =<< evalExpr ((binderIdent idx, BVal (VInt i)) : env) body)) [0 .. n - 1]
-      return (VInt n)
+    -- B3: index loop without intermediate list (linear): tail-recursive
+    -- counter instead of allocating '[0 .. n - 1]' for 'mapM_'.
+    VInt n -> go 0 n >> return (VInt n)
     _ -> throwE "SIMD loop bound is not an integer"
+  where
+    go i n
+      | i >= n = return ()
+      | otherwise = do
+          burnFuel
+          _ <- forceVal =<< evalExpr ((binderIdent idx, BVal (VInt i)) : env) body
+          go (i + 1) n
 
 -- Top-level entry points.
 
@@ -484,12 +511,17 @@ globalEnv mm = concatMap itemDefs (mstgItems mm) ++ mapMaybe extConDef (mstgExte
     -- rebuilding it per use): resolve to the constructor value so
     -- case alternatives match. The @d@-namespace identity is what
     -- 'MDataAlt' patterns carry.
+    -- B3: constructor table for nullary externals (linear): one shared
+    -- table instead of a per-external 'find' scan over the datacon list.
+    emptyCons :: Map.Map MstgIdent ()
+    emptyCons =
+      Map.fromList
+        [(c, ()) | MstgDataCon c _ _ _ (FieldReps []) <- mstgDataCons mm]
     extConDef (MstgExternal ident arity _ _ _ _)
       | arity == 0
       , MstgIdent unit modul _ name parent ordinal <- ident
       , let con = MstgIdent unit modul "d" name parent ordinal
-      , Just (MstgDataCon _ _ _ _ (FieldReps [])) <-
-          find (\(MstgDataCon c _ _ _ _) -> c == con) (mstgDataCons mm) =
+      , Map.member con emptyCons =
           Just (ident, GCon con [])
       | otherwise = Nothing
     bindDef (MstgBind binder rhs) = case rhs of

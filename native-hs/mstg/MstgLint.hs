@@ -345,11 +345,24 @@ nonZeroDigits :: String -> Bool
 nonZeroDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
 nonZeroDigits _ = False
 
+-- B3: single-pass hex validation (linear): parity\/length and
+-- character validity in one traversal instead of 'length' + 'all'.
 isHexEven :: String -> Bool
-isHexEven text = even (length text) && all isHexChar text
+isHexEven = go True
+  where
+    go par [] = par
+    go par (c : cs)
+      | isHexChar c = go (not par) cs
+      | otherwise = False
 
 isHexN :: Int -> String -> Bool
-isHexN n text = length text == n && all isHexChar text
+isHexN n text = go n text
+  where
+    go 0 [] = True
+    go k (c : cs)
+      | k > 0 && isHexChar c = go (k - 1) cs
+      | otherwise = False
+    go _ _ = False
 
 isHexChar :: Char -> Bool
 isHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
