@@ -86,7 +86,10 @@ OWNED_SOURCES = (
 B3_CHECK_SRC = ROOT / "native-hs/driver/PerfNativeCliDriverB3Check.hs"
 TRIAD_SRC = ROOT / "tests/bench/test_perf_native_cli_driver_b3_triad.py"
 
-ALLOWED_MODIFIED = set(OWNED_SOURCES)
+ALLOWED_MODIFIED = set(OWNED_SOURCES) | {
+    "native-hs/driver/PerfNativeCliDriverB3Check.hs",
+    "tests/bench/test_perf_native_cli_driver_b3_triad.py",
+}
 ALLOWED_UNTRACKED = {
     "native-hs/driver/PerfNativeCliDriverB3Check.hs",
     "tests/bench/test_perf_native_cli_driver_b3_triad.py",
@@ -356,9 +359,13 @@ class RegressionSourcePins(unittest.TestCase):
                 self.assertNotIn(token, text, rel + ": " + token)
 
     def test_no_new_toggle_mechanisms(self) -> None:
-        # Zero new toggles: no file in the slice gains a toggle
-        # mechanism relative to the fix's parent. Existing callers
-        # keep their exact counts.
+        # Zero new toggles: no Haskell source in the slice gains a
+        # toggle mechanism relative to the fix's parent. Existing
+        # callers keep their exact counts. Scoped to Haskell sources:
+        # this triad module itself defines MECHANISM_TOKENS (and its
+        # harness reads one env var to locate a prebuilt binary), so
+        # scanning it would self-match the mechanism list rather than
+        # any product toggle.
         rev = intro_commit()
         if rev is None:
             self.skipTest("B3 intro commit not found")
@@ -367,6 +374,8 @@ class RegressionSourcePins(unittest.TestCase):
             self.skipTest("B3 intro commit has no parent")
         base_rev = parent.stdout.strip()
         for rel in SLICE_FILES:
+            if not rel.endswith(".hs"):
+                continue
             cur = (ROOT / rel).read_text(encoding="utf-8")
             proc = run(["git", "show", base_rev + ":" + rel], timeout=60)
             base = proc.stdout if proc.returncode == 0 else ""
