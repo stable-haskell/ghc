@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -73,6 +74,19 @@ FORBIDDEN_PYTHON_PATHS = (
     "/library/python",
 )
 FORBIDDEN_BUILD_ROOT = "build-root:"  # sentinel, replaced at audit time
+
+# Note [Single-pass leak scan]: the per-file audit below must stay O(N) in
+# the payload size. Each alternation is compiled once at import; a single
+# regex pass collects every hit family, and errors are still emitted in the
+# historical order (prefixes, then interpreter markers, then build root,
+# then per-line absolute paths) so audit output is byte-identical.
+_FORBIDDEN_PREFIX_RE = re.compile(
+    "|".join(re.escape(p) for p in FORBIDDEN_PREFIXES)
+)
+_FORBIDDEN_PYTHON_RE = re.compile(
+    "|".join(re.escape(m) for m in FORBIDDEN_PYTHON_PATHS)
+)
+_ABS_TOOL_PREFIXES = ("/nix/", "/Users/", "/tmp/", "/home/")
 
 JAR_NAMES = ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar", "ghc-jvm-validator.jar")
 
@@ -547,15 +561,18 @@ def stage_unit_store(top: Path, version: str, target: str) -> list:
 
 def _audit_text_leaks(text: str, rel: str, build_root: str) -> list:
     """Fail-closed build-host leak scan for one text payload."""
+    # See Note [Single-pass leak scan]: one regex pass per marker family
+    # replaces the quadratic family x text scans; error order is unchanged.
     errors: list = []
+    found_prefixes = set(_FORBIDDEN_PREFIX_RE.findall(text))
     for prefix in FORBIDDEN_PREFIXES:
-        if prefix in text:
+        if prefix in found_prefixes:
             errors.append(
                 "non-relocatable absolute path %r in %s" % (prefix, rel)
             )
-    lowered = text.lower()
+    found_markers = set(_FORBIDDEN_PYTHON_RE.findall(text.lower()))
     for marker in FORBIDDEN_PYTHON_PATHS:
-        if marker in lowered:
+        if marker in found_markers:
             errors.append(
                 "absolute Python interpreter path %r in %s "
                 "(INV-COMP-006)" % (marker, rel)
@@ -760,30 +777,9 @@ def audit_tree(top: Path, target: str) -> list:
         except UnicodeDecodeError:
             errors.append("non-UTF-8 text payload: %s" % rel)
             continue
-        for prefix in FORBIDDEN_PREFIXES:
-            if prefix in text:
-                errors.append(
-                    "non-relocatable absolute path %r in %s" % (prefix, rel)
-                )
-        lowered = text.lower()
-        for marker in FORBIDDEN_PYTHON_PATHS:
-            if marker in lowered:
-                errors.append(
-                    "absolute Python interpreter path %r in %s "
-                    "(INV-COMP-006)" % (marker, rel)
-                )
-        if build_root in text:
-            errors.append("build-root path leak in %s" % rel)
-        for lineno, line in enumerate(text.splitlines(), 1):
-            stripped = line.strip()
-            if stripped.startswith("/") and not stripped.startswith(("/", "#", "rem")):
-                # Allow comment lines and shebang; flag bare absolute paths.
-                if stripped.startswith("#!"):
-                    continue
-                if re_absolute_path_line(stripped):
-                    errors.append(
-                        "absolute path %r in %s:%d" % (stripped, rel, lineno)
-                    )
+        # See Note [Single-pass leak scan]: shared single-pass helper, so
+        # the tree walk scans each payload once with identical diagnostics.
+        errors.extend(_audit_text_leaks(text, rel, build_root))
     for rel in EXEC_FILES:
         path = top / rel
         if path.is_file() and not os.access(path, os.X_OK):
@@ -828,9 +824,8 @@ def audit_tree(top: Path, target: str) -> list:
 
 
 def re_absolute_path_line(stripped: str) -> bool:
-    if stripped.startswith("/nix/") or stripped.startswith("/Users/"):
-        return True
-    if stripped.startswith("/tmp/") or stripped.startswith("/home/"):
+    # See Note [Single-pass leak scan]: one C-level tuple prefix scan.
+    if stripped.startswith(_ABS_TOOL_PREFIXES):
         return True
     if stripped.startswith("/usr/") or stripped.startswith("/opt/"):
         # Absolute tool paths (e.g. hardcoded /usr/bin/java) are not

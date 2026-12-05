@@ -608,27 +608,46 @@ _OTHER_ROOTS = (
     "/Users/angerman/Projects/stable-haskell-ghc",
 )
 
+# Note [Single-pass workspace scan]: compiled once at import so the
+# per-session admission checks stay O(N) in the header size instead of
+# recompiling (or rescanning for every foreign root) on each session.
+_GEMINI_WORKSPACE_RE = re.compile(
+    r"Active Workspaces:(.*?)(?:\n\s*\n|\Z)", re.DOTALL
+)
+_GEMINI_CWD_RE = re.compile(r"Command Working Directory:\s*(\S+)")
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_CONVERSATION_RE = re.compile(r"conversation://([0-9a-fA-F-]{36})")
+_CONVERSATION_ID_RE = re.compile(
+    r'"conversationId"\s*:\s*"([0-9a-fA-F-]{36})"'
+)
+
 
 def _gemini_head_admits(head: str) -> bool:
+    # See Note [Single-pass workspace scan]: one header scan per check,
+    # foreign roots tested in a single short-circuit pass.
     if JVMGHC_ROOT not in head:
         return False
-    m = re.search(r"Active Workspaces:(.*?)(?:\n\s*\n|\Z)", head, re.DOTALL)
+    m = _GEMINI_WORKSPACE_RE.search(head)
     if m:
         block = m.group(1)
         if JVMGHC_ROOT in block:
             return True
         # Active-workspace list names a workspace set without jvm-ghc:
         # fail closed against other projects.
-        for other in _OTHER_ROOTS:
-            if other in block:
-                return False
-        m2 = re.search(r"Command Working Directory:\s*(\S+)", head)
+        if any(other in block for other in _OTHER_ROOTS):
+            return False
+        m2 = _GEMINI_CWD_RE.search(head)
         if m2 and is_jvmghc_path(m2.group(1)):
             return True
         return False
-    for other in _OTHER_ROOTS:
-        if other in head[:65536] and head.count(JVMGHC_ROOT) == 0:
-            return False
+    head_prefix = head[:65536]
+    if head.count(JVMGHC_ROOT) == 0 and any(
+        other in head_prefix for other in _OTHER_ROOTS
+    ):
+        return False
     # Headless agy --print runs: step-0 USER_REQUEST names the jvm-ghc path
     # and zero other project roots.
     if "USER_REQUEST" in head:
@@ -670,18 +689,16 @@ def discover_gemini() -> list[Session]:
         if _gemini_head_admits(head):
             admitted[uid] = t
     child_ids: set[str] = set()
-    uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
-                         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    uuid_re = _UUID_RE  # documented shape of child ids
     for uid, t in admitted.items():
         try:
             with open(t, "rb") as fh:
                 blob = fh.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
         except OSError:
             continue
-        for m in re.finditer(r"conversation://([0-9a-fA-F-]{36})", blob):
-            child_ids.add(m.group(1))
-        for m in re.finditer(r'"conversationId"\s*:\s*"([0-9a-fA-F-]{36})"', blob):
-            child_ids.add(m.group(1))
+        # See Note [Single-pass workspace scan]: precompiled passes.
+        child_ids.update(m.group(1) for m in _CONVERSATION_RE.finditer(blob))
+        child_ids.update(m.group(1) for m in _CONVERSATION_ID_RE.finditer(blob))
         _ = uuid_re  # documented shape of child ids
     for uid, t in sorted(by_uuid.items()):
         if uid in admitted or uid in child_ids:

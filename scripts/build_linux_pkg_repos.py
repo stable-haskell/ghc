@@ -263,7 +263,10 @@ def make_ar(members: list[tuple[str, bytes]]) -> bytes:
             + b"`\n"
         )
         assert len(header) == 60
-        out += header + data
+        # Single-pass appends: extend the bytearray in place instead of
+        # building quadratic temporary concatenations per member.
+        out += header
+        out += data
         if len(data) % 2:
             out += b"\n"
     return bytes(out)
@@ -353,7 +356,10 @@ def build_cpio_newc(files: list[tuple[str, int, bytes]]) -> bytes:
             0,
         )).encode("ascii")
         ino += 1
-        buf += header + raw
+        # Single-pass appends into the shared bytearray: no per-entry
+        # temporary copies, identical archive bytes.
+        buf += header
+        buf += raw
         buf += b"\x00" * ((-len(raw)) % 4)
         buf += data
         buf += b"\x00" * ((-len(data)) % 4)

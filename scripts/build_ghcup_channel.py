@@ -62,9 +62,19 @@ REQUIRED_ARCH_OS = frozenset(
     (arch, plat) for _, arch, plat in PLATFORMS
 )
 
+# Note [Precompiled single-pass scanners]: O(1) target membership for the
+# per-platform build loop instead of a linear tuple scan.
+_TARGET_SET = frozenset(TARGETS)
+
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[._-][A-Za-z0-9._-]+)?$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 FLOW_LIST_RE = re.compile(r"^\[(?P<body>[A-Za-z0-9_, \t.-]*)\]$")
+# Note [Precompiled single-pass scanners]: the patterns below are compiled
+# once at import so the per-line YAML scans stay O(N) in the input size
+# instead of recompiling on every line.
+_YAML_UNQUOTED_RE = re.compile(r"[^A-Za-z0-9_@%/:.,+~?#&=-]")
+_MAPPING_LINE_RE = re.compile(r"^(?P<key>[A-Za-z0-9_.-]+):(?P<rest>.*)$")
+_VERSION_HEADER_RE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*$")
 
 TOP_KEYS = frozenset({"ghc"})
 ENTRY_KEYS = frozenset(
@@ -106,7 +116,7 @@ def _check_version(version: str) -> list:
 
 
 def _yaml_quote(value: str) -> str:
-    if value == "" or re.search(r"[^A-Za-z0-9_@%/:.,+~?#&=-]", value):
+    if value == "" or _YAML_UNQUOTED_RE.search(value):
         return "'%s'" % value.replace("'", "''")
     return value
 
@@ -203,7 +213,7 @@ def parse_channel_yaml(text: str) -> tuple:
                 continue
             parent.append(_flow_scalar(content, lineno, errors))
             continue
-        match = re.match(r"^(?P<key>[A-Za-z0-9_.-]+):(?P<rest>.*)$", raw.strip())
+        match = _MAPPING_LINE_RE.match(raw.strip())
         if match is None:
             errors.append("line %d: malformed mapping line" % lineno)
             continue
@@ -436,7 +446,7 @@ def _duplicate_versions(text: str) -> list:
     errors: list = []
     seen: dict = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
-        match = re.match(r"^  ([A-Za-z0-9_.-]+):\s*$", raw)
+        match = _VERSION_HEADER_RE.match(raw)
         if match is not None:
             key = match.group(1)
             if key in seen:
@@ -460,7 +470,7 @@ def build_entry(version: str, base_url: str, dist_dir: Path) -> tuple:
     vi_arch: dict = {}
     for target, arch, plat in PLATFORMS:
         archive = dist_dir / archive_name(version, target)
-        if target not in TARGETS:
+        if target not in _TARGET_SET:
             errors.append("missing target triple: %s" % target)
             continue
         if not archive.is_file():

@@ -122,6 +122,16 @@ SECRET_RES = [
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 ]
 
+# Note [Single-pass secret scan]: every finding below contains its literal
+# hint, so files lacking all hints skip the regex pass entirely while
+# findings stay byte-identical. Pattern digests are hashed once at import
+# instead of per finding.
+_SECRET_HINTS = ("PRIVATE KEY", "ghp_", "sk-", "AKIA")
+_SECRET_PATTERN_DIGESTS = tuple(
+    hashlib.sha256(rx.pattern.encode("utf-8")).hexdigest()
+    for rx in SECRET_RES
+)
+
 #: Release trees covered by the credential scan: every tracked file under
 #: each directory is read and matched against ``SECRET_RES``. ``docs/release``
 #: is deliberately excluded (MEDIUM-3): those generated documents are not a
@@ -384,6 +394,24 @@ def git_ls_files(rel: str) -> list[str]:
     return sorted(p for p in proc.stdout.splitlines() if p)
 
 
+# Note [Single-pass tracked-file walks]: directory listings are content
+# addressed by the tree, so each distinct directory is walked once per
+# process and shared by every caller (component trees, secret scan,
+# corpus checks) instead of re-spawning one git walk per caller.
+_GIT_LS_CACHE: dict[str, list[str]] = {}
+
+
+def git_ls_files_cached(rel: str) -> list[str]:
+    """Memoized ``git_ls_files``: one walk per directory per process."""
+    try:
+        return _GIT_LS_CACHE[rel]
+    except KeyError:
+        pass
+    files = git_ls_files(rel)
+    _GIT_LS_CACHE[rel] = files
+    return files
+
+
 def read_sources_manifest() -> dict:
     return json.loads((ROOT / "sources" / "manifest.json").read_text(encoding="utf-8"))
 
@@ -427,7 +455,7 @@ def build_normative_artifacts() -> list[dict]:
 def build_component_tree(rel_dir: str) -> dict:
     files = []
     total_bytes = 0
-    for rel in git_ls_files(rel_dir):
+    for rel in git_ls_files_cached(rel_dir):
         full = ROOT / rel
         digest = sha256_file(full)
         size = full.stat().st_size
@@ -531,13 +559,17 @@ def scan_paths_for_secrets(paths: list[str]) -> list[dict]:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             text = data.decode("utf-8", errors="replace")
+        # See Note [Single-pass secret scan]: one cheap hint pass skips
+        # files that cannot match before running any regex.
+        if not any(hint in text for hint in _SECRET_HINTS):
+            continue
         for i, rx in enumerate(SECRET_RES):
             if rx.search(text):
                 findings.append(
                     {
                         "file": rel,
                         "pattern_index": i,
-                        "pattern_digest": sha256_bytes(rx.pattern.encode("utf-8")),
+                        "pattern_digest": _SECRET_PATTERN_DIGESTS[i],
                     }
                 )
     return findings
@@ -546,7 +578,7 @@ def scan_paths_for_secrets(paths: list[str]) -> list[dict]:
 def build_security_scan() -> dict:
     tracked: list[str] = []
     for rel_dir in SECRET_SCAN_DIRS:
-        tracked.extend(git_ls_files(rel_dir))
+        tracked.extend(git_ls_files_cached(rel_dir))
     scanned = sorted(set(tracked))
     existing = [p for p in scanned if (ROOT / p).is_file()]
     findings = scan_paths_for_secrets(existing)
@@ -1760,7 +1792,7 @@ def file_purpose(rel: str, text: str) -> str:
 
 def build_patch_inventory() -> dict:
     entries = []
-    for rel in git_ls_files("patches/ghc"):
+    for rel in git_ls_files_cached("patches/ghc"):
         group, contract = patch_group_for(rel)
         full = ROOT / rel
         text = full.read_text(encoding="utf-8")
@@ -1800,7 +1832,7 @@ def audit_backend_rts_ghc_imports() -> dict:
     for rel_dir in ("jvm/compiler", "jvm/rts", "native-hs"):
         internal: list[str] = []
         surface: list[str] = []
-        for rel in git_ls_files(rel_dir):
+        for rel in git_ls_files_cached(rel_dir):
             if not (rel.endswith(".hs") or rel.endswith(".java")):
                 continue
             try:

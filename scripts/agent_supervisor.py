@@ -16,6 +16,19 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 ALLOWED_PROCESS_CAP_METRICS = frozenset({"client_pgid_only", "complete_tree"})
+
+# Note [Single-pass census diagnostics]: error-name prefixes are bound once
+# at import so the per-query failure classifier stays O(N) in the error
+# text instead of rebuilding the candidate list on every callback.
+_CENSUS_ERROR_NAMES = (
+    "TimeoutExpired",
+    "CalledProcessError",
+    "FileNotFoundError",
+    "PermissionError",
+    "OSError",
+    "KeyboardInterrupt",
+    "SystemExit",
+)
 STABLE_OWNED_CLIENT_CLEANUP_POLICY = "stable_owned_client"
 CLIENT_PGID_ONLY_CLEANUP_POLICY = "client_pgid_only"
 ALLOWED_SUPERVISION_CLEANUP_POLICIES = frozenset(
@@ -407,10 +420,12 @@ def query_full_process_census(
             # the private core still raises the original exception unchanged.
             error = None
             if record.error is not None:
-                error = next((name for name in (
-                    "TimeoutExpired", "CalledProcessError", "FileNotFoundError",
-                    "PermissionError", "OSError", "KeyboardInterrupt", "SystemExit",
-                ) if record.error.startswith(name + "(")), "query-failure")
+                # See Note [Single-pass census diagnostics].
+                error = next(
+                    (name for name in _CENSUS_ERROR_NAMES
+                     if record.error.startswith(name + "(")),
+                    "query-failure",
+                )
             elif row_failure is not None:
                 error = row_failure.code
             diagnostic = FullCensusQueryDiagnostic(

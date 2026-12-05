@@ -63,6 +63,10 @@ _ERROR_TRUNCATE = 220
 # primary weekly window for pace computation (See _pick_weekly_window).
 _WEEKLY_MINUTES = 4320.0
 
+# Note [Single-pass quota scan]: failure statuses are a frozenset for O(1)
+# membership in the per-provider merge instead of a linear tuple scan.
+_FAILURE_STATUSES = frozenset({"error", "unavailable"})
+
 
 def find_cli(cli_path: str | None = None) -> str | None:
     """Locate the ``CodexBarCLI`` binary (never raises).
@@ -198,24 +202,29 @@ def _pick_weekly_window(windows: list[dict]) -> dict | None:
     (``window_minutes >= 4320``), else the first window.
     """
     try:
+        # See Note [Single-pass quota scan]: one pass tracks the first
+        # weekly-named, first full-size, and first dict window, preserving
+        # the historical preference order with identical results.
+        first_dict = None
+        first_sized = None
         for window in windows:
             if not isinstance(window, dict):
                 continue
+            if first_dict is None:
+                first_dict = window
             if "weekly" in str(window.get("name", "")).lower():
                 return window
-        for window in windows:
-            if not isinstance(window, dict):
-                continue
-            minutes = window.get("window_minutes") or 0.0
-            try:
-                size = float(minutes)  # type: ignore[arg-type]
-            except (TypeError, ValueError):
-                size = 0.0
-            if size >= _WEEKLY_MINUTES:
-                return window
-        for window in windows:
-            if isinstance(window, dict):
-                return window
+            if first_sized is None:
+                minutes = window.get("window_minutes") or 0.0
+                try:
+                    size = float(minutes)  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    size = 0.0
+                if size >= _WEEKLY_MINUTES:
+                    first_sized = window
+        if first_sized is not None:
+            return first_sized
+        return first_dict
     except Exception:
         pass
     return None
@@ -643,7 +652,7 @@ def _apply_lkg(ordered: list[dict], probed_at: str,
                     pass
                 dirty = True
                 merged.append(fresh)
-            elif status in ("error", "unavailable") and provider \
+            elif status in _FAILURE_STATUSES and provider \
                     and provider in cache:
                 prior = cache[provider]
                 if isinstance(prior, dict):

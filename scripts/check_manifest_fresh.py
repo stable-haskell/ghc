@@ -112,14 +112,14 @@ def _check_inner(root: Path) -> int:
         )
         return 0
 
-    print(
+    # Single-pass output: one buffered write carries the identical bytes
+    # instead of one syscall per offender line.
+    sys.stderr.write(
         "manifest-fresh-check: FAIL — content commits after last MANIFEST "
         f"refresh ({tip[:8]}); run `make hashes` and include MANIFEST.json / "
-        "SHA256SUMS in the integration commit (ADR 0014 §6)",
-        file=sys.stderr,
+        "SHA256SUMS in the integration commit (ADR 0014 §6)\n"
+        + "".join(f"  {line}\n" for line in offenders)
     )
-    for line in offenders:
-        print(f"  {line}", file=sys.stderr)
     return 1
 
 

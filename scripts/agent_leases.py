@@ -94,9 +94,23 @@ def paths_overlap(a: str, b: str) -> bool:
 
 
 def allow_sets_overlap(left: list[str], right: list[str]) -> bool:
-    for a in left:
-        for b in right:
-            if paths_overlap(a, b):
+    """True when any normalized allow-path overlaps.
+
+    Each side is normalized once (instead of once per pair), exact matches
+    resolve through a set, and prefix checks run over deduplicated sorted
+    lists with deterministic order. Pure boolean result, unchanged.
+    """
+    left_n = [normalize_path(p) for p in left]
+    right_n = [normalize_path(p) for p in right]
+    right_set = set(right_n)
+    for a in left_n:
+        if a in right_set:
+            return True
+    for a in sorted(set(left_n)):
+        for b in sorted(set(right_n)):
+            if a == b:
+                continue
+            if a.startswith(b) or b.startswith(a):
                 return True
     return False
 
@@ -198,6 +212,15 @@ PROTECTED_PREFIXES = (
 ) + _per_goal_protected()
 
 
+# Note [Single-pass lease admission]: protected prefixes are normalized once
+# at import, so per-allow-path admission does one normalization plus set /
+# prefix probes instead of re-normalizing every protected prefix per pair.
+_NORMALIZED_PROTECTED: tuple[str, ...] = tuple(
+    normalize_path(p) for p in PROTECTED_PREFIXES
+)
+_NORMALIZED_PROTECTED_SET = frozenset(_NORMALIZED_PROTECTED)
+
+
 def acquire(
     run_id: str,
     goal_id: str,
@@ -210,13 +233,20 @@ def acquire(
 ) -> dict[str, Any]:
     path = path or leases_path()
     allow_n = [normalize_path(p) for p in allow_paths]
-    for raw in allow_paths:
-        if path_in_prefixes(raw, list(PROTECTED_PREFIXES)):
-            raise LeaseError(f"allow path {raw!r} is protected")
-        for prot in PROTECTED_PREFIXES:
-            if paths_overlap(raw, prot):
+    # See Note [Single-pass lease admission]: normalize each candidate once
+    # and probe the pre-normalized protected set; messages and check order
+    # (protected first, then per-prefix overlap in declaration order) match.
+    for raw, norm in zip(allow_paths, allow_n):
+        if norm in _NORMALIZED_PROTECTED_SET or any(
+            norm.startswith(p) or p.startswith(norm)
+            for p in _NORMALIZED_PROTECTED
+        ):
+            if path_in_prefixes(raw, list(PROTECTED_PREFIXES)):
+                raise LeaseError(f"allow path {raw!r} is protected")
+        for prot, prot_n in zip(PROTECTED_PREFIXES, _NORMALIZED_PROTECTED):
+            if norm.startswith(prot_n) or prot_n.startswith(norm):
                 raise LeaseError(f"allow path {raw!r} overlaps protected {prot!r}")
-    deny_n = [normalize_path(p) for p in list(deny_paths) + list(PROTECTED_PREFIXES)]
+    deny_n = [normalize_path(p) for p in deny_paths] + list(_NORMALIZED_PROTECTED)
     rec = {
         "run_id": run_id,
         "goal_id": goal_id,
