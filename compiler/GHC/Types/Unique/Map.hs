@@ -70,8 +70,13 @@ import Data.Set (Set, fromList)
 
 -- | Maps indexed by 'Uniquable' keys
 newtype UniqMap k a = UniqMap { getUniqMap :: UniqFM k (k, a) }
-    deriving (Data, Eq, Functor)
+    deriving (Data, Eq)
 type role UniqMap nominal representational
+-- MicroHs cannot derive Functor through the nested UniqFM k (k, a)
+-- (needs Coercible UniqFM UniqMap); this is the same operation as
+-- mapUniqMap below.
+instance Functor (UniqMap k) where
+  fmap f (UniqMap m) = UniqMap (mapUFM (fmap f) m)
 
 instance Semigroup (UniqMap k a) where
   (<>) = plusUniqMap
