@@ -20914,7 +20914,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 232,
+          "line": 319,
           "role": "mention",
           "detail": "literal"
         },
@@ -21348,7 +21348,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 231,
+          "line": 318,
           "role": "mention",
           "detail": "literal"
         },
@@ -22342,7 +22342,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 227,
+          "line": 314,
           "role": "mention",
           "detail": "literal"
         },
@@ -22484,7 +22484,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 229,
+          "line": 316,
           "role": "mention",
           "detail": "literal"
         },
@@ -22648,7 +22648,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 226,
+          "line": 312,
           "role": "mention",
           "detail": "literal"
         },
@@ -22814,7 +22814,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 233,
+          "line": 320,
           "role": "mention",
           "detail": "literal"
         },
@@ -24936,7 +24936,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 234,
+          "line": 321,
           "role": "mention",
           "detail": "literal"
         },
@@ -26062,7 +26062,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 235,
+          "line": 322,
           "role": "mention",
           "detail": "literal"
         },
@@ -27586,7 +27586,7 @@
         },
         {
           "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
-          "line": 228,
+          "line": 315,
           "role": "mention",
           "detail": "literal"
         },
@@ -27946,7 +27946,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 24,
+      "test_refs": 25,
       "override_refs": 15,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SccSupermethodLowering.java:96",
@@ -28105,6 +28105,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32DLoopInlineBitopsAndUnwindCheck.java",
           "line": 908,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 313,
           "role": "mention",
           "detail": "literal"
         }

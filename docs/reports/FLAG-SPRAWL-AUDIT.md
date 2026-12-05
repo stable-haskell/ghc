@@ -428,7 +428,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.rts.traceJit` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.rts.wideFlatThunk` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
 | `ghcjvm.rts.xc` | sysprop | retire-commit-default | `false` | 2 | 19 | 34 | 2 |
-| `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 24 | 15 | 1 |
+| `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 25 | 15 | 1 |
 | `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
 | `ghcjvm.slicei` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
