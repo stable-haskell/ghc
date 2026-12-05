@@ -18682,8 +18682,8 @@
       "default": "false",
       "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 711,
-      "override_refs": 475,
+      "test_refs": 713,
+      "override_refs": 477,
       "hot_reads": 60,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1815",
       "values_seen": [],
@@ -18774,7 +18774,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 839,
+          "line": 855,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23092,7 +23092,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 839,
+          "line": 855,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23278,13 +23278,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Pap.java",
-          "line": 1077,
+          "line": 1174,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Pap.java",
-          "line": 1083,
+          "line": 1180,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -26705,18 +26705,18 @@
       "test_refs": 2,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java:310",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java:326",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 304,
+          "line": 320,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 310,
+          "line": 326,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
