@@ -164,9 +164,10 @@ import java.util.Set;
  * must be a lifted variable whose representations are known in scope (never
  * an unboxed payload, for which a {@code poly} force is not
  * wire-representable); the call result must be demanded (non-empty
- * alternatives); the site binder must be void or one reference lane (it
- * is reused on the wrapper, where a multi-rep or word-lane binder cannot
- * be bound); and the actual must not already be forced on the path (a
+ * alternatives); the site binder has a non-null identifier (reused on
+ * the wrapper with the actual's single lifted representation, never the
+ * site binder's unboxed/multi reps); and the actual must not already be
+ * forced on the path (a
  * threaded forced set records enclosing evaluates: default-seq and data
  * case scrutinees plus case binders, which name WHNF values). No
  * benchmark, module, symbol, or literal recognition of any kind: the rule
@@ -718,16 +719,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (targets.isEmpty() || containsSuspiciousOp(site)) {
       return null;
     }
-    // The wrapper reuses the site binder on a `poly` single-default case
-    // over the lifted actual: the binder must name one reference value (or
-    // nothing). A multi-rep binder (an unboxed-tuple `multi` site, e.g. a
-    // worker returning `(# Int#, Box#, Int#, State# #)`) or a single
-    // word-lane binder cannot be bound there: Codegen binds every non-void
-    // case binder to the evaluated scrutinee, several representations have
-    // no meaning on a `poly` force, and a word slot cannot hold the lifted
-    // scrutinee. Decline the prefetch and keep the site's dedicated
-    // lowering. See Note [Strict-actual prefetch].
-    if (!isPolyWrapperBinder(site.binder())) {
+    if (site.binder() == null || site.binder().id() == null) {
       return null;
     }
     ctx.recordMatch(NAME, STRICT_ACTUAL_PREFETCH);
@@ -737,9 +729,10 @@ public final class DemandThunkElisionPass implements JstgPass {
       // must carry `v`'s reps: reusing the site binder's reps binds a lifted
       // scrutinee as unboxed (or vice versa) and emits an ill-typed local
       // store (P0 job-1343: ALOAD Con ref into LSTORE long, "Operand stack
-      // underflow"). The key stays the site's (dead: the inner site rebinds
-      // it), so scoping and capture behavior are unchanged; only the reps
-      // are corrected. The target gate above guarantees a single lifted rep.
+      // underflow"), and on unboxed-tuple multi sites emits a multi-rep
+      // binder refusal at Codegen. The key stays the site's (dead: the inner
+      // site rebinds it), so scoping and capture behavior are unchanged; only
+      // the reps are corrected to the single lifted ref rep guaranteed above.
       List<Rep> vreps = reps.get(v.id().key());
       Binder wrapperBinder =
           new Binder(site.binder().id(), List.copyOf(vreps), site.binder().exported());
@@ -749,28 +742,6 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, STRICT_ACTUAL_PREFETCH);
     return (CaseE) inner;
-  }
-
-  /**
-   * True when a site binder may be reused on the `poly` prefetch wrapper
-   * (see the gate in {@link #tryPrefetchSite}): void (empty reps, or exactly
-   * one void rep, bound to no slot) or exactly one reference lane, which
-   * names the forced lifted actual. Multi-rep and word-lane binders are
-   * declined.
-   */
-  private static boolean isPolyWrapperBinder(Binder b) {
-    if (b == null || b.id() == null) {
-      return false;
-    }
-    List<Rep> reps = b.reps();
-    if (reps == null || reps.isEmpty()) {
-      return true;
-    }
-    if (reps.size() != 1) {
-      return false;
-    }
-    Rep r = reps.get(0);
-    return r != null && (r.isVoid() || r.isRef());
   }
 
   /** True when the representations denote a lifted (boxed) value. */

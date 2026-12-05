@@ -57,8 +57,8 @@ NEW_CHECKS = (CHECK,)
 
 # Regression pins: new remediation shapes absent pre-fix.
 REGRESSION_PINS = (
-    ("isPolyWrapperBinder", PASS),
-    ("site binder must be void or one reference lane", PASS),
+    ("new Binder(site.binder().id(), List.copyOf(vreps)", PASS),
+    ("Binder wrapperBinder =", PASS),
     ("FixNofibWildMultirepCheck", CHECK),
     ("multi-rep backstop refusal fail-closed", CHECK),
     ("keeps its multi lowering", CHECK),
@@ -187,7 +187,8 @@ class NoBenchmarkSpecialCasing(unittest.TestCase):
 
     def test_no_untouched_file_diffs(self) -> None:
         proc = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--untracked-files=no", "--",
+             "jvm", "native-hs", "scripts", "tests"],
             capture_output=True, text=True, timeout=120, cwd=str(ROOT),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])

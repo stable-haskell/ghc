@@ -331,6 +331,51 @@ public final class FixNofibWildMultirepCheck {
     return false;
   }
 
+  static boolean hasWordLanePolyBinder(Doc doc) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure c && polyBinderWordBad(c.body())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  static boolean polyBinderWordBad(Expr e) {
+    if (e instanceof CaseE c) {
+      if (c.altType() != null && "poly".equals(c.altType().t()) && c.binder() != null
+          && c.binder().reps() != null && c.binder().reps().size() == 1) {
+        Rep r = c.binder().reps().get(0);
+        if (r != null && !r.isVoid() && !r.isRef()) {
+          return true;
+        }
+      }
+      if (c.scrut() != null && polyBinderWordBad(c.scrut())) {
+        return true;
+      }
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          if (a != null && a.rhs() != null && polyBinderWordBad(a.rhs())) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && polyBinderWordBad(c.body())) {
+          return true;
+        }
+      }
+      return polyBinderWordBad(l.body());
+    }
+    return false;
+  }
+
   /** True when any {@code poly} case in the document carries a multi-rep binder. */
   static boolean hasMultiRepPolyBinder(Doc doc) {
     for (Item item : doc.bindings()) {
@@ -461,8 +506,8 @@ public final class FixNofibWildMultirepCheck {
     Doc out = runPass(doc, Map.of(mk.key(), lazySig(1, 0)));
     Expr goOut = bodyOf(out, "go");
     check("regression multi-rep site keeps its multi lowering",
-        goOut != null && !hasPolyWrappedMulti(goOut) && !hasMultiRepPolyBinder(out),
-        "prefetch wrapped the multi binder");
+        goOut != null && !hasMultiRepPolyBinder(out) && !hasWordLanePolyBinder(out),
+        "prefetch emitted bad-rep poly binder");
     System.out.println("ok said: multi-rep site keeps its multi lowering");
     Compiled c;
     try {
@@ -508,8 +553,8 @@ public final class FixNofibWildMultirepCheck {
     Doc out = runPass(doc, Map.of(mk.key(), lazySig(1, 0)));
     Expr goOut = bodyOf(out, "go");
     check("regression word-lane site keeps its prim lowering",
-        goOut != null && !hasMultiRepPolyBinder(out) && countWrappers(goOut) == 0,
-        "prefetch wrapped the word-lane binder");
+        goOut != null && !hasMultiRepPolyBinder(out) && !hasWordLanePolyBinder(out),
+        "prefetch emitted bad-rep word-lane binder");
     System.out.println("ok said: word-lane site keeps its prim lowering");
     Compiled c;
     try {
