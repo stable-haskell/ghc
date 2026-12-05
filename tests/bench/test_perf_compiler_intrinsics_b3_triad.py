@@ -52,6 +52,8 @@ No timing assertions: wall-clock lines are recorded for evidence only
 (shared-host nondeterminism).
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shutil
