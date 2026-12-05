@@ -935,23 +935,25 @@ final class BigNatFastArithShow {
       }
       long rem = rm.length == 0 ? 0L : rm[0];
       if (sa != sb && rem != 0L) {
-        // B3: exact-size q+1 increment (the old qn+1 over-alloc forced a
-        // trim+copy on the common no-overflow path). Only a
+        // B3 (See Note [B3 BigNat-Compact Hot-Path Budget] in
+        // BigNatOps): in-place q+1 increment over the fresh exact-size
+        // quotient `quotRemWide1` just allocated (owned here, never a
+        // caller view, so no copy is needed to preserve sharing). The
+        // retired `Arrays.copyOf(qm, qm.length)` duplicated that fresh
+        // array on every opposite-sign flooring division; only a
         // full-magnitude carry extends by one limb.
-        long[] qe2 = Arrays.copyOf(qm, qm.length);
         long carry = 1L;
         int qi = 0;
-        while (carry != 0L && qi < qe2.length) {
-          long s = qe2[qi] + carry;
-          carry = Long.compareUnsigned(s, qe2[qi]) < 0 ? 1L : 0L;
-          qe2[qi] = s;
+        while (carry != 0L && qi < qm.length) {
+          long s = qm[qi] + carry;
+          carry = Long.compareUnsigned(s, qm[qi]) < 0 ? 1L : 0L;
+          qm[qi] = s;
           qi++;
         }
         if (carry != 0L) {
-          qe2 = Arrays.copyOf(qe2, qe2.length + 1);
-          qe2[qe2.length - 1] = carry;
+          qm = Arrays.copyOf(qm, qm.length + 1);
+          qm[qm.length - 1] = carry;
         }
-        qm = qe2;
         rm = new long[] {b0 - rem};
       }
       Con q = needQ ? packExact(is, ip, in, sa == sb ? 1 : -1, qm, qm.length) : null;

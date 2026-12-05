@@ -31,6 +31,31 @@ import java.util.Arrays;
 public final class BigNatOps {
   private BigNatOps() {}
 
+  // Note [B3 BigNat-Compact Hot-Path Budget]
+  //
+  // Every per-operation hot entry in BigNatOps
+  // (encodeCountedProg, runCountedIntegerLoop, the bigNatAdd/Sub/Mul/Sqr/
+  // QuotRem/PowMod/Gcd/Show workers), in BigNatFastArithShow
+  // (deriveFloorFromTrunc, quotRemTruncSmall, the sameLenWide lanes, the
+  // divModFloorSmallDirect single-limb lane, packQuot1Limb), in
+  // CompactBlockOps (contains, firstBlock, nextBlock, allocateBlock,
+  // fixupPointers, add, addWithSharing plus the add-path guards), in
+  // CompactBlockAccounting (blockRoundUp, the new/resize/autoAppend size
+  // path, the mblocks/allocated/inventory validators), and in
+  // CompactCopyResume (resume) stays at most 325 bytes of bytecode
+  // (-XX:FreqInlineSize=325), verified from real compiled .class bytes by
+  // PerfRtsCompactBignatB3Check. All refusal message construction,
+  // diagnostic rendering, and overflow-detail formatting live out of line
+  // in private cold helpers (countedFieldRange, inexactDivide, the
+  // require*/refuse* families), so hot entries pay zero invokedynamic
+  // string concatenation on any path; every redundant same-length
+  // input/quotient copy is gone (fresh exact-size buffers increment in
+  // place, caller views are never mutated). Growth in a hot method is
+  // fixed by outlining its slow/exception arms, never by growing the hot
+  // method. All 100% general-purpose: no benchmark, module, symbol, or
+  // constant special-casing, no new flags; exact overflow/bounds checks
+  // and byte-identical outputs intact.
+
   /** Canonical zero: the shared empty 0-byte array (never written through). */
   private static final ByteArray ZERO = new ByteArray(0);
 
@@ -489,11 +514,31 @@ public final class BigNatOps {
     StringBuilder sb = new StringBuilder(quads.length);
     for (int q : quads) {
       if (q < 0 || q > 0xFFF) {
-        throw new IllegalArgumentException("counted prog field out of range: " + q);
+        throw countedFieldRange(q);
       }
       sb.append((char) (0x100 + q));
     }
     return sb.toString();
+  }
+
+  /**
+   * Outlined {@link #encodeCountedProg} refusal (See Note [B3
+   * BigNat-Compact Hot-Path Budget]): the out-of-range field diagnostic
+   * lives out of line so the hot encoder pays zero invokedynamic string
+   * concatenation. Message verbatim.
+   */
+  private static IllegalArgumentException countedFieldRange(int q) {
+    return new IllegalArgumentException("counted prog field out of range: " + q);
+  }
+
+  /**
+   * Outlined Toom-3 inexact-division refusal (See Note [B3 BigNat-Compact
+   * Hot-Path Budget]): the divisor detail lives out of line so the hot
+   * division path pays zero invokedynamic string concatenation. Message
+   * verbatim.
+   */
+  private static ArithmeticException inexactDivide(int d) {
+    return new ArithmeticException("Toom-3 inexact divide by " + d);
   }
 
   /**
@@ -4654,7 +4699,7 @@ public final class BigNatOps {
       rem = x.mag[i] - qi * (d & 0xFFFFFFFFL);
     }
     if (rem != 0L) {
-      throw new ArithmeticException("Toom-3 inexact divide by " + d);
+      throw inexactDivide(d);
     }
     return new Signed(x.sign, q);
   }

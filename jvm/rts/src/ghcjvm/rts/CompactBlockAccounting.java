@@ -115,19 +115,19 @@ public final class CompactBlockAccounting {
   private static long mblockRoundUp(long bytes) {
     long mask = MBLOCK_SIZE - 1;
     if (bytes > Long.MAX_VALUE - mask) {
-      throw new ArithmeticException("megablock round-up overflow: " + bytes);
+      throw refuseMblockOverflow(bytes);
     }
     return (bytes + mask) & ~mask;
   }
 
   private static long addOverhead(long sizeBytes, long overhead) {
     if (sizeBytes < 0) {
-      throw new IllegalArgumentException("negative size: " + sizeBytes);
+      throw refuseNegativeSize(sizeBytes);
     }
     try {
       return Math.addExact(sizeBytes, overhead);
     } catch (ArithmeticException overflow) {
-      throw new ArithmeticException("compact size overflow: " + sizeBytes + " + " + overhead);
+      throw refuseSizeOverflow(sizeBytes, overhead);
     }
   }
 
@@ -202,7 +202,7 @@ public final class CompactBlockAccounting {
     try {
       needBytes = Math.addExact(payloadBytes, RESIZE_OVERHEAD_BYTES);
     } catch (ArithmeticException overflow) {
-      throw new ArithmeticException("autosize payload overflow: sizeW=" + sizeWords);
+      throw refuseAutosizePayload(sizeWords);
     }
     long rounded = blockRoundUp(needBytes);
     return Math.max(autoBytes, rounded);
@@ -228,10 +228,10 @@ public final class CompactBlockAccounting {
    */
   public static long blocksForAlignedBytes(long alignedBytes) {
     if (alignedBytes < 0) {
-      throw new IllegalArgumentException("negative aligned size: " + alignedBytes);
+      throw refuseNegativeAligned(alignedBytes);
     }
     if (alignedBytes % BLOCK_SIZE != 0) {
-      throw new IllegalArgumentException("not block-aligned: " + alignedBytes);
+      throw refuseUnaligned(alignedBytes);
     }
     return alignedBytes / BLOCK_SIZE;
   }
@@ -258,7 +258,7 @@ public final class CompactBlockAccounting {
   public static long mblocksForBlocks(long nBlocks) {
     requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
-      throw new ArithmeticException("heap overflow blocks: " + nBlocks);
+      throw refuseHeapOverflow(nBlocks);
     }
     if (nBlocks <= BLOCKS_PER_MBLOCK) {
       return 1L;
@@ -270,7 +270,7 @@ public final class CompactBlockAccounting {
   /** Pinned {@code MBLOCK_GROUP_BLOCKS(m)}: raw {@code bd-&gt;blocks} for a group of mblocks. */
   public static long groupBlocksForMblocks(long mblocks) {
     if (mblocks <= 0) {
-      throw new IllegalArgumentException("non-positive mblocks: " + mblocks);
+      throw refuseNonPositiveMblocks(mblocks);
     }
     return Math.addExact(BLOCKS_PER_MBLOCK, Math.multiplyExact(mblocks - 1, MBLOCK_RAW_BLOCKS));
   }
@@ -282,7 +282,7 @@ public final class CompactBlockAccounting {
   public static long allocatedGroupBlocks(long nBlocks) {
     requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
-      throw new ArithmeticException("heap overflow blocks: " + nBlocks);
+      throw refuseHeapOverflow(nBlocks);
     }
     if (nBlocks <= BLOCKS_PER_MBLOCK) {
       return nBlocks;
@@ -297,7 +297,7 @@ public final class CompactBlockAccounting {
   public static long inventoryBlocks(long nBlocks) {
     requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
-      throw new ArithmeticException("heap overflow blocks: " + nBlocks);
+      throw refuseHeapOverflow(nBlocks);
     }
     if (nBlocks <= BLOCKS_PER_MBLOCK) {
       return nBlocks;
@@ -327,12 +327,10 @@ public final class CompactBlockAccounting {
     /** Validates non-negative totals and a block-aligned autosize. */
     public Region {
       if (totalGroupBlocks < 0 || totalInventoryBlocks < 0 || autoBlockWords < 0) {
-        throw new IllegalArgumentException(
-            "negative region: group=" + totalGroupBlocks + " inv=" + totalInventoryBlocks
-                + " auto=" + autoBlockWords);
+        throw refuseNegativeRegion(totalGroupBlocks, totalInventoryBlocks, autoBlockWords);
       }
       if (autoBlockWords % BLOCK_SIZE_WORDS != 0) {
-        throw new IllegalArgumentException("autoBlockW not block-aligned: " + autoBlockWords);
+        throw refuseUnalignedAuto(autoBlockWords);
       }
     }
 
@@ -371,7 +369,7 @@ public final class CompactBlockAccounting {
    */
   public static Region resize(Region region, long newSizeBytes) {
     if (region == null) {
-      throw new IllegalArgumentException("null region");
+      throw refuseNullRegion();
     }
     long aligned = resizeAlignedBytes(newSizeBytes);
     long blocks = aligned / BLOCK_SIZE;
@@ -384,10 +382,10 @@ public final class CompactBlockAccounting {
    */
   public static Region autoAppend(Region region, long sizeWords) {
     if (region == null) {
-      throw new IllegalArgumentException("null region");
+      throw refuseNullRegion();
     }
     if (sizeWords < 0) {
-      throw new IllegalArgumentException("negative sizeW: " + sizeWords);
+      throw refuseNegativeSizeW(sizeWords);
     }
     long next = autoNextAlignedBytes(region.autoBlockWords, sizeWords);
     long requested = next / BLOCK_SIZE;
@@ -419,5 +417,65 @@ public final class CompactBlockAccounting {
     long totalGroup = Math.addExact(base.totalGroupBlocks, groupAdd);
     long totalInventory = Math.addExact(base.totalInventoryBlocks, inventoryAdd);
     return new Region(totalGroup, totalInventory, auto);
+  }
+
+  /**
+   * B3 cold refusal builders (See Note [B3 BigNat-Compact Hot-Path Budget]
+   * in {@link BigNatOps}): every remaining refusal-message construction in
+   * this file lives here, so the hot size/validation entries above pay
+   * zero invokedynamic string concatenation on any path. Each message is
+   * verbatim (the hot entries keep the exact historical checks); only the
+   * formatting moved. All 100% general-purpose: no benchmark, module,
+   * symbol, or constant special-casing, no new flags.
+   */
+  private static ArithmeticException refuseMblockOverflow(long bytes) {
+    return new ArithmeticException("megablock round-up overflow: " + bytes);
+  }
+
+  private static IllegalArgumentException refuseNegativeSize(long sizeBytes) {
+    return new IllegalArgumentException("negative size: " + sizeBytes);
+  }
+
+  private static ArithmeticException refuseSizeOverflow(long sizeBytes, long overhead) {
+    return new ArithmeticException("compact size overflow: " + sizeBytes + " + " + overhead);
+  }
+
+  private static ArithmeticException refuseAutosizePayload(long sizeWords) {
+    return new ArithmeticException("autosize payload overflow: sizeW=" + sizeWords);
+  }
+
+  private static IllegalArgumentException refuseNegativeAligned(long alignedBytes) {
+    return new IllegalArgumentException("negative aligned size: " + alignedBytes);
+  }
+
+  private static IllegalArgumentException refuseUnaligned(long alignedBytes) {
+    return new IllegalArgumentException("not block-aligned: " + alignedBytes);
+  }
+
+  private static ArithmeticException refuseHeapOverflow(long nBlocks) {
+    return new ArithmeticException("heap overflow blocks: " + nBlocks);
+  }
+
+  private static IllegalArgumentException refuseNonPositiveMblocks(long mblocks) {
+    return new IllegalArgumentException("non-positive mblocks: " + mblocks);
+  }
+
+  private static IllegalArgumentException refuseNegativeRegion(
+      long totalGroupBlocks, long totalInventoryBlocks, long autoBlockWords) {
+    return new IllegalArgumentException(
+        "negative region: group=" + totalGroupBlocks + " inv=" + totalInventoryBlocks
+            + " auto=" + autoBlockWords);
+  }
+
+  private static IllegalArgumentException refuseUnalignedAuto(long autoBlockWords) {
+    return new IllegalArgumentException("autoBlockW not block-aligned: " + autoBlockWords);
+  }
+
+  private static IllegalArgumentException refuseNullRegion() {
+    return new IllegalArgumentException("null region");
+  }
+
+  private static IllegalArgumentException refuseNegativeSizeW(long sizeWords) {
+    return new IllegalArgumentException("negative sizeW: " + sizeWords);
   }
 }
