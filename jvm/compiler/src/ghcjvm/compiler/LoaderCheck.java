@@ -20,6 +20,10 @@ import java.nio.file.Path;
 public final class LoaderCheck {
   private LoaderCheck() {}
 
+  /** Fixed usage lines (hoisted: the CLI builds no strings on any path). */
+  private static final String USAGE_PREFIX = "ghc-jvm-loadercheck: ";
+  private static final String USAGE_HELP = "usage: LoaderCheck --program PROGRAM.jar";
+
   public static void main(String[] argv) {
     System.exit(run(argv));
   }
@@ -49,8 +53,8 @@ public final class LoaderCheck {
   }
 
   private static int usage(String message) {
-    System.err.println("ghc-jvm-loadercheck: " + message);
-    System.err.println("usage: LoaderCheck --program PROGRAM.jar");
+    System.err.println(USAGE_PREFIX + message);
+    System.err.println(USAGE_HELP);
     return 2;
   }
 }

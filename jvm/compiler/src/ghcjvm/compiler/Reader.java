@@ -99,6 +99,23 @@ public final class Reader {
   /** B3: shared hex codec (HexFormat is immutable and thread-safe; `of()` allocated per call). */
   private static final HexFormat HEX = HexFormat.of();
 
+  /*
+   * Note [B3 Intake Scalar Hoisting]
+   *
+   * <p>Document intake derives a few scalars once per document that the
+   * old spelling re-derived per node or per call: the ABI version text
+   * (a {@code substring} copy per document plus one per emitted
+   * document in {@link Writer}) and the import-hash and fact maps (grown
+   * through resizing copies from the default capacity). The hoisted
+   * version literal and the pre-sized maps below keep every refusal,
+   * key, and filed fact byte-identical; only the temporary copies are
+   * gone. No workload-name, symbol, or constant special-casing: every
+   * document takes the same path.
+   */
+
+  /** ABI version text without the {@code jstg-} prefix (see Note [B3 Intake Scalar Hoisting]). */
+  private static final String ABI_VERSION = ghcjvm.rts.Abi.JSTG_ABI.substring("jstg-".length());
+
   // B3: hoisted exact/allowed key sets. exactKeys/allowedKeys only read them
   // (Set.equals/contains), so sharing one immutable instance per shape is
   // behavior-identical and removes one object per validated node.
@@ -150,7 +167,8 @@ public final class Reader {
     // Abi.JSTG_ABI stays pinned (CompilerAbiCheck pins jstg-2.2-draft on
     // pre-2.3 fixtures), so the new version is a literal, not the ABI.
     String version = str(get(top, "version", "document"), "version");
-    String abiVersion = ghcjvm.rts.Abi.JSTG_ABI.substring("jstg-".length());
+    // B3: hoisted ABI version text (see Note [B3 Intake Scalar Hoisting]).
+    String abiVersion = ABI_VERSION;
     if (!"2.0-draft".equals(version)
         && !"2.1-draft".equals(version)
         && !"2.2-draft".equals(version)
@@ -175,9 +193,11 @@ public final class Reader {
     Map<String, Object> module = obj(get(top, "module", "document"), "module");
     Map<String, Object> ifaceObj = obj(get(top, "interface", "document"), "interface");
     exactKeys(ifaceObj, IFACE_KEYS, "interface");
-    Map<String, String> importHashes = new LinkedHashMap<>();
+    List<Object> rawImports = arr(get(ifaceObj, "imports", "interface"), "interface imports");
+    // B3: pre-sized from the imports below (see Note [B3 Intake Scalar Hoisting]).
+    Map<String, String> importHashes = new LinkedHashMap<>(rawImports.size() * 2 + 1);
     String lastImport = "";
-    for (Object o : arr(get(ifaceObj, "imports", "interface"), "interface imports")) {
+    for (Object o : rawImports) {
       Map<String, Object> m = obj(o, "interface import");
       exactKeys(m, IFACE_IMPORT_KEYS, "interface import");
       String importName = str(get(m, "module", "interface import"), "module");
@@ -206,17 +226,22 @@ public final class Reader {
     // sibling closures reusing a local binder key never cross-contaminate).
     // Registered with the compiled document (see ImportDirectLowering) so
     // Admission and Codegen can consume them without changing the Doc model.
-    FactsSink sink = new FactsSink();
+    // B3: pre-sized from the bindings below (see Note [B3 Intake Scalar Hoisting]).
+    FactsSink sink = new FactsSink(rawItems.size());
     for (Object o : rawItems) {
       items.add(item(obj(o, "binding item"), version, sink));
     }
-    Map<String, Constructor> cons = new LinkedHashMap<>();
-    for (Object o : arr(get(top, "constructors", "document"), "constructors")) {
+    List<Object> rawCons = arr(get(top, "constructors", "document"), "constructors");
+    // B3: pre-sized from the rows below (see Note [B3 Intake Scalar Hoisting]).
+    Map<String, Constructor> cons = new LinkedHashMap<>(rawCons.size() * 2 + 1);
+    for (Object o : rawCons) {
       Constructor c = constructor(obj(o, "constructor"));
       cons.put(c.id().key(), c);
     }
-    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
-    for (Object o : arr(get(top, "tycons", "document"), "tycons")) {
+    List<Object> rawTycons = arr(get(top, "tycons", "document"), "tycons");
+    // B3: pre-sized from the rows below (see Note [B3 Intake Scalar Hoisting]).
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>(rawTycons.size() * 2 + 1);
+    for (Object o : rawTycons) {
       Map<String, Object> m = obj(o, "tycon");
       List<Object> rawTyconCtors = arr(get(m, "constructors", "tycon"), "tycon constructors");
       List<Ident> ids = new ArrayList<>(rawTyconCtors.size());
@@ -229,8 +254,10 @@ public final class Reader {
       Ident id = ident(get(m, "id", "tycon"));
       tycons.put(id.key(), new TyConEntry(id, List.copyOf(ids), List.copyOf(tags)));
     }
-    Map<String, External> externals = new LinkedHashMap<>();
-    for (Object o : arr(get(top, "externals", "document"), "externals")) {
+    List<Object> rawExternals = arr(get(top, "externals", "document"), "externals");
+    // B3: pre-sized from the rows below (see Note [B3 Intake Scalar Hoisting]).
+    Map<String, External> externals = new LinkedHashMap<>(rawExternals.size() * 2 + 1);
+    for (Object o : rawExternals) {
       Map<String, Object> m = obj(o, "external");
       Ident id = ident(get(m, "id", "external"));
       List<Rep> reps = m.containsKey("reps") ? reps(m.get("reps")) : null;
@@ -260,10 +287,18 @@ public final class Reader {
    * (collided keys are removed, never overwritten).
    */
   private static final class FactsSink {
-    final Map<String, OptFacts> keyFacts = new LinkedHashMap<>();
-    final IdentityHashMap<Bind, OptFacts> bindFacts = new IdentityHashMap<>();
-    final Set<String> seenBindKeys = new HashSet<>();
-    final Set<String> collidedBindKeys = new HashSet<>();
+    final Map<String, OptFacts> keyFacts;
+    final IdentityHashMap<Bind, OptFacts> bindFacts;
+    final Set<String> seenBindKeys;
+    final Set<String> collidedBindKeys;
+
+    /** Pre-sized from the binding count (see Note [B3 Intake Scalar Hoisting]). */
+    FactsSink(int binds) {
+      keyFacts = new LinkedHashMap<>(binds * 2 + 1);
+      bindFacts = new IdentityHashMap<>(binds * 2 + 1);
+      seenBindKeys = new HashSet<>(binds * 2 + 1);
+      collidedBindKeys = new HashSet<>();
+    }
   }
 
   private static String hash(Object o) throws Refused {

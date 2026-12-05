@@ -32,9 +32,12 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -991,6 +994,34 @@ public final class Admission {
    */
   private final Set<String> emittedModules;
 
+  /**
+   * Per-document FE-3 sets (see Note [B3 Compiler Front-Ops Throughput]).
+   * Identity-keyed: a {@link Doc} hash would traverse the document.
+   */
+  private final Map<Doc, Fe3> fe3Cache = Collections.synchronizedMap(new IdentityHashMap<>());
+
+  /** The FE-3 inputs for one document: declared requires plus known-but-unsupported names. */
+  private record Fe3(Set<String> requires, Set<String> unsupported) {}
+
+  /**
+   * The FE-3 sets for {@code doc}, built once per document instance.
+   * Null-tolerant exactly like the per-binding construction this memo
+   * replaces ({@code Set.copyOf} would reject a null entry with an
+   * unchecked throw instead of the established refusal).
+   */
+  private Fe3 fe3For(Doc doc) {
+    Fe3 hit = fe3Cache.get(doc);
+    if (hit != null) {
+      return hit;
+    }
+    Fe3 fresh =
+        new Fe3(
+            Collections.unmodifiableSet(new HashSet<>(doc.requires())),
+            Collections.unmodifiableSet(new HashSet<>(Features.unsupportedDeclared(doc.requires()))));
+    fe3Cache.put(doc, fresh);
+    return fresh;
+  }
+
   public Admission(Map<String, Doc> program) {
     this(program, false);
   }
@@ -1320,6 +1351,56 @@ public final class Admission {
     throw new IllegalArgumentException("admit a BindGroup through admitBind");
   }
 
+  /*
+   * Note [B3 Compiler Front-Ops Throughput]
+   *
+   * <p>Admission runs once per binding over the whole program, so
+   * per-binding fixed costs multiply by the binding count while
+   * per-node costs multiply by the AST size. This slice removes the
+   * repetition without touching any verdict, diagnostic, or refusal
+   * order (no flag, no benchmark, symbol, or constant recognition;
+   * every binding and every node takes the same path):
+   *
+   * <ul>
+   *   <li>FE-3 sets ({@link Features#unsupportedDeclared} plus the
+   *       declared-requires set {@link Check#needFeature} probes) depend
+   *       only on the document, so they are built once per document
+   *       instance ({@link #fe3For}) instead of once per binding. The
+   *       cache is keyed by identity (never {@code equals}: hashing a
+   *       {@link Doc} would traverse the whole document per lookup) and
+   *       synchronized for the parallel module pipeline; entries are
+   *       tiny (two small sets per document) and the owning
+   *       {@link Admission} already retains every program document, so
+   *       nothing new is retained. Copies stay null-tolerant exactly
+   *       like the per-binding construction they replace.
+   *   <li>The {@code ghcjvm.allowUserFfi} system property is read once
+   *       per {@link Check} (per binding) instead of once per literal,
+   *       static label, and recursive constructor group. Tests retune
+   *       the property between compiles, and every binding re-reads it,
+   *       so grant changes stay live; only mid-binding retunes (which
+   *       no caller performs) could observe the snapshot.
+   *   <li>Scope installs ({@code putScope}, {@code putLocalReps},
+   *       {@code putJoinArity}) read the previous value with one
+   *       {@code get} instead of {@code containsKey} plus {@code get}.
+   *       Stored values are never null (a {@code Local} lane, a binder
+   *       rep list, an autoboxed arity), and no other code probes these
+   *       maps with {@code containsKey}, so the single lookup decides
+   *       identically.
+   *   <li>The primop and multi-case lanes hoist the repeated
+   *       {@code op}/{@code name}/{@code resultReps}/{@code args} and
+   *       {@code altType} reads out of the per-node checks, and resolve
+   *       the primop {@code Spec} with one {@code specOrNull} instead
+   *       of a {@code supported} probe plus a {@code spec} lookup (same
+   *       membership, same refusal text; the unchecked throw the old
+   *       second lookup could raise is unreachable once the probe
+   *       passed).
+   *   <li>Scope rollback logs are pre-sized from the bind counts they
+   *       will hold, and the admitted {@code vec} message plus the hex
+   *       literal diagnostic are outlined into cold helpers, so the
+   *       success path pays one supported-set probe and no message
+   *       formatting.
+   * </ul>
+   */
   public Verdict admitBind(Doc doc, Bind bind) {
     // W17-1: model-level re-check of the 2.3-draft optimization facts (the
     // reader already enforced the same contract on raw JSON; see
@@ -1335,9 +1416,9 @@ public final class Admission {
       // without the union its verdict would always be empty.
       return new Verdict(bind.binder().id(), optRefusal, refusedRefs(bind, Set.of()));
     }
-    // FE-3: unsupportedDeclared drives per-binding decisions via needFeature.
-    List<String> unsupported = Features.unsupportedDeclared(doc.requires());
-    Check c = new Check(doc, bind.binder().id(), unsupported);
+    // FE-3: the per-document sets drive per-binding decisions via
+    // needFeature (see Note [B3 Compiler Front-Ops Throughput]).
+    Check c = new Check(doc, bind.binder().id(), fe3For(doc));
     try {
       c.reps(bind.binder().reps(), "binder");
       switch (bind.rhs()) {
@@ -1643,11 +1724,16 @@ public final class Admission {
     /** The top-level binding being admitted. */
     final Ident binding;
     /**
-     * Result of {@link Features#unsupportedDeclared(List)} for this document.
+     * Result of {@link Features#unsupportedDeclared(List)} for this document,
+     * shared across the document's bindings (see Note
+     * [B3 Compiler Front-Ops Throughput]).
      * FE-3: drives {@link #needFeature} so known-but-unsupported constructs
      * refuse per binding (ADR 0012 §8).
      */
     final Set<String> declaredUnsupported;
+    final Set<String> requires;
+    /** Per-binding snapshot of {@code ghcjvm.allowUserFfi} (see Note [B3 Compiler Front-Ops Throughput]). */
+    final boolean allowUserFfi;
     final Set<String> refs = new LinkedHashSet<>();
     final Map<String, Integer> joinArity = new HashMap<>();
     final Map<String, List<Rep>> localReps = new HashMap<>();
@@ -1666,23 +1752,29 @@ public final class Admission {
     }
 
     private void putScope(Map<String, Local> env, List<ScopeUndo> log, String key, Local val) {
-      boolean had = env.containsKey(key);
+      // B3: one get instead of containsKey plus get (see Note
+      // [B3 Compiler Front-Ops Throughput]); lanes are never null.
       Local prev = env.get(key);
-      log.add(new ScopeUndo(ScopeUndo.Kind.ENV, key, prev, had, null, false, null, false));
+      log.add(new ScopeUndo(ScopeUndo.Kind.ENV, key, prev, prev != null, null, false, null, false));
       env.put(key, val);
     }
 
     private void putLocalReps(List<ScopeUndo> log, String key, List<Rep> reps) {
-      boolean had = localReps.containsKey(key);
+      // B3: one get instead of containsKey plus get (see Note
+      // [B3 Compiler Front-Ops Throughput]); no map probe besides this
+      // install distinguishes a stored null from an absent key, so the
+      // single lookup decides identically.
       List<Rep> prev = localReps.get(key);
+      boolean had = prev != null || localReps.containsKey(key);
       log.add(new ScopeUndo(ScopeUndo.Kind.REPS, key, null, false, prev, had, null, false));
       localReps.put(key, reps);
     }
 
     private void putJoinArity(List<ScopeUndo> log, String key, int arity) {
-      boolean had = joinArity.containsKey(key);
+      // B3: one get instead of containsKey plus get (see Note
+      // [B3 Compiler Front-Ops Throughput]); arities are never null.
       Integer prev = joinArity.get(key);
-      log.add(new ScopeUndo(ScopeUndo.Kind.ARITY, key, null, false, null, false, prev, had));
+      log.add(new ScopeUndo(ScopeUndo.Kind.ARITY, key, null, false, null, false, prev, prev != null));
       joinArity.put(key, arity);
     }
 
@@ -1715,10 +1807,12 @@ public final class Admission {
       }
     }
 
-    Check(Doc doc, Ident binding, List<String> declaredUnsupported) {
+    Check(Doc doc, Ident binding, Fe3 fe3) {
       this.doc = doc;
       this.binding = binding;
-      this.declaredUnsupported = Set.copyOf(declaredUnsupported);
+      this.declaredUnsupported = fe3.unsupported();
+      this.requires = fe3.requires();
+      this.allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     }
 
     void refuse(String why) throws Refusal {
@@ -1735,7 +1829,9 @@ public final class Admission {
       if (Features.isSupported(feature)) {
         return;
       }
-      if (declaredUnsupported.contains(feature) || !doc.requires().contains(feature)) {
+      // B3: the per-document set replaces the per-call linear
+      // doc.requires() scan (see Note [B3 Compiler Front-Ops Throughput]).
+      if (declaredUnsupported.contains(feature) || !requires.contains(feature)) {
         refuse(why);
         return;
       }
@@ -1754,10 +1850,22 @@ public final class Admission {
         switch (r.kind()) {
           case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
               FLOAT, DOUBLE, VOID, ADDR -> {}
-          case VEC -> needFeature("vec", what + " representation " + r.diagnosticName() + " is not supported");
+          case VEC -> needVecFeature(what, r);
           default -> refuse(what + " representation " + r.diagnosticName() + " is not supported");
         }
       }
+    }
+
+    /**
+     * B3: the admitted-vec fast path pays one supported-set probe and no
+     * message formatting; the diagnostic is built only when the feature
+     * is unsupported (see Note [B3 Compiler Front-Ops Throughput]).
+     */
+    private void needVecFeature(String what, Rep r) throws Refusal {
+      if (Features.isSupported("vec")) {
+        return;
+      }
+      needFeature("vec", what + " representation " + r.diagnosticName() + " is not supported");
     }
 
     Constructor con(Ident id) throws Refusal {
@@ -1996,7 +2104,7 @@ public final class Admission {
           if ("data".equals(l.labelWhat()) && ENABLED_CAPABILITIES_LABEL.equals(l.labelName())) {
             return;
           }
-          if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+          if (allowUserFfi
               && l.labelName() != null
               && !l.labelName().isEmpty()
               && ("function".equals(l.labelWhat()) || "data".equals(l.labelWhat()))) {
@@ -2047,17 +2155,24 @@ public final class Admission {
     /** Exact lowercase raw-bit encoding; never parse or canonicalize NaNs. */
     private void hexLiteral(Lit literal, int width) throws Refusal {
       String bits = literal.bits();
-      String why = "literal " + literal.kind() + " bits must be exactly " + width
-          + " lowercase hexadecimal digits";
       if (bits == null || bits.length() != width) {
-        refuse(why);
+        refuseHexBits(literal, width);
       }
       for (int i = 0; i < width; i++) {
         char digit = bits.charAt(i);
         if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'))) {
-          refuse(why);
+          refuseHexBits(literal, width);
         }
       }
+    }
+
+    /**
+     * B3: cold hex-literal diagnostic, outlined so the success path builds
+     * no message (see Note [B3 Compiler Front-Ops Throughput]).
+     */
+    private void refuseHexBits(Lit literal, int width) throws Refusal {
+      refuse("literal " + literal.kind() + " bits must be exactly " + width
+          + " lowercase hexadecimal digits");
     }
 
     /** A static constructor's field: a literal or another static value. */
@@ -2072,7 +2187,7 @@ public final class Admission {
           if ("label".equals(la.lit().kind())
               && "data".equals(la.lit().labelWhat())
               && (ENABLED_CAPABILITIES_LABEL.equals(la.lit().labelName())
-                  || !Boolean.getBoolean("ghcjvm.allowUserFfi"))) {
+                  || !allowUserFfi)) {
             // Scheduler-relative data labels need a fiber in scope; no
             // scheduler exists at static materialization. Function labels
             // (global addresses) still flow to lit() below.
@@ -2242,18 +2357,27 @@ public final class Admission {
               }
             }
             case "primop" -> {
-              if ("keepAlive#".equals(op.op().name())) {
+              // B3: one op/name/args/results read per node (see Note
+              // [B3 Compiler Front-Ops Throughput]); every refusal below
+              // keeps its exact text.
+              String opName = op.op().name();
+              List<Arg> opArgs = op.args();
+              List<Rep> opResults = op.resultReps();
+              if ("keepAlive#".equals(opName)) {
                 keepAliveShape(op, env);
-              }
-              if (!Primops.supported(op.op().name())) {
-                refuse("primop " + op.op().name() + " is not supported");
               }
               // A8T-2 / PR-3 / PR-7: Spec is the sole arity, result-count, and
               // lane source for primops only. foreign/primcall must not call
               // Primops.spec (unchecked throw once ffi/prim-call is supported).
-              Primops.Spec spec = Primops.spec(op.op().name());
-              if (op.args().size() != spec.arity()) {
-                refuse("primop " + op.op().name() + " with " + op.args().size()
+              // One specOrNull replaces the supported probe plus the spec
+              // lookup (same membership, same refusal; the old second
+              // lookup could only throw once the probe had passed).
+              Primops.Spec spec = Primops.specOrNull(opName);
+              if (spec == null) {
+                refuse("primop " + opName + " is not supported");
+              }
+              if (opArgs.size() != spec.arity()) {
+                refuse("primop " + opName + " with " + opArgs.size()
                     + " arguments, arity " + spec.arity());
               }
               // Goal 0024: pinned BoxedRep narrowing runs on arity-valid
@@ -2273,42 +2397,42 @@ public final class Admission {
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               // D-119: control0# is bundle-aware (ContinuationFamily.emitControl):
               // [], [LIFTED], [INT, DOUBLE, LIFTED], etc. bypass the fixed-size gate.
-              if ("control0#".equals(op.op().name())) {
-                reps(op.resultReps(), "result");
-                for (Rep have : op.resultReps()) {
+              if ("control0#".equals(opName)) {
+                reps(opResults, "result");
+                for (Rep have : opResults) {
                   if (have.isVoid() || have.equals(Rep.BOXED)) {
                     refuse("primop control0# result expects concrete lanes, got " + have.name());
                   }
                 }
               } else {
-                if (op.resultReps().size() != spec.resultSlots()) {
-                  refuse("primop " + op.op().name() + " with " + op.resultReps().size()
+                if (opResults.size() != spec.resultSlots()) {
+                  refuse("primop " + opName + " with " + opResults.size()
                       + " results, expected " + spec.resultSlots() + " non-void");
                 }
-                reps(op.resultReps(), "result");
+                reps(opResults, "result");
                 int docIx = 0;
                 for (int i = 0; i < spec.results(); i++) {
                   Rep want = spec.resultReps().get(i);
                   if (want.isVoid()) {
                     continue;
                   }
-                  Rep have = op.resultReps().get(docIx++);
-                  if (Primops.resultRepPoly(op.op().name(), i)) {
+                  Rep have = opResults.get(docIx++);
+                  if (Primops.resultRepPoly(opName, i)) {
                     if (want.isVoid() != have.isVoid()) {
-                      refuse("primop " + op.op().name() + " result " + i + " expects "
+                      refuse("primop " + opName + " result " + i + " expects "
                           + (want.isVoid() ? "void (State#)" : "non-void")
                           + ", got " + have.name());
                     }
                   } else if (!Objects.equals(have, want)) {
-                    refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
+                    refuse("primop " + opName + " result " + i + " expects " + want.name()
                         + ", got " + have.name());
                   }
                 }
               }
-              for (int i = 0; i < op.args().size(); i++) {
-                Arg a = op.args().get(i);
+              for (int i = 0; i < opArgs.size(); i++) {
+                Arg a = opArgs.get(i);
                 arg(a, env);
-                primopArgLane(op.op().name(), spec, i, a);
+                primopArgLane(opName, spec, i, a);
               }
             }
             default -> refuse(op.op().k() + " operation " + op.op().name());
@@ -2321,10 +2445,13 @@ public final class Admission {
           caseAlternativeKinds(c);
           expr(c.scrut(), env);
           reps(c.binder().reps(), "case binder");
-          switch (c.altType().t()) {
+          // B3: one alt-type read per node (see Note
+          // [B3 Compiler Front-Ops Throughput]).
+          String altT = c.altType().t();
+          switch (altT) {
             case "prim" -> reps(one(c.altType().rep()), "case");
             case "alg", "multi", "poly" -> {}
-            default -> refuse("alternative type " + c.altType().t());
+            default -> refuse("alternative type " + altT);
           }
           // F-VEC-REF-001: a vector scrutinee is an opaque strict ref. prim
           // literal dispatch would word-load a REF slot and alg dispatch
@@ -2337,18 +2464,25 @@ public final class Admission {
           // scrutinee are one equal vec:N:E), and no default binders runs
           // the default without compareLiteral/word-load and stays
           // admitted. multi/poly only bind the value and stay admitted.
-          if (c.altType().t().equals("alg")
+          if (altT.equals("alg")
               && (isSingleVec(c.binder().reps()) || knownVecScrutinee(c.scrut()))) {
             refuse("case alg alternatives over a vector scrutinee");
           }
-          if (c.altType().t().equals("prim")
+          if (altT.equals("prim")
               && (isSingleVec(c.binder().reps()) || knownVecScrutinee(c.scrut()))
               && !isLegitPrimVecDefault(c)) {
             refuse("case prim alternatives over a vector scrutinee");
           }
-          if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
-              && Primops.supported(op.op().name())) {
-            if ("control0#".equals(op.op().name())) {
+          // B3: one specOrNull replaces the supported probe plus the
+          // re-lookup below (see Note [B3 Compiler Front-Ops Throughput]).
+          Primops.Spec multiSpec =
+              c.scrut() instanceof OpE op && "multi".equals(altT)
+                  ? Primops.specOrNull(op.op().name())
+                  : null;
+          if (multiSpec != null) {
+            OpE op = (OpE) c.scrut();
+            String opName = op.op().name();
+            if ("control0#".equals(opName)) {
               // D-146: control0# is bundle-aware (D-119): the op carries its
               // own normalized non-void result lanes (the op-result arm above
               // refuses void/BOXED lanes, and ContinuationFamily lowers the
@@ -2390,7 +2524,7 @@ public final class Admission {
               }
             } else {
               // PR-3: multi alt binder count must match non-void primop results.
-              int want = Primops.spec(op.op().name()).resultSlots();
+              int want = multiSpec.resultSlots();
               for (Alt alt : c.alts()) {
                 int have = 0;
                 for (Binder b : alt.binders()) {
@@ -2399,13 +2533,15 @@ public final class Admission {
                   }
                 }
                 if (have != want) {
-                  refuse("primop " + op.op().name() + " multi alternative has " + have
+                  refuse("primop " + opName + " multi alternative has " + have
                       + " binders, expected " + want + " results");
                 }
               }
             }
           }
-          List<ScopeUndo> caseLog = new ArrayList<>();
+          // B3: pre-sized from the binds below (see Note
+          // [B3 Compiler Front-Ops Throughput]).
+          List<ScopeUndo> caseLog = new ArrayList<>(2 + 2 * c.alts().size());
           putScope(env, caseLog, c.binder().id().key(), Local.VALUE);
           putLocalReps(caseLog, c.binder().id().key(), c.binder().reps());
           for (Alt alt : c.alts()) {
@@ -2436,7 +2572,9 @@ public final class Admission {
           // mutual fun-value group is not refused solely because of bind order.
           // D-152: binder reps and join arities are scope state: log them so
           // exiting this let restores the exact outer reps and arities.
-          List<ScopeUndo> repLog = new ArrayList<>();
+          // B3: pre-sized from the binds below (see Note
+          // [B3 Compiler Front-Ops Throughput]).
+          List<ScopeUndo> repLog = new ArrayList<>(2 * let.binds().size());
           for (Bind b : let.binds()) {
             reps(b.binder().reps(), "let binder");
             putLocalReps(repLog, b.binder().id().key(), b.binder().reps());
@@ -2447,7 +2585,7 @@ public final class Admission {
               kinds.add(Local.JOIN);
               putJoinArity(repLog, b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
-              if (let.rec() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+              if (let.rec() && !allowUserFfi) {
                 refuse("recursive let-bound constructors");
               }
               kinds.add(Local.CON_VALUE);
@@ -2464,7 +2602,9 @@ public final class Admission {
             }
           }
           if (let.rec() || let.noEscape()) {
-            List<ScopeUndo> letLog = new ArrayList<>();
+            // B3: pre-sized from the binds below (see Note
+            // [B3 Compiler Front-Ops Throughput]).
+            List<ScopeUndo> letLog = new ArrayList<>(2 * let.binds().size());
             for (int i = 0; i < let.binds().size(); i++) {
               putScope(env, letLog, let.binds().get(i).binder().id().key(), kinds.get(i));
             }
@@ -2508,7 +2648,9 @@ public final class Admission {
               switch (b.rhs()) {
                 case Closure cl -> {
                   ccs(cl.ccs());
-                  List<ScopeUndo> argLog = new ArrayList<>();
+                  // B3: pre-sized from the formals below (see Note
+                  // [B3 Compiler Front-Ops Throughput]).
+                  List<ScopeUndo> argLog = new ArrayList<>(2 * cl.args().size());
                   for (Binder a : cl.args()) {
                     reps(a.reps(), "local function argument");
                     putScope(env, argLog, a.id().key(), Local.VALUE);
@@ -2536,7 +2678,9 @@ public final class Admission {
                 }
               }
             }
-            List<ScopeUndo> bodyLog = new ArrayList<>();
+            // B3: pre-sized from the binds below (see Note
+            // [B3 Compiler Front-Ops Throughput]).
+            List<ScopeUndo> bodyLog = new ArrayList<>(let.binds().size());
             for (int i = 0; i < let.binds().size(); i++) {
               putScope(env, bodyLog, let.binds().get(i).binder().id().key(), kinds.get(i));
             }
@@ -2568,7 +2712,9 @@ public final class Admission {
      * variables are passed in registers, so together they fit each lane.
      */
     void capacity(Ident fn, List<Binder> args) throws Refusal {
-      List<Rep> reps = new ArrayList<>();
+      // B3: pre-sized from the lanes below (see Note
+      // [B3 Compiler Front-Ops Throughput]).
+      List<Rep> reps = new ArrayList<>(2 * args.size());
       for (Binder a : args) {
         reps.addAll(a.reps());
       }
@@ -2588,7 +2734,9 @@ public final class Admission {
 
     /** Free variables plus formals of an escaping let-bound function value. */
     void funValueCapacity(Ident fn, Closure cl) throws Refusal {
-      List<Rep> reps = new ArrayList<>();
+      // B3: pre-sized from the lanes below (see Note
+      // [B3 Compiler Front-Ops Throughput]).
+      List<Rep> reps = new ArrayList<>(2 * (cl.free().size() + cl.args().size()));
       for (Ident v : cl.free()) {
         List<Rep> r = localReps.get(v.key());
         if (r == null) {
@@ -4413,7 +4561,7 @@ public final class Admission {
     }
 
     boolean userForeign(OpE op) {
-      if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      if (!allowUserFfi) {
         return false;
       }
       Op o = op.op();

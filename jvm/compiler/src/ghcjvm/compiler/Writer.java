@@ -78,6 +78,9 @@ public final class Writer {
   /** Shared hex formatter for string literal bytes. */
   private static final HexFormat HEX = HexFormat.of();
 
+  /** ABI version text without the {@code jstg-} prefix (hoisted: one copy per JVM, not per document). */
+  private static final String ABI_VERSION = Abi.JSTG_ABI.substring("jstg-".length());
+
   /** Canonical JSON text of the document. */
   public static String write(Doc doc) {
     return Json.render(toJsonValue(doc));
@@ -157,7 +160,8 @@ public final class Writer {
 
   static String versionOf(Doc doc) {
     String filed = ImportDirectLowering.docVersion(doc);
-    String version = filed != null ? filed : Abi.JSTG_ABI.substring("jstg-".length());
+    // B3: hoisted ABI version text (was one substring copy per document).
+    String version = filed != null ? filed : ABI_VERSION;
     if (hasFacts(doc) && !"2.3-draft".equals(version)) {
       version = "2.3-draft";
     }

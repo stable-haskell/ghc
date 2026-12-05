@@ -512,16 +512,22 @@ public final class JarAsm {
    */
   private static Map<String, Path> collectTree(Path dir, String what) throws IOException {
     Map<String, Path> out = new TreeMap<>();
+    // B3: the diagnostic prefix is one string per tree, not one per file
+    // (see Note [B3 Presized Dep Reads]); the walk feeds the map directly
+    // instead of materializing a sorted path list first (same entries,
+    // same order, same refusals: the stream is still sorted).
+    String whence = what + " " + dir;
     try (Stream<Path> walk = Files.walk(dir)) {
-      for (Path file : walk.sorted().toList()) {
+      for (java.util.Iterator<Path> it = walk.sorted().iterator(); it.hasNext(); ) {
+        Path file = it.next();
         if (!Files.isRegularFile(file)) {
           continue;
         }
         String name = unixRelativized(dir, file);
-        checkRooted(name, what + " " + dir);
+        checkRooted(name, whence);
         if (out.put(name, file) != null) {
           throw new IllegalStateException(
-              "jarasm: duplicate zip entry \"" + name + "\" (twice from " + what + " " + dir + ")");
+              "jarasm: duplicate zip entry \"" + name + "\" (twice from " + whence + ")");
         }
       }
     }
@@ -570,6 +576,10 @@ public final class JarAsm {
     if (!Files.isRegularFile(dep)) {
       throw new IllegalStateException("jarasm: unreadable dep jar: " + dep + " (missing file)");
     }
+    // B3: the diagnostic prefix is one string per jar, not two per entry
+    // (see Note [B3 Presized Dep Reads]); names, filters, and refusal
+    // order are unchanged.
+    String whence = "dep jar " + dep;
     Map<String, byte[]> out = new TreeMap<>();
     try (ZipFile jar = new ZipFile(dep.toFile())) {
       var entries = jar.entries();
@@ -579,14 +589,14 @@ public final class JarAsm {
         if (entry.isDirectory()) {
           continue;
         }
-        checkRooted(name, "dep jar " + dep);
-        String canonical = normalizeEntryName(name, "dep jar " + dep);
+        checkRooted(name, whence);
+        String canonical = normalizeEntryName(name, whence);
         if (canonical.equals(MANIFEST_PATH) || isStaleSignature(canonical) || isModuleInfo(canonical)) {
           continue;
         }
         if (out.containsKey(canonical)) {
           throw new IllegalStateException("jarasm: duplicate zip entry \"" + canonical
-              + "\" (twice from dep jar " + dep + ")");
+              + "\" (twice from " + whence + ")");
         }
         // See Note [B3 Presized Dep Reads]: the central directory
         // carries the exact uncompressed size, so the entry buffer is

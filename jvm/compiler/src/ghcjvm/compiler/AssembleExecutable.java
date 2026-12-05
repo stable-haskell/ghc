@@ -341,27 +341,34 @@ public final class AssembleExecutable {
     if (!classNames.isEmpty() && prefixes.isEmpty()) {
       throw new IOException("generated hs classes have no link manifest namespace");
     }
-    // See Note [Assembly Throughput]: per-prefix inner keys are built
-    // once, and the match loop counts without allocating a filtered list
-    // per class (same refusals, same messages). Names sort here so the
-    // check order matches the historical sorted-bytes iteration exactly;
-    // each class is read, checked, and released before the next.
-    // See Note [B3 Sized Class Reads]: each class buffer is allocated
-    // once at its exact staged size instead of grown through resizing
-    // copies; bytes, order, and diagnostics are unchanged.
-    List<String> prefixList = new ArrayList<>(prefixes.keySet());
-    List<String> innerKeys = new ArrayList<>(prefixList.size());
-    for (String prefix : prefixList) {
-      innerKeys.add(prefix + "$");
-    }
+    // See Note [Assembly Throughput]: the match loop counts without
+    // allocating a filtered list per class (same refusals, same
+    // messages). Names sort here so the check order matches the
+    // historical sorted-bytes iteration exactly; each class is read,
+    // checked, and released before the next.
+    // B3: each class probes its own candidate namespaces instead of
+    // scanning every link namespace per class (quadratic in modules x
+    // classes). A match must equal the class name or end at a '$'
+    // boundary, so probing the whole name plus every '$'-prefix finds
+    // exactly the same matches: same count, same single prefix, same
+    // refusal. See Note [B3 Sized Class Reads]: each class buffer is
+    // allocated once at its exact staged size instead of grown through
+    // resizing copies; bytes, order, and diagnostics are unchanged.
     classNames.sort(null);
     for (String className : classNames) {
       String prefix = null;
       int matches = 0;
-      for (int i = 0; i < prefixList.size(); i++) {
-        if (className.equals(prefixList.get(i)) || className.startsWith(innerKeys.get(i))) {
-          matches++;
-          prefix = prefixList.get(i);
+      if (prefixes.containsKey(className)) {
+        matches++;
+        prefix = className;
+      }
+      for (int i = 0; i < className.length(); i++) {
+        if (className.charAt(i) == '$') {
+          String candidate = className.substring(0, i);
+          if (prefixes.containsKey(candidate)) {
+            matches++;
+            prefix = candidate;
+          }
         }
       }
       if (matches != 1) {
@@ -489,10 +496,13 @@ public final class AssembleExecutable {
 
   private static void deleteTree(Path root) {
     try (var walk = Files.walk(root)) {
-      List<Path> paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();
-      for (Path p : paths) {
+      // B3: delete straight from the sorted walk instead of
+      // materializing the whole path list first (same reverse order,
+      // same best-effort tolerance, one fewer copy of every path).
+      var ordered = walk.sorted(java.util.Comparator.reverseOrder()).iterator();
+      while (ordered.hasNext()) {
         try {
-          Files.deleteIfExists(p);
+          Files.deleteIfExists(ordered.next());
         } catch (IOException ignored) {
           // Best-effort staging cleanup; leftovers sit beside the
           // output path (never host temp) for the driver to notice.
