@@ -11,6 +11,10 @@ import java.util.Objects;
  * addresses constructor {@code conIndex} of type-constructor
  * {@code tyConIndex} inside the ADT component hashed to {@code adtHash}
  * ({@code (H_adt, t, c)}).
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: address derivation is
+ * already allocation-free (field reads plus integer mixing); this class is
+ * pinned here so the lane covers all eight CAS sources.
  */
 public final class SccAddress {
   private final Hash256 sccHash;

@@ -30,6 +30,10 @@ import java.util.TreeMap;
  * <p>Every observed raw tick tag (including bare {@code "source"}) is
  * recorded per binder alongside spans, so every top-level symbol keeps a
  * deterministic sidecar entry even when GHC emitted no locations.
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: source-tick parsing
+ * scans indices with no split array or label builder, and sidecar merges
+ * use plain loops. Parsed spans and merge winners are unchanged.
  */
 public final class SymbolSidecar {
   /** One lexical source span (1-based lines/columns; {@code label} may be empty). */
@@ -127,11 +131,16 @@ public final class SymbolSidecar {
    */
   public void mergeFrom(SymbolSidecar other) {
     Objects.requireNonNull(other, "other");
-    List<SymbolEntry> incoming;
+    // Plain loop: no Stream pipeline and no intermediate List copy (see
+    // Note [B3 CAS Hash Inline Budget]); merge order and winners unchanged.
     List<String> keys;
+    List<SymbolEntry> incoming;
     synchronized (other) {
-      keys = List.copyOf(other.entries.keySet());
-      incoming = keys.stream().map(other.entries::get).toList();
+      keys = new ArrayList<>(other.entries.keySet());
+      incoming = new ArrayList<>(keys.size());
+      for (String k : keys) {
+        incoming.add(other.entries.get(k));
+      }
     }
     synchronized (this) {
       for (int i = 0; i < keys.size(); i++) {
@@ -177,6 +186,11 @@ public final class SymbolSidecar {
    * <p>Accepts both {@code source <file>:<sl>:<sc>:<el>:<ec>[:<label>]} and
    * {@code source <file>:<sl>:<sc>-<el>:<ec>[:<label>]}; the label may itself
    * contain {@code ':'} characters.
+   *
+   * <p>Index scan: no {@code split} array, no per-segment substrings for the
+   * numbers, no label rejoin builder — only the returned file/label strings
+   * allocate (See Note [B3 CAS Hash Inline Budget]). Accept/reject and every
+   * value are identical to the old split form.
    */
   public static SourceSpan parseSourceTick(String tick) {
     if (tick == null || !tick.startsWith("source")) {
@@ -186,51 +200,58 @@ public final class SymbolSidecar {
     if (rest.isEmpty()) {
       return null;
     }
-    String[] parts = rest.split(":", -1);
-    if (parts.length < 4) {
+    int c0 = rest.indexOf(':');
+    if (c0 < 0) {
       return null;
     }
+    int c1 = rest.indexOf(':', c0 + 1);
+    if (c1 < 0) {
+      return null;
+    }
+    int c2 = rest.indexOf(':', c1 + 1);
+    if (c2 < 0) {
+      return null;
+    }
+    String file = rest.substring(0, c0);
+    int dash = rest.indexOf('-', c1 + 1);
+    boolean dashForm = dash >= 0 && dash < c2;
     String label = "";
-    String file = parts[0];
     int sl;
     int sc;
     int el;
     int ec;
     try {
-      if (parts[2].contains("-") && parts.length >= 4) {
-        // Dash form: <file>:<sl>:<sc>-<el>:<ec>[:<label>]; the label may
-        // itself contain ':' characters.
-        sl = Integer.parseInt(parts[1]);
-        String[] ends = parts[2].split("-", -1);
-        if (ends.length != 2 || ends[0].isEmpty() || ends[1].isEmpty()) {
+      if (dashForm) {
+        // Dash form: <file>:<sl>:<sc>-<el>:<ec>[:<label>]: exactly one
+        // '-' with non-empty sides (mirrors split("-", -1).length == 2).
+        int dash2 = rest.indexOf('-', dash + 1);
+        if (dash == c1 + 1 || dash + 1 == c2 || (dash2 >= 0 && dash2 < c2)) {
           return null;
         }
-        sc = Integer.parseInt(ends[0]);
-        el = Integer.parseInt(ends[1]);
-        ec = Integer.parseInt(parts[3]);
-        if (parts.length > 4) {
-          StringBuilder sb = new StringBuilder(parts[4]);
-          for (int i = 5; i < parts.length; i++) {
-            sb.append(':').append(parts[i]);
-          }
-          label = sb.toString();
-        }
-      } else if (parts.length >= 5 && !parts[2].contains("-")) {
-        // Colon form: <file>:<sl>:<sc>:<el>:<ec>[:<label>]; the label may
-        // itself contain ':' characters.
-        sl = Integer.parseInt(parts[1]);
-        sc = Integer.parseInt(parts[2]);
-        el = Integer.parseInt(parts[3]);
-        ec = Integer.parseInt(parts[4]);
-        if (parts.length > 5) {
-          StringBuilder sb = new StringBuilder(parts[5]);
-          for (int i = 6; i < parts.length; i++) {
-            sb.append(':').append(parts[i]);
-          }
-          label = sb.toString();
+        sl = parseTickInt(rest, c0 + 1, c1);
+        sc = parseTickInt(rest, c1 + 1, dash);
+        el = parseTickInt(rest, dash + 1, c2);
+        int c3 = rest.indexOf(':', c2 + 1);
+        int ecEnd = c3 < 0 ? rest.length() : c3;
+        ec = parseTickInt(rest, c2 + 1, ecEnd);
+        if (c3 >= 0) {
+          label = rest.substring(c3 + 1);
         }
       } else {
-        return null;
+        // Colon form: <file>:<sl>:<sc>:<el>:<ec>[:<label>].
+        int c3 = rest.indexOf(':', c2 + 1);
+        if (c3 < 0) {
+          return null;
+        }
+        sl = parseTickInt(rest, c0 + 1, c1);
+        sc = parseTickInt(rest, c1 + 1, c2);
+        el = parseTickInt(rest, c2 + 1, c3);
+        int c4 = rest.indexOf(':', c3 + 1);
+        int ecEnd = c4 < 0 ? rest.length() : c4;
+        ec = parseTickInt(rest, c3 + 1, ecEnd);
+        if (c4 >= 0) {
+          label = rest.substring(c4 + 1);
+        }
       }
     } catch (NumberFormatException e) {
       return null;
@@ -239,6 +260,45 @@ public final class SymbolSidecar {
       return null;
     }
     return new SourceSpan(file, sl, sc, el, ec, label);
+  }
+
+  /**
+   * {@link Integer#parseInt(String)} over the char range {@code [from, to)},
+   * with identical accept/reject (optional sign, ASCII digits, 32-bit
+   * range) and no substring allocation.
+   */
+  private static int parseTickInt(String s, int from, int to) {
+    if (from >= to) {
+      throw new NumberFormatException("empty");
+    }
+    int i = from;
+    boolean negative = false;
+    char first = s.charAt(i);
+    if (first == '-' || first == '+') {
+      negative = first == '-';
+      i++;
+      if (i >= to) {
+        throw new NumberFormatException("sign only");
+      }
+    }
+    long acc = 0;
+    for (; i < to; i++) {
+      // Character.digit, exactly like Integer.parseInt: fullwidth and
+      // Arabic-Indic decimal digits carry values too, and exotic inputs
+      // must parse identically, not fail closed differently.
+      int digit = Character.digit(s.charAt(i), 10);
+      if (digit < 0) {
+        throw new NumberFormatException("bad digit");
+      }
+      acc = acc * 10 + digit;
+      if (!negative && acc > Integer.MAX_VALUE) {
+        throw new NumberFormatException("overflow");
+      }
+      if (negative && acc > 2147483648L) {
+        throw new NumberFormatException("overflow");
+      }
+    }
+    return negative ? (int) -acc : (int) acc;
   }
 
   /** Deterministic JSON serialization (entries sorted by binder key). */

@@ -50,6 +50,11 @@ import java.util.TreeSet;
  * <p>Cache hits on {@code H_mstg} skip {@code Codegen} completely. The
  * default {@code --link-mode=aot} path never touches this class, so AOT
  * {@code .jar} bytes stay byte-for-byte identical.
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: every mini-doc
+ * rewrite list is pre-sized (no buffer regrowth) and the JSON escaper
+ * formats control characters without a per-character formatter. Emitted
+ * classes and manifests are unchanged.
  */
 public final class CasCondyEmitter {
   private CasCondyEmitter() {}
@@ -156,7 +161,7 @@ public final class CasCondyEmitter {
       }
     }
     // Canonical slot order per member for deterministic dep order.
-    List<SccUnit> out = new ArrayList<>();
+    List<SccUnit> out = new ArrayList<>(hashes.size());
     for (Hash256 h : hashes) {
       List<String> members = new ArrayList<>(hashed.sccMembers().get(h));
       members.sort(MstgSccHasher.KEY_ORDER);
@@ -181,8 +186,8 @@ public final class CasCondyEmitter {
     long start = System.nanoTime();
     int compiled = 0;
     int cached = 0;
-    List<EmittedScc> emitted = new ArrayList<>();
     List<SccUnit> units = partition(doc);
+    List<EmittedScc> emitted = new ArrayList<>(units.size());
     Map<String, SccUnit> misses = new LinkedHashMap<>();
     for (SccUnit unit : units) {
       if (store.contains(unit.hash())) {
@@ -244,7 +249,7 @@ public final class CasCondyEmitter {
       Map<String, String> homeModule, boolean rec) {
     java.util.Set<String> want = new TreeSet<>(MstgSccHasher.KEY_ORDER);
     want.addAll(members);
-    List<Jstg.Bind> binds = new ArrayList<>();
+    List<Jstg.Bind> binds = new ArrayList<>(members.size());
     for (Jstg.Item item : doc.bindings()) {
       if (item instanceof Jstg.BindGroup g) {
         for (Jstg.Bind b : g.binds()) {
@@ -254,7 +259,7 @@ public final class CasCondyEmitter {
         }
       }
     }
-    List<Jstg.Item> items = new ArrayList<>();
+    List<Jstg.Item> items = new ArrayList<>(1);
     if (!binds.isEmpty()) {
       items.add(new Jstg.BindGroup(rec, List.copyOf(binds)));
     }
@@ -304,11 +309,11 @@ public final class CasCondyEmitter {
 
   static Jstg.Rhs rewriteRhs(Jstg.Rhs rhs, Map<String, String> homeModule) {
     if (rhs instanceof Jstg.Closure cl) {
-      List<Jstg.Ident> free = new ArrayList<>();
+      List<Jstg.Ident> free = new ArrayList<>(cl.free().size());
       for (Jstg.Ident f : cl.free()) {
         free.add(rewriteIdent(f, homeModule));
       }
-      List<Jstg.Binder> args = new ArrayList<>();
+      List<Jstg.Binder> args = new ArrayList<>(cl.args().size());
       for (Jstg.Binder a : cl.args()) {
         args.add(rewriteBinder(a, homeModule));
       }
@@ -316,7 +321,7 @@ public final class CasCondyEmitter {
           rewriteExpr(cl.body(), homeModule), cl.typeReps(), cl.deadEnd());
     }
     if (rhs instanceof Jstg.ConRhs c) {
-      List<Jstg.Arg> args = new ArrayList<>();
+      List<Jstg.Arg> args = new ArrayList<>(c.args().size());
       for (Jstg.Arg a : c.args()) {
         args.add(rewriteArg(a, homeModule));
       }
@@ -327,7 +332,7 @@ public final class CasCondyEmitter {
 
   static Jstg.Expr rewriteExpr(Jstg.Expr e, Map<String, String> homeModule) {
     if (e instanceof Jstg.App app) {
-      List<Jstg.Arg> args = new ArrayList<>();
+      List<Jstg.Arg> args = new ArrayList<>(app.args().size());
       for (Jstg.Arg a : app.args()) {
         args.add(rewriteArg(a, homeModule));
       }
@@ -335,7 +340,7 @@ public final class CasCondyEmitter {
     }
     if (e instanceof Jstg.LitE || e instanceof Jstg.ConE) {
       if (e instanceof Jstg.ConE c) {
-        List<Jstg.Arg> args = new ArrayList<>();
+        List<Jstg.Arg> args = new ArrayList<>(c.args().size());
         for (Jstg.Arg a : c.args()) {
           args.add(rewriteArg(a, homeModule));
         }
@@ -344,16 +349,16 @@ public final class CasCondyEmitter {
       return e;
     }
     if (e instanceof Jstg.OpE op) {
-      List<Jstg.Arg> args = new ArrayList<>();
+      List<Jstg.Arg> args = new ArrayList<>(op.args().size());
       for (Jstg.Arg a : op.args()) {
         args.add(rewriteArg(a, homeModule));
       }
       return new Jstg.OpE(op.op(), List.copyOf(args), op.resultReps(), op.resultTycon());
     }
     if (e instanceof Jstg.CaseE c) {
-      List<Jstg.Alt> alts = new ArrayList<>();
+      List<Jstg.Alt> alts = new ArrayList<>(c.alts().size());
       for (Jstg.Alt alt : c.alts()) {
-        List<Jstg.Binder> binders = new ArrayList<>();
+        List<Jstg.Binder> binders = new ArrayList<>(alt.binders().size());
         for (Jstg.Binder b : alt.binders()) {
           binders.add(rewriteBinder(b, homeModule));
         }
@@ -364,7 +369,7 @@ public final class CasCondyEmitter {
           rewriteBinder(c.binder(), homeModule), c.altType(), List.copyOf(alts));
     }
     if (e instanceof Jstg.LetE l) {
-      List<Jstg.Bind> binds = new ArrayList<>();
+      List<Jstg.Bind> binds = new ArrayList<>(l.binds().size());
       for (Jstg.Bind b : l.binds()) {
         binds.add(rewriteBind(b, homeModule));
       }
@@ -431,7 +436,7 @@ public final class CasCondyEmitter {
       }
       byDep.computeIfAbsent(addr.sccHash(), k -> new TreeSet<>()).add(addr.projectionIndex());
     }
-    List<CasStore.DepSlot> out = new ArrayList<>();
+    List<CasStore.DepSlot> out = new ArrayList<>(byDep.size());
     for (Map.Entry<Hash256, TreeSet<Integer>> e : byDep.entrySet()) {
       for (int proj : e.getValue()) {
         out.add(new CasStore.DepSlot(e.getKey(), proj));
@@ -591,7 +596,7 @@ public final class CasCondyEmitter {
     int compiled = 0;
     int cached = 0;
     long elapsed = 0;
-    List<EmittedScc> all = new ArrayList<>();
+    List<EmittedScc> all = new ArrayList<>(docs.size());
     for (Path p : docs) {
       Jstg.Doc doc;
       try {
@@ -617,6 +622,8 @@ public final class CasCondyEmitter {
   }
 
   static String escape(String s) {
+    // No String.format per control character: one manual hex digit pass
+    // renders identical output (See Note [B3 CAS Hash Inline Budget]).
     StringBuilder sb = new StringBuilder(s.length());
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
@@ -628,7 +635,9 @@ public final class CasCondyEmitter {
         case '\t' -> sb.append("\\t");
         default -> {
           if (c < 0x20) {
-            sb.append(String.format("\\u%04x", (int) c));
+            sb.append("\\u00");
+            sb.append(Character.forDigit((c >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(c & 0xF, 16));
           } else {
             sb.append(c);
           }

@@ -46,6 +46,11 @@ import java.util.TreeMap;
  * strictly module-keyed under {@code casRoot/v1/sidecars/<unit>/
  * <module>.sidecar.json} via {@link #putModuleSidecar}, which replaces the
  * module's sidecar atomically.
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: every operation
+ * renders the content-address hex once and reuses it for the shard and all
+ * file names, and the JSON builders are pre-sized. Verification on every
+ * read is unchanged (fail-closed).
  */
 public final class CasStore {
   private static final String LAYOUT_VERSION = "v1";
@@ -153,6 +158,28 @@ public final class CasStore {
   }
 
   /**
+   * Hex-taking path helpers: every store operation renders {@code h} once
+   * and reuses the string for the shard and the file name (see Note [B3 CAS
+   * Hash Inline Budget]). The {@code Hash256} overloads delegate for
+   * external callers.
+   */
+  private String sccPath(String hex) {
+    return LAYOUT_VERSION + "/mstg/" + hex.substring(0, 2) + "/" + hex + ".scc.json";
+  }
+
+  private String manifestPath(String hex) {
+    return LAYOUT_VERSION + "/mstg/" + hex.substring(0, 2) + "/" + hex + ".manifest.json";
+  }
+
+  private String classPath(String hex, String name) {
+    return LAYOUT_VERSION + "/mstg/" + hex.substring(0, 2) + "/" + hex + "." + name + ".class";
+  }
+
+  private String depsPath(String hex) {
+    return LAYOUT_VERSION + "/mstg/" + hex.substring(0, 2) + "/" + hex + ".deps.json";
+  }
+
+  /**
    * Stores one SCC keyed by {@code H_mstg}: the canonical normalized SCC
    * bytes (whose plain SHA-256 must be {@code hMstg}) and optional named
    * class artifacts. There is deliberately no {@code H_mstg}-keyed sidecar:
@@ -169,16 +196,18 @@ public final class CasStore {
       throws IOException {
     Objects.requireNonNull(hMstg, "hMstg");
     Objects.requireNonNull(canonicalBytes, "canonicalBytes");
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String hex = hMstg.toHex();
     if (!Hash256.hashRaw(canonicalBytes).equals(hMstg)) {
-      throw new CorruptedException("canonical bytes do not hash to H_mstg " + hMstg.toHex());
+      throw new CorruptedException("canonical bytes do not hash to H_mstg " + hex);
     }
     // Sorted (TreeMap) so manifest serialization is deterministic: Map.copyOf
     // iteration order is randomized per JVM launch.
     Map<String, byte[]> classes =
         classArtifacts == null ? Map.of() : new TreeMap<>(classArtifacts);
-    byte[] envelopeBytes = sccEnvelope(hMstg, canonicalBytes).getBytes(StandardCharsets.UTF_8);
+    byte[] envelopeBytes = sccEnvelope(hex, canonicalBytes).getBytes(StandardCharsets.UTF_8);
     StringBuilder manifest = new StringBuilder();
-    manifest.append("{\"v\":1,\"scc\":\"").append(hMstg.toHex()).append("\",");
+    manifest.append("{\"v\":1,\"scc\":\"").append(hex).append("\",");
     manifest.append("\"sccBytes\":").append(canonicalBytes.length).append(',');
     manifest.append("\"classes\":{");
     boolean first = true;
@@ -188,7 +217,7 @@ public final class CasStore {
         throw new IllegalArgumentException("bad class artifact name: " + name);
       }
       Hash256 ch = Hash256.hashRaw(e.getValue());
-      writeFile(classPath(hMstg, name), e.getValue());
+      writeFile(classPath(hex, name), e.getValue());
       if (!first) {
         manifest.append(',');
       }
@@ -197,8 +226,8 @@ public final class CasStore {
     }
     manifest.append("}}");
     byte[] manifestBytes = manifest.toString().getBytes(StandardCharsets.UTF_8);
-    writeFile(sccPath(hMstg), envelopeBytes);
-    writeFile(manifestPath(hMstg), manifestBytes);
+    writeFile(sccPath(hex), envelopeBytes);
+    writeFile(manifestPath(hex), manifestBytes);
     if (readCache != null) {
       // Single paired put: envelope and manifest enter the cache together.
       synchronized (readCache) {
@@ -216,9 +245,11 @@ public final class CasStore {
   /** Reads and cryptographically verifies one SCC entry. */
   public Entry readScc(Hash256 h) throws IOException {
     Objects.requireNonNull(h, "h");
-    SccBlobs blobs = blobsFor(h);
-    byte[] payload = decodeSccEnvelope(blobs.envelope, h);
-    verifyManifest(blobs.manifest, h, payload.length);
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String hex = h.toHex();
+    SccBlobs blobs = blobsFor(h, hex);
+    byte[] payload = decodeSccEnvelope(blobs.envelope, h, hex);
+    verifyManifest(blobs.manifest, hex, payload.length);
     return new Entry(h, payload);
   }
 
@@ -228,7 +259,7 @@ public final class CasStore {
    * from the authoritative in-memory map ({@link #inMemory()}) or straight
    * from disk ({@link #at(Path)}) file by file.
    */
-  private SccBlobs blobsFor(Hash256 h) throws IOException {
+  private SccBlobs blobsFor(Hash256 h, String hex) throws IOException {
     if (readCache != null) {
       synchronized (readCache) {
         SccBlobs hit = readCache.get(h);
@@ -238,28 +269,28 @@ public final class CasStore {
       }
       // Paired disk load: envelope and manifest enter the cache in one put,
       // so partial eviction is impossible and evicted entries reload here.
-      byte[] envelope = readDisk(sccPath(h));
-      byte[] manifest = readDisk(manifestPath(h));
+      byte[] envelope = readDisk(sccPath(hex));
+      byte[] manifest = readDisk(manifestPath(hex));
       SccBlobs blobs = new SccBlobs(envelope, manifest);
       synchronized (readCache) {
         readCache.put(h, blobs);
       }
       return blobs;
     }
-    return new SccBlobs(readFile(sccPath(h)), readFile(manifestPath(h)));
+    return new SccBlobs(readFile(sccPath(hex)), readFile(manifestPath(hex)));
   }
 
-  /** Fails closed unless the manifest names {@code h} with its exact payload length. */
-  private static void verifyManifest(byte[] manifestBytes, Hash256 h, int payloadLength)
+  /** Fails closed unless the manifest names {@code hex} with its exact payload length. */
+  private static void verifyManifest(byte[] manifestBytes, String hex, int payloadLength)
       throws CorruptedException {
     String manifest = new String(manifestBytes, StandardCharsets.UTF_8);
     String scc = extractJsonString(manifest, "scc");
-    if (!scc.equals(h.toHex())) {
-      throw new CorruptedException("manifest names " + scc + ", wanted " + h.toHex());
+    if (!scc.equals(hex)) {
+      throw new CorruptedException("manifest names " + scc + ", wanted " + hex);
     }
     String sccBytes = extractJsonNumber(manifest, "sccBytes");
     if (!sccBytes.equals(Integer.toString(payloadLength))) {
-      throw new CorruptedException("manifest sccBytes mismatch for " + h.toHex());
+      throw new CorruptedException("manifest sccBytes mismatch for " + hex);
     }
   }
 
@@ -267,13 +298,15 @@ public final class CasStore {
   public byte[] readClassArtifact(Hash256 h, String name) throws IOException {
     Objects.requireNonNull(h, "h");
     Objects.requireNonNull(name, "name");
-    byte[] manifestBytes = readFile(manifestPath(h));
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String hex = h.toHex();
+    byte[] manifestBytes = readFile(manifestPath(hex));
     String manifest = new String(manifestBytes, StandardCharsets.UTF_8);
     String classes = extractJsonObject(manifest, "classes");
     String want = extractJsonString(classes, name);
-    byte[] blob = readFile(classPath(h, name));
+    byte[] blob = readFile(classPath(hex, name));
     if (!Hash256.hashRaw(blob).toHex().equals(want)) {
-      throw new CorruptedException("class artifact " + name + " mismatch for " + h.toHex());
+      throw new CorruptedException("class artifact " + name + " mismatch for " + hex);
     }
     return blob;
   }
@@ -303,8 +336,10 @@ public final class CasStore {
   public void putSccDeps(Hash256 hMstg, java.util.List<DepSlot> deps) throws IOException {
     Objects.requireNonNull(hMstg, "hMstg");
     Objects.requireNonNull(deps, "deps");
-    StringBuilder sb = new StringBuilder();
-    sb.append("{\"v\":1,\"scc\":\"").append(hMstg.toHex()).append("\",\"deps\":[");
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String hex = hMstg.toHex();
+    StringBuilder sb = new StringBuilder(32 + deps.size() * 80);
+    sb.append("{\"v\":1,\"scc\":\"").append(hex).append("\",\"deps\":[");
     boolean first = true;
     for (DepSlot d : deps) {
       if (!first) {
@@ -315,7 +350,7 @@ public final class CasStore {
           .append(d.projIdx()).append('}');
     }
     sb.append("]}");
-    writeFile(depsPath(hMstg), sb.toString().getBytes(StandardCharsets.UTF_8));
+    writeFile(depsPath(hex), sb.toString().getBytes(StandardCharsets.UTF_8));
   }
 
   /**
@@ -326,23 +361,25 @@ public final class CasStore {
    */
   public java.util.List<DepSlot> getSccDeps(Hash256 hMstg) throws IOException {
     Objects.requireNonNull(hMstg, "hMstg");
-    String json = new String(readFile(depsPath(hMstg)), StandardCharsets.UTF_8);
+    // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+    String want = hMstg.toHex();
+    String json = new String(readFile(depsPath(want)), StandardCharsets.UTF_8);
     String scc = extractJsonString(json, "scc");
-    if (!scc.equals(hMstg.toHex())) {
-      throw new CorruptedException("deps manifest names " + scc + ", wanted " + hMstg.toHex());
+    if (!scc.equals(want)) {
+      throw new CorruptedException("deps manifest names " + scc + ", wanted " + want);
     }
     java.util.List<DepSlot> out = new java.util.ArrayList<>();
     String key = "\"deps\":[";
     int i = json.indexOf(key);
     if (i < 0) {
-      throw new CorruptedException("deps manifest lacks \"deps\" for " + hMstg.toHex());
+      throw new CorruptedException("deps manifest lacks \"deps\" for " + want);
     }
     int j = i + key.length();
     while (true) {
       int h0 = json.indexOf("{\"h\":\"", j);
       int end = json.indexOf(']', j);
       if (end < 0) {
-        throw new CorruptedException("deps manifest truncates for " + hMstg.toHex());
+        throw new CorruptedException("deps manifest truncates for " + want);
       }
       if (h0 < 0 || h0 > end) {
         break;
@@ -357,7 +394,7 @@ public final class CasStore {
       }
       int p0 = json.indexOf("\"proj\":", h1);
       if (p0 < 0 || p0 > end) {
-        throw new CorruptedException("deps manifest lacks proj for " + hMstg.toHex());
+        throw new CorruptedException("deps manifest lacks proj for " + want);
       }
       int p1 = p0 + 7;
       int p2 = p1;
@@ -365,7 +402,7 @@ public final class CasStore {
         p2++;
       }
       if (p2 == p1) {
-        throw new CorruptedException("deps manifest has bad proj for " + hMstg.toHex());
+        throw new CorruptedException("deps manifest has bad proj for " + want);
       }
       out.add(new DepSlot(dep, Integer.parseInt(json.substring(p1, p2))));
       j = p2;
@@ -374,7 +411,7 @@ public final class CasStore {
   }
 
   private String depsPath(Hash256 h) {
-    return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + ".deps.json";
+    return depsPath(h.toHex());
   }
 
   /**
@@ -438,28 +475,29 @@ public final class CasStore {
         }
       }
     } else if (memory != null) {
-      String rel = sccPath(h);
+      // One hex rendering per call (See Note [B3 CAS Hash Inline Budget]).
+      String rel = sccPath(h.toHex());
       synchronized (memory) {
         if (memory.containsKey(rel)) {
           return true;
         }
       }
     }
-    return root != null && Files.isRegularFile(root.resolve(sccPath(h)));
+    return root != null && Files.isRegularFile(root.resolve(sccPath(h.toHex())));
   }
 
   // ------------------------------------------------------------- internals
 
   private String sccPath(Hash256 h) {
-    return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + ".scc.json";
+    return sccPath(h.toHex());
   }
 
   private String manifestPath(Hash256 h) {
-    return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + ".manifest.json";
+    return manifestPath(h.toHex());
   }
 
   private String classPath(Hash256 h, String name) {
-    return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + "." + name + ".class";
+    return classPath(h.toHex(), name);
   }
 
   private String moduleSidecarPath(String unit, String module) {
@@ -491,34 +529,31 @@ public final class CasStore {
     return sb.toString();
   }
 
-  private static String sccEnvelope(Hash256 h, byte[] payload) {
-    return "{\"v\":1,\"hash\":\""
-        + h.toHex()
-        + "\",\"payloadHex\":\""
-        + HEX.formatHex(payload)
-        + "\"}";
+  private static String sccEnvelope(String hex, byte[] payload) {
+    return "{\"v\":1,\"hash\":\"" + hex + "\",\"payloadHex\":\"" + HEX.formatHex(payload) + "\"}";
   }
 
-  private static byte[] decodeSccEnvelope(byte[] envelope, Hash256 want) throws CorruptedException {
+  private static byte[] decodeSccEnvelope(byte[] envelope, Hash256 want, String hex)
+      throws CorruptedException {
     String s;
     try {
       s = new String(envelope, StandardCharsets.UTF_8);
     } catch (Exception e) {
-      throw new CorruptedException("scc envelope is not UTF-8 for " + want.toHex());
+      throw new CorruptedException("scc envelope is not UTF-8 for " + hex);
     }
     String hash = extractJsonString(s, "hash");
-    if (!hash.equals(want.toHex())) {
-      throw new CorruptedException("scc envelope names " + hash + ", wanted " + want.toHex());
+    if (!hash.equals(hex)) {
+      throw new CorruptedException("scc envelope names " + hash + ", wanted " + hex);
     }
     String payloadHex = extractJsonString(s, "payloadHex");
     byte[] payload;
     try {
       payload = HEX.parseHex(payloadHex);
     } catch (IllegalArgumentException e) {
-      throw new CorruptedException("scc payload is not hex for " + want.toHex());
+      throw new CorruptedException("scc payload is not hex for " + hex);
     }
     if (!Hash256.hashRaw(payload).equals(want)) {
-      throw new CorruptedException("scc payload hash mismatch for " + want.toHex());
+      throw new CorruptedException("scc payload hash mismatch for " + hex);
     }
     return payload;
   }

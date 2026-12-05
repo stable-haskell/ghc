@@ -36,6 +36,12 @@ import java.util.TreeMap;
  * let, and higher-order closure application): the hot path under test is the
  * CAS compile/link/cache layer, which is real ({@code Codegen} output,
  * {@code Loader.check}, hidden classes, {@code CasLinkBootstrap} linkage).
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: the interpreter
+ * pre-sizes every per-step list and environment, resolves the default
+ * target without copying the key set, parses literals without trimming
+ * copies, and splits request lines without a per-line regex. Evaluation
+ * results are unchanged.
  */
 public final class CasHotEvalWorker {
   private CasHotEvalWorker() {}
@@ -101,7 +107,7 @@ public final class CasHotEvalWorker {
    */
   static String evaluate(Jstg.Doc doc, String targetKey, List<Long> args, long fuel,
       long deadlineNanos) throws EvalFailure {
-    Map<String, Jstg.Rhs> top = new TreeMap<>(MstgSccHasher.KEY_ORDER);
+    TreeMap<String, Jstg.Rhs> top = new TreeMap<>(MstgSccHasher.KEY_ORDER);
     for (Jstg.Item item : doc.bindings()) {
       if (item instanceof Jstg.BindGroup g) {
         for (Jstg.Bind b : g.binds()) {
@@ -114,10 +120,12 @@ public final class CasHotEvalWorker {
     }
     String target = targetKey;
     if (target == null || target.isEmpty()) {
-      target = new ArrayList<>(top.keySet()).get(top.size() - 1);
+      // Last key in canonical order: no key-set copy (see Note [B3 CAS Hash
+      // Inline Budget]).
+      target = top.lastKey();
     }
     // Shared top-level environment (one map: mutual recursion ties the knot).
-    Map<String, Val> env = new HashMap<>();
+    Map<String, Val> env = new HashMap<>(top.size() * 2 + 1);
     for (Map.Entry<String, Jstg.Rhs> e : top.entrySet()) {
       Val v = rhsToVal(e.getValue(), env);
       if (v != null) {
@@ -136,17 +144,61 @@ public final class CasHotEvalWorker {
       }
     }
     Interp interp = new Interp(fuel, deadlineNanos);
-    List<Val> argVals = new ArrayList<>();
+    List<Val> argVals = new ArrayList<>(args.size());
     for (long a : args) {
       argVals.add(new Num(a));
     }
     return interp.apply(fun, argVals).render();
   }
 
+  /**
+   * Splits one trimmed non-empty request line on whitespace runs with no
+   * regex (See Note [B3 CAS Hash Inline Budget]). Token-for-token identical
+   * to a regex whitespace split on such input.
+   */
+  static String[] splitRequestLine(String line) {
+    java.util.ArrayList<String> out = new java.util.ArrayList<>();
+    int n = line.length();
+    int i = 0;
+    while (i < n) {
+      char c = line.charAt(i);
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r') {
+        i++;
+        continue;
+      }
+      int j = i + 1;
+      while (j < n) {
+        char d = line.charAt(j);
+        if (d == ' ' || d == '\t' || d == '\n' || d == '\u000B' || d == '\f' || d == '\r') {
+          break;
+        }
+        j++;
+      }
+      out.add(line.substring(i, j));
+      i = j;
+    }
+    return out.toArray(new String[0]);
+  }
+
+  /**
+   * Parses an integer literal without a trimming copy when the text needs
+   * none ({@code trim} only strips {@code <= ' '} edges, so edge-clean
+   * text parses directly; anything else takes the exact old path). Results
+   * are identical; only the copy is gone (see Note [B3 CAS Hash Inline
+   * Budget]).
+   */
+  static long parseLitLong(String v) {
+    int n = v.length();
+    if (n > 0 && v.charAt(0) > ' ' && v.charAt(n - 1) > ' ') {
+      return Long.parseLong(v);
+    }
+    return Long.parseLong(v.trim());
+  }
+
   /** A top-level RHS as a value template (closures capture the shared env). */
   private static Val rhsToVal(Jstg.Rhs rhs, Map<String, Val> env) {
     if (rhs instanceof Jstg.Closure cl) {
-      List<String> params = new ArrayList<>();
+      List<String> params = new ArrayList<>(cl.args().size());
       for (Jstg.Binder b : cl.args()) {
         params.add(b.id().key());
       }
@@ -199,7 +251,7 @@ public final class CasHotEvalWorker {
       tick();
       if (e instanceof Jstg.App app) {
         Val fun = resolve(app.fun().key(), env);
-        List<Val> args = new ArrayList<>();
+        List<Val> args = new ArrayList<>(app.args().size());
         for (Jstg.Arg a : app.args()) {
           args.add(evalArg(a, env));
         }
@@ -209,7 +261,7 @@ public final class CasHotEvalWorker {
         return evalLit(lit.lit());
       }
       if (e instanceof Jstg.ConE c) {
-        List<Val> fields = new ArrayList<>();
+        List<Val> fields = new ArrayList<>(c.args().size());
         for (Jstg.Arg a : c.args()) {
           fields.add(evalArg(a, env));
         }
@@ -256,14 +308,14 @@ public final class CasHotEvalWorker {
     Val evalRhs(Jstg.Rhs rhs, Map<String, Val> env) throws EvalFailure {
       tick();
       if (rhs instanceof Jstg.Closure cl) {
-        List<String> params = new ArrayList<>();
+        List<String> params = new ArrayList<>(cl.args().size());
         for (Jstg.Binder b : cl.args()) {
           params.add(b.id().key());
         }
         return new Clos(params, cl.body(), env);
       }
       if (rhs instanceof Jstg.ConRhs c) {
-        List<Val> fields = new ArrayList<>();
+        List<Val> fields = new ArrayList<>(c.args().size());
         for (Jstg.Arg a : c.args()) {
           fields.add(evalArg(a, env));
         }
@@ -293,7 +345,7 @@ public final class CasHotEvalWorker {
     Val evalLit(Jstg.Lit lit) throws EvalFailure {
       if ("number".equals(lit.kind())) {
         try {
-          return new Num(Long.parseLong(lit.value().trim()));
+          return new Num(parseLitLong(lit.value()));
         } catch (NumberFormatException | NullPointerException ex) {
           throw new EvalFailure("non-integer literal " + lit.value());
         }
@@ -307,7 +359,7 @@ public final class CasHotEvalWorker {
       }
       if ("lit".equals(alt.c()) && scrut instanceof Num n && alt.lit() != null) {
         try {
-          return n.v() == Long.parseLong(alt.lit().value().trim());
+          return n.v() == parseLitLong(alt.lit().value());
         } catch (NumberFormatException | NullPointerException ex) {
           return false;
         }
@@ -330,7 +382,7 @@ public final class CasHotEvalWorker {
 
     Val evalPrimop(Jstg.OpE op, Map<String, Val> env) throws EvalFailure {
       String name = op.op().name() == null ? "" : op.op().name().toLowerCase();
-      List<Val> args = new ArrayList<>();
+      List<Val> args = new ArrayList<>(op.args().size());
       for (Jstg.Arg a : op.args()) {
         args.add(evalArg(a, env));
       }
@@ -523,10 +575,13 @@ public final class CasHotEvalWorker {
       if (line.isEmpty()) {
         continue;
       }
-      String[] parts = line.split("\\s+");
+      // Manual whitespace split: String.split compiles a Pattern per line
+      // (See Note [B3 CAS Hash Inline Budget]). Identical tokens: the line
+      // is already trimmed, and \s is [ \t\n\x0B\f\r].
+      String[] parts = splitRequestLine(line);
       Path doc = Path.of(parts[0]);
       String target = parts.length > 1 ? parts[1] : null;
-      List<Long> args = new ArrayList<>();
+      List<Long> args = new ArrayList<>(Math.max(0, parts.length - 2));
       for (int i = 2; i < parts.length; i++) {
         try {
           args.add(Long.parseLong(parts[i]));

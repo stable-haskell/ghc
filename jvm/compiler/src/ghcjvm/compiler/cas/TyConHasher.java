@@ -34,6 +34,11 @@ import java.util.TreeSet;
  * {@code NominalTag} mode, mixing {@code (unit, module, name)} salt into
  * {@code H_adt} so human-locked boundary {@code newtype}s ({@code Usd} vs
  * {@code Eur}) never collide, while internal types stay purely structural.
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: representation names
+ * mix with no temporary array and Tarjan iterates the already-sorted
+ * successor sets directly (no per-node copy-plus-sort). Canonical bytes are
+ * unchanged.
  */
 public final class TyConHasher {
   private TyConHasher() {}
@@ -191,7 +196,7 @@ public final class TyConHasher {
         h.mixBool(true);
         h.mixInt(con.fieldReps().size());
         for (Jstg.Rep rep : con.fieldReps()) {
-          h.mixBytes(MstgSccHasher.repNameBytes(rep));
+          MstgSccHasher.mixRep(h, rep);
         }
       }
       if (con.unboxed() == null) {
@@ -241,9 +246,10 @@ public final class TyConHasher {
     next[0]++;
     stack.add(v);
     onStack.add(v);
-    List<String> succs = new ArrayList<>(graph.getOrDefault(v, Set.of()));
-    succs.sort(MstgSccHasher.KEY_ORDER);
-    for (String w : succs) {
+    // Successor sets are TreeSets in KEY_ORDER already: iterate directly
+    // with no per-node copy-plus-sort (identical order, see Note [B3 CAS
+    // Hash Inline Budget]).
+    for (String w : graph.getOrDefault(v, Set.of())) {
       if (!index.containsKey(w)) {
         strongconnect(w, graph, index, low, stack, onStack, next, out);
         low.put(v, Math.min(low.get(v), low.get(w)));

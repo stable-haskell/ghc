@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,6 +58,11 @@ import java.util.TreeSet;
  * {@code ccs} labels and binder {@code exported} flags are linkage /
  * profiling metadata and are excluded; closure {@code update} mode,
  * {@code typeReps}, and {@code deadEnd} are semantic and included.
+ *
+ * <p>See Note [B3 CAS Hash Inline Budget] in Hash256: the per-node hashing
+ * paths below reuse every hot scratch structure (comparator, WL working
+ * list, scope stack, reference sets) instead of allocating per node. All
+ * canonical byte streams are unchanged.
  */
 public final class MstgSccHasher {
   private MstgSccHasher() {}
@@ -70,10 +74,45 @@ public final class MstgSccHasher {
    * non-BMP characters. Comparing UTF-8 bytes agrees with the Haskell
    * {@code utf8}-then-{@code compare} order on every input (UTF-8 preserves
    * code-point order) and is declaration independent.
+   *
+   * <p>Allocation-free: decoded code points compare exactly like their
+   * UTF-8 bytes on every well-formed string, so no per-comparison
+   * {@code getBytes} arrays are built (see Note [B3 CAS Hash Inline
+   * Budget]). The lone-surrogate fallback keeps even malformed inputs
+   * byte-identical to the old byte-array comparison.
    */
   static int compareKeys(String a, String b) {
-    return Arrays.compareUnsigned(
-        a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+    int an = a.length();
+    int bn = b.length();
+    int i = 0;
+    int j = 0;
+    while (i < an && j < bn) {
+      char ca = a.charAt(i);
+      char cb = b.charAt(j);
+      if (ca < 0x80 && cb < 0x80) {
+        if (ca != cb) {
+          return ca - cb;
+        }
+        i++;
+        j++;
+        continue;
+      }
+      int cpa = a.codePointAt(i);
+      int cpb = b.codePointAt(j);
+      if ((cpa >= 0xD800 && cpa <= 0xDFFF) || (cpb >= 0xD800 && cpb <= 0xDFFF)) {
+        return Arrays.compareUnsigned(
+            a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+      }
+      if (cpa != cpb) {
+        return Integer.compare(cpa, cpb);
+      }
+      i += Character.charCount(cpa);
+      j += Character.charCount(cpb);
+    }
+    if (i >= an && j >= bn) {
+      return 0;
+    }
+    return i >= an ? -1 : 1;
   }
 
   /** Canonical binder-key comparator (unsigned UTF-8 bytes). */
@@ -123,6 +162,20 @@ public final class MstgSccHasher {
       return rep.name().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     }
     return SCALAR_REP_BYTES[rep.kind().ordinal()];
+  }
+
+  /**
+   * Mixes a representation name with no temporary array: scalar names reuse
+   * the pre-encoded table, anything else frames through the allocation-free
+   * ASCII path. Byte-identical to {@code h.mixBytes(repNameBytes(rep))}
+   * (See Note [B3 CAS Hash Inline Budget]).
+   */
+  static void mixRep(Hash256.Hasher h, Jstg.Rep rep) {
+    if (rep.kind() == Jstg.Rep.Kind.VEC) {
+      h.mixAscii(rep.name());
+    } else {
+      h.mixBytes(SCALAR_REP_BYTES[rep.kind().ordinal()]);
+    }
   }
 
   // Expression / atom tags (fixed-width ints; every var-length field framed).
@@ -249,6 +302,11 @@ public final class MstgSccHasher {
     }
     int[] numCls = new int[1];
     int[] curCls = partitionClasses(color, numCls);
+    // One scratch list reused for every (round, member) target-color sort:
+    // refinement runs sequentially, so clearing per member removes n*rounds
+    // list allocations with identical sort order (see Note [B3 CAS Hash
+    // Inline Budget]).
+    List<Hash256> targetColors = new ArrayList<>(n);
     for (int round = 0; round < 2 * n + 16; round++) {
       List<Hash256> next = new ArrayList<>(n);
       for (int i = 0; i < n; i++) {
@@ -263,7 +321,7 @@ public final class MstgSccHasher {
         // edges emitted inside a preHash-tied local Rec block, whose emission
         // order is an automorphism-orbit artifact. Sorting target colors
         // (not key strings) also preserves Java == Haskell byte parity.
-        List<Hash256> targetColors = new ArrayList<>(tgts.size());
+        targetColors.clear();
         for (int t : tgts) {
           targetColors.add(color.get(t));
         }
@@ -393,6 +451,19 @@ public final class MstgSccHasher {
       }
     }
 
+    /**
+     * Resets to the freshly-constructed (empty) state so one instance serves
+     * every top-level node encode (See Note [B3 CAS Hash Inline Budget]).
+     * Encodes are balanced (every push is popped), so a cleared scratch is
+     * indistinguishable from a fresh instance.
+     */
+    void clear() {
+      latest.clear();
+      undoKeys.clear();
+      undoPrev.clear();
+      numFrames = 0;
+    }
+
     /** Returns ((long) depth << 32) | (slot & 0xFFFFFFFFL), or -1L if unbound. */
     long lookup(String key) {
       Long v = latest.get(key);
@@ -448,6 +519,20 @@ public final class MstgSccHasher {
     final Map<Integer, byte[]> compCanonical = new HashMap<>();
     final Map<Integer, Map<String, Integer>> compSlots = new HashMap<>();
     final Map<Integer, List<Integer>> compMembers = new HashMap<>();
+    // Hot-path scratch reused across nodes (see Note [B3 CAS Hash Inline
+    // Budget]): every use site clears before filling, and no callee retains
+    // these structures, so reuse is indistinguishable from fresh instances.
+    final ScopeStack scratchScope = new ScopeStack();
+    final Map<String, Integer> scratchBound = new HashMap<>();
+    final Set<String> scratchRefs = new HashSet<>();
+    /** Empty open-group list for top-level encodes (never mutated: only read). */
+    final List<OpenGroup> noOpen = List.of();
+
+    /** Cleared empty scope for one top-level node encode. */
+    ScopeStack freshScope() {
+      scratchScope.clear();
+      return scratchScope;
+    }
 
     Job(Jstg.Doc doc, Map<String, SccAddress> resolvedUpstream, Set<String> nominalBoundary) {
       this.doc = doc;
@@ -523,23 +608,32 @@ public final class MstgSccHasher {
     void buildGraph() {
       int n = nodes.size();
       graph = new ArrayList<>(n);
+      // Adjacency as key-ordered sets: successor iteration is already
+      // canonical, so Tarjan needs no per-node copy-plus-sort (see Note [B3
+      // CAS Hash Inline Budget]). The iteration order is identical to the old
+      // copy-then-sort, so discovery and components are unchanged.
       for (int i = 0; i < n; i++) {
-        graph.add(new HashSet<>());
+        graph.add(new TreeSet<>((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key)));
       }
       for (int i = 0; i < n; i++) {
         Node node = nodes.get(i);
         if (node.rhs == null) {
           continue;
         }
-        Set<String> refs = new HashSet<>();
-        collectRefs(node.rhs, new HashMap<>(), refs);
-        for (String key : refs) {
+        // Reused scratch (cleared per node; collectRefs only adds and is
+        // balanced, so reuse is indistinguishable from fresh instances).
+        scratchRefs.clear();
+        scratchBound.clear();
+        collectRefs(node.rhs, scratchBound, scratchRefs);
+        for (String key : scratchRefs) {
           Integer target = nodeByKey.get(key);
           if (target != null) {
             graph.get(i).add(target);
           }
         }
       }
+      scratchRefs.clear();
+      scratchBound.clear();
     }
 
     static void enterBinder(Map<String, Integer> bound, String key) {
@@ -711,9 +805,8 @@ public final class MstgSccHasher {
       next[0]++;
       stack.add(v);
       onStack[v] = true;
-      List<Integer> succs = new ArrayList<>(graph.get(v));
-      succs.sort((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key));
-      for (int w : succs) {
+      // Already key-ordered (TreeSet at buildGraph): no copy, no sort.
+      for (int w : graph.get(v)) {
         if (index[w] < 0) {
           strongconnect(w, index, low, onStack, stack, next);
           low[v] = Math.min(low[v], low[w]);
@@ -764,7 +857,7 @@ public final class MstgSccHasher {
         Ctx ctx =
             new Ctx(
                 RefMode.MUTUAL, slots, Set.of(nodes.get(v).key), null, true, nodes.get(v).key);
-        byte[] body = encodeNodeBytes(nodes.get(v), ctx, new ScopeStack(), new ArrayList<>());
+        byte[] body = encodeNodeBytes(nodes.get(v), ctx, freshScope(), noOpen);
         Hash256.Hasher h =
             Hash256.newHasher(selfRec ? TAG_REC_SCC : TAG_NONREC_SCC);
         if (selfRec) {
@@ -796,10 +889,9 @@ public final class MstgSccHasher {
         Ctx ctx = new Ctx(RefMode.SELF_EDGE, Map.of(), sccKeys, log, false, nodes.get(ordered.get(i)).key);
         // Pre-hash for canonical ordering is the 32-byte SHA-256 of the full
         // node stream; the final encoding below mixes the stream itself.
-        pres.add(
-            Hash256.hashRaw(
-                    encodeNodeBytes(nodes.get(ordered.get(i)), ctx, new ScopeStack(), new ArrayList<>()))
-                .bytes());
+        // bytesNoCopy: the temp wrapper is discarded, so pres owns the array.
+        byte[] nodeBytes = encodeNodeBytes(nodes.get(ordered.get(i)), ctx, freshScope(), noOpen);
+        pres.add(Hash256.hashRaw(nodeBytes).bytesNoCopy());
         List<Integer> targets = new ArrayList<>();
         for (String key : log) {
           Integer t = preIndex.get(key);
@@ -821,7 +913,7 @@ public final class MstgSccHasher {
         String key = nodes.get(ordered.get(perm[slot])).key;
         Ctx ctx = new Ctx(RefMode.MUTUAL, slots, sccKeys, null, true, key);
         h.mixBytes(
-            encodeNodeBytes(nodes.get(nodeByKey.get(key)), ctx, new ScopeStack(), new ArrayList<>()));
+            encodeNodeBytes(nodes.get(nodeByKey.get(key)), ctx, freshScope(), noOpen));
       }
       byte[] canonical = h.byteStream();
       compCanonical.put(comp, canonical);
@@ -902,7 +994,7 @@ public final class MstgSccHasher {
       List<Jstg.Rep> reps = binder.reps();
       h.mixInt(reps.size());
       for (Jstg.Rep rep : reps) {
-        h.mixBytes(repNameBytes(rep));
+        mixRep(h, rep);
       }
     }
 
@@ -917,11 +1009,11 @@ public final class MstgSccHasher {
         h.mixBool(true);
         h.mixInt(c.typeReps().size());
         for (Jstg.Rep rep : c.typeReps()) {
-          h.mixBytes(repNameBytes(rep));
+          mixRep(h, rep);
         }
       }
       // Free list: canonicalized + sorted, never source identifier strings.
-      List<byte[]> frees = new ArrayList<>();
+      List<byte[]> frees = new ArrayList<>(c.free().size());
       for (Jstg.Ident f : c.free()) {
         Hash256.Hasher fh = Hash256.newHasher(TAG_FREE);
         encodeIdentRef(f, scope, open, fh, ctx);
@@ -1125,7 +1217,7 @@ public final class MstgSccHasher {
           h.mixInt(37);
           h.mixInt(lit.rubbishReps().size());
           for (Jstg.Rep rep : lit.rubbishReps()) {
-            h.mixBytes(repNameBytes(rep));
+            mixRep(h, rep);
           }
         }
         case "label" -> {
@@ -1176,7 +1268,7 @@ public final class MstgSccHasher {
         }
         h.mixInt(op.resultReps().size());
         for (Jstg.Rep rep : op.resultReps()) {
-          h.mixBytes(repNameBytes(rep));
+          mixRep(h, rep);
         }
         h.mixBool(op.resultTycon() != null);
         if (op.resultTycon() != null) {
@@ -1431,8 +1523,11 @@ public final class MstgSccHasher {
      */
     static List<List<Integer>> tiedBlocks(List<byte[]> pres, List<Hash256> colors) {
       Map<String, List<Integer>> byTie = new LinkedHashMap<>();
+      // Shared formatter (no per-member HexFormat.of()); the key bytes are
+      // identical, only the allocation is gone (see Note [B3 CAS Hash Inline
+      // Budget]).
       for (int i = 0; i < pres.size(); i++) {
-        String tieKey = colors.get(i).toHex() + "/" + HexFormat.of().formatHex(pres.get(i));
+        String tieKey = colors.get(i).toHex() + "/" + Hash256.HEX.formatHex(pres.get(i));
         byTie.computeIfAbsent(tieKey, x -> new ArrayList<>()).add(i);
       }
       List<List<Integer>> out = new ArrayList<>();
@@ -1497,7 +1592,12 @@ public final class MstgSccHasher {
           }
         }
         List<int[]> arrangements = new ArrayList<>();
-        permuteInto(block.stream().mapToInt(Integer::intValue).toArray(), 0, arrangements);
+        // Plain loop: no Stream pipeline, no boxing, no int[] copy.
+        int[] blockMembers = new int[block.size()];
+        for (int b = 0; b < block.size(); b++) {
+          blockMembers[b] = block.get(b);
+        }
+        permuteInto(blockMembers, 0, arrangements);
         total *= arrangements.size();
         if (total > MAX_TIE_EVALUATIONS) {
           return basePerm.clone();

@@ -19,6 +19,18 @@ import java.util.Objects;
  *
  * <p>Ordering is unsigned lexicographic over the 32 bytes so canonical SCC
  * member sorting is declaration-order independent.
+ *
+ * <p>Note [B3 CAS Hash Inline Budget]
+ * See Note [B3 CAS Hash Inline Budget] in MstgSccHasher, TyConHasher,
+ * CasStore, CasCondyEmitter, CasHotEvalWorker, SccAddress, and
+ * SymbolSidecar: the per-node SHA-256 / SCC hashing and CAS condy emission
+ * paths must not allocate per node. Every domain tag is pre-encoded once
+ * as a shared ASCII constant (no per-hasher {@code getBytes} or
+ * {@code clone}); the {@link MessageDigest} is a thread-local reused across
+ * all digests; variable-length fields frame through the reusable builder
+ * buffer. All byte streams stay byte-identical to the pre-B3 layout and
+ * every store read still re-verifies (fail-closed), so this note only
+ * removes allocations, never bytes.
  */
 public final class Hash256 implements Comparable<Hash256> {
   /** Digest length in bytes (SHA-256). */
@@ -30,6 +42,19 @@ public final class Hash256 implements Comparable<Hash256> {
     this.bytes = bytes;
   }
 
+  /** Shared formatter: {@code HexFormat.of()} is stateless, so one instance serves all. */
+  static final HexFormat HEX = HexFormat.of();
+
+  /** Single zero domain tag shared by {@link #hash} (the builder copies it, never retains). */
+  private static final byte[] TAG_SINGLE_ZERO = new byte[] {0x00};
+
+  /** Pre-encoded {@code CAS-CC-v1} domain tag (See Note [B3 CAS Hash Inline Budget]). */
+  private static final byte[] TAG_CC = ascii("CAS-CC-v1");
+
+  private static byte[] ascii(String tag) {
+    return tag.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+  }
+
   /** Copies exactly 32 bytes. */
   public static Hash256 of(byte[] bytes) {
     Objects.requireNonNull(bytes, "bytes");
@@ -39,13 +64,25 @@ public final class Hash256 implements Comparable<Hash256> {
     return new Hash256(bytes.clone());
   }
 
+  /**
+   * Adopts a fresh 32-byte array without copying (package-private hot-path
+   * helper; the caller must pass an array it never touches again).
+   */
+  static Hash256 adopt(byte[] bytes) {
+    Objects.requireNonNull(bytes, "bytes");
+    if (bytes.length != LEN) {
+      throw new IllegalArgumentException("Hash256 needs 32 bytes, not " + bytes.length);
+    }
+    return new Hash256(bytes);
+  }
+
   /** Parses 64 lowercase (or uppercase) hex digits. */
   public static Hash256 ofHex(String hex) {
     Objects.requireNonNull(hex, "hex");
     if (hex.length() != 2 * LEN) {
       throw new IllegalArgumentException("Hash256 hex needs 64 digits");
     }
-    byte[] raw = HexFormat.of().parseHex(hex);
+    byte[] raw = HEX.parseHex(hex);
     if (raw.length != LEN) {
       throw new IllegalArgumentException("Hash256 hex needs 64 digits");
     }
@@ -54,7 +91,8 @@ public final class Hash256 implements Comparable<Hash256> {
 
   /** Domain-tagged SHA-256 of a single byte string (tag {@code 0x00}). */
   public static Hash256 hash(byte[] input) {
-    Hasher h = newHasher((byte) 0x00);
+    // Shared tag constant: no per-call single-byte array.
+    Hasher h = new Hasher(TAG_SINGLE_ZERO);
     h.mixBytes(input);
     return h.digest();
   }
@@ -75,7 +113,8 @@ public final class Hash256 implements Comparable<Hash256> {
   public static long hash64(String unit, String module, String binderKey, Hash256 hMstg) {
     Objects.requireNonNull(binderKey, "binderKey");
     Objects.requireNonNull(hMstg, "hMstg");
-    Hasher h = newHasher("CAS-CC-v1");
+    // Pre-encoded tag: no per-call String.getBytes (See Note [B3 CAS Hash Inline Budget]).
+    Hasher h = newHasher(TAG_CC);
     h.mixString(unit == null ? "" : unit);
     h.mixString(module == null ? "" : module);
     h.mixString(binderKey);
@@ -98,9 +137,18 @@ public final class Hash256 implements Comparable<Hash256> {
     return bytes.clone();
   }
 
+  /**
+   * The live 32 digest bytes without copying (package-private hot-path helper
+   * for pre-hash lists that only read the array; the wrapper must not escape
+   * while the array is shared). See Note [B3 CAS Hash Inline Budget].
+   */
+  byte[] bytesNoCopy() {
+    return bytes;
+  }
+
   /** Lowercase hex rendering (64 digits). */
   public String toHex() {
-    return HexFormat.of().formatHex(bytes);
+    return HEX.formatHex(bytes);
   }
 
   /**
@@ -165,10 +213,15 @@ public final class Hash256 implements Comparable<Hash256> {
             }
           });
 
-  /** Starts a domain-separated SHA-256 builder over pre-encoded ASCII tag bytes. */
+  /**
+   * Starts a domain-separated SHA-256 builder over pre-encoded ASCII tag
+   * bytes. The array is copied into the builder buffer immediately and never
+   * retained, so shared tag constants need no per-call {@code clone}
+   * (See Note [B3 CAS Hash Inline Budget]).
+   */
   public static Hasher newHasher(byte[] asciiDomainTag) {
     Objects.requireNonNull(asciiDomainTag, "asciiDomainTag");
-    return new Hasher(asciiDomainTag.clone());
+    return new Hasher(asciiDomainTag);
   }
 
   private static byte[] sha256(byte[] input, int off, int len) {
@@ -288,6 +341,36 @@ public final class Hash256 implements Comparable<Hash256> {
         if (v.charAt(i) >= 0x80) {
           return mixBytes(v.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
+      }
+      mixLen(n);
+      ensure(n);
+      for (int i = 0; i < n; i++) {
+        buf[count++] = (byte) v.charAt(i);
+      }
+      return this;
+    }
+
+    /**
+     * Mixes a US-ASCII string as LEB128 byte-length + raw bytes, without the
+     * temporary array of {@code mixBytes(s.getBytes(US_ASCII))}. Pure-ASCII
+     * input (representation names, the overwhelmingly common case) copies
+     * straight into the builder buffer; non-ASCII input falls back to the
+     * exact previous {@code US_ASCII} encoding (unmappable chars become
+     * {@code '?'}), so the byte stream is identical either way (see Note
+     * [B3 CAS Hash Inline Budget]).
+     */
+    public Hasher mixAscii(String v) {
+      Objects.requireNonNull(v, "string");
+      int n = v.length();
+      boolean ascii = true;
+      for (int i = 0; i < n; i++) {
+        if (v.charAt(i) >= 0x80) {
+          ascii = false;
+          break;
+        }
+      }
+      if (!ascii) {
+        return mixBytes(v.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
       }
       mixLen(n);
       ensure(n);
