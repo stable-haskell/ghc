@@ -7,13 +7,26 @@
 -- Hashes assert provenance, not capture or source validity. No new IR/ABI.
 -- Pinned2c2ebfa8 vendor1045/Prim884/clz.c define this narrow input law.
 -- All actual Haskell/capture/native/JAR qualification remains BET/UNRUN.
-module WordClz8 (projectWordClz8Plan) where
+module WordClz8 (projectWordClz8Plan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -86,14 +99,16 @@ canonicalMethod ('b' : digits) = not (null digits)
 canonicalMethod _ = False
 
 clzCode :: [Op]
-clzCode = concatMap spread [1,2,4]
-  ++ [OLLoad 2,OLLoad 2,OLdcInt 1,OLUShr,OLdcLong 85,OLAnd,OLSub,OLStore 2]
-  ++ [OLLoad 2,OLdcLong 51,OLAnd,OLLoad 2,OLdcInt 2,OLUShr,OLdcLong 51,OLAnd,OLAdd,OLStore 2]
+clzCode = spreadAll [1,2,4] (assemble
+  [ [OLLoad 2,OLLoad 2,OLdcInt 1,OLUShr,OLdcLong 85,OLAnd,OLSub,OLStore 2]
+  , [OLLoad 2,OLdcLong 51,OLAnd,OLLoad 2,OLdcInt 2,OLUShr,OLdcLong 51,OLAnd,OLAdd,OLStore 2]
   -- Shifted term FIRST while the LONG8 remains pending: peak six words.
   -- The numerically equivalent left-first addition would peak at seven.
-  ++ [OLdcLong 8,OLLoad 2,OLdcInt 4,OLUShr,OLLoad 2,OLAdd,OLdcLong 15,OLAnd,OLSub,OLStore 4]
+  , [OLdcLong 8,OLLoad 2,OLdcInt 4,OLUShr,OLLoad 2,OLAdd,OLdcLong 15,OLAnd,OLSub,OLStore 4]
+  ])
   where
-    spread count = [OLLoad 2,OLLoad 2,OLdcInt count,OLUShr,OLOr,OLStore 2]
+    spreadAll counts rest = foldr (\count acc -> spread count acc) rest counts
+    spread count rest = OLLoad 2 : OLLoad 2 : OLdcInt count : OLUShr : OLOr : OLStore 2 : rest
 
 projectWordClz8Plan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
@@ -111,7 +126,7 @@ projectWordClz8Plan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (argument, body) <- case rhs of
     AstClosure "reentrant" ccs [] [formal] expression (Just [AstRep "word"]) Nothing
-      | elem ccs ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           valueIdentity False (binderIdent formal)
           unless (binderExported formal == Nothing) (Left "formal has an exported field")
           Right (formal, expression)
@@ -123,9 +138,11 @@ projectWordClz8Plan wanted method docHash sourceHash doc = do
       unless (binderReps argument == [AstRep "word"]) (Left "operation-derived input representation differs")
       Right ()
     _ -> Left "body must be one original direct clz8# count of its formal"
-  let code = [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLdcLong 255,OLAnd,OLStore 2]
-        ++ clzCode
-        ++ [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLdcLong 255,OLAnd,OLStore 2]
+        , clzCode
+        , [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong,SlotDecl 4 2 TyLong] code admission
   validatePlan plan

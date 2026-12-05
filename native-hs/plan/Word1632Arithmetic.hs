@@ -21,10 +21,11 @@
 -- permutations, repeated operands, conversions, calls or captures. This is a
 -- bounded leaf method with explicit bank traffic and RETURN2, not Java-stack
 -- Haskell control state. Full document validation remains caller-owned.
-module Word1632Arithmetic (projectWord1632ArithmeticPlan) where
+module Word1632Arithmetic (projectWord1632ArithmeticPlan, object, field, fieldsMap, assemble) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -34,14 +35,37 @@ import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 replaces the quadratic admission idioms shared by the
+-- Word#/Word8#/Word16#/Word32#/Word64# plan projectors with single-pass
+-- @O(N log N)@ builders: 'object' detects duplicate keys with a strict
+-- 'Set' probe instead of @nub@, 'field' resolves keys through a strict
+-- 'Map' instead of repeated linear 'lookup' scans, identity and exact-key
+-- membership uses 'Set' subset probes instead of @`elem`@ filters, closed
+-- primop tables resolve through a 'Map', and operand/code fragments combine
+-- with 'assemble' (each element consed once, left-to-right) instead of
+-- per-node @(++)@. Outputs and refusal verdicts are byte-identical.
+fieldsMap :: Fields -> Map.Map String JVal
+fieldsMap = Map.fromList
+
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
+
+-- | Closed identity attribute names (See Note [B3 Plan Word Arith Perf]).
+allowedIdentityKeys :: Set.Set String
+allowedIdentityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
 field :: String -> Fields -> Either String JVal
-field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+field name fields = maybe (Left ("missing field: " ++ name)) Right (Map.lookup name (fieldsMap fields))
 
 string :: String -> JVal -> Either String String
 string _ (JStr value) = Right value
@@ -77,18 +101,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  let table = fieldsMap fields
+  unless (Set.fromList (map fst fields) `Set.isSubsetOf` allowedIdentityKeys)
+    (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" table of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" table, Map.lookup "module" table) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -117,15 +142,16 @@ operand expected slot value = do
 
 -- Closed source table: caller input never supplies an opcode or mask.
 -- Similar-looking Int#/Word#/sized conversions must not reuse these rows.
+-- | Closed original-op/rep/mask mapping: one equation per row, no
+-- linear association-list scan (See Note [B3 Plan Word Arith Perf]).
 arithmetic :: String -> Maybe (String, Op, Integer)
-arithmetic name = lookup name
-  [ ("plusWord16#", ("word16", OLAdd, 65535))
-  , ("subWord16#", ("word16", OLSub, 65535))
-  , ("timesWord16#", ("word16", OLMul, 65535))
-  , ("plusWord32#", ("word32", OLAdd, 4294967295))
-  , ("subWord32#", ("word32", OLSub, 4294967295))
-  , ("timesWord32#", ("word32", OLMul, 4294967295))
-  ]
+arithmetic "plusWord16#" = Just ("word16", OLAdd, 65535)
+arithmetic "subWord16#" = Just ("word16", OLSub, 65535)
+arithmetic "timesWord16#" = Just ("word16", OLMul, 65535)
+arithmetic "plusWord32#" = Just ("word32", OLAdd, 4294967295)
+arithmetic "subWord32#" = Just ("word32", OLSub, 4294967295)
+arithmetic "timesWord32#" = Just ("word32", OLMul, 4294967295)
+arithmetic _ = Nothing
 
 -- | Fixed ABI: inputs w[0]/w[1], result w[0], long locals 2/4/6.
 projectWord1632ArithmeticPlan :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
@@ -178,14 +204,18 @@ projectWord1632ArithmeticPlan want method docHash sourceHash doc = do
     _ -> Left "worker arity is not exactly two matching word formals"
   values <- items "args" body
   loads <- case values of
-    [a, b] -> (++) <$> operand (fst formals) 2 a <*> operand (snd formals) 4 b
+    [a, b] -> assemble <$> sequence [operand (fst formals) 2 a, operand (snd formals) 4 b]
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ loads ++ [physical, OLdcLong mask, OLAnd, OLStore 6]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemble
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , loads
+        , [physical, OLdcLong mask, OLAnd, OLStore 6]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

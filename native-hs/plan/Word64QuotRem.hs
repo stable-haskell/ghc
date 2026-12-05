@@ -26,13 +26,26 @@
 -- and native/JAR qualification remain UNRUN.
 -- Pin: GHC 2c2ebfa8 primops.txt.pp:673-681 declares these CanFail ops.
 -- Export.hs:447 spells Word64Rep as "word64"; Word# remains distinct.
-module Word64QuotRem (projectWord64QuotRemPlan) where
+module Word64QuotRem (projectWord64QuotRemPlan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -124,7 +137,7 @@ projectWord64QuotRemPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (first, second, body) <- case rhs of
     AstClosure "reentrant" ccs [] [firstBinder, secondBinder] expression (Just [AstRep "word64"]) Nothing
-      | elem ccs ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           unless (binderReps firstBinder == [AstRep "word64"] && binderExported firstBinder == Nothing)
             (Left "first formal representation/export differs")
           unless (binderReps secondBinder == [AstRep "word64"] && binderExported secondBinder == Nothing)
@@ -152,11 +165,13 @@ projectWord64QuotRemPlan wanted method docHash sourceHash doc = do
     _ -> Left "body must be one direct unsigned quotWord64# or remWord64# of its formals"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank dividendBank 2
-        ++ readBank divisorBank 4
-        ++ [OLLoad 2, OLLoad 4, physical, OLStore 6]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemble
+        [ [OLabel "entry" [0, 1]]
+        , readBank dividendBank 2
+        , readBank divisorBank 4
+        , [OLLoad 2, OLLoad 4, physical, OLStore 6]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

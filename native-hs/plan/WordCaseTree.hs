@@ -17,10 +17,12 @@
 -- Unsigned less-than biases both
 -- operands by XOR with signed minBound before lcmp; equality uses unbiased
 -- lcmp. Word arithmetic uses JVM long wraparound and is not truncated.
-module WordCaseTree (projectWordCaseTreePlan) where
+module WordCaseTree (projectWordCaseTreePlan, assemble, seenKey) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
+import qualified Data.List (foldl')
+import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV11)
@@ -29,9 +31,30 @@ import PlanModel
 -- A checked tree contains only already-resolved physical operand code.
 data Tree = Leaf [Op] | Branch Bool [Op] Int Tree Tree
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# case-tree projectors
+-- with single-pass @O(N log N)@ builders: operand leaves combine with
+-- 'assemble' instead of per-node @(++)@, 'emitTreeD' emits through a
+-- difference list, bias staging is one 'map'/'mapM' pass under 'assemble',
+-- case binders are tracked in a strict 'Set' of identity keys instead of a
+-- linear 'notElem' scan, closed control tags match with direct equality
+-- instead of @`elem`@ filters, and literals fold strictly.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
+
+-- | Identity key for the case-binder 'Set': 'AstIdent' has no 'Ord'
+-- instance, so the derived 'Show' rendering (injective) serves as the
+-- @O(N log N)@ probe key (See Note [B3 Plan Word Arith Perf]).
+seenKey :: AstIdent -> String
+seenKey = show
+
 data Progress = Progress
   { nextCase :: Int
-  , seenLocals :: [AstIdent]
+  , seenKeys :: Set.Set String
   , hasNested :: Bool
   }
 
@@ -116,7 +139,7 @@ parseWord :: String -> Either String Integer
 parseWord digits = do
   unless (length digits <= 20 && canonical digits)
     (Left "Word# literal is not bounded canonical unsigned ASCII decimal")
-  let number = foldl (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 18446744073709551615) (Left "Word# literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807
     then number else number - 18446744073709551616)
@@ -147,9 +170,9 @@ comparison formals (AstOp (PrimOp name) args reps Nothing) = do
     "eqWord#" -> Right True
     _ -> Left "comparison is not original ltWord# or eqWord#"
   raw <- case args of
-    [left, right] -> (++) <$> wordArgument formals left <*> wordArgument formals right
+    [left, right] -> assemble <$> sequence [wordArgument formals left, wordArgument formals right]
     _ -> Left "comparison arity must be exactly two"
-  normalized <- if operation then Right raw else concat <$> mapM biasArgument raw
+  normalized <- if operation then Right raw else assemble <$> mapM biasArgument raw
   Right (operation, normalized)
   where
     biasArgument (OLLoad slot) = Right [OLLoad slot, OLdcLong (-9223372036854775808), OLXor]
@@ -172,9 +195,9 @@ leaf formals (AstOp (PrimOp name) args reps Nothing) = do
     "timesWord#" -> Right OLMul
     _ -> Left "leaf is not original plusWord#/minusWord#/timesWord#"
   loads <- case args of
-    [left, right] -> (++) <$> wordArgument formals left <*> wordArgument formals right
+    [left, right] -> assemble <$> sequence [wordArgument formals left, wordArgument formals right]
     _ -> Left "Word# leaf arity must be exactly two"
-  Right (loads ++ [physical, OLStore 6])
+  Right (assemble [loads, [physical, OLStore 6]])
 leaf _ _ = Left "case arm must be a direct Word# arithmetic operation"
 
 checkTree :: [AstIdent] -> Bool -> Progress -> AstExpr -> Either String (Tree, Progress)
@@ -183,11 +206,11 @@ checkTree formals nested progress (AstCase scrut binder (PrimAlt (AstRep "int"))
   unless (1 + 2 * (index + 1) <= limitMaxLabels)
     (Left "case-tree label/traversal cap exceeded")
   identity <- localBinder [AstRep "int"] binder
-  unless (identity `notElem` seenLocals progress)
+  unless (not (Set.member (seenKey identity) (seenKeys progress)))
     (Left "case binder collides with an existing full local identity")
   (equality, loads) <- comparison formals scrut
   (yesExpr, noExpr) <- splitAlts alternatives
-  let opened = Progress (index + 1) (identity : seenLocals progress)
+  let opened = Progress (index + 1) (Set.insert (seenKey identity) (seenKeys progress))
         (nested || hasNested progress)
   (noTree, afterNo) <- checkTree formals True opened noExpr
   (yesTree, afterYes) <- checkTree formals True afterNo yesExpr
@@ -198,14 +221,18 @@ checkTree formals _ progress expression = do
   Right (Leaf code, progress)
 
 emitTree :: Tree -> [Op]
-emitTree (Leaf code) = code
-emitTree (Branch equality loads index yes no) =
+emitTree tree = emitTreeD tree []
+
+-- | Single-pass tree emission through a difference list: each fragment is
+-- consed once, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+emitTreeD :: Tree -> [Op] -> [Op]
+emitTreeD (Leaf code) rest = foldr (:) rest code
+emitTreeD (Branch equality loads index yes no) rest =
   let taken = "case_taken_" ++ show index
       join = "case_join_" ++ show index
       branch = if equality then OIfeq else OIflt
-  in loads ++ [OLCmp, branch taken]
-     ++ emitTree no ++ [OGoto join, OLabel taken [0, 1, 2, 4]]
-     ++ emitTree yes ++ [OLabel join [0, 1, 2, 4, 6]]
+  in foldr (:) (OLCmp : branch taken : emitTreeD no (OGoto join : OLabel taken [0, 1, 2, 4] : emitTreeD yes (OLabel join [0, 1, 2, 4, 6] : rest))) loads
 
 canonicalMethodName :: String -> Bool
 canonicalMethodName ('b' : digits) = not (null digits) && length digits <= 10
@@ -232,7 +259,7 @@ projectWordCaseTreePlan wanted method docHash sourceHash doc = do
     (Left "top closure binder must be exported-present with [lifted] reps")
   (formals, body) <- case rhs of
     AstClosure "reentrant" ccs [] args expression (Just [AstRep "word"]) Nothing
-      | ccs `elem` ["current", "dont-care", "caf", "singleton"] -> do
+      | ccs == "current" || ccs == "dont-care" || ccs == "caf" || ccs == "singleton" -> do
           identities <- case args of
             [first, second] -> do
               left <- localBinder [AstRep "word"] first
@@ -242,12 +269,16 @@ projectWordCaseTreePlan wanted method docHash sourceHash doc = do
             _ -> Left "worker needs exactly two original Word# formals"
           Right (identities, expression)
     _ -> Left "worker must be a closed reentrant Word# closure with no dead_end"
-  (tree, progress) <- checkTree formals False (Progress 0 formals False) body
+  (tree, progress) <- checkTree formals False (Progress 0 (Set.fromList (map seenKey formals)) False) body
   unless (hasNested progress) (Left "case tree must contain a nested comparison")
   let readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
-      code = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
-        ++ emitTree tree
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemble
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , emitTree tree
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
   unless (length code <= limitMaxInstructions) (Left "case-tree instruction cap exceeded")
   let plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash exactReserved
         [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong] code admission

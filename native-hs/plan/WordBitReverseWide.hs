@@ -21,13 +21,26 @@
 -- 7 terminal). Both fit the frozen limitMaxInstructions = 64, so the
 -- validating projector admits them. The retired 71-op SWAR lowering is
 -- pinned as a cap-refusal regression in the Check module, never here.
-module WordBitReverseWide (projectWordBitReverseWidePlan) where
+module WordBitReverseWide (projectWordBitReverseWidePlan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -134,7 +147,7 @@ projectWordBitReverseWidePlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (formal, formalReps, closureReps, body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just result) Nothing
-      | elem ccs ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           valueIdentity False (binderIdent argument)
           unless (binderExported argument == Nothing)
             (Left "formal representation/export differs")
@@ -158,9 +171,11 @@ projectWordBitReverseWidePlan wanted method docHash sourceHash doc = do
             (Left "result representation differs")
       Right selected
     _ -> Left "body must be one original direct wide bit reversal of its formal"
-  let code = [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLStore 2]
-        ++ reverseCode width
-        ++ [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLStore 2]
+        , reverseCode width
+        , [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong,SlotDecl 4 2 TyLong] code admission
   validatePlan plan

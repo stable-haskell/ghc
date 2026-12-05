@@ -16,11 +16,13 @@
 -- Fresh fixture direct-unary original-op capture remains BET; producer
 -- identities must be read, never guessed ($w or otherwise), rewritten or
 -- inferred from unit models.
-module Word64BitLiteral (projectWord64BitLiteralPlan) where
+module Word64BitLiteral (projectWord64BitLiteralPlan, object, field, fieldsMap, assemble) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (nub)
+import qualified Data.List (foldl')
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -30,14 +32,37 @@ import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 replaces the quadratic admission idioms shared by the
+-- Word#/Word8#/Word16#/Word32#/Word64# plan projectors with single-pass
+-- @O(N log N)@ builders: 'object' detects duplicate keys with a strict
+-- 'Set' probe instead of @nub@, 'field' resolves keys through a strict
+-- 'Map' instead of repeated linear 'lookup' scans, identity and exact-key
+-- membership uses 'Set' subset probes instead of @`elem`@ filters, closed
+-- primop tables resolve through a 'Map', and operand/code fragments combine
+-- with 'assemble' (each element consed once, left-to-right) instead of
+-- per-node @(++)@. Outputs and refusal verdicts are byte-identical.
+fieldsMap :: Fields -> Map.Map String JVal
+fieldsMap = Map.fromList
+
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
+
+-- | Closed identity attribute names (See Note [B3 Plan Word Arith Perf]).
+allowedIdentityKeys :: Set.Set String
+allowedIdentityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
 field :: String -> Fields -> Either String JVal
-field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+field name fields = maybe (Left ("missing field: " ++ name)) Right (Map.lookup name (fieldsMap fields))
 
 string :: String -> JVal -> Either String String
 string _ (JStr value) = Right value
@@ -73,18 +98,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  let table = fieldsMap fields
+  unless (Set.fromList (map fst fields) `Set.isSubsetOf` allowedIdentityKeys)
+    (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" table of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" table, Map.lookup "module" table) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -104,7 +130,8 @@ formal value = do
 word64Literal :: JVal -> Either String Integer
 word64Literal value = do
   fields <- object "operand.lit" value
-  unless (length fields == 3 && all (`elem` ["l", "type", "value"]) (map fst fields))
+  unless (Set.size (Set.fromList (map fst fields)) == 3
+      && Set.fromList (map fst fields) `Set.isSubsetOf` Set.fromList ["l", "type", "value"])
     (Left "word64 literal must have exactly l/type/value keys")
   tag <- text "l" fields
   rep <- text "type" fields
@@ -112,7 +139,7 @@ word64Literal value = do
   digits <- text "value" fields
   unless (length digits <= 20 && canonical digits)
     (Left "word64 literal is not bounded canonical unsigned ASCII decimal")
-  let number = foldl (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 18446744073709551615) (Left "word64 literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where
@@ -186,14 +213,17 @@ projectWord64BitLiteralPlan want method docHash sourceHash doc = do
       (left, leftLiteral) <- operand onlyFormal a
       (right, rightLiteral) <- operand onlyFormal b
       unless (leftLiteral /= rightLiteral) (Left "unary word64-literal body requires exactly one formal var and one literal")
-      Right (left ++ right)
+      Right (assemble [left, right])
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2
-        ++ loads ++ [physical, OLStore 4]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      code = assemble
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , loads
+        , [physical, OLStore 4]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker method docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
         code admission

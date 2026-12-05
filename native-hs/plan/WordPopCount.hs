@@ -8,13 +8,26 @@
 -- Hashes assert provenance, not source correctness or fresh capture.
 -- Source2c2ebfa8 primops963-972 and rts/prim/popcnt.c define low-width counts.
 -- Actual original capture and native/JAR qualification remain BET/UNRUN.
-module WordPopCount (projectWordPopCountPlan) where
+module WordPopCount (projectWordPopCountPlan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -111,12 +124,13 @@ inputMask _ = []
 -- MUST wrap modulo2^64, exactly the physical JVM lmul semantics. No call or
 -- hidden macro; shifts are immediately preceded by literal1/2/4/56 counts.
 popCountCode :: [Op]
-popCountCode =
-  [OLLoad 2,OLLoad 2,OLdcInt 1,OLUShr,OLdcLong 6148914691236517205,OLAnd,OLSub,OLStore 2]
-  ++ [OLLoad 2,OLdcLong 3689348814741910323,OLAnd,OLLoad 2,OLdcInt 2,OLUShr,
-      OLdcLong 3689348814741910323,OLAnd,OLAdd,OLStore 2]
-  ++ [OLLoad 2,OLLoad 2,OLdcInt 4,OLUShr,OLAdd,OLdcLong 1085102592571150095,OLAnd,OLStore 2]
-  ++ [OLLoad 2,OLdcLong 72340172838076673,OLMul,OLdcInt 56,OLUShr,OLStore 4]
+popCountCode = assemble
+  [ [OLLoad 2,OLLoad 2,OLdcInt 1,OLUShr,OLdcLong 6148914691236517205,OLAnd,OLSub,OLStore 2]
+  , [OLLoad 2,OLdcLong 3689348814741910323,OLAnd,OLLoad 2,OLdcInt 2,OLUShr,
+     OLdcLong 3689348814741910323,OLAnd,OLAdd,OLStore 2]
+  , [OLLoad 2,OLLoad 2,OLdcInt 4,OLUShr,OLAdd,OLdcLong 1085102592571150095,OLAnd,OLStore 2]
+  , [OLLoad 2,OLdcLong 72340172838076673,OLMul,OLdcInt 56,OLUShr,OLStore 4]
+  ]
 
 projectWordPopCountPlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
@@ -134,7 +148,7 @@ projectWordPopCountPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (argument, body) <- case rhs of
     AstClosure "reentrant" ccs [] [formal] expression (Just [AstRep "word"]) Nothing
-      | elem ccs ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           valueIdentity False (binderIdent formal)
           unless (binderExported formal == Nothing) (Left "formal has an exported field")
           Right (formal, expression)
@@ -147,9 +161,13 @@ projectWordPopCountPlan wanted method docHash sourceHash doc = do
       unless (binderReps argument == [inputRep selected]) (Left "operation-derived input representation differs")
       Right selected
     _ -> Left "body must be one original direct population count of its formal"
-  let code = [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad]
-        ++ inputMask lane ++ [OLStore 2] ++ popCountCode
-        ++ [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad]
+        , inputMask lane
+        , [OLStore 2]
+        , popCountCode
+        , [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong,SlotDecl 4 2 TyLong] code admission
   validatePlan plan

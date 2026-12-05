@@ -21,11 +21,12 @@
 -- long add/sub/mul preserve its low 64 bits, exactly as the direct Word#
 -- worker lane. Unsigned literals use the existing number/word vocabulary and
 -- encode the exact bit pattern on the signed-int64 OLdcLong wire.
-module WordChain (projectChainWordPlan) where
+module WordChain (projectChainWordPlan, object, field, fieldsMap, assemble, exactKeys, slotEnv, lookupSlot) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
@@ -36,14 +37,37 @@ import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 replaces the quadratic admission idioms shared by the
+-- Word#/Word8#/Word16#/Word32#/Word64# plan projectors with single-pass
+-- @O(N log N)@ builders: 'object' detects duplicate keys with a strict
+-- 'Set' probe instead of @nub@, 'field' resolves keys through a strict
+-- 'Map' instead of repeated linear 'lookup' scans, identity and exact-key
+-- membership uses 'Set' subset probes instead of @`elem`@ filters, closed
+-- primop tables resolve through a 'Map', and operand/code fragments combine
+-- with 'assemble' (each element consed once, left-to-right) instead of
+-- per-node @(++)@. Outputs and refusal verdicts are byte-identical.
+fieldsMap :: Fields -> Map.Map String JVal
+fieldsMap = Map.fromList
+
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
+
+-- | Closed identity attribute names (See Note [B3 Plan Word Arith Perf]).
+allowedIdentityKeys :: Set.Set String
+allowedIdentityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
 field :: String -> Fields -> Either String JVal
-field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+field name fields = maybe (Left ("missing field: " ++ name)) Right (Map.lookup name (fieldsMap fields))
 
 string :: String -> JVal -> Either String String
 string _ (JStr value) = Right value
@@ -61,7 +85,9 @@ items name fields = field name fields >>= array name
 
 exactKeys :: String -> [String] -> Fields -> Either String ()
 exactKeys site names fields =
-  unless (length names == length fields && all (`elem` names) (map fst fields))
+  unless (Set.size (Set.fromList (map fst fields)) == length fields
+      && length names == length fields
+      && Set.fromList (map fst fields) `Set.isSubsetOf` Set.fromList names)
     (Left (site ++ ": unsupported or missing keys"))
 
 wordRep :: String -> Fields -> Either String ()
@@ -84,18 +110,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  let table = fieldsMap fields
+  unless (Set.fromList (map fst fields) `Set.isSubsetOf` allowedIdentityKeys)
+    (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" table of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" table, Map.lookup "module" table) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -130,6 +157,16 @@ wordLiteral value = do
     canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
     canonical [] = False
 
+-- | Slot environment keyed by the complete identity rendering: an
+-- @O(log N)@ 'Map' probe instead of a repeated association-list scan
+-- (See Note [B3 Plan Word Arith Perf]). 'Ident' has no 'Ord' instance,
+-- so the derived 'Show' rendering (injective) serves as the key.
+slotEnv :: [(Ident, Int)] -> Map.Map String Int
+slotEnv = Map.fromList . map (\(ident, slot) -> (show ident, slot))
+
+lookupSlot :: [(Ident, Int)] -> Ident -> Maybe Int
+lookupSlot environment ident = Map.lookup (show ident) (slotEnv environment)
+
 -- Each operand is a leaf. In particular a same-short-name reference with
 -- an added/dropped/changed unit, module, entity, namespace or ordinal refuses.
 operand :: [(Ident, Int)] -> JVal -> Either String [Op]
@@ -138,7 +175,7 @@ operand environment value = do
   case fields of
     [("var", variable)] -> do
       ident <- valueIdent "operand.var" variable
-      case lookup ident environment of
+      case lookupSlot environment ident of
         Just slot -> Right [OLLoad slot]
         Nothing -> Left "operand.var is not an exact in-scope identity"
     [("lit", literal)] -> do
@@ -215,10 +252,16 @@ projectChainWordPlan want method docHash sourceHash doc = do
   tailCode <- arithmetic ((caseBinder, 6) : environment) tailValue
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ scrutinee ++ [OLStore 6] ++ tailCode ++ [OLStore 8]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore, OLdcInt 2, OIReturn]
+      code = assemble
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , scrutinee
+        , [OLStore 6]
+        , tailCode
+        , [OLStore 8]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong, SlotDecl 8 2 TyLong]
         code admission
@@ -243,6 +286,6 @@ arithmetic environment value = do
   wordRep "result_reps" body
   values <- items "args" body
   loads <- case values of
-    [a, b] -> (++) <$> operand environment a <*> operand environment b
+    [a, b] -> assemble <$> sequence [operand environment a, operand environment b]
     _ -> Left "binary operation arity is not two"
-  Right (loads ++ [physical])
+  Right (assemble [loads, [physical]])

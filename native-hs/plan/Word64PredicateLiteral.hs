@@ -28,11 +28,12 @@
 -- That capture, native output and planned-JAR checks are UNRUN; synthetic
 -- documents below are refusal/admission models, never producer evidence.
 -- Abandon shapes GHC does not emit; no synthetic qualification.
-module Word64PredicateLiteral (projectWord64PredicateLiteralPlan) where
+module Word64PredicateLiteral (projectWord64PredicateLiteralPlan, object, field, fieldsMap, assemble) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
@@ -43,14 +44,37 @@ import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 replaces the quadratic admission idioms shared by the
+-- Word#/Word8#/Word16#/Word32#/Word64# plan projectors with single-pass
+-- @O(N log N)@ builders: 'object' detects duplicate keys with a strict
+-- 'Set' probe instead of @nub@, 'field' resolves keys through a strict
+-- 'Map' instead of repeated linear 'lookup' scans, identity and exact-key
+-- membership uses 'Set' subset probes instead of @`elem`@ filters, closed
+-- primop tables resolve through a 'Map', and operand/code fragments combine
+-- with 'assemble' (each element consed once, left-to-right) instead of
+-- per-node @(++)@. Outputs and refusal verdicts are byte-identical.
+fieldsMap :: Fields -> Map.Map String JVal
+fieldsMap = Map.fromList
+
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
+
+-- | Closed identity attribute names (See Note [B3 Plan Word Arith Perf]).
+allowedIdentityKeys :: Set.Set String
+allowedIdentityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
 field :: String -> Fields -> Either String JVal
-field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+field name fields = maybe (Left ("missing field: " ++ name)) Right (Map.lookup name (fieldsMap fields))
 
 text :: String -> Fields -> Either String String
 text name fields = do
@@ -92,18 +116,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  let table = fieldsMap fields
+  unless (Set.fromList (map fst fields) `Set.isSubsetOf` allowedIdentityKeys)
+    (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" table of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" table, Map.lookup "module" table) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -123,7 +148,8 @@ formal value = do
 word64Literal :: JVal -> Either String Integer
 word64Literal value = do
   fields <- object "operand.lit" value
-  unless (length fields == 3 && all (`elem` ["l", "type", "value"]) (map fst fields))
+  unless (Set.size (Set.fromList (map fst fields)) == 3
+      && Set.fromList (map fst fields) `Set.isSubsetOf` Set.fromList ["l", "type", "value"])
     (Left "word64 literal must have exactly l/type/value keys")
   tag <- text "l" fields
   rep <- text "type" fields
@@ -205,9 +231,11 @@ projectWord64PredicateLiteralPlan want method docHash sourceHash doc = do
         (Left "unary word64-predicate body requires exactly one formal var and one literal")
       predicateCode opName left right
     _ -> Left "binary operation arity is not two"
-  let code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-        ++ predicate
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        , predicate
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker method docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
         code admission
@@ -223,18 +251,23 @@ projectWord64PredicateLiteralPlan want method docHash sourceHash doc = do
 -- monotonically onto signed -2^63..2^63-1, including the high-bit seam.
 predicateCode :: String -> [Op] -> [Op] -> Either String [Op]
 predicateCode name left right = case name of
-  "eqWord64#" -> Right (emit (left ++ right) OIfeq 1 0)
-  "neWord64#" -> Right (emit (left ++ right) OIfeq 0 1)
-  "ltWord64#" -> Right (emit (biased left ++ biased right) OIflt 1 0)
-  "gtWord64#" -> Right (emit (biased right ++ biased left) OIflt 1 0)
-  "leWord64#" -> Right (emit (biased right ++ biased left) OIflt 0 1)
-  "geWord64#" -> Right (emit (biased left ++ biased right) OIflt 0 1)
+  "eqWord64#" -> Right (emit (assemble [left, right]) OIfeq 1 0)
+  "neWord64#" -> Right (emit (assemble [left, right]) OIfeq 0 1)
+  "ltWord64#" -> Right (emit (assemble [biased left, biased right]) OIflt 1 0)
+  "gtWord64#" -> Right (emit (assemble [biased right, biased left]) OIflt 1 0)
+  "leWord64#" -> Right (emit (assemble [biased right, biased left]) OIflt 0 1)
+  "geWord64#" -> Right (emit (assemble [biased left, biased right]) OIflt 0 1)
   _ -> Left ("operation is not direct Word64# eqWord64#/neWord64#/ltWord64#/leWord64#/gtWord64#/geWord64#: " ++ name)
   where
-    biased loads = loads ++ [OLdcLong (-9223372036854775808), OLAdd]
+    biased loads = assemble
+      [ loads
+      , [OLdcLong (-9223372036854775808), OLAdd]
+      ]
     emit :: [Op] -> (String -> Op) -> Integer -> Integer -> [Op]
-    emit loads branch taken fall = loads
-      ++ [ OLCmp, branch "predicate_taken", OLdcLong fall, OLStore 4
+    emit loads branch taken fall = assemble
+      [ loads
+      , [ OLCmp, branch "predicate_taken", OLdcLong fall, OLStore 4
          , OGoto "predicate_join", OLabel "predicate_taken" [0, 1, 2]
          , OLdcLong taken, OLStore 4
          , OLabel "predicate_join" [0, 1, 2, 4] ]
+      ]

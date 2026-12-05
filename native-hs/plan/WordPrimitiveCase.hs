@@ -17,6 +17,12 @@ import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
 
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projector: the
+-- closed control tag matches with direct equality instead of an @`elem`@
+-- filter. Emission is already a single literal fragment.
+-- Outputs and refusal verdicts are byte-identical.
+
 boundedName :: String -> Bool
 boundedName [] = False
 boundedName value = length (take 1048577 value) <= 1048576
@@ -164,7 +170,7 @@ projectWordPrimitiveCasePlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (formal,body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep "word"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           ident <- localBinder argument
           Right (ident,expression)
     _ -> Left "expected closed nonprofiling reentrant unary Word-result closure without dead_end"

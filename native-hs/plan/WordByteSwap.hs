@@ -10,13 +10,26 @@
 -- Hashes assert provenance, not correct lowering or fresh source capture.
 -- No Java call, dynamic shift, new opcode, carrier or ABI is introduced.
 -- Actual original fixture capture and native/JAR qualification remain owed.
-module WordByteSwap (projectWordByteSwapPlan) where
+module WordByteSwap (projectWordByteSwapPlan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -99,16 +112,16 @@ row _ = Left "unsupported original byte-swap operation"
 -- Each term is five explicit ops; OR immediately after every later term.
 -- The left mask selects a source byte before shifting. A right-shifted
 -- term masks the DESTINATION byte. All counts are fixed 8/24/40/56.
-byteTerms :: Integer -> [Op]
-byteTerms width = concat [term i ++ (if i == 0 then [] else [OLOr]) | i <- [0 .. div width 8 - 1]]
+byteTerms :: Integer -> [Op] -> [Op]
+byteTerms width rest = foldr (\i acc -> term i (if i == 0 then acc else OLOr : acc)) rest [0 .. div width 8 - 1]
   where
-    term i =
+    term i cont =
       let source = 8 * i
           target = width - 8 - source
           delta = target - source
       in if delta > 0
-        then [OLLoad 2, OLdcLong (255 * 2 ^ source), OLAnd, OLdcInt delta, OLShl]
-        else [OLLoad 2, OLdcInt (-delta), OLUShr, OLdcLong (255 * 2 ^ target), OLAnd]
+        then OLLoad 2 : OLdcLong (255 * 2 ^ source) : OLAnd : OLdcInt delta : OLShl : cont
+        else OLLoad 2 : OLdcInt (-delta) : OLUShr : OLdcLong (255 * 2 ^ target) : OLAnd : cont
 
 projectWordByteSwapPlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
@@ -126,7 +139,7 @@ projectWordByteSwapPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (rep, formal, body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep rep]) Nothing
-      | elem ccs ["current", "dont-care"] && elem rep ["word", "word64"] -> do
+      | (ccs == "current" || ccs == "dont-care") && (rep == "word" || rep == "word64") -> do
           valueIdentity False (binderIdent argument)
           unless (binderReps argument == [AstRep rep] && binderExported argument == Nothing)
             (Left "formal representation/export differs")
@@ -140,9 +153,11 @@ projectWordByteSwapPlan wanted method docHash sourceHash doc = do
         (Left "byte-swap complete formal/result/representation differs")
       Right bits
     _ -> Left "body must be one original direct byte swap of its formal"
-  let code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-        ++ byteTerms width ++ [OLStore 4]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        , byteTerms width [OLStore 4]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

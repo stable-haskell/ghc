@@ -7,13 +7,26 @@
 -- jvm64 profile, exact source/hash, and compiler-recorded method/bank inputs.
 -- Hashes assert provenance, not capture or source validity. No new IR or ABI.
 -- Actual Haskell, capture, native, and JAR qualification remains UNRUN.
-module WordClz16 (projectWordClz16Plan) where
+module WordClz16 (projectWordClz16Plan, assemble) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV14)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 linearizes the Ast-typed Word#/Word64# kernel projectors with
+-- single-pass builders: emission fragments combine with 'assemble' (each
+-- element consed once, left-to-right) instead of per-node @(++)@,
+-- multi-stage lowering folds in one pass, and closed control tags match
+-- with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
+-- | Single-pass fragment assembly: each element is consed once,
+-- left-to-right, with no repeated @(++)@ left-spine copy
+-- (See Note [B3 Plan Word Arith Perf]).
+assemble :: [[Op]] -> [Op]
+assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -119,7 +132,7 @@ projectWordClz16Plan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (formal, body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep "word"]) Nothing
-      | ccs `elem` ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           valueIdentity False (binderIdent argument)
           unless (binderReps argument == [AstRep "word"] && binderExported argument == Nothing)
             (Left "formal representation/export differs")
@@ -131,10 +144,12 @@ projectWordClz16Plan wanted method docHash sourceHash doc = do
       unless (ident == formal) (Left "clz16 complete formal differs")
       Right ()
     _ -> Left "body must be one original direct clz16# count of its formal"
-  let code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad,
-        OLdcLong 65535, OLAnd, OLStore 2]
-        ++ normalizationCode
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+  let code = assemble
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad,
+           OLdcLong 65535, OLAnd, OLStore 2]
+        , normalizationCode
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

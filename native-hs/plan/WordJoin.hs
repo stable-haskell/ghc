@@ -8,11 +8,18 @@
 module WordJoin (projectWordJoinPlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
+
+-- Note [B3 Plan Word Arith Perf]
+-- Batch 135 replaces the quadratic admission idioms of the Word# join
+-- projector with single-pass @O(N log N)@ builders: local-identity
+-- distinctness uses a strict 'Set' probe instead of @nub@, and closed
+-- control tags match with direct equality instead of @`elem`@ filters.
+-- Outputs and refusal verdicts are byte-identical.
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -117,7 +124,7 @@ checkBody x y (AstLetNoEscape False [AstBind joinBinder rhs] body) = do
   join <- localBinder "lifted" joinBinder
   z <- case rhs of
     AstClosure "jumped-to" ccs [captured] [argument] expression (Just [AstRep "word"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           ident <- localBinder "word" argument
           unless (captured == y) (Left "join must capture exactly the original second formal")
           unless (expression == AstOp (PrimOp "plusWord#") [AstVar ident,AstVar y] [AstRep "word"] Nothing)
@@ -134,7 +141,7 @@ checkBody x y (AstLetNoEscape False [AstBind joinBinder rhs] body) = do
         Right (temporary,noArg,yesArg)
     _ -> Left "join body needs primitive-int DEFAULT-first and canonical 1 alternatives"
   let locals = [x,y,join,z,condition,positive,zero]
-  unless (length (nub locals) == length locals)
+  unless (Set.size (Set.fromList (map show locals)) == length locals)
     (Left "original local full binder identities must all be distinct")
 checkBody _ _ _ = Left "body must be one nonrecursive singleton let-no-escape"
 
@@ -169,7 +176,7 @@ projectWordJoinPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (x,y,body) <- case rhs of
     AstClosure "reentrant" ccs [] [first,second] expression (Just [AstRep "word"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           firstID <- localBinder "word" first
           secondID <- localBinder "word" second
           unless (firstID /= secondID) (Left "top formals must be distinct")
