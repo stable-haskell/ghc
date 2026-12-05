@@ -47,6 +47,21 @@ module BcoV2Verifier
   , VerifyError (..)
     -- * Verification
   , verifyArtifact
+  , runFlow
+  , checkSafepoint
+    -- * B3 indexed dataflow (See Note [B3 BcoV2 HostVm Perf])
+  , FlowFactB3 (..)
+  , entryFactB3
+  , factToB3
+  , flowFactFromB3
+  , lookupIxB3
+  , setIxB3
+  , regInitB3
+  , stepFactB3
+  , joinFactB3
+  , joinSortPairB3
+  , runFlowB3
+  , checkSafepointB3
     -- * Golden fixtures
   , expectedMagic
   , expectedVersionMajor
@@ -61,6 +76,8 @@ import Control.Monad (join)
 import Data.Bits ((.&.), complement)
 import Data.Word (Word16, Word32, Word64)
 import qualified Data.IntMap.Strict as IM
+import qualified Data.Sequence as Seq
+import Data.Sequence (Seq, ViewL (..), (|>))
 
 -- ---------------------------------------------------------------------------
 -- Constants
@@ -1062,3 +1079,285 @@ verifyNegativeVectors =
   , ("empty-function",
       updFunc (\fn -> fn { fnInstrs = [] }) baseValidArtifact)
   ]
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the dataflow side: the worklist threads
+-- @queue ++ [s]@ (O(N) per discovery, O(N^2) per function),
+-- per-step instruction fetch pays 'lookupIx' (O(N) 'length' plus
+-- '(!!)' per PC), and 'setIx'/'lookupIx' rebuild and re-scan the
+-- init/sort vectors per register access. 'FlowFactB3' carries the
+-- same lattice in strict 'IntMap's, 'runFlowB3' drives the fixpoint
+-- with a 'Seq' queue and an indexed instruction map, and
+-- 'checkSafepointB3' checks liveness against the indexed facts, so
+-- the whole analysis is O(N log N) with fixpoints and refusals
+-- identical to the legacy paths.
+
+-- | Dataflow fact with indexed banks: same lattice as 'FlowFact'
+-- (See Note [B3 BcoV2 HostVm Perf]).
+data FlowFactB3 = FlowFactB3
+  { ffbInitW :: !(IM.IntMap Bool)
+  , ffbInitR :: !(IM.IntMap Bool)
+  , ffbSortR :: !(IM.IntMap (Maybe BcoV2RefSort))
+  } deriving (Eq, Show)
+
+-- | Locked-step entry fact: converts the legacy entry fact, so the
+-- key sets match exactly (See Note [B3 BcoV2 HostVm Perf]).
+entryFactB3 :: BcoV2Func -> FlowFactB3
+entryFactB3 = factToB3 . entryFact
+
+-- | Index a legacy fact (See Note [B3 BcoV2 HostVm Perf]).
+factToB3 :: FlowFact -> FlowFactB3
+factToB3 (FlowFact w r s) = FlowFactB3
+  (IM.fromList (zip [0 ..] w))
+  (IM.fromList (zip [0 ..] r))
+  (IM.fromList (zip [0 ..] s))
+
+-- | Densify an indexed fact back to list form; inverts 'factToB3'
+-- exactly because transfers never extend the key sets
+-- (See Note [B3 BcoV2 HostVm Perf]).
+flowFactFromB3 :: FlowFactB3 -> FlowFact
+flowFactFromB3 (FlowFactB3 w r s) =
+  FlowFact (dens w) (dens r) (densS s)
+  where
+    dens m = map snd (IM.toAscList m)
+    densS m = map snd (IM.toAscList m)
+
+-- | Indexed read with the legacy bounds ('Nothing' for negative or
+-- out-of-range positions) (See Note [B3 BcoV2 HostVm Perf]).
+lookupIxB3 :: IM.IntMap a -> Int -> Maybe a
+lookupIxB3 m i
+  | i < 0 || i >= IM.size m = Nothing
+  | otherwise = IM.lookup i m
+
+-- | Indexed write that leaves out-of-range positions unchanged,
+-- exactly like 'setIx' under the transfer guards
+-- (See Note [B3 BcoV2 HostVm Perf]).
+setIxB3 :: IM.IntMap a -> Int -> a -> IM.IntMap a
+setIxB3 m i v
+  | i < 0 || i >= IM.size m = m
+  | otherwise = IM.insert i v m
+
+-- | Initialization lookup on indexed facts
+-- (See Note [B3 BcoV2 HostVm Perf]).
+regInitB3 :: FlowFactB3 -> BcoV2Reg -> Maybe Bool
+regInitB3 fact (WReg i) = lookupIxB3 (ffbInitW fact) i
+regInitB3 fact (RReg i) = lookupIxB3 (ffbInitR fact) i
+
+-- | Sort-pair join shared by both join implementations
+-- (See Note [B3 BcoV2 HostVm Perf]).
+joinSortPairB3
+  :: BcoV2Func -> Int
+  -> (Maybe BcoV2RefSort, Maybe BcoV2RefSort)
+  -> Either VerifyError (Maybe BcoV2RefSort)
+joinSortPairB3 _ _ (Nothing, _) = Right Nothing
+joinSortPairB3 _ _ (_, Nothing) = Right Nothing
+joinSortPairB3 fn pc (Just s1, Just s2)
+  | s1 == s2 = Right (Just s1)
+  | otherwise = case (s1, s2) of
+      (RefLifted, RefOpaque) -> Right (Just RefOpaque)
+      (RefOpaque, RefLifted) -> Right (Just RefOpaque)
+      (RefUnlifted, RefOpaque) -> Right (Just RefOpaque)
+      (RefOpaque, RefUnlifted) -> Right (Just RefOpaque)
+      _ ->
+        mkErr RefMergeConflict (fnName fn) (Just pc)
+          "lifted/unlifted merge without opaque widening"
+
+-- | Indexed transfer: checks every read, enforces ENTER sort
+-- discipline, then marks writes. Mirrors 'stepFact' refusal for
+-- refusal (See Note [B3 BcoV2 HostVm Perf]).
+stepFactB3
+  :: BcoV2Func -> Int -> FlowFactB3 -> BcoV2Op
+  -> Either VerifyError FlowFactB3
+stepFactB3 fn pc infact op = do
+  mapM_ checkRead (readsOf op)
+  checkEnter
+  written <- writesOfB3 fn infact op
+  Right (foldWritesB3 written infact)
+  where
+    checkRead :: BcoV2Reg -> Either VerifyError ()
+    checkRead reg = case regInitB3 infact reg of
+      Just True -> Right ()
+      _ -> mkErr (readCode reg) (fnName fn) (Just pc)
+             ("read of uninitialized register: " ++ show reg)
+    readCode :: BcoV2Reg -> VerifyCode
+    readCode (WReg _) = UninitReadW
+    readCode (RReg _) = UninitReadR
+    checkEnter :: Either VerifyError ()
+    checkEnter = case op of
+      OEnter (RReg i) -> case join (lookupIxB3 (ffbSortR infact) i) of
+        Just RefUnlifted ->
+          mkErr EnterUnlifted (fnName fn) (Just pc)
+            "ENTER on unlifted reference"
+        _ -> Right ()
+      OEnter (WReg _) ->
+        mkErr BankMismatch (fnName fn) (Just pc) "ENTER needs an R register"
+      _ -> Right ()
+    foldWritesB3 :: [(BcoV2Reg, Maybe BcoV2RefSort)] -> FlowFactB3 -> FlowFactB3
+    foldWritesB3 [] fact = fact
+    foldWritesB3 ((WReg i, _) : rest) fact
+      | i >= 0 && i < IM.size (ffbInitW fact) =
+          foldWritesB3 rest fact { ffbInitW = setIxB3 (ffbInitW fact) i True }
+      | otherwise = foldWritesB3 rest fact
+    foldWritesB3 ((RReg i, ms) : rest) fact
+      | i >= 0 && i < IM.size (ffbInitR fact) =
+          foldWritesB3 rest fact
+            { ffbInitR = setIxB3 (ffbInitR fact) i True
+            , ffbSortR = setIxB3 (ffbSortR fact) i ms
+            }
+      | otherwise = foldWritesB3 rest fact
+
+-- | Indexed descriptor-sort resolution shared by 'writesOfB3'
+-- (See Note [B3 BcoV2 HostVm Perf]).
+tableSortB3 :: IM.IntMap BcoV2RefSort -> Int -> BcoV2RefSort
+tableSortB3 sorts idx = case IM.lookup idx sorts of
+  Just s -> s
+  Nothing -> RefOpaque
+
+-- | Indexed write-set computation; mirrors 'writesOf' entry for
+-- entry (See Note [B3 BcoV2 HostVm Perf]).
+writesOfB3
+  :: BcoV2Func -> FlowFactB3 -> BcoV2Op
+  -> Either VerifyError [(BcoV2Reg, Maybe BcoV2RefSort)]
+writesOfB3 fn infact op = case op of
+  OMovW d _ -> Right [(d, Nothing)]
+  OConstW d _ -> Right [(d, Nothing)]
+  OMovR d s -> Right [(d, sortOfB3 s)]
+  OConstR d idx -> Right [(d, Just (tableSortB3 sortMap idx))]
+  OLoadEnvW d _ -> Right [(d, Nothing)]
+  OLoadEnvR d _ -> Right [(d, Just RefOpaque)]
+  OAllocCon d _ _ -> Right [(d, Just RefLifted)]
+  OLoadFieldW d _ _ _ -> Right [(d, Nothing)]
+  OLoadFieldR d _ _ _ -> Right [(d, Just RefOpaque)]
+  OTag d _ -> Right [(d, Nothing)]
+  OAllocFun d _ _ -> Right [(d, Just RefLifted)]
+  OAllocThunk d _ _ -> Right [(d, Just RefLifted)]
+  OPrim idx _ outs -> do
+    desc <- lookupDesc PrimDescBound fn (-1) (fnPrimDescs fn) idx
+    Right (zip outs (map outSort (filter (/= VoidRep) (cdResults desc))))
+  OCallKnown idx _ outs -> do
+    desc <- lookupDesc DescBound fn (-1) (fnCallDescs fn) idx
+    Right (zip outs (map outSort (filter (/= VoidRep) (cdResults desc))))
+  OApply _ _ outs -> Right (map (\r -> (r, Just RefOpaque)) outs)
+  OJmp _ -> Right []
+  OBranch _ _ -> Right []
+  OSwitch _ _ -> Right []
+  OEnter _ -> Right []
+  OWidenToOpaque d -> Right [(d, Just RefOpaque)]
+  OTailCallKnown _ _ -> Right []
+  OTailApply _ _ -> Right []
+  OReturn _ -> Right []
+  ORtsOp _ _ outs -> Right (map (\r -> (r, outSortReg r)) outs)
+  OForeignCall _ _ outs -> Right (map (\r -> (r, outSortReg r)) outs)
+  OPoll -> Right []
+  OBreak -> Right []
+  ORawUnknown _ -> Right []
+  where
+    sortMap = IM.fromList (zip [0 ..] (fnRefTableSorts fn))
+    sortOfB3 :: BcoV2Reg -> Maybe BcoV2RefSort
+    sortOfB3 (RReg i) = join (lookupIxB3 (ffbSortR infact) i)
+    sortOfB3 (WReg _) = Nothing
+    outSort :: BcoV2Rep -> Maybe BcoV2RefSort
+    outSort (RefRep _) = Just RefOpaque
+    outSort _ = Nothing
+    outSortReg :: BcoV2Reg -> Maybe BcoV2RefSort
+    outSortReg (RReg _) = Just RefOpaque
+    outSortReg (WReg _) = Nothing
+
+-- | Indexed fact join; mirrors 'joinFact' refusal for refusal
+-- (See Note [B3 BcoV2 HostVm Perf]).
+joinFactB3 :: BcoV2Func -> Int -> FlowFactB3 -> FlowFactB3 -> Either VerifyError FlowFactB3
+joinFactB3 fn pc left right = do
+  sorts <- mapM joinKey (IM.keys (ffbSortR left))
+  Right (FlowFactB3
+    (IM.intersectionWith (&&) (ffbInitW left) (ffbInitW right))
+    (IM.intersectionWith (&&) (ffbInitR left) (ffbInitR right))
+    (IM.fromList sorts))
+  where
+    joinKey k = case (IM.lookup k (ffbSortR left), IM.lookup k (ffbSortR right)) of
+      (Just a, Just b) -> do
+        v <- joinSortPairB3 fn pc (a, b)
+        Right (k, v)
+      _ -> mkErr RefMergeConflict (fnName fn) (Just pc)
+             "lifted/unlifted merge without opaque widening"
+
+-- | Indexed worklist fixpoint with the same fuel bound and visit
+-- order as 'runFlow' (a 'Seq' queue snoc replaces @queue ++ [s]@,
+-- and an instruction index replaces per-step list indexing), so the
+-- resulting facts and refusals match exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+runFlowB3 :: BcoV2Func -> Either VerifyError (IM.IntMap FlowFactB3)
+runFlowB3 fn = go (IM.singleton 0 (entryFactB3 fn)) (Seq.singleton 0) fuel
+  where
+    instrs = IM.fromList (zip [0 ..] (fnInstrs fn))
+    n :: Int
+    n = IM.size instrs
+    fuel :: Int
+    fuel = n * (fnScalarExtent fn + fnRefExtent fn + 4) * 2 + 64
+    go
+      :: IM.IntMap FlowFactB3 -> Seq Int -> Int
+      -> Either VerifyError (IM.IntMap FlowFactB3)
+    go facts queue f
+      | f <= 0 = case Seq.viewl queue of
+          EmptyL -> Right facts
+          _ -> mkErr FuelExhausted (fnName fn) Nothing "dataflow fuel exhausted"
+      | otherwise = case Seq.viewl queue of
+          EmptyL -> Right facts
+          pc :< rest ->
+            case (IM.lookup pc facts, IM.lookup pc instrs) of
+              (Just infact, Just (BcoV2Instr _ op)) -> do
+                outfact <- stepFactB3 fn pc infact op
+                (facts', queue') <- propagate facts rest (succOf fn pc op) outfact
+                go facts' queue' (f - 1)
+              _ -> go facts rest f
+    propagate
+      :: IM.IntMap FlowFactB3 -> Seq Int -> [Int] -> FlowFactB3
+      -> Either VerifyError (IM.IntMap FlowFactB3, Seq Int)
+    propagate facts queue [] _ = Right (facts, queue)
+    propagate facts queue (s : ss) outfact =
+      case IM.lookup s facts of
+        Nothing ->
+          propagate (IM.insert s outfact facts) (queue |> s) ss outfact
+        Just old -> do
+          joined <- joinFactB3 fn s old outfact
+          if joined == old
+            then propagate facts queue ss outfact
+            else propagate (IM.insert s joined facts) (queue |> s) ss outfact
+
+-- | Indexed safepoint check; mirrors 'checkSafepoint' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+checkSafepointB3
+  :: BcoV2Func -> IM.IntMap FlowFactB3 -> BcoV2Safepoint -> Either VerifyError ()
+checkSafepointB3 fn facts sp
+  | spPc sp < 0 || spPc sp >= length (fnInstrs fn) =
+      mkErr SafepointPc (fnName fn) Nothing "safepoint PC out of range"
+  | otherwise = case IM.lookup (spPc sp) facts of
+      Nothing ->
+        mkErr SafepointPc (fnName fn) (Just (spPc sp))
+          "safepoint at unreachable PC"
+      Just fact -> mapM_ (checkLive fact) (spLiveR sp)
+  where
+    checkLive :: FlowFactB3 -> Int -> Either VerifyError ()
+    checkLive fact r
+      | r < 0 || r >= fnRefExtent fn =
+          mkErr SafepointBound (fnName fn) (Just (spPc sp))
+            ("safepoint live register out of bounds: R" ++ show r)
+      | otherwise = case lookupIxB3 (ffbInitR fact) r of
+          Just True -> Right ()
+          _ -> mkErr SafepointUninit (fnName fn) (Just (spPc sp))
+                 ("safepoint marks uninitialized register live: R" ++ show r)

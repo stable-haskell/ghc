@@ -11,24 +11,37 @@
 --    zero-@\<clinit\>@\/@.cctor@ checks.
 module HostVmFfiVerifier
   ( verifyManifest
+  , verifyManifestB3
   , verifyJvmClassBytes
+  , verifyJvmClassBytesB3
   , verifyClrDllBytes
   , verifyWasmHostBytes
+  , verifyWasmHostBytesB3
   , countJvmClinit
   , countClrCctor
   , checkHostRefShapeJvm
   , JvmClassInfo (..)
   , parseJvmClass
+  , parseJvmClassB3
+  , poolIndexB3
   , forbiddenClosureTokens
   , matchJavaAllowlist
   , matchClrAllowlist
   , matchJsAllowlist
+  , AllowlistB3 (..)
+  , compileAllowlistB3
+  , matchCompiledJavaB3
+  , matchCompiledJsB3
+  , compileClrAllowlistB3
+  , matchCompiledClrB3
   ) where
 
 import Data.Bits ((.&.), shiftL, (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (isInfixOf, isPrefixOf, nub, sort)
+import qualified Data.IntMap.Strict as IM
+import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sort)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32)
 import HostVmFfiAst
 import PeCliVerifier
@@ -566,3 +579,218 @@ getSlice bs o n
 
 isSuffixOf :: String -> String -> Bool
 isSuffixOf suf s = reverse suf `isPrefixOf` reverse s
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the verifier side: 'verifyManifest'
+-- deduplicates owners with 'nub' (O(N^2)); 'parseJvmClass' resolves
+-- every constant-pool and member reference with 'indexMay' (O(P) per
+-- reference, O(P*R) per class); 'verifyJvmClassBytes' rebuilds the
+-- pool haystack with @concatMap (++ "\n")@ (O(H^2)); and the
+-- allowlist matchers re-split and re-normalize the owner per entry
+-- (O(A) splits per lookup). The B3 entry points deduplicate with
+-- 'orderedNubB3', index the pool once in an 'IntMap', frame haystacks
+-- with 'intercalate', and match against precompiled allowlists, with
+-- manifests, views, and refusals identical to the legacy paths.
+
+-- | Manifest verification with O(N log N) sorted de-duplication;
+-- the manifest (and every refusal) equals 'verifyManifest' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+verifyManifestB3
+  :: HostFfiPolicy -> [HostImportDecl] -> [HostExportDecl]
+  -> Either String HostFfiManifest
+verifyManifestB3 pol imps exps = do
+  mapM_ (checkImport pol) imps
+  mapM_ (checkExport pol) exps
+  let owners = orderedNubB3 (map hidOwner imps ++ map hedOwner exps)
+      roots = orderedNubB3 (map hedOwner exps)
+      caps = manifestCapabilities pol
+      digest = manifestHash imps exps
+  Right HostFfiManifest
+    { hfmImports = imps
+    , hfmExports = exps
+    , hfmHash = digest
+    , hfmCapabilities = caps
+    , hfmHostRefs = owners
+    , hfmExportRoots = roots
+    }
+
+-- | Precompiled allowlist: glob prefixes plus the exact-entry set.
+-- The normalizer maps entries to the compared spelling ('dotToSlash'
+-- for JVM owners, identity for JS owners)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+data AllowlistB3 = AllowlistB3 ![String] !(Set.Set String)
+  deriving (Eq, Show)
+
+-- | Split an allowlist once into glob prefixes and exact entries
+-- (See Note [B3 BcoV2 HostVm Perf]).
+compileAllowlistB3 :: (String -> String) -> [String] -> AllowlistB3
+compileAllowlistB3 norm allow = AllowlistB3
+  [norm (take (length e - 2) e) | e <- allow, ".*" `isSuffixOf` e]
+  (Set.fromList [norm e | e <- allow, not (".*" `isSuffixOf` e)])
+
+-- | Boundary-checked prefix match shared by the compiled matchers
+-- (See Note [B3 BcoV2 HostVm Perf]).
+prefixMatchB3 :: String -> String -> String -> Bool
+prefixMatchB3 sep pre s =
+  pre `isPrefixOf` s
+    && length s > length pre
+    && take 1 (drop (length pre) s) == sep
+
+-- | Java owner match against a precompiled allowlist; equals
+-- 'matchJavaAllowlist' on every allowlist and owner
+-- (See Note [B3 BcoV2 HostVm Perf]).
+matchCompiledJavaB3 :: AllowlistB3 -> String -> Bool
+matchCompiledJavaB3 (AllowlistB3 prefixes exacts) owner
+  | Set.member slashed exacts = True
+  | otherwise = any (\pre -> prefixMatchB3 "/" pre slashed) prefixes
+  where
+    slashed = dotToSlashB3 owner
+    dotToSlashB3 = map (\c -> if c == '.' then '/' else c)
+
+-- | JavaScript owner match against a precompiled allowlist; equals
+-- 'matchJsAllowlist' on every allowlist and owner
+-- (See Note [B3 BcoV2 HostVm Perf]).
+matchCompiledJsB3 :: AllowlistB3 -> String -> Bool
+matchCompiledJsB3 (AllowlistB3 prefixes exacts) owner
+  | Set.member owner exacts = True
+  | otherwise = any (\pre -> prefixMatchB3 "." pre owner) prefixes
+
+-- | CLR allowlist compiled once: exact assembly names plus raw
+-- prefix globs (See Note [B3 BcoV2 HostVm Perf]).
+compileClrAllowlistB3 :: [String] -> AllowlistB3
+compileClrAllowlistB3 = compileAllowlistB3 id
+
+-- | CLR owner match against a precompiled allowlist; equals
+-- 'matchClrAllowlist' on every allowlist and owner
+-- (See Note [B3 BcoV2 HostVm Perf]).
+matchCompiledClrB3 :: AllowlistB3 -> String -> Bool
+matchCompiledClrB3 (AllowlistB3 prefixes exacts) owner
+  | Set.member asm exacts = True
+  | otherwise = any (`isPrefixOf` full) prefixes
+  where
+    (asm, rest) = splitClrOwner owner
+    full = asm ++ "." ++ rest
+
+-- | Constant-pool index: 1-based positions in an 'IntMap', so every
+-- reference resolves in O(log P) instead of the O(P) 'indexMay'
+-- rescan (See Note [B3 BcoV2 HostVm Perf]).
+poolIndexB3 :: [CpEntry] -> IM.IntMap CpEntry
+poolIndexB3 = IM.fromList . zip [(1 :: Int) ..]
+
+-- | Class view with indexed pool resolution; the view and every
+-- refusal equal 'parseJvmClass' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+parseJvmClassB3 :: ByteString -> Either String JvmClassInfo
+parseJvmClassB3 bs = do
+  magic <- getU32 bs 0
+  if magic /= 0xCAFEBABE
+    then Left "host-vm-ffi: bad .class magic (expected 0xCAFEBABE)"
+    else Right ()
+  cpCount <- getU16 bs 8
+  if cpCount < 1
+    then Left "host-vm-ffi: bad constant_pool_count"
+    else Right ()
+  (pool, afterPool) <- parsePool bs 10 (fromIntegral cpCount - 1)
+  let idx = poolIndexB3 pool
+  thisIdx <- getU16 bs (afterPool + 2)
+  let nameOf i = case IM.lookup (fromIntegral i) idx of
+        Just (CpUtf8 s) -> Right s
+        _ -> Left ("host-vm-ffi: bad constant pool index " ++ show i)
+  thisNameRef <- case IM.lookup (fromIntegral thisIdx) idx of
+    Just (CpClass n) -> Right n
+    _ -> Left "host-vm-ffi: bad this_class"
+  clsName <- nameOf thisNameRef
+  let p1 = afterPool + 4
+  superIdx <- getU16 bs p1
+  _ <- case IM.lookup (fromIntegral superIdx) idx of
+    Just (CpClass _) -> Right ()
+    _ -> Left "host-vm-ffi: bad super_class"
+  ifaceCount <- getU16 bs (p1 + 2)
+  let p2 = p1 + 4 + fromIntegral ifaceCount * 2
+  fieldCount <- getU16 bs p2
+  (fields, p3) <- parseMembersB3 idx bs p2 fieldCount
+  methodCount <- getU16 bs p3
+  (methods, _) <- parseMembersB3 idx bs p3 methodCount
+  let utf8s = [s | CpUtf8 s <- pool]
+  Right JvmClassInfo
+    { jciName = clsName
+    , jciFields = fields
+    , jciMethods = methods
+    , jciPoolUtf8 = utf8s
+    }
+  where
+    parseMembersB3
+      :: IM.IntMap CpEntry -> ByteString -> Int -> Word16
+      -> Either String ([(String, String)], Int)
+    parseMembersB3 idx b off count = go (off + 2) (fromIntegral count) []
+      where
+        go :: Int -> Int -> [(String, String)] -> Either String ([(String, String)], Int)
+        go o 0 acc = Right (reverse acc, o)
+        go o n acc = do
+          _flags <- getU16 b o
+          nameI <- getU16 b (o + 2)
+          descI <- getU16 b (o + 4)
+          attrN <- getU16 b (o + 6)
+          nm <- cpUtf8 nameI
+          dp <- cpUtf8 descI
+          o' <- skipAttrs (o + 8) (fromIntegral attrN)
+          go o' (n - 1) ((nm, dp) : acc)
+        cpUtf8 :: Word16 -> Either String String
+        cpUtf8 i = case IM.lookup (fromIntegral i) idx of
+          Just (CpUtf8 s) -> Right s
+          _ -> Left ("host-vm-ffi: bad member name/descriptor index "
+            ++ show i)
+        skipAttrs :: Int -> Int -> Either String Int
+        skipAttrs o 0 = Right o
+        skipAttrs o k = do
+          _nameI <- getU16 b o
+          len <- getU32 b (o + 2)
+          skipAttrs (o + 6 + fromIntegral len) (k - 1)
+
+-- | Classfile gate with fused 'intercalate' haystacks instead of the
+-- @concatMap (++ "\n")@ rebuild; the view and every refusal equal
+-- 'verifyJvmClassBytes' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+verifyJvmClassBytesB3 :: ByteString -> Either String JvmClassInfo
+verifyJvmClassBytesB3 bs = do
+  ci <- parseJvmClassB3 bs
+  -- Forbidden tokens contain no newlines, so no token can span the
+  -- 'intercalate' separators; the scan matches the legacy haystack.
+  case filter (`isInfixOf` intercalate "\n" (jciPoolUtf8 ci))
+       forbiddenClosureTokens of
+    [] -> Right ()
+    (bad : _) -> Left ("host-vm-ffi: .class constant pool mentions '"
+      ++ bad ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+  let members = map fst (jciFields ci) ++ map fst (jciMethods ci)
+  case filter (`isInfixOf` intercalate "\n" members) forbiddenMemberTokens of
+    [] -> Right ci
+    (bad : _) -> Left ("host-vm-ffi: .class member mentions '" ++ bad
+      ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+
+-- | Wasm-bytes tamper gate with a single materialization of the raw
+-- text; equals 'verifyWasmHostBytes' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+verifyWasmHostBytesB3 :: ByteString -> Either String ()
+verifyWasmHostBytesB3 bs =
+  case filter (`isInfixOf` raw) forbiddenClosureTokens of
+    [] -> Right ()
+    (bad : _) -> Left ("host-vm-ffi: .wasm blob mentions '"
+      ++ bad ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+  where
+    raw = bsToChars bs

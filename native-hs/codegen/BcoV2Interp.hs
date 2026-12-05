@@ -69,6 +69,14 @@ module BcoV2Interp
     -- * Value-shape compatibility and rendering
   , litValue
   , renderValue
+  , parseHex
+    -- * B3 fused scans (See Note [B3 BcoV2 HostVm Perf])
+  , gcRootsB3
+  , heapRefsB3
+  , findFunB3
+  , checkRecRefsB3
+  , memberRefSetB3
+  , parseHexB3
   ) where
 
 import qualified Data.ByteString as B
@@ -86,6 +94,8 @@ import Data.Bits
 import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
+import qualified Data.Set as Set
+import Data.Set (Set)
 import Data.Word (Word16, Word32, Word64)
 import GHC.Float
   ( castDoubleToWord64
@@ -1589,3 +1599,117 @@ closureEntry :: ClosureDesc -> String
 closureEntry desc = case cloEntry desc of
   LocalFun g -> "local#" ++ show g
   ImportFun i -> "import#" ++ show i
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the interpreter-scan side: 'gcRoots'
+-- chains per-frame lists with '(++)' spines; 'heapRefs' materializes
+-- the whole heap value list before folding; entry lookup re-scans
+-- functions linearly per activation; recursive-group publication
+-- tests 'elem' per operand against the member list; and 'parseHex'
+-- folds lazily. The B3 entry points accumulate roots as difference
+-- lists, fold the heap map in one pass, index entry functions in a
+-- strict 'Map', test publication against a strict 'Set', and fold
+-- hex strictly, with outputs and refusals identical to the legacy
+-- paths.
+
+-- | Precise roots with difference-list frame accumulation instead of
+-- '(++)' spines; the list equals 'gcRoots' exactly, element for
+-- element (See Note [B3 BcoV2 HostVm Perf]).
+gcRootsB3 :: Machine -> [RefVal]
+gcRootsB3 m = pickRootsB3 (actR act) (liveRegsAt m (actFun act) (actPC act))
+  ++ framesB3 (mStack m) []
+  where
+    act = mAct m
+    framesB3 = foldr (\fr acc -> (frameRootsB3 m fr ++) . acc) id
+
+-- | Live-bank projection shared by the B3 root scan
+-- (See Note [B3 BcoV2 HostVm Perf]).
+pickRootsB3 :: Map Int RefVal -> [Int] -> [RefVal]
+pickRootsB3 banks live = [v | k <- live, Just v <- [Map.lookup k banks]]
+
+-- | Per-frame roots for the B3 scan; mirrors the legacy case
+-- analysis exactly (See Note [B3 BcoV2 HostVm Perf]).
+frameRootsB3 :: Machine -> Frame -> [RefVal]
+frameRootsB3 m fr = case fr of
+  RetFrame rd -> pickRootsB3 (actR (rdAct rd)) (liveRegsAt m (actFun (rdAct rd)) (rdResume rd))
+  EnterFrame saved _ -> pickRootsB3 (actR saved) (liveRegsAt m (actFun saved) (actPC saved))
+  CatchFrame saved h -> pickRootsB3 (actR saved) (liveRegsAt m (actFun saved) h)
+  ApContFrame args _ -> [v | IR v <- args]
+  OversatApFrame extra _ -> [v | IR v <- extra]
+  UpdateFrame _ _ _ -> []
+  MaskFrame _ -> []
+
+-- | Heap-retained references in one map fold with no intermediate
+-- value list; equals 'heapRefs' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+heapRefsB3 :: Map Addr ThunkState -> [RefVal]
+heapRefsB3 = Map.foldrWithKey (\_ st acc -> stateRefsB3 st ++ acc) []
+  where
+    stateRefsB3 st = case st of
+      Done (IR v) -> [v]
+      Done (IW _) -> []
+      Unevaluated cv -> [v | IR v <- cvR cv]
+      Busy -> []
+      EnteredOnce -> []
+      Failed _ -> []
+
+-- | Entry-function lookup through a strict name index instead of the
+-- linear rescan; the result (including the 'UnknownFunction'
+-- refusal) matches the 'initMachine' search exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+findFunB3 :: (String, String) -> BcoV2Module -> String -> Either InterpError (Int, BcoV2Fun)
+findFunB3 (unit, modul) mdl name =
+  case Map.lookup name nameMap of
+    Nothing -> Left (UnknownFunction unit modul 0)
+    Just found -> Right found
+  where
+    nameMap = Map.fromListWith (\_ old -> old)
+      [(funName f, (fi, f)) | (fi, f) <- zip [0 :: Int ..] (modFuns mdl)]
+
+-- | Function-member destination set of a recursive group, for O(log
+-- N) publication checks (See Note [B3 BcoV2 HostVm Perf]).
+memberRefSetB3 :: RecGroupSite -> Set Int
+memberRefSetB3 grp = Set.fromList
+  [ regKey (regR (clsDst site))
+  | site <- rgMembers grp
+  , cloUpdate (clsDesc site) == Reentrant
+  ]
+
+-- | Recursive-group publication gate against the precomputed member
+-- set: referenced-before-publication members fail closed exactly as
+-- the legacy 'elem' scan refuses them
+-- (See Note [B3 BcoV2 HostVm Perf]).
+checkRecRefsB3 :: Set Int -> [Operand] -> Either InterpError ()
+checkRecRefsB3 funDsts = mapM_ checkOp
+  where
+    checkOp (OpR r)
+      | regKey (regR r) `Set.member` funDsts =
+          Left (ClosureError "recursive group: function member referenced before publication")
+      | otherwise = Right ()
+    checkOp _ = Right ()
+
+-- | Strict hex fold; equal to 'parseHex' on every input with no
+-- lazy-accumulator space leak (See Note [B3 BcoV2 HostVm Perf]).
+parseHexB3 :: String -> Int -> String -> Either InterpError Integer
+parseHexB3 s digits what
+  | null s || length s > digits || any (not . isHexDigit) s =
+      Left (ValueError ("bad " ++ what ++ ": " ++ s))
+  | otherwise = Right (foldl' step 0 s)
+  where
+    step acc c = acc * 16 + toInteger (digitToInt c)

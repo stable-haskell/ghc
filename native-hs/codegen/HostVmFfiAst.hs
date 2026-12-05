@@ -25,13 +25,18 @@ module HostVmFfiAst
   , allowClrFfi
   , allowJsFfi
   , manifestHash
+  , manifestHashB3
   , manifestCapabilities
+  , orderedNubB3
   , hostTypeName
   ) where
 
 import Data.Int (Int32, Int64)
 import Data.List (intercalate, sort)
+import qualified Data.Set as Set
+import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Char8 as BC8
+import qualified Data.ByteString.Lazy as BL
 import MstgCasHasher (hashRaw, hashToHex)
 
 -- | Managed host-VM target.
@@ -215,6 +220,52 @@ manifestHash imps exps = hashToHex (hashRaw (BC8.pack canon))
   where
     canon = intercalate "\n" (sort (map show impSort ++ map show expSort))
       ++ "\n"
+    impSort = map (\d -> (show (hidTarget d), hidHsName d, show d)) imps
+    expSort = map (\d -> (show (hedTarget d), hedHsName d, show d)) exps
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the manifest side: declaration identity
+-- lists are deduplicated with 'nub' (O(N^2)) and the canonical
+-- rendering is concatenated with '(++)'/'intercalate' spines.
+-- 'orderedNubB3' deduplicates in O(N log N) with ascending order
+-- (matching @sort . nub@), and 'manifestHashB3' frames the same
+-- canonical bytes through a single fused 'Builder', so the digest
+-- equals 'manifestHash' exactly.
+
+-- | Sorted de-duplication in O(N log N): equals @sort (nub xs)@
+-- (See Note [B3 BcoV2 HostVm Perf]).
+orderedNubB3 :: Ord a => [a] -> [a]
+orderedNubB3 = Set.toAscList . Set.fromList
+
+-- | Manifest digest through fused 'Builder' framing; equals
+-- 'manifestHash' on every input
+-- (See Note [B3 BcoV2 HostVm Perf]).
+manifestHashB3 :: [HostImportDecl] -> [HostExportDecl] -> String
+manifestHashB3 imps exps = hashToHex (hashRaw canonBs)
+  where
+    rows = sort (map show impSort ++ map show expSort)
+    canonBs = BL.toStrict (BB.toLazyByteString frame)
+    -- 'intercalate' on no rows yields @""@, and the legacy code then
+    -- appends the trailing newline, so the empty rendering is @"\n"@.
+    frame
+      | null rows = BB.charUtf8 '\n'
+      | otherwise = mconcat [BB.stringUtf8 row <> BB.charUtf8 '\n' | row <- rows]
     impSort = map (\d -> (show (hidTarget d), hidHsName d, show d)) imps
     expSort = map (\d -> (show (hedTarget d), hedHsName d, show d)) exps
 

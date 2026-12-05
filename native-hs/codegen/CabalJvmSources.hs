@@ -30,6 +30,8 @@ module CabalJvmSources
   , resolveCabalTarget
   , resolveCabalJvmSources
   , parseCabalJvmSources
+  , parseCabalJvmSourcesB3
+  , mergeFlagsB3
   , evalCabalCondition
   , cabalFileUsesAbi
   , parseCabalFlagDefaults
@@ -38,6 +40,7 @@ module CabalJvmSources
 import Control.Exception (IOException, try)
 import Data.Char (isAlpha, isAlphaNum, isSpace, toLower)
 import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.Map.Strict as Map
 import qualified Data.ByteString as BS
 import System.Directory (doesFileExist)
 import System.Environment (lookupEnv)
@@ -603,3 +606,103 @@ resolveCabalJvmSources cabalFile target = do
     isSuffixOf' suffix str =
       length str >= length suffix
         && map toLower (drop (length str - length suffix) str) == suffix
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the Cabal side: 'parseCabalJvmSources'
+-- threads @reverse entries ++ acc@ (O(A) per field, O(F*A) overall)
+-- and 'resolveCabalJvmSources' merges flags with an 'any' rescan per
+-- default. The B3 entry points accumulate entries as a difference
+-- list and merge flags through a single strict 'Map', with entry
+-- order and refusals identical to the legacy paths.
+
+-- | Merge CLI flags over stanza defaults in one 'Map' pass: CLI
+-- entries win, defaults fill the gaps. Equals the legacy merge,
+-- order included (See Note [B3 BcoV2 HostVm Perf]).
+mergeFlagsB3 :: [(String, Bool)] -> [(String, Bool)] -> [(String, Bool)]
+mergeFlagsB3 cli defaults =
+  cli ++ [(n, b) | (n, b) <- defaults, Map.notMember n cliSet]
+  where
+    cliSet = Map.fromList [(n, ()) | (n, _) <- cli]
+
+-- | Parse the @jvm-sources:@ entries with difference-list
+-- accumulation instead of the @reverse entries ++ acc@ spine;
+-- entries and refusals equal 'parseCabalJvmSources' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+parseCabalJvmSourcesB3 :: CabalTarget -> String -> Either String [String]
+parseCabalJvmSourcesB3 target content = go [] (prepLines content) id
+  where
+    go :: [Frame] -> [CabLine] -> ([String] -> [String]) -> Either String [String]
+    go _ [] acc = Right (acc [])
+    go frames (line : rest) acc
+      | Just cond <- stripKeyword "if" (clText line) = do
+          parsed <- parseCondText (clNum line) cond
+          let frames' = popTo (clIndent line) frames
+              parent = all frActive frames'
+              val = evalCond parsed
+          go (Frame (clIndent line) parent val (parent && val) : frames') rest acc
+      | Just cond <- stripKeyword "elif" (clText line) =
+          goElif (clNum line) (clIndent line) cond frames rest acc
+      | Just cond <- stripElseIf (clText line) =
+          goElif (clNum line) (clIndent line) cond frames rest acc
+      | isElse (clText line) =
+          goElse (clNum line) (clIndent line) frames rest acc
+      | otherwise = do
+          let frames' = popTo (clIndent line) frames
+              active = all frActive frames'
+          case parseField (clText line) of
+            Just (name, val)
+              | map toLower name == "jvm-sources", active ->
+                  let (conts, rest') = spanContinuation (clIndent line) rest
+                  in case splitEntries (unwords (val : conts)) of
+                    Left why -> Left ("cabal file line " ++ show (clNum line) ++ ": " ++ why)
+                    Right entries -> go frames' rest' (acc . (entries ++))
+            _ -> go frames' rest acc
+    goElif ln ind cond frames rest acc = do
+      parsed <- parseCondText ln cond
+      let frames' = popInner ind frames
+      case frames' of
+        (top : below)
+          | frIndent top == ind -> do
+              let val = evalCond parsed
+                  active = frParent top && not (frTaken top) && val
+                  top' = top { frTaken = frTaken top || val, frActive = active }
+              go (top' : below) rest acc
+        _ -> Left ("cabal file line " ++ show ln ++ ": elif without a matching if")
+    goElse ln ind frames rest acc = do
+      let frames' = popInner ind frames
+      case frames' of
+        (top : below)
+          | frIndent top == ind -> do
+              let active = frParent top && not (frTaken top)
+                  top' = top { frTaken = True, frActive = active }
+              go (top' : below) rest acc
+        _ -> Left ("cabal file line " ++ show ln ++ ": else without a matching if")
+    evalCond cond = case evalCabalCondition target cond of
+      Left _ -> False
+      Right b -> b
+    parseCondText ln cond
+      | null (dropWhile isSpace cond) =
+          Left ("cabal file line " ++ show ln ++ ": if without a condition")
+      | otherwise = case parseCond cond of
+          Left why -> Left ("cabal file line " ++ show ln ++ ": " ++ why)
+          Right _ -> Right cond
+    popTo :: Int -> [Frame] -> [Frame]
+    popTo ind = dropWhile (\f -> frIndent f >= ind)
+    popInner :: Int -> [Frame] -> [Frame]
+    popInner ind = dropWhile (\f -> frIndent f > ind)

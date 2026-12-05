@@ -41,6 +41,9 @@ module BcoV2Bundle
   , LinkedSym (..)
   , LinkedBundle (..)
   , linkBundle
+  , linkBundleB3
+  , checkDuplicatesB3
+  , collectExportsB3
   , resolverFor
     -- * Isolated foreign callbacks
   , ForeignAdapter (..)
@@ -59,6 +62,8 @@ import Data.List (sortBy)
 import Data.Ord (comparing)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.Set as Set
 import Data.Word (Word16, Word32, Word64)
 import MstgCasHasher (Hash256, hashRaw, hashToHex)
 
@@ -677,3 +682,102 @@ invokeForeignCheck adapter name argc =
     Just desc
       | length (forArgs desc) == argc -> Right ()
       | otherwise -> Left (ForeignArityMismatch name (length (forArgs desc)) argc)
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the linking side: 'checkDuplicates' scans
+-- the module list with 'elem' per entry (O(M^2)); 'collectExports'
+-- re-scans the accumulator with 'any' per export and indexes
+-- functions with '(!!)' per export (O(E^2 + E*F)); and 'checkClash'
+-- re-scans the export map per foreign name (O(F*E)). The B3 entry
+-- points count modules once in a 'Map', track duplicates in a
+-- strict 'Set', and index functions once per module in an 'IntMap',
+-- so linking is O(N log N) with results (including refusal order)
+-- identical to the legacy paths.
+
+-- | Duplicate-module check via a single occurrence-count pass
+-- instead of the O(M^2) 'elem' rescan: the first module with more
+-- than one occurrence is refused, exactly as 'checkDuplicates'
+-- reports it (See Note [B3 BcoV2 HostVm Perf]).
+checkDuplicatesB3 :: SymbolicBundle -> Either LinkError ()
+checkDuplicatesB3 sb =
+  case [k | k <- keys, Map.findWithDefault 0 k counts > 1] of
+    [] -> Right ()
+    ((u, mo) : _) -> Left (DuplicateModule u mo)
+  where
+    keys = map (\m -> (modUnit m, modModule m)) (sbModules sb)
+    counts = Map.fromListWith (+) [(k, 1 :: Int) | k <- keys]
+
+-- | Export collection with 'Set' duplicate tracking and 'IntMap'
+-- function indexing; the symbol list (including its reversed
+-- accumulation order) and every refusal match 'collectExports'
+-- exactly (See Note [B3 BcoV2 HostVm Perf]).
+collectExportsB3 :: SymbolicBundle -> Either LinkError [(String, String, String, LinkedSym)]
+collectExportsB3 sb = go Set.empty [] (concatMap modExports' (sbModules sb))
+  where
+    funMaps = Map.fromList
+      [ ((modUnit m, modModule m), IM.fromList (zip [0 ..] (modFuns m)))
+      | m <- sbModules sb
+      ]
+    modExports' m = [(modUnit m, modModule m, e) | e <- modExports m]
+    go _ acc [] = Right acc
+    go seen acc ((u, mo, e) : rest) = case Map.lookup (u, mo) funMaps of
+      Nothing -> Left (UnknownExportFun u mo (expName e) (expFun e))
+      Just funIdx ->
+        if Set.member (u, mo, expName e) seen
+          then Left (DuplicateExport u mo (expName e))
+          else case IM.lookup (fromIntegral (expFun e)) funIdx of
+            Nothing -> Left (UnknownExportFun u mo (expName e) (expFun e))
+            Just f ->
+              go (Set.insert (u, mo, expName e) seen)
+                ((u, mo, expName e, LinkedSym u mo (expFun e) (functionAddr u mo f) (funArity f)) : acc)
+                rest
+
+-- | Fused link: identical 'LinkedBundle' (or identical first
+-- refusal) to 'linkBundle' with O(N log N) indexed passes
+-- (See Note [B3 BcoV2 HostVm Perf]).
+linkBundleB3 :: SymbolicBundle -> Either LinkError LinkedBundle
+linkBundleB3 sb = do
+  checkVersion sb
+  checkNonEmpty sb
+  checkDuplicatesB3 sb
+  mapM_ checkModule (sbModules sb)
+  exportList <- collectExportsB3 sb
+  let exportMap = Map.fromList [((u, mo, n), e) | (u, mo, n, e) <- exportList]
+      exportNames = Set.fromList [n | (_, _, n, _) <- exportList]
+  mapM_ (checkImport exportMap) [imp | m <- sbModules sb, imp <- modImports m]
+  foreignTable <- mkForeignAdapter (concatMap moduleForeigns (sbModules sb))
+  mapM_ (checkClashB3 exportNames) (foreignNames foreignTable)
+  let modHashes = Map.fromList
+        [ ((modUnit m, modModule m), moduleAddr m) | m <- sbModules sb ]
+      digest = bundleDigest (Map.toList modHashes)
+  Right LinkedBundle
+    { lbHash = digest
+    , lbSymbols = exportMap
+    , lbModuleHash = modHashes
+    , lbForeign = foreignTable
+    }
+
+-- | Foreign/export clash check against a precomputed name 'Set'
+-- instead of rescanning the export map per foreign name; the
+-- refusal matches 'checkClash' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+checkClashB3 :: Set.Set String -> String -> Either LinkError ()
+checkClashB3 exportNames name
+  | Set.member name exportNames = Left (ForeignClash name)
+  | otherwise = Right ()

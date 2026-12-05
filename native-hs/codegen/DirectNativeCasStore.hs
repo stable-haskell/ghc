@@ -16,11 +16,21 @@ module DirectNativeCasStore
   , compileWithCas
   , hotPatchGotFile
   , sccKeysFor
+  , sccKeyB3
+  , fnNameSetB3
+  , getU64B3
+  , fnAtomsOfB3
+  , atomIndexB3
+  , encodeAtomB3
+  , encodeSccB3
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import CodeAtom (ArchABI (..), CodeAtom (..), RelocFixup (..), RelocKind (..))
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 import MachOWriter (patchGotSlotInMachO)
@@ -334,3 +344,142 @@ hotPatchGotFile path slot vma = do
           return (Right (fromIntegral (t1 - t0) / 1000000000.0))
 
 -- | End of 'DirectNativeCasStore'.
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the CAS side: 'sccKey' tests free-variable
+-- membership with 'elem' per variable against a per-item rebuilt
+-- name list; 'fnAtomsOf' rescans every atom per binding; 'getU64'
+-- folds lazily; and 'encodeAtom'/'encodeScc' rebuild strict chunks
+-- per field. The B3 entry points test membership in a precomputed
+-- strict 'Set', resolve owners through one indexed pass, fold
+-- strictly, and frame atoms with a single fused 'Builder', with
+-- keys, owners, and bytes identical to the legacy paths.
+
+-- | Function-name set of a module for O(log N) membership tests
+-- (See Note [B3 BcoV2 HostVm Perf]).
+fnNameSetB3 :: MstgModule -> Set.Set String
+fnNameSetB3 mm = Set.fromList
+  [miName (binderIdent b) | MBindGroup _ bs <- mstgItems mm, MstgBind b _ <- bs]
+
+-- | SCC key against a precomputed name set; equals 'sccKey' when the
+-- set is 'fnNameSetB3' of the same module
+-- (See Note [B3 BcoV2 HostVm Perf]).
+sccKeyB3 :: ArchABI -> Bool -> String -> MstgModule -> Set.Set String -> MstgItem -> String
+sccKeyB3 arch doOpt entry mm fnNames item =
+  hexLower
+    ( B.concat
+        [ putText "CASABI3"
+        , freezeText (mm {mstgItems = [item]})
+        , putText (entry ++ ":" ++ unwords [miName (binderIdent b) ++ "=" ++ unwords [miName i | i <- freeVarsExpr body, miName i `Set.member` fnNames] | MBindGroup _ bs <- mstgItems mm, MstgBind b (MClosure _ _ _ _ body _ _) <- bs])
+        , B.singleton (archByte arch)
+        , flag
+        ]
+    )
+  where
+    flag = if doOpt then B.singleton 1 else B.singleton 0
+
+-- | Strict little-endian word load; equals 'getU64' on every input
+-- (See Note [B3 BcoV2 HostVm Perf]).
+getU64B3 :: B.ByteString -> Int -> Either String Word64
+getU64B3 bs off
+  | off < 0 || off + 8 > B.length bs = Left "cas: truncated u64"
+  | otherwise = Right (go 0 0)
+  where
+    go acc i
+      | i >= 8 = acc
+      | otherwise =
+          let w = fromIntegral (B.index bs (off + i)) `shiftL` (8 * i) :: Word64
+           in go (acc .|. w) (i + 1)
+
+-- | Atom index: every export name and atom identity mapped once to
+-- its earliest (index, atom), so owner resolution is O(log N) per
+-- binding with exact legacy priority (earliest atom satisfying
+-- either the export or the identity spelling wins)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+atomIndexB3 :: [CodeAtom] -> Map.Map String (Int, CodeAtom)
+atomIndexB3 atoms = Map.fromListWith (\_ old -> old)
+  [(k, (i, a)) | (i, a) <- zip [0 :: Int ..] atoms, k <- atomExports a ++ [atomId a]]
+
+-- | Owner atoms per top-level item with the exact 'fnAtomsOf'
+-- selection order (See Note [B3 BcoV2 HostVm Perf]).
+fnAtomsOfB3 :: MstgModule -> [CodeAtom] -> [Maybe CodeAtom]
+fnAtomsOfB3 mm atoms = map findFn (mstgItems mm)
+  where
+    idx = atomIndexB3 atoms
+    findFn (MBindGroup _ binds) = case [b | MstgBind b _ <- binds] of
+      (b : _) ->
+        let fnKey = "fn." ++ miName (binderIdent b)
+            progKey = "prog." ++ miName (binderIdent b) ++ ".entry"
+         in case (Map.lookup fnKey idx, Map.lookup progKey idx) of
+              (Just (i1, a1), Just (i2, a2)) -> Just (if i1 <= i2 then a1 else a2)
+              (Just (_, a1), Nothing) -> Just a1
+              (Nothing, Just (_, a2)) -> Just a2
+              (Nothing, Nothing) -> Nothing
+      [] -> Nothing
+    findFn (MStringItem _ _) = Nothing
+
+-- | Little-endian word framing for the B3 atom codec
+-- (See Note [B3 BcoV2 HostVm Perf]).
+putU32BB :: Word32 -> BB.Builder
+putU32BB w =
+  BB.word8 (fromIntegral (w .&. 0xFF))
+    <> BB.word8 (fromIntegral ((w `shiftR` 8) .&. 0xFF))
+    <> BB.word8 (fromIntegral ((w `shiftR` 16) .&. 0xFF))
+    <> BB.word8 (fromIntegral ((w `shiftR` 24) .&. 0xFF))
+
+-- | Length-prefixed text framing for the B3 atom codec; equal bytes
+-- to 'putText' (See Note [B3 BcoV2 HostVm Perf]).
+putTextBB :: String -> BB.Builder
+putTextBB s = putU32BB (fromIntegral (B.length bs)) <> BB.byteString bs
+  where
+    bs = B.pack (map (fromIntegral . fromEnum) s)
+
+-- | Atom framing with a single fused 'Builder'; equal bytes to
+-- 'encodeAtom' (See Note [B3 BcoV2 HostVm Perf]).
+encodeAtomB3 :: CodeAtom -> BB.Builder
+encodeAtomB3 a =
+  BB.stringUtf8 "CASATOM1"
+    <> BB.word8 (archByte (atomArch a))
+    <> putU32BB (fromIntegral (atomAlign a))
+    <> putTextBB (atomId a)
+    <> putU32BB (fromIntegral (B.length (atomCode a))) <> BB.byteString (atomCode a)
+    <> putU32BB (fromIntegral (B.length (atomRodata a))) <> BB.byteString (atomRodata a)
+    <> putU32BB (fromIntegral (length (atomRelocs a)))
+    <> mconcat (map encodeRelocB3 (atomRelocs a))
+    <> putU32BB (fromIntegral (length (atomExports a)))
+    <> mconcat (map putTextBB (atomExports a))
+    <> putU32BB (fromIntegral (length (atomImports a)))
+    <> mconcat (map putTextBB (atomImports a))
+    <> putU32BB (fromIntegral (B.length (atomSccHash a))) <> BB.byteString (atomSccHash a)
+  where
+    encodeRelocB3 r =
+      putU32BB (fromIntegral (rfOffset r))
+        <> BB.word8 (relocKindByte (rfKind r))
+        <> putTextBB (rfTarget r)
+        <> putU32BB (fromIntegral (rfAddend r))
+
+-- | SCC body framing with a single fused 'Builder'; equal bytes to
+-- 'encodeScc' (See Note [B3 BcoV2 HostVm Perf]).
+encodeSccB3 :: [CodeAtom] -> B.ByteString
+encodeSccB3 atoms = BL.toStrict (BB.toLazyByteString body)
+  where
+    body =
+      BB.stringUtf8 "CASSCC01"
+        <> putU32BB (fromIntegral (length atoms))
+        <> mconcat (map encodeAtomB3 atoms)

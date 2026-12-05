@@ -61,9 +61,30 @@ module Arm64MstgCodegen
   , fibGotW20Sym
   , fibGotW21Sym
   , lowerFibGot
+    -- * Legacy assembler (exported for B3 agreement pins)
+  , Builder (..)
+  , emptyBuilder
+  , emitW
+  , emitRelocW
+  , newLabel
+  , defLabel
+  , branchLocal
+  , finishBuilder
+    -- * B3 fused builder (See Note [B3 BcoV2 HostVm Perf])
+  , BuilderB3 (..)
+  , emptyBuilderB3
+  , emitWB3
+  , emitRelocWB3
+  , newLabelB3
+  , defLabelB3
+  , branchLocalB3
+  , finishBuilderB3
+  , wordsLEB3
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -1172,3 +1193,109 @@ linuxX86_64ExitAtoms =
   ]
   where
     code = B.pack [0xB8, 0x3C, 0x00, 0x00, 0x00, 0x31, 0xFF, 0x0F, 0x05]
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and this ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the assembler side: 'Builder' threads
+-- @bWords ++ [w]@ (O(N) per emit, O(N^2) per function), recomputes
+-- @length bWords@ per reloc emit, and scans the whole local list per
+-- emitted word at finish. 'BuilderB3' accumulates words and relocs as
+-- difference lists with a strict length counter and indexes locals in
+-- a 'Map' grouped by offset, so every emit is O(1) amortized and
+-- finish resolves each word in O(log L); 'wordsLEB3' frames the
+-- little-endian bytes with a single 'Builder' instead of one 'B.pack'
+-- per word. Outputs (bytes and reloc lists) equal 'finishBuilder'
+-- exactly, including the undefined-label and duplicate-fixup
+-- refusals.
+
+-- | Assembler state with difference-list accumulation and an indexed
+-- local table (See Note [B3 BcoV2 HostVm Perf]).
+data BuilderB3 = BuilderB3
+  { b3Words :: !([Word32] -> [Word32])
+  , b3WordsLen :: !Int
+  , b3Relocs :: !([RelocFixup] -> [RelocFixup])
+  , b3Locals :: !(Map Int [(RelocKind, Int)])
+  , b3Labels :: !(Map Int Int)
+  , b3Next :: !Int
+  }
+
+-- | Empty B3 assembler.
+emptyBuilderB3 :: BuilderB3
+emptyBuilderB3 = BuilderB3 id 0 id Map.empty Map.empty 0
+
+-- | Emit one raw word, O(1) amortized
+-- (See Note [B3 BcoV2 HostVm Perf]).
+emitWB3 :: Word32 -> BuilderB3 -> BuilderB3
+emitWB3 w b = b { b3Words = b3Words b . (w :), b3WordsLen = b3WordsLen b + 1 }
+
+-- | Emit a word with a cross-atom relocation, O(1) amortized: the
+-- offset comes from the strict length counter instead of a 'length'
+-- rescan (See Note [B3 BcoV2 HostVm Perf]).
+emitRelocWB3 :: Word32 -> RelocKind -> String -> Int -> BuilderB3 -> BuilderB3
+emitRelocWB3 w k tgt add b =
+  b { b3Words = b3Words b . (w :)
+    , b3WordsLen = b3WordsLen b + 1
+    , b3Relocs = b3Relocs b . (RelocFixup (4 * b3WordsLen b) k tgt add :)
+    }
+
+-- | Allocate a fresh local label.
+newLabelB3 :: BuilderB3 -> (Int, BuilderB3)
+newLabelB3 b = (b3Next b, b { b3Next = b3Next b + 1 })
+
+-- | Mark the current position as a label.
+defLabelB3 :: Int -> BuilderB3 -> BuilderB3
+defLabelB3 l b = b { b3Labels = Map.insert l (4 * b3WordsLen b) (b3Labels b) }
+
+-- | Emit a placeholder word with an intra-atom branch to a label,
+-- O(1) amortized (See Note [B3 BcoV2 HostVm Perf]).
+branchLocalB3 :: Word32 -> RelocKind -> Int -> BuilderB3 -> BuilderB3
+branchLocalB3 w k l b =
+  b { b3Words = b3Words b . (w :)
+    , b3WordsLen = b3WordsLen b + 1
+    , b3Locals = Map.insertWith (++) (4 * b3WordsLen b) [(k, l)] (b3Locals b)
+    }
+
+-- | Resolve locals and materialize code bytes plus cross-atom relocs.
+-- Byte- and refusal-identical to 'finishBuilder', with O(log L)
+-- indexed local resolution per word instead of the linear scan
+-- (See Note [B3 BcoV2 HostVm Perf]).
+finishBuilderB3 :: BuilderB3 -> Either String (B.ByteString, [RelocFixup])
+finishBuilderB3 b = do
+  patched <- mapM patchLocal (zip [0 ..] (b3Words b []))
+  Right (BL.toStrict (BB.toLazyByteString (wordsLEB3 patched)), b3Relocs b [])
+  where
+    patchLocal (idx, w) =
+      let off = 4 * idx
+       in case Map.lookup off (b3Locals b) of
+            Nothing -> Right w
+            Just [(k, l)] -> do
+              tgt <- maybe (Left "finishBuilder: undefined label") Right (Map.lookup l (b3Labels b))
+              applyCodeReloc (fromIntegral off) k (fromIntegral tgt) w
+            Just _ -> Left "finishBuilder: duplicate local fixup"
+
+-- | Frame words little-endian with a single fused 'Builder' instead
+-- of one strict allocation per word
+-- (See Note [B3 BcoV2 HostVm Perf]).
+wordsLEB3 :: [Word32] -> BB.Builder
+wordsLEB3 = foldr (<>) mempty . map wordLE
+  where
+    wordLE w =
+      BB.word8 (fromIntegral (w .&. 0xFF))
+        <> BB.word8 (fromIntegral ((w `shiftR` 8) .&. 0xFF))
+        <> BB.word8 (fromIntegral ((w `shiftR` 16) .&. 0xFF))
+        <> BB.word8 (fromIntegral ((w `shiftR` 24) .&. 0xFF))

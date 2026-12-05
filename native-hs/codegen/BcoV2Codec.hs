@@ -32,6 +32,12 @@ module BcoV2Codec
   , decodeBcoV2
   , checkSectionExtents
   , sha256BcoV2
+    -- * B3 fused framing (See Note [B3 BcoV2 HostVm Perf])
+  , utf8BuilderB3
+  , utf8B3
+  , putTextB3
+  , featureMaskB3
+  , encodeBcoV2B3
   ) where
 
 import qualified Data.ByteString as BS
@@ -1413,4 +1419,109 @@ getFuncsBody c = do
 -- library ('MstgCasHasher.sha256'). No hand-rolled SHA-256 anywhere.
 sha256BcoV2 :: BcoV2Module -> BS.ByteString
 sha256BcoV2 = sha256 . encodeBcoV2
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the framing side: 'utf8' rebuilds the
+-- string through an intermediate @[Word8]@ list ('concatMap' plus
+-- 'pack', two traversals with per-character allocation);
+-- 'featureMaskFor' walks the function and debug tables five times;
+-- and 'encodeBcoV2' materializes every section to strict bytes, then
+-- re-wraps and re-concatenates them. 'utf8BuilderB3' frames UTF-8 in
+-- a single 'Builder' pass, 'featureMaskB3' classifies the module in
+-- one fused fold, and 'encodeBcoV2B3' derives section extents from
+-- lazy lengths and emits the artifact in a single fused 'Builder',
+-- so no section is ever rebuilt. All three are byte-identical to
+-- the legacy paths.
+
+-- | UTF-8 framing in a single fused 'Builder' pass: identical bytes
+-- to 'utf8' with no intermediate list
+-- (See Note [B3 BcoV2 HostVm Perf]).
+utf8BuilderB3 :: String -> BB.Builder
+utf8BuilderB3 = foldr (<>) mempty . map encB3
+  where
+    encB3 c =
+      let o = fromEnum c
+       in if o < 0x80
+            then BB.word8 (fromIntegral o)
+            else
+              if o < 0x800
+                then
+                  BB.word8 (fromIntegral (0xC0 .|. (o `shiftR` 6)))
+                    <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+                else
+                  if o < 0x10000
+                    then
+                      BB.word8 (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+                    else
+                      BB.word8 (fromIntegral (0xF0 .|. (o `shiftR` 18)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+
+-- | Strict UTF-8 bytes via the fused single-pass framing; equal to
+-- 'utf8' on every input (See Note [B3 BcoV2 HostVm Perf]).
+utf8B3 :: String -> BS.ByteString
+utf8B3 = BL.toStrict . BB.toLazyByteString . utf8BuilderB3
+
+-- | Length-prefixed text via the fused framing; equal to 'putText'
+-- (See Note [B3 BcoV2 HostVm Perf]).
+putTextB3 :: String -> BB.Builder
+putTextB3 s = let bs = utf8B3 s in putU32 (fromIntegral (BS.length bs)) <> BB.byteString bs
+
+-- | Required feature set in one fused fold over functions and debug
+-- entries instead of five full-table traversals; equal to
+-- 'featureMaskFor' on every module
+-- (See Note [B3 BcoV2 HostVm Perf]).
+featureMaskB3 :: BcoV2Module -> Word32
+featureMaskB3 m = foldr addFun hasDebug (modFuns m)
+  where
+    hasDebug = if null (modDebug m) then 0 else featDebug
+    addFun f acc =
+      (if funWidth f == W64 then featWide64 else 0)
+        .|. (if null (funForeignSites f) then 0 else featForeign)
+        .|. (if null (funSwitches f) then 0 else featSwitch)
+        .|. (if null (funRecGroups f) then 0 else featRecGroup)
+        .|. acc
+
+-- | Encode a module to its canonical artifact bytes in a single
+-- fused 'Builder': section extents come from lazy lengths, so no
+-- section is materialized, re-wrapped, or re-scanned. Byte-identical
+-- to 'encodeBcoV2' on every module, valid or not
+-- (See Note [B3 BcoV2 HostVm Perf]).
+encodeBcoV2B3 :: BcoV2Module -> BS.ByteString
+encodeBcoV2B3 m = BL.toStrict (BB.toLazyByteString (header <> mconcat (map snd secs)))
+  where
+    secs = sectionPayloads m
+    lens = map (fromIntegral . BL.length . BB.toLazyByteString . snd) secs :: [Word32]
+    base = 8 + 2 + 2 + 4 + profileLen + 4 + 4 + 4 + 6 * 10
+    profileLen = 2 + 4 + BS.length (utf8B3 (mpName (modProfile m)))
+    offsets = init (scanl (+) base (map fromIntegral lens))
+    header =
+      BB.byteString bcov2Magic
+        <> putU16 bcov2Major
+        <> putU16 bcov2Minor
+        <> putU32 (featureMaskB3 m)
+        <> putProfile (modProfile m)
+        <> putU32 primopAbiVersion
+        <> putU32 rtsAbiVersion
+        <> putU32 (fromIntegral (length secs))
+        <> mconcat [putU16 tag <> putU32 (fromIntegral off) <> putU32 payLen | ((tag, _), off, payLen) <- zip3 secs offsets lens]
 

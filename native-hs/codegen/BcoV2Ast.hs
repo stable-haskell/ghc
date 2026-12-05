@@ -82,9 +82,16 @@ module BcoV2Ast
   , regsUsedFun
   , BcoV2Module (..)
   , validateModule
+    -- * B3 fused census and validation (See Note [B3 BcoV2 HostVm Perf])
+  , regsUsedFunB3
+  , poolRefsFun
+  , siteIdxFun
+  , poolAndSiteIdxFunB3
+  , validateModuleB3
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.IntMap.Strict as IM
 import Data.List (sortBy)
 import Data.Ord (comparing)
 import Data.Word (Word16, Word32, Word64)
@@ -985,3 +992,261 @@ validateSwitch fi n (si, s) = targetErrs
       ["function " ++ show fi ++ " switch target out of range: " ++ show t
       | t <- targets, t < 0 || t >= n
       ]
+
+-- Note [B3 BcoV2 HostVm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCOv2/HostVm slice walks (register census, pool/site indexing,
+-- artifact framing, linking, dataflow verification, interpreter
+-- root/heap scans, class-pool parsing, cabal condition evaluation,
+-- and the ARM64 assembler) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, rebuilt
+-- strict bytes per section, and concatenated subtrees with '(++)':
+-- quadratic in the instruction, site, export, pool-entry, and
+-- declaration counts. The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap' membership replaces the
+-- seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated strict
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 BcoV2 HostVm Perf]).
+--
+-- This module contributes the census side: 'regsUsedFun' traverses
+-- every site list twice (once per bank) and chains the categories
+-- with '(++)' spines; 'poolRefsFun'/'siteIdxFun' re-walk the
+-- instruction stream and every site list; and 'validateModule' pays
+-- O(N) 'length'/'!!'/'drop' indexing per validated entry, quadratic
+-- in code and table size. 'regsUsedFunB3' collects both banks in one
+-- fused pass per site list, 'poolAndSiteIdxFunB3' collects pool and
+-- site indices in a single instruction-stream pass, and
+-- 'validateModuleB3' indexes functions, code lengths, and call sites
+-- once in strict 'IntMap's, so validation is O(N log N) with an
+-- error list identical to 'validateModule', element for element.
+
+-- | Every register index named anywhere in a function, collected
+-- with one fused pass per site list instead of one pass per bank.
+-- The returned multisets (and hence the sorted results) equal
+-- 'regsUsedFun' exactly (See Note [B3 BcoV2 HostVm Perf]).
+regsUsedFunB3 :: BcoV2Fun -> ([Word16], [Word16])
+regsUsedFunB3 f = (sortBy compare (wsDL []), sortBy compare (rsDL []))
+  where
+    (wsCode, rsCode) = regsUsedInstrs (funCode f)
+    wsDL = (wsCode ++) . primW . callW . foreignW . conW . closW . recW . switchW . retW
+    rsDL = (rsCode ++) . primR . callR . foreignR . conR . closR . recR
+    foldSites sites proj = foldr (\s acc -> (proj s ++) . acc) id sites
+    primW = foldSites (funPrimSites f) (\s -> opsW (psIns s) ++ slotsW (psOuts s))
+    primR = foldSites (funPrimSites f) (\s -> opsR (psIns s) ++ slotsR (psOuts s))
+    callW = foldSites (funCallSites f) (\s -> opsW (csArgs s) ++ slotsW (csResults s))
+    callR = foldSites (funCallSites f) (\s -> opsR (csArgs s) ++ slotsR (csResults s) ++ targetR (csTarget s))
+    foreignW = foldSites (funForeignSites f) (\s -> opsW (fsArgs s) ++ slotsW (fsResults s))
+    foreignR = foldSites (funForeignSites f) (\s -> opsR (fsArgs s) ++ slotsR (fsResults s))
+    conW = foldSites (funConSites f) (\s -> opsW (csConArgs s))
+    conR = foldSites (funConSites f) (\s -> regR (csDst s) : opsR (csConArgs s))
+    closW = foldSites (funClosureSites f) (\s -> opsW (clsEnvArgs s))
+    closR = foldSites (funClosureSites f) (\s -> regR (clsDst s) : opsR (clsEnvArgs s))
+    recW = foldSites (funRecGroups f) (\g -> foldr ((++) . closWOne) [] (rgMembers g))
+    recR = foldSites (funRecGroups f) (\g -> foldr ((++) . closROne) [] (rgMembers g))
+    closWOne s = opsW (clsEnvArgs s)
+    closROne s = regR (clsDst s) : opsR (clsEnvArgs s)
+    switchW = (map (regW . swScrut) (funSwitches f) ++)
+    retW = foldSites (funReturns f) (\s -> opsW (retArgs s))
+    targetR (KnownTarget _) = []
+    targetR (UnknownTarget r) = [regR r]
+
+-- | Every constant-pool index and every site-table index named
+-- anywhere in a function, collected in a single pass each. The pair
+-- equals @(poolRefsFun f, siteIdxFun f)@ exactly, order included
+-- (See Note [B3 BcoV2 HostVm Perf]).
+poolAndSiteIdxFunB3 :: BcoV2Fun -> ([Word32], [Word32])
+poolAndSiteIdxFunB3 f = (poolsW ++ poolsR ++ sitePools, siteIdx)
+  where
+    (poolsW, poolsR, siteIdx) = foldr addInstr ([], [], []) (funCode f)
+    addInstr i (pw, pr, si) = case i of
+      ConstW _ p -> (p : pw, pr, si)
+      ConstR _ p -> (pw, p : pr, si)
+      AllocCon s -> (pw, pr, s : si)
+      AllocFun s -> (pw, pr, s : si)
+      AllocThunk s -> (pw, pr, s : si)
+      AllocRecGroup s -> (pw, pr, s : si)
+      Prim s -> (pw, pr, s : si)
+      Switch s -> (pw, pr, s : si)
+      CallKnown s -> (pw, pr, s : si)
+      Apply s -> (pw, pr, s : si)
+      TailCallKnown s -> (pw, pr, s : si)
+      TailApply s -> (pw, pr, s : si)
+      Return s -> (pw, pr, s : si)
+      ForeignCall s -> (pw, pr, s : si)
+      _ -> (pw, pr, si)
+    sitePools = foldSites (funPrimSites f) (siteOps psIns)
+      . foldSites (funCallSites f) (siteOps csArgs)
+      . foldSites (funForeignSites f) (siteOps fsArgs)
+      . foldSites (funConSites f) (siteOps csConArgs)
+      . foldSites (funClosureSites f) (siteOps clsEnvArgs)
+      . foldSites (concatMap rgMembers (funRecGroups f)) (siteOps clsEnvArgs)
+      . foldSites (funReturns f) (siteOps retArgs) $ []
+    foldSites sites proj = foldr (\s acc -> (proj s ++) . acc) id sites
+    siteOps proj s = [p | OpPool p <- proj s]
+
+-- | Structural validation with identical errors to 'validateModule':
+-- functions, code lengths, and call sites are indexed once in
+-- strict 'IntMap's instead of paying O(N) '(!!)'/'length'/'drop'
+-- per entry (See Note [B3 BcoV2 HostVm Perf]).
+validateModuleB3 :: BcoV2Module -> [String]
+validateModuleB3 m = concat
+  [ checkProfile
+  , concatMap (validateFunB3 nConsts nImports funMap codeLens callMaps) (zip [0 :: Int ..] (modFuns m))
+  , concatMap checkExport (modExports m)
+  , concatMap (checkDebugB3 funMap codeLens) (modDebug m)
+  , concatMap (checkLiveB3 funMap codeLens) (modLive m)
+  ]
+  where
+    nConsts = length (poolEntries (modConsts m))
+    nImports = length (modImports m)
+    funMap = IM.fromList (zip [0 ..] (modFuns m))
+    codeLens = IM.map (length . funCode) funMap
+    callMaps =
+      IM.map (IM.fromList . zip [0 ..] . funCallSites) funMap
+    checkProfile
+      | mpWordBits (modProfile m) `elem` [32, 64] = []
+      | otherwise = ["module: machine profile word bits must be 32 or 64"]
+    checkExport e
+      | fromIntegral (expFun e) < IM.size funMap = []
+      | otherwise = ["export " ++ expName e ++ ": function index out of range"]
+    checkDebugB3 fMap clens (fi, entries) =
+      case IM.lookup (fromIntegral fi) fMap of
+        Nothing -> ["debug: function index out of range: " ++ show fi]
+        Just _ ->
+          let n = codeLensOf clens fi
+           in [ "debug: PC out of range in function " ++ show fi ++ ": " ++ show pc
+              | (pc, _) <- entries
+              , pc < 0 || pc >= n
+              ]
+    checkLiveB3 fMap clens (fi, lm) =
+      case IM.lookup (fromIntegral fi) fMap of
+        Nothing -> ["liveness: function index out of range: " ++ show fi]
+        Just _ ->
+          [ "liveness: PC out of range in function " ++ show fi ++ ": " ++ show pc
+          | (pc, _) <- liveEntries lm
+          , pc < 0 || pc >= codeLensOf clens fi
+          ]
+    codeLensOf clens fi =
+      case IM.lookup (fromIntegral fi) clens of
+        Just n -> n
+        Nothing -> 0
+
+-- | One function validated against precomputed indexes; error order
+-- matches 'validateFun' element for element
+-- (See Note [B3 BcoV2 HostVm Perf]).
+validateFunB3
+  :: Int -> Int
+  -> IM.IntMap BcoV2Fun -> IM.IntMap Int -> IM.IntMap (IM.IntMap CallSite)
+  -> (Int, BcoV2Fun) -> [String]
+validateFunB3 nConsts nImports _ funLens callMaps (fi, f) = concat
+  [ arityErrs "function" (funArity f)
+  , widthErrs
+  , capsErrs
+  , concatMap (validateInstrB3 fi f nConsts codeLen callMap) (zip [0 ..] (funCode f))
+  , concatMap (validateCallSite fi nFuns nImports) (zip [0 :: Int ..] (funCallSites f))
+  , concatMap (validatePrimSite fi) (zip [0 :: Int ..] (funPrimSites f))
+  , concatMap (validateConSite fi nConsts) (zip [0 :: Int ..] (funConSites f))
+  , concatMap (validateClosureSite fi) (zip [0 :: Int ..] (funClosureSites f))
+  , concatMap (validateRecGroup fi) (zip [0 ..] (funRecGroups f))
+  , concatMap (validateSwitch fi codeLen) (zip [0 :: Int ..] (funSwitches f))
+  ]
+  where
+    tag = "function " ++ show fi ++ " (" ++ funName f ++ ")"
+    nFuns = IM.size funLens
+    codeLen = case IM.lookup fi funLens of
+      Just n -> n
+      Nothing -> length (funCode f)
+    callMap = case IM.lookup fi callMaps of
+      Just cm -> cm
+      Nothing -> IM.empty
+    (ws, rs) = regsUsedFunB3 f
+    (pools, sites) = poolAndSiteIdxFunB3 f
+    limit = maxRegsFor (funWidth f)
+    widthErrs =
+      [ tag ++ ": scalar register out of range for width: " ++ show w
+      | w <- ws, fromIntegral w >= limit
+      ]
+      ++ [ tag ++ ": reference register out of range for width: " ++ show r
+           | r <- rs, fromIntegral r >= limit
+           ]
+    arityErrs what a
+      | appArity a < 0 || scalarPayloadCount a < 0 || refPayloadCount a < 0 =
+          [tag ++ ": " ++ what ++ " has negative arity count"]
+      | scalarPayloadCount a + refPayloadCount a > appArity a =
+          [tag ++ ": " ++ what ++ " payload exceeds application arity"]
+      | otherwise = []
+    capsErrs
+      | funWidth f == W64 = []
+      | otherwise =
+          [ tag ++ ": constant-pool index exceeds 16-bit range: " ++ show p
+          | p <- pools, p >= 65536
+          ]
+          ++ [ tag ++ ": site index exceeds 24-bit range: " ++ show s
+               | s <- sites, s >= 2 ^ (24 :: Int)
+               ]
+
+-- | One instruction validated against a precomputed code length and
+-- call-site index; errors match 'validateInstr' exactly
+-- (See Note [B3 BcoV2 HostVm Perf]).
+validateInstrB3
+  :: Int -> BcoV2Fun -> Int -> Int -> IM.IntMap CallSite
+  -> (Int, Instr) -> [String]
+validateInstrB3 fi f nConsts n callMap (pc, i) = case i of
+  Jmp d -> checkDisp "Jmp" d
+  BrCond _ _ d -> checkDisp "BrCond" d
+  Prim s -> checkIdx "prim site" s (length (funPrimSites f))
+  CallKnown s -> checkCallIdx "CallKnown" s
+  Apply s -> checkCallIdx "Apply" s
+  TailCallKnown s -> checkCallIdx "TailCallKnown" s
+  TailApply s -> checkCallIdx "TailApply" s
+  ForeignCall s -> checkIdx "foreign site" s (length (funForeignSites f))
+  AllocCon s -> checkIdx "constructor site" s (length (funConSites f))
+  AllocFun s -> checkIdx "closure site" s (length (funClosureSites f))
+  AllocThunk s -> checkIdx "closure site" s (length (funClosureSites f))
+  AllocRecGroup s -> checkIdx "recursive group" s (length (funRecGroups f))
+  Switch s -> checkIdx "switch site" s (length (funSwitches f))
+  Return s -> checkIdx "return site" s (length (funReturns f))
+  ConstW _ c -> checkIdx "constant" c nConsts
+  ConstR _ c -> checkIdx "constant" c nConsts
+  LoadEnvW _ e -> checkEnv e (length (envScalars (funEnv f)))
+  LoadEnvR _ e -> checkEnv e (length (envRefs (funEnv f)))
+  LoadFieldW _ _ fld -> checkField fld
+  LoadFieldR _ _ fld -> checkField fld
+  _ -> []
+  where
+    tag = "function " ++ show fi ++ " pc " ++ show pc
+    checkDisp what d
+      | pc + 1 + d < 0 || pc + 1 + d >= n =
+          [tag ++ ": " ++ what ++ " target out of range"]
+      | what == "BrCond" && funWidth f == W32 && (d < -32768 || d > 32767) =
+          [tag ++ ": BrCond displacement exceeds 16-bit range"]
+      | what == "BrCond" && (d < -(2 ^ (31 :: Int)) || d > 2 ^ (31 :: Int) - 1) =
+          [tag ++ ": BrCond displacement exceeds 32-bit range"]
+      | what == "Jmp" && funWidth f == W32 && (d < -(2 ^ (23 :: Int)) || d > 2 ^ (23 :: Int) - 1) =
+          [tag ++ ": Jmp displacement exceeds 24-bit range"]
+      | what == "Jmp" && (d < -(2 ^ (47 :: Int)) || d > 2 ^ (47 :: Int) - 1) =
+          [tag ++ ": Jmp displacement exceeds 48-bit range"]
+      | otherwise = []
+    checkIdx :: String -> Word32 -> Int -> [String]
+    checkIdx what s lim
+      | fromIntegral s < lim = []
+      | otherwise = [tag ++ ": " ++ what ++ " index out of range: " ++ show s]
+    checkEnv e lim
+      | fromIntegral e < lim = []
+      | otherwise = [tag ++ ": environment index out of range: " ++ show e]
+    checkField fld
+      | funWidth f == W32 && (fromIntegral fld :: Int) >= 256 =
+          [tag ++ ": field index exceeds 8-bit range: " ++ show fld]
+      | (fromIntegral fld :: Int) >= 65536 =
+          [tag ++ ": field index exceeds 16-bit range: " ++ show fld]
+      | otherwise = []
+    checkCallIdx what s = case IM.lookup (fromIntegral s) callMap of
+      Nothing -> [tag ++ ": call site index out of range: " ++ show s]
+      Just site -> case (what, csTarget site) of
+        ("Apply", UnknownTarget _) -> []
+        ("TailApply", UnknownTarget _) -> []
+        ("CallKnown", KnownTarget _) -> []
+        ("TailCallKnown", KnownTarget _) -> []
+        _ -> [tag ++ ": " ++ what ++ " targets incompatible call site " ++ show s]
