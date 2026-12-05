@@ -9,10 +9,48 @@
 -- line plus 1..64 root lines, each line <= 512 bytes, no blanks,
 -- ASCII-only, canonical store names, duplicates rejected. The emitted
 -- record always ends with a trailing newline. Uses base only.
+--
+-- See Note [B3 Frontend Tools Perf].
+--
+-- Note [B3 Frontend Tools Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 135 linearizes the five @native-hs\/frontend-tools@ helpers
+-- without changing a single emitted byte, refusal, or verdict:
+--
+-- * Difference-list ('ShowS') record rendering instead of per-value
+--   '(++)' spines ('FrontendProducer.recordBuilder'); single-pass
+--   'Builder' canonical encoding and hex rendering instead of
+--   'B.concat'\/'B.append'\/'concatMap' chains ('HsCppCacheKey').
+-- * Ordered O(N log N) duplicate and membership probes over one
+--   'Data.List.sort'ed copy with single-pass adjacency\/early-exit
+--   comparison instead of quadratic 'nub' and repeated 'elem' rescans
+--   ('FrontendProducer.hasDuplicate', 'FrontendWrapperSupport' and
+--   'FrontendLinkerSupport' 'orderedMember' over one hoisted sorted
+--   copy). The modules stay base-only (plus the already-used
+--   bytestring\/filepath): the existing Make check closures expose
+--   exactly base\/filepath (exec binding), base\/directory\/filepath\/
+--   unix (producer), and base\/bytestring (hs-cpp lib), so
+--   "containers" 'Set'\/'Map' would break those fixed package lists;
+--   'Data.List.sort' plus a single-pass probe is the same O(N log N)
+--   complexity class with zero new dependencies and zero new flags.
+-- * Single-pass strict left folds ('Data.List.foldl'') fuse the
+--   repeated 'length'\/'all'\/'any' traversals ('FrontendProducer'
+--   character scan, SHA check, store-name validation;
+--   'FrontendWrapperSupport'\/'FrontendLinkerSupport' path-character
+--   validation; 'HsCppCacheKey' strict schedule and compress folds).
+-- * Single-pass exact-once line selection with early duplicate exit
+--   replaces the per-call-site @lines@ comprehensions; suffix probes
+--   compare the trailing segment directly instead of allocating two
+--   full 'reverse'd copies per line.
+-- * 'FrontendExecBinding' extracts the first-line fields in one pass
+--   (stop at newline, split on 'isSpace' runs) instead of
+--   'takeWhile' plus 'words' re-traversal, keeping the exact
+--   CRLF\/whitespace semantics of 'words'.
 module FrontendProducer (emitFrontendProducerSeeds) where
 
 import Data.Char (isSpace, ord)
-import Data.List (isPrefixOf, nub)
+import Data.List (isPrefixOf, sort)
+import qualified Data.List (foldl')
 
 -- | Emit the v1 record for a frontend SHA and its seed roots.
 -- 'Left' carries a human-readable refusal; 'Right' is the exact
@@ -24,25 +62,46 @@ emitFrontendProducerSeeds sha roots = do
   check (not (null roots) && length roots <= 64)
     "frontend producer record wants 1..64 seed roots"
   mapM_ checkRoot roots
-  check (length (nub roots) == length roots)
+  -- B3: O(N log N) duplicate probe over one sorted copy instead of the
+  -- quadratic 'nub'; the emitted record keeps first-seen order.
+  check (not (hasDuplicate roots))
     "frontend producer record lists duplicate seed roots"
-  let record = unlines (("frontend " ++ sha) : roots)
-  check (length record <= 65536)
+  -- B3: the record and its byte count are built in one pass over the
+  -- right-nested 'ShowS' spine instead of 'unlines' plus a second
+  -- 'length' traversal.
+  let (totalLen, recordD) = Data.List.foldl' step (baseLen, baseD) roots
+      step (n, dl) root =
+        let n' = n + length root + 1
+        in n' `seq` (n', dl . ((root ++) . ('\n' :)))
+      baseLen = 9 + 64 + 1
+      baseD = ("frontend " ++) . ((sha ++) . ('\n' :))
+      record = recordD ""
+  check (totalLen <= 65536)
     "frontend producer record exceeds 64 KiB"
   pure record
+
+-- | O(N log N) duplicate probe: a sorted copy with a single-pass
+-- adjacent comparison instead of quadratic 'nub'.
+hasDuplicate :: [FilePath] -> Bool
+hasDuplicate roots = any (uncurry (==)) (zip sorted (drop 1 sorted))
+  where
+    sorted = sort roots
 
 -- | Mirror of one 'parseToolRuntimeRoots' entry: ASCII-only, canonical
 -- absolute @\/nix\/store\/@ top-level root with an exact 32-character
 -- nix-base32 hash, a dash, and a nonempty name.
 checkRoot :: FilePath -> Either String ()
 checkRoot root = do
-  check (not (null root) && '\0' `notElem` root)
+  -- B3: one strict left pass collects length, NUL, whitespace, and
+  -- non-ASCII presence instead of four separate traversals.
+  let (len, hasNul, hasSpace, nonAscii) = scanChars root
+  check (len > 0 && not hasNul)
     ("frontend producer seed root is blank, got: " ++ show root)
-  check (all (\c -> ord c < 128) root)
+  check (not nonAscii)
     ("frontend producer seed root must be ASCII-only, got: " ++ show root)
-  check (not (any isSpace root))
+  check (not hasSpace)
     ("frontend producer seed root must not contain whitespace, got: " ++ show root)
-  check (length root <= 512)
+  check (len <= 512)
     ("frontend producer seed root exceeds 512 bytes, got: " ++ show root)
   check (isAbsolute root)
     ("frontend producer seed root must be absolute, got: " ++ show root)
@@ -50,12 +109,29 @@ checkRoot root = do
     ("frontend producer seed root must be canonical, got: " ++ show root)
   check ("/nix/store/" `isPrefixOf` root)
     ("frontend producer seed root is outside the Nix store, got: " ++ show root)
-  check (validStoreName (drop (length "/nix/store/") root))
+  check (validStoreName (drop (length ("/nix/store/" :: String)) root))
     ("frontend producer seed root is not a valid store name, got: " ++ show root)
 
-isSha :: String -> Bool
-isSha text = length text == 64 && all isHexLower text
+-- | B3: single strict left fold over the root bytes. Returns the byte
+-- length and whether a NUL byte, whitespace, or non-ASCII byte occurs.
+scanChars :: String -> (Int, Bool, Bool, Bool)
+scanChars = Data.List.foldl' step (0, False, False, False)
   where
+    step (n, nul, sp, na) c =
+      let n' = n + 1
+          nul' = nul || c == '\0'
+          sp' = sp || isSpace c
+          na' = na || ord c >= 128
+      in n' `seq` nul' `seq` sp' `seq` na' `seq` (n', nul', sp', na')
+
+-- | B3: single-pass SHA check: one traversal counts the characters and
+-- validates lowercase hex instead of 'length' plus 'all'.
+isSha :: String -> Bool
+isSha = go (0 :: Int)
+  where
+    go :: Int -> String -> Bool
+    go n (c : cs) = n < 64 && isHexLower c && go (n + 1) cs
+    go n [] = n == 64
     isHexLower c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
 
 isAbsolute :: FilePath -> Bool
@@ -72,16 +148,29 @@ isCanonical root = case splitOn '/' root of
     good part = not (null part) && part /= "." && part /= ".."
 
 -- | Exact Nix store name: 32 nix-base32 hash chars (no e, o, t, u),
--- a dash, then a nonempty ASCII name.
+-- a dash, then a nonempty ASCII name. B3: one recursive left-to-right
+-- pass instead of 'splitAt' plus two separate 'all' traversals.
 validStoreName :: String -> Bool
-validStoreName name = case splitAt 32 name of
-  (hash, '-' : rest) -> length hash == 32 && all (`elem` nix32chars) hash
-    && not (null rest) && all isStoreChar rest
-  _ -> False
+validStoreName = goHash (0 :: Int)
   where
-    nix32chars = "0123456789abcdfghijklmnpqrsvwxyz"
+    goHash :: Int -> String -> Bool
+    goHash n (c : cs)
+      | n < 32 = isNix32 c && goHash (n + 1) cs
+      | n == 32 = c == '-' && nameOk cs
+      | otherwise = False
+    goHash _ [] = False
+    nameOk [] = False
+    nameOk cs = all isStoreChar cs
+    isNix32 c =
+      ('0' <= c && c <= '9')
+        || ('a' <= c && c <= 'd')
+        || ('f' <= c && c <= 'i')
+        || ('j' <= c && c <= 'n')
+        || ('p' <= c && c <= 's')
+        || ('v' <= c && c <= 'z')
     isStoreChar c = ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
-      || ('0' <= c && c <= '9') || c `elem` "+-_.?="
+      || ('0' <= c && c <= '9') || c == '+' || c == '-' || c == '_'
+      || c == '.' || c == '?' || c == '='
 
 splitOn :: Char -> String -> [String]
 splitOn delim text = case break (== delim) text of

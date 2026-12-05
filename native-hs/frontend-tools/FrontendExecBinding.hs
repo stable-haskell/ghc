@@ -24,6 +24,8 @@
 -- only. Which store roots are trusted stays an installer/discovery
 -- obligation (producer seeds, digest binding); nothing here invents
 -- a tool, consults ambient PATH, or guesses a layout.
+--
+-- See Note [B3 Frontend Tools Perf] in FrontendProducer.
 module FrontendExecBinding
   ( assemblerName
   , linkerMergeName
@@ -32,7 +34,8 @@ module FrontendExecBinding
   , chainStep
   ) where
 
-import System.FilePath (isAbsolute, takeFileName)
+import Data.Char (isSpace)
+import System.FilePath (takeFileName)
 
 -- | Declared GHC assembler driver spawned by the accepted frontend
 -- through @--make -no-link@ codegen. The repo build tree already
@@ -76,14 +79,41 @@ data ChainStep
 -- carriage is stripped by word-splitting; an empty, relative, or
 -- payload-less line refuses. Only the first line is ever consulted,
 -- so later content cannot widen the grant.
+--
+-- B3: the first-line fields are extracted in one left-to-right pass
+-- (stop at newline, split on 'isSpace' runs) instead of 'takeWhile'
+-- plus 'words' re-traversal. 'isSpace' treats @\\r@ as a separator
+-- exactly like 'words', so the CRLF semantics are unchanged.
 chainStep :: String -> Either String ChainStep
 chainStep bytes
-  | take 2 bytes /= "#!" = Right ChainBinary
-  | otherwise = case words (takeWhile (/= '\n') (drop 2 bytes)) of
+  | not (isBang bytes) = Right ChainBinary
+  | otherwise = case firstLineFields (drop 2 bytes) of
       [] -> Left "empty shebang line"
       (interp : rest)
         | takeFileName interp == "env" -> case rest of
             [] -> Left "env shebang without payload"
             (payload : _) -> Right (ChainEnvPayload payload)
         | isAbsolute interp -> Right (ChainNext interp)
-        | otherwise -> Left ("non-absolute script interpreter: " ++ interp)
+        | otherwise -> Left ((showString "non-absolute script interpreter: " . showString interp) "")
+  where
+    isBang ('#' : '!' : _) = True
+    isBang _ = False
+    isAbsolute ('/' : _) = True
+    isAbsolute _ = False
+
+-- | B3: single-pass first-line field splitter. Consumes characters
+-- until the newline (or end of input); fields are maximal non-'isSpace'
+-- runs, so separators -- including @\\r@ -- never leak into a field.
+firstLineFields :: String -> [String]
+firstLineFields = splitFields
+  where
+    splitFields [] = []
+    splitFields ('\n' : _) = []
+    splitFields (c : cs)
+      | isSpace c = splitFields cs
+      | otherwise = let (field, rest) = spanField cs in (c : field) : splitFields rest
+    spanField [] = ([], [])
+    spanField s@(c : cs)
+      | c == '\n' = ([], s)
+      | isSpace c = ([], cs)
+      | otherwise = let (field, rest) = spanField cs in (c : field, rest)

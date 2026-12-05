@@ -28,13 +28,16 @@
 -- The caller owns bounded reads, immutable-store provenance, executable and
 -- symlink checks, interpreter traversal and policy staging. Every invocation
 -- AND resolved executable must remain in the recorded runtime read roots.
+--
+-- See Note [B3 Frontend Tools Perf] in FrontendProducer.
 module FrontendLinkerSupport
   ( linkerSupportFiles
   , linkerSupportExecutables
   ) where
 
-import Data.Char (isAlphaNum, isAscii)
-import Data.List (stripPrefix)
+import Data.Char (isAscii, isAlphaNum)
+import Data.List (isPrefixOf, sort, stripPrefix)
+import qualified Data.List (foldl')
 import FrontendWrapperSupport (maxWrapperBytes, supportPathBound)
 import System.FilePath ((</>), normalise, splitDirectories, takeDirectory)
 
@@ -43,15 +46,41 @@ storeRoot path = case splitDirectories path of
   "/" : "nix" : "store" : name : rest
     | normalise path == path
     , not (null rest)
-    , all (\p -> not (null p) && p /= "." && p /= "..") rest
-    , all (\c -> isAscii c && (isAlphaNum c || c `elem` "/+-_.?=")) path
+    , all goodComp rest
+    -- B3: the ASCII\/allowed-character scan is one early-exit pass
+    -- instead of two separate 'all' traversals; the hash spelling uses
+    -- range checks instead of a per-character 'elem' probe.
+    , validPathChars path
     , let (hash, tailName) = splitAt 32 name
     , length hash == 32
-    , all (`elem` "0123456789abcdfghijklmnpqrsvwxyz") hash
+    , all isNix32 hash
     , '-' : nonempty <- tailName
     , not (null nonempty)
     -> Just ("/nix/store" </> name)
   _ -> Nothing
+  where
+    goodComp p = not (null p) && p /= "." && p /= ".."
+
+-- | B3: single early-exit left-to-right pass over the path bytes.
+validPathChars :: String -> Bool
+validPathChars [] = True
+validPathChars (c : cs) =
+  (isAscii c && (isAlphaNum c || isStorePathChar c)) && validPathChars cs
+  where
+    isStorePathChar d =
+      d == '/' || d == '+' || d == '-' || d == '_' || d == '.'
+        || d == '?' || d == '='
+
+-- | B3: nix-base32 without @e@, @o@, @t@, @u@ as range checks: one
+-- comparison chain per character instead of an 'elem' rescan.
+isNix32 :: Char -> Bool
+isNix32 c =
+  ('0' <= c && c <= '9')
+    || ('a' <= c && c <= 'd')
+    || ('f' <= c && c <= 'i')
+    || ('j' <= c && c <= 'n')
+    || ('p' <= c && c <= 's')
+    || ('v' <= c && c <= 'z')
 
 -- | Support metadata for the pinned ld wrapper: the wrapper must be
 -- @bin/ld@ in a recorded immutable runtime root. Returns the wrapper
@@ -60,34 +89,78 @@ storeRoot path = case splitDirectories path of
 -- real linker needs no separate metadata record: the response-link and
 -- fallback call sites must name the same @bin/ld@ path instead.
 linkerSupportFiles :: [FilePath] -> FilePath -> Either String (FilePath, FilePath)
-linkerSupportFiles roots wrapper = case [root | root <- roots, wrapper == root </> "bin/ld"] of
-  [root]
-    | supportPathBound roots wrapper ->
+linkerSupportFiles roots wrapper = case storeRoot wrapper of
+  Just root
+    -- B3: one strict counting pass over the roots replaces the guard
+    -- comprehension; the exact singleton verdict is preserved
+    -- (duplicate recorded roots still refuse, as before).
+    | wrapper == root </> "bin/ld"
+    , rootMatches root roots == 1
+    , supportPathBound roots wrapper ->
         Right (wrapper, root </> "nix-support/utils.bash")
   _ -> Left "ld wrapper is not bin/ld in a recorded immutable runtime root"
 
+-- | B3: single strict left pass counting recorded roots equal to the
+-- candidate instead of building the full match list.
+rootMatches :: FilePath -> [FilePath] -> Int
+rootMatches root = Data.List.foldl' step 0
+  where
+    step n candidate
+      | candidate == root = n + 1
+      | otherwise = n
+
+-- | B3: suffix probe without the double-'reverse' allocation: compare
+-- the trailing segment in one pass and keep the shared prefix.
 stripSuffix :: String -> String -> Maybe String
-stripSuffix suffix value = reverse <$> stripPrefix (reverse suffix) (reverse value)
+stripSuffix suffix value =
+  let lv = length value
+      ls = length suffix
+  in if ls > lv
+      then Nothing
+      else case stripPrefix suffix (drop (lv - ls) value) of
+        Just _ -> Just (take (lv - ls) value)
+        Nothing -> Nothing
+
+-- | B3: single-pass exact-once line selection with early duplicate
+-- exit: at most the first hit is retained and the scan stops as soon
+-- as a second hit appears, instead of building the full match list.
+-- Verdicts are identical (exactly one hit succeeds).
+selectOnce :: String -> (String -> Maybe String) -> String -> Either String String
+selectOnce what pick text = finish (go (0 :: Int) Nothing (lines text))
+  where
+    finish :: (Int, Maybe String) -> Either String String
+    finish (1, Just hit) = Right hit
+    finish _ = Left what
+    go :: Int -> Maybe String -> [String] -> (Int, Maybe String)
+    go n found _
+      | n > 1 = (n, found)
+    go n found [] = (n, found)
+    go n found (line : rest) = case pick (dropWhile (== ' ') line) of
+      Just hit -> case found of
+        Just _ -> go (n + 1) found rest
+        Nothing ->
+          let n' = n + 1
+          in n' `seq` go n' (Just hit) rest
+      Nothing -> go n found rest
 
 -- Indentation is insignificant; all other bytes at a selected call site are
 -- exact. Duplicate sites refuse instead of choosing one arbitrarily.
 literal :: String -> String -> String -> String -> Either String FilePath
-literal label prefix suffix text =
-  case [rest | line <- lines text,
-               Just rest <- [stripPrefix prefix (dropWhile (== ' ') line)]] of
-    [rest] -> case stripSuffix suffix rest of
-      Just path -> Right path
-      Nothing -> Left (label ++ " call has an unsupported shape")
-    _ -> Left (label ++ " call must appear exactly once")
+literal label prefix suffix text = do
+  rest <- selectOnce (label ++ " call must appear exactly once") (stripPrefix prefix) text
+  case stripSuffix suffix rest of
+    Just path -> Right path
+    Nothing -> Left (label ++ " call has an unsupported shape")
 
 linkerCall :: String -> Either String FilePath
-linkerCall text = case
-  [path | line <- lines text,
-          let trimmed = dropWhile (== ' ') line,
-          Just path <- [stripSuffix " \"@$responseFile\"" trimmed],
-          take 11 path == "/nix/store/"] of
-  [path] -> Right path
-  _ -> Left "underlying linker response-file call must appear exactly once"
+linkerCall text = selectOnce
+  "underlying linker response-file call must appear exactly once"
+  pick
+  text
+  where
+    pick trimmed = case stripSuffix " \"@$responseFile\"" trimmed of
+      Just path | "/nix/store/" `isPrefixOf` path -> Just path
+      _ -> Nothing
 
 -- | The direct fallback is a bare invocation (no @exec@ prefix), unlike
 -- the clang fallback: the observed line is @<store>/bin/ld@ with a
@@ -95,37 +168,49 @@ linkerCall text = case
 -- builtins such as @printf@ end with the same continuation but never
 -- match the store prefix.
 linkerFallback :: String -> Either String FilePath
-linkerFallback text = case
-  [path | line <- lines text,
-          let trimmed = dropWhile (== ' ') line,
-          Just path <- [stripSuffix " \\" trimmed],
-          take 11 path == "/nix/store/"] of
-  [path] -> Right path
-  _ -> Left "underlying linker direct call must appear exactly once"
+linkerFallback text = selectOnce
+  "underlying linker direct call must appear exactly once"
+  pick
+  text
+  where
+    pick trimmed = case stripSuffix " \\" trimmed of
+      Just path | "/nix/store/" `isPrefixOf` path -> Just path
+      _ -> Nothing
 
 -- | The wrapper pins @PATH@ to a store @bin@ dir before the rpath loop;
 -- the observed line names exactly one store path. A later @PATH@
 -- restore to a shell variable never matches the store prefix.
 pathPin :: String -> Either String FilePath
-pathPin text = case
-  [path | line <- lines text,
-          let trimmed = dropWhile (== ' ') line,
-          Just rest <- [stripPrefix "PATH=\"" trimmed],
-          Just path <- [stripSuffix "\"" rest],
-          take 11 path == "/nix/store/"] of
-  [path] -> Right path
-  _ -> Left "linker PATH pin must appear exactly once"
+pathPin text = selectOnce
+  "linker PATH pin must appear exactly once"
+  pick
+  text
+  where
+    pick trimmed = case stripPrefix "PATH=\"" trimmed of
+      Just rest -> case stripSuffix "\"" rest of
+        Just path | "/nix/store/" `isPrefixOf` path -> Just path
+        _ -> Nothing
+      Nothing -> Nothing
 
 -- | The pinned wrapper canonicalizes rpath dirs in two branches with
 -- byte-identical bare @realpath -s@ lines; the pair is required as one
 -- shape so a removed or rewritten canonicalizer refuses instead of
 -- silently dropping the grant.
+--
+-- B3: one strict counting pass with early exit past two instead of
+-- building the full match list; verdicts are identical.
 rpathRealpath :: String -> Either String ()
-rpathRealpath text = case
-  [() | line <- lines text,
-        dropWhile (== ' ') line == "if dir2=$(realpath -s \"$dir\"); then"] of
-  [(), ()] -> Right ()
+rpathRealpath text = case go (0 :: Int) (lines text) of
+  2 -> Right ()
   _ -> Left "linker rpath realpath calls must appear exactly twice"
+  where
+    go :: Int -> [String] -> Int
+    go n _
+      | n > 2 = n
+    go n [] = n
+    go n (line : rest)
+      | dropWhile (== ' ') line == "if dir2=$(realpath -s \"$dir\"); then" = go (n + 1) rest
+      | otherwise = go n rest
 
 -- | Recognize the five literal ld support executables: response-file
 -- creation (@mktemp@ with the @ld-params@ template), response-file
@@ -151,28 +236,44 @@ linkerSupportExecutables roots wrapper wrapperText utilsText = do
   require (pin == takeDirectory mktemp)
     "linker PATH pin must be the paired coreutils bin"
   let realpath = pin </> "realpath"
+      -- B3: one sorted copy and one 'storeRoot' parse per path; the
+      -- per-path probes below share them instead of rescanning the
+      -- roots and re-parsing the store root at every site.
+      sorted = sort roots
+      inRoots path = case storeRoot path of
+        Just root -> orderedMember sorted root
+        Nothing -> False
+      atBin path name = case storeRoot path of
+        Just root -> path == root </> "bin" </> name
+        Nothing -> False
   invoked <- linkerCall wrapperText
   fallback <- linkerFallback wrapperText
   expand <- literal "response argument helper" "readarray -d '' params < <(\""
     "\" \"$@\")" utilsText
   require (invoked == fallback)
     "linker call sites disagree on the underlying linker"
-  require (hasBinName invoked "ld")
+  require (atBin invoked "ld")
     "unsupported underlying linker name"
-  require (sameToolRoot mktemp "mktemp" remove "rm")
+  require (atBin mktemp "mktemp" && atBin remove "rm"
+    && storeRoot mktemp == storeRoot remove)
     "response-file creation and cleanup are not the paired coreutils paths"
-  require (hasBinName expand "expand-response-params")
+  require (atBin expand "expand-response-params")
     "unsupported response argument helper name"
   let paths = [mktemp, remove, realpath, invoked, expand]
-  require (all (supportPathBound roots) paths)
+  require (all inRoots paths)
     "ld wrapper executable is outside recorded runtime roots"
   pure paths
   where
     require True _ = Right ()
     require False why = Left why
-    hasBinName path name = case storeRoot path of
-      Just root -> path == root </> "bin" </> name
-      Nothing -> False
-    sameToolRoot first firstName second secondName =
-      hasBinName first firstName && hasBinName second secondName
-        && storeRoot first == storeRoot second
+
+-- | B3: ordered single-pass membership over one sorted copy with
+-- early exit (a sorted copy is O(N log N); the probe stops at the
+-- first element past the target) instead of a repeated 'elem'
+-- rescan. Verdicts are identical to 'elem'.
+orderedMember :: [FilePath] -> FilePath -> Bool
+orderedMember [] _ = False
+orderedMember (x : xs) target = case compare target x of
+  EQ -> True
+  GT -> orderedMember xs target
+  LT -> False

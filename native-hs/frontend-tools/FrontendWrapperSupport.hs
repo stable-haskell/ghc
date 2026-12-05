@@ -13,6 +13,8 @@
 -- The caller owns bounded reads, immutable-store provenance, executable and
 -- symlink checks, interpreter traversal and policy staging. Every invocation
 -- AND resolved executable must remain in the recorded runtime read roots.
+--
+-- See Note [B3 Frontend Tools Perf] in FrontendProducer.
 module FrontendWrapperSupport
   ( wrapperSupportFiles
   , wrapperSupportExecutables
@@ -21,7 +23,7 @@ module FrontendWrapperSupport
   ) where
 
 import Data.Char (isAscii, isAlphaNum)
-import Data.List (stripPrefix)
+import Data.List (isPrefixOf, sort, stripPrefix)
 import System.FilePath ((</>), normalise, splitDirectories)
 
 maxWrapperBytes :: Int
@@ -32,50 +34,121 @@ storeRoot path = case splitDirectories path of
   "/" : "nix" : "store" : name : rest
     | normalise path == path
     , not (null rest)
-    , all (\p -> not (null p) && p /= "." && p /= "..") rest
-    , all (\c -> isAscii c && (isAlphaNum c || c `elem` "/+-_.?=")) path
+    , all goodComp rest
+    -- B3: the ASCII\/allowed-character scan is one early-exit pass
+    -- instead of two separate 'all' traversals; the hash spelling uses
+    -- range checks instead of a per-character 'elem' probe.
+    , validPathChars path
     , let (hash, tailName) = splitAt 32 name
     , length hash == 32
-    , all (`elem` "0123456789abcdfghijklmnpqrsvwxyz") hash
+    , all isNix32 hash
     , '-' : nonempty <- tailName
     , not (null nonempty)
     -> Just ("/nix/store" </> name)
   _ -> Nothing
+  where
+    goodComp p = not (null p) && p /= "." && p /= ".."
+
+-- | B3: single early-exit left-to-right pass over the path bytes.
+validPathChars :: String -> Bool
+validPathChars [] = True
+validPathChars (c : cs) =
+  (isAscii c && (isAlphaNum c || isStorePathChar c)) && validPathChars cs
+  where
+    isStorePathChar d =
+      d == '/' || d == '+' || d == '-' || d == '_' || d == '.'
+        || d == '?' || d == '='
+
+-- | B3: nix-base32 without @e@, @o@, @t@, @u@ as range checks: one
+-- comparison chain per character instead of an 'elem' rescan.
+isNix32 :: Char -> Bool
+isNix32 c =
+  ('0' <= c && c <= '9')
+    || ('a' <= c && c <= 'd')
+    || ('f' <= c && c <= 'i')
+    || ('j' <= c && c <= 'n')
+    || ('p' <= c && c <= 's')
+    || ('v' <= c && c <= 'z')
+
+-- | B3: ordered single-pass membership over one sorted copy with
+-- early exit (a sorted copy is O(N log N); the probe stops at the
+-- first element past the target) instead of a repeated 'elem'
+-- rescan. Verdicts are identical to 'elem'.
+orderedMember :: [FilePath] -> FilePath -> Bool
+orderedMember [] _ = False
+orderedMember (x : xs) target = case compare target x of
+  EQ -> True
+  GT -> orderedMember xs target
+  LT -> False
 
 supportPathBound :: [FilePath] -> FilePath -> Bool
 supportPathBound roots path = case storeRoot path of
-  Just root -> root `elem` roots
+  -- B3: one sorted copy, one ordered probe; identical verdicts.
+  Just root -> orderedMember (sort roots) root
   Nothing -> False
 
 wrapperSupportFiles :: [FilePath] -> FilePath -> Either String (FilePath, FilePath)
 wrapperSupportFiles roots wrapper = case storeRoot wrapper of
   Just root
-    | root `elem` roots && wrapper == root </> "bin/clang" ->
+    -- B3: one sorted copy probed once instead of a per-root guard
+    -- comprehension; the 'elem' verdict is preserved exactly
+    -- (duplicate recorded roots still admit, as before).
+    | orderedMember (sort roots) root && wrapper == root </> "bin/clang" ->
         Right (root </> "nix-support/orig-cc", root </> "nix-support/utils.bash")
   _ -> Left "clang wrapper is not bin/clang in a recorded immutable runtime root"
 
+-- | B3: suffix probe without the double-'reverse' allocation: compare
+-- the trailing segment in one pass and keep the shared prefix.
 stripSuffix :: String -> String -> Maybe String
-stripSuffix suffix value = reverse <$> stripPrefix (reverse suffix) (reverse value)
+stripSuffix suffix value =
+  let lv = length value
+      ls = length suffix
+  in if ls > lv
+      then Nothing
+      else case stripPrefix suffix (drop (lv - ls) value) of
+        Just _ -> Just (take (lv - ls) value)
+        Nothing -> Nothing
+
+-- | B3: single-pass exact-once line selection with early duplicate
+-- exit: at most the first hit is retained and the scan stops as soon
+-- as a second hit appears, instead of building the full match list.
+-- Verdicts are identical (exactly one hit succeeds).
+selectOnce :: String -> (String -> Maybe String) -> String -> Either String String
+selectOnce what pick text = finish (go (0 :: Int) Nothing (lines text))
+  where
+    finish :: (Int, Maybe String) -> Either String String
+    finish (1, Just hit) = Right hit
+    finish _ = Left what
+    go :: Int -> Maybe String -> [String] -> (Int, Maybe String)
+    go n found _
+      | n > 1 = (n, found)
+    go n found [] = (n, found)
+    go n found (line : rest) = case pick (dropWhile (== ' ') line) of
+      Just hit -> case found of
+        Just _ -> go (n + 1) found rest
+        Nothing ->
+          let n' = n + 1
+          in n' `seq` go n' (Just hit) rest
+      Nothing -> go n found rest
 
 -- Indentation is insignificant; all other bytes at a selected call site are
 -- exact. Duplicate sites refuse instead of choosing one arbitrarily.
 literal :: String -> String -> String -> String -> Either String FilePath
-literal label prefix suffix text =
-  case [rest | line <- lines text,
-               Just rest <- [stripPrefix prefix (dropWhile (== ' ') line)]] of
-    [rest] -> case stripSuffix suffix rest of
-      Just path -> Right path
-      Nothing -> Left (label ++ " call has an unsupported shape")
-    _ -> Left (label ++ " call must appear exactly once")
+literal label prefix suffix text = do
+  rest <- selectOnce (label ++ " call must appear exactly once") (stripPrefix prefix) text
+  case stripSuffix suffix rest of
+    Just path -> Right path
+    Nothing -> Left (label ++ " call has an unsupported shape")
 
 compilerCall :: String -> Either String FilePath
-compilerCall text = case
-  [path | line <- lines text,
-          let trimmed = dropWhile (== ' ') line,
-          Just path <- [stripSuffix " \"@$responseFile\"" trimmed],
-          take 11 path == "/nix/store/"] of
-  [path] -> Right path
-  _ -> Left "underlying clang response-file call must appear exactly once"
+compilerCall text = selectOnce
+  "underlying clang response-file call must appear exactly once"
+  pick
+  text
+  where
+    pick trimmed = case stripSuffix " \"@$responseFile\"" trimmed of
+      Just path | "/nix/store/" `isPrefixOf` path -> Just path
+      _ -> Nothing
 
 wrapperSupportExecutables
   :: [FilePath] -> FilePath -> String -> String -> String
@@ -88,7 +161,17 @@ wrapperSupportExecutables roots wrapper origCC wrapperText utilsText = do
     [root] | length root <= 512 -> Right root
     _ -> Left "orig-cc must contain one bounded store root"
   let compiler = compilerRoot </> "bin/clang"
-  require (storeRoot compiler == Just compilerRoot && supportPathBound roots compiler)
+      -- B3: one sorted copy and one 'storeRoot' parse per path; the
+      -- per-path probes below share them instead of rescanning the
+      -- roots and re-parsing the store root at every site.
+      sorted = sort roots
+      inRoots path = case storeRoot path of
+        Just root -> orderedMember sorted root
+        Nothing -> False
+      atBin path name = case storeRoot path of
+        Just root -> path == root </> "bin" </> name
+        Nothing -> False
+  require (storeRoot compiler == Just compilerRoot && inRoots compiler)
     "orig-cc is not a recorded top-level runtime root"
   mktemp <- literal "mktemp" "responseFile=$("
     " \"${TMPDIR:-/tmp}/cc-params.XXXXXX\")" wrapperText
@@ -100,20 +183,15 @@ wrapperSupportExecutables roots wrapper origCC wrapperText utilsText = do
     "\" \"$@\")" utilsText
   require (invoked == compiler && fallback == compiler)
     "clang call sites disagree with orig-cc"
-  require (sameToolRoot mktemp "mktemp" remove "rm")
+  require (atBin mktemp "mktemp" && atBin remove "rm"
+    && storeRoot mktemp == storeRoot remove)
     "response-file creation and cleanup are not the paired coreutils paths"
-  require (hasBinName expand "expand-response-params")
+  require (atBin expand "expand-response-params")
     "unsupported response argument helper name"
   let paths = [mktemp, remove, compiler, expand]
-  require (all (supportPathBound roots) paths)
+  require (all inRoots paths)
     "clang wrapper executable is outside recorded runtime roots"
   pure paths
   where
     require True _ = Right ()
     require False why = Left why
-    hasBinName path name = case storeRoot path of
-      Just root -> path == root </> "bin" </> name
-      Nothing -> False
-    sameToolRoot first firstName second secondName =
-      hasBinName first firstName && hasBinName second secondName
-        && storeRoot first == storeRoot second

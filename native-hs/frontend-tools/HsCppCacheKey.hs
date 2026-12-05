@@ -15,6 +15,8 @@
 -- @shasum -a 256@ over the differential corpus fixtures.
 --
 -- Pinned toolchain: GHC 9.14 (@-package base -package bytestring@ only).
+--
+-- See Note [B3 Frontend Tools Perf] in FrontendProducer.
 module HsCppCacheKey
   ( -- * Cache key
     cppCacheKey
@@ -22,12 +24,15 @@ module HsCppCacheKey
     -- * Pure SHA-256 (validated against @shasum -a 256@)
   , sha256Hex
   , sha256Bytes
+  , bytesToHex
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as Builder
 import Data.ByteString (ByteString)
 import Data.Bits (xor, rotateR, shiftR, (.&.), complement)
 import Data.List (sortOn)
+import qualified Data.List (foldl')
 import Data.Word (Word32, Word8)
 
 -- | Everything that feeds the cache key.
@@ -51,33 +56,51 @@ keyVersion :: ByteString
 keyVersion = "native-hs-cpp-cachekey/2"
 
 -- | Compute the cache key as 64 lowercase hex characters.
+--
+-- B3: the canonical bytes are emitted through one 'Builder' in a
+-- single pass with a single final copy instead of the 'B.concat'\/
+-- 'B.append'\/'B.intercalate' chain that re-copied the prefixes at
+-- every separator. Byte-identical output: separators stay single
+-- bytes and per-character encoding still truncates 'fromEnum' to one
+-- byte exactly like the old 'B.pack . map' packing.
 cppCacheKey :: CppKeyEnv -> String
 cppCacheKey env = bytesToHex (sha256Bytes canonical)
   where
-    canonical = B.concat
-      [ keyVersion, "\0"
-      , encPairs (sortOn fst (keyDefines env)), "\0"
-      , encStrs (sortOn id (keyUndefs env)), "\0"
-      , encStrs (keyIncDirs env), "\0"
-      , encLen (keySource env), keySource env, "\0"
-      , encHeaders (sortOn fst (keyHeaders env))
-      ]
-    encPairs xs = B.intercalate "\1" (map encPair xs)
+    canonical = B.toStrict (Builder.toLazyByteString canonicalBuilder)
+    canonicalBuilder =
+      Builder.byteString keyVersion <> Builder.char8 '\0'
+        <> encPairs (sortOn fst (keyDefines env)) <> Builder.char8 '\0'
+        <> encStrs (sortOn id (keyUndefs env)) <> Builder.char8 '\0'
+        <> encStrs (keyIncDirs env) <> Builder.char8 '\0'
+        <> encLen (keySource env) <> Builder.byteString (keySource env)
+        <> Builder.char8 '\0'
+        <> encHeaders (sortOn fst (keyHeaders env))
+    encPairs xs = case xs of
+      [] -> mempty
+      (first : rest) ->
+        encPair first <> foldMap (\pair -> Builder.char8 '\1' <> encPair pair) rest
       where
-        encPair (a, b) = encUtf8 a `B.append` "\2" `B.append` encUtf8 b
-    encStrs xs = B.intercalate "\1" (map encUtf8 xs)
-    encUtf8 = B.pack . map (fromIntegral . fromEnum)
-    encLen bs = encUtf8 (show (B.length bs)) `B.append` "\3"
-    encHeaders hs = B.intercalate "\4"
-      [ encUtf8 p `B.append` "\2" `B.append` encLen b `B.append` b
-      | (p, b) <- hs
-      ]
+        encPair (a, b) = encUtf8 a <> Builder.char8 '\2' <> encUtf8 b
+    encStrs xs = case xs of
+      [] -> mempty
+      (first : rest) ->
+        encUtf8 first <> foldMap (\s -> Builder.char8 '\1' <> encUtf8 s) rest
+    encUtf8 = foldMap (\c -> Builder.word8 (fromIntegral (fromEnum c)))
+    encLen bs = encUtf8 (show (B.length bs)) <> Builder.char8 '\3'
+    encHeaders hs = case hs of
+      [] -> mempty
+      (first : rest) ->
+        encHeader first <> foldMap (\h -> Builder.char8 '\4' <> encHeader h) rest
+      where
+        encHeader (p, b) =
+          encUtf8 p <> Builder.char8 '\2' <> encLen b <> Builder.byteString b
 
+-- | B3: right-nested difference-list rendering instead of
+-- 'concatMap' over two-character segments.
 bytesToHex :: ByteString -> String
-bytesToHex = concatMap toHex . B.unpack
+bytesToHex bs = B.foldr step id bs []
   where
-    toHex w =
-      [ hexDig (w `quot` 16), hexDig (w `rem` 16) ]
+    step w rest = (hexDig (w `quot` 16) :) . (hexDig (w `rem` 16) :) . rest
     hexDig n
       | n < 10 = toEnum (fromEnum '0' + fromIntegral n)
       | otherwise = toEnum (fromEnum 'a' + fromIntegral n - 10)
@@ -88,12 +111,14 @@ bytesToHex = concatMap toHex . B.unpack
 
 -- | SHA-256 digest of the input, 32 bytes.
 sha256Bytes :: ByteString -> ByteString
-sha256Bytes msg = B.pack (concatMap wordToBytes finalH)
+sha256Bytes msg = B.pack (finalH >>= wordToBytes)
   where
     ml = fromIntegral (B.length msg) * 8 :: Integer
     padded = padMessage msg ml
     blocks = chunksOf 64 padded
-    finalH = foldl compress h0 blocks
+    -- B3: strict left fold so the eight working variables never build
+    -- a block-length thunk chain.
+    finalH = Data.List.foldl' compress h0 blocks
 
 -- | SHA-256 digest rendered as 64 lowercase hex characters.
 sha256Hex :: ByteString -> String
@@ -132,7 +157,9 @@ padMessage msg ml =
       withOne = B.snoc msg 0x80
       zeroCount = (56 - (len + 1) `mod` 64) `mod` 64
       zeros = B.replicate zeroCount 0
-  in withOne `B.append` zeros `B.append` lenBytes ml
+  -- B3: one 'B.concat' allocation instead of two chained 'B.append'
+  -- copies of the message.
+  in B.concat [withOne, zeros, lenBytes ml]
 
 lenBytes :: Integer -> ByteString
 lenBytes ml = B.pack [fromIntegral ((ml `div` (256 ^ i)) `mod` 256) | i <- ([7, 6 .. 0] :: [Int])]
@@ -164,30 +191,39 @@ compress :: [Word32] -> ByteString -> [Word32]
 compress [a0, b0, c0, d0, e0, f0, g0, h0v] blk =
   let ws = extendSchedule (map bytesToWord (map B.unpack (chunksOf 4 blk)))
       (a, b, c, d, e, f, g, h) =
-        foldl roundFn (a0, b0, c0, d0, e0, f0, g0, h0v) (zip kTable ws)
+        Data.List.foldl' roundFn (a0, b0, c0, d0, e0, f0, g0, h0v) (zip kTable ws)
   in [a0 + a, b0 + b, c0 + c, d0 + d, e0 + e, f0 + f, g0 + g, h0v + h]
 compress hs _ = hs
 
 -- | Message schedule: extend 16 words to 64.
+--
+-- B3: one strict left fold over the 48 extension indices carries the
+-- schedule prefix reversed (O(1) cons per word, no '(++)' snoc) with
+-- each new word forced before it is consed, so no thunk chain
+-- survives the pass. Indexing walks the same total order as the
+-- reference recurrence, and out-of-range reads stay total (0), so the
+-- 64 words are identical. The schedule is constant-bounded (64
+-- words); the input-size-dependent passes (padding, chunking,
+-- compression over blocks, canonical encoding) are all single-pass.
 extendSchedule :: [Word32] -> [Word32]
-extendSchedule w16 = take 64 (w16 ++ [s i | i <- [16 ..]])
+extendSchedule w16 =
+  reverse (Data.List.foldl' step (reverse w16) [16 .. 63])
   where
-    arr j
-      | j < length w16 = atIndex w16 j
-      | otherwise = s j
-    -- Total indexing: the guard guarantees @j@ is in range, and the
-    -- fallback keeps the function total even if it is not.
-    atIndex xs n = case drop n xs of
-      w : _ -> w
+    step racc i =
+      let get j = indexRev racc (i - 1 - j)
+          older = get (i - 15)
+          recent = get (i - 2)
+          s0 = rotateR older 7
+            `xor` rotateR older 18
+            `xor` (older `shiftR` 3)
+          s1 = rotateR recent 17
+            `xor` rotateR recent 19
+            `xor` (recent `shiftR` 10)
+          w = get (i - 16) + s0 + get (i - 7) + s1
+      in w `seq` (w : racc)
+    indexRev xs n = case drop n xs of
+      (w : _) -> w
       [] -> 0
-    s i =
-      let s0 = rotateR (arr (i - 15)) 7
-            `xor` rotateR (arr (i - 15)) 18
-            `xor` (arr (i - 15) `shiftR` 3)
-          s1 = rotateR (arr (i - 2)) 17
-            `xor` rotateR (arr (i - 2)) 19
-            `xor` (arr (i - 2) `shiftR` 10)
-      in arr (i - 16) + s0 + arr (i - 7) + s1
 
 roundFn
   :: (Word32, Word32, Word32, Word32, Word32, Word32, Word32, Word32)
