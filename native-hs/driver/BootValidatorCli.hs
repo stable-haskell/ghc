@@ -31,7 +31,7 @@ module BootValidatorCli
   , deadlineFits
   ) where
 
-import Data.List (foldl')
+import qualified Data.List (foldl')
 
 -- | Caller-owned invocation contract. The jar/classpath binding is NOT
 -- carried here: the future supervised caller binds the exact R5-built
@@ -181,7 +181,7 @@ data VerdictFlags = VerdictFlags
   }
 
 classifyVerdicts :: [DocVerdict] -> VerdictFlags
-classifyVerdicts = foldl' step (VerdictFlags True False False True)
+classifyVerdicts = Data.List.foldl' step (VerdictFlags True False False True)
   where
     step acc verdict = VerdictFlags
       (flagsAllValid acc && isValid verdict)
