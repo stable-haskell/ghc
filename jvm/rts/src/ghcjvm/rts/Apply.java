@@ -1951,6 +1951,16 @@ public final class Apply {
     return pap.apply2RW(f, r0, w1);
   }
 
+  /**
+   * B3 cold arm of the four {@code enterSaturated*} register tails below:
+   * the over-register-capacity fault. One shared copy keeps the constant
+   * out of each hot tail so all four stay under C2 {@code FreqInlineSize}
+   * (325 B); the message is byte-identical to the inline fault it replaces.
+   */
+  private static int faultSaturationCapacity(Fiber f) {
+    return f.fault("PAP saturation exceeds register capacity");
+  }
+
   private static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
     int direct = tryDirectRR(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
@@ -1967,7 +1977,7 @@ public final class Apply {
     int nr = refCountOf(pap);
     int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     Pap.installCapturesInto(pap, f);
     f.r[nr] = a0;
@@ -1998,7 +2008,7 @@ public final class Apply {
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a1;
@@ -2029,7 +2039,7 @@ public final class Apply {
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
@@ -2059,7 +2069,7 @@ public final class Apply {
     int rLen = refCountOf(pap);
     int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;

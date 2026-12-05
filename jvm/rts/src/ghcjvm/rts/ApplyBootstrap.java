@@ -793,10 +793,26 @@ public final class ApplyBootstrap {
       guardName = "testExactWord";
       guardType = MT_EXACT_WORD_TEST;
     } else {
-      throw new NoSuchMethodException("unsupported exact PIC site type: " + siteType);
+      throw rejectExactSiteType(siteType);
     }
     MethodHandle mh = MethodHandles.lookup().findStatic(ApplyBootstrap.class, guardName, guardType);
     return MethodHandles.insertArguments(mh, n, cls, fun, arityLeft);
+  }
+
+  /**
+   * B3 cold refusal builder for {@link #exactTestHandle}: keeps the
+   * link-time guard synthesizer free of string concatenation.
+   */
+  private static NoSuchMethodException rejectExactSiteType(MethodType siteType) {
+    return new NoSuchMethodException("unsupported exact PIC site type: " + siteType);
+  }
+
+  /**
+   * B3 cold refusal builder for {@link #siteArity}: keeps the lane-arity
+   * switch free of string concatenation.
+   */
+  private static IllegalArgumentException rejectUnknownFastSite(String fastName) {
+    return new IllegalArgumentException("unknown fast site: " + fastName);
   }
 
   // ---------------------------------------------------------------- fast paths
@@ -3282,12 +3298,23 @@ public final class ApplyBootstrap {
   // YIELD} on fuel. Never allocates {@code long[]}, {@code Object[]} or
   // {@code Pap.Saturated}.
 
+  /**
+   * B3 cold arm of the four {@code enter*Registers} tails below: the
+   * over-register-capacity fault. One shared copy keeps the constant out
+   * of each hot tail so all four stay under C2 {@code FreqInlineSize}
+   * (325 B); the message is byte-identical to the inline fault it
+   * replaces.
+   */
+  private static int faultSaturationCapacity(Fiber f) {
+    return f.fault("PAP saturation exceeds register capacity");
+  }
+
   private static int enterRRRegisters(Fiber f, Pap pap, Info fun, Object a0, Object a1) {
     int wLen = Apply.wordCountOf(pap);
     int nr = Apply.refCountOf(pap);
     int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
     // install, no megamorphic virtual dispatch.
@@ -3308,7 +3335,7 @@ public final class ApplyBootstrap {
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
     // install, no megamorphic virtual dispatch.
@@ -3329,7 +3356,7 @@ public final class ApplyBootstrap {
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
     // install, no megamorphic virtual dispatch.
@@ -3349,7 +3376,7 @@ public final class ApplyBootstrap {
     int rLen = Apply.refCountOf(pap);
     int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return faultSaturationCapacity(f);
     }
     // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
     // install, no megamorphic virtual dispatch.
@@ -3882,7 +3909,7 @@ public final class ApplyBootstrap {
     return switch (fastName) {
       case "fastVoid", "fastRef", "fastWord" -> 1;
       case "fastRR", "fastRW", "fastWR", "fastWW", "fastRV", "fastWV" -> 2;
-      default -> throw new IllegalArgumentException("unknown fast site: " + fastName);
+      default -> throw rejectUnknownFastSite(fastName);
     };
   }
 
