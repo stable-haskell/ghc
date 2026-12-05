@@ -122,15 +122,34 @@ public final class SmallWrapperInlinePass implements JstgPass {
   /** Maximum inlined sites per document (code-growth budget). */
   static final int MAX_SITES_PER_DOC = 512;
 
+  /** Profiling-agnostic cost centres a wrapper body may carry. */
+  private static final Set<String> AGNOSTIC_CCS = Set.of("none", "dont-care");
+
+  /** Update flag of an inlinable wrapper (sharing would duplicate evaluation). */
+  private static final String UPDATE_REENTRANT = "reentrant";
+
   @Override
   public String name() {
     return NAME;
   }
 
+  /**
+   * Cold null-document diagnostic (kept out of the hot {@code apply} body
+   * so the fast path stays within the C2 inline budget).
+   */
+  private static IllegalArgumentException nullDoc() {
+    return new IllegalArgumentException("doc is null");
+  }
+
+  /** Lambda-free count bump (avoids a per-call {@code Integer::sum} capture). */
+  private static void bumpCount(Map<String, Integer> counts, String key) {
+    counts.put(key, counts.getOrDefault(key, 0) + 1);
+  }
+
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     if (doc == null) {
-      throw new IllegalArgumentException("doc is null");
+      throw nullDoc();
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
     // See Note [Small wrapper inline]: a key bound twice at top level
@@ -139,7 +158,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
+          bumpCount(topCounts, b.binder().id().key());
         }
       }
     }
@@ -221,8 +240,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
   private static void collectKeys(Bind b, Set<String> out) {
     out.add(b.binder().id().key());
     if (b.rhs() instanceof Closure cl) {
-      for (Binder a : cl.args()) {
-        out.add(a.id().key());
+      List<Binder> formals = cl.args();
+      for (int i = 0, n = formals.size(); i < n; i++) {
+        out.add(formals.get(i).id().key());
       }
       collectExprKeys(cl.body(), out);
     }
@@ -236,15 +256,19 @@ public final class SmallWrapperInlinePass implements JstgPass {
       if (c.scrut() != null) {
         collectExprKeys(c.scrut(), out);
       }
-      for (Alt a : c.alts()) {
-        for (Binder bd : a.binders()) {
-          out.add(bd.id().key());
+      List<Alt> alts = c.alts();
+      for (int i = 0, n = alts.size(); i < n; i++) {
+        Alt a = alts.get(i);
+        List<Binder> binders = a.binders();
+        for (int j = 0, m = binders.size(); j < m; j++) {
+          out.add(binders.get(j).id().key());
         }
         collectExprKeys(a.rhs(), out);
       }
     } else if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        collectKeys(b, out);
+      List<Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        collectKeys(binds.get(i), out);
       }
       collectExprKeys(l.body(), out);
     } else if (e instanceof TickE t) {
@@ -308,6 +332,12 @@ public final class SmallWrapperInlinePass implements JstgPass {
     final Set<String> avoid;
     final Map<String, Integer> perWrapper = new HashMap<>();
     final java.util.ArrayDeque<String> chain = new java.util.ArrayDeque<>();
+    /**
+     * Mirror of {@link #chain} for O(1) membership: the deque stays the
+     * single source of order for push/pop, the set answers the per-site
+     * cycle check without a linear scan.
+     */
+    final Set<String> chainSet = new HashSet<>();
     /** Static delegation allowlist, one entry per in-progress expansion. */
     final java.util.ArrayDeque<Set<String>> delegation = new java.util.ArrayDeque<>();
     int total = 0;
@@ -335,13 +365,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (cl.body() == null || cl.args().isEmpty()) {
       return;
     }
-    if (!"reentrant".equals(cl.update())) {
+    if (!UPDATE_REENTRANT.equals(cl.update())) {
       return;
     }
     if (cl.deadEnd()) {
       return;
     }
-    if (!("none".equals(cl.ccs()) || "dont-care".equals(cl.ccs()))) {
+    if (!AGNOSTIC_CCS.contains(cl.ccs())) {
       return;
     }
     for (Ident f : cl.free()) {
@@ -349,10 +379,11 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return;
       }
     }
-    if (countNodes(cl.body()) > MAX_BODY_NODES) {
+    BodyStats stats = bodyStats(cl.body());
+    if (stats.nodes() > MAX_BODY_NODES) {
       return;
     }
-    if (hasClosure(cl.body())) {
+    if (stats.hasClosure()) {
       return;
     }
     String key = b.binder().id().key();
@@ -385,67 +416,69 @@ public final class SmallWrapperInlinePass implements JstgPass {
     ctx.recordMatch(NAME, WRAP_INLINE);
   }
 
-  /** Expression-node count (App/LitE/ConE/OpE/CaseE/LetE/TickE/ConRhs). */
-  private static int countNodes(Expr e) {
+  /** One linear body census: node count plus nested-closure presence. */
+  private record BodyStats(int nodes, boolean hasClosure) {}
+
+  /*
+   * Note [Single-walk wrapper body census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Registration used to walk every wrapper body twice (a node count
+   * plus a nested-closure scan) before the free-variable probe in {@link
+   * PeepholeLicmPass#occursFree}. The count and the closure scan are
+   * fused into one linear walk answering both questions together, so
+   * registration pays one walk instead of two. Admission is unchanged:
+   * the census counts exactly the nodes the old counter counted and
+   * reports a closure exactly where the old scan did.
+   */
+  /** Expression-node count plus nested-closure presence in one walk. */
+  private static BodyStats bodyStats(Expr e) {
     if (e instanceof App) {
-      return 1;
+      return new BodyStats(1, false);
     }
     if (e instanceof ConE || e instanceof OpE || e instanceof LitE) {
-      return 1;
+      return new BodyStats(1, false);
     }
     if (e instanceof CaseE c) {
       int n = 2;
+      boolean closure = false;
       if (c.scrut() != null) {
-        n += countNodes(c.scrut());
+        BodyStats s = bodyStats(c.scrut());
+        n += s.nodes();
+        closure |= s.hasClosure();
       }
-      for (Alt a : c.alts()) {
-        n += 1 + countNodes(a.rhs());
+      List<Alt> alts = c.alts();
+      for (int i = 0, m = alts.size(); i < m; i++) {
+        BodyStats s = bodyStats(alts.get(i).rhs());
+        n += 1 + s.nodes();
+        closure |= s.hasClosure();
       }
-      return n;
+      return new BodyStats(n, closure);
     }
     if (e instanceof LetE l) {
-      int n = 1 + countNodes(l.body());
-      for (Bind b : l.binds()) {
+      BodyStats body = bodyStats(l.body());
+      int n = 1 + body.nodes();
+      boolean closure = body.hasClosure();
+      List<Bind> binds = l.binds();
+      for (int i = 0, m = binds.size(); i < m; i++) {
+        Bind b = binds.get(i);
         n += 1;
         if (b.rhs() instanceof ConRhs) {
           n += 1;
         } else if (b.rhs() instanceof Closure c) {
-          n += 1 + countNodes(c.body());
+          // A nested closure disqualifies the wrapper; the count keeps
+          // the body's nodes exactly like the old counter did.
+          BodyStats s = bodyStats(c.body());
+          n += 1 + s.nodes();
+          closure = true;
         }
       }
-      return n;
+      return new BodyStats(n, closure);
     }
     if (e instanceof TickE t) {
-      return 1 + countNodes(t.body());
+      BodyStats s = bodyStats(t.body());
+      return new BodyStats(1 + s.nodes(), s.hasClosure());
     }
-    return 1;
-  }
-
-  /** True when the expression contains a nested closure anywhere. */
-  private static boolean hasClosure(Expr e) {
-    if (e instanceof CaseE c) {
-      if (c.scrut() != null && hasClosure(c.scrut())) {
-        return true;
-      }
-      for (Alt a : c.alts()) {
-        if (hasClosure(a.rhs())) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure) {
-          return true;
-        }
-      }
-      return hasClosure(l.body());
-    }
-    if (e instanceof TickE t) {
-      return hasClosure(t.body());
-    }
-    return false;
+    return new BodyStats(1, false);
   }
 
   /** Rewrite one binding's right-hand side with scope-tracked shadowing. */
@@ -483,7 +516,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     void shadow(String key) {
       pushed.add(key);
       saved.add(active.remove(key));
-      bound.merge(key, 1, Integer::sum);
+      bound.put(key, bound.getOrDefault(key, 0) + 1);
     }
 
     void restore(int mark) {
@@ -635,15 +668,25 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // See Note [Chained wrapper collapse]: a call naming a wrapper already
     // expanding above it keeps the call, so mutual chains terminate with
     // the back edge intact instead of ping-ponging until a budget trips.
-    if (st.chain.contains(a.fun().key())) {
+    if (st.chainSet.contains(a.fun().key())) {
       return a;
     }
     // See Note [Chained wrapper collapse]: inside a revisited copy only
     // statically delegated callees collapse; a callee that arrived
-    // through a call-site actual keeps the call.
-    if (!st.delegation.isEmpty() && st.delegation.stream()
-        .noneMatch(allowed -> allowed.contains(a.fun().key()))) {
-      return a;
+    // through a call-site actual keeps the call. The loop is a plain
+    // indexed pass over the delegation stack: no stream pipeline is
+    // allocated on this hot per-application path.
+    if (!st.delegation.isEmpty()) {
+      boolean delegated = false;
+      for (Set<String> allowed : st.delegation) {
+        if (allowed.contains(a.fun().key())) {
+          delegated = true;
+          break;
+        }
+      }
+      if (!delegated) {
+        return a;
+      }
     }
     // See Note [Chained wrapper collapse]: inside a revisited copy only
     // scrutiny-free nested bodies keep collapsing. A nested saturated
@@ -664,6 +707,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
       sub.put(renamed.args().get(i).id().key(), a.args().get(i));
     }
     st.chain.addLast(a.fun().key());
+    st.chainSet.add(a.fun().key());
     // See Note [Chained wrapper collapse]: the allowlist is the wrapper
     // body's own static callees (minus its formals, which are call-site
     // placeholders, never static targets).
@@ -679,7 +723,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return a;
       }
       st.total++;
-      st.perWrapper.merge(a.fun().key(), 1, Integer::sum);
+      bumpCount(st.perWrapper, a.fun().key());
       st.ctx.recordRewrite(NAME, WRAP_INLINE);
       // See Note [Chained wrapper collapse]: re-drive the copy so a nested
       // wrapper-to-wrapper call collapses in the same sweep. The copy's
@@ -689,6 +733,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     } finally {
       st.delegation.removeLast();
       st.chain.removeLast();
+      st.chainSet.remove(a.fun().key());
     }
   }
 
@@ -702,13 +747,16 @@ public final class SmallWrapperInlinePass implements JstgPass {
       if (c.scrut() != null) {
         collectStaticCallees(c.scrut(), out);
       }
-      for (Alt a : c.alts()) {
-        collectStaticCallees(a.rhs(), out);
+      List<Alt> alts = c.alts();
+      for (int i = 0, n = alts.size(); i < n; i++) {
+        collectStaticCallees(alts.get(i).rhs(), out);
       }
       return;
     }
     if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
+      List<Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        Bind b = binds.get(i);
         if (b.rhs() instanceof Closure cl && cl.body() != null) {
           collectStaticCallees(cl.body(), out);
         }
@@ -734,7 +782,9 @@ public final class SmallWrapperInlinePass implements JstgPass {
       return true;
     }
     if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
+      List<Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        Bind b = binds.get(i);
         if (b.rhs() instanceof Closure cl && cl.body() != null
             && containsScrutiny(cl.body())) {
           return true;

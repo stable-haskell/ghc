@@ -160,13 +160,19 @@ public final class DemandProducerCloningPass implements JstgPass {
       return doc;
     }
     // Phase 1: emit every clone sibling (deterministic document order)
-    // and record the producer -> clone identities.
+    // and record the producer -> clone identities. The two demand kinds
+    // get their own maps (see Note [Join-key retarget maps without
+    // string concat]): one lookup per retargeted site, no per-case
+    // key join allocation.
     Map<String, Ident> cloneIdents = new HashMap<>();
-    Map<String, String> retarget = new HashMap<>();
-    List<Item> items = new ArrayList<>(doc.bindings().size());
+    Map<String, String> retargetCpr = new HashMap<>();
+    Map<String, String> retargetStrict = new HashMap<>();
+    List<Item> topItems = doc.bindings();
+    List<Item> items = new ArrayList<>(topItems.size());
     boolean changed = false;
     int clonesEmitted = 0;
-    for (Item item : doc.bindings()) {
+    for (int ti = 0, tn = topItems.size(); ti < tn; ti++) {
+      Item item = topItems.get(ti);
       if (!(item instanceof BindGroup g)) {
         items.add(item);
         continue;
@@ -183,7 +189,7 @@ public final class DemandProducerCloningPass implements JstgPass {
           Bind clone = cloneOf(b, CPR_SUFFIX);
           clones.add(clone);
           cloneIdents.put(clone.binder().id().key(), clone.binder().id());
-          retarget.put(b.binder().id().key() + "\0false", clone.binder().id().key());
+          retargetCpr.put(b.binder().id().key(), clone.binder().id().key());
           clonesEmitted++;
           ctx.recordMatch(NAME, PRODUCER_CLONED);
           ctx.recordRewrite(NAME, PRODUCER_CLONED);
@@ -192,7 +198,7 @@ public final class DemandProducerCloningPass implements JstgPass {
           Bind clone = cloneOf(b, STRICT_FIELDS_SUFFIX);
           clones.add(clone);
           cloneIdents.put(clone.binder().id().key(), clone.binder().id());
-          retarget.put(b.binder().id().key() + "\0true", clone.binder().id().key());
+          retargetStrict.put(b.binder().id().key(), clone.binder().id().key());
           clonesEmitted++;
           ctx.recordMatch(NAME, PRODUCER_CLONED);
           ctx.recordRewrite(NAME, PRODUCER_CLONED);
@@ -211,19 +217,22 @@ public final class DemandProducerCloningPass implements JstgPass {
     }
     // Phase 2: retarget demanding scrutinee calls at the emitted clones.
     // The complete clone map is known, so group order cannot matter.
-    Retargeter rt = new Retargeter(ctx, cloneIdents, retarget, planner.producerArity());
+    Retargeter rt = new Retargeter(ctx, cloneIdents, retargetCpr, retargetStrict,
+        planner.producerArity());
     List<Item> out = new ArrayList<>(items.size());
-    for (Item item : items) {
+    for (int ti = 0, tn = items.size(); ti < tn; ti++) {
+      Item item = items.get(ti);
       if (!(item instanceof BindGroup g)) {
         out.add(item);
         continue;
       }
-      List<Bind> binds = new ArrayList<>(g.binds().size());
+      List<Bind> groupBinds = g.binds();
+      List<Bind> binds = new ArrayList<>(groupBinds.size());
       boolean groupChanged = false;
-      for (Bind b : g.binds()) {
-        Bind nb = rt.rewriteBind(b);
+      for (int i = 0, n = groupBinds.size(); i < n; i++) {
+        Bind nb = rt.rewriteBind(groupBinds.get(i));
         binds.add(nb);
-        groupChanged |= nb != b;
+        groupChanged |= nb != groupBinds.get(i);
       }
       out.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
     }
@@ -257,10 +266,14 @@ public final class DemandProducerCloningPass implements JstgPass {
 
     Planner(Doc doc) {
       this.doc = doc;
-      for (Item item : doc.bindings()) {
+      List<Item> topItems = doc.bindings();
+      for (int ti = 0, tn = topItems.size(); ti < tn; ti++) {
+        Item item = topItems.get(ti);
         if (item instanceof BindGroup g) {
-          Set<String> keys = new HashSet<>();
-          for (Bind b : g.binds()) {
+          List<Bind> binds = g.binds();
+          Set<String> keys = new HashSet<>(binds.size() * 2 + 1);
+          for (int i = 0, n = binds.size(); i < n; i++) {
+            Bind b = binds.get(i);
             topBinds.put(b.binder().id().key(), b);
             keys.add(b.binder().id().key());
           }
@@ -282,14 +295,20 @@ public final class DemandProducerCloningPass implements JstgPass {
     Map<String, Demand> collectDemands() {
       Map<String, Demand> demands = new LinkedHashMap<>();
       Scope scope = new Scope();
-      for (Item item : doc.bindings()) {
+      List<Item> topItems = doc.bindings();
+      for (int ti = 0, tn = topItems.size(); ti < tn; ti++) {
+        Item item = topItems.get(ti);
         if (item instanceof BindGroup g) {
-          for (Bind b : g.binds()) {
+          List<Bind> binds = g.binds();
+          for (int i = 0, n = binds.size(); i < n; i++) {
+            Bind b = binds.get(i);
             if (b.rhs() instanceof Closure c) {
               // See Note [Clone retarget shadowing]: a top-level formal
               // reusing a producer key shadows it for the whole body.
               int mark = scope.mark();
-              for (Binder a : c.args()) {
+              List<Binder> formals = c.args();
+              for (int j = 0, m = formals.size(); j < m; j++) {
+                Binder a = formals.get(j);
                 if (a != null && a.id() != null) {
                   scope.push(a.id().key());
                 }
@@ -318,10 +337,14 @@ public final class DemandProducerCloningPass implements JstgPass {
         if (c.binder() != null && c.binder().id() != null) {
           scope.push(c.binder().id().key());
         }
-        for (Alt a : c.alts()) {
+        List<Alt> caseAlts = c.alts();
+        for (int i = 0, n = caseAlts.size(); i < n; i++) {
+          Alt a = caseAlts.get(i);
           int alt = scope.mark();
           if (a.binders() != null) {
-            for (Binder bd : a.binders()) {
+            List<Binder> altBinders = a.binders();
+            for (int j = 0, m = altBinders.size(); j < m; j++) {
+              Binder bd = altBinders.get(j);
               if (bd != null && bd.id() != null) {
                 scope.push(bd.id().key());
               }
@@ -336,15 +359,20 @@ public final class DemandProducerCloningPass implements JstgPass {
       if (e instanceof LetE l) {
         // See Note [Clone retarget shadowing]: group keys shadow up front.
         int mark = scope.mark();
-        for (Bind b : l.binds()) {
+        List<Bind> letBinds = l.binds();
+        for (int i = 0, n = letBinds.size(); i < n; i++) {
+          Bind b = letBinds.get(i);
           if (b.binder() != null && b.binder().id() != null) {
             scope.push(b.binder().id().key());
           }
         }
-        for (Bind b : l.binds()) {
+        for (int i = 0, n = letBinds.size(); i < n; i++) {
+          Bind b = letBinds.get(i);
           if (b.rhs() instanceof Closure c) {
             int body = scope.mark();
-            for (Binder a : c.args()) {
+            List<Binder> formals = c.args();
+            for (int j = 0, m = formals.size(); j < m; j++) {
+              Binder a = formals.get(j);
               if (a != null && a.id() != null) {
                 scope.push(a.id().key());
               }
@@ -404,7 +432,9 @@ public final class DemandProducerCloningPass implements JstgPass {
       if (c.alts().size() == 2) {
         Alt data = null;
         boolean sawDefault = false;
-        for (Alt a : c.alts()) {
+        List<Alt> dataAlts = c.alts();
+        for (int i = 0; i < 2; i++) {
+          Alt a = dataAlts.get(i);
           if ("data".equals(a.c()) && a.con() != null) {
             if (data != null) {
               return null;
@@ -451,7 +481,7 @@ public final class DemandProducerCloningPass implements JstgPass {
         if (!isSingleConstructor(ce.con())) {
           return false;
         }
-        if (mentionsKey(body, key) || mentionsGroup(body, key)) {
+        if (mentionsKeyDirect(body, key) || mentionsGroup(body, key)) {
           // Recursive or mutually-recursive producer: never clone.
           return false;
         }
@@ -502,7 +532,7 @@ public final class DemandProducerCloningPass implements JstgPass {
       if (!isSingleConstructor(hce.con())) {
         return false;
       }
-      if (mentionsKey(hBody, hKey) || mentionsGroup(hBody, hKey)) {
+      if (mentionsKeyDirect(hBody, hKey) || mentionsGroup(hBody, hKey)) {
         return false;
       }
       // Acyclic: the wrappee must never call back into the wrapper, and
@@ -511,30 +541,41 @@ public final class DemandProducerCloningPass implements JstgPass {
       // the wrapper must start with a wrappee-body sibling mention, which
       // the wrappee's own group check above already vetoes (its body is
       // a constructor application over atomic arguments).
-      if (mentionsAny(hBody, Set.of(key), new HashSet<>())) {
+      if (mentionsKeyDirect(hBody, key)) {
         return false;
       }
-      if (mentionsKey(c.body(), key) || mentionsGroupExcept(c.body(), key, hKey)) {
+      if (mentionsKeyDirect(c.body(), key) || mentionsGroupExcept(c.body(), key, hKey)) {
         return false;
       }
       producerArity.put(key, c.args().size());
       return true;
     }
 
+    /*
+     * Note [Set-free sibling mention walks]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Eligibility used to wrap every reference test in freshly allocated
+     * sets (one singleton plus one visited set per query, plus one group
+     * copy per sibling test): several walks per producer, each paying
+     * set allocations on the hot path. The walks below test keys
+     * directly -- one key by equality, siblings by membership in the
+     * shared group-key set with up to two exclusions -- so a producer
+     * eligibility check pays walks with zero set allocations. Decisions
+     * are unchanged: the same positions are visited with the same
+     * accept/reject outcomes (the old visited set was never populated,
+     * expressions form a tree).
+     */
     /**
      * True when the body references any same-group sibling of {@code key}
-     * other than {@code except} (the proven-acyclic wrappee). See Note
-     * [Wrapper producers].
+     * other than {@code except} (the proven-acyclic wrappee, or null for
+     * none). See Note [Wrapper producers].
      */
     private boolean mentionsGroupExcept(Expr body, String key, String except) {
       Set<String> group = groupKeys.getOrDefault(key, Set.of());
       if (group.size() <= 1) {
         return false;
       }
-      Set<String> siblings = new HashSet<>(group);
-      siblings.remove(key);
-      siblings.remove(except);
-      return mentionsAny(body, siblings, new HashSet<>());
+      return mentionsAnyExcept(body, group, key, except);
     }
 
     private boolean isSingleConstructor(Ident con) {
@@ -551,78 +592,139 @@ public final class DemandProducerCloningPass implements JstgPass {
     }
 
     /** True when the body references the producer itself (direct recursion). */
-    private boolean mentionsKey(Expr body, String key) {
-      return mentionsAny(body, Set.of(key), new HashSet<>());
-    }
-
-    /** True when the body references any same-group sibling (mutual recursion). */
-    private boolean mentionsGroup(Expr body, String key) {
-      Set<String> group = groupKeys.getOrDefault(key, Set.of());
-      if (group.size() <= 1) {
-        return false;
-      }
-      Set<String> siblings = new HashSet<>(group);
-      siblings.remove(key);
-      return mentionsAny(body, siblings, new HashSet<>());
-    }
-
-    private boolean mentionsAny(Expr e, Set<String> keys, Set<String> seen) {
+    private static boolean mentionsKeyDirect(Expr e, String key) {
       if (e instanceof App a) {
-        if (a.fun() != null && keys.contains(a.fun().key())) {
+        if (a.fun() != null && key.equals(a.fun().key())) {
           return true;
         }
-        if (a.args() != null) {
-          for (Arg arg : a.args()) {
-            if (arg instanceof VarArg v && keys.contains(v.id().key())) {
-              return true;
-            }
-          }
-        }
-        return false;
+        return argsMentionKey(a.args(), key);
       }
       if (e instanceof ConE ce) {
-        return argsMention(ce.args(), keys);
+        return argsMentionKey(ce.args(), key);
       }
       if (e instanceof OpE op) {
-        return argsMention(op.args(), keys);
+        return argsMentionKey(op.args(), key);
       }
       if (e instanceof CaseE c) {
-        if (mentionsAny(c.scrut(), keys, seen)) {
+        if (mentionsKeyDirect(c.scrut(), key)) {
           return true;
         }
-        for (Alt a : c.alts()) {
-          if (mentionsAny(a.rhs(), keys, seen)) {
+        List<Alt> alts = c.alts();
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsKeyDirect(alts.get(i).rhs(), key)) {
             return true;
           }
         }
         return false;
       }
       if (e instanceof LetE l) {
-        for (Bind b : l.binds()) {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Bind b = binds.get(i);
           if (b.rhs() instanceof Closure c) {
-            if (mentionsAny(c.body(), keys, seen)) {
+            if (mentionsKeyDirect(c.body(), key)) {
               return true;
             }
           } else if (b.rhs() instanceof ConRhs cr) {
-            if (argsMention(cr.args(), keys)) {
+            if (argsMentionKey(cr.args(), key)) {
               return true;
             }
           }
         }
-        return mentionsAny(l.body(), keys, seen);
+        return mentionsKeyDirect(l.body(), key);
       }
       if (e instanceof TickE t) {
-        return mentionsAny(t.body(), keys, seen);
+        return mentionsKeyDirect(t.body(), key);
       }
       return false;
     }
 
-    private boolean argsMention(List<Arg> args, Set<String> keys) {
+    /** True when the body references any same-group sibling (mutual recursion). */
+    private boolean mentionsGroup(Expr body, String key) {
+      return mentionsGroupExcept(body, key, null);
+    }
+
+    private static boolean mentionsAnyExcept(
+        Expr e, Set<String> group, String skip, String skip2) {
+      if (e instanceof App a) {
+        if (a.fun() != null && isSibling(a.fun().key(), group, skip, skip2)) {
+          return true;
+        }
+        return argsMentionExcept(a.args(), group, skip, skip2);
+      }
+      if (e instanceof ConE ce) {
+        return argsMentionExcept(ce.args(), group, skip, skip2);
+      }
+      if (e instanceof OpE op) {
+        return argsMentionExcept(op.args(), group, skip, skip2);
+      }
+      if (e instanceof CaseE c) {
+        if (mentionsAnyExcept(c.scrut(), group, skip, skip2)) {
+          return true;
+        }
+        List<Alt> alts = c.alts();
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          if (mentionsAnyExcept(alts.get(i).rhs(), group, skip, skip2)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE l) {
+        List<Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          Bind b = binds.get(i);
+          if (b.rhs() instanceof Closure c) {
+            if (mentionsAnyExcept(c.body(), group, skip, skip2)) {
+              return true;
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            if (argsMentionExcept(cr.args(), group, skip, skip2)) {
+              return true;
+            }
+          }
+        }
+        return mentionsAnyExcept(l.body(), group, skip, skip2);
+      }
+      if (e instanceof TickE t) {
+        return mentionsAnyExcept(t.body(), group, skip, skip2);
+      }
+      return false;
+    }
+
+    /** True when {@code key} names a sibling other than the exclusions. */
+    private static boolean isSibling(
+        String key, Set<String> group, String skip, String skip2) {
+      if (key.equals(skip)) {
+        return false;
+      }
+      if (skip2 != null && key.equals(skip2)) {
+        return false;
+      }
+      return group.contains(key);
+    }
+
+    private static boolean argsMentionKey(List<Arg> args, String key) {
       if (args == null) {
         return false;
       }
-      for (Arg arg : args) {
-        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+      for (int i = 0, n = args.size(); i < n; i++) {
+        Arg arg = args.get(i);
+        if (arg instanceof VarArg v && key.equals(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean argsMentionExcept(
+        List<Arg> args, Set<String> group, String skip, String skip2) {
+      if (args == null) {
+        return false;
+      }
+      for (int i = 0, n = args.size(); i < n; i++) {
+        Arg arg = args.get(i);
+        if (arg instanceof VarArg v && isSibling(v.id().key(), group, skip, skip2)) {
           return true;
         }
       }
@@ -748,7 +850,7 @@ public final class DemandProducerCloningPass implements JstgPass {
 
     void push(String key) {
       pushed.add(key);
-      counts.merge(key, 1, Integer::sum);
+      counts.put(key, counts.getOrDefault(key, 0) + 1);
     }
 
     void restore(int mark) {
@@ -768,18 +870,32 @@ public final class DemandProducerCloningPass implements JstgPass {
     }
   }
 
+  /*
+   * Note [Join-key retarget maps without string concat]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Retargeting used to join the producer key with the demand bit into
+   * one map key ({@code key + "\0" + fieldDemand}): one string
+   * concatenation per emitted clone plus one per demanding case
+   * scrutinee. The two demand kinds now get their own maps keyed by the
+   * producer key alone, so both emission and retargeting pay one plain
+   * map operation with no join allocation. Decisions are unchanged: the
+   * demand bit selects the map instead of the key suffix.
+   */
   /** Retarget demanding scrutinee calls at the already-emitted clones. */
   private static final class Retargeter {
     private final OptCtx ctx;
     private final Map<String, Ident> cloneIdents;
-    private final Map<String, String> retarget;
+    private final Map<String, String> retargetCpr;
+    private final Map<String, String> retargetStrict;
     private final Map<String, Integer> producerArity;
 
     Retargeter(OptCtx ctx, Map<String, Ident> cloneIdents,
-        Map<String, String> retarget, Map<String, Integer> producerArity) {
+        Map<String, String> retargetCpr, Map<String, String> retargetStrict,
+        Map<String, Integer> producerArity) {
       this.ctx = ctx;
       this.cloneIdents = cloneIdents;
-      this.retarget = retarget;
+      this.retargetCpr = retargetCpr;
+      this.retargetStrict = retargetStrict;
       this.producerArity = producerArity;
     }
 
@@ -790,7 +906,9 @@ public final class DemandProducerCloningPass implements JstgPass {
         // visible: eligible producers never self-mention, and clones share
         // those bodies, so the own key can never shadow a retarget here.
         Scope scope = new Scope();
-        for (Binder a : c.args()) {
+        List<Binder> formals = c.args();
+        for (int i = 0, n = formals.size(); i < n; i++) {
+          Binder a = formals.get(i);
           if (a != null && a.id() != null) {
             scope.push(a.id().key());
           }
@@ -811,7 +929,9 @@ public final class DemandProducerCloningPass implements JstgPass {
     private Bind rewriteNestedBind(Bind b, Scope scope) {
       if (b.rhs() instanceof Closure c) {
         int mark = scope.mark();
-        for (Binder a : c.args()) {
+        List<Binder> formals = c.args();
+        for (int i = 0, n = formals.size(); i < n; i++) {
+          Binder a = formals.get(i);
           if (a != null && a.id() != null) {
             scope.push(a.id().key());
           }
@@ -839,12 +959,16 @@ public final class DemandProducerCloningPass implements JstgPass {
         if (c.binder() != null && c.binder().id() != null) {
           scope.push(c.binder().id().key());
         }
-        List<Alt> alts = new ArrayList<>(c.alts().size());
+        List<Alt> caseAlts = c.alts();
+        List<Alt> alts = new ArrayList<>(caseAlts.size());
         boolean changed = scrut != c.scrut();
-        for (Alt a : c.alts()) {
+        for (int i = 0, n = caseAlts.size(); i < n; i++) {
+          Alt a = caseAlts.get(i);
           int alt = scope.mark();
           if (a.binders() != null) {
-            for (Binder bd : a.binders()) {
+            List<Binder> altBinders = a.binders();
+            for (int j = 0, m = altBinders.size(); j < m; j++) {
+              Binder bd = altBinders.get(j);
               if (bd != null && bd.id() != null) {
                 scope.push(bd.id().key());
               }
@@ -869,7 +993,9 @@ public final class DemandProducerCloningPass implements JstgPass {
           if (alt != null
               && s.args() != null && s.args().size() == producerArity.get(s.fun().key())) {
             boolean fieldDemand = alt.binders() != null && !alt.binders().isEmpty();
-            String cloneKey = retarget.get(s.fun().key() + "\0" + fieldDemand);
+            // See Note [Join-key retarget maps without string concat].
+            String cloneKey = fieldDemand
+                ? retargetStrict.get(s.fun().key()) : retargetCpr.get(s.fun().key());
             Ident cloneId = cloneKey == null ? null : cloneIdents.get(cloneKey);
             if (cloneId != null) {
               ctx.recordMatch(NAME, CALLSITE_RETARGETED);
@@ -887,14 +1013,17 @@ public final class DemandProducerCloningPass implements JstgPass {
         // (conservative for non-recursive right-hand sides, which can only
         // suppress a retarget, never misfire).
         int mark = scope.mark();
-        for (Bind b : l.binds()) {
+        List<Bind> letBinds = l.binds();
+        for (int i = 0, n = letBinds.size(); i < n; i++) {
+          Bind b = letBinds.get(i);
           if (b.binder() != null && b.binder().id() != null) {
             scope.push(b.binder().id().key());
           }
         }
-        List<Bind> binds = new ArrayList<>(l.binds().size());
+        List<Bind> binds = new ArrayList<>(letBinds.size());
         boolean changed = false;
-        for (Bind b : l.binds()) {
+        for (int i = 0, n = letBinds.size(); i < n; i++) {
+          Bind b = letBinds.get(i);
           Bind nb = rewriteNestedBind(b, scope);
           binds.add(nb);
           changed |= nb != b;

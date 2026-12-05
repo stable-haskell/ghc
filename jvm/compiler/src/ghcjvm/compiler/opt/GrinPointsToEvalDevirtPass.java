@@ -91,6 +91,15 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Maximum points-to chain links followed (cycle/depth guard). */
   private static final int MAX_RESOLVE_DEPTH = 64;
 
+  /** Suffix of compiler-generated direct worker loops (see the direct-loop guard Note). */
+  private static final String JVM_DIRECT_SUFFIX = "$jvmDirect";
+
+  /** Case-alternative kinds compared on the hot scrutinee path. */
+  private static final String ALT_DATA = "data";
+
+  /** Case-alternative kinds compared on the hot scrutinee path. */
+  private static final String ALT_DEFAULT = "default";
+
   /** True when the gate is on: default-on since the Round-2 promotion, explicit {@code =false} opts out. */
   public static boolean isEnabled() {
     return Boolean.parseBoolean(System.getProperty(PROPERTY, "true"));
@@ -141,9 +150,22 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
    * conservatively false, so filing empty is behavior-preserving and keeps
    * every post-default document re-ingestible.
    */
+  /*
+   * Note [Single-walk direct-loop callee census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The direct-loop guard used to re-walk the whole closure body once per
+   * group sibling (one {@code containsCall} walk for the binding itself
+   * plus one per sibling key): O(siblings x body) per binding with one
+   * fresh walk per query. The guard now takes a single linear census of
+   * every application callee key under the body and answers each
+   * membership from that set, so one bind costs one walk however large
+   * its group is. Admission is unchanged: the census visits exactly the
+   * positions the per-key walks visited (application callees under cases,
+   * lets, and ticks).
+   */
   private static boolean isDirectLoopBind(Bind b, Set<String> groupKeys, boolean groupRec) {
     String name = b.binder().id().name();
-    if (name != null && name.endsWith("$jvmDirect")) {
+    if (name != null && name.endsWith(JVM_DIRECT_SUFFIX)) {
       return true;
     }
     if (!(b.rhs() instanceof Closure c) || c.args().isEmpty()) {
@@ -153,12 +175,14 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       return false;
     }
     String self = b.binder().id().key();
-    if (containsCall(c.body(), self)) {
+    Set<String> callees = new HashSet<>(32);
+    collectCalleeKeys(c.body(), callees);
+    if (callees.contains(self)) {
       return true;
     }
     if (groupRec && groupKeys != null) {
       for (String k : groupKeys) {
-        if (!k.equals(self) && containsCall(c.body(), k)) {
+        if (!k.equals(self) && callees.contains(k)) {
           return true;
         }
       }
@@ -257,37 +281,42 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     return false;
   }
 
-  /** True when {@code e} contains a call to the binding keyed {@code target}. */
-  private static boolean containsCall(Expr e, String target) {
+  /**
+   * Collect every application callee key under {@code e} in one linear
+   * walk. See Note [Single-walk direct-loop callee census]: application
+   * arguments are atomic, so only the callee is recorded; {@code let}
+   * right-hand sides contribute their closure bodies exactly like the
+   * per-key walks did.
+   */
+  private static void collectCalleeKeys(Expr e, Set<String> out) {
     if (e instanceof App a) {
-      if (a.fun() != null && target.equals(a.fun().key())) {
-        return true;
+      if (a.fun() != null) {
+        out.add(a.fun().key());
       }
-      return false;
+      return;
     }
     if (e instanceof CaseE c) {
-      if (containsCall(c.scrut(), target)) {
-        return true;
+      collectCalleeKeys(c.scrut(), out);
+      List<Alt> alts = c.alts();
+      for (int i = 0, n = alts.size(); i < n; i++) {
+        collectCalleeKeys(alts.get(i).rhs(), out);
       }
-      for (Alt a : c.alts()) {
-        if (containsCall(a.rhs(), target)) {
-          return true;
-        }
-      }
-      return false;
+      return;
     }
     if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c && containsCall(c.body(), target)) {
-          return true;
+      List<Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        Bind b = binds.get(i);
+        if (b.rhs() instanceof Closure c) {
+          collectCalleeKeys(c.body(), out);
         }
       }
-      return containsCall(l.body(), target);
+      collectCalleeKeys(l.body(), out);
+      return;
     }
     if (e instanceof TickE t) {
-      return containsCall(t.body(), target);
+      collectCalleeKeys(t.body(), out);
     }
-    return false;
   }
 
   /*
@@ -311,18 +340,22 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       return doc;
     }
     Rewriter rw = new Rewriter(ctx, doc);
-    List<Item> items = new ArrayList<>(doc.bindings().size());
+    List<Item> topItems = doc.bindings();
+    List<Item> items = new ArrayList<>(topItems.size());
     boolean changed = false;
-    for (Item item : doc.bindings()) {
+    for (int ti = 0, tn = topItems.size(); ti < tn; ti++) {
+      Item item = topItems.get(ti);
       if (item instanceof BindGroup g) {
         // See Note [GrinPointsToEvalDevirt Direct-Loop Guard].
-        Set<String> groupKeys = new HashSet<>();
-        for (Bind b : g.binds()) {
-          groupKeys.add(b.binder().id().key());
+        List<Bind> groupBinds = g.binds();
+        Set<String> groupKeys = new HashSet<>(groupBinds.size() * 2 + 1);
+        for (int i = 0, n = groupBinds.size(); i < n; i++) {
+          groupKeys.add(groupBinds.get(i).binder().id().key());
         }
-        List<Bind> binds = new ArrayList<>(g.binds().size());
+        List<Bind> binds = new ArrayList<>(groupBinds.size());
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = groupBinds.size(); i < n; i++) {
+          Bind b = groupBinds.get(i);
           if (isDirectLoopBind(b, groupKeys, g.rec())) {
             binds.add(b);
             continue;
@@ -347,6 +380,15 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
 
   /** Rule name for a capture-list repair after devirtualization. */
   private static final String CAPTURE_REPAIR = "capture-repair";
+
+  /**
+   * Cold rewrite-accounting path for capture repair (kept out of the hot
+   * recapture body so the fast path stays within the C2 inline budget).
+   */
+  private static void noteCaptureRepair(OptCtx ctx) {
+    ctx.recordMatch(NAME, CAPTURE_REPAIR);
+    ctx.recordRewrite(NAME, CAPTURE_REPAIR);
+  }
 
   /**
    * Recompute nested {@code free} lists in rewritten bindings exactly.
@@ -438,8 +480,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       return b;
     }
     if (!sameFree) {
-      ctx.recordMatch(NAME, CAPTURE_REPAIR);
-      ctx.recordRewrite(NAME, CAPTURE_REPAIR);
+      noteCaptureRepair(ctx);
     }
     return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
         c.args(), body, c.typeReps(), c.deadEnd()));
@@ -520,8 +561,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       return b;
     }
     if (!sameFree) {
-      ctx.recordMatch(NAME, CAPTURE_REPAIR);
-      ctx.recordRewrite(NAME, CAPTURE_REPAIR);
+      noteCaptureRepair(ctx);
     }
     return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
         c.args(), body, c.typeReps(), c.deadEnd()));
@@ -642,10 +682,17 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     }
   }
 
-  /** Resolved points-to value of one variable. */
+  /**
+   * Resolved points-to value of one variable. Resolution misses carry no
+   * data, so every {@code UNKNOWN} verdict returns the shared {@link
+   * Unknown#INSTANCE} instead of allocating a fresh record per query.
+   */
   private sealed interface Target permits Target.KnownCon, Target.Unknown {
     record KnownCon(Ident con, List<Arg> args) implements Target {}
-    record Unknown() implements Target {}
+    record Unknown() implements Target {
+      /** Shared miss value: resolution failure carries no data. */
+      static final Unknown INSTANCE = new Unknown();
+    }
   }
 
   private final class Rewriter {
@@ -722,9 +769,11 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         Target.KnownCon known = scrutineeKnownCon(scrut);
         int mark = markScope();
         enterValueBinder(c.binder());
-        List<Alt> alts = new ArrayList<>(c.alts().size());
+        List<Alt> caseAlts = c.alts();
+        List<Alt> alts = new ArrayList<>(caseAlts.size());
         boolean altsChanged = scrut != c.scrut();
-        for (Alt a : c.alts()) {
+        for (int i = 0, n = caseAlts.size(); i < n; i++) {
+          Alt a = caseAlts.get(i);
           int altMark = markScope();
           enterValueBinders(a.binders());
           if (known != null && armConsistentWith(a, known)) {
@@ -749,12 +798,14 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         int mark = markScope();
         if (l.rec()) {
           // See Note [GrinPointsToEvalDevirt Direct-Loop Guard].
-          Set<String> letKeys = new HashSet<>();
-          for (Bind b : l.binds()) {
-            letKeys.add(b.binder().id().key());
+          List<Bind> letBinds = l.binds();
+          Set<String> letKeys = new HashSet<>(letBinds.size() * 2 + 1);
+          for (int i = 0, n = letBinds.size(); i < n; i++) {
+            letKeys.add(letBinds.get(i).binder().id().key());
           }
-          enterBindValues(l.binds());
-          for (Bind b : l.binds()) {
+          enterBindValues(letBinds);
+          for (int i = 0, n = letBinds.size(); i < n; i++) {
+            Bind b = letBinds.get(i);
             if (isDirectLoopBind(b, letKeys, true)) {
               binds.add(b);
               continue;
@@ -935,10 +986,10 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * arms never match a constructor scrutinee.
      */
     private static boolean armConsistentWith(Alt a, Target.KnownCon kc) {
-      if ("default".equals(a.c())) {
+      if (ALT_DEFAULT.equals(a.c())) {
         return true;
       }
-      if ("data".equals(a.c()) && a.con() != null
+      if (ALT_DATA.equals(a.c()) && a.con() != null
           && a.con().key().equals(kc.con().key())
           && a.binders().size() == kc.args().size()) {
         return true;
@@ -999,12 +1050,12 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * {@code UNKNOWN}. Terminates on cyclic graphs by construction.
      */
     private Target resolveVar(String key) {
-      return resolveVar(key, new HashSet<>(), 0);
+      return resolveVar(key, new HashSet<>(32), 0);
     }
 
     private Target resolveVar(String key, Set<String> visiting, int depth) {
       if (depth > MAX_RESOLVE_DEPTH || !visiting.add(key)) {
-        return new Target.Unknown();
+        return Target.Unknown.INSTANCE;
       }
       // See Note [Case-binder known-value propagation]: a case binder (or
       // an unpacked field) mapped in an enclosing consistent arm names a
@@ -1020,11 +1071,11 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (alias != null || shadow.containsKey(key)) {
         // A formal, case binder, or alternative binder shadows any binding:
         // values of unknown shape never devirtualize.
-        return new Target.Unknown();
+        return Target.Unknown.INSTANCE;
       }
       Bind b = local.containsKey(key) ? local.get(key) : topBinds.get(key);
       if (b == null) {
-        return new Target.Unknown();
+        return Target.Unknown.INSTANCE;
       }
       Rhs rhs = b.rhs();
       if (rhs instanceof ConRhs cr) {
@@ -1033,7 +1084,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (rhs instanceof Closure c) {
         if (!c.args().isEmpty()) {
           // Known function target: already a direct call, nothing to devirtualize.
-          return new Target.Unknown();
+          return Target.Unknown.INSTANCE;
         }
         Expr body = c.body();
         while (body instanceof TickE t) {
@@ -1046,7 +1097,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
           return resolveVar(a.fun().key(), visiting, depth + 1);
         }
       }
-      return new Target.Unknown();
+      return Target.Unknown.INSTANCE;
     }
 
     // --------------------------------------------- scope threading helpers

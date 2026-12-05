@@ -187,6 +187,24 @@ public final class KnownHofSpecializePass implements JstgPass {
    */
   static final int MAX_LAM_BODY_NODES = 500;
 
+  /** Update flag of an eligible function value or HOF (never a thunk alias). */
+  private static final String UPDATE_REENTRANT = "reentrant";
+
+  /** Update flag that never qualifies as a specialization argument. */
+  private static final String UPDATE_JUMPED_TO = "jumped-to";
+
+  /** Rule name for the nested capture-list repair sweep. */
+  private static final String CAPTURE_REPAIR = "capture-repair";
+
+  /**
+   * Cold rewrite-accounting path for capture repair (kept out of the hot
+   * recapture body so the fast path stays within the C2 inline budget).
+   */
+  private static void noteCaptureRepair(OptCtx ctx) {
+    ctx.recordMatch(NAME, CAPTURE_REPAIR);
+    ctx.recordRewrite(NAME, CAPTURE_REPAIR);
+  }
+
   /** One eligible top-level function binding. */
   private record TopFun(Bind bind, Closure closure, boolean singleNonRec) {}
 
@@ -393,6 +411,12 @@ public final class KnownHofSpecializePass implements JstgPass {
   private final Map<String, String> cloneForMapping = new LinkedHashMap<>();
   private int totalClones;
 
+  /** Lambda-free clone-count bump (avoids a per-clone {@code Integer::sum} capture). */
+  private void bumpCloneCount(Bind hofBind) {
+    String key = hofBind.binder().id().key();
+    clonesPerHof.put(key, clonesPerHof.getOrDefault(key, 0) + 1);
+  }
+
   @Override
   public String name() {
     return NAME;
@@ -503,7 +527,7 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   /** A function value: reentrant closure with at least one argument. */
   private static boolean isFunction(Closure c) {
-    return "reentrant".equals(c.update()) && !c.args().isEmpty();
+    return UPDATE_REENTRANT.equals(c.update()) && !c.args().isEmpty();
   }
 
   /**
@@ -598,7 +622,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (!(bind.rhs() instanceof Closure c) || !c.args().isEmpty() || c.deadEnd()) {
       return null;
     }
-    if ("jumped-to".equals(c.update())) {
+    if (UPDATE_JUMPED_TO.equals(c.update())) {
       return null;
     }
     if (!(c.body() instanceof App inner)) {
@@ -670,13 +694,15 @@ public final class KnownHofSpecializePass implements JstgPass {
       Scope scope) {
     boolean any = false;
     List<Item> out = new ArrayList<>(items.size());
-    for (Item item : items) {
+    for (int ti = 0, tn = items.size(); ti < tn; ti++) {
+      Item item = items.get(ti);
       if (item instanceof BindGroup g) {
         boolean groupChanged = false;
-        List<Bind> binds = new ArrayList<>(g.binds().size());
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(ctx, b, pending, scope);
-          if (nb != b) {
+        List<Bind> groupBinds = g.binds();
+        List<Bind> binds = new ArrayList<>(groupBinds.size());
+        for (int i = 0, n = groupBinds.size(); i < n; i++) {
+          Bind nb = rewriteBind(ctx, groupBinds.get(i), pending, scope);
+          if (nb != groupBinds.get(i)) {
             groupChanged = true;
           }
           binds.add(nb);
@@ -705,7 +731,8 @@ public final class KnownHofSpecializePass implements JstgPass {
   private List<Item> fixSelfRecursion(List<Item> items) {
     boolean any = false;
     List<Item> out = new ArrayList<>(items.size());
-    for (Item item : items) {
+    for (int ti = 0, tn = items.size(); ti < tn; ti++) {
+      Item item = items.get(ti);
       if (item instanceof BindGroup g && g.binds().size() == 1 && !g.rec()) {
         Bind b = g.binds().get(0);
         if (b.rhs() instanceof Closure c
@@ -748,11 +775,14 @@ public final class KnownHofSpecializePass implements JstgPass {
   private List<Item> repairLocalCapture(OptCtx ctx, List<Item> items) {
     boolean any = false;
     List<Item> out = new ArrayList<>(items.size());
-    for (Item item : items) {
+    for (int ti = 0, tn = items.size(); ti < tn; ti++) {
+      Item item = items.get(ti);
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>(g.binds().size());
+        List<Bind> groupBinds = g.binds();
+        List<Bind> binds = new ArrayList<>(groupBinds.size());
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = groupBinds.size(); i < n; i++) {
+          Bind b = groupBinds.get(i);
           Bind nb = recaptureBind(ctx, b);
           binds.add(nb);
           groupChanged |= nb != b;
@@ -812,8 +842,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return b;
     }
     if (!sameFree) {
-      ctx.recordMatch(NAME, "capture-repair");
-      ctx.recordRewrite(NAME, "capture-repair");
+      noteCaptureRepair(ctx);
     }
     return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
         c.args(), body, c.typeReps(), c.deadEnd()));
@@ -826,9 +855,11 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE c) {
       Expr scrut = recaptureExpr(ctx, c.scrut());
-      List<Alt> alts = new ArrayList<>(c.alts().size());
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = new ArrayList<>(caseAlts.size());
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Expr rhs = recaptureExpr(ctx, a.rhs());
         changed |= rhs != a.rhs();
         alts.add(rhs == a.rhs() ? a
@@ -837,9 +868,11 @@ public final class KnownHofSpecializePass implements JstgPass {
       return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>(l.binds().size());
+      List<Bind> letBinds = l.binds();
+      List<Bind> binds = new ArrayList<>(letBinds.size());
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0, n = letBinds.size(); i < n; i++) {
+        Bind b = letBinds.get(i);
         Bind nb = recaptureBind(ctx, b);
         binds.add(nb);
         changed |= nb != b;
@@ -1274,6 +1307,18 @@ public final class KnownHofSpecializePass implements JstgPass {
     record Box(BoxDef box) implements FunSpec {}
   }
 
+  /*
+   * Note [Single-pass specialization mapping census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Classifying one call site's argument mapping used to run up to six
+   * stream pipelines (three shape probes plus a removeIf and two more
+   * probes on the box-free fallback), each allocating a pipeline and a
+   * spliterator per saturated call site. The mapping is now censused in
+   * a single linear pass answering all three shape questions, and the
+   * fallback mapping is built in that same style with its own questions
+   * answered inline. Classification is unchanged: the same shapes map
+   * to the same clone kinds with the same budgets.
+   */
   /**
    * Rewrite one saturated HOF call with function-valued arguments to its
    * clone, creating the clone (bounded) on first sight. Returns null when
@@ -1312,10 +1357,22 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (mapping.isEmpty()) {
       return null;
     }
-    boolean hasBox =
-        mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Box);
-    boolean hasLam = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
-    boolean hasPap = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
+    // See Note [Single-pass specialization mapping census]: one linear
+    // pass over the mapping answers all three shape questions, replacing
+    // three stream pipelines (each allocating its own pipeline and
+    // spliterator per call site) with a single indexed walk.
+    boolean hasBox = false;
+    boolean hasLam = false;
+    boolean hasPap = false;
+    for (FunSpec s : mapping.values()) {
+      if (s instanceof FunSpec.Box) {
+        hasBox = true;
+      } else if (s instanceof FunSpec.Lam) {
+        hasLam = true;
+      } else if (s instanceof FunSpec.Pap) {
+        hasPap = true;
+      }
+    }
     // A fully-mapped site still yields a callable clone when a lambda, PAP,
     // or box position carries local variables as extra formals (the thunk
     // hazard is only the all-known shape, which cloneShape independently
@@ -1350,17 +1407,31 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (!hasBox) {
       return null;
     }
-    Map<Integer, FunSpec> fallback = new TreeMap<>(mapping);
-    fallback.values().removeIf(s -> s instanceof FunSpec.Box);
-    if (fallback.isEmpty()
-        || fallback.values().stream().noneMatch(
-            s -> s instanceof FunSpec.Lam || s instanceof FunSpec.Pap || s instanceof FunSpec.Known)) {
+    // See Note [Single-pass specialization mapping census]: the box-free
+    // fallback mapping is built in the same single pass, answering its
+    // own shape questions inline instead of paying a removeIf plus three
+    // more stream pipelines.
+    Map<Integer, FunSpec> fallback = new TreeMap<>();
+    boolean fallbackLam = false;
+    boolean fallbackPap = false;
+    boolean fallbackKnown = false;
+    for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
+      FunSpec s = en.getValue();
+      if (s instanceof FunSpec.Box) {
+        continue;
+      }
+      fallback.put(en.getKey(), s);
+      if (s instanceof FunSpec.Lam) {
+        fallbackLam = true;
+      } else if (s instanceof FunSpec.Pap) {
+        fallbackPap = true;
+      } else if (s instanceof FunSpec.Known) {
+        fallbackKnown = true;
+      }
+    }
+    if (fallback.isEmpty() || !(fallbackLam || fallbackPap || fallbackKnown)) {
       return null;
     }
-    boolean fallbackLam =
-        fallback.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
-    boolean fallbackPap =
-        fallback.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
     ctx.recordMatch(NAME,
         fallbackPap ? "pap-fun-arg" : fallbackLam ? "lam-fun-arg" : "hof-call");
     return specializeWithMapping(ctx, a, hof, fallback, pending, scope,
@@ -1681,7 +1752,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     tops.put(cloneId.key(), new TopFun(cloneBind, clone, !selfRec));
     taken.add(cloneId.key());
     totalClones++;
-    clonesPerHof.merge(hof.bind().binder().id().key(), 1, Integer::sum);
+    bumpCloneCount(hof.bind());
     String mapKey = hof.bind().binder().id().key() + "|" + mapping;
     cloneForMapping.put(mapKey, cloneId.key());
     ctx.recordRewrite(NAME, "specialize-clone");

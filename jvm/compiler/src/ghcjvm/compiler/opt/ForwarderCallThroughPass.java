@@ -86,15 +86,31 @@ public final class ForwarderCallThroughPass implements JstgPass {
   /** Rule name for match/rewrite statistics. */
   public static final String FORWARD_CALL = "forward-call";
 
+  /** Profiling-agnostic cost centres a forwarder body may carry. */
+  private static final Set<String> AGNOSTIC_CCS = Set.of("none", "dont-care");
+
   @Override
   public String name() {
     return NAME;
   }
 
+  /**
+   * Cold null-document diagnostic (kept out of the hot {@code apply} body
+   * so the fast path stays within the C2 inline budget).
+   */
+  private static IllegalArgumentException nullDoc() {
+    return new IllegalArgumentException("doc is null");
+  }
+
+  /** Lambda-free count bump (avoids a per-call {@code Integer::sum} capture). */
+  private static void bumpCount(Map<String, Integer> counts, String key) {
+    counts.put(key, counts.getOrDefault(key, 0) + 1);
+  }
+
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     if (doc == null) {
-      throw new IllegalArgumentException("doc is null");
+      throw nullDoc();
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
     // See Note [Single-pass forwarder census]: one sweep collects the
@@ -111,7 +127,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
           // shaped. The count is taken up front because registration
           // returns early for non-forwarder shapes, before the
           // duplicate-entry guard below.
-          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
+          bumpCount(topCounts, b.binder().id().key());
           collectKeys(b, bound, hasApp);
         }
       }
@@ -134,10 +150,13 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // See Note [Forwarder call-through]: resolve every registered forwarder
     // transitively to its external terminus once, up front. Chains ending
     // at a local non-forwarder, arity-mismatched links, and (mutually)
-    // recursive shapes resolve nowhere and rewrite nothing.
-    Map<String, Target> resolved = new HashMap<>();
+    // recursive shapes resolve nowhere and rewrite nothing. The memo
+    // doubles as the path-compression table (see Note [Memoized forwarder
+    // terminus]), so shared suffixes are walked once per document, not
+    // once per key.
+    Map<String, Target> resolved = new HashMap<>((forwarders.size() * 2) + 1);
     for (String key : forwarders.keySet()) {
-      Target terminus = resolveChain(key, forwarders, bound);
+      Target terminus = resolveChain(key, forwarders, bound, resolved);
       if (terminus != null) {
         resolved.put(key, terminus);
       }
@@ -192,8 +211,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (b.rhs() instanceof Closure cl) {
       // Formals bind too: a target that resolves to any enclosing formal
       // is a local reference, never an external import.
-      for (Binder a : cl.args()) {
-        out.add(a.id().key());
+      List<Binder> formals = cl.args();
+      for (int i = 0, n = formals.size(); i < n; i++) {
+        out.add(formals.get(i).id().key());
       }
       collectExprKeys(cl.body(), out, hasApp);
     }
@@ -212,15 +232,19 @@ public final class ForwarderCallThroughPass implements JstgPass {
         out.add(c.binder().id().key());
       }
       collectExprKeys(c.scrut(), out, hasApp);
-      for (Alt a : c.alts()) {
-        for (Binder bd : a.binders()) {
-          out.add(bd.id().key());
+      List<Alt> alts = c.alts();
+      for (int i = 0, n = alts.size(); i < n; i++) {
+        Alt a = alts.get(i);
+        List<Binder> binders = a.binders();
+        for (int j = 0, m = binders.size(); j < m; j++) {
+          out.add(binders.get(j).id().key());
         }
         collectExprKeys(a.rhs(), out, hasApp);
       }
     } else if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        collectKeys(b, out, hasApp);
+      List<Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        collectKeys(binds.get(i), out, hasApp);
       }
       collectExprKeys(l.body(), out, hasApp);
     } else if (e instanceof TickE t) {
@@ -247,7 +271,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (cl.body() == null || cl.args().isEmpty() || !cl.free().isEmpty()) {
       return;
     }
-    if (!("none".equals(cl.ccs()) || "dont-care".equals(cl.ccs()))) {
+    if (!AGNOSTIC_CCS.contains(cl.ccs())) {
       return;
     }
     if (!(cl.body() instanceof App app)) {
@@ -258,7 +282,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (args.size() != formals.size()) {
       return;
     }
-    for (int i = 0; i < formals.size(); i++) {
+    for (int i = 0, n = formals.size(); i < n; i++) {
       if (!(args.get(i) instanceof VarArg v)) {
         return;
       }
@@ -292,6 +316,18 @@ public final class ForwarderCallThroughPass implements JstgPass {
     ctx.recordMatch(NAME, FORWARD_CALL);
   }
 
+  /*
+   * Note [Memoized forwarder terminus]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Chain resolution used to re-walk every chain from scratch for each
+   * registered key: O(keys x chain) with one fresh visited set per
+   * query. The per-document {@code resolved} map now doubles as the
+   * memo table with path compression: a walk that reaches a memoized
+   * link (or the external terminus) backfills every hop it traversed,
+   * so shared suffixes are walked once per document, not once per key.
+   * Single-hop chains (the common case) allocate only the small visited
+   * set; the backfill path list stays null until a second hop exists.
+   */
   /**
    * Resolve one registered forwarder transitively to its external terminus.
    * See Note [Forwarder call-through]. Follows local hops while the target
@@ -303,15 +339,25 @@ public final class ForwarderCallThroughPass implements JstgPass {
    * name, which never registers).
    */
   private static Target resolveChain(
-      String key, Map<String, Target> forwarders, Set<String> bound) {
+      String key, Map<String, Target> forwarders, Set<String> bound,
+      Map<String, Target> memo) {
     Target first = forwarders.get(key);
     if (first == null) {
       return null;
     }
     int arity = first.arity();
-    Set<String> seen = new HashSet<>();
+    Set<String> seen = new HashSet<>(8);
+    List<String> path = null;
     String cur = key;
     while (true) {
+      Target hit = memo.get(cur);
+      if (hit != null) {
+        if (hit.arity() != arity) {
+          return null;
+        }
+        backfillTerminus(memo, path, hit);
+        return hit;
+      }
       if (!seen.add(cur)) {
         return null;
       }
@@ -320,9 +366,26 @@ public final class ForwarderCallThroughPass implements JstgPass {
         return null;
       }
       if (!bound.contains(t.fun().key())) {
+        backfillTerminus(memo, path, t);
+        memo.put(cur, t);
         return t;
       }
+      if (path == null) {
+        path = new ArrayList<>(4);
+      }
+      path.add(cur);
       cur = t.fun().key();
+    }
+  }
+
+  /** Backfill one resolved terminus over the hops that led to it. */
+  private static void backfillTerminus(
+      Map<String, Target> memo, List<String> path, Target terminus) {
+    if (path == null) {
+      return;
+    }
+    for (int i = 0, n = path.size(); i < n; i++) {
+      memo.putIfAbsent(path.get(i), terminus);
     }
   }
 
@@ -332,8 +395,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
       return b;
     }
     Scope scope = new Scope(forwarders);
-    for (Binder a : cl.args()) {
-      scope.shadow(a.id().key());
+    List<Binder> formals = cl.args();
+    for (int i = 0, n = formals.size(); i < n; i++) {
+      scope.shadow(formals.get(i).id().key());
     }
     // The forwarder's own formals shadow its key only when they collide;
     // the binding itself stays visible to recursive positions, but a
@@ -401,11 +465,13 @@ public final class ForwarderCallThroughPass implements JstgPass {
         scope.shadow(c.binder().id().key());
       }
       List<Alt> alts = null;
-      for (int i = 0; i < c.alts().size(); i++) {
-        Alt alt = c.alts().get(i);
+      List<Alt> caseAlts = c.alts();
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt alt = caseAlts.get(i);
         int altMark = scope.mark();
-        for (Binder bd : alt.binders()) {
-          scope.shadow(bd.id().key());
+        List<Binder> altBinders = alt.binders();
+        for (int j = 0, m = altBinders.size(); j < m; j++) {
+          scope.shadow(altBinders.get(j).id().key());
         }
         Expr rhs = rewriteExpr(ctx, alt.rhs(), scope);
         scope.restore(altMark);
@@ -482,8 +548,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
       return b;
     }
     int mark = scope.mark();
-    for (Binder a : cl.args()) {
-      scope.shadow(a.id().key());
+    List<Binder> formals = cl.args();
+    for (int i = 0, n = formals.size(); i < n; i++) {
+      scope.shadow(formals.get(i).id().key());
     }
     Expr body = rewriteExpr(ctx, cl.body(), scope);
     scope.restore(mark);
