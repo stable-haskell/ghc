@@ -34,6 +34,16 @@ import java.util.Set;
  * integration.
  */
 public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
+  /**
+   * B3-CODEGEN-SIMD-VEC: shared empty views. {@code handlers()},
+   * {@code codegenOwned()}, and {@code controlEffects()} return one
+   * shared static each instead of a fresh {@code Map.of()}/{@code
+   * Set.of()} factory call per query; the returned empty views are
+   * equal and the hot fused/min-max emitters are untouched.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> EMPTY_SET = Set.of();
+
   private static final ClassDesc CD_VEC = ClassDesc.of("ghcjvm.rts.VecCarrier");
   private static final ClassDesc CD_KIND = ClassDesc.of("ghcjvm.rts.VecCarrier$Kind");
   private static final ClassDesc CD_FMAOPS = ClassDesc.of("ghcjvm.rts.VecFmaOps");
@@ -142,8 +152,8 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
   }
 
   @Override public String id() { return "vecfmaminmax"; }
-  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Handler> handlers() { return EMPTY_HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
-  @Override public Set<String> codegenOwned() { return Set.of(); }
-  @Override public Set<String> controlEffects() { return Set.of(); }
+  @Override public Set<String> codegenOwned() { return EMPTY_SET; }
+  @Override public Set<String> controlEffects() { return EMPTY_SET; }
 }

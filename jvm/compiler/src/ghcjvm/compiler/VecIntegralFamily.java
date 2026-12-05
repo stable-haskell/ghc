@@ -30,6 +30,16 @@ import java.util.Set;
  * registration are owned by integration.
  */
 public final class VecIntegralFamily implements PrimopFamilySpi {
+  /**
+   * B3-CODEGEN-SIMD-VEC: shared empty views. {@code handlers()},
+   * {@code codegenOwned()}, and {@code controlEffects()} return one
+   * shared static each instead of a fresh {@code Map.of()}/{@code
+   * Set.of()} factory call per query; the hot quot/rem emitters keep
+   * their exact zero-narrowing shape.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> EMPTY_SET = Set.of();
+
   private static final ClassDesc CD_VEC = ClassDesc.of("ghcjvm.rts.VecCarrier");
   private static final ClassDesc CD_KIND = ClassDesc.of("ghcjvm.rts.VecCarrier$Kind");
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.VecIntegralOps");
@@ -99,8 +109,8 @@ public final class VecIntegralFamily implements PrimopFamilySpi {
   }
 
   @Override public String id() { return "vecintegral"; }
-  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Handler> handlers() { return EMPTY_HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
-  @Override public Set<String> codegenOwned() { return Set.of(); }
-  @Override public Set<String> controlEffects() { return Set.of(); }
+  @Override public Set<String> codegenOwned() { return EMPTY_SET; }
+  @Override public Set<String> controlEffects() { return EMPTY_SET; }
 }

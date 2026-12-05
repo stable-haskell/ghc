@@ -41,6 +41,18 @@ import java.util.Set;
  * claim.
  */
 public final class VecOffAddrFamily implements PrimopFamilySpi {
+  /**
+   * B3-CODEGEN-SIMD-VEC: shared verb table and empty views. The builder
+   * previously allocated a fresh {@code {"index", "read", "write"}} array
+   * per shape (30 allocations at map build); the single {@code VERBS}
+   * static removes all of them with identical iteration order. Empty
+   * {@code handlers()}/{@code codegenOwned()}/{@code controlEffects()}
+   * views are shared statics as well.
+   */
+  private static final String[] VERBS = {"index", "read", "write"};
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> EMPTY_SET = Set.of();
+
   private static final ClassDesc CD_VEC = ClassDesc.of("ghcjvm.rts.VecCarrier");
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final ClassDesc CD_KIND = ClassDesc.of("ghcjvm.rts.VecCarrier$Kind");
@@ -77,7 +89,7 @@ public final class VecOffAddrFamily implements PrimopFamilySpi {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (Shape shape : SHAPES) {
       String vector = shape.element() + "X" + shape.lanes();
-      for (String verb : new String[] {"index", "read", "write"}) {
+      for (String verb : VERBS) {
         boolean write = verb.equals("write");
         out.put(verb + vector + "OffAddr#", emitter(verb + "OffAddr", shape.kind(), write));
         out.put(verb + shape.element() + "OffAddrAs" + vector + "#",
@@ -119,8 +131,8 @@ public final class VecOffAddrFamily implements PrimopFamilySpi {
   }
 
   @Override public String id() { return "vecoffaddr"; }
-  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Handler> handlers() { return EMPTY_HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
-  @Override public Set<String> codegenOwned() { return Set.of(); }
-  @Override public Set<String> controlEffects() { return Set.of(); }
+  @Override public Set<String> codegenOwned() { return EMPTY_SET; }
+  @Override public Set<String> controlEffects() { return EMPTY_SET; }
 }

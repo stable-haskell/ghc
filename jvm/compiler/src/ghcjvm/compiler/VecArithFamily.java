@@ -45,6 +45,16 @@ import java.util.Set;
  * operations are OUT of this slice (held on edge freezes).
  */
 public final class VecArithFamily implements PrimopFamilySpi {
+  /**
+   * B3-CODEGEN-SIMD-VEC: shared empty views. {@code handlers()},
+   * {@code codegenOwned()}, and {@code controlEffects()} previously built
+   * a fresh {@code Map.of()}/{@code Set.of()} view per call; the single
+   * shared statics below remove even that factory call from every
+   * query while returning equal empty views.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> EMPTY_SET = Set.of();
+
   @Override
   public String id() {
     return "vecarith";
@@ -52,7 +62,7 @@ public final class VecArithFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return EMPTY_HANDLERS;
   }
 
   private static final ClassDesc CD_VEC_ARITH_OPS = ClassDesc.of("ghcjvm.rts.VecArithOps");
@@ -182,11 +192,11 @@ public final class VecArithFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return EMPTY_SET;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return EMPTY_SET;
   }
 }

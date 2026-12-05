@@ -52,6 +52,23 @@ import java.util.Set;
  * Abi.REGISTER_CAPACITY} is 32). No native-vector claim.
  */
 public final class VecStructFamily implements PrimopFamilySpi {
+  /**
+   * B3-CODEGEN-SIMD-VEC: shared empty views plus prebuilt cold refusal
+   * messages. The hot struct emitters keep only the slot-length tests
+   * plus the throw; the five refusal messages live here as statics so
+   * the cold builder performs no per-refusal string concatenation, and
+   * the shared empty {@code handlers()}/{@code codegenOwned()}/
+   * {@code controlEffects()} views remove per-call factory calls.
+   * All messages stay byte-identical to the pre-slice inline throws.
+   */
+  private static final Map<String, Handler> EMPTY_HANDLERS = Map.of();
+  private static final Set<String> EMPTY_SET = Set.of();
+  private static final String MSG_BROADCAST = "vector struct broadcast emitter physical slot arity";
+  private static final String MSG_PACK = "vector struct pack emitter physical slot arity";
+  private static final String MSG_UNPACK = "vector struct unpack emitter physical slot arity";
+  private static final String MSG_INSERT = "vector struct insert emitter physical slot arity";
+  private static final String MSG_SHUFFLE = "vector struct shuffle emitter physical slot arity";
+
   private static final ClassDesc CD_VEC = ClassDesc.of("ghcjvm.rts.VecCarrier");
   private static final ClassDesc CD_KIND = ClassDesc.of("ghcjvm.rts.VecCarrier$Kind");
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.VecStructOps");
@@ -111,8 +128,15 @@ public final class VecStructFamily implements PrimopFamilySpi {
    * byte-identical to the pre-slice inline throws.
    */
   private static IllegalArgumentException refuseArity(String verb) {
-    return new IllegalArgumentException(
-        "vector struct " + verb + " emitter physical slot arity");
+    return switch (verb) {
+      case "broadcast" -> new IllegalArgumentException(MSG_BROADCAST);
+      case "pack" -> new IllegalArgumentException(MSG_PACK);
+      case "unpack" -> new IllegalArgumentException(MSG_UNPACK);
+      case "insert" -> new IllegalArgumentException(MSG_INSERT);
+      case "shuffle" -> new IllegalArgumentException(MSG_SHUFFLE);
+      default -> new IllegalArgumentException(
+          "vector struct " + verb + " emitter physical slot arity");
+    };
   }
 
   private static Primops.Emitter broadcastEmitter(String kind) {
@@ -207,8 +231,8 @@ public final class VecStructFamily implements PrimopFamilySpi {
   }
 
   @Override public String id() { return "vecstruct"; }
-  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Handler> handlers() { return EMPTY_HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
-  @Override public Set<String> codegenOwned() { return Set.of(); }
-  @Override public Set<String> controlEffects() { return Set.of(); }
+  @Override public Set<String> codegenOwned() { return EMPTY_SET; }
+  @Override public Set<String> controlEffects() { return EMPTY_SET; }
 }
