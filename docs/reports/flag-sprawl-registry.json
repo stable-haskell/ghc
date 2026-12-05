@@ -18532,8 +18532,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 687,
-      "override_refs": 454,
+      "test_refs": 692,
+      "override_refs": 458,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -28121,12 +28121,12 @@
       "test_refs": 22,
       "override_refs": 17,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1323",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1344",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/MallocOps.java",
-          "line": 1323,
+          "line": 1344,
           "role": "read",
           "detail": "System.getProperty="
         },
