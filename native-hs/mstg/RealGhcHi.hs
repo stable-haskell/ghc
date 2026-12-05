@@ -22,7 +22,6 @@ module RealGhcHi
 
 import Control.Exception (SomeException, try)
 import Data.List (sort)
-import Data.Maybe (catMaybes)
 import qualified Data.Set as Set
 import GHC (getSessionDynFlags, runGhc)
 import GHC.Data.FastString (fsLit)
@@ -88,9 +87,13 @@ projectToGhcModIface unitStr modStr records
   | otherwise = do
       let ghcMod = mkModule (stringToUnit unitStr) (mkModuleName modStr)
       entries <- mapM (uncurry (recordEntry ghcMod)) (zip ([0 ..] :: [Int]) (sort records))
-      let avails = [avail | (avail, _, _) <- entries]
-          decls = [decl | (_, decl, _) <- entries]
-          fixities = catMaybes [fixity | (_, _, fixity) <- entries]
+      -- See Note [B3 Mstg Omni Perf]: one right fold builds all three
+      -- projection lists (was three full traversals of 'entries').
+      let (avails, decls, fixities) = foldr collect ([], [], []) entries
+          collect (avail, decl, mfixity) (as, ds, fs) =
+            (avail : as, decl : ds, case mfixity of
+              Just fixity -> fixity : fs
+              Nothing -> fs)
           topEnv = IfaceTopEnv (sortAvails avails) []
           base = emptyFullModIface ghcMod
       Right (set_mi_top_env topEnv (set_mi_exports avails (set_mi_fixities fixities (set_mi_decls decls base))))
@@ -188,4 +191,16 @@ dyn, got "@ mismatch is unrepresentable. This mirrors the pure erasure in
 abolition argument. (Real @ghc --show-iface@ additionally reads with
 'IgnoreHiWay', but writers must still erase rather than rely on lenient
 readers.)
+
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the projection path with byte-identical interfaces and
+zero new flags (INV-QUAL-006):
+
+* 'projectToGhcModIface' builds the export, declaration, and fixity
+  lists in one right fold (was three full traversals of the
+  projected entries).
+* Records were already sorted once before unique assignment, and
+  'recordEntry' is unchanged, so uniques and declaration order are
+  untouched.
 -}

@@ -57,13 +57,17 @@ parseFormat text = case text of
   "bmstg" -> Right FBmstg
   _ -> Left ("unknown format: " ++ text)
 
+-- | Split on a separator: one 'break' per field, so every input
+-- character is visited once (was a per-character recursion that
+-- re-walked the suffix on every step: O(N^2)).
+-- See Note [B3 Mstg Omni Perf].
 splitOn :: Char -> String -> [String]
 splitOn _ [] = [""]
-splitOn sep (c : rest)
-  | c == sep = "" : splitOn sep rest
-  | otherwise = case splitOn sep rest of
-      (field : fields) -> (c : field) : fields
-      [] -> [[c]]
+splitOn sep text =
+  let (field, rest) = break (== sep) text
+  in field : case rest of
+    [] -> []
+    (_ : more) -> splitOn sep more
 
 parseArgs :: [String] -> Either String Options
 parseArgs = go defaultOptions
@@ -370,36 +374,71 @@ externalToJVal (AstExternal ident arity lf details reps deadEnd) =
           _ -> []
     )
 
--- Minimal canonical JSON rendering (keys in schema order, no spaces).
+-- Minimal canonical JSON rendering (keys in schema order, no spaces):
+-- one right-nested 'ShowS' pass (was 'intercalate' over mapped
+-- strings plus 'concatMap' over per-character escapes).
+-- See Note [B3 Mstg Omni Perf].
 
 renderJson :: JVal -> String
-renderJson val = case val of
-  JNull -> "null"
-  JBool True -> "true"
-  JBool False -> "false"
-  JNum text -> text
-  JStr text -> quoteJson text
-  JArr vals -> "[" ++ intercalate "," (map renderJson vals) ++ "]"
-  JObj fields -> "{" ++ intercalate "," (map renderField fields) ++ "}"
+renderJson val = render val ""
   where
-    renderField (key, fieldVal) = quoteJson key ++ ":" ++ renderJson fieldVal
+    render JNull = showString "null"
+    render (JBool True) = showString "true"
+    render (JBool False) = showString "false"
+    render (JNum text) = showString text
+    render (JStr text) = quoteShow text
+    render (JArr vals) = showChar '[' . renderSeq render vals . showChar ']'
+    render (JObj fields) = showChar '{' . renderSeq renderField fields . showChar '}'
+    renderField (key, fieldVal) = quoteShow key . showChar ':' . render fieldVal
+    renderSeq _ [] = id
+    renderSeq renderOne [x] = renderOne x
+    renderSeq renderOne (x : xs) = renderOne x . showChar ',' . renderSeq renderOne xs
+    quoteShow text = showChar '"' . escapeJsonShow text . showChar '"'
 
 quoteJson :: String -> String
-quoteJson text = '"' : concatMap escape text ++ "\""
+quoteJson text = (showChar '"' . escapeJsonShow text . showChar '"') ""
+
+-- | Single-pass JSON string escape as a difference list: the same
+-- table as before, shared by 'renderJson' and 'quoteJson' (was
+-- 'concatMap' over one-character strings: O(N^2) on adversarial
+-- inputs). See Note [B3 Mstg Omni Perf].
+escapeJsonShow :: String -> ShowS
+escapeJsonShow [] = id
+escapeJsonShow (c : rest) = escapeJsonChar c . escapeJsonShow rest
+
+-- | One escaped character as a difference list.
+escapeJsonChar :: Char -> ShowS
+escapeJsonChar '"' = showString "\\\""
+escapeJsonChar '\\' = showString "\\\\"
+escapeJsonChar '\n' = showString "\\n"
+escapeJsonChar '\t' = showString "\\t"
+escapeJsonChar '\r' = showString "\\r"
+escapeJsonChar '\b' = showString "\\b"
+escapeJsonChar '\f' = showString "\\f"
+escapeJsonChar c
+  | c < '\x20' = showString "\\u" . showString (hex4 (fromEnum c))
+  | otherwise = showChar c
   where
-    escape '"' = "\\\""
-    escape '\\' = "\\\\"
-    escape '\n' = "\\n"
-    escape '\t' = "\\t"
-    escape '\r' = "\\r"
-    escape '\b' = "\\b"
-    escape '\f' = "\\f"
-    escape c
-      | c < '\x20' = "\\u" ++ hex4 (fromEnum c)
-      | otherwise = [c]
     hex4 n = [hexDigit ((n `div` 4096) `mod` 16), hexDigit ((n `div` 256) `mod` 16), hexDigit ((n `div` 16) `mod` 16), hexDigit (n `mod` 16)]
     -- See Note [Total indexing over guarded lists] in MstgTotal:
     -- every index is a div/mod-16 residue; the fallback is unreachable.
     hexDigit d = case hexDigitChar d of
-      Just c -> c
+      Just ch -> ch
       Nothing -> '?'
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the pipe's per-document paths with byte-identical
+bytes and zero new flags (INV-QUAL-006):
+
+* 'splitOn' is one 'break' per field (was a per-character
+  recursion re-walking the suffix: O(N^2)).
+* 'renderJson' is one right-nested 'ShowS' pass with punctuating
+  separators (was 'intercalate' over mapped strings).
+* 'quoteJson' escapes in one difference-list pass with the same
+  table (was 'concatMap' over one-character strings: O(N^2) on
+  adversarial inputs).
+* The small refusal strings (pass lists, formats) are O(1) and
+  untouched.
+-}

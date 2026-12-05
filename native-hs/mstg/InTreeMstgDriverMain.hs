@@ -95,8 +95,12 @@ defaultDriverOpts workDir = DriverOpts
 parseDriverOpts :: FilePath -> [String] -> Either String (DriverOpts, [FilePath])
 parseDriverOpts workDir = go (defaultDriverOpts workDir) []
   where
-    go opts paths [] = Right (opts, reverse paths)
-    go opts paths ("--" : rest) = Right (opts, reverse paths ++ rest)
+    -- See Note [B3 Mstg Omni Perf]: GHC passthrough flags accumulate
+    -- newest-first during the parse and reverse once at each exit
+    -- (was @doGhcArgs opts ++ [arg]@ per unknown flag: O(F^2)).
+    finalize opts = opts {doGhcArgs = reverse (doGhcArgs opts)}
+    go opts paths [] = Right (finalize opts, reverse paths)
+    go opts paths ("--" : rest) = Right (finalize opts, reverse paths ++ rest)
     go opts paths (arg : rest)
       | arg == "--target" = need1 "--target" rest $ \val more ->
           case parseInTreeTarget val of
@@ -161,7 +165,7 @@ parseDriverOpts workDir = go (defaultDriverOpts workDir) []
           go (opts {doWorkDir = val}) paths more
       | "--work-dir=" `isPrefixOf` arg =
           go (opts {doWorkDir = drop (length ("--work-dir=" :: String)) arg}) paths rest
-      | "-" `isPrefixOf` arg = go (opts {doGhcArgs = doGhcArgs opts ++ [arg]}) paths rest
+      | "-" `isPrefixOf` arg = go (opts {doGhcArgs = arg : doGhcArgs opts}) paths rest
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
@@ -286,3 +290,17 @@ hasEmits opts =
 
 hasDumps :: DriverOpts -> Bool
 hasDumps opts = has (doMstgOut opts) || has (doBmstgOut opts) || doDump opts
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the driver's flag handling with byte-identical
+parses and zero new flags (INV-QUAL-006):
+
+* GHC passthrough flags cons newest-first during the parse and
+  reverse once at each exit ('finalize'; was @doGhcArgs opts ++
+  [arg]@ per unknown flag: O(F^2)).
+* Input paths were already newest-first with one reversal at each
+  exit, and 'splitComma' is one 'break' per field; both are
+  untouched.
+-}

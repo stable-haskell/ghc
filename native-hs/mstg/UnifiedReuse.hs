@@ -33,14 +33,39 @@ emptyReuseReport :: ReuseReport
 emptyReuseReport = ReuseReport 0 0
 
 -- | One-line stderr rendering: @reuse-abi: 2\/3 up-to-date (1 emitted)@.
+--
+-- See Note [B3 Mstg Omni Perf]: right-nested 'ShowS' composition
+-- (was a left-associated @(++)@ chain over five segments).
 reuseReportText :: ReuseReport -> String
 reuseReportText (ReuseReport emitted reused) =
-  "reuse-abi: " ++ show reused ++ "/" ++ show (emitted + reused)
-    ++ " up-to-date (" ++ show emitted ++ " emitted)\n"
+  ( showString "reuse-abi: "
+      . shows reused
+      . showChar '/'
+      . shows (emitted + reused)
+      . showString " up-to-date ("
+      . shows emitted
+      . showString " emitted)\n"
+  )
+    ""
 
 -- | Write @bytes@ to @path@: @True@ reuses a byte-identical file
 -- already on disk (the write is skipped), @False@ always writes.
 -- Returns 'True' when the file was written, 'False' on reuse.
+--
+-- See Note [B3 Mstg Omni Perf]: one 'doesFileExist' stat plus at most
+-- one read and one write per call; byte-identity isCompared with a
+-- single 'ByteString' equality (no chunk-by-chunk walk).
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the reuse-report path with byte-identical output and
+zero new flags (INV-QUAL-006):
+
+* 'reuseReportText' is right-nested 'ShowS' composition: the old
+  left-associated @(++)@ chain rebuilt its prefix per segment.
+* 'writeBytesReuse' stays one stat plus at most one read and one
+  write; the equality is a single 'ByteString' comparison.
+-}
 writeBytesReuse :: Bool -> FilePath -> BS.ByteString -> IO (Either String Bool)
 writeBytesReuse reuse path bytes
   | not reuse = write

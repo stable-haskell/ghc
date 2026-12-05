@@ -39,6 +39,7 @@ module UnifiedCliFlags
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
+import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)
 import WayErasure (acceptDynamicToo)
@@ -352,7 +353,7 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | "-" `isPrefixOf` arg && arg /= "-" =
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
-      | otherwise = go acc {flagInputs = flagInputs acc ++ [arg]} rest
+      | otherwise = go acc {flagInputs = arg : flagInputs acc} rest
     finish acc
       | flagReuseAbi acc && flagRegenCodegen acc =
           Left "cannot combine --reuse-abi with --regen-codegen"
@@ -360,7 +361,10 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           Left "cannot combine --lsp with --dap or --mcp: at most one protocol mode"
       | flagPkgCas acc == Just "" =
           Left "--pkg-cas requires a path argument"
-      | otherwise = Right acc
+      -- See Note [B3 Mstg Omni Perf]: inputs accumulate newest-first
+      -- during the parse (was @flagInputs acc ++ [arg]@ per input) and
+      -- are reversed once here, so @-o@\/positional collection is O(N).
+      | otherwise = Right acc {flagInputs = reverse (flagInputs acc)}
 
 -- | How many interactive protocol modes (@--lsp@, @--dap@, @--mcp@)
 -- are selected. At most one may be active; 'parseCliFlags' enforces
@@ -406,7 +410,8 @@ isPrefixOf (p : ps) (x : xs) = p == x && isPrefixOf ps xs
 parseOptSuffix :: String -> Maybe Int
 parseOptSuffix [] = Just 1
 parseOptSuffix text
-  | all isDecDigit text = Just (foldl bump 0 text)
+  -- See Note [B3 Mstg Omni Perf]: strict 'foldl'' (was lazy 'foldl').
+  | all isDecDigit text = Just (foldl' bump 0 text)
   | otherwise = Nothing
   where
     isDecDigit c = c >= '0' && c <= '9'
@@ -463,25 +468,28 @@ maxResponseDepth = 16
 -- resolve against the invoking process directory: daemon clients
 -- expand before dispatch, so the server only sees expanded arguments.
 expandResponseArgs :: [String] -> IO (Either String [String])
-expandResponseArgs args = expandStack [] args
+expandResponseArgs args = expandStack [] Set.empty args
   where
-    expandStack _ [] = return (Right [])
-    expandStack stack (first : rest)
+    -- See Note [B3 Mstg Omni Perf]: cycle detection is a 'Set.member'
+    -- lookup and the depth bound is a 'Set.size' comparison (was a
+    -- linear @`elem`@ scan plus 'length' per nesting level).
+    expandStack _ _ [] = return (Right [])
+    expandStack stack seen (first : rest)
       | first == "@" || not ("@" `isPrefixOf` first) = do
-          tailResult <- expandStack stack rest
+          tailResult <- expandStack stack seen rest
           case tailResult of
             Left err -> return (Left err)
             Right toks -> return (Right (first : toks))
       | otherwise = do
-          fileResult <- expandFile stack (drop 1 first)
+          fileResult <- expandFile stack seen (drop 1 first)
           case fileResult of
             Left err -> return (Left err)
             Right toks -> do
-              tailResult <- expandStack stack rest
+              tailResult <- expandStack stack seen rest
               case tailResult of
                 Left err -> return (Left err)
                 Right more -> return (Right (toks ++ more))
-    expandFile stack path = do
+    expandFile stack seen path = do
       usable <- doesFileExist path
       if not usable
         then return (Left ("cannot use response file (missing or unreadable): " ++ path))
@@ -491,9 +499,9 @@ expandResponseArgs args = expandStack [] args
             Left ex ->
               return (Left ("cannot resolve response file " ++ path ++ ": " ++ show ex))
             Right canon
-              | canon `elem` stack ->
+              | Set.member canon seen ->
                   return (Left ("response file cycle involving: " ++ path))
-              | length stack >= maxResponseDepth ->
+              | Set.size seen >= maxResponseDepth ->
                   return (Left ("response files nested too deeply (cap "
                     ++ show maxResponseDepth ++ "): " ++ path))
               | otherwise -> do
@@ -503,5 +511,21 @@ expandResponseArgs args = expandStack [] args
                       return (Left ("cannot read response file " ++ path ++ ": " ++ show ex))
                     Right text -> case splitResponseArgs text of
                       Left err -> return (Left (path ++ ": " ++ err))
-                      Right toks -> expandStack (canon : stack) toks
+                      Right toks -> expandStack (canon : stack) (Set.insert canon seen) toks
     forceText text = length text `seq` return text
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the parse and response-file paths with byte-identical
+diagnostics and zero new flags (INV-QUAL-006):
+
+* Positional inputs accumulate newest-first and reverse once in
+  'finish' (was @flagInputs acc ++ [arg]@ per input: O(N^2)).
+* Response-file cycle detection is 'Set.member' and the nesting
+  bound is 'Set.size' (was a linear @`elem`@ scan plus 'length' per
+  nesting level).
+* 'parseOptSuffix' folds strictly with 'foldl'' (was lazy 'foldl').
+* 'splitResponseArgs' was already newest-first with one reversal
+  and is untouched.
+-}

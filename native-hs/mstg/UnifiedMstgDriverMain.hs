@@ -74,7 +74,7 @@ import CliHelpAndCompletions
   )
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath, getProgName)
@@ -323,7 +323,9 @@ settingsTopDir path = do
       | "topdir=" `isPrefixOf` line = Just (trim (drop (length "topdir=") line))
       | "topdir " `isPrefixOf` line = Just (trim (drop (length "topdir") line))
       | otherwise = Nothing
-    trim = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
+    -- See Note [B3 Mstg Omni Perf]: one pass per end via
+    -- 'dropWhileEnd' (was two whole-string 'reverse' allocations).
+    trim = dropWhile (== ' ') . dropWhileEnd (== ' ')
 
 -- | Resolve the top directory: @--ghc-settings@ wins, else the
 -- executable layout. A missing settings file fails closed. Relative
@@ -439,32 +441,47 @@ foreignConv _ = ""
 
 -- | Every foreign operation in the lowered modules, module-tagged, in
 -- item order (the first offense reports).
+--
+-- See Note [B3 Mstg Omni Perf]: one difference-list pass threads a
+-- tail through items\/binders\/expressions (was nested 'concatMap'
+-- and @(++)@ per node: O(N^2) on deep expressions).
 moduleForeignOps :: MstgModule -> [(String, MstgOp)]
-moduleForeignOps mm =
-  [(mstgName mm, op) | item <- mstgItems mm, op <- itemOps item]
+moduleForeignOps mm = [(mstgName mm, op) | op <- collectItems (mstgItems mm) []]
   where
-    itemOps (MBindGroup _ binds) = concatMap bindOps binds
-    itemOps (MStringItem _ _) = []
-    bindOps (MstgBind _ rhs) = rhsOps rhs
-    rhsOps (MClosure _ _ _ _ body _ _) = exprOps body
-    rhsOps (MThunk e) = exprOps e
-    rhsOps (MSingleEntry e) = exprOps e
-    rhsOps _ = []
-    exprOps (MOp op _ _ _)
-      | isForeignOp op = [op]
-      | otherwise = []
-    exprOps (MCase e _ _ alts) =
-      exprOps e ++ concatMap (\(MstgAlt _ _ ae) -> exprOps ae) alts
-    exprOps (MLet _ binds e) =
-      concatMap bindOps binds ++ exprOps e
-    exprOps (MLetNoEscape _ binds e) =
-      concatMap bindOps binds ++ exprOps e
-    exprOps (MTick _ e) = exprOps e
-    exprOps (MSpeculativeEval _ e1 e2) = exprOps e1 ++ exprOps e2
-    exprOps (MTmcLoop _ _ e _ _ _) = exprOps e
-    exprOps (MSimdCountedLoop _ _ _ e) = exprOps e
-    exprOps (MChargeBytes _ e) = exprOps e
-    exprOps _ = []
+    collectItems :: [MstgItem] -> [MstgOp] -> [MstgOp]
+    collectItems [] tail = tail
+    collectItems (item : rest) tail = collectItem item (collectItems rest tail)
+    collectItem (MBindGroup _ binds) tail = collectBinds binds tail
+    collectItem (MStringItem _ _) tail = tail
+    collectBinds :: [MstgBind] -> [MstgOp] -> [MstgOp]
+    collectBinds [] tail = tail
+    collectBinds (bind : rest) tail = collectBind bind (collectBinds rest tail)
+    collectBind (MstgBind _ rhs) tail = collectRhs rhs tail
+    collectRhs (MClosure _ _ _ _ body _ _) tail = collectExpr body tail
+    collectRhs (MThunk e) tail = collectExpr e tail
+    collectRhs (MSingleEntry e) tail = collectExpr e tail
+    collectRhs _ tail = tail
+    collectExpr :: MstgExpr -> [MstgOp] -> [MstgOp]
+    collectExpr (MOp op _ _ _) tail
+      | isForeignOp op = op : tail
+      | otherwise = tail
+    collectExpr (MCase e _ _ alts) tail =
+      collectExpr e (collectAlts alts tail)
+    collectExpr (MLet _ binds e) tail =
+      collectBinds binds (collectExpr e tail)
+    collectExpr (MLetNoEscape _ binds e) tail =
+      collectBinds binds (collectExpr e tail)
+    collectExpr (MTick _ e) tail = collectExpr e tail
+    collectExpr (MSpeculativeEval _ e1 e2) tail =
+      collectExpr e1 (collectExpr e2 tail)
+    collectExpr (MTmcLoop _ _ e _ _ _) tail = collectExpr e tail
+    collectExpr (MSimdCountedLoop _ _ _ e) tail = collectExpr e tail
+    collectExpr (MChargeBytes _ e) tail = collectExpr e tail
+    collectExpr _ tail = tail
+    collectAlts :: [MstgAlt] -> [MstgOp] -> [MstgOp]
+    collectAlts [] tail = tail
+    collectAlts (MstgAlt _ _ ae : rest) tail =
+      collectExpr ae (collectAlts rest tail)
 
 -- | Default-closed host-VM FFI capability gate (ADR 0032 §3). On
 -- every managed target, any foreign operation in the lowered modules
@@ -854,7 +871,7 @@ writeMstgOut reuse cwd dir namedMods = do
       results <- mapM writeOne namedMods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        [] -> Right (foldl addRep emptyReuseReport [rep | Right rep <- results]))
+        [] -> Right (foldl' addRep emptyReuseReport [rep | Right rep <- results]))
   where
     addRep (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne (name, mm) = writeCounted reuse (fullOut name) (freezeText mm)
@@ -896,7 +913,7 @@ emitObjects reuse regen cwd objDirOpt outOpt namedMods = case (outOpt, namedMods
         results <- mapM (writeCwd outBase) mods
         case [err | Left err <- results] of
           (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
-          [] -> return (OneShot 0 BS.empty (reportBytes (foldl addRep emptyReuseReport [rep | Right rep <- results])))
+          [] -> return (OneShot 0 BS.empty (reportBytes (foldl' addRep emptyReuseReport [rep | Right rep <- results])))
   where
     writeCwd outBase (name, mm) = writeCounted (outBase </> objectName name) (freezeText mm)
     writeCounted path bytes = do
@@ -1017,3 +1034,22 @@ main = do
                       else return BS.empty
                     cwd <- getCurrentDirectory
                     emitShot =<< runCompile target cwd expArgs stdinBs
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the driver's per-module scans with byte-identical
+diagnostics and zero new flags (INV-QUAL-006):
+
+* 'moduleForeignOps' threads a difference-list tail through
+  items\/binders\/expressions in one pass (was nested 'concatMap'
+  and @(++)@ per node: O(N^2) on deep expressions). Item order and
+  the first-offense report are unchanged.
+* The two 'ReuseReport' folds are strict ('foldl'', was lazy
+  'foldl').
+* The settings-file 'trim' is one pass per end via 'dropWhileEnd'
+  (was two whole-string 'reverse' allocations).
+* Single concatenations of independently built values ('hsMods ++
+  irMods', usage text, refusal diagnostics) are O(N) once and are
+  untouched.
+-}

@@ -413,14 +413,17 @@ renderOmniManifest entries =
 
 -- | JSON string escaping for manifest paths and names.
 jsonEscape :: String -> String
-jsonEscape = concatMap esc
+jsonEscape input = escapeAll input ""
   where
-    esc :: Char -> String
-    esc c = case c of
-      '"' -> "\\\""
-      '\\' -> "\\\\"
-      _ | ord c < 0x20 -> "\\u" ++ hex4 (ord c)
-        | otherwise -> [c]
+    escapeAll :: String -> ShowS
+    escapeAll [] = id
+    escapeAll (c : rest) = escapeChar c . escapeAll rest
+    escapeChar :: Char -> ShowS
+    escapeChar c = case c of
+      '"' -> showString "\\\""
+      '\\' -> showString "\\\\"
+      _ | ord c < 0x20 -> showString "\\u" . showString (hex4 (ord c))
+        | otherwise -> showChar c
     hex4 :: Int -> String
     hex4 n = map hexDigit [shift4 n 12, shift4 n 8, shift4 n 4, n `mod` 16]
     hexDigit :: Int -> Char
@@ -430,37 +433,47 @@ jsonEscape = concatMap esc
     shift4 :: Int -> Int -> Int
     shift4 v s = (v `div` (2 ^ s)) `mod` 16
 
--- | Render one manifest row with fixed key order.
+-- | Render one manifest row with fixed key order: one
+-- right-nested 'ShowS' pass. See Note [B3 Mstg Omni Perf].
 renderManifestRow :: OmniManifestEntry -> String
 renderManifestRow entry =
-  "{\"path\":\""
-    ++ jsonEscape (omeFileName entry)
-    ++ "\",\"sha256\":\""
-    ++ omeSha256 entry
-    ++ "\",\"size\":"
-    ++ show (omeSize entry)
-    ++ "}"
+  ( showString "{\"path\":\""
+      . showString (jsonEscape (omeFileName entry))
+      . showString "\",\"sha256\":\""
+      . showString (omeSha256 entry)
+      . showString "\",\"size\":"
+      . shows (omeSize entry)
+      . showString "}"
+  )
+    ""
 
--- | Join rendered fragments with commas.
+-- | Join rendered fragments with commas: one right-nested
+-- 'ShowS' pass. See Note [B3 Mstg Omni Perf].
 commaJoin :: [String] -> String
-commaJoin [] = ""
-commaJoin [x] = x
-commaJoin (x : xs) = x ++ "," ++ commaJoin xs
+commaJoin fragments = joinWithComma fragments ""
+  where
+    joinWithComma [] = id
+    joinWithComma [x] = showString x
+    joinWithComma (x : rest) = showString x . showChar ',' . joinWithComma rest
 
 -- | Deterministic JSON manifest: fixed key order, rows in the given
 -- (file-name sorted) order. Carries the entry name, the @MstgOpt@
 -- level, and the target-name list. The on-disk file appends one LF.
 renderOmniManifestJson :: String -> Int -> [String] -> [OmniManifestEntry] -> String
 renderOmniManifestJson entry level targetNames entries =
-  "{\"entry\":\""
-    ++ jsonEscape entry
-    ++ "\",\"files\":["
-    ++ commaJoin (map renderManifestRow entries)
-    ++ "],\"format\":\"ghc-mstg-omni-manifest-1\",\"optMstg\":\""
-    ++ show level
-    ++ "\",\"targets\":["
-    ++ commaJoin (map (\name -> "\"" ++ jsonEscape name ++ "\"") targetNames)
-    ++ "]}"
+  ( showString "{\"entry\":\""
+      . showString (jsonEscape entry)
+      . showString "\",\"files\":["
+      . showString (commaJoin (map renderManifestRow entries))
+      . showString "],\"format\":\"ghc-mstg-omni-manifest-1\",\"optMstg\":\""
+      . shows level
+      . showString "\",\"targets\":["
+      . showString (commaJoin (map quoteName targetNames))
+      . showString "]}"
+  )
+    ""
+  where
+    quoteName name = "\"" ++ jsonEscape name ++ "\""
 
 -- | Deterministic SHA-256 hex digest via 'MstgCasHasher' (Apple
 -- CommonCrypto on Darwin, OpenSSL elsewhere, through FFI): the
@@ -468,3 +481,19 @@ renderOmniManifestJson entry level targetNames entries =
 -- approval, so emission hashes through the OS library.
 sha256Hex :: B.ByteString -> String
 sha256Hex = hashToHex . hashRaw
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the manifest rendering paths with byte-identical
+manifests and zero new flags (INV-QUAL-006):
+
+* 'jsonEscape', 'commaJoin', 'renderManifestRow' and
+  'renderOmniManifestJson' are single right-nested 'ShowS' passes
+  (were left-associated @(++)@ chains and 'concatMap' over
+  per-character strings).
+* 'manifestEntriesFor' still sorts once by file name; only its
+  rendering changed, so entry order and digests are untouched.
+* 'normalizeHeapReps' and the entry-resolution helpers were already
+  single-pass and are untouched.
+-}

@@ -8,8 +8,8 @@
 -- and writes each finished image plus a deterministic JSON manifest
 -- carrying @SHA-256@ hex digests and byte sizes.
 --
--- Per target the pipeline is: 'ensureMainWrapper' + 'withTargetTag' (the
--- canonical entry convention from 'MstgOmniAdapters'), the global
+-- Per target the pipeline is: 'withCanonicalEntry' (the canonical
+-- entry convention from 'MstgOmniAdapters'), the global
 -- pre-optimization pass selection under the per-target profile, then
 -- genuine emission through the single shared backend leg
 -- ('MstgOmniTarget' @emitOmniLeg@) for that target:
@@ -53,7 +53,8 @@ import qualified Data.ByteString as BS
 import Data.Char (ord)
 import MstgAst (MstgIdent (..))
 
-import MstgOmniAdapters (ensureMainWrapper, withTargetTag)
+import qualified Data.Set as Set
+import MstgOmniAdapters (withCanonicalEntry)
 import MstgOmniCorpus (OmniProgram (..), omniCorpus, omniProgramNamed)
 import MstgOmniTarget
   ( OmniManifestEntry (..)
@@ -92,28 +93,31 @@ defaultOptions = Options [] "6" "" Nothing Nothing Nothing
 -- Programs come from the built-in corpus, so positional inputs are
 -- rejected.
 parseArgs :: [String] -> Either String Options
-parseArgs = go defaultOptions
+parseArgs = go defaultOptions []
   where
-    go :: Options -> [String] -> Either String Options
-    go opts [] = Right opts
-    go _ ["-o"] = Left "missing output path after -o"
-    go _ ["--target"] = Left "missing value after --target"
-    go _ ["--opt-mstg"] = Left "missing value after --opt-mstg"
-    go _ ["--entry"] = Left "missing value after --entry"
-    go _ ["--out-dir"] = Left "missing value after --out-dir"
-    go _ ["--manifest-json"] = Left "missing value after --manifest-json"
-    go opts ("-o" : path : rest) = go (opts {oOutput = Just path}) rest
-    go opts ("--target" : val : rest) = go (opts {oTargets = oTargets opts ++ [val]}) rest
-    go opts ("--opt-mstg" : val : rest) = go (opts {oOptMstg = val}) rest
-    go opts ("--entry" : val : rest) = go (opts {oEntry = val}) rest
-    go opts ("--out-dir" : val : rest) = go (opts {oOutDir = Just val}) rest
-    go opts ("--manifest-json" : val : rest) = go (opts {oManifest = Just val}) rest
-    go opts (flag : rest) = case break (== '=') flag of
-      ("--target", '=' : val) -> go (opts {oTargets = oTargets opts ++ [val]}) rest
-      ("--opt-mstg", '=' : val) -> go (opts {oOptMstg = val}) rest
-      ("--entry", '=' : val) -> go (opts {oEntry = val}) rest
-      ("--out-dir", '=' : val) -> go (opts {oOutDir = Just val}) rest
-      ("--manifest-json", '=' : val) -> go (opts {oManifest = Just val}) rest
+    -- See Note [B3 Mstg Omni Perf]: targets accumulate newest-first
+    -- and reverse once at the end (was @oTargets opts ++ [val]@ per
+    -- flag: O(N^2)).
+    go :: Options -> [String] -> [String] -> Either String Options
+    go opts rev [] = Right opts {oTargets = reverse rev}
+    go _ _ ["-o"] = Left "missing output path after -o"
+    go _ _ ["--target"] = Left "missing value after --target"
+    go _ _ ["--opt-mstg"] = Left "missing value after --opt-mstg"
+    go _ _ ["--entry"] = Left "missing value after --entry"
+    go _ _ ["--out-dir"] = Left "missing value after --out-dir"
+    go _ _ ["--manifest-json"] = Left "missing value after --manifest-json"
+    go opts rev ("-o" : path : rest) = go (opts {oOutput = Just path}) rev rest
+    go opts rev ("--target" : val : rest) = go opts (val : rev) rest
+    go opts rev ("--opt-mstg" : val : rest) = go (opts {oOptMstg = val}) rev rest
+    go opts rev ("--entry" : val : rest) = go (opts {oEntry = val}) rev rest
+    go opts rev ("--out-dir" : val : rest) = go (opts {oOutDir = Just val}) rev rest
+    go opts rev ("--manifest-json" : val : rest) = go (opts {oManifest = Just val}) rev rest
+    go opts rev (flag : rest) = case break (== '=') flag of
+      ("--target", '=' : val) -> go opts (val : rev) rest
+      ("--opt-mstg", '=' : val) -> go (opts {oOptMstg = val}) rev rest
+      ("--entry", '=' : val) -> go (opts {oEntry = val}) rev rest
+      ("--out-dir", '=' : val) -> go (opts {oOutDir = Just val}) rev rest
+      ("--manifest-json", '=' : val) -> go (opts {oManifest = Just val}) rev rest
       ("--help", _) -> Left usage
       ("-h", _) -> Left usage
       _ | take 2 flag == "--" || (take 1 flag == "-" && flag /= "-") ->
@@ -142,12 +146,16 @@ resolveOpt val = case val of
 -- deterministic.
 resolveTargets :: [String] -> Either String [OmniTarget]
 resolveTargets names
-  | null names || "all" `elem` names = Right allOmniTargets
+  -- See Note [B3 Mstg Omni Perf]: one 'Set' per side plus single
+  -- filters (was @`elem`@\/@`notElem`@ scans per name: O(N*T)).
+  | null names || Set.member "all" nameSet = Right allOmniTargets
   | otherwise = case unknown of
       (bad : _) -> Left ("unknown --target: " ++ bad ++ " (want all|" ++ commaList (map omniTargetName allOmniTargets) ++ ")")
-      [] -> Right [target | target <- allOmniTargets, omniTargetName target `elem` names]
+      [] -> Right [target | target <- allOmniTargets, Set.member (omniTargetName target) nameSet]
   where
-    unknown = [name | name <- names, name `notElem` map omniTargetName allOmniTargets]
+    nameSet = Set.fromList names
+    knownSet = Set.fromList (map omniTargetName allOmniTargets)
+    unknown = [name | name <- names, Set.notMember name knownSet]
 
 -- | Look up the corpus program; an absent @--entry@ selects the first
 -- corpus program. The error lists the known entry names.
@@ -161,10 +169,14 @@ resolveEntry name
       Nothing ->
         Left ("unknown --entry: " ++ name ++ " (want one of: " ++ commaList (map opName omniCorpus) ++ ")")
 
+-- | Comma-joined list, single 'ShowS' pass.
+-- See Note [B3 Mstg Omni Perf].
 commaList :: [String] -> String
-commaList [] = "(none)"
-commaList [x] = x
-commaList (x : xs) = x ++ "," ++ commaList xs
+commaList names = joinNames names ""
+  where
+    joinNames [] = showString "(none)"
+    joinNames [x] = showString x
+    joinNames (x : xs) = showString x . showChar ',' . joinNames xs
 
 -- ------------------------------------------------------------ emission
 
@@ -178,7 +190,9 @@ runOpt level target prog =
     Right optimized -> Right (prog {opModule = optimized})
     Left errs -> Left ("mstg-opt pipeline failed lint:\n" ++ unlines (map show errs))
   where
-    tagged = withTargetTag target (ensureMainWrapper (opModule prog))
+    -- See Note [B3 Mstg Omni Perf]: one fused canonical-entry
+    -- stamping (was two whole-module traversals composed).
+    tagged = withCanonicalEntry target (opModule prog)
     passes = if level == 0 then [] else defaultPipeline
 
 -- | Emit one target's genuine artifact in memory: the single shared
@@ -287,3 +301,22 @@ runSingle opts out = do
           writeManifest manifestPath (renderManifest (opName prog) level [omniTargetName target] [entry])
           hPutStrLn stderr ("ghc-mstg-omni: wrote " ++ out ++ " + " ++ manifestPath)
     _ -> failWith "-o <file> needs exactly one --target (use --out-dir for --target=all)"
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the omni driver's per-invocation paths with
+byte-identical errors, manifests, and artifacts, and zero new flags
+(INV-QUAL-006):
+
+* 'parseArgs' accumulates @--target@ values newest-first and
+  reverses once (was @oTargets opts ++ [val]@ per flag: O(N^2)).
+* 'resolveTargets' builds one 'Set' per side and filters once (was
+  @`elem`@\/@`notElem`@ scans per name: O(N*T)).
+* 'commaList' is a single right-nested 'ShowS' pass (was a
+  left-associated @(++)@ chain).
+* 'runOpt' stamps the canonical entry with one fused
+  'withCanonicalEntry' pass (was two whole-module traversals
+  composed).
+* Manifest rendering stays in 'MstgOmniTarget' ('renderOmniManifestJson').
+-}

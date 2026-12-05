@@ -35,6 +35,7 @@ module MstgOmniCorpus
   , evalOmni
   ) where
 
+import Data.List (find)
 import MstgAst
 import MstgEval (EvalError (..), EvalValue (..), evalModule)
 
@@ -181,11 +182,11 @@ omniCorpus =
   , progArithCombo
   ]
 
--- | Look up a program by name.
+-- | Look up a program by name: one short-circuiting 'find' (was
+-- 'filter', which scanned the whole corpus and built an intermediate
+-- list per lookup). See Note [B3 Mstg Omni Perf].
 omniProgramNamed :: String -> Maybe OmniProgram
-omniProgramNamed name = case filter ((== name) . opName) omniCorpus of
-  (prog : _) -> Just prog
-  [] -> Nothing
+omniProgramNamed name = find ((== name) . opName) omniCorpus
 
 -- | 'MstgEval' reference: evaluate the entry closure on 'opArgs' and
 -- report the integer result.
@@ -659,3 +660,18 @@ progArithCombo = OmniProgram "arithCombo" modul (gV modName "main") [] 42
     mainBind =
       gFn modName "main" [] (MApp quotRemFn [num 100, num 7])
     modul = mkModule modName cons tys [recItem [quoBind, remBind, combineBind, quotRemBind, mainBind]]
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the corpus lookup paths with identical programs,
+references, and expected values, and zero new flags
+(INV-QUAL-006):
+
+* 'omniProgramNamed' is one short-circuiting 'find' (was 'filter',
+  which scanned the whole corpus and built an intermediate list
+  per lookup).
+* The builders ('gFn', 'seqInt', 'mlet', 'mkModule') construct each
+  program once in a single pass; the ten closed programs are
+  unchanged.
+-}

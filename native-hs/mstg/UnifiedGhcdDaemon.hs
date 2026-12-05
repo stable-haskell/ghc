@@ -120,7 +120,7 @@ import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (chr, isDigit, isSpace, ord, toLower)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
@@ -556,8 +556,11 @@ resolveDaemonSocket Nothing target = do
               uidInt = fromIntegral uid :: Int
           return (defaultDaemonSocketPath uidInt t cid)
 
+-- | Strip surrounding whitespace in one left-to-right pass per end
+-- (was two whole-string 'reverse' allocations).
+-- See Note [B3 Mstg Omni Perf].
 trim :: String -> String
-trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+trim = dropWhile isSpace . dropWhileEnd isSpace
 
 -- ------------------------------------------------------------ argv handling
 
@@ -643,8 +646,14 @@ shouldUseDaemon mode = case mode of
       in not (null t) && t /= "0"
     isUseDaemon :: Maybe String -> Bool
     isUseDaemon Nothing = False
-    isUseDaemon (Just s) =
-      map toLower (trim s) `elem` ["1", "true", "yes", "on"]
+    -- See Note [B3 Mstg Omni Perf]: direct case match (was a
+    -- freshly allocated lowercased copy plus a list scan).
+    isUseDaemon (Just s) = case map toLower (trim s) of
+      "1" -> True
+      "true" -> True
+      "yes" -> True
+      "on" -> True
+      _ -> False
 
 -- | Bounded worker pool size: explicit value, else
 -- @GHC_DAEMON_CORES@, else @GHC_JVM_DAEMON_CORES@, else 4.
@@ -1055,20 +1064,36 @@ defaultServeOptions = DaemonServeOptions
 -- the acceptance legs match on.
 formatStatusJson :: Int -> String -> String -> Int -> Int -> Int -> DaemonState -> ByteString
 formatStatusJson pid target compilerId maxJobs cacheEntries cacheBytes st =
-  let json =
-        "{\"active_jobs\":" ++ show (dsActiveJobs st)
-          ++ ",\"cache_hits\":" ++ show (dsCacheHits st)
-          ++ ",\"compiler_id\":\"" ++ compilerId ++ "\""
-          ++ ",\"completed_jobs\":" ++ show (dsCompletedJobs st)
-          ++ ",\"max_jobs\":" ++ show maxJobs
-          ++ ",\"mstg_cache_bytes\":" ++ show cacheBytes
-          ++ ",\"mstg_cache_entries\":" ++ show cacheEntries
-          ++ ",\"peak_active_jobs\":" ++ show (dsPeakActiveJobs st)
-          ++ ",\"pid\":" ++ show pid
-          ++ ",\"status\":\"ok\""
-          ++ ",\"target\":\"" ++ target ++ "\""
-          ++ "}\n"
-  in encodeUtf8String json
+  encodeUtf8String (statusShow "")
+  where
+    -- See Note [B3 Mstg Omni Perf]: right-nested 'ShowS'
+    -- composition (was a left-associated @(++)@ chain that rebuilt
+    -- its prefix per field).
+    statusShow =
+      showString "{\"active_jobs\":"
+        . shows (dsActiveJobs st)
+        . showString ",\"cache_hits\":"
+        . shows (dsCacheHits st)
+        . showString ",\"compiler_id\":\""
+        . showString compilerId
+        . showString "\""
+        . showString ",\"completed_jobs\":"
+        . shows (dsCompletedJobs st)
+        . showString ",\"max_jobs\":"
+        . shows maxJobs
+        . showString ",\"mstg_cache_bytes\":"
+        . shows cacheBytes
+        . showString ",\"mstg_cache_entries\":"
+        . shows cacheEntries
+        . showString ",\"peak_active_jobs\":"
+        . shows (dsPeakActiveJobs st)
+        . showString ",\"pid\":"
+        . shows pid
+        . showString ",\"status\":\"ok\""
+        . showString ",\"target\":\""
+        . showString target
+        . showString "\""
+        . showString "}\n"
 
 formatStopJson :: Int -> ByteString
 formatStopJson pid =
@@ -1805,7 +1830,7 @@ runNativeCppLive flags = case flagInputs flags of
     hPutStrLn stderr "unified-ghcd: --native-cpp requires at least one input file"
     return (Just 1)
   files -> do
-    result <- expandCppFiles files ""
+    result <- expandCppFiles files id
     case result of
       Left err -> do
         hPutStrLn stderr err
@@ -1822,13 +1847,16 @@ runNativeCppLive flags = case flagInputs flags of
               return (Just 1)
             Right () -> return (Just 0)
   where
-    expandCppFiles :: [FilePath] -> String -> IO (Either String String)
-    expandCppFiles [] acc = return (Right acc)
+    -- See Note [B3 Mstg Omni Perf]: the expansion is a 'ShowS'
+    -- difference list applied once at the end (was @acc ++ text@
+    -- per file: O(F^2) in the output size).
+    expandCppFiles :: [FilePath] -> ShowS -> IO (Either String String)
+    expandCppFiles [] acc = return (Right (acc ""))
     expandCppFiles (file : rest) acc = do
       one <- preprocessCppFile file
       case one of
         Left err -> return (Left err)
-        Right text -> expandCppFiles rest (acc ++ text)
+        Right text -> expandCppFiles rest (acc . showString text)
 
 -- | Preprocess one file: read bytes, decode UTF-8, expand with
 -- 'cppPreprocess', then unlit. 'Left' names the failing stage.
@@ -2250,7 +2278,11 @@ parseDecimalInt bs =
   where
     isPad w = w == 0x20 || w == 0x09
     stripPad = BS.dropWhile isPad
-    stripPadEnd = BS.reverse . BS.dropWhile isPad . BS.reverse
+    -- See Note [B3 Mstg Omni Perf]: single scan to the last
+    -- non-pad byte (was two whole-buffer 'reverse' copies).
+    stripPadEnd bs = case BS.findIndexEnd (not . isPad) bs of
+      Nothing -> BS.empty
+      Just i -> BS.take (i + 1) bs
     step Nothing _ = Nothing
     step (Just a) w
       | w >= 0x30 && w <= 0x39 = Just (a * 10 + fromIntegral w - 0x30)
@@ -2387,3 +2419,23 @@ daemonDispatch rawArgv flags target runner = case flagDaemon flags of
     if use
       then runDaemonClient target (flagDaemonSocket flags) rawArgv >> return True
       else return False
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the daemon's per-request rendering and scanning paths
+with byte-identical frames and zero new flags (INV-QUAL-006):
+
+* 'formatStatusJson' is right-nested 'ShowS' composition (was a
+  left-associated @(++)@ chain that rebuilt its prefix per field).
+* 'expandCppFiles' threads a 'ShowS' difference list applied once
+  (was @acc ++ text@ per file: O(F^2) in the output size).
+* 'trim' is one pass per end via 'dropWhileEnd' (was two
+  whole-string 'reverse' allocations).
+* 'stripPadEnd' scans once to the last non-pad byte via
+  'findIndexEnd' (was two whole-buffer 'reverse' copies).
+* The daemon opt-in test matches directly on the lowered string
+  (was a fresh lowercased copy plus a list scan).
+* Socket framing, the 'MVar' cache, and the accept loop are already
+  single-pass and are untouched.
+-}

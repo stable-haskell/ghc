@@ -9,6 +9,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
+import Data.Maybe (fromMaybe)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -37,26 +38,33 @@ data Cfg = Cfg
 
 parseArgs :: [String] -> Either String Cfg
 parseArgs args = do
-  phase <- require "--phase" phaseOf
-  inFmt <- parseFmt (flag inOf)
-  outFmt <- parseFmt (flag outOf)
-  return (Cfg phase (commaSplit (flag optsOf))
-    (hasFlag "--lint" args) inFmt outFmt (hasFlag "--lower-next" args))
+  let (mPhase, mOpts, mIn, mOut, lint, lower) = walk args
+  phase <- case mPhase of
+    Just v -> Right v
+    Nothing -> Left "missing --phase=..."
+  inFmt <- parseFmt (fromMaybe "" mIn)
+  outFmt <- parseFmt (fromMaybe "" mOut)
+  return (Cfg phase (commaSplit (fromMaybe "" mOpts)) lint inFmt outFmt lower)
   where
-    phaseOf = pickPrefix "--phase="
-    optsOf = pickPrefix "--opt="
-    inOf = pickPrefix "--in-fmt="
-    outOf = pickPrefix "--out-fmt="
-    require :: String -> (String -> Maybe String) -> Either String String
-    require what f = case [v | a <- args, Just v <- [f a]] of
-      (v : _) -> Right v
-      [] -> Left ("missing " ++ what ++ "=...")
-    flag :: (String -> Maybe String) -> String
-    flag f = case [v | a <- args, Just v <- [f a]] of
-      (v : _) -> v
-      [] -> ""
-    hasFlag :: String -> [String] -> Bool
-    hasFlag f as = f `elem` as
+    -- See Note [B3 Mstg Omni Perf]: argv is walked once, keeping the
+    -- first value per flag kind (was four full-list scans plus two
+    -- 'elem' scans: O(6N)).
+    walk :: [String] -> (Maybe String, Maybe String, Maybe String, Maybe String, Bool, Bool)
+    walk = go Nothing Nothing Nothing Nothing False False
+    go ph op inf outf li lo [] = (ph, op, inf, outf, li, lo)
+    go ph op inf outf li lo (a : rest) =
+      case pickPrefix "--phase=" a of
+        Just v -> go (firstTo ph v) op inf outf li lo rest
+        Nothing -> case pickPrefix "--opt=" a of
+          Just v -> go ph (firstTo op v) inf outf li lo rest
+          Nothing -> case pickPrefix "--in-fmt=" a of
+            Just v -> go ph op (firstTo inf v) outf li lo rest
+            Nothing -> case pickPrefix "--out-fmt=" a of
+              Just v -> go ph op inf (firstTo outf v) li lo rest
+              Nothing -> go ph op inf outf (li || a == "--lint") (lo || a == "--lower-next") rest
+    firstTo :: Maybe String -> String -> Maybe String
+    firstTo Nothing v = Just v
+    firstTo cur _ = cur
     pickPrefix :: String -> String -> Maybe String
     pickPrefix p a
       | isPrefixOf p a = Just (drop (length p) a)
@@ -192,3 +200,15 @@ runCfg cfg = do
     applyOpts todos m = case installToDos (cfgOpts cfg) todos of
       Right passes -> runToDos passes m
       Left _ -> m
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the pipe's argument handling with byte-identical
+errors and zero new flags (INV-QUAL-006):
+
+* 'parseArgs' walks argv once, keeping the first value per flag
+  kind (was four full-list scans plus two 'elem' scans).
+* 'commaSplit', 'bytesToString' and 'stringToBytes' were already
+  single-pass and are untouched.
+-}

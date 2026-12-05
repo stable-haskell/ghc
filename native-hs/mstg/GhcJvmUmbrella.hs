@@ -137,3 +137,15 @@ umbrellaDocName src = docName (chunkModule [] src)
 -- | Chunk count for one source text under the default configuration.
 umbrellaChunkCount :: String -> Int
 umbrellaChunkCount src = length (docChunks (chunkModule [] src))
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 audit of the umbrella surface with unchanged behavior and zero
+new flags (INV-QUAL-006): every wrapper here delegates to one
+single-pass traversal in its owning module ('buildGraph',
+'moduleSccs', 'sccLayers', 'auditBoot', 'chunkModule'); the probes
+are O(1) re-exports. No quadratic @(++)@, 'nub', or 'elem' scan
+over input-sized data exists in this module, so no rewrite was
+needed.
+-}

@@ -346,7 +346,11 @@ finishLoad wanted (Right (res, held, failed))
   | not (null missing) = Left ("in-tree ghc: no MSTG module for: " ++ unwords missing)
   | otherwise = Right held
   where
-    missing = [w | w <- wanted, w `notElem` map fst held]
+    -- See Note [B3 Mstg Omni Perf]: one 'Set' of held names plus a
+    -- single 'filter' (was @w `notElem` map fst held@ per wanted
+    -- module: O(W*H)).
+    heldNames = Set.fromList (map fst held)
+    missing = filter (`Set.notMember` heldNames) wanted
 
 -- | Install the capture 'stgToCmmHook': direct lowering plus
 -- 'lintModule', recording successes and failures.
@@ -469,7 +473,8 @@ writeInTreeOutputs opts workdir mods = do
       results <- mapM (writeOne outDir) mods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        [] -> Right (foldl add emptyReuseReport [rep | Right rep <- results]))
+        -- See Note [B3 Mstg Omni Perf]: strict fold (was lazy 'foldl').
+        [] -> Right (foldl' add emptyReuseReport [rep | Right rep <- results]))
   where
     add (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne outDir (name, pre, post) = do
@@ -528,3 +533,18 @@ linkInTreeTargets opts linkOpts targets mods = do
         Right m -> Right m
     headDef def [] = def
     headDef _ (t : _) = t
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the in-tree capture bookkeeping with identical
+diagnostics and zero new flags (INV-QUAL-006):
+
+* 'finishLoad' builds one 'Set' of held module names and filters
+  the wanted list once (was @w `notElem` map fst held@ per wanted
+  module: O(W*H)).
+* The 'ReuseReport' accumulation is strict ('foldl'', was lazy
+  'foldl').
+* Flag/input accumulation was already newest-first with one
+  reversal at each exit and is untouched.
+-}

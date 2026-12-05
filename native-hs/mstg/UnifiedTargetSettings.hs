@@ -27,6 +27,7 @@ module UnifiedTargetSettings
   , stopRefusal
   ) where
 
+import Data.List (isSuffixOf)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 
@@ -60,17 +61,25 @@ targetProgramName t = targetTripleString t ++ "-ghc"
 -- | Identify the target from the invoked program name. Accepts an
 -- optional @-prof@ ABI infix (used only to name the refusal bindist)
 -- and an optional trailing @-ghc@. Returns 'Nothing' for unknown names.
+--
+-- See Note [B3 Mstg Omni Perf]: the lookup table is a hoisted CAF
+-- (was rebuilt per call) and the @.exe@ suffix test is a single
+-- 'isSuffixOf' scan plus one 'take' (was three whole-string
+-- 'reverse' allocations).
 targetFromProgramName :: String -> Maybe TargetTriple
-targetFromProgramName prog = go (stripExeSuffix prog)
+targetFromProgramName prog = lookup (stripExeSuffix prog) programNameTable
   where
-    go name = lookup name table
-    table =
-      [ (targetTripleString t, t) | t <- knownTargets ]
-        ++ [ (targetTripleString t ++ "-ghc", t) | t <- knownTargets ]
-    stripExeSuffix s =
-      if take 4 (reverse s) == "exe."
-        then reverse (drop 4 (reverse s))
-        else s
+    stripExeSuffix s
+      | ".exe" `isSuffixOf` s = take (length s - 4) s
+      | otherwise = s
+
+-- | Program-name lookup table shared by every 'targetFromProgramName'
+-- call: the canonical triple plus the trailing @-ghc@ spelling.
+-- See Note [B3 Mstg Omni Perf].
+programNameTable :: [(String, TargetTriple)]
+programNameTable =
+  [(targetTripleString t, t) | t <- knownTargets]
+    ++ [(targetTripleString t ++ "-ghc", t) | t <- knownTargets]
 
 -- | Architecture axis: the code's machine (backend test).
 targetArch :: TargetTriple -> String
@@ -172,3 +181,19 @@ stopRefusal t flag
             ++ " target (no C or assembly product)"
         )
   | otherwise = Right ()
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the per-invocation scans in this module with
+byte-identical results and zero new flags (INV-QUAL-006):
+
+* 'programNameTable' is hoisted to a top-level CAF: every
+  'targetFromProgramName' call shared one freshly built association
+  list before.
+* The @.exe@ suffix strip is one 'isSuffixOf' scan plus one 'take':
+  the old shape allocated three whole-string 'reverse' copies.
+* 'cppDefines', 'ghcInfoFields', 'printLibdir', 'profRefusal' and
+  'stopRefusal' were already single-pass over fixed small inputs and
+  are untouched.
+-}

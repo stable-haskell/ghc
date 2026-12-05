@@ -63,6 +63,7 @@ module MstgOmniAdapters
   , hasMainWrapper
   , ensureMainWrapper
   , withTargetTag
+  , withCanonicalEntry
   , canonicalEntryReport
   ) where
 
@@ -176,9 +177,16 @@ hasMainWrapper mm = any itemHasMain (mstgItems mm)
 ensureMainWrapper :: MstgModule -> MstgModule
 ensureMainWrapper mm
   | hasMainWrapper mm = mm
-  | otherwise = mm {mstgItems = mstgItems mm ++ [MBindGroup False [mainBind]]}
+  | otherwise = mm {mstgItems = mstgItems mm ++ [MBindGroup False [mainBindFor mm]]}
+
+-- | The canonical zero-argument int @main@ binding (constant @0@)
+-- for one module: the unit\/module-qualified @main@ ident plus the
+-- @single-entry@\/@singleton@ closure. Shared by
+-- 'ensureMainWrapper' and 'withCanonicalEntry' so both stamp the
+-- identical wrapper.
+mainBindFor :: MstgModule -> MstgBind
+mainBindFor mm = MstgBind mainBinder mainRhs
   where
-    mainBind = MstgBind mainBinder mainRhs
     mainBinder =
       MstgBinder
         { binderIdent =
@@ -213,6 +221,21 @@ withTargetTag target mm =
     name = omniTargetName target
     rest = filter (\(key, _) -> key /= mstgTargetHeaderTag) (mstgHeader mm)
 
+-- | Stamp the target tag and the @main@ wrapper in one fused pass:
+-- exactly @withTargetTag target (ensureMainWrapper mm)@. The tag
+-- upsert and the wrapper touch disjoint fields, so the fused record
+-- update is byte-identical to the composition while traversing the
+-- module record once. See Note [B3 Mstg Omni Perf].
+withCanonicalEntry :: OmniTarget -> MstgModule -> MstgModule
+withCanonicalEntry target mm =
+  (withTargetTag target mm)
+    { mstgItems = stampedItems
+    }
+  where
+    stampedItems
+      | hasMainWrapper mm = mstgItems mm
+      | otherwise = mstgItems mm ++ [MBindGroup False [mainBindFor mm]]
+
 -- | Structural report on the canonical convention: the @mstgTarget@
 -- field, its header entry, and the @main@ binding. Empty means clean.
 canonicalEntryReport :: MstgModule -> [String]
@@ -231,3 +254,21 @@ canonicalEntryReport mm = fieldProblems ++ headerProblems ++ entryProblems
     entryProblems
       | hasMainWrapper mm = []
       | otherwise = ["no top-level zero-arg main binding"]
+
+{-
+Note [B3 Mstg Omni Perf]
+~~~~~~~~~~~~~~~~~~~~~~~~
+B3 linearizes the adapter stamping paths with byte-identical
+conventions and zero new flags (INV-QUAL-006):
+
+* 'withCanonicalEntry' fuses the tag upsert and the @main@ wrapper
+  into one record update (was @withTargetTag target
+  (ensureMainWrapper mm)@: two whole-module traversals composed).
+  The two stamp disjoint fields, so the fused result is identical.
+* 'mainBindFor' shares the single wrapper construction between
+  both stamping paths.
+* 'hasMainWrapper', 'withTargetTag' and 'canonicalEntryReport'
+  were already single-pass ('any', one 'filter', one 'lookup' plus
+  small constant fragments) and are untouched; the per-backend
+  'adapterNotesFor' notes are O(1) constants.
+-}
