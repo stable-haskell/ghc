@@ -105,10 +105,10 @@ public final class CompactBlockAccounting {
    */
   private static void requireRoundable(long bytes) {
     if (bytes < 0) {
-      throw new IllegalArgumentException("negative size: " + bytes);
+      throw refuseNegativeSize(bytes);
     }
     if (bytes > Long.MAX_VALUE - BLOCK_MASK) {
-      throw new ArithmeticException("block round-up overflow: " + bytes);
+      throw refuseRoundUpOverflow(bytes);
     }
   }
 
@@ -215,11 +215,10 @@ public final class CompactBlockAccounting {
    */
   private static void requireAutoInputs(long autoBlockWords, long sizeWords) {
     if (autoBlockWords < 0 || sizeWords < 0) {
-      throw new IllegalArgumentException(
-          "negative autosize input: auto=" + autoBlockWords + " sizeW=" + sizeWords);
+      throw refuseNegativeAutoInputs(autoBlockWords, sizeWords);
     }
     if (autoBlockWords % BLOCK_SIZE_WORDS != 0) {
-      throw new IllegalArgumentException("autoBlockW not block-aligned: " + autoBlockWords);
+      throw refuseUnalignedAuto(autoBlockWords);
     }
   }
 
@@ -427,7 +426,22 @@ public final class CompactBlockAccounting {
    * verbatim (the hot entries keep the exact historical checks); only the
    * formatting moved. All 100% general-purpose: no benchmark, module,
    * symbol, or constant special-casing, no new flags.
+   *
+   * <p>See Note [B3 Compact Cont Inline Budget] in {@link HsHandle}: {@code
+   * refuseRoundUpOverflow} and {@code refuseNegativeAutoInputs} are the
+   * cont-slice twins that let {@code requireRoundable} and {@code
+   * requireAutoInputs} stay branch-only on the hot path.
    */
+  private static ArithmeticException refuseRoundUpOverflow(long bytes) {
+    return new ArithmeticException("block round-up overflow: " + bytes);
+  }
+
+  private static IllegalArgumentException refuseNegativeAutoInputs(long autoBlockWords,
+      long sizeWords) {
+    return new IllegalArgumentException(
+        "negative autosize input: auto=" + autoBlockWords + " sizeW=" + sizeWords);
+  }
+
   private static ArithmeticException refuseMblockOverflow(long bytes) {
     return new ArithmeticException("megablock round-up overflow: " + bytes);
   }

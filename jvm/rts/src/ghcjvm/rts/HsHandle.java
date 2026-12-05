@@ -104,13 +104,33 @@ public final class HsHandle implements AutoCloseable {
     }
     String fault = fiber.faultMessage();
     if (fault != null) {
-      throw new HaskellRuntimeException("Haskell fiber fault: " + fault);
+      throw faultFailure(fault);
     }
     if (fiber.state != FiberState.DONE) {
-      throw new HaskellRuntimeException(
-          "HsHandle fiber did not finish: " + fiber.state);
+      throw unfinishedFailure(fiber.state);
     }
     return fiber.r[0];
+  }
+
+  /*
+   * Note [B3 Compact Cont Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * C2 treats every string concatenation in a hot entry as live bytecode
+   * against the per-method `-XX:FreqInlineSize=325` budget: one
+   * `makeConcatWithConstants` can keep `finish` (which runs on every
+   * `invoke`) over the hot-inline threshold. Both failure builders below
+   * construct byte-identically the same exception the inline code built
+   * (same class, same message), run at most once per refusal, and add no
+   * barrier, lock, or root edge. Zero new flags, zero workload identity
+   * (INV-QUAL-006).
+   */
+
+  private static HaskellRuntimeException faultFailure(String fault) {
+    return new HaskellRuntimeException("Haskell fiber fault: " + fault);
+  }
+
+  private static HaskellRuntimeException unfinishedFailure(Object state) {
+    return new HaskellRuntimeException("HsHandle fiber did not finish: " + state);
   }
 
   /** Enter-code adapter: places the rooted closure in {@code r[0]}. */

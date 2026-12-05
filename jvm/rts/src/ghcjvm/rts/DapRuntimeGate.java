@@ -443,14 +443,19 @@ public final class DapRuntimeGate {
   /**
    * Multi-fiber paused-TSO table: one {@link #tsoStateOf} line per fiber,
    * sorted by fiber id for determinism. The input is never retained
-   * (administrative snapshot, ADR 0019). Disarmed: empty list. Never
+   * (administrative snapshot, ADR 0019). Disarmed (or null input): the shared
+   * immutable empty list (no per-call allocation). Never
    * throws; null entries and unreadable fibers contribute sentinels.
    */
   public static java.util.List<String> pausedTsoTable(Iterable<Fiber> fibers) {
-    java.util.List<String> rows = new java.util.ArrayList<>();
+    // Disarmed fast path (See Note [B3 Compact Cont Inline Budget] in {@link HsHandle}): the
+    // overwhelmingly common DAP-off call used to allocate an ArrayList before checking the
+    // gate. The shared immutable empty list removes that per-call allocation; the armed path
+    // below still returns a mutable snapshot list as before.
     if (!isArmedFast() || fibers == null) {
-      return rows;
+      return java.util.List.of();
     }
+    java.util.List<String> rows = new java.util.ArrayList<>();
     try {
       java.util.List<Fiber> sorted = new java.util.ArrayList<>();
       for (Fiber f : fibers) {

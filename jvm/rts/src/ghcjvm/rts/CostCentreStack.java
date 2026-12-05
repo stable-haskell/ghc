@@ -141,7 +141,16 @@ public final class CostCentreStack {
       }
     }
 
-    private static final ConcurrentHashMap<String, CostCentre> INTERN = new ConcurrentHashMap<>();
+    /**
+     * Intern key (See Note [B3 Compact Cont Inline Budget] in {@link HsHandle}): a structural
+     * pair instead of a concatenated {@code module + "\0" + name} string, so every `intern`
+     * skips one string-builder plus one char-array allocation. Canonicalization is unchanged
+     * (equal pairs share one centre); as a bonus, pairs containing embedded NULs can no longer
+     * collide the way the old join key could.
+     */
+    private record CcsKey(String module, String name) {}
+
+    private static final ConcurrentHashMap<CcsKey, CostCentre> INTERN = new ConcurrentHashMap<>();
 
     /**
      * Interned centre for {@code (module, name)}. Returns the canonical
@@ -151,7 +160,7 @@ public final class CostCentreStack {
       if (module == null || module.isEmpty() || name == null || name.isEmpty()) {
         throw new IllegalArgumentException("cost centre needs module and name");
       }
-      String key = module + "\0" + name;
+      CcsKey key = new CcsKey(module, name);
       CostCentre hit = INTERN.get(key);
       if (hit != null) {
         return hit;
@@ -567,18 +576,30 @@ public final class CostCentreStack {
    */
   private static int restoreSaved(Fiber f, String where, int okStatus) {
     if (f.rsp < 2) {
-      return f.fault("SETCCS " + where + " truncated");
+      return restoreFault(f, where, 0);
     }
     Object raw = f.popR(); // Info
     if (!(raw instanceof Info)) {
-      return f.fault("SETCCS " + where + " without its Info");
+      return restoreFault(f, where, 1);
     }
     Object prev = f.popR(); // enclosing CCS
     if (!(prev instanceof CostCentreStack)) {
-      return f.fault("SETCCS " + where + " without a CostCentreStack");
+      return restoreFault(f, where, 2);
     }
     f.currentCcs = (CostCentreStack) prev;
     return okStatus;
+  }
+
+  /**
+   * Outlined restore refusal (See Note [B3 Compact Cont Inline Budget] in {@link HsHandle}):
+   * the three `SETCCS <where> ...` diagnostics live here, so `restoreSaved` (which runs on
+   * every `SetCcsFrame` return/unwind/async-unwind) pays branches plus one call and no string
+   * concatenation. Messages are verbatim; only the formatting moved.
+   */
+  private static int restoreFault(Fiber f, String where, int kind) {
+    String detail = kind == 0 ? " truncated" : kind == 1 ? " without its Info"
+        : " without a CostCentreStack";
+    return f.fault("SETCCS " + where + detail);
   }
 
   /**

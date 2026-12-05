@@ -30,10 +30,21 @@ public final class ContinuationOps {
         || value instanceof Info info && info.kind == Abi.FUNCTION && info.code != null;
   }
 
+  /**
+   * Shared env-rep singletons for the captures built here: every `control0` built one fresh
+   * array per capture before. The callees only read the arrays for length
+   * (`checkSmallCapture`) and normalize to the shared canonical instance in the flat path,
+   * while the array-backed path defensively clones (`Pap.ofN`), so sharing these
+   * immutable-intent lanes removes one allocation per capture with no aliasing risk.
+   * See Note [B3 Compact Cont Inline Budget] in {@link HsHandle}.
+   */
+  private static final byte[] ENV_R1 = {Abi.REP_REF};
+  private static final byte[] ENV_R2 = {Abi.REP_REF, Abi.REP_REF};
+
   private static Pap function(ContinuationCapture capture) {
-    // The capture is immutable; the adopted env arrays are freshly built.
+    // The capture is immutable; the env reps ride the shared singletons above.
     // The public function has exactly two remaining formals: REF then VOID.
-    return Pap.ofR1(PAP, RESUME, capture, new byte[] {Abi.REP_REF}, 2);
+    return Pap.ofR1(PAP, RESUME, capture, ENV_R1, 2);
   }
 
   /**
@@ -56,8 +67,7 @@ public final class ContinuationOps {
     Pap continuation = function(capture); // all payload/env allocation precedes detach
     // One rooted Pap carries both live values at the unmask poll. Its env uses
     // the existing Pap edge protocol, with no separate administrative carrier.
-    Pap work = Pap.ofR2(PAP, HANDLER_WORK, handler, continuation,
-        new byte[] {Abi.REP_REF, Abi.REP_REF}, 1);
+    Pap work = Pap.ofR2(PAP, HANDLER_WORK, handler, continuation, ENV_R2, 1);
     capture.detach(f);
     f.clearResultBank();
     f.r[0] = work;

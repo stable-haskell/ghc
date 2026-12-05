@@ -627,11 +627,20 @@ public final class ContinuationCapture {
     discard(f, PromptFrame.frame()); // matching prompt is removed, not copied
   }
 
+  /**
+   * Outlined detach/discard refusal (See Note [B3 Compact Cont Inline Budget] in {@link
+   * HsHandle}): the five identical owner-changed throw sites in the hot detach path share one
+   * cold builder, so `detachFlat`/`discard` pay one call and no message construction per site.
+   */
+  private static IllegalStateException ownerChanged() {
+    return new IllegalStateException("continuation owner changed stack after prepare");
+  }
+
   /** Flat-slice detach: zero-allocation header validation, then one bulk drop. */
   private void detachFlat(Fiber f) {
     Fiber.StackView live = f.exportForClone();
     if (live.wsp != expectedWsp || live.rsp != expectedRsp) {
-      throw new IllegalStateException("continuation owner changed stack after prepare");
+      throw ownerChanged();
     }
     int liveR = live.rsp;
     int liveW = live.wsp;
@@ -639,12 +648,12 @@ public final class ContinuationCapture {
     while (idx > 0) {
       Object headerSlot = flatRs[idx - 1];
       if (!(headerSlot instanceof Info header)) {
-        throw new IllegalStateException("continuation owner changed stack after prepare");
+        throw ownerChanged();
       }
       if (liveR <= 0 || live.rs[liveR - 1] != header
           || header.refSlots < 0 || header.wordSlots < 0
           || header.refSlots >= liveR || header.wordSlots > liveW) {
-        throw new IllegalStateException("continuation owner changed stack after prepare");
+        throw ownerChanged();
       }
       liveR = liveR - 1 - header.refSlots;
       liveW = liveW - header.wordSlots;
@@ -652,7 +661,7 @@ public final class ContinuationCapture {
     }
     if (liveR != expectedRsp - refs || liveW != expectedWsp - words
         || liveR < 2 || live.rs[liveR - 1] != PromptFrame.frame()) {
-      throw new IllegalStateException("continuation owner changed stack after prepare");
+      throw ownerChanged();
     }
     // PromptFrame.frame() is 0W, and refSlots + 1 == 2: the matching prompt
     // occupies exactly the two ref slots below the flat slice.
@@ -669,7 +678,7 @@ public final class ContinuationCapture {
 
   private static void discard(Fiber f, Info expected) {
     if (f.topInfo() != expected) {
-      throw new IllegalStateException("continuation owner changed stack after prepare");
+      throw ownerChanged();
     }
     f.popR();
     for (int i = 0; i < expected.wordSlots; i++) {

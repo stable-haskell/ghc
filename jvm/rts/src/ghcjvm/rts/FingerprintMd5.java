@@ -330,23 +330,46 @@ public final class FingerprintMd5 {
   private static void requireSpan(NativeSegment seg, long base, long len, String what) {
     long size = seg.byteSize();
     if (base < 0 || len < 0 || base > size || len > size - base) {
-      throw new IllegalStateException(
-          "REFUSED: " + what + " span over [" + base + ",+" + len + ") outside 0.." + size);
+      throw refuseSpan(what, base, len, size);
     }
   }
 
   private static NativeSegment segOf(Addr a, String op) {
     if (a == null) {
-      throw new IllegalStateException("REFUSED: " + op + " with null Addr");
+      throw refuseNullAddr(op);
     }
     if (a.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " needs a native Addr, have " + a.profile());
+      throw refuseNonNative(op, a.profile());
     }
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: " + op + " owner closed or missing");
+      throw refuseClosedOwner(op);
     }
     return seg;
+  }
+
+  /*
+   * Outlined span/owner refusal builders (See Note [B3 Compact Cont Inline Budget] in {@link
+   * HsHandle}): every `update`/`finish`/`init` path funnels through `requireSpan`/`segOf`, so
+   * the message construction lives here and the hot entries pay one branch plus one call.
+   * Each message is verbatim (same class, same text); only the formatting moved.
+   */
+
+  private static IllegalStateException refuseSpan(String what, long base, long len, long size) {
+    return new IllegalStateException(
+        "REFUSED: " + what + " span over [" + base + ",+" + len + ") outside 0.." + size);
+  }
+
+  private static IllegalStateException refuseNullAddr(String op) {
+    return new IllegalStateException("REFUSED: " + op + " with null Addr");
+  }
+
+  private static IllegalStateException refuseNonNative(String op, Object profile) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " needs a native Addr, have " + profile);
+  }
+
+  private static IllegalStateException refuseClosedOwner(String op) {
+    return new IllegalStateException("REFUSED: " + op + " owner closed or missing");
   }
 
   /** Checked address arithmetic; overflow faults like an out-of-span access. */

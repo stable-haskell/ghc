@@ -346,9 +346,7 @@ public final class IconvOps {
   private static MethodHandle handle(int index, String facade) {
     Binding binding = nativeBinding;
     if (binding == null) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + facade + " requires the native profile;"
-              + " pure profile has no iconv binding");
+      throw refuseNoProfile(facade);
     }
     MethodHandle h = binding.handles[index];
     if (h != null) {
@@ -372,15 +370,13 @@ public final class IconvOps {
    */
   private static NativeSegment liveOwner(Addr addr, String what) {
     if (addr == null) {
-      throw new IllegalStateException("REFUSED: IconvOps " + what + " with null Addr");
+      throw refuseNullAddr(what);
     }
     if (addr.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " address is not a NATIVE Addr");
+      throw refuseNonNative(what);
     }
     if (!(addr.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " native Addr owner closed or missing");
+      throw refuseClosedOwner(what);
     }
     return seg;
   }
@@ -396,16 +392,14 @@ public final class IconvOps {
     long offset = addr.token;
     long size = seg.byteSize();
     if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " offset outside segment of " + size);
+      throw refuseOffsetOutside(what, size);
     }
     long at = offset;
     while (at < size && seg.getByte(at) != 0) {
       at++;
     }
     if (at >= size) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " codeset not NUL-terminated in span");
+      throw refuseUnterminated(what);
     }
     return seg.segment().asSlice(offset, at - offset + 1);
   }
@@ -414,8 +408,7 @@ public final class IconvOps {
   private static String cstringText(MemorySegment slice, String what) {
     long len = slice.byteSize() - 1;
     if (len < 0L || len > MAX_CODESET_RECORD) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " codeset record length " + len + " over bound");
+      throw refuseRecordOverBound(what, len);
     }
     byte[] bytes = new byte[(int) len];
     if (len > 0) {
@@ -434,8 +427,7 @@ public final class IconvOps {
     long offset = addr.token;
     long size = seg.byteSize();
     if (offset < 0L || offset > size - 8L || size < 8L) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + what + " cell outside segment of " + size);
+      throw refuseCellOutside(what, size);
     }
     return seg;
   }
@@ -463,16 +455,14 @@ public final class IconvOps {
     String op = "convert " + what;
     NativeSegment seg = cellOwner(cell, op);
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + op + " cell is on read-only native storage");
+      throw refuseReadOnlyCell(op);
     }
     cell.refuseIfLiftedIntersect("IconvOps " + op + " cell", cell.token, 8);
     Addr pointee = cell.readAddrOff(0);
     long word = seg.getLong(cell.token);
     if (pointee.profile() != Addr.Profile.NATIVE) {
       if (word != 0L) {
-        throw new IllegalStateException(
-            "REFUSED: IconvOps " + op + " observed a torn pointer word");
+        throw refuseTornWord(op);
       }
       return new PtrCell(seg, cell.token, null, 0L);
     }
@@ -484,8 +474,7 @@ public final class IconvOps {
     String op = "convert " + what;
     NativeSegment seg = cellOwner(cell, op);
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + op + " cell is on read-only native storage");
+      throw refuseReadOnlyCell(op);
     }
     cell.refuseIfLiftedIntersect("IconvOps " + op + " cell", cell.token, 8);
     return new CountCell(seg, cell.token, seg.getLong(cell.token));
@@ -508,19 +497,10 @@ public final class IconvOps {
     if (off < 0L
         || Long.compareUnsigned(off, size) > 0
         || Long.compareUnsigned(count, size - off) > 0) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps convert "
-              + what
-              + " pointee span "
-              + Long.toUnsignedString(off)
-              + "+"
-              + Long.toUnsignedString(count)
-              + " over segment of "
-              + size);
+      throw refusePointeeSpan(what, off, count, size);
     }
     if (writable && target.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps convert " + what + " pointee is on read-only native storage");
+      throw refusePointeeReadOnly(what);
     }
     p.pointee.refuseIfLiftedIntersect("IconvOps convert " + what + " pointee", off, count);
   }
@@ -568,8 +548,7 @@ public final class IconvOps {
     if (in.cellSeg == out.cellSeg
         && in.cellOff != out.cellOff
         && Math.abs(in.cellOff - out.cellOff) < 8L) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps registerCells inbuf/outbuf cells overlap in one source owner");
+      throw refuseOverlap();
     }
     // Trusted-producer order: words first, then release-publish. Each
     // install merges co-registered cells, so a shared-source pair
@@ -587,8 +566,7 @@ public final class IconvOps {
     String op = "registerCells " + what;
     NativeSegment seg = cellOwner(cell, op);
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + op + " cell is on read-only native storage");
+      throw refuseReadOnlyCell(op);
     }
     // F-STAB preflight BEFORE any store: a lifted cell owns its full
     // 8-byte range's meaning, so registering over it (even partially)
@@ -596,30 +574,23 @@ public final class IconvOps {
     // refuse. Both pairs validate before either word is written.
     cell.refuseIfLiftedIntersect("IconvOps " + op + " cell", cell.token, 8);
     if (pointee == null) {
-      throw new IllegalStateException("REFUSED: IconvOps " + op + " with null pointee Addr");
+      throw refuseNullPointee(op);
     }
     if (pointee.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps "
-              + op
-              + " pointee is not a NATIVE Addr (NULL cells ride through"
-              + " unregistered; they are never registered)");
+      throw refusePointeeNonNative(op);
     }
     if (!(pointee.owner instanceof NativeSegment target) || target.isClosed()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + op + " pointee owner closed or missing");
+      throw refusePointeeOwner(op);
     }
     long targetOff = pointee.token;
     if (targetOff < 0L || targetOff > target.byteSize()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps " + op + " pointee offset outside segment of "
-              + target.byteSize());
+      throw refusePointeeOffset(op, target.byteSize());
     }
     long bits;
     try {
       bits = Math.addExact(target.baseAddress(), targetOff);
     } catch (ArithmeticException e) {
-      throw new IllegalStateException("REFUSED: IconvOps " + op + " pointee address overflow");
+      throw refusePointeeOverflow(op);
     }
     return new CellTarget(seg, cell.token, target, targetOff, bits);
   }
@@ -638,9 +609,7 @@ public final class IconvOps {
     NativeSegment target = (NativeSegment) p.pointee.owner;
     long newOff = newWord - target.baseAddress();
     if (newOff < 0L || newOff > target.byteSize()) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps convert " + what + " advanced pointer outside segment of "
-              + target.byteSize());
+      throw refuseAdvancedOutside(what, target.byteSize());
     }
     installMerged(
         p.cellSeg, Map.of(p.cellOff, new Addr.PointerTarget(target, newOff)));
@@ -652,6 +621,127 @@ public final class IconvOps {
 
   private static IllegalStateException failed(String symbol, Throwable cause) {
     return new IllegalStateException("IconvOps downcall failed: " + symbol + ": " + cause, cause);
+  }
+
+  /*
+   * Outlined convert-path refusal builders (See Note [B3 Compact Cont Inline Budget] in {@link
+   * HsHandle}): every `convert`/`convertLocked`/`close`/`registerCells` entry funnels its
+   * refusal arms through these cold builders, so the hot entries pay one branch plus one call
+   * and no string concatenation. Each message is verbatim (same class, same text, same cause
+   * shape); only the formatting moved. Zero new flags, zero workload identity (INV-QUAL-006).
+   */
+
+  private static IllegalStateException refuseNoProfile(String facade) {
+    return new IllegalStateException("REFUSED: IconvOps " + facade + " requires the native profile;"
+        + " pure profile has no iconv binding");
+  }
+
+  private static IllegalStateException refuseNullAddr(String what) {
+    return new IllegalStateException("REFUSED: IconvOps " + what + " with null Addr");
+  }
+
+  private static IllegalStateException refuseNonNative(String what) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " address is not a NATIVE Addr");
+  }
+
+  private static IllegalStateException refuseClosedOwner(String what) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " native Addr owner closed or missing");
+  }
+
+  private static IllegalStateException refuseOffsetOutside(String what, long size) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " offset outside segment of " + size);
+  }
+
+  private static IllegalStateException refuseUnterminated(String what) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " codeset not NUL-terminated in span");
+  }
+
+  private static IllegalStateException refuseRecordOverBound(String what, long len) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " codeset record length " + len + " over bound");
+  }
+
+  private static IllegalStateException refuseCellOutside(String what, long size) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + what + " cell outside segment of " + size);
+  }
+
+  private static IllegalStateException refuseReadOnlyCell(String op) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + op + " cell is on read-only native storage");
+  }
+
+  private static IllegalStateException refuseTornWord(String op) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + op + " observed a torn pointer word");
+  }
+
+  private static IllegalStateException refusePointeeSpan(
+      String what, long off, long count, long size) {
+    return new IllegalStateException("REFUSED: IconvOps convert "
+        + what
+        + " pointee span "
+        + Long.toUnsignedString(off)
+        + "+"
+        + Long.toUnsignedString(count)
+        + " over segment of "
+        + size);
+  }
+
+  private static IllegalStateException refusePointeeReadOnly(String what) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps convert " + what + " pointee is on read-only native storage");
+  }
+
+  private static IllegalStateException refuseUnknownHandle(String op, long cd) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + op + " on unknown or closed handle " + cd);
+  }
+
+  private static IllegalStateException refuseNullOutput() {
+    return new IllegalStateException("REFUSED: IconvOps convert outbuf has a NULL output pointer"
+        + " with positive output capacity (ordinary conversion would hand"
+        + " libc an invalid write address; zero-capacity NULL output"
+        + " rides through as shift-state reset)");
+  }
+
+  private static IllegalStateException refuseNullPointee(String op) {
+    return new IllegalStateException("REFUSED: IconvOps " + op + " with null pointee Addr");
+  }
+
+  private static IllegalStateException refusePointeeNonNative(String op) {
+    return new IllegalStateException("REFUSED: IconvOps "
+        + op
+        + " pointee is not a NATIVE Addr (NULL cells ride through"
+        + " unregistered; they are never registered)");
+  }
+
+  private static IllegalStateException refusePointeeOwner(String op) {
+    return new IllegalStateException(
+        "REFUSED: IconvOps " + op + " pointee owner closed or missing");
+  }
+
+  private static IllegalStateException refusePointeeOffset(String op, long size) {
+    return new IllegalStateException("REFUSED: IconvOps " + op + " pointee offset outside segment of "
+        + size);
+  }
+
+  private static IllegalStateException refusePointeeOverflow(String op) {
+    return new IllegalStateException("REFUSED: IconvOps " + op + " pointee address overflow");
+  }
+
+  private static IllegalStateException refuseOverlap() {
+    return new IllegalStateException(
+        "REFUSED: IconvOps registerCells inbuf/outbuf cells overlap in one source owner");
+  }
+
+  private static IllegalStateException refuseAdvancedOutside(String what, long size) {
+    return new IllegalStateException("REFUSED: IconvOps convert " + what
+        + " advanced pointer outside segment of " + size);
   }
 
   /**
@@ -717,8 +807,7 @@ public final class IconvOps {
     synchronized (SESSIONS_LOCK) {
       sess = SESSIONS.get(Long.valueOf(cd));
       if (sess == null) {
-        throw new IllegalStateException(
-            "REFUSED: IconvOps convert on unknown or closed handle " + cd);
+        throw refuseUnknownHandle("convert", cd);
       }
     }
     // Per-cd session lock: converts on one iconv_t serialize, and close
@@ -731,8 +820,7 @@ public final class IconvOps {
     synchronized (sess.lock) {
       synchronized (SESSIONS_LOCK) {
         if (SESSIONS.get(Long.valueOf(cd)) != sess) {
-          throw new IllegalStateException(
-              "REFUSED: IconvOps convert on unknown or closed handle " + cd);
+          throw refuseUnknownHandle("convert", cd);
         }
       }
       return convertLocked(h, sess, inBuf, inLeft, outBuf, outLeft);
@@ -766,11 +854,7 @@ public final class IconvOps {
     // defined NULL-input/NULL-output shift-state reset. The count
     // holds size_t bits, so any nonzero word is positive capacity.
     if (outPtr.pointee == null && outCount.count != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: IconvOps convert outbuf has a NULL output pointer"
-              + " with positive output capacity (ordinary conversion would hand"
-              + " libc an invalid write address; zero-capacity NULL output"
-              + " rides through as shift-state reset)");
+      throw refuseNullOutput();
     }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment shadow = arena.allocate(SHADOW_BYTES, 8);
@@ -828,8 +912,7 @@ public final class IconvOps {
     synchronized (SESSIONS_LOCK) {
       sess = SESSIONS.remove(Long.valueOf(cd));
       if (sess == null) {
-        throw new IllegalStateException(
-            "REFUSED: IconvOps close on unknown or closed handle " + cd);
+        throw refuseUnknownHandle("close", cd);
       }
     }
     synchronized (sess.lock) {
