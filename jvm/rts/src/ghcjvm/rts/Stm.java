@@ -69,7 +69,12 @@ public final class Stm {
    * new} on the success path. Message verbatim.
    */
   private static IllegalStateException failOutsideTxn(String prim) {
-    return new IllegalStateException(prim + " outside atomically#");
+    String msg = switch (prim) {
+      case "readTVar#" -> "readTVar# outside atomically#";
+      case "writeTVar#" -> "writeTVar# outside atomically#";
+      default -> String.valueOf(prim).concat(" outside atomically#");
+    };
+    return new IllegalStateException(msg);
   }
 
   /** {@code readTVar#} against {@link Fiber#currentTxn}. */
