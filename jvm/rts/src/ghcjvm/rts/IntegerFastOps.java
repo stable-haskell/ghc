@@ -452,14 +452,7 @@ public final class IntegerFastOps {
       if (la == null || lb == null) {
         return null;
       }
-      cmp = 0;
-      for (int i = ea - 1; i >= 0; i--) {
-        int c = Long.compareUnsigned(la[i], lb[i]);
-        if (c != 0) {
-          cmp = c;
-          break;
-        }
-      }
+      cmp = compareEqualLimbs(la, lb, ea);
     }
     if (cmp > 0) {
       return null;
@@ -559,18 +552,27 @@ public final class IntegerFastOps {
       if (la == null || lb == null) {
         return false;
       }
-      cmp = 0;
-      for (int i = ea - 1; i >= 0; i--) {
-        int c = Long.compareUnsigned(la[i], lb[i]);
-        if (c != 0) {
-          cmp = c;
-          break;
-        }
-      }
+      cmp = compareEqualLimbs(la, lb, ea);
     }
     if (cmp > 0) {
       return false;
     }
+    return evalPairShortMag(f, pairOp, ca, cb, sa, sb, cmp, isInfo);
+  }
+
+  /**
+   * Magnitude-decided pair arms for {@code |a| <= |b|} (See Note [Single-word
+   * and magnitude-shortcut division]). B3 outline: this cold-by-shape tail
+   * (multi-limb compare decided) lives out of line so {@link #evalPairShort}
+   * stays under the C2 {@code FreqInlineSize} budget. Reached only with
+   * {@code cmp <= 0}; the {@code cmp < 0} arms answer {@code (0, a)} for the
+   * truncating pair (flooring to {@code (0, a)} on same signs, {@code q = -1}
+   * with a delegated modulus on differing signs) and the {@code cmp == 0}
+   * arms answer {@code (|q| = 1, r = 0)}. Bit-identical to the inline arms
+   * on every input.
+   */
+  private static boolean evalPairShortMag(
+      Fiber f, int pairOp, Con ca, Con cb, int sa, int sb, int cmp, Info isInfo) {
     if (cmp < 0) {
       if (pairOp == QUOT_REM) {
         Con q = BigNatOps.boxIS(f, 0L, isInfo);
@@ -939,18 +941,61 @@ public final class IntegerFastOps {
       eb = effOfLimbs(lb, bb.length() >>> 3);
     }
     // Unit magnitudes: gcd(1, x) == gcd(x, 1) == 1.
-    boolean aOne = aSmall ? (wa == 1L || wa == -1L) : (ea == 1 && la[0] == 1L);
-    boolean bOne = bSmall ? (wb == 1L || wb == -1L) : (eb == 1 && lb[0] == 1L);
-    if (aOne || bOne) {
-      return BigNatOps.boxIS(f, 1L, isInfo);
+    Con unit = evalGcdFastUnit(f, aSmall, bSmall, wa, wb, la, lb, ea, eb, isInfo);
+    if (unit != null) {
+      return unit;
     }
     // Equal magnitudes: gcd(x, x) == gcd(x, -x) == abs(x). A both-small
     // pair reaching here holds a Long.MIN_VALUE side (every other
     // both-small shape left through the 64-bit leg above); the
     // single-word leg below answers it exactly, so no equal-magnitude
     // shortcut is needed on that shape.
+    Con eq = evalGcdFastEqual(
+        f, ca, aSmall, bSmall, wa, wb, la, lb, ea, eb, isInfo, ipInfo, inInfo);
+    if (eq != null) {
+      return eq;
+    }
+    // Single-word pairs: both magnitudes fit in one unsigned word, so
+    // the register-only unsigned binary GCD decides with zero clones
+    // and zero wrapper allocation. Zero, unit, and equal shapes already
+    // returned, but the leg below stays total (fail-closed single-limb
+    // pack when the mathematical result needs the full 64-bit range).
+    return evalGcdFastWord(f, aSmall, bSmall, wa, wb, la, lb, ea, eb, isInfo, ipInfo);
+  }
+
+  /**
+   * Unit-magnitude GCD leg (See Note [Zero, unit, and single-limb GCD fast
+   * paths]). B3 outline: this cold-by-shape arm lives out of line for the
+   * same inline budget. Answers {@code IS(1)} when either side has unit
+   * magnitude, or {@code null} (the caller continues to the
+   * equal-magnitude leg). Bit-identical to the inline arm on every input.
+   */
+  private static Con evalGcdFastUnit(
+      Fiber f, boolean aSmall, boolean bSmall, long wa, long wb,
+      long[] la, long[] lb, int ea, int eb, Info isInfo) {
+    boolean aOne = aSmall ? (wa == 1L || wa == -1L) : (ea == 1 && la[0] == 1L);
+    boolean bOne = bSmall ? (wb == 1L || wb == -1L) : (eb == 1 && lb[0] == 1L);
+    if (aOne || bOne) {
+      return BigNatOps.boxIS(f, 1L, isInfo);
+    }
+    return null;
+  }
+
+  /**
+   * Equal-magnitude GCD leg (See Note [Zero, unit, and single-limb GCD fast
+   * paths]). B3 outline: this cold-by-shape arm lives out of line so {@link
+   * #evalGcdFast} stays under the C2 {@code FreqInlineSize} budget. Answers
+   * {@code abs} of either side on a magnitude match, or {@code null} when
+   * the magnitudes differ (the caller continues to the single-word tail).
+   * The both-wide compare rides the shared {@link #compareEqualLimbs} scan;
+   * bit-identical to the inline arms on every input.
+   */
+  private static Con evalGcdFastEqual(
+      Fiber f, Con ca, boolean aSmall, boolean bSmall,
+      long wa, long wb, long[] la, long[] lb, int ea, int eb,
+      Info isInfo, Info ipInfo, Info inInfo) {
     if (!aSmall && !bSmall) {
-      if (ea == eb && equalLimbs(la, ea, lb, eb)) {
+      if (ea == eb && compareEqualLimbs(la, lb, ea) == 0) {
         return absOf(f, ca, isInfo, ipInfo, inInfo);
       }
     } else if (aSmall && !bSmall) {
@@ -962,11 +1007,21 @@ public final class IntegerFastOps {
         return absOf(f, ca, isInfo, ipInfo, inInfo);
       }
     }
-    // Single-word pairs: both magnitudes fit in one unsigned word, so
-    // the register-only unsigned binary GCD decides with zero clones
-    // and zero wrapper allocation. Zero, unit, and equal shapes already
-    // returned, but the leg below stays total (fail-closed single-limb
-    // pack when the mathematical result needs the full 64-bit range).
+    return null;
+  }
+
+  /**
+   * Single-word GCD tail (See Note [Zero, unit, and single-limb GCD fast
+   * paths]). B3 outline: the register-only unsigned binary GCD plus the
+   * fail-closed single-limb pack live out of line for the same inline
+   * budget. Answers the GCD for pairs whose magnitudes both fit in one
+   * unsigned word, or {@code null} when a side needs more than one limb
+   * (the caller falls through to the exact {@link BigNatOps} chain).
+   * Bit-identical to the inline tail on every input.
+   */
+  private static Con evalGcdFastWord(
+      Fiber f, boolean aSmall, boolean bSmall, long wa, long wb,
+      long[] la, long[] lb, int ea, int eb, Info isInfo, Info ipInfo) {
     boolean aWord = aSmall || ea == 1;
     boolean bWord = bSmall || eb == 1;
     if (!aWord || !bWord) {
@@ -988,17 +1043,22 @@ public final class IntegerFastOps {
     return w == Long.MIN_VALUE ? Long.MIN_VALUE : (w < 0L ? -w : w);
   }
 
-  /** True when two trimmed limb views hold the same magnitude. */
-  private static boolean equalLimbs(long[] a, int an, long[] b, int bn) {
-    if (an != bn) {
-      return false;
-    }
-    for (int i = an - 1; i >= 0; i--) {
-      if (a[i] != b[i]) {
-        return false;
+  /**
+   * Top-down unsigned scan of two equal-length trimmed limb views (both
+   * non-null). B3: the single shared scan for the three magnitude compares
+   * ({@link #evalDivMagShort}, {@link #evalPairShort}, {@link #evalGcdFast});
+   * the old shape paid one inline loop per leg, keeping the two larger legs
+   * over the C2 {@code FreqInlineSize} budget. Pure function of its
+   * arguments; identical answers on every input.
+   */
+  private static int compareEqualLimbs(long[] la, long[] lb, int n) {
+    for (int i = n - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(la[i], lb[i]);
+      if (c != 0) {
+        return c;
       }
     }
-    return true;
+    return 0;
   }
 
   /**
