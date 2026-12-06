@@ -243,11 +243,13 @@ hsConPatArgs (RecCon fs)      = Data.List.map (hfbRHS . unXRec @p) (rec_flds fs)
 hsConPatArgs (InfixCon p1 p2) = [p1,p2]
 
 takeHsConPatTyArgs :: forall p. (UnXRec p) => [LPat p] -> [HsTyPat (NoGhcTc p)]
-takeHsConPatTyArgs (p : ps)
 #if defined(__MHS__)
--- As in 'isInvisArgLPat' above: pin 'unXRec @p' for MicroHs.
+-- MicroHs does not propagate the scrutinee element type into a cons
+-- pattern over a type synonym, so ascribe the binders (same meaning).
+takeHsConPatTyArgs ((p :: LPat p) : (ps :: [LPat p]))
   | InvisPat _ tp <- (unXRec @p p :: Pat p)
 #else
+takeHsConPatTyArgs (p : ps)
   | InvisPat _ tp <- unXRec @p p
 #endif
   = tp : takeHsConPatTyArgs ps
