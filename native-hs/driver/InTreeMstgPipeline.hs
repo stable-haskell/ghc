@@ -25,7 +25,16 @@
 -- checks multi-module dependency ordering, and
 -- 'executeDriverPlanOrdered' wires both; still no spawn and no file
 -- reads.
+-- Phase B7 links that ordered emission to a deterministic target
+-- package receipt: 'verifyLinkManifest' checks the multi-module
+-- dependency manifest against the home roster plus the boot-archive
+-- roster (edges resolve to home-before-dependent or to boot, nothing
+-- dangles, home never shadows boot), 'linkDriverEmission' binds a
+-- verified 'DriverEmission' to its deterministic package receipt, and
+-- 'linkDriverPlanOrdered' wires emission, ordering, and linking;
+-- still no spawn and no file reads.
 -- See Note [Unified driver checked emission].
+-- See Note [Unified driver target linking].
 -- See Note [Unified driver in-process execution].
 -- See Note [Unified driver MSTG leg verification].
 module InTreeMstgPipeline
@@ -51,6 +60,12 @@ module InTreeMstgPipeline
   , verifyMstgOrder
   , executeDriverPlanOrdered
   , driverEmitSelfCheck
+  , LinkReceipt (..)
+  , verifyLinkManifest
+  , linkDriverEmission
+  , renderLinkReceipt
+  , linkDriverPlanOrdered
+  , driverLinkSelfCheck
   ) where
 
 import Data.Either (isLeft, isRight)
@@ -66,6 +81,7 @@ import UnifiedBackend
   , allBackends
   , backendCapabilityName
   , backendFlag
+  , backendName
   , btObjectFormat
   , defaultBackend
   , describeBackendTarget
@@ -591,6 +607,234 @@ driverEmitSelfCheck =
     clrJob = PlanCompileJob (CompilerJob BackendClr ["-fclr", "Foo.hs"])
     clrArtifact :: LegArtifact
     clrArtifact = LegArtifact BackendClr ["LibA", "Main"] 3 "CLR assembly (.dll)" "clr-assembly" 14
+    nocodeJob :: UnifiedDriverPlan
+    nocodeJob = PlanCompileJob (CompilerJob BackendJvm ["-fno-code", "-fjvm", "Foo.hs"])
+    nocodeRefusal :: String
+    nocodeRefusal = "conflicting options: -fno-code requests no code generation, but -fjvm selects the jvm emission leg; drop either flag"
+    jvmThreeJob :: UnifiedDriverPlan
+    jvmThreeJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs", "Bar.hs"])
+
+-- Note [Unified driver target linking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B7 links the Phase-B6 ordered emission to a deterministic
+-- target package receipt inside 'native-hs/driver/' without touching
+-- 'native-hs/ghcd/', 'native-hs/codegen/' or 'native-hs/native-cli/'.
+-- 'verifyLinkManifest' checks the multi-module dependency manifest
+-- against the home roster (the @.mstg@ input modules) plus the
+-- boot-archive roster (already-linked units such as the Prelude):
+-- duplicate and empty home modules refuse with the canonical leg
+-- diagnostics, boot modules refuse on empty names and duplicates,
+-- home modules never shadow boot modules, edges name known home
+-- modules only, no module imports itself, a dependency resolves
+-- either to a boot module or to a home module ordered before its
+-- dependent, and otherwise the input roster answers in order.
+-- 'linkDriverEmission' binds a verified 'DriverEmission' to its
+-- deterministic 'LinkReceipt' (selected flag, emission capability,
+-- home and boot counts, package file name, and object format, all
+-- from the shared registry), refusing when the caller-supplied
+-- roster does not match the emission artifact roster.
+-- 'linkDriverPlanOrdered' wires all three stages: emission first,
+-- then the manifest check, then the package receipt. The folds are
+-- pure and total, perform no process delegation, and read no files.
+
+-- | Deterministic linked target package receipt for one ordered
+-- emission: the verified emission, the home roster, the boot-archive
+-- roster, the deterministic package file name, and the receipt line.
+-- See Note [Unified driver target linking].
+data LinkReceipt = LinkReceipt
+  { lrEmission :: !DriverEmission
+  , lrHome :: ![String]
+  , lrBoot :: ![String]
+  , lrPackage :: !String
+  , lrReceipt :: !String
+  } deriving (Eq, Show)
+
+-- | Package file extension for one leg, from the shared registry
+-- only: archive legs name their archive, object legs their object.
+-- Total: every leg answers.
+-- See Note [Unified driver target linking].
+linkPackageExt :: UnifiedBackend -> String
+linkPackageExt backend = case backend of
+  BackendJvm -> "jar"
+  BackendClr -> "dll"
+  BackendWasmGc -> "wasm"
+  BackendAsm -> "o"
+  BackendLlvm -> "o"
+
+-- | Deterministic package file name for one leg: @target-<leg>-<home>m<boot>b.<ext>@.
+-- Total: every leg and every roster shape answers.
+-- See Note [Unified driver target linking].
+linkPackageName :: UnifiedBackend -> [String] -> [String] -> String
+linkPackageName backend home boot =
+  "target-" ++ backendName backend
+    ++ "-" ++ show (length home) ++ "m" ++ show (length boot) ++ "b."
+    ++ linkPackageExt backend
+
+-- | Verify the multi-module dependency manifest against the home
+-- roster plus the boot-archive roster: canonical leg diagnostics for
+-- duplicate or empty home modules, fail-closed link diagnostics for
+-- empty or duplicate boot modules, home modules shadowing boot
+-- modules, edges for unknown modules, self imports, imports of
+-- unknown modules (neither home nor boot), and home dependencies
+-- ordered at or after their dependent; otherwise the home roster
+-- answers in order. Total: every roster and every edge shape
+-- answers; no spawn and no file reads.
+-- See Note [Unified driver target linking].
+verifyLinkManifest :: [MstgInput] -> [(String, [String])] -> [String] -> Either String [String]
+verifyLinkManifest inputs deps boot
+  | any (null . miModule) inputs = Left "mstg: module with empty name"
+  | otherwise = case [miModule input | input <- inputs, null (miDecls input)] of
+      (modName : _) -> Left ("mstg: module " ++ modName ++ " has no declarations")
+      [] -> case findDuplicate (map miModule inputs) of
+        Just modName -> Left ("mstg: duplicate module " ++ modName)
+        Nothing -> case [name | name <- boot, null name] of
+          (_empty : _) -> Left "link: boot module with empty name"
+          [] -> case findDuplicate boot of
+            Just modName -> Left ("link: duplicate boot module " ++ modName)
+            Nothing -> case [name | name <- roster, name `elem` boot] of
+              (modName : _) -> Left ("link: module " ++ modName ++ " shadows boot module " ++ modName)
+              [] -> checkEdges deps
+  where
+    roster :: [String]
+    roster = map miModule inputs
+    checkEdges :: [(String, [String])] -> Either String [String]
+    checkEdges [] = Right roster
+    checkEdges ((modName, imports) : rest)
+      | modName `notElem` roster = Left ("link: dependency edge for unknown module " ++ modName)
+      | otherwise = case checkImports modName imports of
+          Left err -> Left err
+          Right _ok -> checkEdges rest
+    checkImports :: String -> [String] -> Either String ()
+    checkImports _ [] = Right ()
+    checkImports modName (dep : depsLeft)
+      | dep == modName = Left ("link: module " ++ modName ++ " imports itself")
+      | dep `elem` boot = checkImports modName depsLeft
+      | dep `notElem` roster = Left ("link: module " ++ modName ++ " imports unknown module " ++ dep)
+      | indexOfRoster dep roster < indexOfRoster modName roster = checkImports modName depsLeft
+      | otherwise = Left ("link: module " ++ modName ++ " precedes its dependency " ++ dep)
+
+-- | Bind one verified emission to its deterministic package receipt:
+-- the caller-supplied home roster must match the emission artifact
+-- roster exactly and the boot roster must carry no empty or
+-- duplicate names; otherwise the deterministic 'LinkReceipt'
+-- answers. Total: every emission and every roster shape answers; no
+-- spawn and no file reads.
+-- See Note [Unified driver target linking].
+linkDriverEmission :: DriverEmission -> [String] -> [String] -> Either String LinkReceipt
+linkDriverEmission emission home boot
+  | home /= laModules (deArtifact emission) =
+      Left ("link: roster does not match emission: " ++ show home)
+  | any null boot = Left "link: boot module with empty name"
+  | otherwise = case findDuplicate boot of
+      Just modName -> Left ("link: duplicate boot module " ++ modName)
+      Nothing -> case [name | name <- home, name `elem` boot] of
+        (modName : _) -> Left ("link: module " ++ modName ++ " shadows boot module " ++ modName)
+        [] -> Right LinkReceipt
+          { lrEmission = emission
+          , lrHome = home
+          , lrBoot = boot
+          , lrPackage = linkPackageName backend home boot
+          , lrReceipt = renderLinkReceiptLine backend home boot capability objectFormat
+          }
+  where
+    backend :: UnifiedBackend
+    backend = laBackend (deArtifact emission)
+    capability :: String
+    capability = laCapability (deArtifact emission)
+    objectFormat :: String
+    objectFormat = laObjectFormat (deArtifact emission)
+
+-- | Render one deterministic link receipt line from the shared
+-- registry only: the selected flag, emission capability, package
+-- file name, home and boot counts, and object format. Total.
+-- See Note [Unified driver target linking].
+renderLinkReceiptLine :: UnifiedBackend -> [String] -> [String] -> String -> String -> String
+renderLinkReceiptLine backend home boot capability objectFormat =
+  "link: " ++ backendFlag backend
+    ++ " [" ++ capability ++ "]"
+    ++ " package=" ++ linkPackageName backend home boot
+    ++ " home=" ++ show (length home)
+    ++ " boot=" ++ show (length boot)
+    ++ " (" ++ objectFormat ++ ")"
+
+-- | Render one deterministic link receipt line: the receipt carried
+-- by the linked package. Total.
+-- See Note [Unified driver target linking].
+renderLinkReceipt :: LinkReceipt -> String
+renderLinkReceipt = lrReceipt
+
+-- | Bridge one execution plan to its linked target package receipt:
+-- the ordered emission stage first, then the manifest check over the
+-- same unit plus the boot-archive roster, then the package receipt.
+-- Total: every plan and every input shape answers; no spawn and no
+-- file reads.
+-- See Note [Unified driver target linking].
+linkDriverPlanOrdered :: UnifiedDriverPlan -> [MstgInput] -> [(String, [String])] -> [String] -> Either String LinkReceipt
+linkDriverPlanOrdered plan inputs deps boot = case executeDriverPlanOrdered plan inputs deps of
+  Left err -> Left err
+  Right emission -> case verifyLinkManifest inputs deps boot of
+    Left err -> Left err
+    Right roster -> case linkDriverEmission emission roster boot of
+      Left err -> Left err
+      Right receipt -> Right receipt
+
+-- | Driver-owned offline self-check for the target linking stage:
+-- package receipts per leg, manifest coverage (boot resolution,
+-- shadowing, unknown and self imports, ordering), roster agreement
+-- with the emission stage, serve-plan and malformed-input refusal.
+-- Every row is pure and total; no surface starts, no process spawns,
+-- no file reads.
+-- See Note [Unified driver target linking].
+driverLinkSelfCheck :: [SelfCheckItem]
+driverLinkSelfCheck =
+  [ SelfCheckItem "link-jvm-sample" (linkDriverPlanOrdered jvmJob sampleTwo [] sampleBoot == Right jvmLink)
+  , SelfCheckItem "link-clr-sample" (linkDriverPlanOrdered clrJob sampleTwo [] sampleBoot == Right clrLink)
+  , SelfCheckItem "link-package-names"
+      (linkPackageName BackendJvm ["LibA", "Main"] sampleBoot == "target-jvm-2m1b.jar"
+        && linkPackageName BackendClr ["LibA", "Main"] sampleBoot == "target-clr-2m1b.dll"
+        && linkPackageName BackendWasmGc ["LibA", "Main"] sampleBoot == "target-wasmgc-2m1b.wasm"
+        && linkPackageName BackendLlvm ["LibA", "Main"] sampleBoot == "target-llvm-2m1b.o"
+        && linkPackageName BackendAsm ["LibA", "Main"] sampleBoot == "target-asm-2m1b.o")
+  , SelfCheckItem "link-receipt-renders" (fmap renderLinkReceipt (linkDriverPlanOrdered jvmJob sampleTwo [] sampleBoot) == Right jvmReceipt)
+  , SelfCheckItem "link-boot-import-admits" (verifyLinkManifest sampleTwo [("Main", ["Prelude"])] sampleBoot == Right ["LibA", "Main"])
+  , SelfCheckItem "link-order-admits-sorted" (verifyLinkManifest sampleThree [("Main", ["LibB"]), ("LibB", ["LibA"])] sampleBoot == Right ["LibA", "LibB", "Main"])
+  , SelfCheckItem "link-roster-matches-emission" (fmap (laModules . deArtifact . lrEmission) (linkDriverPlanOrdered jvmJob sampleTwo [] sampleBoot) == Right ["LibA", "Main"])
+  , SelfCheckItem "link-serve-refuses" (isLeft (linkDriverPlanOrdered (PlanServeDaemon DaemonLsp) sampleTwo [] sampleBoot))
+  , SelfCheckItem "link-nocode-capability-refuses" (linkDriverPlanOrdered nocodeJob sampleTwo [] sampleBoot == Left nocodeRefusal)
+  , SelfCheckItem "link-malformed-refuses" (linkDriverPlanOrdered jvmJob [] [] sampleBoot == Left "mstg: no input modules")
+  , SelfCheckItem "link-shadow-refuses" (verifyLinkManifest [MstgInput "Prelude" ["f"]] [] sampleBoot == Left "link: module Prelude shadows boot module Prelude")
+  , SelfCheckItem "link-unknown-import-refuses" (verifyLinkManifest sampleTwo [("Main", ["LibZ"])] sampleBoot == Left "link: module Main imports unknown module LibZ")
+  , SelfCheckItem "link-self-import-refuses" (verifyLinkManifest sampleTwo [("Main", ["Main"])] sampleBoot == Left "link: module Main imports itself")
+  , SelfCheckItem "link-bad-order-refuses" (isLeft (linkDriverPlanOrdered jvmThreeJob sampleThree [("LibA", ["Main"])] sampleBoot))
+  ]
+  where
+    sampleTwo :: [MstgInput]
+    sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+    sampleThree :: [MstgInput]
+    sampleThree =
+      [MstgInput "LibA" ["f"], MstgInput "LibB" ["g", "h"], MstgInput "Main" ["main"]]
+    sampleBoot :: [String]
+    sampleBoot = ["Prelude"]
+    jvmJob :: UnifiedDriverPlan
+    jvmJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs"])
+    clrJob :: UnifiedDriverPlan
+    clrJob = PlanCompileJob (CompilerJob BackendClr ["-fclr", "Foo.hs"])
+    jvmEmission :: DriverEmission
+    jvmEmission = DriverEmission jvmArtifact (renderLegArtifact jvmArtifact)
+    jvmArtifact :: LegArtifact
+    jvmArtifact = LegArtifact BackendJvm ["LibA", "Main"] 3 "JVM bytecode in .jar" "jvm-bytecode" 14
+    clrEmission :: DriverEmission
+    clrEmission = DriverEmission clrArtifact (renderLegArtifact clrArtifact)
+    clrArtifact :: LegArtifact
+    clrArtifact = LegArtifact BackendClr ["LibA", "Main"] 3 "CLR assembly (.dll)" "clr-assembly" 14
+    jvmLink :: LinkReceipt
+    jvmLink = LinkReceipt jvmEmission ["LibA", "Main"] sampleBoot "target-jvm-2m1b.jar" jvmReceipt
+    clrLink :: LinkReceipt
+    clrLink = LinkReceipt clrEmission ["LibA", "Main"] sampleBoot "target-clr-2m1b.dll" clrReceipt
+    jvmReceipt :: String
+    jvmReceipt = "link: -fjvm [jvm-bytecode] package=target-jvm-2m1b.jar home=2 boot=1 (JVM bytecode in .jar)"
+    clrReceipt :: String
+    clrReceipt = "link: -fclr [clr-assembly] package=target-clr-2m1b.dll home=2 boot=1 (CLR assembly (.dll))"
     nocodeJob :: UnifiedDriverPlan
     nocodeJob = PlanCompileJob (CompilerJob BackendJvm ["-fno-code", "-fjvm", "Foo.hs"])
     nocodeRefusal :: String
