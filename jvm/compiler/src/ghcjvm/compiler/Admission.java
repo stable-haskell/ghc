@@ -1179,6 +1179,15 @@ public final class Admission {
     this.emittedModules = emittedModules;
   }
 
+  /**
+   * Package seam for the raise-alias intrinsic (see Note [Prim.Exception
+   * raise aliases] in ExceptionFamily): whether the named module is in
+   * this program.
+   */
+  boolean hasModule(String module) {
+    return programDoc(module) != null;
+  }
+
   /** OPT-12: overlay-first program lookup (overlay shadows base on same key). */
   private Doc programDoc(String module) {
     Doc d = overlayProgram.get(module);
@@ -2218,6 +2227,17 @@ public final class Admission {
       Doc owner = programDoc(id.module());
       if (owner == null || !owner.unit().equals(id.unit())) {
         if (externalValue(id)) {
+          return;
+        }
+        // See Note [Prim.Exception raise aliases] in ExceptionFamily: the
+        // three raise wrappers are stable ABI surface over implemented
+        // primops. When the defining module is absent, admit the
+        // reference without a manifest edge (Codegen emits the primop
+        // shape inline, naming no binding) instead of refusing the throw
+        // path into a stub. When the module is present, the normal path
+        // below applies unchanged.
+        if (owner == null
+            && ExceptionFamily.isRaiseAlias(id.unit(), id.module(), id.name())) {
           return;
         }
         refuse("value " + id + " from unit " + id.unit() + " is not in the program");

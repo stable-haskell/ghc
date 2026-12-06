@@ -90,11 +90,16 @@ import java.util.Map;
  *       unique {@code default} arm, and substitutes the binder for the
  *       literal via {@link Substitution} (a literal duplicates no work
  *       and raises no effect, so the substitution is always sound when
- *       it succeeds). Fail-closed when no arm matches and there is no
- *       default, when two {@code lit} arms match, when the selected arm
- *       binds anything, or when substitution refuses. The companion
- *       {@code alg} case fold already lives in {@code PeepholeLicmPass};
- *       this rule covers the {@code prim} half it never sees.</li>
+ *       it succeeds). When the binder is absent from the taken {@code
+ *       default} arm, the substitution is a no-op and the case only
+ *       narrows to the single arm, preserving the scrutinee's forcing
+ *       evaluation (see Note [Forcing cases over manifest values] in
+ *       {@code FoldCasePass}). Fail-closed when no arm matches and
+ *       there is no default, when two {@code lit} arms match, when the
+ *       selected arm binds anything, or when substitution refuses. The
+ *       companion {@code alg} case fold already lives in {@code
+ *       PeepholeLicmPass}; this rule covers the {@code prim} half it
+ *       never sees.</li>
  * </ul>
  *
  * <p>Deliberately excluded: variable-identity rules ({@code x +# 0# = x},
@@ -633,6 +638,23 @@ public final class IntWordConstFoldPass implements JstgPass {
     Expr out = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), rhs);
     if (out == null) {
       return null;
+    }
+    if (out == rhs && chosen == dflt) {
+      // See Note [Forcing cases over manifest values] in FoldCasePass:
+      // the binder is absent from the default arm, so the substitution
+      // is a no-op and replacing the case would delete the scrutinee's
+      // forcing evaluation (a manifest string literal materializes its
+      // static, which admission and the link manifest account for).
+      // Narrow to the single default arm instead; arms that consume
+      // the literal (out != rhs) still eliminate below. Deleted lit
+      // arms bind nothing (checked above), so no stored capture can
+      // orphan.
+      if (c.alts().size() == 1 && c.alts().get(0) == chosen) {
+        return null;
+      }
+      CaseE single = new CaseE(c.scrut(), c.binder(), c.altType(), List.of(chosen));
+      ctx.recordRewrite(NAME, PRIM_LIT_CASE);
+      return new PrimFold(single, false);
     }
     ctx.recordRewrite(NAME, PRIM_LIT_CASE);
     return new PrimFold(out, out != rhs);

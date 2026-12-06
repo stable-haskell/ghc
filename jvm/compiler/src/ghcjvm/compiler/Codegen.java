@@ -15010,6 +15010,18 @@ final class Codegen {
       return;
     }
     Admission.Top top = admission.top(f);
+    // See Note [Prim.Exception raise aliases] in ExceptionFamily: a
+    // zero-argument call of a raise wrapper whose defining module is
+    // absent emits the fixed-placeholder primop shape inline (the
+    // wrapper body is exactly that primop). The sequence never falls
+    // through, so it is valid in any continuation. Module-present
+    // programs keep the normal call path below byte-identically.
+    if (top == null && args.isEmpty()
+        && ExceptionFamily.isRaiseAlias(f.unit(), f.module(), f.name())
+        && !admission.hasModule(f.module())) {
+      ExceptionFamily.emitRaiseAlias(m.cb, ExceptionFamily.placeholderFor(f.name()));
+      return;
+    }
     if (top == null || top.kind() != Admission.TopKind.FUNCTION) {
       if (!args.isEmpty()) {
         if (top != null && top.kind() == Admission.TopKind.THUNK) {

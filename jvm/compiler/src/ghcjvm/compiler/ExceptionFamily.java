@@ -110,12 +110,66 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * cell, zero allocations in the steady state).
    */
   private static Primops.Emitter raisePlaceholder(String method) {
-    return (cb, a, r) -> {
-      cb.aload(1);
-      cb.invokestatic(CD_RTS_EXCEPTIONS, method, MT_PLACEHOLDER);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
-      cb.ireturn();
+    return (cb, a, r) -> emitRaiseAlias(cb, method);
+  }
+
+  /**
+   * Note [Prim.Exception raise aliases]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code ghc-internal:GHC.Internal.Prim.Exception} binds three
+   * zero-argument closures -- {@code raiseUnderflow}, {@code
+   * raiseOverflow}, {@code raiseDivZero} -- whose bodies are exactly
+   * the matching {@code raise*#} primop applications. The Bignum
+   * modules ({@code GHC.Internal.Bignum.Integer}, {@code Natural},
+   * {@code BigNat}) call these wrappers on their arithmetic-failure
+   * paths (underflow, overflow, division by zero). When the defining
+   * module is absent from the program (a standalone module compile, a
+   * cluster closure without it), resolving the reference the normal
+   * way refuses with "not in the program" and the throw path becomes a
+   * stub. The wrappers are stable ABI surface over primops the
+   * backend already implements, so the adapter treats them as the
+   * primops themselves: {@link Admission} admits the reference without
+   * a manifest edge (the emission is inline and names no binding), and
+   * {@link Codegen} emits the fixed-placeholder sequence below, which
+   * is byte-identical to entering the wrapper (the wrapper body is
+   * exactly this primop). When the defining module IS present, the
+   * normal module-call path applies unchanged (production programs
+   * are byte-identical). The sequence never falls through, so it is
+   * valid in any continuation. Keyed only on the unit, module, and
+   * wrapper names; no workload, module-count, or symbol recognition
+   * beyond the three stable names (INV-QUAL-006).
+   *
+   * <p>See Note [Raise-carrier reuse identity] in HsException.
+   */
+  static final String PRIM_EXCEPTION_UNIT = "ghc-internal";
+  static final String PRIM_EXCEPTION_MODULE = "GHC.Internal.Prim.Exception";
+
+  /** The placeholder supplier for a raise wrapper name, or null. */
+  public static String placeholderFor(String name) {
+    return switch (name) {
+      case "raiseUnderflow" -> "underflow";
+      case "raiseOverflow" -> "overflow";
+      case "raiseDivZero" -> "divZero";
+      default -> null;
     };
+  }
+
+  /** True for the three stable raise-wrapper names (see Note above). */
+  public static boolean isRaiseAlias(String unit, String module, String name) {
+    return PRIM_EXCEPTION_UNIT.equals(unit)
+        && PRIM_EXCEPTION_MODULE.equals(module)
+        && placeholderFor(name) != null;
+  }
+
+  /**
+   * Emit the fixed-placeholder raise sequence for a raise-wrapper name
+   * (see Note above). Never falls through: valid in any continuation.
+   */
+  public static void emitRaiseAlias(CodeBuilder cb, String method) {
+    cb.aload(1);
+    cb.invokestatic(CD_RTS_EXCEPTIONS, method, MT_PLACEHOLDER);
+    cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
+    cb.ireturn();
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();

@@ -55,17 +55,17 @@ import java.util.Set;
  * matches. Dropping the other arms keeps the forced value, the taken
  * arm, and the case binder intact, so evaluation is unchanged while
  * the dead dispatch disappears; when only the {@code default} arm
- * survives and its right-hand side never mentions the case binder, the
- * whole case is that right-hand side. A failing site (no matching
+ * survives, the case narrows to that single arm (see Note [Forcing
+ * cases over manifest values]). A failing site (no matching
  * {@code lit} arm and no {@code default} arm) keeps its shape (fail
  * closed) rather than invent a stuck arm. The dual constructor rule
  * resolves a non-{@code prim} case over a manifest constructor value to
  * its taken arm: the first {@code data} arm for the same constructor
  * (by constructor key), else the {@code default} arm; a stuck dispatch
  * with neither keeps its shape. The taken constructor fields substitute
- * for the arm binders (arguments duplicate no work), a binder-free
- * taken arm that never mentions the case binder replaces the case
- * outright (forcing a manifest value is a no-op), a substituted arm
+ * for the arm binders (arguments duplicate no work), a taken arm
+ * that consumes nothing narrows to the single arm (see Note [Forcing
+ * cases over manifest values]), a substituted arm
  * that still reads the case binder narrows to the single taken arm
  * instead (the binder disappears with the case), and anything else
  * narrows to the single taken arm. A transparent tick layer around a
@@ -86,16 +86,41 @@ import java.util.Set;
  * own alternative binders, the dispatch itself is dead: one {@code
  * default} arm over the same scrutinee forces the same value and
  * computes the same result. The constructor, ticked-value, and
- * single-constructor rules only drop arms or whole cases the same way.
- * Every arm-deleting rewrite additionally
+ * single-constructor rules only drop arms; whole cases narrow to the
+ * taken arm the same way. Every arm-deleting rewrite additionally
  * fails closed when a surviving nested closure's stored capture list
  * names a binder key the rewrite deletes (see {@link
  * LoopBodyNormalizePass#orphansStoredFree}: stored lists can
  * over-approximate a dropped use, and the backend scope check
  * requires every stored free to resolve). All five rules only remove
- * arms or whole cases, so they never grow the program and never move
- * a binding across a scope: no capture is possible and no binder is
- * minted.
+ * arms or narrow whole cases to one arm, so they never grow the
+ * program and never move a binding across a scope: no capture is
+ * possible and no binder is minted.
+ *
+ * <p>Note [Forcing cases over manifest values]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A case over a manifest value (a {@link LitE} literal or a {@link
+ * ConE} constructor application) whose taken arm consumes nothing --
+ * a {@code default} arm, or a binder-free arm whose right-hand side
+ * never mentions the case binder -- narrows to that single arm
+ * instead of disappearing. The scrutinee's forcing evaluation is a
+ * real evaluation point the backend lowers to real work: a manifest
+ * string literal materializes its static address (admission records
+ * the synthetic-literal edge and the link manifest defines it), and a
+ * manifest constructor allocates (with its allocation charge), even
+ * when the taken arm flows neither on. Deleting the case would delete
+ * that work and drop the pinned allocation and static shapes (the
+ * direct constructor allocation the flat-thunk checks pin; the
+ * synthetic-literal manifest consistency the closure checks pin).
+ * A consuming-nothing arm whose body would orphan a surviving stored
+ * free fails closed outright (the old elimination veto): narrowing
+ * must not launder a vetoed drop.
+ * Deconstruction still eliminates the dispatch: a taken {@code data}
+ * arm with binders substitutes the scrutinee's fields into the arm
+ * body, so the scrutinee's value flows on and nothing is lost; a
+ * taken {@code lit} arm narrows to the single matching arm. Keyed
+ * only on arm kinds, binder counts, and mention checks; no workload,
+ * module, symbol, literal, or constant recognition (INV-QUAL-006).
  *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -283,7 +308,8 @@ public final class FoldCasePass implements JstgPass {
 
   /**
    * Try the Note [Fold case] rules on one bottom-up case.
-   * See Note [Fold case]: every rule only drops arms or whole cases.
+   * See Note [Fold case]: every rule only drops arms or narrows whole
+   * cases to one arm.
    */
   private static Expr foldCase(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
     // Rule 1: case over a manifest literal takes exactly one arm.
@@ -335,6 +361,8 @@ public final class FoldCasePass implements JstgPass {
    * Resolve a {@code prim} case over a manifest literal to its taken arm.
    * See Note [Fold case]: fail closed when no arm applies, and fail
    * closed when the dropped arms would orphan a surviving stored free.
+   * See Note [Forcing cases over manifest values]: a default-taken arm
+   * never eliminates the case, it only narrows to the single arm.
    */
   private static Expr foldLitCase(CaseE c, Lit lit) {
     Alt hit = null;
@@ -360,11 +388,18 @@ public final class FoldCasePass implements JstgPass {
     if (taken == null) {
       return c;
     }
-    if (taken == def && taken.binders().isEmpty() && !mentions(taken.rhs(), c.binder().id().key())) {
-      if (LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
-        return c;
-      }
-      return taken.rhs();
+    // See Note [Forcing cases over manifest values]: even a default arm
+    // taken outright only narrows to the single arm below. Replacing the
+    // case with the arm body would delete the scrutinee's forcing
+    // evaluation, which the backend lowers to real work (a manifest
+    // string literal materializes its static; the taken arm consumes
+    // nothing, so nothing flows on). A default-taken arm whose body
+    // would orphan a surviving stored free fails closed outright (the
+    // old elimination veto): narrowing must not launder a vetoed drop.
+    if (taken == def && taken.binders().isEmpty()
+        && !mentions(taken.rhs(), c.binder().id().key())
+        && LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
+      return c;
     }
     if (c.alts().size() == 1 && c.alts().get(0) == taken) {
       return c;
@@ -383,7 +418,8 @@ public final class FoldCasePass implements JstgPass {
    * its shape. The taken constructor fields substitute for the arm
    * binders (arguments duplicate no work, and capture is refused by
    * {@link Substitution}); a binder-free taken arm that never mentions
-   * the case binder replaces the case outright. A substituted arm that
+   * the case binder narrows to the single taken arm (see Note [Forcing
+   * cases over manifest values]). A substituted arm that
    * still reads the case binder narrows to the single taken arm
    * instead: the binder disappears with the case, so returning the arm
    * body outright would dangle. Anything else narrows to the single
@@ -418,11 +454,19 @@ public final class FoldCasePass implements JstgPass {
       return c;
     }
     String binderKey = c.binder().id().key();
-    if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)) {
-      if (LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
-        return c;
-      }
-      return taken.rhs();
+    // See Note [Forcing cases over manifest values]: a taken arm that
+    // consumes nothing (default, or binder-free without a case-binder
+    // mention) only narrows to the single arm below. Replacing the case
+    // with the arm body would delete the scrutinee's forcing evaluation,
+    // which the backend lowers to a real constructor allocation the
+    // taken arm never flows on. Arms that consume the scrutinee (field
+    // substitution below) still eliminate the dispatch. A consuming-nothing
+    // arm whose body would orphan a surviving stored free fails closed
+    // outright (the old elimination veto): narrowing must not launder a
+    // vetoed drop.
+    if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)
+        && LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
+      return c;
     }
     if (taken == hit && !taken.binders().isEmpty()) {
       Expr sub = substConArgs(scrut, taken);
