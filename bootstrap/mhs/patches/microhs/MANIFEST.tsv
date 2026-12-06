@@ -28,3 +28,4 @@
 0028-Invalidate-old-family-caches-and-match-the-Applicati.patch	simplify	Invalidate old family caches and match the
 0029-Load-generic-representations-only-for-Generic-derivi.patch	simplify	Load generic representations only for Generic deriving
 0030-Require-owning-class-instances-for-associated-family.patch	simplify	Require owning class instances for associated family
+0031-typecheck-tolerate-boot-family-reregistration.patch	typecheck	Tolerate identical family re-registration from hs-boot

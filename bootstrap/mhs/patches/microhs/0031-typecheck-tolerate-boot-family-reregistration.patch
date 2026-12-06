@@ -1,0 +1,126 @@
+From 5bbd331cf6fe19d7213a330c88ff6fcd91e80e7d Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 7 Dec 2026 01:35:34 +0900
+Subject: [PATCH 31/31] Tolerate identical family re-registration from hs-boot
+
+---
+ src/MicroHs/TypeCheck.hs | 17 ++++++++++++++---
+ tests/BootFam.hs         |  5 +++++
+ tests/BootFam.ref        |  1 +
+ tests/BootFamA.hs        |  8 ++++++++
+ tests/BootFamA.hs-boot   |  3 +++
+ tests/BootFamB.hs        |  4 ++++
+ tests/BootFamC.hs        |  4 ++++
+ tests/all.tests          |  1 +
+ 8 files changed, 40 insertions(+), 3 deletions(-)
+ create mode 100644 tests/BootFam.hs
+ create mode 100644 tests/BootFam.ref
+ create mode 100644 tests/BootFamA.hs
+ create mode 100644 tests/BootFamA.hs-boot
+ create mode 100644 tests/BootFamB.hs
+ create mode 100644 tests/BootFamC.hs
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 6c775cf9..a50c7eb9 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -2331,9 +2331,20 @@ addFamHead kdefs def =
+       let fi = FamInfo flav arity inj' paramKs resK []
+           q = qualIdent mn i
+       ft <- gets famTable
+-      when (isJust (M.lookup q ft)) $
+-        tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
+-      putFamTable (M.insert q fi ft)
++      case M.lookup q ft of
++        Nothing -> putFamTable (M.insert q fi ft)
++        Just old ->
++          -- An .hs-boot file is elaborated afresh every time a knot member
++          -- imports it while the real module is still unfinished
++          -- (MicroHs.Compile.compileBootModule never caches boot
++          -- elaboration), so the same head is routinely re-registered in a
++          -- single process.  Data declarations tolerate this; families must
++          -- too.  Keep the first registration when flavor and arity agree
++          -- and the kinds unify (covers boot/real spelling drift, e.g.
++          -- '(i :: Type)' vs bare 'p'); anything else stays a hard error.
++          if famArity old /= arity || baseFamFlavor old /= flav
++            then tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
++            else sequence_ (zipWith (unify (getSLoc i)) (famParamKs old ++ [famResK old]) (paramKs ++ [resK]))
+ 
+ -- Kind-check a family head: parameter kinds and the result kind.
+ tcFamHeadKinds :: [IdKind] -> Maybe EKind -> T ([EKind], EKind)
+diff --git a/tests/BootFam.hs b/tests/BootFam.hs
+new file mode 100644
+index 00000000..386c1657
+--- /dev/null
++++ b/tests/BootFam.hs
+@@ -0,0 +1,5 @@
++module BootFam(main) where
++import BootFamC
++import BootFamA
++import BootFamB
++main = print (case h (k mkD) of D1 -> 1; D2 -> 2)
+diff --git a/tests/BootFam.ref b/tests/BootFam.ref
+new file mode 100644
+index 00000000..d00491fd
+--- /dev/null
++++ b/tests/BootFam.ref
+@@ -0,0 +1 @@
++1
+diff --git a/tests/BootFamA.hs b/tests/BootFamA.hs
+new file mode 100644
+index 00000000..a9cf744a
+--- /dev/null
++++ b/tests/BootFamA.hs
+@@ -0,0 +1,8 @@
++module BootFamA where
++import BootFamB
++type family F a
++data D = D1 | D2
++h2 :: D -> D
++h2 = h
++mkD :: D
++mkD = D1
+diff --git a/tests/BootFamA.hs-boot b/tests/BootFamA.hs-boot
+new file mode 100644
+index 00000000..adb058cc
+--- /dev/null
++++ b/tests/BootFamA.hs-boot
+@@ -0,0 +1,3 @@
++module BootFamA where
++type family F a
++data D
+diff --git a/tests/BootFamB.hs b/tests/BootFamB.hs
+new file mode 100644
+index 00000000..d4dd460c
+--- /dev/null
++++ b/tests/BootFamB.hs
+@@ -0,0 +1,4 @@
++module BootFamB where
++import {-# SOURCE #-} BootFamA
++h :: D -> D
++h x = x
+diff --git a/tests/BootFamC.hs b/tests/BootFamC.hs
+new file mode 100644
+index 00000000..dfea0fb6
+--- /dev/null
++++ b/tests/BootFamC.hs
+@@ -0,0 +1,4 @@
++module BootFamC where
++import {-# SOURCE #-} BootFamA
++k :: D -> D
++k x = x
+diff --git a/tests/all.tests b/tests/all.tests
+index 6e689c58..0683149b 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -142,6 +142,7 @@ DataKinds
+ PolyFFI
+ TypeFam
+ FamilyExports
++BootFam
+ GenericRep
+ 
+ # Compiler simplification regressions
+-- 
+2.54.0
+
