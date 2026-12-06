@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 96.0,
+      "disk_avail_gb": 96.1,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.7,
+      "disk_used_gb": 329.6,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
