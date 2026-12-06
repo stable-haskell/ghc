@@ -1377,6 +1377,11 @@ byteArrayShrink :: CallSite
 byteArrayShrink = CallSite byteArrayRef "Shrink" False [] TVoid
   [TClass byteArrayRef, TInt32]
 
+-- | See Note [Resize Mutable Byte Array] in "GhcClrRtsGen".
+byteArrayResize :: CallSite
+byteArrayResize = CallSite byteArrayRef "Resize" False []
+  (TClass byteArrayRef) [TClass byteArrayRef, TInt32]
+
 -- NOTE: object-lane 'GetObj'\/'SetObj' callsites removed (object
 -- arrays ride 'GhcArray').
 
@@ -4273,7 +4278,8 @@ isStatefulPrimop name = name `elem`
   , "indexWord8ArrayAsWord#", "writeWord8ArrayAsWord#"
   , "copyByteArray#", "copyMutableByteArray#", "setByteArray#"
   , "copyMutableByteArrayNonOverlapping#"
-  , "shrinkMutableByteArray#", "fetchAddIntArray#"
+  , "shrinkMutableByteArray#", "resizeMutableByteArray#"
+  , "fetchAddIntArray#"
   , "fetchSubIntArray#", "fetchAndIntArray#", "fetchOrIntArray#"
   , "fetchXorIntArray#", "fetchNandIntArray#"
   , "atomicReadIntArray#", "atomicWriteIntArray#"
@@ -4555,6 +4561,14 @@ statefulCode primop vals = case (primop, vals) of
     arr <- coerceTo (TClass byteArrayRef) (aty, acode)
     n <- coerceTo TInt32 (nty, ncode)
     Right (PairIt, TVoid, arr ++ n ++ [ICall byteArrayShrink])
+  -- See Note [Resize Mutable Byte Array] in "GhcClrRtsGen": the result
+  -- is the (possibly fresh) array, not void.
+  ("resizeMutableByteArray#", [(aty, acode), (nty, ncode)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+    n <- coerceTo TInt32 (nty, ncode)
+    res <- boxToObject
+      (TClass byteArrayRef, arr ++ n ++ [ICall byteArrayResize])
+    Right (PairIt, TObject, res)
   ("newMutVar#", [val]) -> do
     boxed <- boxToObject val
     cell <- boxToObject (TClass mutVarRef, boxed ++ [ICall mutVarNew])

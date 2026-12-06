@@ -687,6 +687,17 @@ mkStaticLocals name ret params locals body =
 -- megabytes of object slots per 256 KiB of payload (see Note [Lazy
 -- object lane] below).
 --
+-- Note [Resize Mutable Byte Array]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC's @resizeMutableByteArray#@ may either resize in place or hand
+-- back a fresh array; the argument must not be used afterwards. 'Resize'
+-- therefore mirrors @shrinkMutableByteArray#@ when the new size does
+-- not exceed the current length (same object, shorter view) and
+-- otherwise allocates a zeroed array of the new size and copies the old
+-- contents, leaving the extension as fresh (zero) bytes. Like
+-- @copyMutableByteArray#@ the copy moves bytes only; the lazy object
+-- lane of Addr#\/StablePtr# elements is not carried over.
+
 -- Note [Lazy object lane]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
 -- @obuf == null@ is the all-null object lane, by construction: 'New'
@@ -854,6 +865,22 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILdArg 0, ILdArg 1, IStFld byteArrayLen
       , ILabel (Label "shrink$done"), IRet
       ]
+  -- See Note [Resize Mutable Byte Array]: shrink in place or grow by
+  -- reallocating and copying the old contents.
+  , (mkMethod "Resize" (TClass byteArrayRef)
+      [("arr", TClass byteArrayRef), ("nbytes", TInt32)] True
+      [ ILdArg 1, ILdArg 0, ILdFld byteArrayLen, IBgt (Label "resize$grow")
+      , ILdArg 0, ILdArg 1, IStFld byteArrayLen
+      , ILdArg 0, IRet
+      , ILabel (Label "resize$grow")
+      , ILdArg 1, INewObj byteArrayCtor, IStLoc 0
+      , ILdArg 0, ILdcI8 0, ILdLoc 0, ILdcI8 0
+      , ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
+      , ICall (CallSite byteArrayRef "Copy" False [] TVoid
+          [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64])
+      , ILdLoc 0, IRet
+      ])
+      { metLocals = [CilLocal (TClass byteArrayRef) False] }
   -- | Object lane for @Addr#@\/@StablePtr#@ elements addressed by byte
   -- offset (lazy parallel @obuf@: null reads as null, so no init loop
   -- is needed; the first 'SetObj' materializes the full-length array,
