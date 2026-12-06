@@ -2352,6 +2352,8 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
+              // See Note [A8T-2 Spec anchor]: this arm must not call
+              // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op)) {
@@ -2389,12 +2391,25 @@ public final class Admission {
               // A8T-2 / PR-3 / PR-7: Spec is the sole arity, result-count, and
               // lane source for primops only. foreign/primcall must not call
               // Primops.spec (unchecked throw once ffi/prim-call is supported).
-              // One specOrNull replaces the supported probe plus the spec
-              // lookup (same membership, same refusal; the old second
-              // lookup could only throw once the probe had passed).
-              Primops.Spec spec = Primops.specOrNull(opName);
-              if (spec == null) {
+              //
+              // Note [A8T-2 Spec anchor]
+              // ~~~~~~~~~~~~~~~~~~~~~~~
+              // The primop arm resolves its Spec with one Primops.spec call:
+              // a single map lookup, so the B3 single-probe budget is
+              // unchanged (the old supported-probe plus re-lookup paid two),
+              // and the IllegalArgumentException Primops.spec throws only
+              // for unknown names converts to the exact historical refusal
+              // below. The literal call also keeps the A8T-2 structural
+              // guard in CompilerAbiCheck effective: with zero Spec calls in
+              // the OpE arm its every-Spec-after-primop leg is vacuous, so a
+              // future Spec lookup added to the foreign/primcall arms would
+              // go undetected.
+              Primops.Spec spec;
+              try {
+                spec = Primops.spec(opName);
+              } catch (IllegalArgumentException unknown) {
                 refuse("primop " + opName + " is not supported");
+                throw unknown;
               }
               if (opArgs.size() != spec.arity()) {
                 refuse("primop " + opName + " with " + opArgs.size()
