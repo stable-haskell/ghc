@@ -153,11 +153,16 @@ public final class SparkPool {
   void reclassifyFizzled(Spark spark) {
     synchronized (RtsLock.LOCK) {
       if (spark == null || spark.status != Status.CONVERTED) {
-        throw new IllegalStateException("spark is not converted");
+        throw refuseNotConverted();
       }
       spark.status = Status.FIZZLED;
       converted--;
       fizzled++;
     }
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget] in {@link ForkOps}). */
+  private static IllegalStateException refuseNotConverted() {
+    return new IllegalStateException("spark is not converted");
   }
 }

@@ -22,27 +22,60 @@ public final class ForkOps {
     return spawn(scheduler, parent, action, cap, true);
   }
 
+  /*
+   * Note [B3 RTS Concurrency Sched Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `fork`/`forkOn`/`spawn` are the hottest entries in this lane (every
+   * `forkIO`/`forkOn` round funnels through them) and must stay compact
+   * for C2 (`Code` length `<= 325`B, `FreqInlineSize`): the hot bodies
+   * keep only the null guards, the scheduler-identity split, and the
+   * `forkConfigured` tail call. Every refusal builder (all `new` + throw
+   * bytes live here, never on the hot path) moves to cold out-of-line
+   * helpers with byte-identical exception types and messages
+   * (INV-RTS-001..004, INV-STACK-001..005). The same outlining covers
+   * `ThreadOps.status` (null holder), `SparkPool.reclassifyFizzled`
+   * (non-converted spark), and the already-outlined `Delay.delayUs`,
+   * `BoundTaskPark.classify`, `KillThreadOps.killThread`,
+   * `ThreadObserveOps` entries, and `UnboxedRet.fromBanks` arms, which
+   * this slice pins without touching.
+   */
+
   /** Shared package path keeps the scheduler-owner check explicit and testable. */
   static ThreadId spawn(Scheduler scheduler, Fiber parent, Object action,
       int cap, boolean capabilityLocked) {
     if (parent == null) {
-      throw new IllegalArgumentException("fork: null parent");
+      throw refuseNullParent();
     }
     if (scheduler == null || parent.scheduler != scheduler) {
-      throw new IllegalArgumentException("fork: parent not owned by scheduler");
+      throw refuseNotOwned();
     }
     return scheduler.forkConfigured(parent, CHILD_ENTRY, action, cap, capabilityLocked).threadId;
   }
 
   private static Scheduler ownedScheduler(Fiber parent) {
     if (parent == null) {
-      throw new IllegalArgumentException("fork: null parent");
+      throw refuseNullParent();
     }
     Scheduler scheduler = parent.scheduler;
     if (scheduler == null) {
-      throw new IllegalArgumentException("fork: parent has no scheduler");
+      throw refuseNoScheduler();
     }
     return scheduler;
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */
+  private static IllegalArgumentException refuseNullParent() {
+    return new IllegalArgumentException("fork: null parent");
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */
+  private static IllegalArgumentException refuseNotOwned() {
+    return new IllegalArgumentException("fork: parent not owned by scheduler");
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */
+  private static IllegalArgumentException refuseNoScheduler() {
+    return new IllegalArgumentException("fork: parent has no scheduler");
   }
 
   /** Cold fault builder; see the kill-seam cold-outlining Note in KillThreadOps. */

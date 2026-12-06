@@ -642,9 +642,7 @@ public class UnboxedRet {
       return new RetDDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
           Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
     }
-    throw new LinkageError(
-        "REFUSED: UnboxedRet has no carrier for " + words + " words, 0 refs, "
-            + doubles + " doubles");
+    throw refuseNoCarrierWords(words, doubles);
   }
 
   /**
@@ -668,9 +666,7 @@ public class UnboxedRet {
     if (words == 0 && refs == 4) {
       return new RetRRRR(f.takeR(0), f.takeR(1), f.takeR(2), f.takeR(3));
     }
-    throw new LinkageError(
-        "REFUSED: UnboxedRet has no carrier for " + words + " words, " + refs + " refs, "
-            + doubles + " doubles");
+    throw refuseNoCarrierTriple(words, refs, doubles);
   }
 
   /**
@@ -822,6 +818,25 @@ public class UnboxedRet {
       return new RetWDDD(f.w[0], Double.longBitsToDouble(f.w[1]),
           Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
     }
-    throw new LinkageError("REFUSED: UnboxedRet has no carrier for " + carrier);
+    throw refuseNoCarrier(carrier);
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget] in {@link ForkOps}). */
+  private static LinkageError refuseNoCarrierWords(int words, int doubles) {
+    return new LinkageError(
+        "REFUSED: UnboxedRet has no carrier for " + words + " words, 0 refs, "
+            + doubles + " doubles");
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget] in {@link ForkOps}). */
+  private static LinkageError refuseNoCarrierTriple(int words, int refs, int doubles) {
+    return new LinkageError(
+        "REFUSED: UnboxedRet has no carrier for " + words + " words, " + refs + " refs, "
+            + doubles + " doubles");
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget] in {@link ForkOps}). */
+  private static LinkageError refuseNoCarrier(Class<?> carrier) {
+    return new LinkageError("REFUSED: UnboxedRet has no carrier for " + carrier);
   }
 }

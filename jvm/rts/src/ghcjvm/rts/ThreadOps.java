@@ -82,7 +82,7 @@ public final class ThreadOps {
    */
   public static int[] status(ThreadId holder) {
     if (holder == null) {
-      throw new NullPointerException("ThreadOps.status holder");
+      throw refuseNullHolder();
     }
     Fiber f = holder.fiber;
     int cap = f.capId;
@@ -163,6 +163,10 @@ public final class ThreadOps {
   }
 
   /** Cold refusal builders: the hot entries above carry zero string concats. */
+  private static NullPointerException refuseNullHolder() {
+    return new NullPointerException("ThreadOps.status holder");
+  }
+
   private static IllegalStateException noPinnedStatus(WaitEdge.Kind kind) {
     return new IllegalStateException("ThreadOps.status: no pinned status for " + kind);
   }
