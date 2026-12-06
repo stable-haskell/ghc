@@ -397,11 +397,15 @@ docIdentities expected doc = do
 -- the six-field native API. Only UniqueAdmitted VALID plans count as eligible.
 -- Optimizer-floated workers (see 'nestedDocNames'), compiler-synthesized
 -- HOF-specialization clones (see 'isDerivedHofSpecRow': 'base$hofspecN'
--- rows whose base is a top-level document worker), and compiler-derived
+-- rows whose base is a top-level document worker), compiler-derived
 -- lambda-lifted workers (see Note [Derived $lifted worker provenance]:
 -- 'base$liftedN' rows with a top-level or nested base, chained suffixes
--- included) scope out exactly like unrecorded document workers; selectable
--- or routing lanes for a non-document worker still refuse GhostRow fail-closed.
+-- included), and GHC worker/wrapper, SpecConstr, and instance-method
+-- clones (see Note [Derived GHC worker provenance] and
+-- 'isDerivedGhcWorkerRow': '$w<base>', '<caller>_$s<callee>', and
+-- '<dfun>_$c<method>' rows anchored at a verified top-level base) scope
+-- out exactly like unrecorded document workers; selectable or routing
+-- lanes for a non-document worker still refuse GhostRow fail-closed.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideAuto expected doc record classified =
   decideFromIdentities expected (documentIds expected doc) (nestedDocNames doc) record classified
@@ -650,6 +654,138 @@ isDerivedLiftedRow identities nested full = case nativeIdentity full of
       && identName ident == Just base
       && identNs ident == Just "v"
 
+-- Note [Derived GHC worker provenance]
+-- GHC's worker/wrapper split, SpecConstr/SPECIALIZE cloning, and class
+-- instance-method elaboration synthesize fresh top-level bindings AFTER
+-- the entry document is emitted (see 'workerBase' and 'specCloneAnchor'),
+-- so a recorded clone row can never match a top-level document identity.
+-- Only the exact compiler shapes confer provenance, each anchored at a
+-- top-level document worker in the same unit and module:
+--
+-- * worker/wrapper: '$w<base>' (the literal '$w' prefix followed by the
+--   non-empty wrapper name), e.g. '$wgo' for wrapper 'go', '$wjoinTop'
+--   for 'joinTop';
+-- * SpecConstr: '<caller>_$s<callee>' (the literal '_$s' infix, e.g.
+--   'callA_$sspecLoop'): the clone is emitted beside its call site, so
+--   only the caller side confers provenance; the callee may have been
+--   inlined away and is never consulted;
+-- * instance methods: '<dfun>_$c<method>' (the literal '_$c' infix,
+--   schematically '$fFoo_$cbar' anchored at the instance dfun '$fFoo'):
+--   the method rest is an arbitrary non-empty Occ spelling ('==',
+--   '/='), never validated beyond non-emptiness.
+--
+-- Chained derivations in any order ('$wgo$hofspec0',
+-- 'go$lifted0_$sfoo') resolve recursively through the same rule, bounded
+-- by a small fuel depth; document names are short and each pass emits at
+-- most one layer per round. Anything else (a bare '$w', an empty anchor
+-- or rest, a forged anchor bound nowhere, a cross-unit forgery) is not
+-- derived and keeps the historical GhostRow refusal. Non-native rows
+-- (schema2 fields, parented identities) are never derived: only exact
+-- top-level membership admits them. Like every derived row, a compiler
+-- worker scopes out ONLY while its lane is inert (see 'derivedInert'): a
+-- selectable ('UniqueAdmitted') or routing ('AmbiguousLanes') lane for a
+-- non-document worker still refuses GhostRow fail-closed.
+--
+-- Join points ('$j', '$j1', ...) need no new rule: GHC binds them as
+-- nested 'let-no-escape' binders, so the exact-spelling nested pool
+-- ('nestedDocNames' \/ 'nestedAstNames') already scopes an inert join row
+-- out exactly like an unrecorded document worker, while an active join
+-- lane still refuses GhostRow fail-closed.
+
+-- | Strip the compiler-synthesized '$w' worker prefix (see
+-- Note [Derived GHC worker provenance]). Only the position-zero prefix
+-- strips, so 'a$wb' keeps no provenance. Total: names without the
+-- prefix, or with an empty base, yield Nothing.
+workerBase :: String -> Maybe String
+workerBase ('$' : 'w' : base)
+  | not (null base) = Just base
+workerBase _ = Nothing
+
+-- | Strip one compiler-synthesized '<anchor>_$s<rest>' (SpecConstr) or
+-- '<anchor>_$c<rest>' (instance-method) infix layer (see
+-- Note [Derived GHC worker provenance]): the rightmost infix occurrence
+-- splits the name, and both sides must be non-empty. Total: names
+-- without either infix, or with an empty side, yield Nothing.
+specCloneAnchor :: String -> Maybe (String, String)
+specCloneAnchor name = case splits of
+  [] -> Nothing
+  _ -> let (anchor, rest) = last splits
+       in if not (null anchor) && not (null rest) then Just (anchor, rest) else Nothing
+  where
+    -- Both tags share one length, so a single position-ordered scan
+    -- strips the rightmost layer first.
+    tagLen = 3
+    tags = ["_$s", "_$c"]
+    splits =
+      [(take i name, drop (i + tagLen) name)
+      | i <- [0 .. length name - tagLen]
+      , take tagLen (drop i name) `elem` tags]
+
+-- | Compiler-derived GHC worker rows (see
+-- Note [Derived GHC worker provenance]): a native row whose name strips
+-- to a verified anchor through '$w', '_$s', and '_$c' layers (with
+-- '$hofspecN' and '$liftedN' suffix layers resolved by the same rule),
+-- in the same unit and module. Only a '$lifted' layer may anchor at a
+-- nested binder spelling (see Note [Derived $lifted worker provenance]);
+-- every other layer requires a top-level document worker (SpecConstr
+-- '_$s' anchors at the caller, instance-method '_$c' at the dfun).
+-- Total: names without any well-formed layer, or with only malformed
+-- layers, yield False.
+isDerivedGhcWorkerRow :: [BindingIdentity] -> [(String, String)] -> BindingIdentity -> Bool
+isDerivedGhcWorkerRow identities nested full = case nativeIdentity full of
+  Just key -> case (identUnit key, identModule key, identName key, identNs key) of
+    (Just unit, Just modul, Just name, Just "v") ->
+      documentLocal unit modul && derivedFrom unit modul name 8
+    _ -> False
+  Nothing -> False
+  where
+    -- 'nested' carries no unit\/module (see 'nestedDocNames'), so a nested
+    -- base confers provenance only when the row itself lives in a unit and
+    -- module the entry document actually binds; otherwise any cross-unit
+    -- forgery sharing a nested spelling would scope out.
+    documentLocal unit modul = any (sameUnitModule unit modul) identities
+    sameUnitModule unit modul (BindingIdentity ident _) =
+      identUnit ident == Just unit
+      && identModule ident == Just modul
+    derivedFrom :: String -> String -> String -> Int -> Bool
+    derivedFrom unit modul name fuel
+      | fuel <= 0 = False
+      | otherwise = case stripDerivedLayer name of
+          Nothing -> False
+          Just (isLifted, inner) ->
+            baseBound isLifted unit modul inner || derivedFrom unit modul inner (fuel - 1)
+    -- Suffix tags keep their historical priority: '$hofspec' strips before
+    -- '$lifted', exactly as before; the prefix and infix layers apply only
+    -- where neither suffix matches. At most one suffix tag matches: the
+    -- other tag's remainder then carries the first tag's text and fails
+    -- 'canonicalNat' (e.g. "a$lifted0$hofspec1" strips only '$hofspec',
+    -- "a$hofspec0$lifted1" only '$lifted').
+    stripDerivedLayer n = case hofSpecBase n of
+      Just base -> Just (False, base)
+      Nothing -> case liftedBase n of
+        Just base -> Just (True, base)
+        Nothing -> case workerBase n of
+          Just base -> Just (False, base)
+          Nothing -> case specCloneAnchor n of
+            Just (anchor, _) -> Just (False, anchor)
+            Nothing -> Nothing
+    -- A '$hofspec', '$w', '_$s', or '_$c' layer keeps the historical
+    -- top-level-only contract: the inner name must be a top-level document
+    -- worker (or itself derived). Only a '$lifted' layer may anchor at a
+    -- nested binder spelling.
+    baseBound True unit modul base =
+      topBound unit modul base || (base, "v") `elem` nested
+    baseBound False unit modul base = topBound unit modul base
+    topBound unit modul base = any (isBase unit modul base) identities
+    -- 'ns' is 'v' by the caller match; 'ns' value rows are parentless
+    -- by schema ('fullIdent' refuses a parent outside namespace 'f'),
+    -- so unit, module, name, and namespace fix the provenance.
+    isBase unit modul base (BindingIdentity ident _) =
+      identUnit ident == Just unit
+      && identModule ident == Just modul
+      && identName ident == Just base
+      && identNs ident == Just "v"
+
 -- | Compiler-derived HOF-specialization rows: a native row whose name
 -- is 'base$hofspecN' (see 'hofSpecBase') in the same unit and module
 -- as a top-level document worker named 'base'. The clone reuses its
@@ -713,11 +849,15 @@ decideFromIdentities expected identitiesResult nested (TargetRecord recorded bud
     -- A recorded row absent from the top-level identities is an
     -- optimizer-floated worker (same spelling, nested provenance), a
     -- compiler-synthesized HOF-specialization clone ('base$hofspecN'
-    -- with a top-level document base), or a compiler-derived lambda-lifted
+    -- with a top-level document base), a compiler-derived lambda-lifted
     -- worker ('base$liftedN' with a top-level or nested base, chained
-    -- suffixes included: see Note [Derived $lifted worker provenance])
-    -- only while its lane is inert: it can neither select nor route, so
-    -- it scopes out exactly like an unrecorded document worker.
+    -- suffixes included: see Note [Derived $lifted worker provenance]),
+    -- or a GHC worker/wrapper, SpecConstr, or instance-method clone
+    -- ('$w<base>', '<caller>_$s<callee>', '<dfun>_$c<method>' anchored
+    -- at a verified top-level base: see Note [Derived GHC worker
+    -- provenance] and 'isDerivedGhcWorkerRow') only while its lane is
+    -- inert: it can neither select nor route, so it scopes out exactly
+    -- like an unrecorded document worker.
     -- A selectable ('UniqueAdmitted') or routing ('AmbiguousLanes') lane
     -- for a non-document worker still refuses GhostRow fail-closed: no
     -- plan may be admitted for a worker the entry document never bound.
@@ -725,7 +865,8 @@ decideFromIdentities expected identitiesResult nested (TargetRecord recorded bud
       inertLane full
         && (nestedSpelling full
           || isDerivedHofSpecRow ids full
-          || isDerivedLiftedRow ids nested full)
+          || isDerivedLiftedRow ids nested full
+          || isDerivedGhcWorkerRow ids nested full)
     inertLane full = case nativeIdentity full of
       Nothing -> True
       Just key -> case [verdict | (cid, _, verdict) <- classified, cid == key] of
@@ -818,18 +959,23 @@ decideFrameDoc expected ast record classified =
         -- level refuses GhostRow fail-closed, mirroring the
         -- worker-selection row check. Compiler-synthesized
         -- '$hofspecN' clones of a top-level document worker (see
-        -- 'isDerivedHofSpecRow') and compiler-derived '$liftedN'
-        -- workers (see Note [Derived $lifted worker provenance])
-        -- count as document workers here, in the same inert spirit as
-        -- the main decider. An unprovable membership (the identities
-        -- themselves refused) keeps the legacy behavior; the main
-        -- decider already refuses that input.
+        -- 'isDerivedHofSpecRow'), compiler-derived '$liftedN' workers
+        -- (see Note [Derived $lifted worker provenance] and
+        -- 'isDerivedLiftedRow'), and GHC worker/wrapper, SpecConstr,
+        -- and instance-method clones (see Note [Derived GHC worker
+        -- provenance] and 'isDerivedGhcWorkerRow') count as document
+        -- workers here, in the same inert spirit as the main decider.
+        -- An unprovable membership (the identities themselves refused)
+        -- keeps the legacy behavior; the main decider already refuses
+        -- that input.
         member key = case docIdentities expected ast of
           Right identities ->
             let full = BindingIdentity key Nothing
+                nested = nestedAstNames ast
             in full `elem` identities
               || isDerivedHofSpecRow identities full
-              || isDerivedLiftedRow identities (nestedAstNames ast) full
+              || isDerivedLiftedRow identities nested full
+              || isDerivedGhcWorkerRow identities nested full
           Left _ -> True
     select ident sidecar =
       case [verdict | (key, _, verdict) <- classified, key == ident] of

@@ -260,6 +260,65 @@ legLiftedDigitless = case runBoth
     && isGhost untyped && isGhost typed
   Nothing -> False
 
+-- GHC worker GhostRow wave: the record carries compiler-synthesized
+-- '$w<base>', '<caller>_$s<callee>', and '<dfun>_$c<method>' rows for a
+-- verified top-level anchor, or a nested join-point spelling (see
+-- Note [Derived GHC worker provenance] in 'NativePlanAuto'). Both
+-- entries must scope the inert clones out exactly like an unrecorded
+-- worker, and must agree that forged spellings still refuse GhostRow
+-- fail-closed.
+legWorkerInert :: Bool
+legWorkerInert = runBoth
+  (document [group False [bind (vid "Main" "loop")]])
+  (record [row (vid "Main" "loop") 7, row (vid "Main" "$wloop") 8])
+  [(vid "Main" "loop", 7), (vid "Main" "$wloop", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legSpecCallerAnchor :: Bool
+legSpecCallerAnchor = runBoth
+  (document [group False [bind (vid "Main" "callA")]])
+  (record [row (vid "Main" "callA") 7,
+    row (vid "Main" "callA_$sspecLoop") 8])
+  [(vid "Main" "callA", 7), (vid "Main" "callA_$sspecLoop", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legDfunAnchor :: Bool
+legDfunAnchor = runBoth
+  (document [group False [bind (vid "Main" "$fEqBox")]])
+  (record [row (vid "Main" "$fEqBox") 7,
+    row (vid "Main" "$fEqBox_$cmyEq") 8])
+  [(vid "Main" "$fEqBox", 7), (vid "Main" "$fEqBox_$cmyEq", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legWorkerForged :: Bool
+legWorkerForged = case runBoth
+  (document [group False [bind (vid "Main" "loop")]])
+  (record [row (vid "Main" "loop") 7, row (vid "Main" "$wevil") 8])
+  [(vid "Main" "loop", 7), (vid "Main" "$wevil", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
+legJoinNested :: Bool
+legJoinNested = runBoth nestedJoinDoc
+  (record [row (vid "Main" "main") 7, row (vid "Main" "$j") 8])
+  [(vid "Main" "main", 7), (vid "Main" "$j", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+  where
+    nestedJoinDoc = document [group False [topWithNested]]
+    topWithNested = JObj [("binder", binder (vid "Main" "main")),
+      ("rhs", nestedTopClosure)]
+    nestedTopClosure = JObj [("kind", JStr "closure"),
+      ("update", JStr "single-entry"), ("ccs", JStr "caf"),
+      ("free", JArr []), ("args", JArr []), ("body", letBody)]
+    letBody = JObj [("e", JStr "let-no-escape"), ("rec", JBool False),
+      ("binds", JArr [nestedJoinBind]), ("body", litBody)]
+    nestedJoinBind = JObj [("binder", nestedJoinBinder), ("rhs", closure)]
+    nestedJoinBinder = JObj [("id", localJoin),
+      ("reps", JArr [JStr "lifted"])]
+    localJoin = JObj [("entity", JStr "binding"), ("name", JStr "$j"),
+      ("ns", JStr "v"), ("ord", JNum "0")]
+
 legPartial :: Bool
 legPartial = refused && admitted
   where
@@ -408,6 +467,11 @@ checks =
   , ("lifted chained parity", legLiftedChained)
   , ("lifted forged parity", legLiftedForged)
   , ("lifted digitless parity", legLiftedDigitless)
+  , ("worker wrapper inert parity", legWorkerInert)
+  , ("specconstr caller-anchor parity", legSpecCallerAnchor)
+  , ("instance-method dfun-anchor parity", legDfunAnchor)
+  , ("worker forged parity", legWorkerForged)
+  , ("join nested parity", legJoinNested)
   , ("partial-doc refusal", legPartial)
   , ("duplicate parity", legDuplicate)
   , ("field ord-absent vs ord-0 distinct parity", legFieldOrdDistinct)

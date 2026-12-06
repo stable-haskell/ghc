@@ -1084,6 +1084,186 @@ liftedChecks =
         (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
         _ -> RefuseAuto (BadRecord UnparseableRecord)
 
+-- GHC worker-wave fixtures (derived-worker GhostRow wave): the GHC
+-- worker/wrapper split, SpecConstr cloning, and class instance-method
+-- elaboration synthesize fresh top-level bindings AFTER the entry
+-- document is emitted, so the record carries a '$wloop' row (the
+-- '$wgo' worker shape), a 'callA_$sspecLoop' row (the SpecConstr shape),
+-- or a '$fEqBox_$cmyEq' row (the instance-method '<dfun>_$c<method>'
+-- shape) while the entry document binds only the anchor
+-- ('loop', 'callA', '$fEqBox') at top level. The pre-fix row check
+-- demands exact top-level membership (plus nested spellings and
+-- '$hofspec'/'$lifted'-only provenance) and refuses the whole build with
+-- 'BadRecord (GhostRow (WorkerIdent ... "$wloop" ...))'. The lenient
+-- tier below mirrors the existing header-only style; the valid tier
+-- further below decodes a fully valid document and classifies through
+-- the genuine router, exactly like the driver. See
+-- Note [Derived GHC worker provenance] in 'NativePlanAuto'.
+loopBase, loopWorker, specCaller, specClone, dfunBase, dfunMeth :: JVal
+loopBase = identity "loop" Nothing
+loopWorker = identity "$wloop" Nothing
+specCaller = identity "callA" Nothing
+specClone = identity "callA_$sspecLoop" Nothing
+dfunBase = identity "$fEqBox" Nothing
+dfunMeth = identity "$fEqBox_$cmyEq" Nothing
+
+evilWorker, bareWorker, infixWorker, emptySpecAnchor, emptySpecRest :: JVal
+evilWorker = identity "$wevil" Nothing
+bareWorker = identity "$w" Nothing
+infixWorker = identity "a$wb" Nothing
+emptySpecAnchor = identity "_$sfoo" Nothing
+emptySpecRest = identity "callA_$s" Nothing
+
+chainedWorkerHof, chainedLiftedSpec :: JVal
+chainedWorkerHof = identity "$wloop$hofspec0" Nothing
+chainedLiftedSpec = identity "loop$lifted0_$sfoo" Nothing
+
+foreignWorker :: JVal
+foreignWorker = JObj [("entity",JStr "binding"),("unit",JStr "other"),
+  ("module",JStr "Other"),("name",JStr "$wloop"),("ns",JStr "v")]
+
+joinRow :: JVal
+joinRow = identity "$j" Nothing
+
+workerDoc, specDoc, dfunDoc :: JVal
+workerDoc = document [loopBase]
+specDoc = document [specCaller]
+dfunDoc = document [dfunBase]
+
+workerRecord :: JVal
+workerRecord = record [row loopBase 7, row loopWorker 8]
+
+workerTuples :: [(Ident, MethodSpec, LaneVerdict)]
+workerTuples = [tuple loopBase 7 OutsideNativeIR, tuple loopWorker 8 OutsideNativeIR]
+
+specRecord :: JVal
+specRecord = record [row specCaller 7, row specClone 8]
+
+specTuples :: [(Ident, MethodSpec, LaneVerdict)]
+specTuples = [tuple specCaller 7 OutsideNativeIR, tuple specClone 8 OutsideNativeIR]
+
+dfunRecord :: JVal
+dfunRecord = record [row dfunBase 7, row dfunMeth 8]
+
+dfunTuples :: [(Ident, MethodSpec, LaneVerdict)]
+dfunTuples = [tuple dfunBase 7 OutsideNativeIR, tuple dfunMeth 8 OutsideNativeIR]
+
+-- Lenient entry document with a join point '$j' nested under 'main'
+-- (GHC binds join points as nested 'let-no-escape' binders, so the
+-- exact spelling sits in the nested pool while the record carries a
+-- top-level '$j' row).
+nestedJDoc :: JVal
+nestedJDoc = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", mainTop)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let-no-escape"), ("rec", JBool False),
+      ("binds", JArr [JObj [("binder", JObj [("id", localId "$j")]), ("rhs", JObj [])]]),
+      ("body", JObj [])])])]])]
+
+nestedJRecord :: JVal
+nestedJRecord = record [row mainTop 7, row joinRow 8]
+
+nestedJTuples :: [(Ident, MethodSpec, LaneVerdict)]
+nestedJTuples = [tuple mainTop 7 OutsideNativeIR, tuple joinRow 8 OutsideNativeIR]
+
+-- Fully valid entry document for the genuine router path: a top-level
+-- 'loop' closure with every decoder-required key present.
+validWorkerDoc :: JVal
+validWorkerDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validTopBinder loopBase), ("rhs", validClosure [] litExpr)]])]]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+workerSpecChecks :: [(String,Bool)]
+workerSpecChecks =
+  [("worker wrapper scopes out instead of ghost-refusing",
+      run expected workerDoc workerRecord workerTuples == KeepOrdinary NoEligible)
+  ,("worker plus genuine eligible still selects",
+      run expected workerDoc workerRecord
+        [tuple loopBase 7 (UniqueAdmitted (plan loopBase 7)), tuple loopWorker 8 OutsideNativeIR]
+        == RecompileOne (worker loopBase) (plan loopBase 7))
+  ,("worker selectable clone still ghost-refuses",
+      run expected workerDoc workerRecord
+        [tuple loopBase 7 OutsideNativeIR, tuple loopWorker 8 (UniqueAdmitted (plan loopWorker 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker loopWorker))))
+  ,("worker ambiguous clone still ghost-refuses",
+      run expected workerDoc workerRecord
+        [tuple loopBase 7 OutsideNativeIR, tuple loopWorker 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker loopWorker))))
+  ,("specconstr clone scopes out on its caller anchor",
+      run expected specDoc specRecord specTuples == KeepOrdinary NoEligible)
+  ,("specconstr selectable clone still ghost-refuses",
+      run expected specDoc specRecord
+        [tuple specCaller 7 OutsideNativeIR, tuple specClone 8 (UniqueAdmitted (plan specClone 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker specClone))))
+  ,("instance-method clone scopes out on its dfun anchor",
+      run expected dfunDoc dfunRecord dfunTuples == KeepOrdinary NoEligible)
+  ,("instance-method selectable clone still ghost-refuses",
+      run expected dfunDoc dfunRecord
+        [tuple dfunBase 7 OutsideNativeIR, tuple dfunMeth 8 (UniqueAdmitted (plan dfunMeth 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker dfunMeth))))
+  ,("chained worker-hofspec scopes out",
+      run expected workerDoc (record [row loopBase 7, row chainedWorkerHof 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple chainedWorkerHof 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("chained lifted-spec scopes out",
+      run expected workerDoc (record [row loopBase 7, row chainedLiftedSpec 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple chainedLiftedSpec 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("forged worker anchor still ghost-refuses",
+      run expected workerDoc (record [row loopBase 7, row evilWorker 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple evilWorker 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker evilWorker))))
+  ,("bare worker prefix still ghost-refuses",
+      run expected workerDoc (record [row loopBase 7, row bareWorker 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple bareWorker 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker bareWorker))))
+  ,("infix dollar-w confers no provenance",
+      run expected workerDoc (record [row loopBase 7, row infixWorker 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple infixWorker 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker infixWorker))))
+  ,("empty spec anchor still ghost-refuses",
+      run expected specDoc (record [row specCaller 7, row emptySpecAnchor 8])
+        [tuple specCaller 7 OutsideNativeIR, tuple emptySpecAnchor 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker emptySpecAnchor))))
+  ,("empty spec rest still ghost-refuses",
+      run expected specDoc (record [row specCaller 7, row emptySpecRest 8])
+        [tuple specCaller 7 OutsideNativeIR, tuple emptySpecRest 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker emptySpecRest))))
+  ,("cross-unit worker forgery still ghost-refuses",
+      run expected workerDoc (record [row loopBase 7, row foreignWorker 8])
+        [tuple loopBase 7 OutsideNativeIR, tuple foreignWorker 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker foreignWorker))))
+  ,("nested join spelling scopes out instead of ghost-refusing",
+      run expected nestedJDoc nestedJRecord nestedJTuples == KeepOrdinary NoEligible)
+  ,("join selectable lane still ghost-refuses",
+      run expected nestedJDoc nestedJRecord
+        [tuple mainTop 7 OutsideNativeIR, tuple joinRow 8 (UniqueAdmitted (plan joinRow 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker joinRow))))
+  ,("worker clone classifies outside native IR through the real router",
+      case realClassifyForWorker of
+        Right [(_, _, OutsideNativeIR), (_, _, OutsideNativeIR)] -> True
+        _ -> False)
+  ,("worker clone decides ordinary through the real pipeline",
+      realDecide validWorkerDoc workerRecord == Right (KeepOrdinary NoEligible))
+  ,("untyped and typed entries agree on the worker document",
+      case realClassifyForWorker of
+        Right classified -> run expected validWorkerDoc workerRecord classified
+          == decideAutoDocForWorker classified
+        Left _ -> False)
+  ]
+  where
+    realClassifyForWorker = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected workerRecord)
+      ast <- Ast.readAstDoc validWorkerDoc
+      realClassify decoded ast validWorkerDoc
+    decideAutoDocForWorker classified =
+      case (decodeTargetRecord expected workerRecord, Ast.readAstDoc validWorkerDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -1097,7 +1277,8 @@ main = do
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
-      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks)
+      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks
+      ++ workerSpecChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of
