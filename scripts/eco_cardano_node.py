@@ -39,6 +39,14 @@ TOOL = "eco_cardano_node.py"
 TOOL_VERSION = "1.0"
 SCHEMA = 1
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) admission accounting: package statuses are tallied
+# in one loop over the admission table (instead of one generator pass
+# per status in ``check_invariants`` and ``summarize``), and the FFM
+# library set is built once per check (not once per package). Report
+# bytes, JSON records, and refusal behavior are unchanged.
+# See Note [B3 Python Tooling Perf].
+
 #: INV-COMP-003 compatibility tuple. ``ghc_source``, ``jstg_abi``,
 #: ``rts_abi``, ``jvm_version`` and ``machine_model`` carry the exact
 #: ABI strings; the legacy keys keep human-readable form.
@@ -297,18 +305,29 @@ def admission_table() -> dict[str, dict]:
     return table
 
 
+def _status_counts(table: dict[str, dict]) -> dict[str, int]:
+    """Tally package statuses in a single pass over the admission table."""
+    counts = {
+        "packages_admitted": 0,
+        "packages_native_opt_in": 0,
+        "packages_blocked": 0,
+    }
+    for v in table.values():
+        status = v["status"]
+        if status == "admitted":
+            counts["packages_admitted"] += 1
+        elif status == "native-opt-in":
+            counts["packages_native_opt_in"] += 1
+        elif status == "blocked":
+            counts["packages_blocked"] += 1
+    return counts
+
+
 def check_invariants() -> list[str]:
     """Validate the classification invariants; [] means admission holds."""
     problems: list[str] = []
     table = admission_table()
-    counts = {
-        "packages_admitted": sum(
-            1 for v in table.values() if v["status"] == "admitted"),
-        "packages_native_opt_in": sum(
-            1 for v in table.values() if v["status"] == "native-opt-in"),
-        "packages_blocked": sum(
-            1 for v in table.values() if v["status"] == "blocked"),
-    }
+    counts = _status_counts(table)
     if len(table) != EXPECTED["packages_total"]:
         problems.append(
             f"package count {len(table)} != expected "
@@ -337,11 +356,12 @@ def check_invariants() -> list[str]:
             f"extensions {len(EXTENSIONS)} != expected "
             f"{EXPECTED['extensions_total']}")
     # Every blocked package and blocked RTS feature must name its reason.
+    # The FFM library set is built once (not once per package).
+    libs = {e["library"] for e in FFM_MANIFEST}
     for pkg in PACKAGE_CLOSURE:
         if pkg["status"] == "blocked" and not pkg.get("reason"):
             problems.append(f"{pkg['package']}: blocked without reason")
         if pkg["status"] == "native-opt-in":
-            libs = {e["library"] for e in FFM_MANIFEST}
             if pkg.get("ffi") not in libs:
                 problems.append(
                     f"{pkg['package']}: native-opt-in without FFM entry")
@@ -355,6 +375,13 @@ def check_invariants() -> list[str]:
 def summarize() -> dict:
     """Machine-readable admission record (sorted, timestamp-free)."""
     table = admission_table()
+    counts = _status_counts(table)
+    ffi_refused = 0
+    for e in FFM_MANIFEST:
+        ffi_refused += e["profile"] == "refused"
+    rts_blocked = 0
+    for v in RTS_FEATURES.values():
+        rts_blocked += v["status"] == "blocked"
     return {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -369,19 +396,12 @@ def summarize() -> dict:
         "admission": {k: table[k] for k in sorted(table)},
         "totals": {
             "packages_total": len(table),
-            "packages_admitted": sum(
-                1 for v in table.values() if v["status"] == "admitted"),
-            "packages_native_opt_in": sum(
-                1 for v in table.values()
-                if v["status"] == "native-opt-in"),
-            "packages_blocked": sum(
-                1 for v in table.values() if v["status"] == "blocked"),
+            "packages_admitted": counts["packages_admitted"],
+            "packages_native_opt_in": counts["packages_native_opt_in"],
+            "packages_blocked": counts["packages_blocked"],
             "ffi_entries": len(FFM_MANIFEST),
-            "ffi_refused": sum(
-                1 for e in FFM_MANIFEST if e["profile"] == "refused"),
-            "rts_blocked": sum(
-                1 for v in RTS_FEATURES.values()
-                if v["status"] == "blocked"),
+            "ffi_refused": ffi_refused,
+            "rts_blocked": rts_blocked,
             "extensions_total": len(EXTENSIONS),
         },
     }

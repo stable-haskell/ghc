@@ -46,6 +46,17 @@ TOOL = "eco_pandoc.py"
 TOOL_VERSION = "1.0"
 SCHEMA = 1
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) planning and reporting: unit specs are indexed by
+# id once (dict hit instead of a per-slice linear scan), the version
+# probe is a module-level precompiled pattern, emitted-document counts
+# avoid materialising a throwaway list, and the admission-rate table
+# tallies admitted/refused in one pass over each unit's documents.
+# Report bytes, JSON records, and refusal behavior are unchanged.
+# See Note [B3 Python Tooling Perf].
+_TOOL_VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)+")
+_JSTG_SUFFIX_LEN = len(".jstg.json")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -178,6 +189,11 @@ UNIT_SPECS: list[dict] = [
         "expected": 6,
     },
 ]
+
+# Indexed once by unit id: per-slice lookup is a dict hit instead of
+# a linear scan over UNIT_SPECS (order and StopIteration-on-miss
+# behavior are preserved by the .get() + next() fallback at use sites).
+_UNIT_SPEC_BY_ID: dict[str, dict] = {s["unit"]: s for s in UNIT_SPECS}
 
 # ---------------------------------------------------------------------------
 # Vertical-slice programs (module name == file stem; entry ``Module.main``).
@@ -903,7 +919,7 @@ def frontend_batch_paths(frontend: Path, unit: str, idirs: list[str],
         proc.stderr or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
         raise StepError(f"frontend refused unit {unit} (rc={proc.returncode}):\n{text[-3000:]}")
-    count = len(list(out_dir.glob("*.jstg.json")))
+    count = sum(1 for _ in out_dir.glob("*.jstg.json"))
     return count, text
 
 
@@ -1038,7 +1054,9 @@ def compile_slice_frontend(inv: dict, slice_paths: dict[str, Path],
         unit_obj = work / "obj" / module
         if module in IN_UNIT_SLICES:
             unit = IN_UNIT_SLICES[module]
-            spec = next(s for s in UNIT_SPECS if s["unit"] == unit)
+            spec = _UNIT_SPEC_BY_ID.get(unit)
+            if spec is None:
+                spec = next(s for s in UNIT_SPECS if s["unit"] == unit)
             assert spec["kind"] == "intree"
             src_root = GHC_SOURCE / spec["srcdir"]
             lib_targets = [src_root / t for t in spec["targets"]]
@@ -1547,10 +1565,14 @@ def render_report(data: dict) -> str:
         unit = spec["unit"]
         rec = units.get(unit, {})
         names = rec.get("documents", [])
-        admitted = sum(1 for n in names
-                       if admission.get(n[:-len(".jstg.json")], {}).get("admitted", False))
-        refused_n = sum(admission.get(n[:-len(".jstg.json")], {}).get(
-            "refused_bindings", 0) for n in names)
+        # Single pass: tally admitted modules and refused bindings
+        # together instead of scanning the document list twice.
+        admitted = 0
+        refused_n = 0
+        for n in names:
+            row = admission.get(n[:-_JSTG_SUFFIX_LEN], {})
+            admitted += bool(row.get("admitted", False))
+            refused_n += row.get("refused_bindings", 0)
         total_docs += len(names)
         total_admitted += admitted
         push(f"| {unit} | {len(names)} | {admitted}/{len(names)} | {refused_n} |")
@@ -1739,7 +1761,7 @@ def check_static_problems() -> list[str]:
                 f"unit {unit.get('unit')}: bad expected document count")
     if not isinstance(SCHEMA, int) or SCHEMA <= 0:
         problems.append(f"SCHEMA malformed: {SCHEMA!r}")
-    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", TOOL_VERSION):
+    if not _TOOL_VERSION_RE.fullmatch(TOOL_VERSION):
         problems.append(f"TOOL_VERSION malformed: {TOOL_VERSION!r}")
     return problems
 

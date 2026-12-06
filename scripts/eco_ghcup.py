@@ -70,6 +70,16 @@ LIBICONV_LIB = Path(
 SCHEMA = 1
 TOOL = "eco_ghcup.py"
 TOOL_VERSION = "1.1"
+
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) auditing and staging: the FFI surface walk
+# classifies each package tree once (instead of four ``rglob`` passes
+# per package), store/oracle membership probes scan pre-lowered name
+# lists with set/dict lookups, hsc staging tracks outstanding modules
+# in a set alongside the ordered list, and the unit-version probe is a
+# module-level precompiled pattern. Audit JSON, report bytes, and
+# refusal behavior are unchanged.
+# See Note [B3 Python Tooling Perf].
 # Compatibility profile. The ``ghc_source_profile``, ``jstg_abi``,
 # ``rts_abi``, ``jvm_version`` and ``machine_model`` keys carry the exact
 # ABI strings from the artifacts; the legacy keys keep their
@@ -657,10 +667,28 @@ def audit_ffi(work: Path, inputs: dict[str, str]) -> dict:
     out: dict = {}
     for pkg in sorted(pkgs):
         root = Path(pkgs[pkg])
-        hs = sorted(root.rglob("*.hs")) if root.is_dir() else []
-        hsc = sorted(root.rglob("*.hsc")) if root.is_dir() else []
-        c = sorted(root.rglob("*.c")) if root.is_dir() else []
-        h = sorted(root.rglob("*.h")) if root.is_dir() else []
+        hs: list[Path] = []
+        hsc: list[Path] = []
+        c: list[Path] = []
+        h: list[Path] = []
+        if root.is_dir():
+            # Single walk classifying each entry once (replaces four
+            # rglob passes over the same tree); sorted buckets match
+            # the historical per-suffix sorted() lists.
+            for entry in root.rglob("*"):
+                suffix = entry.suffix
+                if suffix == ".hs":
+                    hs.append(entry)
+                elif suffix == ".hsc":
+                    hsc.append(entry)
+                elif suffix == ".c":
+                    c.append(entry)
+                elif suffix == ".h":
+                    h.append(entry)
+            hs.sort()
+            hsc.sort()
+            c.sort()
+            h.sort()
         fimp = fexp = 0
         for f in hs + hsc:
             try:
@@ -682,7 +710,12 @@ def audit_ghcup(inputs: dict[str, str]) -> dict:
         names = sorted(p.name for p in Path("/nix/store").iterdir())
     except OSError:
         names = []
-    ghcup_hits = sorted(n for n in names if "ghcup" in n.lower())
+    # Lower once: the probes below previously re-lowered all N store
+    # names per known dep (O(D*N) str.lower calls).
+    lowered = [n.lower() for n in names]
+    ghcup_hits = sorted(
+        n for n, low in zip(names, lowered) if "ghcup" in low
+    )
     confd = ORACLE / "lib/package.conf.d"
     have_pkgs: list[str] = []
     if confd.is_dir():
@@ -693,7 +726,7 @@ def audit_ghcup(inputs: dict[str, str]) -> dict:
              "aeson"]
     deps = {}
     for dep in known:
-        deps[dep] = any(dep in n.lower() for n in names)
+        deps[dep] = any(dep in low for low in lowered)
     oracle_pkgs = {p: any(p in c for c in have_pkgs)
                    for p in ("unix-2.8.8.0", "directory-1.3.10.0",
                              "process-1.6.29.0", "time-1.15",
@@ -823,13 +856,18 @@ def do_compile(work: Path, inputs: dict[str, str],
                         cinc.append(extra)
                 macros = package_macros(batch["unit"])
                 want = sorted(set(batch["hsc_mods"]))
+                # Set membership for the glob merge (not a per-file
+                # scan of the growing want list); order is fixed by
+                # the sorted() below, so emitted bytes are unchanged.
+                want_set = set(want)
                 for sub in batch.get("hsc_glob", []):
                     base = primary / sub
                     if base.is_dir():
                         for f in sorted(base.rglob("*.hsc")):
                             mod = str(f.relative_to(primary))[:-len(".hsc")]
                             mod = mod.replace("/", ".")
-                            if mod not in want:
+                            if mod not in want_set:
+                                want_set.add(mod)
                                 want.append(mod)
                 want = sorted(want)
                 rec["attempted"] = sorted(batch["mods"] + want)
@@ -898,6 +936,7 @@ def do_compile(work: Path, inputs: dict[str, str],
 
 
 _UNIT_VERSION_RE = re.compile(r"-\d[\w.]*(?:-[A-Za-z]+)?$")
+_CONF_NAME_VERSION_RE = re.compile(r"^(.*?)-(\d.*)$")
 
 
 def unit_to_package(unit: str) -> str:
@@ -988,7 +1027,7 @@ def _conf_name_version(unit: str) -> tuple[str, str]:
     gives ``("happy-lib", "2.1.5")`` and ``time-1.15-ffi`` gives
     ``("time", "1.15-ffi")``.
     """
-    m = re.match(r"^(.*?)-(\d.*)$", unit)
+    m = _CONF_NAME_VERSION_RE.match(unit)
     if m:
         return m.group(1), m.group(2)
     return unit, ""

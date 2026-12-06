@@ -63,6 +63,17 @@ from pathlib import Path
 TOOL = "eco_cabal_install.py"
 TOOL_VERSION = "1.0"
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) batch planning: module/exclude membership is tested
+# against frozensets (not list scans), per-round argv filtering and
+# importer blame use precomputed flag/root sets with one dict/set
+# lookup per element, guard-edge import regexes are compiled once per
+# distinct module and cached, and the shadow-hide marker file is read
+# once per process per marker (memoized) instead of once per hidden
+# file. Batch contents, JSON records, and refusal behavior are
+# unchanged.
+# See Note [B3 Python Tooling Perf].
+
 # Cabal-syntax documents nest STG deeply (representation annotations);
 # Python's default 1000-frame limit cannot decode the deepest ones.
 sys.setrecursionlimit(100000)
@@ -704,24 +715,27 @@ def modules_from_cabal(cabal: Path, stanza: str | None = None
     text = cabal.read_text(encoding="utf-8")
     if stanza is not None:
         lines = text.splitlines(keepends=True)
+        head = _stanza_head_re(stanza)
         start = next(i for i, l in enumerate(lines)
-                     if re.match(rf"^{stanza}\b", l))
+                     if head.match(l))
         end = next((i for i in range(start + 1, len(lines))
-                    if re.match(r"^(library|executable|test-suite|"
-                                r"benchmark|common|flag)\b", lines[i])),
+                    if _STANZA_BOUNDARY_RE.match(lines[i])),
                    len(lines))
         text = "".join(lines[start:end])
     out: dict[str, list[str]] = {"exposed-modules": [], "other-modules": []}
+    seen_fields: dict[str, set[str]] = {field: set() for field in out}
     for field in out:
         for m in re.finditer(field + r"\s*:(.*?)(?=\n  \S|\Z)", text, re.S):
             for line in m.group(1).splitlines():
                 line = line.strip()
+                # Order-preserving dedupe via a per-field set (not a
+                # list scan): some snapshots list a module under both
+                # exposed- and other-modules.
                 if (line and not line.startswith("--")
-                        and re.match(r"^[A-Za-z0-9_.']+$", line)
+                        and _MODULE_LINE_RE.match(line)
                         and line not in ("if", "else")
-                        and line not in out[field]):
-                    # Order-preserving dedupe: some snapshots list a
-                    # module under both exposed- and other-modules.
+                        and line not in seen_fields[field]):
+                    seen_fields[field].add(line)
                     out[field].append(line)
     return out["exposed-modules"], out["other-modules"]
 
@@ -783,8 +797,10 @@ class UnitSpec:
             if m not in seen:
                 seen.add(m)
                 uniq.append(m)
+        # Set membership (not a list scan) for the exclude filter.
+        self._exclude_set: frozenset[str] = frozenset(exclude or ())
         self.modules = [m for m in uniq
-                        if not exclude or m not in exclude]
+                        if m not in self._exclude_set]
         self.excluded = sorted(exclude or [])
         # Output directory name (defaults to the unit id). Split batches
         # of one unit use distinct dirs so they cannot clobber each other.
@@ -1399,9 +1415,7 @@ def static_home_imports(src_dirs: list[Path]) -> dict[str, set[str]]:
                 text = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-            table[mod] = set(re.findall(
-                r"^import\s+(?:qualified\s+)?([A-Za-z0-9_.']+)",
-                text, re.M))
+            table[mod] = set(_HOME_IMPORT_RE.findall(text))
     return table
 
 
@@ -1482,6 +1496,60 @@ def _ghc_typecheck(argv_base: list[str], targets: list[str],
 _MISSING_MOD_RE = re.compile(r"Could not find module .?([A-Za-z0-9_.']+)")
 _FILE_ERROR_RE = re.compile(r"^(\S+\.hs):\d+:\d+:\s*error", re.M)
 
+# Module-level precompiled patterns (previously recompiled inline on
+# hot paths: the .cabal module-line test, stanza scans, GHC-87543
+# block splitting, and guard-edge import probes).
+_MODULE_LINE_RE = re.compile(r"^[A-Za-z0-9_.']+$")
+_STANZA_BOUNDARY_RE = re.compile(
+    r"^(library|executable|test-suite|benchmark|common|flag)\b"
+)
+_GHC87543_SPLIT_RE = re.compile(
+    r"(?=^\S+\.hs:\d+:\d+: error: \[GHC-87543\])", re.M
+)
+_ORIGIN_DEFINED_RE = re.compile(r"originally defined (?:in|at) ([^\s)]+)")
+_TOOL_VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)+")
+_INSTALL_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+")
+_HOME_IMPORT_RE = re.compile(
+    r"^import\s+(?:qualified\s+)?([A-Za-z0-9_.']+)", re.M
+)
+
+_STANZA_RES: dict[str, re.Pattern[str]] = {}
+
+
+def _stanza_head_re(stanza: str) -> re.Pattern[str]:
+    """Compiled ``^<stanza>\\b`` probe, cached per stanza name."""
+    hit = _STANZA_RES.get(stanza)
+    if hit is None:
+        hit = re.compile(rf"^{stanza}\b")
+        _STANZA_RES[stanza] = hit
+    return hit
+
+
+# Per-process memo of shadow-hide marker contents, keyed by marker
+# path. Every writer goes through hide_shadow_file below, so the memo
+# stays coherent within a process; it turns one marker re-read plus one
+# list scan per hidden file into a single dict hit.
+_SHADOW_HIDE_CACHE: dict[str, set[str]] = {}
+
+
+_IMPORT_EDGE_RES: dict[str, re.Pattern[str]] = {}
+
+
+def _import_edge_re(mod: str) -> re.Pattern[str]:
+    """Compiled guard-edge ``^import ... <mod>`` probe, cached per module.
+
+    Replaces per-seed/per-miss ``re.search`` recompiles in the prune
+    loop; the pattern bytes are identical to the historical inline
+    ``re.search`` call.
+    """
+    hit = _IMPORT_EDGE_RES.get(mod)
+    if hit is None:
+        hit = re.compile(
+            rf"^import\s+(?:qualified\s+)?{re.escape(mod)}\b", re.M
+        )
+        _IMPORT_EDGE_RES[mod] = hit
+    return hit
+
 
 def _oracle_modules(workdir: Path) -> set[str]:
     """Module names provided by the oracle's installed packages.
@@ -1531,9 +1599,11 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
                     for r in spec.prune_roots)}
     # Candidates in cabal order: live modules plus owned seeds (seeds
     # left over from static analysis re-enter only if validated).
+    # Set membership (not a per-seed list scan of spec.modules).
+    module_set = set(spec.modules)
     candidates = ([*spec.modules]
                   + [s for s in spec.excluded if s in owned
-                     and s not in spec.modules])
+                     and s not in module_set])
     missing_home = [m for m in candidates
                     if not any((r / (m.replace(".", "/") + ".hs")).is_file()
                                for r in spec.src_dirs)]
@@ -1595,8 +1665,7 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
         ok, out = _ghc_preprocess(argv0, path)
         dead_seen = {i for i in present.get(seed, set())
                      if i not in present and i not in oracle_mods}
-        if ok and not any(re.search(
-                rf"^import\s+(?:qualified\s+)?{re.escape(i)}\b", out, re.M)
+        if ok and not any(_import_edge_re(i).search(out)
                           for i in dead_seen):
             notes.append(f"seed {seed} imports only guarded-away "
                          f"modules; un-excluded")
@@ -1619,11 +1688,16 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
         root_map[root] = dest
     rounds = 0
 
+    # Indexed once: argv filtering and root membership below are O(1)
+    # per element instead of O(R) scans over spec.prune_roots.
+    prune_flag_set = {f"-i{r}" for r in spec.prune_roots}
+    prune_set = frozenset(spec.prune_roots)
+
     def round_inputs() -> tuple[list[str], list[str]]:
         """Batch argv + pruned-copy targets for the current extra set."""
         live = sorted(m for m in candidates if m not in extra)
         argv = [a for a in _batch_cpp_argv(spec, [])
-                if not any(a == f"-i{r}" for r in spec.prune_roots)]
+                if a not in prune_flag_set]
         # Point the owned roots at their pruned copies.
         argv += [f"-i{root_map[r]}" for r in spec.prune_roots
                  if r in root_map]
@@ -1654,8 +1728,10 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
 
     def blame_missing(miss: str, live: list[str], argv: list[str]) -> bool:
         """Exclude exactly the guard-active importers of miss."""
+        # Set membership (not a per-importer scan of the live list).
+        live_set = set(live)
         importers = sorted(m for m, im in present.items()
-                           if miss in im and m in live
+                           if miss in im and m in live_set
                            and m not in extra)
         if not importers:
             notes.append(f"round {rounds}: missing {miss} blamed "
@@ -1667,16 +1743,14 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
             hits = ([root_map[r] / rel for r in spec.prune_roots
                      if r in root_map]
                     + [r / rel for r in spec.src_dirs
-                       if r not in spec.prune_roots])
+                       if r not in prune_set])
             hit = next((d for d in hits if d.is_file()), None)
             if hit is None:
                 notes.append(f"round {rounds}: importer {imp} "
                              f"has no live file")
                 continue
             ok_e, out_e = _ghc_preprocess(argv, hit)
-            if (not ok_e or re.search(
-                    rf"^import\s+(?:qualified\s+)?"
-                    rf"{re.escape(miss)}\b", out_e, re.M)):
+            if not ok_e or _import_edge_re(miss).search(out_e):
                 if imp in owned and imp not in extra:
                     extra.add(imp)
                     notes.append(f"round {rounds}: {imp} needs "
@@ -1697,12 +1771,19 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
         if not rel.endswith(".hs"):
             return False
         marker = copy_root / ".eco-shadow"
-        try:
-            current = marker.read_text(encoding="utf-8").split()
-        except OSError:
-            current = []
+        # Memoized marker contents: one file read per marker per process
+        # (plus O(1) set membership) instead of a re-read and list
+        # scan per hidden file. Written bytes are unchanged.
+        key = str(marker)
+        current = _SHADOW_HIDE_CACHE.get(key)
+        if current is None:
+            try:
+                current = set(marker.read_text(encoding="utf-8").split())
+            except OSError:
+                current = set()
+            _SHADOW_HIDE_CACHE[key] = current
         if rel not in current:
-            current.append(rel)
+            current.add(rel)
             marker.write_text("\n".join(sorted(current)) + "\n",
                               encoding="utf-8")
         if p.is_file():
@@ -1714,15 +1795,13 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
     def fix_ambiguities(err: str) -> bool:
         """Hide shadow sides of GHC-87543 clashes; else exclude user."""
         progressed = False
-        blocks = re.split(
-            r"(?=^\S+\.hs:\d+:\d+: error: \[GHC-87543\])", err or "", flags=re.M)
+        blocks = _GHC87543_SPLIT_RE.split(err or "")
         for block in blocks[1:]:
             user_m = _FILE_ERROR_RE.match(block)
             if not user_m:
                 continue
             user_file = Path(user_m.group(1))
-            defs = re.findall(
-                r"originally defined (?:in|at) ([^\s)]+)", block)
+            defs = _ORIGIN_DEFINED_RE.findall(block)
             shadow_defs = [d.strip("'\"") for d in defs
                            if shadow_copy_of(workdir, Path(d.strip("'\"")))
                            is not None]
@@ -2913,10 +2992,9 @@ def check_static_problems() -> list[str]:
             if unit not in known:
                 problems.append(
                     f"slice {name}: unit {unit} has no UnitSpec")
-    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", TOOL_VERSION):
+    if not _TOOL_VERSION_RE.fullmatch(TOOL_VERSION):
         problems.append(f"TOOL_VERSION malformed: {TOOL_VERSION!r}")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+",
-                         INSTALL_VERSION):
+    if not _INSTALL_VERSION_RE.fullmatch(INSTALL_VERSION):
         problems.append(f"INSTALL_VERSION malformed: {INSTALL_VERSION!r}")
     return problems
 

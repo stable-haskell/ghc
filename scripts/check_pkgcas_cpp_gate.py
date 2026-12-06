@@ -43,6 +43,14 @@ GATE_LANE = "lane42-pkgcas-cpp-ci"
 DEFAULT_REPORT = ROOT / "docs" / "reports" / "pkgcas-cpp-ci-gate.json"
 PKG_CAS_ENTRYPOINT = ROOT / "native-hs" / "pkg-cas" / "PkgCasPhaseHook.hs"
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) verdict assembly: the entrypoint display path is
+# resolved with one ``relative_to`` attempt (no separate
+# ``is_relative_to`` pre-scan), and BLOCK diagnostics stream in a
+# single pass over the case records. Verdict JSON, stdout, and exit
+# codes are unchanged.
+# See Note [B3 Python Tooling Perf].
+
 ALLOW = "ALLOW"
 BLOCK = "BLOCK"
 
@@ -71,6 +79,10 @@ def run_gate(
     records, summary, tool, version, padding = oracle.run_all(work, tool_override)
     _ = binary
     allowed = summary["failed"] == 0
+    try:
+        entrypoint = str(PKG_CAS_ENTRYPOINT.relative_to(ROOT))
+    except ValueError:
+        entrypoint = str(PKG_CAS_ENTRYPOINT)
     return {
         "generated_by": "scripts/check_pkgcas_cpp_gate.py",
         "lane": GATE_LANE,
@@ -78,11 +90,7 @@ def run_gate(
         "tool_version": version,
         "padding": padding,
         "corpus_dir": str(oracle.CORPUS_DIR),
-        "pkgcas_entrypoint": str(
-            PKG_CAS_ENTRYPOINT.relative_to(ROOT)
-            if PKG_CAS_ENTRYPOINT.is_relative_to(ROOT)
-            else PKG_CAS_ENTRYPOINT
-        ),
+        "pkgcas_entrypoint": entrypoint,
         "pkgcas_entrypoint_present": PKG_CAS_ENTRYPOINT.is_file(),
         "projection": ALLOW if allowed else BLOCK,
         "cases": records,

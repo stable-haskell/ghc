@@ -43,6 +43,17 @@ _RESULT_ROW_RE = re.compile(
 _PLUS_HEADER_RE = re.compile(r"^\+\+\+ b/(.+)$", re.M)
 _ALLOW_PATH_RE = re.compile(r"^jvm/(rts|compiler)/src/")
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) mutant accounting: per-feature mutant counts are
+# tallied in one scan and per-feature MIN files are read once per
+# process (memoized), so ``--require-min`` validation no longer
+# re-reads the same MIN file per mutant. Kill verdicts, log bytes,
+# and exit codes are unchanged.
+# See Note [B3 Python Tooling Perf].
+
+# Per-feature MIN floor cache: MIN files are read once per process.
+_MIN_CACHE: dict[str, int] = {}
+
 
 def build_root() -> Path:
     raw = os.environ.get("BUILD_ROOT")
@@ -77,11 +88,17 @@ def discover_mutants(
 
 def feature_min(feature: str) -> int:
     """Per-feature minimum mutant count (CM-1). File MIN overrides default 1."""
+    cached = _MIN_CACHE.get(feature)
+    if cached is not None:
+        return cached
     path = MUTANTS_ROOT / feature / "MIN"
     if path.is_file():
         text = path.read_text().strip().splitlines()[0].strip()
-        return int(text)
-    return 1
+        value = int(text)
+    else:
+        value = 1
+    _MIN_CACHE[feature] = value
+    return value
 
 
 def parse_result_rows(stdout: str) -> tuple[int, int]:

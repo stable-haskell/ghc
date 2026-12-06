@@ -28,6 +28,16 @@ import stat
 import sys
 from pathlib import Path
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) discovery and protection checks. ``protected_targets``
+# resolves each auto entry once; per-file parent resolutions during the
+# ``clean`` walk are memoized in a call-local cache (many files share a
+# parent, so this replaces one ``resolve()`` syscall per file with a dict
+# hit); the per-file ``_is_protected`` O(P) scan is replaced by a
+# one-time ancestor-prefix index plus O(1) set lookups. Outputs,
+# refusal cases, and exit codes are unchanged.
+# See Note [B3 Python Tooling Perf].
+
 
 def _auto_dir() -> Path:
     return Path(os.environ.get("NIX_GCROOTS_AUTO", "/nix/var/nix/gcroots/auto"))
@@ -63,9 +73,33 @@ def refuse_symlink_or_escape(root: Path) -> str | None:
     return None
 
 
-def _norm_cache_path(path: Path) -> Path:
-    """Absolute path under the real tree without following a final symlink."""
-    return path.parent.resolve() / path.name
+def _cached_resolve(path: Path, memo: dict[Path, Path]) -> Path:
+    """Resolve ``path`` once per ``memo`` lifetime; dict hits after that."""
+    hit = memo.get(path)
+    if hit is None:
+        hit = path.resolve()
+        memo[path] = hit
+    return hit
+
+
+def _norm_cache_path(
+    path: Path, _parent_cache: dict[Path, Path] | None = None
+) -> Path:
+    """Absolute path under the real tree without following a final symlink.
+
+    When ``_parent_cache`` is given, the parent resolution is memoized so
+    a directory walk over many files in one directory pays one
+    ``resolve()`` syscall instead of one per file.
+    """
+    parent = path.parent
+    if _parent_cache is None:
+        resolved = parent.resolve()
+    else:
+        resolved = _parent_cache.get(parent)
+        if resolved is None:
+            resolved = parent.resolve()
+            _parent_cache[parent] = resolved
+    return resolved / path.name
 
 
 def _lexical_under_cache(target: Path, cache_real: Path) -> Path | None:
@@ -77,9 +111,10 @@ def _lexical_under_cache(target: Path, cache_real: Path) -> Path | None:
     """
     cur = Path(os.path.abspath(os.path.normpath(str(target))))
     below: list[str] = []
+    memo: dict[Path, Path] = {}
     while True:
         try:
-            if cur.resolve() == cache_real:
+            if _cached_resolve(cur, memo) == cache_real:
                 return cache_real.joinpath(*reversed(below)) if below else cache_real
         except OSError:
             pass
@@ -169,6 +204,35 @@ def protected_targets(cache_real: Path, auto: Path, *, cache_lexical: Path | Non
     return out
 
 
+def _ancestor_prefixes(protected: set[Path], cache_real: Path) -> set[Path]:
+    """All in-tree ancestors of ``protected`` targets (one-time index).
+
+    ``protected_targets`` records every lexical ancestor up to
+    ``cache_real`` but only the normalized form itself, so a directory
+    ancestor of a resolved-only target is not a set member. Indexing
+    those ancestors once turns the per-file protection check from an
+    O(P) scan into O(1) set lookups.
+    """
+    prefixes: set[Path] = set()
+    for target in protected:
+        for ancestor in target.parents:
+            if ancestor == cache_real:
+                prefixes.add(ancestor)
+                break
+            if cache_real in ancestor.parents:
+                prefixes.add(ancestor)
+                continue
+            break
+    return prefixes
+
+
+def _is_protected_indexed(
+    path: Path, protected: set[Path], prefixes: set[Path]
+) -> bool:
+    """O(1) form of ``_is_protected`` given a ``_ancestor_prefixes`` index."""
+    return path in protected or path in prefixes
+
+
 def _is_protected(path: Path, protected: set[Path]) -> bool:
     """True if ``path`` is a protected target or an ancestor of one."""
     for p in protected:
@@ -206,6 +270,8 @@ def clean(root: Path, *, auto: Path | None = None, dry_run: bool = False) -> int
         raise
 
     print(f"clean: {len(protected)} auto-root target(s) under .cache protected")
+    prefixes = _ancestor_prefixes(protected, cache_real)
+    parent_cache: dict[Path, Path] = {}
     removed = 0
     # Walk bottom-up so directories can be removed after their disposable children.
     try:
@@ -218,8 +284,8 @@ def clean(root: Path, *, auto: Path | None = None, dry_run: bool = False) -> int
                     dirnames.remove(name)
                     filenames = (*filenames, name)
             for name in filenames:
-                path = _norm_cache_path(base / name)
-                if _is_protected(path, protected):
+                path = _norm_cache_path(base / name, parent_cache)
+                if _is_protected_indexed(path, protected, prefixes):
                     continue
                 if dry_run:
                     print(f"clean: would remove {path}")
@@ -235,8 +301,8 @@ def clean(root: Path, *, auto: Path | None = None, dry_run: bool = False) -> int
                         raise SystemExit(f"REFUSE: cannot remove {path}: {e}") from e
                 removed += 1
             for name in dirnames:
-                path = _norm_cache_path(base / name)
-                if _is_protected(path, protected):
+                path = _norm_cache_path(base / name, parent_cache)
+                if _is_protected_indexed(path, protected, prefixes):
                     continue
                 try:
                     if any(path.iterdir()):

@@ -42,6 +42,16 @@ ARGS_RE = re.compile(r"-?(0|[1-9][0-9]*)")
 # RT-3: explicit -N<k> (bare -N is host-dependent) and -K<size> (stack limit).
 RUNTIME_FLAG_ALLOWLIST_RE = re.compile(r"-N[0-9]+|-K[0-9]+[kKmMgG]?")
 _K_FLAG_RE = re.compile(r"-K([0-9]+)([kKmMgG])?")
+_WS_RE = re.compile(r"\s+")
+
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) validation and census: whitespace canonicalisation
+# uses one module-level precompiled pattern, ``+RTS``/``-RTS`` bookends
+# are counted in a single scan, adapter category excludes are indexed
+# once per spec (exact set plus prefix tuple), and each case's
+# ``.hs`` sources are globbed once per validation pass. Refusal
+# messages and census output are unchanged.
+# See Note [B3 Python Tooling Perf].
 _K_MULT = {None: 1, "k": 1024, "K": 1024, "m": 1024 * 1024, "M": 1024 * 1024, "g": 1024 ** 3, "G": 1024 ** 3}
 INT64 = (-(2 ** 63), 2 ** 63 - 1)
 PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
@@ -350,7 +360,7 @@ def structural_shape(case: Case) -> str:
         text = strip_haskell_noise(text)
         text = MODULE_RE.sub("module _", text)
         text = INT_LIT_RE.sub("N", text)
-        text = re.sub(r"\s+", " ", text).strip()
+        text = _WS_RE.sub(" ", text).strip()
         chunks.append(text)
     digest = hashlib.sha256("\n".join(chunks).encode("utf-8")).hexdigest()
     return f"hs:{digest}"
@@ -391,13 +401,18 @@ def cases_from_adapter(spec: AdapterSpec, root: Path = ROOT) -> list[Case]:
     if not corpus.is_dir():
         raise ConformanceError(f"adapter {spec.feature}: missing corpus {corpus}")
     cases: list[Case] = []
+    # Indexed once per spec: exact set plus one tuple-tested prefix scan.
+    # Star entries keep their literal "*" so matching is identical to the
+    # historical per-program ``any(cat.startswith(x) ...)`` scan.
+    exclude_exact = frozenset(spec.category_exclude)
+    exclude_prefixes = tuple(
+        x for x in spec.category_exclude if x.endswith("*")
+    )
     for program in sorted(p for p in corpus.iterdir() if p.is_dir()):
         cat = read_category(program)
         if not cat.startswith(spec.category_prefix):
             continue
-        if cat in spec.category_exclude or any(cat.startswith(x) for x in spec.category_exclude if x.endswith("*")):
-            continue
-        if cat in spec.category_exclude:
+        if cat in exclude_exact or cat.startswith(exclude_prefixes):
             continue
         cases.append(
             Case(
@@ -473,7 +488,12 @@ def validate_runtime_flags_content(flags: tuple[str, ...], case_label: str) -> N
         raise ConformanceError(
             f"{case_label}: runtime_flags must be exactly +RTS … -RTS, got {list(flags)!r}"
         )
-    if flags.count("+RTS") != 1 or flags.count("-RTS") != 1:
+    # Single scan for both bookends (replaces two list.count passes).
+    n_open = n_close = 0
+    for flag in flags:
+        n_open += flag == "+RTS"
+        n_close += flag == "-RTS"
+    if n_open != 1 or n_close != 1:
         raise ConformanceError(
             f"{case_label}: runtime_flags must contain a single +RTS … -RTS pair, "
             f"got {list(flags)!r}"
@@ -512,12 +532,21 @@ def k_flag_slots(flag: str) -> int:
 
 def stack_slots_from_runtime_flags(flags: tuple[str, ...]) -> int | None:
     """The single ``-K`` in ``flags``, as slots. None when ``-K`` is absent."""
-    found = [flag for flag in flags if flag.startswith("-K")]
-    if not found:
+    # Single scan without building a throwaway list.
+    seen: str | None = None
+    n_found = 0
+    for flag in flags:
+        if flag.startswith("-K"):
+            seen = flag
+            n_found += 1
+    if n_found == 0:
         return None
-    if len(found) != 1:
-        raise ConformanceError(f"runtime_flags has {len(found)} -K options; admit one")
-    return k_flag_slots(found[0])
+    if n_found != 1:
+        raise ConformanceError(
+            f"runtime_flags has {n_found} -K options; admit one"
+        )
+    assert seen is not None
+    return k_flag_slots(seen)
 
 
 def jvm_unsupported_runtime_flags(flags: tuple[str, ...]) -> list[str]:
@@ -690,7 +719,10 @@ def validate_cases(cases: Sequence[Case]) -> list[str]:
     errors: list[str] = []
     for case in cases:
         try:
-            if not case.hs_sources():
+            # Glob once per case; reuse for the emptiness check and the
+            # pragma scan instead of walking the source dir twice.
+            sources = case.hs_sources()
+            if not sources:
                 raise ConformanceError(f"{case.case_id}: no .hs sources in {case.source_dir}")
             if not case.observes:
                 raise ConformanceError(f"{case.case_id}: observes must be non-empty")
@@ -711,7 +743,7 @@ def validate_cases(cases: Sequence[Case]) -> list[str]:
                     errors.append(
                         f"{case.case_id}: ARGS {case.args!r} is not a signed 64-bit decimal integer"
                     )
-                for src in case.hs_sources():
+                for src in sources:
                     if src.name != "Main.hs" and PRAGMA_RE.search(
                         src.read_text(encoding="utf-8", errors="replace")
                     ):

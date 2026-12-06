@@ -50,6 +50,15 @@ MEASROW = re.compile(r"^(\S+)\s+N=(\d+)\s+.*\bmed=\s*([0-9.]+)")
 SELFTEST = re.compile(r"^SELFTEST\t([^\t]+)\t(PASS|FAIL)\b")
 JOINT = re.compile(r"^(joint=|JOINT |# joint=)")
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) normalisation: per-line regexes are module-level
+# precompiled constants (including the child-died-exit canonicaliser,
+# previously recompiled on every ``stable`` call), each input line is
+# matched at most once per pattern, and outputs are built with one
+# list-plus-join per artifact. Normalised bytes are unchanged.
+# See Note [B3 Python Tooling Perf].
+_CHILD_DIED_RE = re.compile(r"child-died-exit-\d+")
+
 
 TRACKED: dict[str, list[str]] = {
     "classfile": ["out/jvm-outcomes.txt"],
@@ -202,9 +211,9 @@ def storage_stable(text: str, name: str) -> str:
         if line.startswith("FOOTPRINT"):
             footprint_rows += 1
             continue
-        if SELFTEST.match(line):
-            m = SELFTEST.match(line)
-            out.append(f"SELFTEST\t{m.group(1)}\t{m.group(2)}")
+        m_self = SELFTEST.match(line)
+        if m_self:
+            out.append(f"SELFTEST\t{m_self.group(1)}\t{m_self.group(2)}")
             continue
         if line.startswith("joint=") or line.startswith("# joint="):
             out.append(line)
@@ -249,7 +258,7 @@ def stable(spike: str, rel: str, text: str) -> str:
             # and never establish zero; these runs showed no flips, so
             # the field is graded rather than erased. child-died-exit
             # still varies by pid.
-            text = re.sub(r"child-died-exit-\d+", "child-died-exit-N", text)
+            text = _CHILD_DIED_RE.sub("child-died-exit-N", text)
         return text if text.endswith("\n") else text + "\n"
     if spike == "storage":
         return storage_stable(text, name)

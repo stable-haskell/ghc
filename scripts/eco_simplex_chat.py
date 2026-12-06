@@ -35,6 +35,13 @@ TOOL = "eco_simplex_chat.py"
 TOOL_VERSION = "1.0"
 SCHEMA = 1
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) admission accounting: package statuses are tallied
+# in one loop over the admission table (instead of one generator pass
+# per status in ``check_invariants`` and ``summarize``). Report bytes,
+# JSON records, and refusal behavior are unchanged.
+# See Note [B3 Python Tooling Perf].
+
 #: INV-COMP-003 compatibility tuple. ``ghc_source``, ``jstg_abi``,
 #: ``rts_abi``, ``jvm_version`` and ``machine_model`` carry the exact
 #: ABI strings; the legacy keys keep human-readable form.
@@ -273,14 +280,25 @@ def admission_table() -> dict[str, dict]:
     return table
 
 
+def _status_counts(table: dict[str, dict]) -> tuple[int, int, int]:
+    """Tally (admitted, native-opt-in, blocked) in a single table pass."""
+    n_admitted = n_optin = n_blocked = 0
+    for v in table.values():
+        status = v["status"]
+        if status == "admitted":
+            n_admitted += 1
+        elif status == "native-opt-in":
+            n_optin += 1
+        elif status == "blocked":
+            n_blocked += 1
+    return n_admitted, n_optin, n_blocked
+
+
 def check_invariants() -> list[str]:
     """Validate the classification invariants; [] means admission holds."""
     problems: list[str] = []
     table = admission_table()
-    n_admitted = sum(1 for v in table.values() if v["status"] == "admitted")
-    n_optin = sum(1 for v in table.values()
-                  if v["status"] == "native-opt-in")
-    n_blocked = sum(1 for v in table.values() if v["status"] == "blocked")
+    n_admitted, n_optin, n_blocked = _status_counts(table)
     if len(table) != EXPECTED["packages_total"]:
         problems.append(
             f"package count {len(table)} != expected "
@@ -323,6 +341,7 @@ def check_invariants() -> list[str]:
 def summarize() -> dict:
     """Machine-readable admission record (sorted, timestamp-free)."""
     table = admission_table()
+    n_admitted, n_optin, n_blocked = _status_counts(table)
     return {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -337,13 +356,9 @@ def summarize() -> dict:
         "admission": {k: table[k] for k in sorted(table)},
         "totals": {
             "packages_total": len(table),
-            "packages_admitted": sum(
-                1 for v in table.values() if v["status"] == "admitted"),
-            "packages_native_opt_in": sum(
-                1 for v in table.values()
-                if v["status"] == "native-opt-in"),
-            "packages_blocked": sum(
-                1 for v in table.values() if v["status"] == "blocked"),
+            "packages_admitted": n_admitted,
+            "packages_native_opt_in": n_optin,
+            "packages_blocked": n_blocked,
             "ffi_entries": len(FFM_MANIFEST),
             "extensions_total": len(EXTENSIONS),
         },

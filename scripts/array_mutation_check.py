@@ -23,6 +23,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Note [B3 Python Tooling Perf]
+# Single-pass O(N) mutant handling: mutant-name membership is a dict
+# lookup, the JVM subtree filter is a frozenset test, and per-mutant
+# evidence text is built with one list-plus-join. RED verdicts,
+# needles, and exit codes are unchanged.
+# See Note [B3 Python Tooling Perf].
+
 # name -> substring that must appear in FAIL / fault output
 MUTANTS: dict[str, str] = {
     # AT-1: MemCheck-only (corpus faults, not value DIFFERENT). Corpus kills live
@@ -30,6 +37,9 @@ MUTANTS: dict[str, str] = {
     "ignore-init": "FAIL arr-newFilled-init",
     "unsafeFreeze-write-trap": "frozen",
 }
+
+# JVM subtree entries kept when exporting a scratch mutant tree.
+_KEEP_JVM_SUBDIRS: frozenset[str] = frozenset({"rts"})
 
 
 def build_root() -> Path:
@@ -107,7 +117,7 @@ def run_one(name: str, expect_fail: str, evidence: Path | None) -> None:
     mut_root = br / "mutants" / f"array-{name}"
     copy_tree(ROOT / "jvm", mut_root / "jvm")
     for extra in list((mut_root / "jvm").iterdir()):
-        if extra.name not in ("rts",):
+        if extra.name not in _KEEP_JVM_SUBDIRS:
             shutil.rmtree(extra)
     r = subprocess.run(
         ["patch", "-p1", "--forward", "--batch", "-i", str(patch)],
