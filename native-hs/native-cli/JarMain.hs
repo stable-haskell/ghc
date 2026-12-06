@@ -630,6 +630,15 @@ parseArgs argv = go argv emptyOpts
       | isOptcWarningValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-optc", v]})
       | otherwise = Left ("-optc needs one warning-shaped value like -Wno-implicit, got: " ++ v)
     go ("-optc" : []) _ = Left "missing value for -optc"
+    -- See Note [Unified native-CLI C/CPP/linker passthrough].
+    go ("-optP" : v : rest) opts = passValue "-optP" v rest opts
+    go ("-optP" : []) _ = Left "missing value for -optP"
+    go ("-optl" : v : rest) opts = passValue "-optl" v rest opts
+    go ("-optl" : []) _ = Left "missing value for -optl"
+    go ("-framework" : v : rest) opts = frameworkValue "-framework" v rest opts
+    go ("-framework" : []) _ = Left "missing value for -framework"
+    go ("-framework-path" : v : rest) opts = passDir "-framework-path" v rest opts
+    go ("-framework-path" : []) _ = Left "missing value for -framework-path"
     -- See Note [Unified native-CLI package stack].
     go ("-package-db" : v : rest) opts = stackValue "-package-db" False v rest opts
     go ("-package-db" : []) _ = Left "missing value for -package-db"
@@ -648,6 +657,9 @@ parseArgs argv = go argv emptyOpts
       | "-B" `isPrefixOf` arg = bindLibDir arg rest opts
       | Just name <- attachedPlacementFlag arg =
           Left ("-" ++ name ++ " takes its value as the next word (split spelling), got: " ++ arg)
+      | Just (flag, payload) <- joinedPassthrough arg = passValue flag payload rest opts
+      | Just dir <- stripPrefix "-L" arg = passDir "-L" dir rest opts
+      | Just lib <- stripPrefix "-l" arg, isLibName lib = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isNumericFFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -679,6 +691,28 @@ parseArgs argv = go argv emptyOpts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | isTestsuiteSource arg = addSource arg rest opts
       | otherwise = Left ("unsupported source/input " ++ show arg ++ "; need a .hs file or module name")
+    -- | One C-preprocessor\/linker passthrough value (@-optP V@,
+    -- @-optl V@, or their joined @-optP-DX@ spellings): nonempty and free
+    -- of NUL\/CR\/LF. Rides as the split pair in CLI order.
+    passValue :: String -> String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    passValue flag v rest opts
+      | null v || any (`elem` "\0\r\n") v =
+          Left (flag ++ " needs one nonempty value (no NUL/newline smuggling)")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag, v]})
+    -- | A library or framework search directory (@-L@, @-framework-path@).
+    -- Joined @-L\<dir\>@ rides joined; the split flag rides as a pair.
+    passDir :: String -> String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    passDir flag v rest opts
+      | null v || any (`elem` "\0\r\n") v =
+          Left (flag ++ " needs one nonempty directory (no NUL/newline smuggling)")
+      | "-" `isPrefixOf` v = Left (flag ++ " needs a directory, not a flag, got: " ++ show v)
+      | flag == "-L" = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag ++ v]})
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag, v]})
+    -- | A @-framework@ name: one library-name-shaped word.
+    frameworkValue :: String -> String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    frameworkValue flag v rest opts
+      | isLibName v = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag, v]})
+      | otherwise = Left (flag ++ " needs one framework name, got: " ++ show v)
     -- | One @-hisuf@\/@-osuf@ pair: a nonempty alphanumeric suffix.
     suffixFlag flag v rest opts
       | isSuffixValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag, v]})
@@ -1104,6 +1138,105 @@ attachedPlacementFlag arg = case break (== '=') arg of
   _ -> Nothing
   where
     placementFlags = ["outputdir", "hidir", "odir", "hiedir", "stubdir", "dumpdir", "hisuf", "osuf"]
+
+-- | The @(flag, payload)@ of a joined @-optP\<payload\>@ \/
+-- @-optl\<payload\>@ spelling. The payload must be flag-led, so the
+-- distinct GHC flags @-optlo@\/@-optlc@ never match.
+-- See Note [Unified native-CLI C/CPP/linker passthrough].
+joinedPassthrough :: String -> Maybe (String, String)
+joinedPassthrough arg = case (stripPrefix "-optP" arg, stripPrefix "-optl" arg) of
+  (Just p@('-' : _), _) -> Just ("-optP", p)
+  (_, Just p@('-' : _)) -> Just ("-optl", p)
+  _ -> Nothing
+
+-- | A library\/framework name for @-l\<name\>@ and @-framework@:
+-- nonempty, alphanumeric or one of @_+.-@, not leading with @-@.
+isLibName :: String -> Bool
+isLibName name = case name of
+  (c : _) -> c /= '-' && all (\x -> (isAlphaNum x && x < '\x80') || x `elem` "_+.-") name
+  [] -> False
+
+-- | Maximum nesting of @\@file@ response files.
+maxResponseDepth :: Int
+maxResponseDepth = 5
+
+-- | Maximum bytes of one response file.
+maxResponseBytes :: Integer
+maxResponseBytes = 1024 * 1024
+
+-- | Maximum words after response-file expansion.
+maxExpandedWords :: Int
+maxExpandedWords = 100000
+
+-- | Expand @\@file@ response-file words in argv (GHC's @\@file@
+-- convention) before any parsing. Nested files expand recursively;
+-- depth, size, word-count and cycles refuse. Words are split on
+-- whitespace with @'@/@"@ quoting and backslash escapes.
+-- See Note [Unified native-CLI response files].
+expandResponseFiles :: [String] -> IO (Either String [String])
+expandResponseFiles = goArgs [] 0 0
+  where
+    goArgs :: [FilePath] -> Int -> Int -> [String] -> IO (Either String [String])
+    goArgs _ _ _ [] = pure (Right [])
+    goArgs stack depth _ (a : as)
+      | Just name <- stripPrefix "@" a = do
+          r <- expandOne stack depth name
+          case r of
+            Left why -> pure (Left why)
+            Right ws -> fmap (fmap (ws ++)) (goArgs stack depth 0 as)
+      | otherwise = fmap (fmap (a :)) (goArgs stack depth 0 as)
+    expandOne stack depth name
+      | null name = pure (Left "response file '@' needs a file name")
+      | depth >= maxResponseDepth =
+          pure (Left ("response file nesting deeper than " ++ show maxResponseDepth ++ " at @" ++ name))
+      | any (`elem` "\0\r\n") name = pure (Left "response file name carries NUL/CR/LF")
+      | otherwise = do
+          ok <- doesFileExist name
+          if not ok
+            then pure (Left ("response file not found: " ++ name))
+            else do
+              canon <- canonicalizePath name
+              if canon `elem` stack
+                then pure (Left ("response file cycle: " ++ intercalate " -> " (reverse (canon : stack))))
+                else do
+                  size <- getFileSize name
+                  if size > maxResponseBytes
+                    then pure (Left ("response file too large (> " ++ show maxResponseBytes ++ " bytes): " ++ name))
+                    else do
+                      raw <- try (readFile name) :: IO (Either IOException String)
+                      case raw of
+                        Left e -> pure (Left ("cannot read response file " ++ name ++ ": " ++ show e))
+                        Right body
+                          | '\0' `elem` body -> pure (Left ("response file carries NUL: " ++ name))
+                          | otherwise -> case splitResponseWords body of
+                              Left why -> pure (Left (why ++ " in response file " ++ name))
+                              Right ws
+                                | length ws > maxExpandedWords ->
+                                    pure (Left ("response file has too many words: " ++ name))
+                                | otherwise -> goArgs (canon : stack) (depth + 1) 0 ws
+
+-- | Split response-file text into words: whitespace separates,
+-- single\/double quotes group, backslash escapes the next character.
+splitResponseWords :: String -> Either String [String]
+splitResponseWords = start
+  where
+    start [] = Right []
+    start (c : cs)
+      | isSpace' c = start cs
+      | otherwise = word [] (c : cs)
+    word acc [] = Right [reverse acc]
+    word _ ['\\'] = Left "dangling backslash"
+    word acc ('\\' : c : cs) = word (c : acc) cs
+    word acc (c : cs)
+      | c == '"' || c == '\'' = quoted c acc cs
+      | isSpace' c = fmap (reverse acc :) (start cs)
+      | otherwise = word (c : acc) cs
+    quoted _ _ [] = Left "unterminated quote"
+    quoted d acc (c : cs)
+      | c == d = word acc cs
+      | c == '\\', (e : es) <- cs = quoted d (e : acc) es
+      | otherwise = quoted d (c : acc) cs
+    isSpace' c = c `elem` " \t\r\n"
 
 -- | Whether the value is a plausible @-hisuf@\/@-osuf@ suffix:
 -- nonempty, alphanumeric or underscore only (no dots, dashes, paths,
@@ -1782,6 +1915,28 @@ runJar opts job = do
 -- @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is spawned
 -- (INV-COMP-006).
 --
+-- Note [Unified native-CLI C/CPP/linker passthrough]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B17 admits the C-preprocessor and linker passthrough words a
+-- GHC command line carries: @-optP V@, @-optl V@ (split, or joined
+-- with a flag-led payload such as @-optl-lfoo@; @-optlo@\/@-optlc@ stay
+-- distinct and unadmitted), @-l\<lib\>@, @-L\<dir\>@, @-framework NAME@
+-- and @-framework-path DIR@. Values must be nonempty and free of
+-- NUL\/CR\/LF; directories and names must not be flag-led (a missing
+-- value that swallowed the next flag refuses). The words ride in CLI
+-- order into 'coGhcArgs'; no subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI response files]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B17 expands @\@file@ words before any probe or parse, like GHC.
+-- Words split on whitespace with quotes and backslash escapes; files
+-- resolve against the working directory and may nest up to
+-- 'maxResponseDepth'. A bare @\@@, missing file, cycle (by canonical
+-- path), over-deep nesting, oversize file ('maxResponseBytes'), NUL,
+-- unterminated quote or over 'maxExpandedWords' refuse (exit 2) before
+-- install discovery. Expansion precedes probes, so an unreadable
+-- response file refuses even beside @--help@.
+--
 -- Note [Unified native-CLI placement normalization]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Phase B16 tightens the placement flags of Note [Unified native-CLI
@@ -1951,8 +2106,19 @@ runShowIface prog argv = case showIfaceFileOf argv of
 -- linked here).
 main :: IO ()
 main = do
-  argv <- getArgs
+  rawArgv <- getArgs
   prog <- getProgName
+  expanded <- expandResponseFiles rawArgv
+  case expanded of
+    Left why -> do
+      hPutStrLn stderr why
+      hPutStrLn stderr (usage prog)
+      exitWith (ExitFailure 2)
+    Right argv -> mainWith prog argv
+
+-- | The CLI proper over response-file-expanded argv.
+mainWith :: String -> [String] -> IO ()
+mainWith prog argv =
   if "--help" `elem` argv
     then do
       putStrLn (usage prog)
