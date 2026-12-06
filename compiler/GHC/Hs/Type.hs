@@ -553,7 +553,17 @@ type instance XExplicitMult _ GhcTc = Mult
 type instance XXMultAnnOf   _ (GhcPass _) = DataConCantHappen
 
 multAnnToHsType :: HsMultAnn GhcRn -> Maybe (LHsType GhcRn)
-multAnnToHsType = expandHsMultAnnOf (HsTyVar noAnn NotPromoted . fmap noUserRdr)
+-- MicroHs does not reduce 'XRec' ('GhcPass' ''Renamed') once 'fmap'
+-- has fixed the result as 'GenLocated'. 'LIdOccP' is that 'XRec'.
+-- Rebuilding the located name under that signature is the same value
+-- as @HsTyVar noAnn NotPromoted . fmap noUserRdr@.
+multAnnToHsType = expandHsMultAnnOf mk_var
+  where
+    mk_var :: LocatedN Name -> HsType GhcRn
+    mk_var (L l n) =
+      let occ :: LIdOccP GhcRn
+          occ = L l (noUserRdr n)
+      in HsTyVar noAnn NotPromoted occ
 
 -- | Convert an multiplicity annotation into its corresponding multiplicity.
 -- If no annotation was written, `Nothing` is returned.
