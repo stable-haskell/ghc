@@ -31,6 +31,9 @@ import GHC.Types.SrcLoc (GenLocated(..))
 import GHC.Utils.Outputable
 import GHC.Parser.Annotation ( SrcSpanAnnL )
 import GHC.Hs.Extension (GhcPass (..), OutputableBndrId)
+#if defined(__MHS__)
+import GHC.Hs.Extension (IdGhcP)
+#endif
 import Language.Haskell.Syntax.Extension (Anno, LIdP, IdP)
 import Language.Haskell.Syntax.BooleanFormula
 
@@ -142,6 +145,22 @@ eval f (Parens x) = eval f (unLoc x)
 
 -- Simplify a boolean formula.
 -- The argument function should give the truth of the atoms, or Nothing if undecided.
+#if defined(__MHS__)
+-- MicroHs matches class constraints by spelling and does not look
+-- through the 'LIdP' synonym to the interface-stored expanded form;
+-- spell the constraint expanded (same meaning). Likewise, map the
+-- 'L' constructor directly instead of 'fmap' (see 'bfMap' above).
+simplify :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
+          => (LIdP (GhcPass p) ->  Maybe Bool)
+          -> BooleanFormula (GhcPass p)
+          -> BooleanFormula (GhcPass p)
+simplify f (Var a) = case f a of
+  Nothing -> Var a
+  Just b  -> mkBool b
+simplify f (And xs) = mkAnd (map (\(L l x) -> L l (simplify f x)) xs)
+simplify f (Or xs)  = mkOr  (map (\(L l x) -> L l (simplify f x)) xs)
+simplify f (Parens x) = simplify f (unLoc x)
+#else
 simplify :: forall p. Eq (LIdP (GhcPass p))
           => (LIdP (GhcPass p) ->  Maybe Bool)
           -> BooleanFormula (GhcPass p)
@@ -152,11 +171,17 @@ simplify f (Var a) = case f a of
 simplify f (And xs) = mkAnd (map (fmap (simplify f)) xs)
 simplify f (Or xs)  = mkOr  (map (fmap (simplify f)) xs)
 simplify f (Parens x) = simplify f (unLoc x)
+#endif
 
 -- Test if a boolean formula is satisfied when the given values are assigned to the atoms
 -- if it is, returns Nothing
 -- if it is not, return (Just remainder)
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint expanded for MicroHs.
+isUnsatisfied :: Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
+#else
 isUnsatisfied :: Eq (LIdP (GhcPass p))
+#endif
               => (LIdP (GhcPass p) -> Bool)
               -> BooleanFormula (GhcPass p)
               -> Maybe (BooleanFormula (GhcPass p))
