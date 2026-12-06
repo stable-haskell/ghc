@@ -413,6 +413,14 @@ keyBytes = utf8
 -- components in discovery order plus the component index per node.
 -- Only the partition matters for the final bytes (components hash
 -- independently), so any correct SCC partition agrees with Java.
+--
+-- Note [W175 Tarjan and class-id accumulators]
+-- The Tarjan stack, the component list, the WL class-id list and the node
+-- table are append-only accumulators.  Appending with @xs ++ [x]@ copies
+-- the whole accumulator per step (O(N^2) on a boot-scale document), so
+-- they are kept REVERSED (newest first, O(1) cons) and flipped once at
+-- the end.  Observable order is unchanged: components stay in discovery
+-- order, class ids in first-occurrence order, nodes in document order.
 tarjan :: [(String, [Int])] -> ([[Int]], Map.Map Int Int)
 tarjan keyedSuccs = (comps, compOf)
   where
@@ -427,7 +435,7 @@ tarjan keyedSuccs = (comps, compOf)
       | otherwise = go vs (strong v st)
     strong v (idx, low, onS, stack, next, cs) =
       let me = next
-          st0 = (Map.insert v me idx, Map.insert v me low, Set.insert v onS, stack ++ [v], next + 1, cs)
+          st0 = (Map.insert v me idx, Map.insert v me low, Set.insert v onS, v : stack, next + 1, cs)
           st1 = foldl' (visit v) st0 (succAt v)
        in if getLow st1 v == getIdx st1 v
             then popComp v st1
@@ -439,15 +447,16 @@ tarjan keyedSuccs = (comps, compOf)
       | Set.member w (getOnS st) = setLow st v (min (getLow st v) (getIdx st w))
       | otherwise = st
     popComp v (idx, low, onS, stack, next, cs) =
-      let (compRev, restRev) = span (/= v) (reverse stack)
-          comp = sortBy (comparing (keyBytes . keyAt)) (reverse compRev ++ [v])
-       in (idx, low, foldl' (flip Set.delete) onS comp, reverse restRev, next, cs ++ [comp])
+      let (above, rest) = break (== v) stack
+          comp = sortBy (comparing (keyBytes . keyAt)) (v : above)
+       in (idx, low, foldl' (flip Set.delete) onS comp, drop 1 rest, next, comp : cs)
     getIdxMap (idx, _, _, _, _, _) = idx
     getIdx (idx, _, _, _, _, _) v = idx Map.! v
     getLow (_, low, _, _, _, _) v = low Map.! v
     getOnS (_, _, onS, _, _, _) = onS
     setLow (idx, low, onS, stack, next, cs) v x = (idx, Map.insert v x low, onS, stack, next, cs)
-    (_, _, _, _, _, comps) = go order initial
+    (_, _, _, _, _, compsRev) = go order initial
+    comps = reverse compsRev
     compOf = Map.fromList (concatMap (\(c, vs) -> map (\v -> (v, c)) vs) (zip [0 ..] comps))
 
 -- ------------------------------------------------------------ canonical order
@@ -455,14 +464,14 @@ tarjan keyedSuccs = (comps, compOf)
 -- | First-occurrence partition class ids.
 partitionClasses :: [Hash256] -> [Int]
 partitionClasses colors =
-  snd (foldl' step (Map.empty, []) colors)
+  reverse (snd (foldl' step (Map.empty, []) colors))
   where
     step (seen, acc) c =
       case Map.lookup c seen of
-        Just i -> (seen, acc ++ [i])
+        Just i -> (seen, i : acc)
         Nothing ->
           let i = Map.size seen
-           in (Map.insert c i seen, acc ++ [i])
+           in (Map.insert c i seen, i : acc)
 
 -- | Canonical member order: ascending (final WL color, preHash) with
 -- 1D Weisfeiler-Lehman refinement on ties.
@@ -981,8 +990,9 @@ buildJob doc =
 
 collectNodes :: Doc -> ([Node], Map.Map String Int)
 collectNodes doc =
-  foldl' step ([], Map.empty) (docBindings doc)
+  finish (foldl' step ([], Map.empty) (docBindings doc))
   where
+    finish (nsRev, idx) = (reverse nsRev, idx)
     step (ns, idx) item =
       case item of
         BindGroup _ binds ->
@@ -991,7 +1001,7 @@ collectNodes doc =
     nodeOf b rhs bs = Node (identKey (binderId b)) b rhs bs
     addNode ns idx n
       | Map.member (nodeKey n) idx = (ns, idx)
-      | otherwise = (ns ++ [n], Map.insert (nodeKey n) (length ns) idx)
+      | otherwise = (n : ns, Map.insert (nodeKey n) (Map.size idx) idx)
 
 type Memo = Map.Map Int (Hash256, Map.Map String Int)
 
