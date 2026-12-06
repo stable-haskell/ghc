@@ -26091,7 +26091,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/StartupTimings.java",
-          "line": 306,
+          "line": 321,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28675,7 +28675,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/StartupTimings.java",
-          "line": 65,
+          "line": 80,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
