@@ -2727,7 +2727,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 17,
-      "test_refs": 27,
+      "test_refs": 32,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -2807,43 +2807,73 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 126,
+          "line": 137,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 243,
+          "line": 256,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 402,
+          "line": 415,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 407,
+          "line": 420,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 437,
+          "line": 450,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 451,
+          "line": 464,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
           "line": 2242,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 297,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 365,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 374,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 564,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 567,
           "role": "mention",
           "detail": "mention"
         },
@@ -2940,36 +2970,6 @@
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 1230,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1231,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1244,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
-          "line": 105,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
-          "line": 356,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
-          "line": 394,
           "role": "mention",
           "detail": "mention"
         }
@@ -3547,7 +3547,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 13,
-      "test_refs": 10,
+      "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 4,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:137",
@@ -3621,13 +3621,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 293,
+          "line": 331,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 303,
+          "line": 341,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 518,
           "role": "mention",
           "detail": "mention"
         },
@@ -3709,13 +3715,13 @@
       "defining": [
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 306,
+          "line": 344,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 515,
+          "line": 553,
           "role": "mention",
           "detail": "mention"
         },
@@ -5537,7 +5543,7 @@
       "defining": [
         {
           "file": "scripts/ghcd.py",
-          "line": 135,
+          "line": 143,
           "role": "read",
           "detail": "get=900"
         },
@@ -5571,13 +5577,13 @@
       "defining": [
         {
           "file": "scripts/ghcd.py",
-          "line": 118,
+          "line": 126,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghcd.py",
-          "line": 121,
+          "line": 129,
           "role": "read",
           "detail": "get"
         },
@@ -5597,7 +5603,7 @@
       "default": "unset",
       "production_reads": 5,
       "production_mentions": 15,
-      "test_refs": 20,
+      "test_refs": 23,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -5641,13 +5647,13 @@
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
-          "line": 61,
+          "line": 62,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
-          "line": 407,
+          "line": 415,
           "role": "read",
           "detail": "get"
         },
@@ -5677,31 +5683,31 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 127,
+          "line": 138,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 244,
+          "line": 257,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 408,
+          "line": 421,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 438,
+          "line": 451,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 440,
+          "line": 453,
           "role": "mention",
           "detail": "mention"
         },
@@ -5713,15 +5719,33 @@
         },
         {
           "file": "scripts/ghcd.py",
-          "line": 99,
+          "line": 107,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghcd.py",
-          "line": 103,
+          "line": 111,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 366,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 368,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 380,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -5822,24 +5846,6 @@
         {
           "file": "tests/foundation/test_ghcd_daemon.py",
           "line": 175,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
-          "line": 106,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
-          "line": 395,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_reproducible_ghcd_jn_triad.py",
-          "line": 538,
           "role": "mention",
           "detail": "mention"
         }
@@ -7867,8 +7873,8 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 65,
-      "test_refs": 144,
-      "override_refs": 4,
+      "test_refs": 148,
+      "override_refs": 5,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:23",
       "values_seen": [],
@@ -8149,13 +8155,13 @@
         },
         {
           "file": "scripts/jvm_sandbox.py",
-          "line": 171,
+          "line": 192,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/jvm_sandbox.py",
-          "line": 175,
+          "line": 196,
           "role": "mention",
           "detail": "mention"
         },
@@ -10157,7 +10163,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 16,
-      "test_refs": 13,
+      "test_refs": 15,
       "override_refs": 0,
       "hot_reads": 4,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:138",
@@ -10213,25 +10219,25 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 305,
+          "line": 343,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 380,
+          "line": 418,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 408,
+          "line": 446,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 924,
+          "line": 969,
           "role": "mention",
           "detail": "mention"
         },
@@ -10262,6 +10268,18 @@
         {
           "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
           "line": 506,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 488,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 491,
           "role": "mention",
           "detail": "mention"
         },
@@ -10347,8 +10365,8 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 11,
-      "test_refs": 9,
-      "override_refs": 0,
+      "test_refs": 14,
+      "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -10409,7 +10427,7 @@
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
-          "line": 377,
+          "line": 385,
           "role": "read",
           "detail": "get"
         },
@@ -10433,9 +10451,39 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 433,
+          "line": 446,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 298,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 361,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 404,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 409,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 409,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -12125,7 +12173,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 10,
-      "test_refs": 20,
+      "test_refs": 23,
       "override_refs": 0,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java:202",
@@ -12163,31 +12211,49 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1842,
+          "line": 1848,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1865,
+          "line": 1871,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2597,
+          "line": 2675,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 3115,
+          "line": 3195,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
           "line": 50,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 547,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 549,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 550,
           "role": "mention",
           "detail": "mention"
         },
@@ -12379,7 +12445,7 @@
       "default": "DEFAULT_COMPILER",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 2,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -12387,21 +12453,27 @@
       "defining": [
         {
           "file": "scripts/ghc_client_wrapper.py",
-          "line": 75,
+          "line": 76,
           "role": "read",
           "detail": "get=DEFAULT_COMPILER"
         },
         {
           "file": "scripts/ghcd.py",
-          "line": 100,
+          "line": 108,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghcd.py",
-          "line": 142,
+          "line": 150,
           "role": "read",
           "detail": "get=DEFAULT_COMPILER"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 412,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_ghcd_daemon.py",
@@ -12527,7 +12599,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 8,
-      "test_refs": 4,
+      "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -12571,13 +12643,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 293,
+          "line": 331,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 304,
+          "line": 342,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 518,
           "role": "mention",
           "detail": "mention"
         },
@@ -14085,25 +14163,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1253,
+          "line": 1259,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1285,
+          "line": 1291,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1365,
+          "line": 1371,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2848,
+          "line": 2927,
           "role": "mention",
           "detail": "mention"
         },
@@ -14863,7 +14941,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 15,
-      "test_refs": 20,
+      "test_refs": 22,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -14949,7 +15027,7 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 430,
+          "line": 443,
           "role": "mention",
           "detail": "mention"
         },
@@ -14968,6 +15046,18 @@
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 3733,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 357,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 358,
           "role": "mention",
           "detail": "mention"
         },
@@ -15877,8 +15967,8 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 11,
-      "test_refs": 11,
-      "override_refs": 0,
+      "test_refs": 15,
+      "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -15939,7 +16029,7 @@
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
-          "line": 378,
+          "line": 386,
           "role": "read",
           "detail": "get"
         },
@@ -15963,9 +16053,33 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 435,
+          "line": 448,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 363,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 406,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 410,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 410,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -18325,7 +18439,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 19,
-      "test_refs": 23,
+      "test_refs": 31,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -18405,37 +18519,37 @@
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 429,
+          "line": 442,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 431,
+          "line": 444,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 433,
+          "line": 446,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 435,
+          "line": 448,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 451,
+          "line": 464,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_daemon_lifecycle.py",
-          "line": 452,
+          "line": 465,
           "role": "mention",
           "detail": "mention"
         },
@@ -18454,6 +18568,54 @@
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 3733,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 297,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 300,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 356,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 359,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 361,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 363,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 564,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 566,
           "role": "mention",
           "detail": "mention"
         },
@@ -18520,54 +18682,6 @@
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 1145,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1147,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1149,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1150,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1151,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1153,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1154,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1155,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1156,
           "role": "mention",
           "detail": "mention"
         }
@@ -19083,8 +19197,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 8,
-      "override_refs": 25,
+      "test_refs": 12,
+      "override_refs": 29,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:144",
       "values_seen": [],
@@ -19145,25 +19259,25 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 307,
+          "line": 345,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 403,
+          "line": 441,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 408,
+          "line": 446,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 925,
+          "line": 970,
           "role": "override",
           "detail": "-D=false"
         },
@@ -19232,6 +19346,30 @@
           "line": 259,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 497,
+          "role": "override",
+          "detail": "-D=false"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 499,
+          "role": "override",
+          "detail": "-D=false"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 500,
+          "role": "override",
+          "detail": "-D=false"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_ghcd_driver_b3_triad.py",
+          "line": 819,
+          "role": "override",
+          "detail": "-D=false"
         },
         {
           "file": "tests/bench/test_wheel_cold_aot_triad.py",
@@ -19371,19 +19509,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 971,
+          "line": 1016,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 973,
+          "line": 1018,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 990,
+          "line": 1035,
           "role": "override",
           "detail": "-D={program_jar}"
         },
@@ -19663,7 +19801,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/finished/ModuleEnvelopeMain.java",
-          "line": 229,
+          "line": 245,
           "role": "override",
           "detail": "-D=true."
         },
@@ -21709,8 +21847,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 38,
-      "override_refs": 41,
+      "test_refs": 40,
+      "override_refs": 43,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:213",
       "values_seen": [],
@@ -21747,25 +21885,25 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 308,
+          "line": 313,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 317,
+          "line": 322,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 273,
+          "line": 278,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 284,
+          "line": 289,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21926,6 +22064,18 @@
           "detail": "clearProperty"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 619,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 663,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfTailLoopFoldB3Check.java",
           "line": 106,
           "role": "override",
@@ -21942,18 +22092,6 @@
           "line": 117,
           "role": "override",
           "detail": "-D=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 130,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_ccs_codegen_slice2.py",
-          "line": 6,
-          "role": "override",
-          "detail": "-Dflag"
         }
       ]
     },
@@ -21965,8 +22103,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 23,
-      "override_refs": 26,
+      "test_refs": 27,
+      "override_refs": 30,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:236",
       "values_seen": [],
@@ -21991,25 +22129,25 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 346,
+          "line": 351,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 361,
+          "line": 366,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 314,
+          "line": 319,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 329,
+          "line": 334,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22114,6 +22252,30 @@
           "line": 1221,
           "role": "override",
           "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 621,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 636,
+          "role": "override",
+          "detail": "-D=top"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 665,
+          "role": "override",
+          "detail": "-D=calls"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 688,
+          "role": "override",
+          "detail": "-D=exported"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
@@ -25861,8 +26023,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 44,
-      "override_refs": 60,
+      "test_refs": 47,
+      "override_refs": 63,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:108",
       "values_seen": [],
@@ -25953,13 +26115,13 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 147,
+          "line": 182,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 976,
+          "line": 1021,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27191,8 +27353,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 26,
-      "override_refs": 37,
+      "test_refs": 29,
+      "override_refs": 40,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:626",
       "values_seen": [],
@@ -27217,13 +27379,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 280,
+          "line": 285,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 290,
+          "line": 295,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27235,13 +27397,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 245,
+          "line": 250,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 255,
+          "line": 260,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27308,6 +27470,24 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
           "line": 726,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 617,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 632,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 696,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27418,24 +27598,6 @@
           "line": 559,
           "role": "override",
           "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
-          "line": 565,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
-          "line": 609,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
-          "line": 613,
-          "role": "override",
-          "detail": "-D=true"
         }
       ]
     },
@@ -27447,8 +27609,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 13,
-      "override_refs": 27,
+      "test_refs": 15,
+      "override_refs": 29,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:174",
       "values_seen": [],
@@ -27461,13 +27623,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 281,
+          "line": 286,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 296,
+          "line": 301,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27479,13 +27641,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 246,
+          "line": 251,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 261,
+          "line": 266,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27578,6 +27740,18 @@
           "line": 744,
           "role": "mention",
           "detail": "const-ref"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 634,
+          "role": "override",
+          "detail": "-D=run.prof"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 696,
+          "role": "override",
+          "detail": "-D=rts.prof"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
@@ -27969,8 +28143,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 19,
-      "override_refs": 34,
+      "test_refs": 20,
+      "override_refs": 35,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:630",
       "values_seen": [],
@@ -28001,13 +28175,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 281,
+          "line": 286,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
-          "line": 293,
+          "line": 298,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28019,13 +28193,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 246,
+          "line": 251,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 258,
+          "line": 263,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28092,6 +28266,12 @@
         {
           "file": "scripts/run_full_testsuite_matrix.py",
           "line": 651,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerDriverAB3Check.java",
+          "line": 633,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28975,13 +29155,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 676,
+          "line": 690,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 681,
+          "line": 695,
           "role": "read",
           "detail": "System.getProperty=false"
         },
