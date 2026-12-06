@@ -106,6 +106,9 @@ NATIVE_INCLUDES = [
     "-inative-hs/driver",
     "-inative-hs/driver",
     "-inative-hs/driver",
+    # Phase B4: JarMain.hs consumes UnifiedCli (pure classifier), so
+    # the lane gate needs the ghcd search dir like NATIVE_SEAM_INCLUDES.
+    "-inative-hs/ghcd",
 ]
 
 HARNESS_MAIN = r"""

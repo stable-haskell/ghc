@@ -69,17 +69,21 @@
 -- GHC 9.14, base\/directory\/filepath plus the committed sibling
 -- modules (imported read-only, never edited).
 --
--- Unified backend handoff (Phase B2): the five unified-driver
+-- Unified native-CLI plan (Phase B4): the five unified-driver
 -- backend spellings (@-fjvm@, @-fllvm@, @-fasm@, @-fclr@,
 -- @-fwasmgc@) ride verbatim into the forwarded compiler flags and
--- resolve through the shared 'UnifiedBackend.selectBackend'
--- registry once parsing succeeds -- the same registry
--- 'UnifiedCli.compilerJobOf' resolves, so both spell the same
--- conflict. One spelling selects its leg and the run proceeds; two
--- distinct spellings refuse fail-closed with the canonical
--- diagnostic before any install discovery or compilation. Every
--- other @-f@ flag stays an ordinary compiler flag.
--- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- resolve through the shared 'UnifiedCli.planUnifiedDriver' fold
+-- once parsing succeeds -- the same fold the unified @ghc@
+-- entrypoints serve, so every surface spells the same legs,
+-- conflicts, and capability refusals. One spelling selects its leg
+-- and the run proceeds with the validated job; two distinct
+-- spellings, or '-fno-code' beside an explicitly selected leg,
+-- refuse fail-closed with the canonical diagnostic (exit 2) before
+-- any install discovery or compilation. Every other @-f@ flag stays
+-- an ordinary compiler flag, and no '@--backend=@' spelling is
+-- matched here: unknown flags still refuse at parse time.
+-- See Note [Unified native-CLI plan] below.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 module Main where
 
 import Data.List (isPrefixOf, isSuffixOf)
@@ -89,7 +93,12 @@ import UnifiedBackend
   , backendTargetOf
   , btFlag
   , describeBackendTarget
-  , selectBackend
+  )
+import UnifiedCli
+  ( CompilerJob (cjArgv)
+  , UnifiedDriverPlan (..)
+  , planUnifiedDriver
+  , renderServeMode
   )
 import InstalledResources
   ( DiscoveredResources (..)
@@ -448,9 +457,9 @@ parseArgs argv = go argv emptyOpts
             Nothing -> Left ("unsupported -dppr-cols spelling " ++ show arg ++ "; need -dppr-cols=<decimal> or -dppr-cols<decimal>")
       -- Unified backend spellings ride verbatim into 'coGhcArgs'
       -- with the other forwarded compiler flags; the shared
-      -- 'selectBackend' registry resolves (or refuses) the selection
+      -- 'planUnifiedDriver' fold resolves (or refuses) the selection
       -- once parsing succeeds (see 'main').
-      -- See Note [Unified backend handoff] in 'UnifiedCli'.
+      -- See Note [Unified native-CLI plan] below.
       | isBackendFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | isTestsuiteSource arg = addSource arg rest opts
@@ -992,12 +1001,15 @@ compileOnlyAnnouncer opts announce
   | otherwise = const (pure ())
 
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
--- frozen library, report the receipt.
-runJar :: JarCliOpts -> IO ExitCode
-runJar opts | coNativePlanPair opts && coPrune opts = do
+-- frozen library, report the receipt. The validated unified-driver
+-- job carries the selection and the exact forwarded words; 'cjArgv'
+-- feeds the real frontend, so only planned words compile.
+-- See Note [Unified native-CLI plan] below.
+runJar :: JarCliOpts -> CompilerJob -> IO ExitCode
+runJar opts _job | coNativePlanPair opts && coPrune opts = do
   hPutStrLn stderr "--native-plan-pair is incompatible with --prune"
   return (ExitFailure 2)
-runJar opts = do
+runJar opts job = do
   disco <- discoverInstalledResources (coHome opts)
   case disco of
     Left refusal -> do
@@ -1064,7 +1076,7 @@ runJar opts = do
                       , jrSaveMainJstg = coSaveMainJstg opts
                       , jrCompileOnly = coCompileOnly opts || (coMake opts && coJarOut opts == Nothing)
                       , jrExtraSources = rpExtras paths
-                      , jrFrontendArgs = coGhcArgs opts
+                      , jrFrontendArgs = cjArgv job
                       , jrOutputDir = rpOutputDir paths
                       , jrHidir = rpHidir paths
                       , jrOdir = rpOdir paths
@@ -1140,6 +1152,45 @@ runJar opts = do
         -- or empty with -v0.
         Right _ -> return ExitSuccess
 
+-- Note [Unified native-CLI plan]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B4 wires this entrypoint to the shared unified-driver plan
+-- fold instead of matching backend spellings ad hoc. After
+-- 'parseArgs' accepts argv, 'main' plans the forwarded compiler
+-- words ('coGhcArgs') through 'UnifiedCli.planUnifiedDriver' -- the
+-- same fold the unified @ghc@ entrypoints serve -- and forwards the
+-- validated payload without re-matching flag spellings:
+--
+-- * 'Left' refusal: a backend conflict (the 'selectBackend' oracle
+--   naming both spellings), a capability violation
+--   ('UnifiedBackend.validateBackendSelection': '-fno-code' beside an
+--   explicitly selected emission leg names the no-code flag and the
+--   leg), or a mixed daemon/compiler shape. The diagnostic renders
+--   to stderr beside the CLI usage and the process exits 2, before
+--   any install discovery or compilation.
+-- * 'Right (PlanServeDaemon mode)': unreachable through this CLI --
+--   every daemon-only token ('--lsp', '--daemon', '--seed', ...) is
+--   refused by 'parseArgs' as an unknown flag before planning, so no
+--   argv reaching the fold classifies daemon-shaped. The branch stays
+--   total and fail-closed (exit 2 with the rendered mode and usage)
+--   rather than serving a surface this binary does not link.
+-- * 'Right (PlanCompileJob job)': the validated job is forwarded into
+--   'runJar'. 'cjArgv' feeds the real frontend ('jrFrontendArgs');
+--   it is byte-identical to 'coGhcArgs' by the plan agreement (the
+--   fold carries the routed argv untouched -- see Note [Unified
+--   driver end-to-end] in 'UnifiedCli'), so the frontend observes
+--   the validated words. The validated backend rides inside the job;
+--   conflicts and capability violations already refused above, so no
+--   leg is re-resolved downstream.
+--
+-- No '@--backend=@' spelling is matched anywhere here: the shared
+-- backend registry owns the only backend spellings, so such flags
+-- refuse at parse time with exit 2 exactly like any unknown flag.
+-- The fold performs no process delegation and reads no files, so this
+-- wiring adds no interpreter or spawn dependency (INV-COMP-006);
+-- selection, validation, and rendering stay pure and total in the
+-- shared modules.
+--
 -- | Entry point: @--help@\/@--version@ win wherever they appear.
 main :: IO ()
 main = do
@@ -1158,17 +1209,25 @@ main = do
           hPutStrLn stderr why
           hPutStrLn stderr (usage prog)
           exitWith (ExitFailure 2)
-        -- Unified backend handoff (Phase B2): the forwarded compiler
-        -- words resolve through the shared 'selectBackend' registry --
-        -- the same registry 'UnifiedCli.compilerJobOf' resolves, so
-        -- both spell the same conflict. One spelling selects its leg
-        -- and the run proceeds; two distinct spellings refuse
-        -- fail-closed with the canonical diagnostic before any
-        -- install discovery or compilation.
-        -- See Note [Unified backend handoff] in 'UnifiedCli'.
-        Right opts -> case selectBackend (coGhcArgs opts) of
-          Left conflict -> do
-            hPutStrLn stderr conflict
+        -- Unified native-CLI plan (Phase B4): the forwarded
+        -- compiler words plan through the shared
+        -- 'planUnifiedDriver' fold -- the same fold the unified @ghc@
+        -- entrypoints serve, so conflicts and capability violations
+        -- refuse here with the canonical diagnostics (exit 2) before
+        -- any install discovery or compilation, and the validated
+        -- compile job is forwarded without ad-hoc flag parsing. A
+        -- daemon plan is unreachable through this CLI's parser and
+        -- refuses fail-closed (see below).
+        -- See Note [Unified native-CLI plan] below.
+        Right opts -> case planUnifiedDriver (coGhcArgs opts) of
+          Left refusal -> do
+            hPutStrLn stderr refusal
             hPutStrLn stderr (usage prog)
             exitWith (ExitFailure 2)
-          Right _backend -> runJar opts >>= exitWith
+          Right (PlanServeDaemon mode) -> do
+            hPutStrLn stderr ("source-to-jar refuses daemon mode "
+              ++ renderServeMode mode
+              ++ " (no serve lane in this CLI)")
+            hPutStrLn stderr (usage prog)
+            exitWith (ExitFailure 2)
+          Right (PlanCompileJob job) -> runJar opts job >>= exitWith
