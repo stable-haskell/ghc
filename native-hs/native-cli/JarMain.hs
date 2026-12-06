@@ -87,7 +87,7 @@
 module Main where
 
 import Data.Char (isAlpha, isAlphaNum)
-import Data.List (isPrefixOf, isSuffixOf, nub, stripPrefix)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, stripPrefix)
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import UnifiedBackend
   ( allBackends
@@ -542,9 +542,15 @@ parseArgs argv = go argv emptyOpts
       | otherwise = go rest (opts {coBootJavaPath = Just v})
     go ("--boot-java-path" : []) _ = Left "missing value for --boot-java-path"
     go ("-package" : v : rest) opts
-      | v /= blessedPackage = Left ("unsupported -package value " ++ show v ++ "; only -package " ++ blessedPackage ++ " rides")
+      -- See Note [Unified native-CLI boot-package allowlist].
+      | v `notElem` bootPackages = Left ("unsupported -package value " ++ show v ++ "; only " ++ intercalate ", " (map ("-package " ++) bootPackages) ++ " ride")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-package", v]})
     go ("-package" : []) _ = Left "missing value for -package"
+    go (arg : rest) opts
+      | Just v <- stripPrefix "-package=" arg =
+          if v `elem` bootPackages
+            then go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-package", v]})
+            else Left ("unsupported -package= value " ++ show v ++ "; only " ++ intercalate ", " (map ("-package=" ++) bootPackages) ++ " ride")
     go ("-unit" : v : rest) opts
       | not (isUnitValue v) = Left ("unsupported -unit value " ++ show v ++ "; need a unit id like main or @<unit>")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-unit", v]})
@@ -752,6 +758,23 @@ parseArgs argv = go argv emptyOpts
 -- via @extra_hc_opts@. Mirrors the adapter's @_BLESSED_PACKAGE@.
 blessedPackage :: String
 blessedPackage = "template-haskell"
+
+-- Note [Unified native-CLI boot-package allowlist]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The upstream testsuite adapter (@_BLESSED_PACKAGES@) forwards five boot
+-- units that the pinned frontend resolves from the boot archive:
+-- @template-haskell@, @bytestring@, @ghc-prim@, @ghc@ and @ghc-bignum@.
+-- Pixel job-1460 showed this CLI refusing the other four with
+-- "unsupported -package value", so the demand and supply sides disagreed.
+-- Both the space form and GHC's @=@-joined @-package=<unit>@ form ride, and
+-- the @=@ form is normalised to the space form before forwarding. Anything
+-- else (@base@, @containers@, @stm@, @text@, empty or invalid values) still
+-- fails closed, as do @-fhpc@ and the package-stack flags. 'blessedPackage'
+-- stays the single unit advertised by @--info@.
+
+-- | Boot units admitted by @-package@ \/ @-package=@.
+bootPackages :: [String]
+bootPackages = [blessedPackage, "bytestring", "ghc-prim", "ghc", "ghc-bignum"]
 
 -- | Exact single-token GHC spellings forwarded verbatim to the real
 -- frontend. Mirrors the adapter's validated tables
