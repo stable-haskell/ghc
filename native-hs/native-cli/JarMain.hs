@@ -575,6 +575,10 @@ parseArgs argv = go argv emptyOpts
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-with-rtsopts", v]})
     go ("-with-rtsopts" : []) _ = Left "missing value for -with-rtsopts"
     -- See Note [Unified native-CLI RTS and linking options].
+    -- See Note [Unified native-CLI placement normalization].
+    go ("-dynamic-too" : rest) opts
+      | "-dynamic-too" `elem` coGhcArgs opts = go rest opts
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-dynamic-too"]})
     go ("-hisuf" : v : rest) opts = suffixFlag "-hisuf" v rest opts
     go ("-hisuf" : []) _ = Left "missing value for -hisuf"
     go ("-osuf" : v : rest) opts = suffixFlag "-osuf" v rest opts
@@ -642,6 +646,8 @@ parseArgs argv = go argv emptyOpts
       -- daemon token can smuggle into the forwarded words.
       -- See Note [Unified native-CLI iface] below.
       | "-B" `isPrefixOf` arg = bindLibDir arg rest opts
+      | Just name <- attachedPlacementFlag arg =
+          Left ("-" ++ name ++ " takes its value as the next word (split spelling), got: " ++ arg)
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isNumericFFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -698,7 +704,8 @@ parseArgs argv = go argv emptyOpts
     dirFlag :: String -> (String -> JarCliOpts) -> String -> [String] -> Either String JarCliOpts
     dirFlag name set v rest
       | null v || any (`elem` "\0\r\n") v = Left ("-" ++ name ++ " needs one nonempty directory (no NUL/newline smuggling)")
-      | otherwise = go rest (set v)
+      | "-" `isPrefixOf` v = Left ("-" ++ name ++ " needs a directory, not a flag, got: " ++ show v)
+      | otherwise = go rest (set (normalizeDir v))
     -- | One package-stack value word (@-package-db PATH@,
     -- @-package-env FILE@): nonempty, free of NUL\/CR\/LF, and not
     -- flag-led (only @-package-env -@, the "no environment" spelling,
@@ -1069,6 +1076,34 @@ isRtsoptsPolicy :: String -> Bool
 isRtsoptsPolicy arg = case stripPrefix "-rtsopts=" arg of
   Just v -> v `elem` ["all", "some", "none", "ignore", "ignoreAll"]
   Nothing -> False
+
+-- | Normalize a placement directory spelling: collapse repeated
+-- slashes, drop @.@ segments and trailing slashes. The root stays
+-- @/@ and an all-@.@ spelling stays @.@. Pure and idempotent; @..@
+-- segments are left for the filesystem to resolve.
+-- See Note [Unified native-CLI placement normalization].
+normalizeDir :: FilePath -> FilePath
+normalizeDir v = case (isAbs, segs) of
+  (True, []) -> "/"
+  (False, []) -> "."
+  (True, _) -> '/' : joined
+  (False, _) -> joined
+  where
+    isAbs = "/" `isPrefixOf` v
+    segs = filter (\x -> not (null x) && x /= ".") (splitSlash v)
+    joined = foldr1 (\a b -> a ++ "/" ++ b) segs
+    splitSlash str = case break (== '/') str of
+      (a, []) -> [a]
+      (a, _ : r) -> a : splitSlash r
+
+-- | The flag name when the token is an attached (@=@-joined) spelling
+-- of a split-only placement flag (@-odir=D@, @-hisuf=x@, ...).
+attachedPlacementFlag :: String -> Maybe String
+attachedPlacementFlag arg = case break (== '=') arg of
+  ('-' : name, '=' : _) | name `elem` placementFlags -> Just name
+  _ -> Nothing
+  where
+    placementFlags = ["outputdir", "hidir", "odir", "hiedir", "stubdir", "dumpdir", "hisuf", "osuf"]
 
 -- | Whether the value is a plausible @-hisuf@\/@-osuf@ suffix:
 -- nonempty, alphanumeric or underscore only (no dots, dashes, paths,
@@ -1745,6 +1780,20 @@ runJar opts job = do
 -- names, bare @-D@\/@-U@\/@-I@ and flag-led @-I@ payloads refuse with
 -- exit 2. Probes keep precedence; @-fhpc@, @-keep-tmp-files@, @-i-x@,
 -- @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is spawned
+-- (INV-COMP-006).
+--
+-- Note [Unified native-CLI placement normalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B16 tightens the placement flags of Note [Unified native-CLI
+-- build paths]. @-outputdir@, @-hidir@, @-odir@, @-hiedir@,
+-- @-stubdir@ and @-dumpdir@ record a normalized directory
+-- ('normalizeDir': no repeated or trailing slashes, no @.@ segments),
+-- so equivalent spellings plan identically; a flag-led value
+-- (@-odir -c@) is a missing value and refuses (exit 2), as do the
+-- @=@-joined spellings (@-odir=D@, @-hisuf=x@), which GHC does not
+-- have. @-dynamic-too@ is idempotent: repeats forward once. Suffix
+-- values keep the Note [Unified native-CLI RTS and linking options]
+-- shape. Probes keep precedence; no subprocess is spawned
 -- (INV-COMP-006).
 --
 -- Note [Unified native-CLI harmless -f toggles]
