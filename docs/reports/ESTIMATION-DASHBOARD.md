@@ -1,11 +1,11 @@
 # Estimation Model and Loss Over Time
 
-Generated 2026-12-06 19:59 UTC; walk-forward, zero lookahead.
+Generated 2026-12-06 20:33 UTC; walk-forward, zero lookahead.
 
-- Samples: 267 (2026-11-27 to 2026-12-06)
-- MAE raw vs calibrated: 24.1m vs 19.8m (17.7% delta)
-- R2 raw vs calibrated: 0.15 vs 0.26
-- Rolling-20 median |log-ratio| raw vs calibrated: 0.909 vs 0.729
+- Samples: 268 (2026-11-27 to 2026-12-06)
+- MAE raw vs calibrated: 24.2m vs 19.8m (17.9% delta)
+- R2 raw vs calibrated: 0.14 vs 0.26
+- Rolling-20 median |log-ratio| raw vs calibrated: 1.084 vs 0.870
 - Overall actual/est P50 / P80: 0.63 / 1.09
 
 ## Per-class guarded multipliers (Lane 93)
@@ -13,7 +13,7 @@ Generated 2026-12-06 19:59 UTC; walk-forward, zero lookahead.
 | Class | N | Mult | Raw MAE | Cal MAE | Guarded | Reason |
 | --- | ---: | ---: | ---: | ---: | --- | --- |
 | L | 38 | 0.74 | 13.0 | 10.7 | no | trusted |
-| M | 211 | 0.60 | 23.1 | 18.1 | no | trusted |
+| M | 212 | 0.60 | 23.2 | 18.1 | no | trusted |
 | H | 7 | 1.00 | 28.0 | 28.0 | yes | only 7 samples (<15); needs more history before trusting a multiplier |
 | X | 11 | 1.00 | 79.1 | 79.1 | yes | only 11 samples (<15); needs more history before trusting a multiplier |
 
