@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes     #-}      -- for pprIfTc, etc.
 {-# LANGUAGE ConstraintKinds         #-}
+{-# LANGUAGE CPP                     #-}
 {-# LANGUAGE DataKinds               #-}
 {-# LANGUAGE DeriveDataTypeable      #-}
 {-# LANGUAGE EmptyDataDeriving       #-}
@@ -118,7 +119,14 @@ type IsSrcSpanAnn p a = ( Anno (IdGhcP p) ~ EpAnn a,
 instance UnXRec (GhcPass p) where
   unXRec = unLoc
 instance MapXRec (GhcPass p) where
+#if defined(__MHS__)
+  -- MicroHs cannot solve the Functor constraint through the
+  -- XRec (GhcPass p) type family, so map over the underlying
+  -- GenLocated directly; same meaning as fmap.
+  mapXRec f (L l x) = L l (f x)
+#else
   mapXRec = fmap
+#endif
 
 -- instance WrapXRec (GhcPass p) a where
 --   wrapXRec = noLocA
