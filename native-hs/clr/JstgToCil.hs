@@ -4289,7 +4289,7 @@ isStatefulPrimop name = name `elem`
   , "copyArray#", "copyMutableArray#", "copySmallArray#"
   , "copySmallMutableArray#", "indexArray#"
   , "raise#", "raiseIO#"
-  , "throwTo#", "yield#"
+  , "throwTo#", "killThread#", "yield#"
   , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
   , "makeStablePtr#", "deRefStablePtr#", "freeStablePtr#"
   , "stablePtrToInt#", "myThreadId#", "fork#", "forkOn#"
@@ -4644,6 +4644,11 @@ statefulCode primop vals = case (primop, vals) of
   ("raise#", [val]) -> raiseExn val
   ("raiseIO#", [val]) -> raiseExn val
   ("throwTo#", [_, val]) -> do
+    exn <- boxToObject val
+    Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
+  -- See Note [Concurrency Core Lowering]: the single delivery
+  -- primitive behind 'throwTo' and 'killThread'.
+  ("killThread#", [_, val]) -> do
     exn <- boxToObject val
     Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
   ("yield#", []) -> Right (PairIt, TVoid, [])
@@ -9270,6 +9275,18 @@ lowerError args = case reverse args of
 --   on this tier (@HsThread.Spawn@ verifies the child but never
 --   schedules it), and live programs whose children would run fail
 --   closed at the scheduler gate instead of pairing.
+-- * 'killThread#' (@ThreadId# -> a -> State# RealWorld -> State#
+--   RealWorld@) is the single delivery primitive behind both
+--   'throwTo' and 'killThread' (see 'GHC.Internal.Conc.Sync.throwTo',
+--   implemented directly over @killThread#@, which is what GHC's
+--   inliner exposes in Final STG). After state-token erasure the
+--   target thread id carries no schedulable content on this tier
+--   (children are verified, never scheduled, @INV-RTS-001@), so the
+--   arm drops the target exactly like 'throwTo#' and enqueues the
+--   boxed payload through 'MaskEnqueue'; delivery surfaces
+--   cooperatively at the next safe point (@MaskPop@, @catch#@ entry)
+--   instead of by preemption (@INV-RTS-002@). Any other arity
+--   refuses loudly through the stateful fallthrough.
 --
 -- | Lower @throwIO dictIP dictEx payload s@ (see Note [Concurrency
 -- Core Lowering]): mirror 'raiseIO#' over the payload.
