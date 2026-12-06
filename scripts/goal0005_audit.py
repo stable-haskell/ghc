@@ -96,11 +96,16 @@ def lazy_forms(prog, key: str) -> list[str]:
                 want = local_arity[fkey]
             elif prog.is_program(f) and fkey in prog.top and "bind" in prog.top[fkey][1]:
                 want = classify.arity(prog.top[fkey][1]["bind"]["rhs"])
-            elif fkey in prog.externals:
-                ext = prog.externals[fkey]
-                if ext["lf"] != "constructor":
-                    forms.append(f"{name}: reference to external {f.get('name')} with lf {ext['lf']}")
-                want = ext["arity"]
+            # Note [B3 single externals lookup]
+            # The old `fkey in prog.externals` + `prog.externals[fkey]`
+            # walked the dict twice per applied/external reference. One
+            # `.get` decides and binds together. Same branches, messages.
+            else:
+                ext = prog.externals.get(fkey)
+                if ext is not None:
+                    if ext["lf"] != "constructor":
+                        forms.append(f"{name}: reference to external {f.get('name')} with lf {ext['lf']}")
+                    want = ext["arity"]
             # Under-saturation is admitted (PAP); only oversaturation remains out of scope.
             if want is not None and n > want:
                 forms.append(f"{name}: {f.get('name')} applied to {n} arguments, arity {want}")
@@ -136,8 +141,11 @@ def lazy_forms(prog, key: str) -> list[str]:
         vkey = canonical(v)
         if constructor_arity(prog, vkey) > 0:
             forms.append(f"{name}: constructor {v.get('name')} with arity above 0 used as a value")
-        elif vkey in prog.externals and prog.externals[vkey]["lf"] != "constructor":
-            forms.append(f"{name}: reference to external {v.get('name')} with lf {prog.externals[vkey]['lf']}")
+            return
+        # See Note [B3 single externals lookup]: one `.get`, no `in` + `[]`.
+        ext = prog.externals.get(vkey)
+        if ext is not None and ext["lf"] != "constructor":
+            forms.append(f"{name}: reference to external {v.get('name')} with lf {ext['lf']}")
         # Function values and local functions used as values are Goal 0006.
 
     visit(rhs["body"])
@@ -164,15 +172,19 @@ def is_function(prog, ident: dict, _seen: set) -> bool:
 def audit(entry: str, docs_by_level: dict[str, list[dict]], manifests_by_level: dict[str, list[dict]]) -> list[str]:
     module, _, name = entry.rpartition(".")
     violations: list[str] = []
+    # Note [B3 single-pass refused map]
+    # The old nested loop appended one binding at a time; the comprehension
+    # below walks every manifest binding exactly once, in the same order, so
+    # later bindings still overwrite earlier ones. `canonical` is hoisted to
+    # a local to avoid a global lookup per binding.
+    canon = classify.canonical
     for level in classify.LEVELS:
         docs = docs_by_level[level]
         prog = classify.Program(docs, level, docs[0]["opt_flags"])
         walk = classify.Walk(prog)
         walk.run(prog.entry(module, name))
-        refused = {}
-        for m in manifests_by_level[level]:
-            for b in m["bindings"]:
-                refused[canonical(b["id"])] = b["kind"] == "refused"
+        refused = {canon(b["id"]): b["kind"] == "refused"
+                   for m in manifests_by_level[level] for b in m["bindings"]}
         for key in walk.reachable:
             forms = lazy_forms(prog, key)
             if forms and not refused.get(key, False):

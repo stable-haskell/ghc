@@ -237,6 +237,13 @@ class Program:
         self.top: dict[str, tuple[str, dict]] = {}      # key -> (module, BIND or string item)
         self.constructors: dict[str, dict] = {}
         self.externals: dict[str, dict] = {}
+        # Note [B3 entry index]
+        # `entry` used to re-parse every identity key (`json.loads` per key)
+        # on each call. The index below is built in one pass over `top` on
+        # first use and maps (module, name) to the first ord-less key, which
+        # is exactly what the old linear scan returned. Documents are frozen
+        # inputs within a run, so the lazily built index stays valid.
+        self._entry_index: dict[tuple[str, str | None], str] = {}
         for d in docs:
             if d.get("opt") != level:
                 raise Refused(f"{d['module']['name']}: opt is {d.get('opt')}, built at {level}")
@@ -260,11 +267,17 @@ class Program:
         return ident.get("unit") == self.unit and ident.get("module") in self.modules
 
     def entry(self, module: str, name: str) -> str:
-        for key, (mod, item) in self.top.items():
-            ident = json.loads(key)
-            if mod == module and ident.get("name") == name and "ord" not in ident:
-                return key
-        raise Refused(f"no binding {module}.{name}")
+        # See Note [B3 entry index]: one single-pass build, then O(1) lookups.
+        index = self._entry_index
+        if not index and self.top:
+            for key, (mod, item) in self.top.items():
+                ident = json.loads(key)
+                if "ord" not in ident:
+                    index.setdefault((mod, ident.get("name")), key)
+        try:
+            return index[(module, name)]
+        except KeyError:
+            raise Refused(f"no binding {module}.{name}") from None
 
 
 # --- traversal ---------------------------------------------------------------
@@ -346,9 +359,18 @@ class Walk:
                 for a in rhs["args"]:
                     if "var" in a:
                         refs.append(a["var"])
+            # Note [B3 canonical once per ref]
+            # The old form serialized each referenced identity twice on a
+            # hit (`canonical(r)` in the membership test and again for the
+            # append). One serialization per ref, same order and members.
+            top = self.p.top
+            is_program = self.p.is_program
             for r in refs:
-                if self.p.is_program(r) and canonical(r) in self.p.top:
-                    work.append(canonical(r))
+                if not is_program(r):
+                    continue
+                key = canonical(r)
+                if key in top:
+                    work.append(key)
 
     def expr(self, e: dict, tail: bool, self_key: str, module: str, refs: list, defs: dict) -> None:
         kind = e["e"]
@@ -356,9 +378,14 @@ class Walk:
             f = e["fun"]
             for a in e["args"]:
                 self.arg(a, refs)
-            if self.p.is_program(f) and canonical(f) in self.p.top:
+            # See Note [B3 canonical once per ref]: serialize at most once,
+            # and only for program idents, as the old short-circuit did.
+            if not self.p.is_program(f):
+                return
+            fkey = canonical(f)
+            if fkey in self.p.top:
                 refs.append(f)
-                callee = self.p.top[canonical(f)][1]
+                callee = self.p.top[fkey][1]
                 if "bind" in callee and arity(callee["bind"]["rhs"]) == len(e["args"]) and e["args"]:
                     if canonical(f) == self_key:
                         if tail:
@@ -373,12 +400,14 @@ class Walk:
             pass
         elif kind == "con":
             con = e["con"]
-            desc = self.p.constructors.get(canonical(con), {})
+            # See Note [B3 canonical once per ref].
+            ckey = canonical(con)
+            desc = self.p.constructors.get(ckey, {})
             if desc.get("unboxed") == "tuple":
                 if tail:
                     self.multi_returns += 1
             else:
-                self.cons_built[self.owner(con, module)].add(canonical(con))
+                self.cons_built[self.owner(con, module)].add(ckey)
             for a in e["args"]:
                 self.arg(a, refs)
         elif kind == "op":
@@ -415,8 +444,10 @@ class Walk:
                 else:
                     self.data_alts += 1
                     con = alt["con"]["con"]
-                    if self.p.constructors.get(canonical(con), {}).get("unboxed") != "tuple":
-                        self.cons_matched[self.owner(con, module)].add(canonical(con))
+                    # See Note [B3 canonical once per ref].
+                    akey = canonical(con)
+                    if self.p.constructors.get(akey, {}).get("unboxed") != "tuple":
+                        self.cons_matched[self.owner(con, module)].add(akey)
                 for b in alt["binders"]:
                     self.reps.update(b["reps"])
                 self.expr(alt["rhs"], tail, self_key, module, refs, defs)
@@ -507,23 +538,41 @@ class Walk:
                 visit(e["body"])
 
         visit(body)
+        # Note [B3 single-pass LKF fixpoint]
+        # Dropping a candidate from `chosen` is monotone: a key stays valid
+        # only while its owners stay chosen, so dropping a key can only
+        # invalidate the free variables named in the dropped key's own free
+        # list, and never validates a previously-invalid key (`app` arities,
+        # join owners and self references do not move). The greatest fixpoint
+        # is therefore independent of removal order, so a worklist that
+        # re-tests only the dropped key's free variables reaches exactly the
+        # set the old repeated full sorted scans reached, with O(uses)
+        # re-tests instead of O(passes * candidates).
+        n_args = {key: len(rhs["args"]) for key, rhs in candidates.items()}
+        free_of: dict[str, set[str]] = {key: set() for key in candidates}
+        for key, rhs in candidates.items():
+            for fv in rhs["free"]:
+                fkey = canonical(fv)
+                if fkey in free_of:
+                    free_of[key].add(fkey)
         chosen = set(candidates)
-        changed = True
-        while changed:
-            changed = False
-            for key in sorted(chosen):
-                n = len(candidates[key]["args"])
-                ok = True
-                for kind, detail in uses.get(key, []):
-                    if kind == "app" and detail == n:
-                        continue
-                    if kind == "free" and (detail in joins or detail in chosen or detail == key):
-                        continue
-                    ok = False
-                    break
-                if not ok:
-                    chosen.discard(key)
-                    changed = True
+        work = sorted(chosen)
+        while work:
+            key = work.pop()
+            if key not in chosen:
+                continue
+            n = n_args[key]
+            ok = True
+            for kind, detail in uses.get(key, ()):
+                if kind == "app" and detail == n:
+                    continue
+                if kind == "free" and (detail in joins or detail in chosen or detail == key):
+                    continue
+                ok = False
+                break
+            if not ok:
+                chosen.discard(key)
+                work.extend(sorted(free_of[key]))
         self.lkf.update(chosen)
         for g in groups:
             self.largest_local_group = max(self.largest_local_group, len([k for k in g if k in chosen]))

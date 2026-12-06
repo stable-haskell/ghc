@@ -36,9 +36,19 @@ LEVELS = ("-O0", "-O1")
 TIMEOUT = 600
 
 
+# Note [B3 oracle bind-once]
+# `native_output` calls `oracle_ghc` once per program per level, and the old
+# form re-read and re-parsed `manifest.json` every time. The manifest is a
+# frozen input within a run, so the resolved path is bound once.
+_ORACLE_GHC: Path | None = None
+
+
 def oracle_ghc() -> Path:
-    path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
-    return Path(path) / "bin" / "ghc"
+    global _ORACLE_GHC
+    if _ORACLE_GHC is None:
+        path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
+        _ORACLE_GHC = Path(path) / "bin" / "ghc"
+    return _ORACLE_GHC
 
 
 def native_output(program: Path, level: str) -> bytes:

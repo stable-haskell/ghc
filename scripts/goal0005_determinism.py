@@ -65,9 +65,25 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Note [B3 corpus metadata caches]
+# `category`/`modules` are asked about the same programs over and over:
+# `category_firsts` used to re-read every CATEGORY file once per category
+# (O(categories * programs) reads), and `build` re-globbed its program on
+# every one of its 20 builds. The corpus is a frozen input within a run, so
+# memoizing both answers is a pure win; copies are handed out so no caller
+# can alias and mutate a cached list.
+_CATEGORY_CACHE: dict[str, str] = {}
+_MODULES_CACHE: dict[str, list[Path]] = {}
+
+
 def category(program: Path) -> str:
-    f = program / "CATEGORY"
-    return f.read_text(encoding="utf-8").strip() if f.is_file() else ""
+    key = str(program)
+    hit = _CATEGORY_CACHE.get(key)
+    if hit is None:
+        f = program / "CATEGORY"
+        hit = f.read_text(encoding="utf-8").strip() if f.is_file() else ""
+        _CATEGORY_CACHE[key] = hit
+    return hit
 
 
 def corpus(root: Path) -> list[Path]:
@@ -76,7 +92,12 @@ def corpus(root: Path) -> list[Path]:
 
 
 def modules(program: Path) -> list[Path]:
-    return sorted(p for p in program.glob("*.hs") if p.name != "Main.hs")
+    key = str(program)
+    hit = _MODULES_CACHE.get(key)
+    if hit is None:
+        hit = sorted(p for p in program.glob("*.hs") if p.name != "Main.hs")
+        _MODULES_CACHE[key] = hit
+    return list(hit)
 
 
 def record(out: Path, status: int) -> dict[str, str]:
@@ -107,7 +128,19 @@ def compare(reference: dict[str, dict[str, str]], other: dict[str, dict[str, str
 
 
 def category_firsts(programs: list[Path]) -> list[Path]:
-    return [next(p for p in programs if category(p) == c) for c in CATEGORIES if any(category(p) == c for p in programs)]
+    # See Note [B3 corpus metadata caches]: one CATEGORY read per program
+    # up front (served by the cache however often this is called), then a
+    # single in-memory scan per category. The old nested form re-read every
+    # CATEGORY file from disk once per category, and scanned twice per
+    # category (`any` plus `next`). Same members in CATEGORIES order.
+    cats = [(p, category(p)) for p in programs]
+    out = []
+    for c in CATEGORIES:
+        for p, cat in cats:
+            if cat == c:
+                out.append(p)
+                break
+    return out
 
 
 def multi_module(programs: list[Path], n: int = 3) -> list[Path]:
@@ -240,6 +273,11 @@ def subset(evidence: Path, builds: int) -> int:
         chosen.setdefault(r2.name, []).append("first R2")
         for p in multi_module(programs):
             chosen.setdefault(p.name, []).append("multi-module")
+        # Note [B3 shared variation table]
+        # `variation(b)` is pure in `b`; the old code recomputed it three
+        # times per build (build call, diff label, records file). One table
+        # serves all three uses with identical dicts.
+        variations = [variation(b) for b in range(builds)]
         results, diffs = {}, {}
         for name in sorted(chosen):
             program = ROOT / "oracle" / "0005" / "corpus" / name
@@ -248,15 +286,15 @@ def subset(evidence: Path, builds: int) -> int:
                 runs = []
                 for b in range(builds):
                     out = work / "out" / f"{key}-{b}"
-                    runs.append(record(out, build(ROOT, program, level, out, variation(b))))
+                    runs.append(record(out, build(ROOT, program, level, out, variations[b])))
                     shutil.rmtree(out, ignore_errors=True)
                 results[key] = runs
                 for b in range(1, builds):
                     d = compare({key: runs[0]}, {key: runs[b]})
                     if d:
-                        diffs[f"{key} build {b} {json.dumps(variation(b), sort_keys=True)}"] = d
+                        diffs[f"{key} build {b} {json.dumps(variations[b], sort_keys=True)}"] = d
         write(evidence / "subset-records.json", {"chosen": chosen, "builds": builds,
-                                                 "variations": [variation(b) for b in range(builds)], "records": results})
+                                                 "variations": variations, "records": results})
         write(evidence / "subset-result.json", {"chosen": chosen, "builds_per_level": builds, "differences": diffs})
     for name, d in diffs.items():
         print(f"{name}: {d}")

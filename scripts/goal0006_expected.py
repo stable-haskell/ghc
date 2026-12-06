@@ -38,9 +38,19 @@ PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
 INT64 = (-(2 ** 63), 2 ** 63 - 1)
 
 
+# Note [B3 oracle bind-once]
+# `native_run` calls `oracle_ghc` once per program per level, and the old
+# form re-read and re-parsed `manifest.json` every time. The manifest is a
+# frozen input within a run, so the resolved path is bound once.
+_ORACLE_GHC: Path | None = None
+
+
 def oracle_ghc() -> Path:
-    path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
-    return Path(path) / "bin" / "ghc"
+    global _ORACLE_GHC
+    if _ORACLE_GHC is None:
+        path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
+        _ORACLE_GHC = Path(path) / "bin" / "ghc"
+    return _ORACLE_GHC
 
 
 def category(p: Path) -> str:
@@ -56,13 +66,20 @@ def positive_programs() -> list[Path]:
 
 
 def admission_errors(program: Path) -> list[str]:
+    # Note [B3 precompiled admission scan]
+    # ARGS_RE/PRAGMA_RE are compiled once at module level and never inside
+    # the per-file loop; binding the matchers to locals skips a global
+    # lookup per source file. One pass over the sources, errors appended in
+    # sorted filename order, exactly as before.
+    fullmatch = ARGS_RE.fullmatch
+    pragma_search = PRAGMA_RE.search
     errors = []
     args_file = program / "ARGS"
     text = args_file.read_text(encoding="utf-8").strip() if args_file.is_file() else ""
-    if not ARGS_RE.fullmatch(text) or not INT64[0] <= int(text) <= INT64[1]:
+    if not fullmatch(text) or not INT64[0] <= int(text) <= INT64[1]:
         errors.append(f"{program.name}: ARGS {text!r} is not a signed 64-bit decimal integer")
     for src in sorted(program.glob("*.hs")):
-        if src.name != "Main.hs" and PRAGMA_RE.search(src.read_text(encoding="utf-8", errors="replace")):
+        if src.name != "Main.hs" and pragma_search(src.read_text(encoding="utf-8", errors="replace")):
             errors.append(f"{program.name}: {src.name} carries an OPTIONS pragma")
     return errors
 
@@ -109,7 +126,9 @@ def main() -> int:
         print(f"{n} is not a positive program in {CORPUS.relative_to(ROOT)}", file=sys.stderr)
     if unknown:
         return 1
-    errors = [e for p in programs for e in admission_errors(p)]
+    # See Note [B3 precompiled admission scan]: one pass, locally bound.
+    check = admission_errors
+    errors = [e for p in programs for e in check(p)]
     for e in errors:
         print(e, file=sys.stderr)
     if errors:

@@ -43,15 +43,20 @@ def is_known_invalid_json_fixture(root: Path, path: Path) -> bool:
     corrupt-marker basename. Anything else -- including corrupt files
     outside fixture dirs -- returns False and still fails closed.
     """
+    # Note [B3 cheap basename test first]
+    # The old form scanned the directory chain before looking at the
+    # basename. Basename matching is cheaper and rejects the common case
+    # (an ordinary JSON file) without walking `parts`; the conjunction is
+    # commutative so the verdict is unchanged. Markers are bound to a
+    # local to skip a global lookup per file.
     parts = path.relative_to(root).parts
-    if not any(part == "fixtures" or part == "fixtures-boot"
-               for part in parts[:-1]):
-        return False
     name = parts[-1]
-    return (
-        any(marker in name for marker in KNOWN_INVALID_JSON_BASENAME_MARKERS)
-        or name.endswith("-raw.json")
-    )
+    markers = KNOWN_INVALID_JSON_BASENAME_MARKERS
+    if not (name.endswith("-raw.json")
+            or any(marker in name for marker in markers)):
+        return False
+    return any(part == "fixtures" or part == "fixtures-boot"
+               for part in parts[:-1])
 
 
 def loads_json_relaxed(text: str):

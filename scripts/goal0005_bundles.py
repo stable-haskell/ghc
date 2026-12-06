@@ -41,13 +41,19 @@ def main() -> int:
     if bundles.exists() and any(bundles.iterdir()):
         print(f"goal0005_bundles: {bundles} exists and is not empty", file=sys.stderr)
         return 2
+    # Note [B3 shared bundle argv prefix]
+    # The driver invocation below used to rebuild the whole argv list,
+    # including `sys.executable` and `str(DRIVER)`, per program per level.
+    # The frozen prefix is built once and spliced in; every argv byte the
+    # driver receives is unchanged.
+    prefix = [sys.executable, str(DRIVER), "bundle", "--bundle"]
     failed = []
     for program in positives():
         mods = [str(p) for p in sorted(program.glob("*.hs")) if p.name != "Main.hs"]
         arg = (program / "ARGS").read_text(encoding="utf-8").strip()
         for level in LEVELS:
             target = bundles / f"{program.name}{level}"
-            b = procgroup.run([sys.executable, str(DRIVER), "bundle", "--bundle", str(target), "--entry",
+            b = procgroup.run([*prefix, str(target), "--entry",
                                f"{program.name}.entry", level, f"--args={arg}", "--expected",
                                str(EXPECTED / f"{program.name}{level}.out"), *mods], timeout=TIMEOUT)
             if b.returncode == 0:

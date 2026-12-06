@@ -61,8 +61,21 @@ def java() -> str:
     return str(Path(home) / "bin" / "java") if home else "java"
 
 
+# Note [B3 case modules cache]
+# `prepare` and `clean_build` each globbed the case directory; a mutated
+# case therefore walked the same directory twice per level. Cases are frozen
+# inputs within a run, so the first sorted listing is memoized and copies
+# are handed out (no caller may alias and mutate the cached list).
+_MODULES_CACHE: dict[str, list[str]] = {}
+
+
 def modules(case: Path) -> list[str]:
-    return sorted(str(p) for p in case.glob("*.hs") if p.name != "Main.hs")
+    key = str(case)
+    hit = _MODULES_CACHE.get(key)
+    if hit is None:
+        hit = sorted(str(p) for p in case.glob("*.hs") if p.name != "Main.hs")
+        _MODULES_CACHE[key] = hit
+    return list(hit)
 
 
 def clean_build(case: Path, level: str, out: Path) -> Path:

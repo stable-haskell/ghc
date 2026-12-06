@@ -341,11 +341,20 @@ def _without_fenced_code(text: str) -> str:
     return "".join(out)
 
 
+# Note [B3 shared link-target resolution]
+# Many links in one file share the same parent directory, and the same
+# `target` often recurs across files. `(parent / target).resolve()` is pure
+# within a run (the tree is not mutated while validating), so resolved
+# targets are memoized by (parent, target) instead of being recomputed per
+# link. The verdict for each link is unchanged.
+_resolved_cache: dict[tuple[str, str], Path] = {}
+
 _t = time.perf_counter()
 _n_md = 0
 _n_links = 0
 _t_md_read = 0.0
 _t_link_resolve = 0.0
+_resolve_cached = _resolved_cache.get
 for path in iter_repo_files():
     if path.suffix != ".md":
         continue
@@ -365,7 +374,12 @@ for path in iter_repo_files():
         if _TIMING:
             _n_links += 1
             _t_res = time.perf_counter()
-        resolved = (path.parent / target).resolve()
+        # See Note [B3 shared link-target resolution].
+        cache_key = (str(path.parent), target)
+        resolved = _resolve_cached(cache_key)
+        if resolved is None:
+            resolved = (path.parent / target).resolve()
+            _resolved_cache[cache_key] = resolved
         try:
             resolved.relative_to(ROOT.resolve())
         except ValueError:
@@ -452,16 +466,22 @@ if manifest_path.exists():
     _phase("manifest-load")
     actual_paths = iter_handoff_paths()
     _phase("git-ls-files")
+    # Note [B3 manifest loop locals]
+    # One attribute lookup per file instead of per check: `entries.get` and
+    # `errors.append` are bound once for the whole per-file pass. The checks
+    # and messages are unchanged.
+    entries_get = entries.get
+    append_error = errors.append
     for rel in actual_paths:
         path = ROOT / rel
-        e = entries.get(rel)
+        e = entries_get(rel)
         if e is None:
-            errors.append(f"manifest missing file {rel}")
+            append_error(f"manifest missing file {rel}")
         else:
             if e.get("bytes") != path.stat().st_size:
-                errors.append(f"manifest size mismatch {rel}")
+                append_error(f"manifest size mismatch {rel}")
             if e.get("sha256") != sha256(path):
-                errors.append(f"manifest hash mismatch {rel}")
+                append_error(f"manifest hash mismatch {rel}")
     _phase("per-file-stat-and-sha256")
     extra = sorted(set(entries) - set(actual_paths))
     for rel in extra:
