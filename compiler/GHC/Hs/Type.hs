@@ -1558,12 +1558,18 @@ ppr_mono_ty (XHsType t) = case ghcPass @p of
   GhcRn -> ppr (unsafeCoerce t :: HsCoreTy)
 
 --------------------------
-ppr_fun_ty :: (OutputableBndrId p)
+ppr_fun_ty :: forall p. (OutputableBndrId p)
            => HsMultAnn (GhcPass p) -> LHsType (GhcPass p) -> LHsType (GhcPass p) -> SDoc
 ppr_fun_ty mult ty1 ty2
   = let p1 = ppr_mono_lty ty1
         p2 = ppr_mono_lty ty2
-        arr = pprHsArrow mult
+        -- The multiplicity is a NoGhcTc type. MicroHs drops
+        -- IsPass (NoGhcTcPass p) from OutputableBndrId, so print the
+        -- arrow at each concrete pass. Same document as pprHsArrow mult.
+        arr = case ghcPass @p of
+          GhcPs -> pprHsArrow mult
+          GhcRn -> pprHsArrow mult
+          GhcTc -> pprHsArrow mult
     in
     sep [p1, arr <+> p2]
 
