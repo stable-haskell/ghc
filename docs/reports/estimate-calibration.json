@@ -3437,6 +3437,48 @@
       "started_at": "2026-12-06T01:22:49+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 2.1,
+      "completed_at": "2026-12-06T10:09:01+00:00",
+      "delta_min": -42.9,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1451 (d5-p0-pixel-rts-triads)",
+      "ratio": 0.0466,
+      "resource_class": "M",
+      "slice_id": "job-1451",
+      "started_at": "2026-12-06T10:06:55+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 2.28,
+      "completed_at": "2026-12-06T12:41:13+00:00",
+      "delta_min": -42.72,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1456 (d5-p0-rts-litmus-triads)",
+      "ratio": 0.0506,
+      "resource_class": "M",
+      "slice_id": "job-1456",
+      "started_at": "2026-12-06T12:38:56+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 1.32,
+      "completed_at": "2026-12-06T13:09:09+00:00",
+      "delta_min": -43.68,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1459 (d5-p0-rts-conc-and-triads-v2)",
+      "ratio": 0.0293,
+      "resource_class": "M",
+      "slice_id": "job-1459",
+      "started_at": "2026-12-06T13:07:50+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"
