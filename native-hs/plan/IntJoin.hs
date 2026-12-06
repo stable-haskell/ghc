@@ -15,10 +15,19 @@ import PlanLower (emitAdmission)
 import PlanModel
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 -- 'AstIdent' is 'Eq'-only upstream, so the duplicate probe keys the
 -- 'Set' on the injective 'show' rendering (same verdicts as @nub@).
+-- Single strict pass fusing the old @map show@ + @Set.fromList@ +
+-- @length@ traversals, refusing on the first duplicate key.
 hasNoDupsOnShow :: Show a => [a] -> Bool
-hasNoDupsOnShow xs = Set.size (Set.fromList (map show xs)) == length xs
+hasNoDupsOnShow = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | key `Set.member` seen = False
+      | otherwise = let seen' = Set.insert key seen in seen' `seq` go seen' xs
+      where key = show x
 
 isReentrantCcs :: String -> Bool
 isReentrantCcs "current" = True
@@ -88,11 +97,24 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalMethod :: String -> Bool
-canonicalMethod ('b' : digits) = not (null digits)
-  && length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
-  && (digits == "0" || take 1 digits /= "0")
-  && (length digits < 10 || digits <= "2147483647")
+canonicalMethod ('b' : digits) = case digits of
+  "0" -> True
+  (first : _) -> first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  [] -> False
+  where
+    -- Single strict pass fusing the old bounded @length . take 11@ +
+    -- @all@ + @length@ traversals: counts ASCII digits, saturating
+    -- above 10, so longer or non-digit tails refuse in one pass.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | c < '0' || c > '9' = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalMethod _ = False
 
 localBinder :: String -> AstBinder -> Either String AstIdent

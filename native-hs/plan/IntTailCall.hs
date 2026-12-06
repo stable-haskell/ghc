@@ -49,11 +49,25 @@ localInt binder = do
     (Left "local binder must be exactly unexported-field-absent [int]")
   Right (binderIdent binder)
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old bounded @length . take 11@ +
+-- @all@ + @length@ bank-label checks: counts ASCII digits,
+-- saturating above 10, keeping the @"0"@, leading-zero and
+-- @"2147483647"@ verdicts byte-identical.
 bankLabel :: String -> Bool
-bankLabel ('b' : digits@(first : _)) =
-  length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
-    && (digits == "0" || first /= '0')
-    && (length digits < 10 || digits <= "2147483647")
+bankLabel ('b' : digits) = case digits of
+  "0" -> True
+  (first : _) -> first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  [] -> False
+  where
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | c < '0' || c > '9' = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 bankLabel _ = False
 
 -- Bounded whole-top selection, including strings and all potential duplicate

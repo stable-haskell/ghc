@@ -83,11 +83,24 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalMethod :: String -> Bool
-canonicalMethod ('b' : digits) = not (null digits)
-  && length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
-  && (digits == "0" || take 1 digits /= "0")
-  && (length digits < 10 || digits <= "2147483647")
+canonicalMethod ('b' : digits) = case digits of
+  "0" -> True
+  (first : _) -> first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  [] -> False
+  where
+    -- Single strict pass fusing the old bounded @length . take 11@ +
+    -- @all@ + @length@ traversals: counts ASCII digits, saturating
+    -- above 10, so longer or non-digit tails refuse in one pass.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | c < '0' || c > '9' = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalMethod _ = False
 
 localBinder :: AstBinder -> Either String AstIdent
@@ -97,12 +110,25 @@ localBinder binder = do
     (Left "local binder needs exactly [int] reps and no exported field")
   Right (binderIdent binder)
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old @not . null@ + bounded-length +
+-- @all@ literal-text gate: 1 to 20 ASCII digits with at most one
+-- leading sign, refusing early past 20 characters.
+int64LiteralBounds :: String -> Bool
+int64LiteralBounds = go (0 :: Int)
+  where
+    go n [] = n >= 1 && n <= 20
+    go n (c : rest)
+      | n >= 20 = False
+      | c == '-' || (c >= '0' && c <= '9') =
+          let n' = n + 1 in n' `seq` go n' rest
+      | otherwise = False
+
 -- Bound BEFORE numeric parsing; reject Unicode digits, -0, leading zeroes,
 -- host-sized overflow, and every other literal kind.
 intLiteral :: AstLiteral -> Either String Integer
 intLiteral (NumberLiteral "int" text) = do
-  unless (not (null text) && length (take 21 text) <= 20
-      && all (\c -> c == '-' || c >= '0' && c <= '9') text)
+  unless (int64LiteralBounds text)
     (Left "literal exceeds canonical signed-64 text bounds")
   checkCanonicalInt64 text
 intLiteral _ = Left "literal must be canonical int"

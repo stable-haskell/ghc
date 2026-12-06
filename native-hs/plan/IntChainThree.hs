@@ -34,8 +34,14 @@ import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 hasNoDupsOn :: Ord a => [a] -> Bool
-hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+hasNoDupsOn = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | x `Set.member` seen = False
+      | otherwise = let seen' = Set.insert x seen in seen' `seq` go seen' xs
 
 namesMatchSet :: [String] -> [String] -> Bool
 namesMatchSet want have =
@@ -104,12 +110,38 @@ intRep name fields = do
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalOrd :: String -> Bool
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : _) =
+  first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  where
+    -- Single strict pass fusing the old @length@ + @all@ + @length@
+    -- traversals: counts ASCII digits, saturating above 10, so any
+    -- longer or non-digit tail refuses without further passes.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | not (asciiDigit c) = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalOrd [] = False
+
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old @length digits <= 20@ + @all@
+-- sign/digit probe: counts valid characters, refusing early past 20
+-- characters or on the first invalid character. Verdicts match the
+-- old pair on every input, including empty and adversarial long texts.
+int64TextBounds :: String -> Bool
+int64TextBounds = go (0 :: Int)
+  where
+    go n [] = n <= 20
+    go n (c : rest)
+      | n >= 20 = False
+      | c == '-' || asciiDigit c = let n' = n + 1 in n' `seq` go n' rest
+      | otherwise = False
 
 -- Close the shallow Gate reader before full six-field Eq (ns=v has no parent).
 valueIdent :: String -> JVal -> Either String Ident
@@ -155,7 +187,7 @@ operand environment value = do
       literalFields <- object "operand.lit" literal
       exactKeys "operand.lit" ["l", "type", "value"] literalFields
       digits <- text "value" literalFields
-      unless (length digits <= 20 && all (\c -> asciiDigit c || c == '-') digits)
+      unless (int64TextBounds digits)
         (Left "operand.lit.value exceeds canonical int64 text bounds")
       number <- Literal.checkLitInt64 value
       Right [OLdcLong number]

@@ -56,6 +56,40 @@ boundedNonempty value = within 1048576 value
     within _ [] = True
     within n (_ : rest) = n > 0 && within (n - 1) rest
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old bounded @length . take 11@ +
+-- @all@ + @length@ method-label checks: counts ASCII digits,
+-- saturating above 10, keeping the @"0"@, leading-zero and
+-- @"2147483647"@ verdicts byte-identical.
+canonicalLabel :: String -> Bool
+canonicalLabel "0" = True
+canonicalLabel digits@(first : _) =
+  first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  where
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | c < '0' || c > '9' = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
+canonicalLabel [] = False
+
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old @not . null@ + bounded-length +
+-- @all@ literal-text gate: 1 to 20 ASCII digits with at most one
+-- leading sign, refusing early past 20 characters.
+int64LiteralBounds :: String -> Bool
+int64LiteralBounds = go (0 :: Int)
+  where
+    go n [] = n >= 1 && n <= 20
+    go n (c : rest)
+      | n >= 20 = False
+      | c == '-' || (c >= '0' && c <= '9') =
+          let n' = n + 1 in n' `seq` go n' rest
+      | otherwise = False
+
 ordinal :: Maybe Integer -> Bool
 ordinal Nothing = True
 ordinal (Just n) = n >= 0 && n <= 2147483647
@@ -136,8 +170,7 @@ operand formals (AstVar ident) = do
 operand _ (AstLitArg (NumberLiteral "int" text)) = do
   -- Bound before the existing numeric checker; do not admit Unicode digits,
   -- host floats, -0, noncanonical decimal or values outside signed 64 bits.
-  unless (not (null text) && length (take 21 text) <= 20
-      && all (\c -> c == '-' || c >= '0' && c <= '9') text)
+  unless (int64LiteralBounds text)
     (Left "literal exceeds canonical Int64 text bounds")
   number <- checkCanonicalInt64 text
   Right [OLdcLong number]
@@ -210,10 +243,7 @@ projectIntBitCaseTreePlan wanted method docHash sourceHash doc = do
       && boundedNonempty (astModule doc)) (Left "typed document header is not current complete 2.2")
   unless (msBankX method == 0 && msBankY method == 1) (Left "argument banks must be exactly (0,1)")
   case msName method of
-    'b' : digits | not (null digits) && length (take 11 digits) <= 10
-      && all (\c -> c >= '0' && c <= '9') digits
-      && (digits == "0" || take 1 digits /= "0")
-      && (length digits < 10 || digits <= "2147483647") -> Right ()
+    'b' : digits | canonicalLabel digits -> Right ()
     _ -> Left "method name must be canonical b<label>"
   (top, rhs) <- selectWorker wanted doc
   valueIdent True (binderIdent top)

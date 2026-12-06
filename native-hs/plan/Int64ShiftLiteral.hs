@@ -38,8 +38,14 @@ import PlanModel
 import T1Encoder (selectTopWorker)
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 hasNoDupsOn :: Ord a => [a] -> Bool
-hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+hasNoDupsOn = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | x `Set.member` seen = False
+      | otherwise = let seen' = Set.insert x seen in seen' `seq` go seen' xs
 
 namesMatchSet :: [String] -> [String] -> Bool
 namesMatchSet want have =
@@ -86,11 +92,23 @@ int64Rep name fields = do
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalOrd :: String -> Bool
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : _) =
+  first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  where
+    -- Single strict pass fusing the old @length@ + @all@ + @length@
+    -- traversals: counts ASCII digits, saturating above 10, so any
+    -- longer or non-digit tail refuses without further passes.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | not (asciiDigit c) = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalOrd [] = False
 
 -- Gate.readIdent carries all six fields, but deliberately accepts shallow
@@ -149,15 +167,20 @@ shiftCount value = do
   rep <- text "type" literal
   unless (tag == "number" && rep == "int") (Left "shift count is not number/int")
   digits <- text "value" literal
-  unless (length digits <= 2 && canonical digits)
+  unless (canonical digits)
     (Left "shift count is not canonical bounded ASCII decimal")
   let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 63) (Left "shift count is outside0..63")
   Right number
   where
+    -- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+    -- Single pattern pass fusing the old @length <= 2@ + @all@
+    -- traversals: at most two ASCII digits, no leading zero.
     canonical "0" = True
-    canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
-    canonical [] = False
+    canonical [first] = first >= '1' && first <= '9'
+    canonical [first, second] =
+      first >= '1' && first <= '9' && asciiDigit second
+    canonical _ = False
 
 -- | Pure source admission and explicit v1.2 physical emission. MethodRef
 -- carries no bank mapping; the sole argument and result both occupy w[0].

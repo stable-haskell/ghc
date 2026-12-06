@@ -32,8 +32,14 @@ import PlanModel
 import T1Encoder (selectTopWorker)
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 hasNoDupsOn :: Ord a => [a] -> Bool
-hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+hasNoDupsOn = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | x `Set.member` seen = False
+      | otherwise = let seen' = Set.insert x seen in seen' `seq` go seen' xs
 
 namesMatchSet :: [String] -> [String] -> Bool
 namesMatchSet want have =
@@ -80,11 +86,23 @@ intRep name fields = do
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalOrd :: String -> Bool
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : _) =
+  first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  where
+    -- Single strict pass fusing the old @length@ + @all@ + @length@
+    -- traversals: counts ASCII digits, saturating above 10, so any
+    -- longer or non-digit tail refuses without further passes.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | not (asciiDigit c) = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalOrd [] = False
 
 -- Gate.readIdent carries all six fields, but deliberately accepts shallow
@@ -132,7 +150,7 @@ intLiteral value = do
   rep <- text "type" fields
   unless (tag == "number" && rep == "int") (Left "literal is not number/int")
   digits <- text "value" fields
-  unless (length digits <= 20) (Left "int literal text exceeds 20 characters")
+  unless (length (take 21 digits) <= 20) (Left "int literal text exceeds 20 characters")
   let (negative, magnitude) = case digits of
         '-' : rest -> (True, rest)
         _ -> (False, digits)

@@ -27,8 +27,14 @@ import PlanModel (MethodRef (..), WorkerIdent (..))
 import T1Encoder (selectTopWorker)
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 hasNoDupsOn :: Ord a => [a] -> Bool
-hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+hasNoDupsOn = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | x `Set.member` seen = False
+      | otherwise = let seen' = Set.insert x seen in seen' `seq` go seen' xs
 
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
 type SatEnv = Map.Map String Arith

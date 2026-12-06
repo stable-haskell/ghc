@@ -38,9 +38,48 @@ import PlanLower (emitAdmission)
 import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
+-- Note [B3 Native Plan Int64 Perf]
+-- Batch B3 (Int64 lane): fuse the remaining repeated linear scans in
+-- the Int/Int64 plan lanes into single strict passes, with
+-- byte-identical accept/refuse verdicts and error strings:
+--
+-- * 'canonicalOrd' fuses the old @length@ + @all@ + @length@
+--   traversals into one strict saturating count ('countDigits');
+--   the @"2147483647"@ lexicographic cap runs only for
+--   exact-length-10 all-digit inputs, exactly as before.
+-- * 'int64TextBounds' fuses the old @length digits <= 20@ + @all@
+--   sign/digit probe into one strict pass refusing early past 20
+--   characters or on the first invalid character.
+-- * 'canonicalMethod' \/ 'bankLabel' \/ 'canonicalLabel' fuse the old
+--   bounded @length . take 11@ + @all@ + @length@ label checks into
+--   one strict pass with the same @"0"@, leading-zero and
+--   @"2147483647"@ verdicts.
+-- * 'int64LiteralBounds' fuses the old @not . null@ + bounded-length
+--   + @all@ literal-text gate into one strict pass.
+-- * Shift-count 'canonical' becomes a single pattern pass over at
+--   most two ASCII digits (no @length@\/@all@ traversals).
+-- * 'hasNoDupsOn' \/ 'hasNoDupsOnShow' move from the two-pass
+--   @Set.size . Set.fromList@ vs @length@ comparison to a single
+--   strict early-exit 'Set' probe (refuses on the first duplicate).
+-- * Coarse pre-parse bounds keep the bounded @length (take (k+1))@
+--   shape, which is verdict-identical to @length <= k@ while never
+--   traversing adversarial long inputs twice.
+-- The new loops are total on finite inputs. The saturating counters
+-- additionally terminate (refuse) on infinite inputs where the old
+-- @length@-based checks diverged; no JSON text can carry such input,
+-- so every observable verdict is unchanged.
+-- Companion files cite this note as
+-- (See Note [B3 Native Plan Int64 Perf]).
+--
 -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 hasNoDupsOn :: Ord a => [a] -> Bool
-hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+hasNoDupsOn = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs)
+      | x `Set.member` seen = False
+      | otherwise = let seen' = Set.insert x seen in seen' `seq` go seen' xs
 
 namesMatchSet :: [String] -> [String] -> Bool
 namesMatchSet want have =
@@ -92,12 +131,38 @@ int64Rep name fields = do
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalOrd :: String -> Bool
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : _) =
+  first >= '1' && first <= '9' && withinBounds (countDigits 0 digits)
+  where
+    -- Single strict pass fusing the old @length@ + @all@ + @length@
+    -- traversals: counts ASCII digits, saturating above 10, so any
+    -- longer or non-digit tail refuses without further passes.
+    countDigits :: Int -> String -> Int
+    countDigits n [] = n
+    countDigits n (c : rest)
+      | n > 10 = n
+      | not (asciiDigit c) = 11
+      | otherwise = let n' = n + 1 in n' `seq` countDigits n' rest
+    withinBounds :: Int -> Bool
+    withinBounds n = n <= 10 && (n < 10 || digits <= "2147483647")
 canonicalOrd [] = False
+
+-- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
+-- Single strict pass fusing the old @length digits <= 20@ + @all@
+-- sign/digit probe: counts valid characters, refusing early past 20
+-- characters or on the first invalid character. Verdicts match the
+-- old pair on every input, including empty and adversarial long texts.
+int64TextBounds :: String -> Bool
+int64TextBounds = go (0 :: Int)
+  where
+    go n [] = n <= 20
+    go n (c : rest)
+      | n >= 20 = False
+      | c == '-' || asciiDigit c = let n' = n + 1 in n' `seq` go n' rest
+      | otherwise = False
 
 -- Gate.readIdent carries all six fields, but deliberately accepts shallow
 -- shapes. Close the value-identity shape here before using its full Eq.
@@ -156,7 +221,7 @@ operand (first, second) value = do
       digits <- text "value" literalFields
       -- Bound parsing before the shared canonical-int64 gate. A signed
       -- int64 takes at most 20 characters; all decimal digits are ASCII.
-      unless (length digits <= 20 && all (\c -> asciiDigit c || c == '-') digits)
+      unless (int64TextBounds digits)
         (Left "operand.lit.value exceeds canonical int64 text bounds")
       number <- Literal.checkLitInt64
         (JObj [("lit", JObj [("l", JStr "number"), ("type", JStr "int"), ("value", JStr digits)])])
