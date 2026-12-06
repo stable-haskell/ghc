@@ -4268,7 +4268,9 @@ isStatefulPrimop name = name `elem`
   , "indexWord8ArrayAsWord#", "writeWord8ArrayAsWord#"
   , "copyByteArray#", "copyMutableByteArray#", "setByteArray#"
   , "shrinkMutableByteArray#", "fetchAddIntArray#"
-  , "atomicReadIntArray#"
+  , "fetchSubIntArray#", "fetchAndIntArray#", "fetchOrIntArray#"
+  , "fetchXorIntArray#", "fetchNandIntArray#"
+  , "atomicReadIntArray#", "atomicWriteIntArray#"
   , "newMutVar#", "readMutVar#", "writeMutVar#", "atomicSwapMutVar#"
   , "newMVar#", "newEmptyMVar#", "putMVar#", "takeMVar#", "tryTakeMVar#"
   , "tryPutMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#"
@@ -4494,14 +4496,41 @@ statefulCode primop vals = case (primop, vals) of
     directUnit <$> writeWordOp byteArraySetByte aty acode ity icode vty vcode
   ("writeWord8ArrayAsWord#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
     directUnit <$> writeWordOp byteArraySetWordU aty acode ity icode vty vcode
-  ("fetchAddIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) -> do
-    arr <- coerceTo (TClass byteArrayRef) (aty, acode)
-    i <- coerceTo TInt64 (ity, icode)
-    v <- coerceTo TInt64 (vty, vcode)
-    old <- boxToObject (TInt64, arr ++ i ++ [ICall byteArrayGetWord])
-    let upd = arr ++ i ++ arr ++ i ++ [ICall byteArrayGetWord]
-          ++ v ++ [IAdd, ICall byteArraySetWord]
-    Right (PairIt, TObject, old ++ upd)
+  -- Note [Atomic IntArray Read-Modify-Write]
+  -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  -- GHC 9.14 threads the full-word atomic 'MutableByteArray#' family
+  -- through Final STG exactly as written: 'atomicWriteIntArray#' for
+  -- the atomic store plus the read-modify-write operators
+  -- 'fetchAddIntArray#'/'fetchSubIntArray#'/'fetchAndIntArray#'/
+  -- 'fetchOrIntArray#'/'fetchXorIntArray#'/'fetchNandIntArray#', each
+  -- returning the previously stored value (observed live on the
+  -- pinned @ghc -O2@: a direct 'GHC.Exts' kernel keeps every spelling
+  -- in @Main.dump-stg-final@, and native execution fixes the oracle
+  -- values). The store rides the shared word lane (see
+  -- 'writeWordOp'); each read-modify-write boxes the observed word
+  -- and rewrites the cell through a re-read plus the ALU operator
+  -- ('fetchNandIntArray#' stores @~(old .&. operand)@, verified
+  -- against the pinned native run). Like 'lowerCasIntArray' and the
+  -- atomic read, the sequence is single-capability exact: this tier
+  -- has no preemptive scheduler ('HsThread.Spawn' verifies the child
+  -- action but never schedules it), so no preemptive writer can
+  -- interleave the read-modify-write; true multi-threaded atomicity
+  -- (a locked or interlocked word lane) arrives with the scheduler
+  -- and its memory model, at which point this lowering is the caller
+  -- of that lane rather than its reimplementation.
+  ("fetchAddIntArray#", [a, i, v]) -> fetchAlu [IAdd] a i v
+  ("fetchSubIntArray#", [a, i, v]) -> fetchAlu [ISub] a i v
+  ("fetchAndIntArray#", [a, i, v]) -> fetchAlu [IAnd] a i v
+  ("fetchOrIntArray#", [a, i, v]) -> fetchAlu [IOr] a i v
+  ("fetchXorIntArray#", [a, i, v]) -> fetchAlu [IXor] a i v
+  ("fetchNandIntArray#", [a, i, v]) -> fetchAlu [IAnd, INot] a i v
+  -- | The atomic store observes the same word lane as the plain write
+  -- (See Note [Atomic IntArray Read-Modify-Write]): an aligned word
+  -- store is already single-copy atomic on every registered target,
+  -- and atomicity against preemptive writers arrives with the
+  -- scheduler (see the CAS note at 'lowerCasIntArray').
+  ("atomicWriteIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
+    directUnit <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
   -- | The atomic read observes the same word lane as the plain read;
   -- atomicity against preemptive writers arrives with the scheduler
   -- (see the CAS note at 'lowerCasIntArray').
@@ -5103,6 +5132,23 @@ writeWordOp site aty acode ity icode vty vcode = do
   i <- coerceTo TInt64 (ity, icode)
   v <- coerceTo TInt64 (vty, vcode)
   Right (arr ++ i ++ v ++ [ICall site])
+
+-- | Atomic read-modify-write over the word lane (See Note [Atomic
+-- IntArray Read-Modify-Write]): box the previously stored value for
+-- the pair result, then rewrite the cell through a re-read plus the
+-- ALU operator sequence.
+fetchAlu :: [CilInstr]
+  -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+  -> (CilType, [CilInstr])
+  -> Either String (PairMode, CilType, [CilInstr])
+fetchAlu ops (aty, acode) (ity, icode) (vty, vcode) = do
+  arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+  i <- coerceTo TInt64 (ity, icode)
+  v <- coerceTo TInt64 (vty, vcode)
+  old <- boxToObject (TInt64, arr ++ i ++ [ICall byteArrayGetWord])
+  let upd = arr ++ i ++ arr ++ i ++ [ICall byteArrayGetWord]
+        ++ v ++ ops ++ [ICall byteArraySetWord]
+  Right (PairIt, TObject, old ++ upd)
 
 -- | Call a static RTS method, coercing each argument to its declared
 -- parameter type.
