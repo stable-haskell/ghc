@@ -109,7 +109,8 @@ public final class AllocationCharge {
    * Never returns normally.
    */
   private static long rejectNegativeSize(long nBytes) {
-    throw new IndexOutOfBoundsException("AllocationCharge.newByteArrayBytes nBytes " + nBytes);
+    throw new IndexOutOfBoundsException(
+        "AllocationCharge.newByteArrayBytes nBytes ".concat(Long.toString(nBytes)));
   }
 
   /**
@@ -144,7 +145,7 @@ public final class AllocationCharge {
    */
   private static long rejectOtherKind(String kindName) {
     throw new UnsupportedOperationException(
-        "OWED: no pinned allocation-charge formula for kind " + kindName);
+        "OWED: no pinned allocation-charge formula for kind ".concat(kindName));
   }
 
   /**

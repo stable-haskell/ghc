@@ -92,8 +92,9 @@ public final class AllocationCounterOps {
    * with the exact pre-existing diagnostic. No counter is touched.
    */
   private static int refuseUnresolvableSet(Fiber current, Object tidCarrier) {
-    return current.fault("REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId#"
-        + " carrier " + describe(tidCarrier));
+    return current.fault(
+        "REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId# carrier "
+            .concat(String.valueOf(describe(tidCarrier))));
   }
 
   /**
@@ -103,8 +104,9 @@ public final class AllocationCounterOps {
    * diagnostic. No counter is touched.
    */
   private static IllegalStateException refuseUnresolvableRead(Object tidCarrier) {
-    return new IllegalStateException("REFUSED: allocation-counter read of unresolvable ThreadId#"
-        + " carrier " + describe(tidCarrier));
+    return new IllegalStateException(
+        "REFUSED: allocation-counter read of unresolvable ThreadId# carrier "
+            .concat(String.valueOf(describe(tidCarrier))));
   }
 
   /**

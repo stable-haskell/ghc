@@ -14,6 +14,10 @@ package ghcjvm.rts;
  * RETURN_POINT, "<apply/v>", wordArgs 0, refArgs 1, wordSlots 0, refSlots 0)}
  * after {@code reserve(0, 1)}. It must not copy {@code REF_FRAME} ({@code
  * refSlots 1}), or every slot-counted unwind pops one slot too many.
+ *
+ * <p>See Note [B3 RTS Scheduler Core Perf] in {@link Apply}: the
+ * saturated-shortcut {@link #run} entry stays under the C2 inline budget
+ * with zero string-concat {@code invokedynamic}.
  */
 public final class ApplyFrame extends Code {
   private ApplyFrame(boolean word, boolean isVoid) {

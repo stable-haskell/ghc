@@ -49,11 +49,11 @@ public final class CausalJfrTelemetry {
       String mod = module == null ? "" : module;
       String bnd = binder == null ? "" : binder;
       String span = srcSpan == null ? "" : srcSpan;
-      String base = mod.isEmpty() ? bnd : (bnd.isEmpty() ? mod : mod + "." + bnd);
+      String base = mod.isEmpty() ? bnd : (bnd.isEmpty() ? mod : mod.concat(".").concat(bnd));
       if (base.isEmpty()) {
         base = "cc";
       }
-      return span.isEmpty() ? base : base + " (" + span + ")";
+      return span.isEmpty() ? base : base.concat(" (").concat(span).concat(")");
     }
   }
 
@@ -249,7 +249,7 @@ public final class CausalJfrTelemetry {
    * the hot resolve entry.
    */
   private static String unknownSymbol(long costCenterId) {
-    return "cc:" + Long.toUnsignedString(costCenterId);
+    return "cc:".concat(Long.toUnsignedString(costCenterId));
   }
 
   /** Number of registered cost centers (test introspection). */

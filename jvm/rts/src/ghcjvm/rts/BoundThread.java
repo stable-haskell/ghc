@@ -105,7 +105,7 @@ public final class BoundThread {
    * (INV-RTS-004), as are the bound-thread FFI semantics (INV-FFI-002).
    */
   private static String boundTid(long tid) {
-    return "bound-tid " + tid;
+    return "bound-tid ".concat(Long.toString(tid));
   }
 
   /**

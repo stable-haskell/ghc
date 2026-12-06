@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-/** CAPTURE frame. A stack walk stops at ordinary frames; this one is a boundary marker. */
+/**
+ * CAPTURE frame. A stack walk stops at ordinary frames; this one is a boundary marker.
+ *
+ * <p>See Note [B3 RTS Scheduler Core Perf] in {@link Apply}: {@link #push}
+ * and {@link #run} stay under the C2 inline budget with zero string-concat
+ * {@code invokedynamic}.
+ */
 public final class CaptureFrame extends Code {
   private CaptureFrame() {}
 

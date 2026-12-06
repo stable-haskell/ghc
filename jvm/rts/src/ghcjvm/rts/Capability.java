@@ -412,7 +412,9 @@ public final class Capability {
    */
   private IllegalStateException secondCarrierFaultSlow() {
     return new IllegalStateException(
-        "second carrier for capability " + id + " (Addition A)");
+        "second carrier for capability "
+            .concat(Integer.toString(id))
+            .concat(" (Addition A)"));
   }
 
   /** Clear carrier when {@code self} still owns it (end of capability loop). */

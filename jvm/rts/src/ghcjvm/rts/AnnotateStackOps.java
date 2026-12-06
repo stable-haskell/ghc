@@ -52,7 +52,8 @@ public final class AnnotateStackOps {
    * the inline throw it replaces.
    */
   private static IllegalStateException pushFailed(Fiber f) {
-    return new IllegalStateException("annotateStack# push failed: " + f.faultMessage());
+    return new IllegalStateException(
+        "annotateStack# push failed: ".concat(String.valueOf(f.faultMessage())));
   }
 
   /** A Java-side body bracketed by an annotation frame. */

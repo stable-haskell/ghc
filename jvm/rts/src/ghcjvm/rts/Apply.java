@@ -116,6 +116,22 @@ public final class Apply {
    * twin). Hot callers keep one call per cold event (never taken at steady
    * state, so C2 keeps it outlined) and straight-line hot bodies. No new
    * flags; no benchmark, symbol, or constant special-casing (INV-QUAL-006).
+   *
+   * <p>Note [B3 RTS Scheduler Core Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Perf Wave B3 keeps every hot entry in the RTS apply/capability/park/
+   * counter core ({@link Apply}, {@link ApplyFrame}, {@link ApStack},
+   * {@link ApStackValOps}, {@link AllocationCharge}, {@link
+   * AllocationCounterOps}, {@link AnnotateStackOps}, {@link Blocker},
+   * {@link BoundTaskPark}, {@link BoundThread}, {@link CancelResult},
+   * {@link Capability}, {@link CaptureFrame}, {@link CausalJfrTelemetry})
+   * at most 325 bytes of HotSpot C2 {@code FreqInlineSize} bytecode, with
+   * zero {@code invokedynamic} string concatenation on every hot entry and
+   * every checked helper: all fault/throw/diagnostic rendering is outlined
+   * into cold helpers built with zero-indy {@code String.concat} chains
+   * (never {@code +}), hot scratch allocations are pre-sized or hoisted,
+   * and refusal classes/messages plus JMM/safe-point/INV-STACK-001
+   * discipline are byte-identical.
    */
   static int wordCountOf(Pap pap) {
     return switch (pap.shapeTag) {
@@ -1225,7 +1241,8 @@ public final class Apply {
    * normally; the message is byte-identical to the inline throw it replaces.
    */
   private static void rejectOversaturated(int arityLeft) {
-    throw new IllegalStateException("Pap extension oversaturates: arityLeft " + arityLeft);
+    throw new IllegalStateException(
+        "Pap extension oversaturates: arityLeft ".concat(Integer.toString(arityLeft)));
   }
 
   /**
@@ -2227,8 +2244,9 @@ public final class Apply {
    * with the offending class name; never reached on the hot PAP paths.
    */
   private static int faultNonFunctionVoid(Fiber f, Object target) {
-    f.fault("apply of void# to a non-function value: "
-        + (target == null ? "null" : target.getClass().getName()));
+    f.fault(
+        "apply of void# to a non-function value: "
+            .concat(target == null ? "null" : target.getClass().getName()));
     return Abi.FAULT;
   }
 
@@ -2378,7 +2396,9 @@ public final class Apply {
    * byte-identical to the inline fault it replaces.
    */
   private static Pap faultFormalZero(Fiber f, String name) {
-    f.fault("apply of lane argument to formal-0 function (entered, never a value): " + name);
+    f.fault(
+        "apply of lane argument to formal-0 function (entered, never a value): "
+            .concat(String.valueOf(name)));
     return null;
   }
 
@@ -2388,7 +2408,9 @@ public final class Apply {
    * byte-identical to the inline fault it replaces.
    */
   private static Pap faultNonFunction(Fiber f, Object target) {
-    f.fault("apply of non-function: " + (target == null ? "null" : target.getClass().getName()));
+    f.fault(
+        "apply of non-function: "
+            .concat(target == null ? "null" : target.getClass().getName()));
     return null;
   }
 
@@ -2398,7 +2420,7 @@ public final class Apply {
    * paths; the message is byte-identical to the inline fault it replaces.
    */
   private static int faultUnexpectedResult(Fiber f, Object result) {
-    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
+    return f.fault("PAP apply returned unexpected ".concat(result.getClass().getName()));
   }
 
   private static Pap asPap(Fiber f, Object target) {

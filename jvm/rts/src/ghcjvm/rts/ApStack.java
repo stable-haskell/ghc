@@ -10,6 +10,10 @@ import java.util.Objects;
  *
  * <p>Entering an {@code ApStack} restores the captured explicit frames and
  * resumes; it does not re-run the thunk body (noDuplicate / non-replay).
+ *
+ * <p>See Note [B3 RTS Scheduler Core Perf] in {@link Apply}: the geometry
+ * readers ({@link #wordsToRestore}, {@link #refsToRestore}) stay under the
+ * C2 inline budget with zero string-concat {@code invokedynamic}.
  */
 public final class ApStack {
   /** Captured frames, bottom-first (restored in order). */
