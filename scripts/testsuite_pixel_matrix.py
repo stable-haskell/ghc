@@ -4402,9 +4402,15 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
         catalog, run, prev_run, stock_row)
     total = len(catalog.get("tests", []))
     tally, _rec = _canonical_summary_tally(run)
+    # Note [Executed denominator counts each test once]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # ``tally["fail"]`` already includes the ``compile_fail`` and
+    # ``timeouts`` splits (see ``_tally_summary_counts``), so adding
+    # those splits again would double-count compile failures and
+    # timeouts and understate the hover ``% run``.
+    # See Note [Executed denominator counts each test once].
     executed = (tally["passed"] + tally["xpass"] + tally["xfail"]
-                + tally["fail"] + tally["compile_fail"]
-                + tally["timeouts"] + tally["blocked"])
+                + tally["fail"] + tally["blocked"])
     exec_pct = (100.0 * passed / executed) if executed else 0.0
     all_pct = (100.0 * passed / total) if total else 0.0
     if executed and executed < total:

@@ -179,9 +179,17 @@ class PositiveTest(unittest.TestCase):
             theirs["top_improved_suites"])
 
     def test_delta_flows_through_report_summary_markdown_check(self):
+        store = _fixture_store()
+        # Dynamic expectation: one delta per multi-run facet.
+        facets = {(r["target"], r["way"]) for r in store["runs"]
+                  if not apc.is_stock_target(r.get("target"))}
+        n_multi = sum(
+            1 for facet in facets
+            if sum(1 for r in store["runs"]
+                   if (r["target"], r["way"]) == facet) > 1)
+        self.assertGreater(n_multi, 0)
         with tempfile.TemporaryDirectory() as tmp:
-            spath = _write(tmp, "store.json",
-                           json.dumps(_fixture_store()))
+            spath = _write(tmp, "store.json", json.dumps(store))
             cpath = _write(tmp, "catalog.json",
                            json.dumps({"tests": []}))
             plain = apc.analyze(spath, None)
@@ -189,9 +197,11 @@ class PositiveTest(unittest.TestCase):
             self.assertEqual(
                 apc.summarize(plain)["facet_deltas"], [])
             report = apc.analyze(spath, None, include_delta=True)
-            self.assertEqual(len(report["facet_deltas"]), 1)
+            self.assertEqual(len(report["facet_deltas"]), n_multi)
             summary = apc.summarize(report)
-            (row,) = summary["facet_deltas"]
+            self.assertEqual(len(summary["facet_deltas"]), n_multi)
+            row = next(d for d in summary["facet_deltas"]
+                       if (d["target"], d["way"]) == ("jvm", "normal"))
             self.assertEqual(
                 (row["fixed"], row["regressed"], row["unblocked"],
                  row["timeout_eliminated"], row["net"]),
@@ -209,7 +219,7 @@ class PositiveTest(unittest.TestCase):
                 apc.main(["--store", spath, "--no-catalog", "--delta",
                           "--json", jpath, "--markdown", mpath]), 0)
             back = json.loads(Path(jpath).read_text(encoding="utf-8"))
-            self.assertEqual(len(back["facet_deltas"]), 1)
+            self.assertEqual(len(back["facet_deltas"]), n_multi)
             self.assertIn("## Remediation deltas",
                           Path(mpath).read_text(encoding="utf-8"))
 

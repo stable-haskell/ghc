@@ -925,14 +925,20 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
     parity = []
     clusters = []
     gated_clusters = []
-    for (target, way), runs in series.items():
-        par = compute_parity(stock["outcomes"], runs)
+    # Note [Facet loop keeps the full run store]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The per-facet list must not reuse the name ``runs``: that would
+    # shadow the full-store ``runs`` list, and the trailing
+    # error-signature/delta calls below would then see only the last
+    # sorted facet instead of every facet.
+    for (target, way), facet_runs in series.items():
+        par = compute_parity(stock["outcomes"], facet_runs)
         parity.append({"target": target, "way": way,
-                       "commits": len(runs), **par})
-        clusters.extend(compute_clusters(stock["outcomes"], runs[-1],
+                       "commits": len(facet_runs), **par})
+        clusters.extend(compute_clusters(stock["outcomes"], facet_runs[-1],
                                          by_id, closed_globs))
         gated_clusters.extend(compute_gated_clusters(
-            stock["outcomes"], runs[-1], by_id, closed_globs))
+            stock["outcomes"], facet_runs[-1], by_id, closed_globs))
     clusters.sort(key=lambda c: (c["target"], c["way"], -c["open_count"],
                                  -c["count"], c["suite_top"], c["runner"],
                                  c["transition"]))
@@ -941,6 +947,8 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
                                        c["suite_top"], c["runner"],
                                        c["transition"]))
     if by_error_sig:
+        # See Note [Facet loop keeps the full run store]: ``runs`` here
+        # is the full store, not one facet's list.
         error_sig_clusters = compute_error_sig_clusters(
             runs, by_id, closed_globs)
     else:
@@ -962,6 +970,7 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
         "gated_clusters": gated_clusters,
         "cross_facets": cross_facets,
         "error_sig_clusters": error_sig_clusters,
+        # See Note [Facet loop keeps the full run store].
         "facet_deltas": (compute_facet_deltas(runs)
                          if include_delta else []),
     }

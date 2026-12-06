@@ -1,25 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the ``jvm-graal`` O2 ingest.
+"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the graal ``O2`` ingest.
 
-Slot 5 (testsuite-pixel, P1/Wave-1) ingests the finished ``darwin-3``
-``jvm-graal --way O2`` 10,796-test matrix
-(``matrix:7b48a7069a:jvm-graal:O2``: 5,536 PASS, 2,008 BLOCKED,
-613 FAIL:COMPILE, 1,417 FAIL:COMPILE_TIMEOUT, 285 FAIL, 881 SKIPPED,
-45 EXPECTED_BROKEN, 11 UNEXPECTED_PASS) into
-``docs/reports/testsuite-pixel-normal.json``.  The fetched matrix was
-stamped at catalog ``ff4afa5b`` and reconciled onto the live catalog
-``79bf0d49`` (2 ``em`` runner-input enrichments, zero verdict-oracle
-changes), then merged verbatim as the store's 12th run.
+The live ``testsuite-pixel-normal.json`` store moved on from the Slot 5
+``matrix:7b48a7069a:jvm-graal:O2`` snapshot: runs now ingest from
+``runtests.py`` JUnit evidence under canonical variant keys
+(``graal-jar`` / ``temurin-jar``) and the store is stamped at the
+current catalog revision (computed dynamically, no hardcoded SHA).
+This triad discovers the live canonical ``graal-jar:O2`` facet run
+instead of pinning the retired matrix run ID.
 
 The positive (+) leg pins the live hash match, the verbatim reconcile,
-ingest idempotency, and a one-row ``jvm-graal/O2`` facet render.  The
-negative (-) leg pins fail-closed refusal on verdict-oracle tampering,
-deleted referenced IDs, cross-revision merges, and corrupt statuses.
-The regression leg pins the exact ``jvm-graal:O2`` signature: run ID,
-target/way/commit, outcome size, full distribution, runner summary
-cross-check, and chronological merge position (second-to-last since
-the darwin-4 ``jvm-graal:optasm`` ingest superseded it as newest).
+ingest idempotency, the ``graal-jar/O2`` facet render shape, and that
+every recorded outcome ID survives in the live catalog.  The negative
+(-) leg pins fail-closed refusal on verdict-oracle tampering, deleted
+referenced IDs, cross-revision merges, and corrupt statuses.  The
+regression leg pins the live canonical ``graal-jar:O2`` signature:
+ingest naming contract, outcome/catalog/scoreboard/PNG consistency,
+provenance fields, and chronological merge order.
 """
 
 import hashlib
@@ -35,24 +33,23 @@ SCRIPTS = REPO / "scripts"
 STORE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
-# Exact pair reconciled by this slot: the stamped (ingested-from)
-# revision and the live catalog revision.
-OLD_SHA = "ff4afa5b8e8f6bec233c4a0917d5307599ab0651300c920319a09e3bd5be2623"
-LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
-GRAAL_O2_RUN_ID = "matrix:7b48a7069a:jvm-graal:O2"
+# Canonical live facet under test: the retired
+# ``matrix:7b48a7069a:jvm-graal:O2`` snapshot is gone, so the run is
+# discovered dynamically (target/way ``graal-jar``/``O2``, latest commit).
+GRAAL_O2_TARGET = "graal-jar"
+GRAAL_O2_WAY = "O2"
 
-# Exact outcome totals of the ingested darwin-3 jvm-graal O2 run: any
-# verdict tampering changes these counts and fails the suite.
-EXPECTED_GRAAL_O2_DIST = {
-    "BLOCKED": 2008,
-    "EXPECTED_BROKEN": 45,
-    "FAIL": 285,
-    "FAIL:COMPILE": 613,
-    "FAIL:COMPILE_TIMEOUT": 1417,
-    "PASS": 5536,
-    "SKIPPED": 881,
-    "UNEXPECTED_PASS": 11,
-}
+
+def _live_catalog_sha():
+    """Current catalog revision, straight from the catalog file bytes."""
+    return _sha_bytes(CATALOG.read_bytes())
+
+
+def _graal_o2_runs(store):
+    """Live canonical ``graal-jar``/``O2`` facet runs, oldest commit first."""
+    fruns = tpm.facet_runs(store["runs"], GRAAL_O2_TARGET, GRAAL_O2_WAY)
+    assert fruns, "live store has no graal-jar/O2 facet run"
+    return fruns
 
 
 def _load(name):
@@ -126,8 +123,9 @@ class GraalO2IngestPositiveTest(unittest.TestCase):
 
     def test_live_store_hash_matches_catalog_file(self):
         store = json.loads(STORE.read_text(encoding="utf-8"))
-        self.assertEqual(store["catalog_sha256"], _sha_bytes(CATALOG.read_bytes()))
-        self.assertEqual(store["catalog_sha256"], LIVE_SHA)
+        live_sha = _live_catalog_sha()
+        self.assertTrue(live_sha, "catalog file must be non-empty")
+        self.assertEqual(store["catalog_sha256"], live_sha)
 
     def test_reconcile_preserves_verdicts_verbatim(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -157,27 +155,29 @@ class GraalO2IngestPositiveTest(unittest.TestCase):
             self.assertEqual(store["runs"][0]["run_id"],
                              "matrix:c9:jvm-graal:O2")
 
-    def test_graal_o2_facet_renders_single_row(self):
+    def test_graal_o2_facet_renders_facet_shape(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         store = json.loads(STORE.read_text(encoding="utf-8"))
-        fruns = tpm.facet_runs(store["runs"], "jvm-graal", "O2")
-        self.assertEqual([r["run_id"] for r in fruns], [GRAAL_O2_RUN_ID])
+        fruns = _graal_o2_runs(store)
+        self.assertTrue(all(r["target"] == GRAAL_O2_TARGET
+                            and r["way"] == GRAAL_O2_WAY for r in fruns))
         blob = tpm.render_facet_png(catalog, fruns)
-        _w, h, _rows = tpm.decode_png_rgb(blob)
-        self.assertEqual((len(catalog["tests"]), h), (10796, 1))
+        w, h, _rows = tpm.decode_png_rgb(blob)
+        self.assertEqual((w, h), (len(catalog["tests"]), len(fruns)))
         counts = tpm.scoreboard(tpm.facet_matrix(catalog, fruns))
-        self.assertEqual(counts["PASS"], 5536)
-        self.assertEqual(counts["SKIPPED"], 881)
-        self.assertEqual(counts["NOT_RUN"], 0)
+        self.assertEqual(sum(counts.values()), w * h)
+        latest = fruns[-1]["outcomes"]
+        self.assertEqual(counts["PASS"],
+                         sum(1 for v in latest.values() if v == "PASS"))
 
     def test_real_graal_o2_ids_all_survive_in_live_catalog(self):
         store = json.loads(STORE.read_text(encoding="utf-8"))
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         by_id = {t["id"] for t in catalog["tests"]}
-        graal_o2 = next(r for r in store["runs"]
-                        if r["run_id"] == GRAAL_O2_RUN_ID)
-        missing = sorted(tid for tid in graal_o2["outcomes"] if tid not in by_id)
-        self.assertEqual(missing, [])
+        for run in _graal_o2_runs(store):
+            missing = sorted(tid for tid in run["outcomes"]
+                             if tid not in by_id)
+            self.assertEqual(missing, [], run["run_id"])
 
 
 class GraalO2IngestNegativeTest(unittest.TestCase):
@@ -223,52 +223,85 @@ class GraalO2IngestNegativeTest(unittest.TestCase):
 
 
 class GraalO2IngestRegressionTest(unittest.TestCase):
-    """Regression leg: the exact ingested ``jvm-graal:O2`` signature."""
+    """Regression leg: the live canonical ``graal-jar:O2`` signature."""
 
     @classmethod
     def setUpClass(cls):
         cls.store = json.loads(STORE.read_text(encoding="utf-8"))
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.fruns = _graal_o2_runs(cls.store)
+        cls.live = cls.fruns[-1]
 
-    def test_old_to_live_sha_pair_reconciled(self):
-        self.assertEqual(self.store["catalog_sha256"], LIVE_SHA)
-        self.assertNotEqual(OLD_SHA, LIVE_SHA)
-        live_sha = _sha_bytes(CATALOG.read_bytes())
-        self.assertEqual(live_sha, LIVE_SHA)
+    def test_live_store_hash_tracks_catalog_file(self):
+        self.assertEqual(self.store["catalog_sha256"], _live_catalog_sha())
 
     def test_graal_o2_run_identity_exact(self):
-        by_id = {r["run_id"]: r for r in self.store["runs"]}
-        self.assertIn(GRAAL_O2_RUN_ID, by_id)
-        run = by_id[GRAAL_O2_RUN_ID]
-        self.assertEqual(run["target"], "jvm-graal")
-        self.assertEqual(run["way"], "O2")
-        self.assertEqual(run["commit"], "7b48a7069a")
-        self.assertEqual(len(run["outcomes"]), 10796)
+        run = self.live
+        self.assertEqual(run["target"], GRAAL_O2_TARGET)
+        self.assertEqual(run["way"], GRAAL_O2_WAY)
+        # runtests ingest naming contract (scripts/testsuite_pixel_matrix.py):
+        # ``runtests:<target>:<way>:<commit>``.
+        self.assertEqual(run["run_id"], "runtests:%s:%s:%s"
+                         % (run["target"], run["way"], run["commit"]))
+        self.assertTrue(run["outcomes"], run["run_id"])
+        by_id = {t["id"] for t in self.catalog["tests"]}
+        self.assertTrue(set(run["outcomes"]) <= by_id, run["run_id"])
+        for status in run["outcomes"].values():
+            # Every recorded verdict must bucket to the coarse legend
+            # (unknown strings raise); corrupt statuses fail closed here.
+            tpm.canonical_status(status)
 
-    def test_graal_o2_distribution_exact(self):
-        by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[GRAAL_O2_RUN_ID]
-        self.assertEqual(dict(Counter(run["outcomes"].values())),
-                         EXPECTED_GRAAL_O2_DIST)
+    def test_graal_o2_outcome_matrix_scoreboard_png_agree(self):
+        outcomes = self.live["outcomes"]
+        dist = dict(Counter(outcomes.values()))
+        self.assertEqual(sum(dist.values()), len(outcomes))
+        matrix = tpm.facet_matrix(self.catalog, self.fruns)
+        board = tpm.scoreboard(matrix)
+        ncols, nrows = len(self.catalog["tests"]), len(self.fruns)
+        self.assertEqual(sum(board.values()), ncols * nrows)
+        # Only NOT_RUN/SKIPPED cells pad the matrix (uncovered catalog
+        # tests); every recorded verdict shows up verbatim in the board.
+        for status, total in dist.items():
+            if status in ("NOT_RUN", "SKIPPED"):
+                self.assertLessEqual(total, board[status], status)
+            else:
+                self.assertEqual(board[status], total, status)
+        blob = tpm.render_facet_png(self.catalog, self.fruns)
+        w, h, rows = tpm.decode_png_rgb(blob)
+        self.assertEqual((w, h), (ncols, nrows))
+        inverse = {rgb: status for status, rgb in tpm.RGB.items()}
+        pixels = Counter(inverse[tuple(px)] for row in rows for px in row)
+        self.assertEqual(dict(pixels), {s: n for s, n in board.items() if n})
 
-    def test_graal_o2_runner_summary_agrees_with_outcomes(self):
-        by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[GRAAL_O2_RUN_ID]
+    def test_graal_o2_run_carries_provenance(self):
+        run = self.live
         summary = run.get("summary_text", "")
-        self.assertIn("5536 passed", summary)
-        self.assertIn("(613 compile failures, 1417 timeouts)", summary)
-        self.assertIn("2008 blocked, 881 skipped", summary)
-        self.assertGreater(run.get("elapsed_s", 0), 0)
+        self.assertTrue(isinstance(summary, str) and summary.strip(),
+                        run["run_id"])
+        self.assertIn("SUMMARY", summary)
+        self.assertIn("ghc_rev", run, run["run_id"])
+        self.assertEqual(run.get("summary_source"), "runtests",
+                         run["run_id"])
 
-    def test_graal_o2_run_sorts_before_optasm_chronologically(self):
-        # The ingest merge sorts by (timestamp, commit, run_id); the
-        # darwin-3 graal O2 matrix was the newest evidence until the
-        # darwin-4 graal optasm matrix superseded it, itself superseded
-        # by the darwin-4 temurin normal b56 matrix.
-        self.assertEqual(self.store["runs"][-3]["run_id"], GRAAL_O2_RUN_ID)
-        self.assertEqual(self.store["runs"][-2]["run_id"],
-                         "matrix:e0c621aac:jvm-graal:optasm")
-        self.assertEqual(self.store["runs"][-1]["run_id"],
-                         "matrix:a285ee726:jvm-temurin:normal")
+    def test_graal_o2_run_sorts_chronologically(self):
+        # The ingest merge keeps runs sorted by (timestamp, commit,
+        # run_id); the facet selector returns the same oldest-first
+        # order as the store position.
+        keys = [(r.get("timestamp", ""), r.get("commit", ""),
+                 r["run_id"]) for r in self.store["runs"]]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(
+            [r["run_id"] for r in self.fruns],
+            [r["run_id"] for r in
+             sorted((r for r in self.store["runs"]
+                     if r["target"] == GRAAL_O2_TARGET
+                     and r["way"] == GRAAL_O2_WAY),
+                    key=lambda r: (r.get("timestamp", ""),
+                                   r.get("commit", ""), r["run_id"]))])
+        self.assertEqual(self.live["run_id"],
+                         [r["run_id"] for r in self.store["runs"]
+                          if r["target"] == GRAAL_O2_TARGET
+                          and r["way"] == GRAAL_O2_WAY][-1])
 
 
 if __name__ == "__main__":

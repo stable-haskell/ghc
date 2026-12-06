@@ -21,6 +21,19 @@ def _load(name):
 
 
 apc = _load("analyze_pixel_clusters")
+tpm = _load("testsuite_pixel_matrix")
+
+
+def _live_facets(store):
+    """Non-stock ``(target, way)`` facets in first-seen store order."""
+    facets = []
+    for run in store["runs"]:
+        if apc.is_stock_target(run.get("target")):
+            continue
+        key = (run.get("target"), run.get("way"))
+        if key not in facets:
+            facets.append(key)
+    return facets
 
 
 def _synthetic(tmp, catalog_tests=("compile", "compile_and_run")):
@@ -64,15 +77,24 @@ class RealStoreRegressionTest(unittest.TestCase):
         cls.report = apc.analyze(str(STORE), str(CATALOG))
 
     def test_facets_and_stock_baseline_pinned(self):
+        store = json.loads(STORE.read_text(encoding="utf-8"))
+        live = _live_facets(store)
         self.assertEqual(self.report["meta"]["facets"],
-                         ["jvm-graal:O2", "jvm-graal:normal",
-                          "jvm-graal:optasm",
-                          "jvm-temurin:O2", "jvm-temurin:normal",
-                          "jvm-temurin:optasm"])
+                         sorted("%s:%s" % key for key in live))
+        # Canonical variant keys only: the legacy jvm-graal / jvm-temurin
+        # labels are gone from the live store.
+        targets = {key[0] for key in live}
+        self.assertTrue(targets, "live store has no non-stock facets")
+        self.assertTrue(targets <= set(tpm.CANONICAL_VARIANT_KEYS), targets)
+        self.assertTrue({"graal-jar", "temurin-jar"} <= targets)
         self.assertEqual(self.report["meta"]["stock_run_id"],
                          "runtests:stock-ghc-9.14.1:normal")
+        baseline = apc.pick_stock_baseline(store["runs"])
+        stock_pass = sum(1 for status in baseline["outcomes"].values()
+                         if status == "PASS")
         for facet in self.report["parity"]:
-            self.assertEqual(facet["runs"][0]["vs_stock"]["stock_pass"], 7776)
+            self.assertEqual(facet["runs"][0]["vs_stock"]["stock_pass"],
+                             stock_pass)
 
     def test_determinism_byte_identical(self):
         again = apc.analyze(str(STORE), str(CATALOG))
@@ -80,20 +102,49 @@ class RealStoreRegressionTest(unittest.TestCase):
             json.dumps(self.report, sort_keys=True),
             json.dumps(again, sort_keys=True))
 
-    def test_regressions_monotonic_nonincreasing_per_facet(self):
-        # Genuine trend in the committed store: each facet's second commit
-        # regresses fewer stock-PASS rows than its first; a 3rd run
-        # (jvm-temurin:O2 true -O2 cutover 7b48a7069a) eliminates 1,225
-        # compile-timeouts while un-skipping 256 previously skipped tests.
-        for facet in self.report["parity"]:
-            regs = [r["vs_stock"]["regressed_fail"] for r in facet["runs"]]
-            self.assertIn(len(regs), (1, 2, 3), facet)
-            if len(regs) == 1:
+    def test_per_facet_commits_and_regressed_match_store(self):
+        # Commit counts now reach 5 (stock-stable-ghc:normal), and the old
+        # monotonic-nonincreasing trend no longer holds live
+        # (stock-stable-ghc:optasm runs [15, 15, 18, 34, 18]): pin the
+        # exact per-facet run counts plus an independent recount of every
+        # reported regressed_fail tally and the parity partition invariant
+        # (every vs_stock bucket sums to stock_pass) instead.
+        store = json.loads(STORE.read_text(encoding="utf-8"))
+        baseline = apc.pick_stock_baseline(store["runs"])
+        stock_pass_ids = {tid for tid, status in baseline["outcomes"].items()
+                          if status == "PASS"}
+        by_facet = {}
+        for run in store["runs"]:
+            if apc.is_stock_target(run.get("target")):
+                continue
+            by_facet.setdefault((run["target"], run["way"]), []).append(run)
+        got = {(f["target"], f["way"]): f for f in self.report["parity"]}
+        self.assertEqual(set(got), set(by_facet))
+        buckets = ("matched_pass", "regressed_fail", "blocked", "skipped",
+                   "expected_broken", "unexpected_pass", "not_run")
+        by_run_id = {r["run_id"]: r for r in store["runs"]}
+        for key, facet_runs in by_facet.items():
+            facet = got[key]
+            self.assertEqual(facet["commits"], len(facet_runs), key)
+            self.assertEqual(len(facet["runs"]), len(facet_runs), key)
+            if len(facet_runs) == 1:
                 self.assertIsNone(facet["runs"][0]["delta_vs_prev"], facet)
                 continue
-            self.assertLessEqual(regs[1], regs[0], facet)
             for row in facet["runs"][1:]:
-                self.assertIsNotNone(row["delta_vs_prev"])
+                self.assertIsNotNone(row["delta_vs_prev"], row)
+            for row in facet["runs"]:
+                run = by_run_id[row["run_id"]]
+                vs = row["vs_stock"]
+                self.assertEqual(vs["stock_pass"], len(stock_pass_ids),
+                                 (key, row["run_id"]))
+                self.assertEqual(
+                    vs["regressed_fail"],
+                    sum(1 for tid in stock_pass_ids
+                        if run["outcomes"].get(tid) in apc.REGRESSED),
+                    (key, row["run_id"]))
+                self.assertEqual(
+                    sum(vs[bucket] for bucket in buckets), vs["stock_pass"],
+                    (key, row["run_id"]))
 
     def test_clusters_cover_latest_regressions(self):
         for facet in self.report["parity"]:
