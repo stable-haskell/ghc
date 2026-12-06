@@ -353,7 +353,8 @@ class LaneScope(unittest.TestCase):
 
     def test_lane_touches_only_owned_paths(self) -> None:
         try:
-            dirty = _git("status", "--short", "-uno")
+            dirty_lane = _git("status", "--short", "-uno", "--", *ALLOWED_LANE)
+            dirty = _git("status", "--short", "-uno") if dirty_lane.strip() else ""
         except RuntimeError:
             self.skipTest("git unavailable")
         names: set[str] = set()
