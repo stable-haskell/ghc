@@ -627,9 +627,9 @@ matchClause m = case m of
     return (ps, e)
 
 -- | Right-hand side of an equation group: one unguarded equation, or
--- boolean guards ending in @otherwise@ (See Note [Boolean Guard
--- Desugaring] in 'SurfaceSyntax'). The @where@ clause nests as one
--- recursive 'ELet' group around the whole guard chain, exactly like
+-- boolean or pattern guards ending in @otherwise@ (See Note [Boolean
+-- Guard Desugaring] and See Note [Pattern Guard Desugaring] in
+-- 'SurfaceSyntax'). The @where@ clause nests as one recursive 'ELet' group around the whole guard chain, exactly like
 -- 'HsLet'.
 grhssBody :: H.GRHSs H.GhcPs (H.LHsExpr H.GhcPs) -> Either String Expr
 grhssBody g = case g of
@@ -645,11 +645,15 @@ grhssBody g = case g of
         nestWhere lbs body
 
 -- | One @| guard = rhs@ alternative: exactly one boolean qualifier.
-guardAlt :: H.GRHS H.GhcPs (H.LHsExpr H.GhcPs) -> Either String (Expr, Expr)
+guardAlt :: H.GRHS H.GhcPs (H.LHsExpr H.GhcPs) -> Either String (Guard, Expr)
 guardAlt (H.GRHS _ guards rhs) = case guards of
-  [lstmt] | H.BodyStmt _ cond _ _ <- unLoc lstmt ->
-    (,) <$> cvtExpr (unLoc cond) <*> cvtExpr (unLoc rhs)
-  [_] -> Left "pattern guards are outside the DeclSCC subset"
+  [lstmt] -> case unLoc lstmt of
+    H.BodyStmt _ cond _ _ ->
+      (,) <$> (GBool <$> cvtExpr (unLoc cond)) <*> cvtExpr (unLoc rhs)
+    H.BindStmt _ pat scrut ->
+      (,) <$> (GPat <$> cvtPat (unLoc pat) <*> cvtExpr (unLoc scrut))
+          <*> cvtExpr (unLoc rhs)
+    _ -> Left "let guards are outside the DeclSCC subset"
   [] -> Left "multiple equations on one left-hand side are outside the DeclSCC subset"
   _ -> Left "multi-qualifier guards are outside the DeclSCC subset"
 

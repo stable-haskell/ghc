@@ -42,6 +42,7 @@ module SurfaceSyntax
   , tyFreeVars
   , exprFreeVars
   , lowerClauses
+  , Guard (..)
   , guardedRhs
   ) where
 
@@ -252,15 +253,26 @@ lowerClauses clauses@((firstPats, _) : _) =
           PWild -> go r
           _ -> ECase (EVar Nothing a) [(p, go r), (PWild, rest)]
 
--- | Desugar the guarded alternatives of one equation into an @if@
--- chain. See Note [Boolean Guard Desugaring].
-guardedRhs :: [(Expr, Expr)] -> Either String Expr
+-- | One guard qualifier of a guarded alternative.
+data Guard
+  = GBool Expr       -- ^ @| cond@
+  | GPat Pat Expr    -- ^ @| pat <- scrutinee@
+  deriving (Eq, Show)
+
+-- | Desugar the guarded alternatives of one equation into an @if@ /
+-- @case@ chain. See Note [Boolean Guard Desugaring] and
+-- See Note [Pattern Guard Desugaring].
+guardedRhs :: [(Guard, Expr)] -> Either String Expr
 guardedRhs [] = Left "guarded equation without alternatives"
-guardedRhs [(g, rhs)]
+guardedRhs [(GBool g, rhs)]
   | isTrivialGuard g = Right rhs
-  | otherwise = Left
-      "guards must end in `otherwise` (non-exhaustive guards are outside the DeclSCC subset)"
-guardedRhs ((g, rhs) : rest) = EIf g rhs <$> guardedRhs rest
+guardedRhs [_] = Left
+  "guards must end in `otherwise` (non-exhaustive guards are outside the DeclSCC subset)"
+guardedRhs ((g, rhs) : rest) = do
+  failure <- guardedRhs rest
+  return $ case g of
+    GBool c -> EIf c rhs failure
+    GPat p scrut -> ECase scrut [(p, rhs), (PWild, failure)]
 
 -- | @otherwise@ and @True@ (lexed as a variable, constructor or
 -- boolean literal depending on the front end) always succeed.
@@ -281,10 +293,22 @@ isTrivialGuard g = case g of
 -- guard fails would need the clause-failure thunk shared across the
 -- guards, so a guard list that can fall off its end is refused loudly
 -- instead of being miscompiled. Pattern guards, view patterns and
--- comma-separated guard qualifiers are likewise refused. A @where@
+-- comma-separated guard qualifiers are likewise refused (pattern guards
+-- are lowered, See Note [Pattern Guard Desugaring]). A @where@
 -- clause scopes over every guard, so front ends nest it around the
 -- whole chain. Both 'ParallelUnitParser' and 'GhcParserExtractor' build
 -- the chain here, so the two front ends cannot disagree.
+
+-- Note [Pattern Guard Desugaring]
+-- @f ps | p <- e = r1 | rest@ lowers to
+-- @case e of { p -> r1; _ -> rest }@ where @rest@ is the desugared
+-- remainder of the guard chain. The failure continuation occurs exactly
+-- once (the wildcard alternative), so no join point or duplication is
+-- needed, and the pattern variables scope over @r1@ only, as in GHC.
+-- Boolean and pattern guards mix freely in one chain; the chain must
+-- still end in @otherwise@, and a multi-qualifier list
+-- (@| p <- e, g@) stays refused because its failure continuation
+-- would be needed twice. Both front ends build the chain here.
 
 -- | Free (unqualified or qualified) term variables of an expression.
 --

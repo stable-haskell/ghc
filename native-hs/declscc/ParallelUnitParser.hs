@@ -938,7 +938,7 @@ parseRhs = do
   where
     parseGuards acc = do
       expectSym "|"
-      g <- parseExpr
+      g <- parseGuard
       expectSym "="
       e <- parseExpr
       more <- tryP (skipNewlines >> peek >>= \t -> case t of
@@ -948,6 +948,18 @@ parseRhs = do
       case more of
         Just () -> parseGuards acc'
         Nothing -> either pfail return (guardedRhs acc')
+
+-- | One guard qualifier: @pat <- e@ or a boolean condition. The
+-- pattern attempt is speculative; @<-@ decides.
+-- See Note [Pattern Guard Desugaring] in 'SurfaceSyntax'.
+parseGuard :: P Guard
+parseGuard = do
+  bound <- tryP (do p <- parsePat
+                    expectSym "<-"
+                    return p)
+  case bound of
+    Just p -> GPat p <$> parseExpr
+    Nothing -> GBool <$> parseExpr
 
 parseData :: P Decl
 parseData = do
