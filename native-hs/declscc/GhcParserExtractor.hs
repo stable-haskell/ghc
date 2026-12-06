@@ -851,8 +851,9 @@ exprSplice u = ESplice <$> spliceTarget u
 
 -- | Extract a surface pattern. Constructor, literal, boolean, and
 -- list patterns are supported (lists desugar through the wired-in
--- @(:)@\/@[]@ constructors); lazy, strict, as-, view, or-, n+k,
--- tuple, sum, record, and type patterns are refused loudly.
+-- @(:)@\/@[]@ constructors); lazy, strict, view, or-, n+k,
+-- tuple, sum, record, and type patterns are refused loudly. An
+-- as-pattern @x\@p@ keeps its binder ('PAs').
 cvtPat :: H.Pat H.GhcPs -> Either String Pat
 cvtPat p = case p of
   H.VarPat _ n -> PVar <$> rdrOcc n
@@ -872,8 +873,7 @@ cvtPat p = case p of
     return (foldr (\h t -> PCon ":" [h, t]) (PCon "[]" []) qs)
   H.TuplePat{} -> Left "tuple patterns are outside the DeclSCC subset"
   H.SumPat{} -> Left "sum patterns are outside the DeclSCC subset"
-  H.AsPat _ _ _ ->
-    Left "as-patterns are outside the DeclSCC subset"
+  H.AsPat _ n p' -> PAs <$> rdrOcc n <*> cvtPat (unLoc p')
   H.LazyPat _ _ ->
     Left "lazy patterns are outside the DeclSCC subset"
   H.BangPat _ _ ->

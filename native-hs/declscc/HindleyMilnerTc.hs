@@ -507,6 +507,9 @@ inferPat env q p = case p of
     return ([], t)
   RPLit _ -> return ([], MCon "Int")
   RPBool _ -> return ([], MCon "Bool")
+  RPAs v inner -> do
+    (bs, t) <- inferPat env q inner
+    return ((v, t) : bs, t)
   RPCon c ps -> case (c, ps) of
     (":", [p1, p2]) -> do
       te <- freshVar

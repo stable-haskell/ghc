@@ -417,7 +417,14 @@ parsePat = parseConsPat
         -- An unqualified constructor name is a nullary pattern.
         -- Nested arguments stay in parentheses ('(ConsF r NilF)').
         -- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
-        TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> return (PVar v)
+        -- @x\@p@ binds @x@ to the whole scrutinee and matches @p@; the
+        -- @\@@ must follow the name on the same line.
+        -- See Note [As-Pattern Desugaring] in 'DeclSccToMstg'.
+        TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> do
+          at <- peek
+          case at of
+            Just (TSym "@") -> next >> (PAs v <$> parseAtomPat)
+            _ -> return (PVar v)
         TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
           return (PCon (snd (splitQual v)) [])
         TInt n -> return (PLit n)

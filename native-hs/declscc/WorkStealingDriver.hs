@@ -284,6 +284,9 @@ canonicalSccHash ru scc =
       RPWild -> (bound, "_")
       RPLit n -> (bound, "I" ++ show n)
       RPBool b -> (bound, "B" ++ show b)
+      RPAs v inner ->
+        let (bound', s) = encPat (v : bound) inner
+        in (bound', "A" ++ s)
       RPCon c ps ->
         let (bound', ss) = encPats bound ps
         in (bound', "C" ++ c ++ "(" ++ concat ss ++ ")")

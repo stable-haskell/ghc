@@ -71,6 +71,9 @@ data Pat
   | PLit Integer
   | PBool Bool
   | PCon Name [Pat]
+    -- | @x\@p@: bind @x@ to the scrutinee and match @p@.
+    -- See Note [As-Pattern Desugaring] in 'DeclSccToMstg'.
+  | PAs Name Pat
   deriving (Eq, Show)
 
 -- | Literals.
@@ -230,6 +233,7 @@ lowerClauses clauses@((firstPats, _) : _) =
       PLit _ -> []
       PBool _ -> []
       PCon _ ps -> concatMap patVars ps
+      PAs v p' -> v : patVars p'
     chain [c] = Right (lowerOne c)
     chain (c : cs) = fall c <$> chain cs
     chain [] = Left "lowerClauses: no clauses"
@@ -277,3 +281,4 @@ exprFreeVars e = go e []
       PLit _ -> []
       PBool _ -> []
       PCon _ ps -> concatMap patVars ps
+      PAs v p' -> v : patVars p'

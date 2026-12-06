@@ -67,6 +67,7 @@ data RPat
   | RPLit Integer
   | RPBool Bool
   | RPCon Name [RPat]
+  | RPAs Name RPat
   deriving (Eq, Show)
 
 -- | Resolved expressions. 'RVar' is a value reference, 'RCon' a
@@ -1103,6 +1104,9 @@ resolvePat mo cons p = case p of
   PWild -> Right (RPWild, [])
   PLit n -> Right (RPLit n, [])
   PBool b -> Right (RPBool b, [])
+  PAs v inner -> do
+    (rp, bs) <- resolvePat mo cons inner
+    return (RPAs v rp, v : bs)
   PCon c ps
     | c == ":" && length ps == 2 -> do
       (rps, bs) <- unzip <$> mapM (resolvePat mo cons) ps

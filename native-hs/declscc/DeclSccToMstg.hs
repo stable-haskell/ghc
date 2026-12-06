@@ -26,6 +26,7 @@
 -- constructor patterns, including nested constructor patterns and
 -- literal or boolean fields inside constructors, in both @case@
 -- expressions and multi-clause bindings; See Note [Nested Constructor Pattern Desugaring]),
+-- as-patterns @x\@p@ (See Note [As-Pattern Desugaring]),
 -- non-recursive @let@ (lowered to nested
 -- single-binding @MLet False@ groups; local @let rec@ is refused loudly
 -- and recursion must live in top-level @MBindGroup True@ groups),
@@ -273,6 +274,7 @@ renderRPat pat = case pat of
   RPLit i -> "P#" ++ show i
   RPBool b -> "P?" ++ show b
   RPCon c ps -> "PC(" ++ c ++ " " ++ unwords (map renderRPat ps) ++ ")"
+  RPAs n p -> "PA(" ++ n ++ " " ++ renderRPat p ++ ")"
 
 renderLit :: Lit -> String
 renderLit lit = case lit of
@@ -816,6 +818,7 @@ patVars = go (0 :: Int)
     go i (RPLit _ : rest) = ("_lit" ++ show i) : go (i + 1) rest
     go i (RPBool _ : rest) = ("_bool" ++ show i) : go (i + 1) rest
     go i (RPCon _ inner : rest) = patVars inner ++ go (i + 1) rest
+    go i (RPAs n inner : rest) = n : patVars [inner] ++ go (i + 1) rest
 
 -- | A field the flat 'MDataAlt' binder can carry by itself: a variable
 -- or a wildcard. A literal, boolean, or constructor field needs a
@@ -827,6 +830,7 @@ trivialField pat = case pat of
   RPLit _lit -> False
   RPBool _bit -> False
   RPCon _con _fields -> False
+  RPAs _name _inner -> False
 
 -- | True when this pattern cannot be one flat 'MDataAlt'.
 -- See Note [Nested Constructor Pattern Desugaring].
@@ -837,6 +841,7 @@ patternNeedsDesugar pat = case pat of
   RPWild -> False
   RPLit _lit -> False
   RPBool _bit -> False
+  RPAs _name _inner -> True
 
 -- | True when any field is itself a constructor pattern. The flat
 -- lowerer still refuses that shape if it is reached; 'lowerCase'
@@ -925,6 +930,7 @@ surfaceRep env lrep expr = case expr of
       RPWild -> Right []
       RPLit _ -> Right []
       RPBool _ -> Right []
+      RPAs n inner -> ((n, srep) :) <$> patRepBinds srep inner
       RPCon c ps -> case Map.lookup c (leConFields env) of
         Nothing -> Left (LowerError "<rep>" ("unknown constructor: " ++ c))
         Just freps
@@ -1091,6 +1097,8 @@ lowerAlt env occ scrutRep st (pat, rhs) = case pat of
     (binders, st1) <- freshBinders (zip flat fieldReps) st
     (body, st2) <- lowerRExpr env occ st1 rhs
     return (MstgAlt (MDataAlt (conIdentFor c)) binders body, st2)
+  RPAs _ _ ->
+    Left (LowerError occ "internal: as-pattern reached flat lowering")
 
 -- | Lower @if@ to a case on the @1@ literal with a default else.
 lowerIf :: LowerEnv -> String -> LowerSt -> RExpr -> RExpr -> RExpr
@@ -1127,6 +1135,18 @@ lowerIf env occ st c t e = do
 -- Cases whose fields are all variables or wildcards stay on
 -- 'lowerFlatCase', so their 'H_mstg' bytes do not move.
 -- See Note [Nested Constructor Pattern Desugaring].
+--
+-- Note [As-Pattern Desugaring]
+-- @x\@p@ (RPAs) binds @x@ to the scrutinee and then matches @p@
+-- against that same value. 'matchAgainst' emits a default alternative
+-- that binds @x@ to the (already forced, atomic) scrutinee, then
+-- matches @p@ against the new binder, so no scrutinee expression is
+-- evaluated twice and the failure thunk stays shared. The as-binder is
+-- in scope in the right-hand side of its own alternative only. An as-pattern is never a flat 'MDataAlt' binder, so it is a
+-- non-trivial field ('trivialField') and sends its case through
+-- 'lowerNestedCase'; it is refutable exactly when its inner pattern
+-- is ('refutablePat'). Case alternatives that use no as-pattern keep
+-- their existing 'H_mstg' bytes.
 
 -- | Continuation that lowers the success expression once the pattern
 -- binders are in scope.
@@ -1148,6 +1168,7 @@ refutablePat pat = case pat of
   RPLit _lit -> True
   RPBool _bit -> True
   RPCon _con _fields -> True
+  RPAs _name inner -> refutablePat inner
 
 -- | Binder name for one constructor field. Source variables keep
 -- their name; wildcards and nested fields get an index-local spelling
@@ -1160,6 +1181,7 @@ fieldBinderName fresh i pat = case pat of
   RPLit _lit -> "_nest" ++ show fresh ++ "_" ++ show i
   RPBool _bit -> "_nest" ++ show fresh ++ "_" ++ show i
   RPCon _con _fields -> "_nest" ++ show fresh ++ "_" ++ show i
+  RPAs _name _inner -> "_nest" ++ show fresh ++ "_" ++ show i
 
 -- | Lower one case that needs nested desugaring.
 -- See Note [Nested Constructor Pattern Desugaring].
@@ -1256,6 +1278,18 @@ matchAgainst env occ scrutE rep pat kont mFail st = case pat of
         (caseB, st2) = freshBinder "scrut" intRep st1
         litAlt = MstgAlt (MLitAlt (NumberLit "int" bit)) [] body
     return (MCase scrutE caseB (MPrimAlt intRep) (litAlt : failAlt mFail), st2)
+  RPAs n inner -> do
+    (binders, st1) <- freshBinders [(n, rep)] st
+    case binders of
+      [binder] -> do
+        (body, st2) <- matchAgainst env occ (MVar (binderIdent binder)) rep inner kont mFail st1
+        let (caseB, st3) = freshBinder "scrut" rep st2
+        return
+          ( MCase scrutE caseB (altTypeOf rep) [MstgAlt MDefaultAlt [binder] body]
+          , st3
+          )
+      other -> Left (LowerError occ
+        ("internal: binder count mismatch (" ++ show (length other) ++ ")"))
   RPCon c ps -> do
     parent <- conParentOf env occ c
     freps <- case Map.lookup c (leConFields env) of
