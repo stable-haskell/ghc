@@ -3367,6 +3367,20 @@
       "started_at": "2026-12-06T00:17:22+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 40.01,
+      "completed_at": "2026-12-06T00:57:23+00:00",
+      "delta_min": -4.99,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1379 (d4-p0-nofib-fast-383309a5b-graal)",
+      "ratio": 0.8891,
+      "resource_class": "M",
+      "slice_id": "job-1379",
+      "started_at": "2026-12-06T00:17:22+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"

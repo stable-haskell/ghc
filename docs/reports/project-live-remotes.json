@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 96.1,
+      "disk_avail_gb": 96.0,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.5,
+      "disk_used_gb": 329.6,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -23,15 +23,15 @@
       "state": "idle"
     },
     {
-      "detail": "-c \"import os,shutil,subprocess,sys\\ndef _nix_ok():\\n  try:\\n  import shutil as _sh\\n  if not (os.path.isfile('flake.nix",
-      "disk_avail_gb": 39.5,
+      "detail": "reachable, queue idle",
+      "disk_avail_gb": 39.6,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 153.0,
+      "disk_used_gb": 152.9,
       "disk_used_pct": 80,
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "reachable, queue idle",
