@@ -4925,7 +4925,7 @@ native-plan-auto-check-build: ## Strict single-job build of the plan decision ch
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planauto-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planauto-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/jstg -inative-hs/plan \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-auto-check \
@@ -4935,7 +4935,7 @@ native-plan-auto-ast-check-build: ## Strict single-job build of the plan typed-e
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planautoast-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planautoast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/jstg -inative-hs/plan \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-auto-ast-check \
@@ -4946,7 +4946,7 @@ native-plan-target-lookup-check-build: ## Strict single-job build of the plan ta
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/plantargetlookup-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plantargetlookup-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/jstg -inative-hs/plan \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-target-lookup-check \
@@ -4958,7 +4958,7 @@ native-plan-route-check-build: ## Strict single-job build of the lane-pairing ro
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/plan \
 	 -inative-hs/jstg \
 	 -inative-hs/plan \
