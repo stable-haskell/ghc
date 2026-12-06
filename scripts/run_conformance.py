@@ -170,11 +170,23 @@ def capture_with_provenance(case: lib.Case, level: str) -> tuple[bytes, NativeCa
     return cap.stdout, cap
 
 
+# Note [B3 memoized manifest digest]: ``write_transcript`` re-read and
+# re-hashed the oracle manifest for every (case, level) capture. The
+# manifest is a build artifact, immutable within a run, so it is hashed
+# once per root; transcripts carry byte-identical digests.
+_ORACLE_MANIFEST_DIGEST_CACHE: dict[str, str] = {}
+
+
 def _oracle_manifest_digest(root: Path = ROOT) -> str:
-    manifest = root / "artifacts" / "native-ghc" / "manifest.json"
-    if not manifest.is_file():
-        return ""
-    return hashlib.sha256(manifest.read_bytes()).hexdigest()
+    key = str(root)
+    if key not in _ORACLE_MANIFEST_DIGEST_CACHE:
+        manifest = root / "artifacts" / "native-ghc" / "manifest.json"
+        if not manifest.is_file():
+            _ORACLE_MANIFEST_DIGEST_CACHE[key] = ""
+        else:
+            _ORACLE_MANIFEST_DIGEST_CACHE[key] = hashlib.sha256(
+                manifest.read_bytes()).hexdigest()
+    return _ORACLE_MANIFEST_DIGEST_CACHE[key]
 
 
 def write_transcript(
@@ -355,7 +367,11 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
         return 1
 
     def one(case: lib.Case) -> list[tuple[str, Path, bytes, NativeCapture]]:
+        # Note [B3 hoisted source blob]: ``lib.source_blob`` re-reads
+        # every Haskell source per (level, observes-kind) pair. Sources
+        # are fixed per case, so one read serves the whole capture.
         out: list[tuple[str, Path, bytes, NativeCapture]] = []
+        blob = lib.source_blob(case)
         for level in case.opt_levels:
             payload, cap = capture_with_provenance(case, level)
             # Re-check observes against the bytes about to be frozen.
@@ -363,7 +379,7 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
             for kind in case.observes:
                 if not lib.observation_can_appear(
                     kind,
-                    lib.source_blob(case),
+                    blob,
                     text,
                     case.oracle_mode,
                     case.expected_exit,

@@ -21,7 +21,7 @@ from agent_leases import (  # noqa: E402
     LeaseError,
     acquire,
     load_leases,
-    path_in_prefixes,
+    normalize_path,
     release,
 )
 from agent_supervisor import run_supervised  # noqa: E402
@@ -100,13 +100,40 @@ def changed_files(worktree: Path, base: str) -> list[str]:
     return sorted(set(names))
 
 
+# Note [B3 single-pass scope match]: ``classify_scope`` used to call
+# ``path_in_prefixes`` per file, and that helper runs ``normalize_path``
+# over every prefix for every file (O(files x prefixes) normalizations).
+# Prefix lists are normalized once here; per-file matching replicates
+# the ``path_in_prefixes`` predicate exactly (see ``agent_leases.py``),
+# so scope verdicts are byte-identical.
+def _norm_rel(rel: str) -> str:
+    """Mirror ``agent_leases`` rel normalization (one pass per file)."""
+    rel = rel.replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel.lstrip("/")
+
+
+def _matches_normalized(rel_n: str, normalized: list[str]) -> bool:
+    """``path_in_prefixes`` predicate over pre-normalized prefixes."""
+    for prefix in normalized:
+        if (rel_n == prefix[:-1]
+                or (rel_n + "/").startswith(prefix)
+                or rel_n.startswith(prefix)):
+            return True
+    return False
+
+
 def classify_scope(files: list[str], allow: list[str], deny: list[str]) -> tuple[bool, bool, list[str]]:
+    deny_n = [normalize_path(p) for p in deny]
+    allow_n = [normalize_path(p) for p in allow]
     denylist_hit = []
     allow_miss = []
     for rel in files:
-        if path_in_prefixes(rel, deny):
+        rel_n = _norm_rel(rel)
+        if _matches_normalized(rel_n, deny_n):
             denylist_hit.append(rel)
-        if allow and not path_in_prefixes(rel, allow):
+        if allow and not _matches_normalized(rel_n, allow_n):
             allow_miss.append(rel)
     return (not allow_miss, not denylist_hit, denylist_hit + allow_miss)
 

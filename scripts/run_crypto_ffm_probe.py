@@ -133,6 +133,17 @@ def _expected_digests() -> dict[str, str]:
 
 EXPECTED_DIGESTS = _expected_digests()
 
+# Note [B3 precomputed parse keys]: ``parse_jvm_check`` rebuilt
+# ``set(EXPECTED_DIGESTS)`` and the ``want_cteq`` map on every stdout it
+# parsed. Both derive from import-time constants, so they are built
+# once; refusal text and verdicts are byte-identical.
+_EXPECTED_DIGEST_KEYS = frozenset(EXPECTED_DIGESTS)
+_WANT_CTEQ = {}
+for _seed in SEEDS:
+    _WANT_CTEQ["seed-%d" % _seed] = "eq"
+    _WANT_CTEQ["flip-seed-%d" % _seed] = "ne"
+del _seed
+
 
 def _expected_probe_stdout() -> bytes:
     """Byte-exact stdout the native probe kernel must print."""
@@ -622,8 +633,8 @@ def parse_jvm_check(stdout: str) -> tuple[dict[str, str], list[str]]:
     if seen_fail:
         return ({}, problems)
     if digests != EXPECTED_DIGESTS:
-        missing = sorted(set(EXPECTED_DIGESTS) - set(digests))
-        extra = sorted(set(digests) - set(EXPECTED_DIGESTS))
+        missing = sorted(_EXPECTED_DIGEST_KEYS - set(digests))
+        extra = sorted(set(digests) - _EXPECTED_DIGEST_KEYS)
         wrong = sorted(k for k in EXPECTED_DIGESTS
                        if k in digests and digests[k] != EXPECTED_DIGESTS[k])
         if missing:
@@ -632,11 +643,7 @@ def parse_jvm_check(stdout: str) -> tuple[dict[str, str], list[str]]:
             problems.append("jvm digest legs extra: %s" % extra[:4])
         if wrong:
             problems.append("jvm digest divergence: %s" % wrong[:4])
-    want_cteq = {}
-    for seed in SEEDS:
-        want_cteq["seed-%d" % seed] = "eq"
-        want_cteq["flip-seed-%d" % seed] = "ne"
-    if cteq != want_cteq:
+    if cteq != _WANT_CTEQ:
         problems.append("jvm cteq legs divergence: %s"
                         % sorted(cteq.items())[:6])
     if not fields:
@@ -688,6 +695,21 @@ def run_jvm_leg(rts: Path, rtst: Path, mode: str, extra: list[str]) -> dict:
     rec["verdict"] = "pass"
     rec["detail"] = "jvm digests/cteq byte-identical to native oracle"
     return rec
+
+
+def _probe_totals(probe_recs: list[dict]) -> dict:
+    """Count pass/skip/fail verdicts in one pass over ``probe_recs``."""
+    counts = {"pass": 0, "skip": 0, "fail": 0}
+    for rec in probe_recs:
+        verdict = rec.get("verdict")
+        if verdict in counts:
+            counts[verdict] += 1
+    return {
+        "probes_total": len(probe_recs),
+        "probes_pass": counts["pass"],
+        "probes_skip": counts["skip"],
+        "probes_fail": counts["fail"],
+    }
 
 
 def skip_record(leg: str, backend: str, source: str, detail: str) -> dict:
@@ -769,15 +791,10 @@ def collect_status() -> tuple[dict, list[str]]:
         "pinned_jvm_refused": PINNED_JVM_REFUSED,
         "probes": sorted(probe_recs,
                          key=lambda r: (r["probe"], r["backend"])),
-        "totals": {
-            "probes_total": len(probe_recs),
-            "probes_pass": sum(1 for r in probe_recs
-                               if r["verdict"] == "pass"),
-            "probes_skip": sum(1 for r in probe_recs
-                               if r["verdict"] == "skip"),
-            "probes_fail": sum(1 for r in probe_recs
-                               if r["verdict"] == "fail"),
-        },
+        # Note [B3 single-pass totals]: three ``sum`` scans over
+        # ``probe_recs`` collapsed into one counting pass; the receipt
+        # counts are identical.
+        "totals": _probe_totals(probe_recs),
     }
     return (doc, problems)
 

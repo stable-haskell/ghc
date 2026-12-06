@@ -57,6 +57,12 @@ PROF_WAYS = ("prof", "profasm", "profthreaded")
 # heap-census flags differ (INV-TEST-003).
 HEAP_PROF_WAYS = ("prof_hb", "prof_hr", "prof_hc_hb", "prof_hy")
 
+# Note [B3 heap-way membership set]: ``is_heap_way`` / ``heap_way_support``
+# ran tuple membership per call. The frozenset keeps the public
+# ``HEAP_PROF_WAYS`` tuple verbatim (receipt compatibility) while lookups
+# are O(1); classification results are unchanged.
+_HEAP_PROF_WAY_SET = frozenset(HEAP_PROF_WAYS)
+
 # Runtime RTS tokens the JVM executes for real (mapped onto
 # ``-Dghcjvm.rts.*`` launch properties by the matrix run lane and the
 # packaged target wrapper).
@@ -108,7 +114,7 @@ def is_prof_way(way: str) -> bool:
 
 def is_heap_way(way: str) -> bool:
     """True when ``way`` is a heap-profiling way (classified, never run)."""
-    return way in HEAP_PROF_WAYS
+    return way in _HEAP_PROF_WAY_SET
 
 
 def heap_way_support(way: str) -> str:
@@ -118,7 +124,7 @@ def heap_way_support(way: str) -> str:
     census there (no ``.hp`` writer). Unknown ways fail closed with
     ``ValueError`` (never a silent "real").
     """
-    if way not in HEAP_PROF_WAYS:
+    if way not in _HEAP_PROF_WAY_SET:
         raise ValueError("unknown heap prof way: %r" % (way,))
     return "unsupported-heap-census"
 
@@ -234,6 +240,22 @@ def check_prof_report_centres(text: str) -> bool:
     return all(c in text for c in REQUIRED_PROF_CENTRES)
 
 
+def _gate_set(values: object) -> object:
+    """O(1) gate membership with verbatim non-list ``in`` semantics.
+
+    Lists/tuples/sets of hashables become a frozenset; anything else
+    (strings keep substring semantics, dicts keep key semantics, and
+    unhashable members keep linear-scan semantics) passes through
+    untouched so corrupt catalogs behave exactly as before.
+    """
+    if not isinstance(values, (list, tuple, set, frozenset)):
+        return values
+    try:
+        return frozenset(values)
+    except TypeError:
+        return values
+
+
 def resolve_way_schedule(
     tests: list[dict], way: str
 ) -> tuple[list[dict], list[tuple[str, str]]]:
@@ -249,19 +271,27 @@ def resolve_way_schedule(
         raise ValueError("unknown prof way: %r" % (way,))
     eligible: list[dict] = []
     skipped: list[tuple[str, str]] = []
+    # Note [B3 hoisted per-test lookups]: ``str(test.get("id", "?"))``
+    # was recomputed on every skip arm and ``omit`` / ``only`` / ``gates``
+    # were scanned as raw JSON lists per test. The id renders once and
+    # each gate list becomes a set once, so the loop body is one
+    # O(1)-lookup pass with identical (eligible, skipped) results.
     for test in tests:
+        tid = str(test.get("id", "?"))
         wl = test.get("wl") or {}
         only, omit = wl.get("only"), wl.get("omit")
-        if omit and way in omit:
-            skipped.append((str(test.get("id", "?")), "omit_ways"))
+        omit_set = _gate_set(omit)
+        only_set = _gate_set(only) if only is not None else None
+        if omit and way in omit_set:
+            skipped.append((tid, "omit_ways"))
             continue
-        if only is not None and way not in only:
-            skipped.append((str(test.get("id", "?")), "only_ways"))
+        if only_set is not None and way not in only_set:
+            skipped.append((tid, "only_ways"))
             continue
         runner = str(test.get("r") or "")
         gates = test.get("g") or []
-        if runner.startswith("ghci") or "req_interp" in gates:
-            skipped.append((str(test.get("id", "?")), "ghci-way-only"))
+        if runner.startswith("ghci") or "req_interp" in _gate_set(gates):
+            skipped.append((tid, "ghci-way-only"))
             continue
         eligible.append(test)
     return eligible, skipped

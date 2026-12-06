@@ -464,17 +464,21 @@ def reference_argv(
 
 def measure_padding(output: str) -> int | None:
     """Count blank lines between <built-in> and <command line> markers."""
-    lines = output.split("\n")
-    for i, line in enumerate(lines):
-        if line == '# 1 "<built-in>" 3':
-            blanks = 0
-            for follow in lines[i + 1 :]:
-                if follow == '# 1 "<command line>" 1':
-                    return blanks
-                if follow == "":
-                    blanks += 1
-                else:
-                    return blanks
+    # Note [B3 single-pass padding scan]: the inner loop re-sliced
+    # ``lines[i + 1:]`` per ``<built-in>`` hit (O(N^2) rescans on large
+    # preprocessed outputs). One forward pass tracks the same
+    # first-marker state machine with identical results.
+    blanks: int | None = None
+    for line in output.split("\n"):
+        if blanks is None:
+            if line == '# 1 "<built-in>" 3':
+                blanks = 0
+        elif line == '# 1 "<command line>" 1':
+            return blanks
+        elif line == "":
+            blanks += 1
+        else:
+            return blanks
     return None
 
 

@@ -146,10 +146,19 @@ def toggle_gate(exp_id: str) -> tuple[str, str | None, str | None]:
     return label, sysprop, None
 
 
+# Note [B3 single flag tokenization]: ``validate_flag_against_toggle``
+# used to walk the ``--flag`` string twice (once per ``-D`` token class
+# below). Both helpers now share one ``_flag_tokens`` split so the flag
+# text is scanned exactly once; outputs are byte-identical.
+def _flag_tokens(flag: str) -> list[str]:
+    """Split a ``--flag`` string on parens/whitespace (single pass)."""
+    return flag.replace("(", " ").replace(")", " ").split()
+
+
 def _flag_dprops(flag: str) -> list[str]:
     """Extract ``-D<name>`` property names claimed by a ``--flag`` string."""
     props: list[str] = []
-    for token in flag.replace("(", " ").replace(")", " ").split():
+    for token in _flag_tokens(flag):
         if token.startswith("-D"):
             props.append(token[2:].split("=", 1)[0])
     return props
@@ -204,7 +213,7 @@ COMPILER_GATE_DPROP_PREFIXES = (
 def _flag_compiler_tokens(flag: str) -> list[str]:
     """Full ``-D<prop>=<value>`` tokens in ``--flag`` claiming a compiler gate."""
     toks: list[str] = []
-    for token in flag.replace("(", " ").replace(")", " ").split():
+    for token in _flag_tokens(flag):
         if not token.startswith("-D"):
             continue
         if token[2:].split("=", 1)[0].startswith(
@@ -247,9 +256,15 @@ def experiment_compiler_java_opts(environment: dict | None) -> list[str]:
         except ValueError:
             continue
         merged.extend(tokens)
+    # Note [B3 order-preserving dedup set]: ``tok not in out`` scanned
+    # the growing output list per token (O(N^2) on long provenance
+    # strings). The ``seen`` set makes membership O(1) while ``out``
+    # keeps first-occurrence order byte-identical.
     out: list[str] = []
+    seen: set[str] = set()
     for tok in merged:
-        if tok not in out:
+        if tok not in seen:
+            seen.add(tok)
             out.append(tok)
     return out
 
@@ -269,7 +284,10 @@ def validate_experiment_compiler_opts(
     wanted = _flag_compiler_tokens(flag)
     if not wanted:
         return
-    have = experiment_compiler_java_opts(environment)
+    # Note [B3 evidence membership set]: ``tok not in have`` scanned the
+    # evidence list per claimed gate (O(gates x evidence)). One set
+    # build makes each lookup O(1) with identical refusal text.
+    have = set(experiment_compiler_java_opts(environment))
     missing = [tok for tok in wanted if tok not in have]
     if missing:
         whose = f" for {exp_id!r}" if exp_id is not None else ""

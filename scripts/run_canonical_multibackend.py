@@ -138,6 +138,11 @@ VERDICT_OK = "ok"
 VERDICT_UNSUPPORTED = "unsupported"
 VERDICT_COMPILE_ERROR = "compile_error"
 
+# Note [B3 hoisted decimal match]: the wasm-invoke leg validated every
+# worker-entry stdout with an inline ``re.fullmatch`` (pattern compiled
+# per cell). Compiled once here; matching semantics are unchanged.
+_DECIMAL_RE = re.compile(r"[+-]?[0-9]+")
+
 
 def cell_verdict(status: object) -> str:
     """Normalize a runner cell status to the Phase-3 report verdict.
@@ -550,13 +555,22 @@ def tool_version(cmd: list[str], timeout_s: int) -> str:
 def c_companion_sources(cell: dict) -> list[Path]:
     source = Path(cell["source"])
     bench_dir = source.parent
+    # Note [B3 resolved-path dedup set]: the auto-discovery loop rebuilt
+    # the resolved-path list (resolving every entry again) per glob hit
+    # (O(N^2) ``resolve()`` calls on benches with many ``*.c`` files).
+    # The ``seen`` set resolves each path once; emit order (manifest
+    # order, then sorted glob order) is byte-identical.
     found: list[Path] = []
+    seen: set[Path] = set()
     for raw in cell.get("c_sources", []):
         cand = (bench_dir / str(raw)).resolve()
         if cand.is_file() and cand.suffix == ".c":
+            seen.add(cand)
             found.append(cand)
     for cand in sorted(bench_dir.glob("*.c")):
-        if cand.resolve() not in [p.resolve() for p in found]:
+        resolved = cand.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
             found.append(cand)
     return found
 
@@ -1683,7 +1697,7 @@ def finish_wasmgc_cell(record: dict, cell: dict,
                                   + err.decode("utf-8", "replace")[:500])
                 return record
             text = out.decode("utf-8", "replace").strip()
-            if not re.fullmatch(r"[+-]?[0-9]+", text):
+            if not _DECIMAL_RE.fullmatch(text):
                 record["status"] = STATUS_TARGET_EXEC_FAILED
                 record["note"] = ("wasm invocation returned "
                                   "non-decimal output; refusing to "

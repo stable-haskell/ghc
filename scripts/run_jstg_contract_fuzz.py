@@ -242,13 +242,47 @@ def _first_closure(value):
     return None
 
 
+def _scan_nodes(value):
+    """Collect mutation targets in one ``bindings`` traversal.
+
+    Note [B3 fused node scan]: ``mutate`` used to run ``_bind_items``,
+    ``_expression_nodes`` / ``_first_closure``, and ``_use_nodes`` as
+    separate full-tree walks per mutant (up to three O(N) traversals of
+    the same document). One walk gathers all four target lists in walk
+    order, so ``rng.choice`` draws from identical sequences.
+    """
+    binds = []
+    for item in value.get("bindings", []):
+        if isinstance(item, dict) and item.get("kind") == "bind":
+            binds.append(item)
+    expressions = []
+    first_closure = None
+    uses = []
+    for node in _walk_nodes(value.get("bindings", [])):
+        if not isinstance(node, dict):
+            continue
+        if isinstance(node.get("e"), str):
+            expressions.append(node)
+        if first_closure is None and node.get("kind") == "closure":
+            first_closure = node
+        for key in ("fun", "var"):
+            ident = node.get(key)
+            if isinstance(ident, dict) and ident.get("entity") in (
+                "binding",
+                "global",
+                "internal",
+            ):
+                uses.append((node, key))
+    return binds, expressions, first_closure, uses
+
+
 def mutate(base_value, rng, index):
     """Return ``(class_name, mutant_bytes)``; always corrupt, never valid."""
     classes = [name for name, _ in MUTATION_CLASSES]
     weights = [share for _, share in MUTATION_CLASSES]
     cls = rng.choices(classes, weights=weights, k=1)[0]
     value = copy.deepcopy(base_value)
-    items = _bind_items(value)
+    items, exprs, first_closure, uses = _scan_nodes(value)
     if cls == "foreign_unit":
         bind = rng.choice(items)["binds"][0]
         ident = bind["binder"]["id"]
@@ -272,12 +306,11 @@ def mutate(base_value, rng, index):
         cut = rng.randint(len(raw) // 4, max(len(raw) // 4 + 1, len(raw) - 1))
         return cls, raw[:cut]
     if cls == "unknown_tag":
-        exprs = _expression_nodes(value)
         if exprs and rng.random() < 0.5:
             node = rng.choice(exprs)
             node["e"] = "frobnicate-%d" % index
         else:
-            node = _first_closure(value)
+            node = first_closure
             if node is None:
                 if not exprs:
                     raise KeyError("no closure or expression node to mutate")
@@ -287,7 +320,7 @@ def mutate(base_value, rng, index):
                 node["kind"] = "thunk-%d" % index
         return cls, canonical.render(value)
     if cls == "dangling_ref":
-        node, key = rng.choice(_use_nodes(value))
+        node, key = rng.choice(uses)
         node[key] = {
             "entity": "global",
             "unit": "main",

@@ -78,6 +78,13 @@ JVM_TIMEOUT = 300.0
 #: Pinned CRC-32 hexes (IEEE zlib of the four probe vectors, lowercase).
 PINNED_CRC = ("0", "ed43cd9e", "29058c73", "7e8bfd5e")
 
+# Note [B3 precomputed CRC keys]: ``parse_jvm_check`` rebuilt the
+# ``["0".."3"]`` index list and ``list(PINNED_CRC)`` on every stdout it
+# parsed. Both derive from import-time pins, so they are built once;
+# refusal text and verdicts are byte-identical.
+_CRC_INDEX_KEYS = ("0", "1", "2", "3")
+_PINNED_CRC_LIST = list(PINNED_CRC)
+
 #: Refusal legs every JVM run must report (fail-closed count pin).
 PINNED_JVM_REFUSED = 9
 
@@ -412,9 +419,9 @@ def parse_jvm_check(stdout: str) -> tuple[dict[str, str], list[str]]:
                 continue
     if seen_fail:
         return ({}, problems)
-    if sorted(crcs) != ["0", "1", "2", "3"]:
+    if sorted(crcs) != list(_CRC_INDEX_KEYS):
         problems.append("jvm crc legs incomplete: %s" % sorted(crcs))
-    elif [crcs[str(i)] for i in range(4)] != list(PINNED_CRC):
+    elif [crcs[key] for key in _CRC_INDEX_KEYS] != _PINNED_CRC_LIST:
         problems.append("jvm crc divergence: %s" % crcs)
     if not fields:
         problems.append("jvm summary line missing")
@@ -463,6 +470,21 @@ def run_jvm_leg(rts: Path, rtst: Path, mode: str, extra: list[str]) -> dict:
     rec["verdict"] = "pass"
     rec["detail"] = "jvm crc32/qsort/strlen byte-identical to native oracle"
     return rec
+
+
+def _probe_totals(probe_recs: list[dict]) -> dict:
+    """Count pass/skip/fail verdicts in one pass over ``probe_recs``."""
+    counts = {"pass": 0, "skip": 0, "fail": 0}
+    for rec in probe_recs:
+        verdict = rec.get("verdict")
+        if verdict in counts:
+            counts[verdict] += 1
+    return {
+        "probes_total": len(probe_recs),
+        "probes_pass": counts["pass"],
+        "probes_skip": counts["skip"],
+        "probes_fail": counts["fail"],
+    }
 
 
 def skip_record(leg: str, backend: str, source: str, detail: str) -> dict:
@@ -544,15 +566,10 @@ def collect_status() -> tuple[dict, list[str]]:
         "pinned_jvm_refused": PINNED_JVM_REFUSED,
         "probes": sorted(probe_recs,
                          key=lambda r: (r["probe"], r["backend"])),
-        "totals": {
-            "probes_total": len(probe_recs),
-            "probes_pass": sum(1 for r in probe_recs
-                               if r["verdict"] == "pass"),
-            "probes_skip": sum(1 for r in probe_recs
-                               if r["verdict"] == "skip"),
-            "probes_fail": sum(1 for r in probe_recs
-                               if r["verdict"] == "fail"),
-        },
+        # Note [B3 single-pass totals]: three ``sum`` scans over
+        # ``probe_recs`` collapsed into one counting pass; the receipt
+        # counts are identical.
+        "totals": _probe_totals(probe_recs),
     }
     return (doc, problems)
 

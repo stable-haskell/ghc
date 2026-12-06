@@ -76,6 +76,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 DRIVER_DIR = Path(__file__).resolve().parent
@@ -241,6 +242,20 @@ def _median(values: list[float]) -> float | None:
     return float(statistics.median(values))
 
 
+def _iter_ghc_arg_flags(plan_roots: list[Path], lang_flags: list[str],
+                       hc_compiler_opts: list[str],
+                       extra_flags: list[str]) -> Iterator[str]:
+    """Yield ``--ghc-arg`` flag values in campaign order (single pass)."""
+    for root in plan_roots:
+        yield f"-i{root}"
+    for flag in lang_flags:
+        yield flag
+    for flag in hc_compiler_opts:
+        yield flag
+    for flag in extra_flags:
+        yield flag
+
+
 def compile_target(
     backend: str,
     staged_main: Path,
@@ -271,13 +286,13 @@ def compile_target(
         # Explicit override only (INV-COMP-001: omitting --libdir lets
         # the compiler binary use its own pinned matching GHC libdir).
         cmd += ["--libdir", str(args.libdir)]
-    for root in plan_roots:
-        cmd += ["--ghc-arg", f"-i{root}"]
-    for flag in lang_flags:
-        cmd += ["--ghc-arg", flag]
-    for flag in hc_compiler_opts:
-        cmd += ["--ghc-arg", flag]
-    for flag in (args.target_ghc_arg or []):
+    # Note [B3 single-pass ghc-arg build]: four append loops over the
+    # flag streams collapsed into one pass emitting the same
+    # ``--ghc-arg <flag>`` pairs in the same order (``-i<root>`` first,
+    # then language, HC, and CLI-extra flags); argv is byte-identical.
+    for flag in _iter_ghc_arg_flags(
+            plan_roots, lang_flags, hc_compiler_opts,
+            args.target_ghc_arg or []):
         cmd += ["--ghc-arg", flag]
     try:
         proc = subprocess.run(
