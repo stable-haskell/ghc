@@ -4289,7 +4289,7 @@ isStatefulPrimop name = name `elem`
   , "copyArray#", "copyMutableArray#", "copySmallArray#"
   , "copySmallMutableArray#", "indexArray#"
   , "raise#", "raiseIO#"
-  , "throwTo#", "killThread#", "yield#"
+  , "throwTo#", "killThread#", "yield#", "delay#"
   , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
   , "makeStablePtr#", "deRefStablePtr#", "freeStablePtr#"
   , "stablePtrToInt#", "myThreadId#", "fork#", "forkOn#"
@@ -4651,6 +4651,10 @@ statefulCode primop vals = case (primop, vals) of
   ("killThread#", [_, val]) -> do
     exn <- boxToObject val
     Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
+  -- See Note [Concurrency Core Lowering]: pacing sleeps carry no
+  -- schedulable content on this tier, so the duration is dropped
+  -- exactly like 'yield#' and the step completes as a unit.
+  ("delay#", [_]) -> Right (PairIt, TVoid, [])
   ("yield#", []) -> Right (PairIt, TVoid, [])
   ("myThreadId#", []) ->
     directObj <$> typedCall "myThreadId#" threadCurrent [] []
@@ -9287,6 +9291,20 @@ lowerError args = case reverse args of
 --   cooperatively at the next safe point (@MaskPop@, @catch#@ entry)
 --   instead of by preemption (@INV-RTS-002@). Any other arity
 --   refuses loudly through the stateful fallthrough.
+-- * 'delay#' (@Int# -> State# RealWorld -> State# RealWorld@) is the
+--   primitive behind 'threadDelay' on the unbound-thread path
+--   (verified with the pinned @ghc -O2@: @threadDelay 1000@
+--   exposes @case delay# [1000# void#] of s' { (##) -> ... }@ in
+--   Final STG). This tier has no timer manager or preemptive
+--   scheduler (@INV-RTS-001@), so the microsecond duration carries
+--   no schedulable content and is dropped exactly like 'yield#':
+--   the step completes as a unit, sequencing (values, exceptions,
+--   masking) is preserved, and wall-clock pacing is
+--   target-defined. The bound-thread path routes through the
+--   @threadDelay1@ RTS call instead, which keeps refusing loudly
+--   as an unsupported foreign operation rather than silently
+--   miscompiling. Any other arity refuses loudly through the
+--   stateful fallthrough.
 --
 -- | Lower @throwIO dictIP dictEx payload s@ (see Note [Concurrency
 -- Core Lowering]): mirror 'raiseIO#' over the payload.
