@@ -33,6 +33,7 @@ import LinkMetadata (decodeManifest, encodeManifest, manifestSummary)
 import System.Environment (getArgs, getProgName)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import BundleCliPath (describeLegsSelection)
 import UnifiedBackend
   ( backendFlag
   , btObjectFormat
@@ -64,6 +65,7 @@ refuseUsage args = do
   hPutStrLn stderr (showString "usage: " . showString prog . showString " decode FILE.link.json | roundtrip FILE.link.json" $ "")
   hPutStrLn stderr (renderBackendSelection args)
   hPutStrLn stderr (describeDriverSelection args)
+  mapM_ (hPutStrLn stderr) (describeLegsSelection args)
   exitFailure
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
