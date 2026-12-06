@@ -117,7 +117,9 @@ closureArg =
   "{\"id\":{\"entity\":\"binding\",\"name\":\"x\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"lifted\"]}"
 
 -- | (vector name, expected class, document). Expected class is one of
--- @"pass"@, @"fail"@, @"uncovered"@.
+-- @"pass"@, @"fail"@, @"uncovered"@. The duplicate vectors pin the
+-- traversal-first report order;
+-- See Note [W163 duplicate-binder scale] in Validate.
 vectors :: [(String, String, String)]
 vectors =
   [ ("accept-empty", "pass", envelope "[]")

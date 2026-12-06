@@ -77,7 +77,6 @@ module Validate
   , validateJson
   ) where
 
-import Data.Char (ord)
 import Data.List (sortOn)
 import Jstg.Json (JVal (..), parseJson)
 
@@ -685,26 +684,39 @@ checkNames names =
     Just d -> Uncovered ("duplicate top-level binding name (no schema rule): " ++ d)
     Nothing -> Pass
 
--- | Structural digest for duplicate pre-filtering ONLY. Equal names
--- always hash equal, so an Int mismatch proves inequality and skips the
--- full string compare; a match still runs the exact '(==)' decider, so
--- the first duplicate in traversal order (and its message) is bit
--- identical with or without the filter. Only CPU time changes.
-digestString :: String -> Int
-digestString = go 0
-  where
-    go h [] = h
-    go h (c : rest) =
-      let h' = h * 33 + ord c in h' `seq` go h' rest
-
+-- Note [W163 duplicate-binder scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'findDup' used to compare every member against every earlier member
+-- (a quadratic seen-list walk), so duplicate detection over a large
+-- in-contract document cost O(n^2) visits: 8000 distinct top-level
+-- bindings spent ~1.6 s and 16000 spent ~6.6 s in R-DUP alone (the
+-- shared R-OPT and R-REQ legs paid the same walk), turning tens of
+-- thousands of bindings -- far below the 'BoundedInput' byte cap --
+-- into a minutes-long hang instead of a prompt pass or refusal.
+-- The replacement tags each member with its traversal index, sorts
+-- stably by member (equal members keep ascending indices), and scans
+-- the runs once: the first duplicate in traversal order is exactly
+-- the duplicated member whose SECOND occurrence index is smallest,
+-- so the reported member (and its verdict message) is identical to
+-- the old walk on every input. Only CPU time changes.
+-- See Note [W163 duplicate-binder scale] in ValidateCheck.
 findDup :: [String] -> Maybe String
-findDup = go []
+findDup members =
+  fmap snd (bestSecond Nothing (sortOn fst (zip members [(0 :: Int) ..])))
   where
-    go _ [] = Nothing
-    go seen (n : ns) =
-      let d = digestString n
-      in if memberDigest d n seen then Just n else go ((d, n) : seen) ns
-    memberDigest _ _ [] = False
-    memberDigest d n ((d', n') : rest)
-      | d == d' && n == n' = True
-      | otherwise = memberDigest d n rest
+    bestSecond :: Maybe (Int, String) -> [(String, Int)] -> Maybe (Int, String)
+    bestSecond best [] = best
+    bestSecond best ((name, _) : tagged) =
+      let (second, rest) = secondInRun name tagged
+      in bestSecond (tighter best second name) rest
+    secondInRun :: String -> [(String, Int)] -> (Maybe Int, [(String, Int)])
+    secondInRun name tagged =
+      case span ((== name) . fst) tagged of
+        ([], rest) -> (Nothing, rest)
+        ((_, second) : _, rest) -> (Just second, rest)
+    tighter :: Maybe (Int, String) -> Maybe Int -> String -> Maybe (Int, String)
+    tighter best Nothing _ = best
+    tighter Nothing (Just second) name = Just (second, name)
+    tighter (Just (first, firstName)) (Just second) name
+      | second < first = Just (second, name)
+      | otherwise = Just (first, firstName)
