@@ -2280,9 +2280,9 @@ parseDecimalInt bs =
     stripPad = BS.dropWhile isPad
     -- See Note [B3 Mstg Omni Perf]: single scan to the last
     -- non-pad byte (was two whole-buffer 'reverse' copies).
-    stripPadEnd bs = case BS.findIndexEnd (not . isPad) bs of
+    stripPadEnd rest = case BS.findIndexEnd (not . isPad) rest of
       Nothing -> BS.empty
-      Just i -> BS.take (i + 1) bs
+      Just i -> BS.take (i + 1) rest
     step Nothing _ = Nothing
     step (Just a) w
       | w >= 0x30 && w <= 0x39 = Just (a * 10 + fromIntegral w - 0x30)

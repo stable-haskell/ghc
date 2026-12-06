@@ -5,7 +5,7 @@
 -- input-format detection (@.jstg@\/@.jstg.json@, @.mstg@ text, @.bmstg@
 -- binary, plus @-x mstg@\/@-x bmstg@\/@-x jstg@ overrides), the
 -- @--mstg-out@ output directory, @--opt-mstg[=passes]@ pass selection
--- over the shared 6-pass 'defaultPipeline', @-ddump-mstg-raw@\/
+-- over the shared 12-pass 'defaultPipeline', @-ddump-mstg-raw@\/
 -- @-ddump-mstg@ dumps, and fail-closed @-dmstg-lint@ checking.
 -- @--jstg-out@ and @-ddump-jstg@ stay accepted as backwards-compatible
 -- transition aliases. No @IO@ beyond directory\/file helpers: flag
@@ -110,7 +110,7 @@ knownPassesTable =
   ]
 
 -- | Resolve an explicit pass list. @Nothing@ selects the full default
--- 6-pass pipeline; @Just []@ (or @["none"]@) selects zero passes;
+-- 12-pass pipeline; @Just []@ (or @["none"]@) selects zero passes;
 -- @["all"]@ is the default pipeline spelled explicitly.
 resolvePasses :: Maybe [String] -> Either String [MstgToDo]
 resolvePasses Nothing = Right defaultPipeline

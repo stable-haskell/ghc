@@ -293,7 +293,7 @@ pureLegs ctx = do
   case resolvePasses Nothing of
     Left why -> check ref ("opt:default-pipeline: " ++ why) False
     Right passes -> do
-      checkEq ref "opt:default-is-6pass" 6 (length passes)
+      checkEq ref "opt:default-is-12pass" 12 (length passes)
       checkEq ref "opt:default-names" (map passName defaultPipeline) (map passName passes)
   case resolvePasses (Just ["all"]) of
     Left why -> check ref ("opt:all: " ++ why) False

@@ -1022,7 +1022,7 @@ serializeEntry key = case key of
   KUtf8 text ->
     let bytes = utf8Bytes text
     in 0x01 : u2 (length bytes) ++ bytes
-  KInt n -> 0x03 : u4 (toInteger (toWord32 n))
+  KInt n -> 0x03 : u4 (toWord32 n)
     where
       toWord32 :: Int -> Integer
       toWord32 v = toInteger v .&. 0xffffffff

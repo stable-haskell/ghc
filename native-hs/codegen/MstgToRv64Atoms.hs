@@ -1668,7 +1668,7 @@ rv64LinkReachable cx = do
           Nothing -> []
       -- See Note [B3 Codegen Atoms Perf]: visited-set worklist; the
       -- accumulated order is exactly the old visited-list order.
-      go :: Set.Set String -> [String] -> Either String [String]
+      go :: Set.Set String -> [String] -> [String] -> Either String [String]
       go _ acc [] = Right acc
       go seen acc (i : rest)
         | i `Set.member` seen = go seen acc rest

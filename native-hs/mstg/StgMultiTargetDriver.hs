@@ -2,6 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE PackageImports #-}
 
 -- | @ghc-stg-multi-target@: the pinned-GHC STG to multi-target machine-code
 -- export driver.
@@ -55,6 +56,21 @@
 -- (flip (++))' output exactly, never per-step '(++)'); dependency
 -- hashes still deduplicate through 'nubSort'. Emitted artifacts,
 -- digests, and refusals are byte-identical.
+--
+-- Note [Oracle BackendName under the in-tree Backend shadow]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The in-tree @GHC.Driver.Backend@ registry
+-- (see Note [Unified Backend Registration] there) shadows the oracle
+-- @ghc@ package module of the same name on every @-i@ path that
+-- includes @native-hs/mstg@, including this driver's own build. The
+-- effective-backend boundary below needs the ORACLE binding
+-- @backendName :: Backend -> BackendName@ applied to the oracle
+-- @DynFlags@ selector @backend :: DynFlags -> Backend@: resolving the
+-- plain import would instead fetch the registry's
+-- @backendName :: UnifiedBackend -> String@ and fail to typecheck.
+-- The import is therefore package-qualified to @ghc@ (which needs
+-- @PackageImports@); the oracle @GHC.Driver.Backend.Internal@ faces
+-- no shadow and stays a plain import.
 module Main (main) where
 
 import Control.Monad (filterM, forM_, unless, when)
@@ -73,7 +89,8 @@ import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
-import GHC.Driver.Backend (backendName)
+-- See Note [Oracle BackendName under the in-tree Backend shadow].
+import "ghc" GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
 import qualified GHC.Driver.Make as Make
@@ -121,7 +138,6 @@ import GHC.Unit.Module.ModSummary (ModSummary, ms_home_imps, ms_hsc_src, ms_hspp
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
 import GHC.Version (cProjectVersion)
 
-import qualified GhcJvm.Frontend.Paths as Paths
 import Jstg.Json (JVal (..))
 import MstgAst
 import MstgCodec (freezeBinary)
@@ -415,7 +431,10 @@ main = do
     usage "stg-multi-target requires explicit -no-link"
   when ("-fno-code" `elem` optRest opts) $
     usage "stg-multi-target is incompatible with -fno-code"
-  libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
+  -- Development builds carry no installed libdir shim (the old
+  -- @GhcJvm.Frontend.Paths@ committed value was @Nothing@), so the
+  -- caller must pass @--ghc-libdir@ explicitly.
+  libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (optLibdir opts)
   let isoRoot = case (optOutDir opts, optOutput opts, optBmstgOut opts) of
         (Just dir, _, _) -> dir
         (_, Just file, _) -> file ++ "-artifacts"

@@ -240,8 +240,8 @@ encLsl64 rd rn sh =
 encUbfx64 :: Word8 -> Word8 -> Word32 -> Word32 -> Word32
 encUbfx64 rd rn lsb width =
   0xD3400000
-    .|. ((fromIntegral lsb .&. 0x3F) `shiftL` 16)
-    .|. (((fromIntegral lsb + fromIntegral width - 1) .&. 0x3F) `shiftL` 10)
+    .|. ((lsb .&. 0x3F) `shiftL` 16)
+    .|. (((lsb + width - 1) .&. 0x3F) `shiftL` 10)
     .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
     .|. (fromIntegral rd .&. 0x1F)
 

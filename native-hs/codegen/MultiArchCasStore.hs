@@ -879,7 +879,7 @@ compileRv64 casDir keys entry mm = do
     writeScc (key, bundles) =
       B.writeFile (sccPath casDir key) (frameBundles "MCASSCC1" (map encodeRv64Bundle bundles))
 
--- | Optionally run the 6-pass 'MstgOpt' pipeline over a module for the
+-- | Optionally run the 12-pass 'MstgOpt' pipeline over a module for the
 -- rv64 path (mirrors the unexported per-ISA wrapper: the identical
 -- 'defaultPipeline' under 'llvmPhaseBProfile').
 optimizeRv64 :: Bool -> MstgModule -> Either String MstgModule
@@ -892,7 +892,7 @@ optimizeRv64 True mm =
 -- ------------------------------------------------------------ dispatcher
 
 -- | Compile one module for one target with per-SCC content-addressed
--- caching: runs the 6-pass 'MstgOpt' pipeline first when asked, probes the
+-- caching: runs the 12-pass 'MstgOpt' pipeline first when asked, probes the
 -- on-disk @(H_mstg, ArchFamily, BackendPassEpoch)@ store, and returns the
 -- linked unit plus per-target hit\/miss accounting.
 compileWithCasMulti

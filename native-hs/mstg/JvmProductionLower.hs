@@ -3559,17 +3559,17 @@ emitFrame cm off delta st
 sameFrame :: Int -> [Word8]
 sameFrame delta
   | delta >= 0 && delta < 64 = [fromIntegral delta]
-  | otherwise = 251 : putU2 (fromIntegral delta)
+  | otherwise = 251 : putU2 delta
 
 -- | @append@ frame declaring added int\/reference locals.
 appendFrame :: Int -> Int -> [(Int, SlotType)] -> [Word8]
 appendFrame objIdx delta locals =
-  252 : putU2 (fromIntegral delta) ++ putU2 (fromIntegral (length locals))
+  252 : putU2 delta ++ putU2 (length locals)
     ++ concatMap encodeLocal (sortOn fst locals)
   where
     encodeLocal (_, SInt) = [1]
     encodeLocal (_, SLong) = [4]
-    encodeLocal (_, SRef) = [7] ++ putU2 (fromIntegral objIdx)
+    encodeLocal (_, SRef) = [7] ++ putU2 objIdx
 
 -- | Return-shape depth checks.
 checkReturn :: Int -> COp -> WalkSt -> Either String WalkSt

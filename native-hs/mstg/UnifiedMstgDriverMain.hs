@@ -442,46 +442,46 @@ foreignConv _ = ""
 -- | Every foreign operation in the lowered modules, module-tagged, in
 -- item order (the first offense reports).
 --
--- See Note [B3 Mstg Omni Perf]: one difference-list pass threads a
--- tail through items\/binders\/expressions (was nested 'concatMap'
+-- See Note [B3 Mstg Omni Perf]: one difference-list pass threads an
+-- accumulator through items\/binders\/expressions (was nested 'concatMap'
 -- and @(++)@ per node: O(N^2) on deep expressions).
 moduleForeignOps :: MstgModule -> [(String, MstgOp)]
 moduleForeignOps mm = [(mstgName mm, op) | op <- collectItems (mstgItems mm) []]
   where
     collectItems :: [MstgItem] -> [MstgOp] -> [MstgOp]
-    collectItems [] tail = tail
-    collectItems (item : rest) tail = collectItem item (collectItems rest tail)
-    collectItem (MBindGroup _ binds) tail = collectBinds binds tail
-    collectItem (MStringItem _ _) tail = tail
+    collectItems [] acc = acc
+    collectItems (item : rest) acc = collectItem item (collectItems rest acc)
+    collectItem (MBindGroup _ binds) acc = collectBinds binds acc
+    collectItem (MStringItem _ _) acc = acc
     collectBinds :: [MstgBind] -> [MstgOp] -> [MstgOp]
-    collectBinds [] tail = tail
-    collectBinds (bind : rest) tail = collectBind bind (collectBinds rest tail)
-    collectBind (MstgBind _ rhs) tail = collectRhs rhs tail
-    collectRhs (MClosure _ _ _ _ body _ _) tail = collectExpr body tail
-    collectRhs (MThunk e) tail = collectExpr e tail
-    collectRhs (MSingleEntry e) tail = collectExpr e tail
-    collectRhs _ tail = tail
+    collectBinds [] acc = acc
+    collectBinds (bind : rest) acc = collectBind bind (collectBinds rest acc)
+    collectBind (MstgBind _ rhs) acc = collectRhs rhs acc
+    collectRhs (MClosure _ _ _ _ body _ _) acc = collectExpr body acc
+    collectRhs (MThunk e) acc = collectExpr e acc
+    collectRhs (MSingleEntry e) acc = collectExpr e acc
+    collectRhs _ acc = acc
     collectExpr :: MstgExpr -> [MstgOp] -> [MstgOp]
-    collectExpr (MOp op _ _ _) tail
-      | isForeignOp op = op : tail
-      | otherwise = tail
-    collectExpr (MCase e _ _ alts) tail =
-      collectExpr e (collectAlts alts tail)
-    collectExpr (MLet _ binds e) tail =
-      collectBinds binds (collectExpr e tail)
-    collectExpr (MLetNoEscape _ binds e) tail =
-      collectBinds binds (collectExpr e tail)
-    collectExpr (MTick _ e) tail = collectExpr e tail
-    collectExpr (MSpeculativeEval _ e1 e2) tail =
-      collectExpr e1 (collectExpr e2 tail)
-    collectExpr (MTmcLoop _ _ e _ _ _) tail = collectExpr e tail
-    collectExpr (MSimdCountedLoop _ _ _ e) tail = collectExpr e tail
-    collectExpr (MChargeBytes _ e) tail = collectExpr e tail
-    collectExpr _ tail = tail
+    collectExpr (MOp op _ _ _) acc
+      | isForeignOp op = op : acc
+      | otherwise = acc
+    collectExpr (MCase e _ _ alts) acc =
+      collectExpr e (collectAlts alts acc)
+    collectExpr (MLet _ binds e) acc =
+      collectBinds binds (collectExpr e acc)
+    collectExpr (MLetNoEscape _ binds e) acc =
+      collectBinds binds (collectExpr e acc)
+    collectExpr (MTick _ e) acc = collectExpr e acc
+    collectExpr (MSpeculativeEval _ e1 e2) acc =
+      collectExpr e1 (collectExpr e2 acc)
+    collectExpr (MTmcLoop _ _ e _ _ _) acc = collectExpr e acc
+    collectExpr (MSimdCountedLoop _ _ _ e) acc = collectExpr e acc
+    collectExpr (MChargeBytes _ e) acc = collectExpr e acc
+    collectExpr _ acc = acc
     collectAlts :: [MstgAlt] -> [MstgOp] -> [MstgOp]
-    collectAlts [] tail = tail
-    collectAlts (MstgAlt _ _ ae : rest) tail =
-      collectExpr ae (collectAlts rest tail)
+    collectAlts [] acc = acc
+    collectAlts (MstgAlt _ _ ae : rest) acc =
+      collectExpr ae (collectAlts rest acc)
 
 -- | Default-closed host-VM FFI capability gate (ADR 0032 §3). On
 -- every managed target, any foreign operation in the lowered modules

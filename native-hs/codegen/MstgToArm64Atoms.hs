@@ -563,7 +563,7 @@ emitGotCall :: InfoId -> Asm -> Asm
 emitGotCall slot b0 =
   let b1 = emitRelocW (encAdrp 9) Arm64Page21 ghcEntryGotSymbol 0 b0
       b2 = emitRelocW (encAddImm64 9 9 0) Arm64PageOff12 ghcEntryGotSymbol 0 b1
-      b3 = emitW (encMovz 10 (fromIntegral slot .&. 0xFFFF) 0) b2
+      b3 = emitW (encMovz 10 (slot .&. 0xFFFF) 0) b2
       b4 = emitW (encLdrReg64 11 9 10) b3
    in emitW (encBlr 11) b4
 
