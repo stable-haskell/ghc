@@ -657,9 +657,17 @@ hsLTyVarName = hsTyVarName . unLoc
 hsLTyVarNames :: [LHsTyVarBndr flag (GhcPass p)] -> [IdP (GhcPass p)]
 hsLTyVarNames = mapMaybe hsLTyVarName
 
-hsForAllTelescopeBndrs :: HsForAllTelescope (GhcPass p) -> [LHsTyVarBndr ForAllTyFlag (GhcPass p)]
-hsForAllTelescopeBndrs (HsForAllVis   _ bndrs) = map (fmap (setHsTyVarBndrFlag Required)) bndrs
-hsForAllTelescopeBndrs (HsForAllInvis _ bndrs) = map (fmap (updateHsTyVarBndrFlag Invisible)) bndrs
+hsForAllTelescopeBndrs :: forall p. HsForAllTelescope (GhcPass p) -> [LHsTyVarBndr ForAllTyFlag (GhcPass p)]
+-- MicroHs has no Functor (XRec (GhcPass p)). Rebuild the located
+-- binder. Same value as fmap.
+hsForAllTelescopeBndrs (HsForAllVis   _ bndrs) = map (reflagBndr (setHsTyVarBndrFlag Required)) bndrs
+hsForAllTelescopeBndrs (HsForAllInvis _ bndrs) = map (reflagBndr (updateHsTyVarBndrFlag Invisible)) bndrs
+  where
+    reflagBndr :: forall flag flag'.
+                  (HsTyVarBndr flag (GhcPass p) -> HsTyVarBndr flag' (GhcPass p))
+               -> LHsTyVarBndr flag (GhcPass p)
+               -> LHsTyVarBndr flag' (GhcPass p)
+    reflagBndr f (L l b) = L l (f b)
 
 hsForAllTelescopeNames :: HsForAllTelescope (GhcPass p) -> [IdP (GhcPass p)]
 hsForAllTelescopeNames (HsForAllVis _ bndrs) = hsLTyVarNames bndrs
