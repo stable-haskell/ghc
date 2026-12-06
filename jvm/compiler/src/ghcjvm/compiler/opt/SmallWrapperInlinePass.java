@@ -96,6 +96,22 @@ import java.util.Set;
  * the wrapper beta-reduction inside {@code KnownHofSpecializePass} clones
  * for the same substitution discipline restricted to HOF clones.
  *
+ * <p>Note [Wrapper inline preserves string literal actuals]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * An expression-level string literal materializes as a static
+ * {@code Addr}: the manifest carries its bytes row and the linked
+ * program its payload (H1). Beta-reduction substitutes actuals for
+ * formals, so an actual whose formal is unused in the wrapper body is
+ * deleted with the substitution. For variables and scalar literals that
+ * deletion is unobservable, but a deleted string literal is a deleted
+ * static: the manifest loses its bytes row and the payload count drops.
+ * A site that would delete a string-literal actual therefore keeps the
+ * call (fail closed); every other shape inlines exactly as before.
+ * Usage is tested on the alpha-renamed copy, where each formal owns a
+ * globally fresh key, so a nested binder can never masquerade as a
+ * formal use. See Note [Small wrapper inline] for the substitution
+ * discipline this gate guards.
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the key census and sweep lists are pre-sized,
@@ -731,6 +747,12 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     st.chain.addLast(funKey);
     st.chainSet.add(funKey);
+    // See Note [Wrapper inline preserves string literal actuals]: a site
+    // that would delete a string-literal actual keeps the call (fail
+    // closed), so the H1 static Addr survives beta-reduction.
+    if (dropsStringLiteral(renamed, a.args())) {
+      return a;
+    }
     // See Note [Chained wrapper collapse]: the allowlist is the wrapper
     // body's own static callees (minus its formals, which are call-site
     // placeholders, never static targets).
@@ -758,6 +780,26 @@ public final class SmallWrapperInlinePass implements JstgPass {
       st.chain.removeLast();
       st.chainSet.remove(funKey);
     }
+  }
+
+  /**
+   * True when inlining the site would delete a string-literal actual:
+   * some formal unused in the renamed body is supplied a {@code "string"}
+   * literal. Usage runs on the alpha-renamed copy (see Note [Wrapper
+   * inline preserves string literal actuals]), where fresh formal keys
+   * cannot collide with nested binders.
+   */
+  private static boolean dropsStringLiteral(RenamedBody renamed, List<Arg> actuals) {
+    List<Binder> formals = renamed.args();
+    for (int i = 0; i < formals.size(); i++) {
+      Arg actual = actuals.get(i);
+      if (actual instanceof LitArg la && "string".equals(la.lit().kind())
+          && !PeepholeLicmPass.occursFree(
+              renamed.body(), formals.get(i).id().key(), new HashSet<>())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Every application callee named anywhere under {@code e}. */
