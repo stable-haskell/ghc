@@ -48,10 +48,13 @@ public final class SignalSharedCaf {
    *     is always still registered in {@link StableTable#RUNTIME}.
    * @throws IllegalStateException with a {@code REFUSED} message when {@code value} is null (a
    *     sharedCAF payload is a lifted value, never null)
+   *
+   * <p>B3 cold outlining: the null refusal render lives below so the shared
+   * fast path carries zero string materialization. Byte-identical.
    */
   public static StableTable.StablePtr shared(Object value) {
     if (value == null) {
-      throw new IllegalStateException("REFUSED: SignalSharedCaf.shared on null value");
+      throw failNullValue();
     }
     StableTable.StablePtr candidate = StableTable.RUNTIME.mkPtr(value);
     StableTable.StablePtr winner =
@@ -68,5 +71,9 @@ public final class SignalSharedCaf {
    */
   public static StableTable.StablePtr current() {
     return RuntimeGlobalStore.systemSignalHandlerStore().getOrSet(null);
+  }
+
+  private static IllegalStateException failNullValue() {
+    return new IllegalStateException("REFUSED: SignalSharedCaf.shared on null value");
   }
 }

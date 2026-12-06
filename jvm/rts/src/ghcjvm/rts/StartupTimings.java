@@ -37,11 +37,26 @@ public final class StartupTimings {
       this.label = label;
     }
 
-    private static Phase parse(String value) {
+    /**
+     * B3 label cache: {@code values()} allocates a fresh array per call,
+     * so the per-begin parse consults this pre-built map instead.
+     * Unknown labels still map to null; semantics unchanged.
+     */
+    private static final java.util.Map<String, Phase> BY_LABEL = buildLabels();
+
+    private static java.util.Map<String, Phase> buildLabels() {
+      java.util.Map<String, Phase> m = new java.util.HashMap<>();
       for (Phase phase : values()) {
-        if (phase.label.equals(value)) return phase;
+        m.put(phase.label, phase);
       }
-      return null;
+      return java.util.Map.copyOf(m);
+    }
+
+    private static Phase parse(String value) {
+      if (value == null) {
+        return null;
+      }
+      return BY_LABEL.get(value);
     }
   }
 

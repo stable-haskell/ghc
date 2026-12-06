@@ -409,10 +409,19 @@ public final class TraceSink {
    * event drops and the rejection counter goes up without ever reading
    * index 65536. The whole suffix is never materialized. An
    * out-of-range token refuses on the first read.
+   *
+   * <p>B3 empty-string fast path: a leading NUL posts empty with one checked
+   * read and zero 64 KiB buffer allocation (same bytes, same counter).
    */
   private static Optional<byte[]> scanStatic(Addr a) {
+    char first = a.readCharOff(0);
+    staticBytesReadForTest++;
+    if (first == '\0') {
+      return Optional.of(new byte[0]);
+    }
     byte[] buf = new byte[STRING_SCAN_BYTES];
-    for (int i = 0; i < STRING_SCAN_BYTES; i++) {
+    buf[0] = (byte) first;
+    for (int i = 1; i < STRING_SCAN_BYTES; i++) {
       char c = a.readCharOff(i);
       staticBytesReadForTest++;
       if (c == '\0') {
@@ -430,10 +439,18 @@ public final class TraceSink {
    * bytes are unobservable here, the H2a rule). A full window without a
    * NUL is oversize and drops. Each loop read is one checked load; at
    * most {@link #STRING_SCAN_BYTES} are read.
+   *
+   * <p>B3 empty-string fast path: a leading NUL posts empty with one checked
+   * load and zero 64 KiB buffer allocation (same bytes as the full scan).
    */
   private static Optional<byte[]> scanNative(Addr a) {
+    byte first = a.readInt8Off(0);
+    if (first == 0) {
+      return Optional.of(new byte[0]);
+    }
     byte[] buf = new byte[STRING_SCAN_BYTES];
-    for (int i = 0; i < STRING_SCAN_BYTES; i++) {
+    buf[0] = first;
+    for (int i = 1; i < STRING_SCAN_BYTES; i++) {
       byte b = a.readInt8Off(i);
       if (b == 0) {
         return Optional.of(Arrays.copyOf(buf, i));

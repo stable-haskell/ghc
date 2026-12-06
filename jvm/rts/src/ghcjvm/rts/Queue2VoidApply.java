@@ -28,21 +28,36 @@ public final class Queue2VoidApply {
    * @param voids number of void actuals; must be exactly {@code 1}
    * @return the dispatch status ({@link Abi#CONTINUE}, {@link Abi#RETURN},
    *     {@link Abi#ENTER}, {@link Abi#RAISE}, or {@link Abi#FAULT})
+   *
+   * <p>B3 hot-path cold outlining: the three fault renders live here so the
+   * entry carries zero string concatenation. Messages byte-identical.
    */
   public static int applyVoids(Fiber f, Object target, int voids) {
     if (voids <= 0) {
-      return f.fault("queue2 sole-void apply requires >= 1 void actuals, got " + voids);
+      return f.fault(failNonPositive(voids));
     }
     boolean isFunction = target instanceof Thunk
         || target instanceof Pap
         || (target instanceof Info info && info.kind == Abi.FUNCTION);
     if (!isFunction) {
-      return f.fault("apply of void# to a non-function value: "
-          + (target == null ? "null" : target.getClass().getName()));
+      return f.fault(failNonFunction(target));
     }
     if (voids != 1) {
-      return f.fault("queue2 sole-void apply requires exactly 1 void actual, got " + voids);
+      return f.fault(failNotSingle(voids));
     }
     return Apply.applyVoid(f, target);
+  }
+
+  private static String failNonPositive(int voids) {
+    return "queue2 sole-void apply requires >= 1 void actuals, got " + voids;
+  }
+
+  private static String failNonFunction(Object target) {
+    return "apply of void# to a non-function value: "
+        + (target == null ? "null" : target.getClass().getName());
+  }
+
+  private static String failNotSingle(int voids) {
+    return "queue2 sole-void apply requires exactly 1 void actual, got " + voids;
   }
 }

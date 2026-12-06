@@ -88,20 +88,31 @@ public final class RuntimeGlobalStore {
    * @return the winner identity (the installed candidate, or the earlier winner)
    * @throws IllegalStateException with a {@code REFUSED} message when a non-null candidate
    *     is not the still-registered carrier in {@link StableTable#RUNTIME}
+   *
+   * <p>B3 cold outlining: refusal renders live below so the fast get-or-set
+   * path carries zero string concatenation. Byte-identical messages.
    */
   public synchronized StableTable.StablePtr getOrSet(StableTable.StablePtr candidate) {
     if (candidate == null) {
       return winner;
     }
     if (!StableTable.RUNTIME.contains(candidate)) {
-      throw new IllegalStateException(
-          "REFUSED: RuntimeGlobalStore candidate not registered in StableTable.RUNTIME id="
-              + candidate.id);
+      throw failStaleCandidate(candidate.id);
     }
     if (winner == null) {
       winner = candidate;
     }
     return winner;
+  }
+
+  private static IllegalStateException failStaleCandidate(long id) {
+    return new IllegalStateException(
+        "REFUSED: RuntimeGlobalStore candidate not registered in StableTable.RUNTIME id=" + id);
+  }
+
+  private static IllegalStateException failWinnerLost(long id) {
+    return new IllegalStateException(
+        "REFUSED: RuntimeGlobalStore winner lost out-of-band id=" + id);
   }
 
   /**
@@ -118,8 +129,7 @@ public final class RuntimeGlobalStore {
       return;
     }
     if (!StableTable.RUNTIME.contains(winner)) {
-      throw new IllegalStateException(
-          "REFUSED: RuntimeGlobalStore winner lost out-of-band id=" + winner.id);
+      throw failWinnerLost(winner.id);
     }
     StableTable.RUNTIME.free(winner.id);
     winner = null;

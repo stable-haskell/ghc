@@ -63,24 +63,40 @@ public final class RuntimeExitOps {
         RuntimeExitControl.Kind.SIGNAL);
   }
 
+  /**
+   * B3 hot-path cold outlining: the three refusal renders live below so
+   * {@code publish} carries zero string concatenation. Byte-identical.
+   */
   private static int publish(Fiber f, String op, String arg, long value, long fastFlag,
       RuntimeExitControl.Kind kind) {
     if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
-      throw new IllegalStateException(
-          "REFUSED " + op + ": " + arg + " out of signed C int range: " + value);
+      throw failRange(op, arg, value);
     }
     if (f == null) {
-      throw new IllegalStateException(
-          "REFUSED " + op + ": null fiber (exit request needs its owning scheduler)");
+      throw failNullFiber(op);
     }
     Scheduler s = f.scheduler;
     if (s == null) {
-      throw new IllegalStateException(
-          "REFUSED " + op + ": fiber has null scheduler (exit request is "
-              + "process-owned-observable; no default scheduler is invented)");
+      throw failNullScheduler(op);
     }
     s.exitRequest =
         new RuntimeExitControl.Request((int) value, fastFlag != 0L, kind);
     return Abi.EXIT_REQUEST;
+  }
+
+  private static IllegalStateException failRange(String op, String arg, long value) {
+    return new IllegalStateException(
+        "REFUSED " + op + ": " + arg + " out of signed C int range: " + value);
+  }
+
+  private static IllegalStateException failNullFiber(String op) {
+    return new IllegalStateException(
+        "REFUSED " + op + ": null fiber (exit request needs its owning scheduler)");
+  }
+
+  private static IllegalStateException failNullScheduler(String op) {
+    return new IllegalStateException(
+        "REFUSED " + op + ": fiber has null scheduler (exit request is "
+            + "process-owned-observable; no default scheduler is invented)");
   }
 }
