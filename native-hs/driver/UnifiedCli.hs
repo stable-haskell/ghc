@@ -23,6 +23,7 @@ module UnifiedCli
   , driverRefusal
   , UnifiedDriverPlan (..)
   , planUnifiedDriver
+  , planUnifiedLegs
   , renderDriverPlan
   , renderServeMode
   ) where
@@ -287,7 +288,8 @@ data UnifiedDriverPlan
 -- mixed shapes, backend conflicts, and capability violations answer
 -- 'Left' with the refusal text. Total: no shape throws and no
 -- refusal exits here; the caller renders refusals to stderr and
--- exits nonzero.
+-- exits nonzero. Bundle legs are planned one by one through this
+-- function. See Note [Unified driver leg plans].
 -- See Note [Unified driver end-to-end].
 planUnifiedDriver :: [String] -> Either String UnifiedDriverPlan
 planUnifiedDriver args = case routeUnifiedDriver args of
@@ -296,6 +298,30 @@ planUnifiedDriver args = case routeUnifiedDriver args of
   RunCompilerJob job -> case validateBackendSelection (cjBackend job) (cjArgv job) of
     Left refusal -> Left refusal
     Right _resolved -> Right (PlanCompileJob job)
+
+-- Note [Unified driver leg plans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @--and@ bundle is a list of ordinary compiler argvs (one per leg).
+-- 'planUnifiedLegs' plans every leg through 'planUnifiedDriver', so a
+-- leg is accepted or refused exactly as the single-leg path would, and
+-- adds only the bundle-level rules: at least one leg, no empty leg
+-- (dropping it would silently build fewer targets than asked), and no
+-- daemon leg (a daemon surface has nothing to compile or cache). The
+-- first refusing leg decides the diagnostic, in leg order. The
+-- separator itself is split elsewhere; this layer sees legs only.
+-- Pure and total: no process delegation and no file reads.
+
+-- | Plan every leg of a bundle. See Note [Unified driver leg plans].
+planUnifiedLegs :: [[String]] -> Either String [UnifiedDriverPlan]
+planUnifiedLegs [] = Left "bundle: no legs"
+planUnifiedLegs legs = traverse one legs
+  where
+    one :: [String] -> Either String UnifiedDriverPlan
+    one [] = Left "bundle: empty leg"
+    one leg = case planUnifiedDriver leg of
+      Left refusal -> Left refusal
+      Right (PlanServeDaemon _mode) -> Left "bundle: daemon leg in bundle"
+      Right plan -> Right plan
 
 -- | Render one deterministic plan line from the shared registry:
 -- the daemon mode token for serve plans, the selected flag and its
