@@ -161,7 +161,7 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 | Temurin | `norm` | 10.9x (113/118 · partial) | `2026-12-06-post-9ed229a39-s65` (current) |
 | Temurin | `slow` | 6.83x (108/118 · partial) | last: 6.83x @ `2026-12-01-post-865aa0f49-w94z` |
 | GraalVM | `fast` | 25.2x (116/118 · partial) | `2026-12-06-post-9ed229a39-s65` (current) |
-| GraalVM | `norm` | 13.3x (113/118 · partial) | last: 13.3x @ `2026-12-02-post-527db397b-w94z` |
+| GraalVM | `norm` | 13.7x (115/118 · partial) | `2026-12-06-post-9ed229a39-s65` (current) |
 | GraalVM | `slow` | 9.85x (103/118 · partial) | last: 9.85x @ `wave-40` |
 
 
@@ -487,7 +487,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `fast` | Temurin | 114/118 | 21.2x (114/118 · partial) | 1.327 | 12.4x / 23.6x / 36.0x | 16.8x | 18.5x | 18.9x | 24.7x |
 | `fast` | GraalVM | 116/118 | 25.2x (116/118 · partial) | 1.401 | 13.7x / 28.3x / 41.7x | 19.7x | 20.8x | 21.9x | 30.3x |
 | `norm` | Temurin | 113/118 | 10.9x (113/118 · partial) | 1.039 | 5.25x / 13.0x / 18.7x | 6.17x | 10.8x | 8.52x | 13.2x |
-| `norm` | GraalVM | — | last: 13.3x @ `2026-12-02-post-527db397b-w94z` (113/118 · partial) | — | — | — | — | — | — |
+| `norm` | GraalVM | 115/118 | 13.7x (115/118 · partial) | 1.137 | 5.59x / 16.0x / 25.7x | 6.82x | 13.2x | 9.59x | 17.3x |
 | `slow` | Temurin | — | last: 6.83x @ `2026-12-01-post-865aa0f49-w94z` (108/118 · partial) | — | — | — | — | — | — |
 | `slow` | GraalVM | — | last: 9.85x @ `wave-40` (103/118 · partial) | — | — | — | — | — | — |
 
@@ -558,7 +558,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-12-04-post-07dac20b8-w94z` | `07dac20b8` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-12-04-post-02136cf07-b100` | `02136cf07` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-12-06-post-75cd26010-b126` | `75cd26010` | n/a | n/a | n/a | n/a | n/a | n/a |
-| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 21.2x | 10.9x | n/a | 25.2x | n/a | n/a |
+| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 21.2x | 10.9x | n/a | 25.2x | 13.7x | n/a |
 
 ### Asymptotic input-size scaling & superlinearity stratification (`fast` → `norm` → `slow`)
 
