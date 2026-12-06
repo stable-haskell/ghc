@@ -1407,11 +1407,14 @@ pprAnonWildCard = char '_'
 
 -- | Prints the explicit @forall@ in a type family equation if one is written.
 -- If there is no explicit @forall@, nothing is printed.
-pprHsOuterFamEqnTyVarBndrs :: OutputableBndrId p
+pprHsOuterFamEqnTyVarBndrs :: forall p. OutputableBndrId p
                            => HsOuterFamEqnTyVarBndrs (GhcPass p) -> SDoc
 pprHsOuterFamEqnTyVarBndrs (HsOuterImplicit{}) = empty
 pprHsOuterFamEqnTyVarBndrs (HsOuterExplicit{hso_bndrs = qtvs}) =
-  forAllLit <+> interppSP qtvs <> dot
+  forAllLit <+> (case ghcPass @p of
+    GhcPs -> interppSP (map hsTyVarBndrPayload qtvs)
+    GhcRn -> interppSP (map hsTyVarBndrPayload qtvs)
+    GhcTc -> interppSP (map hsTyVarBndrPayload qtvs)) <> dot
 
 -- | Prints the outermost @forall@ in a type signature if one is written.
 -- If there is no outermost @forall@, nothing is printed.
@@ -1444,7 +1447,7 @@ pprHsForAllTelescope tele =
   -- Note: to fix the PprRecordDotSyntax1 ppr roundtrip test, the <>
   -- below needs to be <+>. But it means 94 other test results need to
   -- be updated to match.
-      | otherwise = forAllLit <+> interppSP qtvs <> separator
+      | otherwise = forAllLit <+> interppSP (map hsTyVarBndrPayload qtvs) <> separator
 
 pprLHsContext :: (OutputableBndrId p)
               => Maybe (LHsContext (GhcPass p)) -> SDoc
