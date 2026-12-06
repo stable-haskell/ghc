@@ -28,7 +28,7 @@ module ScopeValidate (validateScope) where
 import Data.Char (ord)
 import Data.List (sortBy, sortOn)
 import Jstg.Json (JVal (..))
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 type Check a = Either Verdict a
 type Ident = JVal
@@ -371,18 +371,9 @@ natural [] = False
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do
-  ensure (not (hasDupKeys (map fst fields))) (path ++ ": duplicate object keys")
+  ensure (not (hasDuplicateKeys (map fst fields))) (path ++ ": duplicate object keys")
   pure fields
 object path _ = uncovered (path ++ ": expected object")
-
--- | Duplicate-key probe over one key-name pass: the same verdict as
--- comparing 'nub' lengths, but the names are traversed once with a
--- strict seen set instead of allocating a deduplicated copy.
-hasDupKeys :: [String] -> Bool
-hasDupKeys = go []
-  where
-    go _ [] = False
-    go seen (key : remaining) = key `elem` seen || go (key : seen) remaining
 
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
 keys path required optional fields =

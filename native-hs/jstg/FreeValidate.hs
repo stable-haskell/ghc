@@ -18,9 +18,9 @@
 -- Only base-4.22.0.0, existing Jstg.Json and Validate.Verdict are used.
 module FreeValidate (validateFree) where
 
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Jstg.Json (JVal (..))
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 type Check a = Either Verdict a
 type Ident = JVal
@@ -78,21 +78,63 @@ rhs top scope path value = do
       keys path ["kind", "args", "free", "body", "ccs", "update"] ["type_reps", "dead_end"] node
       free <- field path "free" node >>= array (path ++ "/free")
       identities <- indexedM identity (path ++ "/free") free
-      checkFree top scope [] (zip [0 :: Int ..] identities)
+      checkFree top (markCaptures scope identities)
       args <- field path "args" node >>= array (path ++ "/args")
       ids <- indexedM (binder False) (path ++ "/args") args
       -- Free entries are checked BEFORE entering this closure's arguments.
       field path "body" node >>= expr (ids ++ scope) (path ++ "/body")
     _ -> uncovered (path ++ ": unknown rhs kind " ++ kind)
   where
-    checkFree _ _ _ [] = pure ()
-    checkFree isTop available seen ((i, ident) : rest) = do
+    checkFree _ [] = pure ()
+    checkFree isTop ((i, ident, duplicate, available) : rest) = do
       let here = path ++ "/free/" ++ show i
       violation (not isTop) here "top-level closure free must be empty"
       violation (not (isGlobal ident)) here "free holds only local identities"
-      violation (ident `elem` available) here "capture is not in scope at closure definition"
-      violation (ident `notElem` seen) here "duplicate captured identity"
-      checkFree isTop available (ident : seen) rest
+      violation available here "capture is not in scope at closure definition"
+      violation (not duplicate) here "duplicate captured identity"
+      checkFree isTop rest
+
+-- Note [W174 captured-identity scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each capture used to be tested with @ident `elem` scope@ and
+-- @ident `notElem` seen@: O(f * (s + f)) for f captures of one closure
+-- under s visible binders, i.e. a minutes-long hang for tens of
+-- thousands of in-contract captures.  'markCaptures' keeps the same
+-- per-capture verdicts and violation order but computes both facts in
+-- bulk: captures are tagged with their index and the canonical
+-- identity rendering ('show' of the sorted-key 'JObj'), stably sorted
+-- by that rendering, flagged duplicate when equal to the predecessor
+-- (exactly the second and later occurrences, the set the seen-list
+-- flagged), matched against the sorted scope renderings by one merge
+-- walk, and restored to index order.  O((s + f) log (s + f)) per
+-- closure; short free lists (the common case) keep the direct walk.
+-- Likewise 'hasDuplicateKeys' (Validate) replaces the local quadratic
+-- key probe.  See Note [W169 strict key-scan scale] in Validate.
+markCaptures :: Scope -> [Ident] -> [(Int, Ident, Bool, Bool)]
+markCaptures scope identities
+  | length (take smallFree identities) < smallFree =
+      go [] (zip [0 :: Int ..] identities)
+  | otherwise =
+      sortOn (\(i, _, _, _) -> i)
+        (flag Nothing (merge (sort (map show scope)) (sortOn (\(_, key, _) -> key) indexed)))
+  where
+    smallFree = 16 :: Int
+    indexed = [(i, show ident, ident) | (i, ident) <- zip [0 :: Int ..] identities]
+    go _ [] = []
+    go seen ((i, ident) : rest) =
+      (i, ident, ident `elem` seen, ident `elem` scope) : go (ident : seen) rest
+    -- Pair each sorted capture with scope membership.
+    merge :: [String] -> [(Int, String, Ident)] -> [(Int, String, Ident, Bool)]
+    merge _ [] = []
+    merge [] ((i, key, ident) : more) = (i, key, ident, False) : merge [] more
+    merge scoped@(s : ss) caps@((i, key, ident) : more) = case compare s key of
+      LT -> merge ss caps
+      EQ -> (i, key, ident, True) : merge scoped more
+      GT -> (i, key, ident, False) : merge scoped more
+    flag :: Maybe String -> [(Int, String, Ident, Bool)] -> [(Int, Ident, Bool, Bool)]
+    flag _ [] = []
+    flag prev ((i, key, ident, inScope) : more) =
+      (i, ident, prev == Just key, inScope) : flag (Just key) more
 
 expr :: Scope -> String -> JVal -> Check ()
 expr scope path value = do
@@ -187,18 +229,9 @@ natural [] = False
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do
-  ensure (not (hasDupKeys (map fst fields))) (path ++ ": duplicate object keys")
+  ensure (not (hasDuplicateKeys (map fst fields))) (path ++ ": duplicate object keys")
   pure fields
 object path _ = uncovered (path ++ ": expected object")
-
--- | Duplicate-key probe over one key-name pass: the same verdict as
--- comparing 'nub' lengths, but the names are traversed once with a
--- strict seen set instead of allocating a deduplicated copy.
-hasDupKeys :: [String] -> Bool
-hasDupKeys = go []
-  where
-    go _ [] = False
-    go seen (key : remaining) = key `elem` seen || go (key : seen) remaining
 
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
 keys path required optional fields =
