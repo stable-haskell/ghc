@@ -1291,6 +1291,14 @@ parens_if_kind :: HsBndrKind (GhcPass p) -> SDoc -> SDoc
 parens_if_kind (HsBndrNoKind _) d = d
 parens_if_kind (HsBndrKind _ _) d = parens d
 
+-- MicroHs does not reduce Anno, so Outputable (GenLocated (EpAnn a) e)
+-- does not match a located binder. The payload is what ppr prints
+-- without -dppr-debug.
+hsTyVarBndrPayload :: forall flag pass.
+                      LHsTyVarBndr flag (GhcPass pass)
+                   -> HsTyVarBndr flag (GhcPass pass)
+hsTyVarBndrPayload (L _ b) = b
+
 instance OutputableBndrId p => Outputable (HsSigType (GhcPass p)) where
     ppr (HsSig { sig_bndrs = outer_bndrs, sig_body = body }) =
       pprHsOuterSigTyVarBndrs outer_bndrs <+> ppr body
@@ -1300,7 +1308,7 @@ instance OutputableBndrId p => Outputable (HsType (GhcPass p)) where
 
 instance OutputableBndrId p
        => Outputable (LHsQTyVars (GhcPass p)) where
-    ppr (HsQTvs { hsq_explicit = tvs }) = interppSP tvs
+    ppr (HsQTvs { hsq_explicit = tvs }) = interppSP (map hsTyVarBndrPayload tvs)
 
 instance (OutputableBndrFlag flag p,
           OutputableBndrFlag flag (NoGhcTcPass p),
@@ -1312,14 +1320,17 @@ instance (OutputableBndrFlag flag p,
         GhcRn -> ppr imp_tvs
         GhcTc -> ppr imp_tvs
     ppr (HsOuterExplicit{hso_bndrs = exp_tvs}) =
-      text "HsOuterExplicit:" <+> ppr exp_tvs
+      text "HsOuterExplicit:" <+> case ghcPass @p of
+        GhcPs -> ppr (map hsTyVarBndrPayload exp_tvs)
+        GhcRn -> ppr (map hsTyVarBndrPayload exp_tvs)
+        GhcTc -> ppr (map hsTyVarBndrPayload exp_tvs)
 
 instance OutputableBndrId p
        => Outputable (HsForAllTelescope (GhcPass p)) where
     ppr (HsForAllVis { hsf_vis_bndrs = bndrs }) =
-      text "HsForAllVis:" <+> ppr bndrs
+      text "HsForAllVis:" <+> ppr (map hsTyVarBndrPayload bndrs)
     ppr (HsForAllInvis { hsf_invis_bndrs = bndrs }) =
-      text "HsForAllInvis:" <+> ppr bndrs
+      text "HsForAllInvis:" <+> ppr (map hsTyVarBndrPayload bndrs)
 
 instance (OutputableBndrId p, OutputableBndrFlag flag p)
        => Outputable (HsTyVarBndr flag (GhcPass p)) where
