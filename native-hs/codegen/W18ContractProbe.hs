@@ -3,6 +3,17 @@
 -- 'ModuleFastPathMethods' (kept on a classfile-writer-only include
 -- path so it resolves uniquely). Built with
 -- @ghc --make -Wall -Werror -inative-hs/codegen@ only.
+--
+-- Note [B3 W18 Probe Perf]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~
+--  Every assertion below is a constant-time single-pass check:
+--  allowlist/descriptor equalities compare fixed short literals once,
+--  and 'length' tallies run once over fixed shape lists. No list
+--  is appended in a loop and no membership scan nests, so there is
+--  no quadratic behavior to remove; the Note pins the single-pass
+--  character of this probe next to its 'MstgR*N' and fast-path
+--  siblings. Assertions and refusal behavior are unchanged.
+--  See Note [B3 W18 Probe Perf].
 module Main (main) where
 
 import ModuleFastPathMethods

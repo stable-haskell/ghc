@@ -9,6 +9,7 @@
 -- ambiguous -- no edge is ever fabricated.
 --
 -- The Note titled DeclScc Partitioning below records the layering rule.
+-- The Note titled B3 DeclScc Perf below records the single-pass rule.
 --
 -- Note [DeclScc Partitioning]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -24,6 +25,19 @@
 --  full partition coverage, and valid layering. Cycles (including
 --  self-loops) are reported in the audit; they are never silently
 --  linearized.
+--
+-- Note [B3 DeclScc Perf]
+--  ~~~~~~~~~~~~~~~~~~~~~
+--  Layer/member helpers below are O(N log N) single-pass over strict
+--  containers: 'layerIndexOf' folds the layer nest once into a strict
+--  'Map' from file to layer number (replacing per-query linear scans);
+--  'sccMemberSet' folds SCCs once into a strict 'Set' for O(log N)
+--  membership (replacing @elem@ scans); and 'countLayerMembers' is one
+--  strict 'foldl'' (replacing @sum (map length)@ traversals). A file
+--  claimed by two layers is refused with 'Nothing' rather than
+--  silently overwritten. Layer numbers and refusal behavior are
+--  identical to the naive scans.
+--  See Note [B3 DeclScc Perf].
 module GHC.Driver.DeclScc
   ( ImportRef (..)
   , CorpusModule (..)
@@ -37,6 +51,9 @@ module GHC.Driver.DeclScc
   , canonicalRender
   , alphaNormalForm
   , partitionUnits
+  , layerIndexOf
+  , sccMemberSet
+  , countLayerMembers
   ) where
 
 import CasBoot207
@@ -52,6 +69,10 @@ import CasBoot207
   , moduleSccs
   , sccLayers
   )
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 
 -- | Build the graph, partition it, and layer the condensation in one
 -- total pass. The triple covers every input node exactly once when
@@ -63,3 +84,28 @@ partitionUnits pairs = (graph, sccs, layers)
     graph = buildGraph pairs
     sccs = moduleSccs graph
     layers = sccLayers graph
+
+-- | Index every layered file to its layer number in one strict fold.
+-- 'Nothing' refuses a file claimed by two layers. See Note [B3 DeclScc Perf].
+layerIndexOf :: [[[FilePath]]] -> Maybe (Map FilePath Int)
+layerIndexOf layers = go layers 0 Map.empty
+  where
+    go [] _ acc = Just acc
+    go (sccs : rest) n acc =
+      case foldl' (insertOne n) (Just acc) [f | scc <- sccs, f <- scc] of
+        Nothing -> Nothing
+        Just acc' -> go rest (n + 1) acc'
+    insertOne _ Nothing _ = Nothing
+    insertOne n (Just m) f
+      | f `Map.member` m = Nothing
+      | otherwise =
+          let m' = Map.insert f n m
+           in m' `seq` Just m'
+
+-- | Fold SCCs once into a strict membership set. See Note [B3 DeclScc Perf].
+sccMemberSet :: [[FilePath]] -> Set FilePath
+sccMemberSet = foldl' (\acc scc -> acc `seq` Set.union acc (Set.fromList scc)) Set.empty
+
+-- | Count layered members in one strict pass. See Note [B3 DeclScc Perf].
+countLayerMembers :: [[[FilePath]]] -> Int
+countLayerMembers = foldl' (\acc sccs -> acc + foldl' (\n scc -> n + length scc) 0 sccs) 0

@@ -8,12 +8,21 @@
 -- spill), the artifact-key engine, and the persistent worker pool.
 -- Built with the @native-classfile-writer-check-build@ closure plus
 -- this file; prints @PASS@ lines and @W18-FASTPATH-PROBE-DONE@.
+--
+-- Note [B3 W18 Probe Perf]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~
+--  Byte-scanning helpers below are O(N) single-pass over strict
+--  'BS.ByteString': 'containsAscii' packs the needle once and uses
+--  'BS.isInfixOf' (replacing @isInfixOf@ over an unpacked @[Word8]@
+--  intermediate list), and 'countByte' is 'BS.count' (replacing
+--  @length . filter@ over an unpacked list). Emitted-bytes assertions
+--  are byte-identical to the naive scans.
+--  See Note [B3 W18 Probe Perf].
 module Main (main) where
 
 import qualified Data.ByteString as BS
 import Control.Concurrent (threadDelay)
 import Control.Monad (forM_, replicateM_)
-import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -103,12 +112,16 @@ probeClass = "hs/main/W18Probe"
 specOf :: [FinishedMethod] -> ModuleCodeSpec
 specOf methods = ModuleCodeSpec probeClass methods Map.empty [] []
 
+-- | Single-pass needle search over emitted bytes.
+-- See Note [B3 W18 Probe Perf].
 containsAscii :: String -> BS.ByteString -> Bool
 containsAscii needle haystack =
-  (map (fromIntegral . fromEnum) needle :: [Word8]) `isInfixOf` BS.unpack haystack
+  BS.pack (map (fromIntegral . fromEnum) needle) `BS.isInfixOf` haystack
 
+-- | Single-pass opcode tally over emitted bytes.
+-- See Note [B3 W18 Probe Perf].
 countByte :: Word8 -> BS.ByteString -> Int
-countByte b = length . filter (== b) . BS.unpack
+countByte = BS.count
 
 main :: IO ()
 main = do

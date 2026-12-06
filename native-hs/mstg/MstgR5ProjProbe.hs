@@ -17,6 +17,13 @@
 -- cell, join-point group) is returned unchanged by the standalone
 -- sweep while 'strictFusion' stays lint-clean and evaluator-identical
 -- on the same inputs.
+--
+-- Note [B3 Mstg Probe Perf]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~
+--  Probe-local tallies are O(N log N) single-pass: 'countMCase'
+--  accumulates with strict 'foldl'' (replacing @sum (map ...)@
+--  traversals). All tallies and refusals are byte-identical to the
+--  naive scans. See Note [B3 Mstg Probe Perf].
 module Main (main) where
 
 import MstgAst
@@ -82,12 +89,14 @@ topThunk :: MstgIdent -> [MstgRep] -> MstgExpr -> MstgBind
 topThunk ident reps body = MstgBind (MstgBinder ident reps (Just False)) (MThunk body)
 
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
+-- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMCase :: MstgModule -> Int
-countMCase mm = sum (map countItem (mstgItems mm))
+countMCase mm = foldl' addItem 0 (mstgItems mm)
   where
-    countItem (MBindGroup _ binds) = sum (map countBind binds)
+    addItem acc item = acc + countItem item
+    countItem (MBindGroup _ binds) = foldl' addBind 0 binds
     countItem (MStringItem _ _) = 0
-    countBind (MstgBind _ rhs) = countRhs rhs
+    addBind acc (MstgBind _ rhs) = acc + countRhs rhs
     countRhs rhs = case rhs of
       MClosure _ _ _ _ body _ _ -> countExpr body
       MThunk body -> countExpr body
@@ -97,17 +106,19 @@ countMCase mm = sum (map countItem (mstgItems mm))
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + sum [countExpr rhs | MstgAlt _ _ rhs <- alts]
+          countExpr scrut + foldl' addAlt 0 alts
         rest (MLet _ binds body) =
-          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+          foldl' addBindRhs 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+          foldl' addBindRhs 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
         rest (MSimdCountedLoop _ _ _ body) = countExpr body
         rest (MChargeBytes _ body) = countExpr body
         rest _ = 0
+        addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
+        addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
     here e = case e of
       MCase _ _ _ _ -> 1
       _ -> 0
