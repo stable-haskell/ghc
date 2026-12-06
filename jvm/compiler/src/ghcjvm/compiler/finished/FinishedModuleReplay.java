@@ -1380,6 +1380,12 @@ public final class FinishedModuleReplay {
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
     checkFrameDiscipline(ctx, method.owner(), method.maxLocals(), method.code());
+    // Frame-map sibling of the wide-slot bound, ordered after the
+    // specific window gates so their pinned messages keep firing first:
+    // individually in-bounds accesses that overlap on the frame fail
+    // closed here, before the Class-File API or the HotSpot verifier
+    // ever sees them. See Note [Wide locals occupy two slots].
+    checkLocalFrameOverlap(ctx, method.code());
     if (lexical || algebraicOwnerMethod) {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
     } else if (isCapturedThunkMethod(method)) {
@@ -5063,6 +5069,12 @@ public final class FinishedModuleReplay {
       switch (load.op()) {
         case "lload" -> checkWideSlot(ctx, maxLocals, load.slot());
         case "aload", "iload" -> checkSlot(ctx, maxLocals, load.slot());
+        // Sibling wide lane: a double local spans two slots exactly
+        // like a long local (JVMS 2.6.1), and the float lane is not
+        // admitted either. Both refuse explicitly at verify so a
+        // future admission cannot repeat the top-slot overflow.
+        case "dload", "fload" -> throw new FinishedRefused(
+            "double/float load is not admitted at " + ctx + ": " + load.op());
         default -> throw new FinishedRefused("unknown load at " + ctx + ": " + load.op());
       }
     } else if (op instanceof StoreOp store) {
@@ -5070,6 +5082,9 @@ public final class FinishedModuleReplay {
       switch (store.op()) {
         case "lstore" -> checkWideSlot(ctx, maxLocals, store.slot());
         case "astore", "istore" -> checkSlot(ctx, maxLocals, store.slot());
+        // Sibling wide lane: see the load arm above.
+        case "dstore", "fstore" -> throw new FinishedRefused(
+            "double/float store is not admitted at " + ctx + ": " + store.op());
         default -> throw new FinishedRefused("unknown store at " + ctx + ": " + store.op());
       }
     } else if (op instanceof LdcIntOp || op instanceof LdcLongOp
@@ -5197,11 +5212,79 @@ public final class FinishedModuleReplay {
    * recorded {@code max_locals}, before the Class-File API or the
    * verifier ever sees them. Narrow ({@code aload}/{@code astore}/
    * {@code iload}/{@code istore}) slots keep the single-slot bound.
+   *
+   * <p>Sibling frame-map hole closed here: each wide access covers
+   * {@code {w, w + 1}}, so a narrow access at {@code w} or
+   * {@code w + 1} reads or clobbers half a word, and a neighbouring
+   * wide access at {@code w - 1} or {@code w + 1} shares a slot, even
+   * though every access is individually in-bounds. The HotSpot
+   * verifier (JVMS 4.10) rejects the inconsistent frame at link time;
+   * {@link #checkLocalFrameOverlap} fails it closed at verify instead.
+   * Same-start wide pairs ({@code lstore 2} then {@code lload 2}) are
+   * the normal spill/reload shape and stay admitted. Narrow-vs-narrow
+   * reuse of one slot stays the producer's job, matching the
+   * documented stack-discipline split.
+   *
+   * <p>Sibling wide lane: {@code dload}/{@code dstore} span two slots
+   * exactly like the long lane (JVMS 2.6.1 category-2), and neither
+   * the double nor the float lane is admitted by this carrier. Both
+   * spellings refuse explicitly at verify (and at decode as unknown
+   * ops) so a future admission cannot repeat the top-slot overflow.
    */
   private static void checkWideSlot(String ctx, int maxLocals, int slot) {
     if (slot < 0 || slot + 1 >= maxLocals) {
       throw new FinishedRefused(
           "wide slot outside max_locals at " + ctx + ": " + slot);
+    }
+  }
+
+  /**
+   * Fails closed when individually in-bounds local accesses overlap on
+   * the frame: a narrow access landing on either half of a wide access,
+   * or two wide accesses whose two-slot windows intersect at different
+   * starts. See Note [Wide locals occupy two slots].
+   */
+  private static void checkLocalFrameOverlap(String ctx, List<Op> code) {
+    List<Integer> wideStarts = new ArrayList<>();
+    List<Integer> narrowSlots = new ArrayList<>();
+    for (Op op : code) {
+      if (op instanceof LoadOp load) {
+        switch (load.op()) {
+          case "lload" -> wideStarts.add(load.slot());
+          case "aload", "iload" -> narrowSlots.add(load.slot());
+          case "dload", "fload" -> throw new FinishedRefused(
+              "double/float load is not admitted at " + ctx + ": " + load.op());
+          default -> {
+            // Unknown spellings already refuse in checkOp.
+          }
+        }
+      } else if (op instanceof StoreOp store) {
+        switch (store.op()) {
+          case "lstore" -> wideStarts.add(store.slot());
+          case "astore", "istore" -> narrowSlots.add(store.slot());
+          case "dstore", "fstore" -> throw new FinishedRefused(
+              "double/float store is not admitted at " + ctx + ": " + store.op());
+          default -> {
+            // Unknown spellings already refuse in checkOp.
+          }
+        }
+      }
+    }
+    for (int w : wideStarts) {
+      for (int n : narrowSlots) {
+        if (n == w || n == w + 1) {
+          throw new FinishedRefused(
+              "local frame overlap at " + ctx + ": narrow slot " + n
+                  + " splits wide slot " + w);
+        }
+      }
+      for (int v : wideStarts) {
+        if (v != w && Math.abs(v - w) == 1) {
+          throw new FinishedRefused(
+              "local frame overlap at " + ctx + ": wide slot " + v
+                  + " shares a half with wide slot " + w);
+        }
+      }
     }
   }
 

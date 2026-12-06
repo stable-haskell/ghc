@@ -302,6 +302,46 @@ public final class FinishedModuleReplayCheck {
     check(name, accepted);
   }
 
+  /**
+   * Verifies a method built by swapping one decoded op for a
+   * programmatically constructed lane (such as {@code dload}) that the
+   * JSON decoder already refuses: proves the refusal also fails closed
+   * at verify, not only at decode. The base JSON must verify on its own.
+   */
+  private static void expectConstructedRefused(
+      String name, FinishedModuleReplay.Op badOp, String baseCode) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod base =
+          FinishedModuleReplay.decode(doc(baseCode, "%%LOCALS%%", "4"));
+      List<FinishedModuleReplay.Op> mutated = new ArrayList<>(base.code());
+      boolean swapped = false;
+      for (int i = 0; i < mutated.size(); i++) {
+        FinishedModuleReplay.Op op = mutated.get(i);
+        boolean sameLane = (badOp instanceof FinishedModuleReplay.LoadOp
+                && op instanceof FinishedModuleReplay.LoadOp)
+            || (badOp instanceof FinishedModuleReplay.StoreOp
+                && op instanceof FinishedModuleReplay.StoreOp);
+        if (sameLane && !swapped) {
+          mutated.set(i, badOp);
+          swapped = true;
+        }
+      }
+      if (!swapped) {
+        throw new IllegalStateException("no swappable op for " + name);
+      }
+      FinishedModuleReplay.FinishedMethod bad =
+          new FinishedModuleReplay.FinishedMethod(
+              base.binding(), base.owner(), base.name(), base.descriptor(),
+              base.docHash(), base.srcHash(), base.maxLocals(), base.infos(),
+              mutated);
+      FinishedModuleReplay.verify(bad, List.of(bad));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
   // Two-method module harness for the nested private-handler force
   // window: the force method files ONLY its owned INFO_REF_RESUME
   // (the saved-ref gate demands infos.size() == 1), while the
@@ -1111,6 +1151,67 @@ public final class FinishedModuleReplayCheck {
         doc(wideTopLoad, "%%LOCALS%%", "4"));
     expectVerifyAccepted("narrow astore at max_locals-1 verifies",
         doc(narrowTopBase, "%%LOCALS%%", "4"));
+    // Sibling holes closed with Note [Wide locals occupy two slots]:
+    // the double lane is wide exactly like the long lane (JVMS 2.6.1)
+    // yet neither the double nor the float lane is admitted, and
+    // individually in-bounds accesses that overlap on the frame (a
+    // narrow access on either half of a wide access, or neighbouring
+    // wide accesses sharing a half) fail closed at verify instead of
+    // leaking to the HotSpot linker (JVMS 4.10). Each probe reuses the
+    // stack-neutral wide spill shape above so only the new gate fires.
+    expectDecodeRefused("unknown dload spelling refuses",
+        good.replace("{\"op\":\"dup\"}", "{\"op\":\"dload\",\"slot\":2}"));
+    expectDecodeRefused("unknown dstore spelling refuses",
+        good.replace("{\"op\":\"dup\"}", "{\"op\":\"dstore\",\"slot\":2}"));
+    expectDecodeRefused("unknown fload spelling refuses",
+        good.replace("{\"op\":\"dup\"}", "{\"op\":\"fload\",\"slot\":2}"));
+    expectDecodeRefused("unknown fstore spelling refuses",
+        good.replace("{\"op\":\"dup\"}", "{\"op\":\"fstore\",\"slot\":2}"));
+    expectConstructedRefused("constructed dload refuses at verify",
+        new FinishedModuleReplay.LoadOp("dload", 2), wideBase);
+    expectConstructedRefused("constructed fload refuses at verify",
+        new FinishedModuleReplay.LoadOp("fload", 2), wideBase);
+    expectConstructedRefused("constructed dstore refuses at verify",
+        new FinishedModuleReplay.StoreOp("dstore", 2), wideBase);
+    expectConstructedRefused("constructed fstore refuses at verify",
+        new FinishedModuleReplay.StoreOp("fstore", 2), wideBase);
+    String overlapHead = "{\"op\":\"ldc_long\",\"value\":7},"
+        + "{\"op\":\"lstore\",\"slot\":2},";
+    String overlapTailEnd = "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    String overlapNarrowLow = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        overlapHead + "{\"op\":\"iload\",\"slot\":2},{\"op\":\"pop\"}," + overlapTailEnd);
+    String overlapNarrowHigh = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        overlapHead + "{\"op\":\"iload\",\"slot\":3},{\"op\":\"pop\"}," + overlapTailEnd);
+    String overlapNarrowStore = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        overlapHead + ALOAD1 + ",{\"op\":\"astore\",\"slot\":3}," + overlapTailEnd);
+    String overlapWideWide = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        "{\"op\":\"ldc_long\",\"value\":7},{\"op\":\"lstore\",\"slot\":2},"
+            + "{\"op\":\"ldc_long\",\"value\":8},{\"op\":\"lstore\",\"slot\":3},"
+            + overlapTailEnd);
+    String overlapDisjoint = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        overlapHead + "{\"op\":\"ldc_int\",\"value\":5},{\"op\":\"istore\",\"slot\":4},"
+            + overlapTailEnd);
+    String overlapNarrowReuse = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        ALOAD1 + ",{\"op\":\"astore\",\"slot\":3},"
+            + "{\"op\":\"aload\",\"slot\":3},{\"op\":\"pop\"}," + overlapTailEnd);
+    expectVerifyRefused("narrow iload on the low half of a wide slot refuses",
+        doc(overlapNarrowLow, "%%LOCALS%%", "4"));
+    expectVerifyRefused("narrow iload on the high half of a wide slot refuses",
+        doc(overlapNarrowHigh, "%%LOCALS%%", "4"));
+    expectVerifyRefused("narrow astore on the high half of a wide slot refuses",
+        doc(overlapNarrowStore, "%%LOCALS%%", "4"));
+    expectVerifyRefused("neighbouring wide stores sharing a half refuse",
+        doc(overlapWideWide, "%%LOCALS%%", "5"));
+    expectVerifyAccepted("disjoint wide and narrow slots verify",
+        doc(overlapDisjoint, "%%LOCALS%%", "5"));
+    expectVerifyAccepted("same narrow slot reuse verifies",
+        doc(overlapNarrowReuse, "%%LOCALS%%", "4"));
     expectVerifyRefused("empty code refuses", doc(""));
     expectVerifyRefused("undefined goto refuses",
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
