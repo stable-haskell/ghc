@@ -3621,6 +3621,33 @@ public final class Fiber implements Stack {
     return Abi.FAULT;
   }
 
+  /*
+   * Note [W164 Catch-Unwind Fast-Path Envelope]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * P2 remediation envelope for ``exception-catch-unwind:async`` and
+   * ``stm-contended-bank`` on the ``catch#`` / ``catchRetry#`` /
+   * ``throwTo`` / ``StmTxn`` unwinding and ``Mask`` / catch-frame
+   * push-pop paths (this file plus ``StmTxn.java`` and ``MVar.java``).
+   * The audited steady-state shape, pinned by
+   * {@code W164CatchUnwindFastPathCheck} and
+   * {@code test_rts_w164_catch_unwind_perf_triad.py} (See Note [W164
+   * Catch-Unwind Fast-Path Envelope] in W164CatchUnwindFastPathCheck):
+   * zero steady-state allocation on the uncontended ``Mask`` push/pop,
+   * ``MVar`` put/take, and 2-``TVar`` ``StmTxn`` commit; a nested
+   * ``catch#``+``mask#`` tower unwinds through the O(1) zero-update
+   * direct path (``unwindZeroUpdateFast``), never the scan+walk
+   * fallback; every hot method sits under the C2 ``FreqInlineSize``
+   * (325 B) budget except the three deliberate outlines (``takeSlow``
+   * anti-inline, unbudgeted ``unwindRangeFastWalk``, prefix-preserving
+   * ``tryUnwindZeroUpdateFast``); first-touch banks/episodes/roots ride
+   * the existing per-thread and per-capability pools. The remaining P2
+   * gap is scheduler/dispatcher/lock/thread-handoff machinery outside
+   * these files plus inherent per-round work — no avoidable allocation
+   * or linear frame walk remains on the owned catch/unwind fast path
+   * (INV-STACK-001..005, INV-RTS-001..004 intact; zero benchmark
+   * special-casing per INV-TEST-004).
+   */
+
   /**
    * Arm a synchronous unwind. Does not throw; always returns {@link
    * Abi#RAISE} with {@link #raised} set (the dispatcher loop performs the
