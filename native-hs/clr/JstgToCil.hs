@@ -6585,6 +6585,8 @@ isAddrMemOp name
       , "fetchAndWordAddr#", "fetchOrWordAddr#"
       , "fetchXorWordAddr#", "fetchNandWordAddr#"
       , "atomicCasWordAddr#"
+      , "atomicCasWord8Addr#", "atomicCasWord16Addr#"
+      , "atomicCasWord32Addr#", "atomicCasWord64Addr#"
       , "copyByteArrayToAddr#", "copyMutableByteArrayToAddr#" ] = True
   | otherwise = case lookupElemLane name of
       Just lane -> isAddrElemOp lane && elOp lane /= ElIndex
@@ -6756,10 +6758,9 @@ lowerAddrCmp name args = case args of
 -- interleave the read-modify-write; true multi-threaded atomicity (a
 -- locked or interlocked word lane) arrives with the scheduler and
 -- its memory model, at which point this lowering is the caller of
--- that lane rather than its reimplementation. The address-relative
--- sub-word family ('atomicCasWord8Addr#' and the 16/32/64 siblings)
--- keeps refusing loudly. The array-indexed sub-word family lowers
--- separately (See Note [Sub-word Array Compare-and-Swap]).
+-- that lane rather than its reimplementation. The sub-word
+-- families lower separately (See Note [Sub-word Array
+-- Compare-and-Swap] and Note [Sub-word Address Compare-and-Swap]).
 lowerAddrMemOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerAddrMemOp name args = case (name, args) of
   (op, [aA, iA]) | Just lane <- lookupElemLane op
@@ -6900,6 +6901,19 @@ lowerAddrMemOp name args = case (name, args) of
           ++ [IDup] ++ old ++ [ICeq, IBrFalse skipL]
           ++ arrC ++ idxC ++ new ++ [ICall byteArraySetWord]
           ++ [ILabel skipL]
+    boxed <- either throwL return (boxToObject (TInt64, body))
+    return (TObject, setup ++ repairDupState boxed)
+  -- See Note [Sub-word Address Compare-and-Swap].
+  (op, [aA, oA, nA]) | Just lane <- lookup op casAddrLanes -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyO, codeO) <- lowerArg oA
+    old <- either throwL return (coerceTo TInt64 (tyO, codeO))
+    (tyN, codeN) <- lowerArg nA
+    new <- either throwL return (coerceTo TInt64 (tyN, codeN))
+    let arrC = [ILdLoc tArr, ICastClass (TClass byteArrayRef)]
+        subC = laneSubOff lane [ILdLoc tOff] [ILdcI8 0]
+    body <- casLaneBody op lane arrC subC old new
     boxed <- either throwL return (boxToObject (TInt64, body))
     return (TObject, setup ++ repairDupState boxed)
   _ -> throwL ("primop arity mismatch: " ++ name)
@@ -7152,8 +7166,8 @@ casArrayLanes =
 -- no preemptive writer can interleave the read-compare-write; true
 -- multi-threaded atomicity arrives with the scheduler, at which
 -- point this lowering is the caller of that lane. The
--- address-relative sub-word family stays refused (See Note [Atomic
--- Address Read-Modify-Write]).
+-- address-relative twins are in Note [Sub-word Address
+-- Compare-and-Swap].
 --
 -- | Lower one narrow array compare-and-swap. The previously stored
 -- element, sign-extended, rides the duplicating erased-state carrier.
@@ -7173,34 +7187,72 @@ lowerCasArray name lane args = case args of
     idxS <- freshSlot TInt64
     let arrC = [ILdLoc arrS]
         subC = laneSub lane [ILdLoc idxS]
-    (rty, readC) <- either throwL return (elemReadCode lane arrC subC)
-    when (rty /= TInt64)
-      (throwL ("internal: cas lane not int64: " ++ name))
-    expC <- narrowExpected (elWidth lane) old
-    writeC <- either throwL return
-      (elemWriteCode lane arrC subC (TInt64, new))
-    skipL <- freshLabel "cas$arrSkip"
-    -- Both paths leave the observed element on the stack. The store
-    -- is stack-balanced, so the skipped path and the taken path meet
-    -- at one int64 (see 'lowerCasIntArray').
-    let body = arr ++ [IStLoc arrS] ++ idx ++ [IStLoc idxS]
-          ++ readC ++ [IDup] ++ expC ++ [ICeq, IBrFalse skipL]
-          ++ writeC ++ [ILabel skipL]
+    body0 <- casLaneBody name lane arrC subC old new
+    let body = arr ++ [IStLoc arrS] ++ idx ++ [IStLoc idxS] ++ body0
     boxed <- either throwL return (boxToObject (TInt64, body))
     return (TObject, repairDupState boxed)
   _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Address-relative narrow compare-and-swap lanes (See Note
+-- [Sub-word Address Compare-and-Swap]); 'Word' representation so the
+-- observed element zero-extends like the native 'WordN#' result.
+casAddrLanes :: [(String, ElemLane)]
+casAddrLanes =
+  [ ("atomicCasWord8Addr#", ElemLane 1 ElWord ElOffAddr ElWrite)
+  , ("atomicCasWord16Addr#", ElemLane 2 ElWord ElOffAddr ElWrite)
+  , ("atomicCasWord32Addr#", ElemLane 4 ElWord ElOffAddr ElWrite)
+  , ("atomicCasWord64Addr#", ElemLane 8 ElWord ElOffAddr ElWrite)
+  ]
+
+-- Note [Sub-word Address Compare-and-Swap]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 keeps 'atomicCasWord8Addr#' and its 16/32/64 siblings
+-- (@Addr# -> WordN# -> WordN# -> State# s -> (# State# s, WordN# #)@)
+-- in Final STG. They are the address-relative twins of the
+-- 'casIntNArray#' family (See Note [Sub-word Array Compare-and-Swap])
+-- and share its compare-and-store core, 'casLaneBody'. The address
+-- decomposes to (array, byte offset) (See Note [Pointer Arithmetic
+-- on Interior Addresses]); 'laneSubOff' at element index 0 scales the
+-- byte offset to the RTS sub-index. The lane is 'ElWord', so the
+-- observed element zero-extends (a stored @0xFB@ reads back as 251,
+-- never -5) and the expected operand is masked to the lane width
+-- before @ceq@. A successful narrow store rewrites only its own
+-- lane, leaving the neighbouring bytes intact. Like the array
+-- family the sequence is single-capability exact.
+
+-- | Shared compare-and-store core: leaves the observed element
+-- (lane-extended) on the stack, storing @new@ only on a match.
+casLaneBody :: String -> ElemLane -> [CilInstr] -> [CilInstr]
+  -> [CilInstr] -> [CilInstr] -> Lower [CilInstr]
+casLaneBody name lane arrC subC old new = do
+  (rty, readC) <- either throwL return (elemReadCode lane arrC subC)
+  when (rty /= TInt64)
+    (throwL ("internal: cas lane not int64: " ++ name))
+  expC <- narrowExpected (elWidth lane) (elRep lane) old
+  writeC <- either throwL return
+    (elemWriteCode lane arrC subC (TInt64, new))
+  skipL <- freshLabel "cas$laneSkip"
+  -- Both paths leave the observed element on the stack. The store
+  -- is stack-balanced, so the skipped path and the taken path meet
+  -- at one int64 (see 'lowerCasIntArray').
+  return (readC ++ [IDup] ++ expC ++ [ICeq, IBrFalse skipL]
+    ++ writeC ++ [ILabel skipL])
   where
-    -- | Sign-extend the expected word to the lane width, matching
-    -- 'elemReadCode' so @ceq@ sees two full lanes.
-    narrowExpected :: Int -> [CilInstr] -> Lower [CilInstr]
-    narrowExpected 1 c =
+    -- | Extend the expected word to the lane width exactly as
+    -- 'elemReadCode' extends the stored lane, so @ceq@ sees two
+    -- full lanes.
+    narrowExpected :: Int -> ElemRep -> [CilInstr] -> Lower [CilInstr]
+    narrowExpected 8 _ c = return c
+    narrowExpected w ElWord c
+      | w `elem` [1, 2, 4] =
+          return (c ++ [ILdcI8 (2 ^ (8 * w) - 1), IAnd])
+    narrowExpected 1 _ c =
       return (c ++ [ILdcI4 56, IShl, ILdcI4 56, IShr])
-    narrowExpected 2 c =
+    narrowExpected 2 _ c =
       return (c ++ [ILdcI8 0xFFFF, IAnd, ILdcI4 48, IShl, ILdcI4 48, IShr])
-    narrowExpected 4 c =
+    narrowExpected 4 _ c =
       return (c ++ [ILdcI4 32, IShl, ILdcI4 32, IShr])
-    narrowExpected 8 c = return c
-    narrowExpected w _ =
+    narrowExpected w _ _ =
       throwL ("internal: bad cas lane width: " ++ show w)
 
 -- Note [MutVar Compare-Exchange]
