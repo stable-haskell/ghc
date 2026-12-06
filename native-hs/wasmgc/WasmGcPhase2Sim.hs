@@ -34,6 +34,10 @@ module WasmGcPhase2Sim
   , supersClosureSetB3
   , heapMatchesB3
   , spliceStackB3
+  , takeTop
+  , truncateStack
+  , takeTopB3
+  , truncateStackB3
   ) where
 
 import Data.Bits ((.&.), (.|.), countLeadingZeros, countTrailingZeros, popCount, rotate, shiftL, shiftR, xor)
@@ -55,6 +59,17 @@ import Data.Word (Word32, Word64)
 -- @take k ++ drop@ double stack walk with a single traversal. Error
 -- strings and match outcomes are unchanged
 -- (See Note [B3 WasmGC Runner Perf]).
+--
+-- Remainder (rem-b3): the interpreter hot paths now route through the
+-- B3 twins — subtype probes ('supersOf', 'structFields',
+-- 'arrayField', call/alloc/cast guards) use the single-bounds-check
+-- 'lookupTB3', casts and struct guards match through
+-- 'heapMatchesB3'/'supersClosureSetB3' (one 'Set' snapshot per probe
+-- instead of a re-walked 'elem'/(@++@) worklist), 'runLoop' finishes
+-- and 'runMain' drains through the single-pass 'takeTopB3', and block
+-- exits splice once through 'truncateStackB3'. Legacy names stay
+-- exported with identical outcomes; only the internal call sites
+-- moved.
 
 import WasmGcAst
 import WasmGcPhase2Verifier (decodePhase2Module)
@@ -215,6 +230,31 @@ truncateStack st k base =
         then simErr "stack underflow"
         else Right st {iStack = take k s ++ drop above s}
 
+-- | B3 twin of 'takeTop': the same top-@n@ operands (or the same
+-- @stack underflow@ refusal) in one walk — the @(k <= 0)@ guard keeps
+-- the legacy @take n@ outcome for non-positive @n@
+-- (See Note [B3 WasmGC Runner Perf]).
+takeTopB3 :: Int -> Interp -> Either String [Val]
+takeTopB3 n st = go n (iStack st)
+  where
+    go :: Int -> [Val] -> Either String [Val]
+    go k _
+      | k <= 0 = Right []
+    go _ [] = simErr "stack underflow"
+    go k (v : vs) = (v :) <$> go (k - 1) vs
+
+-- | B3 twin of 'truncateStack': the same spliced stack (or the same
+-- @stack underflow@ refusal) with one 'spliceStackB3' traversal
+-- instead of the @take k ++ drop@ double walk
+-- (See Note [B3 WasmGC Runner Perf]).
+truncateStackB3 :: Interp -> Int -> Int -> Either String Interp
+truncateStackB3 st k base =
+  let s = iStack st
+      above = length s - base
+   in if above < k
+        then simErr "stack underflow"
+        else Right st {iStack = spliceStackB3 s k above}
+
 popLabel :: Interp -> Either String Interp
 popLabel st = case iLabels st of
   [] -> simErr "label underflow"
@@ -238,7 +278,7 @@ lookupTB3 st ti =
     [] -> simErr ("unknown type " ++ show ti)
 
 supersOf :: Interp -> Word32 -> [Word32]
-supersOf st ti = case lookupT st ti of
+supersOf st ti = case lookupTB3 st ti of
   Right sub -> stSupers sub
   Left _ -> []
 
@@ -265,14 +305,14 @@ supersClosureSetB3 st ti = go [ti] Set.empty
 
 structFields :: Interp -> Word32 -> Either String [FieldType]
 structFields st ti = do
-  sub <- lookupT st ti
+  sub <- lookupTB3 st ti
   case stComp sub of
     CT_Struct fs -> Right fs
     _ -> simErr ("not a struct type " ++ show ti)
 
 arrayField :: Interp -> Word32 -> Either String FieldType
 arrayField st ti = do
-  sub <- lookupT st ti
+  sub <- lookupTB3 st ti
   case stComp sub of
     CT_Array f -> Right f
     _ -> simErr ("not an array type " ++ show ti)
@@ -560,7 +600,7 @@ labelArity :: Interp -> BlockType -> Either String Int
 labelArity _ BT_Empty = Right 0
 labelArity _ (BT_Val _) = Right 1
 labelArity st (BT_Type ti) = do
-  sub <- lookupT st ti
+  sub <- lookupTB3 st ti
   case stComp sub of
     CT_Func ft -> Right (length (ftResults ft))
     _ -> simErr ("not a function type " ++ show ti)
@@ -574,7 +614,7 @@ doBlock st bt body = do
   case fl of
     FNext -> Right (st2, FNext)
     FBranch 0 -> do
-      st3 <- truncateStack st2 k base
+      st3 <- truncateStackB3 st2 k base
       Right (st3, FNext)
     FBranch n -> Right (st2, FBranch (n - 1))
     other -> Right (st2, other)
@@ -589,7 +629,7 @@ doLoop st bt body = do
         case fl of
           FNext -> Right (s2, FNext)
           FBranch 0 -> do
-            s3 <- truncateStack s2 k base
+            s3 <- truncateStackB3 s2 k base
             again s3
           FBranch n -> Right (s2, FBranch (n - 1))
           other -> Right (s2, other)
@@ -616,7 +656,7 @@ doCallRef st t isTail = do
   case r of
     RFunc f -> do
       fd <- lookupFunc st1 f
-      sub <- lookupT st1 t
+      sub <- lookupTB3 st1 t
       expected <- case stComp sub of
         CT_Func ft -> Right ft
         _ -> simErr ("not a function type " ++ show t)
@@ -688,7 +728,7 @@ runLoop st fd = do
           runLoop frame fd2
   where
     finish stN nR = do
-      rs <- takeTop nR stN
+      rs <- takeTopB3 nR stN
       Right (stN, rs)
 
 zeroVal :: ValType -> Val
@@ -877,7 +917,7 @@ execOne st ins = case ins of
           then Right (pushV (VRef RNull) st1, FNext)
           else simErr "null cast"
       _ ->
-        if heapMatches st1 r rt
+        if heapMatchesB3 st1 r rt
           then Right (pushV (VRef r) st1, FNext)
           else simErr "cast failure"
   _ -> simErr "unsupported instruction in phase2 sim"
@@ -890,7 +930,7 @@ structGet st ti fi ext = do
     RStruct a -> case IntMap.lookup a (iHeapStruct st1) of
       Nothing -> simErr "unknown struct reference"
       Just (actual, cells) -> do
-        if actual /= ti && ti `notElem` supersClosure st1 actual
+        if actual /= ti && not (Set.member ti (supersClosureSetB3 st1 actual))
           then simErr "struct type mismatch"
           else
             if fromIntegral fi >= length cells
@@ -925,8 +965,8 @@ structSet st ti fi = do
     RStruct a -> case IntMap.lookup a (iHeapStruct st2) of
       Nothing -> simErr "unknown struct reference"
       Just (actual, cells) -> do
-        _ <- lookupT st2 ti
-        if actual /= ti && ti `notElem` supersClosure st2 actual
+        _ <- lookupTB3 st2 ti
+        if actual /= ti && not (Set.member ti (supersClosureSetB3 st2 actual))
           then simErr "struct type mismatch"
           else
             if fromIntegral fi >= length cells
@@ -951,7 +991,7 @@ arrayGet st ti ext = do
     RArray a -> case IntMap.lookup a (iHeapArray st2) of
       Nothing -> simErr "unknown array reference"
       Just (actual, es) -> do
-        _ <- lookupT st2 ti
+        _ <- lookupTB3 st2 ti
         fld <- arrayField st2 actual
         let n = fromIntegral i :: Int
         if n < 0 || n >= length es
@@ -969,7 +1009,7 @@ arraySet st ti = do
     RArray a -> case IntMap.lookup a (iHeapArray st3) of
       Nothing -> simErr "unknown array reference"
       Just (actual, es) -> do
-        _ <- lookupT st3 ti
+        _ <- lookupTB3 st3 ti
         fld <- arrayField st3 actual
         let n = fromIntegral i :: Int
         if n < 0 || n >= length es
@@ -986,14 +1026,14 @@ arraySet st ti = do
 
 allocStruct :: Interp -> Word32 -> [(StorageType, Val)] -> Either String (Interp, Flow)
 allocStruct st ti cells = do
-  _ <- lookupT st ti
+  _ <- lookupTB3 st ti
   let a = iNext st
       hp = IntMap.insert a (ti, cells) (iHeapStruct st)
   Right (pushV (VRef (RStruct a)) (st {iHeapStruct = hp, iNext = a + 1, iAllocs = iAllocs st + 1}), FNext)
 
 allocArray :: Interp -> Word32 -> [Val] -> Either String (Interp, Flow)
 allocArray st ti es = do
-  _ <- lookupT st ti
+  _ <- lookupTB3 st ti
   let a = iNext st
       hp = IntMap.insert a (ti, es) (iHeapArray st)
   Right (pushV (VRef (RArray a)) (st {iHeapArray = hp, iNext = a + 1, iAllocs = iAllocs st + 1}), FNext)
@@ -1084,7 +1124,7 @@ runMain cfg st0 mod_ argv = do
             then simErr "main arity mismatch"
             else do
               st2 <- callFunc st1 fd (map (VI64 . fromInteger) argv)
-              outs <- takeTop (length rs) st2
+              outs <- takeTopB3 (length rs) st2
               ints <- mapM asI64 outs
               let stdout_ = if scWasiStdout cfg then renderStdout ints else ""
               Right

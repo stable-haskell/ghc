@@ -18,6 +18,8 @@ module WasmGcLiveRunner
   , kernelByProgramName
   , cellKernel
   , nofibKernelOf
+  , firstLineOf
+  , firstLineOfB3
   , slugOf
   , parseLiveStdout
   , meanDouble
@@ -67,6 +69,7 @@ import System.Process
 import System.Timeout (timeout)
 import WasmGcLiveBenchCorpus
   ( LiveBenchCell (..)
+  , cellByLiveNameB3
   , cellId
   , cellNativeMain
   , lbcBenchmark
@@ -130,6 +133,16 @@ allKernels = [minBound .. maxBound]
 -- stdout parser ('parseLiveStdoutB3'), and a single-cons interleave
 -- ('interleavePairsB3') — O(N log N) worst case, O(N) on the hot
 -- paths (See Note [B3 WasmGC Runner Perf]).
+--
+-- Remainder (rem-b3): every shipping call site now routes through
+-- the B3 twins — 'requireKernel'/'cellKernel'/'nofibKernelOf' probe
+-- 'kernelByProgramNameB3', 'mustParse' scans once via
+-- 'parseLiveStdoutB3', the campaign means fold once via
+-- 'meanDoubleB3', 'runBenchCampaign' conses once via
+-- 'interleavePairsB3', the constant-stack probe resolves its cell via
+-- 'cellByLiveNameB3', and both first-line reads scan once via the new
+-- 'firstLineOfB3'. The legacy twins stay exported (byte-identical
+-- API compatibility); only the internal call sites moved.
 
 -- | B3 kernel index: program name to kernel, built once.
 kernelIndexB3 :: Map.Map String LiveKernel
@@ -148,12 +161,14 @@ kernelByProgramNameB3 :: String -> Maybe LiveKernel
 kernelByProgramNameB3 = (`Map.lookup` kernelIndexB3)
 
 -- | The kernel paired with a bench cell, by live program name.
+-- Routes through 'kernelByProgramNameB3' (See Note [B3 WasmGC Runner Perf]).
 cellKernel :: LiveBenchCell -> Maybe LiveKernel
-cellKernel = kernelByProgramName . lbcLiveName
+cellKernel = kernelByProgramNameB3 . lbcLiveName
 
 -- | The kernel paired with a NoFib kernel, by live program name.
+-- Routes through 'kernelByProgramNameB3' (See Note [B3 WasmGC Runner Perf]).
 nofibKernelOf :: LiveNofibKernel -> Maybe LiveKernel
-nofibKernelOf = kernelByProgramName . lnkLiveName
+nofibKernelOf = kernelByProgramNameB3 . lnkLiveName
 
 -- | Filesystem-safe slug for names such as @"collatz:default"@.
 slugOf :: String -> String
@@ -181,6 +196,22 @@ firstLineOf out =
   case lines (filter (/= '\r') out) of
     (l : _) -> Just l
     [] -> Nothing
+
+-- | B3 twin of 'firstLineOf': the same first line in a single
+-- character scan — @\\r@ bytes are skipped inline and the scan stops
+-- at the first @\\n@, so no @filter@ copy and no 'lines' spine are
+-- ever built. Empty input misses ('Nothing'); any non-empty input
+-- hits, including a leading newline (yields @""@), exactly like the
+-- legacy 'lines'-based outcome (See Note [B3 WasmGC Runner Perf]).
+firstLineOfB3 :: String -> Maybe String
+firstLineOfB3 [] = Nothing
+firstLineOfB3 out = Just (go [] out)
+  where
+    go :: String -> String -> String
+    go acc [] = reverse acc
+    go acc ('\r' : rest) = go acc rest
+    go acc ('\n' : _) = reverse acc
+    go acc (c : rest) = go (c : acc) rest
 
 -- | Strict full-consumption integer read.
 readInt :: String -> Maybe Integer
@@ -382,17 +413,19 @@ runWasmtimeBounded :: FilePath -> [String] -> IO String
 runWasmtimeBounded cmd args = fmap fst (timeRead cmd args)
 
 -- | Parse live stdout or fail with a short diagnostic.
+-- Scans once via 'parseLiveStdoutB3' (See Note [B3 WasmGC Runner Perf]).
 mustParse :: (String, Double) -> IO (String, [Double])
 mustParse (out, _) =
-  case parseLiveStdout out of
+  case parseLiveStdoutB3 out of
     Just ok -> return ok
     Nothing -> ioError
       (userError ("unparseable live stdout: " ++ take 200 (filter (/= '\n') out)))
 
 -- | Resolve a live program name or fail.
+-- Probes 'kernelByProgramNameB3' (See Note [B3 WasmGC Runner Perf]).
 requireKernel :: String -> IO LiveKernel
 requireKernel name =
-  case kernelByProgramName name of
+  case kernelByProgramNameB3 name of
     Just k -> return k
     Nothing -> ioError (userError ("no live kernel named " ++ name))
 
@@ -423,9 +456,9 @@ nativeSamples prog n = do
   where
     firstLine :: String -> IO String
     firstLine out =
-      case lines (filter (/= '\r') out) of
-        (l : _) -> return l
-        [] -> ioError (userError "empty native oracle stdout")
+      case firstLineOfB3 out of
+        Just l -> return l
+        Nothing -> ioError (userError "empty native oracle stdout")
 
 -- | Run a wasm binary @n@ times under JIT; return external @[ns]@ after
 -- checking every run prints the expected result line.
@@ -461,10 +494,10 @@ runBenchCell cfg cell = withCtx ("bench cell " ++ cellId cell) (do
   require (natColdLine == jitLineB) "native oracle stdout differs from wasm stdout (cold)"
   require (natWarmLine == natColdLine) "native oracle stdout unstable across warm/cold runs"
   coldJit <- coldJitSamples cfg wasm jitLineB 5
-  let jvmWarm = meanDouble warmBlocks
-      natWarmMean = meanDouble natWarm
-      jvmCold = meanDouble coldJit
-      natColdMean = meanDouble natCold
+  let jvmWarm = meanDoubleB3 warmBlocks
+      natWarmMean = meanDoubleB3 natWarm
+      jvmCold = meanDoubleB3 coldJit
+      natColdMean = meanDoubleB3 natCold
   require (jvmWarm > 0 && natWarmMean > 0) "non-positive warm mean"
   require (jvmCold > 0 && natColdMean > 0) "non-positive cold mean"
   let mk mode jmn nmn = renderBenchCellLive (BenchLiveCell
@@ -501,8 +534,8 @@ runNofibKernel cfg kernel = withCtx ("nofib " ++ lnkBenchmark kernel) (do
   prog <- compileNativeIn cfg dir
   (natLine, natRuns) <- nativeWarm prog
   require (natLine == jitLineB) "native oracle stdout differs from wasm stdout"
-  let jvmS = meanDouble warmBlocks / 1e9
-      natS = meanDouble natRuns / 1e9
+  let jvmS = meanDoubleB3 warmBlocks / 1e9
+      natS = meanDoubleB3 natRuns / 1e9
   require (jvmS > 0 && natS > 0) "non-positive mean"
   return (renderNofibResultLive (NofibLiveResult
     { nlrBenchmark = lnkBenchmark kernel
@@ -532,10 +565,10 @@ runMultiModule cfg = withCtx "multi-module pair" (do
           ++ wasmFeatureArgs cfg
           ++ ["--preload", "lib=" ++ pre, appC]
   out <- runWasmtimeBounded (cfgWasmtime cfg) (runArgs libC)
-  require (firstLineOf out == Just "78") ("multi-module AOT line 1 is not 78: " ++ show (take 60 out))
+  require (firstLineOfB3 out == Just "78") ("multi-module AOT line 1 is not 78: " ++ show (take 60 out))
   outJit <- runWasmtimeBounded (cfgWasmtime cfg)
     (["run"] ++ wasmFeatureArgs cfg ++ ["--preload", "lib=" ++ libPath, appPath])
-  require (firstLineOf outJit == Just "78") ("multi-module JIT line 1 is not 78: " ++ show (take 60 outJit))
+  require (firstLineOfB3 outJit == Just "78") ("multi-module JIT line 1 is not 78: " ++ show (take 60 outJit))
   return "multi-module lib.wasm/app.wasm: JIT + AOT(.cwasm) line 1 is 78 (byte-identical)")
 
 -- | @return_call@ constant-stack proof: both tail-sum kernels carry a
@@ -557,8 +590,8 @@ runConstantStackProof cfg = withCtx "constant-stack proof" (do
       raw <- BS.readFile wasm
       require (hasReturnCall raw) (name ++ ": no return_call in binary")
       (line, _) <- mustParse =<< runWasmtimeJitCapped cfg wasm
-      case [ c | c <- liveBenchCells, lbcLiveName c == name ] of
-        (cell : _) -> do
+      case cellByLiveNameB3 name of
+        Just cell -> do
           require (lbcItersPerBlock cell >= 100000)
             (name ++ ": fewer than 100000 timed steps")
           writeOracleSource dir (cellNativeMain cell)
@@ -566,13 +599,14 @@ runConstantStackProof cfg = withCtx "constant-stack proof" (do
           (natLine, _) <- nativeSamples prog 1
           require (natLine == line) (name ++ ": parity failure")
           return (name ++ "(" ++ show (lbcItersPerBlock cell) ++ " steps, parity ok)")
-        [] -> ioError (userError ("no bench cell named " ++ name))
+        Nothing -> ioError (userError ("no bench cell named " ++ name))
 
 -- | Run all bench cells; returns @[warm, cold]@ pairs in corpus order.
+-- Interleaves once via 'interleavePairsB3' (See Note [B3 WasmGC Runner Perf]).
 runBenchCampaign :: LiveConfig -> IO [String]
 runBenchCampaign cfg = do
   pairs <- mapM (runBenchCellLogged cfg) liveBenchCells
-  return (concatMap (\(w, c) -> [w, c]) pairs)
+  return (interleavePairsB3 pairs)
 
 -- | Run one bench cell with a progress note.
 runBenchCellLogged :: LiveConfig -> LiveBenchCell -> IO (String, String)

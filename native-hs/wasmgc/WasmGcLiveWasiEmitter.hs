@@ -30,6 +30,8 @@ module WasmGcLiveWasiEmitter
   , eifB3
   , mkLocB3
   , assembleB3
+  , stdMod
+  , stdModB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -48,6 +50,14 @@ import qualified WasmGcLeb128 as L
 -- 'BB.Builder' per fragment in a single left-to-right pass and render
 -- once, so framing costs O(N). Emitted bytes are identical to the
 -- legacy framers (See Note [B3 WasmGC Runner Perf]).
+--
+-- Remainder (rem-b3): 'stdModB3' frames a whole standard module
+-- through 'assembleB3' (byte-identical to 'stdMod'), and the code
+-- section of 'assembleB3' no longer threads (@++@) through the
+-- locals/body/tail fragment — each function body renders through one
+-- 'BB.Builder' ('codeB3') with 'L.encodeVec' still supplying the
+-- exact length prefix and overflow refusal, so section framing is a
+-- single left-to-right pass.
 
 -- | The 31 live kernels.
 data LiveKernel
@@ -376,7 +386,15 @@ assembleB3 tys fns hasTab eFunc = BL.toStrict (BB.toLazyByteString out)
     s7 = secB 7 (w (u 2) <> w (L.encodeName "memory") <> w [2] <> w (u 0) <> w (L.encodeName "_start") <> w ([0] ++ u (toInteger startI)))
     s8 = secB 8 (w (u (toInteger startI)))
     s9 = if hasTab then secB 9 (w ([1, 0, 0x41, 0, 0x0B, 1] ++ u eFunc)) else mempty
-    s10 = secB 10 (w (u (toInteger (length fns))) <> foldMap (\(_, l, c) -> w (L.encodeVec (mkLocB3 l ++ c ++ [0x0B]))) fns)
+    s10 = secB 10 (w (u (toInteger (length fns))) <> foldMap codeB3 fns)
+    -- | One function body framed in a single 'BB.Builder' pass:
+    -- locals, code and end marker with the exact 'L.encodeVec'
+    -- length prefix (and its overflow refusal) of the legacy path.
+    codeB3 :: (Int, [Word8], W) -> BB.Builder
+    codeB3 (_, l, c) = foldMap BB.word8 (L.encodeVec body)
+      where
+        body :: W
+        body = renderWB3 (foldMap BB.word8 (mkLocB3 l) <> foldMap BB.word8 c <> BB.word8 0x0B)
 
 -- | @write(ptr,len)@: single fd_write(1,...) call, errno dropped.
 wWrite :: Integer -> W
@@ -455,6 +473,25 @@ startLoc ar = [0x7E, 0x7E, 0x7F, 0x7E] ++ (if ar == 2 then [0x7E] else [])
 stdMod :: W -> [W] -> W -> [Word8] -> [(Int, [Word8], W)] -> Int -> Maybe Integer -> W -> BS.ByteString
 stdMod kTy hTys kBody kLoc hps ar mEl pre =
   assemble tys fns hasTab eF
+ where
+  tys = [tFd, tClk, tWr, tPr, kTy] ++ hTys ++ [tV]
+  tvI = 5 + length hTys
+  fns = (2, [], wWrite 0) : (3, [0x7E, 0x7F, 0x7E], wPrint 2) : (4, kLoc, kBody) : hps ++ [(tvI, startLoc ar, mkStart ar pre)]
+  hasTab = case mEl of
+    Nothing -> False
+    Just _ -> True
+  eF = case mEl of
+    Nothing -> 0
+    Just f -> f
+
+-- | B3 twin of 'stdMod': the same module bytes framed through
+-- 'assembleB3' instead of the (@++@)-threaded 'assemble', so whole
+-- standard-module emission costs O(N). Fixed section order, flags
+-- and refused shapes are unchanged
+-- (See Note [B3 WasmGC Runner Perf]).
+stdModB3 :: W -> [W] -> W -> [Word8] -> [(Int, [Word8], W)] -> Int -> Maybe Integer -> W -> BS.ByteString
+stdModB3 kTy hTys kBody kLoc hps ar mEl pre =
+  assembleB3 tys fns hasTab eF
  where
   tys = [tFd, tClk, tWr, tPr, kTy] ++ hTys ++ [tV]
   tvI = 5 + length hTys
