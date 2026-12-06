@@ -2011,7 +2011,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1902,
+          "line": 1913,
           "role": "read",
           "detail": "get="
         },
@@ -2393,7 +2393,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2431,
+          "line": 2447,
           "role": "mention",
           "detail": "mention"
         },
@@ -2413,7 +2413,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 1,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -2427,7 +2427,19 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1852,
+          "line": 1863,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_stackage_oracles_b3_triad.py",
+          "line": 712,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_stackage_oracles_b3_triad.py",
+          "line": 717,
           "role": "mention",
           "detail": "mention"
         },
@@ -2831,7 +2843,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2226,
+          "line": 2242,
           "role": "mention",
           "detail": "mention"
         },
@@ -3157,25 +3169,25 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2073,
+          "line": 2089,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2842,
+          "line": 2862,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3992,
+          "line": 4017,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 4001,
+          "line": 4026,
           "role": "mention",
           "detail": "mention"
         },
@@ -3365,7 +3377,7 @@
       "defining": [
         {
           "file": "scripts/run_agent.py",
-          "line": 400,
+          "line": 427,
           "role": "read",
           "detail": "get"
         },
@@ -3457,7 +3469,7 @@
       "defining": [
         {
           "file": "scripts/run_agent.py",
-          "line": 281,
+          "line": 308,
           "role": "mention",
           "detail": "mention"
         },
@@ -3509,7 +3521,7 @@
       "defining": [
         {
           "file": "scripts/run_agent.py",
-          "line": 280,
+          "line": 307,
           "role": "mention",
           "detail": "mention"
         },
@@ -5213,7 +5225,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 3,
-      "test_refs": 7,
+      "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -5221,25 +5233,25 @@
       "defining": [
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 950,
+          "line": 971,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 222,
+          "line": 231,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 233,
+          "line": 242,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 239,
+          "line": 248,
           "role": "mention",
           "detail": "mention"
         },
@@ -5282,6 +5294,30 @@
         {
           "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
           "line": 255,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 335,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 344,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 436,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 624,
           "role": "mention",
           "detail": "mention"
         }
@@ -5671,7 +5707,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2226,
+          "line": 2242,
           "role": "mention",
           "detail": "mention"
         },
@@ -6261,13 +6297,13 @@
         },
         {
           "file": "scripts/testsuite_exec_route.py",
-          "line": 257,
+          "line": 258,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/testsuite_exec_route.py",
-          "line": 968,
+          "line": 998,
           "role": "mention",
           "detail": "mention"
         },
@@ -6301,7 +6337,7 @@
         },
         {
           "file": "scripts/testsuite_exec_route.py",
-          "line": 250,
+          "line": 251,
           "role": "mention",
           "detail": "mention"
         },
@@ -6341,7 +6377,7 @@
       "defining": [
         {
           "file": "scripts/testsuite_exec_route.py",
-          "line": 251,
+          "line": 252,
           "role": "mention",
           "detail": "mention"
         },
@@ -7759,19 +7795,19 @@
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 284,
+          "line": 299,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 1227,
+          "line": 1248,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 1259,
+          "line": 1280,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -12005,7 +12041,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2066,
+          "line": 2082,
           "role": "mention",
           "detail": "mention"
         },
@@ -12783,55 +12819,55 @@
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 346,
+          "line": 359,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 347,
+          "line": 360,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 347,
+          "line": 360,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 350,
+          "line": 363,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 350,
+          "line": 363,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 354,
+          "line": 367,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 354,
+          "line": 367,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 355,
+          "line": 368,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/W18FastPathProbe.hs",
-          "line": 355,
+          "line": 368,
           "role": "set",
           "detail": "set"
         },
@@ -13481,13 +13517,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_ledger.py",
-          "line": 174,
+          "line": 49,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_ledger.py",
-          "line": 175,
+          "line": 210,
           "role": "mention",
           "detail": "mention"
         },
@@ -13499,7 +13535,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 416,
+          "line": 441,
           "role": "mention",
           "detail": "mention"
         },
@@ -13517,13 +13553,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 755,
+          "line": 763,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 821,
+          "line": 829,
           "role": "mention",
           "detail": "mention"
         },
@@ -13629,31 +13665,31 @@
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 350,
+          "line": 375,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 351,
+          "line": 376,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 417,
+          "line": 442,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 457,
+          "line": 482,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 499,
+          "line": 524,
           "role": "mention",
           "detail": "mention"
         },
@@ -14101,31 +14137,31 @@
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 352,
+          "line": 377,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 353,
+          "line": 378,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 418,
+          "line": 443,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 458,
+          "line": 483,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 500,
+          "line": 525,
           "role": "mention",
           "detail": "mention"
         },
@@ -14919,19 +14955,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2225,
+          "line": 2241,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2256,
+          "line": 2272,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3708,
+          "line": 3733,
           "role": "mention",
           "detail": "mention"
         },
@@ -15755,55 +15791,43 @@
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 292,
+          "line": 307,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 296,
+          "line": 311,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 317,
+          "line": 332,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 321,
+          "line": 336,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 327,
+          "line": 342,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 383,
+          "line": 398,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 389,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/refresh_boot_archive.py",
-          "line": 393,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/refresh_boot_archive.py",
-          "line": 397,
+          "line": 404,
           "role": "mention",
           "detail": "mention"
         },
@@ -15815,13 +15839,25 @@
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 514,
+          "line": 412,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 522,
+          "line": 423,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 529,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 537,
           "role": "mention",
           "detail": "mention"
         },
@@ -16279,25 +16315,25 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2065,
+          "line": 2081,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2842,
+          "line": 2862,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3991,
+          "line": 4016,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 4001,
+          "line": 4026,
           "role": "mention",
           "detail": "mention"
         },
@@ -16409,37 +16445,37 @@
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 548,
+          "line": 553,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 610,
+          "line": 615,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 620,
+          "line": 625,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 768,
+          "line": 773,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 858,
+          "line": 863,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 861,
+          "line": 866,
           "role": "mention",
           "detail": "mention"
         }
@@ -16795,43 +16831,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 986,
+          "line": 994,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1065,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1069,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1071,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1072,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1074,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1078,
+          "line": 1079,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -16849,109 +16855,139 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1104,
+          "line": 1086,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1088,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1092,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1097,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1099,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1118,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1116,
+          "line": 1130,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1124,
+          "line": 1138,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1134,
+          "line": 1148,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1136,
+          "line": 1150,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1139,
+          "line": 1153,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1149,
+          "line": 1163,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1158,
+          "line": 1172,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1159,
+          "line": 1173,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1190,
+          "line": 1204,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1201,
+          "line": 1215,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1212,
+          "line": 1226,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1488,
+          "line": 1508,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2863,
+          "line": 2883,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2876,
+          "line": 2896,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3078,
+          "line": 3103,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3091,
+          "line": 3116,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3092,
+          "line": 3117,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17093,7 +17129,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 4,
-      "test_refs": 15,
+      "test_refs": 21,
       "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17113,19 +17149,55 @@
         },
         {
           "file": "scripts/ghc_testsuite_ledger.py",
-          "line": 143,
+          "line": 178,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_ledger.py",
-          "line": 248,
+          "line": 292,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_ledger.py",
-          "line": 280,
+          "line": 348,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 238,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 466,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 705,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 854,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 883,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_testsuite_harness_b3_triad.py",
+          "line": 939,
           "role": "mention",
           "detail": "mention"
         },
@@ -17355,13 +17427,13 @@
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 285,
+          "line": 300,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 289,
+          "line": 304,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17761,19 +17833,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3079,
+          "line": 3104,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3081,
+          "line": 3106,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3815,
+          "line": 3840,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -17989,7 +18061,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 405,
+          "line": 428,
           "role": "mention",
           "detail": "mention"
         },
@@ -18369,19 +18441,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2225,
+          "line": 2241,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2256,
+          "line": 2272,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3708,
+          "line": 3733,
           "role": "mention",
           "detail": "mention"
         },
@@ -18755,8 +18827,8 @@
       "default": "false",
       "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 716,
-      "override_refs": 480,
+      "test_refs": 720,
+      "override_refs": 483,
       "hot_reads": 60,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1815",
       "values_seen": [],
@@ -20857,7 +20929,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerIntrinsicsB3Check.java",
-          "line": 627,
+          "line": 631,
           "role": "mention",
           "detail": "literal"
         },
@@ -22561,8 +22633,8 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 3,
-      "override_refs": 6,
+      "test_refs": 6,
+      "override_refs": 9,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5948",
       "values_seen": [],
@@ -22606,6 +22678,24 @@
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
           "line": 508,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 444,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 632,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 706,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22921,8 +23011,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 4,
-      "override_refs": 6,
+      "test_refs": 5,
+      "override_refs": 7,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:353",
       "values_seen": [],
@@ -22984,6 +23074,12 @@
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
           "line": 760,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 702,
           "role": "override",
           "detail": "-D=true"
         }
@@ -23841,8 +23937,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 14,
-      "override_refs": 33,
+      "test_refs": 16,
+      "override_refs": 35,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/JarMain.java:83",
       "values_seen": [],
@@ -23873,7 +23969,7 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 267,
+          "line": 282,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24062,6 +24158,18 @@
           "line": 391,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 445,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_perf_scripts_matrix_runners_b3_triad.py",
+          "line": 633,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -25363,7 +25471,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 2145,
+          "line": 2156,
           "role": "override",
           "detail": "-D={info["
         },
@@ -25557,7 +25665,7 @@
       "defining": [
         {
           "file": "scripts/profile_wheel_first_force.py",
-          "line": 304,
+          "line": 313,
           "role": "override",
           "detail": "-D=native"
         },
@@ -25857,19 +25965,19 @@
         },
         {
           "file": "scripts/measure_jar_startup.py",
-          "line": 303,
+          "line": 308,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/measure_jar_startup.py",
-          "line": 414,
+          "line": 419,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/profile_wheel_first_force.py",
-          "line": 301,
+          "line": 310,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26291,7 +26399,7 @@
         },
         {
           "file": "scripts/profile_wheel_first_force.py",
-          "line": 306,
+          "line": 315,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26659,19 +26767,19 @@
       "defining": [
         {
           "file": "scripts/run_crypto_ffm_probe.py",
-          "line": 468,
+          "line": 479,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ffm_native_boundary_probe.py",
-          "line": 347,
+          "line": 354,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_flagship_cardano_probe.py",
-          "line": 408,
+          "line": 430,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27175,13 +27283,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 508,
+          "line": 531,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 549,
+          "line": 572,
           "role": "override",
           "detail": "-D=true"
         },
@@ -27425,19 +27533,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 509,
+          "line": 532,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 555,
+          "line": 578,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 558,
+          "line": 581,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27965,13 +28073,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 508,
+          "line": 531,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 551,
+          "line": 574,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28393,13 +28501,13 @@
         },
         {
           "file": "scripts/measure_jar_startup.py",
-          "line": 215,
+          "line": 220,
           "role": "override",
           "detail": "-D={trace}"
         },
         {
           "file": "scripts/measure_jar_startup.py",
-          "line": 413,
+          "line": 418,
           "role": "override",
           "detail": "-D=<owned"
         },
@@ -28411,7 +28519,7 @@
         },
         {
           "file": "scripts/profile_wheel_first_force.py",
-          "line": 305,
+          "line": 314,
           "role": "override",
           "detail": "-D={trace.resolve("
         },
