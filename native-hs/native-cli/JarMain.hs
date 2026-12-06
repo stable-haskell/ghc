@@ -129,7 +129,7 @@ import SourceToJar
   )
 import Control.Exception (IOException, try)
 import SupervisedCapture (CaptureCaps (..))
-import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory)
+import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, getFileSize)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
@@ -214,6 +214,32 @@ explicitHomeOf :: [String] -> Maybe FilePath
 explicitHomeOf ("--home" : v : _) = Just v
 explicitHomeOf (_ : rest) = explicitHomeOf rest
 explicitHomeOf [] = Nothing
+
+-- | Pinned interface ABI identity for @--abi-hash@: the target,
+-- prototype version, and interface-summary schema version this CLI's
+-- @--show-iface@ summary bytes conform to. Pure and total: the probe
+-- prints this one line with no install discovery, no compilation, and
+-- no process delegation.
+-- See Note [Unified native-CLI iface] below.
+nativeAbiHash :: String
+nativeAbiHash = "iface-abi: jvm-unknown-java25-0.1.0-v1"
+
+-- | The @FILE@ word following the first @--show-iface@ token, when it
+-- is a usable path shape: nonempty, not flag-led, and free of
+-- NUL\/CR\/LF transport hazards. Anything else (a missing value, a
+-- flag in value position, a blank, or a smuggled control) answers
+-- 'Nothing' and the caller refuses fail-closed with exit 2. Total: no
+-- shape throws.
+-- See Note [Unified native-CLI iface] below.
+showIfaceFileOf :: [String] -> Maybe FilePath
+showIfaceFileOf argv = case dropWhile (/= "--show-iface") argv of
+  (_ : file : _) | usableIfacePath file -> Just file
+  _ -> Nothing
+  where
+    usableIfacePath file =
+      not (null file)
+        && not ("-" `isPrefixOf` file)
+        && all (`notElem` "\0\r\n") file
 
 -- | Parsed operator invocation. Tool bindings stay explicit (see the
 -- header); everything else resolves with install defaults.
@@ -306,6 +332,7 @@ usage prog =
     ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
     ++ " [GHC-FLAGS] [--help] [--version] [--numeric-version] [--info]\n"
     ++ " [--supported-extensions] [--supported-languages] [--print-libdir]\n"
+    ++ " [--show-iface FILE] [--abi-hash]\n"
     ++ "  one source file is required (several with -c/--make, or several\n"
     ++ "  without -o for compile-only: with -o several sources link);\n"
     ++ "  OUT defaults to <Base>.jar beside the working directory; home,\n"
@@ -319,8 +346,9 @@ usage prog =
     ++ "  -fwarn-/-fno-warn- controls, -optc -w/-W/-W<name>/-Wno-<name>\n"
     ++ "  C warning controls, exact -f/-d spellings, -cpp,\n"
     ++ "  -haddock, -no-hs-main, -package template-haskell, -rtsopts,\n"
-    ++ "  -with-rtsopts, +RTS ... -RTS, -i<dir>, -unit/-main-is values, -outputdir/\n"
-    ++ "  -hidir/-odir/-hiedir, -hie-file), forwarded to the real GHC\n"
+    ++ "  -with-rtsopts, +RTS ... -RTS, -i<dir>, -B<dir> (joined only),\n"
+    ++ "  --frontend NAME (dotted module name), -unit/-main-is values,\n"
+    ++ "  -outputdir/-hidir/-odir/-hiedir, -hie-file), forwarded to the real GHC\n"
     ++ "  frontend, which validates every combination loudly. Genuinely\n"
     ++ "  unknown flags still refuse with exit 2.\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
@@ -354,6 +382,11 @@ usage prog =
     ++ "  (--daemon/--lsp/--dap/--mcp/--seed/--health/--self-check) plan\n"
     ++ "  through the shared unified-driver fold and refuse with exit 2:\n"
     ++ "  this CLI links no serve lane. See Note [Unified native-CLI opts].\n"
+    ++ "  --show-iface FILE prints the prototype interface summary (the\n"
+    ++ "  given path plus its byte size, read fully in-process) and exits\n"
+    ++ "  0; --abi-hash prints the pinned interface ABI identity line and\n"
+    ++ "  exits 0. Neither discovers the install nor compiles; malformed\n"
+    ++ "  shapes refuse with exit 2. See Note [Unified native-CLI iface].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -405,6 +438,22 @@ parseArgs argv = go argv emptyOpts
     go ("--schema" : v : rest) opts = go rest (opts {coSchema = Just v})
     go ("--supervisor" : v : rest) opts = go rest (opts {coSupervisor = Just v})
     go ("--sha256sum" : v : rest) opts = go rest (opts {coSha256sum = Just v})
+    -- Frontend plugin selection (@--frontend NAME@): exactly one
+    -- dotted module-name word, forwarded verbatim with the other
+    -- compiler flags; the real frontend resolves it loudly. Missing,
+    -- flag-shaped, blank, NUL\/newline-smuggled, and non-module
+    -- values refuse fail-closed at parse time (exit 2), so no daemon
+    -- token can smuggle into the forwarded words in value position.
+    -- The @--frontend=@ shape is not a probe and refuses as an
+    -- unknown flag like every other misspelling.
+    -- See Note [Unified native-CLI iface] below.
+    go ("--frontend" : v : rest) opts
+      | null v || "-" `isPrefixOf` v || any (`elem` "\0\r\n") v =
+          Left "--frontend needs one nonempty module name, not a flag, blank, or NUL/newline input"
+      | not (isModuleName v) =
+          Left ("unsupported --frontend value " ++ show v ++ "; need a dotted module name like My.Frontend")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["--frontend", v]})
+    go ("--frontend" : []) _ = Left "missing value for --frontend"
     go ("-o" : v : rest) opts
       | null v || any (`elem` "\0\r\n") v = Left "need one nonempty -o output path (no NUL/newline smuggling)"
       | "-" `isPrefixOf` v = Left "need one nonempty -o output path, not a flag"
@@ -524,6 +573,14 @@ parseArgs argv = go argv emptyOpts
     go ("-ignore-dot-ghci" : _) _ =
       Left "unsupported GHCi flag -ignore-dot-ghci; no interpreter lane (use -fno-code lane flags)"
     go (arg : rest) opts
+      -- Compiler library directory (@-B\<dir\>@, joined spelling
+      -- only): forwarded verbatim with the other compiler flags; the
+      -- real frontend resolves it loudly. Bare @-B@, the split
+      -- @-B \<dir\>@ form, flag-led payloads, and NUL\/newline
+      -- smuggling refuse fail-closed at parse time (exit 2), so no
+      -- daemon token can smuggle into the forwarded words.
+      -- See Note [Unified native-CLI iface] below.
+      | "-B" `isPrefixOf` arg = bindLibDir arg rest opts
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -553,6 +610,20 @@ parseArgs argv = go argv emptyOpts
     setHidir opts v = opts {coHidir = Just v}
     setOdir opts v = opts {coOdir = Just v}
     setHiedir opts v = opts {coHiedir = Just v}
+    -- | Bind one joined @-B\<dir\>@ word: the payload must be a
+    -- non-flag directory shape free of NUL\/CR\/LF transport
+    -- hazards. Total: every @-B@-led word answers, admitted words
+    -- riding verbatim into 'coGhcArgs' for the shared
+    -- 'planUnifiedDriver' fold to resolve like every other forwarded
+    -- compiler flag.
+    -- See Note [Unified native-CLI iface] below.
+    bindLibDir :: String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    bindLibDir arg rest opts = case drop 2 arg of
+      [] -> Left "missing value for -B: need the joined -B<dir> spelling (no split -B <dir> form)"
+      payload
+        | "-" `isPrefixOf` payload -> Left ("-B<dir> needs a directory, not a flag, got: " ++ show arg)
+        | any (`elem` "\0\r\n") payload -> Left "-B<dir> needs a directory (no NUL/newline smuggling)"
+        | otherwise -> go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
     dirFlag :: String -> (String -> JarCliOpts) -> String -> [String] -> Either String JarCliOpts
     dirFlag name set v rest
       | null v || any (`elem` "\0\r\n") v = Left ("-" ++ name ++ " needs one nonempty directory (no NUL/newline smuggling)")
@@ -1362,7 +1433,71 @@ runJar opts job = do
 -- Every probe wins over conflicts, capability violations, and
 -- missing sources without install discovery (except
 -- @--print-libdir@, whose discovery IS the probe); repeated and
--- reordered invocations print byte-identical bytes.
+-- reordered invocations print byte-identical bytes. The Phase-B5
+-- probes extend this precedence tail (see Note [Unified native-CLI
+-- iface]): @--show-iface@ after @--print-libdir@, then
+-- @--abi-hash@, then the daemon gate.
+
+-- Note [Unified native-CLI iface]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B5 serves the interface\/ABI surface in-process without
+-- touching 'native-hs/driver/', 'native-hs/ghcd/',
+-- 'native-hs/codegen/', or the Makefile, and forwards two GHC
+-- library\/frontend spellings through the shared
+-- 'planUnifiedDriver' fold. Precedence extends the opts-Note tail
+-- (see Note [Unified native-CLI opts]) by exact-token membership:
+-- @--help@, @--version@, @--numeric-version@, @--info@,
+-- @--supported-extensions@, @--supported-languages@,
+-- @--print-libdir@, then @--show-iface@, then @--abi-hash@, then the
+-- daemon gate, then the compile path. @--FLAG=@ shapes are NOT
+-- probes -- they fall through to 'parseArgs' and refuse as unknown
+-- flags with exit 2 like any other misspelling.
+--
+-- * @--show-iface FILE@ reads the interface file fully in-process
+--   ('System.Directory.getFileSize' metadata read -- the only IO on
+--   any leg) and prints the prototype two-line summary (@iface:
+--   FILE@, @size: N bytes@) on stdout with empty stderr and exit 0.
+--   The value is the word after the FIRST @--show-iface@ token when
+--   it is a usable path shape ('showIfaceFileOf': nonempty, not
+--   flag-led, no NUL\/CR\/LF); a missing value, a flag in value
+--   position, a blank, or a smuggled control refuses with the value
+--   diagnostic beside the CLI usage (exit 2). An unusable path never
+--   reaches the filesystem. A well-shaped but unreadable file
+--   (missing path, directory error, permission failure) refuses with
+--   the read diagnostic and no usage (exit 2), exactly like the
+--   install-undiscoverable refusal. The summary is a prototype shape
+--   pinned by the @--abi-hash@ identity below -- NOT GHC
+--   @--show-iface@ bytes -- and the real frontend owns validation.
+-- * @--abi-hash@ prints the pinned 'nativeAbiHash' identity line
+--   (target, prototype version, interface-summary schema version) on
+--   stdout with empty stderr and exit 0. It wins over conflicts,
+--   capability violations, missing sources, and daemon tokens without
+--   install discovery; repeated and reordered invocations print
+--   byte-identical bytes.
+-- * @-B\<dir\>@ (joined spelling only) names the compiler library
+--   directory and rides verbatim into 'coGhcArgs' ('bindLibDir'); the
+--   shared fold then resolves (or refuses) the selection exactly like
+--   every other forwarded compiler flag, so backend conflicts and
+--   capability violations still refuse before any install discovery.
+--   Bare @-B@, the split @-B \<dir\>@ form, flag-led payloads, and
+--   NUL\/newline smuggling refuse at parse time with exit 2, so no
+--   daemon token can smuggle into the forwarded words.
+-- * @--frontend NAME@ takes exactly one dotted module-name word
+--   ('isModuleName', the same grammar @--make@ targets use) and rides
+--   as a verbatim pair into 'coGhcArgs'; the real frontend resolves
+--   it loudly. Missing, flag-shaped, blank, NUL\/newline-smuggled,
+--   and non-module values refuse at parse time with exit 2, so no
+--   daemon token can smuggle into the forwarded words in value
+--   position. @--frontend=@ shapes are not pairs and refuse as
+--   unknown flags.
+--
+-- Agreement: the probes add no process delegation and no Python
+-- interpreter dependency (INV-COMP-006) -- comment-excluded code
+-- references no 'System.Process' entry and no Python; the only file
+-- read is the named interface file itself. @-B@\/@--frontend@ add no
+-- new planning: conflicts, capability violations, and mixed
+-- daemon\/compiler shapes keep the shared fold's canonical
+-- diagnostics. Every refusal on every new leg exits exactly 2.
 
 -- | Serve @--print-libdir@: discover the install (explicit @--home@
 -- wins, else @GHC_JVM_HOME@\/exe-relative) and print its resource
@@ -1380,11 +1515,40 @@ runPrintLibdir argv = do
       putStrLn (printLibdirOf resources)
       exitWith ExitSuccess
 
+-- | Serve @--show-iface FILE@: read the interface file fully
+-- in-process and print the prototype two-line summary (the given path
+-- plus its byte size), then exit 0 with empty stderr. A missing,
+-- flag-shaped, blank, or NUL\/newline-smuggled value refuses with the
+-- usage diagnostic beside the CLI usage (exit 2); an unreadable file
+-- (missing path, directory error, or permission failure) refuses with
+-- the read diagnostic and no usage (exit 2), exactly like the
+-- install-undiscoverable refusal. No install discovery, no
+-- compilation, and no process delegation on any leg: the only
+-- IO is the 'getFileSize' metadata read.
+-- See Note [Unified native-CLI iface] below.
+runShowIface :: String -> [String] -> IO ()
+runShowIface prog argv = case showIfaceFileOf argv of
+  Nothing -> do
+    hPutStrLn stderr "--show-iface needs one interface file value, not a flag, blank, or NUL/newline input"
+    hPutStrLn stderr (usage prog)
+    exitWith (ExitFailure 2)
+  Just file -> do
+    sizeOrFailure <- try (getFileSize file) :: IO (Either IOException Integer)
+    case sizeOrFailure of
+      Left _ -> do
+        hPutStrLn stderr ("--show-iface refused: cannot read interface file " ++ show file)
+        exitWith (ExitFailure 2)
+      Right size -> do
+        putStrLn ("iface: " ++ file)
+        putStrLn ("size: " ++ show size ++ " bytes")
+        exitWith ExitSuccess
+
 -- | Entry point: @--help@\/@--version@\/@--numeric-version@\/
 -- @--info@\/@--supported-extensions@\/@--supported-languages@\/
--- @--print-libdir@ win wherever they appear, in that precedence
--- order; daemon-shaped argv then plans through the shared
--- unified-driver fold and refuses (no serve lane linked here).
+-- @--print-libdir@\/@--show-iface@\/@--abi-hash@ win wherever they
+-- appear, in that precedence order; daemon-shaped argv then plans
+-- through the shared unified-driver fold and refuses (no serve lane
+-- linked here).
 main :: IO ()
 main = do
   argv <- getArgs
@@ -1432,6 +1596,20 @@ main = do
       -- See Note [Unified native-CLI opts] below.
       else if "--print-libdir" `elem` argv
         then runPrintLibdir argv
+      -- Interface probe (Phase B5): the exact @--show-iface@ token
+      -- wins and serves the FILE summary fully in-process with no
+      -- install discovery, compilation, or process delegation.
+      -- See Note [Unified native-CLI iface] below.
+      else if "--show-iface" `elem` argv
+        then runShowIface prog argv
+      -- ABI probe (Phase B5): the exact @--abi-hash@ token wins and
+      -- prints the pinned identity line with no install discovery,
+      -- compilation, or process delegation.
+      -- See Note [Unified native-CLI iface] below.
+      else if "--abi-hash" `elem` argv
+        then do
+          putStrLn nativeAbiHash
+          exitWith ExitSuccess
       -- Daemon gate (Phase B4++): argv carrying any daemon-only token
       -- plans through the shared 'planUnifiedDriver' fold -- the same
       -- fold the compile path serves -- instead of dying in the
