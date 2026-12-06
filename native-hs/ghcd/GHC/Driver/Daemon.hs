@@ -17,6 +17,8 @@ module GHC.Driver.Daemon
   , seedsOf
   ) where
 
+import Data.List (isPrefixOf)
+
 -- Note [Unified daemon dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The accepted daemon argv shapes are exactly one mode flag (@--lsp@,
@@ -31,6 +33,17 @@ module GHC.Driver.Daemon
 -- Phase-B supervised resident; both entrypoints refuse it identically,
 -- so parity holds by construction. See Note [Unified GHC dispatch]
 -- in 'UnifiedCli'.)
+--
+--
+-- Note [Seed operands are file names]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--mcp --seed --dap@ used to classify as 'DaemonMcp' ["--dap"]: the
+-- dangling @--seed@ silently swallowed the next flag as a file name, so
+-- a typo started the MCP surface and later failed (or worse, read a
+-- file literally named @--dap@). 'seedsOf' now refuses an empty
+-- operand and any operand starting with @--@; a file with such a name
+-- is still reachable as @./--name@. Both entrypoints share this
+-- classifier, so parity holds by construction.
 --
 -- The identity strings below are defined once here: the @--version@,
 -- @--health@ and MCP @initialize@ envelopes render byte-identical
@@ -84,5 +97,11 @@ classifyDaemonArgs _other = Left daemonUsage
 -- See Note [Unified daemon dispatch].
 seedsOf :: [String] -> Maybe [FilePath]
 seedsOf [] = Just []
-seedsOf ("--seed" : f : xs) = (f :) <$> seedsOf xs
+seedsOf ("--seed" : f : xs)
+  | validSeedOperand f = (f :) <$> seedsOf xs
 seedsOf _noPair = Nothing
+
+-- | A seed operand must name a file: non-empty and not flag-shaped.
+-- See Note [Seed operands are file names].
+validSeedOperand :: FilePath -> Bool
+validSeedOperand f = not (null f) && not (isPrefixOf "--" f)

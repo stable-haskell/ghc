@@ -567,6 +567,7 @@ clauseParams pats = zipWith nameOf [0 :: Int ..] pats
     nameOf i (PLit _n) = "pat" ++ show i
     nameOf i (PBool _b) = "pat" ++ show i
     nameOf i (PCon _c _ps) = "pat" ++ show i
+    nameOf i (PAs _v _p) = "pat" ++ show i
 
 -- | True for plain variable/wildcard patterns.
 isVarWildPat :: Pat -> Bool
@@ -576,6 +577,7 @@ isVarWildPat p = case p of
   PLit _n -> False
   PBool _b -> False
   PCon _c _ps -> False
+  PAs _v _p -> False
 
 -- Note [Empty-clause refusal]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
