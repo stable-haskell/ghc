@@ -953,8 +953,6 @@ satExpectedCode =
   , FLdcInt 0
   , FArrayStoreByte
   , FStoreRef 5
-  , FNew "ghcjvm.rts.Pap"
-  , FDup
   , FLoadRef 0
   , FGetField owner "infos" "[Lghcjvm/rts/Info;"
   , FLdcInt 22
@@ -969,7 +967,7 @@ satExpectedCode =
   , FLoadRef 4
   , FLoadRef 5
   , FLdcInt 1
-  , FInvokeSpecial "ghcjvm.rts.Pap" "<init>" "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+  , FInvokeStatic "ghcjvm.rts.Pap" "ofN" "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
   , FStoreRef 6
   , FLoadRef 1
   , FLoadRef 6

@@ -92,6 +92,13 @@ public final class SharedEmptyPapCheck {
     expectRefused("cloning intrusion refuses",
         () -> FinishedModuleReplay.verify(insertAt(good, 4,
             new FinishedModuleReplay.NewOp("ghcjvm.rts.Pap")), module));
+    // Note [Pap.ofN for sat capture]: a cloning ofN capture inside a
+    // shared-empty chain breaks its whole-method absence guard.
+    expectRefused("ofN cloning intrusion refuses",
+        () -> FinishedModuleReplay.verify(insertAt(good, 4,
+            new FinishedModuleReplay.InvokeOp("invokestatic", "ghcjvm.rts.Pap", "ofN",
+                "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)"
+                    + "Lghcjvm/rts/Pap;")), module));
   }
 
   private static void checkRefWordChainPositive() {

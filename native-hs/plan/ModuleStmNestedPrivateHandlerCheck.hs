@@ -384,29 +384,13 @@ positiveLower = case lowerNestedPrivateHandlerMethods synthDoc synthReq nestAlt 
           , FCheckCast "ghcjvm.rts.Con$W1"
           , FGetField "ghcjvm.rts.Con$W1" "w0" "J"
           , FStoreWord 2
-          , FNewWordArray 0
-          , FStoreRef 4
-          , FNewRefArray 0
-          , FStoreRef 5
-          , FNewByteArray 0
-          , FStoreRef 6
-          , FNew "ghcjvm.rts.Pap"
-          , FDup
+          -- Empty env: the shared canonical empty Pap through
+          -- @Pap.ofFunction@ (see Note [Pap.ofN for sat capture]).
           , FLoadRef 0
           , FGetField "hs/test-unit/NestWorker" "infos" "[Lghcjvm/rts/Info;"
           , FLdcInt 7
           , FArrayLoad
-          , FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
-          , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
-          , FLoadRef 0
-          , FGetField "hs/test-unit/NestWorker" "infos" "[Lghcjvm/rts/Info;"
-          , FLdcInt 7
-          , FArrayLoad
-          , FLoadRef 4
-          , FLoadRef 5
-          , FLoadRef 6
-          , FLdcInt 3
-          , FInvokeSpecial "ghcjvm.rts.Pap" "<init>" "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+          , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
           , FStoreRef 7
           , FLoadRef 1
           , FLoadRef 0

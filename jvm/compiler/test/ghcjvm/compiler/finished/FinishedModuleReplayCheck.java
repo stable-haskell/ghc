@@ -896,7 +896,7 @@ public final class FinishedModuleReplayCheck {
     // stored to a bounded local, the forced atom unboxes from
     // Fiber.r[0] through Con$W1/w0 into a bounded word local, the
     // empty-env worker Pap is captured (Pap.descriptor static over
-    // the worker FUNCTION info, Pap.<init>, action-slot store with
+    // the worker FUNCTION info, Pap.ofN, action-slot store with
     // arityLeft 3), the result resume is pinned with pushInfo, and
     // Apply.applyRef stages the fiber plus the built action plus the
     // SAME tv local into the exact expected-RETURN guard. The
@@ -925,8 +925,6 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"astore\",\"slot\":5},"
         + "{\"count\":0,\"op\":\"new_byte_array\"},"
         + "{\"op\":\"astore\",\"slot\":6},"
-        + "{\"class\":\"ghcjvm.rts.Pap\",\"op\":\"new\"},"
-        + "{\"op\":\"dup\"},"
         + ALOAD0 + "," + INFOS_GET + ","
         + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"aaload\"},"
         + "{\"descriptor\":\"Ljava/lang/String;\",\"name\":\"name\",\"op\":\"getfield\","
@@ -937,8 +935,8 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"aaload\"},"
         + "{\"op\":\"aload\",\"slot\":4},{\"op\":\"aload\",\"slot\":5},"
         + "{\"op\":\"aload\",\"slot\":6},{\"op\":\"ldc_int\",\"value\":3},"
-        + "{\"descriptor\":\"(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V\","
-        + "\"name\":\"<init>\",\"op\":\"invokespecial\",\"owner\":\"ghcjvm.rts.Pap\"},"
+        + "{\"descriptor\":\"(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;\","
+        + "\"name\":\"ofN\",\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.Pap\"},"
         + "{\"op\":\"astore\",\"slot\":7}";
     String forcePushResult = ALOAD1 + "," + ALOAD0 + "," + INFOS_GET + ","
         + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}," + PUSH_INFO;
@@ -990,6 +988,20 @@ public final class FinishedModuleReplayCheck {
             staticCall("ghcjvm.rts.Pap", "ofFunction",
                 "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")),
         forceStub);
+    // Regression (RCA w173 Pap.ofN): Pap is abstract sealed, so the
+    // retired `new Pap; dup; ...; invokespecial Pap.<init>` capture must
+    // fail closed instead of reaching InstantiationError at run time.
+    expectForceRefused("nested force capture refuses raw new Pap + <init>",
+        forceGood.replace(
+            "{\"count\":0,\"op\":\"new_byte_array\"},"
+                + "{\"op\":\"astore\",\"slot\":6},",
+            "{\"count\":0,\"op\":\"new_byte_array\"},"
+                + "{\"op\":\"astore\",\"slot\":6},"
+                + "{\"class\":\"ghcjvm.rts.Pap\",\"op\":\"new\"},{\"op\":\"dup\"},")
+            .replace("\"name\":\"ofN\",\"op\":\"invokestatic\"",
+                "\"name\":\"<init>\",\"op\":\"invokespecial\"")
+            .replace("[BI)Lghcjvm/rts/Pap;", "[BI)V"),
+        forceStub);
     expectForceRefused("nested force needs its pinned result pushInfo",
         forceGood.replace(PUSH_INFO,
             virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")),
@@ -1011,7 +1023,7 @@ public final class FinishedModuleReplayCheck {
     FinishedModuleReplay.FinishedMethod forceMethod =
         FinishedModuleReplay.decode(forceGood);
     List<FinishedModuleReplay.Op> forceOps = forceMethod.code();
-    check("nested force method carries 85 ops", forceOps.size() == 85);
+    check("nested force method carries 85 ops", forceOps.size() == 83);
     check("nested force orders pop/unbox/capture/applyRef in order",
         forceOps.get(11) instanceof FinishedModuleReplay.InvokeOp firstPop
             && firstPop.name().equals("popR")
@@ -1021,9 +1033,9 @@ public final class FinishedModuleReplayCheck {
             && tvStore.op().equals("astore") && tvStore.slot() == 8
             && forceOps.get(20) instanceof FinishedModuleReplay.CheckCastOp unboxCast
             && unboxCast.cls().equals("ghcjvm.rts.Con$W1")
-            && forceOps.get(45) instanceof FinishedModuleReplay.InvokeOp papInit
-            && papInit.name().equals("<init>")
-            && forceOps.get(56) instanceof FinishedModuleReplay.InvokeOp stagedApply
+            && forceOps.get(43) instanceof FinishedModuleReplay.InvokeOp papInit
+            && papInit.name().equals("ofN")
+            && forceOps.get(54) instanceof FinishedModuleReplay.InvokeOp stagedApply
             && stagedApply.name().equals("applyRef"));
     check("nested force carries no TVar checkcast",
         forceOps.stream().noneMatch(op ->
@@ -1033,9 +1045,9 @@ public final class FinishedModuleReplayCheck {
         ((FinishedModuleReplay.StoreOp) forceOps.get(24)).slot() == 4
             && ((FinishedModuleReplay.StoreOp) forceOps.get(26)).slot() == 5
             && ((FinishedModuleReplay.StoreOp) forceOps.get(28)).slot() == 6
-            && ((FinishedModuleReplay.StoreOp) forceOps.get(46)).slot() == 7);
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(44)).slot() == 7);
     check("nested force applyWord reloads the unboxed word slot",
-        forceOps.get(69) instanceof FinishedModuleReplay.LoadOp wordReload
+        forceOps.get(67) instanceof FinishedModuleReplay.LoadOp wordReload
             && wordReload.op().equals("lload")
             && wordReload.slot()
                 == ((FinishedModuleReplay.StoreOp) forceOps.get(22)).slot());
@@ -1050,12 +1062,13 @@ public final class FinishedModuleReplayCheck {
         forceStatics.add(in);
       }
     }
-    check("nested force replays descriptor/applyRef/applyWord/applyVoid in order",
-        forceStatics.size() == 4
+    check("nested force replays descriptor/ofN/applyRef/applyWord/applyVoid in order",
+        forceStatics.size() == 5
             && forceStatics.get(0).method().name().stringValue().equals("descriptor")
-            && forceStatics.get(1).method().name().stringValue().equals("applyRef")
-            && forceStatics.get(2).method().name().stringValue().equals("applyWord")
-            && forceStatics.get(3).method().name().stringValue().equals("applyVoid")
+            && forceStatics.get(1).method().name().stringValue().equals("ofN")
+            && forceStatics.get(2).method().name().stringValue().equals("applyRef")
+            && forceStatics.get(3).method().name().stringValue().equals("applyWord")
+            && forceStatics.get(4).method().name().stringValue().equals("applyVoid")
             && !forceNames.isEmpty()
             && forceNames.get(forceNames.size() - 1).equals("IRETURN"));
 

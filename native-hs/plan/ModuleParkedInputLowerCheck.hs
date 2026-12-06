@@ -964,7 +964,7 @@ checkWorkProg = do
   assert "newMVar window is present"
     (FInvokeSpecial "ghcjvm.rts.MVar" "<init>" "()V" `elem` codes)
   assert "sat capture window is present"
-    (FNew "ghcjvm.rts.Pap" `elem` codes)
+    (FInvokeStatic "ghcjvm.rts.Pap" "ofN" "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;" `elem` codes)
   assert "fork window is present"
     (FInvokeStatic "ghcjvm.rts.ForkOps" "fork" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;" `elem` codes)
   assert "take window is present"

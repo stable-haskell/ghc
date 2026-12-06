@@ -800,6 +800,39 @@ fiberFields =
   , ("ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;")
   ]
 
+-- Note [Pap.ofN for sat capture]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcjvm.rts.Pap@ is @public abstract sealed@ (Wave 26A): it has no
+-- public constructor, so @new Pap; dup; ...; invokespecial Pap.<init>@
+-- verifies but throws @InstantiationError@ the first time it runs
+-- (observed on Temurin 25 executing @CatchStmPure.jar@). The cloning
+-- capture is the static factory
+-- @Pap.ofN(Info desc, Info fun, long[] words, Object[] refs,
+-- byte[] argReps, int arityLeft)@, the exact successor of the retired
+-- constructor with identical validation and defensive copies. The
+-- empty capture stays on @Pap.ofFunction@. Consequently:
+--
+--   * 'papOfNTriple' is admitted and the typed windows below match the
+--     @ofN@ call in place of NEW\/DUP\/INVOKESPECIAL;
+--   * 'refuseAbstractPap' refuses any raw @new Pap@ or @Pap.<init>@
+--     so a stale emitter fails closed at validation time instead of at
+--     run time.
+--
+-- The emitter is 'ModuleSchedSat.satCaptureOps'.
+
+-- | The exact @Pap.ofN@ cloning-capture factory triple.
+papOfNTriple :: (String, String, String)
+papOfNTriple =
+  ( "ghcjvm.rts.Pap", "ofN"
+  , "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;" )
+
+-- | Refuse direct construction of the abstract sealed @Pap@; see
+-- Note [Pap.ofN for sat capture].
+refuseAbstractPap :: String -> String -> Either String ()
+refuseAbstractPap ctx cls =
+  when (cls == "ghcjvm.rts.Pap")
+    (Left ("ghcjvm.rts.Pap is abstract sealed; construct through Pap.ofN or Pap.ofFunction at " ++ ctx))
+
 -- | The admitted static calls: allocation charge and Pap construction,
 -- generic Apply status transfers, ApplyFrame constructors, fixed
 -- pure-body JDK calls, and the ByteArray lifecycle family triples.
@@ -865,6 +898,8 @@ admittedStatics =
   -- @ghcjvm.rts.Pap.descriptor@. The descriptor @Info@ is a heap
   -- object only, never an executable row; no other Pap entry admits.
   , ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
+  -- See Note [Pap.ofN for sat capture]: the cloning capture factory.
+  , papOfNTriple
   -- Blocking-resume frames the scheduler installs in @Fiber.next@
   -- before an MVar park, verified against @ContinueResume.frame@ and
   -- @MVarPutResume.frame@. No other frame constructor admits here.
@@ -2122,23 +2157,21 @@ isForceTvCarryTail owner maxLocals tv rest = case rest of
     : FNewWordArray 0 : FStoreRef ws
     : FNewRefArray 0 : FStoreRef rs
     : FNewByteArray 0 : FStoreRef ts
-    : FNew pap : FDup
     : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt funIdx : FArrayLoad
     : FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
     : FInvokeStatic po pn pd
     : FLoadRef 0 : FGetField o2 n2 d2 : FLdcInt funIdx2 : FArrayLoad
     : FLoadRef ws2 : FLoadRef rs2 : FLoadRef ts2 : FLdcInt arity
-    : FInvokeSpecial qo qn qd : FStoreRef action
+    : FInvokeStatic qo qn qd : FStoreRef action
     : FLoadRef 1 : FLoadRef 0 : FGetField o3 n3 d3 : FLdcInt resultIdx : FArrayLoad
     : FInvokeVirtual vo vn vd
     : FLoadRef 1 : FLoadRef action2 : FLoadRef tv2
     : FInvokeStatic fo fn fd : _)
-    | pap == "ghcjvm.rts.Pap"
-    , (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    | (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
     , (o2, n2, d2) == (owner, "infos", "[Lghcjvm/rts/Info;")
     , (o3, n3, d3) == (owner, "infos", "[Lghcjvm/rts/Info;")
     , (po, pn, pd) == ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
-    , (qo, qn, qd) == ("ghcjvm.rts.Pap", "<init>", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")
+    , (qo, qn, qd) == papOfNTriple
     , (vo, vn, vd) == ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
     , (fo, fn, fd) == ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
     , funIdx == funIdx2
@@ -2199,13 +2232,12 @@ checkForceTvCarryPins ctx tv rest = case rest of
     : FNewWordArray 0 : FStoreRef ws
     : FNewRefArray 0 : FStoreRef rs
     : FNewByteArray 0 : FStoreRef ts
-    : FNew _ : FDup
     : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
     : FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
     : FInvokeStatic _ _ _
     : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
     : FLoadRef _ : FLoadRef _ : FLoadRef _ : FLdcInt _
-    : FInvokeSpecial _ _ _ : FStoreRef action
+    : FInvokeStatic _ _ _ : FStoreRef action
     : FLoadRef 1 : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
     : FInvokeVirtual _ _ _
     : FLoadRef 1 : FLoadRef _ : FLoadRef _
@@ -2260,8 +2292,7 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
     -- methods emit: the descriptor 'Info' derived from the owned worker
     -- row name plus the worker row itself, empty environments, the
     -- explicit arityLeft immediate and the action-slot store.
-    papInitTriple =
-      ("ghcjvm.rts.Pap", "<init>", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")
+    papInitTriple = papOfNTriple
     papDescTriple =
       ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
     pushInfoTriple =
@@ -2273,7 +2304,7 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
         | (o, n, d) `elem` triples, v == -2, ok == ok' -> Just (o, n, d)
       _ -> Nothing
     guardedChain = [(j, t) | j <- [0 .. length code - 1], Just t <- [guardedKind j]]
-    -- | Constructed-Pap staging sites: the 24-op NEW-Pap window with its
+    -- | Constructed-Pap staging sites: the 22-op @Pap.ofN@ window with its
     -- action-slot store position, arityLeft immediate and worker row. The
     -- descriptor row and the worker row are the same owned infos entry
     -- (the descriptor is derived from the worker row name), the
@@ -2282,7 +2313,7 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
     -- chain on its own: the tail match below ties the store to the
     -- actual first-apply action slot.
     constructedPaps =
-      [(i + 23, action, arity, funIdx)
+      [(i + 21, action, arity, funIdx)
       | i <- [0 .. length code - 1]
       , Just (action, arity, funIdx) <- [constructedAt i]]
     -- | Shared-empty-env Pap staging sites: the 6-op ofFunction window
@@ -2312,14 +2343,12 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       (FNewWordArray 0 : FStoreRef ws
         : FNewRefArray 0 : FStoreRef rs
         : FNewByteArray 0 : FStoreRef ts
-        : FNew pap : FDup
         : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt descIdx : FArrayLoad
         : FGetField oName nName dName : FInvokeStatic po pn pd
         : FLoadRef 0 : FGetField o2 n2 d2 : FLdcInt funIdx : FArrayLoad
         : FLoadRef ws' : FLoadRef rs' : FLoadRef ts' : FLdcInt arity
-        : FInvokeSpecial qo qn qd : FStoreRef action : _)
-        | pap == "ghcjvm.rts.Pap"
-        , (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+        : FInvokeStatic qo qn qd : FStoreRef action : _)
+        | (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
         , (o2, n2, d2) == (owner, "infos", "[Lghcjvm/rts/Info;")
         , (oName, nName, dName) == ("ghcjvm.rts.Info", "name", "Ljava/lang/String;")
         , (po, pn, pd) == papDescTriple
@@ -2386,8 +2415,8 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
     validChainCover = concat
       [ cover
       | (s, action, arity, funIdx) <- constructedPaps
-      , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 1
-      , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 1
+      , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 0
+      , length [() | FInvokeStatic o n d <- code, (o,n,d) == papInitTriple] == 1
       , Just formal <- [workerFormal funIdx]
       , formal == arity
       , arity == 2 || arity == 3
@@ -2397,7 +2426,7 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       [ cover
       | (s, action, funIdx) <- sharedEmptyPaps
       , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 0
-      , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 0
+      , length [() | FInvokeStatic o n d <- code, (o,n,d) == papInitTriple] == 0
       , Just arity <- [workerFormal funIdx]
       , arity == 2 || arity == 3
       , Just cover <- [chainCover s action arity]
@@ -3104,7 +3133,9 @@ checkOp ctx owner maxLocals op = case op of
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FArrayStoreByte -> Right ()
-  FNew cls -> checkRtsClass cls
+  FNew cls -> do
+    refuseAbstractPap ctx cls
+    checkRtsClass cls
   FNewWordArray count -> arrayCountOk count
   FNewRefArray count -> arrayCountOk count
   FNewByteArray count -> arrayCountOk count
@@ -3115,6 +3146,7 @@ checkOp ctx owner maxLocals op = case op of
     unless (n == "<init>") (Left ("invokespecial target is not <init> at " ++ ctx))
     unless (not (null d) && last d == 'V')
       (Left ("invokespecial descriptor is not a void method at " ++ ctx))
+    refuseAbstractPap ctx o
     checkRtsClass o
   FInvokeStatic o n d ->
     unless ((o, n, d) `elem` admittedStatics)

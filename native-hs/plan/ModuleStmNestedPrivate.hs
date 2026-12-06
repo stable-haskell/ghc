@@ -87,7 +87,7 @@ module ModuleStmNestedPrivate
   , nestedApplyRefTriple
   , nestedApplyWordTriple
   , nestedPapDescriptorTriple
-  , nestedPapInitTriple
+  , nestedPapOfNTriple
   , nestedConInitTriple
   , nestedChargeTriple
   , proposedNestedPrivateAdmissions
@@ -611,10 +611,12 @@ nestedApplyWordTriple = ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Lj
 nestedPapDescriptorTriple :: (String, String, String)
 nestedPapDescriptorTriple = ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
 
--- | The exact cloning-constructor triple the capture interface uses
--- (verified @Pap.java@; admitted by the shared validator).
-nestedPapInitTriple :: (String, String, String)
-nestedPapInitTriple = ("ghcjvm.rts.Pap", "<init>", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")
+-- | The exact cloning-factory triple the capture interface uses
+-- (@Pap.ofN@; Pap is abstract sealed so there is no constructor; see
+-- Note [Pap.ofN for sat capture] in "FinishedMethod"; admitted by the
+-- shared validator).
+nestedPapOfNTriple :: (String, String, String)
+nestedPapOfNTriple = ("ghcjvm.rts.Pap", "ofN", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;")
 
 -- | The exact @Con$W1@ constructor triple the rebox allocation
 -- fragment uses (@Con.java@: @W1(Info, long)@; admitted by the shared

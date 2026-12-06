@@ -957,6 +957,18 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.Fiber", "mask", "I"});
 
   /**
+   * Note [Pap.ofN for sat capture]: {@code ghcjvm.rts.Pap} is
+   * {@code public abstract sealed} (Wave 26A), so {@code new Pap} /
+   * {@code Pap.<init>} verify but throw {@code InstantiationError} at
+   * run time. The cloning capture is the static factory {@code
+   * Pap.ofN(Info desc, Info fun, long[] words, Object[] refs, byte[]
+   * argReps, int arityLeft)}, the exact successor of the retired public
+   * constructor. The empty capture stays on {@code Pap.ofFunction}.
+   * Replay admits {@code ofN} and refuses any raw {@code new Pap}.
+   */
+  private static final String[] PAP_OF_N = {"ghcjvm.rts.Pap", "ofN",
+      "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"};
+  /**
    * The admitted static calls: constructor allocation charge, PAP
    * construction, generic Apply status transfers, ApplyFrame
    * constructors, each with the exact runtime triple, plus the pure-body slice: the
@@ -994,6 +1006,9 @@ public final class FinishedModuleReplay {
       // and wrong descriptors refuse at the exact-triple gate below.
       new String[] {"ghcjvm.rts.Pap", "descriptor",
           "(Ljava/lang/String;)Lghcjvm/rts/Info;"},
+      // Note [Pap.ofN for sat capture]: Pap is abstract sealed; the
+      // cloning capture is this static factory, never `new Pap`.
+      PAP_OF_N,
       new String[] {"ghcjvm.rts.Apply", "applyRef",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"},
       new String[] {"ghcjvm.rts.Apply", "applyWord",
@@ -3301,39 +3316,35 @@ public final class FinishedModuleReplay {
     int wordsSlot = ((StoreOp) code.get(s + 1)).slot();
     int refsSlot = ((StoreOp) code.get(s + 3)).slot();
     int tagsSlot = ((StoreOp) code.get(s + 5)).slot();
-    if (!code.get(s + 6).equals(new NewOp("ghcjvm.rts.Pap"))
-        || !(code.get(s + 7) instanceof DupOp)
-        || !code.get(s + 8).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 9) instanceof FieldOp descOwner)
+    if (!code.get(s + 6).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 7) instanceof FieldOp descOwner)
         || !isField(descOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
-        || !(code.get(s + 10) instanceof LdcIntOp workerLoad)
-        || !code.get(s + 11).equals(new ArrayOp("aaload"))
-        || !code.get(s + 12).equals(new FieldOp("getfield",
+        || !(code.get(s + 8) instanceof LdcIntOp workerLoad)
+        || !code.get(s + 9).equals(new ArrayOp("aaload"))
+        || !code.get(s + 10).equals(new FieldOp("getfield",
             "ghcjvm.rts.Info", "name", "Ljava/lang/String;"))
-        || !code.get(s + 13).equals(new InvokeOp("invokestatic",
+        || !code.get(s + 11).equals(new InvokeOp("invokestatic",
             "ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;"))
-        || !code.get(s + 14).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 15) instanceof FieldOp funOwner)
+        || !code.get(s + 12).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 13) instanceof FieldOp funOwner)
         || !isField(funOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
-        || !(code.get(s + 16) instanceof LdcIntOp workerReload)
+        || !(code.get(s + 14) instanceof LdcIntOp workerReload)
         || workerReload.value() != workerLoad.value()
-        || !code.get(s + 17).equals(new ArrayOp("aaload"))
-        || !code.get(s + 18).equals(new LoadOp("aload", wordsSlot))
-        || !code.get(s + 19).equals(new LoadOp("aload", refsSlot))
-        || !code.get(s + 20).equals(new LoadOp("aload", tagsSlot))
-        || !(code.get(s + 21) instanceof LdcIntOp arityLeft)
+        || !code.get(s + 15).equals(new ArrayOp("aaload"))
+        || !code.get(s + 16).equals(new LoadOp("aload", wordsSlot))
+        || !code.get(s + 17).equals(new LoadOp("aload", refsSlot))
+        || !code.get(s + 18).equals(new LoadOp("aload", tagsSlot))
+        || !(code.get(s + 19) instanceof LdcIntOp arityLeft)
         || arityLeft.value() != 3
-        || !(code.get(s + 22) instanceof InvokeOp init
-            && init.op().equals("invokespecial")
-            && isTriple(new String[] {"ghcjvm.rts.Pap", "<init>",
-                "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"},
-                init.owner(), init.name(), init.descriptor()))
-        || !(code.get(s + 23) instanceof StoreOp action
+        || !(code.get(s + 20) instanceof InvokeOp init
+            && init.op().equals("invokestatic")
+            && isTriple(PAP_OF_N, init.owner(), init.name(), init.descriptor()))
+        || !(code.get(s + 21) instanceof StoreOp action
             && action.op().equals("astore") && action.slot() >= 2
             && action.slot() < maxLocals)) {
       return false;
     }
-    int actionSlot = ((StoreOp) code.get(s + 23)).slot();
+    int actionSlot = ((StoreOp) code.get(s + 21)).slot();
     if (wordsSlot == refsSlot || wordsSlot == tagsSlot || wordsSlot == actionSlot
         || refsSlot == tagsSlot || refsSlot == actionSlot || tagsSlot == actionSlot
         || local == wordsSlot || local == refsSlot || local == tagsSlot
@@ -3344,28 +3355,28 @@ public final class FinishedModuleReplay {
         || actionSlot == wordSlot || actionSlot == wordSlot + 1) {
       return false;
     }
-    if (!code.get(s + 24).equals(new LoadOp("aload", 1))
-        || !code.get(s + 25).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 26) instanceof FieldOp resume
+    if (!code.get(s + 22).equals(new LoadOp("aload", 1))
+        || !code.get(s + 23).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 24) instanceof FieldOp resume
             && isField(resume, "getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
-        || !(code.get(s + 27) instanceof LdcIntOp)
-        || !code.get(s + 28).equals(new ArrayOp("aaload"))
-        || !code.get(s + 29).equals(new InvokeOp("invokevirtual",
+        || !(code.get(s + 25) instanceof LdcIntOp)
+        || !code.get(s + 26).equals(new ArrayOp("aaload"))
+        || !code.get(s + 27).equals(new InvokeOp("invokevirtual",
             "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
-        || !code.get(s + 30).equals(new LoadOp("aload", 1))
-        || !code.get(s + 31).equals(new LoadOp("aload", actionSlot))
-        || !code.get(s + 32).equals(new LoadOp("aload", local))
-        || !code.get(s + 33).equals(new InvokeOp("invokestatic",
+        || !code.get(s + 28).equals(new LoadOp("aload", 1))
+        || !code.get(s + 29).equals(new LoadOp("aload", actionSlot))
+        || !code.get(s + 30).equals(new LoadOp("aload", local))
+        || !code.get(s + 31).equals(new InvokeOp("invokestatic",
             "ghcjvm.rts.Apply", "applyRef",
             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"))
-        || !isReturnGuard(code, s + 34)) {
+        || !isReturnGuard(code, s + 32)) {
       return false;
     }
-    if (!code.get(s + 41).equals(new LoadOp("aload", 1))
-        || !isBankRefZero(code, s + 42)
-        || !(code.get(s + 46) instanceof LoadOp wordReload
+    if (!code.get(s + 39).equals(new LoadOp("aload", 1))
+        || !isBankRefZero(code, s + 40)
+        || !(code.get(s + 44) instanceof LoadOp wordReload
             && wordReload.op().equals("lload") && wordReload.slot() == wordSlot)
-        || !code.get(s + 47).equals(new InvokeOp("invokestatic",
+        || !code.get(s + 45).equals(new InvokeOp("invokestatic",
             "ghcjvm.rts.Apply", "applyWord",
             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"))) {
       return false;
@@ -3600,10 +3611,8 @@ public final class FinishedModuleReplay {
       if (op.equals(new NewOp("ghcjvm.rts.Pap"))) {
         return false;
       }
-      if (op instanceof InvokeOp call && call.op().equals("invokespecial")
-          && call.owner().equals("ghcjvm.rts.Pap") && call.name().equals("<init>")
-          && call.descriptor().equals(
-              "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")) {
+      if (op instanceof InvokeOp call
+          && isTriple(PAP_OF_N, call.owner(), call.name(), call.descriptor())) {
         return false;
       }
     }
@@ -3734,19 +3743,18 @@ public final class FinishedModuleReplay {
       if (code.get(i).equals(new NewOp("ghcjvm.rts.Pap"))) {
         news.add(i);
       }
-      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokespecial")
-          && call.owner().equals("ghcjvm.rts.Pap") && call.name().equals("<init>")
-          && call.descriptor().equals(
-              "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")) {
+      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokestatic")
+          && isTriple(PAP_OF_N, call.owner(), call.name(), call.descriptor())) {
         inits.add(i);
       }
     }
-    if (news.size() != 1 || inits.size() != 1) {
+    // Note [Pap.ofN for sat capture]: raw `new Pap` never appears.
+    if (!news.isEmpty() || inits.size() != 1) {
       throw new FinishedRefused(
           "staged Apply Pap construction is not exactly one worker Pap at " + ctx);
     }
-    int s = news.get(0) - 6;
-    if (s < 0 || inits.get(0) != s + 22 || s + 23 >= code.size()) {
+    int s = inits.get(0) - 20;
+    if (s < 0 || s + 21 >= code.size()) {
       throw new FinishedRefused(
           "staged Apply Pap construction leaves its exact empty-env window at " + ctx);
     }
@@ -3768,35 +3776,33 @@ public final class FinishedModuleReplay {
     int wordsSlot = ((StoreOp) code.get(s + 1)).slot();
     int refsSlot = ((StoreOp) code.get(s + 3)).slot();
     int tagsSlot = ((StoreOp) code.get(s + 5)).slot();
-    if (!code.get(s + 6).equals(new NewOp("ghcjvm.rts.Pap"))
-        || !(code.get(s + 7) instanceof DupOp)
-        || !code.get(s + 8).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 9) instanceof FieldOp descOwner)
+    if (!code.get(s + 6).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 7) instanceof FieldOp descOwner)
         || !isField(descOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
-        || !(code.get(s + 10) instanceof LdcIntOp workerLoad)
-        || !code.get(s + 11).equals(new ArrayOp("aaload"))
-        || !code.get(s + 12).equals(new FieldOp("getfield",
+        || !(code.get(s + 8) instanceof LdcIntOp workerLoad)
+        || !code.get(s + 9).equals(new ArrayOp("aaload"))
+        || !code.get(s + 10).equals(new FieldOp("getfield",
             "ghcjvm.rts.Info", "name", "Ljava/lang/String;"))
-        || !code.get(s + 13).equals(new InvokeOp("invokestatic",
+        || !code.get(s + 11).equals(new InvokeOp("invokestatic",
             "ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;"))
-        || !code.get(s + 14).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 15) instanceof FieldOp funOwner)
+        || !code.get(s + 12).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 13) instanceof FieldOp funOwner)
         || !isField(funOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
-        || !(code.get(s + 16) instanceof LdcIntOp workerReload)
+        || !(code.get(s + 14) instanceof LdcIntOp workerReload)
         || workerReload.value() != workerLoad.value()
-        || !code.get(s + 17).equals(new ArrayOp("aaload"))
-        || !code.get(s + 18).equals(new LoadOp("aload", wordsSlot))
-        || !code.get(s + 19).equals(new LoadOp("aload", refsSlot))
-        || !code.get(s + 20).equals(new LoadOp("aload", tagsSlot))
-        || !(code.get(s + 21) instanceof LdcIntOp arityLeft)
+        || !code.get(s + 15).equals(new ArrayOp("aaload"))
+        || !code.get(s + 16).equals(new LoadOp("aload", wordsSlot))
+        || !code.get(s + 17).equals(new LoadOp("aload", refsSlot))
+        || !code.get(s + 18).equals(new LoadOp("aload", tagsSlot))
+        || !(code.get(s + 19) instanceof LdcIntOp arityLeft)
         || (arityLeft.value() != 2 && arityLeft.value() != 3)
-        || !(code.get(s + 23) instanceof StoreOp action
+        || !(code.get(s + 21) instanceof StoreOp action
             && action.op().equals("astore") && action.slot() >= 2
             && action.slot() < maxLocals)) {
       throw new FinishedRefused(
           "staged Apply Pap construction leaves its exact empty-env window at " + ctx);
     }
-    int actionSlot = ((StoreOp) code.get(s + 23)).slot();
+    int actionSlot = ((StoreOp) code.get(s + 21)).slot();
     if (wordsSlot == refsSlot || wordsSlot == tagsSlot || wordsSlot == actionSlot
         || refsSlot == tagsSlot || refsSlot == actionSlot || tagsSlot == actionSlot) {
       throw new FinishedRefused(
@@ -3833,14 +3839,14 @@ public final class FinishedModuleReplay {
           "staged Apply Pap worker is not a declared formal function at " + ctx);
     }
     int first = staged.get(0);
-    if (first != s + 33
-        || !code.get(s + 24).equals(new LoadOp("aload", 1))
-        || !code.get(s + 25).equals(new LoadOp("aload", 0))
-        || !(code.get(s + 26) instanceof FieldOp resume
+    if (first != s + 31
+        || !code.get(s + 22).equals(new LoadOp("aload", 1))
+        || !code.get(s + 23).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 24) instanceof FieldOp resume
             && isField(resume, "getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
-        || !(code.get(s + 27) instanceof LdcIntOp)
-        || !code.get(s + 28).equals(new ArrayOp("aaload"))
-        || !code.get(s + 29).equals(new InvokeOp("invokevirtual",
+        || !(code.get(s + 25) instanceof LdcIntOp)
+        || !code.get(s + 26).equals(new ArrayOp("aaload"))
+        || !code.get(s + 27).equals(new InvokeOp("invokevirtual",
             "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))) {
       throw new FinishedRefused(
           "staged Apply first target is not the constructed worker Pap at " + ctx);
@@ -5133,6 +5139,10 @@ public final class FinishedModuleReplay {
             "checkcast target is not an admitted constructor at " + ctx);
       }
     } else if (op instanceof NewOp n) {
+      if (n.cls().equals("ghcjvm.rts.Pap")) {
+        throw new FinishedRefused("ghcjvm.rts.Pap is abstract sealed; construct through"
+            + " Pap.ofN or Pap.ofFunction at " + ctx);
+      }
       checkRtsClass(ctx, n.cls(), owner);
     } else if (op instanceof NewWordArrayOp array) {
       checkArrayCount(ctx, array.count());
@@ -5150,6 +5160,10 @@ public final class FinishedModuleReplay {
           if (!call.descriptor().endsWith("V")) {
             throw new FinishedRefused(
                 "invokespecial descriptor is not a void method at " + ctx);
+          }
+          if (call.owner().equals("ghcjvm.rts.Pap")) {
+            throw new FinishedRefused("ghcjvm.rts.Pap is abstract sealed; construct through"
+                + " Pap.ofN or Pap.ofFunction at " + ctx);
           }
           checkRtsClass(ctx, call.owner(), owner);
         }

@@ -1517,14 +1517,13 @@ atomicEntryAdmission = do
         [ FNewWordArray 0, FStoreRef 3
         , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 2, FArrayStore, FStoreRef 4
         , FNewByteArray 1, FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte, FStoreRef 5
-        , FNew "ghcjvm.rts.Pap", FDup
         ] ++ ldInfo 3 ++
         [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
         , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
         ] ++ ldInfo 3 ++
         [ FLoadRef 3, FLoadRef 4, FLoadRef 5, FLdcInt 1
-        , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-            "(Lghcjvm.rts.Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+        , FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+            "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
         , FStoreRef 6
         ]
       savedPrologue = [FLabel "b0"] ++ tvarSave ++ capture
@@ -1706,8 +1705,8 @@ constructedPapStaging = do
         "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
       rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
       w1 = "ghcjvm.rts.Con$W1"
-      papInit = FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      papInit = FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
       papDesc = FInvokeStatic "ghcjvm.rts.Pap" "descriptor"
         "(Ljava/lang/String;)Lghcjvm/rts/Info;"
       guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
@@ -1715,7 +1714,7 @@ constructedPapStaging = do
         [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
       construct worker arity ws rs ts action =
         [ FNewWordArray 0, FStoreRef ws, FNewRefArray 0, FStoreRef rs
-        , FNewByteArray 0, FStoreRef ts, FNew "ghcjvm.rts.Pap", FDup
+        , FNewByteArray 0, FStoreRef ts
         ] ++ ldInfo worker ++
         [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;", papDesc
         ] ++ ldInfo worker ++
@@ -1765,23 +1764,23 @@ constructedPapStaging = do
   assert "constructed Pap admits the NestedHandler ref+word Apply tail"
     (runN nestedTail 9 == Right ())
   assert "constructed chain with an altered first-apply target refuses"
-    (isLeft (runH (replaceAt 51 (FLoadRef 5) handlerForce) 8))
+    (isLeft (runH (replaceAt 49 (FLoadRef 5) handlerForce) 8))
   assert "constructed chain with an altered arityLeft refuses"
-    (isLeft (runH (replaceAt 41 (FLdcInt 4) handlerForce) 8))
+    (isLeft (runH (replaceAt 39 (FLdcInt 4) handlerForce) 8))
   assert "constructed chain with an altered word operand refuses"
-    (isLeft (runH (replaceAt 52 (FLoadRef 2) handlerForce) 8))
+    (isLeft (runH (replaceAt 50 (FLoadRef 2) handlerForce) 8))
   assert "constructed chain with a retargeted guard edge refuses"
-    (isLeft (runH (replaceAt 57 (FIfEq "b0ok") handlerForce) 8))
+    (isLeft (runH (replaceAt 55 (FIfEq "b0ok") handlerForce) 8))
   assert "constructed chain with an altered guard constant refuses"
     (isLeft (runH (replaceOp (FLdcInt (-2)) (FLdcInt (-3)) handlerForce) 8))
   assert "constructed chain with a non-immediate final void refuses"
-    (isLeft (runH (replaceAt 67 FPop handlerForce) 8))
+    (isLeft (runH (replaceAt 65 FPop handlerForce) 8))
   assert "constructed chain without its resume install refuses"
-    (isLeft (runH (take 44 handlerForce ++ drop 50 handlerForce) 8))
+    (isLeft (runH (take 42 handlerForce ++ drop 48 handlerForce) 8))
   assert "constructed chain with its action slot overwritten before the stage refuses"
-    (isLeft (runH (take 44 handlerForce ++ [FStoreRef 7] ++ drop 44 handlerForce) 8))
+    (isLeft (runH (take 42 handlerForce ++ [FStoreRef 7] ++ drop 42 handlerForce) 8))
   assert "constructed chain with a non-r0 subsequent target refuses"
-    (isLeft (runH (replaceAt 64 (FLdcInt 1) handlerForce) 8))
+    (isLeft (runH (replaceAt 62 (FLdcInt 1) handlerForce) 8))
   assert "constructed chain with a non-FUNCTION worker refuses"
     (isLeft (run [forceInfo, worker2 { miKind = ReturnPoint }] handlerForce 8))
   assert "constructed chain with a mismatched worker formal refuses"
@@ -1789,19 +1788,19 @@ constructedPapStaging = do
   assert "constructed chain with an undeclared worker row refuses"
     (isLeft (runH (replaceOp (FLdcInt 7) (FLdcInt 9) handlerForce) 8))
   assert "constructed chain with split descriptor and worker rows refuses"
-    (isLeft (runH (replaceAt 36 (FLdcInt 9) handlerForce) 8))
+    (isLeft (runH (replaceAt 34 (FLdcInt 9) handlerForce) 8))
   assert "constructed chain with an unrelated first-apply action refuses"
-    (isLeft (runN (replaceAt 32 (FLoadRef 4) nestedTail) 9))
+    (isLeft (runN (replaceAt 30 (FLoadRef 4) nestedTail) 9))
   assert "constructed chain with a swapped prefix order refuses"
-    (isLeft (runN (replaceAt 34 applyWord nestedTail) 9))
+    (isLeft (runN (replaceAt 32 applyWord nestedTail) 9))
   assert "constructed chain with a gap between stages refuses"
-    (isLeft (runN (take 42 nestedTail ++ [FLoadRef 2] ++ drop 42 nestedTail) 9))
+    (isLeft (runN (take 40 nestedTail ++ [FLoadRef 2] ++ drop 40 nestedTail) 9))
   assert "constructed chain with an altered second-stage feed refuses"
-    (isLeft (runN (replaceAt 47 (FLoadRef 2) nestedTail) 9))
+    (isLeft (runN (replaceAt 45 (FLoadRef 2) nestedTail) 9))
   assert "constructed ref chain with an altered guard constant refuses"
-    (isLeft (runN (replaceAt 36 (FLdcInt (-3)) nestedTail) 9))
+    (isLeft (runN (replaceAt 34 (FLdcInt (-3)) nestedTail) 9))
   assert "constructed ref chain with a non-immediate final void refuses"
-    (isLeft (runN (replaceAt 62 FPop nestedTail) 9))
+    (isLeft (runN (replaceAt 60 FPop nestedTail) 9))
   assert "guarded applies without any Pap construction refuse"
     (isLeft (run [entryInfo, worker2] noPapTail 8))
 
@@ -2008,8 +2007,8 @@ forceTvCarryWindow = do
         "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
       rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
       w1 = "ghcjvm.rts.Con$W1"
-      papInit = FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      papInit = FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
       papDesc = FInvokeStatic "ghcjvm.rts.Pap" "descriptor"
         "(Ljava/lang/String;)Lghcjvm/rts/Info;"
       guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
@@ -2017,7 +2016,7 @@ forceTvCarryWindow = do
         [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
       construct fun arity ws rs ts action =
         [ FNewWordArray 0, FStoreRef ws, FNewRefArray 0, FStoreRef rs
-        , FNewByteArray 0, FStoreRef ts, FNew "ghcjvm.rts.Pap", FDup
+        , FNewByteArray 0, FStoreRef ts
         ] ++ ldInfo fun ++
         [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;", papDesc
         ] ++ ldInfo fun ++
@@ -2057,17 +2056,17 @@ forceTvCarryWindow = do
   assert "saved REF force carry validates the straight-line force shape"
     (run straight 9 == Right ())
   assert "saved REF force carry reloaded from another local refuses"
-    (isLeft (run (replaceAt 55 (FLoadRef 6) force) 9))
+    (isLeft (run (replaceAt 53 (FLoadRef 6) force) 9))
   assert "saved REF force carry with a forged intervening call refuses"
-    (isLeft (run (take 36 force ++ [papDesc] ++ drop 36 force) 9))
+    (isLeft (run (take 34 force ++ [papDesc] ++ drop 34 force) 9))
   assert "saved REF force carry without the atom unbox refuses"
     (isLeft (run (take 20 force ++ drop 22 force) 9))
   assert "saved REF force carry feeding a different action refuses"
-    (isLeft (run (replaceAt 54 (FLoadRef 4) force) 9))
+    (isLeft (run (replaceAt 52 (FLoadRef 4) force) 9))
   assert "saved REF force carry with a non-tv ref operand refuses"
-    (isLeft (run (replaceAt 55 (FLoadWord 2) force) 9))
+    (isLeft (run (replaceAt 53 (FLoadWord 2) force) 9))
   assert "saved REF force carry with a mismatched arity refuses"
-    (isLeft (run (replaceAt 44 (FLdcInt 2) force) 9))
+    (isLeft (run (replaceAt 42 (FLdcInt 2) force) 9))
   assert "saved REF force carry with tv aliased onto the word second half refuses"
     (run (replaceOp (FStoreRef 8) (FStoreRef 3) (replaceOp (FLoadRef 8) (FLoadRef 3) force)) 9
       == Left ("saved REF force carry tv aliases the unboxed word locals at method(hs/u/M.b0)"))

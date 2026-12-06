@@ -212,6 +212,13 @@ satCaptureOps capture slotEnv site = do
       fillRef i slot = [FDup, FLdcInt i, FLoadRef slot, FArrayStore]
       fillTag i tag = [FDup, FLdcInt i, FLdcInt tag, FArrayStoreByte]
       tags = replicate nw repWordTag ++ replicate nr repRefTag
+  -- Note [Pap.ofN for sat capture]: @Pap@ is abstract sealed, so the
+  -- non-empty capture goes through the cloning static factory @Pap.ofN@
+  -- (the exact successor of the retired public constructor), never
+  -- @new Pap@ \/ @Pap.<init>@ (which throws InstantiationError at run
+  -- time). The factory takes (descriptor, function, words, refs, tags,
+  -- arityLeft) in that order and returns the Pap, so no NEW\/DUP.
+  --
   -- A fully-empty sat closes over nothing: share the canonical empty
   -- environment through @Pap.ofFunction@ over the action row instead
   -- of allocating three empty arrays plus a Pap plus three clones.
@@ -227,18 +234,17 @@ satCaptureOps capture slotEnv site = do
     [FNewWordArray nw] ++ concat (zipWith fillWord [0..] wordSlots) ++ [FStoreRef (satWordsSlot site)]
     ++ [FNewRefArray nr] ++ concat (zipWith fillRef [0..] refSlots) ++ [FStoreRef (satRefsSlot site)]
     ++ [FNewByteArray (nw + nr)] ++ concat (zipWith fillTag [0..] tags) ++ [FStoreRef (satTagsSlot site)]
-    ++ [FNew "ghcjvm.rts.Pap", FDup]
     ++ satDescCode site
     ++ satFunCode site
     ++ [ FLoadRef (satWordsSlot site), FLoadRef (satRefsSlot site)
        , FLoadRef (satTagsSlot site), FLdcInt (satArityLeft capture)
-       , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-           "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+       , FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+           "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
        , FStoreRef (satActionSlot site)
        ]
 
 -- | A load prefix must leave exactly one @Info@ on the stack, so an
--- empty prefix refuses rather than letting the @Pap@ @<init>@ pop
+-- empty prefix refuses rather than letting the @Pap.ofN@ call pop
 -- garbage.
 checkPrefix :: String -> [FinishedOp] -> Either String ()
 checkPrefix what prefix =

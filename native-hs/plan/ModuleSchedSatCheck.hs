@@ -53,12 +53,11 @@ main = do
       [ FNewWordArray 0, FStoreRef 4
       , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 3, FArrayStore, FStoreRef 5
       , FNewByteArray 1, FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte, FStoreRef 6
-      , FNew "ghcjvm.rts.Pap", FDup
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
       , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
-      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
       , FStoreRef 7
       ])
   assert "env tags match Abi REP_REF 0 and REP_INT 1"
@@ -71,12 +70,11 @@ main = do
       , FDup, FLdcInt 0, FLdcInt 1, FArrayStoreByte
       , FDup, FLdcInt 1, FLdcInt 0, FArrayStoreByte
       , FStoreRef 6
-      , FNew "ghcjvm.rts.Pap", FDup
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
       , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
-      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
       , FStoreRef 7
       ])
   assert "both-REF main1 env captures with two ref tags"
@@ -90,12 +88,11 @@ main = do
       , FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte
       , FDup, FLdcInt 1, FLdcInt 0, FArrayStoreByte
       , FStoreRef 6
-      , FNew "ghcjvm.rts.Pap", FDup
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
       , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
-      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
-          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FInvokeStatic "ghcjvm.rts.Pap" "ofN"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;"
       , FStoreRef 7
       ])
   assert "fully-empty sat shares the canonical empty Pap"
