@@ -797,14 +797,30 @@ public final class ByteArrayOps {
     return casInt32Impl(asBA(ba), i, expected, desired);
   }
 
+  /*
+   * Note [W160 CAS Cover Single Offset]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The element offset is computed once up front and shared by the cover
+   * attempt and the exact-path fallback. The pre-fix shape recomputed
+   * {@code elem(i, 4)} in the fallback after a cover miss, paying a second
+   * multiply-and-range-check on exactly the slow trajectory (contended
+   * high-half spins, pinned/frozen/sub-word fallbacks) that the cover
+   * exists to keep cheap. Overflow faults surface identically either way:
+   * the old try-block computation threw them into the broad catch, whose
+   * fallback recomputed and re-threw the same fault; the hoisted
+   * computation throws the same fault before the try. The broad catch
+   * still keeps any cover-internal defect fail-safe via the exact path,
+   * never a miscompilation. Ordering is untouched (validation placement
+   * only, no barrier added or removed — INV-RTS-004).
+   */
   /**
    * Shared int32 CAS body behind both overloads (single maintenance point
    * for the cover-spin logic). Callers validate exactly once; {@code a} is
-   * already proven non-null here.
+   * already proven non-null here. See Note [W160 CAS Cover Single Offset].
    */
   private static long casInt32Impl(ByteArray a, long i, long expected, long desired) {
+    int o = elem(i, 4);
     try {
-      int o = elem(i, 4);
       return a.casInt32Cover(o, (int) expected, (int) desired, CAS_INT32_COVER_SPIN);
     } catch (RuntimeException coverMiss) {
       // Fall through to the exact path, which reproduces the precise fault.
@@ -812,7 +828,7 @@ public final class ByteArrayOps {
       // doubt; catching broadly here also keeps any cover-internal defect
       // fail-safe (the exact path, never a miscompilation).
     }
-    return a.casInt32(elem(i, 4), (int) expected, (int) desired);
+    return a.casInt32(o, (int) expected, (int) desired);
   }
 
   public static long casInt64(Object ba, long i, long expected, long desired) {
