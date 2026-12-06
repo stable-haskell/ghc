@@ -1138,7 +1138,13 @@ effectfulPrimops =
   , "unmaskAsyncExceptions#"
   , "casIntArray#"
   , "fetchAddIntArray#"
+  , "fetchSubIntArray#"
+  , "fetchOrIntArray#"
+  , "fetchAndIntArray#"
+  , "fetchXorIntArray#"
+  , "fetchNandIntArray#"
   , "atomicReadIntArray#"
+  , "atomicWriteIntArray#"
   , "newPinnedByteArray#"
   , "tagToEnum#"
   , "raise#"
@@ -4246,7 +4252,13 @@ lowerPrimop ctx name args rets tycon = case name of
   -- lowered values.
   "casIntArray#" -> casIntArray
   "fetchAddIntArray#" -> fetchAddIntArray
+  "fetchSubIntArray#" -> fetchSubIntArray
+  "fetchOrIntArray#" -> fetchOrIntArray
+  "fetchAndIntArray#" -> fetchAndIntArray
+  "fetchXorIntArray#" -> fetchXorIntArray
+  "fetchNandIntArray#" -> fetchNandIntArray
   "atomicReadIntArray#" -> atomicReadIntArray
+  "atomicWriteIntArray#" -> atomicWriteIntArray
   -- Pinned buffers and their payload base (see Note [Pinned Byte
   -- Arrays]).
   "newPinnedByteArray#" -> newPinnedByteArray
@@ -5454,23 +5466,33 @@ lowerPrimop ctx name args rets tycon = case name of
           "MstgToLlvmBitcode: sameMVar# needs 2 args and result_tycon"
     -- Note [Atomic Array Words]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~
-    -- 'casIntArray#', 'fetchAddIntArray#' and 'atomicReadIntArray#'
-    -- are the atomic lanes over the same word slot the plain
-    -- 'readWordArray#'/'writeWordArray#' family uses (see 'bufSlot'):
-    -- the index counts 8-byte words past the exact byte-count
-    -- header, so atomic and plain lanes alias exactly. Ordering is
-    -- sequentially consistent with system scope on every operation:
-    -- the fragment has no weaker-ordering primitive, and weaker
-    -- orderings would be unobservable anyway (every cross-thread
-    -- handshake in the canonical suite goes through 'MVar#').
-    -- Compare-exchange is strong (never spuriously fails), so the
-    -- returned old value is always the true predecessor. The atomic
-    -- read is an 'add 0' read-modify-write -- a pure atomic load
-    -- with no store -- so no new instruction kind is needed beyond
-    -- what the writer already verifies. Widths other than the
-    -- machine word refuse loudly (the slot is one 'i64').
-    -- See Note [Atomic Array Words] at 'casIntArray',
-    -- 'fetchAddIntArray' and 'atomicReadIntArray'.
+    -- 'casIntArray#', the 'fetchAddIntArray#' family
+    -- ('fetchAddIntArray#', 'fetchSubIntArray#', 'fetchOrIntArray#',
+    -- 'fetchAndIntArray#', 'fetchXorIntArray#' and
+    -- 'fetchNandIntArray#'), 'atomicReadIntArray#' and
+    -- 'atomicWriteIntArray#' are the atomic lanes over the same word
+    -- slot the plain 'readWordArray#'/'writeWordArray#' family uses
+    -- (see 'bufSlot'): the index counts 8-byte words past the exact
+    -- byte-count header, so atomic and plain lanes alias exactly.
+    -- Ordering is sequentially consistent with system scope on every
+    -- operation: the fragment has no weaker-ordering primitive, and
+    -- weaker orderings would be unobservable anyway (every
+    -- cross-thread handshake in the canonical suite goes through
+    -- 'MVar#'). Compare-exchange is strong (never spuriously
+    -- fails), so the returned old value is always the true
+    -- predecessor. Each fetch lane maps to the matching LLVM
+    -- 'atomicrmw' opcode ('RMWAdd', 'RMWSub', 'RMWOr', 'RMWAnd',
+    -- 'RMWXor', 'RMWNand') and returns the predecessor word,
+    -- exactly like the native backend's locked instructions. The
+    -- atomic read is an 'add 0' read-modify-write -- a pure atomic
+    -- load with no store -- and the atomic write is a sequentially
+    -- consistent 'IStoreAtomic': both reuse instruction kinds the
+    -- writer already verifies, so no new encoding is introduced.
+    -- Widths other than the machine word refuse loudly (the slot is
+    -- one 'i64').
+    -- See Note [Atomic Array Words] at 'casIntArray', the
+    -- 'fetchRMWOp' family, 'atomicReadIntArray' and
+    -- 'atomicWriteIntArray'.
     casIntArray = case args of
       [b, i, old, new, _s] -> case rets of
         [t]
@@ -5487,21 +5509,32 @@ lowerPrimop ctx name args rets tycon = case name of
               "MstgToLlvmBitcode: casIntArray# needs a word result rep"
         _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs 5 args"
-    fetchAddIntArray = case args of
+    fetchAddIntArray = fetchRMWOp RMWAdd "fetchAddIntArray#"
+    fetchSubIntArray = fetchRMWOp RMWSub "fetchSubIntArray#"
+    fetchOrIntArray = fetchRMWOp RMWOr "fetchOrIntArray#"
+    fetchAndIntArray = fetchRMWOp RMWAnd "fetchAndIntArray#"
+    fetchXorIntArray = fetchRMWOp RMWXor "fetchXorIntArray#"
+    fetchNandIntArray = fetchRMWOp RMWNand "fetchNandIntArray#"
+    -- Shared fetch-lane core (see Note [Atomic Array Words]): one
+    -- sequentially consistent system-scope 'atomicrmw' of the given
+    -- opcode over the word slot, returning the predecessor word.
+    fetchRMWOp op pname = case args of
       [b, i, incr, _s] -> case rets of
         [t]
           | t == i64 -> do
               slot <- bufSlot b i
               delta <- coerceI64 incr
               prev <- emitV
-                (IAtomicRMW RMWAdd slot delta
+                (IAtomicRMW op slot delta
                   AOSeqCst SyncSystem False Nothing)
               buildStruct rets [(prev, i64)]
           | otherwise -> lowerFail
-              "MstgToLlvmBitcode: fetchAddIntArray# needs a word result rep"
-        _ ->
-          lowerFail "MstgToLlvmBitcode: fetchAddIntArray# needs one result rep"
-      _ -> lowerFail "MstgToLlvmBitcode: fetchAddIntArray# needs 4 args"
+              ("MstgToLlvmBitcode: " ++ pname
+                ++ " needs a word result rep")
+        _ -> lowerFail
+          ("MstgToLlvmBitcode: " ++ pname ++ " needs one result rep")
+      _ -> lowerFail
+        ("MstgToLlvmBitcode: " ++ pname ++ " needs 4 args")
     atomicReadIntArray = case args of
       [b, i, _s] -> case rets of
         [t]
@@ -5516,6 +5549,16 @@ lowerPrimop ctx name args rets tycon = case name of
         _ -> lowerFail
           "MstgToLlvmBitcode: atomicReadIntArray# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: atomicReadIntArray# needs 3 args"
+    atomicWriteIntArray = case args of
+      [b, i, v, _s] -> case rets of
+        [] -> do
+            slot <- bufSlot b i
+            val <- coerceI64 v
+            _ <- emit (IStoreAtomic val slot 8 AOSeqCst SyncSystem)
+            buildStruct rets []
+        _ -> lowerFail
+          "MstgToLlvmBitcode: atomicWriteIntArray# needs no result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: atomicWriteIntArray# needs 4 args"
     -- Note [Pinned Byte Arrays]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~
     -- 'newPinnedByteArray#' allocates exactly like 'newByteArray#'
