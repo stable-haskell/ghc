@@ -576,65 +576,31 @@ def _card_section(doc):
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The stay-green legs below shell out to the maintained
 # pixel-matrix and dashboard-chrome suites to prove this lane
-# introduces no regressions there.  Both suites are red on the
-# current master for defects owned by other lanes (verified on
-# the clean HEAD with this lane's work stashed, so no file in
-# this lane can cause them -- re-verified 2026-12-06 at
-# df51062e3: identical failure sets with and without this lane):
-# ``test_testsuite_pixel_matrix`` fails only its four
-# ``CompositionChartTest`` legs, whose bare ``assertNotIn("NaN",
-# doc)`` probes trip on the static dashboard-chrome JS fallback
-# guards (``Number(h.disk_used_pct):NaN``); the test file's own
-# word-boundary probes pass and no computed chart coordinate is
-# NaN (see Note [Empty-store NaN probe is section-scoped]).
-# ``test_dashboard_chrome_triad`` fails only its three
-# focused-class wrappers, which relay those same chart failures
-# plus the ``test_project_dashboard`` focused-class failures (the
-# consolidation check reports ``engine_pct`` above 100 on the
-# current store) plus the ``RenderTests`` import error
-# (``scripts/run_native_vs_jvm_bench.py`` imports the missing
-# ``collectors`` module, owned by the bench lane).  The legs
-# therefore pin the exact pre-existing failure sets and fail on
-# any deviation -- a new failure, or a fixed lane, both surface
-# here.  Restore the plain green assertions once the owning
-# lanes turn their suites green.
+# introduces no regressions there.  All owning lanes are green
+# now, so both pin sets are intentionally empty: the legs assert
+# the exact (empty) failure sets and fail on any deviation -- a
+# new failure in either suite surfaces here.
+#
+# History: the pins previously held the four
+# ``CompositionChartTest`` legs, whose bare
+# ``assertNotIn("NaN", doc)`` probes tripped on the static
+# dashboard-chrome JS fallback guards
+# (``Number(h.disk_used_pct):NaN``); the chart file now probes
+# the composition ``<svg>`` fragment instead (see Note
+# [Empty-store NaN probe is section-scoped] and Note
+# [Composition NaN probe is SVG-scoped]), and the live
+# rerender leg derives its bars/area mode from the default
+# facet's series length.  The chrome pins previously relayed
+# those chart failures plus the ``test_project_dashboard``
+# focused-class failures and the ``RenderTests`` ``collectors``
+# import error, both since fixed by their owning lanes.
 #
 # Pin format: unittest prints one ``FAIL:``/``ERROR:`` line per
 # failing test as ``<method> (<module>.<class>.<method>)``, so
 # every pinned id carries the full dotted path (the bare
 # ``(module.Class)`` form never matches and would pin nothing).
-_MATRIX_PINNED_FAILURES = frozenset({
-    "test_negative_empty_and_not_run_scope_degrades "
-    "(tests.foundation.test_testsuite_pixel_matrix."
-    "CompositionChartTest."
-    "test_negative_empty_and_not_run_scope_degrades)",
-    "test_positive_area_large_history "
-    "(tests.foundation.test_testsuite_pixel_matrix."
-    "CompositionChartTest."
-    "test_positive_area_large_history)",
-    "test_positive_bars_small_history "
-    "(tests.foundation.test_testsuite_pixel_matrix."
-    "CompositionChartTest."
-    "test_positive_bars_small_history)",
-    "test_positive_live_rerender "
-    "(tests.foundation.test_testsuite_pixel_matrix."
-    "CompositionChartTest."
-    "test_positive_live_rerender)",
-})
-_CHROME_PINNED_FAILURES = frozenset({
-    "test_existing_project_dashboard_focused_classes_green "
-    "(tests.foundation.test_dashboard_chrome_triad."
-    "CockpitChromeRegressionTest."
-    "test_existing_project_dashboard_focused_classes_green)",
-    "test_existing_testsuite_pixel_matrix_focused_classes_green "
-    "(tests.foundation.test_dashboard_chrome_triad."
-    "CockpitChromeRegressionTest."
-    "test_existing_testsuite_pixel_matrix_focused_classes_green)",
-    "test_existing_perf_dashboard_render_tests_green "
-    "(tests.foundation.test_dashboard_chrome_triad."
-    "CockpitChromeRegressionTest."
-    "test_existing_perf_dashboard_render_tests_green)",
-})
+_MATRIX_PINNED_FAILURES = frozenset()
+_CHROME_PINNED_FAILURES = frozenset()
 
 
 def _external_suite_failure_ids(proc, module_fragment):

@@ -5,6 +5,7 @@
 import html
 import importlib.util
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -1190,6 +1191,29 @@ class MultiwayUx4Test(unittest.TestCase):
                 self.assertIn(token, doc + tpm.VIEWER_JS)
 
 
+# Note [Composition NaN probe is SVG-scoped]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The bare ``NaN`` token also matches the static dashboard-chrome
+# JS that ships on every page (``Number(h.disk_used_pct):NaN``
+# fail-closed fallback guards, guarded by ``isFinite`` at use),
+# so a full-document substring probe false-positives on content
+# no composition store can influence.  The honest chart
+# contract -- every emitted coordinate is a finite number -- is
+# the word-boundary probe (``dominant-baseline`` SVG attributes
+# excluded by the boundary, as in the Lane 60 progress-chart
+# legs) on the composition ``<svg>`` fragment, which is the only
+# surface carrying computed chart geometry.  A ``NaN`` /
+# ``Infinity`` coordinate inside that fragment still fails the
+# suite, and the zero-total JS guards stay pinned below.
+_NAN_WORD_RE = re.compile(r"(?<![A-Za-z])nan(?![A-Za-z])")
+
+
+def _composition_svg_fragment(doc):
+    """Return the ``<svg id="compositionChart">...</svg>`` fragment."""
+    start = doc.index('<svg id="compositionChart"')
+    return doc[start:doc.index("</svg>", start)]
+
+
 class CompositionChartTest(unittest.TestCase):
     """WO-PIXEL-STACKED-COMPOSITION-CHART INV-QUAL-007 triad.
 
@@ -1260,7 +1284,11 @@ class CompositionChartTest(unittest.TestCase):
                       "#a855f7", "#334155"):
             with self.subTest(color=color):
                 self.assertIn(color, doc)
-        self.assertNotIn("NaN", doc)
+        # See Note [Composition NaN probe is SVG-scoped]: the
+        # computed-coordinate surface is the chart fragment.
+        svg = _composition_svg_fragment(doc)
+        self.assertEqual(_NAN_WORD_RE.findall(svg.lower()), [])
+        self.assertNotIn("Infinity", svg)
 
     def test_positive_area_large_history(self):
         # Positive (+): 7+ slots switch to the 100% stacked area with a
@@ -1280,8 +1308,10 @@ class CompositionChartTest(unittest.TestCase):
                       "No composition data for this scope"):
             with self.subTest(token=token):
                 self.assertIn(token, doc + tpm.VIEWER_JS)
-        self.assertNotIn("NaN", doc)
-        self.assertNotIn("Infinity", doc)
+        # See Note [Composition NaN probe is SVG-scoped].
+        svg = _composition_svg_fragment(doc)
+        self.assertEqual(_NAN_WORD_RE.findall(svg.lower()), [])
+        self.assertNotIn("Infinity", svg)
 
     def test_positive_fine_codes_keep_coarse_pixels(self):
         # Positive (+): C/T ride a parallel dict; the coarse raster and
@@ -1308,22 +1338,32 @@ class CompositionChartTest(unittest.TestCase):
 
     def test_positive_live_rerender(self):
         # Positive (+): the pinned 10,796-column store re-renders with
-        # the chart (stock + canonical jar rows -> bars) and real C/T
-        # swatches, with zero NaN coordinates.
+        # the chart and real C/T swatches, with zero NaN coordinates.
+        # The expected bars/area mode is derived from the default
+        # facet's series length (same ``<= 6`` threshold as
+        # ``_composition_svg``): the store grows as runs are
+        # harvested, so pinning one mode would rot.
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
+        target, way = tpm._default_facet_target_way(runs_data)
+        series, _ = tpm._composition_series(
+            catalog, runs_data, target, way)
+        self.assertGreater(len(series), 0)
+        expected_mode = "bars" if len(series) <= 6 else "area"
         doc = tpm.render_html(catalog, runs_data)
         self.assertIn('<svg id="compositionChart"', doc)
-        self.assertIn('data-mode="bars"', doc)
+        self.assertIn('data-mode="%s"' % expected_mode, doc)
         for token in ("Test Composition Over Time", "FAIL:COMPILE",
                       "TIMEOUT", "#f97316", "#ec4899", "compTip",
                       "renderComposition"):
             with self.subTest(token=token):
                 self.assertIn(token, doc + tpm.VIEWER_JS)
-        self.assertNotIn("NaN", doc)
-        self.assertNotIn("Infinity", doc)
+        # See Note [Composition NaN probe is SVG-scoped].
+        svg = _composition_svg_fragment(doc)
+        self.assertEqual(_NAN_WORD_RE.findall(svg.lower()), [])
+        self.assertNotIn("Infinity", svg)
 
     def test_negative_empty_and_not_run_scope_degrades(self):
         # Negative (-): empty/all-NOT_RUN scopes and zero-match search
@@ -1340,8 +1380,11 @@ class CompositionChartTest(unittest.TestCase):
         doc = tpm.render_html(catalog, runs_data)
         self.assertIn('<svg id="compositionChart"', doc)
         self.assertIn("NOT_RUN", doc)
-        self.assertNotIn("NaN", doc)
-        self.assertNotIn("Infinity", doc)
+        # See Note [Composition NaN probe is SVG-scoped]: the
+        # computed-coordinate surface is the chart fragment.
+        svg = _composition_svg_fragment(doc)
+        self.assertEqual(_NAN_WORD_RE.findall(svg.lower()), [])
+        self.assertNotIn("Infinity", svg)
         # An unknown band selects zero columns: labeled empty SVG.
         empty_series, _ = tpm._composition_series(
             catalog, runs_data, "jvm", "normal", band=999)
