@@ -560,14 +560,40 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
 def _cell_status(raw_outcomes, test, way):
     """Collapse retry attempts to one cell: any FAIL wins, else first hit.
 
-    Priority ``FAIL > PASS > BLOCKED > SKIPPED`` keeps a flaky red pixel red
-    instead of letting the last retry decide; mixed groups are reported via
-    the run's ``flaky`` map so no verdict is silently dropped.
+    Priority ``FAIL > EXPECTED_BROKEN > UNEXPECTED_PASS > PASS > BLOCKED >
+    SKIPPED > NOT_RUN`` keeps a flaky red pixel red instead of letting the
+    last retry decide (see Note [Gated verdicts survive retry collapse]);
+    mixed groups are reported via the run's ``flaky`` map so no verdict is
+    silently dropped.
     """
-    order = {"FAIL": 0, "PASS": 1, "BLOCKED": 2, "SKIPPED": 3}
+    # See Note [Gated verdicts survive retry collapse].
+    order = {"FAIL": 0, "EXPECTED_BROKEN": 1, "UNEXPECTED_PASS": 2,
+             "PASS": 3, "BLOCKED": 4, "SKIPPED": 5, "NOT_RUN": 6}
     ranked = sorted(((order.get(classify_ingested(o, test, way), 9), o)
                      for o in raw_outcomes))
     return classify_ingested(ranked[0][1], test, way)
+
+
+# Note [Gated verdicts survive retry collapse]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Fact: :func:`classify_ingested` maps a gated retry (``PASS`` on an
+# ``expect_broken`` test, ``FAIL`` on one) to ``UNEXPECTED_PASS`` /
+# ``EXPECTED_BROKEN``, while an ungated retry of the same cell maps to
+# bare ``PASS`` / ``FAIL`` / ``SKIPPED``.
+# Fact: the old ``_cell_status`` priority only ranked the four ungated
+# coarse statuses, so both gated verdicts fell into the ``9`` fallback
+# bucket: a ``[PASS, UNEXPECTED_PASS]`` retry group collapsed to bare
+# ``PASS`` and a ``[SKIPPED, EXPECTED_BROKEN]`` group to ``SKIPPED``,
+# silently erasing the recorded expectation signal (on the Wave-1
+# ``temurin-jar`` lane that signal is 363 ``UNEXPECTED_PASS`` cells).
+# Inference: rank every coarse status explicitly with any ``FAIL`` still
+# first (gates never weaken a failure: ``INV-TEST-003``), gated verdicts
+# next (they carry strictly more expectation information than the bare
+# verdict beside them, and ``EXPECTED_BROKEN`` outranks
+# ``UNEXPECTED_PASS`` to preserve the historical FAIL-spelling-wins raw
+# tiebreak within gated retries), and non-execution last.  The ``9``
+# fallback now only catches values :func:`classify_ingested` can never
+# return, i.e. it is unreachable rather than a silent misbucket.
 
 
 def ingest_ledger(ledger_path, by_id):

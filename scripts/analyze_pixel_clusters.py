@@ -16,6 +16,11 @@ facet in chronological commit order:
    ``multimod_compile``, ...) and status transition.  Clusters whose tests
    are all covered by ``--closed-globs`` are reported as closed, the rest
    as genuinely open.
+3. **Gated clusters**: the stock-``PASS`` -> ``UNEXPECTED_PASS`` /
+   ``EXPECTED_BROKEN`` residual of the latest run per facet, grouped the
+   same way.  Gated verdicts are upstream's own expectation machinery at
+   work (never functional failures), so they render in their own section
+   and never inflate a regression tally.
 
 Standard library only.  All output is deterministic: runs sort by
 ``(timestamp, commit, run_id)``, clusters by ``(-count, key)``, members
@@ -90,6 +95,39 @@ PARITY_STATUSES = ("PASS", "FAIL", "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT",
                    "BLOCKED", "SKIPPED")
 # A stock-PASS row counts as regressed when the JVM run lands here.
 REGRESSED = frozenset({"FAIL", "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT"})
+
+# Gated verdicts: the run executed and upstream's own expectation
+# machinery classified the outcome (failed as expected, or passed where
+# breakage was expected).  They are never functional failures: no
+# regression tally, error-signature cluster, or remediation delta may
+# fold them into a FAIL bucket (see Note [Gated verdicts are not
+# failures]).
+GATED_STATUSES = frozenset({"EXPECTED_BROKEN", "UNEXPECTED_PASS"})
+
+
+# Note [Gated verdicts are not failures]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Fact: on the Wave-1 ``temurin-jar:opt`` lane 363 stock-PASS tests land
+# on ``UNEXPECTED_PASS`` (upstream ``runtests.py`` evaluated their ``.T``
+# ``expect_broken`` markers in the JVM-lane environment and the tests
+# passed anyway -- 283 of them in the ``th`` suite).  Every one of those
+# cells executed successfully; none is a compile error, timeout, crash,
+# or output mismatch.  (The lane's 6 ``EXPECTED_BROKEN`` cells are not
+# stock-PASS -- five are absent from the stock run, one is stock-FAIL --
+# so no gated cluster claims them; the tracker only ever groups
+# stock-PASS landings.)
+# Fact: every regression/error/delta tally below used to key on
+# ``PASS`` vs ``non-PASS`` (or on silence about gated landings), so the
+# 363 good-news cells either vanished from the taxonomy entirely
+# (parity clusters) or risked reading as regressions (commit-over-commit
+# error-signature clusters and facet deltas).
+# Inference: define the gated pair once here; parity clusters keep
+# covering exactly ``REGRESSED`` (functional failures only),
+# :func:`compute_gated_clusters` surfaces the gated residual buckets
+# with the same cluster shape, and the commit-over-commit surfaces
+# below skip gated landings (``SKIPPED``/``BLOCKED`` evaporation stays:
+# a test that stops executing is still triage signal, pinned by the
+# P2-regressions and cluster-delta triads).
 
 # Tests absent from one side of a cross-facet comparison render as
 # NOT_RUN in transition keys so a missing outcome never silently
@@ -573,6 +611,55 @@ def compute_clusters(stock_outcomes, latest, by_id, closed_globs=()):
     return clusters
 
 
+def compute_gated_clusters(stock_outcomes, latest, by_id, closed_globs=()):
+    """Cluster latest-run stock-PASS gated verdicts by suite/runner.
+
+    The residual ``UNEXPECTED_PASS`` / ``EXPECTED_BROKEN`` buckets that
+    :func:`compute_clusters` deliberately excludes (they are not
+    functional failures -- see Note [Gated verdicts are not failures]):
+    every stock-``PASS`` cell landing on a gated status groups by
+    ``(suite_top, runner, transition)`` with the identical record shape
+    and deterministic sort as parity clusters, so the Wave-1 residual
+    (363 stock-PASS ``UNEXPECTED_PASS`` on ``temurin-jar:opt``, 364 on
+    ``graal-jar:normal``) surfaces on any JUnit/outcomes run instead of
+    vanishing from the taxonomy.  Closed-glob accounting mirrors
+    :func:`compute_clusters`.
+    """
+    groups: dict = {}
+    for tid, status in sorted(latest["outcomes"].items()):
+        if stock_outcomes.get(tid) != "PASS":
+            continue
+        if status not in GATED_STATUSES:
+            continue
+        rec = (by_id or {}).get(tid, {})
+        runner = rec.get("r", "unknown") or "unknown"
+        key = (_suite_top(tid), str(runner), "PASS->" + status)
+        groups.setdefault(key, []).append(tid)
+    clusters = []
+    closed_res = _compile_closed_globs(closed_globs)
+    for (suite_top, runner, transition), members in groups.items():
+        members = sorted(members)
+        closed, open_members = _split_closed_open(members, closed_res)
+        clusters.append({
+            "target": latest["target"],
+            "way": latest["way"],
+            "run_id": latest["run_id"],
+            "suite_top": suite_top,
+            "runner": runner,
+            "transition": transition,
+            "count": len(members),
+            "open_count": len(open_members),
+            "closed_count": len(closed),
+            "status": "closed" if open_members == [] else "open",
+            "members": members,
+            "open_members": open_members,
+        })
+    clusters.sort(key=lambda c: (-c["open_count"], -c["count"],
+                                 c["suite_top"], c["runner"],
+                                 c["transition"]))
+    return clusters
+
+
 def normalize_error_sig(status):
     """Normalize one run-store verdict to a stable error-signature family.
 
@@ -644,6 +731,13 @@ def compute_error_sig_clusters(runs, by_id, closed_globs=()):
                 continue
             status = latest_out[tid]
             if status == "PASS":
+                continue
+            # See Note [Gated verdicts are not failures]: a gated
+            # landing passed (or failed-as-expected) under upstream's
+            # own expectation -- it carries no error signature worth
+            # clustering.  SKIPPED/BLOCKED evaporation stays: a test
+            # that stops executing is still triage signal.
+            if status in GATED_STATUSES:
                 continue
             sig = normalize_error_sig(status)
             rec = (by_id or {}).get(tid, {})
@@ -729,7 +823,12 @@ def compute_facet_delta(prev, latest):
         before, after = prev_out[tid], latest_out[tid]
         if before != "PASS" and after == "PASS":
             fixed.append(tid)
-        if before == "PASS" and after != "PASS":
+        # See Note [Gated verdicts are not failures]: landing on a
+        # gated verdict is good news (or expected breakage), never a
+        # regression.  SKIPPED/BLOCKED landings stay regressed: a test
+        # that stops executing still needs triage.
+        if (before == "PASS" and after != "PASS"
+                and after not in GATED_STATUSES):
             regressed.append(tid)
         if before == "BLOCKED" and after in DELTA_UNBLOCKED_LANDINGS:
             unblocked.append(tid)
@@ -825,15 +924,22 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
     cross_facets = compute_cross_facets(runs, compare_facets)
     parity = []
     clusters = []
+    gated_clusters = []
     for (target, way), runs in series.items():
         par = compute_parity(stock["outcomes"], runs)
         parity.append({"target": target, "way": way,
                        "commits": len(runs), **par})
         clusters.extend(compute_clusters(stock["outcomes"], runs[-1],
                                          by_id, closed_globs))
+        gated_clusters.extend(compute_gated_clusters(
+            stock["outcomes"], runs[-1], by_id, closed_globs))
     clusters.sort(key=lambda c: (c["target"], c["way"], -c["open_count"],
                                  -c["count"], c["suite_top"], c["runner"],
                                  c["transition"]))
+    gated_clusters.sort(key=lambda c: (c["target"], c["way"],
+                                       -c["open_count"], -c["count"],
+                                       c["suite_top"], c["runner"],
+                                       c["transition"]))
     if by_error_sig:
         error_sig_clusters = compute_error_sig_clusters(
             runs, by_id, closed_globs)
@@ -853,6 +959,7 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
         },
         "parity": parity,
         "clusters": clusters,
+        "gated_clusters": gated_clusters,
         "cross_facets": cross_facets,
         "error_sig_clusters": error_sig_clusters,
         "facet_deltas": (compute_facet_deltas(runs)
@@ -875,6 +982,12 @@ def summarize(report):
         if last is None:
             continue
         delta = last.get("delta_vs_prev") or {}
+        # See Note [Gated verdicts are not failures]: the compact
+        # summary used to drop the gated residual buckets, so the
+        # Wave-1 UNEXPECTED_PASS cells vanished from the
+        # ``--cluster-report`` payload.  The three gated counts (plus
+        # their commit-over-commit deltas) are additive keys: older
+        # readers ignore them, and stores without gated cells read 0.
         facets.append({
             "target": facet["target"],
             "way": facet["way"],
@@ -884,8 +997,14 @@ def summarize(report):
             "regressed_fail": last["vs_stock"]["regressed_fail"],
             "blocked": last["vs_stock"]["blocked"],
             "skipped": last["vs_stock"]["skipped"],
+            "expected_broken": last["vs_stock"]["expected_broken"],
+            "unexpected_pass": last["vs_stock"]["unexpected_pass"],
+            "not_run": last["vs_stock"]["not_run"],
             "delta_pass": delta.get("pass_delta"),
             "delta_regressed": delta.get("regressed_fail"),
+            "delta_expected_broken": delta.get("expected_broken"),
+            "delta_unexpected_pass": delta.get("unexpected_pass"),
+            "delta_not_run": delta.get("not_run"),
         })
     clusters = [{
         "target": c["target"],
@@ -897,6 +1016,16 @@ def summarize(report):
         "count": c["count"],
         "status": c["status"],
     } for c in report.get("clusters", [])]
+    gated_clusters = [{
+        "target": c["target"],
+        "way": c["way"],
+        "suite_top": c["suite_top"],
+        "runner": c["runner"],
+        "transition": c["transition"],
+        "open_count": c["open_count"],
+        "count": c["count"],
+        "status": c["status"],
+    } for c in report.get("gated_clusters", [])]
     cross = [{
         "spec": c["spec"],
         "label": c["label"],
@@ -939,6 +1068,9 @@ def summarize(report):
         "open_cluster_count": sum(1 for c in clusters
                                   if c["status"] == "open"),
         "clusters": clusters,
+        "open_gated_cluster_count": sum(1 for c in gated_clusters
+                                        if c["status"] == "open"),
+        "gated_clusters": gated_clusters,
         "cross_facets": cross,
         "error_sig_clusters": errsig,
         "facet_deltas": deltas,
@@ -988,6 +1120,22 @@ def render_markdown(report):
                           cl["runner"], cl["transition"], cl["open_count"],
                           cl["count"], cl["status"]))
     out.append("")
+    # See Note [Gated verdicts are not failures]: the gated residual
+    # renders in its own section, never folded into the actionable
+    # (functional-failure) clusters above.
+    if report.get("gated_clusters"):
+        out.append("## Gated clusters (stock-PASS under upstream "
+                   "expectation, latest run per facet)")
+        out.append("")
+        out.append("| facet | suite | runner | transition | open/total | "
+                   "status |")
+        out.append("| --- | --- | --- | --- | ---: | --- |")
+        for cl in report["gated_clusters"]:
+            out.append("| %s/%s | %s | %s | %s | %d/%d | %s |"
+                       % (cl["target"], cl["way"], cl["suite_top"],
+                          cl["runner"], cl["transition"], cl["open_count"],
+                          cl["count"], cl["status"]))
+        out.append("")
     if report.get("error_sig_clusters"):
         out.append("## Error-signature clusters "
                    "(prev PASS -> latest, per facet)")
