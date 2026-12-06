@@ -534,6 +534,32 @@ class UnifiedW166DriverCliTriadTests(unittest.TestCase):
         self.assertIn("plan: refuse: conflicting backends: -fjvm and -fllvm",
                       conflict.stderr)
 
+    def test_regression_jar_build_closure_materialized(self) -> None:
+        """The ``native-jar-build`` seam closure resolves on disk: every
+        ``-i`` dir in ``NATIVE_SEAM_INCLUDES`` exists in this checkout
+        and the cross-directory modules ``SourceToJar.hs`` imports from
+        outside ``driver/`` resolve to a file. This guards the
+        sparse-checkout gap that broke the jar build with ``Could not
+        find module 'FrontendWrapperSupport'`` even though the module
+        is tracked in git."""
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        block = re.search(r"NATIVE_SEAM_INCLUDES := \\\n((?:.*\\\n)+)",
+                          makefile)
+        self.assertIsNotNone(block, "NATIVE_SEAM_INCLUDES block not found")
+        assert block is not None
+        includes = sorted(set(re.findall(r"-i(\S+)", block.group(1))))
+        self.assertIn("native-hs/driver", includes)
+        self.assertIn("native-hs/frontend-tools", includes)
+        for inc in includes:
+            self.assertTrue((ROOT / inc).is_dir(),
+                            f"seam include missing on disk: {inc}")
+        for module in ("FrontendExecBinding", "FrontendLinkerSupport",
+                       "FrontendWrapperSupport"):
+            hits = [inc for inc in includes
+                    if (ROOT / inc / (module + ".hs")).is_file()]
+            self.assertTrue(hits,
+                            f"jar closure module missing on disk: {module}")
+
     # -- positive (+) leg ------------------------------------------------
     def test_positive_link_receipts(self) -> None:
         for name in ("link-jvm-receipt", "link-clr-receipt",
