@@ -70,6 +70,7 @@ module InTreeMstgPipeline
   , LinkReceipt (..)
   , verifyLinkManifest
   , linkDriverEmission
+  , linkPackageName
   , renderLinkReceipt
   , linkDriverPlanOrdered
   , driverLinkSelfCheck
