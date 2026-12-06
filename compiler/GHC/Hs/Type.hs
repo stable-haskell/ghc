@@ -593,7 +593,13 @@ pprHsArrow (HsExplicitMult _ p) = pprArrowWithMultiplicity visArgTypeLike (Right
 pprHsMultAnn :: forall id. OutputableBndrId id => HsMultAnn (GhcPass id) -> SDoc
 pprHsMultAnn (HsUnannotated _) = empty
 pprHsMultAnn (HsLinearAnn _) = text "%1"
-pprHsMultAnn (HsExplicitMult _ p) = text "%" <> ppr p
+-- MicroHs drops the IsPass (NoGhcTcPass p) superclass, so ppr of the
+-- NoGhcTc multiplicity does not see IsPass from OutputableBndrId.
+-- Each GhcPass branch makes that pass concrete. Same document as ppr p.
+pprHsMultAnn (HsExplicitMult _ p) = text "%" <> case ghcPass @id of
+  GhcPs -> ppr p
+  GhcRn -> ppr p
+  GhcTc -> ppr p
 
 type instance XConDeclRecField  (GhcPass _) = NoExtField
 type instance XXConDeclRecField (GhcPass _) = DataConCantHappen
