@@ -89,6 +89,7 @@ import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
+  , GhcLink (..)
   , ParMakeCount (..)
   , addGlobalInclude
   , allNonDeprecatedFlags
@@ -108,7 +109,7 @@ import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThi
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
 import GHC.StgToCmm.Layout (mkArgDescr)
 import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
-import GHC.Types.SrcLoc (mkGeneralLocated, unLoc)
+import GHC.Types.SrcLoc (Located, mkGeneralLocated, unLoc)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
 import GHC.Types.Name.Env (mkNameEnv)
@@ -159,6 +160,36 @@ parseOpts = go (Opts Nothing Nothing True False Nothing [])
       "--discover-sources" : d : xs -> go o {optDiscover = Just d} xs
       [flag] | flag `elem` ["--ghc-libdir", "--jstg-out", "--discover-sources"] -> Left (flag ++ " needs an argument")
       x : xs -> go o {optRest = x : optRest o} xs
+
+-- Note [Compile mode flags are GHC modes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- '-c' and '--make' are GHC driver modes, not dynamic flags: the pinned
+-- @ghc/GHC/Driver/Session/Mode.hs@ parses '-c' as @stopBeforeMode NoStop@
+-- plus an added @"-no-link"@ flag and '--make' as @doMakeMode@
+-- ('parseModeFlags', ahead of dynamic flags), and @ghc/Main.hs@ runs the
+-- 'CompManager' for 'DoMake'. 'parseDynamicFlags' leaves both spellings in
+-- the leftover operands, so they settle here -- after dynamic flags,
+-- before 'refuseUnknownFlags' and target guessing -- exactly where a mode
+-- must settle: '--make' selects the 'CompManager' load this frontend
+-- always runs ('Make.load'' below), and '-c' forces 'NoLink' (GHC's added
+-- @"-no-link"@). Value consumption stays with GHC's own parser, so
+-- '-o -c' keeps '-c' as '-o's value exactly like the @ghc@ binary: only
+-- genuine leftovers become modes. Duplicates and '-c'/'--make'
+-- combinations behave like GHC (@--make -no-link@). Every other dash-led
+-- leftover still refuses loudly (see Note [Frontend GHC command-line
+-- diagnostics]). '--jstg-only' keeps its explicit-spelling gate (it
+-- demands a literal @"-no-link"@ on the command line, checked before flag
+-- parsing): '-c' selects no-link on the hook route only.
+takeCompileModes :: [Located String] -> (Bool, [Located String])
+takeCompileModes = go False
+  where
+    go noLink [] = (noLink, [])
+    go noLink (f : fs)
+      | unLoc f == "-c" = go True fs
+      | unLoc f == "--make" = go noLink fs
+      | otherwise =
+          let (noLink', rest) = go noLink fs
+          in (noLink', f : rest)
 
 usage :: String -> IO a
 usage msg = do
@@ -563,32 +594,36 @@ main = do
         df0' = if explicitV then df0 else df0 {verbosity = 1}
     let allowedBackend = backendName (backend df0')
     (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0' (map (mkGeneralLocated "on the commandline") (optRest opts))
+    -- See Note [Compile mode flags are GHC modes].
+    let (modeNoLink, files') = takeCompileModes files
+        df1' = if modeNoLink then df1 { ghcLink = NoLink } else df1
     -- See Notes [Frontend GHC command-line diagnostics],
     -- [Flag warnings use the post-parse logger].
-    let logger1 = setLogFlags (hsc_logger env0) (initLogFlags df1)
-    liftIO $ printOrThrowDiagnostics logger1 (initPrintConfig df1) (initDiagOpts df1)
+    let logger1 = setLogFlags (hsc_logger env0) (initLogFlags df1')
+    liftIO $ printOrThrowDiagnostics logger1 (initPrintConfig df1') (initDiagOpts df1')
       (GhcDriverMessage <$> flagWarns)
-    -- See Note [Frontend GHC command-line diagnostics].
-    liftIO $ refuseUnknownFlags (map unLoc files)
-    let refused = refusedFlags (optJstgOnly opts) df1
+    -- See Notes [Frontend GHC command-line diagnostics],
+    -- [Compile mode flags are GHC modes].
+    liftIO $ refuseUnknownFlags (map unLoc files')
+    let refused = refusedFlags (optJstgOnly opts) df1'
     unless (null refused) $ liftIO (usage ("refused flags: " ++ unwords refused))
-    let refusedBackend = if optJstgOnly opts then refusedJstgOnlyBackend allowedBackend df1 else []
+    let refusedBackend = if optJstgOnly opts then refusedJstgOnlyBackend allowedBackend df1' else []
     unless (null refusedBackend) $ liftIO (usage ("refused backend: " ++ unwords refusedBackend))
     -- As ghc/Main.hs does after parsing flags: without this, -dinitial-unique
     -- and -dunique-increment are silently ignored (regression test in
     -- tests/e2e/test_frontend.py). See Note [Deterministic UniqSupply
     -- and JSTG emission].
-    liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
+    liftIO $ initUniqSupply (initialUnique df1') (uniqueIncrement df1')
     dfIsolated <- case (optJstgOnly opts, isoDir) of
-      (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1)
-      _ -> pure df1
+      (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1')
+      _ -> pure df1'
     -- See Note [Literate preprocessing finds unlit].
     dfLiterate <- liftIO (resolveUnlit libdir (pgm_L df0) dfIsolated)
     _ <- G.setSessionDynFlags (gopt_set dfLiterate Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
     forM_ outDir $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
-    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
+    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files'
     G.setTargets targets
     -- Pre-depanal boundary: pragma flags are applied by T_FileArgs before
     -- CPP/HsPp (pinned Pipeline.hs:721-733), so refuse there, before any
