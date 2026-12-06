@@ -239,6 +239,13 @@ def _sort_key(rec: dict) -> tuple[str, str]:
             started if isinstance(started, str) else "")
 
 
+# Note [B3 hoisted fresh-record sort key]: the ``fresh.sort`` key was a
+# per-call closure; a module-level function compiles once and sorts
+# identically (``completed_at``, then ``slice_id``).
+def _fresh_sort_key(r: dict) -> tuple[str, str]:
+    return (str(r.get("completed_at") or ""), str(r.get("slice_id") or ""))
+
+
 def ingest_records(repo: Path, candidates: list[object],
                    calib_rel: Path = CALIB_REL) -> dict:
     """Append deduplicated candidate records (keyed by slice ``id``).
@@ -247,10 +254,14 @@ def ingest_records(repo: Path, candidates: list[object],
     calibration file is rewritten ONLY when at least one new record lands.
     Any unreadable calibration file fails closed with zero mutations.
     """
+    # Note [B3 single-lookup reason tally]: ``reasons`` is aliased once so
+    # the per-refusal increment is one lookup instead of three attribute
+    # + subscript round-trips; counts and keys are unchanged.
     result: dict = {"added": 0, "skipped": 0, "reasons": {}}
+    reasons: dict = result["reasons"]
     data = _load_calib(repo / calib_rel)
     if data is None:
-        result["reasons"]["calibration-unreadable"] = 1
+        reasons["calibration-unreadable"] = 1
         return result
     seen = {r.get("slice_id") for r in data["records"]
             if isinstance(r, dict) and isinstance(r.get("slice_id"), str)}
@@ -261,19 +272,17 @@ def ingest_records(repo: Path, candidates: list[object],
                           and item.get("__receipt__") else job_to_record(item))
         if record is None:
             result["skipped"] += 1
-            result["reasons"][reason] = result["reasons"].get(reason, 0) + 1
+            reasons[reason] = reasons.get(reason, 0) + 1
             continue
         if record["slice_id"] in seen:
             result["skipped"] += 1
-            result["reasons"]["duplicate-id"] = \
-                result["reasons"].get("duplicate-id", 0) + 1
+            reasons["duplicate-id"] = reasons.get("duplicate-id", 0) + 1
             continue
         seen.add(record["slice_id"])
         fresh.append(record)
     if not fresh:
         return result
-    fresh.sort(key=lambda r: (str(r.get("completed_at") or ""),
-                              str(r.get("slice_id") or "")))
+    fresh.sort(key=_fresh_sort_key)
     data["records"].extend(fresh)
     try:
         (repo / calib_rel).write_text(

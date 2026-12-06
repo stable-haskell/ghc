@@ -238,9 +238,20 @@ def decide_guarded_fallback(rows: list[dict]) -> dict[str, dict]:
     "unguarded_mult": float}}`` where ``unguarded_mult`` is the clamped
     full-history median (kept for transparent tooltips even when guarded).
     """
+    # Note [B3 single-pass class bucketing]: the old code filtered
+    # ``rows`` once per resource class (O(C*N)) plus two more ``sum``
+    # passes per class. One fold buckets rows in order, so every
+    # per-class list, ratio order, and aggregate is identical.
+    by_class: dict[str, list[dict]] = {c: [] for c in RESOURCE_CLASSES}
+    for _r in rows:
+        _c = _r.get("resource_class")
+        # ``isinstance`` first: the old ``==`` comparison tolerated
+        # unhashable class values, and so must the bucket lookup.
+        if isinstance(_c, str) and _c in by_class:
+            by_class[_c].append(_r)
     decisions: dict[str, dict] = {}
     for c in RESOURCE_CLASSES:
-        sub = [r for r in rows if r.get("resource_class") == c]
+        sub = by_class[c]
         n = len(sub)
         if not sub:
             decisions[c] = {"guarded_fallback": True,
@@ -417,9 +428,18 @@ def summarize(rows: list[dict], guard_info: dict | None = None) -> dict:
     last = rows[-1]
     raw_mae, cal_mae = last["cum_raw_mae"], last["cum_cal_mae"]
     info = guard_info or {}
+    # Note [B3 single-pass summary bucketing]: the companion fix to
+    # ``decide_guarded_fallback`` — rows are bucketed in order once, so
+    # the per-class list, ratio order, and every ``sum``/``min``/``max``
+    # traversal below is identical with no rescans.
+    sum_by_class: dict[str, list[dict]] = {c: [] for c in RESOURCE_CLASSES}
+    for _r in rows:
+        _c = _r["resource_class"]
+        if isinstance(_c, str) and _c in sum_by_class:
+            sum_by_class[_c].append(_r)
     per: dict[str, dict] = {}
     for c in RESOURCE_CLASSES:
-        sub = [r for r in rows if r["resource_class"] == c]
+        sub = sum_by_class[c]
         if not sub:
             per[c] = {"samples": 0, "mult": 1.0, "raw_mae": None,
                       "cal_mae": None, "mean_bias": None,
@@ -597,23 +617,30 @@ def _scatter_svg(rows: list[dict]) -> str:
         'stroke-dasharray="4 3"/>',
         f'<text x="{x1:.1f}" y="{y1 - 6:.1f}" class="ax">y = x</text>',
     ]
+    # Note [B3 single-pass scatter layers]: the old code walked ``rows``
+    # twice (raw layer, then calibrated layer). One pass appends to two
+    # builders that are concatenated in the same order, so the SVG keeps
+    # every raw circle before every calibrated circle, byte for byte.
+    raw_circles: list[str] = []
+    cal_circles: list[str] = []
     for r in rows:
         rx, ry = xy(r["est_min"], r["actual_min"])
-        parts.append(
+        raw_circles.append(
             f'<circle cx="{rx:.1f}" cy="{ry:.1f}" r="3.2" '
             'fill="#94a3b8" fill-opacity="0.45">'
             f"<title>{_esc(r['slice_id'])}: est {r['est_min']:.0f}m, "
             f"actual {r['actual_min']:.0f}m</title></circle>")
-    for r in rows:
         cx, cy = xy(r["cal_pred"], r["actual_min"])
         cal_label = f"{r['cal_pred']:.1f}"
-        parts.append(
+        cal_circles.append(
             f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" '
             f'fill="{_CLASS_COLORS[r["resource_class"]]}" '
             'stroke="#ffffff" stroke-width="0.8">'
             f"<title>{_esc(r['slice_id'])} [{_esc(r['track_id'])}]: "
             f"cal {_esc(cal_label)}m, actual "
             f"{r['actual_min']:.0f}m</title></circle>")
+    parts.extend(raw_circles)
+    parts.extend(cal_circles)
     for frac, label in ((0.0, "0"), (0.5, f"{vmax / 2:.0f}"),
                         (1.0, f"{vmax:.0f}")):
         gx = pad_l + frac * pw
@@ -1023,6 +1050,16 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
     """
     problems: list[str] = []
     priors: dict[str, list[float]] = {c: [] for c in RESOURCE_CLASSES}
+    # Note [B3 hoisted per-class guard map]: the old code rebuilt this
+    # view from ``summary`` for every ledger row. It is loop-invariant,
+    # so one build serves the whole audit with identical lookups.
+    per_map = ((summary.get("per_class") or {})
+               if isinstance(summary, dict) else {})
+    # Note [B3 single-pass audit bucketing]: the tail per-class check
+    # filtered ``rows`` once per class; rows are bucketed here in order
+    # so the tail loop reuses the same per-class lists with no rescan.
+    audit_by_class: dict[str, list[dict]] = {
+        c: [] for c in RESOURCE_CLASSES}
     cum = {"raw_abs": 0.0, "cal_abs": 0.0, "raw_sq": 0.0, "cal_sq": 0.0,
            "raw_ll": 0.0, "cal_ll": 0.0, "raw_hit": 0, "cal_hit": 0}
     for pos, r in enumerate(rows, start=1):
@@ -1032,6 +1069,14 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
         if rclass not in RESOURCE_CLASSES:
             problems.append(f"row {pos}: unknown class {rclass!r}")
             continue
+        # Every classed row joins its audit bucket here (before the
+        # numeric `continue`s below) so the tail check sees exactly the
+        # rows the old per-class filter would have collected. The key is
+        # resolved to the canonical member so exotic equality-only
+        # values (which passed the ``in`` test above) stay bucketable.
+        bucket_key = (rclass if isinstance(rclass, str)
+                      else next(c for c in RESOURCE_CLASSES if c == rclass))
+        audit_by_class[bucket_key].append(r)
         try:
             est = float(r["est_min"])
             actual = float(r["actual_min"])
@@ -1044,8 +1089,6 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
                    for v in (est, actual, mult, cal)) or est <= 0:
             problems.append(f"row {pos}: non-finite/non-positive estimate")
             continue
-        per_map = ((summary.get("per_class") or {})
-                   if isinstance(summary, dict) else {})
         guarded_here = bool((per_map.get(rclass) or {})
                             .get("guarded_fallback", False))
         if guarded_here:
@@ -1106,7 +1149,7 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
             f"per-class samples sum to {counted}, ledger has {len(rows)}")
     for c in RESOURCE_CLASSES:
         entry = per.get(c) or {}
-        sub = [r for r in rows if r.get("resource_class") == c]
+        sub = audit_by_class[c]
         if not sub:
             continue
         ratios = [r["actual_min"] / r["est_min"] for r in sub

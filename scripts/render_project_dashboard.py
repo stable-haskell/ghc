@@ -313,16 +313,42 @@ def collect_consolidation(repo: Path) -> dict:
 # truncate cleanly at a word boundary near 140 chars.
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _BARE_URL_RE = re.compile(r"https?://\S+")
+# Note [B3 hoisted open-TODO title patterns]: ``_clean_open_title`` runs
+# per open TODO line; the bold-span/empty-paren/whitespace patterns
+# compile once instead of per title. Patterns are unchanged.
+_BOLD_SPAN_RE = re.compile(r"\*\*(.+?)\*\*")
+_EMPTY_PARENS_RE = re.compile(r"\(\s*\)")
+_WS2_RE = re.compile(r"\s{2,}")
+# Note [B3 hoisted TODO line patterns]: ``collect_todo`` and
+# ``_todo_counts`` test every TODO.md line; heading/checkbox/open-item
+# patterns compile once instead of per line.
+_TODO_HEADING_RE = re.compile(r"\s*##\s+(.*)")
+_TODO_CHECK_RE = re.compile(r"\s*[-*]\s+\[([ xX])\]")
+_TODO_OPEN_RE = re.compile(r"[-*]\s+\[ \]")
+# Note [B3 single-test unstarted sections]: the old code scanned the
+# section name once per section literal per open TODO line. One
+# alternation over the same literals tests membership in a single pass
+# with the identical boolean outcome.
+_UNSTARTED_SECTIONS = (
+    "packaging & multi-platform distribution",
+    "upstream issues to file",
+    "post-alpha.1 hardening",
+    "stable-haskell & toolchain ergonomics",
+    "wave 2 extensions",
+    "distant goals",
+)
+_UNSTARTED_SEC_RE = re.compile(
+    "|".join(re.escape(s) for s in _UNSTARTED_SECTIONS))
 
 
 def _clean_open_title(raw: str) -> str:
     text = _MD_LINK_RE.sub(r"\1", raw.strip())
     text = _BARE_URL_RE.sub("", text)
-    m = re.search(r"\*\*(.+?)\*\*", text)
+    m = _BOLD_SPAN_RE.search(text)
     title = m.group(1).strip() if m else text
     title = title.replace("*", "")
-    title = re.sub(r"\(\s*\)", "", title)
-    title = re.sub(r"\s{2,}", " ", title).strip()
+    title = _EMPTY_PARENS_RE.sub("", title)
+    title = _WS2_RE.sub(" ", title).strip()
     title = title.rstrip(":").strip()
     if len(title) > 140:
         cut = title[:140]
@@ -339,15 +365,7 @@ def _infer_open_todo_status(section: str, raw_line: str) -> str:
         return "BLOCKED"
     if "strictly isolated" in low_line:
         return "ISOLATED"
-    unstarted_secs = (
-        "packaging & multi-platform distribution",
-        "upstream issues to file",
-        "post-alpha.1 hardening",
-        "stable-haskell & toolchain ergonomics",
-        "wave 2 extensions",
-        "distant goals",
-    )
-    if (any(s in low_sec for s in unstarted_secs)
+    if (_UNSTARTED_SEC_RE.search(low_sec) is not None
             or "unstarted" in low_line
             or "wave 33 (" in low_line
             or "benchmarks/suite/tier5" in low_line):
@@ -397,17 +415,17 @@ def collect_todo(repo: Path) -> dict:
         return {"done": 0, "total": 0, "pct": None, "open_items": []}
     section = "General"
     for lineno, line in enumerate(text.splitlines(), start=1):
-        heading = re.match(r"\s*##\s+(.*)", line)
+        heading = _TODO_HEADING_RE.match(line)
         if heading and not line.lstrip().startswith("###"):
             section = heading.group(1).strip() or "General"
             continue
-        m = re.match(r"\s*[-*]\s+\[([ xX])\]", line)
+        m = _TODO_CHECK_RE.match(line)
         if not m:
             continue
         todo += 1
         if m.group(1).lower() == "x":
             done += 1
-        elif re.match(r"[-*]\s+\[ \]", line):
+        elif _TODO_OPEN_RE.match(line):
             milestone = _infer_open_todo_milestone(section, line)
             cleaned_raw = _MILESTONE_RE.sub("", line[m.end():]).strip()
             title = _clean_open_title(cleaned_raw)
@@ -762,7 +780,7 @@ def _todo_counts(text: str) -> tuple[int, int]:
     """Count ``(done, total)`` top-level TODO checkboxes in markdown text."""
     done = todo = 0
     for line in text.splitlines():
-        m = re.match(r"\s*[-*]\s+\[([ xX])\]", line)
+        m = _TODO_CHECK_RE.match(line)
         if not m:
             continue
         todo += 1
@@ -1501,7 +1519,7 @@ def collect_worktrees(repo: Path) -> list[dict]:
     for ln in ps_full.splitlines():
         parts = ln.strip().split(None, 1)
         if len(parts) == 2 and "muse" in parts[1] and "--prompt-file" in parts[1]:
-            m = re.search(r"--prompt-file\s+(\S+)", parts[1])
+            m = _PROMPT_FILE_RE.search(parts[1])
             if m:
                 muse_prompt_by_pid[parts[0]] = Path(m.group(1)).stem
     lsof_cwds = _run(["lsof", "-a", "-d", "cwd", "-c", "muse", "-Fpn"], timeout=5) or ""
@@ -4180,7 +4198,7 @@ def live_in_flight_started(tracks: list[dict],
             elapsed_s, cmd = parts
             if "muse" not in cmd or "--prompt-file" not in cmd:
                 continue
-            prompt = re.search(r"--prompt-file\s+(\S+)", cmd)
+            prompt = _PROMPT_FILE_RE.search(cmd)
             stem = Path(prompt.group(1)).stem if prompt else ""
             tid = (match_worktree_track(stem)
                    or match_worktree_track(cmd))
@@ -5010,18 +5028,25 @@ def collect_git_log_fallback_items(
     if not cands:
         return []
     cands.sort(key=lambda p: (p["start_min"], p["end_min"], p["id"]))
+    # Note [B3 dict-backed lane index]: the old code tested ``lane not in
+    # lm_lanes`` then ``lm_lanes.index(lane)`` per existing item — two O(L)
+    # scans per item. One index dict serves both the membership test and
+    # the lookup in O(1); lane names are unique by construction.
+    lane_index = {lane: i for i, lane in enumerate(lm_lanes)}
     lane_free = [-(10 ** 12)] * len(lm_lanes)
     for it in existing_past or []:
         if not isinstance(it, dict):
             continue
         lane = it.get("lane")
-        if lane not in lm_lanes:
+        # ``isinstance`` first: the old ``in``-list test tolerated
+        # unhashable lane values (they simply never matched).
+        if not isinstance(lane, str) or lane not in lane_index:
             continue
         try:
             end = int(it.get("end_min", 0))
         except (TypeError, ValueError):
             continue
-        idx = lm_lanes.index(lane)
+        idx = lane_index[lane]
         if end > lane_free[idx]:
             lane_free[idx] = end
     out: list[dict] = []
@@ -6264,10 +6289,29 @@ def render_quotas_panel() -> str:
         "&#8635;</button></div>")
 
 
+# Note [B3 hoisted remote-detail patterns]: ``_short_host`` and
+# ``_summarize_remote_detail`` run per remote row; every previously inline
+# pattern (host rewrite, per-flag ``--flag value``/``--flag=value``
+# probes, gradlew task, ``--prompt-file`` capture, nix-store/python-flag
+# cleanup) compiles once here. Patterns and replacements are unchanged;
+# per-flag searches keep their independent leftmost-match semantics.
+_SHORT_HOST_RE = re.compile(r"^aarch64-darwin-(\d+)\.lan$")
+_OPT_RES = {
+    flag: re.compile(rf"{re.escape(flag)}(?:=|\s+)([^\s]+)")
+    for flag in ("--way", "-e", "--only", "--tier", "--mode", "--opt",
+                 "--jvm", "--suite", "--backend", "--shard")
+}
+_GRADLEW_TASK_RE = re.compile(r"gradlew\s+([^\s]+)")
+_PROMPT_FILE_RE = re.compile(r"--prompt-file\s+(\S+)")
+_NIX_STORE_RE = re.compile(r"/nix/store/[a-z0-9]{32}-")
+_PY_LEADER_RE = re.compile(r"^(?:python3?|bash|sh)\s+(?:-[A-Za-z]+\s+)*")
+_DASH_FLAG_LEADER_RE = re.compile(r"^-[A-Za-z]+\s+(?:-[A-Za-z]+\s+)*")
+
+
 def _short_host(host: object) -> str:
     """Compact display name for remote Macs: aarch64-darwin-N.lan -> mac-N."""
     s = str(host or "")
-    return re.sub(r"^aarch64-darwin-(\d+)\.lan$", r"mac-\1", s)
+    return _SHORT_HOST_RE.sub(r"mac-\1", s)
 
 
 def _summarize_remote_detail(detail: str) -> str:
@@ -6287,7 +6331,7 @@ def _summarize_remote_detail(detail: str) -> str:
         return s
 
     def _opt(flag: str) -> str:
-        m = re.search(rf"{re.escape(flag)}(?:=|\s+)([^\s]+)", s)
+        m = _OPT_RES[flag].search(s)
         return m.group(1) if m else ""
 
     if "runtests.py" in s:
@@ -6321,13 +6365,13 @@ def _summarize_remote_detail(detail: str) -> str:
     if "flagship" in low:
         return "flagship builds"
     if "gradlew" in low:
-        m = re.search(r"gradlew\s+([^\s]+)", s)
+        m = _GRADLEW_TASK_RE.search(s)
         return f"gradlew {m.group(1)}" if m else "gradlew"
 
     # Generic cleanup: strip /nix/store/<hash>- prefixes and python flags
-    cleaned = re.sub(r"/nix/store/[a-z0-9]{32}-", "", s)
-    cleaned = re.sub(r"^(?:python3?|bash|sh)\s+(?:-[A-Za-z]+\s+)*", "", cleaned)
-    cleaned = re.sub(r"^-[A-Za-z]+\s+(?:-[A-Za-z]+\s+)*", "", cleaned)
+    cleaned = _NIX_STORE_RE.sub("", s)
+    cleaned = _PY_LEADER_RE.sub("", cleaned)
+    cleaned = _DASH_FLAG_LEADER_RE.sub("", cleaned)
     return cleaned if len(cleaned) <= 46 else cleaned[:45].rstrip() + "…"
 
 
@@ -6961,12 +7005,19 @@ def render_tracks(ctx: dict) -> str:
 
 # Note [Open TODOs section]: compact UNSTARTED card grouped by TODO.md
 # ``##`` section. Pure markup: no new JS, no emoji, monochrome slate pills.
+# Note [B3 hoisted inline-markdown patterns]: ``_md_inline_html`` runs per
+# TODO title; code/bold/italic patterns compile once instead of per title.
+_MD_CODE_RE = re.compile(r"`([^`]+)`")
+_MD_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+_MD_ITALIC_RE = re.compile(r"\*([^*]+)\*")
+
+
 def _md_inline_html(text: str) -> str:
     """Render minimal XSS-safe inline Markdown (`code`, **bold**, *italic*)."""
     s = _esc(text)
-    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
-    s = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", s)
+    s = _MD_CODE_RE.sub(r"<code>\1</code>", s)
+    s = _MD_BOLD_RE.sub(r"<strong>\1</strong>", s)
+    s = _MD_ITALIC_RE.sub(r"<em>\1</em>", s)
     return s
 
 

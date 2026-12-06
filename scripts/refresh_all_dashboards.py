@@ -241,16 +241,26 @@ def _run_step(repo: Path, argv: list[str]) -> tuple[int, str]:
     return proc.returncode, "\n".join(tail)
 
 
+# Note [B3 cached tree expansion]: several ``/**`` inputs can share one
+# base directory, and every dirty check re-expands every pattern. One
+# per-call walk cache keeps the single ``sorted`` order per base while
+# the filesystem is walked at most once per base per call.
 def _expand_inputs(repo: Path, patterns: list[str]) -> list[str]:
     """Expand ``DASHBOARD_DEPS`` inputs; trailing ``/**`` means a dir tree."""
+    tree_cache: dict[str, list[str]] = {}
     expanded: list[str] = []
     for pattern in patterns:
         if pattern.endswith("/**"):
             base = repo / pattern[:-3]
-            if base.is_dir():
-                for path in sorted(base.rglob("*")):
-                    if path.is_file():
-                        expanded.append(path.relative_to(repo).as_posix())
+            base_key = base.as_posix()
+            if base_key not in tree_cache:
+                found: list[str] = []
+                if base.is_dir():
+                    for path in sorted(base.rglob("*")):
+                        if path.is_file():
+                            found.append(path.relative_to(repo).as_posix())
+                tree_cache[base_key] = found
+            expanded.extend(tree_cache[base_key])
         else:
             expanded.append(pattern)
     return expanded
@@ -489,14 +499,19 @@ def main(argv: list[str] | None = None) -> int:
         code, tail = results[name]
         if tail:
             print(f"refresh: [{name}]\n{tail}")
+    # Note [B3 set-backed failure membership]: ``failures`` stays a sorted
+    # list for stable reporting, but the two plan scans below test
+    # membership per step. A companion set keeps those tests O(1) while
+    # every printed line keeps its sorted order.
     failures = sorted(name for name, _ in plan if results[name][0] != 0)
+    failure_set = set(failures)
     if failures:
-        for name in (n for n, _ in plan if n in failures):
+        for name in (n for n, _ in plan if n in failure_set):
             print(f"refresh FAILED at step {name} "
                   f"(exit {results[name][0]}); stopping fail-closed")
         # Cache only genuinely green steps; failed steps stay dirty.
         for name, _ in plan:
-            if name not in failures:
+            if name not in failure_set:
                 cached_steps[name] = _step_fingerprint(repo, name)
         _save_cache(cache_file, cached_steps)
         return 1

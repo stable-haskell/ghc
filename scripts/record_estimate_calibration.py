@@ -160,18 +160,27 @@ def record_sample(path: Path, *, slice_id: str, track_id: str,
            "delta_min": actual_min - est_min,
            "ratio": round(actual_min / est_min, 2),
            "notes": notes or "", "status": "completed"}
+    # Note [B3 single-pass upsert scan]: the old code walked ``records``
+    # twice (exact ``slice_id`` + ``completed_at`` match, then
+    # ``slice_id``-only fallback). One scan records the first fallback
+    # index and stops at the first exact hit, so the replaced index and
+    # the append fallback are identical with half the worst-case work.
+    exact_idx: int | None = None
+    slice_idx: int | None = None
     for i, rec in enumerate(records):
-        if (isinstance(rec, dict) and rec.get("slice_id") == slice_id
-                and rec.get("completed_at") == completed_at):
-            records[i] = row
+        if not isinstance(rec, dict) or rec.get("slice_id") != slice_id:
+            continue
+        if slice_idx is None:
+            slice_idx = i
+        if rec.get("completed_at") == completed_at:
+            exact_idx = i
             break
+    if exact_idx is not None:
+        records[exact_idx] = row
+    elif slice_idx is not None:
+        records[slice_idx] = row
     else:
-        for i, rec in enumerate(records):
-            if isinstance(rec, dict) and rec.get("slice_id") == slice_id:
-                records[i] = row
-                break
-        else:
-            records.append(row)
+        records.append(row)
     records.sort(key=lambda r: (str((r.get("completed_at") or "")),
                                 str((r.get("slice_id") or "")))
                  if isinstance(r, dict) else ("", ""))

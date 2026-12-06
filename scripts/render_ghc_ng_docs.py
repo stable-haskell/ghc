@@ -69,6 +69,17 @@ _BARE_BAD_CELL_RE = re.compile(r"<td\b[^>]*>\s*(?:NaN|undefined|None)\s*</td>")
 _PROCESS_JARGON_RE = re.compile(
     r"(?:\bINV-[A-Z]+-\d+\b|\bWO-[A-Z0-9-]+\b|\bBatch\s+\d+\b|\bSlot\s+\d+\b|\bLane\s+\d+\b|\bGoal\s+\d{4}\b)"
 )
+# Note [B3 hoisted inline-markdown patterns]: ``_clean_track_title``,
+# ``_inline_md_to_html`` and ``_md_to_html`` run per title/line/row, so
+# every previously inline ``re.sub``/``re.match`` pattern compiles once
+# here. Patterns and replacements are unchanged.
+_CLEAN_INV_RE = re.compile(r"\bINV-[A-Z]+-\d+(?:\.\.\d+)?\s*")
+_CLEAN_WS2_RE = re.compile(r"\s{2,}")
+_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_INLINE_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+_INLINE_ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
+_MD_TABLE_SEP_RE = re.compile(r"^\|[\s:\-|]+\|$")
+_MD_ORDERED_RE = re.compile(r"^\d+\.\s+")
 
 
 def _esc(s: Any) -> str:
@@ -1131,8 +1142,8 @@ def _render_live_flag_sprawl_md(flag_data: dict[str, Any]) -> str:
 
 def _clean_track_title(title: Any) -> str:
     """Strip internal governance codes (e.g. INV-QUAL-001..007) from live track titles."""
-    cleaned = re.sub(r"\bINV-[A-Z]+-\d+(?:\.\.\d+)?\s*", "", str(title or ""))
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = _CLEAN_INV_RE.sub("", str(title or ""))
+    return _CLEAN_WS2_RE.sub(" ", cleaned).strip()
 
 
 def _render_live_tracks_html(tracks_data: dict[str, Any]) -> str:
@@ -1236,13 +1247,13 @@ def _inline_md_to_html(text: str, *, chapter_id: str = "") -> str:
             f'<a class="fn-ref" href="#{_esc(chapter_id)}-fn-{_esc(fid)}">[{_esc(fid)}]</a></sup>'
         )
 
-    work = re.sub(r"`([^`]+)`", _code_repl, text)
+    work = _INLINE_CODE_RE.sub(_code_repl, text)
     work = _MD_LINK_RE.sub(_link_repl, work)
     work = _FN_REF_RE.sub(_fn_repl, work)
     work = _esc(work)
     # Bold **...** then italic *...*
-    work = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", work)
-    work = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", work)
+    work = _INLINE_BOLD_RE.sub(r"<strong>\1</strong>", work)
+    work = _INLINE_ITALIC_RE.sub(r"<em>\1</em>", work)
     for idx, snippet in enumerate(placeholders):
         work = work.replace(f"\x00PH{idx}\x00", snippet)
     return work
@@ -1302,8 +1313,8 @@ def _md_to_html(
             i += 1
             continue
         # GFM Table
-        if stripped.startswith("|") and i + 1 < n and re.match(
-            r"^\|[\s:\-|]+\|$", lines[i + 1].strip()
+        if stripped.startswith("|") and i + 1 < n and _MD_TABLE_SEP_RE.match(
+            lines[i + 1].strip()
         ):
             headers = [c.strip() for c in stripped.strip("|").split("|")]
             i += 2
@@ -1339,10 +1350,10 @@ def _md_to_html(
             out.append(f"<ul>{''.join(items)}</ul>")
             continue
         # Ordered list
-        if re.match(r"^\d+\.\s+", stripped):
+        if _MD_ORDERED_RE.match(stripped):
             items = []
-            while i < n and re.match(r"^\d+\.\s+", lines[i].strip()):
-                item_txt = re.sub(r"^\d+\.\s+", "", lines[i].strip())
+            while i < n and _MD_ORDERED_RE.match(lines[i].strip()):
+                item_txt = _MD_ORDERED_RE.sub("", lines[i].strip())
                 items.append(f"<li>{_inline_md_to_html(item_txt, chapter_id=chapter_id)}</li>")
                 i += 1
             out.append(f"<ol>{''.join(items)}</ol>")
@@ -1358,7 +1369,7 @@ def _md_to_html(
                 or nxt.startswith("- ")
                 or nxt.startswith("```")
                 or nxt.startswith("|")
-                or re.match(r"^\d+\.\s+", nxt)
+                or _MD_ORDERED_RE.match(nxt)
                 or nxt in directives_html
             ):
                 break

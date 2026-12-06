@@ -199,6 +199,9 @@ _EMOJI_RE = re.compile(
 _EXTERNAL_TAG_RE = re.compile(
     r"<(?:link[^>]+href|script[^>]+src)\s*=\s*[\"']https?://", re.IGNORECASE
 )
+# Note [B3 hoisted slug pattern]: ``_target_anchor`` runs per app, so the
+# separator-collapse pattern compiles once instead of per call.
+_SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
 
 def _esc(text: object) -> str:
@@ -405,7 +408,7 @@ def _normalize_target(app_name: str, key: str, raw: object) -> dict:
 
 
 def _target_anchor(app_name: str, key: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", app_name).strip("-")
+    slug = _SLUG_RE.sub("-", app_name).strip("-")
     return f"app-{slug}--{key}"
 
 
@@ -698,12 +701,25 @@ def render_target_matrix(records: list[dict], summary: dict) -> str:
             f"{_esc(rec['version'])}</span></td>"
             + "".join(cells) + "</tr>"
         )
+    # Note [B3 single-pass aggregate rollup]: the old code filtered every
+    # target once per variant (O(V*T)) plus one counting pass per status.
+    # One fold buckets targets in order; per-variant statuses tally into
+    # a fixed-order counter so the ``parts`` join order is unchanged.
+    by_variant_targets: dict[str, list[dict]] = {}
+    for _r in records:
+        for _t in _r["targets"]:
+            by_variant_targets.setdefault(_t["variant"], []).append(_t)
     agg = []
     for key in VARIANT_ORDER:
-        col = [t for r in records for t in r["targets"]
-               if t["variant"] == key]
-        counts = {s: sum(1 for t in col if t["status"] == s)
-                  for s in ("PASS", "PROBED", "FAIL", "BLOCKED", "PENDING")}
+        col = by_variant_targets.get(key, [])
+        counts = {"PASS": 0, "PROBED": 0, "FAIL": 0, "BLOCKED": 0,
+                  "PENDING": 0}
+        for _t in col:
+            # ``isinstance`` first: the old ``==`` test tolerated
+            # unhashable status values (they simply never matched).
+            _st = _t["status"]
+            if isinstance(_st, str) and _st in counts:
+                counts[_st] += 1
         parts = [f"{n} {s}" for s, n in counts.items() if n]
         agg.append(f"<td>{_esc(' · '.join(parts) if parts else '—')}</td>")
     rows.append("<tr class=\"agg\"><td><strong>All apps "

@@ -157,7 +157,15 @@ def ingest_receipt(receipt: object, suite_root: Path,
             return _refuse(
                 f"{where} ({key}/{target}): cannot hash canonical "
                 f"source {source}: {exc}; refusing ingest")
-        expected = expected_hashes.get(key, expected_hashes.get(str(benchmark)))
+# Note [B3 single-lookup canonical hash]: the old
+        # ``dict.get(key, dict.get(fallback))`` evaluated the fallback lookup
+        # on every cell even on exact-key hits. The ``in`` test keeps the
+        # exact same resolution order (exact ``benchmark:variant`` key, then
+        # bare ``benchmark``) with one lookup on the hot path.
+        if key in expected_hashes:
+            expected = expected_hashes[key]
+        else:
+            expected = expected_hashes.get(str(benchmark))
         if expected is None:
             return _refuse(
                 f"{where} ({key}/{target}): no committed canonical .hs "
@@ -214,16 +222,18 @@ def ingest_receipt(receipt: object, suite_root: Path,
             entry["note"] = str(cell.get("note", ""))
         verdict_cells.append(entry)
 
+# Note [B3 single-pass verdict tally]: the old code scanned
+    # ``verdict_cells`` three times (once per verdict). One fold collects
+    # the same three counters; key order and values are unchanged.
     verdict_counts = {
-        cmb.VERDICT_OK: sum(1 for c in verdict_cells
-                            if c["verdict"] == cmb.VERDICT_OK),
-        cmb.VERDICT_UNSUPPORTED: sum(
-            1 for c in verdict_cells
-            if c["verdict"] == cmb.VERDICT_UNSUPPORTED),
-        cmb.VERDICT_COMPILE_ERROR: sum(
-            1 for c in verdict_cells
-            if c["verdict"] == cmb.VERDICT_COMPILE_ERROR),
+        cmb.VERDICT_OK: 0,
+        cmb.VERDICT_UNSUPPORTED: 0,
+        cmb.VERDICT_COMPILE_ERROR: 0,
     }
+    for _entry in verdict_cells:
+        _verdict = _entry["verdict"]
+        if _verdict in verdict_counts:
+            verdict_counts[_verdict] += 1
     doc = {
         "schema": VERDICT_SCHEMA,
         "timestamp": datetime.datetime.now(

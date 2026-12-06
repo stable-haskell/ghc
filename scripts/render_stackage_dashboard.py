@@ -223,6 +223,9 @@ _EMOJI_RE = re.compile(
 _EXTERNAL_TAG_RE = re.compile(
     r"<(?:link[^>]+href|script[^>]+src)\s*=\s*[\"']https?://", re.IGNORECASE
 )
+# Note [B3 hoisted slug pattern]: ``_cell_anchor`` runs per (package,
+# variant) cell, so the separator-collapse pattern compiles once.
+_SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
 
 def _render_nav() -> str:
@@ -642,13 +645,28 @@ def collect_packages(repo: Path, matrix_doc: dict | None,
 def summarize(records: list[dict]) -> dict:
     """KPIs plus per-variant rollup, recomputed here (honest, no caching)."""
     cells = [c for r in records for c in r["cells"]]
+    # Note [B3 single-pass variant bucketing]: the old code filtered
+    # ``cells`` once per variant (O(V*N)) and rebuilt the loop-invariant
+    # oracle column on every iteration. One fold buckets cells in order;
+    # ``stock_col``/``stock_bytes`` hoist out of the loop with identical
+    # values. ``_suite_pass_total`` is also called once per cell (not
+    # twice for ``[0]``/``[1]``) with the same totals.
+    by_variant_cells: dict[str, list[dict]] = {}
+    for _c in cells:
+        by_variant_cells.setdefault(_c["variant"], []).append(_c)
+    stock_col = by_variant_cells.get(ORACLE_KEY, [])
+    stock_bytes = sum(c["artifact_bytes"] for c in stock_col
+                      if isinstance(c["artifact_bytes"], int))
     by_variant: dict[str, dict] = {}
     for key in VARIANT_ORDER:
-        col = [c for c in cells if c["variant"] == key]
+        col = by_variant_cells.get(key, [])
         built = sum(1 for c in col if c["status"] == "PASS")
-        suites_pass = sum(_suite_pass_total(c)[0] for c in col)
-        suites_total = sum(_suite_pass_total(c)[1] for c in col)
-        stock_col = [c for c in cells if c["variant"] == ORACLE_KEY]
+        suites_pass = 0
+        suites_total = 0
+        for _cell in col:
+            _p, _t = _suite_pass_total(_cell)
+            suites_pass += _p
+            suites_total += _t
         parity_counts = {"SAME_PASS": 0, "FIXED": 0, "REGRESSION": 0,
                          "BOTH_FAIL": 0, "ORACLE_PENDING": 0}
         wall_ratios, rss_ratios, bytes_ratios = [], [], []
@@ -665,8 +683,6 @@ def summarize(records: list[dict]) -> dict:
         for c in col:
             if isinstance(c["artifact_bytes"], int):
                 total_bytes += c["artifact_bytes"]
-        stock_bytes = sum(c["artifact_bytes"] for c in stock_col
-                          if isinstance(c["artifact_bytes"], int))
         by_variant[key] = {
             "built": built,
             "suites_pass": suites_pass,
@@ -682,10 +698,16 @@ def summarize(records: list[dict]) -> dict:
             "bytes_ratio": _ratio(float(total_bytes), float(stock_bytes))
             if stock_bytes else None,
         }
+    # Note [B3 single-pass layer bucketing]: the companion fix to the
+    # variant loop above — records are bucketed by layer once instead of
+    # filtered once per layer. Per-layer cell order is preserved.
+    by_layer_recs: dict[str, list[dict]] = {}
+    for _r in records:
+        by_layer_recs.setdefault(_r.get("layer", "L0"), []).append(_r)
     layers: dict[str, dict] = {}
     for layer_key in LAYER_ORDER:
         info = STACKAGE_LAYERS[layer_key]
-        layer_recs = [r for r in records if r.get("layer", "L0") == layer_key]
+        layer_recs = by_layer_recs.get(layer_key, [])
         layer_cells = [c for r in layer_recs for c in r["cells"]]
         diff_counts = {"MATCH": 0, "DIVERGED": 0, "ORACLE_FAIL": 0,
                        "PENDING": 0, "UNRUN": 0}
@@ -708,15 +730,27 @@ def summarize(records: list[dict]) -> dict:
             "diff_diverged_count": diff_counts.get("DIVERGED", 0),
             "diff_counts": diff_counts,
         }
+    # Note [B3 single-pass status KPIs]: the tail counters rescanned
+    # ``cells`` once per status. One fold tallies all four with the same
+    # KeyError-on-missing-status semantics as the old comprehensions.
+    cells_executed = cells_pending = cells_blocked = cells_missing = 0
+    for _c in cells:
+        _st = _c["status"]
+        if _st == "PASS" or _st == "FAIL":
+            cells_executed += 1
+        elif _st == "PENDING":
+            cells_pending += 1
+        elif _st == "BLOCKED":
+            cells_blocked += 1
+        elif _st == "MISSING_SDIST":
+            cells_missing += 1
     return {
         "packages_total": len(records),
         "cells_total": len(cells),
-        "cells_executed": sum(1 for c in cells
-                              if c["status"] in ("PASS", "FAIL")),
-        "cells_pending": sum(1 for c in cells if c["status"] == "PENDING"),
-        "cells_blocked": sum(1 for c in cells if c["status"] == "BLOCKED"),
-        "cells_missing_sdist": sum(1 for c in cells
-                                   if c["status"] == "MISSING_SDIST"),
+        "cells_executed": cells_executed,
+        "cells_pending": cells_pending,
+        "cells_blocked": cells_blocked,
+        "cells_missing_sdist": cells_missing,
         "by_variant": by_variant,
         "layers": layers,
     }
@@ -861,7 +895,7 @@ def _layer_md_label(summary: dict, key: str) -> str:
 
 
 def _cell_anchor(pkg_name: str, variant: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", pkg_name).strip("-")
+    slug = _SLUG_RE.sub("-", pkg_name).strip("-")
     return f"pkg-{slug}--{variant}"
 
 

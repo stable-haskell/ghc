@@ -616,6 +616,11 @@ def read_primops() -> dict:
     )
     defects = (ROOT / "DEFECTS.md").read_text(encoding="utf-8")
     defect_refs = ["D-032", "D-035"]
+    # Note [B3 single-pass closed-defect probe]: the old code rescanned
+    # ``DEFECTS.md`` once per referenced defect. One ``findall`` pass
+    # collects every closed ``D-NNN`` id; the subset test below gives the
+    # identical boolean with one scan.
+    closed_defects = set(_CLOSED_DEFECT_RE.findall(defects))
     return {
         "pin_sha256": pin["sha256"],
         "pin_expected_rows": pin["expected_primop_rows"],
@@ -625,7 +630,7 @@ def read_primops() -> dict:
         "target_defined_edge_rows": len(target_defined["edge_rows"]),
         "target_defined_defect_refs": defect_refs,
         "target_defined_defects_closed": all(
-            re.search(rf"^- \[x\] \*\*{d}\*\*", defects, re.M) for d in defect_refs
+            d in closed_defects for d in defect_refs
         ),
     }
 
@@ -651,6 +656,9 @@ def read_packages() -> dict:
 
 
 DEFECT_RE = re.compile(r"^- \[(x| )\] \*\*D-(\d+)\*\*", re.M)
+
+#: Closed ``D-NNN`` checkboxes (``read_primops`` target-defined gate).
+_CLOSED_DEFECT_RE = re.compile(r"^- \[x\] \*\*(D-\d+)\*\*", re.M)
 
 #: Makefile target definition lines. ``CHECKS :=`` and other ``:=`` variable
 #: assignments must NOT match: the colon must not be followed by ``=``.
