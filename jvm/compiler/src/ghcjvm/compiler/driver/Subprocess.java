@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -137,7 +138,43 @@ public final class Subprocess {
   private static final Pattern KEEP_NIX_MARKER = Pattern.compile(
       "^NIX_(?:CC|BINTOOLS|PKG_CONFIG)_WRAPPER_TARGET_(?:HOST|BUILD|TARGET)_[A-Za-z0-9_]+$");
 
+  /**
+   * B-B3 single-pass sanitize: the keep families as one hash set (a
+   * single probe per name instead of three linear scans) and the deny
+   * shapes as one combined alternation (a single matcher pass per
+   * name instead of up to twenty-five). Membership and find
+   * semantics are unchanged: the set is the exact union of the three
+   * keep lists, and the alternation matches exactly when some deny
+   * shape matches.
+   */
+  private static final Set<String> KEEP_EXACT = unionKeep();
+
+  /** One matcher pass over every deny shape; see {@link #KEEP_EXACT}. */
+  private static final Pattern DENY_ANY = compileDenyAny();
+
   private Subprocess() {}
+
+  /** Exact union of the keep lists, built once at class init. */
+  private static java.util.Set<String> unionKeep() {
+    java.util.HashSet<String> names =
+        new java.util.HashSet<>(KEEP.size() + KEEP_LC.size() + KEEP_NIX.size());
+    names.addAll(KEEP);
+    names.addAll(KEEP_LC);
+    names.addAll(KEEP_NIX);
+    return java.util.Collections.unmodifiableSet(names);
+  }
+
+  /** Alternation of every deny shape, built once at class init. */
+  private static Pattern compileDenyAny() {
+    StringBuilder alt = new StringBuilder();
+    for (Pattern pattern : DENY) {
+      if (alt.length() > 0) {
+        alt.append('|');
+      }
+      alt.append("(?:").append(pattern.pattern()).append(')');
+    }
+    return Pattern.compile(alt.toString(), Pattern.CASE_INSENSITIVE);
+  }
 
   /**
    * What a bounded stage execution produced.
@@ -156,14 +193,15 @@ public final class Subprocess {
 
   /** The sanitized allowlist over an explicit map (test seam). */
   static Map<String, String> sanitize(Map<String, String> env) {
-    Map<String, String> out = new LinkedHashMap<>();
+    // B-B3: the result map is presized for the whole input (no resize
+    // copies while filling); insertion order is unchanged. See
+    // KEEP_EXACT/DENY_ANY for the single-pass membership checks.
+    Map<String, String> out = new LinkedHashMap<>(Math.max(16, env.size() * 2));
     for (Map.Entry<String, String> entry : env.entrySet()) {
       if (denied(entry.getKey())) {
         continue;
       }
-      if (KEEP.contains(entry.getKey())
-          || KEEP_LC.contains(entry.getKey())
-          || KEEP_NIX.contains(entry.getKey())
+      if (KEEP_EXACT.contains(entry.getKey())
           || KEEP_NIX_MARKER.matcher(entry.getKey()).matches()) {
         out.put(entry.getKey(), entry.getValue());
       }
@@ -172,12 +210,7 @@ public final class Subprocess {
   }
 
   private static boolean denied(String name) {
-    for (Pattern pattern : DENY) {
-      if (pattern.matcher(name).find()) {
-        return true;
-      }
-    }
-    return false;
+    return DENY_ANY.matcher(name).find();
   }
 
   /**

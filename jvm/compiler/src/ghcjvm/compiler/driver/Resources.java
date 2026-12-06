@@ -122,6 +122,13 @@ public record Resources(
   }
 
   /**
+   * B-B3 shared hex codec: one immutable {@link HexFormat} for every
+   * digest instead of a fresh codec per {@link #sha256Hex} call. The
+   * lowercase hex spellings are unchanged.
+   */
+  private static final HexFormat HEX = HexFormat.of();
+
+  /**
    * One snapshotted boot-library document: absolute path plus the
    * exact SHA-256 its bytes had at discovery.
    */
@@ -187,8 +194,11 @@ public record Resources(
       }
     }
     if (!missing.isEmpty()) {
+      // B-B3: sort the owned missing list in place instead of copying
+      // it into a sorted snapshot first. The refusal text is unchanged.
+      missing.sort(String::compareTo);
       throw new IOException(
-          "install tree " + home + " is missing: " + String.join(", ", sorted(missing)));
+          "install tree " + home + " is missing: " + String.join(", ", missing));
     }
     List<String> toolsDirs = readFrontendTools(frontendTools);
     Path javaExe = resolveJava(env, jdkHome);
@@ -404,12 +414,7 @@ public record Resources(
     } catch (IOException e) {
       throw new IOException("cannot read " + file + ": " + e.getMessage(), e);
     }
-    return HexFormat.of().formatHex(digest.digest());
+    return HEX.formatHex(digest.digest());
   }
 
-  private static List<String> sorted(List<String> names) {
-    List<String> copy = new ArrayList<>(names);
-    copy.sort(String::compareTo);
-    return copy;
-  }
 }

@@ -46,7 +46,9 @@ public final class Supervisor {
     if (!tool.isAbsolute()) {
       throw new IllegalArgumentException("tool must be absolute: " + tool);
     }
-    List<String> argv = new ArrayList<>();
+    // B-B3 presized argv: the six fixed flags plus every tool word, so
+    // the builder never resizes while assembling. Order is unchanged.
+    List<String> argv = new ArrayList<>(6 + toolArgv.size());
     argv.add(supervisorBin.toString());
     argv.add("--timeout-ms");
     argv.add(Long.toString(timeout.toMillis()));

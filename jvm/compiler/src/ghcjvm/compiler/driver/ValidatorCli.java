@@ -196,9 +196,26 @@ public final class ValidatorCli {
         + "\t" + escape(path) + "\t" + escape(msg));
   }
 
+  /**
+   * B-B3 single-pass escaper: one scan maps each character directly
+   * instead of four full {@code replace} passes (each copying the
+   * whole line). The output is byte-identical: backslashes double,
+   * and tab/newline/carriage-return take their short escapes, exactly
+   * as the chained replaces spelled them.
+   */
   private static String escape(String s) {
-    return s.replace("\\", "\\\\").replace("\t", "\\t")
-        .replace("\n", "\\n").replace("\r", "\\r");
+    StringBuilder out = new StringBuilder(s.length());
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      switch (c) {
+        case '\\' -> out.append("\\\\");
+        case '\t' -> out.append("\\t");
+        case '\n' -> out.append("\\n");
+        case '\r' -> out.append("\\r");
+        default -> out.append(c);
+      }
+    }
+    return out.toString();
   }
 
   private static String message(Throwable t) {
@@ -233,7 +250,8 @@ public final class ValidatorCli {
 
   static Parsed parse(String[] args) {
     Parsed parsed = new Parsed();
-    List<String> positional = new ArrayList<>();
+    // B-B3: the positional list never holds more than every argument.
+    List<String> positional = new ArrayList<>(args.length);
     for (int i = 0; i < args.length; i++) {
       String arg = args[i];
       if (arg.equals("--help") || arg.equals("-h")) {

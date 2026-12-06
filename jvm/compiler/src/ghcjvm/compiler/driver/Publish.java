@@ -5,9 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 import java.util.stream.Stream;
 
 /**
@@ -73,21 +71,27 @@ final class Publish {
     return Resources.sha256Hex(file);
   }
 
-  /** Best-effort removal of one owned tree; failures are swallowed. */
+  /**
+   * Best-effort removal of one owned tree; failures are swallowed.
+   *
+   * <p>B-B3 single-pass delete: the reverse-ordered walk deletes
+   * directly through the stream instead of materializing the listing
+   * into intermediate lists first. Deletion order and best-effort
+   * semantics are unchanged.
+   */
   static void deleteTree(Path root) {
     if (root == null || !Files.exists(root)) {
       return;
     }
     try (Stream<Path> walk = Files.walk(root)) {
-      List<Path> paths = new ArrayList<>(walk.sorted(Comparator.reverseOrder()).toList());
-      for (Path path : paths) {
+      walk.sorted(Comparator.reverseOrder()).forEach(path -> {
         try {
           Files.deleteIfExists(path);
         } catch (IOException ignored) {
           // Best effort: the build already failed or succeeded loudly
           // with its real cause; the pipeline notes a remaining tree.
         }
-      }
+      });
     } catch (IOException ignored) {
       // Same as above.
     }

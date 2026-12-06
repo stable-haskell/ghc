@@ -3278,6 +3278,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * B-B3: dependency tokens hoisted out of the per-source scan setup
+   * (one shared list instead of a fresh two-element list per call).
+   * The blanking verdicts are unchanged.
+   */
+  private static final List<String> DEP_TOKENS =
+      List.of("qAddDependentFile", "addDependentFile");
+
+  /**
    * Blanks sandboxed dependency registrations ({@code
    * qAddDependentFile} or the unqualified {@code addDependentFile}
    * applied to a string literal that stays inside the sandbox) with
@@ -3294,12 +3302,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static String stripSandboxedDeps(String source) {
     Objects.requireNonNull(source, "source");
-    List<String> tokens = List.of("qAddDependentFile", "addDependentFile");
     StringBuilder out = new StringBuilder(source.length());
     int i = 0;
     while (i < source.length()) {
       String hit = null;
-      for (String token : tokens) {
+      for (String token : DEP_TOKENS) {
         if (source.startsWith(token, i) && boundaryBefore(source, i)
             && boundaryAfter(source, i + token.length())) {
           hit = token;
@@ -3565,13 +3572,18 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * unclosed shape is ill-scoped.
    */
   static boolean hasUnclosedQuasi(String source) {
+    // B-B3 single-pass closer scan: one lastIndexOf replaces the
+    // per-opener substring copy plus rescan (quadratic on opener-heavy
+    // sources). `contains` past an offset holds exactly when the last
+    // closer sits at or past that offset, so every verdict is unchanged.
+    int lastCloser = source.lastIndexOf("|]");
     for (int i = 0; i < source.length(); i++) {
       if (source.charAt(i) != '[') {
         continue;
       }
       int j = i + 1;
       if (j < source.length() && source.charAt(j) == '|') {
-        if (!source.substring(j + 1).contains("|]")) {
+        if (j + 1 > lastCloser) {
           return true;
         }
         continue;
@@ -3582,7 +3594,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           k++;
         }
         if (k < source.length() && source.charAt(k) == '|'
-            && !source.substring(k + 1).contains("|]")) {
+            && k + 1 > lastCloser) {
           return true;
         }
       }
@@ -3605,9 +3617,36 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static boolean hasNestedTyped(String source) {
     Objects.requireNonNull(source, "source");
-    return countToken("[||", source) >= 2
-        || countToken("$$(", source) >= 2
-        || (source.contains("[||") && source.contains("$$("));
+    // B-B3 single pass: one scan counts both typed shapes and records
+    // their presence, replacing two full countToken scans plus two
+    // contains rescans. The verdict is unchanged: either shape twice,
+    // or both shapes at least once. (Neither token self-overlaps, so a
+    // match always advances past it exactly like countToken does.)
+    int brackets = 0;
+    int splices = 0;
+    boolean seenBracket = false;
+    boolean seenSplice = false;
+    int i = 0;
+    while (i < source.length()) {
+      if (source.startsWith("[||", i)) {
+        brackets++;
+        seenBracket = true;
+        if (brackets >= 2) {
+          return true;
+        }
+        i += 3;
+      } else if (source.startsWith("$$(", i)) {
+        splices++;
+        seenSplice = true;
+        if (splices >= 2) {
+          return true;
+        }
+        i += 3;
+      } else {
+        i++;
+      }
+    }
+    return seenBracket && seenSplice;
   }
 
   /**
@@ -3622,11 +3661,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   public static boolean hasPatSplice(String source) {
     Objects.requireNonNull(source, "source");
+    // B-B3 single-pass closer scan, mirroring hasUnclosedQuasi: one
+    // lastIndexOf replaces the per-opener substring copy plus rescan.
+    int lastCloser = source.lastIndexOf("|]");
     for (int i = 0; i + 2 < source.length(); i++) {
       if (source.charAt(i) == '['
           && source.charAt(i + 1) == 'p'
           && source.charAt(i + 2) == '|') {
-        if (source.substring(i + 3).contains("|]")) {
+        if (i + 3 <= lastCloser) {
           return true;
         }
       }

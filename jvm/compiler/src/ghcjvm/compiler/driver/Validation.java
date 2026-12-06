@@ -177,8 +177,10 @@ public final class Validation {
     Objects.requireNonNull(diagnostics, "diagnostics");
     Objects.requireNonNull(timeout, "timeout");
     List<String> before = fingerprint(bootDocs);
-    List<Path> ordered = new ArrayList<>(bootDocs);
-    ordered.addAll(freshDocs);
+    // B-B3: the old `ordered` list existed only for its size in the
+    // timeout messages; a plain total removes that accumulation with
+    // byte-identical messages. See the B-B3 marker below.
+    int total = bootDocs.size() + freshDocs.size();
     // The timeout is a real bound, enforced at document granularity on
     // this thread: no worker is started, so none can be left active.
     // A hard per-run kill belongs to the future validator-CLI-under-
@@ -196,7 +198,7 @@ public final class Validation {
       if (System.nanoTime() - deadlineNanos >= 0) {
         throw new RefusedException("validator-timeout",
             "validator budget " + timeout + " exhausted after " + done
-                + " of " + ordered.size() + " documents");
+                + " of " + total + " documents");
       }
       done++;
       byte[] bytes;
@@ -229,7 +231,7 @@ public final class Validation {
       if (System.nanoTime() - deadlineNanos >= 0) {
         throw new RefusedException("validator-timeout",
             "validator budget " + timeout + " exhausted after " + done
-                + " of " + ordered.size() + " documents");
+                + " of " + total + " documents");
       }
       done++;
       byte[] bytes;
@@ -251,7 +253,10 @@ public final class Validation {
       throw new RefusedException(
           "library-changed", "library unreadable or changed during validation; refusing");
     }
-    List<Path> all = new ArrayList<>(bootDocs);
+    // B-B3 single-pass admission list: exactly presized for boot plus
+    // fresh documents, so the copy never resizes. Order is unchanged.
+    List<Path> all = new ArrayList<>(bootDocs.size() + freshDocs.size());
+    all.addAll(bootDocs);
     all.addAll(freshDocs);
     diagnostics.note("validate", "admitted " + all.size() + " documents");
     return List.copyOf(all);
@@ -278,7 +283,9 @@ public final class Validation {
 
   /** Ordered SHA-256 of doc bytes; an unreadable doc refuses. */
   private static List<String> fingerprint(List<Path> docs) throws RefusedException {
-    List<String> hashes = new ArrayList<>();
+    // B-B3: presized for the whole snapshot (no resize copies); the
+    // order and refusal behavior are unchanged.
+    List<String> hashes = new ArrayList<>(docs.size());
     for (Path doc : docs) {
       try {
         hashes.add(Resources.sha256Hex(doc));

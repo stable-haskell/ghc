@@ -303,13 +303,13 @@ final class PureThQuoteMask {
     int j = skipBlanksTo(gate, i + keyword.length(), stop);
     if (keyword.equals("data") || keyword.equals("type")) {
       // data family / type family bind; data instance / type
-      // instance do not.
-      String second = gateWordAt(gate, j, stop);
-      if (second.equals("instance")) {
+      // instance do not. The word comparison runs in place (no
+      // per-line substring copy); see the B-B3 marker above.
+      if (wordEqualsAt(gate, j, stop, "instance")) {
         out.append(gate, at, stop);
         return;
       }
-      if (second.equals("family")) {
+      if (wordEqualsAt(gate, j, stop, "family")) {
         j = skipWordAndBlanks(gate, j, stop, "family");
       }
     }
@@ -329,9 +329,17 @@ final class PureThQuoteMask {
     out.append(gate, nameEnd, stop);
   }
 
+  /**
+   * B-B3 single-pass binder keywords: one shared keyword list instead
+   * of a fresh four-element list per source line. The matched keyword
+   * is unchanged.
+   */
+  private static final List<String> BINDER_KEYWORDS =
+      List.of("class", "data", "newtype", "type");
+
   /** Declaration-binder keywords handled here. */
   private static String binderKeywordAt(String gate, int at, int stop) {
-    for (String keyword : List.of("class", "data", "newtype", "type")) {
+    for (String keyword : BINDER_KEYWORDS) {
       if (gate.startsWith(keyword, at) && at + keyword.length() <= stop
           && (at + keyword.length() == stop
               || !isSpliceNameChar(gate.charAt(at + keyword.length())))) {
@@ -341,14 +349,23 @@ final class PureThQuoteMask {
     return null;
   }
 
-  /** The identifier word opening at or after {@code at} (blanks skipped). */
-  private static String gateWordAt(String gate, int at, int stop) {
+  /**
+   * Whether the identifier word opening at or after {@code at}
+   * (blanks skipped) spells {@code want}. Compares in place: no
+   * substring copy per line. See the B-B3 marker above.
+   */
+  private static boolean wordEqualsAt(String gate, int at, int stop, String want) {
     int j = skipBlanksTo(gate, at, stop);
-    int k = j;
-    while (k < stop && isSpliceNameChar(gate.charAt(k))) {
-      k++;
+    if (j + want.length() > stop) {
+      return false;
     }
-    return gate.substring(j, k);
+    for (int k = 0; k < want.length(); k++) {
+      if (gate.charAt(j + k) != want.charAt(k)) {
+        return false;
+      }
+    }
+    int end = j + want.length();
+    return end == stop || !isSpliceNameChar(gate.charAt(end));
   }
 
   /** Index after blanks starting at {@code at}. */
