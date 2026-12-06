@@ -18,8 +18,9 @@ module Jstg.SrcLocRewrite
 
 import Data.Bits ((.&.), shiftR)
 import Data.Char (chr, isDigit, isHexDigit, ord)
-import Data.List (intercalate, isPrefixOf, nub)
+import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Ast
 
 -- ------------------------------------------------------------ SrcLoc file rewrite
@@ -255,7 +256,7 @@ buildSrcLocIndex doc = SrcLocIndex binds strings total arg2 targets users
       where
         collectTargets (AstBind binder rhs) acc = case rhs of
           AstClosure _ _ _ _ body _ _ ->
-            case nub (collectUnpackTargets (`Map.member` strings) body) of
+            case ordNub (collectUnpackTargets (`Map.member` strings) body) of
               [] -> acc
               found -> Map.insert (srcLocIdentKey (binderIdent binder)) found acc
           _ -> acc
@@ -304,7 +305,7 @@ exclusivePrivateSrcLocUse idx stringKey =
           && Map.findWithDefault 0 stringKey (sliTotalUses idx) == accounted
       where
         direct = Map.findWithDefault 0 stringKey (sliArg2Uses idx)
-        users = nub (Map.findWithDefault [] stringKey (sliUnpackUsers idx))
+        users = ordNub (Map.findWithDefault [] stringKey (sliUnpackUsers idx))
         thunkPrivate thunk = case Map.lookup thunk (sliBinds idx) of
           Just (AstBind thunkBinder (AstClosure _ _ _ _ _ _ _)) ->
             not (isExportedBinder thunkBinder)
@@ -426,7 +427,7 @@ rewriteSrcLocFileArgs doc
           Nothing -> item
       _ -> item
     docItems = map applyPrivate (astItems doc)
-    needs = nub (concatMap needOfBind (topBindsOf docItems))
+    needs = ordNub (concatMap needOfBind (topBindsOf docItems))
     topBindsOf items = [bind | AstBindGroup _ group <- items, bind <- group]
     needOfBind (AstBind _ rhs) = case rhs of
       AstConRhs _ con args _ -> needOfArgs con args
@@ -454,13 +455,13 @@ rewriteSrcLocFileArgs doc
       AstLetNoEscape _ binds body ->
         concatMap needOfBind binds ++ needOfExpr body
       AstTick _ body -> needOfExpr body
-    taken0 =
-      [srcLocIdentKey (binderIdent binder)
-      | AstBindGroup _ group <- docItems
-      , AstBind binder _ <- group]
+    taken0 = Set.fromList
+      ([srcLocIdentKey (binderIdent binder)
+       | AstBindGroup _ group <- docItems
+       , AstBind binder _ <- group]
       ++ [srcLocIdentKey (binderIdent binder)
-         | AstString binder _ <- docItems]
-    addrTargets = nub [target | (_, target, _) <- needs]
+         | AstString binder _ <- docItems])
+    addrTargets = ordNub [target | (_, target, _) <- needs]
     (addrItems, addrIds, taken1) = mintAddrs taken0 addrTargets
     rewritten = map rewriteItem docItems
     rewriteItem item = case item of
@@ -512,13 +513,13 @@ rewriteSrcLocFileArgs doc
                   (hexEncodeBytes (normalizeNixStoreLibraryPath raw))
                 (restItems, restIds, taken'') = mintAddrs taken' rest
             in (item : restItems, Map.insert target ident restIds, taken'')
-    mintName taken unit modul base = (freshName, freshKey : taken)
+    mintName taken unit modul base = (freshName, Set.insert freshKey taken)
       where
         nameOf n = if n == (0 :: Int) then base else base ++ show n
         keyOf n = srcLocIdentKey
           (AstIdent BindingEntity unit modul "v" (nameOf n) Nothing Nothing)
         firstFree n
-          | keyOf n `elem` taken = firstFree (n + 1)
+          | keyOf n `Set.member` taken = firstFree (n + 1)
           | otherwise = n
         fresh = firstFree 0
         freshName = nameOf fresh
@@ -561,3 +562,24 @@ rewriteSrcLocFileArgs doc
                   in Just (synth, taken')
         _ -> Nothing
 
+
+-- Note [W179 order-preserving nub and taken-key set]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'Data.List.nub' compares every element against every kept element
+-- (O(n^2)) and the minted-name 'taken' list was probed with 'elem' once
+-- per candidate suffix, so a document with many SrcLoc uses or many
+-- top-level bindings paid O(needs * bindings).  'ordNub' keeps the first
+-- occurrence of each element in input order (exactly what 'nub' returns)
+-- through a 'Set' of seen keys (O(n log n)), and 'taken' is a 'Set' whose
+-- membership answers are identical to the list's.  Output order and
+-- minted names are therefore unchanged; only CPU time moves.
+
+-- | 'nub' in O(n log n); first occurrences, input order.
+-- See Note [W179 order-preserving nub and taken-key set].
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs

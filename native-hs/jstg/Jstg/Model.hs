@@ -14,7 +14,7 @@ module Jstg.Model
   , docWorkerShapes
   ) where
 
-import Data.List (nub)
+import qualified Data.Set as Set
 import Jstg.Json (JVal (..))
 
 data Bind = Bind
@@ -159,7 +159,7 @@ readArgReps val = do
 
 -- | Names of every @{"k": "primop"}@ operator reachable from a value.
 collectPrimops :: JVal -> Either String [String]
-collectPrimops val = Right (nub (go val))
+collectPrimops val = Right (ordNubStrings (go val))
   where
     go (JObj kvs) = fromNode kvs ++ concatMap (go . snd) kvs
     go (JArr vs) = concatMap go vs
@@ -186,3 +186,19 @@ docWorkerShapes doc = map shape (docBinds doc)
         ++ " rhs=" ++ bindRhsKind b
         ++ " body=" ++ maybe "-" id (bindBodyTag b)
         ++ " primops=" ++ show (bindPrimops b)
+
+-- Note [W179 primop collection scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'collectPrimops' deduplicated with 'Data.List.nub' (O(n * distinct)).
+-- 'ordNubStrings' keeps first occurrences in traversal order through a
+-- 'Set' (O(n log n)); the resulting list is identical, so 'bindPrimops'
+-- and the worker-shape lines are unchanged.
+
+-- | Order-preserving de-duplication; see Note [W179 primop collection scale].
+ordNubStrings :: [String] -> [String]
+ordNubStrings = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
