@@ -1051,6 +1051,31 @@ lowerSatTailMethod doc req satAlt =
     then lowerCatchStmSatDirectAppMethod doc req satAlt
     else lowerCatchStmSatActionMethod doc req satAlt
 
+-- | Decline text for a helper module that owns no code binding.
+codelessHelperMessage :: String
+codelessHelperMessage =
+  "envelope helper owns no code binding: a code-less library module has no entry method to collect"
+
+-- Note [W179 code-less helper decline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A library module may legitimately own no code binding: a module that
+-- only re-exports, declares data or classes, or carries instances and
+-- @default@ declarations whose dictionaries are static. Its helper
+-- document classifies to zero 'DocCode' items, so the entryless
+-- collection produces an envelope with no methods. The Java consumer
+-- (@ModuleCodeWriter.joinCollection@) refuses such a collection --
+-- generated classes need at least one entry method -- and, because that
+-- refusal happens in the consumer AFTER the producer already claimed
+-- the module, it fails the whole link as @envelope failed: ProcExit 1@
+-- instead of falling back to the legacy path.
+--
+-- The producer must therefore decide the scope itself: a helper with no
+-- code binding is outside the envelope scope, so it declines with
+-- 'UnsupportedShape' (exit 1, the driver's decline verdict) and the
+-- legacy lowering handles the module. It is NOT an 'InvalidDocument':
+-- the document is well formed. The test is on the document's real
+-- content (classified code bindings), never on a module name.
+
 -- | The entryless collection join for one helper document: the same
 -- stages as 'collectionEnvelope' — admission, placements, the REF
 -- partition, scalar selection, per-block plans, the validated request
@@ -1064,6 +1089,8 @@ helperCollectionEnvelope :: String -> String -> JVal -> AstDoc -> Either Envelop
 helperCollectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
   let codeBindings = [binding | binding@(DocCode _ _ _ _ _) <- classified]
+  -- See Note [W179 code-less helper decline]
+  when (null codeBindings) (Left (UnsupportedShape codelessHelperMessage))
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query. The Main
