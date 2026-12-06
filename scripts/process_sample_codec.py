@@ -39,6 +39,12 @@ _VERSION_KEY = "_process_sample_codec"
 _REFERENCE_KEY = "_command_ref"
 _VERSION = 1
 
+# Note [B3 codec hoisted scans]: hex-digit membership is O(1) via
+# _HEX_DIGITS_SET instead of rescanning the 16-char literal per digest char,
+# and sha256 digests are cached per encode/decode call so a repeated command
+# hashes once per sample instead of once per row (O(N) total).
+_HEX_DIGITS_SET = frozenset("0123456789abcdef")
+
 Identity = tuple[int, str]
 CodecState = dict[Identity, str]
 
@@ -98,6 +104,10 @@ def encode_sample(sample: dict[str, Any], state: Mapping[Identity, str]) -> tupl
         raise SampleCodecError("reserved sample version field already present")
     bindings = _state_copy(state)
     processes = []
+    # Note [B3 codec encode single pass]: one bindings.get per row (not a
+    # membership test plus a fetch) and one sha256 per distinct command per
+    # sample via digest_cache; encoded rows keep mapping/list order.
+    digest_cache: dict[str, str] = {}
     for value in row["processes"]:
         process = _object(value, "process")
         ident = _identity(process.get("pid"), process.get("start"))
@@ -106,9 +116,13 @@ def encode_sample(sample: dict[str, Any], state: Mapping[Identity, str]) -> tupl
         command = process.get("command")
         if not isinstance(command, str):
             raise SampleCodecError("full process command must be a string")
-        if ident in bindings and bindings[ident] == command:
+        if bindings.get(ident) == command:
+            try:
+                digest = digest_cache[command]
+            except KeyError:
+                digest = digest_cache[command] = _digest(command)
             encoded = {(_REFERENCE_KEY if key == "command" else key):
-                       (_digest(command) if key == "command" else item)
+                       (digest if key == "command" else item)
                        for key, item in process.items()}
         else:
             encoded = dict(process)
@@ -127,6 +141,10 @@ def decode_sample(sample: dict[str, Any], state: Mapping[Identity, str]) -> tupl
         raise SampleCodecError("unknown process sample codec version")
     bindings = _state_copy(state)
     processes = []
+    # Note [B3 codec decode single pass]: digest validation is one O(64)
+    # set-membership scan and the expected-digest hash is computed once per
+    # distinct command per sample via digest_cache.
+    digest_cache: dict[str, str] = {}
     for value in row["processes"]:
         process = _object(value, "process")
         ident = _identity(process.get("pid"), process.get("start"))
@@ -136,12 +154,18 @@ def decode_sample(sample: dict[str, Any], state: Mapping[Identity, str]) -> tupl
                 raise SampleCodecError("process has both full command and reference")
             digest = process[_REFERENCE_KEY]
             if (not isinstance(digest, str) or len(digest) != 64
-                    or any(char not in "0123456789abcdef" for char in digest)):
+                    or any(char not in _HEX_DIGITS_SET for char in digest)):
                 raise SampleCodecError("invalid command reference hash")
-            if ident not in bindings:
-                raise SampleCodecError("dangling command reference for process identity")
-            command = bindings[ident]
-            if digest != _digest(command):
+            try:
+                command = bindings[ident]
+            except KeyError:
+                raise SampleCodecError(
+                    "dangling command reference for process identity") from None
+            try:
+                expected = digest_cache[command]
+            except KeyError:
+                expected = digest_cache[command] = _digest(command)
+            if digest != expected:
                 raise SampleCodecError("command reference hash does not match identity dictionary")
             decoded = {("command" if key == _REFERENCE_KEY else key):
                        (command if key == _REFERENCE_KEY else item)

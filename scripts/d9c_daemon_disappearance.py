@@ -64,9 +64,16 @@ def builder_identities_match(prior: BuilderIdentity, current: BuilderIdentity) -
     )
 
 
+# Note [B3 disappearance single pass]: the no-such-process needles are
+# module constants so every ps-stderr probe is one lowered scan with O(1)
+# needle membership; the proof loop below is a single O(N) pass with dict
+# lookups only (no list membership, no repeated walks).
+_NO_SUCH_PROCESS_NEEDLES = ("no such process", "no such proc")
+
+
 def _stderr_positively_no_such_process(stderr: str) -> bool:
     text = stderr.lower()
-    return "no such process" in text or "no such proc" in text
+    return any(needle in text for needle in _NO_SUCH_PROCESS_NEEDLES)
 
 
 def observe_pid_liveness(pid: int) -> PidLiveness:
@@ -205,6 +212,9 @@ def prove_recorded_external_builder_pids_gone(
             status="cancel_plan_empty",
         )
 
+    # Note [B3 disappearance proof single pass]: identity_priors is a
+    # Mapping, so both the missing-prior filter and the per-pid fetch below
+    # are O(1) dict lookups; the loop body is one pass with list appends.
     missing_priors = tuple(pid for pid in ordered if pid not in identity_priors)
     if missing_priors:
         return DaemonDisappearanceProof(

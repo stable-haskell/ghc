@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -320,6 +320,24 @@ def _require_supervision_deadline_field(raw: Mapping[str, object], key: str) -> 
     return raw[key]
 
 
+# Note [B3 contract deadline single pass]: the nine supervision_deadlines
+# fields are read in one ordered table pass instead of nine separate helper
+# calls. Field order is the historical one, so the first missing-key error
+# raised (and its message) is unchanged; converters match the per-field
+# int()/float() casts above exactly.
+_DEADLINE_FIELDS: tuple[tuple[str, Callable[[object], Any]], ...] = (
+    ("wall_seconds", int),
+    ("cleanup_reserve_seconds", int),
+    ("normal_work_deadline_seconds", int),
+    ("observer_call_budget_seconds", float),
+    ("individual_ps_budget_seconds", float),
+    ("max_nix_candidates", int),
+    ("max_ps_commands_per_poll", int),
+    ("final_evidence_reserve_seconds", float),
+    ("preflight_total_deadline_seconds", float),
+)
+
+
 def d9c_supervision_deadlines_from_probe_contract(
     contract: Mapping[str, object] | None = None,
 ) -> D9cSupervisionDeadlines:
@@ -332,32 +350,24 @@ def d9c_supervision_deadlines_from_probe_contract(
     raw = data.get("supervision_deadlines")
     if not isinstance(raw, dict):
         raise D9cSupervisionContractError("missing supervision_deadlines")
+    converted: dict[str, Any] = {}
+    for field_key, convert in _DEADLINE_FIELDS:
+        if field_key not in raw:
+            raise D9cSupervisionContractError(
+                f"missing supervision_deadlines.{field_key}")
+        converted[field_key] = convert(raw[field_key])
     deadlines = D9cSupervisionDeadlines(
-        wall_seconds=int(_require_supervision_deadline_field(raw, "wall_seconds")),
-        cleanup_reserve_seconds=int(
-            _require_supervision_deadline_field(raw, "cleanup_reserve_seconds")
-        ),
-        normal_work_deadline_seconds=int(
-            _require_supervision_deadline_field(raw, "normal_work_deadline_seconds")
-        ),
-        observer_call_budget_seconds=float(
-            _require_supervision_deadline_field(raw, "observer_call_budget_seconds")
-        ),
-        individual_ps_budget_seconds=float(
-            _require_supervision_deadline_field(raw, "individual_ps_budget_seconds")
-        ),
-        max_nix_candidates=int(
-            _require_supervision_deadline_field(raw, "max_nix_candidates")
-        ),
-        max_ps_commands_per_poll=int(
-            _require_supervision_deadline_field(raw, "max_ps_commands_per_poll")
-        ),
+        wall_seconds=int(converted["wall_seconds"]),
+        cleanup_reserve_seconds=int(converted["cleanup_reserve_seconds"]),
+        normal_work_deadline_seconds=int(converted["normal_work_deadline_seconds"]),
+        observer_call_budget_seconds=float(converted["observer_call_budget_seconds"]),
+        individual_ps_budget_seconds=float(converted["individual_ps_budget_seconds"]),
+        max_nix_candidates=int(converted["max_nix_candidates"]),
+        max_ps_commands_per_poll=int(converted["max_ps_commands_per_poll"]),
         final_evidence_reserve_seconds=float(
-            _require_supervision_deadline_field(raw, "final_evidence_reserve_seconds")
-        ),
+            converted["final_evidence_reserve_seconds"]),
         preflight_total_deadline_seconds=float(
-            _require_supervision_deadline_field(raw, "preflight_total_deadline_seconds")
-        ),
+            converted["preflight_total_deadline_seconds"]),
     )
     validate_d9c_supervision_deadlines(deadlines)
     return deadlines

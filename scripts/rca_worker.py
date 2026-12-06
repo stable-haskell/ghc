@@ -213,6 +213,11 @@ _FAIL_LINE_RE = re.compile(
     r"ClassNotFoundException|NoClassDefFoundError|OutOfMemoryError))"
 )
 
+# Note [B3 rca-worker hoisted fence scan]: the fenced-codeblock pattern is
+# compiled once at import; extract_agent_json previously recompiled it on
+# every agent-output parse (O(pattern) per call).
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
+
 
 def _extract_failure_digest(full_text: str, max_lines: int = 40,
                             max_chars: int = 2400) -> str:
@@ -313,8 +318,7 @@ def extract_agent_json(text: str) -> dict | None:
     """Parse the strict JSON block from agent output (None on failure)."""
     blob = str(text or "")
     candidates: list[str] = []
-    for m in re.finditer(r"```(?:json)?\s*(.*?)```", blob,
-                         re.IGNORECASE | re.DOTALL):
+    for m in _FENCE_RE.finditer(blob):
         candidates.append(m.group(1))
     candidates.append(blob)
     for cand in candidates:
@@ -485,16 +489,21 @@ def should_escalate_to_neon(
     """Decide whether a Muse Tier-1 RCA should escalate to Neon Tier-1."""
     if not isinstance(merged, dict):
         return False, ""
-    if merged.get("needs_senior_rca") is True:
+    # Note [B3 rca-worker escalation single pass]: each merged field is read
+    # exactly once into a local; the keyword loop keeps tuple order so the
+    # first matching reason string is unchanged.
+    needs_senior = merged.get("needs_senior_rca")
+    confidence = str(merged.get("confidence") or "").lower()
+    category = str(merged.get("category") or "").lower()
+    agent_summary = str(merged.get("agent_summary") or "")
+    summary = str(merged.get("summary") or "")
+    if needs_senior is True:
         return True, "muse flagged needs_senior_rca"
-    if str(merged.get("confidence") or "").lower() == "low":
+    if confidence == "low":
         return True, "low confidence muse RCA"
-    if str(merged.get("category") or "").lower() == "unknown":
+    if category == "unknown":
         return True, "unknown failure category"
-    blob = (
-        str(merged.get("agent_summary") or "") + " "
-        + str(merged.get("summary") or "")
-    ).lower()
+    blob = (agent_summary + " " + summary).lower()
     for kw in _SENIOR_RCA_KEYWORDS:
         if kw in blob:
             return True, f"complex failure signature ({kw})"
@@ -607,6 +616,19 @@ def sweep(repo_dir: Path | None = None,
         return out
     seen: set[str] = set()
     candidates: list[dict] = []
+    # Note [B3 rca-worker sweep single pass]: heuristic RCA results are
+    # cached per job id so the severity probe and the saved-RCA check share
+    # one load instead of two imports+reads per candidate row.
+    heur_cache: dict[str, object] = {}
+
+    def _cached_heuristic(jid: str) -> object:
+        if jid not in heur_cache:
+            try:
+                heur_cache[jid] = _heuristic_rca(jid)
+            except Exception:
+                heur_cache[jid] = None
+        return heur_cache[jid]
+
     for band in ("recent", "running"):
         try:
             rows = snap.get(band, [])
@@ -631,15 +653,12 @@ def sweep(repo_dir: Path | None = None,
             bad_rc = rc is not None and rc != 0
             if not (bad_status or bad_rc):
                 # False-green check: heuristic severity warn/error/fail.
-                heur = _heuristic_rca(jid)
+                heur = _cached_heuristic(jid)
                 sev = str((heur or {}).get("severity") or "")
                 masked = bool((heur or {}).get("masked_failure"))
                 if not (masked or sev in ("warn", "error", "fail")):
                     continue
-            try:
-                saved = _heuristic_rca(jid)
-            except Exception:
-                saved = None
+            saved = _cached_heuristic(jid)
             if isinstance(saved, dict) and saved.get(
                     "source") == "muse-rca":
                 continue
@@ -647,8 +666,16 @@ def sweep(repo_dir: Path | None = None,
                 out["skipped"] = int(out.get("skipped", 0)) + 1
                 continue
             candidates.append(row)
+    # Note [B3 rca-worker in-flight snapshot]: in_flight_jobs() re-reads and
+    # reprunes _in_flight.json on every call, so gating per candidate was
+    # O(candidates x in-flight). Snapshot once; slots claimed by this sweep's
+    # own trigger_rca calls are counted locally (triggered_new), which equals
+    # a per-candidate re-read when no external process claims/releases slots
+    # mid-sweep (concurrent churn stays racy in both versions).
+    live_baseline = len(in_flight_jobs()) if not dry_run else 0
+    triggered_new = 0
     for row in candidates:
-        if len(in_flight_jobs()) >= MAX_CONCURRENT_RCA and not dry_run:
+        if live_baseline + triggered_new >= MAX_CONCURRENT_RCA and not dry_run:
             out["skipped"] += 1
             continue
         try:
@@ -658,6 +685,8 @@ def sweep(repo_dir: Path | None = None,
             continue
         if res.get("status") in ("triggered", "planned"):
             out["triggered"].append(res.get("job_id"))
+            if res.get("status") == "triggered" and not dry_run:
+                triggered_new += 1
         else:
             out["skipped"] += 1
         if len(out["triggered"]) >= MAX_CONCURRENT_RCA and not dry_run:

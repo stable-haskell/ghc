@@ -49,6 +49,7 @@ from d9c_subprocess_budget import (
 from d9c_daemon_disappearance import (
     BuilderIdentity,
     DaemonDisappearanceProof,
+    PidLiveness,
     builder_identity_from_mapping,
     default_identity_of,
     observe_pid_liveness,
@@ -109,6 +110,57 @@ def _signal_killpg(owned_pgid: int, sig: signal.Signals) -> str | None:
 
 def _attach_cleanup_telemetry(exc: BaseException, lease: OwnedProcessGroupLease) -> None:
     setattr(exc, "supervisor_cleanup_telemetry", lease.telemetry())
+
+
+# Note [B3 lease pid-set single pass]: _parse_pid_set normalizes each raw
+# entry once (single loop, set add); _merge_identity_priors folds the
+# explicit priors mapping plus the cancel-plan/binding priors mapping in one
+# pass each with O(1) dict stores. Both record_* methods share these so the
+# two inline duplicate loops are gone with identical binding semantics.
+def _parse_pid_set(raw: object) -> set[int]:
+    out: set[int] = set()
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        for item in raw:
+            try:
+                out.add(int(item))
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _merge_identity_priors(
+    identity_priors: Mapping[int, BuilderIdentity] | None,
+    raw_priors: object,
+) -> dict[int, BuilderIdentity]:
+    priors: dict[int, BuilderIdentity] = {}
+    if identity_priors is not None:
+        priors.update(identity_priors)
+    if isinstance(raw_priors, Mapping):
+        for key, value in raw_priors.items():
+            try:
+                pid = int(key)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(value, Mapping):
+                continue
+            identity = builder_identity_from_mapping(value)
+            if identity is not None:
+                priors[pid] = identity
+    return priors
+
+
+def _coerce_liveness(
+    liveness_fn: Callable[[int], object],
+) -> Callable[[int], PidLiveness]:
+    """Adapt a raw liveness callable to the PidLiveness tri-state (one def)."""
+
+    def _as_liveness(pid: int) -> PidLiveness:
+        raw = liveness_fn(pid)
+        if isinstance(raw, PidLiveness):
+            return raw
+        return PidLiveness.UNVERIFIABLE
+
+    return _as_liveness
 
 
 @dataclass
@@ -596,9 +648,9 @@ class OwnedProcessGroupLease:
             gone, _status = self._probe_group_gone("group_probe_pre_kill")
             if gone is True:
                 return False
-        term_already_sent = (
-            self.signaled_before_wait and "killpg_sigterm" in self.signal_actions
-        )
+        # Note [B3 lease kill path]: the unused term_already_sent snapshot
+        # (an O(N) list scan whose value never gated anything) is gone; the
+        # kill path below is a single pass with O(1) deadline checks.
         if not self.identity_proven:
             return False
         if not self._session_identity_ok(deadline_monotonic):
@@ -728,16 +780,6 @@ class OwnedProcessGroupLease:
             self.recorded_observer_history_pids = frozenset()
             return
 
-        def _parse_pid_set(raw: object) -> set[int]:
-            out: set[int] = set()
-            if isinstance(raw, (list, tuple, set, frozenset)):
-                for item in raw:
-                    try:
-                        out.add(int(item))
-                    except (TypeError, ValueError):
-                        continue
-            return out
-
         identity_pids = _parse_pid_set(cancel_plan.get("external_pids", ()))
         # Also accept explicit recorded-identity field when present.
         identity_pids |= _parse_pid_set(
@@ -749,21 +791,8 @@ class OwnedProcessGroupLease:
         # Proof set = immutable union of bound identities and polling history.
         pids = identity_pids | history_pids
 
-        priors: dict[int, BuilderIdentity] = {}
-        if identity_priors is not None:
-            priors.update(identity_priors)
-        raw_priors = cancel_plan.get("external_identity_priors", {})
-        if isinstance(raw_priors, Mapping):
-            for key, value in raw_priors.items():
-                try:
-                    pid = int(key)
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(value, Mapping):
-                    continue
-                identity = builder_identity_from_mapping(value)
-                if identity is not None:
-                    priors[pid] = identity
+        priors = _merge_identity_priors(
+            identity_priors, cancel_plan.get("external_identity_priors", {}))
 
         self.recorded_external_builder_pids = frozenset(pids)
         self.recorded_observer_history_pids = frozenset(history_pids)
@@ -784,16 +813,13 @@ class OwnedProcessGroupLease:
         Claims only recorded daemon-owned builder-set disappearance — not full
         daemon-tree disappearance (operator P0-03 remains open).
         """
-        from d9c_daemon_disappearance import PidLiveness
-
+        # Note [B3 lease liveness coercion]: PidLiveness is imported once at
+        # module top and the tri-state adapter is the shared _coerce_liveness
+        # factory (no per-call import machinery or duplicate closures).
         plan_bound = self.daemon_builder_binding_state != "unbound"
         liveness_fn = pid_liveness or observe_pid_liveness
 
-        def _as_liveness(pid: int) -> PidLiveness:
-            raw = liveness_fn(pid)
-            if isinstance(raw, PidLiveness):
-                return raw
-            return PidLiveness.UNVERIFIABLE
+        _as_liveness = _coerce_liveness(liveness_fn)
 
         proof = prove_recorded_external_builder_pids_gone(
             self.recorded_external_builder_pids,
@@ -825,32 +851,9 @@ class OwnedProcessGroupLease:
             self.recorded_daemon_owned_tree_identities = {}
             return
 
-        def _parse_pid_set(raw: object) -> set[int]:
-            out: set[int] = set()
-            if isinstance(raw, (list, tuple, set, frozenset)):
-                for item in raw:
-                    try:
-                        out.add(int(item))
-                    except (TypeError, ValueError):
-                        continue
-            return out
-
         pids = _parse_pid_set(binding.get("tree_pids", ()))
-        priors: dict[int, BuilderIdentity] = {}
-        if identity_priors is not None:
-            priors.update(identity_priors)
-        raw_priors = binding.get("tree_identity_priors", {})
-        if isinstance(raw_priors, Mapping):
-            for key, value in raw_priors.items():
-                try:
-                    pid = int(key)
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(value, Mapping):
-                    continue
-                identity = builder_identity_from_mapping(value)
-                if identity is not None:
-                    priors[pid] = identity
+        priors = _merge_identity_priors(
+            identity_priors, binding.get("tree_identity_priors", {}))
 
         self.recorded_daemon_owned_tree_pids = frozenset(pids)
         self.recorded_daemon_owned_tree_identities = priors
@@ -870,16 +873,10 @@ class OwnedProcessGroupLease:
         Does not claim Slice 3 builder-set equivalence; tree proof is a strict
         superset obligation covering daemon + descendants + escaped history.
         """
-        from d9c_daemon_disappearance import PidLiveness
-
         plan_bound = self.daemon_tree_binding_state != "unbound"
         liveness_fn = pid_liveness or observe_pid_liveness
 
-        def _as_liveness(pid: int) -> PidLiveness:
-            raw = liveness_fn(pid)
-            if isinstance(raw, PidLiveness):
-                return raw
-            return PidLiveness.UNVERIFIABLE
+        _as_liveness = _coerce_liveness(liveness_fn)
 
         proof = prove_tree_pids_gone(
             self.recorded_daemon_owned_tree_pids,

@@ -32,6 +32,11 @@ CLEANUP_TIMEOUT = 2.0
 # Maximum accepted captured bytes per stream (integrity check; IF-4).
 MAX_CAPTURE_BYTES = 16 * 1024 * 1024
 
+# Note [B3 procgroup single pass]: captured chunks are appended to one
+# bytearray per stream (amortized O(N), never s += ...); _STREAM_NAMES is a
+# single tuple so every open/pump/close sweep iterates the same object.
+_STREAM_NAMES = ("stdout", "stderr")
+
 
 class CaptureTruncatedError(RuntimeError):
     """Raised when a captured stream exceeds ``MAX_CAPTURE_BYTES`` (IF-4)."""
@@ -165,7 +170,7 @@ def _run_observed(argv, *, timeout, cwd, env, text, output_callback):
         return _accept(raw, text=text, stream=name, timed_out=timed_out)
 
     try:
-        for name in ("stdout", "stderr"):
+        for name in _STREAM_NAMES:
             stream = getattr(proc, name)
             os.set_blocking(stream.fileno(), False)
             selector.register(stream, selectors.EVENT_READ, name)

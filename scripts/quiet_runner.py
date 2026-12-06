@@ -23,6 +23,7 @@ successful run keeps stdout to exactly one line.
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import re
 import shlex
@@ -41,12 +42,18 @@ LOG_DIR_ENV = "JVM_GHC_QUIET_LOGS"
 # failing command can never flood logs/context/memory.
 MAX_TAIL_BYTES = 65536
 
+# Note [B3 quiet-runner hoisted scans]: WARNING_RE, _SECRET_RE,
+# _SANITIZE_RE, and _ENV_EXACT_SET are compiled/built once at import so the
+# per-line warning scan, per-key env allowlist check, and label sanitizer are
+# all O(1) per item with no repeated re.compile or tuple membership rescan.
 WARNING_RE = re.compile(r"(?i)\b(warning|error|exception|traceback|failed?)\b")
 
 # Env allowlist for the failure packet. Secret-like keys are never shown.
 _ENV_EXACT = ("PATH", "JAVA_HOME", "CI", "TMPDIR", "HOME", "LANG")
+_ENV_EXACT_SET = frozenset(_ENV_EXACT)
 _ENV_PREFIXES = ("JVM_GHC_", "GHC_", "JAVA_", "GITHUB_", "RUNNER_")
 _SECRET_RE = re.compile(r"(?i)(secret|token|passwd|password|auth|cookie|key)")
+_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _default_log_dir() -> str:
@@ -84,16 +91,19 @@ def _fail_usage(msg: str) -> int:
 
 
 def _sanitize_label(label: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", label)[:60] or "run"
+    return _SANITIZE_RE.sub("_", label)[:60] or "run"
 
 
 def relevant_env() -> dict[str, str]:
     """Allowlisted, secret-scrubbed, value-truncated environment subset."""
+    # Note [B3 quiet-runner env single pass]: one os.environ scan; exact-name
+    # membership is O(1) via _ENV_EXACT_SET and prefix matching stays a single
+    # C-level tuple startswith per key.
     out: dict[str, str] = {}
     for key, val in os.environ.items():
         if _SECRET_RE.search(key):
             continue
-        if key in _ENV_EXACT or key.startswith(_ENV_PREFIXES):
+        if key in _ENV_EXACT_SET or key.startswith(_ENV_PREFIXES):
             out[key] = val[:300]
     return out
 
@@ -196,7 +206,10 @@ def run_quiet(cmd: list[str], *, label: str, heartbeat_secs: float,
     if rc == 0:
         warned: list[str] = []
         if show_warnings:
-            for line in list(err_lines) + list(out_lines):
+            # Note [B3 quiet-runner warning scan]: chain both deques in one
+            # pass (stderr then stdout, as before) instead of building a
+            # concatenated list copy; the pump threads already joined above.
+            for line in itertools.chain(err_lines, out_lines):
                 if WARNING_RE.search(line):
                     warned.append(line)
             warned = warned[-max(0, tail_lines):]
@@ -214,8 +227,12 @@ def run_quiet(cmd: list[str], *, label: str, heartbeat_secs: float,
     print(f"  cwd: {cwd}", file=err)
     print(f"  exit: {rc}", file=err)
     print(f"  elapsed: {elapsed:.1f}s", file=err)
-    for key in sorted(relevant_env()):
-        print(f"  env: {key}={relevant_env()[key]}", file=err)
+    # Note [B3 quiet-runner env snapshot]: relevant_env() is O(environ) per
+    # call, so snapshot once and reuse for both the sort and the values;
+    # calling it per key would rescan the environment for every key (O(N^2)).
+    env_snapshot = relevant_env()
+    for key in sorted(env_snapshot):
+        print(f"  env: {key}={env_snapshot[key]}", file=err)
     print(f"  log: {log_path}", file=err)
     print(f"  --- stdout (last {tail_lines} lines) ---", file=err)
     try:

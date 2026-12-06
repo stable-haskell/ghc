@@ -18,6 +18,9 @@ class HardSplitProof:
     final_evidence_reserve_seconds: float
 
 
+# Note [B3 hard-split single pass]: the proof reads six timeline fields once
+# into locals-free arithmetic (O(1), no walks); the conjunction order matches
+# the historical check so the enforced/not-enforced boundary is unchanged.
 def prove_hard_105_75_180_split(
     timeline: D9cSupervisionTimeline,
     *,

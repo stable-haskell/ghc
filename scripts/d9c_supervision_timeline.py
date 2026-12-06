@@ -10,6 +10,8 @@ if TYPE_CHECKING:
     from d9c_supervision_contract import D9cSupervisionDeadlines
 
 
+# Note [B3 timeline single pass]: every boundary derives from the single t0
+# anchor with O(1) arithmetic; no per-entry walks or repeated conversions.
 @dataclass(frozen=True)
 class D9cSupervisionTimeline:
     """Hard 105 work / 75 cleanup / 180 wall split from single launch anchor t0.

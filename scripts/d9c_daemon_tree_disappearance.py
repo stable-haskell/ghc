@@ -36,15 +36,16 @@ def daemon_owned_process_tree_pid_set(
     PID outside the owned client PGID (covers reparented/escaped daemon-owned
     workers that remain in the historical union via prior_tree_union).
     """
-    out: set[int] = set(int(pid) for pid in (prior_tree_union or ()))
+    # Note [B3 tree-set single pass]: each input PID is int-normalized
+    # exactly once into a set; daemon-external members come from one set
+    # difference instead of a per-PID membership test interleaved with
+    # inserts. Result equals the historical per-PID filter exactly.
+    out: set[int] = {int(pid) for pid in (prior_tree_union or ())}
     if associated_daemon_pid is not None:
         out.add(int(associated_daemon_pid))
     out.update(int(pid) for pid in daemon_descendant_pids)
     client_members = {int(pid) for pid in client_pgid_member_pids}
-    for pid in complete_tree_pids:
-        ipid = int(pid)
-        if ipid not in client_members:
-            out.add(ipid)
+    out |= {int(pid) for pid in complete_tree_pids} - client_members
     return frozenset(out)
 
 

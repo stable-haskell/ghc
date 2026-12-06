@@ -17,6 +17,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GCROOT = ROOT / ".gcroots" / "d9c-attribution-probe-stimulus"
+
+# Note [B3 stimulus single pass]: nix argv vectors are module constants so
+# each helper builds its command in one list construction with no repeated
+# literal reassembly; contract I/O is a single read per call.
+_NIX_EVAL_ARGV = ("nix", "eval", "--raw",
+                 ".#d9c-attribution-probe-stimulus.drvPath")
+_NIX_BUILD_ARGV_PREFIX = ("nix", "--extra-experimental-features",
+                          "nix-command", "build", "--out-link")
+_NIX_STORE_ROOTS_ARGV_PREFIX = ("nix-store", "-q", "--roots")
 CONTRACT = (
     ROOT
     / "oracle/0001/evidence"
@@ -40,12 +49,7 @@ def ensure_drv_in_store(drv: str) -> None:
     print(f"stimulus: missing {drv}; evaluating flake (network may be used)")
     # Recreate the .drv via flake eval; may substitute/build fixed-output deps.
     proc = subprocess.run(
-        [
-            "nix",
-            "eval",
-            "--raw",
-            ".#d9c-attribution-probe-stimulus.drvPath",
-        ],
+        list(_NIX_EVAL_ARGV),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -69,11 +73,7 @@ def root_drv(drv: str) -> None:
     # on a .drv installable registers an indirect GC root at the link.
     proc = subprocess.run(
         [
-            "nix",
-            "--extra-experimental-features",
-            "nix-command",
-            "build",
-            "--out-link",
+            *_NIX_BUILD_ARGV_PREFIX,
             str(GCROOT),
             drv,
         ],
@@ -90,7 +90,7 @@ def root_drv(drv: str) -> None:
     target = GCROOT.resolve()
     print(f"stimulus: rooted {GCROOT} -> {target}")
     roots = subprocess.run(
-        ["nix-store", "-q", "--roots", drv],
+        [*_NIX_STORE_ROOTS_ARGV_PREFIX, drv],
         capture_output=True,
         text=True,
     )
