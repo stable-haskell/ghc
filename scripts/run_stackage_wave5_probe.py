@@ -89,6 +89,11 @@ TOOL_VERSION = "1.0"
 #: ``Main`` in a single run and compared byte-for-byte JVM vs native.
 WAVE5B_SEEDS = ("7", "42", "2026")
 
+# Note [B3 wave5 single-pass seed needles]: the ``w5b seed=`` needle
+# was rebuilt by f-string per seed on every probe; the needles are
+# derived once from ``WAVE5B_SEEDS`` with identical match semantics.
+_WAVE5B_SEED_NEEDLES = tuple(f"w5b seed={s}" for s in WAVE5B_SEEDS)
+
 #: Wave 5B package shapes covered by the closure (one pixel cell each).
 WAVE5B_PACKAGES = ("text", "bytestring", "containers",
                    "binary", "aeson", "attoparsec",
@@ -1193,8 +1198,9 @@ def run_wave5b_probe(workdir: Path,
     record["native_stdout"] = text
     record["byte_identical_expected"] = all(
         line in text for line in EXPECTED_WAVE5B_LINES)
-    record["seeds_covered"] = [s for s in WAVE5B_SEEDS
-                               if f"w5b seed={s}" in text]
+    record["seeds_covered"] = [s for s, needle in
+                               zip(WAVE5B_SEEDS, _WAVE5B_SEED_NEEDLES)
+                               if needle in text]
     trunc_refused = "trunc=REFUSED" in text
     unclosed_refused = "unclosed=REFUSED" in text
     record["negative_markers"] = {"trunc_refused": trunc_refused,

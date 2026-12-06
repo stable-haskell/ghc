@@ -81,6 +81,14 @@ REPO = Path(__file__).resolve().parents[1]
 CONFORMANCE_REL = Path("docs/reports/stackage-914-conformance.json")
 DEFAULT_OUT_REL = Path("docs/reports/stackage-matrix-runs.json")
 
+# Note [B3 matrix single-pass variant probes]: ``parse_variants`` and
+# ``select_packages`` probed the canonical ``VARIANT_ORDER`` tuple
+# linearly per chunk/package and rebuilt the ``{key: index}`` order
+# map on every call; both are hoisted once. Probe order, dedup, and
+# error strings are unchanged.
+_VARIANT_ORDER_SET = frozenset(VARIANT_ORDER)
+_VARIANT_ORDER_INDEX = {k: i for i, k in enumerate(VARIANT_ORDER)}
+
 TOOL = "run_stackage_matrix.py"
 TOOL_VERSION = "1.2"
 SCHEMA = 1
@@ -181,7 +189,10 @@ def _provenance_version(cell: dict, effective_bin: str | None) -> str | None:
     if isinstance(raw, str) and raw.strip() and not raw.startswith(
         "probe failed:"
     ):
-        first = raw.splitlines()[0].strip() if raw.splitlines() else ""
+        # Note [B3 matrix single-pass version line]: the cached version
+        # blob was split twice (probe + index); one split feeds both.
+        split_lines = raw.splitlines()
+        first = split_lines[0].strip() if split_lines else ""
         if first:
             return first
     if effective_bin:
@@ -231,22 +242,23 @@ def parse_variants(values: list[str] | None) -> list[str]:
     if not values:
         return list(VARIANT_ORDER)
     picked: list[str] = []
+    seen: set[str] = set()
     for raw in values:
         for chunk in str(raw).split(","):
             chunk = chunk.strip()
             if not chunk:
                 continue
-            if chunk not in VARIANT_ORDER:
+            if chunk not in _VARIANT_ORDER_SET:
                 raise SystemExit(
                     f"error: bad --variant {chunk!r}, want one of "
                     f"{', '.join(VARIANT_ORDER)}"
                 )
-            if chunk not in picked:
+            if chunk not in seen:
+                seen.add(chunk)
                 picked.append(chunk)
     if not picked:
         return list(VARIANT_ORDER)
-    order = {k: i for i, k in enumerate(VARIANT_ORDER)}
-    return sorted(picked, key=lambda k: order[k])
+    return sorted(picked, key=lambda k: _VARIANT_ORDER_INDEX[k])
 
 #: Canonical 4-layer Stackage 9.14 differential smoke-test model
 #: (Lane 92, single source of truth; imported by the dashboard renderers).
@@ -377,8 +389,12 @@ def _is_finite_nonneg(value: object) -> bool:
 def layer_of(pkg: dict) -> str:
     """Layer tag for one package record; unlisted packages default to L0."""
     raw = pkg.get("layer")
-    if isinstance(raw, str) and raw.strip() in STACKAGE_LAYERS:
-        return raw.strip()
+    # Note [B3 matrix single-pass layer probe]: ``raw.strip()`` was
+    # built twice per package (probe + return); one strip feeds both.
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned in STACKAGE_LAYERS:
+            return cleaned
     return "L0"
 
 
@@ -483,22 +499,28 @@ def select_packages(
     layer: str | None = None,
 ) -> list[dict]:
     """Filter then deterministically shard (round-robin over wave order)."""
-    selected = list(smoke)
+    # Note [B3 matrix single-pass selection]: the package/wave/layer
+    # filters previously walked the candidate list once per active
+    # filter (up to three passes); one walk applies every active
+    # predicate, preserving validation order (unknown packages, then
+    # bad layer) and selection order exactly.
+    wanted: set[str] | None = None
     if packages:
         wanted = {p.strip() for p in packages.split(",") if p.strip()}
         unknown = sorted(wanted - {p["name"] for p in smoke})
         if unknown:
             raise SystemExit(f"error: unknown packages: {', '.join(unknown)}")
-        selected = [p for p in selected if p["name"] in wanted]
-    if waves is not None:
-        selected = [p for p in selected if p["wave"] in waves]
-    if layer is not None:
-        if layer not in STACKAGE_LAYERS:
-            raise SystemExit(
-                f"error: bad layer {layer!r}, want one of "
-                f"{', '.join(LAYER_ORDER)}"
-            )
-        selected = [p for p in selected if layer_of(p) == layer]
+    if layer is not None and layer not in STACKAGE_LAYERS:
+        raise SystemExit(
+            f"error: bad layer {layer!r}, want one of "
+            f"{', '.join(LAYER_ORDER)}"
+        )
+    selected = [
+        p for p in smoke
+        if (wanted is None or p["name"] in wanted)
+        and (waves is None or p["wave"] in waves)
+        and (layer is None or layer_of(p) == layer)
+    ]
     selected.sort(key=lambda p: (p["wave"], p["name"]))
     if shard is not None:
         k, n = shard
@@ -629,6 +651,27 @@ def _fresh_probe_suites(cell: dict) -> list[dict]:
     ]
 
 
+# Note [B3 matrix single-pass suite tally]: pass/fail counts and the
+# differential stdout blob previously walked each suite list three
+# times (two ``sum`` scans plus one join); one walk accumulates both
+# counts and the stdout parts with identical totals and bytes.
+def _suite_tally(suites: list[dict]) -> tuple[int, int, list[str]]:
+    """(passed, failed, stdout parts) over fresh probe suites."""
+    passed = 0
+    failed = 0
+    parts: list[str] = []
+    for s in suites:
+        status = str(s.get("status")).upper()
+        if status == "PASS":
+            passed += 1
+        elif status == "FAIL":
+            failed += 1
+        else:
+            continue
+        parts.append(str(s.get("stdout", "")))
+    return (passed, failed, parts)
+
+
 def diff_vs_stock_for_cell(cell: dict, oracle_cell: dict | None) -> str:
     """Differential ``cabal test`` verdict for one cell vs stock oracle.
 
@@ -650,12 +693,12 @@ def diff_vs_stock_for_cell(cell: dict, oracle_cell: dict | None) -> str:
     theirs = _fresh_probe_suites(oracle_cell)
     if not mine or not theirs:
         return "PENDING"
-    my_pass = sum(1 for s in mine if str(s.get("status")).upper() == "PASS")
-    or_pass = sum(1 for s in theirs if str(s.get("status")).upper() == "PASS")
+    my_pass, _my_fail, my_parts = _suite_tally(mine)
+    or_pass, _or_fail, or_parts = _suite_tally(theirs)
     if (my_pass, len(mine)) != (or_pass, len(theirs)):
         return "DIVERGED"
-    my_out = "".join(str(s.get("stdout", "")) for s in mine)
-    or_out = "".join(str(s.get("stdout", "")) for s in theirs)
+    my_out = "".join(my_parts)
+    or_out = "".join(or_parts)
     my_hash = hashlib.sha256(my_out.encode()).hexdigest()
     or_hash = hashlib.sha256(or_out.encode()).hexdigest()
     cell["test_suite_stdout_sha256"] = my_hash
@@ -676,15 +719,14 @@ def annotate_diff_vs_stock(cells: dict[str, dict]) -> None:
         oracle = variants.get(ORACLE_KEY)
         for variant, cell in variants.items():
             suites = _fresh_probe_suites(cell)
-            cell["test_suite_passed"] = sum(
-                1 for s in suites if str(s.get("status")).upper() == "PASS")
-            cell["test_suite_failed"] = sum(
-                1 for s in suites if str(s.get("status")).upper() == "FAIL")
+            passed, failed, parts = _suite_tally(suites)
+            cell["test_suite_passed"] = passed
+            cell["test_suite_failed"] = failed
             rc = suites[-1].get("exit_code") if suites else None
             cell["test_suite_rc"] = rc if isinstance(rc, int) else None
             if "test_suite_stdout_sha256" not in cell:
                 if suites:
-                    blob = "".join(str(s.get("stdout", "")) for s in suites)
+                    blob = "".join(parts)
                     cell["test_suite_stdout_sha256"] = hashlib.sha256(
                         blob.encode()).hexdigest()
                 else:
@@ -1118,9 +1160,11 @@ def run_shard(
     ordered = {k: cells[k] for k, _ in sorted(cells.items(), key=_cell_sort_key)}
     counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
     for cell in ordered.values():
-        counts[cell.get("status", "PENDING")] = (
-            counts.get(cell.get("status", "PENDING"), 0) + 1
-        )
+        # Note [B3 matrix single-pass merge tally]: the status was
+        # fetched twice per cell (probe + increment); one fetch feeds
+        # both with an identical summary.
+        status = cell.get("status", "PENDING")
+        counts[status] = counts.get(status, 0) + 1
     return {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -1174,9 +1218,11 @@ def merge_shards(docs: list[dict]) -> tuple[dict[str, dict], dict]:
     ordered = {k: merged[k] for k, _ in sorted(merged.items(), key=_cell_sort_key)}
     counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
     for cell in ordered.values():
-        counts[cell.get("status", "PENDING")] = (
-            counts.get(cell.get("status", "PENDING"), 0) + 1
-        )
+        # Note [B3 matrix single-pass merge tally]: the status was
+        # fetched twice per cell (probe + increment); one fetch feeds
+        # both with an identical summary.
+        status = cell.get("status", "PENDING")
+        counts[status] = counts.get(status, 0) + 1
     summary = {
         "cells_total": len(ordered),
         "status_counts": counts,
@@ -1261,7 +1307,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.merge_shards:
         paths: list[str] = []
         for pattern in args.merge_shards:
-            expanded = sorted(glob.glob(pattern))
+            # Note [B3 matrix single-pass shard glob]: each pattern was
+            # sorted before extending ``paths``, but the merged list is
+            # re-sorted globally below, so the per-pattern sort never
+            # affects the final probe order and is dropped.
+            expanded = glob.glob(pattern)
             paths.extend(expanded if expanded else [pattern])
         docs = []
         for path in sorted(set(paths)):

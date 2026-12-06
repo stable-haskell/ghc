@@ -88,16 +88,21 @@ def main() -> int:
     if not sources:
         print("no oracle sources", file=sys.stderr)
         return 2
-    records = [smoke_one(ghc, hs, out_dir) for hs in sources]
+    # Note [B3 oracle-smoke single-pass cases]: both the
+    # ``--write-expected`` payload and the check-path ``got`` previously
+    # built a full-record list and then re-traversed it through
+    # ``normalize``; neither path reads the un-normalized fields, so
+    # each case is smoked and normalized in one pass with no
+    # intermediate list. Payloads and messages are unchanged.
     expected_path = EXPECTED / "smoke.json"
-    version = run([str(ghc), "--version"]).stdout.strip()
     if args.write_expected:
         EXPECTED.mkdir(parents=True, exist_ok=True)
+        version = run([str(ghc), "--version"]).stdout.strip()
         payload = {
             "profile_id": "stable-ghc-9.14",
             "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
             "compiler_version": version,
-            "cases": [normalize(r) for r in records],
+            "cases": [normalize(smoke_one(ghc, hs, out_dir)) for hs in sources],
         }
         expected_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {expected_path}")
@@ -106,7 +111,7 @@ def main() -> int:
         print(f"missing {expected_path}; run with --write-expected after a trusted native build", file=sys.stderr)
         return 2
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
-    got = [normalize(r) for r in records]
+    got = [normalize(smoke_one(ghc, hs, out_dir)) for hs in sources]
     if expected.get("profile_id") != "stable-ghc-9.14":
         print("oracle expected profile_id mismatch", file=sys.stderr)
         return 1

@@ -172,11 +172,16 @@ def main() -> int:
         for case in contract.get("cases", [])
         if case.get("oracle_program")
     ]
+    # Note [B3 oracle-0001 single-pass contract sets]: ``named`` is
+    # scanned once for missing sources and once for the extras diff;
+    # the set is built a single time so neither scan re-hashes the
+    # contract list. Order and messages are unchanged.
+    named_set = set(named)
     missing = [name for name in named if not (SRC / name).is_file()]
     if missing:
         print(f"contract names missing sources: {missing}", file=sys.stderr)
         return 2
-    extra = sorted({p.name for p in sources} - set(named))
+    extra = sorted({p.name for p in sources} - named_set)
     if extra:
         print(f"sources not named in contract: {extra}", file=sys.stderr)
         return 2

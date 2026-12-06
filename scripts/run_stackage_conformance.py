@@ -121,14 +121,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def find_verified_tarball(name_ver: str, digest: str,
-                          search_dirs: list[Path]) -> Path | None:
-    """First tarball for *name_ver* whose SHA-256 matches *digest*."""
-    cands: list[Path] = []
+# Note [B3 conformance single-pass tarball index]: ``prefetch``
+# called ``find_verified_tarball`` per pin, so P pins re-walked every
+# search dir (P*D globs). The index walks each dir once with sorted
+# names and preserves the exact probe order (dir order, then sorted
+# file name), so digest-first-match results are unchanged while the
+# campaign pays one walk per dir.
+def _build_tarball_index(search_dirs: list[Path]) -> dict[str, list[Path]]:
+    """Map tarball file name to candidates in probe order."""
+    index: dict[str, list[Path]] = {}
     for d in search_dirs:
         if not d.is_dir():
             continue
-        cands.extend(sorted(d.glob(name_ver + ".tar.gz")))
+        for cand in sorted(d.glob("*.tar.gz")):
+            index.setdefault(cand.name, []).append(cand)
+    return index
+
+
+def _first_verified(cands: list[Path], digest: str) -> Path | None:
     for cand in cands:
         try:
             if sha256_file(cand) == digest:
@@ -138,10 +148,24 @@ def find_verified_tarball(name_ver: str, digest: str,
     return None
 
 
+def find_verified_tarball(name_ver: str, digest: str,
+                          search_dirs: list[Path]) -> Path | None:
+    """First tarball for *name_ver* whose SHA-256 matches *digest*."""
+    return _first_verified(
+        _build_tarball_index(search_dirs).get(name_ver + ".tar.gz", []),
+        digest,
+    )
+
+
 def prefetch(pins: dict[str, str], out_dir: Path,
              search_dirs: list[Path]) -> tuple[int, list[str]]:
     """Copy verified sdists into *out_dir*; return (staged, missing)."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Note [B3 conformance single-pass prefetch]: see
+    # Note [B3 conformance single-pass tarball index]; the search dirs
+    # are indexed once for the whole pin loop instead of re-walked per
+    # pin. Staged/missing results and copy order are unchanged.
+    index = _build_tarball_index(search_dirs)
     staged = 0
     missing: list[str] = []
     for name_ver in sorted(pins):
@@ -153,7 +177,8 @@ def prefetch(pins: dict[str, str], out_dir: Path,
                     continue
             except OSError:
                 pass
-        src = find_verified_tarball(name_ver, pins[name_ver], search_dirs)
+        src = _first_verified(
+            index.get(name_ver + ".tar.gz", []), pins[name_ver])
         if src is None:
             missing.append(name_ver)
             continue
@@ -290,32 +315,44 @@ def campaign_summary_problems(report_dir: Path) -> list[str]:
               for s in p.get("suites", [])]
     if doc["packageCount"] != len(packages):
         problems.append("count:packageCount!=%d" % len(packages))
+    # Note [B3 conformance single-pass tallies]: wave/status buckets
+    # previously walked ``packages`` twice and the native/target
+    # verdict counters walked ``suites`` five times; one walk over
+    # each accumulates every counter. All compared values and problem
+    # strings are unchanged.
     wave_counts: dict[str, int] = {}
+    status_counts: dict[str, int] = {}
     for package in packages:
         wave = str(package.get("wave"))
         wave_counts[wave] = wave_counts.get(wave, 0) + 1
-    if {str(k): v for k, v in doc["waveCounts"].items()} != wave_counts:
-        problems.append("count:waveCounts-mismatch")
-    status_counts: dict[str, int] = {}
-    for package in packages:
         bucket = _status_bucket(str(package.get("buildStatus", "")))
         status_counts[bucket] = status_counts.get(bucket, 0) + 1
+    if {str(k): v for k, v in doc["waveCounts"].items()} != wave_counts:
+        problems.append("count:waveCounts-mismatch")
     if dict(doc["statusCounts"]) != status_counts:
         problems.append("count:statusCounts-mismatch")
     summary = doc["summary"]
-    native_passed = sum(1 for s in suites if s.get("nativeExit") == 0)
-    native_total = sum(1 for s in suites if s.get("nativeExit") is not None)
-    target_blocked = sum(1 for s in suites
-                         if "target-backend-unavailable" in (s.get("verdict") or ""))
+    native_passed = 0
+    native_total = 0
+    target_blocked = 0
+    temurin = 0
+    graal = 0
+    for s in suites:
+        if s.get("nativeExit") == 0:
+            native_passed += 1
+        if s.get("nativeExit") is not None:
+            native_total += 1
+        if "target-backend-unavailable" in (s.get("verdict") or ""):
+            target_blocked += 1
+        if s.get("verdict") in ("pass-exact", "pass-normalized"):
+            temurin += 1
+        if s.get("graalVerdict") in ("pass-exact", "pass-normalized"):
+            graal += 1
     if summary != {"nativePassed": native_passed,
                    "nativeTotal": native_total,
                    "targetBlocked": target_blocked}:
         problems.append("count:summary-mismatch")
     target_summary = doc["targetSummary"]
-    temurin = sum(1 for s in suites
-                  if s.get("verdict") in ("pass-exact", "pass-normalized"))
-    graal = sum(1 for s in suites
-                if s.get("graalVerdict") in ("pass-exact", "pass-normalized"))
     if target_summary != {"temurinPassed": temurin,
                           "graalPassed": graal,
                           "totalPassed": temurin + graal}:
@@ -334,15 +371,21 @@ def campaign_summary_problems(report_dir: Path) -> list[str]:
                   for c in expected):
         problems.append("pixel:cells-mismatch")
     summary_cells = pixel.get("summary", {})
-    targets = {t: sum(1 for c in got if c.get("target") == t)
-               for t in PIXEL_TARGETS}
+    # Note [B3 conformance single-pass pixel tallies]: the
+    # per-target counts walked ``got`` once per target (O(T*N)) and
+    # the verdict buckets walked it again; one walk accumulates both
+    # with identical totals.
+    targets = {t: 0 for t in PIXEL_TARGETS}
+    verdicts: dict[str, int] = {}
+    for cell in got:
+        tgt = cell.get("target")
+        if tgt in targets:
+            targets[tgt] += 1
+        bucket = _status_bucket(str(cell.get("verdict", "")))
+        verdicts[bucket] = verdicts.get(bucket, 0) + 1
     if set(targets) != set(PIXEL_TARGETS) or any(
             v != len(suites) for v in targets.values()):
         problems.append("pixel:targets-mismatch")
-    verdicts: dict[str, int] = {}
-    for cell in got:
-        bucket = _status_bucket(str(cell.get("verdict", "")))
-        verdicts[bucket] = verdicts.get(bucket, 0) + 1
     if (not isinstance(summary_cells, dict)
             or summary_cells.get("cells") != len(got)
             or dict(summary_cells.get("targets", {})) != targets

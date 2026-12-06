@@ -49,6 +49,7 @@ proves emission equals the live inventory instead of consuming it.
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import re
@@ -67,6 +68,17 @@ NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
 
 _TOP_KEYS = ("schema_version", "family", "java_class", "claims")
 _CLAIM_KEYS = ("codegen_owned", "control_effect", "parks")
+
+# Note [B3 spec single-pass template probes]: the template tuples in
+# ``generate_primops`` were probed linearly per claim (``internal in
+# gen.VBA_TEMPLATES``); the frozensets below mirror them once so every
+# ``build_inventory`` claim probes O(1) with identical matches.
+_VBA_TEMPLATE_SET = frozenset(gen.VBA_TEMPLATES)
+_VINT_TEMPLATE_SET = frozenset(gen.VINT_TEMPLATES)
+_VARITH_TEMPLATE_SET = frozenset(gen.VARITH_TEMPLATES)
+_VFMA_TEMPLATE_SET = frozenset(gen.VFMA_TEMPLATES)
+_VSTRUCT_TEMPLATE_SET = frozenset(gen.VSTRUCT_TEMPLATES)
+_VOFFADDR_TEMPLATE_SET = frozenset(gen.VOFFADDR_TEMPLATES)
 # Optional per-claim lane pins: {"arg": {index: lane}, "result": {index: lane}}
 # indices address the stg_call_arity-filtered lists (the same positions the
 # emitted row reports). A pin is allowed ONLY where the table rep is a bare
@@ -105,8 +117,12 @@ def _vba_expanded_rows(
     derives from the catalog), so catalog/table drift fails loudly.
     """
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != 30:
         _fail(
@@ -121,6 +137,8 @@ def _vba_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -128,10 +146,10 @@ def _vba_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -156,8 +174,12 @@ def _vint_expanded_rows(
     derives from the catalog), so catalog/table drift fails loudly.
     """
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != 24:
         _fail(
@@ -172,6 +194,8 @@ def _vint_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -179,10 +203,10 @@ def _vint_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -211,8 +235,12 @@ def _varith_expanded_rows(
         "VecNegOp": 18,
     }[internal]
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != want:
         _fail(
@@ -227,6 +255,8 @@ def _varith_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -234,10 +264,10 @@ def _varith_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -263,8 +293,12 @@ def _vfma_expanded_rows(
         "VecMaxOp": 30,
     }[internal]
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != want:
         _fail(
@@ -279,6 +313,8 @@ def _vfma_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -286,10 +322,10 @@ def _vfma_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -313,8 +349,12 @@ def _vstruct_expanded_rows(
         "VecShuffleOp": 30,
     }[internal]
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != want:
         _fail(
@@ -329,6 +369,8 @@ def _vstruct_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -336,10 +378,10 @@ def _vstruct_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -364,8 +406,12 @@ def _voffaddr_expanded_rows(
         "VecWriteScalarOffAddrOp": 30,
     }[internal]
     found: list[tuple[str, dict[str, object]]] = []
+    # Note [B3 spec single-pass template scan]: the internal + "_"
+    # prefix was rebuilt per table row; it is hoisted once so the scan
+    # performs no per-row allocation with identical matches.
+    prefix = internal + "_"
     for t_internal, row in table.items():
-        if t_internal.startswith(internal + "_"):
+        if t_internal.startswith(prefix):
             found.append((t_internal, row))
     if len(found) != want:
         _fail(
@@ -380,6 +426,8 @@ def _voffaddr_expanded_rows(
         call_ops, call_res = gen.stg_call_arity(
             [str(x) for x in operand_reps], [str(x) for x in result_reps]
         )
+        arg_lanes, arg_poly = _lane_and_poly(call_ops)
+        res_lanes, res_poly = _lane_and_poly(call_res)
         rows.append(
             {
                 "family": family,
@@ -387,10 +435,10 @@ def _voffaddr_expanded_rows(
                 "name": row["name"],
                 "arity": len(call_ops),
                 "results": len(call_res),
-                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                "result_reps": [table_rep_to_lane(x) for x in call_res],
-                "arg_poly": [is_poly_rep(x) for x in call_ops],
-                "res_poly": [is_poly_rep(x) for x in call_res],
+                "arg_reps": arg_lanes,
+                "result_reps": res_lanes,
+                "arg_poly": arg_poly,
+                "res_poly": res_poly,
                 "codegen_owned": claim["codegen_owned"],
                 "control_effect": claim["control_effect"],
                 "parks": claim["parks"],
@@ -705,6 +753,19 @@ def is_poly_rep(rep: str) -> bool:
     return _BARE_VAR.fullmatch(normed) is not None
 
 
+# Note [B3 spec single-pass lane+poly]: every row previously walked
+# its saturated rep lists four times (lane + poly flags over args and
+# results); one walk per list derives both with identical rows.
+def _lane_and_poly(reps: list[str]) -> tuple[list[str], list[bool]]:
+    """(lane names, poly flags) over one saturated rep list."""
+    lanes: list[str] = []
+    polys: list[bool] = []
+    for rep in reps:
+        lanes.append(table_rep_to_lane(rep))
+        polys.append(is_poly_rep(rep))
+    return (lanes, polys)
+
+
 def build_inventory(
     table: dict[str, dict[str, object]],
     families: list[dict[str, object]],
@@ -722,42 +783,42 @@ def build_inventory(
             vector = row["vector"]
             assert isinstance(vector, str)
             if gen.is_vector_row(vector):
-                if fam["family"] == "vecbytearray" and internal in gen.VBA_TEMPLATES:
+                if fam["family"] == "vecbytearray" and internal in _VBA_TEMPLATE_SET:
                     rows.extend(
                         _vba_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )
                     continue
-                if fam["family"] == "vecintegral" and internal in gen.VINT_TEMPLATES:
+                if fam["family"] == "vecintegral" and internal in _VINT_TEMPLATE_SET:
                     rows.extend(
                         _vint_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )
                     continue
-                if fam["family"] == "vecarith" and internal in gen.VARITH_TEMPLATES:
+                if fam["family"] == "vecarith" and internal in _VARITH_TEMPLATE_SET:
                     rows.extend(
                         _varith_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )
                     continue
-                if fam["family"] == "vecfmaminmax" and internal in gen.VFMA_TEMPLATES:
+                if fam["family"] == "vecfmaminmax" and internal in _VFMA_TEMPLATE_SET:
                     rows.extend(
                         _vfma_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )
                     continue
-                if fam["family"] == "vecstruct" and internal in gen.VSTRUCT_TEMPLATES:
+                if fam["family"] == "vecstruct" and internal in _VSTRUCT_TEMPLATE_SET:
                     rows.extend(
                         _vstruct_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )
                     continue
-                if fam["family"] == "vecoffaddr" and internal in gen.VOFFADDR_TEMPLATES:
+                if fam["family"] == "vecoffaddr" and internal in _VOFFADDR_TEMPLATE_SET:
                     rows.extend(
                         _voffaddr_expanded_rows(
                             str(fam["family"]), internal, claim, table
@@ -771,8 +832,8 @@ def build_inventory(
             call_ops, call_res = gen.stg_call_arity(
                 [str(x) for x in operand_reps], [str(x) for x in result_reps]
             )
-            arg_lanes = [table_rep_to_lane(x) for x in call_ops]
-            res_lanes = [table_rep_to_lane(x) for x in call_res]
+            arg_lanes, arg_poly = _lane_and_poly(call_ops)
+            res_lanes, res_poly = _lane_and_poly(call_res)
             assert isinstance(claim, dict)
             _apply_lane_pins(str(fam["family"]), internal, claim,
                              call_ops, call_res, arg_lanes, res_lanes)
@@ -785,8 +846,8 @@ def build_inventory(
                     "results": len(call_res),
                     "arg_reps": arg_lanes,
                     "result_reps": res_lanes,
-                    "arg_poly": [is_poly_rep(x) for x in call_ops],
-                    "res_poly": [is_poly_rep(x) for x in call_res],
+                    "arg_poly": arg_poly,
+                    "res_poly": res_poly,
                     "codegen_owned": claim["codegen_owned"],
                     "control_effect": claim["control_effect"],
                     "parks": claim["parks"],
@@ -794,7 +855,11 @@ def build_inventory(
             )
     names = [str(r["name"]) for r in rows]
     if len(set(names)) != len(names):
-        dupes = sorted({n for n in names if names.count(n) > 1})
+        # Note [B3 spec single-pass dupe scan]: ``names.count`` per
+        # name was O(N^2); one Counter pass finds the same duplicates.
+        dupes = sorted(
+            n for n, c in collections.Counter(names).items() if c > 1
+        )
         _fail(f"duplicate external names in claims: {dupes[:5]} (SG16-1)")
     rows.sort(key=lambda r: str(r["name"]))
     for row in rows:

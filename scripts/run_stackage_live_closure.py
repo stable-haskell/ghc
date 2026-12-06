@@ -1843,11 +1843,22 @@ def write_closure(src_dir: Path,
     return sorted(paths)
 
 
+# Note [B3 live-closure single-pass env scrub]: the secret-name
+# tuple was rebuilt on every child spawn and each variable name was
+# upper-cased once per secret (7 allocations per variable);
+# ``_SECRET_SUBS`` is hoisted and each name is upper-cased once per
+# spawn. Scrubbed environments are unchanged.
+_SECRET_SUBS = frozenset(("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
+                          "PRIVATE", "KEY", "AUTH"))
+
+
 def _sanitized_env() -> dict[str, str]:
-    subs = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
-            "PRIVATE", "KEY", "AUTH")
-    env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in subs)}
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        upper = k.upper()
+        if any(s in upper for s in _SECRET_SUBS):
+            continue
+        env[k] = v
     env["LC_ALL"] = "C"
     env["GHC_DAEMON"] = "0"
     return env
@@ -2229,11 +2240,17 @@ def compile_frontend_batch(frontend: Path, src_dir: Path,
     return proc.returncode, (proc.stderr or "")[-1500:]
 
 
+# Note [B3 live-closure single-pass doc probe]: the ``.jstg.json``
+# suffix was interpolated by f-string per stem; the suffix is hoisted
+# once so the per-stem probe performs no per-stem formatting.
+_JSTG_JSON_SUFFIX = ".jstg.json"
+
+
 def validate_docs(out_dir: Path, stems: list[str]) -> tuple[list[str], list[str]]:
     """Split expected stems into (ok, missing-or-corrupt)."""
     ok, bad = [], []
     for stem in stems:
-        doc = out_dir / f"{stem}.jstg.json"
+        doc = out_dir / (stem + _JSTG_JSON_SUFFIX)
         try:
             text = doc.read_text(encoding="utf-8")
             json.loads(text)

@@ -85,6 +85,13 @@ TIER5_DIR = ROOT / "benchmarks" / "suite" / "tier5"
 GATE_RATIO = 2.0
 CHECKSUM_RE = re.compile(r"^checksum (\d+)$", re.MULTILINE)
 
+# Note [B3 tier5 single-pass flag/package probes]: the allowed-flag set
+# was rebuilt on every ``check_ghc_flags`` call and the package-name
+# pattern recompiled on every flag pair; both are hoisted once with
+# byte-identical matching and refusal messages.
+_GHC_FLAG_ALLOWED = frozenset({"-package", "-hidden-package", "-expose-package"})
+_GHC_PKG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
 
 class UsageError(Exception):
     pass
@@ -160,15 +167,20 @@ def family_bench(family: dict) -> dict | None:
 
 
 def runnable_families(manifest: dict, only: list[str] | None = None) -> list[tuple[dict, dict | None]]:
+    # Note [B3 tier5 single-pass family filter]: the ``only`` allow-list
+    # was scanned linearly per family (O(F*O)); it is materialized once
+    # as a set so the selection walk probes O(1) per family with
+    # identical order and refusal messages.
+    only_set = set(only) if only else None
     out: list[tuple[dict, dict | None]] = []
     for family in manifest.get("families", []):
         fid = family.get("id", "")
-        if only and fid not in only:
+        if only_set is not None and fid not in only_set:
             continue
         out.append((family, family_bench(family)))
-    if only:
+    if only_set is not None:
         known = {f.get("id") for f in manifest.get("families", [])}
-        for fid in only:
+        for fid in only or []:
             if fid not in known:
                 raise UsageError(f"unknown tier5 family: {fid}")
     return out
@@ -196,15 +208,19 @@ def select_families(
     layers are usage errors.
     """
     want = normalize_layer(layer)
-    if only:
+    # Note [B3 tier5 single-pass family filter]: see
+    # ``runnable_families``; the same O(F*O) linear allow-list scan is
+    # hoisted to one set for the selection walk below.
+    only_set = set(only) if only else None
+    if only_set is not None:
         known = {f.get("id") for f in manifest.get("families", [])}
-        for fid in only:
+        for fid in only or []:
             if fid not in known:
                 raise UsageError(f"unknown tier5 family: {fid}")
     out: list[tuple[dict, dict | None]] = []
     for family in manifest.get("families", []):
         fid = family.get("id", "")
-        if only and fid not in only:
+        if only_set is not None and fid not in only_set:
             continue
         if want != "all" and str(family.get("layer", "")) != want:
             continue
@@ -298,17 +314,16 @@ def check_ghc_flags(flags: object, family_id: str) -> list[str]:
         return []
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         raise UsageError(f"family {family_id}: ghc_flags must be a list of strings")
-    allowed = {"-package", "-hidden-package", "-expose-package"}
     out: list[str] = []
     i = 0
     while i < len(flags):
         flag = flags[i]
-        if flag not in allowed:
+        if flag not in _GHC_FLAG_ALLOWED:
             raise UsageError(f"family {family_id}: ghc_flags entry not allowed: {flag!r}")
         if i + 1 >= len(flags):
             raise UsageError(f"family {family_id}: ghc_flags {flag!r} is missing its package name")
         name = flags[i + 1]
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+        if not _GHC_PKG_NAME_RE.fullmatch(name):
             raise UsageError(f"family {family_id}: ghc_flags bad package name: {name!r}")
         out += [flag, name]
         i += 2

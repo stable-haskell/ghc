@@ -629,9 +629,17 @@ TEST_MK_CANONICAL_FLAGS = (
 )
 
 
+# Note [B3 upstream single-pass info pairs]: the ``ghc --info``
+# pair pattern was recompiled on every ``probe_compiler`` call;
+# hoisting it keeps the parsed dict byte-identical.
+_GHC_INFO_PAIR_RE = re.compile(
+    r'\(\"([^\"]+)\"\s*,\s*\"([^\"]*)\"\)'
+)
+
+
 def _parse_info(text):
     """Parse ``ghc --info`` ``(key, value)`` pairs into a dict."""
-    return dict(re.findall(r'\(\"([^\"]+)\"\s*,\s*\"([^\"]*)\"\)', text))
+    return dict(_GHC_INFO_PAIR_RE.findall(text))
 
 
 def probe_compiler(hc):
@@ -1025,9 +1033,15 @@ def _pinned_nix_ghc_pkg():
     which = shutil.which("ghc-pkg") or ""
     if which:
         candidates.append(which)
+    # Note [B3 upstream single-pass candidate probe]: ``candidates``
+    # was scanned linearly per Nix tool dir; the set mirrors the list
+    # so dedup probes O(1) while probe order (hence warnings) is
+    # unchanged.
+    candidate_set = set(candidates)
     for directory in _NIX_TOOL_DIRS:
         cand = os.path.join(directory, "ghc-pkg")
-        if cand not in candidates:
+        if cand not in candidate_set:
+            candidate_set.add(cand)
             candidates.append(cand)
     seen = set()
     for cand in candidates:
@@ -1403,8 +1417,14 @@ def _which_non_sip(names):
     even when the system directories precede Nix on ``PATH``.
     """
     search = os.environ.get("PATH", "").split(os.pathsep)
+    # Note [B3 upstream single-pass PATH probe]: the PATH list was
+    # scanned linearly per Nix tool dir; the set mirrors the list so
+    # membership probes O(1) while directory order (hence tool choice)
+    # is unchanged.
+    search_set = set(search)
     for extra in _NIX_TOOL_DIRS:
-        if extra not in search:
+        if extra not in search_set:
+            search_set.add(extra)
             search.append(extra)
     for name in names:
         for directory in search:
@@ -2904,6 +2924,15 @@ _NIX_STORE_CABAL_STORE_RE = re.compile(
     r"(?:^|[=:])(?:r?['\"]?)?/nix/store/[a-z0-9]{32}-[^/:\\'\" ]+/cabal-store(?:/|$)"
 )
 
+# Note [B3 upstream single-pass argv probes]: the per-token component
+# split and the Cabal-tests path redaction were recompiled from inline
+# string patterns on every argv token (O(T) compilations per driver
+# launch); both are hoisted once with byte-identical matching.
+_TOKEN_SPLIT_RE = re.compile(r"[/\\=:]")
+_CABAL_TESTS_PATH_RE = re.compile(
+    r"(?:^|[/\\])libraries[/\\]Cabal[/\\]tests(?:[/\\].*)?$"
+)
+
 
 def _has_forbidden_tool_token(token) -> bool:
     """True when an argv token invokes a Hadrian/Cabal tool.
@@ -2924,7 +2953,7 @@ def _has_forbidden_tool_token(token) -> bool:
     if "hadrian" not in lowered and "cabal" not in lowered:
         return False
     in_nix_cabal_store = bool(_NIX_STORE_CABAL_STORE_RE.search(token))
-    for part in re.split(r"[/\\=:]", token):
+    for part in _TOKEN_SPLIT_RE.split(token):
         low = part.lower()
         if "hadrian" not in low and "cabal" not in low:
             continue
@@ -3059,11 +3088,7 @@ def build_argv(args, facts, tools):
             continue
         check_tok = tok
         if i in rootdir_positions:
-            check_tok = re.sub(
-                r"(?:^|[/\\])libraries[/\\]Cabal[/\\]tests(?:[/\\].*)?$",
-                "",
-                tok,
-            )
+            check_tok = _CABAL_TESTS_PATH_RE.sub("", tok)
         if _has_forbidden_tool_token(check_tok):
             raise ValueError(
                 "driver argv must stay zero-Hadrian/Cabal-free "

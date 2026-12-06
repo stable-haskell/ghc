@@ -306,14 +306,24 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
     ``exitcode-stdio-1.0`` binaries count one pseudo-test so a passing
     leg reports ``(1, 0)``.
     """
+    # Note [B3 w6 single-pass summary scan]: the five framework shapes
+    # previously each re-split the whole output (five full scans with
+    # first-match-per-shape priority); one split feeds one loop that
+    # records the first valid hit per shape independently, then applies
+    # the same shape priority. Returned pairs are unchanged, including
+    # the fail-closed fall-through on contradictory counts.
+    tasty_pass: tuple[int, int] | None = None
+    tasty_fail: tuple[int, int] | None = None
+    hspec: tuple[int, int] | None = None
+    hunit: tuple[int, int] | None = None
     for line in output.splitlines():
         if "+++ OK, passed" in line:
+            # Top-priority shape decides immediately, as before: no
+            # lower-priority shape can override a QuickCheck hit.
             return (max(_first_int(line), 0), 0)
-    for line in output.splitlines():
-        if line.startswith("All ") and "tests passed" in line:
-            return (max(_first_int(line), 0), 0)
-    for line in output.splitlines():
-        if " out of " in line and "tests failed" in line:
+        if tasty_pass is None and line.startswith("All ") and "tests passed" in line:
+            tasty_pass = (max(_first_int(line), 0), 0)
+        if tasty_fail is None and " out of " in line and "tests failed" in line:
             # Real tasty failure shape (``Test.Tasty.Runners`` /
             # ``ConsoleReporter.reportStatistics``: ``"%d out of %d
             # tests failed"`` with the failure count first, then the
@@ -327,15 +337,13 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
             if len(nums) >= 2:
                 failed, total = nums[0], nums[1]
                 if 0 < failed <= total:
-                    return (total - failed, failed)
-    for line in output.splitlines():
-        if "examples," in line and "failure" in line:
+                    tasty_fail = (total - failed, failed)
+        if hspec is None and "examples," in line and "failure" in line:
             nums = _all_ints(line)
             if len(nums) >= 2:
                 total, fails = nums[0], nums[1]
-                return (max(total - fails, 0), max(fails, 0))
-    for line in output.splitlines():
-        if "Cases:" in line:
+                hspec = (max(total - fails, 0), max(fails, 0))
+        if hunit is None and "Cases:" in line:
             nums = _all_ints(line)
             if len(nums) >= 3:
                 # HUnit ``Counts`` prints ``Cases tried errors failures``;
@@ -345,8 +353,16 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
                 # ``(tried, 0)``).
                 _cases, tried, errs = nums[0], nums[1], nums[2]
                 fails = nums[3] if len(nums) >= 4 else 0
-                return (max(tried - errs - fails, 0),
-                        max(errs + fails, 0))
+                hunit = (max(tried - errs - fails, 0),
+                         max(errs + fails, 0))
+    if tasty_pass is not None:
+        return tasty_pass
+    if tasty_fail is not None:
+        return tasty_fail
+    if hspec is not None:
+        return hspec
+    if hunit is not None:
+        return hunit
     if exit_code == 0:
         return (1, 0)
     return (0, 1)
@@ -815,9 +831,15 @@ def emit_probes(out_dir: Path) -> dict:
     return manifest
 
 
+# Note [B3 w6 single-pass report path]: the sanitize pattern was
+# recompiled on every ``suite_report_path`` call (once per suite per
+# wave); hoisting it keeps every emitted path byte-identical.
+_SUITE_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]")
+
+
 def suite_report_path(report_dir: Path, package: str, suite: str) -> Path:
     """Per-suite JSON path inside a report dir."""
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", "%s-%s" % (package, suite))
+    safe = _SUITE_SAFE_RE.sub("_", "%s-%s" % (package, suite))
     return report_dir / ("%s.suite.json" % safe)
 
 
@@ -1138,9 +1160,11 @@ def run_wave(probe_dir: Path, work: Path, report_dir: Path, native_ghc: str,
         worst = max(worst, code)
     docs: dict[str, dict] = {}
     for path in sorted(report_dir.glob("*.suite.json")):
-        docs["%s:%s" % (parse_suite_report(path)["package"],
-                        parse_suite_report(path)["suite"])] = \
-            parse_suite_report(path)
+        # Note [B3 w6 single-pass wave read]: each suite report was
+        # read and JSON-parsed three times (two key probes plus the
+        # stored value); one parse feeds all three with identical keys.
+        doc = parse_suite_report(path)
+        docs["%s:%s" % (doc["package"], doc["suite"])] = doc
     counts: dict[str, int] = {}
     for doc in docs.values():
         counts[doc["classification"]] = counts.get(

@@ -245,11 +245,23 @@ def run_burndown(
     catalog_tests = catalog["tests"]
     universe = sorted(select_universe(catalog_tests), key=lambda t: t["id"])
 
+    # Note [B3 pureth single-pass burndown]: classification, the
+    # per-bucket id lists, and the universe ``req_th``/``th_family``
+    # tallies previously walked ``universe``/``table`` in five separate
+    # passes (two ``sum`` scans plus one filter scan per bucket); one
+    # walk accumulates all of them. ``categories`` ordering and the
+    # ``universe`` counts are unchanged (``counts`` was a dead
+    # accumulator, never read).
     table = []
-    counts = {PURE: 0, IMPURE: 0, REIFY: 0}
+    bucket_ids: dict[str, list[str]] = {PURE: [], IMPURE: [], REIFY: []}
+    req_th_gated = 0
+    th_family = 0
     for test in universe:
+        if has_req_th_gate(test):
+            req_th_gated += 1
+        if in_th_family(test):
+            th_family += 1
         bucket, reason = classify(test)
-        counts[bucket] += 1
         entry: dict = {
             "id": test["id"],
             "bucket": bucket,
@@ -257,11 +269,12 @@ def run_burndown(
         }
         if bucket == PURE:
             entry["shape_hint"] = shape_hint(test)
+        bucket_ids[bucket].append(test["id"])
         table.append(entry)
 
     categories = {}
     for bucket in (PURE, IMPURE, REIFY):
-        ids = sorted(e["id"] for e in table if e["bucket"] == bucket)
+        ids = sorted(bucket_ids[bucket])
         categories[bucket] = {"count": len(ids), "test_ids": ids}
 
     report: dict = {
@@ -274,8 +287,8 @@ def run_burndown(
         },
         "universe": {
             "total": len(universe),
-            "req_th_gated": sum(1 for t in universe if has_req_th_gate(t)),
-            "th_family": sum(1 for t in universe if in_th_family(t)),
+            "req_th_gated": req_th_gated,
+            "th_family": th_family,
         },
         "notes": [
             "The work order cites ~334 req_th tests; the live catalog carries "

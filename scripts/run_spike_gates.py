@@ -19,13 +19,26 @@ from pathlib import Path
 DEFAULT_SPIKE_TIMEOUT = 1200
 
 
+# Note [B3 spike-gates single-pass module cache]: ``run_one`` is
+# invoked once per spike and each helper (``_compare_mod``,
+# ``_procgroup``, ``_agent_env``) re-executed its module from source
+# on every call, so N spikes paid 3N module executions. The cache
+# executes each helper module exactly once; the returned module
+# objects (and their semantics) are unchanged.
+_MOD_CACHE: dict[str, object] = {}
+
+
 def _load(name: str, rel: str):
+    cached = _MOD_CACHE.get(name)
+    if cached is not None:
+        return cached
     spec = importlib.util.spec_from_file_location(
         name, Path(__file__).resolve().parent / rel
     )
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
+    _MOD_CACHE[name] = mod
     return mod
 
 
@@ -66,7 +79,12 @@ def gate_target(spike_name: str, makefile: Path) -> str:
             f"GATE_TARGET in {Path(__file__).name} rather than letting the "
             f"runner guess, so a coverage change is a visible edit.")
     text = makefile.read_text()
-    if not any(line.startswith(f"{want}:") for line in text.splitlines()):
+    # Note [B3 spike-gates single-pass target probe]: the ``want:``
+    # prefix was rebuilt by f-string on every Makefile line; it is
+    # hoisted once so the single scan over the split lines performs
+    # no per-line allocation, with identical matching.
+    prefix = want + ":"
+    if not any(line.startswith(prefix) for line in text.splitlines()):
         raise SystemExit(
             f"MISSING GATE TARGET: {makefile.parent}/ declares no {want!r} "
             f"target, which GATE_TARGET names for this spike")
