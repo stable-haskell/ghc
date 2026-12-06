@@ -159,7 +159,12 @@ lowerModule m =
 lowerBody :: [([Surf.Pat], Surf.Expr)] -> Surf.Expr
 lowerBody cs = case cs of
   [] -> Surf.ELit (Surf.LInt 0)
-  _cs -> Surf.lowerClauses cs
+  -- See Note [Empty-clause refusal] in GhcdMcpHs: 'lowerClauses'
+  -- answers 'Left' only on @[]@ (handled above), so the 'Left' arm
+  -- below is unreachable; it stays total by lowering to @0@.
+  _cs -> case Surf.lowerClauses cs of
+    Right body -> body
+    Left _refusal -> Surf.ELit (Surf.LInt 0)
 
 -- | Build a workspace from @(source, decls, calls)@ triples in
 -- 'FileId' order.
