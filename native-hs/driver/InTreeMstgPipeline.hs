@@ -33,8 +33,15 @@
 -- verified 'DriverEmission' to its deterministic package receipt, and
 -- 'linkDriverPlanOrdered' wires emission, ordering, and linking;
 -- still no spawn and no file reads.
+-- Phase B8 assembles that linked package into a checked
+-- executable/archive receipt ('assembleDriverPackage'), verifies a
+-- multi-target cross-backend batch for @--target@ consistency across
+-- every 'GHC.Driver.Backend' leg ('verifyTargetBatch'), and wraps
+-- every refusal in a structured GHC-style diagnostic
+-- ('linkWithDiag'); still no spawn and no file reads.
 -- See Note [Unified driver checked emission].
 -- See Note [Unified driver target linking].
+-- See Note [Unified driver target assembly].
 -- See Note [Unified driver in-process execution].
 -- See Note [Unified driver MSTG leg verification].
 module InTreeMstgPipeline
@@ -66,6 +73,18 @@ module InTreeMstgPipeline
   , renderLinkReceipt
   , linkDriverPlanOrdered
   , driverLinkSelfCheck
+  , DiagSeverity (..)
+  , DriverDiag (..)
+  , renderDriverDiag
+  , asDriverDiag
+  , linkWithDiag
+  , TargetEntry (..)
+  , verifyTargetBatch
+  , renderTargetBatch
+  , ExeReceipt (..)
+  , assembleDriverPackage
+  , renderExeReceipt
+  , driverAssembleSelfCheck
   ) where
 
 import Data.Either (isLeft, isRight)
@@ -841,3 +860,313 @@ driverLinkSelfCheck =
     nocodeRefusal = "conflicting options: -fno-code requests no code generation, but -fjvm selects the jvm emission leg; drop either flag"
     jvmThreeJob :: UnifiedDriverPlan
     jvmThreeJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs", "Bar.hs"])
+
+-- Note [Unified driver target assembly]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B8 assembles the Phase-B7 linked target package into a
+-- checked executable/archive receipt inside 'native-hs/driver/'
+-- without touching 'native-hs/ghcd/', 'native-hs/codegen/' or
+-- 'native-hs/native-cli/'. Three folds close the single-binary
+-- driver pipeline end to end:
+--
+-- * 'DriverDiag' carries every refusal as a structured GHC-style
+--   diagnostic (stage, severity, message) rendered by
+--   'renderDriverDiag' as @<stage>: <severity>: <message>@; the
+--   legacy 'String' refusals keep their exact bytes as the carried
+--   message, so the Phase-B3..B7 contracts stay byte-identical.
+--   'linkWithDiag' wires 'linkDriverPlanOrdered' to that shape,
+--   tagging each refusal with its pipeline stage (@mstg@, @link@,
+--   or @plan@).
+-- * 'verifyTargetBatch' verifies one multi-target cross-backend batch
+--   for @--target@ consistency across every 'GHC.Driver.Backend'
+--   leg: an empty batch refuses, two entries selecting the same leg
+--   refuse fail-closed naming the duplicated flag, and otherwise
+--   every entry links through 'linkDriverPlanOrdered' with the first
+--   refusal winning; 'renderTargetBatch' names the linked packages
+--   deterministically from the shared registry.
+-- * 'assembleDriverPackage' binds a verified 'LinkReceipt' to its
+--   deterministic 'ExeReceipt' (executable/archive file name plus
+--   receipt line, all from the shared registry); the fold is total,
+--   so a hand-built receipt assembles without re-verifying.
+--
+-- The folds are pure and total, perform no process delegation, and
+-- read no files (INV-COMP-006); one registry serves every surface
+-- (INV-COMP-007).
+
+-- | Structured GHC-style diagnostic severity: errors refuse the
+-- pipeline, warnings annotate a receipt that still assembles.
+-- See Note [Unified driver target assembly].
+data DiagSeverity
+  = DiagError
+  | DiagWarning
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Structured GHC-style diagnostic for one driver refusal: the
+-- pipeline stage that refused (@mstg@, @link@, or @plan@), the
+-- severity, and the canonical refusal message (byte-identical to
+-- the legacy 'String' refusal it wraps).
+-- See Note [Unified driver target assembly].
+data DriverDiag = DriverDiag
+  { ddStage :: !String
+  , ddSeverity :: !DiagSeverity
+  , ddMessage :: !String
+  } deriving (Eq, Show)
+
+-- | Render one severity token in the GHC style: @error@ or @warning@.
+-- Total: every severity answers.
+-- See Note [Unified driver target assembly].
+renderDiagSeverity :: DiagSeverity -> String
+renderDiagSeverity severity = case severity of
+  DiagError -> "error"
+  DiagWarning -> "warning"
+
+-- | Render one structured diagnostic GHC-style:
+-- @<stage>: <severity>: <message>@. Total: every diagnostic answers.
+-- See Note [Unified driver target assembly].
+renderDriverDiag :: DriverDiag -> String
+renderDriverDiag diag =
+  ddStage diag ++ ": " ++ renderDiagSeverity (ddSeverity diag) ++ ": " ++ ddMessage diag
+
+-- | Build an error diagnostic for one pipeline stage carrying the
+-- canonical refusal message. Total.
+-- See Note [Unified driver target assembly].
+asDriverDiag :: String -> String -> DriverDiag
+asDriverDiag stage message = DriverDiag stage DiagError message
+
+-- | Tag one legacy refusal with its pipeline stage from its message
+-- prefix: @mstg:@ refusals come from the leg stage, @link:@ refusals
+-- from the linking stage, and every other refusal (capability and
+-- usage conflicts) from the plan stage. Total: every message
+-- answers.
+-- See Note [Unified driver target assembly].
+diagStageFor :: String -> String
+diagStageFor message
+  | take 5 message == "mstg:" = "mstg"
+  | take 5 message == "link:" = "link"
+  | otherwise = "plan"
+
+-- | Bridge one execution plan to its linked target package receipt
+-- with a structured diagnostic: 'linkDriverPlanOrdered' wired to
+-- 'DriverDiag', tagging each refusal with its pipeline stage. Total:
+-- every plan and every input shape answers; no spawn and no file
+-- reads.
+-- See Note [Unified driver target assembly].
+linkWithDiag :: UnifiedDriverPlan -> [MstgInput] -> [(String, [String])] -> [String] -> Either DriverDiag LinkReceipt
+linkWithDiag plan inputs deps boot = case linkDriverPlanOrdered plan inputs deps boot of
+  Left err -> Left (asDriverDiag (diagStageFor err) err)
+  Right receipt -> Right receipt
+
+-- | One multi-target batch entry: the execution plan to link plus
+-- its home unit, dependency edges, and boot-archive roster.
+-- See Note [Unified driver target assembly].
+data TargetEntry = TargetEntry
+  { tePlan :: !UnifiedDriverPlan
+  , teInputs :: ![MstgInput]
+  , teDeps :: ![(String, [String])]
+  , teBoot :: ![String]
+  } deriving (Eq, Show)
+
+-- | The selected leg of one batch entry, if it plans a compilation:
+-- serve plans select no leg. Total.
+-- See Note [Unified driver target assembly].
+targetEntryBackend :: TargetEntry -> Maybe UnifiedBackend
+targetEntryBackend entry = case tePlan entry of
+  PlanCompileJob job -> Just (cjBackend job)
+  PlanServeDaemon _mode -> Nothing
+
+-- | First duplicated selected leg across one batch, if any. Total.
+-- See Note [Unified driver target assembly].
+findDuplicateLeg :: [TargetEntry] -> Maybe UnifiedBackend
+findDuplicateLeg entries = findDuplicate [backend | Just backend <- map targetEntryBackend entries]
+
+-- | Verify one multi-target cross-backend batch for @--target@
+-- consistency: an empty batch refuses, two entries selecting the
+-- same leg refuse fail-closed naming the duplicated flag, and
+-- otherwise every entry links through 'linkDriverPlanOrdered' with
+-- the first refusal winning. Total: every batch shape answers; no
+-- spawn and no file reads.
+-- See Note [Unified driver target assembly].
+verifyTargetBatch :: [TargetEntry] -> Either String [LinkReceipt]
+verifyTargetBatch entries
+  | null entries = Left "target: no target legs"
+  | otherwise = case findDuplicateLeg entries of
+      Just backend -> Left ("target: duplicate leg " ++ backendFlag backend)
+      Nothing -> linkEntries entries
+  where
+    linkEntries :: [TargetEntry] -> Either String [LinkReceipt]
+    linkEntries [] = Right []
+    linkEntries (entry : rest) = case linkDriverPlanOrdered (tePlan entry) (teInputs entry) (teDeps entry) (teBoot entry) of
+      Left err -> Left err
+      Right receipt -> case linkEntries rest of
+        Left err -> Left err
+        Right receipts -> Right (receipt : receipts)
+
+-- | Render one deterministic multi-target batch line from the shared
+-- registry only: the leg count plus the linked package file names in
+-- batch order. Total: every receipt roster answers.
+-- See Note [Unified driver target assembly].
+renderTargetBatch :: [LinkReceipt] -> String
+renderTargetBatch receipts =
+  "target: batch legs=" ++ show (length receipts)
+    ++ " packages=" ++ joinComma (map lrPackage receipts)
+  where
+    joinComma :: [String] -> String
+    joinComma [] = ""
+    joinComma [single] = single
+    joinComma (first : rest) = first ++ "," ++ joinComma rest
+
+-- | Checked executable/archive receipt for one linked target
+-- package: the verified link, the deterministic executable/archive
+-- file name, and the receipt line.
+-- See Note [Unified driver target assembly].
+data ExeReceipt = ExeReceipt
+  { erLink :: !LinkReceipt
+  , erExecutable :: !String
+  , erReceipt :: !String
+  } deriving (Eq, Show)
+
+-- | Deterministic executable/archive file name for one linked
+-- package: @exe-@ ahead of the linked package file name. Total:
+-- every receipt answers.
+-- See Note [Unified driver target assembly].
+exeNameOf :: LinkReceipt -> String
+exeNameOf receipt = "exe-" ++ lrPackage receipt
+
+-- | Bind one verified link receipt to its deterministic
+-- executable/archive receipt: the executable file name plus a
+-- receipt line naming the selected flag, emission capability,
+-- executable and package file names, and home/boot counts from the
+-- shared registry. Total: every receipt answers; no spawn and no
+-- file reads.
+-- See Note [Unified driver target assembly].
+assembleDriverPackage :: LinkReceipt -> ExeReceipt
+assembleDriverPackage receipt = ExeReceipt
+  { erLink = receipt
+  , erExecutable = exeNameOf receipt
+  , erReceipt = renderExeReceiptLine backend exe package capability objectFormat home boot
+  }
+  where
+    backend :: UnifiedBackend
+    backend = laBackend (deArtifact (lrEmission receipt))
+    exe :: String
+    exe = exeNameOf receipt
+    package :: String
+    package = lrPackage receipt
+    capability :: String
+    capability = laCapability (deArtifact (lrEmission receipt))
+    objectFormat :: String
+    objectFormat = laObjectFormat (deArtifact (lrEmission receipt))
+    home :: [String]
+    home = lrHome receipt
+    boot :: [String]
+    boot = lrBoot receipt
+
+-- | Render one deterministic executable/archive receipt line from
+-- the shared registry only. Total.
+-- See Note [Unified driver target assembly].
+renderExeReceiptLine :: UnifiedBackend -> String -> String -> String -> String -> [String] -> [String] -> String
+renderExeReceiptLine backend exe package capability objectFormat home boot =
+  "exe: " ++ backendFlag backend
+    ++ " [" ++ capability ++ "]"
+    ++ " executable=" ++ exe
+    ++ " from=" ++ package
+    ++ " home=" ++ show (length home)
+    ++ " boot=" ++ show (length boot)
+    ++ " (" ++ objectFormat ++ ")"
+
+-- | Render one deterministic executable/archive receipt line: the
+-- receipt carried by the assembled package. Total.
+-- See Note [Unified driver target assembly].
+renderExeReceipt :: ExeReceipt -> String
+renderExeReceipt = erReceipt
+
+-- | Driver-owned offline self-check for the target assembly stage:
+-- structured diagnostics render GHC-style and tag each pipeline
+-- stage, the multi-target batch links every leg combination with
+-- fail-closed duplicate, empty, and malformed refusals, batch
+-- rendering names every package deterministically, and assembling
+-- preserves the verified link. Every row is pure and total; no
+-- surface starts, no process spawns, no file reads.
+-- See Note [Unified driver target assembly].
+driverAssembleSelfCheck :: [SelfCheckItem]
+driverAssembleSelfCheck =
+  [ SelfCheckItem "diag-renders-error"
+      (renderDriverDiag (DriverDiag "link" DiagError "link: module Main imports itself")
+        == "link: error: link: module Main imports itself")
+  , SelfCheckItem "diag-renders-warning"
+      (renderDriverDiag (DriverDiag "plan" DiagWarning "slow leg")
+        == "plan: warning: slow leg")
+  , SelfCheckItem "diag-link-wraps-success"
+      (linkWithDiag jvmJob sampleTwo [] sampleBoot == Right jvmLink)
+  , SelfCheckItem "diag-tags-mstg-stage"
+      (linkWithDiag jvmJob [] [] sampleBoot
+        == Left (DriverDiag "mstg" DiagError "mstg: no input modules"))
+  , SelfCheckItem "diag-tags-link-stage"
+      (linkWithDiag jvmJob [MstgInput "Prelude" ["f"]] [] sampleBoot
+        == Left (DriverDiag "link" DiagError "link: module Prelude shadows boot module Prelude"))
+  , SelfCheckItem "diag-tags-plan-stage"
+      (linkWithDiag nocodeJob sampleTwo [] sampleBoot == Left (DriverDiag "plan" DiagError nocodeRefusal))
+  , SelfCheckItem "target-batch-links-legs"
+      (verifyTargetBatch [jvmEntry, clrEntry] == Right [jvmLink, clrLink])
+  , SelfCheckItem "target-batch-renders"
+      (fmap renderTargetBatch (verifyTargetBatch [jvmEntry, clrEntry])
+        == Right "target: batch legs=2 packages=target-jvm-2m1b.jar,target-clr-2m1b.dll")
+  , SelfCheckItem "target-batch-single"
+      (verifyTargetBatch [jvmEntry] == Right [jvmLink])
+  , SelfCheckItem "target-batch-empty-refuses"
+      (verifyTargetBatch [] == Left "target: no target legs")
+  , SelfCheckItem "target-batch-duplicate-refuses"
+      (verifyTargetBatch [jvmEntry, jvmEntry] == Left "target: duplicate leg -fjvm")
+  , SelfCheckItem "target-batch-serve-refuses"
+      (verifyTargetBatch [serveEntry] == Left "mstg: plan serves lsp in-process; no compilation to verify")
+  , SelfCheckItem "target-batch-first-refusal-wins"
+      (verifyTargetBatch [serveEntry, jvmEntry] == Left "mstg: plan serves lsp in-process; no compilation to verify")
+  , SelfCheckItem "exe-assembles-jvm"
+      (assembleDriverPackage jvmLink == ExeReceipt jvmLink "exe-target-jvm-2m1b.jar" jvmExeReceipt)
+  , SelfCheckItem "exe-receipt-renders"
+      (renderExeReceipt (assembleDriverPackage jvmLink) == jvmExeReceipt)
+  , SelfCheckItem "exe-preserves-link"
+      (erLink (assembleDriverPackage jvmLink) == jvmLink)
+  , SelfCheckItem "exe-renders-clr"
+      (renderExeReceipt (assembleDriverPackage clrLink)
+        == "exe: -fclr [clr-assembly] executable=exe-target-clr-2m1b.dll from=target-clr-2m1b.dll home=2 boot=1 (CLR assembly (.dll))")
+  ]
+  where
+    sampleTwo :: [MstgInput]
+    sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+    sampleBoot :: [String]
+    sampleBoot = ["Prelude"]
+    jvmJob :: UnifiedDriverPlan
+    jvmJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs"])
+    clrJob :: UnifiedDriverPlan
+    clrJob = PlanCompileJob (CompilerJob BackendClr ["-fclr", "Foo.hs"])
+    serveJob :: UnifiedDriverPlan
+    serveJob = PlanServeDaemon DaemonLsp
+    jvmEntry :: TargetEntry
+    jvmEntry = TargetEntry jvmJob sampleTwo [] sampleBoot
+    clrEntry :: TargetEntry
+    clrEntry = TargetEntry clrJob sampleTwo [] sampleBoot
+    serveEntry :: TargetEntry
+    serveEntry = TargetEntry serveJob sampleTwo [] sampleBoot
+    jvmEmission :: DriverEmission
+    jvmEmission = DriverEmission jvmArtifact (renderLegArtifact jvmArtifact)
+    jvmArtifact :: LegArtifact
+    jvmArtifact = LegArtifact BackendJvm ["LibA", "Main"] 3 "JVM bytecode in .jar" "jvm-bytecode" 14
+    clrEmission :: DriverEmission
+    clrEmission = DriverEmission clrArtifact (renderLegArtifact clrArtifact)
+    clrArtifact :: LegArtifact
+    clrArtifact = LegArtifact BackendClr ["LibA", "Main"] 3 "CLR assembly (.dll)" "clr-assembly" 14
+    jvmReceipt :: String
+    jvmReceipt = "link: -fjvm [jvm-bytecode] package=target-jvm-2m1b.jar home=2 boot=1 (JVM bytecode in .jar)"
+    clrReceipt :: String
+    clrReceipt = "link: -fclr [clr-assembly] package=target-clr-2m1b.dll home=2 boot=1 (CLR assembly (.dll))"
+    jvmLink :: LinkReceipt
+    jvmLink = LinkReceipt jvmEmission ["LibA", "Main"] sampleBoot "target-jvm-2m1b.jar" jvmReceipt
+    clrLink :: LinkReceipt
+    clrLink = LinkReceipt clrEmission ["LibA", "Main"] sampleBoot "target-clr-2m1b.dll" clrReceipt
+    jvmExeReceipt :: String
+    jvmExeReceipt = "exe: -fjvm [jvm-bytecode] executable=exe-target-jvm-2m1b.jar from=target-jvm-2m1b.jar home=2 boot=1 (JVM bytecode in .jar)"
+    nocodeJob :: UnifiedDriverPlan
+    nocodeJob = PlanCompileJob (CompilerJob BackendJvm ["-fno-code", "-fjvm", "Foo.hs"])
+    nocodeRefusal :: String
+    nocodeRefusal = "conflicting options: -fno-code requests no code generation, but -fjvm selects the jvm emission leg; drop either flag"
