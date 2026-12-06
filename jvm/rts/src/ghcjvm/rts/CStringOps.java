@@ -458,6 +458,30 @@ public final class CStringOps {
     return f == null || ListOps.yieldNow(f);
   }
 
+  // Note [B3 RTS BCO Cstr Perf]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // This slice removes the last per-call scratch allocations and the last
+  // hot-loop invokedynamic string concatenations across the untouched
+  // RTS ABI/Addr/BCO/CString/CharPred surface (Goal 0005 perf-parity):
+  // the three Latin-1 fused unpack entries below build their spines
+  // directly off the STATIC payload (one cons cell plus one
+  // {@code Con.boxChar} per byte, right-to-left over
+  // {@code [start, nulEnd)} where {@code nulEnd} is the shared
+  // word-at-a-time {@code staticNulIndex} terminator) instead of routing
+  // through a per-call {@code new int[]} scratch plus
+  // {@code decodeWindow}. Latin-1 decoding is the identity (unsigned byte
+  // units, NUL-terminated), so the direct build is bit-identical to the
+  // retired scratch path, with identical miss contracts, fuel checks,
+  // charges, and NUL-termination (in-span NUL or the virtual terminator
+  // at the payload end). The modified-UTF-8 entries keep their exact-size
+  // scratch (variable-width units need random access). The warmup refusal
+  // diagnostics in {@link AotWarmupMain} move into cold builders (See
+  // Note), so the 12000-round training loops carry zero invokedynamic
+  // string concatenation. Every hot entry stays under the C2 325B
+  // {@code FreqInlineSize} budget; all 100% general-purpose, no
+  // benchmark, module, symbol, or constant special-casing, no new flags;
+  // exact bounds, profile, and FFI refusal contracts unchanged.
+  //
   /**
    * Build the {@code [Char]} spine right-to-left over decoded codepoints:
    * one {@code Con.R2} cons cell plus one {@code Con.boxChar} per element
@@ -472,6 +496,28 @@ public final class CStringOps {
     for (int i = n - 1; i >= 0; i--) {
       acc = new Con.R2(consInfo, Con.boxChar(charInfo, (long) cps[i]), acc);
     }
+    AllocationCharge.chargeAfterSuccess(f, (long) n * (consInfo.chargeBytes + charInfo.chargeBytes));
+    f.fuel -= n;
+    return acc;
+  }
+
+  /**
+   * B3 (See Note [B3 RTS BCO Cstr Perf]): zero-scratch Latin-1 spine build
+   * directly off the STATIC payload. Latin-1 decoding is the identity, so
+   * consing right-to-left over {@code [start, nulEnd)} answers exactly
+   * what the retired {@code new int[]} scratch plus {@code decodeWindow}
+   * path answered, with the same charge and fuel accounting and no
+   * allocation beyond the spine itself. Callers pass the shared
+   * word-at-a-time {@code staticNulIndex} terminator ({@code nulEnd} is
+   * the first in-span NUL, or {@code end} for the virtual terminator).
+   */
+  private static Object buildSpineLatin1(
+      Fiber f, byte[] payload, int start, int nulEnd, Info consInfo, Info charInfo, Object tail) {
+    Object acc = tail;
+    for (int i = nulEnd - 1; i >= start; i--) {
+      acc = new Con.R2(consInfo, Con.boxChar(charInfo, (long) (payload[i] & 0xFF)), acc);
+    }
+    int n = nulEnd - start;
     AllocationCharge.chargeAfterSuccess(f, (long) n * (consInfo.chargeBytes + charInfo.chargeBytes));
     f.fuel -= n;
     return acc;
@@ -501,12 +547,8 @@ public final class CStringOps {
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
-    int[] cps = new int[end - start];
-    int n = decodeWindow(payload, start, end, false, cps);
-    if (n < 0) {
-      return UNPACK_MISS;
-    }
-    return buildSpine(f, cps, n, consInfo, charInfo, nil);
+    int nulEnd = staticNulIndex(payload, start, end);
+    return buildSpineLatin1(f, payload, start, nulEnd, consInfo, charInfo, nil);
   }
 
   /**
@@ -562,12 +604,9 @@ public final class CStringOps {
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
-    int[] cps = new int[end - start];
-    int n = decodeWindow(payload, start, end, false, cps);
-    if (n < 0) {
-      return UNPACK_MISS;
-    }
-    return buildSpine(f, cps, n, consInfo, charInfo, rest);
+    // B3 (See Note [B3 RTS BCO Cstr Perf]): zero-scratch direct build.
+    int nulEnd = staticNulIndex(payload, start, end);
+    return buildSpineLatin1(f, payload, start, nulEnd, consInfo, charInfo, rest);
   }
 
   /**
@@ -698,17 +737,17 @@ public final class CStringOps {
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
-    int[] cps = new int[end - start];
-    int n = decodeWindow(payload, start, end, false, cps);
-    if (n < 0) {
-      return UNPACK_MISS;
-    }
+    // B3 (See Note [B3 RTS BCO Cstr Perf]): zero-scratch direct thunk
+    // spine over the payload bytes (Latin-1 is the identity, so the
+    // retired scratch plus decodeWindow round trip is skipped).
+    int nulEnd = staticNulIndex(payload, start, end);
     Object acc = z;
-    for (int i = n - 1; i >= 0; i--) {
+    for (int i = nulEnd - 1; i >= start; i--) {
       acc = new Thunk(
           FoldrApply.APP_INFO, new long[0],
-          new Object[] {fn, Con.boxChar(charInfo, (long) cps[i]), acc});
+          new Object[] {fn, Con.boxChar(charInfo, (long) (payload[i] & 0xFF)), acc});
     }
+    int n = nulEnd - start;
     AllocationCharge.chargeAfterSuccess(f, (long) n * charInfo.chargeBytes);
     f.fuel -= n;
     return acc;

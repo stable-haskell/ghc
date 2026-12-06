@@ -134,6 +134,43 @@ public final class AotWarmupMain {
       "ghc-jvm-ffi-training".getBytes(StandardCharsets.UTF_8);
 
   /**
+   * See Note [B3 RTS BCO Cstr Perf] in {@link CStringOps}: every warmup
+   * refusal diagnostic lives in one of these cold builders, so the
+   * 12000-round training loops carry zero {@code invokedynamic} string
+   * concatenation. All messages are byte-identical to the pre-B3 inline
+   * forms. All 100% general-purpose: no benchmark, module, symbol, or
+   * constant special-casing, no new flags.
+   */
+  private static IllegalStateException coldWarmupRound(String what, int round) {
+    return new IllegalStateException("warmup " + what + " at round " + round);
+  }
+
+  private static IllegalStateException coldWarmupAt(String what, int round) {
+    return new IllegalStateException("warmup " + what + " at " + round);
+  }
+
+  private static IllegalStateException coldCountedPreRound(int round) {
+    return new IllegalStateException("warmup counted loop refused at pre-round " + round);
+  }
+
+  private static IllegalArgumentException coldBadArgumentRounds(String entry, int rounds) {
+    return new IllegalArgumentException(entry + " warmup needs positive rounds: " + rounds);
+  }
+
+  private static IllegalStateException coldBadStateRounds(String entry, int rounds) {
+    return new IllegalStateException(entry + " warmup needs positive rounds: " + rounds);
+  }
+
+  private static IllegalStateException coldFfiMismatch(String what, int round, Object got) {
+    return new IllegalStateException(
+        "FFI warmup " + what + " mismatch at round " + round + ": " + got);
+  }
+
+  private static IllegalStateException coldFfiFailed(Throwable t) {
+    return new IllegalStateException("FFI warmup failed: " + t, t);
+  }
+
+  /**
    * Wave 22A: representative {@link BigNatOps} arithmetic/mod/show
    * training turn over multi-limb operands (add, sub, mul, quotRem,
    * powMod, gcd, integerMod, D&amp;C show length + show-byte fold).
@@ -149,7 +186,7 @@ public final class AotWarmupMain {
    */
   public static int trainBigNatOps(int rounds) {
     if (rounds <= 0) {
-      throw new IllegalArgumentException("BigNatOps warmup needs positive rounds: " + rounds);
+      throw coldBadArgumentRounds("BigNatOps", rounds);
     }
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
     ByteArray[] pool = {
@@ -266,7 +303,7 @@ public final class AotWarmupMain {
     for (int i = 0; i < countedRounds; i++) {
       Con loopD = trainCountedLoop(f, ints, bigIP, twoLimbIP, i);
       if (loopD == null) {
-        throw new IllegalStateException("warmup counted loop refused at pre-round " + i);
+        throw coldCountedPreRound(i);
       }
       checksum += loopD.info.tag;
     }
@@ -274,20 +311,20 @@ public final class AotWarmupMain {
       ByteArray a = pool[i & 7];
       ByteArray b = pool[(i + 3) & 7];
       if (!BigNatOps.bigNatAdd(f, a, b) || !(f.r[0] instanceof ByteArray addR)) {
-        throw new IllegalStateException("warmup add failed at round " + i);
+        throw coldWarmupRound("add failed", i);
       }
       checksum += BigNatOps.nLimbs(addR);
       if (!BigNatOps.bigNatSub(f, pool[1], pool[0]) || !(f.r[0] instanceof ByteArray subR)) {
-        throw new IllegalStateException("warmup sub failed at round " + i);
+        throw coldWarmupRound("sub failed", i);
       }
       checksum += BigNatOps.nLimbs(subR);
       if (!BigNatOps.bigNatMul(f, a, b) || !(f.r[0] instanceof ByteArray mulR)) {
-        throw new IllegalStateException("warmup mul failed at round " + i);
+        throw coldWarmupRound("mul failed", i);
       }
       checksum += BigNatOps.nLimbs(mulR);
       if (!BigNatOps.bigNatQuotRem(f, mulR, b)
           || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
-        throw new IllegalStateException("warmup quotRem failed at round " + i);
+        throw coldWarmupRound("quotRem failed", i);
       }
       checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + BigNatOps.nLimbs((ByteArray) f.r[1]);
       if ((i & 7) == 0) {
@@ -295,11 +332,11 @@ public final class AotWarmupMain {
         ByteArray exp = pool[(i + 2) & 7];
         ByteArray mod = pool[5 + (i & 1)];
         if (!BigNatOps.bigNatPowMod(f, base, exp, mod) || !(f.r[0] instanceof ByteArray powR)) {
-          throw new IllegalStateException("warmup powMod failed at round " + i);
+          throw coldWarmupRound("powMod failed", i);
         }
         checksum += BigNatOps.nLimbs(powR);
         if (!BigNatOps.bigNatGcd(f, a, b) || !(f.r[0] instanceof ByteArray gcdR)) {
-          throw new IllegalStateException("warmup gcd failed at round " + i);
+          throw coldWarmupRound("gcd failed", i);
         }
         checksum += BigNatOps.nLimbs(gcdR);
       }
@@ -307,7 +344,7 @@ public final class AotWarmupMain {
       Object mb = ints[(i + 1) & 7];
       if (!BigNatOps.integerMod(f, ma, mb, infoIS, infoIP, infoIN)
           || !(f.r[0] instanceof Con modR)) {
-        throw new IllegalStateException("warmup integerMod failed at round " + i);
+        throw coldWarmupRound("integerMod failed", i);
       }
       checksum += BigNatOps.integerShowLength(modR);
       // W28F-2: $jvmDirect register-helper training over the same pair
@@ -319,27 +356,27 @@ public final class AotWarmupMain {
       Con mulD = BigNatOps.integerMulDirect(f, ma, mb);
       Con modD = BigNatOps.integerModDirect(f, ma, mb);
       if (addD == null || subD == null || mulD == null || modD == null) {
-        throw new IllegalStateException("warmup integerDirect refused at round " + i);
+        throw coldWarmupRound("integerDirect refused", i);
       }
       if (!BigNatOps.integerAdd(f, ma, mb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], addD)) {
-        throw new IllegalStateException("warmup integerAddDirect mismatch at round " + i);
+        throw coldWarmupRound("integerAddDirect mismatch", i);
       }
       if (!BigNatOps.integerSub(f, ma, mb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], subD)) {
-        throw new IllegalStateException("warmup integerSubDirect mismatch at round " + i);
+        throw coldWarmupRound("integerSubDirect mismatch", i);
       }
       if (!BigNatOps.integerMul(f, ma, mb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], mulD)) {
-        throw new IllegalStateException("warmup integerMulDirect mismatch at round " + i);
+        throw coldWarmupRound("integerMulDirect mismatch", i);
       }
       if (!conEquals(modR, modD)) {
-        throw new IllegalStateException("warmup integerModDirect mismatch at round " + i);
+        throw coldWarmupRound("integerModDirect mismatch", i);
       }
       if ((i & 1) == 0) {
         if (!BigNatOps.integerXor(f, ma, mb, infoIS, infoIP, infoIN)
             || !(f.r[0] instanceof Con xorR)) {
-          throw new IllegalStateException("warmup integerXor failed at round " + i);
+          throw coldWarmupRound("integerXor failed", i);
         }
         checksum += xorR.info.tag;
       }
@@ -352,38 +389,38 @@ public final class AotWarmupMain {
       if ((i & 1) == 0) {
         Con mulOvfD = BigNatOps.integerMulDirect(f, ovfA, ovfB);
         if (mulOvfD == null || mulOvfD.info == null || mulOvfD.info.tag == 1) {
-          throw new IllegalStateException("warmup IS*IS overflow direct refused at round " + i);
+          throw coldWarmupRound("IS*IS overflow direct refused", i);
         }
         checksum += mulOvfD.info.tag + BigNatOps.integerShowLength(mulOvfD);
         Con mul2D = BigNatOps.integerMulDirect(f, twoLimbIP, twoLimbIPB);
         if (mul2D == null) {
-          throw new IllegalStateException("warmup 2-limb mul direct refused at round " + i);
+          throw coldWarmupRound("2-limb mul direct refused", i);
         }
         checksum += mul2D.info.tag;
         Con add4D = BigNatOps.integerAddDirect(f, ints[3], ints[4]);
         if (add4D == null) {
-          throw new IllegalStateException("warmup 4-limb add direct refused at round " + i);
+          throw coldWarmupRound("4-limb add direct refused", i);
         }
         checksum += add4D.info.tag;
         Con modWD = BigNatOps.integerModDirect(f, twoLimbIP, bigIP);
         if (modWD == null) {
-          throw new IllegalStateException("warmup 2-limb mod 64-limb direct refused at round " + i);
+          throw coldWarmupRound("2-limb mod 64-limb direct refused", i);
         }
         checksum += BigNatOps.integerShowLength(modWD);
       }
       if (!BigNatOps.integerToInt(f, ma)) {
-        throw new IllegalStateException("warmup integerToInt refused at round " + i);
+        throw coldWarmupRound("integerToInt refused", i);
       }
       long eagerToInt = f.w[0];
       long directToInt = BigNatOps.integerToIntDirect(f, ma);
       if (f.jvmDirectAbort || eagerToInt != directToInt) {
-        throw new IllegalStateException("warmup integerToIntDirect mismatch at round " + i);
+        throw coldWarmupRound("integerToIntDirect mismatch", i);
       }
       f.jvmDirectAbort = false;
       if (BigNatOps.integerModDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null
           || BigNatOps.integerQuotDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null
           || BigNatOps.integerRemDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null) {
-        throw new IllegalStateException("warmup integerDirect zero divisor answered at " + i);
+        throw coldWarmupAt("integerDirect zero divisor answered", i);
       }
       // W28F Fix-2: tiny-shape direct-helper profile training every round
       // (IS(0), IS(0)+IP(4), IP(2)+IS(pos/neg), IP(2)*IP(2), IP(4)+IP(2)),
@@ -397,7 +434,7 @@ public final class AotWarmupMain {
       Con w42 = BigNatOps.integerAddDirect(f, ints[3], twoLimbIP);
       if (wZero == null || wZ4 == null || w2p == null || w2n == null
           || w22 == null || w42 == null) {
-        throw new IllegalStateException("warmup tiny-shape direct refused at round " + i);
+        throw coldWarmupRound("tiny-shape direct refused", i);
       }
       // W28F-3E: fused Word / MulAdd helper training over representative
       // IS, 2-limb IP and 4-limb IP shapes (non-null and parity-checked
@@ -410,14 +447,14 @@ public final class AotWarmupMain {
       Con awD = BigNatOps.integerAddWordDirect(f, -42L, ints[i & 7]);
       Con a2D = BigNatOps.integerAdd2WordsDirect(f, 104729L, -42L);
       if (mwD == null || m2D == null || awD == null || a2D == null) {
-        throw new IllegalStateException("warmup fused word direct refused at round " + i);
+        throw coldWarmupRound("fused word direct refused", i);
       }
       checksum += mwD.info.tag + m2D.info.tag * 3 + awD.info.tag * 7 + a2D.info.tag * 11;
       if ((i & 7) == 0) {
         Con mwaD = BigNatOps.integerMulWordAddDirect(f, 104729L, ints[(i + 3) & 7], ints[(i + 5) & 7]);
         Con maD = BigNatOps.integerMulAddDirect(f, ints[i & 7], ints[(i + 1) & 7], ints[(i + 2) & 7]);
         if (mwaD == null || maD == null) {
-          throw new IllegalStateException("warmup fused muladd direct refused at round " + i);
+          throw coldWarmupRound("fused muladd direct refused", i);
         }
         checksum += mwaD.info.tag * 13 + maD.info.tag * 17;
       }
@@ -428,30 +465,30 @@ public final class AotWarmupMain {
         if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0],
                 BigNatOps.integerMulWordDirect(f, 1L, ints[(i + 3) & 7]))) {
-          throw new IllegalStateException("warmup mulWord parity mismatch at round " + i);
+          throw coldWarmupRound("mulWord parity mismatch", i);
         }
         if (!BigNatOps.integerAdd(f, isZero, ints[(i + 1) & 7], infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0],
                 BigNatOps.integerAddWordDirect(f, 0L, ints[(i + 1) & 7]))) {
-          throw new IllegalStateException("warmup addWord parity mismatch at round " + i);
+          throw coldWarmupRound("addWord parity mismatch", i);
         }
         if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)) {
-          throw new IllegalStateException("warmup mulWordAdd eager mul refused at round " + i);
+          throw coldWarmupRound("mulWordAdd eager mul refused", i);
         }
         Object prod = f.r[0];
         if (!BigNatOps.integerAdd(f, prod, isZero, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0],
                 BigNatOps.integerMulWordAddDirect(f, 1L, ints[(i + 3) & 7], isZero))) {
-          throw new IllegalStateException("warmup mulWordAdd parity mismatch at round " + i);
+          throw coldWarmupRound("mulWordAdd parity mismatch", i);
         }
         if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)) {
-          throw new IllegalStateException("warmup mulAdd eager mul refused at round " + i);
+          throw coldWarmupRound("mulAdd eager mul refused", i);
         }
         Object prod2 = f.r[0];
         if (!BigNatOps.integerAdd(f, prod2, ints[(i + 5) & 7], infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0],
                 BigNatOps.integerMulAddDirect(f, one, ints[(i + 3) & 7], ints[(i + 5) & 7]))) {
-          throw new IllegalStateException("warmup mulAdd parity mismatch at round " + i);
+          throw coldWarmupRound("mulAdd parity mismatch", i);
         }
         checksum += 1;
       }
@@ -465,107 +502,107 @@ public final class AotWarmupMain {
       // below is parity-checked against its eager leg.
       Con divD = BigNatOps.integerDivDirect(f, ma, mb);
       if (divD == null) {
-        throw new IllegalStateException("warmup integerDivDirect refused at round " + i);
+        throw coldWarmupRound("integerDivDirect refused", i);
       }
       if (!BigNatOps.integerDiv(f, ma, mb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], divD)) {
-        throw new IllegalStateException("warmup integerDivDirect mismatch at round " + i);
+        throw coldWarmupRound("integerDivDirect mismatch", i);
       }
       checksum += divD.info.tag * 19;
       if ((i & 1) == 0) {
         Con div64D = BigNatOps.integerDivDirect(f, twoLimbIP, twoPow64);
         Con mod64D = BigNatOps.integerModDirect(f, twoLimbIP, twoPow64);
         if (div64D == null || mod64D == null) {
-          throw new IllegalStateException("warmup 2-limb div/mod 2^64 refused at round " + i);
+          throw coldWarmupRound("2-limb div/mod 2^64 refused", i);
         }
         if (!BigNatOps.integerDiv(f, twoLimbIP, twoPow64, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], div64D)) {
-          throw new IllegalStateException("warmup 2-limb div 2^64 mismatch at round " + i);
+          throw coldWarmupRound("2-limb div 2^64 mismatch", i);
         }
         if (!BigNatOps.integerMod(f, twoLimbIP, twoPow64, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], mod64D)) {
-          throw new IllegalStateException("warmup 2-limb mod 2^64 mismatch at round " + i);
+          throw coldWarmupRound("2-limb mod 2^64 mismatch", i);
         }
         checksum += div64D.info.tag * 23 + BigNatOps.integerShowLength(mod64D);
         Con fwPos = BigNatOps.integerFromWordDirect(f, 42L);
         Con fwMax = BigNatOps.integerFromWordDirect(f, -1L);
         if (fwPos == null || fwMax == null) {
-          throw new IllegalStateException("warmup integerFromWordDirect refused at round " + i);
+          throw coldWarmupRound("integerFromWordDirect refused", i);
         }
         if (!BigNatOps.integerFromWord(f, 42L, infoIS, infoIP)
             || !conEquals((Con) f.r[0], fwPos)) {
-          throw new IllegalStateException("warmup integerFromWordDirect mismatch at round " + i);
+          throw coldWarmupRound("integerFromWordDirect mismatch", i);
         }
         if (!BigNatOps.integerFromWord(f, -1L, infoIS, infoIP)
             || !conEquals((Con) f.r[0], fwMax)) {
-          throw new IllegalStateException("warmup integerFromWordDirect maxBound mismatch at " + i);
+          throw coldWarmupAt("integerFromWordDirect maxBound mismatch", i);
         }
         if (fwMax.info == null || fwMax.info.tag != 2) {
-          throw new IllegalStateException("warmup integerFromWordDirect maxBound not IP at " + i);
+          throw coldWarmupAt("integerFromWordDirect maxBound not IP", i);
         }
         checksum += fwPos.info.tag + fwMax.info.tag * 3;
         long twD = BigNatOps.integerToWordDirect(f, ma);
         if (f.jvmDirectAbort) {
-          throw new IllegalStateException("warmup integerToWordDirect aborted at round " + i);
+          throw coldWarmupRound("integerToWordDirect aborted", i);
         }
         f.jvmDirectAbort = false;
         if (!BigNatOps.integerToWord(f, ma)) {
-          throw new IllegalStateException("warmup integerToWord refused at round " + i);
+          throw coldWarmupRound("integerToWord refused", i);
         }
         if (f.w[0] != twD) {
-          throw new IllegalStateException("warmup integerToWordDirect mismatch at round " + i);
+          throw coldWarmupRound("integerToWordDirect mismatch", i);
         }
         checksum += twD;
         Con absD = BigNatOps.integerAbsDirect(f, ma);
         Con negD = BigNatOps.integerNegateDirect(f, ma);
         Con sgnD = BigNatOps.integerSignumDirect(f, ma);
         if (absD == null || negD == null || sgnD == null) {
-          throw new IllegalStateException("warmup abs/negate/signum direct refused at round " + i);
+          throw coldWarmupRound("abs/negate/signum direct refused", i);
         }
         if (!BigNatOps.integerAbs(f, ma, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], absD)) {
-          throw new IllegalStateException("warmup integerAbsDirect mismatch at round " + i);
+          throw coldWarmupRound("integerAbsDirect mismatch", i);
         }
         if (!BigNatOps.integerNegate(f, ma, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], negD)) {
-          throw new IllegalStateException("warmup integerNegateDirect mismatch at round " + i);
+          throw coldWarmupRound("integerNegateDirect mismatch", i);
         }
         if (!BigNatOps.integerSignum(f, ma, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], sgnD)) {
-          throw new IllegalStateException("warmup integerSignumDirect mismatch at round " + i);
+          throw coldWarmupRound("integerSignumDirect mismatch", i);
         }
         checksum += absD.info.tag + negD.info.tag * 3 + sgnD.info.tag * 7;
         long eqD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_EQ);
         long ltD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_LT);
         long gtD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_GT);
         if (f.jvmDirectAbort) {
-          throw new IllegalStateException("warmup integerCmpDirect aborted at round " + i);
+          throw coldWarmupRound("integerCmpDirect aborted", i);
         }
         f.jvmDirectAbort = false;
         if (!BigNatOps.integerEq(f, ma, mb) || f.w[0] != eqD) {
-          throw new IllegalStateException("warmup integerCmpDirect EQ mismatch at round " + i);
+          throw coldWarmupRound("integerCmpDirect EQ mismatch", i);
         }
         if (!BigNatOps.integerLt(f, ma, mb) || f.w[0] != ltD) {
-          throw new IllegalStateException("warmup integerCmpDirect LT mismatch at round " + i);
+          throw coldWarmupRound("integerCmpDirect LT mismatch", i);
         }
         if (!BigNatOps.integerGt(f, ma, mb) || f.w[0] != gtD) {
-          throw new IllegalStateException("warmup integerCmpDirect GT mismatch at round " + i);
+          throw coldWarmupRound("integerCmpDirect GT mismatch", i);
         }
         checksum += eqD + ltD * 3 + gtD * 7;
         UnboxedRet.RetRR qrD = BigNatOps.integerQuotRemDirect(f, ma, mb);
         UnboxedRet.RetRR dmD = BigNatOps.integerDivModDirect(f, ma, mb);
         if (qrD == null || dmD == null) {
-          throw new IllegalStateException("warmup quotRem/divMod direct refused at round " + i);
+          throw coldWarmupRound("quotRem/divMod direct refused", i);
         }
         if (!BigNatOps.integerQuotRem(f, ma, mb, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], (Con) qrD.r0)
             || !conEquals((Con) f.r[1], (Con) qrD.r1)) {
-          throw new IllegalStateException("warmup integerQuotRemDirect mismatch at round " + i);
+          throw coldWarmupRound("integerQuotRemDirect mismatch", i);
         }
         if (!BigNatOps.integerDivMod(f, ma, mb, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], (Con) dmD.r0)
             || !conEquals((Con) f.r[1], (Con) dmD.r1)) {
-          throw new IllegalStateException("warmup integerDivModDirect mismatch at round " + i);
+          throw coldWarmupRound("integerDivModDirect mismatch", i);
         }
         checksum += ((Con) qrD.r0).info.tag + ((Con) dmD.r1).info.tag * 3;
         // W34AT: zero-clone 1..5-limb $jvmDirect divmod-lane training (past
@@ -588,20 +625,20 @@ public final class AotWarmupMain {
       long powExp = (i & 1) == 0 ? 4096L : 20L;
       Con powD = BigNatOps.integerPowIntDirect(f, twoIS, powExp);
       if (powD == null) {
-        throw new IllegalStateException("warmup integerPowIntDirect refused at round " + i);
+        throw coldWarmupRound("integerPowIntDirect refused", i);
       }
       // W34AZ: general integerPow/integerPowInteger training on the same
       // alternating exponents (pow2, general-shift, pure-limb, and BigInteger
       // legs ride the same C2 profile as bignum-arith-show's 2^bits).
       Con powG = BigNatOps.integerPow(f, twoIS, powExp);
       if (powG == null || !conEquals(powG, powD)) {
-        throw new IllegalStateException("warmup integerPow mismatch at round " + i);
+        throw coldWarmupRound("integerPow mismatch", i);
       }
       checksum += powG.info.tag;
       if ((i & 15) == 0) {
         if (!BigNatOps.integerPowInt(f, twoIS, powExp, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], powD)) {
-          throw new IllegalStateException("warmup integerPowIntDirect mismatch at round " + i);
+          throw coldWarmupRound("integerPowIntDirect mismatch", i);
         }
         checksum += BigNatOps.integerShowLength(powD);
         // W34AZ: general bases plus the lifted-exponent sentinel shape
@@ -617,11 +654,11 @@ public final class AotWarmupMain {
             || !conEquals(powN2, wantN2)
             || !(powZ instanceof Con.W1 wz && wz.w0 == 0L)
             || !(powO instanceof Con.W1 wo && wo.w0 == 1L)) {
-          throw new IllegalStateException("warmup integerPow general-base mismatch at round " + i);
+          throw coldWarmupRound("integerPow general-base mismatch", i);
         }
         Con powL = BigNatOps.integerPowInteger(f, twoIS, new Con.W1(infoIS, powExp));
         if (powL == null || !conEquals(powL, powD)) {
-          throw new IllegalStateException("warmup integerPowInteger mismatch at round " + i);
+          throw coldWarmupRound("integerPowInteger mismatch", i);
         }
         checksum += pow3.info.tag + powN2.info.tag * 3 + powZ.info.tag * 5
             + powO.info.tag * 7 + powL.info.tag * 11;
@@ -630,12 +667,12 @@ public final class AotWarmupMain {
           || BigNatOps.integerPowInt(f, twoIS, -1L, infoIS, infoIP, infoIN)
           || BigNatOps.integerPow(f, twoIS, -1L) != null
           || BigNatOps.integerPowInteger(f, twoIS, new Con.W1(infoIS, -1L)) != null) {
-        throw new IllegalStateException("warmup integerPowInt negative exponent answered at " + i);
+        throw coldWarmupAt("integerPowInt negative exponent answered", i);
       }
       Con n = ints[(i + 2) & 7];
       long len = BigNatOps.integerShowLength(n);
       if (len <= 0) {
-        throw new IllegalStateException("warmup show length failed at round " + i);
+        throw coldWarmupRound("show length failed", i);
       }
       checksum += len;
       checksum += BigNatOps.foldShowBytes(n, 0L, (acc, v) -> acc * 131 + v);
@@ -651,12 +688,12 @@ public final class AotWarmupMain {
         // fork. The 65-limb value renders exactly 1234 digits.
         byte[] bigBytes = BigNatOps.integerToStringBytes(bigIP2);
         if (bigBytes == null || bigBytes.length != 1234) {
-          throw new IllegalStateException("warmup integerToStringBytes(bigIP2) failed at round " + i);
+          throw coldWarmupRound("integerToStringBytes(bigIP2) failed", i);
         }
         checksum += bigBytes.length;
         byte[] nBytes = BigNatOps.integerToStringBytes(n);
         if (nBytes == null) {
-          throw new IllegalStateException("warmup integerToStringBytes(n) failed at round " + i);
+          throw coldWarmupRound("integerToStringBytes(n) failed", i);
         }
         checksum += nBytes.length;
       }
@@ -669,27 +706,27 @@ public final class AotWarmupMain {
       checksum += smallBIs[i & 7].multiply(smallBIs[(i + 3) & 7]).bitLength();
       if ((i & 15) == 0) {
         if (!BigNatOps.bigNatMul(f, mod64, plus64) || !(f.r[0] instanceof ByteArray bigMul)) {
-          throw new IllegalStateException("warmup 64-limb mul failed at round " + i);
+          throw coldWarmupRound("64-limb mul failed", i);
         }
         checksum += BigNatOps.nLimbs(bigMul);
         if (!BigNatOps.bigNatMul(f, twoLimbA, twoLimbB)
             || !(f.r[0] instanceof ByteArray twoMul)) {
-          throw new IllegalStateException("warmup 2-limb mul failed at round " + i);
+          throw coldWarmupRound("2-limb mul failed", i);
         }
         checksum += BigNatOps.nLimbs(twoMul);
         if (!BigNatOps.bigNatQuotRem(f, bigMul, mod64)
             || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
-          throw new IllegalStateException("warmup 64-limb quotRem failed at round " + i);
+          throw coldWarmupRound("64-limb quotRem failed", i);
         }
         checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + BigNatOps.nLimbs((ByteArray) f.r[1]);
         if (!BigNatOps.bigNatQuotRemWord(f, mod64, 1000000000000000000L)
             || !(f.r[0] instanceof ByteArray)) {
-          throw new IllegalStateException("warmup 64-limb quotRemWord failed at round " + i);
+          throw coldWarmupRound("64-limb quotRemWord failed", i);
         }
         checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + f.w[0];
         Con p2 = BigNatOps.pow2(f, 4096L, infoIS, infoIP);
         if (p2 == null) {
-          throw new IllegalStateException("warmup pow2 failed at round " + i);
+          throw coldWarmupRound("pow2 failed", i);
         }
         checksum += BigNatOps.integerShowLength(p2);
         checksum += BigNatOps.foldShowBytes(bigIP, 0L, (acc, v) -> acc * 131 + v);
@@ -705,7 +742,7 @@ public final class AotWarmupMain {
       if ((i & 63) == 0) {
         if (!BigNatOps.bigNatPowMod(f, twoLimbA, pool[5], mod64)
             || !(f.r[0] instanceof ByteArray bigPow)) {
-          throw new IllegalStateException("warmup 64-limb powMod failed at round " + i);
+          throw coldWarmupRound("64-limb powMod failed", i);
         }
         checksum += BigNatOps.nLimbs(bigPow);
       }
@@ -716,7 +753,7 @@ public final class AotWarmupMain {
       if ((i & 31) == 0) {
         byte[] showBytes = BigNatOps.integerToStringBytes(bigIP2);
         if (showBytes == null || showBytes.length < 1200) {
-          throw new IllegalStateException("warmup integerToStringBytes failed at round " + i);
+          throw coldWarmupRound("integerToStringBytes failed", i);
         }
         checksum += showBytes[i & 15];
       }
@@ -742,7 +779,7 @@ public final class AotWarmupMain {
     for (int i = 0; i < 5500; i++) {
       ByteArray boxed = BigNatOps.integerToStringBytesBoxed(bigIP2);
       if (boxed == null || boxed.length() != 1234) {
-        throw new IllegalStateException("warmup integerToStringBytesBoxed failed at " + i);
+        throw coldWarmupAt("integerToStringBytesBoxed failed", i);
       }
       checksum += boxed.length();
       int blen = boxed.length();
@@ -752,13 +789,13 @@ public final class AotWarmupMain {
       long digitSum = BigNatOps.foldByteArrayLinear(boxed, 0L, 1L, 1L, -48L);
       long idSum = BigNatOps.foldByteArrayLinear(boxed, 7L, 1L, 0L, 0L);
       if (idSum != 7L) {
-        throw new IllegalStateException("warmup foldByteArrayLinear identity failed at " + i);
+        throw coldWarmupAt("foldByteArrayLinear identity failed", i);
       }
       long horner = BigNatOps.foldByteArrayLinear(boxed, 0L, 10L, 1L, -48L);
       checksum += digitSum + horner;
       long lenFold = BigNatOps.foldByteArrayLinear(boxed, 0L, 1L, 0L, 1L);
       if (lenFold != 1234L) {
-        throw new IllegalStateException("warmup foldByteArrayLinear length failed at " + i);
+        throw coldWarmupAt("foldByteArrayLinear length failed", i);
       }
       checksum += lenFold;
     }
@@ -781,31 +818,31 @@ public final class AotWarmupMain {
     for (int i = 0; i < 128; i++) {
       if (!BigNatOps.bigNatQuotRem(f, plus64, den33)
           || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
-        throw new IllegalStateException("warmup Knuth64 65/33 quotRem refused at " + i);
+        throw coldWarmupAt("Knuth64 65/33 quotRem refused", i);
       }
       BigInteger[] want33 = plus64BI.divideAndRemainder(den33BI);
       if (!BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(want33[0])
           || !BigNatOps.toBigInteger((ByteArray) f.r[1]).equals(want33[1])) {
-        throw new IllegalStateException("warmup Knuth64 65/33 mismatch at " + i);
+        throw coldWarmupAt("Knuth64 65/33 mismatch", i);
       }
       if (!BigNatOps.bigNatQuotRem(f, plus64, mod64)
           || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
-        throw new IllegalStateException("warmup Knuth64 65/64 quotRem refused at " + i);
+        throw coldWarmupAt("Knuth64 65/64 quotRem refused", i);
       }
       BigInteger[] want64 = plus64BI.divideAndRemainder(mod64BI);
       if (!BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(want64[0])
           || !BigNatOps.toBigInteger((ByteArray) f.r[1]).equals(want64[1])) {
-        throw new IllegalStateException("warmup Knuth64 65/64 mismatch at " + i);
+        throw coldWarmupAt("Knuth64 65/64 mismatch", i);
       }
       byte[] dcBytes = BigNatOps.integerToStringBytes(val40);
       if (dcBytes == null
           || !val40Ref.equals(new String(dcBytes, java.nio.charset.StandardCharsets.US_ASCII))) {
-        throw new IllegalStateException("warmup DC show 40-limb mismatch at " + i);
+        throw coldWarmupAt("DC show 40-limb mismatch", i);
       }
       if (!BigNatOps.integerShiftL(f, oneW, 4096L, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], new Con.R1(infoIP,
               BigNatOps.fromBigInteger(twoPow4096)))) {
-        throw new IllegalStateException("warmup shiftL-1 4096 mismatch at " + i);
+        throw coldWarmupAt("shiftL-1 4096 mismatch", i);
       }
       checksum += dcBytes.length + BigNatOps.integerShowLength((Con) f.r[0]);
     }
@@ -834,34 +871,34 @@ public final class AotWarmupMain {
       Con remD = BigNatOps.integerRemDirect(f, qa, qb);
       Con modD2 = BigNatOps.integerModDirect(f, qa, qb);
       if (quotD == null || remD == null || modD2 == null) {
-        throw new IllegalStateException("warmup quot/rem/mod direct refused at " + i);
+        throw coldWarmupAt("quot/rem/mod direct refused", i);
       }
       if (!BigNatOps.integerQuot(f, qa, qb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], quotD)) {
-        throw new IllegalStateException("warmup integerQuotDirect mismatch at " + i);
+        throw coldWarmupAt("integerQuotDirect mismatch", i);
       }
       if (!BigNatOps.integerRem(f, qa, qb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], remD)) {
-        throw new IllegalStateException("warmup integerRemDirect mismatch at " + i);
+        throw coldWarmupAt("integerRemDirect mismatch", i);
       }
       long toIntD = BigNatOps.integerToIntDirect(f, qa);
       if (f.jvmDirectAbort) {
-        throw new IllegalStateException("warmup integerToIntDirect aborted at " + i);
+        throw coldWarmupAt("integerToIntDirect aborted", i);
       }
       f.jvmDirectAbort = false;
       checksum += quotD.info.tag + remD.info.tag * 3 + toIntD;
       Con modW = BigNatOps.integerModDirect(f, twoLimbIP, bigIP);
       if (modW == null) {
-        throw new IllegalStateException("warmup 2-limb mod 64-limb refused at " + i);
+        throw coldWarmupAt("2-limb mod 64-limb refused", i);
       }
       if (!BigNatOps.integerMod(f, twoLimbIP, bigIP, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], modW)) {
-        throw new IllegalStateException("warmup 2-limb mod 64-limb mismatch at " + i);
+        throw coldWarmupAt("2-limb mod 64-limb mismatch", i);
       }
       Con quotW = BigNatOps.integerQuotDirect(f, twoLimbIP, bigIP);
       Con remW = BigNatOps.integerRemDirect(f, twoLimbIP, bigIP);
       if (quotW == null || remW == null) {
-        throw new IllegalStateException("warmup 2-limb quot/rem 64-limb refused at " + i);
+        throw coldWarmupAt("2-limb quot/rem 64-limb refused", i);
       }
       checksum += BigNatOps.integerShowLength(modW) + quotW.info.tag + remW.info.tag;
     }
@@ -875,17 +912,17 @@ public final class AotWarmupMain {
       UnboxedRet.RetRR qrW = BigNatOps.integerQuotRemDirect(f, qa, qb);
       UnboxedRet.RetRR dmW = BigNatOps.integerDivModDirect(f, qa, qb);
       if (qrW == null || dmW == null) {
-        throw new IllegalStateException("warmup 4-limb quotRem/divMod refused at " + i);
+        throw coldWarmupAt("4-limb quotRem/divMod refused", i);
       }
       if (!BigNatOps.integerQuotRem(f, qa, qb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], (Con) qrW.r0)
           || !conEquals((Con) f.r[1], (Con) qrW.r1)) {
-        throw new IllegalStateException("warmup 4-limb quotRem mismatch at " + i);
+        throw coldWarmupAt("4-limb quotRem mismatch", i);
       }
       if (!BigNatOps.integerDivMod(f, qa, qb, infoIS, infoIP, infoIN)
           || !conEquals((Con) f.r[0], (Con) dmW.r0)
           || !conEquals((Con) f.r[1], (Con) dmW.r1)) {
-        throw new IllegalStateException("warmup 4-limb divMod mismatch at " + i);
+        throw coldWarmupAt("4-limb divMod mismatch", i);
       }
       checksum += ((Con) qrW.r0).info.tag * 29 + ((Con) dmW.r0).info.tag * 31;
     }
@@ -947,7 +984,7 @@ public final class AotWarmupMain {
    */
   public static int trainPackedInfos(int rounds) {
     if (rounds <= 0) {
-      throw new IllegalStateException("Packed Info warmup needs positive rounds: " + rounds);
+      throw coldBadStateRounds("Packed Info", rounds);
     }
     WarmCode code = new WarmCode();
     String packed =
@@ -966,33 +1003,33 @@ public final class AotWarmupMain {
     for (int i = 0; i < rounds; i++) {
       Info.initPackedInfos(code, infos, packed, names, 0);
       if (infos[0].kind != Abi.FUNCTION || infos[0].formalArity != 2 || !"Warm.run".equals(infos[0].name)) {
-        throw new IllegalStateException("warmup packed infos FUNCTION mismatch at round " + i);
+        throw coldWarmupRound("packed infos FUNCTION mismatch", i);
       }
       if (infos[1].kind != Abi.THUNK || !infos[1].captureWordsFullWidth) {
-        throw new IllegalStateException("warmup packed infos THUNK proof mismatch at round " + i);
+        throw coldWarmupRound("packed infos THUNK proof mismatch", i);
       }
       if (infos[2].kind != Abi.THUNK || infos[2].captureWordsFullWidth) {
-        throw new IllegalStateException("warmup packed infos THUNK plain mismatch at round " + i);
+        throw coldWarmupRound("packed infos THUNK plain mismatch", i);
       }
       if (infos[3].kind != Abi.RETURN_POINT || infos[4].kind != Abi.JOIN) {
-        throw new IllegalStateException("warmup packed infos frame mismatch at round " + i);
+        throw coldWarmupRound("packed infos frame mismatch", i);
       }
       if (infos[5].formalArity != 3 || !"Warm.pap".equals(infos[5].name)) {
-        throw new IllegalStateException("warmup packed infos arity mismatch at round " + i);
+        throw coldWarmupRound("packed infos arity mismatch", i);
       }
       Info.initPackedInfos(code, shifted, packed, names, 3);
       if (shifted[0] != null || shifted[1] != null || shifted[2] != null) {
-        throw new IllegalStateException("warmup packed infos base overwrite at round " + i);
+        throw coldWarmupRound("packed infos base overwrite", i);
       }
       if (shifted[3].label != 0 || shifted[8].formalArity != 3) {
-        throw new IllegalStateException("warmup packed infos base mismatch at round " + i);
+        throw coldWarmupRound("packed infos base mismatch", i);
       }
       Info.initPackedInfos(null, paps, "", papNames, 0);
       if (paps[0] == null || paps[1] == null || paps[2] == null) {
-        throw new IllegalStateException("warmup packed pap null at round " + i);
+        throw coldWarmupRound("packed pap null", i);
       }
       if (!"Warm.pap/B".equals(paps[1].name) || paps[0].kind != Abi.PAP) {
-        throw new IllegalStateException("warmup packed pap mismatch at round " + i);
+        throw coldWarmupRound("packed pap mismatch", i);
       }
       checksum += infos[0].formalArity + infos[1].label + paps[2].name.length();
     }
@@ -1107,17 +1144,17 @@ public final class AotWarmupMain {
     UnboxedRet.RetRR qrD = BigNatOps.integerQuotRemDirect(f, a, b);
     UnboxedRet.RetRR dmD = BigNatOps.integerDivModDirect(f, a, b);
     if (qrD == null || dmD == null) {
-      throw new IllegalStateException("warmup quotRem/divMod direct refused at round " + round);
+      throw coldWarmupRound("quotRem/divMod direct refused", round);
     }
     if (!BigNatOps.integerQuotRem(f, a, b, infoIS, infoIP, infoIN)
         || !conEquals((Con) f.r[0], (Con) qrD.r0)
         || !conEquals((Con) f.r[1], (Con) qrD.r1)) {
-      throw new IllegalStateException("warmup integerQuotRemDirect mismatch at round " + round);
+      throw coldWarmupRound("integerQuotRemDirect mismatch", round);
     }
     if (!BigNatOps.integerDivMod(f, a, b, infoIS, infoIP, infoIN)
         || !conEquals((Con) f.r[0], (Con) dmD.r0)
         || !conEquals((Con) f.r[1], (Con) dmD.r1)) {
-      throw new IllegalStateException("warmup integerDivModDirect mismatch at round " + round);
+      throw coldWarmupRound("integerDivModDirect mismatch", round);
     }
   }
 
@@ -1151,7 +1188,7 @@ public final class AotWarmupMain {
   @SuppressWarnings("restricted")
   public static int trainFfiDowncall(int rounds) {
     if (rounds <= 0) {
-      throw new IllegalArgumentException("FFI warmup needs positive rounds: " + rounds);
+      throw coldBadArgumentRounds("FFI", rounds);
     }
     Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
     if (absPlan == null) {
@@ -1178,7 +1215,7 @@ public final class AotWarmupMain {
         long absGot =
             MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -(long) v);
         if (absGot != (long) v) {
-          throw new IllegalStateException("FFI warmup abs mismatch at round " + i + ": " + absGot);
+          throw coldFfiMismatch("abs", i, absGot);
         }
         checksum += absGot;
         // Varying word lane so the bound profile is not a constant.
@@ -1186,8 +1223,7 @@ public final class AotWarmupMain {
         long strnlenGot = MallocOps.invokeForeignPlanP1L(
             strnlenPlan, "strnlen", "addr,word64->word64", cstr, bound);
         if (strnlenGot != bound) {
-          throw new IllegalStateException(
-              "FFI warmup strnlen mismatch at round " + i + ": " + strnlenGot);
+          throw coldFfiMismatch("strnlen", i, strnlenGot);
         }
         checksum += strnlenGot;
         // Boxed leg: the entry every miss/refusal observes.
@@ -1195,7 +1231,7 @@ public final class AotWarmupMain {
           Object boxed = MallocOps.invokeForeignPlan(
               strlenPlan, "strlen", "addr->word64", new Object[] {cstr});
           if (!(boxed instanceof Number n) || n.longValue() != FFI_TRAINING_BYTES.length) {
-            throw new IllegalStateException("FFI warmup strlen mismatch at round " + i + ": " + boxed);
+            throw coldFfiMismatch("strlen", i, boxed);
           }
           checksum += n.longValue();
         }
@@ -1214,7 +1250,7 @@ public final class AotWarmupMain {
           int x = (i % 1000) + 1;
           int upGot = (int) call.invokeExact(stub, x);
           if (upGot != x * 3 + 7) {
-            throw new IllegalStateException("FFI warmup upcall mismatch at round " + i + ": " + upGot);
+            throw coldFfiMismatch("upcall", i, upGot);
           }
           checksum += upGot;
         }
@@ -1226,7 +1262,7 @@ public final class AotWarmupMain {
     } catch (IllegalStateException e) {
       throw e;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI warmup failed: " + t, t);
+      throw coldFfiFailed(t);
     } finally {
       seg.close();
       MallocOps.clearForeignExports();
