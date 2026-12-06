@@ -636,6 +636,22 @@ produceEnvelopeNative docHash srcHash raw rawDoc = do
 -- ('ModuleRefTailJoin.refAdaptEntry') keeps the contradiction verdict
 -- for the same spellings: there the pair bridge already proved the
 -- shape, so disagreement contradicts the assembly inputs.
+-- Note [W163 STM spine preemption]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The generic case arm ('caseShape') is structural: it accepts any
+-- reentrant case body, including the transact-then-observe STM
+-- spines. The REF proof behind it ('ModuleRefCaseLower') declines
+-- primop scrutinees outside its narrow inline families, so a family
+-- whose outer scrutinee is such a primop ('entrySeqShape' over
+-- @newTVar#@, 'bypassShape' over @atomically#@) must be guarded
+-- ahead of the generic case arm in both collection lowers
+-- ('lowerOne' on the entry route, 'helperLowerOne' on the helper
+-- route). Otherwise the binding dies with "REF case scrutinee is not
+-- an application" instead of reaching its source-proven whole-spine
+-- lowering (seen on the @CatchStmEntry.$wentrySuccess@ family). The
+-- preemption is safe by family: the REF lane admits no primop
+-- scrutinee outside its inline families, so no binding the generic
+-- case arm can lower ever takes a preempting arm.
 collectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
 collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
@@ -817,6 +833,36 @@ collectionEnvelope docHash srcHash raw doc = do
           case lowerParkedInputMethods doc req parkedAlt of
             Right parkedMethods -> Right parkedMethods
             Left why -> Left (InvalidDocument ("collection parked input contradicts its source shape: " ++ why))
+        -- The transact-then-observe entry-seq spine lowers through its
+        -- source-proven whole-spine lowering ahead of the generic case
+        -- arm below: the generic case classifier accepts the spine
+        -- structurally (a case body) but the REF lane declines its
+        -- @newTVar#@ primop scrutinee, so without preemption the
+        -- binding dies with "REF case scrutinee is not an application"
+        -- instead of lowering (the @CatchStmEntry.$wentrySuccess@
+        -- family). Family plus order keeps both sides: the REF lane
+        -- admits no primop scrutinee outside its narrow inline
+        -- families, so no REF-lowered binding can take this arm.
+        -- See Note [W163 STM spine preemption].
+        (_, _, Nothing, _) | Just seqAlt <- lookupAlt ident, entrySeqShape doc ident ->
+          case lowerStmEntrySeqMethods doc req seqAlt of
+            Right seqMethods -> Right seqMethods
+            Left why -> Left (InvalidDocument ("collection STM entry-seq contradicts its source shape: " ++ why))
+        -- The no-newTVar retry-bypass entry lowers through its
+        -- source-proven whole-entry lowering ahead of the generic case
+        -- arm for the same reason as the entry-seq spine above: its
+        -- outer @atomically#@ primop scrutinee is outside the REF
+        -- lane, so without preemption it dies with "REF case
+        -- scrutinee is not an application" (the
+        -- @CatchStmEntry.$wentryRetryBypass@ family). The arm keeps its
+        -- library-lane lowering and join check unchanged.
+        -- See Note [W163 STM spine preemption].
+        (_, _, Nothing, _) | Just bypassAlt <- lookupAlt ident, bypassShape doc ident ->
+          case lowerStmEntrySeqBypassMethods doc req bypassAlt of
+            Right bypassMethods -> case checkStmEntrySeqBypassJoin doc req bypassAlt bypassMethods of
+              Right () -> Right bypassMethods
+              Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument . ((LM.prettyIdentity ident ++ ": ") ++)) Right (lowerRefCaseMethods doc req alt)
         -- The exact terminal raise# worker lowers through its
@@ -890,14 +936,6 @@ collectionEnvelope docHash srcHash raw doc = do
               Right () -> Right branchMethods
               Left why -> Left (InvalidDocument ("collection STM retry-bypass branch contradicts its source shape: " ++ why))
             Left why -> Left (InvalidDocument ("collection STM retry-bypass branch contradicts its source shape: " ++ why))
-        -- The no-newTVar retry-bypass entry lowers through its
-        -- source-proven whole-entry lowering, as on the library lane.
-        (_, _, Nothing, _) | Just bypassAlt <- lookupAlt ident, bypassShape doc ident ->
-          case lowerStmEntrySeqBypassMethods doc req bypassAlt of
-            Right bypassMethods -> case checkStmEntrySeqBypassJoin doc req bypassAlt bypassMethods of
-              Right () -> Right bypassMethods
-              Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
-            Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
         -- The int-forward wrapper lowers through its source-proven
         -- whole-wrapper lowering, as on the library lane.
         (_, _, Nothing, _) | Just forwardAlt <- lookupAlt ident, forwardShape doc ident ->
@@ -914,10 +952,6 @@ collectionEnvelope docHash srcHash raw doc = do
               Right () -> Right literalMethods
               Left why -> Left (InvalidDocument ("collection STM literal worker contradicts its source shape: " ++ why))
             Left why -> Left (InvalidDocument ("collection STM literal worker contradicts its source shape: " ++ why))
-        (_, _, Nothing, _) | Just seqAlt <- lookupAlt ident, entrySeqShape doc ident ->
-          case lowerStmEntrySeqMethods doc req seqAlt of
-            Right seqMethods -> Right seqMethods
-            Left why -> Left (InvalidDocument ("collection STM entry-seq contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
           case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right fwdMethods) -> Right fwdMethods
@@ -1144,6 +1178,34 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       case lowerParkedInputMethods doc req parkedAlt of
         Right parkedMethods -> Right parkedMethods
         Left why -> Left (InvalidDocument ("library parked input contradicts its source shape: " ++ why))
+  -- The transact-then-observe entry-seq spine lowers through its
+  -- source-proven whole-spine lowering ahead of the generic case arm
+  -- below: the generic case classifier accepts the spine structurally
+  -- (a case body) but the REF lane declines its @newTVar#@ primop
+  -- scrutinee, so without preemption the binding dies with "REF case
+  -- scrutinee is not an application" instead of lowering (the
+  -- @CatchStmEntry.$wentrySuccess@ family). Family plus order keeps
+  -- both sides: the REF lane admits no primop scrutinee outside its
+  -- narrow inline families, so no REF-lowered binding can take this
+  -- arm. See Note [W163 STM spine preemption].
+  | [seqAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, entrySeqShape doc ident] =
+      case lowerStmEntrySeqMethods doc req seqAlt of
+        Right seqMethods -> Right seqMethods
+        Left why -> Left (InvalidDocument ("library STM entry-seq contradicts its source shape: " ++ why))
+  -- The no-newTVar retry-bypass entry lowers through its source-proven
+  -- whole-entry lowering ahead of the generic case arm for the same
+  -- reason as the entry-seq spine above: its outer @atomically#@
+  -- primop scrutinee is outside the REF lane, so without preemption it
+  -- dies with "REF case scrutinee is not an application" (the
+  -- @CatchStmEntry.$wentryRetryBypass@ family). The arm keeps its
+  -- library-lane lowering and join check unchanged.
+  -- See Note [W163 STM spine preemption].
+  | [bypassAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, bypassShape doc ident] =
+      case lowerStmEntrySeqBypassMethods doc req bypassAlt of
+        Right bypassMethods -> case checkStmEntrySeqBypassJoin doc req bypassAlt bypassMethods of
+          Right () -> Right bypassMethods
+          Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
+        Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument . ((LM.prettyIdentity ident ++ ": ") ++)) Right (lowerRefCaseMethods doc req alt)
   | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] =
@@ -1209,16 +1271,6 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
           Right () -> Right branchMethods
           Left why -> Left (InvalidDocument ("library STM retry-bypass branch contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM retry-bypass branch contradicts its source shape: " ++ why))
-  -- The no-newTVar retry-bypass entry lowers through its
-  -- source-proven whole-entry lowering: the entry method plus the
-  -- force and terminal resume methods under the shared entry
-  -- binding.
-  | [bypassAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, bypassShape doc ident] =
-      case lowerStmEntrySeqBypassMethods doc req bypassAlt of
-        Right bypassMethods -> case checkStmEntrySeqBypassJoin doc req bypassAlt bypassMethods of
-          Right () -> Right bypassMethods
-          Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
-        Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
   -- The int-forward wrapper lowers through its source-proven
   -- whole-wrapper lowering: the entry method plus the single
   -- word-result resume method under the shared entry binding.
@@ -1236,10 +1288,6 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
           Right () -> Right literalMethods
           Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
-  | [seqAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, entrySeqShape doc ident] =
-      case lowerStmEntrySeqMethods doc req seqAlt of
-        Right seqMethods -> Right seqMethods
-        Left why -> Left (InvalidDocument ("library STM entry-seq contradicts its source shape: " ++ why))
   -- The STM Main families lower through the coordinator-derived
   -- attempt beside the REF attempts below, with the validated
   -- source-bound constructor tables ('ModuleStmMainTables.mkMainTables'
