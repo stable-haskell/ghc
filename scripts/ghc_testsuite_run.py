@@ -81,7 +81,7 @@ LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
 # (batch82 precedent). The config pin is unchanged; only the adapter
 # pin moves here (sandbox/response-file lane), the other three ride.
 HELPERS = {
-    'scripts/ghc_testsuite_compiler_adapter.py': 'b6581c050f9343cf0bb7c5184f74d386a04be4be0719edca48041ddea2bdaf56',
+    'scripts/ghc_testsuite_compiler_adapter.py': '575c03fa7367baadc7508024e1a9299f500a0386c35f932ff17630e66dddfdba',
     'scripts/ghc_testsuite_target_wrapper.py': '3351a424c3b5a2315acf5e3f26290ffe79d3efe839485d634fafe68958618cf3',
     'scripts/agent_env.py': '418a08836086a1900086d8a5bc62335aa51e0d36bee737139f9c3da7e7bd0d4c',
     'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',

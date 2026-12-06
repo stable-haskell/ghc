@@ -1150,7 +1150,13 @@ _WARNING_GROUPS = (
 # (live ``job-1189`` ``normal`` failure: the ``unsatisfiable``
 # missing-method row carries ``-Werror=missing-methods``, a genuine
 # ``--show-options`` spelling the pinned frontend diagnoses loudly
-# as ``[GHC-06201]``). ``-W<name>`` / ``-Wno-<name>`` ride verbatim
+# as ``[GHC-06201]``) and ``compat-unqualified-imports`` (a live
+# ``rename/should_compile`` ``normal`` row carries
+# ``-Wno-error=compat-unqualified-imports``; ``Flags.hs`` pins the
+# name under ``Opt_WarnCompatUnqualifiedImports`` and ``Session.hs``
+# ``depWarnSpec`` registers the ordinary ``FlagSpec`` spellings the
+# pinned frontend validates loudly, deprecated no-op included).
+# ``-W<name>`` / ``-Wno-<name>`` ride verbatim
 # in either polarity (``Session.hs`` generates both spellings
 # uniformly via ``setWarningFlag`` / ``unSetWarningFlag``), even
 # when only one polarity is live for a given name, and the
@@ -1173,7 +1179,8 @@ _WARNING_GROUPS = (
 # categories]); the ``-Werror=x-dangerous`` payload stays refused
 # under the same existing pin.
 _WARNING_NAMES = (
-    "all-missed-specialisations", "cpp-undef",
+    "all-missed-specialisations", "compat-unqualified-imports",
+    "cpp-undef",
     "defaulted-exception-context", "deprecated-flags",
     "deriving-typeable", "dodgy-exports", "dodgy-imports",
     "duplicate-exports", "gadt-mono-local-binds", "implicit-lift",
