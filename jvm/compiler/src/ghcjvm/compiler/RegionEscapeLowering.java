@@ -854,6 +854,17 @@ public final class RegionEscapeLowering {
    * {@code Bail} mid-walk skips the restore, which is exact: a bail
    * discards the whole {@code let} rewrite (the caller returns its input),
    * and every threaded set is a per-call temporary.
+   *
+   * <p>Job-1469 regression lesson: {@link #checkPosition} passed immutable
+   * {@code Set.of()} as the {@link #collectFormalUses} scratch scope. The
+   * first save-restore mutation threw {@code UnsupportedOperationException},
+   * which {@link #rewriteLet}'s fail-closed {@code catch (RuntimeException)}
+   * turned into a silent whole-group no-op, so no join ever scalarized
+   * ({@code scalarizedJoins == 0}) and no constructor folded downstream.
+   * Every top-level call site must pass a fresh mutable set; the
+   * {@code +} / {@code -} / regression triad in
+   * {@code tests/foundation/test_rca_job1469_region_escape_triad.py} pins
+   * the call sites (see the failing-first replay there).
    */
   private static List<String> scopeAdded(Set<String> scope, List<Binder> binders) {
     List<String> added = null;
@@ -1962,7 +1973,10 @@ public final class RegionEscapeLowering {
       List<App> jumps, List<Expr> roots, ResPos res) {
     String p = formal.id().key();
     FormalUses fu = new FormalUses();
-    collectFormalUses(ownBody, p, joinKey, pos, Set.of(), fu);
+    // See Note [B3 save-restore scope threading]: the scratch scope is
+    // mutated in place, so it must be a fresh mutable set (job-1469: an
+    // immutable Set.of() threw here and silently disabled scalarization).
+    collectFormalUses(ownBody, p, joinKey, pos, new LinkedHashSet<>(), fu);
     if (fu.bad) {
       return null;
     }
