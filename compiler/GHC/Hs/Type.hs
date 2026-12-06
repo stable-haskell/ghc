@@ -371,17 +371,21 @@ hsTyVarBndrFlag = tvb_flag
 -- By specialising to (GhcPass p) we know that XXTyVarBndr is DataConCantHappen
 -- so the equation is exhaustive: extension construction can't happen
 
--- | Set the attached flag
+-- | Set the attached flag.
+-- MicroHs keeps the original flag parameter on a record update, so
+-- rebuild HsTvb. Same meaning as @tvb { tvb_flag = fl }@.
 setHsTyVarBndrFlag :: flag -> HsTyVarBndr flag' (GhcPass pass)
   -> HsTyVarBndr flag (GhcPass pass)
-setHsTyVarBndrFlag fl tvb = tvb { tvb_flag = fl }
+setHsTyVarBndrFlag fl (HsTvb ext _ var kind) = HsTvb ext fl var kind
 
--- | Update the attached flag
+-- | Update the attached flag.
+-- MicroHs keeps the original flag parameter on a record update, so
+-- rebuild HsTvb. Same meaning as @tvb { tvb_flag = f (tvb_flag tvb) }@.
 updateHsTyVarBndrFlag
   :: (flag -> flag')
   -> HsTyVarBndr flag  (GhcPass pass)
   -> HsTyVarBndr flag' (GhcPass pass)
-updateHsTyVarBndrFlag f tvb = tvb { tvb_flag = f (tvb_flag tvb) }
+updateHsTyVarBndrFlag f (HsTvb ext fl var kind) = HsTvb ext (f fl) var kind
 
 -- | Get the variable of the type variable binder
 hsBndrVar :: HsTyVarBndr flag (GhcPass pass) -> HsBndrVar (GhcPass pass)
