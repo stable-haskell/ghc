@@ -1312,7 +1312,10 @@ instance OutputableBndrId p
 
 instance (OutputableBndrFlag flag p,
           OutputableBndrFlag flag (NoGhcTcPass p),
-          OutputableBndrId p)
+          OutputableBndrId p,
+          -- MicroHs drops the IsPass (NoGhcTcPass p) superclass, which
+          -- printing a NoGhcTc binder needs. GHC already has it from IsPass p.
+          IsPass (NoGhcTcPass p))
        => Outputable (HsOuterTyVarBndrs flag (GhcPass p)) where
     ppr (HsOuterImplicit{hso_ximplicit = imp_tvs}) =
       text "HsOuterImplicit:" <+> case ghcPass @p of
@@ -1320,10 +1323,7 @@ instance (OutputableBndrFlag flag p,
         GhcRn -> ppr imp_tvs
         GhcTc -> ppr imp_tvs
     ppr (HsOuterExplicit{hso_bndrs = exp_tvs}) =
-      text "HsOuterExplicit:" <+> case ghcPass @p of
-        GhcPs -> ppr (map hsTyVarBndrPayload exp_tvs)
-        GhcRn -> ppr (map hsTyVarBndrPayload exp_tvs)
-        GhcTc -> ppr (map hsTyVarBndrPayload exp_tvs)
+      text "HsOuterExplicit:" <+> ppr (map hsTyVarBndrPayload exp_tvs)
 
 instance OutputableBndrId p
        => Outputable (HsForAllTelescope (GhcPass p)) where
