@@ -44,6 +44,7 @@ repository tree keeps zero build artefacts.
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import os
 import re
@@ -318,7 +319,17 @@ class DriverFilesPresent(unittest.TestCase):
         self.assertEqual(findings, [], "lint findings: %r" % (findings,))
 
     def test_lowerer_edit_adds_no_lint_debt(self) -> None:
-        """The 8-line gate wiring adds no finding the HEAD tree lacks."""
+        """The gate wiring adds no finding the HEAD tree lacks.
+
+        unified-w155 intentionally removes exactly one HEAD finding:
+        the caller's single-file-unresolvable ``See Note [Emitted-Class
+        Verification Gate]`` (the note keeps its single home in
+        ``JvmEmitVerify.hs``; the w155 triad pins that removal). The
+        comparison therefore forbids every addition and allows only
+        that single removal, so it stays green both before the slice
+        commits (delta is exactly the intended removal) and after
+        (delta is empty).
+        """
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
             import lint_ghc_quality as lint
@@ -335,9 +346,18 @@ class DriverFilesPresent(unittest.TestCase):
             shape = lambda fs: sorted(
                 (f["rule"], f["name"]) for f in fs
                 if Path(f["path"]).name == "MstgToJvmClass.hs")
+            old_count, new_count = Counter(shape(old)), Counter(shape(new))
             self.assertEqual(
-                shape(new), shape(old),
+                dict(new_count - old_count), {},
                 "gate wiring must add no lint debt")
+            removed = old_count - new_count
+            self.assertLessEqual(
+                set(removed.elements()),
+                {("note-dangling", "Emitted-Class Verification Gate")},
+                "only the intended gate-See removal may disappear")
+            self.assertEqual(
+                sum(removed.values()), len(removed),
+                "the intended removal is exactly one finding")
 
 
 class DriverRegression(unittest.TestCase):

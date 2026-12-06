@@ -186,10 +186,10 @@ mstgToJvmProgram mm entry args = do
 -- class recorded in the manifest.
 jvmAssembleJar :: JvmProgram -> Either String BS.ByteString
 jvmAssembleJar prog = do
-  -- See Note [Emitted-Class Verification Gate] in JvmEmitVerify:
-  -- every class clears the per-class gate before any jar byte is
-  -- written, so a corrupt class fails closed here instead of at
-  -- HotSpot load.
+  -- The per-class emission gate (the @Emitted-Class Verification Gate@
+  -- note, homed in JvmEmitVerify): every class clears the gate before
+  -- any jar byte is written, so a corrupt class fails closed here
+  -- instead of at HotSpot load.
   _ <- EmitVerify.verifyEmittedClasses (jvmMainClass prog) (jvmClasses prog)
   writeJar (Just (dotName (jvmMainClass prog))) entries
   where

@@ -124,6 +124,52 @@ import MstgBridge (fromJstgDoc)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import qualified Data.Set as Set
 
+import Rv64BinaryEncode
+  ( Reg (..)
+  , regCode
+  , encAdd
+  , encSub
+  , encMul
+  , encDiv
+  , encDivu
+  , encRem
+  , encRemu
+  , encAnd
+  , encOr
+  , encXor
+  , encSll
+  , encSrl
+  , encSra
+  , encSlt
+  , encSltu
+  , encAddi
+  , encAndi
+  , encOri
+  , encXori
+  , encSlti
+  , encSltiu
+  , encSlli
+  , encSrli
+  , encSrai
+  , encLd
+  , encLbu
+  , encJalr
+  , encSd
+  , encSb
+  , encBeq
+  , encBne
+  , encBlt
+  , encBge
+  , encBltu
+  , encBgeu
+  , encLui
+  , encAuipc
+  , encJal
+  , encEcall
+  , li64
+  , encodeWord32LE
+  )
+
 -- Note [B3 Codegen Atoms Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- O(N log N) slice (@perf/native-codegen-atoms-b3@): the module-assembly
@@ -179,51 +225,6 @@ reachSetB3 edges = go Set.empty
     go seen (q : qs)
       | q `Set.member` seen = go seen qs
       | otherwise = go (Set.insert q seen) (Map.findWithDefault [] q edges ++ qs)
-import Rv64BinaryEncode
-  ( Reg (..)
-  , regCode
-  , encAdd
-  , encSub
-  , encMul
-  , encDiv
-  , encDivu
-  , encRem
-  , encRemu
-  , encAnd
-  , encOr
-  , encXor
-  , encSll
-  , encSrl
-  , encSra
-  , encSlt
-  , encSltu
-  , encAddi
-  , encAndi
-  , encOri
-  , encXori
-  , encSlti
-  , encSltiu
-  , encSlli
-  , encSrli
-  , encSrai
-  , encLd
-  , encLbu
-  , encJalr
-  , encSd
-  , encSb
-  , encBeq
-  , encBne
-  , encBlt
-  , encBge
-  , encBltu
-  , encBgeu
-  , encLui
-  , encAuipc
-  , encJal
-  , encEcall
-  , li64
-  , encodeWord32LE
-  )
 
 -- ------------------------------------------------------------ result
 

@@ -28,27 +28,6 @@ import qualified Data.ByteString as BS
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
 import qualified Data.Set as Set
-
--- Note [B3 Codegen Atoms Perf]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- O(N log N) slice (@perf/native-codegen-atoms-b3@): C-source
--- collection below deduplicated the merged source list with the
--- quadratic 'nub'. 'nubOrdB3' replaces it with one membership-set pass
--- (O(N log N)) preserving first-occurrence order, so include order and
--- the compile command line are byte-identical. Every other scan on
--- this path tests fixed flag/type spellings only.
--- See Note [B3 Codegen Atoms Perf].
-
--- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
--- 'Ord' elements, in O(N log N) via a membership set.
--- See Note [B3 Codegen Atoms Perf].
-nubOrdB3 :: Ord a => [a] -> [a]
-nubOrdB3 = go Set.empty
-  where
-    go _ [] = []
-    go seen (x : xs)
-      | x `Set.member` seen = go seen xs
-      | otherwise = x : go (Set.insert x seen) xs
 import Data.Maybe (isJust, isNothing)
 import Data.Word (Word32, Word8)
 import Foreign.C.String (CString, withCString)
@@ -82,6 +61,27 @@ import Text.Read (readMaybe)
 import Jstg.Json (JVal (..), parseJson)
 import JarWriter (ZipEntryRaw (..), crc32, decodeNameBytes, readZipEntriesRaw, writeJarRaw)
 import PureSourceToJar (hasPrivateRtsHeader)
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): C-source
+-- collection below deduplicated the merged source list with the
+-- quadratic 'nub'. 'nubOrdB3' replaces it with one membership-set pass
+-- (O(N log N)) preserving first-occurrence order, so include order and
+-- the compile command line are byte-identical. Every other scan on
+-- this path tests fixed flag/type spellings only.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
+-- 'Ord' elements, in O(N log N) via a membership set.
+-- See Note [B3 Codegen Atoms Perf].
+nubOrdB3 :: Ord a => [a] -> [a]
+nubOrdB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 foreign import ccall safe "ghcd_tcp_request"
   c_ghcd_tcp_request

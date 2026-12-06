@@ -1430,7 +1430,7 @@ compileJstgDocsWithBootCachePureBytes spec mCache labeledDocs = do
       _ -> case parseJstgDocsPure "pure jstg-to-jar: " labeledDocs of
         Left why -> return (Left why)
         -- See Note [B3 Codegen Atoms Perf]: short-circuit, no name list.
-      Right docs -> case any (\(modName, _) -> modName == "Main") docs of
+        Right docs -> case any (\(modName, _) -> modName == "Main") docs of
           False -> return (Left "pure jstg-to-jar: entry module Main is missing among the JSTG documents")
           True -> do
             envsResult <- stageJstgDocsToEnvelopesPure spec docs

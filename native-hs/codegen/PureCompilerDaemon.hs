@@ -81,27 +81,6 @@ import qualified Data.ByteString as BS
 import Data.Char (isDigit, isSpace, toLower)
 import Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Set as Set
-
--- Note [B3 Codegen Atoms Perf]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- O(N log N) slice (@perf/native-codegen-atoms-b3@): candidate
--- companion-jar enumeration below deduplicated with the quadratic
--- 'nub'. 'nubOrdB3' replaces it with one membership-set pass
--- (O(N log N)) preserving first-occurrence order, so the most
--- client-local candidate still wins. Every other scan on this path
--- tests fixed two-element flag spellings only.
--- See Note [B3 Codegen Atoms Perf].
-
--- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
--- 'Ord' elements, in O(N log N) via a membership set.
--- See Note [B3 Codegen Atoms Perf].
-nubOrdB3 :: Ord a => [a] -> [a]
-nubOrdB3 = go Set.empty
-  where
-    go _ [] = []
-    go seen (x : xs)
-      | x `Set.member` seen = go seen xs
-      | otherwise = x : go (Set.insert x seen) xs
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
@@ -130,6 +109,27 @@ import ExecutableJarAssembler
   , preloadBootCache
   )
 import JarWriter (decodeNameBytes, encodeUtf8)
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): candidate
+-- companion-jar enumeration below deduplicated with the quadratic
+-- 'nub'. 'nubOrdB3' replaces it with one membership-set pass
+-- (O(N log N)) preserving first-occurrence order, so the most
+-- client-local candidate still wins. Every other scan on this path
+-- tests fixed two-element flag spellings only.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
+-- 'Ord' elements, in O(N log N) via a membership set.
+-- See Note [B3 Codegen Atoms Perf].
+nubOrdB3 :: Ord a => [a] -> [a]
+nubOrdB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- ------------------------------------------------------------ C11 FFI bindings
 

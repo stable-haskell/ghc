@@ -26,6 +26,9 @@ import MultiArchCasStore (CasStats, CompiledMulti (..), compileWithCasMulti)
 import MultiArchTarget
 import PeCoffVerifier (verifyPeWithGot)
 import PeCoffWriter (PeArch (..), PeKind (..), emitPeWithGot)
+import Rv64ElfEmit (emitRv64Elf)
+import Rv64ElfVerifier (verifyRv64ElfPie)
+import X86_64ImageEmit (emitX86Elf, emitX86Pe)
 
 -- Note [B3 Codegen Atoms Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -41,9 +44,6 @@ import PeCoffWriter (PeArch (..), PeKind (..), emitPeWithGot)
 -- See Note [B3 Codegen Atoms Perf].
 isLoaderPrivateB3 :: String -> Bool
 isLoaderPrivateB3 e = e == ghcEntryGotSymbol || e == ghcColdTableSymbol
-import Rv64ElfEmit (emitRv64Elf)
-import Rv64ElfVerifier (verifyRv64ElfPie)
-import X86_64ImageEmit (emitX86Elf, emitX86Pe)
 
 -- | One compiled, emitted, and verified image.
 data TargetImage = TargetImage
