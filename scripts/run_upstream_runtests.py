@@ -1805,7 +1805,61 @@ def clamp_staged_mtimes(root):
     return clamped, errors
 
 
-def stage_writable_top(ghc_src, top):
+# Note [Staging when only the library suites are read-only]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The staging trigger used to look only at the testsuite top, but
+# the upstream driver creates per-test ``*.run`` directories (plus
+# make/compiler outputs) under EVERY ``--rootdir``: the default
+# selection is ``testsuite/tests`` plus each ``libraries/*/tests``
+# suite (see :func:`discover_default_rootdirs`).  With an explicit
+# writable ``--top`` (or ``$TOP``) beside a read-only ``--ghc-src``,
+# the top staged nothing while the default ``libraries/*/tests``
+# suites stayed in the store, so every such test framework-failed
+# with ``PermissionError`` on ``makedirs`` (Wave-1 cluster [179]:
+# ``libraries/array/tests``-shaped suites; ``perf/size``-shaped
+# makefile tests fail the same way through in-tree artifact
+# outputs).  The trigger therefore also covers the wanted rootdirs:
+# when any existing wanted rootdir under ``--ghc-src`` is
+# non-writable, the whole input set stages anyway -- the writable
+# top is copied too -- so every test output lands under one
+# writable, disposable, hermetic root while the store originals and
+# goldens are never mutated (copies gain owner-write via
+# :func:`_make_staged_tree_writable`; symlinks are never followed).
+# Out-of-tree ``--rootdir`` selections keep passing through
+# untouched (the caller's explicit responsibility, as before), and a
+# missing top still stages nothing: the driver fails closed on that
+# itself.
+def wanted_rootdirs_need_staging(ghc_src, wanted):
+    """True when any existing wanted rootdir under *ghc_src* is read-only.
+
+    Only entries resolving inside *ghc_src* count (see Note [Staging
+    when only the library suites are read-only]); missing entries,
+    files, out-of-tree selections, and an unreadable *ghc_src* never
+    trigger staging -- and never raise.
+    """
+    try:
+        src_real = Path(os.path.realpath(ghc_src))
+    except (OSError, ValueError):
+        return False
+    for entry in wanted or []:
+        try:
+            entry_real = Path(os.path.realpath(entry))
+        except (OSError, ValueError):
+            continue
+        try:
+            entry_real.relative_to(src_real)
+        except ValueError:
+            continue
+        try:
+            if entry_real.is_dir() and not os.access(
+                    str(entry_real), os.W_OK):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def stage_writable_top(ghc_src, top, wanted=None):
     """Stage a writable temp copy of a read-only testsuite top (or None).
 
     When the effective ``<ghc-src>/testsuite`` top is not writable
@@ -1824,11 +1878,20 @@ def stage_writable_top(ghc_src, top):
     only when the source directory exists (a testsuite-only checkout
     stages without them).  Returns ``None`` when the effective top is
     already writable or missing (a missing tree fails closed in the
-    driver itself).  The staged dir persists — it may hold redirected
-    outputs — and :func:`main` prints its path.
+    driver itself) -- unless *wanted* carries an existing
+    non-writable rootdir under ``--ghc-src`` (see Note [Staging when
+    only the library suites are read-only]), in which case the whole
+    input set stages anyway.  The staged dir persists — it may hold
+    redirected outputs — and :func:`main` prints its path.
     """
     src = Path(top) if top else Path(ghc_src) / "testsuite"
-    if not src.is_dir() or os.access(str(src), os.W_OK):
+    if not src.is_dir():
+        return None
+    # See Note [Staging when only the library suites are read-only]:
+    # a writable top alone must not skip staging while a wanted
+    # library suite stays read-only in the store.
+    if (os.access(str(src), os.W_OK)
+            and not wanted_rootdirs_need_staging(ghc_src, wanted)):
         return None
     dest_root = Path(tempfile.mkdtemp(prefix="jvm-ghc-runtests-top-"))
     dest = dest_root / "testsuite"
@@ -3880,12 +3943,15 @@ def main(argv=None) -> int:
     verify_testsuite_tree_matches_compiler(
         args.hc, args.ghc_src, args.target,
         allow_foreign=args.allow_foreign_testsuite, facts=facts)
-    staged = stage_writable_top(args.ghc_src, args.top)
     src_top = args.top or str(Path(args.ghc_src) / "testsuite")
+    wanted = (list(args.rootdir) if args.rootdir
+              else discover_default_rootdirs(args.ghc_src))
+    # See Note [Staging when only the library suites are read-only]:
+    # a writable top alone must not skip staging while a wanted
+    # library suite stays read-only in the store.
+    staged = stage_writable_top(args.ghc_src, args.top, wanted)
     if staged is not None:
         args.top = staged
-        wanted = (list(args.rootdir) if args.rootdir
-                  else discover_default_rootdirs(args.ghc_src))
         # Writable mirrors for the libraries suites (default rootdirs
         # outside testsuite/); then the stock-stable-ghc Cabal-prefix
         # rewrite over the staged expectations (strict no-op unless
@@ -3898,6 +3964,7 @@ def main(argv=None) -> int:
                   "Hadrian -> Cabal prefix" % (rewritten, replacements))
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
+        print("staged-top: %s -> %s" % (src_top, staged))
     elif args.target == STABLE_GHC_PATH_NORMALIZE_TARGET:
         _warn("stock-stable-ghc without a staged copy: the Cabal "
               "source-prefix normalisation is skipped (a writable tree "
