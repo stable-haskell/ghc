@@ -46,6 +46,7 @@ Negative (-)
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -115,7 +116,12 @@ class FinishedWriterFrameTriad(unittest.TestCase):
         self.assertEqual(
             proc.returncode, 0,
             "FinishedModuleReplayCheck failed:\n" + proc.stdout + proc.stderr)
-        self.assertIn("checks=303 failures=0", proc.stdout + proc.stderr)
+        # The check count only grows as legs are added (304 after the
+        # Pap.ofN leg); the 303 floor keeps every W166 leg required.
+        summary = re.search(r"checks=(\d+) failures=0",
+                            proc.stdout + proc.stderr)
+        self.assertIsNotNone(summary, "no 'checks=N failures=0' summary")
+        self.assertGreaterEqual(int(summary.group(1)), 303)
         for row in OVERLAP_REFUSALS + WIDE_LANES:
             with self.subTest(row=row):
                 self.assertIn("PASS " + row, proc.stdout)
