@@ -70,6 +70,7 @@ module GhcdDapEngine
   , DapResponse (..)
   , BpCond (..)
   , dispatch
+  , maxScopedFrame
     -- * DAP framing
   , encodeFrame
   , decodeFrame
@@ -576,6 +577,36 @@ lookupThread s tid = lookup tid (sessThreads s)
 
 updateThread :: Session -> ThreadId -> ModelFiber -> Session
 updateThread s tid f = setThreads s ((tid, f) : filter ((/= tid) . fst) (sessThreads s))
+
+-- Note [Slice 22 no-op steps and scope reference range]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two out-of-contract transitions used to succeed silently:
+--
+-- * A line step on a thread with an empty stack changes nothing, yet
+--   journalled a snapshot, so 'ReqStepBack' later "restored" an
+--   identical state and the epoch depth drifted. 'stepOutcome' now
+--   journals and updates only when the step actually moved
+--   (@stepped:true@); a no-op answers @stepped:false@ with the
+--   session byte-identical.
+-- * 'ReqScopes' encodes @tid * 1000 + frameId@ (Locals) and
+--   @+ 500@ (Registers) per Note [DAP variable references]. Frame
+--   ids above 'maxScopedFrame' (500) make the Locals reference alias
+--   another frame's Registers range or the next thread's id, so
+--   'resolveVariables' would answer the wrong data. Such frames now
+--   refuse fail-closed instead of publishing an ambiguous reference.
+
+-- | Deepest frame id 'ReqScopes' can address unambiguously.
+-- See Note [Slice 22 no-op steps and scope reference range].
+maxScopedFrame :: Int
+maxScopedFrame = 500
+
+-- | Commit one line-step result: journal and update only on a real
+-- move. See Note [Slice 22 no-op steps and scope reference range].
+stepOutcome :: Session -> ThreadId -> (ModelFiber, Bool) -> (Session, DapResponse)
+stepOutcome s tid (f', stepped)
+  | stepped = ( updateThread (pushJournal s) tid f'
+              , RespOk (JObj [("stepped", jbool True)]) )
+  | otherwise = (s, RespOk (JObj [("stepped", jbool False)]))
 
 pushJournal :: Session -> Session
 pushJournal s =
@@ -1513,6 +1544,10 @@ dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
   Just f
     | frameId < 1 || frameId > length (fiberFrames f) ->
         (s, RespError ("unknown frame " ++ show frameId))
+    | frameId > maxScopedFrame ->
+        (s, RespError ("frame " ++ show frameId
+                       ++ " exceeds variablesReference range (max "
+                       ++ show maxScopedFrame ++ ")"))
     | otherwise ->
         ( s
         , RespOk (JObj [ ("scopes"
@@ -1558,31 +1593,19 @@ dispatch s (ReqStepIn tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f ->
-        let s' = pushJournal s
-            (f', stepped) = stepIn f
-        in ( updateThread s' tid f'
-           , RespOk (JObj [("stepped", jbool stepped)]) )
+      Just f -> stepOutcome s tid (stepIn f)
 
 dispatch s (ReqNext tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f ->
-        let s' = pushJournal s
-            (f', stepped) = stepNext f
-        in ( updateThread s' tid f'
-           , RespOk (JObj [("stepped", jbool stepped)]) )
+      Just f -> stepOutcome s tid (stepNext f)
 
 dispatch s (ReqStepOut tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
-      Just f ->
-        let s' = pushJournal s
-            (f', stepped) = stepOut f
-        in ( updateThread s' tid f'
-           , RespOk (JObj [("stepped", jbool stepped)]) )
+      Just f -> stepOutcome s tid (stepOut f)
 
 dispatch s (ReqStepDemand tid)
   | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
