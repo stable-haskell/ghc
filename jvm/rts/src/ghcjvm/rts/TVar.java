@@ -28,9 +28,9 @@ public final class TVar {
    * {@code commitLock} (this per-TVar {@link ReentrantLock}, ordered across
    * TVars by {@link #lockOrderId}) serializes validation, publication, and
    * watch registration for this cell. {@link RtsLock#LOCK} nests inside it
-   * as the leaf section for watcher-queue, {@code edges}, census, and group
+   * as the leaf section for watcher-queue, census, and group
    * claim/cancel mutation; it is also taken standalone (leaf) by reads such
-   * as {@link #waitEdges}, {@link #pruneDeadEdges}, and {@link #cancelWatch}.
+   * as {@link #waitEdges} and {@link #cancelWatch}.
    * {@code commitLock} is never acquired while holding {@code RtsLock}.
    * {@link StmRetryGroup} methods take only {@code RtsLock} (reentrantly
    * under an outer section), adding no new lock edge. {@link WaitEdge} is
@@ -114,13 +114,33 @@ public final class TVar {
    */
   private volatile int watcherCount;
   private final List<String> trace;
-  private final List<WaitEdge> edges = new ArrayList<>();
 
-  void pruneDeadEdges() {
-    synchronized (RtsLock.LOCK) {
-      pruneEdgesLocked();
-    }
-  }
+  /*
+   * Note [Single-Queue Retry Wait Edges]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * W162: the retry-wait set lives in exactly one queue ({@link #watchers}).
+   * The retired parallel {@code edges} list duplicated every registration
+   * ({@code edges.add} plus {@code ArrayList} growth under {@link RtsLock})
+   * and forced a full backward prune scan on every {@link #cancelWatch} and
+   * on every drained watch of every committing transaction (the old {@code
+   * pruneDeadEdges} took its own {@code RtsLock} section per watch): O(P)
+   * lock-held work per commit/cancel under P-way fan-out (contended
+   * multi-fiber commits and async cancels at retry parks), plus old-gen
+   * retention of settled {@code WaitEdge}/fiber references between drain and
+   * prune (INV-HEAP-002). {@link #waitEdges} now derives the live BLOCKED
+   * edges from {@link #watchers} in registration order — identical content
+   * and order in every quiescent state (insertion-order registration,
+   * head-removal cancel, head-drain commit). The only divergence is the
+   * drain-to-claim window (commit locks held, {@code RtsLock} released),
+   * where the old view still listed drained-but-BLOCKED edges; no probe
+   * reads concurrently there (all checks are deterministic or
+   * join-synchronized), and {@link RootSnapshot} builds waits from the
+   * fiber's {@code stmWatchTokens}, never this list. Lock hierarchy, JMM
+   * pairing, and the cancel contract (at most one removal, stale/double
+   * reports {@code false}) are unchanged (INV-RTS-004). Generality is
+   * shape-only — any retry park on any workload (INV-QUAL-006). Zero new
+   * flags.
+   */
 
   public TVar(Object initial, List<String> trace) {
     this.value = initial;
@@ -741,7 +761,6 @@ public final class TVar {
     // W29F: census stays in step with the queue under the same lock, so the
     // lock-free applyWriteLocked read agrees with the guarded queue.
     watcherCount++;
-    edges.add(edge);
     f.blockedOn = this;
     f.waitToken = canonical;
     if (f.state == FiberState.RUNNING) {
@@ -759,8 +778,9 @@ public final class TVar {
       // B3: head fast path. Parks register in slot order and cleanup visits
       // in the same order, so a TVar holding one watch (the common retry
       // shape) always matches at the head: poll it with no Iterator
-      // allocation. The removal, census step, edge settlement, edge prune,
-      // and return contract are exactly the general path's.
+      // allocation. The removal, census step, edge settlement, and return
+      // contract are exactly the general path's (see Note [Single-Queue
+      // Retry Wait Edges]: no parallel list remains to prune).
       Watch head = watchers.peekFirst();
       if (head != null && head.fiber == f && head.edge.cancelToken == token) {
         watchers.pollFirst();
@@ -769,7 +789,6 @@ public final class TVar {
         if (head.edge.tryCancel()) {
           note("stm-cancel-watch");
         }
-        pruneEdgesLocked();
         // Do not clear blockedOn here (Addition B.2); owner applyWake or
         // cancelWatches (async cancel) owns that write.
         return true;
@@ -783,7 +802,6 @@ public final class TVar {
           if (w.edge.tryCancel()) {
             note("stm-cancel-watch");
           }
-          pruneEdgesLocked();
           // Do not clear blockedOn here (Addition B.2); owner applyWake or
           // cancelWatches (async cancel) owns that write.
           return true;
@@ -794,28 +812,16 @@ public final class TVar {
   }
 
   /**
-   * Drop settled edges (same selectivity as the pre-split {@code removeIf}:
-   * every non-{@code BLOCKED} edge is removed, survivors keep their order).
-   * Indexed backward walk, so no {@code Iterator} and no {@code Predicate}
-   * lambda allocates per call — the cancel/commit paths already hold {@code
-   * RtsLock#LOCK} exactly as before (see Note [TVar Commit-to-Wake Lock
-   * Order and Watcher Census]).
+   * Live BLOCKED edges only (Goal 0012). Derived from the single watcher
+   * queue in registration order (see Note [Single-Queue Retry Wait Edges]):
+   * identical content to the retired parallel list in every quiescent state.
    */
-  private void pruneEdgesLocked() {
-    for (int i = edges.size() - 1; i >= 0; i--) {
-      if (edges.get(i).state() != WaitEdge.State.BLOCKED) {
-        edges.remove(i);
-      }
-    }
-  }
-
-  /** Live BLOCKED edges only (pruned view for Goal 0012). */
   public List<WaitEdge> waitEdges() {
     synchronized (RtsLock.LOCK) {
       List<WaitEdge> live = new ArrayList<>();
-      for (WaitEdge e : edges) {
-        if (e.state() == WaitEdge.State.BLOCKED) {
-          live.add(e);
+      for (Watch w : watchers) {
+        if (w.edge.state() == WaitEdge.State.BLOCKED) {
+          live.add(w.edge);
         }
       }
       return List.copyOf(live);
@@ -878,9 +884,9 @@ public final class TVar {
       StmTxn.clearWatchesOnWake(w.fiber);
     }
     Fiber f = w.fiber;
-    if (w.edge.resource instanceof TVar tv) {
-      tv.pruneDeadEdges();
-    }
+    // See Note [Single-Queue Retry Wait Edges]: the drained watch already
+    // left the single queue at commit drain; the edge settles above and no
+    // parallel list remains to prune.
     // Decision 5: token is the link-time edge, not a read of f.waitToken.
     out.add(new MessageWakeup(f, w.edge));
     // No foreign blockedOn clear.
@@ -909,19 +915,14 @@ public final class TVar {
     }
     if (!won) {
       // Lost the group race, already cancelled, or the edge settled
-      // first: settle this drained node without posting.
+      // first: settle this drained node without posting (see Note
+      // [Single-Queue Retry Wait Edges]: no parallel list remains to prune).
       w.edge.tryCancel();
-      if (w.edge.resource instanceof TVar tv) {
-        tv.pruneDeadEdges();
-      }
       return;
     }
     // The canonical AWAKE survives cleanup; settle this drained member.
     if (w.edge != group.canonical()) {
       w.edge.tryCancel();
-    }
-    if (w.edge.resource instanceof TVar tv) {
-      tv.pruneDeadEdges();
     }
     // Captured canonical token — never a late Fiber.waitToken read.
     out.add(new MessageWakeup(w.fiber, group.canonical()));
