@@ -921,24 +921,26 @@ testHsWorkspace ctx = do
           check ctx (all ((== "h0") . holeId) found) "holes indexed per decl"
           check ctx (all (any ((== "x") . fst) . holeLocals) found) "real param in scope"
       -- Hole spans are source-order exact (See Note [Real-Haskell
-      -- workspace loading] for the sentinel index mapping).
+      -- workspace loading] for the sentinel index mapping). The lines
+      -- name the true fixture positions: @HsHoles.hs@ carries a
+      -- five-line header, so the holes sit on lines 8, 11, and 16.
       mu <- hsHoleInfoAt hsHolesPath holesText "useHole" 0
       case mu of
         Just (sp, inLet) -> do
           check ctx (not inLet) "top-level hole flag"
-          check ctx (sp == Span hsHolesPath 7 17 7 18) "useHole span exact"
+          check ctx (sp == Span hsHolesPath 8 17 8 18) "useHole span exact"
         Nothing -> check ctx False "useHole span found"
       mk <- hsHoleInfoAt hsHolesPath holesText "kHole" 0
       case mk of
         Just (sp, inLet) -> do
           check ctx (not inLet) "kHole flag"
-          check ctx (sp == Span hsHolesPath 10 11 10 12) "kHole span exact"
+          check ctx (sp == Span hsHolesPath 11 11 11 12) "kHole span exact"
         Nothing -> check ctx False "kHole span found"
       mw <- hsHoleInfoAt hsHolesPath holesText "whereHole" 0
       case mw of
         Just (sp, inLet) -> do
           check ctx inLet "where hole flagged"
-          check ctx (sp == Span hsHolesPath 15 9 15 10) "where hole span exact"
+          check ctx (sp == Span hsHolesPath 16 9 16 10) "where hole span exact"
         Nothing -> check ctx False "whereHole span found"
       -- fill_hole over the wire: accepted, rejected, and refused.
       fa <- fillHole store 0 "useHole" "h0" "(+ x 1)"
@@ -1013,7 +1015,8 @@ testHsWorkspace ctx = do
         Just _nonObject -> check ctx False "hs rpc audit"
         Nothing -> check ctx False "hs rpc audit"
       let editReq rid el rep = "{\"jsonrpc\":\"2.0\",\"id\":" ++ show (rid :: Int) ++ ",\"method\":\"ghcd.speculate_patch\",\"params\":{\"base_epoch\":0,\"edits\":[{\"file\":\"" ++ hsDemoPath ++ "\",\"start_line\":" ++ show (el :: Int) ++ ",\"end_line\":" ++ show (el :: Int) ++ ",\"replacement\":[\"" ++ rep ++ "\"]}]}}"
-      rSp <- call (editReq 105 6 "inc x = x + 9")
+      -- @HsDemo.hs@ carries a five-line header: @inc@ sits on line 9.
+      rSp <- call (editReq 105 9 "inc x = x + 9")
       case rSp >>= getResult of
         Just (JObject kvs) -> case lookup "verdicts" kvs of
           Just (JArray vs) -> do
@@ -1023,7 +1026,7 @@ testHsWorkspace ctx = do
           Nothing -> check ctx False "hs rpc verdicts"
         Just _nonObject -> check ctx False "hs rpc speculate"
         Nothing -> check ctx False "hs rpc speculate"
-      rBr <- call (editReq 106 6 "inc x = (x +")
+      rBr <- call (editReq 106 9 "inc x = (x +")
       case rBr >>= getResult of
         Just (JObject kvs) -> case lookup "verdicts" kvs of
           Just (JArray vs) -> do

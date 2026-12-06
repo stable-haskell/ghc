@@ -24,6 +24,7 @@ module GhcdMcpHs
   , hsSccGroups
   , diagnoseHsText
   , sentinelPrefix
+  , lowerDeclClauses
   ) where
 
 import Control.Exception (SomeException, try)
@@ -576,16 +577,29 @@ isVarWildPat p = case p of
   PBool _b -> False
   PCon _c _ps -> False
 
+-- Note [Empty-clause refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A value binding with zero clauses carries no right-hand side, so
+-- 'SurfaceSyntax.lowerClauses' answers @Left@ on it (and only on it:
+-- every non-empty clause list lowers). 'lowerDeclClauses' returns
+-- that refusal instead of a body, and 'mergeViews' lifts it into
+-- 'HsLoadError' with binder attribution, mirroring the resolver's
+-- @ResError@ lifting. Callers never observe a silent hole or a
+-- crash for a clause-free binding.
+--
 -- | Split leading lambdas into parameters (real names for single
 -- variable clauses, deterministic @matchArgN@ names from
--- 'lowerClauses' otherwise).
-lowerDeclClauses :: [([Pat], Surf.Expr)] -> ([String], Expr)
-lowerDeclClauses cls =
-  let (baseParams, surfBody) = case cls of
-        [(pats, body)] | all isVarWildPat pats -> (clauseParams pats, body)
-        _complex -> ([], lowerClauses cls)
-      (lamParams, coreBody) = splitLeadingLams (lowerSurfExpr surfBody)
-  in (baseParams ++ lamParams, coreBody)
+-- 'lowerClauses' otherwise). See Note [Empty-clause refusal].
+lowerDeclClauses :: [([Pat], Surf.Expr)] -> Either String ([String], Expr)
+lowerDeclClauses cls = case cls of
+  [(pats, body)] | all isVarWildPat pats ->
+    let (lamParams, coreBody) = splitLeadingLams (lowerSurfExpr body)
+    in Right (clauseParams pats ++ lamParams, coreBody)
+  _complex -> case lowerClauses cls of
+    Left err -> Left err
+    Right surfBody ->
+      let (lamParams, coreBody) = splitLeadingLams (lowerSurfExpr surfBody)
+      in Right (lamParams, coreBody)
   where
     splitLeadingLams e = case e of
       Lam v b -> let (vs, rest) = splitLeadingLams b in (v : vs, rest)
@@ -619,9 +633,11 @@ data HsWorkspace = HsWorkspace
   }
 
 -- | Merge one module's walk facts with its extracted declarations.
-mergeViews :: String -> String -> [String] -> [(String, Span)] -> [(String, Span)] -> [(String, Span, Bool)] -> Module -> [HsDeclView]
+-- A clause-free binding refuses with binder attribution instead of
+-- producing a body. See Note [Empty-clause refusal].
+mergeViews :: String -> String -> [String] -> [(String, Span)] -> [(String, Span)] -> [(String, Span, Bool)] -> Module -> Either HsLoadError [HsDeclView]
 mergeViews fname modName fileLines binders sigSpans holes modul =
-  [viewFor name clauses | (name, clauses) <- valGroups]
+  mapM (uncurry viewFor) valGroups
   where
     binderMap = Map.fromList binders
     sigMap = Map.fromList sigSpans
@@ -633,7 +649,7 @@ mergeViews fname modName fileLines binders sigSpans holes modul =
       let ls = drop (spanStartLine sp - 1) fileLines
           n = max 1 (spanEndLine sp - spanStartLine sp + 1)
       in unlines (take n ls)
-    viewFor name clauses =
+    viewFor name clauses = do
       let bspan = Map.findWithDefault (nullSpan fname) name binderMap
           sspan = Map.findWithDefault bspan name sigMap
           stext = sigTextOf sspan
@@ -644,13 +660,15 @@ mergeViews fname modName fileLines binders sigSpans holes modul =
             Just s -> s
             Nothing -> "?"
           skolems = [(sk, sigVarSpan stext sspan sk) | sk <- sigVars]
-          (params, body0) = lowerDeclClauses clauses
-          ownHoles = holesOf name
+      (params, body0) <- case lowerDeclClauses clauses of
+        Left err -> Left (HsLoadError fname (name ++ ": " ++ err))
+        Right ok -> Right ok
+      let ownHoles = holesOf name
           opaque = any (\(_hsp, inLet) -> inLet) ownHoles
           body = if opaque then Hole Nothing else restoreHoles body0
           callees = ordNubHs [n | (_q, n) <- concatMap (exprFreeVars . snd) clauses, n /= papHead]
-      in HsDeclView name modName fname sig sigVars skolems params body callees bspan
-           [hsp | (hsp, _inLet) <- ownHoles] opaque
+      Right (HsDeclView name modName fname sig sigVars skolems params body callees bspan
+        [hsp | (hsp, _inLet) <- ownHoles] opaque)
 
 -- Note [B3 GHCD LSP MCP Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -773,7 +791,7 @@ extractViews df fname src lmod = do
           Left err -> Left (HsLoadError fname err)
         (envs2, Nothing) ->
           Left (HsLoadError fname (intercalate "; " (map geMessage envs2)))
-  Right (mergeViews fname modName fileLines binders sigSpans holes modul)
+  mergeViews fname modName fileLines binders sigSpans holes modul
 
 -- | Strip directories and the file extension for module fallback names.
 takeBaseName :: String -> String
