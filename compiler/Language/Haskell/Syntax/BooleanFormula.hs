@@ -1,4 +1,5 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE QuantifiedConstraints #-}
 
@@ -40,23 +41,42 @@ mkAnd = maybe mkFalse (mkAnd' . nub . concat) . mapM fromAnd
   where
   -- See Note [Simplification of BooleanFormulas]
   fromAnd :: LBooleanFormula p -> Maybe [LBooleanFormula p]
+#if defined(__MHS__)
+  -- MicroHs cannot decompose the 'XRec p' type family application to
+  -- infer the result of 'unXRec @p', so pin it explicitly; same meaning.
+  fromAnd bf = case (unXRec @p bf :: BooleanFormula p) of
+#else
   fromAnd bf = case unXRec @p bf of
+#endif
     (And xs) -> Just xs
      -- assume that xs are already simplified
      -- otherwise we would need: fromAnd (And xs) = concat <$> traverse fromAnd xs
     (Or [])  -> Nothing
      -- in case of False we bail out, And [..,mkFalse,..] == mkFalse
     _        -> Just [bf]
+#if defined(__MHS__)
+  mkAnd' [x] = (unXRec @p x :: BooleanFormula p)
+#else
   mkAnd' [x] = unXRec @p x
+#endif
   mkAnd' xs = And xs
 
 mkOr :: forall p. (UnXRec p, Eq (LIdP p), Eq (LBooleanFormula p)) => [LBooleanFormula p] -> BooleanFormula p
 mkOr = maybe mkTrue (mkOr' . nub . concat) . mapM fromOr
   where
   -- See Note [Simplification of BooleanFormulas]
+#if defined(__MHS__)
+  -- As in fromAnd above: pin the 'unXRec @p' result for MicroHs.
+  fromOr bf = case (unXRec @p bf :: BooleanFormula p) of
+#else
   fromOr bf = case unXRec @p bf of
+#endif
     (Or xs)  -> Just xs
     (And []) -> Nothing
     _        -> Just [bf]
+#if defined(__MHS__)
+  mkOr' [x] = (unXRec @p x :: BooleanFormula p)
+#else
   mkOr' [x] = unXRec @p x
+#endif
   mkOr' xs = Or xs
