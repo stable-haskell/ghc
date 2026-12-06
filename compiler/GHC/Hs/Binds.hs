@@ -59,6 +59,7 @@ import GHC.Utils.Misc ((<||>))
 import Data.Function
 import Data.List (sortBy)
 import Data.Data (Data)
+import Unsafe.Coerce (unsafeCoerce)
 
 {-
 ************************************************************************
@@ -554,23 +555,29 @@ ppr_monobind (FunBind { fun_id = fun,
     $$  whenPprDebug (pprIfTc @idR $ wrapDoc)
         where
             ticksDoc :: SDoc
+            -- MicroHs does not reduce 'XFunBind' in a 'ghcPass' branch.
+            -- On GhcTc that extension is (HsWrapper, [CoreTickish]).
             ticksDoc = case ghcPass @idR of
                          GhcPs -> empty
                          GhcRn -> empty
-                         GhcTc | (_, ticks) <- ext ->
-                             if null ticks
+                         GhcTc ->
+                           let (_, ticks) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
+                           in if null ticks
                                 then empty
                                 else text "-- ticks = " <> ppr ticks
             wrapDoc :: SDoc
             wrapDoc = case ghcPass @idR of
                         GhcPs -> empty
                         GhcRn -> empty
-                        GhcTc | (wrap, _) <- ext -> ppr wrap
+                        GhcTc ->
+                          let (wrap, _) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
+                          in ppr wrap
 
 
 ppr_monobind (PatSynBind _ psb) = ppr psb
 ppr_monobind (XHsBindsLR b) = case ghcPass @idL of
-  GhcTc -> ppr_absbinds b
+  -- MicroHs does not reduce 'XXHsBindsLR' here. On GhcTc it is AbsBinds.
+  GhcTc -> ppr_absbinds (unsafeCoerce b :: AbsBinds)
     where
       ppr_absbinds (AbsBinds { abs_tvs = tyvars, abs_ev_vars = dictvars
                              , abs_exports = exports, abs_binds = val_binds
@@ -919,8 +926,11 @@ ppr_sig (CompleteMatchSig (_, src) cs mty)
         GhcRn -> ppr n
         GhcTc -> ppr n
 ppr_sig (XSig x) = case ghcPass @p of
-                      GhcRn | IdSig id <- x -> pprVarSig [id] (ppr (varType id))
-                      GhcTc | IdSig id <- x -> pprVarSig [id] (ppr (varType id))
+                      -- MicroHs does not reduce 'XXSig'. Both passes store an IdSig.
+                      GhcRn -> case unsafeCoerce x :: IdSig of
+                        IdSig id -> pprVarSig [id] (ppr (varType id))
+                      GhcTc -> case unsafeCoerce x :: IdSig of
+                        IdSig id -> pprVarSig [id] (ppr (varType id))
 
 hsSigDoc :: forall p. IsPass p => Sig (GhcPass p) -> SDoc
 hsSigDoc (TypeSig {})           = text "type signature"
