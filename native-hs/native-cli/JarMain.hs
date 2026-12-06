@@ -395,6 +395,9 @@ usage prog =
     ++ "  -stubdir DIR and -dumpdir DIR are validated (nonempty, no\n"
     ++ "  NUL/newline) and accepted; the JVM lane writes neither C stubs\n"
     ++ "  nor dump files. See Note [Unified native-CLI build paths].\n"
+    ++ "  -static, -dynamic, -fPIC, -fno-PIC and bare -i (empty the import\n"
+    ++ "  path) are forwarded to the frontend.\n"
+    ++ "  See Note [Unified native-CLI build mode].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -602,6 +605,9 @@ parseArgs argv = go argv emptyOpts
       | isWarningErrorPayload arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isOptcWarning arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      -- Bare @-i@ empties the import path like GHC (Note [Unified
+      -- native-CLI build mode]); it still rides in CLI order.
+      | arg == "-i" = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = []})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-this-unit-id=" `isPrefixOf` arg =
@@ -745,6 +751,8 @@ testsuiteForwardFlags =
   , "-no-hs-main"
   , "-no-link"
   , "-no-user-package-db"
+  -- See Note [Unified native-CLI build mode].
+  , "-static", "-dynamic", "-fPIC", "-fno-PIC"
   , "-rtsopts"
   , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
@@ -1468,6 +1476,22 @@ runJar opts job = do
 -- answer before parsing. @-package-db@ and @-hide-all-packages@
 -- stay refused: the frontend owns the package stack (see
 -- 'testsuiteForwardFlags'). No subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI build mode]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B7 admits the valueless link\/code-model spellings
+-- @-static@, @-dynamic@, @-fPIC@ and @-fno-PIC@ that cabal and
+-- Hadrian put on every line, plus bare @-i@. The first four are exact
+-- tokens forwarded verbatim in CLI order (the pinned frontend
+-- validates them like the oracle; the JVM lane has no native objects
+-- so they select nothing here). Bare @-i@ follows GHC: it empties
+-- the import path, so 'coIncludeDirs' resets while later @-i\<dir\>@
+-- tokens re-add roots. @-i-x@ and other dash-led payloads stay
+-- refused. The package stack flags (@-package-db@,
+-- @-hide-all-packages@, a foreign @-package-env@) deliberately stay
+-- refused: the CLI owns the stack via @-no-user-package-db
+-- -package-env -@. Probes keep precedence; no subprocess is spawned
+-- (INV-COMP-006).
 --
 -- Note [Unified native-CLI iface]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
