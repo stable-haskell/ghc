@@ -322,6 +322,19 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- @Float#@ arithmetic rounds once (in @f64@) instead of rounding to
 -- @f32@ after every operation.
 --
+-- Note [Float-word conversions in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unsigned @f64@-to-@i64@ truncations @double2Word#@ and
+-- @float2Word#@ (genuine @ghc-prim@ spellings, in the JVM lane sets
+-- beside the signed @double2Int#@\/@float2Int#@ twins) lower to the
+-- unsigned opcode @i64.trunc_f64_u@ ('I_I64TruncUF64', @0xB1@). The
+-- operand and result lanes match the signed twins ('f2i': one @f64@
+-- lane in, one @i64@ lane out), since @Word#@ rides the @i64@ lane
+-- exactly like @Int#@. Out-of-range inputs (NaN, negative, or at
+-- least @2^64@) trap, matching the WebAssembly semantics the
+-- 'WasmGcVerifier' and 'WasmGcSimOracle' both enforce; GHC leaves
+-- those inputs undefined, so trapping is the fail-closed choice.
+--
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
@@ -1054,6 +1067,8 @@ primSpec name = lookup name table
       , ("int2Double#", i2f (unary (++ [I_F64ConvertSI64])))
       , ("double2Int#", f2i (unary (++ [I_I64TruncSF64])))
       , ("word2Double#", i2f (unary (++ [I_F64ConvertUI64])))
+      -- See Note [Float-word conversions in WasmGC].
+      , ("double2Word#", f2i (unary (++ [I_I64TruncUF64])))
       , ("plusFloat#", f2 (binary (binF64 I_F64Add)))
       , ("minusFloat#", f2 (binary (binF64 I_F64Sub)))
       , ("timesFloat#", f2 (binary (binF64 I_F64Mul)))
@@ -1068,6 +1083,8 @@ primSpec name = lookup name table
       , ("int2Float#", i2f (unary (++ [I_F64ConvertSI64])))
       , ("float2Int#", f2i (unary (++ [I_I64TruncSF64])))
       , ("word2Float#", i2f (unary (++ [I_F64ConvertUI64])))
+      -- See Note [Float-word conversions in WasmGC].
+      , ("float2Word#", f2i (unary (++ [I_I64TruncUF64])))
       , ("float2Double#", f1 (unary id))
       , ("double2Float#", f1 (unary id))
       ]

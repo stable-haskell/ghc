@@ -376,6 +376,7 @@ pInstr bs o = do
     0xAC -> Right (I_I64ExtendI32S, o1)
     0xAD -> Right (I_I64ExtendI32U, o1)
     0xB0 -> Right (I_I64TruncSF64, o1)
+    0xB1 -> Right (I_I64TruncUF64, o1)
     0xB9 -> Right (I_F64ConvertSI64, o1)
     0xBA -> Right (I_F64ConvertUI64, o1)
     _ -> Left ("unsupported opcode: " ++ show b)

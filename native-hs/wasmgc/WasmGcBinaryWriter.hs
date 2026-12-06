@@ -210,6 +210,7 @@ checkConstBounds mod_ =
       I_F64ConvertSI64 -> Right ()
       I_F64ConvertUI64 -> Right ()
       I_I64TruncSF64 -> Right ()
+      I_I64TruncUF64 -> Right ()
       I_LocalGet _ -> Right ()
       I_LocalSet _ -> Right ()
       I_LocalTee _ -> Right ()
@@ -649,6 +650,7 @@ encInstrAppendB9 I_F64ConvertSI64 tail_ = 0xB9 : tail_
 encInstrAppendB9 I_F64ConvertUI64 tail_ = 0xBA : tail_
 encInstrAppendB9 I_F64Neg tail_ = 0x9A : tail_
 encInstrAppendB9 I_I64TruncSF64 tail_ = 0xB0 : tail_
+encInstrAppendB9 I_I64TruncUF64 tail_ = 0xB1 : tail_
 encInstrAppendB9 (I_RefNull h) tail_ = 0xD0 : (encHeapType h ++ tail_)
 encInstrAppendB9 (I_RefFunc f) tail_ = 0xD2 : (L.encodeU32 f ++ tail_)
 encInstrAppendB9 I_RefIsNull tail_ = 0xD1 : tail_
@@ -1058,6 +1060,7 @@ encInstr I_F64ConvertSI64 = [0xB9]
 encInstr I_F64ConvertUI64 = [0xBA]
 encInstr I_F64Neg = [0x9A]
 encInstr I_I64TruncSF64 = [0xB0]
+encInstr I_I64TruncUF64 = [0xB1]
 encInstr (I_RefNull h) = [0xD0] ++ encHeapType h
 encInstr (I_RefFunc f) = [0xD2] ++ L.encodeU32 f
 encInstr I_RefIsNull = [0xD1]
@@ -1328,6 +1331,7 @@ putInstrB3 I_F64ConvertSI64 = BB.word8 0xB9
 putInstrB3 I_F64ConvertUI64 = BB.word8 0xBA
 putInstrB3 I_F64Neg = BB.word8 0x9A
 putInstrB3 I_I64TruncSF64 = BB.word8 0xB0
+putInstrB3 I_I64TruncUF64 = BB.word8 0xB1
 putInstrB3 (I_RefNull h) = BB.word8 0xD0 <> putHeapTypeB3 h
 putInstrB3 (I_RefFunc f) = BB.word8 0xD2 <> L.putU32B3 f
 putInstrB3 I_RefIsNull = BB.word8 0xD1

@@ -494,6 +494,7 @@ pInstr bs o = do
     0xAC -> Right (I_I64ExtendI32S, o1)
     0xAD -> Right (I_I64ExtendI32U, o1)
     0xB0 -> Right (I_I64TruncSF64, o1)
+    0xB1 -> Right (I_I64TruncUF64, o1)
     0xB9 -> Right (I_F64ConvertSI64, o1)
     0xBA -> Right (I_F64ConvertUI64, o1)
     _ -> Left ("unsupported opcode: " ++ show b)
@@ -1516,6 +1517,7 @@ checkInstr cx _ st I_F64Ge = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64ConvertSI64 = alu10r cx st VT_I64 VT_F64
 checkInstr cx _ st I_F64ConvertUI64 = alu10r cx st VT_I64 VT_F64
 checkInstr cx _ st I_I64TruncSF64 = alu10r cx st VT_F64 VT_I64
+checkInstr cx _ st I_I64TruncUF64 = alu10r cx st VT_F64 VT_I64
 
 -- | @[t] -> [t]@.
 alu1 :: Ctx -> St -> ValType -> Either String St

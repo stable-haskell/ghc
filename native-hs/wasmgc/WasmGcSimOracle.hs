@@ -658,6 +658,7 @@ decodeOne bs op o = case op of
   0xAD -> Right (I_I64ExtendI32U, o)
   0x9A -> Right (I_F64Neg, o)
   0xB0 -> Right (I_I64TruncSF64, o)
+  0xB1 -> Right (I_I64TruncUF64, o)
   0xB9 -> Right (I_F64ConvertSI64, o)
   0xBA -> Right (I_F64ConvertUI64, o)
   0xD0 -> do
@@ -1595,6 +1596,14 @@ execOne st ins = case ins of
     if isNaN x || x < -9223372036854775808.0 || x >= 9223372036854775808.0
       then Left "invalid conversion to integer"
       else Right (pushV (VI64 (truncate x)) st1, FNext)
+  -- See Note [Float-word conversions in WasmGC] in 'MstgToWasmGc':
+  -- the unsigned lane traps on NaN, negatives, and magnitudes at or
+  -- above 2^64; the bit pattern wraps into 'VI64' modulo 2^64.
+  I_I64TruncUF64 -> do
+    (x, st1) <- popF64 st
+    if isNaN x || x < 0.0 || x >= 18446744073709551616.0
+      then Left "invalid conversion to integer"
+      else Right (pushV (VI64 (fromInteger (truncate x :: Integer))) st1, FNext)
   I_LocalGet x -> case IntMap.lookup (fromIntegral x) (iLocals st) of
     Just v -> Right (pushV v st, FNext)
     Nothing -> Left "uninitialized local"
