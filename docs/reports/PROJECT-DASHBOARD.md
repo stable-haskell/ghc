@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `f1d10cb90` - master - Generated 2026-12-06 16:55 UTC.
+HEAD `593c19749` - master - Generated 2026-12-06 17:06 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 201 commits; 7d: 995; 14d: 2190; 28d: 3032; 56d: 6558; Since 2026-08-20: 9,175 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 201 commits; 7d: 1000; 14d: 2195; 28d: 3037; 56d: 6563; Since 2026-08-20: 9,180 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,11 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `593c19749` 2026-12-07 02:00 [GEN] fix(compiler-region-escape): pass mutable scratch scope to collectFormalUses
+- `a83db8b82` 2026-12-07 02:03 [RTS] fix(test-rts-stm): resolve pre-fix revision from introducing commit post-commit
+- `94ab873bc` 2026-12-07 01:53 [RTS] fix(rts-w162): single-queue TVar retry wait edges
+- `c68372f3c` 2026-12-07 01:47 [GEN] feat(unified-w162-driver-mstg): verify multi-module .mstg per target leg in-process from driver/
+- `8f376952c` 2026-12-07 01:56 [PERF] chore(reports): refresh dashboards after Wave 155/160/161 harvests
 - `f1d10cb90` 2026-12-07 01:44 [GEN] feat(mb-w160): lower delay# through the cooperative unit-completion lane
 - `83deae65b` 2026-12-07 01:44 [CONSOLIDATION] feat(unified-w160-phase-b4-native-cli): plan JarMain through the shared unified-driver fold
 - `22f717cdb` 2026-12-07 01:45 [CONSOLIDATION] fix(compiler-opt-w160): fold-case fails closed on refused string arms
@@ -160,11 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `dd2c07ce4` 2026-12-07 00:23 [GEN] fix(ui-w158-chrome-composition-triads): green CompositionChartTest and empty stay-green pins
 - `634d067a0` 2026-12-07 00:12 [PIXEL] fix(pixel-w158-mvar-enter): enforce exact MVar enter window on staged reads
 - `e4a9ba682` 2026-12-07 00:17 [GEN] feat(unified-w157-phase-b2-dispatch): route unified driver through compilerJobOf with backend handoff
-- `29c6bfc70` 2026-12-07 00:07 [MULTIBACKEND] feat(mb-w156): close LLVM/CLR bit-manipulation and signed-narrowing parity gap
-- `6cfb8b3a4` 2026-12-07 00:03 [GEN] fix(plan-auto): admit derived $lifted workers in inert lanes
-- `d22d97f38` 2026-12-06 23:58 [PIXEL] fix(pixel-w149-envelope-resume): admit multi-save nested case resumes
-- `855fbff21` 2026-12-06 23:58 [PIXEL] fix(pixel-w148-ingest-triads): reconcile stale variant names and stay-green pins to canonical taxonomy
-- `531d4a935` 2026-12-06 23:57 [PERF] chore(reports): refresh dashboards after Wave 155-156 harvests
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation ghcd-daemon mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 11:43 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 11:54 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -115h55m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -115h25m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -115h25m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -115h25m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -105h25m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -105h55m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -115h25m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -115h25m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -116h06m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -115h36m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -115h36m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -115h36m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -105h36m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -106h06m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -115h36m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -115h36m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -109h55m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -109h55m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -122h55m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -110h06m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -110h06m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -123h06m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -122h55m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -123h06m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -115h25m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -105h25m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -105h25m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -115h36m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -105h36m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -105h36m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,11 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 
 ## Recent master Landings
 
+- `593c19749` 2026-12-07 02:00 [GEN] fix(compiler-region-escape): pass mutable scratch scope to collectFormalUses
+- `a83db8b82` 2026-12-07 02:03 [RTS] fix(test-rts-stm): resolve pre-fix revision from introducing commit post-commit
+- `94ab873bc` 2026-12-07 01:53 [RTS] fix(rts-w162): single-queue TVar retry wait edges
+- `c68372f3c` 2026-12-07 01:47 [GEN] feat(unified-w162-driver-mstg): verify multi-module .mstg per target leg in-process from driver/
+- `8f376952c` 2026-12-07 01:56 [PERF] chore(reports): refresh dashboards after Wave 155/160/161 harvests
 - `f1d10cb90` 2026-12-07 01:44 [GEN] feat(mb-w160): lower delay# through the cooperative unit-completion lane
 - `83deae65b` 2026-12-07 01:44 [CONSOLIDATION] feat(unified-w160-phase-b4-native-cli): plan JarMain through the shared unified-driver fold
 - `22f717cdb` 2026-12-07 01:45 [CONSOLIDATION] fix(compiler-opt-w160): fold-case fails closed on refused string arms
@@ -327,11 +332,6 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 - `dd2c07ce4` 2026-12-07 00:23 [GEN] fix(ui-w158-chrome-composition-triads): green CompositionChartTest and empty stay-green pins
 - `634d067a0` 2026-12-07 00:12 [PIXEL] fix(pixel-w158-mvar-enter): enforce exact MVar enter window on staged reads
 - `e4a9ba682` 2026-12-07 00:17 [GEN] feat(unified-w157-phase-b2-dispatch): route unified driver through compilerJobOf with backend handoff
-- `29c6bfc70` 2026-12-07 00:07 [MULTIBACKEND] feat(mb-w156): close LLVM/CLR bit-manipulation and signed-narrowing parity gap
-- `6cfb8b3a4` 2026-12-07 00:03 [GEN] fix(plan-auto): admit derived $lifted workers in inert lanes
-- `d22d97f38` 2026-12-06 23:58 [PIXEL] fix(pixel-w149-envelope-resume): admit multi-save nested case resumes
-- `855fbff21` 2026-12-06 23:58 [PIXEL] fix(pixel-w148-ingest-triads): reconcile stale variant names and stay-green pins to canonical taxonomy
-- `531d4a935` 2026-12-06 23:57 [PERF] chore(reports): refresh dashboards after Wave 155-156 harvests
 
 ## Remote Hosts
 
