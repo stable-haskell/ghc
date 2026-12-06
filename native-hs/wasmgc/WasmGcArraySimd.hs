@@ -460,6 +460,8 @@ arrayPrimopTable =
   , PrimopLowering "indexWord8Array#" 2 [ArrGetU 1] Guarded
   , PrimopLowering "copyByteArray#" 5 [ArrCopy 1 1] Guarded
   , PrimopLowering "sizeofByteArray#" 1 [ArrLen] Guarded
+  , PrimopLowering "sizeofMutableByteArray#" 1 [ArrLen] Guarded
+  , PrimopLowering "getSizeofMutableByteArray#" 1 [ArrLen] Guarded
   , PrimopLowering "newArray#" 2 [ArrNewDefault 0] Unguarded
   , PrimopLowering "readArray#" 2 [ArrGet 0] Guarded
   , PrimopLowering "writeArray#" 3 [ArrSet 0] Guarded

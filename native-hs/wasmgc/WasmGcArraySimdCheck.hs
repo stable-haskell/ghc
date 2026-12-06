@@ -302,13 +302,18 @@ main = do
         && isRight (checkArrayAccess Unguarded (ArrNewDefault 1))
     )
 
-  -- Positive: the primop lowering table.
+  -- Positive: the primop lowering table (mutable size queries lower
+  -- against the same guarded length as the frozen size query, See
+  -- Note [Mutable byte reads and sizes in WasmGC] in
+  -- 'MstgToWasmGc').
   step "positive/primop-table"
     ( isRight checkPrimopTable
-        && length arrayPrimopTable == 12
+        && length arrayPrimopTable == 14
         && fmap plArity (lookupPrimopLowering "copyByteArray#") == Right 5
         && fmap plArity (lookupPrimopLowering "newArray#") == Right 2
         && fmap plArity (lookupPrimopLowering "sizeofByteArray#") == Right 1
+        && fmap plArity (lookupPrimopLowering "sizeofMutableByteArray#") == Right 1
+        && fmap plArity (lookupPrimopLowering "getSizeofMutableByteArray#") == Right 1
         && fmap plArity (lookupPrimopLowering "readArray#") == Right 2
         && fmap plArity (lookupPrimopLowering "writeWord8Array#") == Right 3
         && isLeft (lookupPrimopLowering "nope#")

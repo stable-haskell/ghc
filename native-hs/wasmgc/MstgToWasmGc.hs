@@ -88,9 +88,15 @@
 --   @mutVarNew#@, @mutVarRead#@, @mutVarWrite#@ (leaves @i64@ 0), and
 --   the real GHC 9.14 @ByteArray#@\/@MutableByteArray#@ spellings
 --   (@newByteArray#@, @writeWord8Array#@, @indexWord8Array#@,
---   @copyByteArray#@, @compareByteArrays#@, @unsafeFreezeByteArray#@;
---   See Note [Heap byte arrays in WasmGC]), which erase @State#@ the
---   same way.
+--   @copyByteArray#@, @compareByteArrays#@, @unsafeFreezeByteArray#@,
+--   @readWord8Array#@, @sizeofByteArray#@, @sizeofMutableByteArray#@,
+--   @getSizeofMutableByteArray#@;
+--   See Note [Heap byte arrays in WasmGC],
+--   See Note [Mutable byte reads and sizes in WasmGC]), which erase
+--   @State#@ the same way. Real @ByteArray#@\/@MutableByteArray#@
+--   binders declare @"unlifted"@ and agree with the computed
+--   @$ByteArr@ sort there; a genuine @Addr#@ still refuses at every
+--   byte-array gate.
 -- * Thunks: a let-bound thunk whose body is closed, @i64@-sorted and
 --   not an intrinsic becomes a @thunk$\<ord\> () -> (i64)@ function with
 --   caller-side memoization through two module globals
@@ -259,6 +265,44 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- above MSTG. Boxed @Array#@\/@SmallArray#@ and multi-result carry
 -- primops stay refused (documented next gaps). 'WasmGcSimOracle'
 -- executes the loops ('progByteArrayCopyReal' in 'WasmGcPrograms').
+--
+-- Note [Mutable byte reads and sizes in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Real @.hs@ buffer code reads back what it wrote and asks how long
+-- the buffer is: @readWord8Array#@ (the mutable twin of
+-- @indexWord8Array#@), @sizeofByteArray#@ and
+-- @sizeofMutableByteArray#@ (frozen and mutable lengths), and
+-- @getSizeofMutableByteArray#@ (the mutable length through the
+-- state-paired @(# State#, Int# #)@ shape, whose @State#@ lane erases
+-- to zero width exactly like every other state primop row, so the
+-- site carries the single @int@ value lane). The JVM lane already
+-- lowers all four ('MstgToJvmClass' @byteRead@\/@byteArrLength@);
+-- WasmGC refusing them is a pure multibackend parity gap, closed
+-- here onto the existing @$ByteArr@ type with the existing
+-- instructions: the read is @array.get_u@ plus @i64.extend_i32_u@
+-- (unsigned, like @indexWord8Array#@; a signed interpretation would
+-- misread bytes above @127@), each size is @array.len@ plus
+-- @i64.extend_i32_u@. Arity counts stay value-only after
+-- 'stripVoidStateArgs' (@readWord8Array#@ 2, each size query 1),
+-- sorts are the single @int@ lane, and every row refuses with the
+-- stock messages on bad arity, non-heap operands, or literals.
+--
+-- Real @ByteArray#@\/@MutableByteArray#@ binders declare
+-- @"unlifted"@: 'StgToMstg.repJ' renders both types (@TYPE
+-- 'BoxedRep 'Unlifted@) as @"unlifted"@, which 'parseRep' reads as
+-- 'RExtern'. Let-bound and parameter binders take their computed
+-- sorts unchecked, so the real let shape needs no special handling;
+-- case binders are checked ('checkBinderRep' at the case-binder
+-- gates only), so it admits an @"unlifted"@ declaration wherever the
+-- computed sort is 'RByteArr' -- the exact precedent of 'sameRaw
+-- RExtern RSyncCell' for @"unlifted"@ cell binders (See Note
+-- [Sequential synchronisation cells in WasmGC]). The computed sort
+-- alone gates uses ('cmpRefArg' demands the @$ByteArr@ heap
+-- subtype), so a genuine @Addr#@ (computed 'RExtern') still refuses
+-- at every byte-array gate, and a @ref:ByteArr@ declaration over a
+-- computed non-array case scrutinee still refuses in the other
+-- direction. Byte arrays flowing in from outside the module stay
+-- outside this slice (documented next gap, like boxed @Array#@).
 --
 -- Note [Quotient guards]
 -- ~~~~~~~~~~~~~~~~~~~~~~
@@ -1051,6 +1095,11 @@ intrinsicArgCounts =
   , ("newByteArray#", 1), ("writeWord8Array#", 3)
   , ("indexWord8Array#", 2), ("copyByteArray#", 5)
   , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
+  -- See Note [Mutable byte reads and sizes in WasmGC]: value-only
+  -- counts after 'stripVoidStateArgs' like every other state primop
+  -- row; the state-paired size query carries the single @int@ lane.
+  , ("readWord8Array#", 2), ("sizeofByteArray#", 1)
+  , ("sizeofMutableByteArray#", 1), ("getSizeofMutableByteArray#", 1)
   -- See Note [Sequential integer-array atomics in WasmGC]: arities
   -- are counted after 'stripVoidStateArgs' like every other state
   -- primop row.
@@ -1816,6 +1865,11 @@ rawValueSorts te callee env expr = case expr of
           | name == "copyByteArray#" -> Right [RInt]
           | name == "compareByteArrays#" -> Right [RInt]
           | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
+          -- See Note [Mutable byte reads and sizes in WasmGC].
+          | name == "readWord8Array#" -> Right [RInt]
+          | name == "sizeofByteArray#" -> Right [RInt]
+          | name == "sizeofMutableByteArray#" -> Right [RInt]
+          | name == "getSizeofMutableByteArray#" -> Right [RInt]
           -- See Note [Sequential integer-array atomics in WasmGC].
           | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
               Right [RInt]
@@ -2706,6 +2760,12 @@ checkBinderRep binder raw = do
     -- sort alone gates uses, so an 'Addr#' still refuses at every
     -- cell gate.
     sameRaw RExtern RSyncCell = True
+    -- See Note [Mutable byte reads and sizes in WasmGC]: real
+    -- @ByteArray#@\/@MutableByteArray#@ binders declare @"unlifted"@,
+    -- so an @"unlifted"@ declaration agrees with a computed byte
+    -- array sort. The computed sort alone gates uses, so an 'Addr#'
+    -- still refuses at every byte-array gate.
+    sameRaw RExtern RByteArr = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -3923,6 +3983,32 @@ cmpIntrinsic ctx env name args tail = do
         arrCode <- cmpRefArg ctx env byteRef arr
         idxCode <- wrap <$> cmpIntArg ctx env idx
         return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Mutable byte reads and sizes in WasmGC]: the mutable
+    -- read is the frozen-index shape over the mutable array; each
+    -- size query is @array.len@ widened to @i64@. State erases above
+    -- (See Note [Heap byte arrays in WasmGC]), so the state-paired
+    -- size query takes only the array.
+    "readWord8Array#" -> case args of
+      [arr, idx] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofByteArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofMutableByteArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "getSizeofMutableByteArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "unsafeFreezeByteArray#" -> case args of
       [arr] -> do
@@ -7886,6 +7972,11 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "copyByteArray#" -> Right [VT_I64]
         | name == "compareByteArrays#" -> Right [VT_I64]
         | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
+        -- See Note [Mutable byte reads and sizes in WasmGC].
+        | name == "readWord8Array#" -> Right [VT_I64]
+        | name == "sizeofByteArray#" -> Right [VT_I64]
+        | name == "sizeofMutableByteArray#" -> Right [VT_I64]
+        | name == "getSizeofMutableByteArray#" -> Right [VT_I64]
         -- See Note [Sequential integer-array atomics in WasmGC].
         | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
             Right [VT_I64]
