@@ -1317,6 +1317,15 @@ byteArrayNew :: CallSite
 byteArrayNew =
   CallSite byteArrayRef "New" False [] (TClass byteArrayRef) [TInt32]
 
+-- | See Note [Pinned Byte Arrays] in "GhcClrRtsGen".
+byteArrayNewPinned :: CallSite
+byteArrayNewPinned =
+  CallSite byteArrayRef "NewPinned" False [] (TClass byteArrayRef) [TInt32]
+
+byteArrayIsPinned :: CallSite
+byteArrayIsPinned =
+  CallSite byteArrayRef "IsPinned" False [] TInt32 [TClass byteArrayRef]
+
 byteArrayGetLen :: CallSite
 byteArrayGetLen =
   CallSite byteArrayRef "GetLen" False [] TInt32 [TClass byteArrayRef]
@@ -4476,11 +4485,11 @@ statefulCode primop vals = case (primop, vals) of
     Right (PairIt, TObject, arr)
   ("newPinnedByteArray#", [(ty, code)]) -> do
     n <- coerceTo TInt32 (ty, code)
-    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
+    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNewPinned])
     Right (PairIt, TObject, arr)
   ("newAlignedPinnedByteArray#", [(ty, code), _]) -> do
     n <- coerceTo TInt32 (ty, code)
-    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
+    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNewPinned])
     Right (PairIt, TObject, arr)
   ("getSizeofMutableByteArray#", [(ty, code)]) -> do
     arr <- coerceTo (TClass byteArrayRef) (ty, code)
@@ -5469,6 +5478,8 @@ isPureArrayPrimop name = name `elem`
   [ "sizeofByteArray#", "indexIntArray#", "indexWordArray#"
   , "indexWord8Array#", "compareByteArrays#"
   , "byteArrayContents#", "mutableByteArrayContents#"
+  , "sizeofMutableByteArray#"
+  , "isByteArrayPinned#", "isMutableByteArrayPinned#"
   ] || isPureElemOp name
 
 -- | Lower a pure array primop application.
@@ -5486,10 +5497,11 @@ lowerPureArrayOp name args
     lowerPure :: String -> [(CilType, [CilInstr])]
       -> Either String (CilType, [CilInstr])
     lowerPure primop vals = case (primop, vals) of
-      ("sizeofByteArray#", [(ty, code)]) -> do
-        arr <- coerceTo (TClass byteArrayRef) (ty, code)
-        n <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
-        Right (TInt64, n)
+      ("sizeofByteArray#", [(ty, code)]) -> sizeOf ty code
+      ("sizeofMutableByteArray#", [(ty, code)]) -> sizeOf ty code
+      -- See Note [Pinned Byte Arrays] in "GhcClrRtsGen".
+      ("isByteArrayPinned#", [(ty, code)]) -> pinnedOf ty code
+      ("isMutableByteArrayPinned#", [(ty, code)]) -> pinnedOf ty code
       -- 'GetWord'/'GetByte' already leave the raw 'TInt64' lane on
       -- the stack, so no 'unbox.any' follows (see Note [Unboxed
       -- Element Lanes]): applying 'unbox.any' to a value-typed
@@ -5518,6 +5530,14 @@ lowerPureArrayOp name args
                     , not (isAddrElemOp lane) ->
         lowerElemRead lane a i
       _ -> Left ("primop arity mismatch: " ++ primop)
+    sizeOf ty code = do
+      arr <- coerceTo (TClass byteArrayRef) (ty, code)
+      n <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
+      Right (TInt64, n)
+    pinnedOf ty code = do
+      arr <- coerceTo (TClass byteArrayRef) (ty, code)
+      n <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayIsPinned])
+      Right (TInt64, n)
     -- | Read one lane without boxing (pure uses stay unboxed).
     unboxedWord :: CallSite -> CilType -> [CilInstr] -> CilType -> [CilInstr]
       -> Either String [CilInstr]

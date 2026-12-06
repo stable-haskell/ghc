@@ -658,6 +658,9 @@ byteArrayLen = FieldRefSite byteArrayRef "nbytes" TInt32
 byteArrayObuf :: FieldRefSite
 byteArrayObuf = FieldRefSite byteArrayRef "obuf" (TSzArray TObject)
 
+byteArrayPinned :: FieldRefSite
+byteArrayPinned = FieldRefSite byteArrayRef "pinned" TInt32
+
 byteArrayCtor :: CallSite
 byteArrayCtor = CallSite byteArrayRef ".ctor" True [] TVoid [TInt32]
 
@@ -698,6 +701,18 @@ mkStaticLocals name ret params locals body =
 -- @copyMutableByteArray#@ the copy moves bytes only; the lazy object
 -- lane of Addr#\/StablePtr# elements is not carried over.
 
+-- Note [Pinned Byte Arrays]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @isByteArrayPinned#@\/@isMutableByteArrayPinned#@ report whether the
+-- array was requested pinned (@newPinnedByteArray#@\/
+-- @newAlignedPinnedByteArray#@). Native GHC answers 1 for those and 0
+-- for @newByteArray#@ regardless of size (checked against the pinned
+-- @ghc -O2@), so the CLR keeps one explicit @pinned@ flag, set by
+-- 'NewPinned' and carried across 'Freeze' and the growing arm of
+-- 'Resize', which both allocate a fresh object. CoreCLR arrays are not
+-- physically pinned here; Addr# access goes through the (array, offset)
+-- pair of Note [Pointer Arithmetic on Interior Addresses].
+
 -- Note [Lazy object lane]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
 -- @obuf == null@ is the all-null object lane, by construction: 'New'
@@ -713,6 +728,7 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
   [ CilField "buf" (TSzArray TObject) False True False
   , CilField "nbytes" TInt32 False True False
   , CilField "obuf" (TSzArray TObject) False True False
+  , CilField "pinned" TInt32 False True False
   ]
   [ (mkMethod ".ctor" TVoid [("nbytes", TInt32)] False
       (baseCtorCall ++
@@ -724,6 +740,8 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
         -- differential oracle reads only stored fields, never
         -- implicit CLR zero-initialization).
         , ILdArg 0, ILdNull, IStFld byteArrayObuf
+        -- See Note [Pinned Byte Arrays]: unpinned until 'NewPinned'.
+        , ILdArg 0, ILdcI4 0, IStFld byteArrayPinned
         , ILdArg 0, ILdArg 1, IStFld byteArrayLen
         , ILdcI4 0, IStLoc 1
         , ILabel (Label "fill$loop")
@@ -740,6 +758,14 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       { metLocals = [CilLocal TObject False, CilLocal TInt32 False] }
   , mkMethod "New" (TClass byteArrayRef) [("nbytes", TInt32)] True
       [ ILdArg 0, INewObj byteArrayCtor, IRet ]
+  -- See Note [Pinned Byte Arrays].
+  , mkStaticLocals "NewPinned" (TClass byteArrayRef) [("nbytes", TInt32)]
+      [CilLocal (TClass byteArrayRef) False]
+      [ ILdArg 0, INewObj byteArrayCtor, IStLoc 0
+      , ILdLoc 0, ILdcI4 1, IStFld byteArrayPinned
+      , ILdLoc 0, IRet ]
+  , mkMethod "IsPinned" TInt32 [("arr", TClass byteArrayRef)] True
+      [ ILdArg 0, ILdFld byteArrayPinned, IRet ]
   , mkMethod "GetLen" TInt32 [("arr", TClass byteArrayRef)] True
       [ ILdArg 0, ILdFld byteArrayLen, IRet ]
   , mkMethod "GetWord" TInt64
@@ -830,6 +856,7 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ICall (CallSite byteArrayRef "New" False []
           (TClass byteArrayRef) [TInt32])
       , IStLoc 0
+      , ILdLoc 0, ILdArg 0, ILdFld byteArrayPinned, IStFld byteArrayPinned
       , ILdArg 0, ILdcI8 0, ILdLoc 0, ILdcI8 0
       , ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
       , ICall (CallSite byteArrayRef "Copy" False [] TVoid
@@ -874,6 +901,7 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILdArg 0, IRet
       , ILabel (Label "resize$grow")
       , ILdArg 1, INewObj byteArrayCtor, IStLoc 0
+      , ILdLoc 0, ILdArg 0, ILdFld byteArrayPinned, IStFld byteArrayPinned
       , ILdArg 0, ILdcI8 0, ILdLoc 0, ILdcI8 0
       , ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
       , ICall (CallSite byteArrayRef "Copy" False [] TVoid
