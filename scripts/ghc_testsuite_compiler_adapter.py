@@ -2332,6 +2332,32 @@ def compile_arguments(argv: list[str]) -> list[str]:
     return forwarded if opt_seen else ['-O0', *forwarded]
 
 
+def restore_no_link_make(argv: list[str], forwarded: list[str]) -> list[str]:
+    """Re-attach ``--make`` for the no-link whole-graph lane.
+
+    Note [Adapter entry-less make no-link lane]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    ``compile_arguments`` swallows ``--make`` (its forwarded shape is
+    pinned by several triads). That is right with ``-o`` (a real
+    link) but wrong without it: ``--make`` with no ``-o`` is GHC's
+    no-link compile (upstream ``multimod_compile`` / ``compile`` rows
+    such as ``T3286``, ``T25206``, ``pkg02``), whose module graph may
+    have no ``Main``. Arriving as a bare link-profile request it ran
+    the CLI's default automatic worker-selection route, which refuses
+    an entry-less set ("automatic worker selection needs an
+    executable entry module"; that refusal is pinned by
+    ``test_pixel_temurin_ambiguous_nonmain_triad`` and stays). The
+    CLI already owns the right lane: ``--make`` without ``-o`` selects
+    compile-only. So exactly that invocation gets the original
+    ``--make`` token back, in front of the other flags. ``-c`` already
+    selects compile-only, and ``-o`` keeps the link route, so neither
+    changes. The adapter never passes ``--auto``.
+    """
+    if '--make' in argv and '-c' not in forwarded and '-o' not in forwarded:
+        return ['--make', *forwarded]
+    return forwarded
+
+
 def compiler_environment(environ: Mapping[str, str],
                          target: InstalledTarget | NativeTarget) -> dict[str, str]:
     # Keep benign per-test variables, while reusing the maintained credential
@@ -2568,7 +2594,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                                    % (args[0],))
             sys.stdout.write(query(args[0], target))
             return 0
-        forwarded = compile_arguments(args)
+        forwarded = restore_no_link_make(args, compile_arguments(args))
         profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
         if not profile.is_file():
             raise AdapterError('compiler sandbox profile is unavailable')
