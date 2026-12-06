@@ -983,6 +983,64 @@ validNestedGoDoc = JObj
     ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
     ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
 
+-- Optimizer-minted inert worker fixtures (pixel w174 GhostRow wave): see
+-- Note [Compiler-derived inert worker rows] in 'NativePlanAuto'. The
+-- document binds only 'go' and 'ds' at top level.
+optimizerRow :: String -> JVal
+optimizerRow name = identity name Nothing
+
+optimizerInert :: String -> Bool
+optimizerInert name =
+  run expected liftedTopDoc (record [row goTop 7, row ghost 8])
+    [tuple goTop 7 OutsideNativeIR, tuple ghost 8 OutsideNativeIR]
+    == KeepOrdinary NoEligible
+  where ghost = optimizerRow name
+
+optimizerRefused :: String -> Bool
+optimizerRefused name =
+  run expected liftedTopDoc (record [row goTop 7, row ghost 8])
+    [tuple goTop 7 OutsideNativeIR, tuple ghost 8 OutsideNativeIR]
+    == RefuseAuto (BadRecord (GhostRow (worker ghost)))
+  where ghost = optimizerRow name
+
+optimizerChecks :: [(String,Bool)]
+optimizerChecks =
+  [("hot licm hoist scopes out", optimizerInert "go_hot_licm0")
+  ,("multi-digit hot licm scopes out", optimizerInert "go_hot_licm102")
+  ,("worker hot licm scopes out on a derived base", optimizerInert "$wgo_hot_licm57")
+  ,("constructor specialization let scopes out", optimizerInert "go$cslet")
+  ,("constructor specialization chained on worker scopes out", optimizerInert "$wgo$cslet")
+  ,("static argument clone scopes out", optimizerInert "go_sat")
+  ,("static argument clone lifted scopes out", optimizerInert "go_sat$lifted1")
+  ,("hofspec nested-free base keeps top-level anchor", optimizerInert "go$hofspec0")
+  ,("char builder sink family scopes out", optimizerInert "cbs_sink_83")
+  ,("char builder rev family scopes out", optimizerInert "cbs_rev_0")
+  ,("stream fold join loop scopes out", optimizerInert "sff_jloop")
+  ,("stream fold join loop numbered scopes out", optimizerInert "sff_jloop_3")
+  ,("forged hot licm base still ghost-refuses", optimizerRefused "evil_hot_licm0")
+  ,("padded hot licm suffix still ghost-refuses", optimizerRefused "go_hot_licm01")
+  ,("digitless hot licm still ghost-refuses", optimizerRefused "go_hot_licm")
+  ,("forged cs base still ghost-refuses", optimizerRefused "evil$cslet")
+  ,("empty cs reason still ghost-refuses", optimizerRefused "go$cs")
+  ,("non-letter cs reason still ghost-refuses", optimizerRefused "go$cs_x")
+  ,("forged sat owner still ghost-refuses", optimizerRefused "evil_sat")
+  ,("bare sat suffix still ghost-refuses", optimizerRefused "_sat")
+  ,("unlisted synthetic family still ghost-refuses", optimizerRefused "cbs_evil_1")
+  ,("synthetic family padded ordinal still ghost-refuses", optimizerRefused "cbs_sink_01")
+  ,("synthetic family without ordinal still ghost-refuses", optimizerRefused "cbs_sink")
+  ,("bare sff typo still ghost-refuses", optimizerRefused "sff_jloopx")
+  ,("selectable hot licm clone still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row (optimizerRow "go_hot_licm0") 8])
+        [tuple goTop 7 OutsideNativeIR
+        ,tuple (optimizerRow "go_hot_licm0") 8 (UniqueAdmitted (plan (optimizerRow "go_hot_licm0") 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker (optimizerRow "go_hot_licm0")))))
+  ,("selectable synthetic family still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row (optimizerRow "sff_jloop") 8])
+        [tuple goTop 7 OutsideNativeIR
+        ,tuple (optimizerRow "sff_jloop") 8 (UniqueAdmitted (plan (optimizerRow "sff_jloop") 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker (optimizerRow "sff_jloop")))))
+  ]
+
 liftedChecks :: [(String,Bool)]
 liftedChecks =
   [("lifted top-level base scopes out instead of ghost-refusing",
@@ -1277,7 +1335,7 @@ main = do
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
-      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks
+      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks ++ optimizerChecks
       ++ workerSpecChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path

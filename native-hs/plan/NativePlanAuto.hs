@@ -721,6 +721,83 @@ specCloneAnchor name = case splits of
       | i <- [0 .. length name - tagLen]
       , take tagLen (drop i name) `elem` tags]
 
+-- Note [Compiler-derived inert worker rows]
+-- Beyond the GHC worker shapes above, the JSTG optimizer passes mint
+-- further top-level bindings AFTER the entry document is emitted. Each
+-- shape is exact (taken from the minting pass), never a prefix guess:
+--
+-- * LICM hoist ('PeepholeLicmPass.freshLocal'): '<base>_hot_licm<N>'
+--   (the pass appends '_hot' to the hoisted loop name and then its
+--   '_licm<seq>' fresh suffix); the base may be a nested binder.
+-- * Constructor specialization ('ConstructorSpecializePass.mint'):
+--   '<base>$cs<why>[<digits>]' with a non-empty alphabetic reason
+--   ('$cslet'), anchored like any other layer.
+-- * Static-argument transformation ('ModuleEnvelopeMain'):
+--   '<owner>_sat', anchored at the owner.
+-- * Anchorless synthetic workers ('CharBuilderSinkPass.freshTop',
+--   'StreamFoldFusionPass.topIdent'): '<family>_<N>' for the closed
+--   'cbs_' families and '<family>[_<N>]' for the closed 'sff_' families
+--   below. They have no source anchor, so only the exact family list,
+--   a canonical sequence number and a document-local unit and module
+--   confer provenance.
+--
+-- Like every derived row these scope out ONLY while the lane is inert
+-- ('derivedInert'); a forged name outside these shapes, a malformed
+-- suffix (leading zeroes, non-digits, empty base or reason), an
+-- unlisted family, or a cross-unit row keeps the GhostRow refusal.
+
+-- | Split the rightmost occurrence of @tag@, returning (before, after).
+splitLast :: String -> String -> Maybe (String, String)
+splitLast tag name = case splits of
+  [] -> Nothing
+  _ -> Just (last splits)
+  where
+    splits =
+      [(take i name, drop (i + length tag) name)
+      | i <- [0 .. length name - length tag]
+      , take (length tag) (drop i name) == tag]
+
+-- | '<base>_hot_licm<N>' (see Note [Compiler-derived inert worker rows]).
+hotLicmBase :: String -> Maybe String
+hotLicmBase name = case splitLast "_hot_licm" name of
+  Just (base, suffix) | not (null base) && canonicalNat suffix -> Just base
+  _ -> Nothing
+
+-- | '<base>$cs<why>[<digits>]' (see Note [Compiler-derived inert worker rows]).
+csLetBase :: String -> Maybe String
+csLetBase name = case splitLast "$cs" name of
+  Just (base, rest)
+    | not (null base) && not (null why) && all isAsciiLetter why
+        && (null digits || canonicalNat digits) -> Just base
+    where (why, digits) = span isAsciiLetter rest
+  _ -> Nothing
+  where isAsciiLetter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+-- | '<owner>_sat' (see Note [Compiler-derived inert worker rows]).
+satBase :: String -> Maybe String
+satBase name = case splitLast "_sat" name of
+  Just (base, "") | not (null base) -> Just base
+  _ -> Nothing
+
+-- | Closed anchorless synthetic worker families.
+syntheticTopWorker :: String -> Bool
+syntheticTopWorker name = any matches families
+  where
+    matches (prefix, bare) = case splitPrefix prefix name of
+      Just "" -> bare
+      Just ('_' : n) -> canonicalNat n
+      _ -> False
+    splitPrefix prefix n
+      | take (length prefix) n == prefix = Just (drop (length prefix) n)
+      | otherwise = Nothing
+    families =
+      [(f, False) | f <- ["cbs_rev", "cbs_sink", "cbs_elem", "cbs_intercalate"
+                         , "cbs_replacePrefix", "cbs_eqTakePrefixR"
+                         , "cbs_eqTakePrefix", "cbs_spanStrict"
+                         , "cbs_dropWhile", "cbs_ch"]]
+      ++ [(f, True) | f <- ["sff_jloop", "sff_jtile", "sff_sieve"
+                           , "sff_show_loop", "sff_show_tile", "sff_pack_loop"]]
+
 -- | Compiler-derived GHC worker rows (see
 -- Note [Derived GHC worker provenance]): a native row whose name strips
 -- to a verified anchor through '$w', '_$s', and '_$c' layers (with
@@ -735,7 +812,8 @@ isDerivedGhcWorkerRow :: [BindingIdentity] -> [(String, String)] -> BindingIdent
 isDerivedGhcWorkerRow identities nested full = case nativeIdentity full of
   Just key -> case (identUnit key, identModule key, identName key, identNs key) of
     (Just unit, Just modul, Just name, Just "v") ->
-      documentLocal unit modul && derivedFrom unit modul name 8
+      documentLocal unit modul
+        && (syntheticTopWorker name || derivedFrom unit modul name 8)
     _ -> False
   Nothing -> False
   where
@@ -761,14 +839,21 @@ isDerivedGhcWorkerRow identities nested full = case nativeIdentity full of
     -- 'canonicalNat' (e.g. "a$lifted0$hofspec1" strips only '$hofspec',
     -- "a$hofspec0$lifted1" only '$lifted').
     stripDerivedLayer n = case hofSpecBase n of
-      Just base -> Just (False, base)
+      Just base -> Just (True, base)
       Nothing -> case liftedBase n of
         Just base -> Just (True, base)
         Nothing -> case workerBase n of
           Just base -> Just (False, base)
           Nothing -> case specCloneAnchor n of
             Just (anchor, _) -> Just (False, anchor)
-            Nothing -> Nothing
+            Nothing -> stripOptimizerLayer n
+    -- See Note [Compiler-derived inert worker rows]: optimizer-minted
+    -- suffixes, anchored at a top-level or nested spelling.
+    stripOptimizerLayer n = case hotLicmBase n of
+      Just base -> Just (True, base)
+      Nothing -> case csLetBase n of
+        Just base -> Just (True, base)
+        Nothing -> fmap (\base -> (True, base)) (satBase n)
     -- A '$hofspec', '$w', '_$s', or '_$c' layer keeps the historical
     -- top-level-only contract: the inner name must be a top-level document
     -- worker (or itself derived). Only a '$lifted' layer may anchor at a
