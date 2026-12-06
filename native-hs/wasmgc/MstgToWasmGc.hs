@@ -53,7 +53,9 @@
 --   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
 --   on @f64@ lanes; other multi-result primops (@plusWord2#@, ...)
 --   are refused (the dual-lane quotient\/remainder pair lowers via
---   'cmpQuotRem', See Note [Tier-3 primop families]); 'MCase' over an
+--   'cmpQuotRem', See Note [Tier-3 primop families]; the tag-conversion
+--   pair lowers via 'cmpTagToEnum'\/'cmpDataToTag', See Note [Tag
+--   conversions in WasmGC]); 'MCase' over an
 --   @i64@ scrutinee with 'MLitAlt' plus an optional trailing
 --   'MDefaultAlt' ('MPrimAlt' is accepted the same way; a missing
 --   default traps, See Note [Exhaustive cases without a default in
@@ -138,7 +140,7 @@ import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
-import Data.List (nub)
+import Data.List (nub, sortOn)
 import qualified Data.List as List (foldl')
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
@@ -1820,6 +1822,9 @@ rawValueSorts te callee env expr = case expr of
           -- See Note [Tier-3 primop families]: the dual-lane
           -- quotient\/remainder primops.
           | name == "quotRemInt#" || name == "quotRemWord#" -> Right [RInt, RInt]
+          -- See Note [Tag conversions in WasmGC].
+          | name == "tagToEnum#" -> Right [RLifted]
+          | name == "dataToTag#" -> Right [RInt]
           -- See Note [Sequential synchronisation cells in WasmGC].
           | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
               Right [RSyncCell]
@@ -3440,8 +3445,8 @@ cmpCall ctx env fun args tail
 
 -- | Compile a Tier-3 primop (See Note [Tier-3 primop families]) or an
 -- effect intrinsic.
-cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
-cmpOp ctx env op args resReps tail = case op of
+cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> Bool -> Either String ([Instr], [ValType])
+cmpOp ctx env op args resReps mTycon tail = case op of
   MPrimOp name -> case primSpec name of
     Just spec -> do
       _ <- checkCount (psArity spec)
@@ -3453,6 +3458,11 @@ cmpOp ctx env op args resReps tail = case op of
       -- quotient\/remainder primops lower to the guarded single-lane
       -- fragments, so they bypass the fixed-arity table.
       | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args tail
+      -- See Note [Tag conversions in WasmGC]: the tag-conversion
+      -- pair bypasses the table (and the intrinsics below) with its
+      -- own enumeration-annotated lowering.
+      | name == "tagToEnum#" -> cmpTagToEnum ctx env args resReps mTycon tail
+      | name == "dataToTag#" -> cmpDataToTag ctx env args resReps tail
       -- See Note [Action closures through state primops in WasmGC]:
       -- action applications carry their captures, so they bypass
       -- the fixed-arity table even though they stay listed there
@@ -3499,6 +3509,124 @@ cmpQuotRem ctx env name args tail = do
         "quotRemWord#" -> (binI64 I_I64DivU, binI64 I_I64RemU)
         _ -> (quotS, remS)
   return (quotFrag nCode dCode ++ remFrag nCode dCode, [VT_I64, VT_I64])
+
+-- Note [Tag conversions in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Genuine @.hs@ code reboxes unboxed tags and reads constructor tags
+-- constantly: boolean combinators rebox comparisons through
+-- @tagToEnum#@, and derived code reads tags through @dataToTag#@.
+-- 'StgToMstg.resultTyconField' annotates exactly @tagToEnum#@ sites
+-- with the enumeration result tycon ('MstgLint' enforces its presence
+-- and declaration); the JVM lane already dispatches both spellings
+-- ('MstgToJvmClass.cTagOp'), so WasmGC refusing them is a pure
+-- multibackend parity gap, closed here.
+--
+-- Tag numbering: every heap struct carries the 1-based GHC constructor
+-- tag in field 0 ('cmpCon' stores it, 'cmpAlgCase' tests it), while
+-- both primops count from zero (@tagToEnum# 0#@ is the first
+-- constructor, @dataToTag#@ of the first constructor is @0#@), so the
+-- lowering converts by one in each direction and the round trip
+-- @dataToTag# (tagToEnum# t) == t@ holds on every valid tag.
+--
+-- 'tagToEnum#' evaluates its single @i64@ tag argument, then chains
+-- one @if@ per constructor of the annotated tycon (ascending GHC tag
+-- order, so emission is deterministic): arm @k@ tests @t == k - 1@ and
+-- builds @(struct.new $Con_k)@ with the stored 1-based tag. An
+-- out-of-range tag falls through to @unreachable@, mirroring the
+-- missing-default trap of exhaustive cases (See Note [Exhaustive
+-- cases without a default in WasmGC]): a runtime crash, never a wrong
+-- value. The argument fragment is re-emitted per arm, which is sound
+-- because 'cmpPrimLane' fragments are effect-free (the same licence
+-- as See Note [Quotient guards]).
+--
+-- 'dataToTag#' evaluates its single heap reference, reads field 0 of
+-- its own static heap type (@struct.get@ at the closure root or the
+-- tycon base, both of which declare the tag word), widens to @i64@
+-- and subtracts one. Unboxed, extern and funcref operands stay refused:
+-- a tag read over a non-heap value is ill-typed and fails closed.
+--
+-- Fail-closed gates (every violation refuses with @refuse-wasmgc@,
+-- never miscompiles): @tagToEnum#@ needs exactly one argument, a
+-- single @lifted@ result lane, a present declared result tycon whose
+-- constructors are all known and nullary (enumerations only); an empty
+-- or field-carrying tycon refuses. @dataToTag#@ needs exactly one
+-- argument, a single @int@-family result lane, and a statically
+-- heap-typed operand.
+
+-- | Enumeration tag construction (See Note [Tag conversions in
+-- WasmGC]): the 0-based tag becomes the constructor whose stored
+-- 1-based tag is one higher; out-of-range tags trap.
+cmpTagToEnum :: Ctx -> Env -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> Bool -> Either String ([Instr], [ValType])
+cmpTagToEnum ctx env args resReps mTycon tail = do
+  _ <- case resReps of
+    [MstgRep "lifted"] -> Right ()
+    _ -> refuse "tagToEnum# result must be a single lifted value"
+  tycon <- case mTycon of
+    Just ty -> Right ty
+    Nothing -> refuse "tagToEnum# needs result tycon"
+  let te = cxTe ctx
+  tyIdx <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
+  tagged <- mapM (conTagOf te tycon) (tyconCons te tycon)
+  _ <- case tagged of
+    [] -> refuse "tagToEnum# needs an enumeration tycon"
+    _ -> Right ()
+  tagCode <- case args of
+    [single] -> cmpPrimLane ctx env LaneI64 single
+    _ -> refuse "primop arity disagrees with operand count"
+  let parentSort = VT_Ref (RefType True (HT_Var tyIdx))
+  _ <- checkTail te env [parentSort] tail
+  let base = [I_Unreachable]
+      chain = foldr (wrapArm tagCode parentSort) base (sortOn snd tagged)
+  return (chain, [parentSort])
+  where
+    wrapArm tagFrag resultT (cidx, ghcTag) rest =
+      tagFrag ++ [I_I64Const (ghcTag - 1), I_I64Eq, I_If (BT_Val resultT) [I_I32Const ghcTag, I_StructNew cidx] rest]
+
+-- | Constructor tag of one enumeration member (See Note [Tag
+-- conversions in WasmGC]): a known nullary heap constructor of the
+-- annotated tycon.
+conTagOf :: TypeEnv -> MstgIdent -> MstgIdent -> Either String (Word32, Integer)
+conTagOf te tycon con = do
+  parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+  _ <- case parent == tycon of
+    True -> Right ()
+    False -> refuse "tagToEnum# needs an enumeration tycon"
+  fields <- heapFieldsOf te con
+  _ <- case fields of
+    [] -> Right ()
+    _ -> refuse "tagToEnum# needs an enumeration tycon"
+  cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
+  tag <- orRefuse (Map.lookup con (teConTag te)) ("unknown constructor: " ++ show con)
+  return (cidx, tag)
+
+-- | Heap constructors declared under one tycon (See Note [Tag
+-- conversions in WasmGC]).
+tyconCons :: TypeEnv -> MstgIdent -> [MstgIdent]
+tyconCons te tycon =
+  [con | (con, parent) <- Map.toList (teConTycon te), parent == tycon, Map.member con (teConIdx te)]
+
+-- | Constructor tag read (See Note [Tag conversions in WasmGC]): the
+-- stored 1-based tag word minus one.
+cmpDataToTag :: Ctx -> Env -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
+cmpDataToTag ctx env args resReps tail = do
+  _ <- case resReps of
+    [rep] | isIntRep rep -> Right ()
+    _ -> refuse "dataToTag# result must be a single int lane"
+  arg <- case args of
+    [single] -> Right single
+    _ -> refuse "primop arity disagrees with operand count"
+  let te = cxTe ctx
+  (argCode, argSort) <- case arg of
+    MVarArg ident -> cmpVar ctx env ident
+    MLitArg _ -> refuse "dataToTag# scrutinee must be a reference"
+  structIdx <- case argSort of
+    VT_Ref (RefType True (HT_Var idx))
+      | idx == teClosureIdx te -> Right idx
+      | idx `elem` Map.elems (teTyIdx te) -> Right idx
+      | otherwise -> refuse "dataToTag# scrutinee must be a heap reference"
+    _ -> refuse "dataToTag# scrutinee must be a reference"
+  _ <- checkTail te env [VT_I64] tail
+  return (argCode ++ [I_StructGet structIdx 0, I_I64ExtendI32U, I_I64Const 1, I_I64Sub], [VT_I64])
 
 -- | Compile a @javascript@ foreign call to a host import call. The
 -- import index is resolved by content ('siteKeyOf' + 'lookupSiteIndex'
@@ -4451,8 +4579,8 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
     MApp fun args -> compileMultiCall fun args laneSorts
     MDirectCall fun args _ -> compileMultiCall fun args laneSorts
     -- See Note [Sequential synchronisation cells in WasmGC].
-    MOp op args resReps _ -> do
-      (code, opSorts) <- cmpOp ctx env op args resReps False
+    MOp op args resReps mTycon -> do
+      (code, opSorts) <- cmpOp ctx env op args resReps mTycon False
       case opSorts == laneSorts of
         True -> Right code
         False -> refuse "multi-value primop result sorts disagree"
@@ -4587,7 +4715,7 @@ cmpExpr ctx env expr tail = case expr of
     | otherwise -> cmpCall ctx env fun args tail
   MDirectCall fun args _ -> cmpCall ctx env fun args tail
   MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
-  MOp op args resReps _ -> cmpOp ctx env op args resReps tail
+  MOp op args resReps mTycon -> cmpOp ctx env op args resReps mTycon tail
   MCase scrut binder altType alts -> case altType of
     MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts tail
     MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts tail
@@ -7764,6 +7892,9 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         -- See Note [Tier-3 primop families]: the dual-lane
         -- quotient\/remainder primops.
         | name == "quotRemInt#" || name == "quotRemWord#" -> Right [VT_I64, VT_I64]
+        -- See Note [Tag conversions in WasmGC].
+        | name == "tagToEnum#" -> Right [closureSort te]
+        | name == "dataToTag#" -> Right [VT_I64]
         -- See Note [Sequential synchronisation cells in WasmGC].
         | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
             Right [syncCellSort]
