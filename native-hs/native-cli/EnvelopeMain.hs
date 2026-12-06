@@ -26,7 +26,7 @@
 -- input, missing digest tool, digest failure, document parse
 -- failure, output write failure). @--help@ prints usage on stdout
 -- and exits 0.
-module Main where
+module Main (main) where
 
 import Control.Exception (IOException, try)
 import qualified Data.Set as Set

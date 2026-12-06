@@ -84,7 +84,16 @@
 -- matched here: unknown flags still refuse at parse time.
 -- See Note [Unified native-CLI plan] below.
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
-module Main where
+module Main
+  ( main
+  , JarCliOpts (..)
+  , bootJavaOf
+  , compileOnlyAnnouncer
+  , jarCaps
+  , parseArgs
+  , usage
+  , withVerbosity
+  ) where
 
 import Data.Char (isAlpha, isAlphaNum)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, stripPrefix)
@@ -95,8 +104,7 @@ import UnifiedBackend
   , btFlag
   , describeBackendTarget
   )
-import CliHelpAndCompletions (knownExtensionNames)
-import GhcExtensions (isKnownExtensionToggle)
+import GhcExtensions (ghcSupportedExtensionLines, isKnownExtensionToggle)
 import UnifiedCli
   ( CompilerJob (cjArgv)
   , UnifiedDriverPlan (..)
@@ -176,23 +184,6 @@ nativeInfo prog =
 -- See Note [Unified native-CLI opts] below.
 nativeNumericVersion :: String
 nativeNumericVersion = "0.1.0"
-
--- | Pinned Haskell language editions for @--supported-languages@, one
--- per line on stdout. The pinned GHC 9.14 oracle answers
--- @Haskell98@, @Haskell2010@, @GHC2021@, @GHC2024@ (verified against
--- the oracle binary; its longer probe lists every
--- @Extension@\/@NoExtension@ pair, which this entry does NOT
--- duplicate -- see '--supported-extensions' below). The real
--- frontend validates each edition loudly; this list only names the
--- editions the prototype forwards. Pure and total.
--- See Note [Unified native-CLI opts] below.
-supportedLanguages :: [String]
-supportedLanguages =
-  [ "Haskell98"
-  , "Haskell2010"
-  , "GHC2021"
-  , "GHC2024"
-  ]
 
 -- | The install's resource library directory for @--print-libdir@: the
 -- discovered home's @libexec\/ghc-jvm@ directory, which plays the
@@ -1101,7 +1092,7 @@ isPackageNameValue v = isUnitValue v && take 1 v /= "@"
 isJobsFlag :: String -> Bool
 isJobsFlag arg = case stripPrefix "-j" arg of
   Just "" -> True
-  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && (read ds :: Int) <= 1024
+  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && foldl (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 ds <= (1024 :: Int)
   Nothing -> False
 
 -- | Whether the token is a @-rtsopts=\<policy\>@ spelling with a
@@ -1776,20 +1767,12 @@ runJar opts job = do
 -- * @--numeric-version@ prints the bare 'nativeNumericVersion'
 --   number on stdout and exits 0 with empty stderr: no install
 --   discovery, no compilation, no spawn.
--- * @--supported-extensions@ prints the shared curated
---   'knownExtensionNames' table ('CliHelpAndCompletions', the same
---   source the @--help@ extensions topic renders), one name per
---   line, and exits 0. This is the curated subset the repo's
---   help\/completion surfaces share -- NOT byte-identical to the
---   oracle @ghc --supported-extensions@ (which additionally lists
---   every @NoExtension@ counter and further flags); the real
---   frontend validates each loudly, so the probe names candidates
---   rather than attesting oracle parity.
--- * @--supported-languages@ prints the four pinned editions
---   ('supportedLanguages': @Haskell98@, @Haskell2010@, @GHC2021@,
---   @GHC2024@, verified against the pinned GHC 9.14 oracle head),
---   one per line, and exits 0. Later oracle editions would extend
---   this pinned list; the frontend owns validation.
+-- * @--supported-extensions@ and @--supported-languages@ print the
+--   same list the pinned GHC 9.14 oracle prints for both probes
+--   ('ghcSupportedExtensionLines': every extension and its @No@
+--   counter, plus the editions), one entry per line, byte-identical
+--   to the oracle, and exit 0. See Note [Unified native-CLI extension
+--   probes] in "GhcExtensions".
 -- * @--print-libdir@ discovers the install through the shared
 --   'discoverInstalledResources' (explicit @--home@ wins via
 --   'explicitHomeOf', else @GHC_JVM_HOME@\/exe-relative, exactly
@@ -2149,11 +2132,11 @@ mainWith prog argv =
       -- See Note [Unified native-CLI opts] below.
       else if "--supported-extensions" `elem` argv
         then do
-          putStr (unlines knownExtensionNames)
+          putStr (unlines ghcSupportedExtensionLines)
           exitWith ExitSuccess
         else if "--supported-languages" `elem` argv
         then do
-          putStr (unlines supportedLanguages)
+          putStr (unlines ghcSupportedExtensionLines)
           exitWith ExitSuccess
       -- Install probe (Phase B4++): the exact @--print-libdir@ token
       -- wins and prints the discovered install's resource library

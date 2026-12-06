@@ -6,7 +6,7 @@
 -- Strict build and execution are UNRUN until an admitted resource window.
 -- Build with the native-jar-check-build package/include closure, substituting
 -- this Main and separate owned object/dump/output directories.
-module Main where
+module Main (main) where
 
 import Control.Exception (AsyncException (ThreadKilled), throwIO, try)
 import Data.IORef (modifyIORef', newIORef, readIORef)

@@ -291,11 +291,11 @@ class UnifiedW165NativeCliOptsTriadTests(unittest.TestCase):
         code = "\n".join(_code_lines(JAR_MAIN))
         for token in ("planUnifiedDriver", "renderDriverPlan",
                       "renderServeMode", "hasDaemonToken",
-                      "knownExtensionNames", "explicitHomeOf",
+                      "ghcSupportedExtensionLines", "explicitHomeOf",
                       "printLibdirOf", "nativeNumericVersion",
-                      "supportedLanguages", "runPrintLibdir",
+                      "runPrintLibdir",
                       "nativeInfo", "import UnifiedCli",
-                      "import CliHelpAndCompletions", "cjArgv"):
+                      "import GhcExtensions", "cjArgv"):
             self.assertIn(token, code)
         self.assertNotIn("selectBackend", code)
         self.assertNotIn('"--backend', code)
@@ -356,19 +356,19 @@ class UnifiedW165NativeCliOptsTriadTests(unittest.TestCase):
                 self.assertNotIn("install undiscoverable", probe.stderr)
 
     def test_positive_supported_languages(self) -> None:
-        """``--supported-languages`` prints the four pinned editions,
-        one per line, exits 0, and wins over refusals."""
+        """``--supported-languages`` prints the oracle list (editions
+        first; B18 parity), exits 0, and wins over refusals."""
         proc = _run_cli(self.binary, ["--supported-languages"],
                         self.tmp, self.env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.splitlines(), LANGUAGES)
+        self.assertEqual(proc.stdout.splitlines()[:len(LANGUAGES)], LANGUAGES)
         self.assertEqual(proc.stderr, "")
         for args in (["--supported-languages", "-fjvm", "-fllvm", "T1.hs"],
                      ["--supported-languages", "--daemon"]):
             with self.subTest(args=args):
                 probe = _run_cli(self.binary, args, self.tmp, self.env)
                 self.assertEqual(probe.returncode, 0, probe.stderr)
-                self.assertEqual(probe.stdout.splitlines(), LANGUAGES)
+                self.assertEqual(probe.stdout, proc.stdout)
 
     def test_positive_supported_extensions(self) -> None:
         """``--supported-extensions`` prints the shared curated table:

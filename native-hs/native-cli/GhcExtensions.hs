@@ -6,21 +6,38 @@
 module GhcExtensions
   ( isKnownExtensionToggle
   , ghcExtensionNames
+  , ghcSupportedExtensionLines
   ) where
 
-import Data.List (isPrefixOf)
-
 -- | Whether @name@ (the text after @-X@) is a GHC 9.14 extension
--- spelling: a listed extension, or @No@ followed by a listed
--- extension. Language editions and safe-haskell modes have no @No@
--- form. Total; unknown, empty and bare-@No@ names answer 'False'.
+-- spelling: exactly a line of the oracle's @--supported-extensions@
+-- ('ghcSupportedExtensionLines'). Language editions and safe-haskell
+-- modes have no @No@ form. Total; unknown, empty and bare-@No@ names
+-- answer 'False'.
 isKnownExtensionToggle :: String -> Bool
-isKnownExtensionToggle name
-  | name `elem` ghcExtensionNames = True
-  | "No" `isPrefixOf` name =
-      let base = drop 2 name
-       in base `elem` ghcExtensionNames && base `notElem` nonNegatable
-  | otherwise = False
+isKnownExtensionToggle name = name `elem` ghcSupportedExtensionLines
+
+-- | The pinned oracle's @ghc --supported-extensions@ (and, identically,
+-- @--supported-languages@) output, one entry per element and in the
+-- oracle's order. See Note [Unified native-CLI extension probes].
+--
+-- Note [Unified native-CLI extension probes]
+-- The oracle lists every extension followed by its @No@ counter,
+-- except editions and safe-haskell modes ('nonNegatable'), which have
+-- no counter. @JavaScriptFFI@ is the one extension whose positive form
+-- is absent on this (non-JavaScript) platform while @NoJavaScriptFFI@
+-- is still listed, directly after @NoGHCForeignImportPrim@. We derive
+-- the lines from 'ghcExtensionNames' so the @-X@ validator and both
+-- probes share one source and cannot drift; the triad compares the
+-- probe against the oracle byte for byte. @--supported-languages@ is
+-- the same list in the oracle, not the four editions alone.
+ghcSupportedExtensionLines :: [String]
+ghcSupportedExtensionLines = concatMap expand ghcExtensionNames
+  where
+    expand n
+      | n `elem` nonNegatable = [n]
+      | n == "GHCForeignImportPrim" = [n, "No" ++ n, "NoJavaScriptFFI"]
+      | otherwise = [n, "No" ++ n]
 
 -- | Editions and safe-haskell modes: @-XNoHaskell2010@ is not a flag.
 nonNegatable :: [String]
@@ -143,6 +160,7 @@ ghcExtensionNames =
   , "AlternativeLayoutRule"
   , "AlternativeLayoutRuleTransitional"
   , "DatatypeContexts"
+  , "NondecreasingIndentation"
   , "RelaxedLayout"
   , "TraditionalRecordSyntax"
   , "LambdaCase"

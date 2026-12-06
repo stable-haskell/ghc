@@ -317,11 +317,11 @@ class UnifiedW167NativeCliIfaceTriadTests(unittest.TestCase):
         code = "\n".join(_code_lines(JAR_MAIN))
         for token in ("planUnifiedDriver", "renderDriverPlan",
                       "renderServeMode", "hasDaemonToken",
-                      "knownExtensionNames", "explicitHomeOf",
+                      "ghcSupportedExtensionLines", "explicitHomeOf",
                       "printLibdirOf", "nativeNumericVersion",
-                      "supportedLanguages", "runPrintLibdir",
+                      "runPrintLibdir",
                       "nativeInfo", "import UnifiedCli",
-                      "import CliHelpAndCompletions", "cjArgv",
+                      "import GhcExtensions", "cjArgv",
                       "nativeAbiHash", "showIfaceFileOf", "runShowIface",
                       "bindLibDir", '"--show-iface"', '"--abi-hash"',
                       '"--frontend"', '"-B"'):

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Deterministic instrumentation controls. No compiler, child process,
 -- filesystem fixture, real elapsed-time threshold, or independent oracle.
-module Main where
+module Main (main) where
 
 import Control.Exception
   ( AsyncException (ThreadKilled), IOException, SomeException, fromException

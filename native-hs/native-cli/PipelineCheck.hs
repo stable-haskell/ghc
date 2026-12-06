@@ -14,7 +14,7 @@
 -- claimed for them.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall -Werror@.
-module Main where
+module Main (main) where
 
 import InstalledResources
   ( DiscoveredResources (..)

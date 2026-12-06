@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure boundary checks for batch digest binding. This executable is a test
 -- only and is never imported by the production pipeline.
-module Main where
+module Main (main) where
 
 import Control.Monad (unless)
 import InstalledResources
