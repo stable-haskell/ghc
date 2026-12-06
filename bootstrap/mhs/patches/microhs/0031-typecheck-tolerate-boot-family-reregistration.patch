@@ -1,10 +1,10 @@
-From 5bbd331cf6fe19d7213a330c88ff6fcd91e80e7d Mon Sep 17 00:00:00 2001
+From 6833b2186abe0ed660a461e5779e5f73707b03fb Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Mon, 7 Dec 2026 01:35:34 +0900
 Subject: [PATCH 31/31] Tolerate identical family re-registration from hs-boot
 
 ---
- src/MicroHs/TypeCheck.hs | 17 ++++++++++++++---
+ src/MicroHs/TypeCheck.hs | 24 +++++++++++++++++++++---
  tests/BootFam.hs         |  5 +++++
  tests/BootFam.ref        |  1 +
  tests/BootFamA.hs        |  8 ++++++++
@@ -12,7 +12,7 @@ Subject: [PATCH 31/31] Tolerate identical family re-registration from hs-boot
  tests/BootFamB.hs        |  4 ++++
  tests/BootFamC.hs        |  4 ++++
  tests/all.tests          |  1 +
- 8 files changed, 40 insertions(+), 3 deletions(-)
+ 8 files changed, 47 insertions(+), 3 deletions(-)
  create mode 100644 tests/BootFam.hs
  create mode 100644 tests/BootFam.ref
  create mode 100644 tests/BootFamA.hs
@@ -21,10 +21,10 @@ Subject: [PATCH 31/31] Tolerate identical family re-registration from hs-boot
  create mode 100644 tests/BootFamC.hs
 
 diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
-index 6c775cf9..a50c7eb9 100644
+index 6c775cf9..39565a04 100644
 --- a/src/MicroHs/TypeCheck.hs
 +++ b/src/MicroHs/TypeCheck.hs
-@@ -2331,9 +2331,20 @@ addFamHead kdefs def =
+@@ -2331,9 +2331,27 @@ addFamHead kdefs def =
        let fi = FamInfo flav arity inj' paramKs resK []
            q = qualIdent mn i
        ft <- gets famTable
@@ -42,9 +42,16 @@ index 6c775cf9..a50c7eb9 100644
 +          -- too.  Keep the first registration when flavor and arity agree
 +          -- and the kinds unify (covers boot/real spelling drift, e.g.
 +          -- '(i :: Type)' vs bare 'p'); anything else stays a hard error.
-+          if famArity old /= arity || baseFamFlavor old /= flav
-+            then tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
-+            else sequence_ (zipWith (unify (getSLoc i)) (famParamKs old ++ [famResK old]) (paramKs ++ [resK]))
++          -- (FamFlavor has no Eq instance, so match the base flavors
++          -- explicitly.)
++          let keepFirst = sequence_ (zipWith (unify (getSLoc i)) (famParamKs old ++ [famResK old]) (paramKs ++ [resK]))
++          in if famArity old /= arity
++             then tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
++             else case (baseFamFlavor old, flav) of
++                    (OpenTypeFam, OpenTypeFam) -> keepFirst
++                    (ClosedTypeFam, ClosedTypeFam) -> keepFirst
++                    (DataFamily, DataFamily) -> keepFirst
++                    _ -> tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
  
  -- Kind-check a family head: parameter kinds and the result kind.
  tcFamHeadKinds :: [IdKind] -> Maybe EKind -> T ([EKind], EKind)
