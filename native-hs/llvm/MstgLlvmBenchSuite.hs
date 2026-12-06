@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
@@ -37,10 +38,29 @@
 -- @NATIVE_GHC@ override them); @MSTG_DRIVER_ARGS@ carries extra driver
 -- flags. All scratch stays under @\/tmp\/wt-llvm-bench-suite@, never in
 -- the worktree. Exit @0@ iff every check passes.
-module Main (main) where
+module Main
+  ( main
+  , Kernel (..)
+  , Timed (..)
+  , KernelResult (..)
+  , kernels
+  , kernelCountB3
+  , kernelIndexB3
+  , lookupKernelB3
+  , walkFiles
+  , walkEntry
+  , meanOf
+  , castCounts
+  , castsJson
+  , classifyRatio
+  , kernelCell
+  , joinWith
+  , benchReport
+  ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import LlvmBitcodeAst
 import LlvmIrQualityAudit (auditModuleQuality, prototypeAgreement, spuriousCastCount, noExemptions)
@@ -200,10 +220,18 @@ resetDir dir = do
   when exists (removeDirectoryRecursive dir)
   createDirectoryIfMissing True dir
 
+-- | Directory walk in a single pass: entries accumulate as one
+-- composed difference list (no intermediate list-of-lists, one
+-- materialization), preserving 'listDirectory' order exactly.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 walkFiles :: FilePath -> IO [FilePath]
 walkFiles dir = do
   entries <- listDirectory dir
-  fmap concat (mapM (walkEntry dir) entries)
+  fmap ($ []) (foldM step id entries)
+  where
+    step d entry = do
+      sub <- walkEntry dir entry
+      return (d . (sub ++))
 
 walkEntry :: FilePath -> String -> IO [FilePath]
 walkEntry dir entry = do
@@ -532,6 +560,38 @@ kernels =
   , Kernel "rb-tree-map" "default" "rb-tree-map" rbTreeSrc False
   ]
 
+-- | Strict single-pass kernel census: one 'foldl'' instead of
+-- repeated 'length' traversals by tooling.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+kernelCountB3 :: Int
+kernelCountB3 = foldl' (\(!n) _ -> n + 1) 0 kernels
+
+-- | Strict single-pass index from file stem to kernel: O(log N)
+-- probes instead of repeated linear scans. It does NOT replace
+-- the 'kernels' traversal (duplicate stems would collapse in a
+-- 'Map'); the check pins their agreement on the duplicate-free
+-- kernel list.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+kernelIndexB3 :: Map.Map String Kernel
+kernelIndexB3 =
+  foldl' (\m k -> Map.insert (kStem k) k m) Map.empty kernels
+
+-- | O(log N) kernel probe. 'Nothing' on unknown stems.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+lookupKernelB3 :: String -> Maybe Kernel
+lookupKernelB3 stem = Map.lookup stem kernelIndexB3
+
+-- | Single-pass strict mean over retained samples: the additions
+-- run in the same newest-first order as 'sum' over the same list,
+-- so the quotient is bit-identical to @sum xs / length xs@
+-- (including @0/0@ on @[]@), with one traversal instead of two.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+meanOf :: [Double] -> Double
+meanOf xs = case foldl' step (0, 0 :: Int) xs of
+  (s, n) -> s / fromIntegral n
+  where
+    step (!s, !n) x = (s + x, n + 1)
+
 -- ---------------------------------------------------------------------------
 -- * Measurement
 -- ---------------------------------------------------------------------------
@@ -567,9 +627,7 @@ timeBinary label app blocks = do
         Just (ExitSuccess, stdoutStr, _err) -> return (Right stdoutStr)
     go 0 dts out0 = case out0 of
       Nothing -> return (Left (label ++ ": no successful runs"))
-      Just out -> do
-        let mean = sum dts / fromIntegral (length dts)
-        return (Right (Timed mean out))
+      Just out -> return (Right (Timed (meanOf dts) out))
     go n dts out0 = do
       t0 <- getCurrentTime
       mres <- timeout (300 * 1000000) (readProcessWithExitCode app [] "")
@@ -586,16 +644,18 @@ timeBinary label app blocks = do
                 return (Left (label ++ ": stdout drifted across blocks"))
           _ -> go (n - 1) (dtMs : dts) (Just stdoutStr)
 
--- | Cast counts from disassembly text: @(ptrtoint, inttoptr, ptr-bitcast)@.
+-- | Cast counts from disassembly text: @(ptrtoint, inttoptr,
+-- ptr-bitcast)@ in a single strict pass (one fold carries all three
+-- counters instead of three 'filter' traversals). Byte-identical.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 castCounts :: String -> (Int, Int, Int)
-castCounts ll =
-  ( count "ptrtoint"
-  , count "inttoptr"
-  , length (filter (\l -> "bitcast" `isInfixOf` l && "ptr" `isInfixOf` l) lns)
-  )
+castCounts ll = foldl' step (0, 0, 0) (lines ll)
   where
-    lns = lines ll
-    count needle = length (filter (needle `isInfixOf`) lns)
+    step (!p, !i, !b) l =
+      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+      , i + fromEnum ("inttoptr" `isInfixOf` l)
+      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+      )
 
 -- | IR quality gate over disassembled text: the whole-module contract
 -- demands zero pointer\/integer laundering and zero pointer bitcasts
@@ -867,8 +927,14 @@ jsonStr s = show s
 
 -- | JSON array rendering of a cast-count triple (Haskell 'show' would
 -- emit @"(0,0,0)"@, which is not valid JSON).
+-- | JSON array rendering of a cast-count triple as one 'ShowS'
+-- pipeline (Haskell 'show' would emit @"(0,0,0)"@, which is not
+-- valid JSON). Byte-identical to the old @(++)@ chain.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 castsJson :: (Int, Int, Int) -> String
-castsJson (a, b, c) = "[" ++ show a ++ "," ++ show b ++ "," ++ show c ++ "]"
+castsJson (a, b, c) =
+  (showChar '[' . shows a . showChar ',' . shows b . showChar ','
+    . shows c . showChar ']') ""
 
 -- | One dashboard cell for the @llvm_phaseb@ warm series: the post-TNTC
 -- GOT-indexed Phase B time is the headline target (fat-slot A/B rides along
@@ -879,31 +945,38 @@ classifyRatio r
   | r > 1.05 = "regression"
   | otherwise = "neutral"
 
+-- | Dashboard cell rendering as one 'ShowS' pipeline: the same
+-- pieces in the same order, materialized once instead of a
+-- twenty-field left-nested @(++)@ chain. Byte-identical output.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 kernelCell :: KernelResult -> Int -> String
-kernelCell kr blocks =
-  let fatRatio = tMeanMs (krFat kr) / tMeanMs (krNative kr)
-      gotRatio = tMeanMs (krGot kr) / tMeanMs (krNative kr)
-   in "    {"
-        ++ "\"benchmark\":" ++ jsonStr (kBench (krKernel kr)) ++ ","
-        ++ "\"variant\":" ++ jsonStr (kVariant (krKernel kr)) ++ ","
-        ++ "\"mode\":\"warm-jit\","
-        ++ "\"runtime\":\"llvm_phaseb\","
-        ++ "\"blocks\":" ++ show blocks ++ ","
-        ++ "\"native_blocks\":" ++ show blocks ++ ","
-        ++ "\"jvm_blocks\":" ++ show blocks ++ ","
-        ++ "\"native_mean_ns\":" ++ show (tMeanMs (krNative kr) * 1e6) ++ ","
-        ++ "\"jvm_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
-        ++ "\"llvm_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
-        ++ "\"ratio\":" ++ show gotRatio ++ ","
-        ++ "\"classification\":" ++ jsonStr (classifyRatio gotRatio) ++ ","
-        ++ "\"fat_mean_ns\":" ++ show (tMeanMs (krFat kr) * 1e6) ++ ","
-        ++ "\"fat_ratio\":" ++ show fatRatio ++ ","
-        ++ "\"got_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
-        ++ "\"got_ratio\":" ++ show gotRatio ++ ","
-        ++ "\"got_vs_fat\":" ++ show (tMeanMs (krGot kr) / tMeanMs (krFat kr)) ++ ","
-        ++ "\"fat_casts\":" ++ castsJson (krFatCasts kr) ++ ","
-        ++ "\"got_casts\":" ++ castsJson (krGotCasts kr)
-        ++ "}"
+kernelCell kr blocks = pipeline ""
+  where
+    fatRatio = tMeanMs (krFat kr) / tMeanMs (krNative kr)
+    gotRatio = tMeanMs (krGot kr) / tMeanMs (krNative kr)
+    str s = showString (jsonStr s)
+    field name val = showString name . showChar ':' . val
+    pipeline =
+      showString "    {"
+      . field "\"benchmark\"" (str (kBench (krKernel kr))) . showChar ','
+      . field "\"variant\"" (str (kVariant (krKernel kr))) . showChar ','
+      . showString "\"mode\":\"warm-jit\"," . showString "\"runtime\":\"llvm_phaseb\","
+      . field "\"blocks\"" (shows blocks) . showChar ','
+      . field "\"native_blocks\"" (shows blocks) . showChar ','
+      . field "\"jvm_blocks\"" (shows blocks) . showChar ','
+      . field "\"native_mean_ns\"" (shows (tMeanMs (krNative kr) * 1e6)) . showChar ','
+      . field "\"jvm_mean_ns\"" (shows (tMeanMs (krGot kr) * 1e6)) . showChar ','
+      . field "\"llvm_mean_ns\"" (shows (tMeanMs (krGot kr) * 1e6)) . showChar ','
+      . field "\"ratio\"" (shows gotRatio) . showChar ','
+      . field "\"classification\"" (str (classifyRatio gotRatio)) . showChar ','
+      . field "\"fat_mean_ns\"" (shows (tMeanMs (krFat kr) * 1e6)) . showChar ','
+      . field "\"fat_ratio\"" (shows fatRatio) . showChar ','
+      . field "\"got_mean_ns\"" (shows (tMeanMs (krGot kr) * 1e6)) . showChar ','
+      . field "\"got_ratio\"" (shows gotRatio) . showChar ','
+      . field "\"got_vs_fat\"" (shows (tMeanMs (krGot kr) / tMeanMs (krFat kr))) . showChar ','
+      . field "\"fat_casts\"" (showString (castsJson (krFatCasts kr))) . showChar ','
+      . field "\"got_casts\"" (showString (castsJson (krGotCasts kr)))
+      . showChar '}'
 
 -- | Join fragments with a separator in a single pass: a 'ShowS'
 -- difference list, materialized once. See Note [B3 LLVM Corpus Perf]
@@ -915,16 +988,19 @@ joinWith sep xs = go xs ""
     go [c] = (c ++)
     go (c : cs) = (c ++) . (sep ++) . go cs
 
--- | Schema-valid report object: @{"cells": [...]}@ plus provenance.
+-- | Schema-valid report object as one 'ShowS' pipeline: the same
+-- pieces in the same order, materialized once. The cell list
+-- itself stays a single-pass 'joinWith'. Byte-identical output.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 benchReport :: [KernelResult] -> Int -> String
 benchReport results blocks =
-  "{\n"
-    ++ "\"tool\":\"mstg-llvm-bench-suite\",\n"
-    ++ "\"backend\":\"llvm_phaseb\",\n"
-    ++ "\"pipelines\":[\"ghc-o2-baseline\",\"phaseb-fat-slot\",\"phaseb-got\"],\n"
-    ++ "\"cells\":[\n"
-    ++ joinWith ",\n" (map (`kernelCell` blocks) results)
-    ++ "\n]\n}\n"
+  ( showString "{\n\"tool\":\"mstg-llvm-bench-suite\",\n"
+    . showString "\"backend\":\"llvm_phaseb\",\n"
+    . showString "\"pipelines\":[\"ghc-o2-baseline\",\"phaseb-fat-slot\",\"phaseb-got\"],\n"
+    . showString "\"cells\":[\n"
+    . showString (joinWith ",\n" (map (`kernelCell` blocks) results))
+    . showString "\n]\n}\n"
+  ) ""
 
 -- ---------------------------------------------------------------------------
 -- * Main

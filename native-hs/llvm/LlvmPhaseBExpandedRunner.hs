@@ -28,6 +28,7 @@
 --   native-hs/llvm/cbits/wo60_clock.c \
 --   -outputdir /tmp/wo60-build -o /tmp/wo60-runner
 -- @
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 module LlvmPhaseBExpandedRunner
   ( Config (..)
@@ -44,6 +45,13 @@ module LlvmPhaseBExpandedRunner
   , isColdOnly
   , joinWith
   , jstrS
+  , appendB3
+  , countCasts
+  , BuildEvidence (..)
+  , evidenceLine
+  , workItemIndexB3
+  , lookupWorkB3
+  , workItemCountB3
   , runBuildPhase
   , runTimingPhase
   ) where
@@ -62,6 +70,7 @@ import Control.Concurrent (threadDelay)
 import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -183,6 +192,39 @@ needsFfiLib wi = wiKind wi == "bench" && wiKey wi == "ffi-downcall-upcall"
 --   escapes likewise ('LlvmPhaseBExpandedCorpus3.hsEscapeS').
 -- No flags, no benchmark special-casing; every rewrite preserves
 -- exact stdout/JSON bytes.
+--
+-- Rem-b3 remainder (this slice): the sites the first pass left
+-- behind now move to the same discipline, still byte-identical:
+--
+-- * 'countCasts' (here and its twins in 'MstgLlvmBenchSuite' and
+--   'MstgLlvmNofibHarness') counted three 'filter' passes over the
+--   disassembly lines; it now folds all three counters in one
+--   strict pass. The triple is unchanged element-for-element.
+-- * 'evidenceLine' spliced eighteen @(++)@ fragments left-nested;
+--   it now composes one 'ShowS' pipeline ('jstrS' pieces applied in
+--   the same order) and materializes once.
+-- * 'allWorkItems' consed two left-nested @(++)@ joins over the
+--   corpus cell lists; 'appendB3' splices the chunks with one
+--   difference-list composition, copying every cell once.
+-- * 'workItemIndexB3' builds one strict 'Map' over 'allWorkItems'
+--   in a single 'foldl''; 'lookupWorkB3' probes it in O(log N).
+--   The index intentionally does NOT replace the campaign
+--   traversal: duplicate @(kind, key, variant)@ triples would
+--   collapse in a 'Map' while the list keeps both, so both shapes
+--   coexist and the check pins their agreement on the
+--   duplicate-free campaign lists.
+-- * 'MstgLlvmBenchSuite.castCounts', its 'walkFiles', its
+--   'timeBinary' mean, and its 'castsJson'\/'kernelCell'\/
+--   'benchReport' chains; 'MstgLlvmNofibHarness.countCasts',
+--   its 'walkFiles', its 'definesGlobal' prefix, its
+--   'renderResult'\/'renderReport' chains, its 'genArgs' splices,
+--   and its 'mean'\/geomean folds receive the same treatment at
+--   their own 'See Note' sites.
+-- * strict census/index trios ('benchCellCountB3',
+--   'benchCellNameSetB3', 'memberBenchB3' per corpus slice;
+--   'nofibProgIndexB3'\/'lookupNofibB3' over the NoFib suite) give
+--   campaign tooling O(1)\/O(log N) probes built in one strict
+--   pass, pinned against the plain list folds by the check.
 
 -- | Cold-only cells: measured cold-e2e only, never warm-jit. These are
 -- the Tier 4 compile cells plus the @cancel-O0@ watchdog subvariant.
@@ -201,16 +243,47 @@ isColdOnly :: WorkItem -> Bool
 isColdOnly wi = wiKind wi == "bench"
   && Set.member (wiKey wi, wiVariant wi) coldOnlySet
 
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly
+-- once instead of once per preceding @(++)@.
+-- See Note [B3 LLVM Corpus Perf].
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+
 -- | All 39 benchmark cells plus all 12 NoFib programs.
 allWorkItems :: [WorkItem]
-allWorkItems =
-  [ WorkItem "bench" (bcBench c) (bcVariant c) "bench" (bcOracle c) (bcModule c)
-  | c <- benchCells ++ benchCells2 ++ benchCells3
+allWorkItems = appendB3
+  [ [ WorkItem "bench" (bcBench c) (bcVariant c) "bench" (bcOracle c) (bcModule c)
+    | c <- appendB3 [benchCells, benchCells2, benchCells3]
+    ]
+  , [ WorkItem "nofib" (npName p) "default" (npCategory p)
+           (npOracle p) (npModule p)
+    | p <- nofibProgs
+    ]
   ]
-  ++ [ WorkItem "nofib" (npName p) "default" (npCategory p)
-         (npOracle p) (npModule p)
-     | p <- nofibProgs
-     ]
+
+-- | Campaign work-item census in one strict pass (no repeated
+-- 'length' traversals by tooling).
+-- See Note [B3 LLVM Corpus Perf].
+workItemCountB3 :: Int
+workItemCountB3 = foldl' (\(!n) _ -> n + 1) 0 allWorkItems
+
+-- | Strict single-pass index from @(kind, key, variant)@ to the
+-- work item: O(log N) probes for campaign tooling instead of
+-- repeated linear scans. It does NOT replace the 'allWorkItems'
+-- traversal (duplicate triples collapse in a 'Map'); the check
+-- pins their agreement on the duplicate-free campaign lists.
+-- See Note [B3 LLVM Corpus Perf].
+workItemIndexB3 :: Map.Map (String, String, String) WorkItem
+workItemIndexB3 =
+  foldl' (\m wi -> Map.insert (wiKind wi, wiKey wi, wiVariant wi) wi m)
+    Map.empty allWorkItems
+
+-- | O(log N) work-item probe. 'Nothing' on unknown triples.
+-- See Note [B3 LLVM Corpus Perf].
+lookupWorkB3 :: String -> String -> String -> Maybe WorkItem
+lookupWorkB3 kind key variant =
+  Map.lookup (kind, key, variant) workItemIndexB3
 
 -- | Scratch directory for one item (@:@-free).
 itemDir :: FilePath -> WorkItem -> FilePath
@@ -258,16 +331,18 @@ resetDir dir = do
   when exists (removeDirectoryRecursive dir)
   createDirectoryIfMissing True dir
 
--- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines.
+-- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines in a
+-- single strict pass: one fold over the disassembly lines carries
+-- all three counters, instead of three 'filter' traversals.
+-- See Note [B3 LLVM Corpus Perf].
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = (ptrtoints, inttoptrs, ptrBitcasts)
+countCasts ll = foldl' step (0, 0, 0) (lines ll)
   where
-    lns = lines ll
-    has needle l = needle `isInfixOf` l
-    ptrtoints = length (filter (has "ptrtoint") lns)
-    inttoptrs = length (filter (has "inttoptr") lns)
-    ptrBitcasts =
-      length (filter (\l -> has "bitcast" l && has "ptr" l) lns)
+    step (!p, !i, !b) l =
+      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+      , i + fromEnum ("inttoptr" `isInfixOf` l)
+      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+      )
 
 -- | Run a binary once with a 300 s cap, returning its stdout.
 runOnce :: FilePath -> IO (Either String String)
@@ -299,26 +374,37 @@ data BuildEvidence = BuildEvidence
   , beLlvmBytes :: !Int
   }
 
+-- | Per-item build evidence rendered as one 'ShowS' pipeline: the
+-- same 'jstrS' pieces in the same order, materialized once instead
+-- of eighteen left-nested @(++)@ splices. Byte-identical output.
+-- See Note [B3 LLVM Corpus Perf].
 evidenceLine :: WorkItem -> BuildEvidence -> String
-evidenceLine wi be =
-  "{"
-  ++ jstr "kind" ++ ":" ++ jstr (wiKind wi) ++ ","
-  ++ jstr "key" ++ ":" ++ jstr (wiKey wi) ++ ","
-  ++ jstr "variant" ++ ":" ++ jstr (wiVariant wi) ++ ","
-  ++ jstr "lint_raw" ++ ":" ++ show (beLintRaw be) ++ ","
-  ++ jstr "lint_pipe" ++ ":" ++ show (beLintPipe be) ++ ","
-  ++ jstr "proto_agree" ++ ":" ++ show (beProtoAgree be) ++ ","
-  ++ jstr "proto_total" ++ ":" ++ show (beProtoTotal be) ++ ","
-  ++ jstr "raw_casts" ++ ":" ++ showTriple (beRawCasts be) ++ ","
-  ++ jstr "pipe_casts" ++ ":" ++ showTriple (bePipeCasts be) ++ ","
-  ++ jstr "opt_raw" ++ ":" ++ show (beOptRaw be) ++ ","
-  ++ jstr "opt_pipe" ++ ":" ++ show (beOptPipe be) ++ ","
-  ++ jstr "parity" ++ ":" ++ (if beParity be then "true" else "false") ++ ","
-  ++ jstr "native_bytes" ++ ":" ++ show (beNativeBytes be) ++ ","
-  ++ jstr "llvm_bytes" ++ ":" ++ show (beLlvmBytes be)
-  ++ "}"
+evidenceLine wi be = pipeline ""
   where
-    showTriple (a, b, c) = "[" ++ show a ++ "," ++ show b ++ "," ++ show c ++ "]"
+    pipeline =
+      showChar '{'
+      . jstrS "kind" . showChar ':' . jstrS (wiKind wi) . showChar ','
+      . jstrS "key" . showChar ':' . jstrS (wiKey wi) . showChar ','
+      . jstrS "variant" . showChar ':' . jstrS (wiVariant wi) . showChar ','
+      . jstrS "lint_raw" . showChar ':' . shows (beLintRaw be) . showChar ','
+      . jstrS "lint_pipe" . showChar ':' . shows (beLintPipe be) . showChar ','
+      . jstrS "proto_agree" . showChar ':' . shows (beProtoAgree be) . showChar ','
+      . jstrS "proto_total" . showChar ':' . shows (beProtoTotal be) . showChar ','
+      . jstrS "raw_casts" . showChar ':' . tripleS (beRawCasts be) . showChar ','
+      . jstrS "pipe_casts" . showChar ':' . tripleS (bePipeCasts be) . showChar ','
+      . jstrS "opt_raw" . showChar ':' . shows (beOptRaw be) . showChar ','
+      . jstrS "opt_pipe" . showChar ':' . shows (beOptPipe be) . showChar ','
+      . jstrS "parity" . showChar ':'
+      . showString (if beParity be then "true" else "false") . showChar ','
+      . jstrS "native_bytes" . showChar ':' . shows (beNativeBytes be) . showChar ','
+      . jstrS "llvm_bytes" . showChar ':' . shows (beLlvmBytes be)
+      . showChar '}'
+    tripleS (a, b, c) =
+      showChar '['
+      . shows a . showChar ','
+      . shows b . showChar ','
+      . shows c
+      . showChar ']'
 
 -- | Join fragments with a separator in a single pass: a 'ShowS'
 -- difference list, materialized once. See Note [B3 LLVM Corpus Perf].

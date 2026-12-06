@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Twelve-program nofib-style LLVM suite for Phase B.
@@ -10,8 +11,16 @@
 module LlvmPhaseBNofibSuite
   ( NofibProg (..)
   , nofibProgs
+  , nofibProgIndexB3
+  , lookupNofibB3
+  , nofibProgCountB3
+  , nofibProgNameSetB3
+  , memberNofibB3
   ) where
 
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import LlvmPhaseBExpandedCorpus (timedOracleFooter)
 import LlvmBitcodeAst
@@ -1628,3 +1637,35 @@ nofibProgs =
   , ackProg
   , pow2Prog
   ]
+
+-- | Strict single-pass program census: one 'foldl'' instead of
+-- repeated 'length' traversals by campaign tooling.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+nofibProgCountB3 :: Int
+nofibProgCountB3 = foldl' (\(!n) _ -> n + 1) 0 nofibProgs
+
+-- | Strict single-pass name set: O(log N) membership probes for
+-- campaign tooling instead of repeated list 'elem' scans.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+nofibProgNameSetB3 :: Set String
+nofibProgNameSetB3 =
+  foldl' (\s p -> Set.insert (npName p) s) Set.empty nofibProgs
+
+-- | O(log N) membership probe over 'nofibProgNameSetB3'.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+memberNofibB3 :: String -> Bool
+memberNofibB3 name = Set.member name nofibProgNameSetB3
+
+-- | Strict single-pass index from program name to program: O(log N)
+-- probes instead of repeated linear scans. It does NOT replace the
+-- 'nofibProgs' traversal (duplicate names collapse in a 'Map');
+-- the check pins their agreement on the duplicate-free suite list.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+nofibProgIndexB3 :: Map.Map String NofibProg
+nofibProgIndexB3 =
+  foldl' (\m p -> Map.insert (npName p) p m) Map.empty nofibProgs
+
+-- | O(log N) program probe. 'Nothing' on unknown names.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+lookupNofibB3 :: String -> Maybe NofibProg
+lookupNofibB3 name = Map.lookup name nofibProgIndexB3

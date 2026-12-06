@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | LLVM Phase B expanded benchmark corpus (@LlvmPhaseBExpandedCorpus@).
@@ -11,8 +12,13 @@ module LlvmPhaseBExpandedCorpus
   , benchCells
   , mustRes
   , timedOracleFooter
+  , benchCellCountB3
+  , benchCellNameSetB3
+  , memberBenchB3
   ) where
 
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import LlvmBitcodeAst
   ( CallConv (CCFast, CCC)
@@ -1458,6 +1464,26 @@ c12Module = mkGhcModule "c12-word-bitops-wrap"
 -- ---------------------------------------------------------------------------
 -- * Corpus
 -- ---------------------------------------------------------------------------
+
+-- | Strict single-pass cell census over any corpus slice: one
+-- 'foldl'' instead of repeated 'length' traversals by tooling.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+benchCellCountB3 :: [BenchCell] -> Int
+benchCellCountB3 = foldl' (\(!n) _ -> n + 1) 0
+
+-- | Strict single-pass @(benchmark, variant)@ name set over any
+-- corpus slice: O(log N) membership probes instead of repeated
+-- list 'elem' scans. Shared by all three corpus slices.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+benchCellNameSetB3 :: [BenchCell] -> Set (String, String)
+benchCellNameSetB3 =
+  foldl' (\s c -> Set.insert (bcBench c, bcVariant c) s) Set.empty
+
+-- | O(log N) membership probe over a prebuilt 'benchCellNameSetB3'
+-- set (the set is built once by the caller, never per probe).
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+memberBenchB3 :: Set (String, String) -> String -> String -> Bool
+memberBenchB3 names bench variant = Set.member (bench, variant) names
 
 benchCells :: [BenchCell]
 benchCells =

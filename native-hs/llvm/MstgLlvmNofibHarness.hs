@@ -44,10 +44,36 @@
 -- overrides host provenance. @MSTG_DRIVER_ARGS@ carries extra driver
 -- flags. All scratch stays under @\/tmp\/wt-llvm-nofib@, never in the
 -- worktree. Exit @0@ iff every program passes.
-module Main (main) where
+{-# LANGUAGE BangPatterns #-}
+module Main
+  ( main
+  , Program (..)
+  , ProgResult (..)
+  , allPrograms
+  , progCountB3
+  , progNameSetB3
+  , memberProgB3
+  , progIndexB3
+  , lookupProgB3
+  , walkFiles
+  , walkEntry
+  , countCasts
+  , definesGlobal
+  , meanB3
+  , geoMeanB3
+  , jsonStr
+  , jsonStrS
+  , joinWith
+  , renderResult
+  , renderReport
+  , appendB3
+  ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory
   ( createDirectoryIfMissing
@@ -236,10 +262,18 @@ resetDir dir = do
   when exists (removeDirectoryRecursive dir)
   createDirectoryIfMissing True dir
 
+-- | Directory walk in a single pass: entries accumulate as one
+-- composed difference list (no intermediate list-of-lists, one
+-- materialization), preserving 'listDirectory' order exactly.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 walkFiles :: FilePath -> IO [FilePath]
 walkFiles dir = do
   entries <- listDirectory dir
-  fmap concat (mapM (walkEntry dir) entries)
+  fmap ($ []) (foldM step id entries)
+  where
+    step d entry = do
+      sub <- walkEntry dir entry
+      return (d . (sub ++))
 
 walkEntry :: FilePath -> String -> IO [FilePath]
 walkEntry dir entry = do
@@ -253,22 +287,29 @@ walkEntry dir entry = do
 -- * IR-quality gates (per program, over disassembled text)
 -- ---------------------------------------------------------------------------
 
--- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines.
+-- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines in a
+-- single strict pass: one fold over the disassembly lines carries
+-- all three counters, instead of three 'filter' traversals.
+-- Byte-identical counts. See Note [B3 LLVM Corpus Perf] in
+-- 'LlvmPhaseBExpandedRunner'.
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = (ptrtoints, inttoptrs, ptrBitcasts)
+countCasts ll = foldl' step (0, 0, 0) (lines ll)
   where
-    lns = lines ll
-    has needle l = needle `isInfixOf` l
-    ptrtoints = length (filter (has "ptrtoint") lns)
-    inttoptrs = length (filter (has "inttoptr") lns)
-    ptrBitcasts =
-      length (filter (\l -> has "bitcast" l && has "ptr" l) lns)
+    step (!p, !i, !b) l =
+      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+      , i + fromEnum ("inttoptr" `isInfixOf` l)
+      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+      )
 
 -- | True iff some line defines (not declares) the named global.
+-- The @"\@name ="@ prefix is built once (a single shared thunk)
+-- instead of once per scanned line.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 definesGlobal :: String -> String -> Bool
 definesGlobal ll name = any isDef (lines ll)
   where
-    isDef l = ("@" ++ name ++ " =") `isPrefixOf` dropWhile (== ' ') l
+    prefix = "@" ++ name ++ " ="
+    isDef l = prefix `isPrefixOf` dropWhile (== ' ') l
       && not ("external" `isInfixOf` l)
 
 -- ---------------------------------------------------------------------------
@@ -709,6 +750,46 @@ allPrograms =
   , Program "spectral_treejoin" "spectral" [("Main", treejoinSrc)] False
   ]
 
+-- | Strict single-pass program census: one 'foldl'' instead of
+-- repeated 'length' traversals by tooling.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+progCountB3 :: Int
+progCountB3 = foldl' (\(!n) _ -> n + 1) 0 allPrograms
+
+-- | Strict single-pass program-name set: O(log N) membership
+-- probes instead of repeated list 'elem' scans.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+progNameSetB3 :: Set String
+progNameSetB3 =
+  foldl' (\s p -> Set.insert (pBench p) s) Set.empty allPrograms
+
+-- | O(log N) membership probe over 'progNameSetB3'.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+memberProgB3 :: String -> Bool
+memberProgB3 name = Set.member name progNameSetB3
+
+-- | Strict single-pass index from benchmark name to program:
+-- O(log N) probes instead of repeated linear scans. It does NOT
+-- replace the 'allPrograms' traversal (duplicate names would
+-- collapse in a 'Map'); the check pins their agreement on the
+-- duplicate-free program list.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+progIndexB3 :: Map.Map String Program
+progIndexB3 =
+  foldl' (\m p -> Map.insert (pBench p) p m) Map.empty allPrograms
+
+-- | O(log N) program probe. 'Nothing' on unknown names.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+lookupProgB3 :: String -> Maybe Program
+lookupProgB3 name = Map.lookup name progIndexB3
+
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly
+-- once instead of once per preceding @(++)@.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+
 -- ---------------------------------------------------------------------------
 -- * Per-program pipeline
 -- ---------------------------------------------------------------------------
@@ -733,9 +814,29 @@ timeRun app = do
   let dtMs = realToFrac (diffUTCTime t1 t0) * 1000 :: Double
   return (code, stdoutStr, dtMs)
 
--- | Mean of a non-empty list.
-mean :: [Double] -> Double
-mean xs = sum xs / fromIntegral (length xs)
+-- | Single-pass strict mean: the additions run in the same
+-- left-to-right order as 'sum' over the same list, so the quotient
+-- is bit-identical to @sum xs / length xs@ (including @0/0@ on
+-- @[]@), with one traversal instead of two.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+meanB3 :: [Double] -> Double
+meanB3 xs = case foldl' step (0, 0 :: Int) xs of
+  (s, n) -> s / fromIntegral n
+  where
+    step (!s, !n) x = (s + x, n + 1)
+
+-- | Single-pass strict geometric mean: @log@ accumulates in the
+-- same order as @sum (map log ...)@, so the result is
+-- bit-identical to the two-pass spelling, with one traversal
+-- instead of three (@map@, @sum@, @length@). @0@ on @[]@, matching
+-- the old @null@ guard.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+geoMeanB3 :: [Double] -> Double
+geoMeanB3 [] = 0
+geoMeanB3 rs = case foldl' step (0, 0 :: Int) rs of
+  (s, n) -> exp (s / fromIntegral n)
+  where
+    step (!s, !n) r = (s + log r, n + 1)
 
 -- | The single module of a single-module program (total: every
 -- program carries at least its @Main@ entry).
@@ -781,15 +882,20 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
     else do
       let genArgs
             | multi =
-                concat [["--from-jstg-mod", modName ++ "=" ++ doc]
-                       | (modName, doc) <- docs]
-                ++ ["--entry-module", "Main", "--out-dir", out]
-                ++ ["--thinlto" | pThinLTO prog]
-                ++ ["--info-layout=got"]
+                appendB3
+                  [ [ flag
+                    | (modName, doc) <- docs
+                    , flag <- ["--from-jstg-mod", modName ++ "=" ++ doc]
+                    ]
+                  , ["--entry-module", "Main", "--out-dir", out]
+                  , ["--thinlto" | pThinLTO prog]
+                  , ["--info-layout=got"]
+                  ]
             | otherwise =
                 ["--from-jstg", onlyDoc docs, "-o", onlyDoc bcs
                 , "--info-layout=got"]
-          linkArgs = genArgs ++ ["--link-exe", app, "--clang-bin", clang]
+          linkArgs =
+            appendB3 [genArgs, ["--link-exe", app, "--clang-bin", clang]]
       okBc <- check (name ++ ": .bc gen with empty PATH") $ do
         code <- runWithEnv emptyPathEnv drv (extra ++ genArgs)
         oks <- mapM (doesFileExist . snd) bcs
@@ -817,8 +923,8 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
           else do
             texts <- mapM (readFile . snd) lls
             let counts = map countCasts texts
-                total (a, b, c) (x, y, z) = (a + x, b + y, c + z)
-                (nPtr, nInt, nBit) = foldr total (0, 0, 0) counts
+                addTotal (!a, !b, !c) (x, y, z) = (a + x, b + y, c + z)
+                (nPtr, nInt, nBit) = foldl' addTotal (0, 0, 0) counts
             printf "  %s casts: ptrtoint=%d inttoptr=%d ptr-bitcast=%d\n"
               name nPtr nInt nBit
             entryText <- readFile (dir </> "Main.16.ll")
@@ -866,8 +972,8 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
                       ++ " native=" ++ show nativeOut)
                   return (failRow "mismatch: stdout-differs")
                 else do
-                  let llvmMs = mean [dt | (_, _, dt) <- llvmSamples]
-                      nativeMs = mean [dt | (_, _, dt) <- nativeSamples]
+                  let llvmMs = meanB3 [dt | (_, _, dt) <- llvmSamples]
+                      nativeMs = meanB3 [dt | (_, _, dt) <- nativeSamples]
                       ratio = if nativeMs > 0 then llvmMs / nativeMs else 0
                   printf "  %s native=%.2fms llvm=%.2fms ratio=%.3f\n"
                     name nativeMs llvmMs ratio
@@ -910,24 +1016,38 @@ joinWith sep xs = go xs ""
     go [c] = (c ++)
     go (c : cs) = (c ++) . (sep ++) . go cs
 
+-- | One report row as one 'ShowS' pipeline: the same 'jsonStrS'
+-- pieces in the same order, materialized once instead of a
+-- seven-field left-nested @(++)@ chain. Byte-identical output.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 renderResult :: ProgResult -> String
-renderResult r = "{"
-  ++ jsonStr "benchmark" ++ ": " ++ jsonStr (rBench r) ++ ", "
-  ++ jsonStr "category" ++ ": " ++ jsonStr (rCategory r) ++ ", "
-  ++ jsonStr "ok" ++ ": " ++ (if rOk r then "true" else "false") ++ ", "
-  ++ jsonStr "status" ++ ": " ++ jsonStr (rStatus r) ++ ", "
-  ++ jsonStr "native_ms" ++ ": " ++ show (rNativeMs r) ++ ", "
-  ++ jsonStr "llvm_ms" ++ ": " ++ show (rLlvmMs r) ++ ", "
-  ++ jsonStr "ratio_jvm_native" ++ ": " ++ show (rRatio r)
-  ++ "}"
+renderResult r = pipeline ""
+  where
+    field name val = jsonStrS name . showString ": " . val
+    pipeline =
+      showChar '{'
+      . field "benchmark" (jsonStrS (rBench r)) . showString ", "
+      . field "category" (jsonStrS (rCategory r)) . showString ", "
+      . field "ok" (showString (if rOk r then "true" else "false")) . showString ", "
+      . field "status" (jsonStrS (rStatus r)) . showString ", "
+      . field "native_ms" (shows (rNativeMs r)) . showString ", "
+      . field "llvm_ms" (shows (rLlvmMs r)) . showString ", "
+      . field "ratio_jvm_native" (shows (rRatio r))
+      . showChar '}'
 
+-- | Report object as one 'ShowS' pipeline: the same pieces in the
+-- same order, materialized once. The row list itself stays a
+-- single-pass 'joinWith'. Byte-identical output.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 renderReport :: String -> [ProgResult] -> String
-renderReport host results = "{"
-  ++ jsonStr "host" ++ ": " ++ jsonStr host ++ ", "
-  ++ jsonStr "backend" ++ ": " ++ jsonStr "llvm_phaseb" ++ ", "
-  ++ jsonStr "results" ++ ": ["
-  ++ joinWith ", " (map renderResult results)
-  ++ "]}"
+renderReport host results =
+  ( showChar '{'
+    . jsonStrS "host" . showString ": " . jsonStrS host . showString ", "
+    . jsonStrS "backend" . showString ": " . jsonStrS "llvm_phaseb" . showString ", "
+    . jsonStrS "results" . showString ": ["
+    . showString (joinWith ", " (map renderResult results))
+    . showString "]}"
+  ) ""
 
 -- ---------------------------------------------------------------------------
 -- * Main
@@ -969,9 +1089,7 @@ main = do
   let passed = length (filter rOk results)
       total = length results
       ratios = [rRatio r | r <- results, rOk r]
-      geo = if null ratios
-        then 0
-        else exp (sum (map log ratios) / fromIntegral (length ratios))
+      geo = geoMeanB3 ratios
   printf "passed %d/%d geomean %.3f\n" passed total geo
   _ <- report "OVERALL" (passed == total)
   if passed == total
