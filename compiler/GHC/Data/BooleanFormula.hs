@@ -289,7 +289,12 @@ pprBooleanFormula pprVar = pprBooleanFormula' pprVar pprAnd pprOr
   pprOr  p = cparen (p > 2) . fsep . intersperse vbar
 
 -- Pretty print human in readable format, "either `a' or `b' or (`c', `d' and `e')"?
+#if defined(__MHS__)
+-- As above: spell the constraint expanded for MicroHs.
+pprBooleanFormulaNice :: Outputable (GenLocated (Anno (IdGhcP p)) (IdGhcP p)) => BooleanFormula (GhcPass p) -> SDoc
+#else
 pprBooleanFormulaNice :: Outputable (LIdP (GhcPass p)) => BooleanFormula (GhcPass p) -> SDoc
+#endif
 pprBooleanFormulaNice = pprBooleanFormula' pprVar pprAnd pprOr 0
   where
   pprVar _ = quotes . ppr
