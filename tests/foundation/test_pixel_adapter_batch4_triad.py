@@ -96,11 +96,12 @@ on the refused ``.cmm`` input;
 ``unsatisfiable:UnsatClassMethods`` was the pure ``-Werror=``
 payload (it rides since the werror-payload drain: genuine pinned
 ``-Werror=missing-methods`` now forwards);
-``warnings:T22676`` pairs admitted warning flags with
-closed ``-working-dir``); unknown/custom/category/unpinned-payload ``-W``
-shapes, the remaining groups, C-toolchain companions, output-dir
-spellings, non-``.hs`` inputs and ``-M`` refuse; ``-c`` /
-``--make`` with no source still refuse.
+``warnings:T22676`` rode too (valid ``-working-dir src`` beside
+admitted ``-Wmissing-home-modules`` -- see the positive lane;
+malformed directory values still refuse); unknown/custom/category/
+unpinned-payload ``-W`` shapes, the remaining groups, C-toolchain
+companions, output-dir spellings, non-``.hs`` inputs and ``-M``
+refuse; ``-c`` / ``--make`` with no source still refuse.
 
 Execution note: all legs are in-process adapter calls
 (milliseconds), except the pinned-source existence legs which read
@@ -230,12 +231,25 @@ class Batch4RegressionTest(unittest.TestCase):
                       "WarningCategory4", "WarningCategoryInvalid",
                       "T11429a", "T11429b", "T11429c", "T21682",
                       "T12752pass", "T23864", "T18649", "json_warn",
-                      "UnsatClassMethods", "T9050", "T22676",
+                      "UnsatClassMethods", "T9050",
                       "refinement_hole_fits", "readFail048",
                       "T4114aSub", "andy_cherry", "T515", "read041",
                       "MissingMod", "mod171", "ds058"):
             self.assertNotIn(token, text,
                              "per-test special-casing: %r" % token)
+        # Note [Batch4 T22676 evidence citation]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # ``driver:T22676`` is the live upstream row evidencing the
+        # ``-working-dir`` value lane (see Note [Adapter
+        # working-directory value flag] in the adapter): the doc
+        # citation is backtick-quoted evidence, never a code
+        # branch. (See Note [Batch4 T22676 evidence citation]: a
+        # quoted string literal on the test id would be per-test
+        # special-casing under INV-QUAL-006 and stays forbidden.)
+        self.assertNotIn('"T22676"', text,
+                         "per-test special-casing: T22676 literal")
+        self.assertNotIn("'T22676'", text,
+                         "per-test special-casing: T22676 literal")
 
     def test_regression_pinned_sources_exist(self):
         # The cluster members are real upstream tests, not invented
@@ -434,15 +448,38 @@ class Batch4NegativeTest(unittest.TestCase):
             # input itself refuses first.
             ["-c", "T9050.cmm", "-O0",
              "-outputdir=.", "-no-hs-main"],
-            # warnings:T22676: admitted warning flags beside
-            # closed -working-dir.
-            ["--make", "src.hs", "-O0", "-working-dir", "src",
-             "-Wmissing-home-modules", "-v0"],
+            # warnings:T22676's lane now forwards (valid
+            # ``-working-dir src`` rides beside admitted
+            # ``-Wmissing-home-modules`` -- see the positive leg
+            # below and the dedicated malformed-value leg after
+            # this test).
         )
         for argv in cases:
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):
+                    self.adapter.compile_arguments(list(argv))
+
+    def test_negative_malformed_working_dir_values_refuse(self):
+        # The value grammar fails closed: absolute, traversal,
+        # empty, missing, and flag-led directories refuse even
+        # beside admitted ``-Wmissing-home-modules``
+        # (``driver:T22676`` evidences only the valid ``src``
+        # spelling, which rides -- see the positive leg below).
+        cases = (
+            ["--make", "src.hs", "-O0", "-working-dir", "/abs",
+             "-Wmissing-home-modules", "-v0"],
+            ["--make", "src.hs", "-O0", "-working-dir", "../esc",
+             "-Wmissing-home-modules", "-v0"],
+            ["--make", "src.hs", "-O0", "-working-dir=",
+             "-Wmissing-home-modules", "-v0"],
+            ["--make", "src.hs", "-O0", "-working-dir",
+             "-Wmissing-home-modules", "-v0"],
+        )
+        for argv in cases:
+            with self.subTest(argv=argv):
+                with self.assertRaisesRegex(
+                        self.adapter.AdapterError, "working-dir"):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_unknown_custom_category_warn_shapes_refuse(self):
@@ -475,17 +512,54 @@ class Batch4NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(
                         ["-o", "prog", "Main.hs", flag])
 
+    def test_positive_working_dir_and_dppr_cols_ride(self):
+        # Note [Batch4 working-dir and dppr-cols value lanes]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # Valid ``-working-dir`` directories (space and ``=``
+        # spellings, evidenced live by ``driver:T22676``) and
+        # ``-dppr-cols`` widths (``=``-joined and glued; see Note
+        # [Adapter pretty-printing width value flag] in the
+        # adapter) ride verbatim beside the pinned warning
+        # vocabulary. (See Note [Batch4 working-dir and
+        # dppr-cols value lanes]: malformed values still refuse
+        # per the negative legs below.)
+        cases = (
+            (["--make", "src.hs", "-O0", "-working-dir", "src",
+              "-Wmissing-home-modules", "-v0"],
+             ["src.hs", "-O0", "-working-dir", "src",
+              "-Wmissing-home-modules", "-v0"]),
+            (["--make", "src.hs", "-O0", "-working-dir=src",
+              "-Wmissing-home-modules", "-v0"],
+             ["src.hs", "-O0", "-working-dir=src",
+              "-Wmissing-home-modules", "-v0"]),
+            (["-c", "M.hs", "-O0", "-dppr-cols=200"],
+             ["-c", "M.hs", "-O0", "-dppr-cols=200"]),
+            (["-o", "prog", "Main.hs", "-dppr-cols200"],
+             ["-O0", "-o", "prog", "Main.hs", "-dppr-cols200"]),
+        )
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    self.adapter.compile_arguments(list(argv)), want)
+
     def test_negative_payload_boundary_holds(self):
         # =-payload spellings refuse anywhere, including the
-        # diagnostic family (existing batch3 pin holds).
-        for argv in (["-o", "prog", "Main.hs", "-dppr-cols=200"],
+        # diagnostic family (existing batch3 pin holds):
+        # ``-dppr-cols=`` rides only through its own width value
+        # lane (see the positive leg above), so bare, empty, and
+        # non-decimal widths refuse here like every other
+        # unpinned payload.
+        for argv in (["-o", "prog", "Main.hs", "-dppr-cols"],
+                     ["-o", "prog", "Main.hs", "-dppr-cols="],
+                     ["-o", "prog", "Main.hs", "-dppr-cols=abc"],
                      ["-c", "M.hs", "-O0",
                       "-frefinement-level-hole-fits=2"],
                      ["-c", "M.hs", "-O0",
                       "-fmax-refinement-hole-fits=4"]):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(
-                        self.adapter.AdapterError, "unsupported"):
+                        self.adapter.AdapterError,
+                        "unsupported|needs one"):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_ctoolchain_companions_refuse(self):

@@ -58,7 +58,9 @@ requires exactly one source plus explicit ``-o`` (multi-source and
 missing-output plain-link invocations keep refusing); every other
 maintained pin (``-O3``,
 ``-fexternal-interpreter``, ``-package`` values, ``--backpack``,
-bare ``-unit`` / ``-main-is``, unknown flags) refuses unchanged.
+bare ``-unit`` / ``-main-is``, unknown flags) refuses unchanged;
+the ``+RTS ... -RTS`` bracket rides verbatim (see the positive leg)
+while NUL/CR/LF smuggled inside a bracket word refuses.
 (Batch 82 mega-cluster: ``-O``, ``-fobject-code``,
 ``-fcheck-prim-bounds``, ``-v1``, target words, multi-source /
 ``-o``-less ``--make``, and the ``-unit`` / ``-main-is`` pairs now
@@ -191,6 +193,34 @@ class CompileOnlyPositiveTest(unittest.TestCase):
             self.adapter.compile_arguments(["-o", "prog", "Main.hs"]),
             ["-O0", "-o", "prog", "Main.hs"])
 
+    def test_positive_rts_bracket_rides_verbatim(self):
+        # Note [Compile-only RTS bracket forwarding]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # The ``+RTS ... -RTS`` runtime word bracket rides verbatim
+        # in order (see Note [Adapter RTS bracket forwarding] in
+        # the adapter): link-time ``-rtsopts`` opts the binary into
+        # accepting it, and the bracket itself is never dropped or
+        # translated. (See Note [Compile-only RTS bracket
+        # forwarding]: only a NUL/CR/LF smuggled inside a bracket
+        # word refuses, per the negative leg below.)
+        cases = (
+            (["-o", "prog", "Main.hs", "+RTS"],
+             ["-O0", "-o", "prog", "Main.hs", "+RTS"]),
+            (["-o", "prog", "Main.hs", "+RTS", "-K1G", "-RTS"],
+             ["-O0", "-o", "prog", "Main.hs",
+              "+RTS", "-K1G", "-RTS"]),
+            (["-o", "prog", "Main.hs", "-rtsopts",
+              "+RTS", "-K1G", "-RTS"],
+             ["-O0", "-o", "prog", "Main.hs", "-rtsopts",
+              "+RTS", "-K1G", "-RTS"]),
+            (["-c", "A.hs", "-O0", "+RTS", "-K1G", "-RTS"],
+             ["-c", "A.hs", "-O0", "+RTS", "-K1G", "-RTS"]),
+        )
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    self.adapter.compile_arguments(list(argv)), want)
+
 
 class CompileOnlyNegativeTest(unittest.TestCase):
     """Negative (-): fail-closed shapes stay closed."""
@@ -243,7 +273,7 @@ class CompileOnlyNegativeTest(unittest.TestCase):
         for option in ("-O3",
                        "-fexternal-interpreter", "--backpack", "-unit",
                        "-main-is",
-                       "-bogus-flag", "+RTS"):
+                       "-bogus-flag"):
             with self.subTest(option=option):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported|needs"):
@@ -253,6 +283,22 @@ class CompileOnlyNegativeTest(unittest.TestCase):
                                     "unsupported -package"):
             self.adapter.compile_arguments(
                 ["-o", "prog", "Main.hs", "-package", "containers"])
+
+    def test_negative_rts_bracket_smuggling_refuses(self):
+        # (See Note [Compile-only RTS bracket forwarding]: the
+        # bracket rides verbatim, but a NUL/CR/LF smuggled inside
+        # a bracket word fails closed -- the one shape that never
+        # reaches the installed CLI.)
+        for argv in (["-o", "prog", "Main.hs",
+                      "+RTS", "bad\nword", "-RTS"],
+                     ["-o", "prog", "Main.hs",
+                      "+RTS", "bad\rword", "-RTS"],
+                     ["-o", "prog", "Main.hs",
+                      "+RTS", "bad\0word", "-RTS"]):
+            with self.subTest(argv=argv):
+                with self.assertRaisesRegex(
+                        self.adapter.AdapterError, "RTS bracket"):
+                    self.adapter.compile_arguments(list(argv))
 
 
 if __name__ == "__main__":

@@ -374,19 +374,53 @@ class Batch3NegativeTest(unittest.TestCase):
                         self.adapter.AdapterError, "unsupported"):
                     self.adapter.compile_arguments(list(argv))
 
+    def test_positive_dppr_cols_width_lane_rides(self):
+        # Note [Batch3 dppr-cols width value lane]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # The adapter forwards ``-dppr-cols`` widths via its own
+        # value lane (``=``-joined and glued spellings; see Note
+        # [Adapter pretty-printing width value flag] in the
+        # adapter). Both spellings ride verbatim in every profile,
+        # with the harness ``-O0`` default still applied exactly
+        # when no opt level is present. (See Note [Batch3
+        # dppr-cols width value lane]: this is the one ``=`` lane
+        # that rides here; every other ``=``-payload stays closed
+        # per the negative leg below.)
+        cases = (
+            (["-o", "prog", "Main.hs", "-dppr-cols=200"],
+             ["-O0", "-o", "prog", "Main.hs", "-dppr-cols=200"]),
+            (["-o", "prog", "Main.hs", "-dppr-cols200"],
+             ["-O0", "-o", "prog", "Main.hs", "-dppr-cols200"]),
+            (["-c", "M.hs", "-dppr-cols=200"],
+             ["-O0", "-c", "M.hs", "-dppr-cols=200"]),
+            (["-c", "M.hs", "-O0", "-dppr-cols=+80"],
+             ["-c", "M.hs", "-O0", "-dppr-cols=+80"]),
+        )
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    self.adapter.compile_arguments(list(argv)), want)
+
     def test_negative_warn_family_and_payloads_refuse(self):
         # Batch 82 cluster 4 (test_pixel_adapter_batch4_triad)
         # forwards the Session.hs-pinned warning groups and
         # WarningFlag spellings (-Wall, -Werror, -Winvalid-haddock
         # among them), so those three legs moved to the batch4
-        # positive triad. What stays closed here is the payload
-        # boundary: no =-payload spellings anywhere.
-        for argv in (["-o", "prog", "Main.hs", "-dppr-cols=200"],
-                     ["-o", "prog", "Main.hs",
-                      "-dunique-increment=-1"]):
+        # positive triad. What stays closed here is the unpinned
+        # payload boundary: ``-dppr-cols=`` rides via its own width
+        # value lane (see the positive leg above), but bare and
+        # malformed widths refuse alongside every other
+        # ``=``-payload spelling.
+        for argv in (["-o", "prog", "Main.hs",
+                      "-dunique-increment=-1"],
+                     ["-o", "prog", "Main.hs", "-dppr-cols"],
+                     ["-o", "prog", "Main.hs", "-dppr-cols="],
+                     ["-o", "prog", "Main.hs", "-dppr-cols=abc"],
+                     ["-c", "M.hs", "-O0", "-dppr-cols", "200"]):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(
-                        self.adapter.AdapterError, "unsupported"):
+                        self.adapter.AdapterError,
+                        "unsupported|needs one"):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_non_hs_inputs_refuse(self):

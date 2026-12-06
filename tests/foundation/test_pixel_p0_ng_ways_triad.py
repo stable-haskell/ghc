@@ -22,11 +22,15 @@ lanes that exist to exercise LLVM silently lost all LLVM-way coverage.
   built ``-e`` tail for LLVM facets only; ``optllvm`` validates;
 * positive (``+``): all six facets validate, build wrapper-free native
   argv for every lane way, shard slices partition deterministically, and
-  the foreign-testsuite guard passes version-matched ng trees on
-  major.minor;
-* negative (``-``): unknown ways, shard misuse, and invalid oracle
+  the foreign-testsuite guard passes the release-exact ``9.14.1`` tree
+  on every facet with no override (the major.minor facets additionally
+  admit a neighboring ``9.14.2`` tree);
+* negative (``-``): unknown ways, shard misuse, invalid oracle
   combos (unknown targets, ``--source-way`` without ``--ingest-into``,
-  ``--ingest-into`` with ``--speed 2``) fail closed deterministically.
+  ``--ingest-into`` with ``--speed 2``), and a patch-mismatched
+  ``9.14.2`` tree under the exact-discipline facets fail closed
+  deterministically (with the ``allow_foreign`` override recorded,
+  never silent).
 
 Nothing here touches upstream ``.T``/goldens/normalizers
 (INV-TEST-001..003) or benchmark kernels (INV-TEST-004): argv-level and
@@ -242,31 +246,83 @@ class LaneWaysPositiveTest(unittest.TestCase):
         items = ["a", "b", "c"]
         self.assertEqual(runner.apply_shard(items, "3/3"), ["c"])
 
+    # Note [Pixel P0 ng ways: exact-patch foreign-tree guard]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # ``PINNED_NATIVE_EXACT_TARGETS`` (``stock``,
+    # ``stock-ghc-oracle``, ``stock-stable-ghc``) demand the exact
+    # patch release: a ``9.14.2`` tree under a ``9.14.1`` compiler
+    # is foreign and refuses without ``--allow-foreign-testsuite``
+    # (the Lane 113 discipline). The remaining lane facets
+    # (``ghc-ng-*``, ``temurin-*``) demand only the same
+    # major.minor. (See Note [Pixel P0 ng ways: exact-patch
+    # foreign-tree guard]: the fake trees below name the GHC
+    # project exactly like upstream
+    # (``AC_INIT([The Glorious Glasgow ...])``) because the guard
+    # only trusts a ``glasgow``-naming ``AC_INIT`` and otherwise
+    # fails closed on an unidentifiable tree.)
+    def _fake_tree(self, tmp, version):
+        src = Path(tmp) / "ghc-src"
+        src.mkdir(parents=True)
+        (src / "configure.ac").write_text(
+            "AC_INIT([The Glorious Glasgow Haskell Compilation "
+            "System], [%s],\n"
+            "        [glasgow-haskell-bugs@haskell.org], [ghc])\n"
+            % version,
+            encoding="utf-8")
+        (src / "testsuite" / "driver").mkdir(parents=True)
+        (src / "testsuite" / "driver" / "runtests.py").write_text(
+            "# driver\n", encoding="utf-8")
+        return str(src)
+
     def test_foreign_guard_passes_matched_ng_trees(self):
-        # The ng facets track the pinned 9.14 tree: same major.minor
-        # passes with no override even when the tree carries a newer
-        # patch (their own branch tree, not a foreign one).
+        # Every lane facet passes with no override on its own
+        # release-exact ``9.14.1`` tree.
         import tempfile
         for target in ("stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
                        "temurin-ncg", "temurin-llvm"):
             with self.subTest(target=target), \
                     tempfile.TemporaryDirectory() as tmp:
-                src = Path(tmp) / "ghc-src"
-                src.mkdir(parents=True)
-                (src / "configure.ac").write_text(
-                    "AC_INIT([The Glorious Haskell Compilation System], "
-                    "[9.14.2],\n"
-                    "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
-                    encoding="utf-8")
-                (src / "testsuite" / "driver").mkdir(parents=True)
-                (src / "testsuite" / "driver" / "runtests.py").write_text(
-                    "# driver\n", encoding="utf-8")
+                src = self._fake_tree(tmp, "9.14.1")
                 record = runner.verify_testsuite_tree_matches_compiler(
-                    "/tmp/fake-hc", str(src), target,
+                    "/tmp/fake-hc", src, target,
                     facts={"ghc_numeric_version": "9.14.1",
                            "project_version": "9.14.1",
                            "project_commit": ""})
                 self.assertFalse(record["foreign_testsuite_override"])
+
+    def test_foreign_guard_refuses_patch_mismatched_exact_tree(self):
+        # (See Note [Pixel P0 ng ways: exact-patch foreign-tree
+        # guard]: the negative mismatch case.) A ``9.14.2`` tree
+        # under the ``9.14.1`` compiler is foreign for the exact
+        # discipline (``stock-stable-ghc``): it refuses fail-closed
+        # with the actionable override hint, while the
+        # major.minor facets (``ghc-ng-*``, ``temurin-*``) still
+        # pass -- and the explicit ``allow_foreign`` opt-in
+        # records ``foreign_testsuite_override=True`` instead of
+        # refusing.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_tree(tmp, "9.14.2")
+            facts = {"ghc_numeric_version": "9.14.1",
+                     "project_version": "9.14.1",
+                     "project_commit": ""}
+            with self.assertRaises(SystemExit) as ctx:
+                runner.verify_testsuite_tree_matches_compiler(
+                    "/tmp/fake-hc", src, "stock-stable-ghc",
+                    facts=dict(facts))
+            self.assertIn("allow-foreign-testsuite", str(ctx.exception))
+            for target in ("ghc-ng-ncg", "ghc-ng-llvm",
+                           "temurin-ncg", "temurin-llvm"):
+                with self.subTest(target=target):
+                    record = runner.verify_testsuite_tree_matches_compiler(
+                        "/tmp/fake-hc", src, target,
+                        facts=dict(facts))
+                    self.assertFalse(
+                        record["foreign_testsuite_override"])
+            record = runner.verify_testsuite_tree_matches_compiler(
+                "/tmp/fake-hc", src, "stock-stable-ghc",
+                allow_foreign=True, facts=dict(facts))
+            self.assertTrue(record["foreign_testsuite_override"])
 
 
 class LaneWaysNegativeTest(unittest.TestCase):
