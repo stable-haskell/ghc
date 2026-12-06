@@ -422,6 +422,30 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- next to the quotient\/remainder rows; 'timesWord2#' and
 -- 'timesInt2#' stay refused (they need a 128-bit product).
 --
+-- Note [Signed sub-word integers in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 @Int8#@, @Int16#@ and @Int32#@ ride the @i64@ lane
+-- sign-extended (the representation 'narrow8Int#' and friends
+-- already produce). Every operation therefore keeps one invariant:
+-- results are sign-extended @w@-bit values.
+--
+-- * @plus@, @sub@, @times@, @negate@, @uncheckedShiftL@ compute in
+--   @i64@ and re-narrow with 'narrowS' (wraparound).
+-- * @quot@\/@rem@ reuse the guarded 'quotS'\/'remS' and re-narrow:
+--   @minBound \`quot\` (-1)@ at width @w@ is @2^(w-1)@, which
+--   'narrowS' wraps back to @minBound@, as GHC does.
+-- * comparisons and @uncheckedShiftRA@ are exact on the extended
+--   value (signed opcodes, no re-narrow).
+-- * @uncheckedShiftRL@ must shift the unsigned @w@-bit pattern, so it
+--   masks first ('narrowMask'), shifts with @i64.shr_u@, then
+--   re-narrows (shift count 0 round-trips the operand).
+-- * @intToIntN#@, @wordNToIntN#@ narrow; @intNToWordN#@ masks to the
+--   zero-extended unsigned form that the @Word8#@ rows use.
+--
+-- No new opcode: verifiers, writer, heap lowering and the sim oracle
+-- already cover the output. @quotRemIntN#@ (dual-lane) and the
+-- sub-word array\/Addr# accessors stay refused.
+--
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
@@ -1012,6 +1036,48 @@ narrowS :: Integer -> [Instr] -> [Instr]
 narrowS width a =
   a ++ [I_I64Const (64 - width), I_I64Shl, I_I64Const (64 - width), I_I64ShrS]
 
+-- | Signed sub-word integer rows (See Note [Signed sub-word integers
+-- in WasmGC]): @Int8#@\/@Int16#@\/@Int32#@ values ride @i64@
+-- sign-extended, so comparisons and right shifts reuse the signed
+-- @i64@ opcodes and every result-producing operation re-narrows.
+sizedIntRows :: [(String, PrimSpec)]
+sizedIntRows = concatMap rowsFor [(8, "8"), (16, "16"), (32, "32")]
+  where
+    i2 = PrimSpec [LaneI64, LaneI64] VT_I64
+    i1 = PrimSpec [LaneI64] VT_I64
+    rowsFor :: (Integer, String) -> [(String, PrimSpec)]
+    rowsFor (w, n) =
+      [ ("intToInt" ++ n ++ "#", i1 (unary (narrowS w)))
+      , ("int" ++ n ++ "ToInt#", i1 (unary id))
+      , ("negateInt" ++ n ++ "#", i1 (unary (narrowS w . negI64)))
+      , ("plusInt" ++ n ++ "#", i2 (binary (narrowBinS w (binI64 I_I64Add))))
+      , ("subInt" ++ n ++ "#", i2 (binary (narrowBinS w (binI64 I_I64Sub))))
+      , ("timesInt" ++ n ++ "#", i2 (binary (narrowBinS w (binI64 I_I64Mul))))
+      , ("quotInt" ++ n ++ "#", i2 (binary (narrowBinS w quotS)))
+      , ("remInt" ++ n ++ "#", i2 (binary (narrowBinS w remS)))
+      , ("eqInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64LtS)))
+      , ("leInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64LeS)))
+      , ("gtInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64GtS)))
+      , ("geInt" ++ n ++ "#", i2 (binary (cmpI64 I_I64GeS)))
+      , ("uncheckedShiftLInt" ++ n ++ "#", i2 (binary (narrowBinS w (binI64 I_I64Shl))))
+      , ("uncheckedShiftRAInt" ++ n ++ "#", i2 (binary (binI64 I_I64ShrS)))
+      , ("uncheckedShiftRLInt" ++ n ++ "#", i2 (binary (shiftRLS w)))
+      , ("int" ++ n ++ "ToWord" ++ n ++ "#", i1 (unary (narrowMask (2 ^ w - 1))))
+      , ("word" ++ n ++ "ToInt" ++ n ++ "#", i1 (unary (narrowS w)))
+      ]
+
+-- | Re-narrow the result of a binary @i64@ fragment to a signed
+-- sub-word (See Note [Signed sub-word integers in WasmGC]).
+narrowBinS :: Integer -> ([Instr] -> [Instr] -> [Instr]) -> [Instr] -> [Instr] -> [Instr]
+narrowBinS w f a b = narrowS w (f a b)
+
+-- | Logical right shift of a sign-extended sub-word: shift the
+-- zero-extended @w@-bit pattern, then sign-extend the result.
+shiftRLS :: Integer -> [Instr] -> [Instr] -> [Instr]
+shiftRLS w a b = narrowS w (narrowMask (2 ^ w - 1) a ++ b ++ [I_I64ShrU])
+
 -- | 64-bit byte-swap (@byteSwap64#@\/@byteSwap#@): WasmGC has no
 -- byte-reverse op, so the eight bytes are shifted into place, masked,
 -- and or-ed (See Note [Tier-3 primop families] for why the duplicated
@@ -1037,7 +1103,7 @@ byteSwap64 a =
 -- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
 -- spellings; @Float#@ rides @f64@ (See Note [Float widening]).
 primSpec :: String -> Maybe PrimSpec
-primSpec name = lookup name table
+primSpec name = lookup name (table ++ sizedIntRows)
   where
     i2 = PrimSpec [LaneI64, LaneI64] VT_I64
     i1 = PrimSpec [LaneI64] VT_I64
