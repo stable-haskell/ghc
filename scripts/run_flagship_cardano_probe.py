@@ -35,6 +35,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,13 @@ SLOTS = 8
 _SECRET_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                       "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_SUBSTRINGS))
+
 #: FFM crypto-boundary contract (INV-FFI-001..003): the only native symbols
 #: the cardano kernel may link through FFM are the allowlisted crypto
 #: libraries; ``lmdb`` is refused (ledger state lives on the RTS heap);
@@ -80,11 +88,19 @@ FFM_CRYPTO_ALLOWLIST = ("libsodium-vrf", "libsecp256k1", "libblst")
 FFM_CRYPTO_REFUSED = ("lmdb",)
 FFM_PURE_HASKELL = ("iomux",)
 
+# Note [B3 Python Tooling Perf]: frozenset mirrors for the O(1)
+# ``ffm_symbol_verdict`` probes below. The tuples stay canonical (iteration
+# order, messages); the sets only serve membership, so verdicts and
+# refusal strings are byte-identical.
+_FFM_CRYPTO_ALLOWLIST_SET = frozenset(FFM_CRYPTO_ALLOWLIST)
+_FFM_CRYPTO_REFUSED_SET = frozenset(FFM_CRYPTO_REFUSED)
+_FFM_PURE_HASKELL_SET = frozenset(FFM_PURE_HASKELL)
+
 
 def _sanitized_env() -> dict[str, str]:
     """Credential-stripped child environment (deterministic builds)."""
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env
@@ -248,13 +264,19 @@ def fork_choice(canonical_tip: bytes, branches: dict[str, bytes]) -> str:
     A branch chained off a wrong parent tip diverges and loses; ties are
     impossible here because SHA-256 tips are unique per history.
     """
-    for label, tip in branches.items():
-        if tip == canonical_tip and label == "canonical":
-            return label
+    # Note [B3 Python Tooling Perf]: single dispatch pass (the old code
+    # scanned ``branches`` twice: once for the canonical hit, once for any
+    # hit). The first tip match is remembered as the fallback, so the
+    # winner — canonical on a canonical-tip hit, else the first tip match
+    # in mapping order, else ``no-convergence`` — is byte-identical.
+    fallback: str | None = None
     for label, tip in branches.items():
         if tip == canonical_tip:
-            return label
-    return "no-convergence"
+            if label == "canonical":
+                return label
+            if fallback is None:
+                fallback = label
+    return fallback if fallback is not None else "no-convergence"
 
 
 def rollback_rollforward_loopback(seed: int, fork_at: int = 5) -> list[str]:
@@ -311,11 +333,11 @@ def ffm_symbol_verdict(symbol: str) -> str:
     """
     if not symbol or not isinstance(symbol, str):
         return "refused-unknown"
-    if symbol in FFM_CRYPTO_ALLOWLIST:
+    if symbol in _FFM_CRYPTO_ALLOWLIST_SET:
         return "allowlisted"
-    if symbol in FFM_PURE_HASKELL:
+    if symbol in _FFM_PURE_HASKELL_SET:
         return "pure-haskell"
-    if symbol in FFM_CRYPTO_REFUSED:
+    if symbol in _FFM_CRYPTO_REFUSED_SET:
         return "refused-profile"
     return "refused-unknown"
 

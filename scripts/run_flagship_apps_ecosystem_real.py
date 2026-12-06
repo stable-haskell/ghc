@@ -55,6 +55,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -181,6 +182,13 @@ getDataFileName name = do
 _SECRET_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                       "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_SUBSTRINGS))
+
 
 class EnvError(RuntimeError):
     """Missing pinned input (exit 2)."""
@@ -218,7 +226,7 @@ def verify_sha256(path: Path, digest: str) -> bool:
 
 def child_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env
@@ -285,7 +293,14 @@ def check_offline_only(inputs: dict[str, str]) -> dict:
     violation. Harness-built workdir outputs (compiled probes, staged
     files) are build artifacts, not external inputs, and are excluded.
     """
+    # Note [B3 Python Tooling Perf]: the ``"/"-suffixed`` bad-root
+    # prefixes and the repo-root string are built once (the old code
+    # rebuilt ``b + "/"`` per root per input path and ``str(ROOT)`` per
+    # path); the per-path scan is one O(roots) startswith sweep with
+    # byte-identical violations and roots.
     bad_roots = ("/opt/homebrew", "/usr/local", "/opt/local")
+    bad_prefixes = tuple(b + "/" for b in bad_roots)
+    root_str = str(ROOT)
     violations: list[str] = []
     roots: list[str] = []
     seen: set[str] = set()
@@ -299,9 +314,9 @@ def check_offline_only(inputs: dict[str, str]) -> dict:
         if real in seen:
             continue
         seen.add(real)
-        if any(real == b or real.startswith(b + "/") for b in bad_roots):
+        if real in bad_roots or real.startswith(bad_prefixes):
             violations.append(f"non-nix-root: {real}")
-        elif not (real.startswith("/nix/store/") or real.startswith(str(ROOT))):
+        elif not (real.startswith("/nix/store/") or real.startswith(root_str)):
             violations.append(f"non-nix-input: {real}")
         else:
             roots.append(real)
@@ -340,8 +355,11 @@ def _version_from_cabal_file(path: Path, fallback: list[int]) -> list[int]:
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
             s = line.strip()
-            if s.lower().startswith("version:") and \
-                    not s.lower().startswith("cabal-version:"):
+            # Note [B3 Python Tooling Perf]: one ``lower()`` per line (the
+            # old code lowered twice per line); same match, same version.
+            low = s.lower()
+            if low.startswith("version:") and \
+                    not low.startswith("cabal-version:"):
                 return [int(x) for x in
                         s.split(":", 1)[1].strip().split(".")]
     except (OSError, ValueError):

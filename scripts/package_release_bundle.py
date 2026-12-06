@@ -54,6 +54,11 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "scripts" / "build_relocatable_archive.py"
 
 TARGETS = ("darwin-arm64", "linux-x86_64", "linux-arm64", "windows-x86_64")
+
+# Note [B3 Python Tooling Perf]: O(1) membership mirror of ``TARGETS`` for
+# the ``collect_bundle`` target probe below; the tuple stays canonical for
+# ``--targets`` choices, so errors are byte-identical.
+_TARGETS_SET = frozenset(TARGETS)
 MANIFEST_NAME = "bundle-manifest.json"
 SUMS_NAME = "SHA256SUMS"
 MANIFEST_FORMAT = "release-bundle-manifest-v1"
@@ -152,7 +157,7 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
     bundle_dir.mkdir(parents=True, exist_ok=True)
     staged: list = []
     for target in targets:
-        if target not in TARGETS:
+        if target not in _TARGETS_SET:
             raise ValueError("error: unknown target: %s" % target)
         src = dist_dir / archive_name(version, target)
         if not src.is_file():
@@ -179,12 +184,17 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
         else:
             kind = "file"
         staged.append((dst.name, kind, "local", "local"))
+    # Note [B3 Python Tooling Perf]: one ``sorted`` over the staged rows
+    # feeds both the SHA256SUMS pass and the manifest pass (the old code
+    # sorted the same list twice); iteration order of both passes — and
+    # hence file bytes — is identical.
+    ordered = sorted(staged)
     sums_lines = []
-    for name, _, _, _ in sorted(staged):
+    for name, _, _, _ in ordered:
         sums_lines.append("%s  %s\n" % (sha256_of(bundle_dir / name), name))
     (bundle_dir / SUMS_NAME).write_text("".join(sums_lines), encoding="utf-8")
     rows = []
-    for name, kind, target, triple in sorted(staged):
+    for name, kind, target, triple in ordered:
         path = bundle_dir / name
         rows.append({
             "relpath": name,
@@ -334,10 +344,16 @@ def verify_codesign(bundle_dir: Path, manifest: dict, errors: list,
     """
     if manifest is None:
         return
-    subjects = sorted(
-        row.get("relpath", "") for row in manifest.get("artifacts", [])
-        if (bundle_dir / row.get("relpath", "")).is_file()
-        and is_macho(bundle_dir / row.get("relpath", "")))
+    # Note [B3 Python Tooling Perf]: single pass binding each row's relpath
+    # and staged path once (the old generator rebuilt both three times per
+    # row); the subject set, order, and downstream messages are identical.
+    staged_paths = []
+    for row in manifest.get("artifacts", []):
+        relpath = row.get("relpath", "")
+        staged = bundle_dir / relpath
+        if staged.is_file() and is_macho(staged):
+            staged_paths.append(relpath)
+    subjects = sorted(staged_paths)
     if not subjects:
         notes.append("codesign: skipped (no Mach-O binaries staged)")
         return

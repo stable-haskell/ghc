@@ -103,6 +103,11 @@ EXTRA_MODULE_RE = re.compile(r"[A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*")
 #: `-main-is` takes Module.path.function; module components are capitalized.
 MAIN_IS_RE = re.compile(r"([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\.([A-Za-z][A-Za-z0-9_']*)")
 
+# Note [B3 Python Tooling Perf]: the module-declaration probe is compiled
+# once (``module_of_source`` runs per fixture source file); same pattern
+# and ``match`` shape, so detected modules are byte-identical.
+_MODULE_DECL_RE = re.compile(r"module\s+([A-Za-z][A-Za-z0-9_.']*)\b")
+
 
 class UsageError(Exception):
     """rc2: bad CLI use or bad inputs (message already says what to fix)."""
@@ -200,7 +205,7 @@ def module_name_of(source: Path) -> str:
         s = line.strip()
         if not s or s.startswith("--") or s.startswith("{-#"):
             continue
-        m = re.match(r"module\s+([A-Za-z][A-Za-z0-9_.']*)\b", s)
+        m = _MODULE_DECL_RE.match(s)
         if m:
             return m.group(1)
         return "Main"
@@ -309,14 +314,20 @@ def find_extra_collisions(
     """Extra docnames colliding with base or case outputs (both must be empty)."""
     base_set = set(base_names)
     case_set = set(case_out_names)
-    base_hit = sorted(
-        [d for m in extra_modules for d in [extra_module_docname(m)] if d in base_set],
-        key=c_sort_key,
-    )
-    case_hit = sorted(
-        [d for m in extra_modules for d in [extra_module_docname(m)] if d in case_set],
-        key=c_sort_key,
-    )
+    # Note [B3 Python Tooling Perf]: single pass computing each docname once
+    # (the old twin comprehensions evaluated ``extra_module_docname`` twice
+    # per module); duplicates and order are preserved pre-sort, so the
+    # sorted hits — and the refusal strings built from them — are identical.
+    base_hit: list[str] = []
+    case_hit: list[str] = []
+    for m in extra_modules:
+        d = extra_module_docname(m)
+        if d in base_set:
+            base_hit.append(d)
+        if d in case_set:
+            case_hit.append(d)
+    base_hit.sort(key=c_sort_key)
+    case_hit.sort(key=c_sort_key)
     return {"base": base_hit, "case": case_hit}
 
 

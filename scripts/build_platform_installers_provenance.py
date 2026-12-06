@@ -371,6 +371,11 @@ def build_docs(
     if not FULL_SHA_RE.match(commit):
         raise ValueError(f"refusing unpinned source commit: {commit!r}")
     bundles = dict(bundle_digests) if bundle_digests else {}
+    # Note [B3 Python Tooling Perf]: the sorted bundle entries are computed
+    # once and shared by the SPDX, flake, and CycloneDX sections below (the
+    # old code re-sorted per section); the entry list is only read, so all
+    # thirteen documents are byte-identical.
+    bundle_entries = sbom_bundle_entries(bundles)
     digests = {name: archive_digest(name, commit) for name in ARTIFACTS}
     mac_arm, mac_x64 = ARTIFACTS[0], ARTIFACTS[1]
     win_msi, oci_tar = ARTIFACTS[2], ARTIFACTS[3]
@@ -562,7 +567,7 @@ ENTRYPOINT ["/opt/jvm-ghc/run.sh"]
         # See Note [Real-archive digest binding]: real bundles ship as
         # additional SPDX source packages bound to their exact bytes.
         base = len(sbom["packages"])
-        for j, (name, digest) in enumerate(sbom_bundle_entries(bundles)):
+        for j, (name, digest) in enumerate(bundle_entries):
             sbom["packages"].append(
                 {
                     "SPDXID": f"SPDXRef-Package-{base + j + 1}",
@@ -723,7 +728,7 @@ end
                 "url": f"{BASE_URL}/{name}",
                 "sha256": digest,
             }
-            for name, digest in sbom_bundle_entries(bundles)
+            for name, digest in bundle_entries
         }
 
     cyclone_components = [
@@ -738,7 +743,7 @@ end
         }
         for name, digest in digests.items()
     ]
-    for name, digest in sbom_bundle_entries(bundles):
+    for name, digest in bundle_entries:
         # See Note [Real-archive digest binding].
         cyclone_components.append(
             {

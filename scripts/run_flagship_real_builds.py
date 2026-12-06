@@ -178,6 +178,9 @@ def boot_snapshot_dir() -> Path | None:
 ALL_APPS = list(TIER1) + ["cabal-install", "pandoc", "ghcup",
                           "simplex-chat", "cardano-node"]
 
+#: O(1) membership mirror of ``ALL_APPS`` for ``parse_apps`` probes.
+_ALL_APPS_SET = frozenset(ALL_APPS)
+
 
 def parse_apps(spec: str | None) -> list[str]:
     """Parse the ``--app`` filter into an app list.
@@ -189,14 +192,20 @@ def parse_apps(spec: str | None) -> list[str]:
     if spec is None or spec.strip() in ("", "all"):
         return list(ALL_APPS)
     wanted = [a.strip() for a in spec.split(",") if a.strip()]
-    unknown = [a for a in wanted if a not in ALL_APPS]
+    # Note [B3 Python Tooling Perf]: membership probes run against a
+    # frozenset and dedup tracks a set alongside the order-preserving
+    # result list, so ``--app`` parsing is O(W) instead of O(W*A + W^2)
+    # with byte-identical order, lists, and refusal strings.
+    unknown = [a for a in wanted if a not in _ALL_APPS_SET]
     if unknown:
         raise ValueError(f"unknown app(s): {', '.join(unknown)}")
-    seen: list[str] = []
+    seen: set[str] = set()
+    ordered: list[str] = []
     for app in wanted:
         if app not in seen:
-            seen.append(app)
-    return seen
+            seen.add(app)
+            ordered.append(app)
+    return ordered
 
 #: Structured blocker codes (distinct from kernel-probe verdicts).
 BLOCKER_TARBALL = "missing-hackage-tarball"
@@ -594,9 +603,15 @@ def parse_cabal_stanzas(text: str) -> tuple[
     return top, stanzas
 
 
+# Note [B3 Python Tooling Perf]: the comma/whitespace splitter is compiled
+# once (``split_cabal_list`` runs per stanza field per parsed file), so the
+# cabal-field sweep is O(fields) regex scans with no per-call compile.
+_LIST_SPLIT_RE = re.compile(r"[,\s]+")
+
+
 def split_cabal_list(value: str) -> list[str]:
     """Split a comma/whitespace-separated ``.cabal`` field value."""
-    return [t for t in re.split(r"[,\s]+", value.strip()) if t]
+    return [t for t in _LIST_SPLIT_RE.split(value.strip()) if t]
 
 
 def select_cabal_component(
@@ -762,6 +777,14 @@ def synthesize_paths_module(package_name: str, version: str) -> str:
             "getDataFileName name = return name\n")
 
 
+# Note [B3 Python Tooling Perf]: the per-module import probe is compiled
+# once per distinct module and cached (``units_importing`` runs per
+# candidate autogen module over every unit file); the cache keeps the
+# exact ``re.escape`` + ``re.M`` shape, so matches are byte-identical
+# while the sweep drops from O(modules) compiles to one per module.
+_UNITS_IMPORTING_RES: dict[str, re.Pattern] = {}
+
+
 def units_importing(units: list[Path], module: str) -> list[Path]:
     """Units whose text has a real ``import <module>`` line.
 
@@ -771,8 +794,12 @@ def units_importing(units: list[Path], module: str) -> list[Path]:
     synthesized autogen stub. LaTeX-style ``\\begin{code}`` blocks
     need no special case (their imports are already plain lines).
     """
-    pat = re.compile(r"^\s*(?:>\s*)?import\s+(?:qualified\s+)?"
-                     + re.escape(module) + r"\b", re.M)
+    try:
+        pat = _UNITS_IMPORTING_RES[module]
+    except KeyError:
+        pat = re.compile(r"^\s*(?:>\s*)?import\s+(?:qualified\s+)?"
+                         + re.escape(module) + r"\b", re.M)
+        _UNITS_IMPORTING_RES[module] = pat
     found = []
     for unit in units:
         try:
@@ -798,6 +825,13 @@ _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                           "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
+
 #: Prefixes that must never provision a flagship native library.
 REFUSED_PREFIXES = ("/opt/homebrew", "/usr/local")
 
@@ -807,7 +841,7 @@ CRYPTO_OVERLAY = "iohkNix.overlays.crypto"
 
 def _sanitized_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env

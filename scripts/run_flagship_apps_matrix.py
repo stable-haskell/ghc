@@ -162,11 +162,18 @@ _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                           "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
+
 
 def _sanitized_env() -> dict[str, str]:
     """Credential-stripped child environment (deterministic builds)."""
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env
@@ -1905,15 +1912,31 @@ def ghcup_resolve_plan(
         groups.setdefault(entry[0], []).append(entry)
     plan: list[tuple[str, str]] = []
     for name, entries in groups.items():
+        # Note [B3 Python Tooling Perf]: each distinct version string is
+        # parsed exactly once per group via ``ver_of`` (the old code
+        # re-parsed every version in the best-selection loop and again in
+        # the conflict loop, and re-parsed ``best`` on every comparison).
+        # ``ver_of`` evaluates ``cand`` before ``best`` on every
+        # comparison exactly like the old inline calls, so selection,
+        # plans, and refusal strings (including which malformed version
+        # is reported first) are byte-identical; the pass is O(E) parses.
+        cache: dict[str, tuple[list[int], str | None]] = {}
+
+        def ver_of(raw: str) -> tuple[list[int], str | None]:
+            try:
+                return cache[raw]
+            except KeyError:
+                parsed_ver = ghcup_parse_version(raw)
+                cache[raw] = parsed_ver
+                return parsed_ver
+
         best = entries[0]
         for cand in entries[1:]:
-            c = ghcup_cmp_versions(ghcup_parse_version(cand[1]),
-                                   ghcup_parse_version(best[1]))
-            if c > 0:
+            if ghcup_cmp_versions(ver_of(cand[1]), ver_of(best[1])) > 0:
                 best = cand
+        best_ver = ver_of(best[1])
         for cand in entries:
-            if (ghcup_cmp_versions(ghcup_parse_version(cand[1]),
-                                   ghcup_parse_version(best[1])) == 0
+            if (ghcup_cmp_versions(ver_of(cand[1]), best_ver) == 0
                     and cand[3] != best[3]):
                 raise FrameError(f"sha-conflict: {name}")
         if ghcup_sha256hex(best[2]) != best[3]:
@@ -2556,13 +2579,17 @@ def shellcheck_lint_script(fname: str, content: str) -> list[dict]:
     """
     diags: list[dict] = []
     assigns: list[tuple] = []
-    used: list[str] = []
+    # Note [B3 Python Tooling Perf]: ``used`` is only ever membership-tested
+    # (``name not in used`` below); a set makes the SC2034 sweep O(A+U)
+    # instead of O(A*U). ``used`` is never rendered, so the sorted ``diags``
+    # output is byte-identical.
+    used: set[str] = set()
     for line_no, txt in enumerate(_sc_lines(content), 1):
         for ev in _sc_scan_top(fname, line_no, txt, 1):
             kind = ev[0]
             if kind == "expand":
                 _k, name, col, quoted = ev
-                used.append(name)
+                used.add(name)
                 if not quoted:
                     diags.append(_sc_diag(fname, line_no, col, "SC2086",
                                           "warning", _SC2086_MSG))
@@ -2578,7 +2605,7 @@ def shellcheck_lint_script(fname: str, content: str) -> list[dict]:
             elif kind == "assign":
                 assigns.append((ev[1], line_no, ev[2], ev[3]))
             elif kind == "use":
-                used.append(ev[1])
+                used.add(ev[1])
     for name, line_no, col, exported in assigns:
         if not exported and name not in used:
             diags.append(_sc_diag(fname, line_no, col, "SC2034", "warning",

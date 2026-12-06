@@ -126,6 +126,13 @@ _NIX_B32 = "0123456789abcdfghijklmnpqrsvwxyz"
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                           "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
+
 COMPAT_PROFILE = {
     "ghc_source": "9.14.1 pinned oracle "
     "yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
@@ -143,7 +150,7 @@ COMPAT_PROFILE = {
 def _sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Credential-stripped child environment (deterministic builds)."""
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     if extra:
@@ -214,12 +221,21 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+# Note [B3 Python Tooling Perf]: the pins grammar is compiled once
+# (``_parse_pins`` used to recompile per pins file); the pattern shape is
+# unchanged so parsed ``(url, nix-sha256)`` triples are byte-identical.
+_PINS_RE = re.compile(
+    r'"([^"]+)"\s*=\s*fetchurl\s*\{\s*url\s*=\s*"([^"]+)"\s*;\s*'
+    r'sha256\s*=\s*"([^"]+)"\s*;\s*\}', re.DOTALL)
+
+
 def _parse_pins(pins_file: Path) -> dict[str, dict[str, str]]:
     """Parse ``nix/hackage-tarballs.nix`` ``name -> (url, nix-sha256)``."""
     text = pins_file.read_text(encoding="utf-8")
-    pat = re.compile(
-        r'"([^"]+)"\s*=\s*fetchurl\s*\{\s*url\s*=\s*"([^"]+)"\s*;\s*'
-        r'sha256\s*=\s*"([^"]+)"\s*;\s*\}', re.DOTALL)
+    # Note [B3 Python Tooling Perf]: module-level ``_PINS_RE`` (compiled
+    # once) replaces the per-call ``re.compile``; same pattern, same
+    # ``findall`` triples, byte-identical pins.
+    pat = _PINS_RE
     pins: dict[str, dict[str, str]] = {}
     for name, url, digest in pat.findall(text):
         pins[name] = {"url": url, "nix_sha256": digest,

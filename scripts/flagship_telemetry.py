@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import signal
 import subprocess
 import time
@@ -46,11 +47,18 @@ MAX_SAMPLES = 2400
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                           "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
+
 
 def sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Credential-stripped child environment (deterministic builds)."""
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     if extra:

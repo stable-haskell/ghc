@@ -94,6 +94,17 @@ RUN_TIMEOUT = 120.0
 #: Seeds exercised by the probe in one deterministic run.
 SEEDS = (7, 42, 1337)
 
+# Note [B3 Python Tooling Perf]: frozenset mirrors for the O(1) seed and
+# symbol probes (``parse_seed_text`` / ``ffm_symbol_allowed`` run per
+# seed/symbol); the tuples stay canonical for iteration and messages, so
+# verdicts and refusal strings are byte-identical.
+_SEEDS_SET = frozenset(SEEDS)
+
+#: Precompiled validators (``parse_seed_text`` / ``ffm_symbol_allowed``
+#: run per input; the old inline ``re.fullmatch`` recompiled per call).
+_SEED_TEXT_RE = re.compile(r"[0-9]+")
+_FFM_SYMBOL_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
 #: Queue shape: two producers x 32 messages each.
 QUEUE_PER_PRODUCER = 32
 
@@ -121,6 +132,10 @@ FFM_ALLOWLIST = (
     "sqlite3_close",
 )
 
+#: O(1) membership mirror of ``FFM_ALLOWLIST`` for ``ffm_symbol_allowed``.
+#: See Note [B3 Python Tooling Perf] at ``SEEDS`` above.
+_FFM_ALLOWLIST_SET = frozenset(FFM_ALLOWLIST)
+
 FFM_PROFILE = "pure-simulation"
 
 #: Bounded-resource caps enforced by both the kernels and this driver.
@@ -139,10 +154,10 @@ def parse_seed_text(text: str) -> int:
     """
     if not isinstance(text, str) or not text:
         raise ValueError("seed: empty input")
-    if not re.fullmatch(r"[0-9]+", text):
+    if not _SEED_TEXT_RE.fullmatch(text):
         raise ValueError(f"seed: not a non-negative integer: {text!r}")
     seed = int(text, 10)
-    if seed not in SEEDS:
+    if seed not in _SEEDS_SET:
         raise ValueError(f"seed: unpinned seed {seed} not in {list(SEEDS)}")
     return seed
 
@@ -151,9 +166,9 @@ def ffm_symbol_allowed(symbol: str) -> bool:
     """INV-FFI-002 exact-allowlist check (deny-first, fail closed)."""
     if not isinstance(symbol, str) or not symbol:
         return False
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", symbol):
+    if not _FFM_SYMBOL_RE.fullmatch(symbol):
         return False
-    return symbol in FFM_ALLOWLIST
+    return symbol in _FFM_ALLOWLIST_SET
 
 
 def verify_ffm_contract(symbols: tuple[str, ...] = FFM_ALLOWLIST) -> list[str]:
@@ -225,11 +240,18 @@ _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                           "PRIVATE", "KEY", "AUTH")
 
+# Note [B3 Python Tooling Perf]: the per-variable seven-substring scan is
+# one precompiled alternation probe. All literals are plain ``[A-Z]+``,
+# so ``_SECRET_ENV_RE.search(k.upper())`` is true exactly when
+# ``any(s in k.upper() ...)`` was; verdicts are byte-identical while the
+# scrub drops from O(7) substring probes to one regex scan per variable.
+_SECRET_ENV_RE = re.compile("|".join(_SECRET_ENV_SUBSTRINGS))
+
 
 def _sanitized_env() -> dict[str, str]:
     """Credential-stripped child environment (deterministic builds)."""
     env = {k: v for k, v in os.environ.items()
-           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+           if not _SECRET_ENV_RE.search(k.upper())}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env

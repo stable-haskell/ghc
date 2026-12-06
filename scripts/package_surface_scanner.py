@@ -82,6 +82,15 @@ PATTERNS_WHOLE = (
 
 LANGUAGE_PRAGMA_RE = re.compile(r"\{-#\s*LANGUAGE\s+(.*?)#-\}", re.DOTALL)
 
+# Note [B3 Python Tooling Perf]: the normalizer/splitter/whitespace probes
+# below are compiled once. They run per pragma token, per ``.cabal`` entry,
+# and per whole-text match (hot loops over every scanned file), so hoisting
+# removes one ``re`` compile per token/row/match. Same patterns and call
+# shapes, so findings are byte-identical.
+_NORM_KEY_RE = re.compile(r"[\s_-]+")
+_LIST_SPLIT_RE = re.compile(r"[,\s]+")
+_WS_RUN_RE = re.compile(r"\s+")
+
 # Extension token -> surface for tokens inside LANGUAGE pragmas and .cabal
 # default-extensions / other-extensions fields.
 EXTENSION_SURFACES = {
@@ -184,7 +193,7 @@ def _language_pragma_findings(path: str, text: str) -> list[dict]:
         lineno = _line_of(text, m.start())
         for token in body.split(","):
             name = token.strip().strip("\"'")
-            key = re.sub(r"[\s_-]+", "", name).lower()
+            key = _NORM_KEY_RE.sub("", name).lower()
             surface = EXTENSION_SURFACES.get(key)
             if surface is not None:
                 findings.append(
@@ -229,11 +238,11 @@ def _cabal_findings(path: str, text: str) -> list[dict]:
 
     for lineno, key, val in entries:
         if key in ("default-extensions", "other-extensions", "extensions"):
-            for token in re.split(r"[,\s]+", val):
+            for token in _LIST_SPLIT_RE.split(val):
                 name = token.strip().strip("\"'")
                 if not name:
                     continue
-                norm = re.sub(r"[\s_-]+", "", name).lower()
+                norm = _NORM_KEY_RE.sub("", name).lower()
                 surface = EXTENSION_SURFACES.get(norm)
                 if surface is not None:
                     findings.append(
@@ -241,7 +250,7 @@ def _cabal_findings(path: str, text: str) -> list[dict]:
                     )
         elif key == "cmm-sources":
             if val:
-                first_tok = re.split(r"[,\s]+", val)[0].strip()
+                first_tok = _LIST_SPLIT_RE.split(val)[0].strip()
                 findings.append(
                     {
                         "surface": "handwritten_cmm",
@@ -252,7 +261,7 @@ def _cabal_findings(path: str, text: str) -> list[dict]:
                 )
         elif key in ("c-sources", "include-dirs"):
             if val:
-                first_tok = re.split(r"[,\s]+", val)[0].strip()
+                first_tok = _LIST_SPLIT_RE.split(val)[0].strip()
                 findings.append(
                     {
                         "surface": "ordinary_ffi",
@@ -263,7 +272,7 @@ def _cabal_findings(path: str, text: str) -> list[dict]:
                 )
         elif key == "asm-sources":
             if val:
-                first_tok = re.split(r"[,\s]+", val)[0].strip()
+                first_tok = _LIST_SPLIT_RE.split(val)[0].strip()
                 findings.append(
                     {
                         "surface": "inline_or_external_asm",
@@ -301,7 +310,7 @@ def scan_source_text(path: str, text: str) -> list[dict]:
         findings.extend(_language_pragma_findings(path, scannable))
     for surface, pattern in PATTERNS_WHOLE:
         for m in pattern.finditer(scannable):
-            match_text = re.sub(r"\s+", " ", m.group(0)).strip()
+            match_text = _WS_RUN_RE.sub(" ", m.group(0)).strip()
             findings.append(
                 {
                     "surface": surface,
