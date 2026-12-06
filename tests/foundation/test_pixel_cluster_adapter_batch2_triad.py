@@ -337,9 +337,12 @@ class ClusterAdapterNegativeTest(unittest.TestCase):
         # ``test_pixel_cluster_drain_batch6_triad.py``; ``+RTS`` is
         # intentionally absent too: the ``+RTS ... -RTS`` word bracket
         # forwards since the RTS-bracket lane, covered by
-        # ``test_pixel_temurin_t25198_cli_triad.py``.
+        # ``test_pixel_temurin_t25198_cli_triad.py``. ``-package ghc``
+        # and ``-package ghc-bignum`` are intentionally blessed since
+        # w147-pkgflags (``test_pixel_w147_pkgflags_triad.py``), while
+        # unblessed package names stay refused fail-closed.
         for argv in (["-o", "p", "M.hs", "--backpack"],
-                     ["-o", "p", "M.hs", "-package", "ghc"],
+                     ["-o", "p", "M.hs", "-package", "unblessed-unknown-pkg"],
                      ["-o", "p", "M.hs", "-package-db", "x.db"],
                      ["-o", "p", "M.hs", "-fexternal-interpreter"],
                      ["-o", "p", "M.hs", "-threaded"],
