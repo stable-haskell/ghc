@@ -130,6 +130,7 @@ import GHC.Utils.Misc (count)
 
 import Data.Maybe
 import Data.Data (Data)
+import Unsafe.Coerce (unsafeCoerce)
 
 import qualified Data.Semigroup as S
 import GHC.Data.Bag
@@ -663,12 +664,14 @@ hsForAllTelescopeBndrs :: forall p. HsForAllTelescope (GhcPass p) -> [LHsTyVarBn
 -- binder. Same value as fmap.
 hsForAllTelescopeBndrs (HsForAllVis _ bndrs) = map reflag bndrs
   where
+    -- Both locations are SrcSpanAnnA. MicroHs does not reduce Anno, so
+    -- the flag parameter keeps the two applications apart.
     reflag :: LHsTyVarBndr () (GhcPass p) -> LHsTyVarBndr ForAllTyFlag (GhcPass p)
-    reflag (L l b) = L l (setHsTyVarBndrFlag Required b)
+    reflag (L l b) = L (unsafeCoerce l) (setHsTyVarBndrFlag Required b)
 hsForAllTelescopeBndrs (HsForAllInvis _ bndrs) = map reflag bndrs
   where
     reflag :: LHsTyVarBndr Specificity (GhcPass p) -> LHsTyVarBndr ForAllTyFlag (GhcPass p)
-    reflag (L l b) = L l (updateHsTyVarBndrFlag Invisible b)
+    reflag (L l b) = L (unsafeCoerce l) (updateHsTyVarBndrFlag Invisible b)
 
 hsForAllTelescopeNames :: HsForAllTelescope (GhcPass p) -> [IdP (GhcPass p)]
 hsForAllTelescopeNames (HsForAllVis _ bndrs) = hsLTyVarNames bndrs
