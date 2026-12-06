@@ -183,9 +183,16 @@ public final class ArrayPrimopsHotPathCheck {
     try {
       HsArray src = HsArray.newFilled(4, "x");
       HsArray dst = HsArray.newFilled(4, null);
-      // Positive (flag on): zero-length skips validation, even out of range.
-      src.copyTo(dst, 99, 99, 0);
-      check("hsarray:copy-zero-skips", true, "returned");
+      // Positive (flag on): end-exact zero-length stays a silent no-op
+      // (See Note [Empty-copy validation parity] in HsArray).
+      src.copyTo(dst, 4, 4, 0);
+      check("hsarray:copy-zero-end-exact", true, "returned");
+      // Negative (flag on): out-of-range zero-length refuses exactly like a
+      // one-element copy (D-141 parity); the old skip-accepted hole is gone.
+      refuses("hsarray:neg-copy-zero-past-end", IndexOutOfBoundsException.class,
+          () -> src.copyTo(dst, 99, 99, 0));
+      refuses("hsarray:neg-copy-zero-negative", IndexOutOfBoundsException.class,
+          () -> src.copyTo(dst, -1, -1, 0));
       // Negative: non-empty out-of-range still refuses under the flag.
       refuses("hsarray:neg-copy-src-range", IndexOutOfBoundsException.class,
           () -> src.copyTo(dst, 3, 0, 2));
@@ -205,6 +212,9 @@ public final class ArrayPrimopsHotPathCheck {
     HsArray dst = HsArray.newFilled(4, null);
     refuses("hsarray:neg-copy-zero-unchecked", IndexOutOfBoundsException.class,
         () -> src.copyTo(dst, 99, 0, 0));
+    // Positive: end-exact zero-length stays a silent no-op off-flag too.
+    src.copyTo(dst, 4, 4, 0);
+    check("hsarray:copy-zero-end-exact-off", true, "returned");
   }
 
   // --- MutVar / MVar fast-path smoke (+ / JMM) ---

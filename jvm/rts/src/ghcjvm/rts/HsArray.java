@@ -208,20 +208,21 @@ public final class HsArray {
    * {@code copyMutableArray#} / {@code copyArray#} helper. Same-array regions may
    * overlap; {@link System#arraycopy} supplies memmove semantics.
    *
-   * <p>Note [Zero-length copy guard order]: the pure {@code n == 0} probe
-   * runs before the {@code ghcjvm.checkPrimBounds} property read, so every
-   * non-empty copy skips the {@code System.getProperty} table lookup on the
-   * hot path. The verdict is identical either way: {@code n == 0} is
-   * side-effect-free, the property read is live (tests flip it at runtime
-   * via {@code System.setProperty}, so it is never snapshotted), and the
-   * non-empty path never consulted the flag. JMM-neutral: reordering a
-   * pure local test ahead of a property read adds and removes no barrier.
+   * <p>Note [Empty-copy validation parity]: every copy validates its ranges,
+   * including {@code n == 0} (end-exact offsets pass, negative and past-end
+   * offsets refuse), on every flag setting. There is no zero-length shortcut:
+   * the checking lane must observe the same refusal a one-element copy would
+   * (the D-141 house rule pinned for the byte-array copies in {@link
+   * ByteArrayOps}: an empty range still validates), and the production lane
+   * keeps its fail-closed bounds. The verdict for an in-range empty copy is
+   * still a silent no-op by construction ({@link System#arraycopy} with
+   * length zero), so valid programs observe no behavior change on any flag
+   * setting; only out-of-range empty copies change verdict (fail-closed
+   * instead of silently accepted under the flag). Zero new flags, zero
+   * workload identity (INV-QUAL-006).
    */
   public void copyTo(HsArray dest, int srcOff, int destOff, int n) {
-    // See Note [Zero-length copy guard order].
-    if (n == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      return;
-    }
+    // See Note [Empty-copy validation parity].
     if (srcOff < 0 || destOff < 0 || n < 0
         || srcOff > logical || n > logical - srcOff
         || destOff > dest.logical || n > dest.logical - destOff) {

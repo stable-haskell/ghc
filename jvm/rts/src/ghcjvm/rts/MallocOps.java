@@ -5624,6 +5624,30 @@ public final class MallocOps {
   }
 
   /**
+   * Note [Limit-carrier fail-closed arming]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The {@code rts_enableThreadAllocationLimit} / {@code
+   * rts_disableThreadAllocationLimit} intercepts arm the running fiber only
+   * through a resolved carrier ({@link ThreadId} holder or the {@link Fiber}
+   * itself, the two shapes generated code produces for a {@code ThreadId#}
+   * argument). An unresolvable carrier (missing argument, {@code null}, or
+   * a non-carrier value) refuses loudly with {@code REFUSED} instead of
+   * returning silently: a silent no-op would leave the program running
+   * without its requested allocation limit, so a limit test would hang (or
+   * mis-report success) rather than fail closed at the arming site. The
+   * refusal carries the entry name plus the carrier description (never a
+   * value read), matching the allocation-counter {@code REFUSED} style, and
+   * touches no counter, flag, or poll word. Outlined cold so the two arming
+   * entries keep zero string assembly on the hot path.
+   */
+  private static IllegalStateException refuseLimitCarrier(String entry, Object[] args) {
+    Object carrier = args.length >= 1 ? args[0] : null;
+    String desc = carrier == null ? "null" : carrier.getClass().getName();
+    return new IllegalStateException(
+        "REFUSED: ".concat(entry).concat(" of unresolvable ThreadId# carrier ").concat(desc));
+  }
+
+  /**
    * Generic FFM downcall entrypoint for opt-in user C FFI (`-Dghcjvm.allowUserFfi=true`).
    * {@code sig} has the form {@code "arg1,arg2->res"} (e.g. {@code "double->double"} or
    * {@code "addr,int32->void"}).
@@ -5659,6 +5683,9 @@ public final class MallocOps {
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = true;
           f.refreshPollFlags();
+        } else {
+          // See Note [Limit-carrier fail-closed arming].
+          throw refuseLimitCarrier("rts_enableThreadAllocationLimit", args);
         }
         return null;
       }
@@ -5669,6 +5696,9 @@ public final class MallocOps {
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = false;
           f.refreshPollFlags();
+        } else {
+          // See Note [Limit-carrier fail-closed arming].
+          throw refuseLimitCarrier("rts_disableThreadAllocationLimit", args);
         }
         return null;
       }
