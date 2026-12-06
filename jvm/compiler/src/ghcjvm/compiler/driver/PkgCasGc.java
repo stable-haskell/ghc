@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -277,7 +278,10 @@ public final class PkgCasGc {
       throws IOException, CacheCorruptException {
     Objects.requireNonNull(cacheDir, "cacheDir");
     Objects.requireNonNull(rootSets, "rootSets");
-    Set<String> union = new TreeSet<>();
+    // AB3: single-pass driver scans accumulate the epoch union in one
+    // pre-sized hash set. collect() re-sorts through the verified
+    // closure, so the retained set and deletion order are identical.
+    Set<String> union = new HashSet<>(rootSets.size() * 4 + 1);
     for (Collection<String> roots : rootSets) {
       Objects.requireNonNull(roots, "rootSets element");
       for (String root : roots) {
@@ -300,15 +304,23 @@ public final class PkgCasGc {
       throws IOException, CacheCorruptException {
     Objects.requireNonNull(cacheDir, "cacheDir");
     Objects.requireNonNull(rootProgramKeys, "rootProgramKeys");
-    Set<String> roots = new TreeSet<>();
+    // AB3: single-pass driver scans seed the queue in sorted-root
+    // order (so verification order is unchanged) and test membership
+    // in O(1) hash sets instead of O(log N) tree sets. The returned
+    // set is still built from a sorted copy, so its content and
+    // iteration shape match the old TreeSet walk exactly.
+    List<String> sortedRoots = new ArrayList<>(rootProgramKeys.size());
     for (String root : rootProgramKeys) {
       Objects.requireNonNull(root, "rootProgramKeys element");
       requireDigest("rootProgramKeys element", root);
-      roots.add(root);
+      sortedRoots.add(root);
     }
-    Set<String> seen = new TreeSet<>();
-    Deque<String> work = new ArrayDeque<>();
-    for (String root : roots) {
+    sortedRoots.sort(null);
+    Set<String> rootSet = new HashSet<>(sortedRoots.size() * 2 + 1);
+    rootSet.addAll(sortedRoots);
+    Set<String> seen = new HashSet<>(sortedRoots.size() * 4 + 1);
+    Deque<String> work = new ArrayDeque<>(sortedRoots.size() + 16);
+    for (String root : sortedRoots) {
       if (seen.add(root)) {
         work.add(root);
       }
@@ -316,7 +328,7 @@ public final class PkgCasGc {
     while (!work.isEmpty()) {
       String key = work.removeFirst();
       byte[] material;
-      if (roots.contains(key)) {
+      if (rootSet.contains(key)) {
         material = PkgCasModuleCache.materialOf(cacheDir, key);
       } else {
         try {
@@ -336,7 +348,7 @@ public final class PkgCasGc {
         work.add(dep);
       }
     }
-    return Set.copyOf(seen);
+    return Set.copyOf(new TreeSet<>(seen));
   }
 
   /**
@@ -349,9 +361,12 @@ public final class PkgCasGc {
     Objects.requireNonNull(cacheDir, "cacheDir");
     Objects.requireNonNull(rootProgramKeys, "rootProgramKeys");
     Set<String> reachable = reachableKeys(cacheDir, rootProgramKeys);
-    List<String> orphans = new ArrayList<>();
+    List<String> listed = listEntryKeys(cacheDir);
+    // AB3: the orphan list is pre-sized to the listing so the retain
+    // scan never regrows; order stays sorted-listing order.
+    List<String> orphans = new ArrayList<>(listed.size());
     long orphanBytes = 0;
-    for (String key : listEntryKeys(cacheDir)) {
+    for (String key : listed) {
       if (!reachable.contains(key)) {
         orphans.add(key);
         orphanBytes += Files.size(entryPath(cacheDir, key));
@@ -372,8 +387,13 @@ public final class PkgCasGc {
     Objects.requireNonNull(cacheDir, "cacheDir");
     Objects.requireNonNull(rootProgramKeys, "rootProgramKeys");
     GcPlan gcPlan = plan(cacheDir, rootProgramKeys);
-    int listed = listEntryKeys(cacheDir).size();
-    List<String> reclaimed = new ArrayList<>();
+    // AB3: single-pass driver scans reuse the plan's verified reachable
+    // count instead of re-listing the directory for it. Under
+    // quiescence the old shape computed listed - orphans, which equals
+    // the reachable count (every reachable key has an entry file and
+    // every other listed key is an orphan); this also matches the
+    // cross-package retained convention and drops a full second scan.
+    List<String> reclaimed = new ArrayList<>(gcPlan.orphans().size());
     long reclaimedBytes = 0;
     for (String orphan : gcPlan.orphans()) {
       Path file = entryPath(cacheDir, orphan);
@@ -393,7 +413,7 @@ public final class PkgCasGc {
       }
     }
     return new GcReport(
-        listed - gcPlan.orphans().size(), reclaimed.size(), reclaimedBytes, List.copyOf(reclaimed));
+        gcPlan.reachable().size(), reclaimed.size(), reclaimedBytes, List.copyOf(reclaimed));
   }
 
   /** The entry file for one key. */
@@ -410,11 +430,15 @@ public final class PkgCasGc {
     if (!Files.isDirectory(cacheDir)) {
       return List.of();
     }
-    Set<String> keys = new TreeSet<>();
     List<Path> files;
     try (Stream<Path> stream = Files.list(cacheDir)) {
       files = stream.sorted().toList();
     }
+    // AB3: single-pass driver scans collect into one pre-sized list and
+    // sort once instead of a node-per-entry TreeSet. The stream already
+    // arrives in filename order and the suffix is fixed-width, so key
+    // order matches; the explicit sort keeps the contract obvious.
+    List<String> keys = new ArrayList<>(files.size());
     for (Path file : files) {
       String name = file.getFileName().toString();
       if (name.endsWith(PkgCasModuleCache.ENTRY_SUFFIX)) {
@@ -425,6 +449,7 @@ public final class PkgCasGc {
         }
       }
     }
+    keys.sort(null);
     return List.copyOf(keys);
   }
 
@@ -436,20 +461,23 @@ public final class PkgCasGc {
    * itself and can never crash the walk.
    */
   static Set<String> depKeysOf(byte[] material) {
+    // AB3: single-pass driver scans walk the material once with
+    // index-based line bounds and only allocate the dep values of
+    // well-formed dep lines. Non-dep lines cost no substring. The
+    // collected set stays sorted, so traversal order is unchanged.
     Set<String> deps = new TreeSet<>();
     String text = new String(material, StandardCharsets.UTF_8);
+    int length = text.length();
     int start = 0;
-    while (start <= text.length()) {
+    while (start <= length) {
       int end = text.indexOf('\n', start);
       if (end < 0) {
-        end = text.length();
+        end = length;
       }
-      String line = text.substring(start, end);
-      if (line.startsWith("dep=")) {
-        String rest = line.substring("dep=".length());
-        int eq = rest.indexOf('=');
-        if (eq > 0) {
-          String key = rest.substring(eq + 1);
+      if (end - start > 4 && text.startsWith("dep=", start)) {
+        int eq = text.indexOf('=', start + 4);
+        if (eq > start + 4 && eq < end) {
+          String key = text.substring(eq + 1, end);
           if (PkgCasModuleCache.isDigest(key)) {
             deps.add(key);
           }

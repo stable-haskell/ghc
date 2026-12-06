@@ -68,8 +68,17 @@ public final class Diagnostics {
     if (!enabled) {
       return;
     }
+    // AB3: single-pass driver scans render the whole report into one
+    // pre-sized buffer with a single write. Bytes are identical to one
+    // println per phase: StringBuilder.append(double) spells
+    // Double.toString exactly like string concatenation, and print of
+    // the joined lines spells println's separator per line.
+    StringBuilder report = new StringBuilder(elapsed.size() * 64);
+    String separator = System.lineSeparator();
     for (Map.Entry<String, Long> timing : elapsed.entrySet()) {
-      out.println("timing: " + timing.getKey() + " " + (timing.getValue() / 1_000_000_000.0) + "s");
+      report.append("timing: ").append(timing.getKey()).append(' ')
+          .append(timing.getValue() / 1_000_000_000.0).append('s').append(separator);
     }
+    out.print(report.toString());
   }
 }

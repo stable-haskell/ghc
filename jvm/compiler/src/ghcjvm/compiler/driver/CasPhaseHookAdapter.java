@@ -13,9 +13,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -340,9 +340,13 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
    * so a well-formed manifest that simply names no {@code "cls"} class
    * is the one benign shape.
    */
+  // AB3: single-pass driver scans hoist the per-call concatenation
+  // into one shared constant; the match is byte-identical.
+  private static final String ABSENT_CLASS_MARKER = "lacks \"" + CLASS_ARTIFACT_NAME + "\"";
+
   private static boolean isAbsentClass(CasStore.CorruptedException e) {
     String message = e.getMessage();
-    return message != null && message.contains("lacks \"" + CLASS_ARTIFACT_NAME + "\"");
+    return message != null && message.contains(ABSENT_CLASS_MARKER);
   }
 
   /**
@@ -441,7 +445,11 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
       return Optional.empty();
     }
     MstgSccHasher.Result hashed = MstgSccHasher.hashDoc(document);
-    TreeSet<Hash256> ordered = new TreeSet<>(hashed.canonicalSccBytes().keySet());
+    // AB3: single-pass driver scans sort one pre-sized list instead of
+    // building a node-per-entry TreeSet. The key set is already unique
+    // and Hash256 is totally ordered, so the visit order is identical.
+    List<Hash256> ordered = new ArrayList<>(hashed.canonicalSccBytes().keySet());
+    ordered.sort(null);
     for (Hash256 hMstg : ordered) {
       byte[] canonical = hashed.canonicalBytes(hMstg);
       try {
@@ -477,8 +485,13 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
     if (!enabled) {
       return Optional.empty();
     }
-    TreeSet<String> hexes = new TreeSet<>();
-    observed.forEach((key, hashes) -> hexes.addAll(hashes));
+    // AB3: single-pass driver scans dedup in one pre-sized hash set
+    // and sort once. The re-verification order stays sorted-hex order,
+    // exactly as the TreeSet walk produced.
+    HashSet<String> dedup = new HashSet<>(observed.size() * 4 + 1);
+    observed.forEach((key, hashes) -> dedup.addAll(hashes));
+    List<String> hexes = new ArrayList<>(dedup);
+    hexes.sort(null);
     for (String hex : hexes) {
       Hash256 hMstg;
       try {

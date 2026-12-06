@@ -74,7 +74,14 @@ public final class PruneSeam {
       throw new IOException(
           "prune validation refused " + assembledJar.getFileName() + ": " + tail(outcome.stderr()));
     }
-    String sha = attestationSha(outcome.stdout() + "\n" + outcome.stderr());
+    // AB3: the combined output joins once into a pre-sized buffer
+    // instead of two intermediate concatenations; the text is identical.
+    StringBuilder combined =
+        new StringBuilder(outcome.stdout().length() + outcome.stderr().length() + 1);
+    combined.append(outcome.stdout());
+    combined.append('\n');
+    combined.append(outcome.stderr());
+    String sha = attestationSha(combined.toString());
     if (sha == null) {
       throw new IOException("prune validation attestation unparseable");
     }
@@ -128,33 +135,63 @@ public final class PruneSeam {
    * wins. Structured JSON, never a regex; junk lines are ignored.
    */
   static String attestationSha(String output) {
+    // AB3: single-pass driver scans walk the log once with index line
+    // bounds and only copy the windows that open with {"validated".
+    // No split array, no per-line strip copies; the last well-formed
+    // attestation still wins, with identical strip/Json/refusal rules.
     String sha = null;
-    for (String line : output.split("\n")) {
-      String trimmed = line.strip();
-      if (!trimmed.startsWith("{\"validated\"")) {
-        continue;
+    int length = output.length();
+    int start = 0;
+    while (start <= length) {
+      int end = output.indexOf('\n', start);
+      if (end < 0) {
+        end = length;
       }
-      Object parsed;
-      try {
-        parsed = Json.parse(trimmed);
-      } catch (IOException e) {
-        continue;
+      int lo = start;
+      int hi = end;
+      while (lo < hi && Character.isWhitespace(output.charAt(lo))) {
+        lo++;
       }
-      if (!(parsed instanceof Map<?, ?> doc)) {
-        continue;
+      while (hi > lo && Character.isWhitespace(output.charAt(hi - 1))) {
+        hi--;
       }
-      if (!Boolean.TRUE.equals(doc.get("validated"))) {
-        continue;
+      if (hi - lo >= 12 && output.startsWith("{\"validated\"", lo)) {
+        Object parsed;
+        try {
+          parsed = Json.parse(output.substring(lo, hi));
+        } catch (IOException e) {
+          parsed = null;
+        }
+        if (parsed instanceof Map<?, ?> doc
+            && Boolean.TRUE.equals(doc.get("validated"))
+            && doc.get("jar") instanceof String
+            && doc.get("sha256") instanceof String candidate
+            && isSha256Hex(candidate)) {
+          sha = candidate;
+        }
       }
-      if (!(doc.get("jar") instanceof String)) {
-        continue;
-      }
-      if (doc.get("sha256") instanceof String candidate
-          && candidate.matches("[0-9a-f]{64}")) {
-        sha = candidate;
-      }
+      start = end + 1;
     }
     return sha;
+  }
+
+  /**
+   * Lowercase 64-hex SHA-256 shape, without the per-line regex the old
+   * scan compiled. Full-match semantics, exactly like the old
+   * {@code matches("[0-9a-f]{64}")}.
+   */
+  private static boolean isSha256Hex(String value) {
+    if (value.length() != 64) {
+      return false;
+    }
+    for (int i = 0; i < 64; i++) {
+      char c = value.charAt(i);
+      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!hex) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Last capped line of stage output for failure messages. */

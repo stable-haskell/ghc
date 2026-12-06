@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -71,6 +70,32 @@ public final class PkgCasPhaseHook implements DriverPhaseHooks {
     }
   }
 
+  // AB3: single-pass driver scans share one hex formatter, one
+  // per-thread SHA-256 (MessageDigest is not thread-safe, so the
+  // hook's thread-safety rides on isolation, never on sharing), and
+  // one static hex-digit table. Digests are byte-identical.
+  private static final HexFormat HEX = HexFormat.of();
+
+  private static final ThreadLocal<MessageDigest> SHA256 =
+      ThreadLocal.withInitial(() -> {
+        try {
+          return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+          throw new IllegalStateException("JDK 25 must provide SHA-256", impossible);
+        }
+      });
+
+  private static final boolean[] HEX_DIGIT = new boolean[128];
+
+  static {
+    for (char c = '0'; c <= '9'; c++) {
+      HEX_DIGIT[c] = true;
+    }
+    for (char c = 'a'; c <= 'f'; c++) {
+      HEX_DIGIT[c] = true;
+    }
+  }
+
   private final int archiveVersion;
   private final Map<String, PinnedEntry> pinned;
 
@@ -123,11 +148,7 @@ public final class PkgCasPhaseHook implements DriverPhaseHooks {
    */
   public static String sha256Hex(byte[] bytes) {
     Objects.requireNonNull(bytes, "bytes");
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    } catch (NoSuchAlgorithmException impossible) {
-      throw new IllegalStateException("JDK 25 must provide SHA-256", impossible);
-    }
+    return HEX.formatHex(SHA256.get().digest(bytes));
   }
 
   /**
@@ -157,11 +178,15 @@ public final class PkgCasPhaseHook implements DriverPhaseHooks {
     if (bytes == null || claimedHashHex == null || pin == null) {
       return Optional.of(new HookRefusal(HASH_STAGE, "pkg-cas: null document, hash, or pin refuses"));
     }
-    String recomputed = sha256Hex(bytes);
+    // AB3: the claimed hash is validated before the SHA-256 runs, so a
+    // malformed claim refuses without a wasted digest; and isDigest
+    // already guarantees lowercase, so the old toLowerCase copy is gone.
+    // Every refusal string and verdict is unchanged.
     if (!isDigest(claimedHashHex)) {
       return Optional.of(new HookRefusal(HASH_STAGE, "pkg-cas: malformed claimed hash refuses"));
     }
-    if (!recomputed.equals(claimedHashHex.toLowerCase(Locale.ROOT))) {
+    String recomputed = sha256Hex(bytes);
+    if (!recomputed.equals(claimedHashHex)) {
       return Optional.of(new HookRefusal(HASH_STAGE,
           "pkg-cas: document bytes differ from the notified sccHash (tampered document)"));
     }
@@ -219,8 +244,7 @@ public final class PkgCasPhaseHook implements DriverPhaseHooks {
     }
     for (int i = 0; i < 64; i++) {
       char c = value.charAt(i);
-      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-      if (!hex) {
+      if (c >= HEX_DIGIT.length || !HEX_DIGIT[c]) {
         return false;
       }
     }

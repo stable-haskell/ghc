@@ -51,6 +51,12 @@ import java.util.Map;
  * 596 -- both valid pinned-frontend output above the old 512 bound.
  */
 final class Json {
+  // AB3: single-pass driver scans share these capacities so hot parses
+  // never grow from empty; outputs are byte-identical (capacity only).
+  private static final int ARRAY_HINT = 8;
+  private static final int OBJECT_HINT = 16;
+  private static final int STRING_HINT = 64;
+
   private static final int MAX_DEPTH = 64;
 
   /**
@@ -146,7 +152,7 @@ final class Json {
 
   private Map<String, Object> object(int depth) throws IOException {
     pos++; // {
-    Map<String, Object> fields = new LinkedHashMap<>();
+    Map<String, Object> fields = new LinkedHashMap<>(OBJECT_HINT);
     ws();
     if (peek('}')) {
       pos++;
@@ -176,7 +182,7 @@ final class Json {
 
   private List<Object> array(int depth) throws IOException {
     pos++; // [
-    List<Object> items = new ArrayList<>();
+    List<Object> items = new ArrayList<>(ARRAY_HINT);
     ws();
     if (peek(']')) {
       pos++;
@@ -196,7 +202,9 @@ final class Json {
 
   private String string() throws IOException {
     pos++; // opening quote
-    StringBuilder out = new StringBuilder();
+    // Pre-sized from the remaining input (capped): the common short
+    // string never regrows, and a giant one never over-allocates.
+    StringBuilder out = new StringBuilder(Math.min(STRING_HINT, text.length() - pos));
     while (true) {
       if (pos >= text.length()) {
         throw new IOException("unterminated JSON string");

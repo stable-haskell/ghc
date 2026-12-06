@@ -94,6 +94,14 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
 
   private final CcsFrontendOptions options;
 
+  // AB3: single-pass driver scans resolve the auto-SCC granularity
+  // through one shared static table instead of a per-call switch. The
+  // mapping is identical: exact spellings hit, anything else is ALL.
+  private static final java.util.Map<String, ProfAutoScope> SCOPE_TABLE = java.util.Map.of(
+      "-fprof-auto-top", ProfAutoScope.TOP,
+      "-fprof-auto-exported", ProfAutoScope.EXPORTED,
+      "-fprof-auto-calls", ProfAutoScope.CALLS);
+
   private CcsPhaseHookAdapter(CcsFrontendOptions options) {
     this.options = Objects.requireNonNull(options, "options");
   }
@@ -214,8 +222,10 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
         i++;
         continue;
       }
-      if (a.indexOf('=') >= 0
-          && SourceDriver.FRONTEND_VALUE_FLAGS.contains(a.substring(0, a.indexOf('=')))) {
+      // AB3: the '=' scan runs once per token; the old shape scanned
+      // twice (once to test, once to split) for an O(2N) token walk.
+      int eq = a.indexOf('=');
+      if (eq >= 0 && SourceDriver.FRONTEND_VALUE_FLAGS.contains(a.substring(0, eq))) {
         continue;
       }
       if ((a.startsWith("-opt") && a.length() > 4 && a.indexOf('=') < 0)) {
@@ -267,12 +277,7 @@ public final class CcsPhaseHookAdapter implements DriverPhaseHooks {
    * only {@code -fno-prof*} disarms.
    */
   static ProfAutoScope scopeOf(String token) {
-    return switch (token) {
-      case "-fprof-auto-top" -> ProfAutoScope.TOP;
-      case "-fprof-auto-exported" -> ProfAutoScope.EXPORTED;
-      case "-fprof-auto-calls" -> ProfAutoScope.CALLS;
-      default -> ProfAutoScope.ALL;
-    };
+    return SCOPE_TABLE.getOrDefault(token, ProfAutoScope.ALL);
   }
 
   /**
