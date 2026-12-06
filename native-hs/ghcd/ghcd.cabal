@@ -5,7 +5,7 @@
 cabal-version:      2.4
 name:               ghcd
 version:            0.1.0.0
-synopsis:           Unified ghcd daemon: --daemon, --lsp, --dap, --mcp, --version, --self-check
+synopsis:           Unified ghcd daemon: --lsp, --dap, --mcp, --version, --self-check
 description:
   One executable exposing all three resident ghcd surfaces over stdio
   (LSP 3.17 via LspServer, DAP via GhcdDapEngine framing and dispatch,

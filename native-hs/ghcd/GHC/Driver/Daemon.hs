@@ -19,22 +19,18 @@ module GHC.Driver.Daemon
 
 -- Note [Unified daemon dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The accepted daemon argv shapes are exactly one mode flag (@--daemon@,
--- @--lsp@, @--dap@, or @--mcp@, the latter additionally accepting any
--- number of @--seed FILE@ pairs) or exactly one probe flag (@--version@,
+-- The accepted daemon argv shapes are exactly one mode flag (@--lsp@,
+-- @--dap@, or @--mcp@, the latter additionally accepting any number
+-- of @--seed FILE@ pairs) or exactly one probe flag (@--version@,
 -- @--health@, or @--self-check@). Anything else (unknown flags, extra
 -- positionals, combined modes like @--lsp --dap@, a bare @--seed@
--- without @--mcp@, or a dangling @--seed@ operand) is refused
+-- without @--mcp@, or a bare @--daemon@ supervisor token) is refused
 -- fail-closed: 'classifyDaemonArgs' answers 'Left' with the usage
 -- line and the caller exits nonzero without starting any surface.
---
--- @--daemon@ names the supervised resident supervisor. The spelling is
--- accepted in this shared contract so every binary spelling agrees
--- (both the legacy @ghcd@ entrypoint and the unified @ghc@ dispatch
--- serve it identically, so parity holds by construction; see
--- Note [Unified GHC dispatch] in 'UnifiedCli'); the supervised
--- resident body itself arrives later, and the entrypoint serves the
--- token with one deterministic ready line until then.
+-- (The bare @--daemon@ supervisor token stays refused pending the
+-- Phase-B supervised resident; both entrypoints refuse it identically,
+-- so parity holds by construction. See Note [Unified GHC dispatch]
+-- in 'UnifiedCli'.)
 --
 -- The identity strings below are defined once here: the @--version@,
 -- @--health@ and MCP @initialize@ envelopes render byte-identical
@@ -51,7 +47,7 @@ ghcdHealth = "ghcd health: ok (lsp dap mcp)"
 
 -- | Usage line printed on fail-closed refusal.
 daemonUsage :: String
-daemonUsage = "usage: ghcd (--daemon | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check)"
+daemonUsage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check)"
 
 -- | MCP protocol version spoken by @--mcp@ @initialize@.
 mcpProtocolVersion :: String
@@ -61,8 +57,7 @@ mcpProtocolVersion = "2025-06-18"
 -- seed files; every other mode carries no operands.
 -- See Note [Unified daemon dispatch].
 data DaemonMode
-  = DaemonSupervisor
-  | DaemonLsp
+  = DaemonLsp
   | DaemonDap
   | DaemonMcp [FilePath]
   | DaemonVersion
@@ -74,7 +69,6 @@ data DaemonMode
 -- 'Left' carries the usage line for a fail-closed refusal.
 -- See Note [Unified daemon dispatch].
 classifyDaemonArgs :: [String] -> Either String DaemonMode
-classifyDaemonArgs ["--daemon"] = Right DaemonSupervisor
 classifyDaemonArgs ["--lsp"] = Right DaemonLsp
 classifyDaemonArgs ["--dap"] = Right DaemonDap
 classifyDaemonArgs ("--mcp" : rest) = case seedsOf rest of

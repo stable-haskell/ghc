@@ -4,10 +4,12 @@
 
 Hardening after the w147 phase-A/A2 folds: ``GhcdMain`` classifies
 every argv shape through the shared ``GHC.Driver.Daemon`` contract
-(``--daemon``, ``--lsp``, ``--dap``, ``--mcp``, probes) instead of
+(``--lsp``, ``--dap``, ``--mcp``, probes) instead of
 local copies, and ``GhcdMcpHs.lowerDeclClauses`` threads the total
 ``SurfaceSyntax.lowerClauses`` refusal into ``HsLoadError`` instead of
-misreading it as a body.
+misreading it as a body. The bare ``--daemon`` supervisor token stays
+refused pending the Phase-B supervised resident (parity with the w147
+contract: both entrypoints refuse it identically).
 
 Regression: the exact pre-fix failures now fail closed. An empty
 clause list used to break the build (the ``Either`` was ignored) and
@@ -15,9 +17,9 @@ now answers ``Left "lowerClauses: no clauses"``; the w148 MCP batch
 used to drift from the committed probes and now replays
 byte-identical replies across processes.
 
-Positive (+): valid shapes work end to end. ``--daemon`` prints the
-ready line, ``--version``/``--health`` print the contract identity
-lines, ``--self-check`` exits zero, a real ``--mcp`` stdio batch
+Positive (+): valid shapes work end to end. ``--version``/``--health``
+print the contract identity lines, ``--self-check`` exits zero, a real
+``--mcp`` stdio batch
 (``initialize`` -> ``tools/list`` -> ``tools/call ghcd.status``)
 answers with echoed ids, Content-Length-framed ``--lsp`` and ``--dap``
 ``initialize`` requests answer in-band, a seeded ``.hs`` workspace
@@ -25,7 +27,8 @@ round-trips ``inspect_holes`` through the real GHC parser, and real
 binder lowerings keep their names.
 
 Negative (-): malformed inputs refuse loudly and deterministically.
-Unknown flags, combined modes, a bare ``--seed``, and dangling
+Unknown flags, combined modes, the bare ``--daemon`` supervisor token,
+a bare ``--seed``, and dangling
 operands exit nonzero with the usage line; a foreign ``jsonrpc``
 version is ``-32600``, a non-object ``params`` is ``-32602``, an
 unknown method is ``-32601``, garbage lines are ``-32700`` with the
@@ -82,11 +85,10 @@ INCLUDE_FLAGS = [
     "-inative-hs/declscc",
 ]
 
-READY_LINE = "ghcd supervisor: ready (lsp dap mcp)\n"
 VERSION_LINE = "ghcd 0.1.0.0 (GHC 9.14, JSTG 3.0, RTS 1.0, JVM 25)\n"
 HEALTH_LINE = "ghcd health: ok (lsp dap mcp)\n"
 USAGE_LINE = (
-    "usage: ghcd (--daemon | --lsp | --dap "
+    "usage: ghcd (--lsp | --dap "
     "| --mcp [--seed FILE]... | --version | --health | --self-check)\n"
 )
 
@@ -294,12 +296,6 @@ class UnifiedW148McpRoundtripTriadTests(unittest.TestCase):
             self.assertIn("result", envelope)
 
     # -- positive (+) leg -----------------------------------------------
-    def test_positive_daemon_ready(self) -> None:
-        """``--daemon`` prints the ready line and exits zero."""
-        proc = self._ghcd(["--daemon"])
-        self.assertEqual(proc.returncode, 0)
-        self.assertEqual(proc.stdout.decode("utf-8", "replace"), READY_LINE)
-
     def test_positive_probe_identity(self) -> None:
         """``--version``/``--health`` print the contract lines."""
         version = self._ghcd(["--version"])
@@ -402,6 +398,13 @@ class UnifiedW148McpRoundtripTriadTests(unittest.TestCase):
     def test_negative_unknown_mode_refused(self) -> None:
         """An unknown mode exits nonzero with the usage line."""
         proc = self._ghcd(["--bogus"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(USAGE_LINE,
+                      proc.stderr.decode("utf-8", "replace"))
+
+    def test_negative_bare_daemon_refused(self) -> None:
+        """The bare ``--daemon`` token stays refused pending Phase-B."""
+        proc = self._ghcd(["--daemon"])
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn(USAGE_LINE,
                       proc.stderr.decode("utf-8", "replace"))

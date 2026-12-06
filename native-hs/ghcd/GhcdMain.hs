@@ -176,13 +176,13 @@ dedupSortedMain (x : y : rest)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The accepted argv shapes are exactly one mode flag (@--daemon@,
--- @--lsp@, @--dap@, or @--mcp@, the latter additionally accepting any
--- number of @--seed FILE@ pairs) or exactly one probe flag
--- (@--version@, @--health@, or @--self-check@). Anything else (unknown
--- flags, extra positionals, combined modes like @--lsp --dap@, a bare
--- @--seed@ without @--mcp@) is refused fail-closed with a usage line
--- on stderr and a nonzero exit.
+-- The accepted argv shapes are exactly one mode flag (@--lsp@, @--dap@,
+-- or @--mcp@, the latter additionally accepting any number of
+-- @--seed FILE@ pairs) or exactly one probe flag (@--version@,
+-- @--health@, or @--self-check@). Anything else (unknown flags, extra
+-- positionals, combined modes like @--lsp --dap@, a bare @--seed@
+-- without @--mcp@) is refused fail-closed with a usage line on stderr
+-- and a nonzero exit.
 --
 -- Framing per surface:
 --
@@ -226,9 +226,8 @@ dedupSortedMain (x : y : rest)
 
 -- | Single-binary entrypoint: argv classification and every identity
 -- string is the shared 'GHC.Driver.Daemon' contract (one classifier
--- for @ghcd@ and the unified @ghc@ dispatch (now including @--daemon@),
--- so daemon protocol parity holds by construction; this wrapper only
--- serves the
+-- for @ghcd@ and the unified @ghc@ dispatch), so daemon protocol
+-- parity holds by construction; this wrapper only serves the
 -- classified mode. The framing contract per surface is unchanged.
 -- See Note [Unified daemon dispatch] in 'GHC.Driver.Daemon' and
 -- See Note [Unified CLI dispatch].
@@ -242,21 +241,12 @@ main = do
     Right DaemonLsp -> serveLsp
     Right DaemonDap -> serveDap
     Right (DaemonMcp seeds) -> serveMcp seeds
-    Right DaemonSupervisor -> serveSupervisor
     Left _usage -> refuse args
   where
     refuse got = do
       hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
       hPutStrLn stderr daemonUsage
       exitFailure
-
--- | Supervised-resident supervisor (@--daemon@ spelling owner): prints
--- one deterministic ready line and exits 0 without starting any
--- surface. The supervised resident body itself arrives later; the
--- token is accepted here so every binary spelling agrees.
--- See Note [Unified daemon dispatch] in 'GHC.Driver.Daemon'.
-serveSupervisor :: IO ()
-serveSupervisor = putStrLn "ghcd supervisor: ready (lsp dap mcp)"
 
 -- ------------------------------------------------------------ LSP
 
