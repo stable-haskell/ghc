@@ -95,6 +95,7 @@ import UnifiedBackend
   , describeBackendTarget
   )
 import CliHelpAndCompletions (knownExtensionNames)
+import GhcExtensions (isKnownExtensionToggle)
 import UnifiedCli
   ( CompilerJob (cjArgv)
   , UnifiedDriverPlan (..)
@@ -407,6 +408,9 @@ usage prog =
     ++ "  See Note [Unified native-CLI warning groups].\n"
     ++ "  -O3 selects -O2 like GHC (the last level wins); -O4.. and -Odph refuse.\n"
     ++ "  See Note [Unified native-CLI optimisation levels].\n"
+    ++ "  -X<Ext>/-XNo<Ext> take any GHC 9.14 extension; unknown names refuse.\n"
+    ++ "  -fdiagnostics-color={always,auto,never}, -ferror-spans, -fno-error-spans.\n"
+    ++ "  See Note [Unified native-CLI language extensions].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -798,6 +802,7 @@ testsuiteForwardFlags =
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
   , "-fdiagnostics-as-json", "-ferror-spans"
   , "-fdiagnostics-color=always", "-fprint-error-index-links=always"
+  , "-fdiagnostics-color=auto", "-fno-error-spans"
   , "-Werror=compat"
   , "-dno-debug-output", "-ddebug-output"
   , "-drule-check", "-dinline-check"
@@ -845,7 +850,7 @@ backendUsageSegment =
 isLanguageToggle :: String -> Bool
 isLanguageToggle arg = case arg of
   ('-' : 'X' : c : rest) ->
-    isUpperAscii c && all isToggleChar (c : rest) && (c : rest) /= "No"
+    isUpperAscii c && all isToggleChar (c : rest) && isKnownExtensionToggle (c : rest)
   _ -> False
   where
     isUpperAscii c = 'A' <= c && c <= 'Z'
@@ -1579,6 +1584,20 @@ runJar opts job = do
 -- unlisted names refuse with exit 2 (no generic @-W@ escape).
 -- @-O@\/@-O0@\/@-O1@\/@-O2@ and @-X\<Ext\>@ are unchanged. Probes
 -- keep precedence; no subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI language extensions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B11 validates @-X\<Ext\>@ against the full GHC 9.14
+-- vocabulary ('GhcExtensions', taken from the pinned oracle's
+-- @--supported-extensions@) instead of accepting any capitalised
+-- identifier. @-XNo\<Ext\>@ is admitted for every extension but the
+-- language editions and safe-haskell modes. @-XNoSuchExt@, @-XNo@,
+-- @-X@ and JVM-style @-Xss1m@ refuse with exit 2 at parse time.
+-- Diagnostics flags @-fdiagnostics-color=@{always,auto,never},
+-- @-ferror-spans@ and @-fno-error-spans@ are forwarded; any other
+-- @-fdiagnostics-color=\<v\>@ refuses. Probes keep precedence;
+-- @-fhpc@, @-keep-tmp-files@, @-i-x@ and custom @-Wx-...@ stay
+-- refused; no subprocess is spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI optimisation levels]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
