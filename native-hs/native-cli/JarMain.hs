@@ -6,7 +6,7 @@
 -- prototype -- installed alongside the Python driver, qualified
 -- only on bound scope, not the default compiler): the canonical
 -- invocation is positional with defaults (@Main.hs@, default
--- @Main.jar@, @-o@, @--help@\/@--version@), while install
+-- @Main.jar@, @-o@, @--help@\/@--version@\/@--info@), while install
 -- discovery is automatic where the install records it. This CLI
 -- reconciles with the existing JSTG prototype CLI
 -- ('NativeDriverMain') instead of growing another driver
@@ -98,6 +98,7 @@ import UnifiedCli
   ( CompilerJob (cjArgv)
   , UnifiedDriverPlan (..)
   , planUnifiedDriver
+  , renderDriverPlan
   , renderServeMode
   )
 import InstalledResources
@@ -142,6 +143,27 @@ nativeVersion prog =
   prog ++ " 0.1.0-prototype "
     ++ "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25; "
     ++ "driver: native Haskell, Java codegen intermediate)"
+
+-- | Installed-program facts for @--info@: the exact @--version@
+-- line, the default unified-driver plan rendered in-process through
+-- the shared 'UnifiedCli' fold (empty argv always plans: the JVM
+-- default with no capability interaction), and the backend/package
+-- spellings this CLI forwards into that fold. Pure and total: the
+-- 'Left' rendering names the shared diagnostic if the empty-argv
+-- contract ever changes, so the introspection can never throw.
+-- See Note [Unified native-CLI info] below.
+nativeInfo :: String -> String
+nativeInfo prog =
+  nativeVersion prog
+    ++ "\ndefault plan: " ++ defaultPlanLine
+    ++ "\nbackends:" ++ backendSpellings
+    ++ "\npackages: -package " ++ blessedPackage
+  where
+    defaultPlanLine = case planUnifiedDriver [] of
+      Left refusal -> "refused: " ++ refusal
+      Right plan -> renderDriverPlan plan
+    backendSpellings =
+      " " ++ unwords (map (btFlag . describeBackendTarget) allBackends)
 
 -- | Parsed operator invocation. Tool bindings stay explicit (see the
 -- header); everything else resolves with install defaults.
@@ -232,7 +254,7 @@ usage prog =
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
     ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
-    ++ " [GHC-FLAGS] [--help] [--version]\n"
+    ++ " [GHC-FLAGS] [--help] [--version] [--info]\n"
     ++ "  one source file is required (several with -c/--make, or several\n"
     ++ "  without -o for compile-only: with -o several sources link);\n"
     ++ "  OUT defaults to <Base>.jar beside the working directory; home,\n"
@@ -269,6 +291,8 @@ usage prog =
     ++ "  gate validates them instead (validated or refused, never silent).\n"
     ++ "  (A candidate automatic profile exists UNWIRED in the library and is\n"
     ++ "  NOT active: no constants are claimed as installed-profile facts.)\n"
+    ++ "  --info prints target, backend/package facts and the default\n"
+    ++ "  unified-driver plan line, then exits 0 (after --help/--version).\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -1191,7 +1215,36 @@ runJar opts job = do
 -- selection, validation, and rendering stay pure and total in the
 -- shared modules.
 --
--- | Entry point: @--help@\/@--version@ win wherever they appear.
+-- Note [Unified native-CLI info]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B4+ introspection: @--info@ reports installed-program facts
+-- through the shared plan fold without install discovery,
+-- compilation, or any new refusal path:
+--
+-- * Precedence: @--help@ wins first, then @--version@, then @--info@
+--   (each checked by exact-token membership, so @--info=@ shapes are
+--   NOT info requests -- they fall through to 'parseArgs' and refuse
+--   as unknown flags with exit 2 like any other misspelling).
+-- * Content: the exact 'nativeVersion' line, the default plan line
+--   ('renderDriverPlan' over 'planUnifiedDriver []' -- the JVM
+--   default with no capability interaction, so the fold is exercised
+--   live in this CLI), the five registry backend spellings
+--   ('allBackends' via 'describeBackendTarget'\/'btFlag', the same
+--   source as the @--help@ segment), and the blessed
+--   @-package template-haskell@ this CLI forwards (other packages
+--   still refuse at parse time).
+-- * Agreement: every line is derived from the shared registry or the
+--   shared fold -- no ad-hoc spelling or diagnostic is matched here,
+--   so @--info@, @--help@, and the compile path can never disagree
+--   about legs, defaults, or package policy. Exit 0 on stdout; the
+--   'Left' rendering exists only for totality and names the shared
+--   diagnostic if the empty-argv plan contract ever changes.
+-- * The surface adds no process delegation and reads no files
+--   (INV-COMP-006): selection, validation, and rendering stay pure
+--   and total in the shared modules.
+--
+-- | Entry point: @--help@\/@--version@\/@--info@ win wherever they
+-- appear, in that precedence order.
 main :: IO ()
 main = do
   argv <- getArgs
@@ -1204,7 +1257,15 @@ main = do
       then do
         putStrLn (nativeVersion prog)
         exitWith ExitSuccess
-      else case parseArgs argv of
+      -- Introspection surface (Phase B4+): after @--help@/@--version@,
+      -- @--info@ wins wherever it appears and reports through the
+      -- shared plan fold without install discovery or compilation.
+      -- See Note [Unified native-CLI info] below.
+      else if "--info" `elem` argv
+        then do
+          putStrLn (nativeInfo prog)
+          exitWith ExitSuccess
+        else case parseArgs argv of
         Left why -> do
           hPutStrLn stderr why
           hPutStrLn stderr (usage prog)

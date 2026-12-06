@@ -83,6 +83,7 @@ CLI_CHECKS = [
 NATIVE_PACKAGES = [
     "-hide-all-packages",
     "-package", "base",
+    "-package", "containers",
     "-package", "directory",
     "-package", "filepath",
     "-package", "unix",
@@ -106,9 +107,11 @@ NATIVE_INCLUDES = [
     "-inative-hs/ghcd",
 ]
 
-# The one lint finding this module is allowed: the usage/exitFailure
-# arm of the argv dispatch, which fails closed.
-ALLOWED_CATCHALL_LINE = 27
+# The one lint finding this module is allowed: the catch-all arm of
+# the argv dispatch (line 50: ``_ -> refuseUsage args``), which fails
+# closed through ``refuseUsage`` (linkmeta usage on stderr plus the
+# unified backend/selection lines, then ``exitFailure``).
+ALLOWED_CATCHALL_LINE = 50
 
 
 def _load_lint():
@@ -157,14 +160,19 @@ def _head_source(path: Path, marker: str) -> str:
         proc = _run_git("show", "HEAD:" + rel)
         if proc.returncode == 0 and proc.stdout:
             return proc.stdout
-    parent = _run_git(
-        "log", "-n", "1", "--reverse", "--format=%P", "-S", marker, "--", rel
-    )
-    sha = (parent.stdout or "").strip().split()
-    if parent.returncode == 0 and sha:
-        blob = _run_git("show", sha[0] + ":" + rel)
-        if blob.returncode == 0 and blob.stdout:
-            return blob.stdout
+    # Oldest changer introduced the marker; its first parent holds the
+    # pre-change content. (Never ``-n 1 --reverse`` here: the limit
+    # empties pickaxe results, silently degrading to the HEAD fallback
+    # that already contains the fix.)
+    changers = _run_git("log", "--format=%H", "-S", marker, "--", rel)
+    shas = (changers.stdout or "").strip().split()
+    if changers.returncode == 0 and shas:
+        parent = _run_git("rev-parse", shas[-1] + "^")
+        first_parent = (parent.stdout or "").strip().split()
+        if parent.returncode == 0 and first_parent:
+            blob = _run_git("show", first_parent[0] + ":" + rel)
+            if blob.returncode == 0 and blob.stdout:
+                return blob.stdout
     fallback = _run_git("show", "HEAD:" + rel)
     if fallback.returncode == 0 and fallback.stdout:
         return fallback.stdout
@@ -345,9 +353,24 @@ class DriverMainCleanTriadTests(unittest.TestCase):
         self.assertEqual(len(catchalls), 1, "expected exactly one catch-all arm")
         self.assertEqual(catchalls[0]["line"], ALLOWED_CATCHALL_LINE)
         lines = MAIN.read_text(encoding="utf-8").splitlines()
-        window = "\n".join(lines[ALLOWED_CATCHALL_LINE - 1:ALLOWED_CATCHALL_LINE + 3])
+        # The B2 handoff refactor moved the fail-closed body out of the
+        # case arm into ``refuseUsage``: the arm must delegate there, and
+        # the fail-closed evidence (usage on stderr, then exitFailure)
+        # is verified at the delegation target, not weakened away.
+        arm = lines[ALLOWED_CATCHALL_LINE - 1]
+        self.assertIn("_ ->", arm, "catch-all arm shape drifted")
+        self.assertIn("refuseUsage", arm, "catch-all arm must delegate to refuseUsage")
+        try:
+            refuse_at = next(
+                i for i, line in enumerate(lines)
+                if line.startswith("refuseUsage args = do")
+            )
+        except StopIteration:
+            self.fail("refuseUsage definition missing; fail-closed target gone")
+        window = "\n".join(lines[refuse_at:refuse_at + 7])
         self.assertIn("exitFailure", window, "catch-all arm is not fail-closed")
         self.assertIn("hPutStrLn stderr", window, "usage is not reported on stderr")
+        self.assertIn("usage:", window, "usage line missing from refusal")
         text = MAIN.read_text(encoding="utf-8")
         self.assertNotIn("OPTIONS_GHC", text, "warning suppression pragma present")
         self.assertNotIn("-Wno-", text, "warning suppression flag present")
