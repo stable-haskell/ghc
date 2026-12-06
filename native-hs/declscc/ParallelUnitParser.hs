@@ -414,7 +414,12 @@ parsePat = parseConsPat
             _ -> pfail "list patterns other than `[]` are outside the supported subset"
         -- Qualified names are not binders: @M.x@ in pattern position
         -- is refused loudly instead of binding a dotted name.
+        -- An unqualified constructor name is a nullary pattern.
+        -- Nested arguments stay in parentheses ('(ConsF r NilF)').
+        -- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
         TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> return (PVar v)
+        TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
+          return (PCon (snd (splitQual v)) [])
         TInt n -> return (PLit n)
         TSym "(" -> do
           p <- parsePat

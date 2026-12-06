@@ -14,6 +14,7 @@
 -- right digests or fail closed loudly.
 --
 -- See Note [Reproducible -jN Waves] in 'DeclSccReproWaves'.
+-- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
 module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
@@ -35,6 +36,7 @@ import DeclSccToMstg
 import DeclSccPkgCasHandoff
 import DeclSccGranularCutoff
 import qualified MstgCasHasher as Cas
+import qualified MstgEval as Ev
 
 -- ------------------------------------------------------------ harness
 
@@ -511,6 +513,247 @@ manifestEntries du = case buildManifest descs of
       [(swKey w, bootSccDesc (swKey w) (swHsem w) (swHmstg w) (sealModuleBoot "repro-jn"))
       | w <- duSccWork du]
 
+-- ------------------------------------------------------------ nested patterns
+-- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
+
+-- | Evaluate the unit's @main@ to an integer, or the loud refusal.
+evalMainInt :: DeclUnit -> Either String Integer
+evalMainInt du = case Ev.evalModule (duModule du) (globalIdentFor "main") [] of
+  Left err -> Left (show err)
+  Right (Ev.VInt n) -> Right n
+  Right other -> Left ("non-integer " ++ show other)
+
+-- | Compile one module and require its @main@ integer.
+mustEval :: Counter -> String -> String -> Integer -> IO ()
+mustEval ref name src want = do
+  r <- compileDeclUnit 1 [("M.hs", src)]
+  case r of
+    Left err -> do
+      check ref name False
+      hPutStrLn stderr ("  " ++ err)
+    Right du -> case evalMainInt du of
+      Left err -> do
+        check ref name False
+        hPutStrLn stderr ("  " ++ err)
+      Right n -> checkEq ref name want n
+
+-- | The flat lowerer used to bind a dummy for a literal field and
+-- never test it, so @pick (Wrap 1) = 10@ also returned 10 for
+-- @Wrap 4@. The desugarer must take the later clause.
+testRegressionLiteralField :: Counter -> IO ()
+testRegressionLiteralField ref =
+  mustEval ref "regression: literal field falls through to the later clause" src 4
+  where
+    src = unlines
+      [ "module M where"
+      , "data Wrap = Wrap Int"
+      , "pick :: Wrap -> Int"
+      , "pick (Wrap 1) = 10"
+      , "pick (Wrap n) = n"
+      , "main :: Int"
+      , "main = pick (Wrap 4)"
+      ]
+
+-- | A nested constructor used to be refused, and a desugaring that
+-- swallowed the inner miss would not reach the later @NilF@ clause.
+testRegressionNestedFallthrough :: Counter -> IO ()
+testRegressionNestedFallthrough ref =
+  mustEval ref "regression: nested constructor miss takes the later clause" src 1
+  where
+    src = unlines
+      [ "module M where"
+      , "data Rose = Node Int Forest"
+      , "data Forest = NilF | ConsF Rose Forest"
+      , "roseN :: Rose -> Int"
+      , "roseN (Node n _) = n"
+      , "val :: Rose -> Int"
+      , "val (Node n (ConsF r NilF)) = n + roseN r"
+      , "val (Node n NilF) = n"
+      , "val (Node n _) = n"
+      , "main :: Int"
+      , "main = val (Node 1 NilF)"
+      ]
+
+testPositiveNestedMatch :: Counter -> IO ()
+testPositiveNestedMatch ref = do
+  mustEval ref "positive: nested constructor match sums the inner node" hit 7
+  mustEval ref "positive: explicit case nested match sums both nodes" peekSrc 17
+  mustEval ref "positive: boolean field selects its own clause" flagSrc 3
+  mustEval ref "positive: deep nested spine sums every node" deepSrc 7
+  mustEval ref "positive: wildcard under a nested constructor keeps the outer field" wildSrc 5
+  mustEval ref "positive: flat constructor pattern still evaluates" flatSrc 6
+  where
+    rose =
+      [ "module M where"
+      , "data Rose = Node Int Forest"
+      , "data Forest = NilF | ConsF Rose Forest"
+      ]
+    hit = unlines $ rose ++
+      [ "roseN :: Rose -> Int"
+      , "roseN (Node n _) = n"
+      , "val :: Rose -> Int"
+      , "val (Node n (ConsF r NilF)) = n + roseN r"
+      , "val (Node n NilF) = n"
+      , "val (Node n _) = n"
+      , "main :: Int"
+      , "main = val (Node 3 (ConsF (Node 4 NilF) NilF))"
+      ]
+    peekSrc = unlines $ rose ++
+      [ "peek :: Rose -> Int"
+      , "peek t = case t of Node n (ConsF (Node m NilF) NilF) -> n + m; Node n _ -> n"
+      , "main :: Int"
+      , "main = peek (Node 8 (ConsF (Node 9 NilF) NilF))"
+      ]
+    flagSrc = unlines
+      [ "module M where"
+      , "data Flag = Flag Bool"
+      , "bit :: Flag -> Int"
+      , "bit (Flag True) = 1"
+      , "bit (Flag False) = 2"
+      , "main :: Int"
+      , "main = bit (Flag True) + bit (Flag False)"
+      ]
+    deepSrc = unlines $ rose ++
+      [ "sumF :: Forest -> Int"
+      , "sumF NilF = 0"
+      , "sumF (ConsF (Node n NilF) rest) = n + sumF rest"
+      , "main :: Int"
+      , "main = sumF (ConsF (Node 3 NilF) (ConsF (Node 4 NilF) NilF))"
+      ]
+    wildSrc = unlines $ rose ++
+      [ "val :: Rose -> Int"
+      , "val (Node n (ConsF _ NilF)) = n"
+      , "val (Node n _) = 0"
+      , "main :: Int"
+      , "main = val (Node 5 (ConsF (Node 1 NilF) NilF))"
+      ]
+    flatSrc = unlines $ rose ++
+      [ "size :: Rose -> Int"
+      , "size (Node n _) = n"
+      , "main :: Int"
+      , "main = size (Node 6 NilF)"
+      ]
+
+-- | The same nested program seals the same digests on the sequential
+-- reference and on a parallel wave schedule, twice.
+testPositiveNestedDeterminism :: Counter -> IO ()
+testPositiveNestedDeterminism ref = do
+  u1 <- mustCompileJn ref "positive: nested program compiles at -j1" 1 files
+  u4 <- mustCompileJn ref "positive: nested program compiles at -j4" 4 files
+  u1b <- mustCompileJn ref "positive: nested program recompiles at -j1" 1 files
+  case (u1, u4, u1b) of
+    (Just a, Just b, Just c) -> do
+      checkEq ref "positive: nested -j1 and -j4 seal the same work digest"
+        (workDigest a) (workDigest b)
+      checkEq ref "positive: nested repeat seals the same work digest"
+        (workDigest a) (workDigest c)
+      checkEq ref "positive: nested -j1 and -j4 evaluate equal"
+        (evalMainInt a) (evalMainInt b)
+    _missed -> do
+      check ref "positive: nested -j1 and -j4 seal the same work digest" False
+      check ref "positive: nested repeat seals the same work digest" False
+      check ref "positive: nested -j1 and -j4 evaluate equal" False
+  where
+    files =
+      [ ( "M.hs"
+        , unlines
+            [ "module M where"
+            , "data Rose = Node Int Forest"
+            , "data Forest = NilF | ConsF Rose Forest"
+            , "val :: Rose -> Int"
+            , "val (Node n (ConsF r NilF)) = n + roseN r"
+            , "val (Node n _) = n"
+            , "roseN :: Rose -> Int"
+            , "roseN (Node n _) = n"
+            , "main :: Int"
+            , "main = val (Node 3 (ConsF (Node 4 NilF) NilF))"
+            ]
+        )
+      ]
+
+testNegativeNestedRefusals :: Counter -> IO ()
+testNegativeNestedRefusals ref = do
+  mustFailJn ref "negative: unknown nested constructor refused"
+    (compileDeclUnit 1 [("M.hs", unknown)])
+    ("unknown constructor" `isInfixOf`)
+  mustFailJn ref "negative: nested constructor arity mismatch refused"
+    (compileDeclUnit 1 [("M.hs", arity)])
+    ("pattern" `isInfixOf`)
+  mustFailJn ref "negative: nested lambda refused"
+    (compileDeclUnit 1 [("M.hs", lam)])
+    ("lambda" `isInfixOf`)
+  mustFailJn ref "negative: ill-typed nested scrutinee refused"
+    (compileDeclUnit 1 [("M.hs", ill)])
+    ("typecheck" `isInfixOf`)
+  mustFailJn ref "negative: qualified nested constructor refused"
+    (compileDeclUnit 1 [("M.hs", qual)])
+    ("pattern" `isInfixOf`)
+  r <- compileDeclUnit 1 [("M.hs", inexhaustive)]
+  case r of
+    Left err -> do
+      check ref "negative: inexhaustive nested match is refused at runtime" False
+      hPutStrLn stderr ("  " ++ err)
+    Right du -> case evalMainInt du of
+      Left err -> check ref "negative: inexhaustive nested match is refused at runtime"
+        ("no matching" `isInfixOf` err)
+      Right n -> do
+        check ref "negative: inexhaustive nested match is refused at runtime" False
+        hPutStrLn stderr ("  invented value " ++ show n)
+  where
+    unknown = unlines
+      [ "module M where"
+      , "data Rose = Node Int Forest"
+      , "data Forest = NilF | ConsF Rose Forest"
+      , "val :: Rose -> Int"
+      , "val (Node n (NoSuch r)) = n"
+      , "main :: Int"
+      , "main = 0"
+      ]
+    arity = unlines
+      [ "module M where"
+      , "data Rose = Node Int Forest"
+      , "data Forest = NilF | ConsF Rose Forest"
+      , "val :: Rose -> Int"
+      , "val (Node n) = n"
+      , "main :: Int"
+      , "main = 0"
+      ]
+    lam = unlines
+      [ "module M where"
+      , "f x = \\y -> x + y"
+      , "main :: Int"
+      , "main = 0"
+      ]
+    ill = unlines
+      [ "module M where"
+      , "data Wrap = Wrap Int"
+      , "pick :: Wrap -> Int"
+      , "pick (Wrap 1) = True"
+      , "pick (Wrap n) = n"
+      , "main :: Int"
+      , "main = 0"
+      ]
+    qual = unlines
+      [ "module M where"
+      , "data Forest = NilF | ConsF Int Forest"
+      , "val :: Forest -> Int"
+      , "val (ConsF n M.NilF) = n"
+      , "val NilF = 0"
+      , "main :: Int"
+      , "main = 0"
+      ]
+    inexhaustive = unlines
+      [ "module M where"
+      , "data Rose = Node Int Forest"
+      , "data Forest = NilF | ConsF Rose Forest"
+      , "roseN :: Rose -> Int"
+      , "roseN (Node n _) = n"
+      , "only :: Rose -> Int"
+      , "only (Node n (ConsF r NilF)) = n + roseN r"
+      , "main :: Int"
+      , "main = only (Node 1 NilF)"
+      ]
+
 -- ------------------------------------------------------------ main
 
 main :: IO ()
@@ -519,13 +762,18 @@ main = do
   testRegressionOrderOracle ref
   testRegressionJobsHonored ref
   testRegressionShuffledInputs ref
+  testRegressionLiteralField ref
+  testRegressionNestedFallthrough ref
   testPositiveDiamond ref
   testPositiveWide ref
   testPositiveChain ref
   testPositiveBoundary ref
+  testPositiveNestedMatch ref
+  testPositiveNestedDeterminism ref
   testNegativePerturb ref
   testNegativeSigPerturb ref
   testNegativeRefusals ref
+  testNegativeNestedRefusals ref
   (p, f) <- readIORef ref
   putStrLn ("passed " ++ show p ++ "/" ++ show (p + f) ++ " checks")
   putStrLn ("DeclSccReproJnCheck: " ++ show p ++ " checks green, "

@@ -23,8 +23,10 @@
 -- boolean literals, the arithmetic\/comparison operators
 -- @+ - * == \/= < \<= > >= \@ (lowered to the matching @*@#@ primops),
 -- application, @if@, @case@ (variable, wildcard, literal, boolean and
--- constructor patterns, including nested constructor patterns in
--- multi-clause bindings), non-recursive @let@ (lowered to nested
+-- constructor patterns, including nested constructor patterns and
+-- literal or boolean fields inside constructors, in both @case@
+-- expressions and multi-clause bindings; See Note [Nested Constructor Pattern Desugaring]),
+-- non-recursive @let@ (lowered to nested
 -- single-binding @MLet False@ groups; local @let rec@ is refused loudly
 -- and recursion must live in top-level @MBindGroup True@ groups),
 -- top-level (possibly mutually recursive) function bindings, nullary
@@ -815,8 +817,30 @@ patVars = go (0 :: Int)
     go i (RPBool _ : rest) = ("_bool" ++ show i) : go (i + 1) rest
     go i (RPCon _ inner : rest) = patVars inner ++ go (i + 1) rest
 
--- | True when any pattern nests a constructor pattern (needs case
--- desugaring, out of slice: flat 'MDataAlt' binders cannot align).
+-- | A field the flat 'MDataAlt' binder can carry by itself: a variable
+-- or a wildcard. A literal, boolean, or constructor field needs a
+-- nested match. See Note [Nested Constructor Pattern Desugaring].
+trivialField :: RPat -> Bool
+trivialField pat = case pat of
+  RPVar _name -> True
+  RPWild -> True
+  RPLit _lit -> False
+  RPBool _bit -> False
+  RPCon _con _fields -> False
+
+-- | True when this pattern cannot be one flat 'MDataAlt'.
+-- See Note [Nested Constructor Pattern Desugaring].
+patternNeedsDesugar :: RPat -> Bool
+patternNeedsDesugar pat = case pat of
+  RPCon _con ps -> any (not . trivialField) ps
+  RPVar _name -> False
+  RPWild -> False
+  RPLit _lit -> False
+  RPBool _bit -> False
+
+-- | True when any field is itself a constructor pattern. The flat
+-- lowerer still refuses that shape if it is reached; 'lowerCase'
+-- sends it through 'lowerNestedCase' first.
 hasNestedConPat :: [RPat] -> Bool
 hasNestedConPat = any isCon
   where
@@ -903,12 +927,22 @@ surfaceRep env lrep expr = case expr of
       RPBool _ -> Right []
       RPCon c ps -> case Map.lookup c (leConFields env) of
         Nothing -> Left (LowerError "<rep>" ("unknown constructor: " ++ c))
-        Just freps -> do
-          when (length ps /= length freps) $
-            Left (LowerError "<rep>" "constructor pattern arity disagrees with field count")
-          when (hasNestedConPat ps) $
-            Left (LowerError "<rep>" "nested constructor patterns need case desugaring (out of slice)")
-          Right (zip (patVars ps) freps)
+        Just freps
+          | length ps /= length freps ->
+              Left (LowerError "<rep>" "constructor pattern arity disagrees with field count")
+          -- Flat fields keep the historical dummy-name zip so rep
+          -- inference of existing programs does not move. Nested
+          -- fields bind each variable at its own field rep.
+          -- See Note [Nested Constructor Pattern Desugaring].
+          | any (not . trivialField) ps -> bindNested ps freps
+          | otherwise -> Right (zip (patVars ps) freps)
+    bindNested [] [] = Right []
+    bindNested (p : ps') (r : rs) = do
+      here <- patRepBinds r p
+      more <- bindNested ps' rs
+      return (here ++ more)
+    bindNested _ _ =
+      Left (LowerError "<rep>" "constructor pattern arity disagrees with field count")
     agree (r : rs)
       | all (== r) rs = Right r
       | otherwise = Left (LowerError "<rep>" "branches disagree on rep (out of slice)")
@@ -978,9 +1012,21 @@ lowerLet env occ st binds body = do
 -- binder carries the scrutinee ADT's @ref@ rep), and a lone variable
 -- pattern becomes a catch-all 'MDefaultAlt'. Every constructor-pattern
 -- binder carries its exact 'FieldReps' rep.
+--
+-- Alternatives that nest a constructor, or that test a literal or
+-- boolean field, take 'lowerNestedCase'. Every other case stays on
+-- 'lowerFlatCase', so existing 'H_mstg' bytes do not move.
+-- See Note [Nested Constructor Pattern Desugaring].
 lowerCase :: LowerEnv -> String -> LowerSt -> RExpr -> [(RPat, RExpr)]
           -> Either LowerError (MstgExpr, LowerSt)
-lowerCase env occ st scrut alts = do
+lowerCase env occ st scrut alts
+  | any (patternNeedsDesugar . fst) alts =
+      lowerNestedCase env occ st scrut alts
+  | otherwise = lowerFlatCase env occ st scrut alts
+
+lowerFlatCase :: LowerEnv -> String -> LowerSt -> RExpr -> [(RPat, RExpr)]
+              -> Either LowerError (MstgExpr, LowerSt)
+lowerFlatCase env occ st scrut alts = do
   (scrutNext, st1) <- lowerRExpr env occ st scrut
   let hasCon = any isConPat (map fst alts)
       mTycon = case mapMaybe (conTycon (leUnit env)) (map fst alts) of
@@ -1038,7 +1084,7 @@ lowerAlt env occ scrutRep st (pat, rhs) = case pat of
       Just reps -> Right reps
       Nothing -> Left (LowerError occ ("unknown constructor: " ++ c))
     when (hasNestedConPat fps) $
-      Left (LowerError occ "nested constructor patterns need case desugaring (out of slice)")
+      Left (LowerError occ "internal: nested constructor pattern reached flat lowering")
     let flat = patVars fps
     when (length flat /= length fieldReps) $
       Left (LowerError occ "constructor pattern arity disagrees with field count")
@@ -1058,6 +1104,195 @@ lowerIf env occ st c t e = do
     [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] tNext
     , MstgAlt MDefaultAlt [] eNext
     ], st4)
+
+-- Note [Nested Constructor Pattern Desugaring]
+-- Flat 'MDataAlt' binders are one name per field, so a nested
+-- constructor ('Node n (ConsF r NilF)') cannot be a single
+-- alternative. The same flat path miscompiled a literal or boolean
+-- field ('Wrap 1', 'Flag True'): it bound a dummy and never tested
+-- the field, so the first clause matched every value of the outer
+-- constructor and later clauses were dead.
+--
+-- 'lowerNestedCase' runs only when some alternative needs that
+-- desugaring. A nullary constructor in an argument pattern is an
+-- atomic pattern ('NilF' inside 'ConsF r NilF'); a qualified name
+-- there is still a parse error. The lowerer forces the scrutinee
+-- once, then compiles alternatives from the right. Each refutable
+-- alternative let-binds
+-- its failure continuation (the remainder of the case) a single time;
+-- the outer default and every nested field default share that
+-- thunk. Irrefutable alternatives (a variable or a wildcard) ignore
+-- the continuation. A missing last alternative stays inexhaustive:
+-- evaluation reports no matching alternative and invents no value.
+-- Cases whose fields are all variables or wildcards stay on
+-- 'lowerFlatCase', so their 'H_mstg' bytes do not move.
+-- See Note [Nested Constructor Pattern Desugaring].
+
+-- | Continuation that lowers the success expression once the pattern
+-- binders are in scope.
+type NestedSuccess = LowerSt -> Either LowerError (MstgExpr, LowerSt)
+
+-- | Case discriminant for a representation. Integers (including
+-- 'Bool' and 'Char') use a prim alt; ADT refs use their tycon.
+altTypeOf :: MstgRep -> MstgAltType
+altTypeOf (MstgRep r)
+  | r == "int" = MPrimAlt intRep
+  | take 4 r == "ref:" = MAlgAlt (tyIdentFor (drop 4 r))
+  | otherwise = MPolyAlt
+
+-- | A pattern that can fail to match.
+refutablePat :: RPat -> Bool
+refutablePat pat = case pat of
+  RPVar _name -> False
+  RPWild -> False
+  RPLit _lit -> True
+  RPBool _bit -> True
+  RPCon _con _fields -> True
+
+-- | Binder name for one constructor field. Source variables keep
+-- their name; wildcards and nested fields get an index-local spelling
+-- that 'MDataAlt' can carry. The fresh ordinal keeps those spellings
+-- off any name the source program bound in the same group.
+fieldBinderName :: Integer -> Int -> RPat -> Name
+fieldBinderName fresh i pat = case pat of
+  RPVar n -> n
+  RPWild -> "_wild" ++ show i
+  RPLit _lit -> "_nest" ++ show fresh ++ "_" ++ show i
+  RPBool _bit -> "_nest" ++ show fresh ++ "_" ++ show i
+  RPCon _con _fields -> "_nest" ++ show fresh ++ "_" ++ show i
+
+-- | Lower one case that needs nested desugaring.
+-- See Note [Nested Constructor Pattern Desugaring].
+lowerNestedCase :: LowerEnv -> String -> LowerSt -> RExpr -> [(RPat, RExpr)]
+                -> Either LowerError (MstgExpr, LowerSt)
+lowerNestedCase env occ st scrut alts = do
+  when (null alts) $
+    Left (LowerError occ "empty case (out of slice)")
+  (scrutExpr, st1) <- lowerRExpr env occ st scrut
+  scrutRep <- surfaceRep env (lsRep st) scrut
+  resultRep <- surfaceRep env (lsRep st) (RCase scrut alts)
+  let (scrutB, st2) = freshBinder "scrut" scrutRep st1
+  (mMatch, st3) <-
+    lowerNestedAlts env occ (MVar (binderIdent scrutB)) scrutRep resultRep st2 alts
+  matchExpr <- case mMatch of
+    Just expr -> Right expr
+    Nothing -> Left (LowerError occ "empty case (out of slice)")
+  return
+    ( MCase scrutExpr scrutB (altTypeOf scrutRep) [MstgAlt MDefaultAlt [] matchExpr]
+    , st3
+    )
+
+-- | Compile alternatives right to left so each one's failure
+-- continuation is already an expression. Scope changes from a later
+-- alternative do not leak into an earlier one; only the fresh-ordinal
+-- counter is threaded, so binder idents stay unique.
+lowerNestedAlts :: LowerEnv -> String -> MstgExpr -> MstgRep -> MstgRep
+                -> LowerSt -> [(RPat, RExpr)]
+                -> Either LowerError (Maybe MstgExpr, LowerSt)
+lowerNestedAlts _ _ _ _ _ st [] = Right (Nothing, st)
+lowerNestedAlts env occ scrutE scrutRep resultRep st ((pat, rhs) : rest) = do
+  (mFail, stRest) <-
+    lowerNestedAlts env occ scrutE scrutRep resultRep st rest
+  let stHere = st { lsFresh = lsFresh stRest }
+  (expr, stOne) <-
+    lowerOneNested env occ scrutE scrutRep resultRep pat rhs mFail stHere
+  return (Just expr, stOne)
+
+-- | Lower one alternative. A refutable pattern with a real failure
+-- continuation let-binds that continuation once and shares it.
+lowerOneNested :: LowerEnv -> String -> MstgExpr -> MstgRep -> MstgRep
+               -> RPat -> RExpr -> Maybe MstgExpr -> LowerSt
+               -> Either LowerError (MstgExpr, LowerSt)
+lowerOneNested env occ scrutE scrutRep resultRep pat rhs mFail st =
+  let kont = lowerRExpr env occ
+      go failExpr st0 =
+        matchAgainst env occ scrutE scrutRep pat (\st' -> kont st' rhs) failExpr st0
+  in case refutablePat pat of
+    False -> go Nothing st
+    True -> case mFail of
+      Nothing -> go Nothing st
+      Just failExpr -> do
+        let (failB, stB) = freshBinder "pfail" resultRep st
+        (core, st1) <- go (Just (MVar (binderIdent failB))) stB
+        let frees = [i | i <- freeVarsExpr failExpr, isLocalIdent i]
+            thunk = MstgBind failB
+              (MClosure "updatable" "current" frees [] failExpr Nothing Nothing)
+        return (applyLets [thunk] core, st1)
+
+-- | Match one pattern against an already-lowered scrutinee. 'mFail'
+-- is the shared failure expression, or 'Nothing' when a miss must
+-- stay inexhaustive.
+matchAgainst :: LowerEnv -> String -> MstgExpr -> MstgRep -> RPat
+             -> NestedSuccess -> Maybe MstgExpr -> LowerSt
+             -> Either LowerError (MstgExpr, LowerSt)
+matchAgainst env occ scrutE rep pat kont mFail st = case pat of
+  RPVar n -> do
+    (binders, st1) <- freshBinders [(n, rep)] st
+    case binders of
+      [binder] -> do
+        (body, st2) <- kont st1
+        let (caseB, st3) = freshBinder "scrut" rep st2
+        return
+          ( MCase scrutE caseB (altTypeOf rep) [MstgAlt MDefaultAlt [binder] body]
+          , st3
+          )
+      other -> Left (LowerError occ
+        ("internal: binder count mismatch (" ++ show (length other) ++ ")"))
+  RPWild -> do
+    (body, st1) <- kont st
+    let (caseB, st2) = freshBinder "scrut" rep st1
+    return
+      ( MCase scrutE caseB (altTypeOf rep) [MstgAlt MDefaultAlt [] body]
+      , st2
+      )
+  RPLit i -> do
+    (body, st1) <- kont st
+    let (caseB, st2) = freshBinder "scrut" intRep st1
+        litAlt = MstgAlt (MLitAlt (NumberLit "int" (show i))) [] body
+    return (MCase scrutE caseB (MPrimAlt intRep) (litAlt : failAlt mFail), st2)
+  RPBool b -> do
+    (body, st1) <- kont st
+    let bit = if b then "1" else "0"
+        (caseB, st2) = freshBinder "scrut" intRep st1
+        litAlt = MstgAlt (MLitAlt (NumberLit "int" bit)) [] body
+    return (MCase scrutE caseB (MPrimAlt intRep) (litAlt : failAlt mFail), st2)
+  RPCon c ps -> do
+    parent <- conParentOf env occ c
+    freps <- case Map.lookup c (leConFields env) of
+      Just reps -> Right reps
+      Nothing -> Left (LowerError occ ("unknown constructor: " ++ c))
+    when (length ps /= length freps) $
+      Left (LowerError occ "constructor pattern arity disagrees with field count")
+    let names = zipWith (fieldBinderName (lsFresh st)) [0 :: Int ..] ps
+    (fieldBs, st1) <- freshBinders (zip names freps) st
+    (success, st2) <- chainFields env occ (zip3 ps fieldBs freps) mFail kont st1
+    let conRep = MstgRep ("ref:" ++ parent)
+        (caseB, st3) = freshBinder "scrut" conRep st2
+        dataAlt = MstgAlt (MDataAlt (conIdentFor c)) fieldBs success
+    return
+      ( MCase scrutE caseB (MAlgAlt (tyIdentFor parent)) (dataAlt : failAlt mFail)
+      , st3
+      )
+
+-- | Default alternative for a shared failure expression. 'Nothing'
+-- leaves the case inexhaustive.
+failAlt :: Maybe MstgExpr -> [MstgAlt]
+failAlt mFail = case mFail of
+  Nothing -> []
+  Just failExpr -> [MstgAlt MDefaultAlt [] failExpr]
+
+-- | Walk constructor fields left to right. Trivial fields are already
+-- bound by the 'MDataAlt'. Every other field becomes its own case
+-- whose failure is the alternative's shared continuation.
+chainFields :: LowerEnv -> String -> [(RPat, MstgBinder, MstgRep)]
+            -> Maybe MstgExpr -> NestedSuccess -> LowerSt
+            -> Either LowerError (MstgExpr, LowerSt)
+chainFields _ _ [] _ kont st = kont st
+chainFields env occ ((p, b, r) : rest) mFail kont st = case trivialField p of
+  True -> chainFields env occ rest mFail kont st
+  False ->
+    matchAgainst env occ (MVar (binderIdent b)) r p
+      (chainFields env occ rest mFail kont) mFail st
 
 -- | Lower the type tables. Wired-in types are skipped; constructor
 -- tags follow sorted constructor-occurrence order (1-based), so the
