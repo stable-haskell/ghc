@@ -148,6 +148,7 @@ import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
+import Data.Maybe (isJust)
 import Data.List (nub, sortOn)
 import qualified Data.List as List (foldl')
 import Data.Word (Word32, Word64)
@@ -399,6 +400,27 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 --
 -- Operands are normalised by 'narrowMask' or the sentinel, so they
 -- need not be pre-narrowed by the caller.
+--
+-- Note [Carry and overflow pairs in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 spells @addWordC#@, @subWordC#@, @addIntC#@, @subIntC#@
+-- and @plusWord2#@ as @Word#/Int# -> Word#/Int# -> (# _, _ #)@. Both
+-- lanes ride @i64@ and are composed from existing opcodes (no new
+-- opcode, so verifiers, writer, heap lowering and sim oracle already
+-- cover the output). Like 'cmpQuotRem', each lane recomputes from the
+-- pure operand fragments rather than spilling to a local:
+--
+-- * @addWordC# a b = (a + b, (a + b) <u a)@
+-- * @subWordC# a b = (a - b, a <u b)@
+-- * @addIntC# a b = (r, (a ^ r) & (b ^ r) >>u 63)@, @r = a + b@
+-- * @subIntC# a b = (r, (a ^ b) & (a ^ r) >>u 63)@, @r = a - b@
+-- * @plusWord2# a b = (carry, a + b)@ - high word first, unlike the
+--   @*C#@ pairs whose value comes first.
+--
+-- The flag is exactly 0 or 1 (GHC only promises non-zero for the Int
+-- pairs; 1 is the canonical answer). Dual-lane result sorts register
+-- next to the quotient\/remainder rows; 'timesWord2#' and
+-- 'timesInt2#' stay refused (they need a 128-bit product).
 --
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -944,6 +966,39 @@ quotS n d = guardDivS ([I_I64Const 0] ++ n ++ [I_I64Sub]) [I_I64DivS] n d
 
 remS :: [Instr] -> [Instr] -> [Instr]
 remS n d = guardDivS [I_I64Const 0] [I_I64RemS] n d
+
+-- | Carry\/overflow pair rows (See Note [Carry and overflow pairs in
+-- WasmGC]): the two lane fragments in GHC result-tuple order.
+carryPair :: String -> Maybe ([Instr] -> [Instr] -> [Instr], [Instr] -> [Instr] -> [Instr])
+carryPair name = case name of
+  "addWordC#" -> Just (addW, addCarryU)
+  "subWordC#" -> Just (subW, cmpI64 I_I64LtU)
+  "addIntC#" -> Just (addW, addOverflowS)
+  "subIntC#" -> Just (subW, subOverflowS)
+  "plusWord2#" -> Just (addCarryU, addW)
+  _ -> Nothing
+  where
+    addW = binI64 I_I64Add
+    subW = binI64 I_I64Sub
+
+-- | Unsigned add carry: @(a + b) <u a@.
+addCarryU :: [Instr] -> [Instr] -> [Instr]
+addCarryU a b = cmpI64 I_I64LtU (binI64 I_I64Add a b) a
+
+-- | Signed add overflow flag: sign bit of @(a ^ r) & (b ^ r)@.
+addOverflowS :: [Instr] -> [Instr] -> [Instr]
+addOverflowS a b =
+  signBit (binI64 I_I64And (binI64 I_I64Xor a r) (binI64 I_I64Xor b r))
+  where r = binI64 I_I64Add a b
+
+-- | Signed subtract overflow flag: sign bit of @(a ^ b) & (a ^ r)@.
+subOverflowS :: [Instr] -> [Instr] -> [Instr]
+subOverflowS a b =
+  signBit (binI64 I_I64And (binI64 I_I64Xor a b) (binI64 I_I64Xor a r))
+  where r = binI64 I_I64Sub a b
+
+signBit :: [Instr] -> [Instr]
+signBit x = x ++ [I_I64Const 63, I_I64ShrU]
 
 negI64 :: [Instr] -> [Instr]
 negI64 a = [I_I64Const 0] ++ a ++ [I_I64Sub]
@@ -2002,6 +2057,8 @@ rawValueSorts te callee env expr = case expr of
           -- See Note [Tier-3 primop families]: the dual-lane
           -- quotient\/remainder primops.
           | name == "quotRemInt#" || name == "quotRemWord#" -> Right [RInt, RInt]
+          -- See Note [Carry and overflow pairs in WasmGC].
+          | isJust (carryPair name) -> Right [RInt, RInt]
           -- See Note [Tag conversions in WasmGC].
           | name == "tagToEnum#" -> Right [RLifted]
           | name == "dataToTag#" -> Right [RInt]
@@ -3644,6 +3701,8 @@ cmpOp ctx env op args resReps mTycon tail = case op of
       -- quotient\/remainder primops lower to the guarded single-lane
       -- fragments, so they bypass the fixed-arity table.
       | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args tail
+      -- See Note [Carry and overflow pairs in WasmGC].
+      | Just pair <- carryPair name -> cmpCarryPair ctx env pair args tail
       -- See Note [Tag conversions in WasmGC]: the tag-conversion
       -- pair bypasses the table (and the intrinsics below) with its
       -- own enumeration-annotated lowering.
@@ -3695,6 +3754,19 @@ cmpQuotRem ctx env name args tail = do
         "quotRemWord#" -> (binI64 I_I64DivU, binI64 I_I64RemU)
         _ -> (quotS, remS)
   return (quotFrag nCode dCode ++ remFrag nCode dCode, [VT_I64, VT_I64])
+
+-- | Dual-lane carry\/overflow primop (See Note [Carry and overflow
+-- pairs in WasmGC]): both lanes are recomputed from the pure operand
+-- fragments, exactly like 'cmpQuotRem'.
+cmpCarryPair :: Ctx -> Env -> ([Instr] -> [Instr] -> [Instr], [Instr] -> [Instr] -> [Instr]) -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpCarryPair ctx env (lane0, lane1) args tail = do
+  (a, b) <- case args of
+    [x, y] -> Right (x, y)
+    _ -> refuse "primop arity disagrees with operand count"
+  aCode <- cmpPrimLane ctx env LaneI64 a
+  bCode <- cmpPrimLane ctx env LaneI64 b
+  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] tail
+  return (lane0 aCode bCode ++ lane1 aCode bCode, [VT_I64, VT_I64])
 
 -- Note [Tag conversions in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8109,6 +8181,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         -- See Note [Tier-3 primop families]: the dual-lane
         -- quotient\/remainder primops.
         | name == "quotRemInt#" || name == "quotRemWord#" -> Right [VT_I64, VT_I64]
+        -- See Note [Carry and overflow pairs in WasmGC].
+        | isJust (carryPair name) -> Right [VT_I64, VT_I64]
         -- See Note [Tag conversions in WasmGC].
         | name == "tagToEnum#" -> Right [closureSort te]
         | name == "dataToTag#" -> Right [VT_I64]
