@@ -325,6 +325,71 @@ doubleBits :: Double -> Word64
 doubleBits = castDoubleToWord64
 {-# INLINE doubleBits #-}
 
+-- Note [NaN-Safe Constant Keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Module and function constants are deduplicated in maps keyed on
+-- @(type, const)@. 'LlvmConst' derives 'Eq'\/'Ord' through
+-- 'Float'\/'Double', where NaN never compares equal to itself, so a
+-- NaN float\/double constant could be inserted but never looked up
+-- again: emission died with @constant not numbered@ (an uncaught
+-- crash, not a loud refusal) on any NaN literal. Constant keys
+-- ('ConstKey') therefore compare floats by exact IEEE-754 bit
+-- pattern ('keyNorm': 'ConstFloat' to its 32 bits, 'ConstDouble' to
+-- its 64 bits, recursively through aggregates and wrappers), which
+-- is total and deterministic; every other constructor keeps its
+-- derived shape. The order lists still carry the original constants,
+-- so emission is unchanged: only keying is bit-exact (this also
+-- distinguishes @-0.0@ from @0.0@, which compare equal as values
+-- but encode differently). The linter's duplicate-switch-case 'Set'
+-- only ever holds integer cases, so it needs no key.
+-- See Note [NaN-Safe Constant Keys] at 'ConstKey', 'keyNorm' and
+-- 'constKey'.
+
+-- | Total constant key: float\/double leaves compare by exact bit
+-- pattern, so NaN keys number deterministically (See Note
+-- [NaN-Safe Constant Keys]).
+newtype ConstKey = ConstKey (LlvmType, LlvmConst) deriving (Show)
+
+instance Eq ConstKey where
+  k1 == k2 = compare k1 k2 == EQ
+
+instance Ord ConstKey where
+  compare (ConstKey (t1, c1)) (ConstKey (t2, c2)) =
+    compare (t1, keyNorm c1) (t2, keyNorm c2)
+
+-- | Build a constant key from a @(type, const)@ pair (See Note
+-- [NaN-Safe Constant Keys]).
+constKey :: LlvmType -> LlvmConst -> ConstKey
+constKey t c = ConstKey (t, c)
+
+-- | Key normalization: floats ride their exact bit patterns, which
+-- is injective (bit pattern <-> value is a bijection on both lanes)
+-- so no two distinct constants ever share a key, and total, so NaN
+-- keys compare deterministically (See Note [NaN-Safe Constant
+-- Keys]).
+keyNorm :: LlvmConst -> LlvmConst
+keyNorm c = case c of
+  ConstInt t n -> ConstInt t n
+  ConstFloat f -> ConstInt (TyInt 32) (toInteger (floatBits f))
+  ConstDouble d -> ConstInt (TyInt 64) (toInteger (doubleBits d))
+  ConstNull -> ConstNull
+  ConstUndef -> ConstUndef
+  ConstPoison -> ConstPoison
+  ConstZeroInit -> ConstZeroInit
+  ConstArray cs -> ConstArray (map keyNorm cs)
+  ConstCString bs -> ConstCString bs
+  ConstDataArray t vs -> ConstDataArray t vs
+  ConstVector cs -> ConstVector (map keyNorm cs)
+  ConstStruct cs -> ConstStruct (map keyNorm cs)
+  ConstGlobalAddr n -> ConstGlobalAddr n
+  ConstBitCast t x -> ConstBitCast t (keyNorm x)
+  ConstPtrToInt t x -> ConstPtrToInt t (keyNorm x)
+  ConstIntToPtr t x -> ConstIntToPtr t (keyNorm x)
+  ConstTrunc t x -> ConstTrunc t (keyNorm x)
+  ConstGep b t x is -> ConstGep b t (keyNorm x) (map keyNorm is)
+  ConstAdd a b -> ConstAdd (keyNorm a) (keyNorm b)
+  ConstSub a b -> ConstSub (keyNorm a) (keyNorm b)
+
 -- ---------------------------------------------------------------------------
 -- * Environments (all maps are ordered: deterministic iteration)
 -- ---------------------------------------------------------------------------
@@ -365,7 +430,8 @@ data Env = Env
   , envStrtab   :: !(Map String Int) -- ^ name -> offset
   , envStrtabSize :: !Int
   , envNames    :: !(Map String Int) -- ^ global/func/alias name -> value id
-  , envConsts   :: !(Map (LlvmType, LlvmConst) Int) -- ^ (type, const) -> value id
+  , envConsts   :: !(Map ConstKey Int) -- ^ constant key -> value id
+                                               -- (See Note [NaN-Safe Constant Keys])
   , envConstList :: ![(LlvmType, LlvmConst)]        -- ^ in value-id order
   , envSections :: !(Map String Int) -- ^ section name -> 1-based id
   }
@@ -374,7 +440,7 @@ data Env = Env
 data FuncEnv = FuncEnv
   { feArgTypes  :: ![LlvmType]
   , feBase      :: !Int  -- ^ absolute id of arg 0
-  , feConsts    :: !(Map (LlvmType, LlvmConst) Int)
+  , feConsts    :: !(Map ConstKey Int) -- ^ See Note [NaN-Safe Constant Keys]
   , feConstList :: ![(LlvmType, LlvmConst)]
   , feInstIds   :: !(Map Int Int)       -- ^ tmp index -> absolute value id
   , feInstTypes :: !(Map Int LlvmType)  -- ^ tmp index -> result type
@@ -721,9 +787,12 @@ descendType t (_ : _) = werr ("cannot index into type: " ++ show t)
 -- copied the whole order per new constant (quadratic in the constant
 -- count) and the old @length order'@ id walked it again; the id is
 -- now 'Map.size', which agrees with the dense numbering.
+-- See Note [NaN-Safe Constant Keys] at 'numberModConsts': keys are
+-- bit-exact 'ConstKey's, while the order list keeps the original
+-- constants for emission.
 numberModConsts
   :: LlvmModule -> Map String Int
-  -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
+  -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
 numberModConsts m names =
   let (tab, revOrder) = foldl' goRoot (Map.empty, []) roots
   in (tab, reverse revOrder)
@@ -731,8 +800,8 @@ numberModConsts m names =
     roots = [ (globType g, c) | g <- modGlobals m, Just c <- [globInit g] ]
          ++ [ (t, c) | f <- modFuncs m, Just (t, c) <- [funPrefixData f] ]
     goRoot acc (ty, c) = go ty c acc
-    go :: LlvmType -> LlvmConst -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
-       -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
+    go :: LlvmType -> LlvmConst -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
+       -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
     go ty c acc@(tab, order) = case c of
       ConstGlobalAddr n -> case Map.lookup n names of
         Just _  -> acc
@@ -742,7 +811,7 @@ numberModConsts m names =
         in if actual /= ty
            then werr ("constant type mismatch: expected " ++ show ty
                       ++ " but got " ++ show actual)
-           else case Map.lookup (actual, c) tab of
+           else case Map.lookup (constKey actual c) tab of
                   Just _  -> acc
                   Nothing ->
                     -- Post-order: children first (matches llvm-as), then self.
@@ -750,10 +819,10 @@ numberModConsts m names =
                           foldr (uncurry go2)
                                 (tab, order) (children actual c)
                         i = Map.size tab'
-                    in (Map.insert (actual, c) i tab', (actual, c) : revOrder')
+                    in (Map.insert (constKey actual c) i tab', (actual, c) : revOrder')
     go2 :: LlvmType -> LlvmConst
-        -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
-        -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
+        -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
+        -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
     go2 ty c acc = go ty c acc
     children :: LlvmType -> LlvmConst -> [(LlvmType, LlvmConst)]
     children siteTy c = case c of
@@ -1003,9 +1072,9 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
             in if actual /= ty
                then werr ("function constant type mismatch: expected "
                          ++ show ty ++ " but got " ++ show actual)
-               else if Map.member (actual, c) (envConsts env)
+               else if Map.member (constKey actual c) (envConsts env)
                     then acc
-                    else case Map.lookup (actual, c) m of
+                    else case Map.lookup (constKey actual c) m of
                       Just _  -> acc
                       Nothing ->
                         -- Post-order: children first, then self (see
@@ -1020,7 +1089,7 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
                             -- arguments (and, for results, past all
                             -- function constants) after the walk.
                             i = Map.size m'
-                        in (Map.insert (actual, c) i m', (actual, c) : l')
+                        in (Map.insert (constKey actual c) i m', (actual, c) : l')
         goC2 ty c acc = goC ty c acc
     -- (type, const) for every 'ValConst' operand.
     valConstOperands :: LlvmInst -> [(LlvmType, LlvmConst)]
@@ -1094,9 +1163,9 @@ resolveVal env fe expected v = case v of
   ValConstTy _ (ConstGlobalAddr n) -> case Map.lookup n (envNames env) of
     Just i  -> i
     Nothing -> werr ("unknown global: " ++ n)
-  ValConstTy t c -> case Map.lookup (t, c) (envConsts env) of
+  ValConstTy t c -> case Map.lookup (constKey t c) (envConsts env) of
     Just i  -> i
-    Nothing -> case Map.lookup (t, c) (feConsts fe) of
+    Nothing -> case Map.lookup (constKey t c) (feConsts fe) of
       Just i  -> i
       Nothing -> werr ("constant not numbered: " ++ show (t, c))
   ValConst c -> case c of
@@ -1105,9 +1174,9 @@ resolveVal env fe expected v = case v of
       Nothing -> werr ("unknown global: " ++ n)
     _ ->
       let t = fromMaybe expected (constTypeOf c)
-      in case Map.lookup (t, c) (envConsts env) of
+      in case Map.lookup (constKey t c) (envConsts env) of
            Just i  -> i
-           Nothing -> case Map.lookup (t, c) (feConsts fe) of
+           Nothing -> case Map.lookup (constKey t c) (feConsts fe) of
              Just i  -> i
              Nothing -> werr ("constant not numbered: " ++ show (t, c))
 
@@ -1524,9 +1593,9 @@ emitInst env fe ab nextId inst = case inst of
                         : fromIntegral (blockIdx def)
                         : concatMap caseOp cases)
     where caseOp (cc, bb) = [constId ty cc, fromIntegral (blockIdx bb)]
-          constId t cc = case Map.lookup (t, cc) (envConsts env) of
+          constId t cc = case Map.lookup (constKey t cc) (envConsts env) of
             Just i  -> fromIntegral i
-            Nothing -> case Map.lookup (t, cc) (feConsts fe) of
+            Nothing -> case Map.lookup (constKey t cc) (feConsts fe) of
               Just i  -> fromIntegral i
               Nothing -> werr ("switch case not numbered: " ++ show (t, cc))
   IUnreachable ->
@@ -1974,9 +2043,9 @@ emitFunction env fe f = case validateFunc f of
                                     + length fconsts)
       exitBlock
   where
-    resolveF fe2 (t, c) = case Map.lookup (t, c) (envConsts env) of
+    resolveF fe2 (t, c) = case Map.lookup (constKey t c) (envConsts env) of
       Just i  -> fromIntegral i
-      Nothing -> case Map.lookup (t, c) (feConsts fe2) of
+      Nothing -> case Map.lookup (constKey t c) (feConsts fe2) of
         Just i  -> fromIntegral i
         Nothing -> werr ("constant not numbered: " ++ show (t, c))
     emitBlocks _ _ [] next = pure next
@@ -2061,7 +2130,7 @@ emitGlobal env g = do
       ConstGlobalAddr n -> case Map.lookup n (envNames env) of
         Just i  -> fromIntegral i
         Nothing -> werr ("unknown global: " ++ n)
-      _ -> case Map.lookup (t, c) (envConsts env) of
+      _ -> case Map.lookup (constKey t c) (envConsts env) of
         Just i  -> fromIntegral i
         Nothing -> werr ("constant not numbered: " ++ show (t, c))
     secId = case globSection g of
@@ -2121,7 +2190,7 @@ emitFuncDecl env f = do
     prefixId = case funPrefixData f of
       Nothing -> 0
       Just (t, c) ->
-        case Map.lookup (t, c) (envConsts env) of
+        case Map.lookup (constKey t c) (envConsts env) of
           Just i  -> fromIntegral (i + 1)
           Nothing -> werr ("prefix constant not numbered: " ++ show (t, c))
     strOff n = case Map.lookup n (envStrtab env) of
@@ -2363,7 +2432,7 @@ encodeModule m = runBW $ do
       mapM_ (emitFuncDecl env0) (modFuncs m)
       mapM_ (emitAlias env0) (modAliases m)
       let mconsts = envConstList env0
-          resolveM (t, c) = case Map.lookup (t, c) (envConsts env0) of
+          resolveM (t, c) = case Map.lookup (constKey t c) (envConsts env0) of
             Just i  -> fromIntegral i
             Nothing -> werr ("constant not numbered: " ++ show (t, c))
       if null mconsts then pure ()

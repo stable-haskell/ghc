@@ -5675,14 +5675,101 @@ assignAltBlocks alts = mapM assign (zip alts [0 :: Int ..])
       name <- fresh ("case." ++ show idx)
       pure (name, alt)
 
--- | Literal as a switch case value of the given type.
+-- Note [Float Case Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- LLVM @switch@ accepts only integer case values: @llvm-as@ rejects
+-- @switch double@/@switch float@ outright, while @opt
+-- -passes=verify@ and @llc@ silently accept them, so only an
+-- @llvm-as@ roundtrip closes this gate. A 'PrimAlt' case over
+-- 'Float#'/'Double#' therefore never emits 'ISwitch': it lowers to
+-- an ordered @fcmp oeq@ + @condbr@ chain ('emitFloatDispatch'),
+-- one test per literal alternative in source order, falling through
+-- to the default (or to an 'mstg.abort' trap block when the case is
+-- partial, exactly like the integer lane). Ordered equality matches
+-- GHC semantics bit for bit: a NaN scrutinee (or a NaN literal arm)
+-- compares unequal to everything, so matching falls through to the
+-- default exactly as natively. Integer 'PrimAlt' cases keep the
+-- single 'ISwitch'. The Cmm lane ('CmmLlvmToBitcode.lowerStmt')
+-- never sees a float switch from GHC's code generator and refuses
+-- one loudly instead of emitting invalid IR.
+-- See Note [Float Case Dispatch] at 'litConstAs',
+-- 'emitFloatDispatch', 'lowerCaseVal' and 'lowerCaseTail'.
+
+-- | Literal as a switch case value of the given type. Integer and
+-- character literals ride the dispatch type directly; float
+-- literals carry exact bit patterns ('FloatBits'/'DoubleBits') and
+-- ride only their matching float lane (See Note [Float Case
+-- Dispatch]). Anything else refuses loudly.
 litConstAs :: LlvmType -> AstLiteral -> M LlvmConst
 litConstAs rt lit = case lit of
-  NumberLiteral _ text -> ConstInt rt <$> eitherFail (parseNum text)
-  CharLiteral text -> ConstInt rt <$> eitherFail (parseNum text)
+  NumberLiteral _ text
+    | isFloatDispatchTy rt ->
+        lowerFail
+          "MstgToLlvmBitcode: integer case literal needs integer dispatch"
+    | otherwise -> ConstInt rt <$> eitherFail (parseNum text)
+  CharLiteral text
+    | isFloatDispatchTy rt ->
+        lowerFail
+          "MstgToLlvmBitcode: character case literal needs integer dispatch"
+    | otherwise -> ConstInt rt <$> eitherFail (parseNum text)
+  FloatBits hex
+    | rt == TyFloat -> case readHex hex of
+        [(w, "")] ->
+          pure (ConstFloat (castWord32ToFloat (fromInteger w :: Word32)))
+        _ -> lowerFail "MstgToLlvmBitcode: bad float bits in case literal"
+    | otherwise ->
+        lowerFail
+          "MstgToLlvmBitcode: float case literal needs Float# dispatch"
+  DoubleBits hex
+    | rt == TyDouble -> case readHex hex of
+        [(w, "")] ->
+          pure (ConstDouble (castWord64ToDouble (fromInteger w :: Word64)))
+        _ -> lowerFail "MstgToLlvmBitcode: bad double bits in case literal"
+    | otherwise ->
+        lowerFail
+          "MstgToLlvmBitcode: double case literal needs Double# dispatch"
   _ ->
     lowerFail
       ("MstgToLlvmBitcode: unsupported case literal: " ++ show lit)
+
+-- | Whether a case-dispatch type needs float lowering (See Note
+-- [Float Case Dispatch]): only 'TyFloat'/'TyDouble' do; every
+-- other 'PrimAlt' representation rides the integer 'ISwitch'. The
+-- match is total (no wildcard), so a future lane fails loudly at
+-- compile time instead of silently taking the integer switch.
+isFloatDispatchTy :: LlvmType -> Bool
+isFloatDispatchTy TyFloat = True
+isFloatDispatchTy TyDouble = True
+isFloatDispatchTy TyVoid = False
+isFloatDispatchTy (TyInt _) = False
+isFloatDispatchTy TyPtr = False
+isFloatDispatchTy (TyPtrAddr _) = False
+isFloatDispatchTy (TyArray _ _) = False
+isFloatDispatchTy (TyVector _ _) = False
+isFloatDispatchTy (TyStruct _ _) = False
+isFloatDispatchTy (TyFun _ _ _) = False
+isFloatDispatchTy TyLabel = False
+isFloatDispatchTy TyMetadata = False
+
+-- | Float case dispatch (See Note [Float Case Dispatch]): an ordered
+-- @fcmp oeq@ + @condbr@ chain over the literal arms in source
+-- order. Emitted in the current block; each test branches to its
+-- alternative block or to the next test, and the last test falls
+-- through to the default block. With no literal arms the current
+-- block branches straight to the default.
+emitFloatDispatch
+  :: LlvmValue -> LlvmType -> [(LlvmConst, String)] -> String -> M ()
+emitFloatDispatch key rt litCases defBlock = go litCases
+  where
+    go [] = do
+      _ <- emit (IBr defBlock)
+      pure ()
+    go ((litC, blk) : rest) = do
+      next <- fresh "case.float.next"
+      cmp <- emitV (FCmp FCmpOeq rt key (ValConst litC))
+      _ <- emit (ICondBr cmp blk next)
+      beginBlock next
+      go rest
 
 -- | Constructor tag for a data alternative.
 altTag :: Ctx -> AstIdent -> M Integer
@@ -5948,9 +6035,13 @@ lowerCaseVal ctx scrut binder alttype alts = do
       let litCases =
             [(lit, blk) | (blk, AstAlt (LitAlt lit) _ _) <- assigned]
       caseVals <- mapM (litConstAs rt . fst) litCases
-      _ <-
-        emit
-          (ISwitch rt key defBlock (zip caseVals (map snd litCases)))
+      let caseTargets = zip caseVals (map snd litCases)
+      -- See Note [Float Case Dispatch].
+      if isFloatDispatchTy rt
+        then emitFloatDispatch key rt caseTargets defBlock
+        else do
+          _ <- emit (ISwitch rt key defBlock caseTargets)
+          pure ()
       if needsTrap
         then trapBlock defBlock
         else pure ()
@@ -7769,7 +7860,13 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
       let litCases =
             [(lit, blk) | (blk, AstAlt (LitAlt lit) _ _) <- assigned]
       caseVals <- mapM (litConstAs rt . fst) litCases
-      _ <- emit (ISwitch rt key defBlock (zip caseVals (map snd litCases)))
+      let caseTargets = zip caseVals (map snd litCases)
+      -- See Note [Float Case Dispatch].
+      if isFloatDispatchTy rt
+        then emitFloatDispatch key rt caseTargets defBlock
+        else do
+          _ <- emit (ISwitch rt key defBlock caseTargets)
+          pure ()
       if needsTrap
         then trapBlock defBlock
         else pure ()

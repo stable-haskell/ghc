@@ -727,13 +727,43 @@ lowerStmt ctx s = case s of
   G.Comment _ -> []
   G.MkLabel _ -> []
   G.Store v p al _ -> [IStore (resolveVal ctx v) (resolveVal ctx p) al False]
-  G.Switch v def tabs -> [ISwitch (lowerType (G.getVarType v))
-    (resolveVal ctx v) (labelOf ctx def)
-    [ (lowerSwitchVal tv, labelOf ctx tl) | (tv, tl) <- tabs ]]
+  -- See Note [Float Case Dispatch] in 'MstgToLlvmBitcode': LLVM
+  -- @switch@ accepts only integer scrutinees, and a single-instruction
+  -- statement lowering cannot splice the multi-block @fcmp@ chain the
+  -- MSTG lane emits. GHC's code generator never produces a float
+  -- 'Switch', so one refuses loudly instead of emitting IR that
+  -- @llvm-as@ rejects.
+  G.Switch v def tabs
+    | isFloatSwitchScrutinee (G.getVarType v) ->
+        die "float switch needs fcmp dispatch (unsupported Cmm Switch)"
+    | otherwise -> [ISwitch (lowerType (G.getVarType v))
+      (resolveVal ctx v) (labelOf ctx def)
+      [ (lowerSwitchVal tv, labelOf ctx tl) | (tv, tl) <- tabs ]]
   G.Return Nothing -> [IRet Nothing]
   G.Return (Just v) -> [IRet (Just (lowerType (G.getVarType v), resolveVal ctx v))]
   G.Unreachable -> [IUnreachable]
   G.Nop -> []
+
+-- | Float-typed switch scrutinees have no valid 'ISwitch' lowering
+-- (See Note [Float Case Dispatch] in 'MstgToLlvmBitcode'). The
+-- match is total (no wildcard), so a future lane fails loudly at
+-- compile time instead of silently emitting invalid IR.
+isFloatSwitchScrutinee :: G.LlvmType -> Bool
+isFloatSwitchScrutinee G.LMFloat = True
+isFloatSwitchScrutinee G.LMDouble = True
+isFloatSwitchScrutinee (G.LMInt _) = False
+isFloatSwitchScrutinee G.LMFloat80 = False
+isFloatSwitchScrutinee G.LMFloat128 = False
+isFloatSwitchScrutinee (G.LMPointer _) = False
+isFloatSwitchScrutinee (G.LMArray _ _) = False
+isFloatSwitchScrutinee (G.LMVector _ _) = False
+isFloatSwitchScrutinee G.LMLabel = False
+isFloatSwitchScrutinee G.LMVoid = False
+isFloatSwitchScrutinee (G.LMStruct _) = False
+isFloatSwitchScrutinee (G.LMStructU _) = False
+isFloatSwitchScrutinee (G.LMAlias _) = False
+isFloatSwitchScrutinee G.LMMetadata = False
+isFloatSwitchScrutinee (G.LMFunction _) = False
 
 -- | Switch scrutinee arms are integer literals.
 lowerSwitchVal :: G.LlvmVar -> LlvmConst
