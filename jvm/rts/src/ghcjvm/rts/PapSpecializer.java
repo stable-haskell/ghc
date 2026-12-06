@@ -90,13 +90,26 @@ public final class PapSpecializer {
   private static final String[] SITE_APPLY =
       {"applyVoid", "applyRef", "applyWord", "applyRR", "applyRW", "applyWR", "applyWW"};
 
+  /*
+   * Note [B3 Site-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The per-site lane tables above run on every saturating apply, so they
+   * stay allocation-free on the valid legs: every `bad site` refusal rides
+   * the cold `refuseBadSite` builder below (message byte-identical), and
+   * the valid legs carry zero `invokedynamic` string concatenation.
+   */
+  /** Cold `bad site` refusal (See Note [B3 Site-Refusal Outlining]). */
+  private static IllegalArgumentException refuseBadSite(int site) {
+    return new IllegalArgumentException("bad site " + site);
+  }
+
   /** New formal arguments each site supplies: words. */
   private static int siteNewWords(int site) {
     return switch (site) {
       case SITE_VOID, SITE_REF, SITE_RR -> 0;
       case SITE_WORD, SITE_RW, SITE_WR -> 1;
       case SITE_WW -> 2;
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -106,7 +119,7 @@ public final class PapSpecializer {
       case SITE_VOID, SITE_WORD, SITE_WW -> 0;
       case SITE_REF, SITE_RW, SITE_WR -> 1;
       case SITE_RR -> 2;
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -115,7 +128,7 @@ public final class PapSpecializer {
     return switch (site) {
       case SITE_VOID, SITE_REF, SITE_WORD -> 1;
       case SITE_RR, SITE_RW, SITE_WR, SITE_WW -> 2;
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -660,7 +673,7 @@ public final class PapSpecializer {
       case SITE_WORD, SITE_WR -> new int[] {2};
       case SITE_RW -> new int[] {3};
       case SITE_WW -> new int[] {2, 4};
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -671,7 +684,7 @@ public final class PapSpecializer {
       case SITE_REF, SITE_RW -> new int[] {2};
       case SITE_RR -> new int[] {2, 3};
       case SITE_WR -> new int[] {4};
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -888,7 +901,7 @@ public final class PapSpecializer {
       case SITE_RW -> new boolean[] {false, true};
       case SITE_WR -> new boolean[] {true, false};
       case SITE_WW -> new boolean[] {true, true};
-      default -> throw new IllegalArgumentException("bad site " + site);
+      default -> throw refuseBadSite(site);
     };
   }
 
@@ -1377,10 +1390,7 @@ public final class PapSpecializer {
       MethodHandles.Lookup lookup = MethodHandles.lookup();
       MethodHandle raw = s.siteHandle(site).asType(siteType);
       MethodHandle test =
-          lookup.findStatic(
-              PapSpecializer.class,
-              "testArity" + SITE_METHOD[site].substring("enter".length()),
-              testTypeFor(site));
+          lookup.findStatic(PapSpecializer.class, guardTestName(site), testTypeFor(site));
       // P2: bind a weak dictionary handle so the guard chain never strongly
       // roots the captured guest heap; the test compares via get().
       Object boundDict = dict == null ? null : new java.lang.ref.WeakReference<>(dict);
@@ -1394,24 +1404,34 @@ public final class PapSpecializer {
     }
   }
 
+  /**
+   * Guard-test type for one site: {@code (Fiber, pap, new lanes..., dict,
+   * arityLeft) boolean}. Built programmatically from {@link #siteLaneKinds}
+   * (same shapes, same order, equal {@link MethodType}s); the seven literal
+   * builders disappear and the method stays on the C2 fast path. Bad sites
+   * refuse exactly as before.
+   */
   private static MethodType testTypeFor(int site) {
-    return switch (site) {
-      case SITE_VOID -> MethodType.methodType(
-          boolean.class, Fiber.class, Object.class, Object.class, int.class);
-      case SITE_REF -> MethodType.methodType(
-          boolean.class, Fiber.class, Object.class, Object.class, Object.class, int.class);
-      case SITE_WORD -> MethodType.methodType(
-          boolean.class, Fiber.class, Object.class, long.class, Object.class, int.class);
-      case SITE_RR -> MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
-          Object.class, Object.class, int.class);
-      case SITE_RW -> MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
-          long.class, Object.class, int.class);
-      case SITE_WR -> MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
-          Object.class, Object.class, int.class);
-      case SITE_WW -> MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
-          long.class, Object.class, int.class);
-      default -> throw new IllegalArgumentException("bad site " + site);
-    };
+    boolean[] lanes = siteLaneKinds(site);
+    Class<?>[] params = new Class<?>[4 + lanes.length];
+    params[0] = Fiber.class;
+    params[1] = Object.class;
+    for (int i = 0; i < lanes.length; i++) {
+      params[2 + i] = lanes[i] ? long.class : Object.class;
+    }
+    params[params.length - 2] = Object.class;
+    params[params.length - 1] = int.class;
+    return MethodType.methodType(boolean.class, params);
+  }
+
+  /**
+   * Cold guard-test name for {@link #siteTargetFor} (See Note [B3
+   * Site-Refusal Outlining]): the only string concatenation on the guard
+   * install path lives here, never in the hot entries. Name byte-identical
+   * to the inline expression.
+   */
+  private static String guardTestName(int site) {
+    return "testArity" + SITE_METHOD[site].substring("enter".length());
   }
 
   // ----------------------------------------------------------------- seams

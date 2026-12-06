@@ -28,9 +28,22 @@ public final class PromptFrame extends Code {
     return Abi.RETURN;
   }
 
+  /*
+   * Note [B3 Prompt-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The prompt delimiter dispatch runs on every prompt install/unwind, so
+   * the valid leg stays allocation-free: the label refusal rides the cold
+   * `refuseBadLabel` builder below (message byte-identical), and the
+   * valid leg carries zero `invokedynamic` string concatenation.
+   */
+  /** Cold label refusal (See Note [B3 Prompt-Refusal Outlining]). */
+  private static IllegalArgumentException refuseBadLabel(int label) {
+    return new IllegalArgumentException("prompt-frame label " + label);
+  }
+
   @Override public Info info(int label) {
     if (label != 0) {
-      throw new IllegalArgumentException("prompt-frame label " + label);
+      throw refuseBadLabel(label);
     }
     return FRAME;
   }

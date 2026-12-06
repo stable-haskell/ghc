@@ -548,6 +548,80 @@ public final class JvmDirectSupport {
   private static final HoTables HO_TABLES = new HoTables();
 
   /**
+   * Cold gate block of {@link #resolveHo} (See Note [B3 Direct-Worker Name
+   * Outlining]): unwraps the WHNF value and checks the callee identity and
+   * prefix-capture shape. Returns the resolvable Pap, or null to miss
+   * exactly as the inline gates did.
+   */
+  private static Pap hoResolvablePap(Object f) {
+    // Committed on (Wave 31 graduate): the runtime always resolves.
+    if (f == null) {
+      return null;
+    }
+    Object w = Thunk.unwrapWhnf(f);
+    if (w == null) {
+      return null;
+    }
+    if (!(w instanceof Pap pap)) {
+      return null;
+    }
+    Info fun = pap.fun;
+    if (fun == null || fun.code == null || fun.kind != Abi.FUNCTION) {
+      return null;
+    }
+    // M6: explicit capture counts (no exception-driven probing loop, so a
+    // Pap shape that answers out-of-range reads with a default can never
+    // spin forever).
+    int words = pap.wordCount();
+    int refs = pap.refCount();
+    if (words < 0 || refs < 0 || words + refs > 2) {
+      return null;
+    }
+    return pap;
+  }
+
+  /**
+   * Cold shape gate of {@link #resolveHo} (See Note [B3 Direct-Worker Name
+   * Outlining]): the M3 full-arity saturation check, the total-shape range
+   * check, and the W28F remaining-shape check. True exactly when the
+   * inline gates passed.
+   */
+  private static boolean hoShapeOk(
+      Info fun, int words, int refs, int nWords, int nRefs, boolean wordResult) {
+    // M3: the call must saturate the callee's FULL STG arity (captures plus
+    // call arguments equal every formal, counting erased void formals),
+    // and the callee must have no erased void (State#) formals at all. A
+    // partial application such as {@code f mba} over {@code
+    // MutableByteArray# -> State# -> ...} (formalArity 2, one argument
+    // here) misses and bounces, returning the PAP/function exactly as STG
+    // demands instead of running the effect early. (formalArity counts
+    // every post-unarise formal including voids; wordArgs+refArgs count
+    // only real lanes, so their equality is exactly "no void formals".)
+    int totalFormals = words + refs + nWords + nRefs;
+    if (totalFormals != fun.formalArity
+        || fun.formalArity != fun.wordArgs + fun.refArgs) {
+      return false;
+    }
+    int totalWords = words + nWords;
+    int totalRefs = refs + nRefs;
+    if (totalWords + totalRefs < 1 || totalWords + totalRefs > 4) {
+      return false;
+    }
+    // W28F: the REMAINING call shape (after prefix captures) must be
+    // helper-backed (single/double word/ref lanes over the matching result
+    // lane); the total worker type may be mixed (e.g. W1R1 captures plus a
+    // word call arg). Any other remaining mix misses, so the caller takes
+    // the shared explicit-stack fallback with exact semantics instead of
+    // failing a reflective invocation.
+    if (wordResult
+        ? !(nRefs == 0 && (nWords == 1 || nWords == 2))
+        : !(nWords == 0 && (nRefs == 1 || nRefs == 2))) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Wave 31: resolve a dynamic closure value to its {@code $jvmDirect}
    * worker, or return {@code null} when the call must bounce to the
    * explicit stack. Resolution is strict and fail-closed:
@@ -586,57 +660,14 @@ public final class JvmDirectSupport {
    * @return the bound target, or {@code null} to bounce
    */
   public static Object resolveHo(Object f, int nWords, int nRefs, boolean wordResult) {
-    // Committed on (Wave 31 graduate): the runtime always resolves.
-    if (f == null) {
-      return null;
-    }
-    Object w = Thunk.unwrapWhnf(f);
-    if (w == null) {
-      return null;
-    }
-    if (!(w instanceof Pap pap)) {
+    Pap pap = hoResolvablePap(f);
+    if (pap == null) {
       return null;
     }
     Info fun = pap.fun;
-    if (fun == null || fun.code == null || fun.kind != Abi.FUNCTION) {
-      return null;
-    }
-    // M6: explicit capture counts (no exception-driven probing loop, so a
-    // Pap shape that answers out-of-range reads with a default can never
-    // spin forever).
     int words = pap.wordCount();
     int refs = pap.refCount();
-    if (words < 0 || refs < 0 || words + refs > 2) {
-      return null;
-    }
-    // M3: the call must saturate the callee's FULL STG arity (captures plus
-    // call arguments equal every formal, counting erased void formals),
-    // and the callee must have no erased void (State#) formals at all. A
-    // partial application such as {@code f mba} over {@code
-    // MutableByteArray# -> State# -> ...} (formalArity 2, one argument
-    // here) misses and bounces, returning the PAP/function exactly as STG
-    // demands instead of running the effect early. (formalArity counts
-    // every post-unarise formal including voids; wordArgs+refArgs count
-    // only real lanes, so their equality is exactly "no void formals".)
-    int totalFormals = words + refs + nWords + nRefs;
-    if (totalFormals != fun.formalArity
-        || fun.formalArity != fun.wordArgs + fun.refArgs) {
-      return null;
-    }
-    int totalWords = words + nWords;
-    int totalRefs = refs + nRefs;
-    if (totalWords + totalRefs < 1 || totalWords + totalRefs > 4) {
-      return null;
-    }
-    // W28F: the REMAINING call shape (after prefix captures) must be
-    // helper-backed (single/double word/ref lanes over the matching result
-    // lane); the total worker type may be mixed (e.g. W1R1 captures plus a
-    // word call arg). Any other remaining mix misses, so the caller takes
-    // the shared explicit-stack fallback with exact semantics instead of
-    // failing a reflective invocation.
-    if (wordResult
-        ? !(nRefs == 0 && (nWords == 1 || nWords == 2))
-        : !(nWords == 0 && (nRefs == 1 || nRefs == 2))) {
+    if (!hoShapeOk(fun, words, refs, nWords, nRefs, wordResult)) {
       return null;
     }
     byte[] capReps = pap.argReps();
@@ -644,7 +675,7 @@ public final class JvmDirectSupport {
     if (mt == null) {
       return null;
     }
-    String name = "b" + fun.label + "$jvmDirect";
+    String name = directWorkerName(fun.label);
     HoKey key = new HoKey(name, mt.toMethodDescriptorString());
     ConcurrentHashMap<HoKey, HoEntry> table = HO_TABLES.get(fun.code.getClass());
     HoEntry entry = table.get(key);
@@ -663,43 +694,58 @@ public final class JvmDirectSupport {
     // over the same worker can never alias and no capture roots in static
     // state. Binding failures (a pathological handle) miss instead of
     // throwing into generated code.
+    //
+    // See Note [B3 Direct-Worker Name Outlining]: the capture-bind tail
+    // runs once per resolution hit, so it lives in the cold
+    // `bindHoCaptures` helper; the hot `resolveHo` body keeps only the
+    // gates and the table probe.
     try {
       MethodHandle mh = entry.mh().bindTo(fun.code);
-      long capW0 = 0L;
-      long capW1 = 0L;
-      Object capR0 = null;
-      Object capR1 = null;
-      if (capReps.length > 0) {
-        Object[] caps = new Object[capReps.length];
-        int wi = 0;
-        int ri = 0;
-        for (int i = 0; i < capReps.length; i++) {
-          if (capReps[i] == Abi.REP_REF) {
-            Object rv = pap.refAt(ri);
-            caps[i] = rv;
-            if (ri == 0) {
-              capR0 = rv;
-            } else {
-              capR1 = rv;
-            }
-            ri++;
-          } else {
-            long wv = pap.wordAt(wi);
-            caps[i] = wv;
-            if (wi == 0) {
-              capW0 = wv;
-            } else {
-              capW1 = wv;
-            }
-            wi++;
-          }
-        }
-        mh = MethodHandles.insertArguments(mh, 1, caps);
-      }
-      return new HoTarget(mh, wordResult, capW0, capW1, capR0, capR1);
+      return bindHoCaptures(mh, pap, capReps, wordResult);
     } catch (RuntimeException e) {
       return null;
     }
+  }
+
+  /**
+   * Cold capture-bind tail of {@link #resolveHo} (See Note [B3
+   * Direct-Worker Name Outlining]): binds this Pap's prefix captures into
+   * a fresh target. Throws exactly as the inline sequence did; the caller
+   * maps binding failures to a miss.
+   */
+  private static Object bindHoCaptures(MethodHandle mh, Pap pap, byte[] capReps, boolean wordResult) {
+    long capW0 = 0L;
+    long capW1 = 0L;
+    Object capR0 = null;
+    Object capR1 = null;
+    if (capReps.length > 0) {
+      Object[] caps = new Object[capReps.length];
+      int wi = 0;
+      int ri = 0;
+      for (int i = 0; i < capReps.length; i++) {
+        if (capReps[i] == Abi.REP_REF) {
+          Object rv = pap.refAt(ri);
+          caps[i] = rv;
+          if (ri == 0) {
+            capR0 = rv;
+          } else {
+            capR1 = rv;
+          }
+          ri++;
+        } else {
+          long wv = pap.wordAt(wi);
+          caps[i] = wv;
+          if (wi == 0) {
+            capW0 = wv;
+          } else {
+            capW1 = wv;
+          }
+          wi++;
+        }
+      }
+      mh = MethodHandles.insertArguments(mh, 1, caps);
+    }
+    return new HoTarget(mh, wordResult, capW0, capW1, capR0, capR1);
   }
 
   /**
@@ -746,6 +792,19 @@ public final class JvmDirectSupport {
     } catch (IllegalArgumentException e) {
       return null;
     }
+  }
+
+  /*
+   * Note [B3 Direct-Worker Name Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `resolveHo` runs on every higher-order call, so the hot body keeps only
+   * the gates and the table probe: the worker-name rendering lives in the
+   * `directWorkerName` helper below (name byte-identical), and `resolveHo`
+   * itself carries zero `invokedynamic` string concatenation.
+   */
+  /** Cold worker-name renderer for {@link #resolveHo} (name byte-identical). */
+  private static String directWorkerName(int label) {
+    return "b" + label + "$jvmDirect";
   }
 
   /**

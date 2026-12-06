@@ -143,10 +143,29 @@ public final class LibdwDisabled {
     // No-op: the disabled C body is empty.
   }
 
+  /*
+   * Note [B3 Libdw-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The disabled-profile guards run on every libdw FFI touch, so the valid
+   * legs stay allocation-free: both refusals ride the cold builders below
+   * (messages byte-identical), and the valid legs carry zero
+   * `invokedynamic` string concatenation.
+   */
+  /** Cold non-Addr refusal (See Note [B3 Libdw-Refusal Outlining]). */
+  private static IllegalStateException refuseNotAddr(String what) {
+    return new IllegalStateException(
+        "REFUSED: LibdwDisabled " + what + " is not an Addr");
+  }
+
+  /** Cold unknown-function refusal (See Note [B3 Libdw-Refusal Outlining]). */
+  private static IllegalStateException refuseUnknownFunction(String what) {
+    return new IllegalStateException(
+        "REFUSED: LibdwDisabled " + what + " invoked through an unknown function address");
+  }
+
   private static void requireAddr(Object value, String what) {
     if (!(value instanceof Addr)) {
-      throw new IllegalStateException(
-          "REFUSED: LibdwDisabled " + what + " is not an Addr");
+      throw refuseNotAddr(what);
     }
   }
 
@@ -154,8 +173,7 @@ public final class LibdwDisabled {
     if (!(fn instanceof Addr a)
         || a.profile() != Addr.Profile.PURE
         || a.token != token) {
-      throw new IllegalStateException(
-          "REFUSED: LibdwDisabled " + what + " invoked through an unknown function address");
+      throw refuseUnknownFunction(what);
     }
   }
 }

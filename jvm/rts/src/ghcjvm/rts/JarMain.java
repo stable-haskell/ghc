@@ -101,18 +101,28 @@ public final class JarMain {
     return selfJar;
   }
 
+  /** Cold invalid-path refusal (message byte-identical to the inline throw). */
+  private static IllegalStateException refuseBadPath(String what, RuntimeException e) {
+    return new IllegalStateException(
+        "REFUSED: " + what + " is not a valid path: " + e.getMessage());
+  }
+
+  /** Cold missing-file refusal (message byte-identical to the inline throw). */
+  private static IllegalStateException refuseMissingFile(String what, String raw) {
+    return new IllegalStateException(
+        "REFUSED: " + what + " is not an existing regular file: " + raw);
+  }
+
   /** Resolve one explicit program-JAR pointer (fail-closed, never null). */
   static Path requireAppJar(String what, String raw) {
     Path named;
     try {
       named = Path.of(raw);
     } catch (RuntimeException e) {
-      throw new IllegalStateException(
-          "REFUSED: " + what + " is not a valid path: " + e.getMessage());
+      throw refuseBadPath(what, e);
     }
     if (!named.toFile().isFile()) {
-      throw new IllegalStateException(
-          "REFUSED: " + what + " is not an existing regular file: " + raw);
+      throw refuseMissingFile(what, raw);
     }
     return named;
   }
