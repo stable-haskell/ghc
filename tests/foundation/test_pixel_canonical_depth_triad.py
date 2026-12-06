@@ -17,8 +17,10 @@ containers (case object, alts array, alt object). The flat
 ``numeric/should_run/numrun014.hs`` (164 ``print`` + 8 ``putStrLn``)
 therefore nests ~520 deep: valid pinned-frontend output, not an
 attack. The old 512 bound refused it; the revised 2048 bound admits
-~680 such statements while fuel (65536 opens+commas), per-container
-width (2048 commas), and text (1MiB) caps stay unchanged.
+~680 such statements while fuel (65536 opens+commas) and text (1MiB)
+caps stay unchanged (per-container width is 32768 commas since the
+w156 width fix; see Note [Canonical validation bounds] in
+``native-hs/jstg/CanonicalValidate.hs``).
 
 * regression: a numrun014-shape 172-statement canonical chain nests
   above the old 512 bound (so the old gate refused it) and inside
@@ -33,9 +35,10 @@ width (2048 commas), and text (1MiB) caps stay unchanged.
   (``CanonicalValidate`` == ``Jstg.Ast`` default envelope ==
   ``driver.Json.MAX_DOCUMENT_DEPTH``);
 * negative (``-``): beyond-cap nests (2049/3000/100000), unclosed
-  deep docs, over-width containers, and over-length texts still
-  refuse deterministically with the exact historical needles --
-  never ``Pass``, never silent truncation.
+  deep docs, over-width containers (past the 32768-comma width cap),
+  and over-length texts still refuse deterministically with the
+  exact historical needles -- never ``Pass``, never silent
+  truncation.
 
 No new flags, no ``benchmarks/suite`` changes, no numrun014
 special-casing (INV-QUAL-006/008): the bound is general and the
@@ -66,10 +69,13 @@ TEXT_NEEDLE = "canonical text length bound exceeded"
 NUMRUN014_STATEMENTS = 172
 
 # Revised bounds (each asserted verbatim against its owning source).
+# WIDTH tracks the w156 canonical-width fix (32768 commas; see
+# tests/foundation/test_pixel_w156_canon_width_triad.py and
+# Note [Canonical validation bounds] in CanonicalValidate.hs).
 NEW_DEPTH = 2048
 OLD_DEPTH = 512
 FUEL = 65536
-WIDTH = 2048
+WIDTH = 32768
 TEXT_CAP = 1048576
 
 
@@ -319,8 +325,8 @@ class PixelCanonicalDepthNegative(unittest.TestCase):
         self.assertEqual(verdict, "fail")
 
     def test_over_width_container_refused(self) -> None:
-        """2049 commas in one container trips the retained width cap."""
-        doc = "[" + ",".join(["0"] * 2050) + "]"
+        """32769 commas in one container trips the width cap."""
+        doc = "[" + ",".join(["0"] * 32770) + "]"
         self.assertEqual(_preflight(doc), ("uncovered", WIDTH_NEEDLE))
 
     def test_over_length_text_refused(self) -> None:

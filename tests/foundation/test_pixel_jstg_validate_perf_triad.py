@@ -8,7 +8,8 @@ validation modules plus ``Composer`` -- ``BinderValidate``,
 ``FreeValidate``, ``FullValidation``, ``ScopeValidate``,
 ``Validate`` -- with zero contract drift: the accept/refuse
 decisions, the depth bound (2048), the fuel cap (65536) and the width
-bound (2048) are byte-identical to the pre-pass tree.
+bound (32768 since the w156 canonical-width fix) are byte-identical
+to the pre-pass tree.
 
 Repair (general hot-path hygiene, no benchmark special-casing):
 
@@ -41,11 +42,12 @@ INV-QUAL-007 triad mapping (all legs live in this module):
   the legacy gate; the preserved bound/needle pins prove no contract
   widened.
 * positive (``+``): valid documents still pass every slice and the
-  2048 boundary still admits (the check binary's valid-min,
-  valid-app-rec, valid-string and depth-2048 legs exit 0).
+  2048 depth / 32768 width boundaries still admit (the check
+  binary's valid-min, valid-app-rec, valid-string, depth-2048 and
+  width-32768 legs exit 0).
 * negative (``-``): malformed, over-bound, duplicate, unbound,
   miscaptured and out-of-contract inputs still refuse with the
-  exact historical needles (depth-2049, width-2049, text-cap,
+  exact historical needles (depth-2049, width-32769, text-cap,
   truncated, trailing-space, unsorted-keys, dup-keys, dup-top,
   unbound-use, top-free, dup-free-nested, bad-ord, con-unbound,
   unknown-kind, empty-binds). JSON has no reference cycles; the
@@ -82,10 +84,13 @@ OWNED = (
 )
 
 # Preserved contract pins (CRITICAL lane constraint: these exact
-# bounds, caps and needles must not move).
+# bounds, caps and needles must not move -- except WIDTH, which the
+# w156 canonical-width fix moves 2048 -> 32768; see
+# tests/foundation/test_pixel_w156_canon_width_triad.py and
+# Note [Canonical validation bounds] in CanonicalValidate.hs).
 DEPTH = 2048
 FUEL = 65536
-WIDTH = 2048
+WIDTH = 32768
 TEXT_CAP = 1048576
 DEPTH_NEEDLE = "canonical container depth/token bound exceeded"
 WIDTH_NEEDLE = "canonical container width/token bound exceeded"
@@ -289,9 +294,9 @@ class PositiveStillAdmits(unittest.TestCase):
             for leg in ("doc", "composed", "binders", "scope", "free"):
                 self.assertIn("PASS %s/%s" % (name, leg), self.proc.stdout)
 
-    def test_boundary_2048_admits(self) -> None:
+    def test_boundary_admits(self) -> None:
         self.assertIn("PASS canon-depth-2048/gate", self.proc.stdout)
-        self.assertIn("PASS canon-width-2048/gate", self.proc.stdout)
+        self.assertIn("PASS canon-width-32768/gate", self.proc.stdout)
 
     def test_fused_gate_agrees_everywhere(self) -> None:
         # Leg lines carry a ": want .. got .." verdict suffix, so match
@@ -346,7 +351,7 @@ class FailClosedRefusals(unittest.TestCase):
         self.assertEqual(len(passing), EXPECTED_PASS_LINES)
 
     def test_boundary_refusals_keep_needles(self) -> None:
-        for name in ("canon-depth-2049/gate", "canon-width-2049/gate",
+        for name in ("canon-depth-2049/gate", "canon-width-32769/gate",
                      "canon-text-cap/gate"):
             self.assertIn("PASS " + name, self.output, "missing: " + name)
 

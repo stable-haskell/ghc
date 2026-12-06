@@ -5,9 +5,10 @@
 -- admission ('CanonicalValidate.validateCanonicalDoc'), fused
 -- key-name passes, strict folds and the fused 'Composer' conjunction
 -- ('checkEach'/'thenCombine'). Every vector pins the exact
--- accept/refuse contract: the 2048 depth, 65536 fuel and 2048 width
--- bounds, the refusal needles and the per-slice verdicts are
--- identical to the pre-fusion tree.
+-- accept/refuse contract: the 2048 depth, 65536 fuel and 32768 width
+-- bounds (see Note [Canonical validation bounds] in
+-- 'CanonicalValidate'), the refusal needles and the per-slice
+-- verdicts are identical to the pre-fusion tree.
 --
 -- Usage: @PixelJstgValidatePerfCheck@ runs the embedded vectors and
 -- exits non-zero on any unexpected verdict; with @FILE...@ arguments
@@ -161,9 +162,9 @@ canonicalVectors =
   , ("canon-depth-2048", "pass", "", replicate 2048 '[' ++ replicate 2048 ']')
   , ("canon-depth-2049", "uncovered", "canonical container depth/token bound exceeded",
       replicate 2049 '[' ++ replicate 2049 ']')
-  , ("canon-width-2048", "pass", "", "[" ++ commas 2049 ++ "]")
-  , ("canon-width-2049", "uncovered", "canonical container width/token bound exceeded",
-      "[" ++ commas 2050 ++ "]")
+  , ("canon-width-32768", "pass", "", "[" ++ commas 32769 ++ "]")
+  , ("canon-width-32769", "uncovered", "canonical container width/token bound exceeded",
+      "[" ++ commas 32770 ++ "]")
   , ("canon-text-cap", "uncovered", "canonical text length bound exceeded",
       "\"" ++ replicate 1048576 'a' ++ "\"")
   , ("canon-dup-keys", "fail", "V1.1:", dupKeys)

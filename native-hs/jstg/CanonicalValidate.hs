@@ -49,13 +49,39 @@ validateCanonicalDoc source = case preflight source of
 -- Uncovered at the old 512 bound).
 -- The 2048 bound admits ~680 such statements (4x the observed live
 -- failure; the committed VecStructLaneEntry corpus peaks at 596)
--- while staying a hard fail-closed cap: fuel (65536 opens+commas),
--- per-container width (2048 commas) and text (1MiB) are unchanged,
--- and every deeper document is still refused with the same
--- Uncovered reason, never truncated.
+-- while staying a hard fail-closed cap: fuel (65536 opens+commas)
+-- and text (1MiB) are unchanged, per-container width is 32768
+-- commas (see Note
+-- [Canonical validation bounds]), and every deeper document is
+-- still refused with the same Uncovered reason, never truncated.
+-- Note [Canonical validation bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The preflight enforces four finite, fail-closed caps before the
+-- existing recursive parser sees input: at most 1048576 source
+-- characters (text), 65536 opens plus commas (fuel), 2048
+-- simultaneously open containers (depth), and 32768 commas in any
+-- single container (width). Exceeding any cap is refused with the
+-- same Uncovered diagnostic the gate always reported -- never
+-- truncation, never Pass.
+-- The width cap is 32768 (not 2048) because valid pinned-frontend
+-- output is wide as well as deep: large GHC switch/closure tables,
+-- big STG binding lists and wide AST documents carry well above
+-- 2048 elements per container while staying far below true
+-- pathological DoS sizes (live P0: source-to-jar refused the valid
+-- CmmSwitchTest64.hs document with Uncovered "canonical container
+-- width/token bound exceeded" at the old 2048 bound). The 32768
+-- figure mirrors the already-accepted finite width cap of the tree
+-- decoder's boot-archive envelope (envMaxWidth = 32768 in Jstg.Ast,
+-- sized for the real 18,508-wide GHC.Internal.Classes boot module),
+-- so the text gate and the tree decoder agree on what fits. Fuel
+-- still bounds the total: even a max-width container costs at most
+-- 32769 fuel against the 65536 budget. Depth, escape, BOM,
+-- non-scalar and text checks are unchanged.
 -- Permit at most 2048 simultaneously open containers (see Note
 -- [Sequential statement chains and container depth]). The text,
--- token and comma-count bounds still apply before parsing.
+-- token and comma-count bounds still apply before parsing; the
+-- width bound is documented under
+-- See Note [Canonical validation bounds].
 preflight :: String -> Either Verdict ()
 preflight source
   | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
@@ -85,7 +111,7 @@ preflight source
           _ -> bad "mismatched container delimiter"
       | char == ',' = case frames of
           (open, count) : more
-            | fuel <= 0 || count >= 2048 -> Left (Uncovered "canonical container width/token bound exceeded")
+            | fuel <= 0 || count >= 32768 -> Left (Uncovered "canonical container width/token bound exceeded")
             | otherwise -> scan (fuel - 1) ((open, count + 1) : more) False 0 rest
           _ -> bad "comma outside container"
       | asciiDigit char =
