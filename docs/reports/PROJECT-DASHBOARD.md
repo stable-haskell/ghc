@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `dedc0fd5c` - master - Generated 2026-12-06 15:44 UTC.
+HEAD `873e9c475` - master - Generated 2026-12-06 16:20 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 186 commits / 24h; 30 worktrees tracked
+- Fleet: 194 commits / 24h; 38 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 186 commits; 7d: 969; 14d: 2164; 28d: 3006; 56d: 6532; Since 2026-08-20: 9,149 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 194 commits; 7d: 979; 14d: 2174; 28d: 3016; 56d: 6542; Since 2026-08-20: 9,159 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,16 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `873e9c475` 2026-12-07 01:12 [GEN] feat(mb-w159): lower killThread# through cooperative MaskEnqueue delivery
+- `6660b8e93` 2026-12-07 01:05 [GEN] feat(unified-w159-phase-b3-driver): connect routeUnifiedDriver end to end with capability validation
+- `7ae45b3f7` 2026-12-07 01:06 [CAS/IR] fix(compiler-abi-w156-clusters): admit Prim.Exception raise aliases; narrow forcing cases
+- `63b8bd5e2` 2026-12-07 01:05 [RTS] fix(rts-spt): stable per-key images for hs_spt_keys with StaticPtr triad
+- `38afc7237` 2026-12-07 01:02 [PIXEL] fix(pixel-w159-jstg-bounds): align default decoder width with canonical preflight (2049 -> 32768)
+- `ab8511605` 2026-12-07 01:04 [GEN] fix(plan-auto-make): add missing -package containers to plan check recipes
+- `1760a37b6` 2026-12-07 00:37 [MULTIBACKEND] fix(mb-w158): lower tagToEnum#/dataToTag# in WasmGC backend
+- `c1ab74d6a` 2026-12-07 00:47 [RTS] fix(test-rts-con): scope uncommitted lane check so background dashboard writes do not false-fail
+- `26876e840` 2026-12-07 00:45 [GEN] chore(docs): update generated GHC-NG manual after track title cleanup
+- `a95cb81b6` 2026-12-07 00:45 [RTS] fix(docs): strip Goal NNNN prefix from live track titles in GHC-NG manual and refresh reports
 - `dedc0fd5c` 2026-12-07 00:43 [RTS] fix(test-rts-con): target pre-fix parent commit and ignore untracked workspace noise
 - `c971d4006` 2026-12-07 00:24 [RTS] fix(rts-con): restore direct post-construction noteConstructed in make/makeOwned/ofTrustedArrays
 - `dd2c07ce4` 2026-12-07 00:23 [GEN] fix(ui-w158-chrome-composition-triads): green CompositionChartTest and empty stay-green pins
@@ -155,16 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `e5fd08197` 2026-12-06 21:21 [PIXEL] fix(pixel-w150-adapter-werror): forward pinned -Wno-error=compat-unqualified-imports payload
 - `afac8b5be` 2026-12-06 20:58 [RTS] fix(rts-arr-alloclimit): close empty-copy bounds hole and fail-closed limit arming
 - `dab79e054` 2026-12-06 20:14 [PIXEL] fix(pixel-w147-frontend): accept -c/--make modes and strip them before target guessing
-- `d275ebd75` 2026-12-06 20:00 [PIXEL] fix(pixel-w147-adapter-sandbox): resolve make-mode sandbox and stage path failures
-- `2ea555816` 2026-12-06 20:15 [PIXEL] fix(pixel-w148-stale-flags): reconcile 4 stale Pixel triads with verified adapter and runner contracts
-- `02df33e77` 2026-12-06 20:07 [PIXEL] fix(pixel-cluster-matrix): reconcile deferred triad updates and facet-loop fixes onto gated base
-- `ab916d39b` 2026-12-06 19:38 [GEN] fix(suite35): mirror Slot 8 variant and companions contract in tier5 loader
-- `2753a7cf4` 2026-12-06 19:03 [GEN] feat(unified-w148): wire backend registry to in-tree targets and strict boot-verify
-- `b605b1eb6` 2026-12-06 19:06 [PIXEL] fix(pixel-pins): reconcile ghc_testsuite_run adapter pin and batch2 package test
-- `73d5084fb` 2026-12-06 17:12 [CONSOLIDATION] feat(unified-ghcd): fold daemon dispatch into shared in-process contract
-- `3e2a6a3c6` 2026-12-06 18:34 [PIXEL] fix(pixel-w147-pkgflags): forward ghc units, hide-all-packages, x-custom warnings, fhpc - adapter: bless ghc and ghc-bignum in _BLESSED_PACKAGES for both -package spellings - adapter: forward -hide-all-packages and -fhpc as exact single-spelling lanes - adapter: accept valid x- custom warning categories in -W and -Wno- forms - driver: pin -fhpc in _FRONTEND_BOOL_FLAGS with backend-transparent HPC note - add tests/foundation/test_pixel_w147_pkgflags_triad.py with plus minus regression coverage - checks: new triad 19 pass with genuine GHC 9.14 oracle legs; cluster suites run with only task-authorized supersessions red
-- `b55040afe` 2026-12-06 18:07 [PIXEL] fix(pixel-matrix): separate UNEXPECTED_PASS from failures and track gated clusters
-- `556a0ab22` 2026-12-06 17:31 [PIXEL] fix(pixel-w147-prevm-haddock): reconcile thin-entry helper pins and pin owned-seam cluster shapes
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation ghcd-daemon mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 10:32 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 11:08 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -114h44m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -114h14m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -114h14m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -114h14m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -104h14m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -104h44m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -114h14m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -114h14m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -115h20m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -114h50m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -114h50m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -114h50m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -104h50m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -105h20m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -114h50m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -114h50m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -108h44m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -108h44m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -121h44m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -109h20m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -109h20m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -122h20m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -121h44m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -122h20m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -114h14m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -104h14m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -104h14m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -114h50m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -104h50m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -104h50m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,16 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 
 ## Recent master Landings
 
+- `873e9c475` 2026-12-07 01:12 [GEN] feat(mb-w159): lower killThread# through cooperative MaskEnqueue delivery
+- `6660b8e93` 2026-12-07 01:05 [GEN] feat(unified-w159-phase-b3-driver): connect routeUnifiedDriver end to end with capability validation
+- `7ae45b3f7` 2026-12-07 01:06 [CAS/IR] fix(compiler-abi-w156-clusters): admit Prim.Exception raise aliases; narrow forcing cases
+- `63b8bd5e2` 2026-12-07 01:05 [RTS] fix(rts-spt): stable per-key images for hs_spt_keys with StaticPtr triad
+- `38afc7237` 2026-12-07 01:02 [PIXEL] fix(pixel-w159-jstg-bounds): align default decoder width with canonical preflight (2049 -> 32768)
+- `ab8511605` 2026-12-07 01:04 [GEN] fix(plan-auto-make): add missing -package containers to plan check recipes
+- `1760a37b6` 2026-12-07 00:37 [MULTIBACKEND] fix(mb-w158): lower tagToEnum#/dataToTag# in WasmGC backend
+- `c1ab74d6a` 2026-12-07 00:47 [RTS] fix(test-rts-con): scope uncommitted lane check so background dashboard writes do not false-fail
+- `26876e840` 2026-12-07 00:45 [GEN] chore(docs): update generated GHC-NG manual after track title cleanup
+- `a95cb81b6` 2026-12-07 00:45 [RTS] fix(docs): strip Goal NNNN prefix from live track titles in GHC-NG manual and refresh reports
 - `dedc0fd5c` 2026-12-07 00:43 [RTS] fix(test-rts-con): target pre-fix parent commit and ignore untracked workspace noise
 - `c971d4006` 2026-12-07 00:24 [RTS] fix(rts-con): restore direct post-construction noteConstructed in make/makeOwned/ofTrustedArrays
 - `dd2c07ce4` 2026-12-07 00:23 [GEN] fix(ui-w158-chrome-composition-triads): green CompositionChartTest and empty stay-green pins
@@ -322,16 +332,6 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 - `e5fd08197` 2026-12-06 21:21 [PIXEL] fix(pixel-w150-adapter-werror): forward pinned -Wno-error=compat-unqualified-imports payload
 - `afac8b5be` 2026-12-06 20:58 [RTS] fix(rts-arr-alloclimit): close empty-copy bounds hole and fail-closed limit arming
 - `dab79e054` 2026-12-06 20:14 [PIXEL] fix(pixel-w147-frontend): accept -c/--make modes and strip them before target guessing
-- `d275ebd75` 2026-12-06 20:00 [PIXEL] fix(pixel-w147-adapter-sandbox): resolve make-mode sandbox and stage path failures
-- `2ea555816` 2026-12-06 20:15 [PIXEL] fix(pixel-w148-stale-flags): reconcile 4 stale Pixel triads with verified adapter and runner contracts
-- `02df33e77` 2026-12-06 20:07 [PIXEL] fix(pixel-cluster-matrix): reconcile deferred triad updates and facet-loop fixes onto gated base
-- `ab916d39b` 2026-12-06 19:38 [GEN] fix(suite35): mirror Slot 8 variant and companions contract in tier5 loader
-- `2753a7cf4` 2026-12-06 19:03 [GEN] feat(unified-w148): wire backend registry to in-tree targets and strict boot-verify
-- `b605b1eb6` 2026-12-06 19:06 [PIXEL] fix(pixel-pins): reconcile ghc_testsuite_run adapter pin and batch2 package test
-- `73d5084fb` 2026-12-06 17:12 [CONSOLIDATION] feat(unified-ghcd): fold daemon dispatch into shared in-process contract
-- `3e2a6a3c6` 2026-12-06 18:34 [PIXEL] fix(pixel-w147-pkgflags): forward ghc units, hide-all-packages, x-custom warnings, fhpc - adapter: bless ghc and ghc-bignum in _BLESSED_PACKAGES for both -package spellings - adapter: forward -hide-all-packages and -fhpc as exact single-spelling lanes - adapter: accept valid x- custom warning categories in -W and -Wno- forms - driver: pin -fhpc in _FRONTEND_BOOL_FLAGS with backend-transparent HPC note - add tests/foundation/test_pixel_w147_pkgflags_triad.py with plus minus regression coverage - checks: new triad 19 pass with genuine GHC 9.14 oracle legs; cluster suites run with only task-authorized supersessions red
-- `b55040afe` 2026-12-06 18:07 [PIXEL] fix(pixel-matrix): separate UNEXPECTED_PASS from failures and track gated clusters
-- `556a0ab22` 2026-12-06 17:31 [PIXEL] fix(pixel-w147-prevm-haddock): reconcile thin-entry helper pins and pin owned-seam cluster shapes
 
 ## Remote Hosts
 
