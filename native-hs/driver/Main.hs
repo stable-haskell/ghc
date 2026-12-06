@@ -37,6 +37,7 @@ import UnifiedBackend
   ( backendFlag
   , btObjectFormat
   , describeBackendTarget
+  , describeDriverSelection
   , selectBackend
   )
 
@@ -49,15 +50,20 @@ main = do
     _ -> refuseUsage args
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 -- | Refuse non-linkmeta argv: the linkmeta usage plus the unified
 -- backend resolution for the same argv, so a backend spelling (or a
 -- backend conflict) surfaces through the shared registry on the
--- refusal path. The linkmeta lanes stay byte-identical.
+-- refusal path, followed by the validated execution-plan line for
+-- the compile half ('describeDriverSelection': conflicts and
+-- capability violations refuse, clean argv names its compile plan).
+-- The linkmeta lanes stay byte-identical.
 refuseUsage :: [String] -> IO a
 refuseUsage args = do
   prog <- getProgName
   hPutStrLn stderr (showString "usage: " . showString prog . showString " decode FILE.link.json | roundtrip FILE.link.json" $ "")
   hPutStrLn stderr (renderBackendSelection args)
+  hPutStrLn stderr (describeDriverSelection args)
   exitFailure
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.

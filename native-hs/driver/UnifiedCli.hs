@@ -21,17 +21,25 @@ module UnifiedCli
   , UnifiedDriverAction (..)
   , routeUnifiedDriver
   , driverRefusal
+  , UnifiedDriverPlan (..)
+  , planUnifiedDriver
+  , renderDriverPlan
+  , renderServeMode
   ) where
 
 import GHC.Driver.Daemon
-  ( DaemonMode
+  ( DaemonMode (..)
   , classifyDaemonArgs
   , daemonUsage
   , ghcdVersion
   )
 import UnifiedBackend
   ( UnifiedBackend
+  , backendFlag
+  , btObjectFormat
+  , describeBackendTarget
   , selectBackend
+  , validateBackendSelection
   )
 
 -- Note [Unified GHC dispatch]
@@ -228,3 +236,88 @@ driverRefusal action = case action of
   RefuseDriver refusal -> Just refusal
   ServeDaemon _mode -> Nothing
   RunCompilerJob _job -> Nothing
+
+-- Note [Unified driver end-to-end]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B3 connects 'routeUnifiedDriver' end to end inside
+-- 'native-hs/driver/' without touching 'native-hs/ghcd/',
+-- 'native-hs/codegen/' or 'native-hs/native-cli/': the plan layer
+-- below is the only additional step between routing and serving.
+--
+-- * 'planUnifiedDriver' folds every argv through 'routeUnifiedDriver'
+--   and then validates compiler jobs through
+--   'UnifiedBackend.validateBackendSelection': daemon shapes answer
+--   'Right (PlanServeDaemon mode)' (served in-process by the linked
+--   daemon implementation, never through an external binary),
+--   clean compiler argv answers 'Right (PlanCompileJob job)'
+--   carrying the resolved job, and mixed shapes, backend conflicts,
+--   and capability violations ('-fno-code' beside an explicitly
+--   selected emission leg) answer 'Left' with the refusal text.
+-- * 'renderDriverPlan' renders one deterministic line per plan from
+--   the shared registry only ('backendFlag',
+--   'describeBackendTarget'): entrypoints log the plan and serve it
+--   without matching flag spellings ad hoc.
+-- * Agreement: a 'Right' plan implies the same 'routeUnifiedDriver'
+--   payload ('PlanServeDaemon' the same mode, 'PlanCompileJob' the
+--   same job); a 'Left' plan carries either the routing refusal or
+--   the capability diagnostic. The legacy 'classifyUnifiedArgs' fold
+--   and 'routeUnifiedDriver' keep their Phase-A/B2 contracts
+--   byte-for-byte; only the new plan layer can refuse
+--   @-fno-code@-with-explicit-leg shapes that routing accepts.
+--
+-- The layer performs no process delegation and reads no files:
+-- selection, validation, and rendering stay pure and total.
+
+-- | Classified unified-driver execution plan: the executable reading
+-- of a routed action. 'PlanServeDaemon' is served in-process by the
+-- linked daemon implementation; 'PlanCompileJob' is compiled
+-- in-process through the resolved backend leg. Refusals carry no
+-- plan: 'planUnifiedDriver' answers 'Left' with the diagnostic and
+-- the caller renders it to stderr and exits nonzero.
+-- See Note [Unified driver end-to-end].
+data UnifiedDriverPlan
+  = PlanServeDaemon DaemonMode
+  | PlanCompileJob CompilerJob
+  deriving (Eq, Show)
+
+-- | Route raw unified-@ghc@ argv to its execution plan. Daemon-shaped
+-- argv answers 'Right (PlanServeDaemon mode)'; clean compiler argv
+-- answers 'Right (PlanCompileJob job)' with the job resolved by
+-- 'compilerJobOf' and validated by 'validateBackendSelection';
+-- mixed shapes, backend conflicts, and capability violations answer
+-- 'Left' with the refusal text. Total: no shape throws and no
+-- refusal exits here; the caller renders refusals to stderr and
+-- exits nonzero.
+-- See Note [Unified driver end-to-end].
+planUnifiedDriver :: [String] -> Either String UnifiedDriverPlan
+planUnifiedDriver args = case routeUnifiedDriver args of
+  ServeDaemon mode -> Right (PlanServeDaemon mode)
+  RefuseDriver refusal -> Left refusal
+  RunCompilerJob job -> case validateBackendSelection (cjBackend job) (cjArgv job) of
+    Left refusal -> Left refusal
+    Right _resolved -> Right (PlanCompileJob job)
+
+-- | Render one deterministic plan line from the shared registry:
+-- the daemon mode token for serve plans, the selected flag and its
+-- object format for compile plans. Total: every plan answers.
+-- See Note [Unified driver end-to-end].
+renderDriverPlan :: UnifiedDriverPlan -> String
+renderDriverPlan plan = case plan of
+  PlanServeDaemon mode -> "serve " ++ renderServeMode mode ++ " in-process"
+  PlanCompileJob job ->
+    "compile " ++ backendFlag (cjBackend job)
+      ++ " (" ++ btObjectFormat (describeBackendTarget (cjBackend job)) ++ ")"
+
+-- | Daemon mode token for plan rendering: the mode flag, with
+-- @--seed@ pairs preserved in order for @--mcp@. Total: every mode
+-- answers.
+-- See Note [Unified driver end-to-end].
+renderServeMode :: DaemonMode -> String
+renderServeMode mode = case mode of
+  DaemonLsp -> "lsp"
+  DaemonDap -> "dap"
+  DaemonMcp [] -> "mcp"
+  DaemonMcp seeds -> "mcp --seed " ++ unwords seeds
+  DaemonVersion -> "version"
+  DaemonHealth -> "health"
+  DaemonSelfCheck -> "self-check"

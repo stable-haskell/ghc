@@ -8,6 +8,12 @@
 -- arrives with the backend pipeline (Phase B); this module owns only the
 -- spelling, the default, and the fail-closed conflict refusal.
 -- See Note [Unified backend stubs].
+--
+-- Phase B3 adds fail-closed capability validation and the compile-half
+-- plan descriptor over the same registry ('validateBackendSelection',
+-- 'emissionCapabilityOf', 'backendCapabilityName',
+-- 'describeDriverSelection'); selection itself is unchanged.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 module UnifiedBackend
   ( UnifiedBackend (..)
   , allBackends
@@ -22,6 +28,12 @@ module UnifiedBackend
   , BackendCapability (..)
   , backendCapabilities
   , supportsCapability
+  , explicitBackendOf
+  , hasNoCodeFlag
+  , validateBackendSelection
+  , emissionCapabilityOf
+  , backendCapabilityName
+  , describeDriverSelection
   ) where
 
 -- Note [Unified backend stubs]
@@ -183,3 +195,95 @@ backendCapabilities backend = case backend of
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
 supportsCapability :: UnifiedBackend -> BackendCapability -> Bool
 supportsCapability backend capability = capability `elem` backendCapabilities backend
+
+-- | First explicitly spelled backend flag in argv when every spelled
+-- flag agrees; 'Nothing' when argv carries no backend flag or when
+-- two distinct spellings disagree (the conflict itself is reported by
+-- 'selectBackend', which stays the single conflict oracle). Repeated
+-- identical spellings stay idempotent. Total: no shape throws.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+explicitBackendOf :: [String] -> Maybe UnifiedBackend
+explicitBackendOf args = go args Nothing
+  where
+    go :: [String] -> Maybe UnifiedBackend -> Maybe UnifiedBackend
+    go [] chosen = chosen
+    go (token : rest) chosen = case parseBackendFlag token of
+      Nothing -> go rest chosen
+      Just backend -> case chosen of
+        Nothing -> go rest (Just backend)
+        Just first
+          | backend == first -> go rest chosen
+          | otherwise -> Nothing
+
+-- | True when argv carries the exact @-fno-code@ spelling: the real
+-- frontend then performs no code generation, so an explicitly
+-- selected emission leg has no emission to serve. Any other @-f@
+-- token (including backend spellings) answers 'False'. Total: no
+-- shape throws.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+hasNoCodeFlag :: [String] -> Bool
+hasNoCodeFlag args = "-fno-code" `elem` args
+
+-- | Fail-closed capability validation for a resolved backend against
+-- the raw argv it was resolved from: @-fno-code@ (no code
+-- generation) contradicts an explicitly selected emission leg, which
+-- answers 'Left' naming the no-code flag and the selected leg; every
+-- other shape answers 'Right' with the backend unchanged. Resolve
+-- through 'selectBackend' first: a backend conflict is reported
+-- there, and the default leg beside @-fno-code@ stays an ordinary
+-- no-code compilation (never a refusal). Total: no shape throws and
+-- no refusal exits here.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+validateBackendSelection :: UnifiedBackend -> [String] -> Either String UnifiedBackend
+validateBackendSelection backend args = case explicitBackendOf args of
+  Nothing -> Right backend
+  Just _selected
+    | hasNoCodeFlag args ->
+        Left ("conflicting options: -fno-code requests no code generation, but " ++ backendFlag backend ++ " selects the " ++ backendName backend ++ " emission leg; drop either flag")
+    | otherwise -> Right backend
+
+-- | The emission capability one leg serves: the object contract the
+-- leg produces in-process. Every leg additionally serves
+-- 'CapInProcessLowering' (see 'backendCapabilities'); this projection
+-- names the emission half the execution plan reports. Total: every
+-- leg answers.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+emissionCapabilityOf :: UnifiedBackend -> BackendCapability
+emissionCapabilityOf backend = case backend of
+  BackendAsm -> CapNativeObject
+  BackendClr -> CapClrAssembly
+  BackendJvm -> CapJvmBytecode
+  BackendLlvm -> CapNativeObject
+  BackendWasmGc -> CapWasmModule
+
+-- | Canonical lowercase capability name shared by plan rendering and
+-- the capability refusal diagnostic: one spelling per capability, so
+-- every surface names the same contract. Total: every capability
+-- answers.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+backendCapabilityName :: BackendCapability -> String
+backendCapabilityName capability = case capability of
+  CapNativeObject -> "native-object"
+  CapJvmBytecode -> "jvm-bytecode"
+  CapClrAssembly -> "clr-assembly"
+  CapWasmModule -> "wasm-module"
+  CapInProcessLowering -> "in-process-lowering"
+
+-- | One-line validated execution plan for the compile half of the
+-- unified driver: the 'selectBackend' conflict naming both spellings,
+-- the 'validateBackendSelection' capability refusal, or the compile
+-- plan naming the selected flag, its object format, and its emission
+-- capability. Daemon-shaped argv is owned by the unified entrypoints
+-- through 'UnifiedCli'; this line only resolves the shared backend
+-- registry, so every surface spells the same legs. Total: no shape
+-- throws.
+-- See Note [Unified driver end-to-end] in 'UnifiedCli'.
+describeDriverSelection :: [String] -> String
+describeDriverSelection args = case selectBackend args of
+  Left conflict -> "plan: refuse: " ++ conflict
+  Right backend -> case validateBackendSelection backend args of
+    Left refusal -> "plan: refuse: " ++ refusal
+    Right _resolved ->
+      "plan: compile " ++ backendFlag backend
+        ++ " (" ++ btObjectFormat (describeBackendTarget backend) ++ ")"
+        ++ " [" ++ backendCapabilityName (emissionCapabilityOf backend) ++ "]"
