@@ -86,7 +86,7 @@ public final class BytePackIntrinsic {
           ConstantDescs.CD_boolean);
 
   /**
-   * B3: hoisted constructor field shapes. {@link #findCtor} only reads the
+   * B3: hoisted constructor field shapes. {@link #findCtorKey} only reads the
    * shape list, so interning each distinct shape once per class-load removes
    * the per-attempt {@code List.of} allocations from the pack/index
    * dispatchers. Shapes are value-identical to the inlined lists.
@@ -102,10 +102,15 @@ public final class BytePackIntrinsic {
   /**
    * B3: live (non-void) formals without per-attempt stream or regrow garbage:
    * one pre-sized list plus a single pass.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for over the formal list allocated
+   * an {@code Iterator} on every recognition attempt.
    */
   private static List<Binder> liveFormals(Closure cl) {
-    List<Binder> live = new ArrayList<>(cl.args().size());
-    for (Binder b : cl.args()) {
+    List<Binder> args = cl.args();
+    List<Binder> live = new ArrayList<>(args.size());
+    for (int i = 0, n = args.size(); i < n; i++) {
+      Binder b = args.get(i);
       if (!Codegen.isVoidFormal(b)) {
         live.add(b);
       }
@@ -116,13 +121,17 @@ public final class BytePackIntrinsic {
   /**
    * B3: live (non-void) result reps without the per-attempt {@code Stream}
    * pipeline the hot dispatcher used to allocate on every miss.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Rep> liveReps(List<Rep> res) {
     if (res == null) {
       return List.of();
     }
     List<Rep> out = new ArrayList<>(res.size());
-    for (Rep r : res) {
+    for (int i = 0, n = res.size(); i < n; i++) {
+      Rep r = res.get(i);
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -201,32 +210,29 @@ public final class BytePackIntrinsic {
     // shapes. Units are matched preferentially (same-package first) but
     // never required: the shapes plus module/name gates identify the
     // descriptors, and the helper only builds values of the resolved
-    // descriptors.
-    Jstg.Constructor cons = findCtor(doc, ":", SHAPE_CONS);
-    Jstg.Constructor nil = findCtor(doc, "[]", List.of());
-    Jstg.Constructor w8 = findCtor(doc, "W8#", SHAPE_W8);
-    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", SHAPE_FPTR);
-    Jstg.Constructor plain = findCtor(doc, "PlainPtr", SHAPE_PLAIN);
-    Jstg.Constructor bsBoxed = findCtor(doc, "BS", SHAPE_BS_BOXED);
+    // descriptors. B3-2 single-pass hits: descriptor and table key arrive
+    // together, so the six second-pass key scans are gone.
+    CtorHit cons = findCtorKey(doc, ":", SHAPE_CONS);
+    CtorHit nil = findCtorKey(doc, "[]", List.of());
+    CtorHit w8 = findCtorKey(doc, "W8#", SHAPE_W8);
+    CtorHit fptr = findCtorKey(doc, "ForeignPtr", SHAPE_FPTR);
+    CtorHit plain = findCtorKey(doc, "PlainPtr", SHAPE_PLAIN);
+    CtorHit bsBoxed = findCtorKey(doc, "BS", SHAPE_BS_BOXED);
     boolean unpacked = false;
-    Jstg.Constructor bs = bsBoxed;
+    CtorHit bs = bsBoxed;
     if (bs == null) {
-      bs = findCtor(doc, "BS", SHAPE_BS);
+      bs = findCtorKey(doc, "BS", SHAPE_BS);
       unpacked = bs != null;
     }
     if (cons == null || nil == null || w8 == null || fptr == null || plain == null || bs == null) {
       return false;
     }
-    String kCons = keyOf(doc, cons);
-    String kNil = keyOf(doc, nil);
-    String kW8 = keyOf(doc, w8);
-    String kBs = keyOf(doc, bs);
-    String kFptr = keyOf(doc, fptr);
-    String kPlain = keyOf(doc, plain);
-    if (kCons == null || kNil == null || kW8 == null || kBs == null
-        || kFptr == null || kPlain == null) {
-      return false;
-    }
+    String kCons = cons.key();
+    String kNil = nil.key();
+    String kW8 = w8.key();
+    String kBs = bs.key();
+    String kFptr = fptr.key();
+    String kPlain = plain.key();
     int ciCons = cg.cons.computeIfAbsent(kCons, x -> cg.cons.size());
     int ciNil = cg.cons.computeIfAbsent(kNil, x -> cg.cons.size());
     int ciW8 = cg.cons.computeIfAbsent(kW8, x -> cg.cons.size());
@@ -287,16 +293,17 @@ public final class BytePackIntrinsic {
       List<Binder> live) throws Codegen.Failure {
     // The pinned bytestring boxes `Word8#` with the `word8` rep (not
     // `word`); accept the legacy `word` spelling as a fallback.
-    Jstg.Constructor w8 = findCtor(doc, "W8#", SHAPE_W8_8);
+    // B3-2 single-pass hits (descriptor plus table key, no second scan).
+    CtorHit w8 = findCtorKey(doc, "W8#", SHAPE_W8_8);
     if (w8 == null) {
-      w8 = findCtor(doc, "W8#", SHAPE_W8);
+      w8 = findCtorKey(doc, "W8#", SHAPE_W8);
     }
-    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", SHAPE_FPTR);
-    Jstg.Constructor bsBoxed = findCtor(doc, "BS", SHAPE_BS_BOXED);
+    CtorHit fptr = findCtorKey(doc, "ForeignPtr", SHAPE_FPTR);
+    CtorHit bsBoxed = findCtorKey(doc, "BS", SHAPE_BS_BOXED);
     boolean unpacked = false;
-    Jstg.Constructor bs = bsBoxed;
+    CtorHit bs = bsBoxed;
     if (bs == null) {
-      bs = findCtor(doc, "BS", SHAPE_BS);
+      bs = findCtorKey(doc, "BS", SHAPE_BS);
       unpacked = bs != null;
     }
     if (w8 == null || bs == null) {
@@ -312,12 +319,9 @@ public final class BytePackIntrinsic {
     if (slots == null) {
       return false;
     }
-    String kW8 = keyOf(doc, w8);
-    String kBs = keyOf(doc, bs);
-    String kFptr = fptr == null ? null : keyOf(doc, fptr);
-    if (kW8 == null || kBs == null || (fptr != null && kFptr == null)) {
-      return false;
-    }
+    String kW8 = w8.key();
+    String kBs = bs.key();
+    String kFptr = fptr == null ? null : fptr.key();
     int ciW8 = cg.cons.computeIfAbsent(kW8, x -> cg.cons.size());
     int ciBs = cg.cons.computeIfAbsent(kBs, x -> cg.cons.size());
     int ciFptr = kFptr == null ? -1 : cg.cons.computeIfAbsent(kFptr, x -> cg.cons.size());
@@ -359,42 +363,55 @@ public final class BytePackIntrinsic {
     return "index".equals(name) || "$windex".equals(name);
   }
 
+  /**
+   * B3-2: module switch dispatch. The previous if-chain re-compared the
+   * module string at every clause on every attempt; the switch compiles to
+   * a single hash dispatch with the same fail-closed miss semantics.
+   */
   private static Kind match(String module, String name) {
-    if ("Data.ByteString".equals(module)) {
-      if ("pack".equals(name)) {
-        return Kind.PACK_SPINE;
-      }
-      if (isIndexName(name)) {
-        return Kind.INDEX;
-      }
+    if (module == null || name == null) {
+      return null;
     }
-    if ("Data.ByteString.Internal".equals(module) && isIndexName(name)) {
-      return Kind.INDEX;
-    }
-    if ("Data.ByteString.Char8".equals(module) && isIndexName(name)) {
-      return Kind.INDEX;
-    }
-    if ("Data.ByteString.Internal.Type".equals(module)) {
-      if ("packBytes".equals(name)) {
-        return Kind.PACK_SPINE;
+    return switch (module) {
+      case "Data.ByteString" -> {
+        if ("pack".equals(name)) {
+          yield Kind.PACK_SPINE;
+        }
+        yield isIndexName(name) ? Kind.INDEX : null;
       }
-      if ("unsafePackLenBytes".equals(name)) {
-        return Kind.PACK_LEN_SPINE;
-      }
-      if (isIndexName(name)) {
-        return Kind.INDEX;
-      }
-    }
-    return null;
+      case "Data.ByteString.Internal", "Data.ByteString.Char8" ->
+          isIndexName(name) ? Kind.INDEX : null;
+      case "Data.ByteString.Internal.Type" -> matchInternalType(name);
+      default -> null;
+    };
+  }
+
+  /**
+   * B3-2: outlined {@code Data.ByteString.Internal.Type} name dispatch. The
+   * nested switch keeps {@link #match} under C2's {@code FreqInlineSize} so
+   * the per-attempt module dispatch inlines; this arm runs only after the
+   * module gate hits, so the extra call is off the miss path. {@code name}
+   * is non-null (checked by the caller).
+   */
+  private static Kind matchInternalType(String name) {
+    return switch (name) {
+      case "packBytes" -> Kind.PACK_SPINE;
+      case "unsafePackLenBytes" -> Kind.PACK_LEN_SPINE;
+      default -> isIndexName(name) ? Kind.INDEX : null;
+    };
   }
 
   private static boolean isLiftedFormal(Binder b) {
     return b.reps().size() == 1 && b.reps().get(0) == Rep.LIFTED;
   }
 
+  /**
+   * B3-2: indexed loop — the enhanced-for allocated an {@code Iterator} on
+   * every recognition attempt for a list of at most three entries.
+   */
   private static boolean allLifted(List<Binder> live) {
-    for (Binder b : live) {
-      if (!isLiftedFormal(b)) {
+    for (int i = 0, n = live.size(); i < n; i++) {
+      if (!isLiftedFormal(live.get(i))) {
         return false;
       }
     }
@@ -482,13 +499,18 @@ public final class BytePackIntrinsic {
         }
       }
       collectAlgScruts(c.scrut(), out);
-      for (Alt alt : c.alts()) {
-        collectAlgScruts(alt.rhs(), out);
+      // B3-2: indexed loops — the enhanced-for pair allocated two
+      // iterators per case node on every index attempt.
+      List<Alt> alts = c.alts();
+      for (int i = 0, n = alts.size(); i < n; i++) {
+        collectAlgScruts(alts.get(i).rhs(), out);
       }
       return;
     }
     if (e instanceof Jstg.LetE l) {
-      for (Jstg.Bind b : l.binds()) {
+      List<Jstg.Bind> binds = l.binds();
+      for (int i = 0, n = binds.size(); i < n; i++) {
+        Jstg.Bind b = binds.get(i);
         if (b.rhs() instanceof Closure c2) {
           collectAlgScruts(c2.body(), out);
         }
@@ -505,33 +527,30 @@ public final class BytePackIntrinsic {
   }
 
   /**
-   * Find a constructor by (name, exact field shapes), preferring a
-   * same-document-unit entry but accepting any unit (the shape gate, not
-   * the unit string, carries the soundness).
+   * B3-2: single-pass constructor-plus-key hit. The previous shape first
+   * scanned {@code constructors().values()} per name/shape and then
+   * re-scanned {@code entrySet()} per resolved
+   * descriptor to recover its table key — two linear passes (plus two
+   * iterators) per constructor, twelve passes per pack attempt. This one
+   * pass returns both the descriptor and its table key with identical
+   * preference order (same-document-unit first, otherwise first match).
    */
-  private static Jstg.Constructor findCtor(Jstg.Doc doc, String name, List<Rep> fields) {
-    Jstg.Constructor any = null;
-    for (Jstg.Constructor c : doc.constructors().values()) {
+  private record CtorHit(Jstg.Constructor ctor, String key) {}
+
+  private static CtorHit findCtorKey(Jstg.Doc doc, String name, List<Rep> fields) {
+    CtorHit any = null;
+    for (var e : doc.constructors().entrySet()) {
+      Jstg.Constructor c = e.getValue();
       if (!name.equals(c.id().name()) || !fields.equals(c.fieldReps())) {
         continue;
       }
       if (doc.unit() != null && doc.unit().equals(c.id().unit())) {
-        return c;
+        return new CtorHit(c, e.getKey());
       }
       if (any == null) {
-        any = c;
+        any = new CtorHit(c, e.getKey());
       }
     }
     return any;
-  }
-
-  /** Constructor-table key for a resolved descriptor (null when unregistered). */
-  private static String keyOf(Jstg.Doc doc, Jstg.Constructor c) {
-    for (var e : doc.constructors().entrySet()) {
-      if (e.getValue() == c) {
-        return e.getKey();
-      }
-    }
-    return null;
   }
 }

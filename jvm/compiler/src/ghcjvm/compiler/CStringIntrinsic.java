@@ -84,11 +84,15 @@ public final class CStringIntrinsic {
   /**
    * B3: live (non-void) result reps without a per-attempt {@code ArrayList}
    * regrow: one pre-sized list plus a single pass.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every call-site attempt.
    */
   private static List<Rep> liveReps(List<Rep> typeReps) {
     List<Rep> live = new ArrayList<>(typeReps == null ? 0 : typeReps.size());
     if (typeReps != null) {
-      for (Rep r : typeReps) {
+      for (int i = 0, n = typeReps.size(); i < n; i++) {
+        Rep r = typeReps.get(i);
         if (!r.isVoid()) {
           live.add(r);
         }
@@ -201,6 +205,18 @@ public final class CStringIntrinsic {
       this.method = method;
     }
 
+    /**
+     * B3-2: name switch dispatch. The previous linear scan over {@code
+     * values()} allocated the values array and ran a string-equals chain
+     * on every call-site attempt; the switch keeps the identical
+     * classification with a single hash dispatch.
+     *
+     * <p>B3-2 follow-up: length-stratified dispatch. The nine names take
+     * only two lengths (7 for the 5-letter suffixes, 10 for the 8-letter
+     * ones), so a length gate plus two small switches keeps this hot
+     * dispatcher under C2's {@code FreqInlineSize} with identical
+     * fail-closed classification.
+     */
     static PredKind match(String unit, String module, String name) {
       boolean unicode =
           "ghc-internal".equals(unit) && "GHC.Internal.Unicode".equals(module);
@@ -210,12 +226,37 @@ public final class CStringIntrinsic {
       if (!unicode && !dataChar) {
         return null;
       }
-      for (PredKind k : values()) {
-        if (k.method.equals(name)) {
-          return k;
-        }
+      if (name == null) {
+        return null;
       }
-      return null;
+      return switch (name.length()) {
+        case 7 -> match5(name);
+        case 10 -> match8(name);
+        default -> null;
+      };
+    }
+
+    /** Predicates spelled {@code is} plus five letters. */
+    private static PredKind match5(String name) {
+      return switch (name) {
+        case "isSpace" -> IS_SPACE;
+        case "isDigit" -> IS_DIGIT;
+        case "isAlpha" -> IS_ALPHA;
+        case "isUpper" -> IS_UPPER;
+        case "isLower" -> IS_LOWER;
+        case "isAscii" -> IS_ASCII;
+        default -> null;
+      };
+    }
+
+    /** Predicates spelled {@code is} plus eight letters. */
+    private static PredKind match8(String name) {
+      return switch (name) {
+        case "isOctDigit" -> IS_OCT_DIGIT;
+        case "isHexDigit" -> IS_HEX_DIGIT;
+        case "isAlphaNum" -> IS_ALPHA_NUM;
+        default -> null;
+      };
     }
   }
 

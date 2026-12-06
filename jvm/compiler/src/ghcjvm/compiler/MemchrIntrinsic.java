@@ -14,7 +14,6 @@ import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
-import java.util.Set;
 
 /**
  * W18-1 owner-relative heap {@code memchr} compiler intrinsic (W29AH: plus a
@@ -79,14 +78,26 @@ final class MemchrIntrinsic {
   private static final List<Rep> RES_ADDR = List.of(Rep.ADDR);
 
   /**
-   * Covered spellings: the pinned JSTG label {@code "memchr"} (verified
+   * B3-2: label switch dispatch. The previous immutable-{@code Set} probes
+   * hashed every foreign label on every attempt (hash, bucket walk, and
+   * string-equals chain); the switch keeps the identical covered set with
+   * a single hash dispatch and zero allocation.
+   *
+   * <p>Covered spellings: the pinned JSTG label {@code "memchr"} (verified
    * against {@code .build/frontend} output for {@code foreign import ccall
    * unsafe "memchr"}), the common {@code c_memchr} wrapper alias, and the
    * {@code bytestring}-shimmed {@code hs_bytestring_memchr} spelling. The
    * arity/rep/lane gates below do the real work; no unit is constrained.
    */
-  private static final Set<String> LABELS =
-      Set.of("memchr", "c_memchr", "hs_bytestring_memchr");
+  static boolean isMemchrLabel(String name) {
+    if (name == null) {
+      return false;
+    }
+    return switch (name) {
+      case "memchr", "c_memchr", "hs_bytestring_memchr" -> true;
+      default -> false;
+    };
+  }
 
   /**
    * W29AH: covered cross-space {@code memcmp} spelling. Only the C-standard
@@ -95,8 +106,13 @@ final class MemchrIntrinsic {
    * own {@code bcmp} and the legacy downcall must keep calling it; likewise
    * a user-defined {@code memcmp} is undefined behavior in C, matching the
    * {@code memchr} precedent above which likewise trusts the label).
+   *
+   * <p>B3-2: single-equals gate — the previous one-element set probe hashed
+   * on every attempt.
    */
-  private static final Set<String> MEMCMP_LABELS = Set.of("memcmp");
+  static boolean isMemcmpLabel(String name) {
+    return "memcmp".equals(name);
+  }
 
   /**
    * W29AH pure shape gate for the cross-space {@code memcmp} intrinsic: a
@@ -110,7 +126,7 @@ final class MemchrIntrinsic {
    * and keeps the legacy foreign path.
    */
   static boolean matchesMemcmp(OpE op) {
-    if (!"foreign".equals(op.op().k()) || !MEMCMP_LABELS.contains(op.op().name())) {
+    if (!"foreign".equals(op.op().k()) || !isMemcmpLabel(op.op().name())) {
       return false;
     }
     if (!"ccall".equals(op.op().conv())
@@ -129,7 +145,7 @@ final class MemchrIntrinsic {
    * the token are checked at emission time from the live method.
    */
   static boolean matches(OpE op) {
-    if (!"foreign".equals(op.op().k()) || !LABELS.contains(op.op().name())) {
+    if (!"foreign".equals(op.op().k()) || !isMemchrLabel(op.op().name())) {
       return false;
     }
     if (!"ccall".equals(op.op().conv())

@@ -72,10 +72,15 @@ public final class TimeoutIntrinsic {
   /**
    * B3: live (non-void) formals without per-attempt stream or regrow garbage:
    * one pre-sized list plus a single pass.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Jstg.Binder> liveFormals(Jstg.Closure cl) {
-    List<Jstg.Binder> live = new ArrayList<>(cl.args().size());
-    for (Jstg.Binder b : cl.args()) {
+    List<Jstg.Binder> args = cl.args();
+    List<Jstg.Binder> live = new ArrayList<>(args.size());
+    for (int i = 0, n = args.size(); i < n; i++) {
+      Jstg.Binder b = args.get(i);
       if (!Codegen.isVoidFormal(b)) {
         live.add(b);
       }
@@ -86,13 +91,17 @@ public final class TimeoutIntrinsic {
   /**
    * B3: live (non-void) result reps without the per-attempt {@code Stream}
    * pipeline the hot dispatcher used to allocate on every miss.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Jstg.Rep> liveReps(List<Jstg.Rep> res) {
     if (res == null) {
       return List.of();
     }
     List<Jstg.Rep> out = new ArrayList<>(res.size());
-    for (Jstg.Rep r : res) {
+    for (int i = 0, n = res.size(); i < n; i++) {
+      Jstg.Rep r = res.get(i);
       if (!r.isVoid()) {
         out.add(r);
       }

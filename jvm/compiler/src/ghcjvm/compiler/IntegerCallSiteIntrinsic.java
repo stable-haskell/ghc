@@ -85,19 +85,36 @@ final class IntegerCallSiteIntrinsic {
     return f != null && UNIT.equals(f.unit()) && MODULE.equals(f.module());
   }
 
-  /** Binary opcode for {@code name}, or -1 (includes the partial family). */
+  /**
+   * Binary opcode for {@code name}, or -1 (includes the partial family).
+   *
+   * <p>B3-2: length-stratified dispatch. Every name shares the {@code
+   * integer} prefix: length 9 is {@code Or} alone, length 10 carries the
+   * eight 3-letter suffixes, and length 11 is {@code Quot} alone. Each
+   * dispatcher stays under C2's {@code FreqInlineSize} and inlines at its
+   * call site, with the same fail-closed classification as the single
+   * flat switch.
+   */
   static int binaryOp(String name) {
     if (name == null) {
       return -1;
     }
+    return switch (name.length()) {
+      case 9 -> "integerOr".equals(name) ? OR : -1;
+      case 10 -> binaryOp3(name);
+      case 11 -> "integerQuot".equals(name) ? QUOT : -1;
+      default -> -1;
+    };
+  }
+
+  /** Binary opcodes spelled {@code integer} plus three letters. */
+  private static int binaryOp3(String name) {
     return switch (name) {
       case "integerAdd" -> ADD;
       case "integerSub" -> SUB;
       case "integerMul" -> MUL;
       case "integerXor" -> XOR;
       case "integerAnd" -> AND;
-      case "integerOr" -> OR;
-      case "integerQuot" -> QUOT;
       case "integerRem" -> REM;
       case "integerDiv" -> DIV;
       case "integerMod" -> MOD;
@@ -172,10 +189,30 @@ final class IntegerCallSiteIntrinsic {
     if (name == null) {
       return false;
     }
+    // B3-2: length-stratified dispatch over the same twelve workers, so
+    // every dispatcher stays under C2's FreqInlineSize and inlines.
+    // Lengths: 9 for Or alone, 10 for the other 3-letter suffixes, 13 for
+    // Negate/Signum, 14 for FromInt, 15 for the #-suffixed constructors.
+    return switch (name.length()) {
+      case 9 -> "integerOr".equals(name);
+      case 10 -> isEagerSuffix3(name);
+      case 13 ->
+          "integerNegate".equals(name) || "integerSignum".equals(name);
+      case 14 -> "integerFromInt".equals(name);
+      case 15 ->
+          "integerFromInt#".equals(name) || "integerFromWord#".equals(name);
+      default -> false;
+    };
+  }
+
+  /**
+   * Eager workers spelled {@code integer} plus three letters (length 10;
+   * {@code Or} is length 9 and handled inline by the caller).
+   */
+  private static boolean isEagerSuffix3(String name) {
     return switch (name) {
-      case "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd",
-          "integerOr", "integerNegate", "integerAbs", "integerSignum",
-          "integerFromInt#", "integerFromInt", "integerFromWord#" -> true;
+      case "integerAdd", "integerSub", "integerMul", "integerXor",
+          "integerAnd", "integerAbs" -> true;
       default -> false;
     };
   }
@@ -185,11 +222,29 @@ final class IntegerCallSiteIntrinsic {
     if (name == null) {
       return -1;
     }
+    // B3-2: length-stratified dispatch over the same twelve workers (see
+    // isEagerWorker); each dispatcher stays under FreqInlineSize.
+    return switch (name.length()) {
+      case 9 -> "integerOr".equals(name) ? 2 : -1;
+      case 10 -> eagerArity3(name);
+      case 13 -> ("integerNegate".equals(name)
+          || "integerSignum".equals(name)) ? 1 : -1;
+      case 14 -> "integerFromInt".equals(name) ? 1 : -1;
+      case 15 -> ("integerFromInt#".equals(name)
+          || "integerFromWord#".equals(name)) ? 1 : -1;
+      default -> -1;
+    };
+  }
+
+  /**
+   * Arities for {@code integer} plus three letters (length 10): binary 2,
+   * Abs 1.
+   */
+  private static int eagerArity3(String name) {
     return switch (name) {
-      case "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd",
-          "integerOr" -> 2;
-      case "integerNegate", "integerAbs", "integerSignum",
-          "integerFromInt#", "integerFromInt", "integerFromWord#" -> 1;
+      case "integerAdd", "integerSub", "integerMul", "integerXor",
+          "integerAnd" -> 2;
+      case "integerAbs" -> 1;
       default -> -1;
     };
   }

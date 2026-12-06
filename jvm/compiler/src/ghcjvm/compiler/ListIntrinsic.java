@@ -138,10 +138,15 @@ public final class ListIntrinsic {
   /**
    * B3: live (non-void) formals without per-attempt stream or regrow garbage:
    * one pre-sized list plus a single pass.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Binder> liveFormals(Closure cl) {
-    List<Binder> live = new ArrayList<>(cl.args().size());
-    for (Binder b : cl.args()) {
+    List<Binder> args = cl.args();
+    List<Binder> live = new ArrayList<>(args.size());
+    for (int i = 0, n = args.size(); i < n; i++) {
+      Binder b = args.get(i);
       if (!Codegen.isVoidFormal(b)) {
         live.add(b);
       }
@@ -152,13 +157,17 @@ public final class ListIntrinsic {
   /**
    * B3: live (non-void) result reps without the per-attempt {@code Stream}
    * pipeline the hot dispatchers used to allocate on every miss.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Rep> liveReps(List<Rep> res) {
     if (res == null) {
       return List.of();
     }
     List<Rep> out = new ArrayList<>(res.size());
-    for (Rep r : res) {
+    for (int i = 0, n = res.size(); i < n; i++) {
+      Rep r = res.get(i);
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -263,8 +272,9 @@ public final class ListIntrinsic {
       if (live.size() != 3 || liveRes.size() != 1) {
         return false;
       }
-      for (Binder b : live) {
-        if (!isLiftedFormal(b)) {
+      // B3-2: indexed loop — three entries, no iterator garbage on the miss path.
+      for (int i = 0; i < 3; i++) {
+        if (!isLiftedFormal(live.get(i))) {
           return false;
         }
       }
@@ -285,8 +295,9 @@ public final class ListIntrinsic {
       if (live.size() != 2 || liveRes.size() != 1) {
         return false;
       }
-      for (Binder b : live) {
-        if (!isLiftedFormal(b)) {
+      // B3-2: indexed loop — two entries, no iterator garbage on the miss path.
+      for (int i = 0; i < 2; i++) {
+        if (!isLiftedFormal(live.get(i))) {
           return false;
         }
       }
@@ -297,8 +308,9 @@ public final class ListIntrinsic {
       if (live.size() != 2 || liveRes.size() != 1) {
         return false;
       }
-      for (Binder b : live) {
-        if (!isLiftedFormal(b)) {
+      // B3-2: indexed loop — two entries, no iterator garbage on the miss path.
+      for (int i = 0; i < 2; i++) {
+        if (!isLiftedFormal(live.get(i))) {
           return false;
         }
       }
@@ -316,8 +328,9 @@ public final class ListIntrinsic {
       if (live.size() != 2 || liveRes.size() != 1) {
         return false;
       }
-      for (Binder b : live) {
-        if (!isLiftedFormal(b)) {
+      // B3-2: indexed loop — two entries, no iterator garbage on the miss path.
+      for (int i = 0; i < 2; i++) {
+        if (!isLiftedFormal(live.get(i))) {
           return false;
         }
       }
@@ -339,13 +352,14 @@ public final class ListIntrinsic {
       if (live.size() != 2 || liveRes.size() != 2) {
         return false;
       }
-      for (Binder b : live) {
-        if (!isLiftedFormal(b)) {
+      // B3-2: indexed loops — two entries each, no iterator garbage on the miss path.
+      for (int i = 0; i < 2; i++) {
+        if (!isLiftedFormal(live.get(i))) {
           return false;
         }
       }
-      for (Rep r : liveRes) {
-        if (r.kind() != Rep.Kind.LIFTED) {
+      for (int i = 0; i < 2; i++) {
+        if (liveRes.get(i).kind() != Rep.Kind.LIFTED) {
           return false;
         }
       }
@@ -703,15 +717,12 @@ public final class ListIntrinsic {
     if (doc.externals() == null) {
       return false;
     }
-    boolean knownReverse = false;
-    for (Jstg.External e : doc.externals().values()) {
-      if ("reverse".equals(e.id().name()) && MODULE_LIST.equals(e.id().module())
-          && e.arity() == 1 && e.id().key().equals(a.fun().key())) {
-        knownReverse = true;
-        break;
-      }
-    }
-    if (!knownReverse) {
+    // B3-2: direct table lookup. The previous linear scan over every
+    // external (plus its iterator) ran on each finish-helper attempt; the
+    // map is already keyed by identity key, so one probe decides.
+    Jstg.External knownReverse = doc.externals().get(a.fun().key());
+    if (knownReverse == null || !"reverse".equals(knownReverse.id().name())
+        || !MODULE_LIST.equals(knownReverse.id().module()) || knownReverse.arity() != 1) {
       return false;
     }
     return a.args().get(0) instanceof Jstg.VarArg v
@@ -778,6 +789,21 @@ public final class ListIntrinsic {
   }
 
   /**
+   * B3-2: allocation-free live-formal membership probe for the (at most two)
+   * live formals. A linear scan replaces the per-attempt {@code HashSet}
+   * (buckets plus boxing) with zero allocation; first-index order is
+   * irrelevant here since the caller only needs membership.
+   */
+  static boolean isLiveKey(List<Binder> live, String key) {
+    for (int i = 0, n = live.size(); i < n; i++) {
+      if (live.get(i).id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Wave 34Q nil-append shortcut: a closed 1..2 {@code LIFTED}-formal closure
    * whose body is exactly {@code xs ++ []} or {@code [] ++ xs}, where the nil
    * side is a constructor (the arity-0 {@code []} external) and the other
@@ -802,19 +828,10 @@ public final class ListIntrinsic {
     if (plus == null || !"++".equals(plus.id().name()) || plus.arity() != 2) {
       return -1;
     }
-    Set<String> nilKeys = new HashSet<>();
-    for (Jstg.External e : doc.externals().values()) {
-      if ("[]".equals(e.id().name()) && e.arity() == 0) {
-        nilKeys.add(e.id().key());
-      }
-    }
-    if (nilKeys.isEmpty()) {
-      return -1;
-    }
-    Set<String> liveKeys = new HashSet<>();
-    for (Binder b : live) {
-      liveKeys.add(b.id().key());
-    }
+    // B3-2: direct per-argument probes. The previous shape built two
+    // hash sets (one scanning every external in the document) on each
+    // attempt; with two arguments, one map probe per side plus an
+    // allocation-free live-formal scan decides identically.
     int nilPos = -1;
     Jstg.Ident otherFormal = null;
     for (int i = 0; i < 2; i++) {
@@ -822,12 +839,13 @@ public final class ListIntrinsic {
       if (!(arg instanceof Jstg.VarArg v)) {
         return -1;
       }
-      if (nilKeys.contains(v.id().key())) {
+      Jstg.External e = doc.externals().get(v.id().key());
+      if (e != null && "[]".equals(e.id().name()) && e.arity() == 0) {
         if (nilPos != -1) {
           return -1;
         }
         nilPos = i;
-      } else if (liveKeys.contains(v.id().key())) {
+      } else if (isLiveKey(live, v.id().key())) {
         if (otherFormal != null) {
           return -1;
         }
@@ -1018,12 +1036,20 @@ public final class ListIntrinsic {
    * Static separator bytes behind an unpack argument: a top-level {@code
    * StringItem} reference or a string literal, 1..8 printable-ASCII bytes
    * (the same bound and alphabet the builder sink unrolls).
+   *
+   * <p>B3-2: allocation-free separator validation. The previous shape copied
+   * every candidate through a per-attempt {@code StringBuilder}; since the
+   * alphabet is a strict subset of ASCII, validating the bytes and decoding
+   * once with {@code US_ASCII} answers the identical string with no copy
+   * garbage (the mapping is 1:1 on this alphabet, so the result is
+   * byte-identical).
    */
-  private static String staticSepBytes(Jstg.Doc doc, Jstg.Arg arg) {
+  static String staticSepBytes(Jstg.Doc doc, Jstg.Arg arg) {
     byte[] bytes = null;
     if (arg instanceof Jstg.VarArg v) {
-      for (Jstg.Item item : doc.bindings()) {
-        if (item instanceof Jstg.StringItem s
+      List<Jstg.Item> bindings = doc.bindings();
+      for (int i = 0, n = bindings.size(); i < n; i++) {
+        if (bindings.get(i) instanceof Jstg.StringItem s
             && s.binder().id().key().equals(v.id().key())) {
           bytes = s.bytes();
           break;
@@ -1036,18 +1062,12 @@ public final class ListIntrinsic {
     if (bytes == null || bytes.length == 0 || bytes.length > 8) {
       return null;
     }
-    StringBuilder sb = new StringBuilder(bytes.length);
-    for (byte x : bytes) {
-      int u = x & 0xFF;
-      if (u == 0x09 || u == 0x0A || u == 0x0D) {
-        sb.append((char) u);
-      } else if (u >= 0x20 && u <= 0x7E) {
-        sb.append((char) u);
-      } else {
+    for (int i = 0; i < bytes.length; i++) {
+      if (!isSepChar(bytes[i] & 0xFF)) {
         return null;
       }
     }
-    return sb.toString();
+    return new String(bytes, java.nio.charset.StandardCharsets.US_ASCII);
   }
 
   /** Separator alphabet shared with {@link #staticSepBytes}. */
@@ -1064,7 +1084,11 @@ public final class ListIntrinsic {
    * application whose arguments are the rebound lineages.
    */
   private static JoinTail matchJoinTail(Jstg.Expr e, String elemKey, String tailKey) {
-    Set<String> scruts = new LinkedHashSet<>();
+    // B3-2: bitmask lineage set. The previous {@code LinkedHashSet}
+    // allocated nodes plus boxed entries per join attempt for a set with
+    // only two possible members; bit 0 tracks the element lineage, bit 1
+    // the tail lineage, with the identical acceptance rule below.
+    int scruts = 0;
     String bound0 = elemKey;
     String bound1 = tailKey;
     Jstg.Expr cur = e;
@@ -1084,10 +1108,10 @@ public final class ListIntrinsic {
       String sk = s.fun().key();
       if (sk.equals(bound0)) {
         bound0 = k.binder().id().key();
-        scruts.add(elemKey);
+        scruts |= 1;
       } else if (sk.equals(bound1)) {
         bound1 = k.binder().id().key();
-        scruts.add(tailKey);
+        scruts |= 2;
       } else {
         return null;
       }
@@ -1098,8 +1122,7 @@ public final class ListIntrinsic {
         || !(g.args().get(1) instanceof Jstg.VarArg v)) {
       return null;
     }
-    if (!scruts.isEmpty()
-        && (scruts.size() != 2 || !scruts.contains(elemKey) || !scruts.contains(tailKey))) {
+    if (scruts != 0 && scruts != 3) {
       return null;
     }
     if (!u.id().key().equals(bound0) || !v.id().key().equals(bound1)) {
@@ -2231,17 +2254,23 @@ public final class ListIntrinsic {
    * Encode the rule table deterministically in the {@code ListOps} section
    * format: {@code v1;[min=<dec>;][nil=<hex>;][<cp>=<hex>;]*}, lowercase 2-digit
    * hex, rules sorted by codepoint ascending, every section trailing-{@code ;}.
+   *
+   * <p>B3-2: exact-capacity spec builder. The format is fixed, so the
+   * capacity below is computed arithmetically before the single allocation
+   * — no buffer regrow (array copy) on the success path. The emitted string
+   * is unchanged.
    */
-  private static String encodeEscapeSpec(int minPassthrough, List<Integer> nilChars,
+  static String encodeEscapeSpec(int minPassthrough, List<Integer> nilChars,
       TreeMap<Integer, int[]> rules) {
-    StringBuilder sb = new StringBuilder("v1;");
+    StringBuilder sb = new StringBuilder(escapeSpecCapacity(minPassthrough, nilChars, rules));
+    sb.append("v1;");
     if (minPassthrough > 0) {
       sb.append("min=").append(minPassthrough).append(';');
     }
     if (!nilChars.isEmpty()) {
       sb.append("nil=");
-      for (int cp : nilChars) {
-        hex2(sb, cp);
+      for (int i = 0, n = nilChars.size(); i < n; i++) {
+        hex2(sb, nilChars.get(i));
       }
       sb.append(';');
     }
@@ -2253,6 +2282,32 @@ public final class ListIntrinsic {
       sb.append(';');
     }
     return sb.toString();
+  }
+
+  /** Exact capacity of {@link #encodeEscapeSpec} output (see its format). */
+  private static int escapeSpecCapacity(int minPassthrough, List<Integer> nilChars,
+      TreeMap<Integer, int[]> rules) {
+    int cap = 3; // "v1;"
+    if (minPassthrough > 0) {
+      cap += 4 + decimalLen(minPassthrough) + 1; // "min=<dec>;"
+    }
+    if (!nilChars.isEmpty()) {
+      cap += 4 + 2 * nilChars.size() + 1; // "nil=<hex>;"
+    }
+    for (Map.Entry<Integer, int[]> e : rules.entrySet()) {
+      cap += decimalLen(e.getKey()) + 1 + 2 * e.getValue().length + 1; // "<cp>=<hex>;"
+    }
+    return cap;
+  }
+
+  /** Decimal digit count of a non-negative int (no allocation). */
+  private static int decimalLen(int v) {
+    int n = 1;
+    while (v >= 10) {
+      n++;
+      v /= 10;
+    }
+    return n;
   }
 
   private static void hex2(StringBuilder sb, int cp) {

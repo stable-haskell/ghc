@@ -52,6 +52,12 @@ public final class MutVarIntrinsic {
           CD_INFO);
 
   private static final String UNIT = "ghc-internal";
+  /**
+   * B3-2: hoisted unit-prefix constant. The gate below used to build {@code
+   * UNIT + "-"} (a {@code StringBuilder} plus a fresh string) on every
+   * recognition attempt; the literal below is the identical value.
+   */
+  static final String UNIT_PREFIX = "ghc-internal-";
   private static final String MODULE = "GHC.Internal.IORef";
   private static final String STREF_MODULE = "GHC.Internal.STRef";
   private static final String TUPLE_MODULE = "GHC.Internal.Tuple";
@@ -68,10 +74,15 @@ public final class MutVarIntrinsic {
   /**
    * B3: live (non-void) formals without per-attempt stream or regrow garbage:
    * one pre-sized list plus a single pass.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Binder> liveFormals(Closure cl) {
-    List<Binder> live = new ArrayList<>(cl.args().size());
-    for (Binder b : cl.args()) {
+    List<Binder> args = cl.args();
+    List<Binder> live = new ArrayList<>(args.size());
+    for (int i = 0, n = args.size(); i < n; i++) {
+      Binder b = args.get(i);
       if (!Codegen.isVoidFormal(b)) {
         live.add(b);
       }
@@ -82,13 +93,17 @@ public final class MutVarIntrinsic {
   /**
    * B3: live (non-void) result reps without the per-attempt {@code Stream}
    * pipeline the hot dispatcher used to allocate on every miss.
+   *
+   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
+   * on every recognition attempt.
    */
   private static List<Rep> liveReps(List<Rep> res) {
     if (res == null) {
       return List.of();
     }
     List<Rep> out = new ArrayList<>(res.size());
-    for (Rep r : res) {
+    for (int i = 0, n = res.size(); i < n; i++) {
+      Rep r = res.get(i);
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -141,7 +156,7 @@ public final class MutVarIntrinsic {
       return false;
     }
     String unit = doc.unit();
-    if (unit == null || (!unit.equals(UNIT) && !unit.startsWith(UNIT + "-"))) {
+    if (unit == null || (!unit.equals(UNIT) && !unit.startsWith(UNIT_PREFIX))) {
       return false;
     }
     if (!MODULE.equals(doc.module())) {
