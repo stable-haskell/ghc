@@ -331,7 +331,19 @@ public final class SourceDriver {
    * co-tuning is on by default at {@code -O1} and {@code -O2}, never
    * at {@code -O0}.
    */
+  // See Note [Pragma-leveled modules opt out of additive frontend tuning].
   static boolean resolveFrontendCotune(Boolean explicit, String opt) {
+    return resolveFrontendCotune(explicit, opt, false);
+  }
+
+  /**
+   * Pragma-aware co-tuning resolution. A module-level explicit
+   * {@code -O} pragma only settles the default: an explicit CLI choice
+   * or environment override still wins.
+   */
+  // See Note [Pragma-leveled modules opt out of additive frontend tuning].
+  static boolean resolveFrontendCotune(
+      Boolean explicit, String opt, boolean pragmaSetsLevel) {
     if (explicit != null) {
       return explicit;
     }
@@ -342,7 +354,213 @@ public final class SourceDriver {
     if ("0".equals(env)) {
       return false;
     }
+    if (pragmaSetsLevel) {
+      return false;
+    }
     return !"-O0".equals(opt);
+  }
+
+  /*
+   * Note [Pragma-leveled modules opt out of additive frontend tuning]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The co-tuning passes ({@link #FRONTEND_COTUNE_FLAGS}, plus the
+   * {@code -O2} unfolding flags in {@code driver.SourceCompile}) are
+   * command-line-explicit {@code -f} flags the oracle run never passes.
+   * GHC gives explicit {@code -f} flags precedence independent of the
+   * {@code -O} level: they stay in force even when a module downgrades
+   * via its own {@code {-# OPTIONS_GHC -O0 #-}} pragma, so the
+   * simplifier runs a hybrid configuration the oracle never uses.
+   * Live testsuite-pixel evidence: oracle-compared simplifier dumps for
+   * pragma-leveled modules record pure level output while the co-tuned
+   * frontend emits extra strictness signatures and specializations for
+   * the same effective level. When any request source carries an
+   * explicit {@code -O} level pragma, the driver therefore withholds
+   * the additive flags for the whole request, restoring exact flag
+   * parity with the oracle (same command line minus the additive set,
+   * same effective per-module levels). Explicit operator intent ({@code
+   * --frontend-cotune}, {@code --no-frontend-cotune}, {@code
+   * GHC_JVM_FRONTEND_COTUNE}) always wins; the pragma only settles the
+   * default. The scan is line-lexical over each request source's head
+   * ({@link #OPT_PRAGMA_SCAN_LIMIT} bytes; pragmas live in the module
+   * header), tracks {@code {- -}} nesting so commented pragmas never
+   * count, and fails open (unreadable files, multi-line pragmas, and
+   * malformed spellings keep today's default; the frontend remains the
+   * loud validator of the actual flags).
+   */
+
+  /** Head bytes scanned per source for an explicit level pragma (see Note [Pragma-leveled modules opt out of additive frontend tuning]). */
+  static final int OPT_PRAGMA_SCAN_LIMIT = 64 * 1024;
+
+  /**
+   * True when any of the given sources carries a single-line {@code
+   * {-# OPTIONS_GHC ... #-}} pragma setting an explicit {@code -O}
+   * level ({@code -O0}, {@code -Onot}, {@code -O}, {@code -O1}, {@code
+   * -O2}, or {@code -O<n>} digits). See Note [Pragma-leveled modules
+   * opt out of additive frontend tuning].
+   */
+  static boolean hasExplicitOptLevelPragma(java.util.List<Path> sources) {
+    if (sources == null) {
+      return false;
+    }
+    for (Path source : sources) {
+      if (source != null && carriesOptLevelPragma(source)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Bounded single-file leg of {@link #hasExplicitOptLevelPragma}. */
+  private static boolean carriesOptLevelPragma(Path source) {
+    byte[] buffer = new byte[OPT_PRAGMA_SCAN_LIMIT];
+    int total = 0;
+    try (java.io.InputStream in = java.nio.file.Files.newInputStream(source)) {
+      int read;
+      while (total < buffer.length
+          && (read = in.read(buffer, total, buffer.length - total)) != -1) {
+        total += read;
+      }
+    } catch (java.io.IOException | SecurityException e) {
+      return false;
+    }
+    String text =
+        new String(buffer, 0, total, java.nio.charset.StandardCharsets.UTF_8);
+    int depth = 0;
+    int start = 0;
+    while (start < text.length()) {
+      int end = text.indexOf('\n', start);
+      if (end < 0) {
+        end = text.length();
+      }
+      String line = text.substring(start, end);
+      if (isOptLevelPragmaLine(line, depth)) {
+        return true;
+      }
+      depth = blockDepthAfter(line, depth);
+      start = end + 1;
+    }
+    return false;
+  }
+
+  /**
+   * True when {@code line} opens an explicit level pragma outside any
+   * {@code {- -}} block comment and outside any {@code --} line
+   * comment. A pragma whose opener sits inside a line comment is
+   * documentation, never a flag.
+   */
+  private static boolean isOptLevelPragmaLine(String line, int depth) {
+    int pragma = line.indexOf("{-#");
+    while (pragma >= 0) {
+      int comment = line.indexOf("--");
+      if (comment >= 0 && comment < pragma) {
+        return false;
+      }
+      // A block opened earlier on this same line also hides the pragma:
+      // only a pragma at nesting zero (incoming depth plus this line's
+      // own prefix) counts.
+      if (depth == 0
+          && blockDepthAfter(line.substring(0, pragma), depth) == depth
+          && isOptionsPragmaAt(line, pragma)) {
+        return true;
+      }
+      pragma = line.indexOf("{-#", pragma + 3);
+    }
+    return false;
+  }
+
+  /** True when {@code {-#} at {@code pragma} opens an {@code OPTIONS_GHC} pragma. */
+  private static boolean isOptionsPragmaAt(String line, int pragma) {
+    int name = pragma + 3;
+    while (name < line.length()
+        && (line.charAt(name) == ' ' || line.charAt(name) == '\t')) {
+      name++;
+    }
+    String keyword = "OPTIONS_GHC";
+    if (!line.startsWith(keyword, name)) {
+      return false;
+    }
+    int after = name + keyword.length();
+    if (after >= line.length()
+        || (line.charAt(after) != ' ' && line.charAt(after) != '\t')) {
+      return false;
+    }
+    int close = line.indexOf("#-}", after);
+    if (close < 0) {
+      return false;
+    }
+    return containsOptLevel(line.substring(after, close));
+  }
+
+  /** True when a whitespace-separated token sets an explicit {@code -O} level. */
+  private static boolean containsOptLevel(String flags) {
+    int token = 0;
+    while (token < flags.length()) {
+      while (token < flags.length()
+          && (flags.charAt(token) == ' ' || flags.charAt(token) == '\t')) {
+        token++;
+      }
+      int end = token;
+      while (end < flags.length()
+          && flags.charAt(end) != ' ' && flags.charAt(end) != '\t') {
+        end++;
+      }
+      if (end > token && isOptLevelToken(flags.substring(token, end))) {
+        return true;
+      }
+      token = end;
+    }
+    return false;
+  }
+
+  /**
+   * Exact level spellings only: {@code -O0}, {@code -Onot}, {@code -O},
+   * {@code -O1}, {@code -O2}, and {@code -O<n>} digits. Anything else
+   * starting with {@code -O} ({@code -Ofoo}, {@code -Optics}, ...) is
+   * not a level and never withholds tuning.
+   */
+  private static boolean isOptLevelToken(String token) {
+    if (token.equals("-O0")
+        || token.equals("-Onot")
+        || token.equals("-O")
+        || token.equals("-O1")
+        || token.equals("-O2")) {
+      return true;
+    }
+    if (token.length() > 2 && token.startsWith("-O")) {
+      for (int k = 2; k < token.length(); k++) {
+        if (!Character.isDigit(token.charAt(k))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Block-comment nesting after one line. {@code {-} not followed by
+   * {@code #} opens (Haskell block comments nest); {@code -}} closes.
+   * Line-lexical like the pragma scan itself: string literals spanning
+   * these shapes are out of scope (see Note [Pragma-leveled modules opt
+   * out of additive frontend tuning]).
+   */
+  private static int blockDepthAfter(String line, int depth) {
+    int k = 0;
+    while (k < line.length()) {
+      if (line.startsWith("{-", k)
+          && (k + 2 >= line.length() || line.charAt(k + 2) != '#')) {
+        depth++;
+        k += 2;
+      } else if (line.startsWith("-}", k)) {
+        if (depth > 0) {
+          depth--;
+        }
+        k += 2;
+      } else {
+        k++;
+      }
+    }
+    return depth;
   }
 
   /**
@@ -937,7 +1155,14 @@ public final class SourceDriver {
     if (compileOnly && prune) {
       return usageError("-c cannot be combined with --prune-metadata");
     }
-    boolean frontendCotune = resolveFrontendCotune(frontendCotuneOpt, opt);
+    // Pragma-leveled modules settle the tuning default (see Note
+    // [Pragma-leveled modules opt out of additive frontend tuning]):
+    // every resolved request root is scanned, so an explicit level
+    // pragma in any of them withholds the additive flags. Operator
+    // intent (--frontend-cotune/--no-frontend-cotune, env) still wins
+    // inside resolveFrontendCotune; scan failures fail open.
+    boolean frontendCotune = resolveFrontendCotune(
+        frontendCotuneOpt, opt, hasExplicitOptLevelPragma(resolvedSources));
     Request request;
     try {
       request = new Request(source, cwd, out, opt,
