@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `944480bc3` - master - Generated 2026-12-06 19:59 UTC.
+HEAD `66b098f64` - master - Generated 2026-12-06 20:05 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 214 commits / 24h; 37 worktrees tracked
+- Fleet: 222 commits / 24h; 37 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 214 commits; 7d: 1059; 14d: 2254; 28d: 3096; 56d: 6622; Since 2026-08-20: 9,239 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 222 commits; 7d: 1067; 14d: 2262; 28d: 3104; 56d: 6630; Since 2026-08-20: 9,247 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,14 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `66b098f64` 2026-12-07 04:49 [PIXEL] fix(pixel-w173): decline multi-dataToTagLarge scrutinee bodies in the REF case lane
+- `8c219fdf0` 2026-12-07 04:47 [CAS/IR] feat(declscc): lower as-patterns (x@p) through the DeclSCC frontend
+- `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
+- `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
+- `aac289e9d` 2026-12-07 04:41 [GEN] feat(unified-w173-native-cli-b10): accept -O3 (clamped to -O2) in the native CLI
+- `ce816d4e8` 2026-12-07 04:43 [GEN] feat(unified-w173-driver-b13): checked executable/archive assembly of multi-target bundles
+- `374257c92` 2026-12-07 04:45 [PIXEL] feat(pixel-w173): admit Core optimizer toggles; document refused -package/-W groups
+- `7bb0fe5f7` 2026-12-07 04:59 [RTS] chore(reports): sync generated dashboard artifacts
 - `944480bc3` 2026-12-07 04:11 [MULTIBACKEND] feat(mb-w172): lower fabsDouble#/fabsFloat# in WasmGC backend
 - `149156ba5` 2026-12-07 04:06 [GEN] feat(unified-w172-native-cli-b9): accept warning groups, -Wwarn and more pinned warning names in the native CLI
 - `facc33cc3` 2026-12-07 04:08 [GEN] feat(unified-w172-driver-b12): multi-target bundle builds with cross-leg consistency and interface-delta propagation
@@ -157,14 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `a2843ebe1` 2026-12-07 03:22 [CONSOLIDATION] fix(unified-w167-ghcd-fold): force jsonl-scale String zero-copy so the 3.5x bound holds under multi-lane load
 - `90103dca1` 2026-12-07 03:21 [RTS] chore(reports): refresh dashboards after w168-01/05 harvests
 - `178491357` 2026-12-07 03:17 [GEN] feat(unified-w167-driver-b8): assemble linked packages into checked exe receipts with batch and structured diagnostics
-- `1524bcd50` 2026-12-07 03:17 [PIXEL] fix(pixel-w168): ThreadIdStatus resumed fixtures declare max_locals 15 for lstore 13
-- `fe368cb73` 2026-12-07 03:13 [PERF] chore(reports): refresh dashboards after Wave 165/166/167 harvests
-- `6085dabe8` 2026-12-07 03:01 [CONSOLIDATION] feat(unified-w167-native-cli-iface): serve iface probes and forward -B/--frontend through the shared unified-driver fold
-- `43e356268` 2026-12-07 03:03 [RTS] fix(rts-w167-fast-throwto): drop DONE-arm inbox drain so fast matches default on D-014t
-- `9451b3913` 2026-12-07 02:58 [CONSOLIDATION] fix(rca-w167): retarget FoldCaseStringArmCheck wrapper-inline leg at used-formal wrapper
-- `2284a1556` 2026-12-07 02:55 [PIXEL] fix(pixel-w166-jstg-scale): linear scope/table resolution in ScopeValidate/TableValidate
-- `84296ce9c` 2026-12-07 03:04 [GEN] fix(compiler-admission-w166): restore A8T-2 Spec anchor in primop arm
-- `ea9f80a47` 2026-12-07 02:58 [MULTIBACKEND] feat(mb-w166): lower atomic IntArray fetch family and atomic write on LLVM
 
 ## Dependency Graph
 
@@ -247,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 14:47 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 14:53 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.63x median actual/est over 266 samples (MAE 24.1m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.3h (80th-pct ratio 1.10x).
+Estimate calibration: 0.63x median actual/est over 267 samples (MAE 24.1m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~73.9h (80th-pct ratio 1.09x).
 
-- testsuite-pixel/pixel:temurin-jar: -118h59m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -118h29m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -118h29m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -118h29m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -108h29m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -108h59m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -118h29m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -118h29m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -119h05m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -118h35m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -118h35m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -118h35m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -108h35m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -109h05m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -118h35m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -118h35m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -112h59m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -112h59m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -125h59m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -113h05m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -113h05m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -126h05m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -125h59m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -126h05m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -118h29m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -108h29m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -108h29m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -118h35m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -108h35m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -108h35m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,14 @@ Estimate calibration: 0.63x median actual/est over 266 samples (MAE 24.1m); cali
 
 ## Recent master Landings
 
+- `66b098f64` 2026-12-07 04:49 [PIXEL] fix(pixel-w173): decline multi-dataToTagLarge scrutinee bodies in the REF case lane
+- `8c219fdf0` 2026-12-07 04:47 [CAS/IR] feat(declscc): lower as-patterns (x@p) through the DeclSCC frontend
+- `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
+- `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
+- `aac289e9d` 2026-12-07 04:41 [GEN] feat(unified-w173-native-cli-b10): accept -O3 (clamped to -O2) in the native CLI
+- `ce816d4e8` 2026-12-07 04:43 [GEN] feat(unified-w173-driver-b13): checked executable/archive assembly of multi-target bundles
+- `374257c92` 2026-12-07 04:45 [PIXEL] feat(pixel-w173): admit Core optimizer toggles; document refused -package/-W groups
+- `7bb0fe5f7` 2026-12-07 04:59 [RTS] chore(reports): sync generated dashboard artifacts
 - `944480bc3` 2026-12-07 04:11 [MULTIBACKEND] feat(mb-w172): lower fabsDouble#/fabsFloat# in WasmGC backend
 - `149156ba5` 2026-12-07 04:06 [GEN] feat(unified-w172-native-cli-b9): accept warning groups, -Wwarn and more pinned warning names in the native CLI
 - `facc33cc3` 2026-12-07 04:08 [GEN] feat(unified-w172-driver-b12): multi-target bundle builds with cross-leg consistency and interface-delta propagation
@@ -324,14 +332,6 @@ Estimate calibration: 0.63x median actual/est over 266 samples (MAE 24.1m); cali
 - `a2843ebe1` 2026-12-07 03:22 [CONSOLIDATION] fix(unified-w167-ghcd-fold): force jsonl-scale String zero-copy so the 3.5x bound holds under multi-lane load
 - `90103dca1` 2026-12-07 03:21 [RTS] chore(reports): refresh dashboards after w168-01/05 harvests
 - `178491357` 2026-12-07 03:17 [GEN] feat(unified-w167-driver-b8): assemble linked packages into checked exe receipts with batch and structured diagnostics
-- `1524bcd50` 2026-12-07 03:17 [PIXEL] fix(pixel-w168): ThreadIdStatus resumed fixtures declare max_locals 15 for lstore 13
-- `fe368cb73` 2026-12-07 03:13 [PERF] chore(reports): refresh dashboards after Wave 165/166/167 harvests
-- `6085dabe8` 2026-12-07 03:01 [CONSOLIDATION] feat(unified-w167-native-cli-iface): serve iface probes and forward -B/--frontend through the shared unified-driver fold
-- `43e356268` 2026-12-07 03:03 [RTS] fix(rts-w167-fast-throwto): drop DONE-arm inbox drain so fast matches default on D-014t
-- `9451b3913` 2026-12-07 02:58 [CONSOLIDATION] fix(rca-w167): retarget FoldCaseStringArmCheck wrapper-inline leg at used-formal wrapper
-- `2284a1556` 2026-12-07 02:55 [PIXEL] fix(pixel-w166-jstg-scale): linear scope/table resolution in ScopeValidate/TableValidate
-- `84296ce9c` 2026-12-07 03:04 [GEN] fix(compiler-admission-w166): restore A8T-2 Spec anchor in primop arm
-- `ea9f80a47` 2026-12-07 02:58 [MULTIBACKEND] feat(mb-w166): lower atomic IntArray fetch family and atomic write on LLVM
 
 ## Remote Hosts
 
