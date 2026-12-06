@@ -19,6 +19,13 @@
 -- per target leg (JVM/CLR/WasmGC/LLVM) with capability and
 -- diagnostic handling, and 'compileMstgPlan' wires a planned compile
 -- job to it; still no spawn and no file reads.
+-- Phase B6 bridges that leg stage to checked emission receipts:
+-- 'executeDriverPlan' re-validates the capability edge and verifies
+-- the unit to a deterministic 'DriverEmission', 'verifyMstgOrder'
+-- checks multi-module dependency ordering, and
+-- 'executeDriverPlanOrdered' wires both; still no spawn and no file
+-- reads.
+-- See Note [Unified driver checked emission].
 -- See Note [Unified driver in-process execution].
 -- See Note [Unified driver MSTG leg verification].
 module InTreeMstgPipeline
@@ -38,6 +45,12 @@ module InTreeMstgPipeline
   , compileMstgPlan
   , renderLegArtifact
   , mstgLegSelfCheck
+  , DriverEmission (..)
+  , executeDriverPlan
+  , renderDriverEmission
+  , verifyMstgOrder
+  , executeDriverPlanOrdered
+  , driverEmitSelfCheck
   ) where
 
 import Data.Either (isLeft, isRight)
@@ -59,6 +72,7 @@ import UnifiedBackend
   , emissionCapabilityOf
   , selectBackend
   , supportsCapability
+  , validateBackendSelection
   )
 import UnifiedCli
   ( CompilerJob (..)
@@ -430,3 +444,156 @@ mstgLegSelfCheck =
   where
     sampleTwo :: [MstgInput]
     sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+
+-- Note [Unified driver checked emission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B6 bridges the Phase-B5 leg stage to checked emission
+-- receipts inside 'native-hs/driver/' without touching
+-- 'native-hs/ghcd/', 'native-hs/codegen/' or 'native-hs/native-cli/'.
+-- 'executeDriverPlan' re-validates a planned compile job through
+-- 'validateBackendSelection' (so a hand-built job carrying @-fno-code@
+-- beside an explicitly selected leg refuses with the canonical
+-- capability diagnostic even where the plan fold already refuses the
+-- same argv), verifies the @.mstg@ unit through 'verifyMstgForLeg'
+-- with its canonical diagnostics, and answers the deterministic
+-- 'DriverEmission' (the verified 'LegArtifact' plus its
+-- 'renderLegArtifact' receipt line); serve plans refuse with the same
+-- text 'compileMstgPlan' carries. 'verifyMstgOrder' checks
+-- multi-module dependency ordering in-process: dependency edges name
+-- known modules only, no module imports itself, and the input roster
+-- lists every dependency before its dependent, answering the ordered
+-- roster or a fail-closed diagnostic naming the offender.
+-- 'executeDriverPlanOrdered' wires both stages: emission first, then
+-- the order check. The folds are pure and total, perform no process
+-- delegation, and read no files.
+
+-- | Checked in-process emission for one planned compilation: the
+-- verified leg artifact plus its deterministic receipt line.
+-- See Note [Unified driver checked emission].
+data DriverEmission = DriverEmission
+  { deArtifact :: !LegArtifact
+  , deReceipt :: !String
+  } deriving (Eq, Show)
+
+-- | Render one deterministic emission receipt line: the
+-- 'renderLegArtifact' line of the verified artifact. Total.
+-- See Note [Unified driver checked emission].
+renderDriverEmission :: DriverEmission -> String
+renderDriverEmission = deReceipt
+
+-- | Bridge one execution plan to its checked emission receipt: a
+-- planned compile job re-validates its capability edge and verifies
+-- its @.mstg@ unit through its own leg; a serve plan refuses (no
+-- compilation to emit). Total: every plan and every input shape
+-- answers; no spawn and no file reads.
+-- See Note [Unified driver checked emission].
+executeDriverPlan :: UnifiedDriverPlan -> [MstgInput] -> Either String DriverEmission
+executeDriverPlan plan inputs = case plan of
+  PlanServeDaemon mode ->
+    Left ("mstg: plan serves " ++ renderServeMode mode ++ " in-process; no compilation to verify")
+  PlanCompileJob job -> case validateBackendSelection (cjBackend job) (cjArgv job) of
+    Left refusal -> Left refusal
+    Right _resolved -> case verifyMstgForLeg (cjBackend job) inputs of
+      Left err -> Left err
+      Right artifact -> Right (DriverEmission artifact (renderLegArtifact artifact))
+
+-- | Position of one module name in a roster: its index, or the roster
+-- length when absent (callers establish membership first, so a hit is
+-- exact). Total.
+-- See Note [Unified driver checked emission].
+indexOfRoster :: String -> [String] -> Int
+indexOfRoster wanted = go 0
+  where
+    go :: Int -> [String] -> Int
+    go found [] = found
+    go found (entry : rest)
+      | wanted == entry = found
+      | otherwise = go (found + 1) rest
+
+-- | Verify multi-module dependency ordering in-process: duplicate
+-- modules refuse with the canonical leg diagnostic, edges for unknown
+-- modules refuse, imports of unknown modules or of the importing
+-- module itself refuse, and a module ordered before its own
+-- dependency refuses; otherwise the input roster answers in order.
+-- Total: every roster and every edge shape answers; no spawn and no
+-- file reads.
+-- See Note [Unified driver checked emission].
+verifyMstgOrder :: [MstgInput] -> [(String, [String])] -> Either String [String]
+verifyMstgOrder inputs deps = case findDuplicate (map miModule inputs) of
+  Just modName -> Left ("mstg: duplicate module " ++ modName)
+  Nothing -> checkEdges deps
+  where
+    roster :: [String]
+    roster = map miModule inputs
+    checkEdges :: [(String, [String])] -> Either String [String]
+    checkEdges [] = Right roster
+    checkEdges ((modName, imports) : rest)
+      | modName `notElem` roster = Left ("mstg: dependency edge for unknown module " ++ modName)
+      | otherwise = case checkImports modName imports of
+          Left err -> Left err
+          Right _ok -> checkEdges rest
+    checkImports :: String -> [String] -> Either String ()
+    checkImports _ [] = Right ()
+    checkImports modName (dep : depsLeft)
+      | dep == modName = Left ("mstg: module " ++ modName ++ " imports itself")
+      | dep `notElem` roster = Left ("mstg: module " ++ modName ++ " imports unknown module " ++ dep)
+      | indexOfRoster dep roster < indexOfRoster modName roster = checkImports modName depsLeft
+      | otherwise = Left ("mstg: module " ++ modName ++ " precedes its dependency " ++ dep)
+
+-- | Bridge one execution plan to its checked, correctly ordered
+-- emission receipt: the emission stage first, then the dependency
+-- order check over the same unit. Total.
+-- See Note [Unified driver checked emission].
+executeDriverPlanOrdered :: UnifiedDriverPlan -> [MstgInput] -> [(String, [String])] -> Either String DriverEmission
+executeDriverPlanOrdered plan inputs deps = case executeDriverPlan plan inputs of
+  Left err -> Left err
+  Right emission -> case verifyMstgOrder inputs deps of
+    Left err -> Left err
+    Right _roster -> Right emission
+
+-- | Driver-owned offline self-check for the checked emission stage:
+-- emission receipts per leg, the capability refusal edge on
+-- hand-built jobs, agreement with the leg stage, serve-plan refusal,
+-- malformed-input refusal, and dependency ordering coverage. Every
+-- row is pure and total; no surface starts, no process spawns, no
+-- file reads.
+-- See Note [Unified driver checked emission].
+driverEmitSelfCheck :: [SelfCheckItem]
+driverEmitSelfCheck =
+  [ SelfCheckItem "emit-jvm-sample" (executeDriverPlan jvmJob sampleTwo == Right (DriverEmission jvmArtifact (renderLegArtifact jvmArtifact)))
+  , SelfCheckItem "emit-clr-sample" (executeDriverPlan clrJob sampleTwo == Right (DriverEmission clrArtifact (renderLegArtifact clrArtifact)))
+  , SelfCheckItem "emit-matches-leg-artifact" (fmap deArtifact (executeDriverPlan jvmJob sampleTwo) == compileMstgPlan jvmJob sampleTwo)
+  , SelfCheckItem "emit-receipt-renders" (fmap renderDriverEmission (executeDriverPlan jvmJob sampleTwo) == Right "leg: -fjvm [jvm-bytecode] modules=2 decls=3 bytes=14 (JVM bytecode in .jar)")
+  , SelfCheckItem "emit-serve-refuses" (isLeft (executeDriverPlan (PlanServeDaemon DaemonLsp) sampleTwo))
+  , SelfCheckItem "emit-nocode-capability-refuses" (executeDriverPlan nocodeJob sampleTwo == Left nocodeRefusal)
+  , SelfCheckItem "emit-malformed-refuses" (executeDriverPlan jvmJob [] == Left "mstg: no input modules")
+  , SelfCheckItem "order-admits-sorted" (verifyMstgOrder sampleThree [("Main", ["LibB"]), ("LibB", ["LibA"])] == Right ["LibA", "LibB", "Main"])
+  , SelfCheckItem "order-refuses-reversed" (verifyMstgOrder sampleReversed [("Main", ["LibA"])] == Left "mstg: module Main precedes its dependency LibA")
+  , SelfCheckItem "order-refuses-unknown" (verifyMstgOrder sampleTwo [("Main", ["LibZ"])] == Left "mstg: module Main imports unknown module LibZ")
+  , SelfCheckItem "order-refuses-self" (verifyMstgOrder sampleTwo [("Main", ["Main"])] == Left "mstg: module Main imports itself")
+  , SelfCheckItem "ordered-emit-admits" (isRight (executeDriverPlanOrdered jvmThreeJob sampleThree [("Main", ["LibB"]), ("LibB", ["LibA"])]))
+  , SelfCheckItem "ordered-emit-refuses-order" (isLeft (executeDriverPlanOrdered jvmThreeJob sampleThree [("LibA", ["Main"])]))
+  , SelfCheckItem "ordered-emit-refuses-emission" (executeDriverPlanOrdered jvmJob [] [] == Left "mstg: no input modules")
+  ]
+  where
+    sampleTwo :: [MstgInput]
+    sampleTwo = [MstgInput "LibA" ["f", "g"], MstgInput "Main" ["main"]]
+    sampleThree :: [MstgInput]
+    sampleThree =
+      [MstgInput "LibA" ["f"], MstgInput "LibB" ["g", "h"], MstgInput "Main" ["main"]]
+    sampleReversed :: [MstgInput]
+    sampleReversed = [MstgInput "Main" ["main"], MstgInput "LibA" ["f"]]
+    jvmJob :: UnifiedDriverPlan
+    jvmJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs"])
+    jvmArtifact :: LegArtifact
+    jvmArtifact = LegArtifact BackendJvm ["LibA", "Main"] 3 "JVM bytecode in .jar" "jvm-bytecode" 14
+    clrJob :: UnifiedDriverPlan
+    clrJob = PlanCompileJob (CompilerJob BackendClr ["-fclr", "Foo.hs"])
+    clrArtifact :: LegArtifact
+    clrArtifact = LegArtifact BackendClr ["LibA", "Main"] 3 "CLR assembly (.dll)" "clr-assembly" 14
+    nocodeJob :: UnifiedDriverPlan
+    nocodeJob = PlanCompileJob (CompilerJob BackendJvm ["-fno-code", "-fjvm", "Foo.hs"])
+    nocodeRefusal :: String
+    nocodeRefusal = "conflicting options: -fno-code requests no code generation, but -fjvm selects the jvm emission leg; drop either flag"
+    jvmThreeJob :: UnifiedDriverPlan
+    jvmThreeJob = PlanCompileJob (CompilerJob BackendJvm ["--make", "Foo.hs", "Bar.hs"])
