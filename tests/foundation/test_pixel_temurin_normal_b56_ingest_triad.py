@@ -1,31 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the b56 temurin normal ingest.
+"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the temurin-jar normal ingest.
 
-Slot 5 (testsuite-pixel) ingests the finished ``darwin-4``
-``jvm-temurin --way normal (-O0)`` 10,796-test matrix
-(``matrix:a285ee726:jvm-temurin:normal``: 6,843 PASS, 556 FAIL,
-457 FAIL:COMPILE, 132 FAIL:COMPILE_TIMEOUT, 2,016 BLOCKED, 695 SKIPPED,
-79 EXPECTED_BROKEN, 18 UNEXPECTED_PASS) into
-``docs/reports/testsuite-pixel-normal.json``.  The fetched ``/tmp`` matrix
-was stamped at the live catalog ``79bf0d49`` (no reconcile needed:
-staged and live SHAs match), then merged verbatim as the store's 14th
-run with exactly one honest re-recording: the runner's
-``commit: UNBOUND:matrix`` (synced jars built from ``a285ee726`` on
-``/private/tmp/jvm-ghc-bench``) becomes ``commit: a285ee726`` in the
-run, its ``run_id``, and its ``summary_text``.  Runner-taxonomy
-``FAIL:RUNTIME`` (307) / ``FAIL:OUTPUT_MISMATCH`` (29) bucket to coarse
-``FAIL`` on ingest -- the matrix only splits out ``FAIL:COMPILE`` /
-``FAIL:COMPILE_TIMEOUT`` (chart-only), matching every prior row.
+The canonical ``runtests:temurin-jar:normal:9b964fb1c`` 7,323-outcome
+row (2,435 PASS, 4,730 FAIL, 153 UNEXPECTED_PASS, 5 EXPECTED_BROKEN)
+merged into ``docs/reports/testsuite-pixel-normal.json`` under the
+live catalog ``d0d616d8`` (10,820 tests).  The retired pre-canonical
+``matrix:a285ee726:jvm-temurin:normal`` row it succeeds used the legacy
+``jvm-temurin`` target label and the fine-grained ``FAIL:COMPILE`` /
+``FAIL:COMPILE_TIMEOUT`` / ``BLOCKED`` / ``SKIPPED`` sub-buckets; the
+canonical upstream runner buckets everything coarsely to ``FAIL`` /
+``PASS`` / ``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS`` (See Note
+[Canonical variant keys]).
 
 The positive (+) leg pins the live hash match, the verbatim merge,
-merge idempotency, and a three-row ``jvm-temurin/normal`` facet render.
+merge idempotency, and the two-row ``temurin-jar/normal`` facet render.
 The negative (-) leg pins fail-closed refusal on verdict-oracle
 tampering, deleted referenced IDs, cross-revision merges, and corrupt
-statuses.  The regression leg pins the exact ``jvm-temurin:normal``
+statuses.  The regression leg pins the exact ``temurin-jar:normal``
 signature: run ID, target/way/commit, outcome size, full distribution,
 runner summary cross-check, and chronological merge position.
 """
+
+# Note [Canonical variant keys]
+# The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+# run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+# docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+# JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+# the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+# keys with the coarse upstream verdict vocabulary (``FAIL`` / ``PASS`` /
+# ``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS``; no ``BLOCKED`` / ``SKIPPED`` /
+# ``FAIL:COMPILE`` / ``FAIL:COMPILE_TIMEOUT`` sub-buckets).  Pins below
+# name those canonical rows exactly.
 
 import hashlib
 import importlib.util
@@ -40,25 +46,17 @@ SCRIPTS = REPO / "scripts"
 STORE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
-# Staged catalog revision and the live catalog revision are identical
-# for this slot: the darwin-4 temurin normal matrix needed no reconciliation.
-LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
-TEMURIN_B56_RUN_ID = "matrix:a285ee726:jvm-temurin:normal"
+# Live catalog revision (See Note [Canonical variant keys]).
+LIVE_SHA = "d0d616d814ba7dfecef6d15d56845f621eea9b019e4bff58a01c93e52026a72a"
+TEMURIN_RUN_ID = "runtests:temurin-jar:normal:9b964fb1c"
 
-# Exact outcome totals of the ingested darwin-4 temurin normal run
-# (after the established FAIL:* bucketing: only FAIL:COMPILE and
-# FAIL:COMPILE_TIMEOUT stay split out; 307 FAIL:RUNTIME + 29
-# FAIL:OUTPUT_MISMATCH bucket to coarse FAIL, so 220 + 307 + 29 = 556):
+# Exact outcome totals of the canonical temurin-jar normal row:
 # any verdict tampering changes these counts and fails the suite.
-EXPECTED_TEMURIN_B56_DIST = {
-    "BLOCKED": 2016,
-    "EXPECTED_BROKEN": 79,
-    "FAIL": 556,
-    "FAIL:COMPILE": 457,
-    "FAIL:COMPILE_TIMEOUT": 132,
-    "PASS": 6843,
-    "SKIPPED": 695,
-    "UNEXPECTED_PASS": 18,
+EXPECTED_TEMURIN_DIST = {
+    "EXPECTED_BROKEN": 5,
+    "FAIL": 4730,
+    "PASS": 2435,
+    "UNEXPECTED_PASS": 153,
 }
 
 
@@ -108,15 +106,15 @@ def _store_for(old_sha):
         "schema": 1,
         "catalog_sha256": old_sha,
         "runs": [
-            {"run_id": "matrix:c0:jvm-temurin:normal", "commit": "c0",
-             "timestamp": "2026-01-01T00:00:00Z", "target": "jvm-temurin",
+            {"run_id": "matrix:c0:temurin-jar:normal", "commit": "c0",
+             "timestamp": "2026-01-01T00:00:00Z", "target": "temurin-jar",
              "way": "normal",
              "outcomes": {"s:a": "PASS", "s:b": "EXPECTED_BROKEN"}},
         ],
     }
 
 
-def _shard_for(commit="c9", target="jvm-temurin", way="normal"):
+def _shard_for(commit="c9", target="temurin-jar", way="normal"):
     """Synthetic single-test matrix-run shard (catalog-scoped IDs only)."""
     return {
         "commit": commit,
@@ -162,31 +160,34 @@ class TemurinB56IngestPositiveTest(unittest.TestCase):
             store = json.loads(first.decode("utf-8"))
             self.assertEqual(len(store["runs"]), 1)
             self.assertEqual(store["runs"][0]["run_id"],
-                             "matrix:c9:jvm-temurin:normal")
+                             "matrix:c9:temurin-jar:normal")
 
-    def test_temurin_normal_facet_renders_three_rows(self):
+    def test_temurin_normal_facet_renders_two_rows(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         store = json.loads(STORE.read_text(encoding="utf-8"))
-        fruns = tpm.facet_runs(store["runs"], "jvm-temurin", "normal")
-        self.assertEqual([r["run_id"] for r in fruns],
-                         ["matrix:eb61c3980:jvm-temurin:normal",
-                          "matrix:18550f0b55:jvm-temurin:normal",
-                          TEMURIN_B56_RUN_ID])
+        fruns = tpm.facet_runs(store["runs"], "temurin-jar", "normal")
+        self.assertEqual(
+            [r["run_id"] for r in fruns],
+            ["runtests:temurin-jar:normal:7d09fba6d", TEMURIN_RUN_ID])
         blob = tpm.render_facet_png(catalog, fruns)
         _w, h, _rows = tpm.decode_png_rgb(blob)
-        self.assertEqual((len(catalog["tests"]), h), (10796, 3))
+        self.assertEqual((len(catalog["tests"]), h), (10820, 2))
         counts = tpm.scoreboard(tpm.facet_matrix(catalog, [fruns[-1]]))
-        self.assertEqual(counts["PASS"], 6843)
-        self.assertEqual(counts["SKIPPED"], 695)
-        self.assertEqual(counts["NOT_RUN"], 0)
+        self.assertEqual(counts["PASS"], 2435)
+        self.assertEqual(counts["FAIL"], 4730)
+        self.assertEqual(counts["EXPECTED_BROKEN"], 5)
+        self.assertEqual(counts["UNEXPECTED_PASS"], 153)
+        self.assertEqual(counts["BLOCKED"], 0)
+        self.assertEqual(counts["SKIPPED"], 1016)
+        self.assertEqual(counts["NOT_RUN"], 2481)
 
-    def test_real_temurin_b56_ids_all_survive_in_live_catalog(self):
+    def test_real_temurin_ids_all_survive_in_live_catalog(self):
         store = json.loads(STORE.read_text(encoding="utf-8"))
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         by_id = {t["id"] for t in catalog["tests"]}
-        b56 = next(r for r in store["runs"]
-                   if r["run_id"] == TEMURIN_B56_RUN_ID)
-        missing = sorted(tid for tid in b56["outcomes"]
+        temurin = next(r for r in store["runs"]
+                       if r["run_id"] == TEMURIN_RUN_ID)
+        missing = sorted(tid for tid in temurin["outcomes"]
                          if tid not in by_id)
         self.assertEqual(missing, [])
 
@@ -226,15 +227,15 @@ class TemurinB56IngestNegativeTest(unittest.TestCase):
 
     def test_corrupt_temurin_facet_status_fails_closed(self):
         catalog = _catalog([{"id": "s:a", "r": "compile"}])
-        runs = [{"run_id": "matrix:c0:jvm-temurin:normal", "commit": "c0",
-                 "timestamp": "2026-01-01T00:00:00Z", "target": "jvm-temurin",
+        runs = [{"run_id": "matrix:c0:temurin-jar:normal", "commit": "c0",
+                 "timestamp": "2026-01-01T00:00:00Z", "target": "temurin-jar",
                  "way": "normal", "outcomes": {"s:a": "BOGUS_STATUS"}}]
         with self.assertRaises(ValueError):
             tpm.facet_matrix(catalog, runs)
 
 
 class TemurinB56IngestRegressionTest(unittest.TestCase):
-    """Regression leg: the exact ingested ``jvm-temurin:normal`` signature."""
+    """Regression leg: the exact ingested ``temurin-jar:normal`` signature."""
 
     @classmethod
     def setUpClass(cls):
@@ -245,47 +246,47 @@ class TemurinB56IngestRegressionTest(unittest.TestCase):
         live_sha = _sha_bytes(CATALOG.read_bytes())
         self.assertEqual(live_sha, LIVE_SHA)
 
-    def test_temurin_b56_run_identity_exact(self):
+    def test_temurin_run_identity_exact(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        self.assertIn(TEMURIN_B56_RUN_ID, by_id)
-        run = by_id[TEMURIN_B56_RUN_ID]
-        self.assertEqual(run["target"], "jvm-temurin")
+        self.assertIn(TEMURIN_RUN_ID, by_id)
+        run = by_id[TEMURIN_RUN_ID]
+        self.assertEqual(run["target"], "temurin-jar")
         self.assertEqual(run["way"], "normal")
-        self.assertEqual(run["commit"], "a285ee726")
-        self.assertEqual(run["timestamp"], "2026-11-28T11:20:51Z")
-        self.assertEqual(len(run["outcomes"]), 10796)
+        self.assertEqual(run["commit"], "9b964fb1c")
+        self.assertEqual(run["timestamp"], "2026-12-03T17:52:10Z")
+        self.assertEqual(len(run["outcomes"]), 7323)
 
-    def test_temurin_b56_distribution_exact(self):
+    def test_temurin_distribution_exact(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[TEMURIN_B56_RUN_ID]
+        run = by_id[TEMURIN_RUN_ID]
         self.assertEqual(dict(Counter(run["outcomes"].values())),
-                         EXPECTED_TEMURIN_B56_DIST)
+                         EXPECTED_TEMURIN_DIST)
 
-    def test_temurin_b56_runner_summary_agrees_with_outcomes(self):
+    def test_temurin_runner_summary_agrees_with_outcomes(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[TEMURIN_B56_RUN_ID]
+        run = by_id[TEMURIN_RUN_ID]
         summary = run.get("summary_text", "")
-        self.assertIn("6843 passed", summary)
-        self.assertIn("commit: a285ee726", summary)
-        self.assertNotIn("UNBOUND", summary)
-        self.assertIn("(457 compile failures, 132 timeouts)", summary)
-        self.assertIn("2016 blocked, 695 skipped", summary)
-        # The runner's "1145 unexpected failures" must equal the exact
-        # runtime/compile/timeout split recorded in the outcomes
-        # (307 FAIL:RUNTIME + 29 FAIL:OUTPUT_MISMATCH bucket to FAIL).
+        self.assertIn("2435 expected passes", summary)
+        self.assertIn("153 unexpected passes", summary)
+        self.assertIn("5 fragile tests", summary)
+        # The upstream summary splits failures into framework failures
+        # plus unexpected failures; their sum must equal the exact
+        # coarse FAIL count recorded in the outcomes.
         dist = Counter(run["outcomes"].values())
-        self.assertEqual(dist["FAIL:COMPILE"], 457)
-        self.assertEqual(dist["FAIL:COMPILE_TIMEOUT"], 132)
-        self.assertEqual(dist["FAIL"], 556)
-        self.assertIn("1145 unexpected failures", summary)
-        self.assertEqual(556 + 457 + 132, 1145)
-        self.assertGreater(run.get("elapsed_s", 0), 0)
+        self.assertIn("17 caused framework failures", summary)
+        self.assertIn("4713 unexpected failures", summary)
+        self.assertEqual(dist["FAIL"], 4730)
+        self.assertEqual(17 + 4713, 4730)
 
-    def test_temurin_b56_run_sorts_last_chronologically(self):
-        # The ingest merge sorts by (timestamp, commit, run_id); the
-        # darwin-4 temurin normal b56 matrix is the newest evidence.
-        self.assertEqual(self.store["runs"][-1]["run_id"],
-                         TEMURIN_B56_RUN_ID)
+    def test_temurin_run_chronological_position_exact(self):
+        # The store merge sorts by (timestamp, commit, run_id); the
+        # canonical temurin-jar normal row keeps its exact sorted slot.
+        # (See Note [Canonical variant keys].)
+        keys = [(r.get("timestamp", ""), r.get("commit", ""),
+                 r["run_id"]) for r in self.store["runs"]]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(self.store["runs"][37]["run_id"], TEMURIN_RUN_ID)
+        self.assertEqual(len(self.store["runs"]), 53)
 
 
 if __name__ == "__main__":

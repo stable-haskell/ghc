@@ -2,15 +2,29 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 triad for the pixel cross-facet differential matrix.
 
-Regression: the real ``testsuite-pixel-normal`` store compares
-``jvm-temurin/normal`` vs ``jvm-temurin/O2`` deterministically (pure -O2
-optimization/lowering regressions) and the analyzer/viewer/markdown
-projections agree byte-for-byte.  Positive (+): synthetic
-normal/O2/graal stores exercise PASS->FAIL/FAIL:COMPILE regressions,
-FAIL*->PASS fixes, VM/JIT divergences, identical facets, spec
-normalization, and the viewer drilldown panel.  Negative (-): unknown
-facets, malformed specs, and corrupt run stores fail closed on every
-entry point (library, ``--check`` CLI, and ``render-html``).
+Regression: the real ``testsuite-pixel-normal`` store compares the
+latest canonical rows deterministically -- ``temurin-jar/normal`` vs
+``temurin-jar/opt`` (optimization-level signal) and vs
+``graal-jar/normal`` (the canonical auto-default VM/JIT divergence
+pair from ``testsuite_pixel_matrix.CANONICAL_CROSS_SPECS``) -- and the
+analyzer/viewer/markdown projections agree byte-for-byte.  The retired
+pre-canonical ``jvm-temurin/normal=jvm-temurin/O2`` pair is gone with
+the ``matrix:*`` rows and the ``O2`` way (canonical jars use the
+``opt`` way; See Note [Canonical variant keys]).  Positive (+):
+synthetic normal/O2/graal stores (canonical target names) exercise
+PASS->FAIL/FAIL:COMPILE regressions, FAIL*->PASS fixes, VM/JIT
+divergences, identical facets, spec normalization, and the viewer
+drilldown panel.  Negative (-): unknown facets, malformed specs, and
+corrupt run stores fail closed on every entry point (library,
+``--check`` CLI, and ``render-html``).
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys.  Pins below name those canonical rows exactly.
 """
 
 import importlib.util
@@ -25,8 +39,16 @@ SCRIPTS = REPO / "scripts"
 STORE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
-O2_SPEC = "jvm-temurin/normal=jvm-temurin/O2"
-GRAAL_SPEC = "jvm-temurin/normal=jvm-graal/normal"
+# Live pairs (See Note [Canonical variant keys]): the latest
+# ``temurin-jar`` normal/opt rows (different commits; the pins below
+# record the exact live answer) and the canonical auto-default jar
+# VM/JIT divergence pair.
+OPT_SPEC = "temurin-jar/normal=temurin-jar/opt"
+GRAAL_SPEC = "temurin-jar/normal=graal-jar/normal"
+# Synthetic-fixture pair exercising the O2-pattern mechanism with
+# canonical target names (the synthetic store below carries an
+# explicit ``temurin-jar/O2`` facet the live store no longer has).
+SYNTH_O2_SPEC = "temurin-jar/normal=temurin-jar/O2"
 
 
 def _load(name):
@@ -62,17 +84,17 @@ def _synthetic(tmp):
     stock = {t["id"]: "PASS" for t in catalog["tests"]}
     runs = {"schema": 1, "runs": [
         run("stock:oracle:normal", "stock", "2026-01-01T00:00:00Z",
-            "stock-ghc-oracle", "normal", dict(stock)),
+            "stock", "normal", dict(stock)),
         run("m:c1:temurin:normal", "c1", "2026-01-02T00:00:00Z",
-            "jvm-temurin", "normal",
+            "temurin-jar", "normal",
             {"s:t0": "PASS", "s:t1": "PASS", "s:t2": "PASS",
              "s:t3": "FAIL", "s:t4": "PASS", "s:t5": "SKIPPED"}),
         run("m:c1:temurin:O2", "c1", "2026-01-02T00:00:00Z",
-            "jvm-temurin", "O2",
+            "temurin-jar", "O2",
             {"s:t0": "FAIL", "s:t1": "FAIL:COMPILE", "s:t2": "PASS",
              "s:t3": "PASS", "s:t4": "PASS", "s:t5": "SKIPPED"}),
         run("m:c1:graal:normal", "c1", "2026-01-02T00:00:00Z",
-            "jvm-graal", "normal",
+            "graal-jar", "normal",
             {"s:t0": "PASS", "s:t1": "FAIL", "s:t2": "PASS",
              "s:t3": "FAIL", "s:t4": "FAIL", "s:t5": "SKIPPED"}),
     ]}
@@ -84,59 +106,94 @@ def _synthetic(tmp):
 
 
 class RealStoreRegressionTest(unittest.TestCase):
-    """Regression leg: the real store's O2 differential matrix is pinned."""
+    """Regression leg: the real store's canonical matrices are pinned."""
 
     @classmethod
     def setUpClass(cls):
         cls.report = apc.analyze(str(STORE), str(CATALOG),
-                                 compare_facets=(O2_SPEC,))
+                                 compare_facets=(OPT_SPEC, GRAAL_SPEC))
 
-    def test_compare_spec_recorded_in_meta(self):
-        self.assertEqual(self.report["meta"]["compare_facets"], [O2_SPEC])
+    def test_compare_specs_recorded_in_meta(self):
+        self.assertEqual(self.report["meta"]["compare_facets"],
+                         [OPT_SPEC, GRAAL_SPEC])
 
-    def test_o2_regression_counts_pinned(self):
-        (cross,) = self.report["cross_facets"]
-        self.assertEqual(cross["spec"], O2_SPEC)
+    def test_opt_regression_counts_pinned(self):
+        (cross, _graal) = self.report["cross_facets"]
+        self.assertEqual(cross["spec"], OPT_SPEC)
         self.assertEqual(cross["label"],
-                         "jvm-temurin/normal vs jvm-temurin/O2")
-        self.assertEqual(cross["counts"]["compared"], 10796)
-        # darwin-4 temurin normal b56 (a285ee726) is the newest normal
-        # row vs the darwin-3 true -O2 cutover (7b48a7069a): 2,459
-        # divergences (1,078 PASS->FAIL*, 103 FAIL*->PASS).
-        self.assertEqual(cross["counts"]["diverged"], 2459)
-        self.assertEqual(cross["counts"]["pass_to_fail"], 1078)
-        self.assertEqual(cross["counts"]["fail_to_pass"], 103)
+                         "temurin-jar/normal vs temurin-jar/opt")
+        self.assertEqual(cross["counts"]["compared"], 7819)
+        # Latest temurin-jar normal (9b964fb1c, 2,435 PASS) vs latest
+        # temurin-jar opt (8aec8382272a, 5,833 PASS): 3,890 divergences
+        # (7 PASS->FAIL, 3,383 FAIL->PASS -- dominated by the newer opt
+        # row's health jump, pinned exactly as the live answer).
+        self.assertEqual(cross["counts"]["diverged"], 3890)
+        self.assertEqual(cross["counts"]["pass_to_fail"], 7)
+        self.assertEqual(cross["counts"]["fail_to_pass"], 3383)
         self.assertEqual(cross["counts"]["identical"],
-                         10796 - 2459)
+                         7819 - 3890)
         self.assertEqual(cross["base"]["run_id"],
-                         "matrix:a285ee726:jvm-temurin:normal")
+                         "runtests:temurin-jar:normal:9b964fb1c")
         self.assertEqual(cross["other"]["run_id"],
-                         "matrix:7b48a7069a:jvm-temurin:O2")
+                         "runtests:temurin-jar:opt:8aec8382272a")
 
-    def test_known_o2_regressions_listed(self):
-        (cross,) = self.report["cross_facets"]
-        self.assertIn("printer:T18052a", cross["pass_to_fail"])
-        self.assertEqual(cross["pass_to_fail"],
-                         sorted(cross["pass_to_fail"]))
+    def test_known_opt_regressions_listed(self):
+        (cross, _graal) = self.report["cross_facets"]
+        self.assertEqual(
+            cross["pass_to_fail"],
+            ["codeGen/should_run:cgrun006",
+             "codeGen/should_run:cgrun016",
+             "lib/base:First-Monoid-sconcat",
+             "lib/integer:gcdInteger",
+             "linear/should_compile:LinearListComprehension",
+             "typecheck/should_compile:T816",
+             "typecheck/should_compile:tc216"])
+        self.assertEqual(cross["fail_to_pass"][:2],
+                         ["ado:T11607", "ado:T13242a"])
         self.assertEqual(cross["diverged"], sorted(cross["diverged"]))
+
+    def test_graal_divergence_counts_pinned(self):
+        # The canonical auto-default pair (See Note [Canonical variant
+        # keys]): zero PASS->FAIL, 3,346 FAIL->PASS on the newer row.
+        (_opt, cross) = self.report["cross_facets"]
+        self.assertEqual(cross["spec"], GRAAL_SPEC)
+        self.assertEqual(cross["label"],
+                         "temurin-jar/normal vs graal-jar/normal")
+        self.assertEqual(cross["counts"]["compared"], 7820)
+        self.assertEqual(cross["counts"]["diverged"], 3847)
+        self.assertEqual(cross["counts"]["pass_to_fail"], 0)
+        self.assertEqual(cross["pass_to_fail"], [])
+        self.assertEqual(cross["counts"]["fail_to_pass"], 3346)
+        self.assertEqual(cross["counts"]["identical"],
+                         7820 - 3847)
+        self.assertEqual(cross["base"]["run_id"],
+                         "runtests:temurin-jar:normal:9b964fb1c")
+        self.assertEqual(cross["other"]["run_id"],
+                         "runtests:graal-jar:normal:8aec8382272a")
 
     def test_analysis_is_deterministic(self):
         again = apc.analyze(str(STORE), str(CATALOG),
-                            compare_facets=(O2_SPEC,))
+                            compare_facets=(OPT_SPEC, GRAAL_SPEC))
         self.assertEqual(json.dumps(self.report, sort_keys=True),
                          json.dumps(again, sort_keys=True))
 
     def test_markdown_and_summary_agree(self):
         text = apc.render_markdown(self.report)
-        self.assertIn("## Cross-facet: jvm-temurin/normal vs jvm-temurin/O2",
+        self.assertIn("## Cross-facet: temurin-jar/normal vs temurin-jar/opt",
                       text)
-        self.assertIn("annotations/should_fail:annfail04", text)
+        self.assertIn("## Cross-facet: temurin-jar/normal vs graal-jar/normal",
+                      text)
+        self.assertIn("codeGen/should_run:cgrun006", text)
         summary = apc.summarize(self.report)
-        (row,) = summary["cross_facets"]
-        self.assertEqual(row["spec"], O2_SPEC)
-        self.assertEqual(row["diverged"], 2459)
-        self.assertEqual(row["pass_to_fail"], 1078)
-        self.assertEqual(row["fail_to_pass"], 103)
+        (opt_row, graal_row) = summary["cross_facets"]
+        self.assertEqual(opt_row["spec"], OPT_SPEC)
+        self.assertEqual(opt_row["diverged"], 3890)
+        self.assertEqual(opt_row["pass_to_fail"], 7)
+        self.assertEqual(opt_row["fail_to_pass"], 3383)
+        self.assertEqual(graal_row["spec"], GRAAL_SPEC)
+        self.assertEqual(graal_row["diverged"], 3847)
+        self.assertEqual(graal_row["pass_to_fail"], 0)
+        self.assertEqual(graal_row["fail_to_pass"], 3346)
 
 
 class SyntheticPositiveTest(unittest.TestCase):
@@ -147,7 +204,7 @@ class SyntheticPositiveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             spath, cpath = _synthetic(Path(tmp))
             report = apc.analyze(str(spath), str(cpath),
-                                 compare_facets=(O2_SPEC,))
+                                 compare_facets=(SYNTH_O2_SPEC,))
             (cross,) = report["cross_facets"]
             # Pure -O2 lowering regressions: PASS(normal) -> FAIL*(O2).
             self.assertEqual(cross["pass_to_fail"], ["s:t0", "s:t1"])
@@ -177,11 +234,11 @@ class SyntheticPositiveTest(unittest.TestCase):
             spath, cpath = _synthetic(Path(tmp))
             report = apc.analyze(
                 str(spath), str(cpath),
-                compare_facets=("  " + GRAAL_SPEC + " ", O2_SPEC))
+                compare_facets=("  " + GRAAL_SPEC + " ", SYNTH_O2_SPEC))
             self.assertEqual([c["spec"] for c in report["cross_facets"]],
-                             [GRAAL_SPEC, O2_SPEC])
+                             [GRAAL_SPEC, SYNTH_O2_SPEC])
             self.assertEqual(report["meta"]["compare_facets"],
-                             [GRAAL_SPEC, O2_SPEC])
+                             [GRAAL_SPEC, SYNTH_O2_SPEC])
 
     def test_identical_facets_agree_everywhere(self):
         import tempfile
@@ -189,7 +246,7 @@ class SyntheticPositiveTest(unittest.TestCase):
             spath, cpath = _synthetic(Path(tmp))
             report = apc.analyze(
                 str(spath), str(cpath),
-                compare_facets=("jvm-temurin/normal=jvm-temurin/normal",))
+                compare_facets=("temurin-jar/normal=temurin-jar/normal",))
             (cross,) = report["cross_facets"]
             self.assertEqual(cross["counts"]["diverged"], 0)
             self.assertEqual(cross["diverged"], [])
@@ -206,14 +263,14 @@ class SyntheticPositiveTest(unittest.TestCase):
                 self.assertEqual(
                     apc.main(["--store", str(spath),
                               "--catalog", str(cpath),
-                              "--compare-facets", O2_SPEC,
+                              "--compare-facets", SYNTH_O2_SPEC,
                               "--compare-facets", GRAAL_SPEC,
                               "--check"]), 0)
             out = buf.getvalue()
-            self.assertIn("compare jvm-temurin/normal vs jvm-temurin/O2",
+            self.assertIn("compare temurin-jar/normal vs temurin-jar/O2",
                           out)
             self.assertIn("pass_to_fail=2", out)
-            self.assertIn("compare jvm-temurin/normal vs jvm-graal/normal",
+            self.assertIn("compare temurin-jar/normal vs graal-jar/normal",
                           out)
 
     def test_auto_specs_split_present_and_skipped(self):
@@ -222,12 +279,12 @@ class SyntheticPositiveTest(unittest.TestCase):
             spath, _ = _synthetic(Path(tmp))
             runs = json.loads(Path(spath).read_text(encoding="utf-8"))
             present, skipped = tpm.auto_cross_specs(runs)
-            self.assertEqual(present, [O2_SPEC, GRAAL_SPEC])
+            self.assertEqual(present, [GRAAL_SPEC])
             self.assertEqual(skipped, [])
             runs["runs"] = [r for r in runs["runs"]
-                            if r["target"] != "jvm-graal"]
+                            if r["target"] != "graal-jar"]
             present, skipped = tpm.auto_cross_specs(runs)
-            self.assertEqual(present, [O2_SPEC])
+            self.assertEqual(present, [])
             self.assertEqual(skipped, [GRAAL_SPEC])
 
     def test_viewer_panel_lists_regressions(self):
@@ -238,16 +295,20 @@ class SyntheticPositiveTest(unittest.TestCase):
             catalog = json.loads(cpath.read_text(encoding="utf-8"))
             runs = json.loads(spath.read_text(encoding="utf-8"))
             report = apc.analyze(str(spath), str(cpath),
-                                 compare_facets=(O2_SPEC,))
+                                 compare_facets=(SYNTH_O2_SPEC,))
             html = tpm.render_html(catalog, runs,
-                                   cluster_report=report)
+                                   cluster_report=report,
+                                   cross_facets=report.get("cross_facets",
+                                                           []))
             self.assertEqual(html.count('id="crossFacetPanel"'), 1)
             self.assertIn("Cross-Facet Differential Matrix", html)
-            self.assertIn("jvm-temurin/normal vs jvm-temurin/O2", html)
+            self.assertIn("temurin-jar/normal vs temurin-jar/O2", html)
             self.assertIn("s:t0", html)
             # Deterministic: re-rendering the same inputs is byte-identical.
             again = tpm.render_html(catalog, runs,
-                                    cluster_report=report)
+                                    cluster_report=report,
+                                    cross_facets=report.get("cross_facets",
+                                                            []))
             self.assertEqual(html, again)
 
     def test_viewer_unavailable_panel_without_comparison(self):
@@ -277,10 +338,10 @@ class NegativeFailClosedTest(unittest.TestCase):
             spath, cpath = _synthetic(Path(tmp))
             with self.assertRaises(apc.StoreError):
                 apc.analyze(str(spath), str(cpath),
-                            compare_facets=("jvm-temurin/normal=jvm-graal/normal2",))
+                            compare_facets=("temurin-jar/normal=graal-jar/normal2",))
             with self.assertRaises(apc.StoreError):
                 apc.analyze(str(spath), str(cpath),
-                            compare_facets=("nope/normal=jvm-temurin/O2",))
+                            compare_facets=("nope/normal=temurin-jar/O2",))
             buf = io.StringIO()
             with redirect_stdout(buf):
                 self.assertEqual(
@@ -288,7 +349,7 @@ class NegativeFailClosedTest(unittest.TestCase):
                               "--catalog", str(cpath),
                               "--compare-facets", GRAAL_SPEC,
                               "--compare-facets",
-                              "jvm-temurin/normal=nope/normal",
+                              "temurin-jar/normal=nope/normal",
                               "--check"]), 2)
 
     def test_malformed_specs_refused_without_writing(self):
@@ -314,13 +375,13 @@ class NegativeFailClosedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bad = self._write(tmp, "bad.json", "{not json")
             with self.assertRaises(apc.StoreError):
-                apc.analyze(bad, None, compare_facets=(O2_SPEC,))
+                apc.analyze(bad, None, compare_facets=(SYNTH_O2_SPEC,))
             spath, _ = _synthetic(Path(tmp))
             doc = json.loads(Path(spath).read_text(encoding="utf-8"))
             doc["runs"][1]["outcomes"]["s:t0"] = "BOGUS_STATUS"
             bogus = self._write(tmp, "bogus.json", json.dumps(doc))
             with self.assertRaises(apc.StoreError):
-                apc.analyze(bogus, None, compare_facets=(O2_SPEC,))
+                apc.analyze(bogus, None, compare_facets=(SYNTH_O2_SPEC,))
 
     def test_render_html_explicit_unknown_facet_fails_closed(self):
         import tempfile
@@ -333,7 +394,7 @@ class NegativeFailClosedTest(unittest.TestCase):
                     "catalog": str(cpath), "runs": str(spath),
                     "out": str(out), "title": "t",
                     "compare_facets": [GRAAL_SPEC,
-                                       "jvm-temurin/normal=nope/normal"],
+                                       "temurin-jar/normal=nope/normal"],
                 })())
             self.assertFalse(out.exists())
 
@@ -346,18 +407,19 @@ class NegativeFailClosedTest(unittest.TestCase):
             # Drop the stock baseline: clusters are unavailable but the
             # cross-facet matrix needs no baseline.
             doc["runs"] = [r for r in doc["runs"]
-                           if r["target"] != "stock-ghc-oracle"]
+                           if r["target"] != "stock"]
             nostock = t / "nostock.json"
             nostock.write_text(json.dumps(doc), encoding="utf-8")
             out = t / "out.html"
             tpm.cmd_render_html(type("Args", (), {
                 "catalog": str(cpath), "runs": str(nostock),
                 "out": str(out), "title": "t",
+                "compare_facets": [SYNTH_O2_SPEC],
             })())
             html = out.read_text(encoding="utf-8")
-            self.assertIn("missing stock-ghc-oracle baseline", html)
+            self.assertIn("missing stock baseline", html)
             self.assertIn("Cross-Facet Differential Matrix", html)
-            self.assertIn("jvm-temurin/normal vs jvm-temurin/O2", html)
+            self.assertIn("temurin-jar/normal vs temurin-jar/O2", html)
             self.assertIn("s:t0", html)
 
 

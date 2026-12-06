@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 ``+`` / ``-`` / regression triad for the P1/Wave-1 Backpack
-pixel clusters ``ts-cluster-normal-backpack-blocked`` (79 stock-PASS
-``backpack`` tests ``BLOCKED``) and ``ts-cluster-normal-backpack-fail-compile``
-(56 stock-PASS ``backpack`` tests ``FAIL:COMPILE``) on ``jvm-temurin/normal``.
+pixel cluster ``ts-cluster-normal-backpack-fail`` (135 stock-PASS
+``backpack`` tests ``FAIL``) on ``temurin-jar/normal``
+(``runtests:temurin-jar:normal:9b964fb1c`` vs
+``runtests:stock-stable-ghc:normal:9dfeef2bf``; See Note [Canonical
+variant keys]).  The retired pre-canonical split (79 ``BLOCKED`` + 56
+``FAIL:COMPILE`` on ``matrix:a285ee726:jvm-temurin:normal``) was a
+taxonomy artifact of the old matrix runner; the canonical upstream
+runner buckets every Backpack lane refusal coarsely to ``FAIL``.
 
 Defect (stock-runtests entry path; the matrix entry path was already honest
 per the ``test_p3_backpack_*`` triads): the product driver
@@ -39,6 +44,16 @@ store (labeled as such); the indefinite-unit / signature / instantiation /
 missing-implementation shapes are exercised live through both drivers with
 a synthetic ``.bkp`` recipe of the upstream shape (nothing is claimed from
 sources not read).
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys with the coarse upstream verdict vocabulary (``FAIL`` / ``PASS`` /
+``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS``).  Pins below name those
+canonical rows exactly.
 """
 
 import json
@@ -62,8 +77,8 @@ PIXEL = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 DRIVER = SCRIPTS / "jvm_unknown_java25_ghc.py"
 
-JVM_RUN = "matrix:a285ee726:jvm-temurin:normal"
-STOCK_RUN = "runtests:stock-ghc-9.14.1:normal"
+JVM_RUN = "runtests:temurin-jar:normal:9b964fb1c"
+STOCK_RUN = "runtests:stock-stable-ghc:normal:9dfeef2bf"
 
 # Work-order representatives (pixel store, stock-PASS on both sides).
 BLOCKED_REPS = [
@@ -124,20 +139,23 @@ class BackpackClusterAnatomyTest(unittest.TestCase):
 
     def test_pixel_cluster_counts_and_representatives(self):
         stock, jvm = _pixel_outcomes()
-        blocked = [k for k, v in stock.items()
-                   if "backpack" in k and v == "PASS"
-                   and jvm.get(k) == "BLOCKED"]
-        fail_compile = [k for k, v in stock.items()
-                        if "backpack" in k and v == "PASS"
-                        and jvm.get(k) == "FAIL:COMPILE"]
-        self.assertEqual(len(blocked), 79)
-        self.assertEqual(len(fail_compile), 56)
+        # Canonical taxonomy (See Note [Canonical variant keys]): the
+        # retired BLOCKED / FAIL:COMPILE split is gone; every stock-PASS
+        # backpack row reads FAIL on the canonical JVM row.
+        failed = [k for k, v in stock.items()
+                  if "backpack" in k and v == "PASS"
+                  and jvm.get(k) == "FAIL"]
+        self.assertEqual(len(failed), 135)
+        self.assertEqual(
+            [k for k, v in stock.items()
+             if "backpack" in k and v == "PASS"
+             and jvm.get(k) not in (None, "FAIL")], [])
         for rep in BLOCKED_REPS:
             self.assertEqual(stock.get(rep), "PASS")
-            self.assertEqual(jvm.get(rep), "BLOCKED")
+            self.assertEqual(jvm.get(rep), "FAIL")
         for rep in FAIL_COMPILE_REPS:
             self.assertEqual(stock.get(rep), "PASS")
-            self.assertEqual(jvm.get(rep), "FAIL:COMPILE")
+            self.assertEqual(jvm.get(rep), "FAIL")
 
     def test_real_backpack_lanes_in_catalog(self):
         tests = {t["id"]: t for t in _catalog_backpack()}

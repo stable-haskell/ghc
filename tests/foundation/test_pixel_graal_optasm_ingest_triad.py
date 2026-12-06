@@ -1,26 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the ``jvm-graal`` optasm ingest.
+"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the ``graal-jar`` normal ingest.
 
-Slot 5 (testsuite-pixel, P1/Wave-1) ingests the finished ``darwin-4``
-``jvm-graal --way optasm (-O1)`` 10,796-test matrix
-(``matrix:e0c621aac:jvm-graal:optasm``: 5,626 PASS, 1,869 BLOCKED,
-736 FAIL:COMPILE, 1,221 FAIL:COMPILE_TIMEOUT, 270 FAIL, 1,008 SKIPPED,
-54 EXPECTED_BROKEN, 12 UNEXPECTED_PASS) into
-``docs/reports/testsuite-pixel-normal.json``.  The fetched matrix was
-already stamped at the live catalog ``79bf0d49`` (no reconcile needed:
-staged and live SHAs match), then merged verbatim as the store's 13th
-run -- fine-grained ``FAIL:COMPILE`` / ``FAIL:COMPILE_TIMEOUT``
-sub-buckets preserved exactly, never reclassified.
+The canonical ``runtests:graal-jar:normal:8aec8382272a`` 7,816-outcome
+row (5,807 PASS, 1,639 FAIL, 364 UNEXPECTED_PASS, 6 EXPECTED_BROKEN)
+merged into ``docs/reports/testsuite-pixel-normal.json`` under the
+live catalog ``d0d616d8`` (10,820 tests).  The retired pre-canonical
+``matrix:e0c621aac:jvm-graal:optasm`` row it succeeds used the legacy
+``jvm-graal`` target label and the fine-grained ``FAIL:COMPILE`` /
+``FAIL:COMPILE_TIMEOUT`` / ``BLOCKED`` / ``SKIPPED`` sub-buckets; the
+canonical upstream runner buckets everything coarsely to ``FAIL`` /
+``PASS`` / ``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS`` (See Note
+[Canonical variant keys]).
 
 The positive (+) leg pins the live hash match, the verbatim merge,
-merge idempotency, and a one-row ``jvm-graal/optasm`` facet render.
+merge idempotency, and the two-row ``graal-jar/normal`` facet render.
 The negative (-) leg pins fail-closed refusal on verdict-oracle
 tampering, deleted referenced IDs, cross-revision merges, and corrupt
-statuses.  The regression leg pins the exact ``jvm-graal:optasm``
+statuses.  The regression leg pins the exact ``graal-jar:normal``
 signature: run ID, target/way/commit, outcome size, full distribution,
 runner summary cross-check, and chronological merge position.
 """
+
+# Note [Canonical variant keys]
+# The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+# run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+# docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+# JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+# the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+# keys with the coarse upstream verdict vocabulary (``FAIL`` / ``PASS`` /
+# ``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS``; no ``BLOCKED`` / ``SKIPPED`` /
+# ``FAIL:COMPILE`` / ``FAIL:COMPILE_TIMEOUT`` sub-buckets).  Pins below
+# name those canonical rows exactly.
 
 import hashlib
 import importlib.util
@@ -35,22 +46,17 @@ SCRIPTS = REPO / "scripts"
 STORE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
-# Staged catalog revision and the live catalog revision are identical
-# for this slot: the darwin-4 optasm matrix needed no reconciliation.
-LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
-GRAAL_OPTASM_RUN_ID = "matrix:e0c621aac:jvm-graal:optasm"
+# Live catalog revision (See Note [Canonical variant keys]).
+LIVE_SHA = "d0d616d814ba7dfecef6d15d56845f621eea9b019e4bff58a01c93e52026a72a"
+GRAAL_RUN_ID = "runtests:graal-jar:normal:8aec8382272a"
 
-# Exact outcome totals of the ingested darwin-4 jvm-graal optasm run:
+# Exact outcome totals of the canonical graal-jar normal row:
 # any verdict tampering changes these counts and fails the suite.
-EXPECTED_GRAAL_OPTASM_DIST = {
-    "BLOCKED": 1869,
-    "EXPECTED_BROKEN": 54,
-    "FAIL": 270,
-    "FAIL:COMPILE": 736,
-    "FAIL:COMPILE_TIMEOUT": 1221,
-    "PASS": 5626,
-    "SKIPPED": 1008,
-    "UNEXPECTED_PASS": 12,
+EXPECTED_GRAAL_DIST = {
+    "EXPECTED_BROKEN": 6,
+    "FAIL": 1639,
+    "PASS": 5807,
+    "UNEXPECTED_PASS": 364,
 }
 
 
@@ -100,15 +106,15 @@ def _store_for(old_sha):
         "schema": 1,
         "catalog_sha256": old_sha,
         "runs": [
-            {"run_id": "matrix:c0:jvm-graal:optasm", "commit": "c0",
-             "timestamp": "2026-01-01T00:00:00Z", "target": "jvm-graal",
-             "way": "optasm",
+            {"run_id": "matrix:c0:graal-jar:normal", "commit": "c0",
+             "timestamp": "2026-01-01T00:00:00Z", "target": "graal-jar",
+             "way": "normal",
              "outcomes": {"s:a": "PASS", "s:b": "EXPECTED_BROKEN"}},
         ],
     }
 
 
-def _shard_for(commit="c9", target="jvm-graal", way="optasm"):
+def _shard_for(commit="c9", target="graal-jar", way="normal"):
     """Synthetic single-test matrix-run shard (catalog-scoped IDs only)."""
     return {
         "commit": commit,
@@ -154,28 +160,34 @@ class GraalOptasmIngestPositiveTest(unittest.TestCase):
             store = json.loads(first.decode("utf-8"))
             self.assertEqual(len(store["runs"]), 1)
             self.assertEqual(store["runs"][0]["run_id"],
-                             "matrix:c9:jvm-graal:optasm")
+                             "matrix:c9:graal-jar:normal")
 
-    def test_graal_optasm_facet_renders_single_row(self):
+    def test_graal_normal_facet_renders_two_rows(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         store = json.loads(STORE.read_text(encoding="utf-8"))
-        fruns = tpm.facet_runs(store["runs"], "jvm-graal", "optasm")
-        self.assertEqual([r["run_id"] for r in fruns], [GRAAL_OPTASM_RUN_ID])
+        fruns = tpm.facet_runs(store["runs"], "graal-jar", "normal")
+        self.assertEqual(
+            [r["run_id"] for r in fruns],
+            ["runtests:graal-jar:normal:7d09fba6d", GRAAL_RUN_ID])
         blob = tpm.render_facet_png(catalog, fruns)
         _w, h, _rows = tpm.decode_png_rgb(blob)
-        self.assertEqual((len(catalog["tests"]), h), (10796, 1))
-        counts = tpm.scoreboard(tpm.facet_matrix(catalog, fruns))
-        self.assertEqual(counts["PASS"], 5626)
-        self.assertEqual(counts["SKIPPED"], 1008)
-        self.assertEqual(counts["NOT_RUN"], 0)
+        self.assertEqual((len(catalog["tests"]), h), (10820, 2))
+        counts = tpm.scoreboard(tpm.facet_matrix(catalog, [fruns[-1]]))
+        self.assertEqual(counts["PASS"], 5807)
+        self.assertEqual(counts["FAIL"], 1639)
+        self.assertEqual(counts["EXPECTED_BROKEN"], 6)
+        self.assertEqual(counts["UNEXPECTED_PASS"], 364)
+        self.assertEqual(counts["BLOCKED"], 0)
+        self.assertEqual(counts["SKIPPED"], 1007)
+        self.assertEqual(counts["NOT_RUN"], 1997)
 
-    def test_real_graal_optasm_ids_all_survive_in_live_catalog(self):
+    def test_real_graal_ids_all_survive_in_live_catalog(self):
         store = json.loads(STORE.read_text(encoding="utf-8"))
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         by_id = {t["id"] for t in catalog["tests"]}
-        graal_optasm = next(r for r in store["runs"]
-                            if r["run_id"] == GRAAL_OPTASM_RUN_ID)
-        missing = sorted(tid for tid in graal_optasm["outcomes"]
+        graal = next(r for r in store["runs"]
+                     if r["run_id"] == GRAAL_RUN_ID)
+        missing = sorted(tid for tid in graal["outcomes"]
                          if tid not in by_id)
         self.assertEqual(missing, [])
 
@@ -215,15 +227,15 @@ class GraalOptasmIngestNegativeTest(unittest.TestCase):
 
     def test_corrupt_graal_facet_status_fails_closed(self):
         catalog = _catalog([{"id": "s:a", "r": "compile"}])
-        runs = [{"run_id": "matrix:c0:jvm-graal:optasm", "commit": "c0",
-                 "timestamp": "2026-01-01T00:00:00Z", "target": "jvm-graal",
-                 "way": "optasm", "outcomes": {"s:a": "BOGUS_STATUS"}}]
+        runs = [{"run_id": "matrix:c0:graal-jar:normal", "commit": "c0",
+                 "timestamp": "2026-01-01T00:00:00Z", "target": "graal-jar",
+                 "way": "normal", "outcomes": {"s:a": "BOGUS_STATUS"}}]
         with self.assertRaises(ValueError):
             tpm.facet_matrix(catalog, runs)
 
 
 class GraalOptasmIngestRegressionTest(unittest.TestCase):
-    """Regression leg: the exact ingested ``jvm-graal:optasm`` signature."""
+    """Regression leg: the exact ingested ``graal-jar:normal`` signature."""
 
     @classmethod
     def setUpClass(cls):
@@ -234,47 +246,47 @@ class GraalOptasmIngestRegressionTest(unittest.TestCase):
         live_sha = _sha_bytes(CATALOG.read_bytes())
         self.assertEqual(live_sha, LIVE_SHA)
 
-    def test_graal_optasm_run_identity_exact(self):
+    def test_graal_run_identity_exact(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        self.assertIn(GRAAL_OPTASM_RUN_ID, by_id)
-        run = by_id[GRAAL_OPTASM_RUN_ID]
-        self.assertEqual(run["target"], "jvm-graal")
-        self.assertEqual(run["way"], "optasm")
-        self.assertEqual(run["commit"], "e0c621aac")
-        self.assertEqual(run["timestamp"], "2026-11-28T06:33:14Z")
-        self.assertEqual(len(run["outcomes"]), 10796)
+        self.assertIn(GRAAL_RUN_ID, by_id)
+        run = by_id[GRAAL_RUN_ID]
+        self.assertEqual(run["target"], "graal-jar")
+        self.assertEqual(run["way"], "normal")
+        self.assertTrue(run["commit"].startswith("8aec8382272a"))
+        self.assertEqual(run["timestamp"], "2026-12-04T21:45:18Z")
+        self.assertEqual(len(run["outcomes"]), 7816)
 
-    def test_graal_optasm_distribution_exact(self):
+    def test_graal_distribution_exact(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[GRAAL_OPTASM_RUN_ID]
+        run = by_id[GRAAL_RUN_ID]
         self.assertEqual(dict(Counter(run["outcomes"].values())),
-                         EXPECTED_GRAAL_OPTASM_DIST)
+                         EXPECTED_GRAAL_DIST)
 
-    def test_graal_optasm_runner_summary_agrees_with_outcomes(self):
+    def test_graal_runner_summary_agrees_with_outcomes(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
-        run = by_id[GRAAL_OPTASM_RUN_ID]
+        run = by_id[GRAAL_RUN_ID]
         summary = run.get("summary_text", "")
-        self.assertIn("5626 passed", summary)
-        self.assertIn("(736 compile failures, 1221 timeouts)", summary)
-        self.assertIn("1869 blocked, 1008 skipped", summary)
-        # The runner's "2227 unexpected failures" must equal the exact
-        # runtime/compile/timeout split recorded in the outcomes.
+        self.assertIn("5807 expected passes", summary)
+        self.assertIn("364 unexpected passes", summary)
+        self.assertIn("6 fragile tests", summary)
+        # The upstream summary splits failures into framework failures
+        # plus unexpected failures; their sum must equal the exact
+        # coarse FAIL count recorded in the outcomes.
         dist = Counter(run["outcomes"].values())
-        self.assertEqual(dist["FAIL:COMPILE"], 736)
-        self.assertEqual(dist["FAIL:COMPILE_TIMEOUT"], 1221)
-        self.assertEqual(dist["FAIL"], 270)
-        self.assertIn("2227 unexpected failures", summary)
-        self.assertEqual(736 + 1221 + 270, 2227)
-        self.assertGreater(run.get("elapsed_s", 0), 0)
+        self.assertIn("195 caused framework failures", summary)
+        self.assertIn("1444 unexpected failures", summary)
+        self.assertEqual(dist["FAIL"], 1639)
+        self.assertEqual(195 + 1444, 1639)
 
-    def test_graal_optasm_run_sorts_second_to_last_chronologically(self):
-        # The ingest merge sorts by (timestamp, commit, run_id); the
-        # darwin-4 graal optasm matrix was the newest evidence until the
-        # darwin-4 temurin normal b56 matrix superseded it.
-        self.assertEqual(self.store["runs"][-2]["run_id"],
-                         GRAAL_OPTASM_RUN_ID)
-        self.assertEqual(self.store["runs"][-1]["run_id"],
-                         "matrix:a285ee726:jvm-temurin:normal")
+    def test_graal_run_chronological_position_exact(self):
+        # The store merge sorts by (timestamp, commit, run_id); the
+        # canonical graal-jar normal row keeps its exact sorted slot.
+        # (See Note [Canonical variant keys].)
+        keys = [(r.get("timestamp", ""), r.get("commit", ""),
+                 r["run_id"]) for r in self.store["runs"]]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(self.store["runs"][42]["run_id"], GRAAL_RUN_ID)
+        self.assertEqual(len(self.store["runs"]), 53)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the O2/optasm
-``module SKIPPED`` pixel clusters (``ts-cluster-o2-module-skipped``,
-``ts-cluster-optasm-module-skipped``: 200 stock-PASS ``module`` tests
-``SKIPPED`` on ``jvm-temurin/O2`` and ``jvm-temurin/optasm``).
+"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the retired
+O2/optasm ``module SKIPPED`` pixel clusters
+(``ts-cluster-o2-module-skipped``, ``ts-cluster-optasm-module-skipped``:
+200 stock-PASS ``module`` tests ``SKIPPED`` on the pre-canonical
+``matrix:*:jvm-temurin:O2`` / ``:optasm`` rows).  The clusters stay gone
+from the canonical backlog; the canonical ``temurin-jar/opt`` row
+evaluates the way-gated suite instead of skipping it (see below).
 
 Defect: ``generate_remediation_backlog._build_testsuite_items`` grouped
 every stock-PASS test whose latest JVM facet run is non-PASS into a gap
@@ -21,12 +24,24 @@ catalog ``wl``/gates exclude the facet way (same semantics as
 ``testsuite_pixel_matrix.way_excluded``). Exclusion needs positive gate
 evidence; unknown test IDs stay counted.
 
-Scope (``INV-TEST-001..004``): the pixel run store is untouched -- the
-representatives keep their stored verdicts (stock ``PASS`` on normal,
-JVM ``SKIPPED`` on ``O2``). The normal-way Backpack clusters are
-unchanged (``ts-cluster-normal-backpack-fail-compile`` keeps its 56
-tests; the ``_fail``-lane Backpack refusal policy stays as pinned by
+Scope (``INV-TEST-001..004``): no oracle, threshold, normalizer, or
+classification is weakened -- the representatives keep their exact
+stored verdicts on the canonical rows (stock-stable-ghc ``PASS`` on
+normal; temurin-jar ``FAIL`` on normal for all three reps, and the
+exact ``PASS`` / ``FAIL`` / ``PASS`` triple on ``temurin-jar/opt``,
+where the canonical upstream runner evaluates rather than skips the
+suite). The normal-way Backpack cluster follows the canonical
+taxonomy (``ts-cluster-normal-backpack-fail`` keeps 135 tests; the
+``_fail``-lane Backpack refusal policy stays as pinned by
 ``test_pixel_backpack_cluster_triad``).
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys.  Pins below name those canonical rows exactly.
 """
 
 from __future__ import annotations
@@ -68,9 +83,12 @@ MODULE_REPS = [
     "module:T1074",
 ]
 
-JVM_NORMAL_RUN = "matrix:a285ee726:jvm-temurin:normal"
-JVM_O2_RUN = "matrix:7b48a7069a:jvm-temurin:O2"
-STOCK_RUN = "runtests:stock-ghc-9.14.1:normal"
+# Canonical rows (See Note [Canonical variant keys]): the optimized
+# facet is ``temurin-jar/opt`` -- the canonical runner evaluates the
+# way-gated suite there instead of skipping it.
+JVM_NORMAL_RUN = "runtests:temurin-jar:normal:9b964fb1c"
+JVM_OPT_RUN = "runtests:temurin-jar:opt:8aec8382272a"
+STOCK_RUN = "runtests:stock-stable-ghc:normal:9dfeef2bf"
 
 
 def _run(rid, commit, ts, target, way, outcomes):
@@ -174,22 +192,32 @@ class RegressionTest(unittest.TestCase):
 
     def test_stored_pixel_verdicts_untouched(self):
         stock = self.runs[STOCK_RUN]["outcomes"]
-        o2 = self.runs[JVM_O2_RUN]["outcomes"]
+        opt = self.runs[JVM_OPT_RUN]["outcomes"]
         for tid in MODULE_REPS:
             self.assertEqual(stock.get(tid), "PASS")
-            self.assertEqual(o2.get(tid), "SKIPPED")
+        # Canonical runner evaluates the way-gated suite on the
+        # optimized facet instead of skipping it: exact stored triple.
+        # (See Note [Canonical variant keys].)
+        self.assertEqual(opt.get("module:MultiExport"), "PASS")
+        self.assertEqual(opt.get("module:T10233"), "FAIL")
+        self.assertEqual(opt.get("module:T1074"), "PASS")
 
     def test_normal_way_module_rows_still_evaluate(self):
         normal = self.runs[JVM_NORMAL_RUN]["outcomes"]
-        self.assertEqual(normal.get("module:MultiExport"), "PASS")
+        # Evaluated and failing on the normal facet (members of the
+        # live ``ts-cluster-normal-module-fail`` cluster), never
+        # skipped or blocked.
+        self.assertEqual(normal.get("module:MultiExport"), "FAIL")
+        self.assertEqual(normal.get("module:T10233"), "FAIL")
+        self.assertEqual(normal.get("module:T1074"), "FAIL")
         backlog = REM.build_backlog(STORE, PERF_HISTORY)
         ids = _cluster_ids(backlog)
-        self.assertIn("ts-cluster-normal-backpack-fail-compile", ids)
+        self.assertIn("ts-cluster-normal-backpack-fail", ids)
         kept = next(
             it for it in backlog["items"]
-            if it["id"] == "ts-cluster-normal-backpack-fail-compile"
+            if it["id"] == "ts-cluster-normal-backpack-fail"
         )
-        self.assertEqual(kept["evidence"]["affected_count"], 56)
+        self.assertEqual(kept["evidence"]["affected_count"], 135)
 
     def test_committed_backlog_matches_fresh_build(self):
         committed = BACKLOG_JSON.read_text(encoding="utf-8")

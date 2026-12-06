@@ -16,21 +16,41 @@ and passes after (verdict ``constant``).  Selection is pinned exact on
 a synthetic store (deterministic round-robin across suites, repeat
 runs byte-identical).
 
-Positive (+): valid stores select the real 10-test cross-suite sample;
-clean linear and clean quadratic point sets classify correctly;
-``--trace-phases`` JSONL aggregates to per-phase seconds; the
-``--check`` gate exits 0 without probes or writes; boundary shapes
+The profiler's default facet is the retired pre-canonical
+``jvm-temurin/O2`` row: the live canonical store (``runtests:*`` rows,
+coarse upstream verdicts, zero ``FAIL:COMPILE_TIMEOUT`` outcomes
+anywhere; See Note [Canonical variant keys]) has no such facet, so
+default-config legs fail closed there while the sampling mechanism
+stays pinned on synthetic stores.
+
+Positive (+): synthetic stores select the exact 10-test cross-suite
+sample and the ``--check`` gate exits 0 with no probes or writes when
+pointed at one explicitly; clean linear and clean quadratic point
+sets classify correctly;
+``--trace-phases`` JSONL aggregates to per-phase seconds; boundary shapes
 (constant data, minimal point sets) classify honestly; a live
 single-fixture ``measure()`` run exercises the real frontend and JVM
 lowering tools when present.
 
 Negative (-): corrupt stores (bad JSON, wrong schema, missing runs,
-missing keys) fail closed with exit 2 and write no report files;
-missing stores, empty suite lists, ``--sample 0``, and non-directory
-``--testsuite-root`` values refuse deterministically; ``run_probe``
-on a missing binary reports ``unavailable`` and never raises;
-malformed trace lines parse to ``{}``; duplicate test names under the
-wrong suite never alias across suites.
+missing keys) fail closed with exit 2 and write no report files; the
+live store fails the default-facet selection closed (no
+``jvm-temurin/O2`` facet) and its default ``--check`` exits 2 with no
+writes; missing stores, empty suite lists, ``--sample 0``, and
+non-directory ``--testsuite-root`` values refuse deterministically;
+``run_probe`` on a missing binary reports ``unavailable`` and never
+raises; malformed trace lines parse to ``{}``; duplicate test names
+under the wrong suite never alias across suites.
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys with no ``FAIL:COMPILE_TIMEOUT`` outcomes.  The profiler's default
+facet predates that taxonomy, so live-store legs pin its fail-closed
+refusal while selection itself is pinned on synthetic stores.
 """
 
 from __future__ import annotations
@@ -145,9 +165,21 @@ class RegressionSelectionTest(unittest.TestCase):
 class PositiveProfilerTest(unittest.TestCase):
     """Positive (+) leg: valid inputs classify and report correctly."""
 
-    def test_real_store_selects_ten_across_four_suites(self):
+    def test_live_store_default_facet_fails_closed(self):
+        # The live canonical store has no ``jvm-temurin/O2`` facet, so
+        # the profiler's default selection refuses deterministically
+        # instead of sampling an unrelated facet.  (See Note [Canonical
+        # variant keys].)
         store = PROF.load_store(STORE)
-        sample, facet, base, counts = PROF.select_sample(store)
+        with self.assertRaises(PROF.ProfileError) as ctx:
+            PROF.select_sample(store)
+        self.assertIn("jvm-temurin/O2", str(ctx.exception))
+
+    def test_synthetic_store_selects_ten_across_four_suites(self):
+        store = synthetic_store()
+        sample, facet, base, counts = PROF.select_sample(
+            store, "jvm-temurin", "O2",
+            ("codeGen", "typecheck", "numeric", "rts"), 10)
         self.assertEqual(len(sample), 10)
         tops = {tid.split("/", 1)[0] for tid in sample}
         self.assertEqual(tops, {"codeGen", "typecheck", "numeric", "rts"})
@@ -187,17 +219,42 @@ class PositiveProfilerTest(unittest.TestCase):
 
     def test_check_gate_passes_with_no_probes_or_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store.json"
+            store.write_text(json.dumps(synthetic_store()),
+                             encoding="utf-8")
             out = Path(tmp) / "r.json"
             proc = subprocess.run(
-                [sys.executable, str(SCRIPT), "--check"],
+                [sys.executable, str(SCRIPT),
+                 "--store", str(store),
+                 "--target", "jvm-temurin", "--way", "O2",
+                 "--check"],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0)
             self.assertIn("sample=10", proc.stdout)
             self.assertFalse(out.exists())
 
+    def test_live_check_gate_fails_closed_with_no_writes(self):
+        # Default ``--check`` against the live canonical store refuses
+        # (no ``jvm-temurin/O2`` facet) with exit 2 and writes nothing.
+        # (See Note [Canonical variant keys].)
+        with tempfile.TemporaryDirectory() as tmp:
+            json_path = str(Path(tmp) / "r.json")
+            md_path = str(Path(tmp) / "r.md")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT),
+                 "--json", json_path, "--markdown", md_path,
+                 "--check"],
+                capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("jvm-temurin/O2", proc.stderr)
+            self.assertFalse(Path(json_path).exists())
+            self.assertFalse(Path(md_path).exists())
+
     def test_rendered_report_names_verdict_and_sample(self):
-        store = PROF.load_store(STORE)
-        sample, facet, base, counts = PROF.select_sample(store)
+        store = synthetic_store()
+        sample, facet, base, counts = PROF.select_sample(
+            store, "jvm-temurin", "O2",
+            ("codeGen", "typecheck", "numeric", "rts"), 10)
         metrics = {"fixtures": [], "baselines": {},
                    "multifile": {"status": "unavailable"},
                    "toolchain": {},

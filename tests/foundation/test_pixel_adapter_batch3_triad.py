@@ -34,7 +34,9 @@ spellings ride verbatim via ``_OUTPUT_NORMALIZATION_FLAGS``,
 rows and validated loudly by the pinned frontend. Truly unsupported
 modes fail closed loudly and unchanged: ``-W`` spellings (the pinned
 warning vocabulary itself now rides -- see the batch4 triad),
-``=``-payload spellings, package-database/trust spellings,
+``=``-payload spellings, package-database/trust spellings
+(``-hide-all-packages`` rides since ``3e2a6a3c6`` -- see the w147
+pkgflags triad),
 profiling/threaded/dynamic flags, optimizer/codegen toggles,
 ``-outputdir`` / ``-hidir`` /
 ``-odir`` (no output-dir lane), ``-cpp``, non-``.hs`` inputs
@@ -71,7 +73,9 @@ flags with closed ``-ddump-tc-trace`` (T16197b's exact
 ``-ddump-simpl`` argv now forwards -- see the batch5 triad);
 ``readFail048`` pairs admitted ``-cpp`` with the still-closed
 ``-ddump-tc-trace`` sibling (its exact ``-haddock`` argv now
-forwards -- see the job-0119 triad); package/db/trust,
+forwards -- see the job-0119 triad); package/db/trust (minus
+``-hide-all-packages``, riding since ``3e2a6a3c6`` -- see the
+w147 pkgflags triad),
 execution-model, output-dir,
 dependency-mode, non-``.hs``-input, unpinned/custom/payload
 ``-W``-family and ``=``-payload shapes refuse (the pinned warning
@@ -340,11 +344,24 @@ class Batch3NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_package_db_trust_spellings_refuse(self):
+        # Note [Batch3 hide-all-packages refusal superseded]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # ``-hide-all-packages`` left this refusal list when
+        # ``3e2a6a3c6`` (adapter-pkgflags) admitted it as an exact
+        # single-spelling lane (see Note [Adapter explicit package
+        # visibility flag] in the adapter): the ``rename`` and
+        # ``package`` rows scope visibility through it, and the
+        # pinned frontend validates each explicit ``-package``
+        # re-exposure loudly. Its plus/regression coverage lives in
+        # ``test_pixel_w147_pkgflags_triad.py``
+        # (``test_regression_hide_all_packages_rides``,
+        # ``test_positive_hide_all_combines_with_units_and_hpc``).
+        # ``-package-db``, ``-hide-package``, ``-trust`` and the
+        # remaining spellings below stay refused fail-closed.
         for argv in (["--make", "-o", "prog", "Main.hs",
                       "-package-db", "pkg.conf.d"],
                      ["-o", "prog", "Main.hs",
                       "--package-db=/abs/db"],
-                     ["-o", "prog", "Main.hs", "-hide-all-packages"],
                      ["-o", "prog", "Main.hs", "-hide-package", "base"],
                      ["-o", "prog", "Main.hs", "-trust", "base"],
                      ["-o", "prog", "Main.hs", "-distrust", "base"],

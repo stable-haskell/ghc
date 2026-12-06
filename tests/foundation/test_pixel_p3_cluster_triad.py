@@ -5,22 +5,37 @@
 (``testsuite-pixel`` P1 Wave-1, Slot 3).
 
 Cluster (``docs/reports/testsuite-pixel-normal.json``,
-``runtests:stock-ghc-9.14.1:normal`` vs
-``matrix:a285ee726:jvm-temurin:normal``): 79 stock-PASS ``backpack``
-rows ``BLOCKED``, 56 stock-PASS ``backpack`` rows ``FAIL:COMPILE``
-(both already honestly classified by
+``runtests:stock-stable-ghc:normal:9dfeef2bf`` vs
+``runtests:temurin-jar:normal:9b964fb1c``; See Note [Canonical variant
+keys]): 135 stock-PASS ``backpack`` rows ``FAIL`` (the canonical
+coarse taxonomy subsumes the retired 79 ``BLOCKED`` + 56
+``FAIL:COMPILE`` split; all honestly classified by
 ``test_pixel_backpack_cluster_triad`` -- the product has no Backpack
 elaboration, so the lanes refuse with exit 2 naming ``--backpack``),
-plus 10 stock-PASS rows ``FAIL:COMPILE``/``FAIL`` whose helpers never
+plus 10 stock-PASS rows ``FAIL`` whose helpers never
 reached the sandbox: ``typecheck/should_run:T1735``,
 ``generics:T5462Yes1``/``T5462Yes2``/``T5462No1``, and
-``qualifieddo/should_run:qdorun00[1-3,5-7]``. The remaining 4
-stock-PASS ``typecheck`` ``FAIL:COMPILE`` rows are ``T13984`` (TH
-``runQ``/quotation, owned by the ``th`` triads), ``T22141g``
-(``type data``/``TypeData`` frontend work), ``T1735`` (here), and
-``T19667`` (``-fhpc`` coverage-lane product work): staging was the
-only sandbox-caused member, and the triad documents the other three
-as still-red for product reasons, not harness reasons.
+``qualifieddo/should_run:qdorun00[1-3,5-7]``. The canonical runner
+evaluates the whole ``typecheck`` suite, so 971 stock-PASS typecheck
+rows read ``FAIL`` on the canonical JVM row (backlog cluster
+``ts-cluster-normal-typecheck-fail`` counts 966 against its own stock
+oracle; both counts are pinned exactly below).  The rows this triad
+owns stay exact: ``T1735`` (here) and ``T19667`` (``-fhpc``
+coverage-lane product work) still ``FAIL``, while the former
+``T13984`` (TH ``runQ``/quotation) and ``T22141g`` (``type
+data``/``TypeData``) rows now ``PASS``. Staging was the only
+sandbox-caused member, and the triad documents the other rows as
+still-red for product reasons, not harness reasons.
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys with the coarse upstream verdict vocabulary (``FAIL`` / ``PASS`` /
+``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS``).  Pins below name those
+canonical rows exactly.
 
 Defect: ``run_full_testsuite_matrix.stage_sources`` copied only
 declared files -- test-name prefix matches, ``mm``/``mc`` tops,
@@ -106,8 +121,10 @@ PINNED_SRC = Path(os.environ.get(
     "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"))
 PINNED_TESTS = PINNED_SRC / "testsuite" / "tests"
 
-JVM_RUN = "matrix:a285ee726:jvm-temurin:normal"
-STOCK_RUN = "runtests:stock-ghc-9.14.1:normal"
+# Canonical pair (See Note [Canonical variant keys] at the end of
+# the module docstring for the retired pre-canonical IDs).
+JVM_RUN = "runtests:temurin-jar:normal:9b964fb1c"
+STOCK_RUN = "runtests:stock-stable-ghc:normal:9dfeef2bf"
 
 BLOCKED_REPS = [
     "backpack/reexport:bkpreex01",
@@ -119,11 +136,15 @@ FAIL_COMPILE_REPS = [
     "backpack/should_fail:bkpfail03",
     "backpack/should_fail:bkpfail07",
 ]
-TYPECHECK_FAIL_COMPILE = {
-    "typecheck/should_compile:T13984",
-    "typecheck/should_compile:T22141g",
+# Stock-PASS ``typecheck`` rows still FAIL on the canonical JVM row.
+TYPECHECK_FAIL = {
     "typecheck/should_run:T1735",
     "typecheck/should_run:T19667",
+}
+# Former members, now PASS on the canonical JVM row (pinned exactly).
+TYPECHECK_NOW_PASS = {
+    "typecheck/should_compile:T13984",
+    "typecheck/should_compile:T22141g",
 }
 # The ten stock-PASS rows whose helpers never reached the sandbox.
 HELPER_ROWS = [
@@ -181,35 +202,47 @@ class PixelClusterAnatomyTest(unittest.TestCase):
 
     def test_backpack_counts_and_representatives(self):
         stock, jvm = _pixel_outcomes()
-        blocked = [k for k, v in stock.items()
-                   if "backpack" in k and v == "PASS"
-                   and jvm.get(k) == "BLOCKED"]
-        fail_compile = [k for k, v in stock.items()
-                        if "backpack" in k and v == "PASS"
-                        and jvm.get(k) == "FAIL:COMPILE"]
-        self.assertEqual(len(blocked), 79)
-        self.assertEqual(len(fail_compile), 56)
+        # Canonical taxonomy (See Note [Canonical variant keys]): the
+        # retired BLOCKED / FAIL:COMPILE split is gone; every stock-PASS
+        # backpack row reads FAIL on the canonical JVM row.
+        failed = [k for k, v in stock.items()
+                  if "backpack" in k and v == "PASS"
+                  and jvm.get(k) == "FAIL"]
+        self.assertEqual(len(failed), 135)
         for rep in BLOCKED_REPS:
             self.assertEqual(stock.get(rep), "PASS")
-            self.assertEqual(jvm.get(rep), "BLOCKED")
+            self.assertEqual(jvm.get(rep), "FAIL")
         for rep in FAIL_COMPILE_REPS:
             self.assertEqual(stock.get(rep), "PASS")
-            self.assertEqual(jvm.get(rep), "FAIL:COMPILE")
+            self.assertEqual(jvm.get(rep), "FAIL")
 
-    def test_typecheck_fail_compile_is_four_named_rows(self):
+    def test_typecheck_fail_cluster_and_owned_rows(self):
         stock, jvm = _pixel_outcomes()
         got = {k for k, v in stock.items()
                if k.startswith("typecheck") and v == "PASS"
-               and jvm.get(k) == "FAIL:COMPILE"}
-        self.assertEqual(got, TYPECHECK_FAIL_COMPILE)
-
-    def test_backlog_keeps_backpack_gap_clusters(self):
+               and jvm.get(k) == "FAIL"}
+        # The canonical runner evaluates the whole suite: 971
+        # stock-PASS typecheck rows FAIL on the canonical JVM row
+        # (the backlog's ``ts-cluster-normal-typecheck-fail`` counts
+        # 966 against its own stock oracle run; both pins are exact).
+        self.assertEqual(len(got), 971)
+        for tid in TYPECHECK_FAIL:
+            self.assertIn(tid, got)
+        for tid in TYPECHECK_NOW_PASS:
+            self.assertNotIn(tid, got)
+            self.assertEqual(stock.get(tid), "PASS")
+            self.assertEqual(jvm.get(tid), "PASS")
         backlog = json.loads(BACKLOG.read_text(encoding="utf-8"))
         items = {i["id"]: i for i in backlog["items"]}
-        blocked = items["ts-cluster-normal-backpack-blocked"]
-        fail_compile = items["ts-cluster-normal-backpack-fail-compile"]
-        self.assertEqual(blocked["evidence"]["affected_count"], 79)
-        self.assertEqual(fail_compile["evidence"]["affected_count"], 56)
+        typed = items["ts-cluster-normal-typecheck-fail"]
+        self.assertEqual(typed["evidence"]["affected_count"], 966)
+        self.assertEqual(typed["evidence"]["latest_run_id"], JVM_RUN)
+
+    def test_backlog_keeps_backpack_gap_cluster(self):
+        backlog = json.loads(BACKLOG.read_text(encoding="utf-8"))
+        items = {i["id"]: i for i in backlog["items"]}
+        fail = items["ts-cluster-normal-backpack-fail"]
+        self.assertEqual(fail["evidence"]["affected_count"], 135)
 
     def test_backpack_lane_still_refused_live(self):
         # Unchanged policy: the product driver has no Backpack

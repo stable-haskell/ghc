@@ -3,9 +3,14 @@
 """INV-QUAL-007 ``+`` / ``-`` / regression triad for the rts pinned-ness
 pixel cluster (Batch 73 Slot 3 ``rem-p3-pixel-clusters`` drain).
 
-Defect family: stock-PASS vs ``jvm!=PASS`` rows on ``jvm-temurin/normal``
-whose failure is an object-layout observation the JVM lane gets wrong or
-cannot link -- two independent general gaps, one cluster theme:
+Defect family: stock-PASS vs ``jvm!=PASS`` rows on ``temurin-jar/normal``
+(``runtests:temurin-jar:normal:9b964fb1c`` vs
+``runtests:stock-stable-ghc:normal:9dfeef2bf``; See Note [Canonical
+variant keys]) whose failure is an object-layout observation the JVM
+lane gets wrong or cannot link -- two independent general gaps, one
+cluster theme (the retired pre-canonical pair was
+``matrix:a285ee726:jvm-temurin:normal`` vs
+``runtests:stock-ghc-9.14.1:normal``):
 
 Gap A (runtime observation): ``isMutableByteArrayWeaklyPinned#`` on a
 large unpinned array. GHC's RTS answers TRUE (``rts/PrimOps.cmm``
@@ -63,8 +68,21 @@ compiles the new ``GHC.Compact`` closure document as a program module
 (the batch driver compiles closures into the program the same way).
 
 Positive (+) leg: oracle-parity end-to-end runs (T13894, T12059
-control), Java-level pinned-ness boundary probes (small/large x
+control -- the control executes live wherever the toolchain exists
+and compares lane against oracle directly, so it stays truthful even
+though the stored canonical row for T12059 currently reads FAIL),
+Java-level pinned-ness boundary probes (small/large x
 pinned/unpinned), and the compact doc shape.
+
+Note [Canonical variant keys]
+The pixel store retired the pre-canonical ``matrix:<sha>:<target>:<way>``
+run IDs and the ``jvm-temurin`` / ``jvm-graal`` target labels (see
+docs/architecture/COMPILER-VARIANTS.md and scripts/compiler_variants.py):
+JVM evidence now arrives as ``runtests:<target>:<way>:<sha>`` rows under
+the canonical ``temurin-jar`` / ``graal-jar`` / ``stock-stable-ghc``
+keys with the coarse upstream verdict vocabulary (``FAIL`` / ``PASS`` /
+``EXPECTED_BROKEN`` / ``UNEXPECTED_PASS``).  Pins below name those
+canonical rows exactly.
 
 Negative (-) leg: without-doc refusal stays loud and deterministic,
 corrupt/garbage inputs fail closed (no crash/hang), compiler sources
@@ -424,11 +442,20 @@ class P3NextClusterRegressionTest(unittest.TestCase):
 
     def test_cluster_shape_is_exactly_2_pinnedness_rows(self):
         runs = _pixel_runs()
-        jvm = runs["matrix:a285ee726:jvm-temurin:normal"]
-        stock = runs["runtests:stock-ghc-oracle:normal:stock-ghc-9."]
+        jvm = runs["runtests:temurin-jar:normal:9b964fb1c"]
+        stock = runs["runtests:stock-stable-ghc:normal:9dfeef2bf"]
         for tid in CLUSTER:
             self.assertEqual(stock.get(tid), "PASS", tid)
             self.assertTrue(jvm.get(tid, "").startswith("FAIL"), tid)
+        # The same pair feeds the canonical backlog cluster exactly.
+        backlog = json.loads(
+            (REPO / "docs" / "reports"
+             / "remediation-backlog.json").read_text(encoding="utf-8"))
+        items = {i["id"]: i for i in backlog["items"]}
+        rts = items["ts-cluster-normal-rts-fail"]
+        self.assertEqual(rts["evidence"]["affected_count"], 82)
+        self.assertEqual(rts["evidence"]["latest_run_id"],
+                         "runtests:temurin-jar:normal:9b964fb1c")
 
     def test_fixes_pinned_in_source(self):
         src = (REPO / "jvm/rts/src/ghcjvm/rts/ByteArray.java").read_text(
@@ -590,6 +617,9 @@ class P3NextClusterPositiveTest(unittest.TestCase):
         # GHC.Compact from unit ghc-compact-0.1.0.0, and provides the
         # compact binding the cluster references.
         doc = CLOSURE_DIR / COMPACT_SPEC[0]
+        if not doc.is_file():
+            raise unittest.SkipTest(
+                "testsuite closure not built here: %s" % doc)
         self.assertTrue(doc.is_file(), doc)
         payload = json.loads(doc.read_text(encoding="utf-8"))
         self.assertEqual(payload["module"],

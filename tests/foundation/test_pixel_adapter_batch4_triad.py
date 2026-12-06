@@ -37,7 +37,10 @@ upstream ``simple_build`` rows, in either polarity -- while
 join ``_DIAGNOSTIC_TOGGLES``. Every one is evidenced by live
 ``all.T`` rows and validated loudly by the pinned frontend. Truly
 unsupported modes fail closed loudly and unchanged: unknown
-(``-Wfoo``, ``-Wbar``, ``-Wfoobar``), custom-category (``-Wx-...``)
+(``-Wfoo``, ``-Wbar``, ``-Wfoobar``), malformed custom-category
+(``-Wx-``, ``-Wx``, ``-Wx-foo_bar`` -- valid ``-Wx-...`` /
+``-Wno-x-...`` categories ride since ``3e2a6a3c6``; see the w147
+pkgflags triad)
 and warning-category spellings, the remaining unpinned ``-W``
 ``=``-payload spellings (``-Wwarn=...`` throughout,
 ``-Werror=<unpinned>`` / ``-Wno-error=<unpinned>``; pinned
@@ -79,16 +82,22 @@ Negative (-) legs: mixed admitted+refused invocations still refuse
 (``driver:T11429a/b/c`` pair admitted warning spellings with closed
 ``-Wfoobar``; ``driver:T21682`` pairs the closed ``-Werror=``
 payload with closed ``-Wfoo``; ``warnings:WarningCategory2/3/5/6``
-pair admitted ``-Werror`` / ``-Wall`` / ``-w`` with closed custom,
-category and payload spellings; ``driver:T12752pass`` pairs
+pair admitted ``-Werror`` / ``-Wall`` / ``-w`` (plus the valid
+custom ``-Wno-x-harmless``, riding since ``3e2a6a3c6``) with
+closed category and payload spellings; ``driver:T12752pass`` pairs
 admitted ``-Wcpp-undef`` with closed ``-D``; ``simplCore:T23864``
-pairs admitted lint with closed ``-package ghc``;
+pairs admitted lint with the still-closed ``-package base``
+(``-package ghc`` rides since ``3e2a6a3c6`` -- see the w147
+pkgflags triad);
 ``simplCore:T18649`` pairs admitted ``-O`` with the still-closed
 ``-ddump-tc-trace`` sibling (its exact ``-ddump-rules`` argv now
-forwards -- see the job-0119 triad); ``driver:json_warn`` /
-``json2`` pair closed ``-fdiagnostics-as-json`` / dumps (``-ddump-types``
-now rides beside the still-closed ``-ddump-json``) with refused
-customs;
+forwards -- see the job-0119 triad); ``driver:json_warn`` pairs
+admitted ``-Wunused-matches`` and the valid custom ``-Wx-partial``
+with the still-closed ``-Werror=x-dangerous`` payload
+(``-fdiagnostics-as-json`` rides since ``fe10140384``);
+``json2`` pairs dumps (``-ddump-types``
+now rides beside the still-closed ``-ddump-json``) with the
+admitted name;
 ``typecheck:refinement_hole_fits`` pairs the admitted hole-fit
 toggles with the closed ``=``-payload; ``driver:T9050`` pairs
 closed ``-outputdir=.`` with ``-no-hs-main`` (riding since batch5)
@@ -98,8 +107,8 @@ payload (it rides since the werror-payload drain: genuine pinned
 ``-Werror=missing-methods`` now forwards);
 ``warnings:T22676`` rode too (valid ``-working-dir src`` beside
 admitted ``-Wmissing-home-modules`` -- see the positive lane;
-malformed directory values still refuse); unknown/custom/category/
-unpinned-payload ``-W`` shapes, the remaining groups, C-toolchain
+malformed directory values still refuse); unknown/malformed-custom/
+category/unpinned-payload ``-W`` shapes, the remaining groups, C-toolchain
 companions, output-dir spellings, non-``.hs`` inputs and ``-M``
 refuse; ``-c`` / ``--make`` with no source still refuse.
 
@@ -398,8 +407,9 @@ class Batch4NegativeTest(unittest.TestCase):
             # driver:T21682: closed -Werror= payload with -Wfoo.
             ["-c", "M.hs", "-O0",
              "-Werror=unrecognised-warning-flags", "-Wfoo"],
-            # warnings:WarningCategory2: admitted -Werror beside
-            # closed custom/payload spellings.
+            # warnings:WarningCategory2: admitted -Werror and
+            # valid custom -Wno-x-harmless (riding since
+            # 3e2a6a3c6) beside closed payload spellings.
             ["--make", "WarningCategory1", "-O0", "-v0", "-Werror",
              "-Wno-x-harmless", "-Wwarn=x-mostly-harmless",
              "-Werror=x-dangerous"],
@@ -421,18 +431,24 @@ class Batch4NegativeTest(unittest.TestCase):
             ["-c", "T12752pass.hs", "-O0",
              "-DSHOULD_PASS=1", "-Wcpp-undef"],
             # simplCore:T23864: admitted lint/-O/-Wno- name beside
-            # closed -package ghc.
+            # the still-closed -package base (``-package ghc``
+            # now rides since 3e2a6a3c6 -- see
+            # ``test_pixel_w147_pkgflags_triad.py`` -- while
+            # unblessed units such as ``base`` stay refused).
             ["-c", "T23864.hs", "-O", "-dcore-lint",
-             "-package", "ghc", "-Wno-gadt-mono-local-binds"],
+             "-package", "base", "-Wno-gadt-mono-local-binds"],
             # simplCore:T18649: admitted -O/-Wno- name beside the
             # still-closed -ddump-tc-trace sibling (T18649's exact
             # -ddump-rules argv now forwards -- see the job-0119
             # triad -- so this leg uses the still-closed dump).
             ["-c", "T18649.hs", "-O", "-ddump-tc-trace",
              "-Wno-simplifiable-class-constraints"],
-            # driver:json_warn: closed -fdiagnostics-as-json and
-            # custom -Wx-partial beside admitted -Wunused-matches.
-            ["-c", "M.hs", "-O0", "-fdiagnostics-as-json",
+            # driver:json_warn: admitted -Wunused-matches and
+            # valid custom -Wx-partial (riding since 3e2a6a3c6)
+            # beside the still-closed -Werror=x-dangerous
+            # custom payload (``-fdiagnostics-as-json`` also rides
+            # since fe10140384, so neither old anchor refuses).
+            ["-c", "M.hs", "-O0", "-Werror=x-dangerous",
              "-Wunused-matches", "-Wx-partial"],
             # driver:json2: closed dumps beside admitted name.
             ["-c", "M.hs", "-O0", "-ddump-types", "-ddump-json",
@@ -483,18 +499,48 @@ class Batch4NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_unknown_custom_category_warn_shapes_refuse(self):
-        # No generic -W escape: unknowns, customs, categories and
-        # the remaining groups refuse (existing batch2/batch3 pins
-        # hold under INV-TEST-003). ("-Werror=compat" left this list
-        # in batch5: it is an upstream default TEST_HC_OPTS member
-        # that now rides. "-Werror=missing-methods" and
+        # No generic -W escape: unknowns, malformed customs,
+        # categories and the remaining groups refuse (existing
+        # batch2/batch3 pins hold under INV-TEST-003). ("-Werror=compat"
+        # left this list in batch5: it is an upstream default
+        # TEST_HC_OPTS member that now rides.
+        # "-Werror=missing-methods" and
         # "-Werror=unrecognised-warning-flags" left this list in the
         # werror-payload drain: both names are pinned in
         # _WARNING_NAMES, so the payload spellings ride like their
         # -W counterparts.)
-        for flag in ("-Wfoo", "-Wbar", "-Wfoobar", "-Wx-custom",
-                     "-Wx-partial", "-Wx-dangerous",
-                     "-Wx-mostly-harmless", "-Wno-x-harmless",
+        # Note [Batch4 valid custom categories ride]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # Valid ``-Wx-...`` / ``-Wno-x-...`` custom categories left
+        # this refusal list when ``3e2a6a3c6`` (adapter-pkgflags)
+        # admitted them via the ``validWarningCategory`` grammar
+        # (see Note [Adapter custom warning categories] in the
+        # adapter): five ``rename/should_compile`` rows carry
+        # ``-Wx-custom`` beside ``-Wno-duplicate-exports``, and the
+        # pinned frontend validates each loudly. Their
+        # plus/regression coverage lives in
+        # ``test_pixel_w147_pkgflags_triad.py``
+        # (``test_regression_custom_warning_rides_multimod_lane``,
+        # ``test_positive_custom_category_grammar_is_open``,
+        # ``test_negative_custom_category_boundaries_refuse``).
+        # Genuinely malformed ``-Wx-`` shapes (empty, underscore,
+        # missing category) stay refused fail-closed below.
+        # Note [Batch4 compat-unqualified-imports payload rides]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # ``-Wno-error=compat-unqualified-imports`` left this
+        # refusal list when ``e5fd08197`` (adapter-werror) pinned
+        # ``compat-unqualified-imports`` in ``_WARNING_NAMES``
+        # (genuine GHC 9.14 ``Opt_WarnCompatUnqualifiedImports``;
+        # see Note [Adapter warning payload lanes] in the adapter),
+        # so the payload spelling rides like its ``-W``/``-Wno-``
+        # counterparts. Its plus/regression coverage lives in
+        # ``test_pixel_w150_adapter_werror_triad.py``
+        # (``test_positive_all_four_spellings_ride_all_lanes``,
+        # ``test_regression_refused_before_fix``); the sibling
+        # ``-Werror=`` / ``-Werror=x-dangerous`` / payload shapes
+        # below stay refused fail-closed.
+        for flag in ("-Wfoo", "-Wbar", "-Wfoobar",
+                     "-Wx-", "-Wx", "-Wx-foo_bar", "-Wno-x-",
                      "-Wdeprecations", "-Wno-deprecations",
                      "-Wextended-warnings", "-Wno-extended-warnings",
                      "-Wwarnings-deprecations", "-Wextra",
@@ -504,8 +550,7 @@ class Batch4NegativeTest(unittest.TestCase):
                      "-Werror=x-dangerous",
                      "-Werror=warnings-deprecations",
                      "-Wwarn=extended-warnings",
-                     "-Wwarn=x-mostly-harmless",
-                     "-Wno-error=compat-unqualified-imports"):
+                     "-Wwarn=x-mostly-harmless"):
             with self.subTest(flag=flag):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):
