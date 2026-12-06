@@ -63,6 +63,22 @@ import GreenCst (Checkpoint, ModuleDoc, applyEdit, chunkEntry, chunkExit,
 -- @unlines (lines content) == content@. Files violating that identity
 -- (e.g. a missing trailing newline) cannot round-trip through a line
 -- vector by construction; they are skipped and counted, never failed.
+-- See Note [Fuzz207 Skip Accounting].
+
+-- Note [Fuzz207 Skip Accounting]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Skipped files are slice coverage, not divergences: a skipped file was
+-- present in the sorted 207-slice, failed no property, and fuzzed nothing
+-- only because the round-trip identity is unstatable for it by
+-- construction (See Note [Fuzz207 Round-Trip Scope]). The PASS gate
+-- therefore accounts every slice file exactly once,
+-- @passed + skipped == moduleTarget207@ (with @length good == passed@),
+-- while every divergence class stays at @0@ and the edit-volume,
+-- corrupt-volume and class-coverage floors are unchanged. The sibling
+-- 'GreenCstCorpusFuzzCheck' gate uses the same shape (@passed >= 200@,
+-- skips tolerated, divergences @0@). Requiring @skipped == 0@ instead
+-- fails a 0-divergence run on any corpus containing a newline-less file,
+-- which contradicts the scope note above.
 
 -- Note [Fuzz207 Commutation Projection]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -688,8 +704,11 @@ buildReport o sliceFiles passed skipped rtFailed editFailed ran perFile
       classBlock = concatLinesComma (map perClass editClasses)
       totalFailed = rtFailed + editFailed + corruptFailed
       statusStr = if passGate then "PASS" else "FAIL"
-      passGate = rtFailed == 0 && skipped == 0 && editFailed == 0
-                 && corruptFailed == 0 && passed == moduleTarget207
+      -- See Note [Fuzz207 Skip Accounting].
+      passGate = rtFailed == 0 && editFailed == 0
+                 && corruptFailed == 0
+                 && passed + skipped == moduleTarget207
+                 && length good == passed
                  && ran >= 500 && corruptRan >= 20 && classesCovered
       classesCovered =
         length [c | c <- editClasses, countClass c classes >= 1]
@@ -778,8 +797,9 @@ main = do
   createDirectoryIfMissing True (takeDirectory (optReport o))
   writeFile (optReport o) report
   putStrLn ("wrote report: " ++ optReport o)
-  if rtFailed == 0 && skipped == 0 && editFailed == 0 && corruptFailed == 0
-     && passed == moduleTarget207 && nGood == moduleTarget207 && ran >= 500
+  -- See Note [Fuzz207 Skip Accounting].
+  if rtFailed == 0 && editFailed == 0 && corruptFailed == 0
+     && passed + skipped == moduleTarget207 && nGood == passed && ran >= 500
      && corruptRan >= 20 && classesCovered
     then do
       putStrLn "GhcdFuzz207Check: PASS"
