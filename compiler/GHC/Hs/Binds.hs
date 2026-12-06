@@ -1054,13 +1054,15 @@ instance forall p. (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) wh
          forAllLit <+> fsep (case ghcPass @p of
            GhcPs -> map (\(L _ b) -> ppr b) qtvs
            GhcRn -> map (\(L _ b) -> ppr b) qtvs
-           GhcTc -> map (\(L _ b) -> ppr b) qtvs) <> dot
+           -- NoGhcTc of GhcTc is GhcRn. MicroHs does not reduce that,
+           -- and IsPass 'Typechecked no longer implies IsPass 'Renamed.
+           GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcRn)) qtvs) <> dot
        pp_forall_tm Nothing | null tmvs = empty
        pp_forall_tm _ =
          forAllLit <+> fsep (case ghcPass @p of
            GhcPs -> map (\(L _ b) -> ppr b) tmvs
            GhcRn -> map (\(L _ b) -> ppr b) tmvs
-           GhcTc -> map (\(L _ b) -> ppr b) tmvs) <> dot
+           GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcRn)) tmvs) <> dot
 
 instance (OutputableBndrId p) => Outputable (RuleBndr (GhcPass p)) where
    ppr (RuleBndr _ name) = ppr name
