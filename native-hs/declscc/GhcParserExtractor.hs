@@ -735,8 +735,10 @@ cvtExpr e = case e of
     return (ECase s alts)
   H.HsIf _ c t f ->
     EIf <$> cvtExpr (unLoc c) <*> cvtExpr (unLoc t) <*> cvtExpr (unLoc f)
-  H.HsMultiIf _ _ ->
-    Left "multi-way if is outside the DeclSCC subset"
+  -- See Note [MultiWayIf Desugaring] in 'SurfaceSyntax'.
+  H.HsMultiIf _ alts -> do
+    pairs <- mapM (guardAlt . unLoc) (NE.toList alts)
+    guardedRhs pairs
   H.HsDo{} -> Left "do-notation is outside the DeclSCC subset"
   H.ExplicitList _ xs -> do
     es <- mapM (cvtExpr . unLoc) xs

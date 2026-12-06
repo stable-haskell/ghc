@@ -691,8 +691,33 @@ parseCase = do
         Just TNewline -> return True
         _ -> return False
 
+-- | @if c then t else f@, or a multi-way @if | g -> e | ...@ whose
+-- alternatives lower through 'guardedRhs'.
+-- See Note [MultiWayIf Desugaring] in 'SurfaceSyntax'.
 parseIf :: P Expr
 parseIf = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "|") -> parseMultiIf []
+    _ -> parseIfThenElse
+
+parseMultiIf :: [(Guard, Expr)] -> P Expr
+parseMultiIf acc = do
+  expectSym "|"
+  g <- parseGuard
+  expectSym "->"
+  e <- parseExpr
+  more <- tryP (skipNewlines >> peek >>= \t -> case t of
+    Just (TSym "|") -> return ()
+    _ -> pfail "no more alternatives")
+  let acc' = acc ++ [(g, e)]
+  case more of
+    Just () -> parseMultiIf acc'
+    Nothing -> either pfail return (guardedRhs acc')
+
+parseIfThenElse :: P Expr
+parseIfThenElse = do
   c <- parseExpr
   expectIdent "then"
   t <- parseExpr

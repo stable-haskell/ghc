@@ -310,6 +310,16 @@ isTrivialGuard g = case g of
 -- (@| p <- e, g@) stays refused because its failure continuation
 -- would be needed twice. Both front ends build the chain here.
 
+-- Note [MultiWayIf Desugaring]
+-- @if | g1 -> e1 | p <- s -> e2 | otherwise -> e3@ is exactly the guard
+-- chain of an equation, so it lowers through 'guardedRhs' to the same
+-- @EIf@ \/ @ECase@ nest (See Note [Boolean Guard Desugaring] and
+-- See Note [Pattern Guard Desugaring]). The chain must end in
+-- @otherwise@ or @True@: GHC raises a runtime pattern-match failure
+-- for a fall-through multi-way if, which the DeclSCC subset refuses
+-- loudly instead, and multi-qualifier alternatives stay refused.
+-- Both front ends build the chain here, so they cannot disagree.
+
 -- | Free (unqualified or qualified) term variables of an expression.
 --
 -- See Note [B3 Surface Traversal Perf].
