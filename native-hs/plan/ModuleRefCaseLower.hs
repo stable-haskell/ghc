@@ -1045,6 +1045,44 @@ countTagScruts e = case e of
     countScrutinee (AstOp (PrimOp op) _ _ _) | isTagToEnumOp op = 1
     countScrutinee s = countTagScruts s
 
+-- | @dataToTag#@-family scrutinee operators per body, in source order.
+-- Each owns a suspend resume plus a case-binder word local. See Note
+-- [Decline multi-dataToTag in REF case].
+dataToTagScrutOps :: AstExpr -> [String]
+dataToTagScrutOps e = case e of
+  AstCase scrut _ _ alts -> scrutOps scrut ++ concat [dataToTagScrutOps rhs | AstAlt _ _ rhs <- alts]
+  AstOp {} -> []
+  AstApp {} -> []
+  AstCon {} -> []
+  AstLit {} -> []
+  AstLet _ binds body -> concat [dataToTagScrutOps (bodyOf rhs) | AstBind _ rhs <- binds] ++ dataToTagScrutOps body
+  AstLetNoEscape _ binds body -> concat [dataToTagScrutOps (bodyOf rhs) | AstBind _ rhs <- binds] ++ dataToTagScrutOps body
+  AstTick _ body -> dataToTagScrutOps body
+  where
+    scrutOps (AstOp (PrimOp op) _ _ _) | isDataToTagOp op = [op]
+    scrutOps s = dataToTagScrutOps s
+
+-- | A body declines when it holds more than one tag-read scrutinee and
+-- any of them is @dataToTagLarge#@ (see Note [Decline multi-dataToTag in
+-- REF case]).
+multiLargeDataToTag :: AstExpr -> Bool
+multiLargeDataToTag body = length ops > 1 && "dataToTagLarge#" `elem` ops
+  where ops = dataToTagScrutOps body
+
+-- Note [Decline multi-dataToTag in REF case]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Derived @Eq@ on a large nullary-enum newtype (pixel
+-- @codeGen/should_run:cgrun056@) emits two nested @dataToTagLarge#@
+-- scrutinees whose resumes both save the same word. The finished-method
+-- gate then refuses the method ("collection method bindings are not
+-- distinct full identities") although Java @AssembleExecutable@ runs it
+-- correctly. The lane declines such bodies up front so they fall to the
+-- general path. A single @dataToTag#@-family scrutinee, @tagToEnum#@
+-- bodies, and the nested @dataToTagSmall#@/@dataToTag#@ derived-Eq pair
+-- pinned by @ModuleRefCaseLowerCheck@ ("tag worker is supported") stay
+-- admitted: that check is owned by another slice and has no observed
+-- finished-gate failure.
+
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
 caseResumeLayout doc ident | fpFmaCallShape doc ident || doubleFmaCallShape doc ident = Right [(0,0,0)]
 caseResumeLayout doc ident | fpFmaShape doc ident = Right []
@@ -1469,6 +1507,9 @@ validateSourceOn doc rhs body = do
     (Left "REF tagToEnum terminal needs its unique method tail outside the producer scope")
   unless (countTagScruts body <= 1)
     (Left "REF tagToEnum scrutinee needs its unique dispatch outside the producer scope")
+  -- See Note [Decline multi-dataToTag in REF case].
+  unless (not (multiLargeDataToTag body))
+    (Left "REF dataToTagLarge scrutinee needs its unique suspend outside the producer scope")
   walk (argsOf rhs) (maybe [] id (repsOf rhs)) body
   where
     lifted = [AstRep "lifted"]
