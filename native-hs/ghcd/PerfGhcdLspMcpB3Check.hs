@@ -89,8 +89,26 @@ runCheck ctx name act = do
 -- expressions under 'return', so re-running them is observationally
 -- identical.
 --
--- See Note [B3 scaling robustness] at 'timeShown', 'ratioOk' and
--- 'checkRatio'.
+-- String-valued legs need one more precaution. 'timeShown' forces with
+-- @length (show r)@, which on a 'String' result builds a second escaped
+-- copy of the whole output: for the N=3000 JSONL leg (~0.7MB) the copy
+-- allocates ~7.6x the timed-region heap of a zero-copy force (measured
+-- with @+RTS -s@: 638MB vs 84MB over 10 force iterations), doubling
+-- nursery churn exactly in the larger sample and biasing @t2@ upward
+-- under parallel GC on a loaded host (observed 3.51x vs the 3.5x bound
+-- at @t1=1.20e-2s t2=4.22e-2s@). 'timeShownStr' therefore forces with
+-- @foldr seq ()@ instead: one pass, no allocation, observationally
+-- identical forcing ('Char' values are unboxed payloads, and demanding
+-- each output 'Char' demands its producer thunks). The decode side needs
+-- no such change: 'parseJson'/'parseJsonl' are single-pass with reversed
+-- accumulators and one 'reverse' at the closer (linear; see Note [B3
+-- GHCD LSP MCP Perf] in 'GhcdMcpJson'), and 'renderJsonl' is a linear
+-- difference-list build (see Note [B3 GHCD LSP MCP Perf] in
+-- 'GhcDiagnosticsJson'), so the leg scales linearly and the 3.5x bound
+-- keeps its full strength.
+--
+-- See Note [B3 scaling robustness] at 'timeShown', 'timeShownStr',
+-- 'ratioOk' and 'checkRatio'.
 
 -- | Time an action, forcing its shown size: best of three GC-settled
 -- samples. See Note [B3 scaling robustness].
@@ -110,6 +128,30 @@ timeShown act = do
       t0 <- getCurrentTime
       r <- act
       _ <- evaluate (length (show r))
+      t1 <- getCurrentTime
+      return (r, realToFrac (diffUTCTime t1 t0))
+
+-- | Time a 'String'-producing action with the same best-of-three
+-- GC-settled pattern, forcing with @foldr seq ()@ instead of
+-- @length . show@: one spine-and-value pass with no copy allocation,
+-- so the larger sample pays no extra GC churn. See Note [B3 scaling
+-- robustness].
+timeShownStr :: IO String -> IO (String, Double)
+timeShownStr act = do
+  (r1, t1) <- sample
+  (r2, t2) <- sample
+  (r3, t3) <- sample
+  if t1 <= t2 && t1 <= t3
+    then return (r1, t1)
+    else if t2 <= t3
+      then return (r2, t2)
+      else return (r3, t3)
+  where
+    sample = do
+      performGC
+      t0 <- getCurrentTime
+      r <- act
+      _ <- evaluate (foldr seq () r)
       t1 <- getCurrentTime
       return (r, realToFrac (diffUTCTime t1 t0))
 
@@ -295,13 +337,15 @@ checkDiagValidate ctx =
     good = sampleDiag { diagFixes = reverse (diagFixes sampleDiag) }
     bad = sampleDiag
 
--- | JSONL render scaling over N diagnostics.
+-- | JSONL render scaling over N diagnostics. Uses 'timeShownStr':
+-- the rendered multi-hundred-KB output must not be forced through a
+-- 'show' copy (see Note [B3 scaling robustness]).
 checkJsonlScale :: Ctx -> IO Bool
 checkJsonlScale ctx = do
   let diags :: Int -> [Diagnostic]
       diags n = [sampleDiag { diagFile = "F" ++ show i ++ ".hs" } | i <- [1 .. n]]
-  (_, t1) <- timeShown (return (renderJsonl (diags 1500)))
-  (_, t2) <- timeShown (return (renderJsonl (diags 3000)))
+  (_, t1) <- timeShownStr (return (renderJsonl (diags 1500)))
+  (_, t2) <- timeShownStr (return (renderJsonl (diags 3000)))
   checkRatio ctx "jsonl-scale" t1 t2
 
 -- ------------------------------------------------------------ GreenCst
