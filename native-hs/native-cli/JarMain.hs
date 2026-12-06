@@ -402,6 +402,9 @@ usage prog =
     ++ "  -global-package-db, -user-package-db and -hide-all-packages are\n"
     ++ "  forwarded; contradictions refuse.\n"
     ++ "  See Note [Unified native-CLI package stack].\n"
+    ++ "  -W<group> and -Wno-<group> (default, extra, all, everything, compat,\n"
+    ++ "  unused-binds) and -Wwarn are forwarded; custom -Wx-... names refuse.\n"
+    ++ "  See Note [Unified native-CLI warning groups].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -798,6 +801,7 @@ testsuiteForwardFlags =
   , "-fhide-source-paths"
   , "-cpp"
   , "-W", "-Wall", "-Werror"
+  , "-Wwarn"
   ]
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
@@ -872,7 +876,21 @@ warningNames =
   , "unused-foralls", "unused-imports", "unused-matches"
   , "unused-packages", "unused-record-wildcards", "unused-top-binds"
   , "unused-type-patterns"
+  -- See Note [Unified native-CLI warning groups].
+  , "unused-do-bind", "unused-local-binds", "unused-pattern-binds"
+  , "missing-fields", "missing-export-lists", "missing-deriving-strategies"
+  , "orphans", "star-is-type", "compat-unqualified-imports"
+  , "identities", "monomorphism-restriction", "noncanonical-monad-instances"
+  , "noncanonical-monoid-instances", "semigroup", "missing-import-lists"
   ]
+
+-- | GHC's documented warning groups, spelled as @-W\<group\>@ or
+-- @-Wno-\<group\>@. A closed set: custom @-Wx-...@ names and
+-- other near-misses stay refused.
+-- See Note [Unified native-CLI warning groups].
+warningGroups :: [String]
+warningGroups =
+  [ "default", "extra", "all", "everything", "compat", "unused-binds" ]
 
 -- | Whether the token is a pinned GHC warning spelling. Exactly
 -- @-W\<name\>@\/@-Wno-\<name\>@ with @name@ in 'warningNames'.
@@ -880,7 +898,8 @@ warningNames =
 isWarningFlag :: String -> Bool
 isWarningFlag arg =
   any (`isPrefixOf` arg) ["-Wno-", "-W"]
-    && drop (if "-Wno-" `isPrefixOf` arg then 5 else 2) arg `elem` warningNames
+    && (let name = drop (if "-Wno-" `isPrefixOf` arg then 5 else 2) arg
+        in name `elem` warningNames || name `elem` warningGroups)
 
 -- | Whether the token is a pinned GHC warning-error payload.
 -- Exactly @-Werror=\<name\>@\/@-Wno-error=\<name\>@ with @name@ in
@@ -1539,6 +1558,21 @@ runJar opts job = do
 -- @=@-joined spellings (unknown flags); @-user-package-db@ together
 -- with @-no-user-package-db@; and two distinct @-package-env@
 -- values. This supersedes the B7 refusal of these spellings. Probes
+-- keep precedence; no subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI warning groups]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B9 widens the pinned warning vocabulary. @-W\<group\>@ and
+-- @-Wno-\<group\>@ are admitted for GHC's documented groups in
+-- 'warningGroups' (default, extra, all, everything, compat,
+-- unused-binds), bare @-Wwarn@ is an exact forwarded token, and
+-- 'warningNames' gains further real GHC warning names (for example
+-- @unused-do-bind@, @missing-fields@, @orphans@). Everything rides
+-- verbatim in CLI order; the pinned frontend validates each loudly.
+-- The vocabulary stays closed: custom @-Wx-...@ spellings,
+-- @-Wwarn=@, @-Werror=\<group\>@ beyond the pinned payloads, and
+-- unlisted names refuse with exit 2 (no generic @-W@ escape).
+-- @-O@\/@-O0@\/@-O1@\/@-O2@ and @-X\<Ext\>@ are unchanged. Probes
 -- keep precedence; no subprocess is spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI iface]
