@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 96.0,
+      "disk_avail_gb": 95.7,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.6,
+      "disk_used_gb": 329.9,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -34,15 +34,15 @@
       "state": "active"
     },
     {
-      "detail": "-m unittest tests.foundation.test_rca_job1469_region_escape_triad.Rca1469RegressionTests tests.foundation.test_rca_job14",
+      "detail": "reachable, queue idle",
       "disk_avail_gb": 58.1,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 145.7,
+      "disk_used_gb": 145.6,
       "disk_used_pct": 72,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     }
   ],
   "probed": true
