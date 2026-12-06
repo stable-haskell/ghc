@@ -22,9 +22,20 @@ type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
+  | noDupKeys fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
+
+-- | Duplicate-key probe in one strict pass over the pairs: no @map fst@
+-- intermediate and no second @length@ traversal
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+noDupKeys :: Fields -> Bool
+noDupKeys = go Set.empty
+  where
+    go _ [] = True
+    go seen ((key, _) : rest)
+      | key `Set.member` seen = False
+      | otherwise = let seen' = Set.insert key seen in seen' `seq` go seen' rest
 
 field :: String -> Fields -> Either String JVal
 field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
@@ -52,29 +63,77 @@ asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
 canonicalOrd :: String -> Bool
+-- | Canonical bounded-int32 spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : rest)
+  | first < '1' || first > '9' = False
+  | otherwise = go 1 rest
+  where
+    go :: Int -> String -> Bool
+    go count [] = count <= 10 && (count < 10 || digits <= "2147483647")
+    go count (c : cs)
+      | not (asciiDigit c) = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) cs
 canonicalOrd [] = False
 
 -- Gate.readIdent accepts shallow shapes; close the value-identity shape
 -- before relying on Ident's complete equality.
+-- | Closed identity attribute names: one 'Set' membership probe per key
+-- instead of a per-key @(==)@ chain over a rebuilt list
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+identityKeys :: Set.Set String
+identityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+-- | Single-pass identity cell extraction: one traversal collects the
+-- closed-key verdict plus every cell the validators below read, replacing
+-- the six former linear scans (three 'text' reads, three 'lookup' probes).
+-- Validation order and every diagnostic match the old scans exactly: keys
+-- are unique after 'object', so first-wins equals the old 'lookup'
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+collectIdentCells
+  :: Fields
+  -> (Bool, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal)
+collectIdentCells = go False Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go bad entity name ns ord unit modul [] = (bad, entity, name, ns, ord, unit, modul)
+    go bad entity name ns ord unit modul ((key, val) : rest) =
+      let bad' = bad || key `Set.notMember` identityKeys
+      in case key of
+        "entity" -> go bad' (Just val) name ns ord unit modul rest
+        "name" -> go bad' entity (Just val) ns ord unit modul rest
+        "ns" -> go bad' entity name (Just val) ord unit modul rest
+        "ord" -> go bad' entity name ns (Just val) unit modul rest
+        "unit" -> go bad' entity name ns ord (Just val) modul rest
+        "module" -> go bad' entity name ns ord unit (Just val) rest
+        _ -> go bad' entity name ns ord unit modul rest
+
+-- | Read one collected cell with the old 'text' diagnostics: a missing
+-- cell reports the missing field, a non-string cell its expected shape.
+cellText :: String -> Maybe JVal -> Either String String
+cellText name Nothing = Left ("missing field: " ++ name)
+cellText _ (Just (JStr s)) = Right s
+cellText name _ = Left (name ++ ": expected string")
+
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
-  entity <- text "entity" fields
-  name <- text "name" fields
-  namespace <- text "ns" fields
+  let (unknownKey, entityCell, nameCell, nsCell, ordCell, unitCell, moduleCell) =
+        collectIdentCells fields
+  unless (not unknownKey) (Left (site ++ ": unsupported identity field"))
+  entity <- cellText "entity" entityCell
+  name <- cellText "name" nameCell
+  namespace <- cellText "ns" nsCell
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case ordCell of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (unitCell, moduleCell) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")

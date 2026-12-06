@@ -28,7 +28,9 @@ import qualified LowerAddLiteral as Lal (checkLitInt64)
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
-import Data.List (nub)
+import Data.List (partition)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import PlanLower (Arg (..), Arith (..), MvpSpec (..), Operand (..))
 import PlanModel (MethodRef (..), WorkerIdent (..))
 import T1Encoder (selectTopWorker)
@@ -39,9 +41,21 @@ import T1Encoder (selectTopWorker)
 
 atObj :: String -> JVal -> Either String [(String, JVal)]
 atObj ctx (JObj kvs)
-  | length (nub (map fst kvs)) == length kvs = Right kvs
+  | noDupKeys kvs = Right kvs
   | otherwise = Left ("duplicate object key at " ++ ctx)
 atObj ctx _ = Left ("expected object at " ++ ctx)
+
+-- | Duplicate-key probe in one strict pass over the pairs: no @map fst@
+-- intermediate, no @nub@ allocation and no second @length@ traversal.
+-- 'atObj' is the regression anchor for the old @length (nub ...)@ idiom
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+noDupKeys :: [(String, JVal)] -> Bool
+noDupKeys = go Set.empty
+  where
+    go _ [] = True
+    go seen ((key, _) : rest)
+      | key `Set.member` seen = False
+      | otherwise = let seen' = Set.insert key seen in seen' `seq` go seen' rest
 
 atKey :: String -> [(String, JVal)] -> Either String JVal
 atKey name kvs =
@@ -79,46 +93,106 @@ strList ctx = mapM go
     go (JStr t) = Right t
     go _ = Left ("expected string in " ++ ctx)
 
+-- | Saturation environment keyed by full identity rendering: one 'Map'
+-- lookup per variable use instead of a linear association scan per use.
+-- 'show' is injective on the full 'Ident's carried here; duplicate
+-- binders refuse at bind time, so newest-wins equals first-match exactly
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+type SatEnv = Map.Map String Arith
+
+-- | Saturation environment key: the full identity rendering.
+satKey :: Ident -> String
+satKey = show
+
+-- | Closed global/local identity attribute sets: one 'Set' membership
+-- probe per key instead of a per-key @(==)@ chain over a rebuilt list
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+globalIdentKeys, localIdentKeys :: Set.Set String
+globalIdentKeys = Set.fromList ["entity", "module", "name", "ns", "ord", "unit"]
+localIdentKeys = Set.fromList ["entity", "name", "ns", "ord"]
+
+-- | Single-pass gate cell extraction: one traversal collects the two
+-- closed-key verdicts plus every cell the validators below read, replacing
+-- the old @map fst@\/@all elem@ probe and the repeated 'lookup' scans.
+-- Validation order and every diagnostic match the old scans exactly: keys
+-- are unique after 'atObj', so first-wins equals the old 'lookup'
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+collectGateCells
+  :: [(String, JVal)]
+  -> (Bool, Bool, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal)
+collectGateCells = go True True Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go okGlobal okLocal entity ns name ord unit modul [] =
+      (okGlobal, okLocal, entity, ns, name, ord, unit, modul)
+    go okGlobal okLocal entity ns name ord unit modul ((key, val) : rest) =
+      let okGlobal' = okGlobal && key `Set.member` globalIdentKeys
+          okLocal' = okLocal && key `Set.member` localIdentKeys
+      in case key of
+        "entity" -> go okGlobal' okLocal' (Just val) ns name ord unit modul rest
+        "ns" -> go okGlobal' okLocal' entity (Just val) name ord unit modul rest
+        "name" -> go okGlobal' okLocal' entity ns (Just val) ord unit modul rest
+        "ord" -> go okGlobal' okLocal' entity ns name (Just val) unit modul rest
+        "unit" -> go okGlobal' okLocal' entity ns name ord (Just val) modul rest
+        "module" -> go okGlobal' okLocal' entity ns name ord unit (Just val) rest
+        _ -> go okGlobal' okLocal' entity ns name ord unit modul rest
+
+-- | Read one collected gate cell with the old 'atStr' diagnostics.
+cellStr :: String -> Maybe JVal -> Either String String
+cellStr name Nothing = Left ("missing field: " ++ name)
+cellStr _ (Just (JStr t)) = Right t
+cellStr name _ = Left ("expected string at " ++ name)
+
+-- | Canonical bounded-nat spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@\/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+canonicalNat :: String -> Bool
+canonicalNat "0" = True
+canonicalNat digits@(first : rest)
+  | first < '1' || first > '9' = False
+  | otherwise = go 1 rest
+  where
+    go :: Int -> String -> Bool
+    go count [] = count <= 10 && (count < 10 || digits <= "2147483647")
+    go count (c : cs)
+      | c < '0' || c > '9' = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) cs
+canonicalNat [] = False
+
 -- Only value binding identities belong in this arithmetic profile.
 -- Reject malformed/extra fields before Gate's intentionally shallow reader,
 -- so different ordinals cannot alias and parent fields are never discarded.
 gateIdent :: String -> JVal -> Either String Ident
 gateIdent ctx val = do
   kvs <- atObj ctx val
-  entity <- atStr "entity" kvs
-  ns <- atStr "ns" kvs
-  name <- atStr "name" kvs
+  let (okGlobal, okLocal, entityCell, nsCell, nameCell, ordCell, unitCell, moduleCell) =
+        collectGateCells kvs
+  entity <- cellStr "entity" entityCell
+  ns <- cellStr "ns" nsCell
+  name <- cellStr "name" nameCell
   if entity == "binding" && ns == "v" && not (null name)
     then Right ()
     else Left ("identity is not a named value binding at " ++ ctx)
-  let global = lookup "unit" kvs /= Nothing || lookup "module" kvs /= Nothing
-      allowed = if global then ["entity", "module", "name", "ns", "ord", "unit"]
-                          else ["entity", "name", "ns", "ord"]
-  if all (`elem` allowed) (map fst kvs)
+  let global = unitCell /= Nothing || moduleCell /= Nothing
+  if (if global then okGlobal else okLocal)
     then Right ()
     else Left ("unsupported identity field at " ++ ctx)
   if global
     then do
-      u <- atStr "unit" kvs
-      m <- atStr "module" kvs
+      u <- cellStr "unit" unitCell
+      m <- cellStr "module" moduleCell
       if null u || null m then Left ("empty qualified identity at " ++ ctx) else Right ()
-    else case lookup "ord" kvs of
+    else case ordCell of
       Nothing -> Left ("local identity has no ord at " ++ ctx)
       Just _ -> Right ()
-  case lookup "ord" kvs of
+  case ordCell of
     Nothing -> Right ()
     Just (JNum n) | canonicalNat n -> Right ()
     _ -> Left ("identity ord is not a canonical nat at " ++ ctx)
   case readIdent ctx val of
     Left why -> Left ("identity refused at " ++ ctx ++ ": " ++ why)
     Right ident -> Right ident
-  where
-    canonicalNat "0" = True
-    canonicalNat n@(c : _) =
-      c >= '1' && c <= '9' && length n <= 10
-      && all (\d -> d >= '0' && d <= '9') n
-      && (length n < 10 || n <= "2147483647")
-    canonicalNat [] = False
 
 localIdent :: String -> JVal -> Either String Ident
 localIdent ctx val = do
@@ -155,12 +229,20 @@ checkArith root = walk (0 :: Int) [root] >> Right root
           ASub a b -> walk (count + 1) (a : b : rest)
           AMul a b -> walk (count + 1) (a : b : rest)
 
+-- Same byte-identical 64-hex rule in one strict pass instead of the old
+-- @length@ plus @all@ scans (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 checkHash :: String -> String -> Either String ()
 checkHash ctx text =
-  if length text == 64 && all isHexChar text
+  if go 0 text
     then Right ()
     else Left (ctx ++ " is not 64-hex")
   where
+    go :: Int -> String -> Bool
+    go 64 [] = True
+    go count (c : cs)
+      | isHexChar c = go (count + 1) cs
+      | otherwise = False
+    go _ _ = False
     isHexChar c =
       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
@@ -317,8 +399,8 @@ projectBody formals body = do
   requirePrimInt altTypeKvs
   altsVal <- atArr "alts" kvs
   (thenRhs, elseRhs) <- splitAlts altsVal
-  armThen <- resolveArm formals [] thenRhs
-  armElse <- resolveArm formals [] elseRhs
+  armThen <- resolveArm formals Map.empty thenRhs
+  armElse <- resolveArm formals Map.empty elseRhs
   Right (condOps, armThen, armElse)
 
 -- | A case @alt_type@ must be the primitive @Int#@ alternative.
@@ -335,10 +417,12 @@ requirePrimInt kvs = do
 splitAlts :: [JVal] -> Either String (JVal, JVal)
 splitAlts alts = do
   tagged <- mapM tagAlt alts
-  let thens = [rhs | (isThen, rhs) <- tagged, isThen]
-      elses = [rhs | (isThen, rhs) <- tagged, not isThen]
-  case (thens, elses) of
-    ([thenRhs], [elseRhs]) -> Right (thenRhs, elseRhs)
+  -- One 'partition' pass instead of two comprehensions; tagging still
+  -- reports the first bad alternative before any shape refusal, exactly
+  -- as the old two-pass split did
+  -- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+  case partition fst tagged of
+    ([(True, thenRhs)], [(False, elseRhs)]) -> Right (thenRhs, elseRhs)
     _ -> Left "case alts are not exactly one 1# arm and the DEFAULT arm"
 
 -- | Tag one alternative: @True@ for the @1#@ literal arm, @False@ for
@@ -410,7 +494,7 @@ literalOperand val = do
 -- bound name extends the environment; a bare variable (a formal, or an
 -- in-scope sat, inlined); a bare @int@ literal. Calls, constructor
 -- applications, ticks, @let-no-escape@, and any other shape refuse.
-resolveArm :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String Arith
+resolveArm :: [Ident] -> SatEnv -> JVal -> Either String Arith
 resolveArm formals env val = do
   kvs <- atObj "arm" val
   tag <- atStr "e" kvs
@@ -430,18 +514,18 @@ resolveArm formals env val = do
     _ -> Left ("arm shape not admitted: " ++ tag)
 
 -- | Resolve a variable: a formal leaf, or an in-scope sat (inlined).
-varArith :: [Ident] -> [(Ident, Arith)] -> Ident -> Either String Arith
+varArith :: [Ident] -> SatEnv -> Ident -> Either String Arith
 varArith formals env ident =
   case identPosition formals ident of
     Just ArgX -> Right (ALeaf (OArg ArgX))
     Just ArgY -> Right (ALeaf (OArg ArgY))
     Nothing ->
-      case lookup ident env of
+      case Map.lookup (satKey ident) env of
         Just arith -> Right arith
         Nothing -> Left "arm variable is neither a formal nor an admitted sat"
 
 -- | Resolve an admitted binary primop application to arithmetic.
-opArith :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+opArith :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 opArith formals env kvs = do
   opVal <- atKey "op" kvs
   opKvs <- atObj "arm.op" opVal
@@ -467,7 +551,7 @@ opArith formals env kvs = do
 
 -- | Resolve one op operand: a formal, an in-scope sat (inlined), or a
 -- validated literal.
-arithOperand :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String Arith
+arithOperand :: [Ident] -> SatEnv -> JVal -> Either String Arith
 arithOperand formals env val = do
   kvs <- atObj "arm.op.args[]" val
   case (lookup "var" kvs, lookup "lit" kvs) of
@@ -479,7 +563,7 @@ arithOperand formals env val = do
 -- | Resolve a strict sat @case OP of sat { __DEFAULT -> inner }@: the
 -- scrutinee must be an admitted op, the alternative list exactly one
 -- @DEFAULT@ binding nothing, and the binder a well-formed local sat.
-resolveSatCase :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+resolveSatCase :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 resolveSatCase formals env kvs = do
   scrutVal <- atKey "scrut" kvs
   scrutKvs <- atObj "arm.scrut" scrutVal
@@ -490,7 +574,7 @@ resolveSatCase formals env kvs = do
   satArith <- opArith formals env scrutKvs
   binderKvs <- atObjKey "binder" kvs
   satIdent <- satBinder binderKvs
-  if satIdent `elem` formals || satIdent `elem` map fst env
+  if satIdent `elem` formals || Map.member (satKey satIdent) env
     then Left "sat binder duplicates an in-scope identity"
     else Right ()
   altTypeKvs <- atObjKey "alt_type" kvs
@@ -511,13 +595,13 @@ resolveSatCase formals env kvs = do
         else Left "sat case alt binds variables"
       atKey "rhs" akvs
     _ -> Left "sat case does not have exactly one alt"
-  resolveArm formals ((satIdent, satArith) : env) inner
+  resolveArm formals (Map.insert (satKey satIdent) satArith env) inner
 
 -- | Resolve a non-recursive @let@ of nullary closures: each bound name
 -- extends the environment for the later binds and the body. Every free
 -- reference of a bound right-hand side must already be a formal or an
 -- earlier sat; anything else (including recursion) refuses.
-resolveSatLet :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+resolveSatLet :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 resolveSatLet formals env kvs = do
   recVal <- atBool "rec" kvs
   if recVal
@@ -528,18 +612,18 @@ resolveSatLet formals env kvs = do
   bodyVal <- atKey "body" kvs
   resolveArm formals envAfter bodyVal
 
-extendLets :: [Ident] -> [(Ident, Arith)] -> [JVal] -> Either String [(Ident, Arith)]
+extendLets :: [Ident] -> SatEnv -> [JVal] -> Either String SatEnv
 extendLets _ env [] = Right env
 extendLets formals env (bind : rest) = do
   (ident, arith) <- satBind formals env bind
-  extendLets formals ((ident, arith) : env) rest
+  extendLets formals (Map.insert (satKey ident) arith env) rest
 
-satBind :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String (Ident, Arith)
+satBind :: [Ident] -> SatEnv -> JVal -> Either String (Ident, Arith)
 satBind formals env val = do
   kvs <- atObj "arm.binds[]" val
   binderKvs <- atObjKey "binder" kvs
   satIdent <- satBinder binderKvs
-  if satIdent `elem` formals || satIdent `elem` map fst env
+  if satIdent `elem` formals || Map.member (satKey satIdent) env
     then Left "sat binder duplicates an in-scope identity"
     else Right ()
   rhsVal <- atKey "rhs" kvs
@@ -560,10 +644,10 @@ satBind formals env val = do
 
 -- | One free reference of a let-bound right-hand side: a bare identity
 -- object that must already be a formal or an earlier sat.
-checkFree :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String ()
+checkFree :: [Ident] -> SatEnv -> JVal -> Either String ()
 checkFree formals env val = do
   ident <- gateIdent "arm.binds[].rhs.free[]" val
-  if ident `elem` formals || ident `elem` map fst env
+  if ident `elem` formals || Map.member (satKey ident) env
     then Right ()
     else Left ("let-bound rhs references out-of-scope variable: " ++ show ident)
 

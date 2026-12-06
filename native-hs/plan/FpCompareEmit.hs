@@ -36,33 +36,46 @@ emitFpComparePlan want method docHash sourceHash spec = do
     (Left "FP comparison argument banks must be exactly (0,1)")
   unless (canonicalMethod (msName method))
     (Left "FP comparison method name is not a canonical bounded b<label>")
-  unless (all (`elem` [2, 4]) [specLeftSlot spec, specRightSlot spec])
+  let admittedSlot slot = slot == 2 || slot == 4
+  unless (admittedSlot (specLeftSlot spec) && admittedSlot (specRightSlot spec))
     (Left "FP comparison operand slot is not an admitted formal slot")
   unless (specCmp spec == cmpOpFor (specLane spec) (specRel spec))
     (Left "FP comparison operation disagrees with admitted lane/relation")
-  (tests, fallback) <- case reverse (cascadeFor (specRel spec)) of
-    Arm Nothing value : arms -> do
-      branches <- concat <$> mapM testArm (reverse arms)
-      destination <- valueLabel value
-      Right (branches, destination)
-    _ -> Left "FP comparison cascade has no final default"
+  -- The cascade's final arm is the default: split it off without the old
+  -- double 'reverse' (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+  (tests, fallback) <- case cascadeFor (specRel spec) of
+    [] -> Left "FP comparison cascade has no final default"
+    leading -> case last leading of
+      Arm Nothing value -> do
+        branches <- concat <$> mapM testArm (init leading)
+        destination <- valueLabel value
+        Right (branches, destination)
+      _ -> Left "FP comparison cascade has no final default"
   let admission = original {aGate = planGateV16}
       readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
       load slot = case specLane spec of
         FpFloat -> [OLLoad slot, OL2I, OIntBitsToFloat]
         FpDouble -> [OLLoad slot, OLongBitsToDouble]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ load (specLeftSlot spec) ++ load (specRightSlot spec)
-        ++ [physicalCmp (specCmp spec), OIStore 6]
-        ++ tests ++ [OGoto fallback]
-        ++ [ OLabel "fp_false" [0, 1, 2, 4, 6], OLdcLong 0, OLStore 8
-           , OGoto "fp_join"
-           , OLabel "fp_true" [0, 1, 2, 4, 6], OLdcLong 1, OLStore 8
-           , OLabel "fp_join" [0, 1, 2, 4, 6, 8]
-           , OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore
-           , OLdcInt 2, OIReturn ]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , load (specLeftSlot spec)
+        , load (specRightSlot spec)
+        , [physicalCmp (specCmp spec), OIStore 6]
+        , tests
+        , [OGoto fallback]
+        , [ OLabel "fp_false" [0, 1, 2, 4, 6], OLdcLong 0, OLStore 8
+          , OGoto "fp_join"
+          , OLabel "fp_true" [0, 1, 2, 4, 6], OLdcLong 1, OLStore 8
+          , OLabel "fp_join" [0, 1, 2, 4, 6, 8]
+          , OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore
+          , OLdcInt 2, OIReturn ]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved
         [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 1 TyInt, SlotDecl 8 2 TyLong]

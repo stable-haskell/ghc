@@ -59,6 +59,35 @@ import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import T1Encoder (selectTopWorker)
 
+-- Note [B3 Fp Char Plan Perf]
+-- Single-pass plan projection for the FP\/Char projector slice.
+--
+-- The JSON projectors below used to validate each identity object with up
+-- to seven linear traversals: a @map fst@ plus @all elem@ allowlist probe,
+-- three 'text' reads, and three 'lookup' probes, each re-walking the same
+-- tiny field list, on top of a two-pass duplicate-key probe (@map fst@,
+-- 'Set.fromList', then 'length'). 'collectIdentCells' folds each validated
+-- object ONCE, collecting the closed-key verdict plus every cell the
+-- validators read; validation order and every diagnostic match the old
+-- scans exactly (keys are unique after 'object', so first-wins equals the
+-- old 'lookup'). 'noDupKeys' probes duplicates in the same single pass
+-- with no intermediate key list. Canonical bounded-int spellings
+-- ('canonicalOrd' and friends) fuse the old @length@\/@all@\/lexicographic
+-- multi-pass into one strict walk of at most eleven characters with
+-- identical verdicts. Multi-way operation tables ('relOfOp') match the
+-- name directly instead of rebuilding and scanning an association list
+-- per call. Plan code assembles with one 'concat' traversal rather than a
+-- left-nested @++@ spine. The AST projectors hoist the wanted-worker key
+-- out of the per-binder match, compare closed @ccs@\/rep pairs directly,
+-- and fuse hex\/length validation into single strict passes. Scope
+-- threading ('ByteArrayLifecycleEmit') and saturation environments
+-- ('EqualProject') ride keyed 'Map's instead of repeated association
+-- scans (keys are 'show'-injective full identities; newest binding wins
+-- on both sides). 'FinishedMethod' validation collects branch targets,
+-- recorded labels and info keys in single passes with 'Set' membership.
+-- No new flags, no weakened refusals: every error string is byte-identical
+-- to the old traversal's.
+
 -- | Operand lane of the worker formals.
 data FpLane = FpFloat | FpDouble
   deriving (Eq, Show)
@@ -118,21 +147,13 @@ data FpCompareSpec = FpCompareSpec
   , specRightSlot :: Int
   } deriving (Eq, Show)
 
--- | Pinned source spellings per lane. Any other operation name refuses,
--- including plusFloat#, +##, integer predicates and invented compare
--- names: raw bit-level comparison is not a valid float comparison.
-floatOps :: [(String, FpRel)]
-floatOps =
-  [ ("ltFloat#", FpLt), ("leFloat#", FpLe), ("eqFloat#", FpEq)
-  , ("neFloat#", FpNe), ("geFloat#", FpGe), ("gtFloat#", FpGt) ]
-
--- | Pinned Double# spellings from primops.txt.pp lines 1111-1130.
-doubleOps :: [(String, FpRel)]
-doubleOps =
-  [ ("<##", FpLt), ("<=##", FpLe), ("==##", FpEq)
-  , ("/=##", FpNe), (">=##", FpGe), (">##", FpGt) ]
-
 -- | Resolve the lane of two formal rep annotations. Mixed lanes refuse.
+-- Pinned source spellings per lane (Float: @ltFloat#@\/@leFloat#@\/
+-- @eqFloat#@\/@neFloat#@\/@geFloat#@\/@gtFloat#@; Double: @<##@\/@<=##@\/
+-- @==##@\/@\/=##@\/@>=##@\/@>##@ from primops.txt.pp lines 1111-1130).
+-- Any other operation name refuses, including plusFloat#, +##, integer
+-- predicates and invented compare names: raw bit-level comparison is not
+-- a valid float comparison.
 laneOfFormals :: [String] -> [String] -> Either String FpLane
 laneOfFormals ["float"] ["float"] = Right FpFloat
 laneOfFormals ["double"] ["double"] = Right FpDouble
@@ -140,14 +161,26 @@ laneOfFormals first second = Left
   ("worker formals are not exactly two matching [float] or [double] reps: "
     ++ show (first, second))
 
--- | Resolve an operation name under an admitted lane.
+-- | Resolve an operation name under an admitted lane. The six pinned
+-- spellings match directly: no association list is rebuilt and no linear
+-- 'lookup' runs per call (See Note [B3 Fp Char Plan Perf]).
 relOfOp :: FpLane -> String -> Either String FpRel
-relOfOp FpFloat name = maybe
-  (Left ("operation is not a direct Float# predicate: " ++ name))
-  Right (lookup name floatOps)
-relOfOp FpDouble name = maybe
-  (Left ("operation is not a direct Double# predicate: " ++ name))
-  Right (lookup name doubleOps)
+relOfOp FpFloat name = case name of
+  "ltFloat#" -> Right FpLt
+  "leFloat#" -> Right FpLe
+  "eqFloat#" -> Right FpEq
+  "neFloat#" -> Right FpNe
+  "geFloat#" -> Right FpGe
+  "gtFloat#" -> Right FpGt
+  _ -> Left ("operation is not a direct Float# predicate: " ++ name)
+relOfOp FpDouble name = case name of
+  "<##" -> Right FpLt
+  "<=##" -> Right FpLe
+  "==##" -> Right FpEq
+  "/=##" -> Right FpNe
+  ">=##" -> Right FpGe
+  ">##" -> Right FpGt
+  _ -> Left ("operation is not a direct Double# predicate: " ++ name)
 
 -- | NaN polarity per relation. Lt/Le/Eq/Ne strand NaN high so every
 -- ordered-relation branch reads false and Ne reads true; Gt/Ge strand
@@ -324,9 +357,20 @@ type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
+  | noDupKeys fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
+
+-- | Duplicate-key probe in one strict pass over the pairs: no @map fst@
+-- intermediate and no second @length@ traversal
+-- (See Note [B3 Fp Char Plan Perf]).
+noDupKeys :: Fields -> Bool
+noDupKeys = go Set.empty
+  where
+    go _ [] = True
+    go seen ((key, _) : rest)
+      | key `Set.member` seen = False
+      | otherwise = let seen' = Set.insert key seen in seen' `seq` go seen' rest
 
 field :: String -> Fields -> Either String JVal
 field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
@@ -345,42 +389,93 @@ text name fields = field name fields >>= string name
 items :: String -> Fields -> Either String [JVal]
 items name fields = field name fields >>= array name
 
-repOf :: String -> String -> JVal -> Either String [String]
-repOf site key value = do
-  fields <- object site value
-  reps <- items key fields
-  mapM rep reps
-  where
-    rep (JStr r) = Right r
-    rep _ = Left (site ++ "." ++ key ++ ": expected string rep")
+-- | Single-rep readers over already-validated fields, replacing the old
+-- 'repOf' helper (which re-ran 'object' on every call) with the same
+-- diagnostics and no second validation
+-- (See Note [B3 Fp Char Plan Perf]).
+closureRepOf :: JVal -> Either String String
+closureRepOf (JStr rep) = Right rep
+closureRepOf _ = Left "rhs.type_reps: expected string rep"
+
+resultRepOf :: JVal -> Either String String
+resultRepOf (JStr rep) = Right rep
+resultRepOf _ = Left "rhs.body.result_reps: expected string rep"
 
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
 canonicalOrd :: String -> Bool
+-- | Canonical bounded-int32 spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf]).
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : rest)
+  | first < '1' || first > '9' = False
+  | otherwise = go 1 rest
+  where
+    go :: Int -> String -> Bool
+    go count [] = count <= 10 && (count < 10 || digits <= "2147483647")
+    go count (c : cs)
+      | not (asciiDigit c) = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) cs
 canonicalOrd [] = False
 
 -- Gate.readIdent accepts shallow shapes; close the value-identity shape
 -- before relying on Ident's complete equality.
+-- | Closed identity attribute names: one 'Set' membership probe per key
+-- instead of a per-key @(==)@ chain over a rebuilt list
+-- (See Note [B3 Fp Char Plan Perf]).
+identityKeys :: Set.Set String
+identityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+-- | Single-pass identity cell extraction: one traversal collects the
+-- closed-key verdict plus every cell the validators below read, replacing
+-- the six former linear scans (three 'text' reads, three 'lookup' probes).
+-- Validation order and every diagnostic match the old scans exactly: keys
+-- are unique after 'object', so first-wins equals the old 'lookup'
+-- (See Note [B3 Fp Char Plan Perf]).
+collectIdentCells
+  :: Fields
+  -> (Bool, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal)
+collectIdentCells = go False Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go bad entity name ns ord unit modul [] = (bad, entity, name, ns, ord, unit, modul)
+    go bad entity name ns ord unit modul ((key, val) : rest) =
+      let bad' = bad || key `Set.notMember` identityKeys
+      in case key of
+        "entity" -> go bad' (Just val) name ns ord unit modul rest
+        "name" -> go bad' entity (Just val) ns ord unit modul rest
+        "ns" -> go bad' entity name (Just val) ord unit modul rest
+        "ord" -> go bad' entity name ns (Just val) unit modul rest
+        "unit" -> go bad' entity name ns ord (Just val) modul rest
+        "module" -> go bad' entity name ns ord unit (Just val) rest
+        _ -> go bad' entity name ns ord unit modul rest
+
+-- | Read one collected cell with the old 'text' diagnostics: a missing
+-- cell reports the missing field, a non-string cell its expected shape.
+cellText :: String -> Maybe JVal -> Either String String
+cellText name Nothing = Left ("missing field: " ++ name)
+cellText _ (Just (JStr s)) = Right s
+cellText name _ = Left (name ++ ": expected string")
+
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
-  entity <- text "entity" fields
-  name <- text "name" fields
-  namespace <- text "ns" fields
+  let (unknownKey, entityCell, nameCell, nsCell, ordCell, unitCell, moduleCell) =
+        collectIdentCells fields
+  unless (not unknownKey) (Left (site ++ ": unsupported identity field"))
+  entity <- cellText "entity" entityCell
+  name <- cellText "name" nameCell
+  namespace <- cellText "ns" nsCell
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case ordCell of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (unitCell, moduleCell) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -392,21 +487,35 @@ isHexChar c =
 
 -- Same byte-identical rule as PlanLower.emitAdmission: 64 hex chars.
 -- Replicated (not imported) so this seam adds no PlanModel dependency;
--- the integrator's emitter owns the real admission.
+-- the integrator's emitter owns the real admission. One strict pass
+-- replaces the old @length@ plus @all@ scans
+-- (See Note [B3 Fp Char Plan Perf]).
 checkHash :: String -> String -> Either String ()
 checkHash ctx hash =
-  if length hash == 64 && all isHexChar hash
-    then Right ()
-    else Left (ctx ++ " is not 64-hex")
+  if go 0 hash then Right () else Left (ctx ++ " is not 64-hex")
+  where
+    go :: Int -> String -> Bool
+    go 64 [] = True
+    go count (c : cs)
+      | isHexChar c = go (count + 1) cs
+      | otherwise = False
+    go _ _ = False
 
 formal :: JVal -> Either String (Ident, [String])
 formal value = do
   fields <- object "formal" value
-  reps <- repOf "formal" "reps" value
+  -- Read the reps off the already-validated fields instead of
+  -- re-validating the same object through 'repOf' a second time
+  -- (See Note [B3 Fp Char Plan Perf]).
+  repsVal <- items "reps" fields
+  reps <- mapM repOfStr repsVal
   ident <- field "id" fields >>= valueIdent "formal.id"
   unless (identUnit ident == Nothing && identModule ident == Nothing
       && identOrd ident /= Nothing) (Left "formal.id is not an ordinal-bearing local identity")
   Right (ident, reps)
+  where
+    repOfStr (JStr rep) = Right rep
+    repOfStr _ = Left "formal.reps: expected string rep"
 
 -- Operands are exact ordered formal vars. Either formal may appear in
 -- either position (mirroring the integer predicate projector), but float
@@ -460,7 +569,11 @@ projectFpCompareSpec want method docHash sourceHash doc = do
   unless (null free) (Left "worker has free variables")
   -- Int#-returning worker: the closure and body result reps are [int],
   -- mirroring the integer predicate projector's Int# contract.
-  closureReps <- repOf "rhs" "type_reps" rhsValue
+  -- Read off the already-validated @rhs@ fields: 'repOf' would re-run the
+  -- same object validation a second time
+  -- (See Note [B3 Fp Char Plan Perf]).
+  closureRepsVal <- items "type_reps" rhs
+  closureReps <- mapM closureRepOf closureRepsVal
   unless (closureReps == ["int"]) (Left "type_reps: expected exactly [int] for Int# result")
   args <- items "args" rhs
   (formals, lane) <- case args of
@@ -479,8 +592,11 @@ projectFpCompareSpec want method docHash sourceHash doc = do
   opName <- text "name" operation
   unless (opKind == "primop") (Left "comparison is not a primop")
   rel <- relOfOp lane opName
-  bodyValue <- field "body" rhs
-  resultReps <- repOf "rhs.body" "result_reps" bodyValue
+  -- Reuse the already-validated @body@ fields for the result reps instead
+  -- of re-reading and re-validating the same object
+  -- (See Note [B3 Fp Char Plan Perf]).
+  resultRepsVal <- items "result_reps" body
+  resultReps <- mapM resultRepOf resultRepsVal
   unless (resultReps == ["int"]) (Left "result_reps: expected exactly [int] for Int# result")
   values <- items "args" body
   (leftSlot, rightSlot) <- case values of

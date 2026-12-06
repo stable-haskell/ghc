@@ -54,9 +54,11 @@ selectWorker wanted doc = do
   (_, found) <- items 65537 Nothing (astItems doc)
   maybe (Left "wanted worker is absent") Right found
   where
+    -- One wanted-worker key instead of four per-binder projections and
+    -- per-binder 'Just' allocations (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+    wantKey = (Just (wwUnit wanted), Just (wwModule wanted), wwName wanted, wwNs wanted)
     matches binder = let ident = binderIdent binder in
-      identUnit ident == Just (wwUnit wanted) && identModule ident == Just (wwModule wanted)
-      && identName ident == wwName wanted && identNamespace ident == wwNs wanted
+      (identUnit ident, identModule ident, identName ident, identNamespace ident) == wantKey
     add found binder rhs
       | not (matches binder) = Right found
       | otherwise = case (found, rhs) of
@@ -90,19 +92,34 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- | Canonical @b<label>@ spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@take@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 canonicalMethod :: String -> Bool
-canonicalMethod ('b' : digits) = not (null digits)
-  && length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
-  && (digits == "0" || take 1 digits /= "0")
-  && (length digits < 10 || digits <= "2147483647")
+canonicalMethod ('b' : digits) = check digits
+  where
+    check :: String -> Bool
+    check [] = False
+    check (first : rest)
+      | first < '0' || first > '9' = False
+      | otherwise = go 1 first rest
+    go :: Int -> Char -> String -> Bool
+    go count firstChar [] =
+      count <= 10 && (count == 1 || firstChar /= '0')
+      && (count < 10 || digits <= "2147483647")
+    go count firstChar (c : cs)
+      | c < '0' || c > '9' = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) firstChar cs
 canonicalMethod _ = False
 
--- | One original unary Float#/Double# square root, fixed word-bank transport.
--- MethodSpec keeps the established shared route signature; X0/Y1 is checked
--- even though no second argument bank is read.
-projectFpSqrtPlan
-  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
-projectFpSqrtPlan wanted method docHash sourceHash doc = do
+-- | Shared square-root projector: the float-lane bit rides the admitted
+-- formal rep instead of rescanning the emitted code in the lane entries
+-- below (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+projectFpSqrtPlanInner
+  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String (Plan, Bool)
+projectFpSqrtPlanInner wanted method docHash sourceHash doc = do
   let worker = WorkerIdent (wwUnit wanted) (wwModule wanted) (wwName wanted) (wwNs wanted)
   admission <- emitAdmissionV110 worker docHash sourceHash
   unless (wwNs wanted == "v") (Left "wanted namespace must be v")
@@ -119,7 +136,7 @@ projectFpSqrtPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (formalRep, closureRep, formal, body) <- case rhs of
     AstClosure "reentrant" ccs [] [AstBinder formal [AstRep formalRep] Nothing] expression (Just [AstRep resultRep]) Nothing
-      | ccs `elem` ["current", "dont-care"] && resultRep `elem` ["float", "double"] -> do
+      | (ccs == "current" || ccs == "dont-care") && (resultRep == "float" || resultRep == "double") -> do
           valueIdentity False formal
           Right (formalRep, resultRep, formal, expression)
     _ -> Left "expected a closed nonprofiling reentrant unary FP closure without dead_end"
@@ -137,22 +154,36 @@ projectFpSqrtPlan wanted method docHash sourceHash doc = do
         then [OLLoad 2, OL2I, OIntBitsToFloat, OFF2d, ODSqrt, OD2f, OFloatToRawIntBits, OI2L
           , OLdcLong 4294967295, OLAnd, OLStore 4]
         else [OLLoad 2, OLongBitsToDouble, ODSqrt, ODoubleToRawLongBits, OLStore 4]
-      code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-        ++ arithmetic
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        , arithmetic
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan
-  Right plan
+  Right (plan, formalRep == "float")
 
 -- | Float-only lane entry over the shared projector: admits exactly the
 -- OFF2d-composed plans, so the float sqrt lane never competes for
 -- double docs.
+-- | One original unary Float#/Double# square root, fixed word-bank transport.
+-- MethodSpec keeps the established shared route signature; X0/Y1 is checked
+-- even though no second argument bank is read.
+projectFpSqrtPlan
+  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+projectFpSqrtPlan wanted method docHash sourceHash doc = do
+  (plan, _) <- projectFpSqrtPlanInner wanted method docHash sourceHash doc
+  Right plan
+
 projectFloatSqrtPlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
 projectFloatSqrtPlan wanted method docHash sourceHash doc = do
-  plan <- projectFpSqrtPlan wanted method docHash sourceHash doc
-  unless (OFF2d `elem` pCode plan) (Left "not a float sqrt composition")
+  (plan, isFloat) <- projectFpSqrtPlanInner wanted method docHash sourceHash doc
+  unless isFloat (Left "not a float sqrt composition")
   Right plan
 
 -- | Double-only lane entry over the shared projector: admits exactly the
@@ -160,7 +191,6 @@ projectFloatSqrtPlan wanted method docHash sourceHash doc = do
 projectDoubleSqrtPlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
 projectDoubleSqrtPlan wanted method docHash sourceHash doc = do
-  plan <- projectFpSqrtPlan wanted method docHash sourceHash doc
-  unless (ODSqrt `elem` pCode plan && OFF2d `notElem` pCode plan)
-    (Left "not a double pure sqrt")
+  (plan, isFloat) <- projectFpSqrtPlanInner wanted method docHash sourceHash doc
+  unless (not isFloat) (Left "not a double pure sqrt")
   Right plan

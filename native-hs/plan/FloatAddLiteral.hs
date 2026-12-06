@@ -44,11 +44,11 @@ selectWorker wanted doc = do
   (_, found) <- items 65537 Nothing (astItems doc)
   maybe (Left "wanted worker is absent") Right found
   where
+    -- One wanted-worker key instead of four per-binder projections and
+    -- per-binder 'Just' allocations (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+    wantKey = (Just (wwUnit wanted), Just (wwModule wanted), wwName wanted, wwNs wanted)
     matches binder = let ident = binderIdent binder in
-      identUnit ident == Just (wwUnit wanted)
-        && identModule ident == Just (wwModule wanted)
-        && identName ident == wwName wanted
-        && identNamespace ident == wwNs wanted
+      (identUnit ident, identModule ident, identName ident, identNamespace ident) == wantKey
     add found binder rhs
       | not (matches binder) = Right found
       | otherwise = case (found, rhs) of
@@ -82,12 +82,26 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- | Canonical @b<label>@ spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@take@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 canonicalMethod :: String -> Bool
-canonicalMethod ('b' : digits) = not (null digits)
-  && length (take 11 digits) <= 10 && all asciiDigit digits
-  && (digits == "0" || take 1 digits /= "0")
-  && (length digits < 10 || digits <= "2147483647")
-  where asciiDigit c = c >= '0' && c <= '9'
+canonicalMethod ('b' : digits) = check digits
+  where
+    check :: String -> Bool
+    check [] = False
+    check (first : rest)
+      | first < '0' || first > '9' = False
+      | otherwise = go 1 first rest
+    go :: Int -> Char -> String -> Bool
+    go count firstChar [] =
+      count <= 10 && (count == 1 || firstChar /= '0')
+      && (count < 10 || digits <= "2147483647")
+    go count firstChar (c : cs)
+      | c < '0' || c > '9' = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) firstChar cs
 canonicalMethod _ = False
 
 hexDigit :: Char -> Maybe Integer
@@ -98,17 +112,28 @@ hexDigit c
 
 -- JSTG supplies exactly eight lowercase hex digits. Convert that exact bit
 -- pattern to the signed Int32 payload accepted by ldc_int.
+-- | Raw Float# bit pattern in one strict pass: the length verdict wins
+-- over a bad nibble exactly as the old @length@-first check, and the
+-- accumulator stays strict instead of building a lazy @foldl@ chain
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 floatBitsInt32 :: String -> Either String Integer
-floatBitsInt32 bits = do
-  unless (length bits == 8) (Left "Float# literal must have exactly eight hex digits")
-  unsigned <- foldl step (Right 0) bits
-  Right (if unsigned >= 2147483648 then unsigned - 4294967296 else unsigned)
+floatBitsInt32 bits =
+  let (count, bad, unsigned) = scan bits 0 False 0
+  in if count /= 8
+    then Left "Float# literal must have exactly eight hex digits"
+    else if bad
+      then Left "Float# literal bits must be lowercase hexadecimal"
+      else Right (if unsigned >= 2147483648 then unsigned - 4294967296 else unsigned)
   where
-    step acc digit = do
-      value <- acc
-      nibble <- maybe (Left "Float# literal bits must be lowercase hexadecimal") Right
-        (hexDigit digit)
-      Right (value * 16 + nibble)
+    scan :: String -> Int -> Bool -> Integer -> (Int, Bool, Integer)
+    scan [] count bad acc = (count, bad, acc)
+    scan (digit : rest) count bad acc =
+      let count' = count + 1
+      in count' `seq` case hexDigit digit of
+        Nothing -> scan rest count' True acc
+        Just nibble ->
+          let acc' = if bad then acc else acc * 16 + nibble
+          in acc' `seq` scan rest count' bad acc'
 
 -- | Project exactly one unary Float# worker with one literal operand.
 -- JVal is the original validated JSTG tree; hashes bind its original input
@@ -133,7 +158,7 @@ projectFloatAddLiteralPlan wanted method docHash sourceHash raw = do
     (Left "top binder must be lifted with an exported field")
   (literalBits, literalFirst) <- case rhs of
     AstClosure "reentrant" ccs [] [formal] body (Just [AstRep "float"]) Nothing
-      | ccs `elem` ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           valueIdentity False (binderIdent formal)
           unless (binderReps formal == [AstRep "float"] && binderExported formal == Nothing)
             (Left "formal must be one unexported [float] binder")
@@ -152,9 +177,16 @@ projectFloatAddLiteralPlan wanted method docHash sourceHash raw = do
       literalOps = [OLdcInt literal, OIntBitsToFloat]
       operands = if literalFirst then literalOps ++ variableOps else variableOps ++ literalOps
       readBank = [OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-      code = [OLabel "entry" [0, 1]] ++ readBank ++ operands
-        ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 4]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1]]
+        , readBank
+        , operands
+        , [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 4]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

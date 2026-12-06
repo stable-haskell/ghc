@@ -41,9 +41,11 @@ selectWorker wanted doc = do
   (_, found) <- items 65537 Nothing (astItems doc)
   maybe (Left "wanted worker is absent") Right found
   where
+    -- One wanted-worker key instead of four per-binder projections and
+    -- per-binder 'Just' allocations (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+    wantKey = (Just (wwUnit wanted), Just (wwModule wanted), wwName wanted, wwNs wanted)
     matches binder = let ident = binderIdent binder in
-      identUnit ident == Just (wwUnit wanted) && identModule ident == Just (wwModule wanted)
-      && identName ident == wwName wanted && identNamespace ident == wwNs wanted
+      (identUnit ident, identModule ident, identName ident, identNamespace ident) == wantKey
     add found binder rhs
       | not (matches binder) = Right found
       | otherwise = case (found, rhs) of
@@ -77,11 +79,26 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- | Canonical @b<label>@ spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@take@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 canonicalMethod :: String -> Bool
-canonicalMethod ('b' : digits) = not (null digits)
-  && length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
-  && (digits == "0" || take 1 digits /= "0")
-  && (length digits < 10 || digits <= "2147483647")
+canonicalMethod ('b' : digits) = check digits
+  where
+    check :: String -> Bool
+    check [] = False
+    check (first : rest)
+      | first < '0' || first > '9' = False
+      | otherwise = go 1 first rest
+    go :: Int -> Char -> String -> Bool
+    go count firstChar [] =
+      count <= 10 && (count == 1 || firstChar /= '0')
+      && (count < 10 || digits <= "2147483647")
+    go count firstChar (c : cs)
+      | c < '0' || c > '9' = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) firstChar cs
 canonicalMethod _ = False
 
 localBinder :: [AstRep] -> AstBinder -> Either String AstIdent
@@ -157,7 +174,7 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (lane, left, right, caseBody) <- case rhs of
     AstClosure "reentrant" ccs [] [argX, argY] body (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current", "dont-care"] -> do
+      | ccs == "current" || ccs == "dont-care" -> do
           leftRep <- laneRep (binderReps argX)
           rightRep <- laneRep (binderReps argY)
           unless (leftRep == rightRep) (Left "FP formals must have the same lane")
@@ -189,16 +206,25 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
         FpFloat -> [OLLoad slot, OL2I, OIntBitsToFloat]
         FpDouble -> [OLLoad slot, OLongBitsToDouble]
       bankRead index slot = [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore slot]
-      code = [OLabel "entry" [0,1]]
-        ++ bankRead 0 2 ++ bankRead 1 4
-        ++ loadFP 2 ++ loadFP 4 ++ [cmp] ++ branches
-        ++ (if trueBranch
-              then [OLdcLong defaultValue, OLStore 6, OGoto "case_join"
-                   ,OLabel "case_true" [0,1,2,4], OLdcLong trueValue, OLStore 6]
-              else [OLdcLong trueValue, OLStore 6, OGoto "case_join"
-                   ,OLabel "case_false" [0,1,2,4], OLdcLong defaultValue, OLStore 6])
-        ++ [OLabel "case_join" [0,1,2,4,6]
-           ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0,1]]
+        , bankRead 0 2
+        , bankRead 1 4
+        , loadFP 2
+        , loadFP 4
+        , [cmp]
+        , branches
+        , if trueBranch
+            then [OLdcLong defaultValue, OLStore 6, OGoto "case_join"
+                 ,OLabel "case_true" [0,1,2,4], OLdcLong trueValue, OLStore 6]
+            else [OLdcLong trueValue, OLStore 6, OGoto "case_join"
+                 ,OLabel "case_false" [0,1,2,4], OLdcLong defaultValue, OLStore 6]
+        , [OLabel "case_join" [0,1,2,4,6]
+          ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code (baseAdmission {aGate = planGateV16})

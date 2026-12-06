@@ -120,6 +120,26 @@ import PlanModel
 -- 'nub' probes, preserving every diagnostic exactly
 -- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
+-- Note [B3 Finished Validate Perf]
+-- Single-pass method validation.
+--
+-- 'checkKeysSet' used to walk each object three times (@map fst@, 'Set'
+-- build, 'length', plus two 'filter' scans); one strict fold now collects
+-- the key set, the key count and the first unknown key together, keeping
+-- the duplicated-key\/unknown-key\/missing-key error order.
+-- 'hasNoDupsOnSet' fuses its @map@ plus @length@ passes into one strict
+-- walk, and 'sameMultiset' counts with an explicit strict accumulator
+-- instead of a lazy @Map.fromListWith (+)@ chain. The method validator
+-- collects the four branch-target groups in one pass ('collectTargets')
+-- over the method code with no intermediate (++) lists, probes label
+-- membership through one 'Set', and folds recorded-label presence plus
+-- name agreement in a single pass; spine-scope info keys ride one 'Set'
+-- as well. Group validation order (goto, ifne, ifeq, iflt) and every
+-- diagnostic match the old traversals exactly. 'isMethodOwner',
+-- 'isMethodName' and 'checkLowerHex64' validate their spellings in one
+-- strict pass each with identical verdicts. No new flags, no weakened
+-- refusals.
+
 -- | Required @method_schema@ value. Version 1 is the first executable
 -- slice; it moves only with consequential review.
 methodSchema :: Integer
@@ -650,23 +670,42 @@ checkKeys ctx required optional kvs = checkKeysSet ctx required optional kvs
 -- (See Note [B3 Finished Single-Pass Keys]).
 checkKeysSet :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
 checkKeysSet ctx required optional kvs = do
-  let keys = map fst kvs
-      keySet = Set.fromList keys
-  unless (Set.size keySet == length keys) (Left (ctx ++ ": duplicated key"))
-  case filter (`Set.notMember` allowedSet) keys of
-    (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
-    [] -> Right ()
+  -- One strict pass collects the key set, the key count and the first
+  -- unknown key; the required-keys probe stays (required lists are tiny
+  -- closed constants) (See Note [B3 Finished Validate Perf]).
+  let (keySet, keyCount, firstBad) = List.foldl' step (Set.empty, 0 :: Int, Nothing) kvs
+  unless (Set.size keySet == keyCount) (Left (ctx ++ ": duplicated key"))
+  case firstBad of
+    Just bad -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
+    Nothing -> Right ()
   case filter (`Set.notMember` keySet) required of
     (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
     [] -> Right ()
   where
     allowedSet = Set.fromList (required ++ optional)
+    step :: (Set.Set String, Int, Maybe String) -> (String, JVal) -> (Set.Set String, Int, Maybe String)
+    step (seen, count, bad) (key, _) =
+      let seen' = Set.insert key seen
+          count' = count + 1
+          bad' = case bad of
+            Just _ -> bad
+            Nothing -> if key `Set.member` allowedSet then Nothing else Just key
+      in seen' `seq` count' `seq` bad' `seq` (seen', count', bad')
 
 -- | Duplicate probe over a projected key in @O(N log N)@: 'True'
--- exactly when a dedup would keep every element
--- (See Note [B3 Finished Single-Pass Keys]).
+-- exactly when a dedup would keep every element. One strict pass with
+-- no intermediate key list and no second @length@ traversal
+-- (See Note [B3 Finished Validate Perf]).
 hasNoDupsOnSet :: Ord b => (a -> b) -> [a] -> Bool
-hasNoDupsOnSet key xs = Set.size (Set.fromList (map key xs)) == length xs
+hasNoDupsOnSet key = go Set.empty 0
+  where
+    -- No signature: 'go' must stay polymorphic in the element type, and
+    -- 'Set.size' pins the counter to 'Int' with no defaulting.
+    go seen count [] = Set.size seen == count
+    go seen count (x : xs) =
+      let seen' = Set.insert (key x) seen
+          count' = count + 1
+      in seen' `seq` count' `seq` go seen' count' xs
 
 -- | Fixed-arity distinctness in @O(1)@: the same verdict as
 -- @length (nub [a,b,c,d]) == 4@ with no allocation at all
@@ -674,13 +713,35 @@ hasNoDupsOnSet key xs = Set.size (Set.fromList (map key xs)) == length xs
 allDistinct4 :: Eq a => a -> a -> a -> a -> Bool
 allDistinct4 a b c d = a /= b && a /= c && a /= d && b /= c && b /= d && c /= d
 
+-- | Branch targets grouped by kind in one strict pass: goto, ifne,
+-- ifeq, iflt, each in code order with no intermediate (++) lists
+-- (See Note [B3 Finished Validate Perf]).
+collectTargets :: [FinishedOp] -> ([String], [String], [String], [String])
+collectTargets ops =
+  let (gotos, ifnes, ifeqs, iflts) = List.foldl' step ([], [], [], []) ops
+  in (reverse gotos, reverse ifnes, reverse ifeqs, reverse iflts)
+  where
+    step (gotos, ifnes, ifeqs, iflts) op = case op of
+      FGoto target -> (target : gotos, ifnes, ifeqs, iflts)
+      FIfNe target -> (gotos, target : ifnes, ifeqs, iflts)
+      FIfEq target -> (gotos, ifnes, target : ifeqs, iflts)
+      FIfLt target -> (gotos, ifnes, ifeqs, target : iflts)
+      _ -> (gotos, ifnes, ifeqs, iflts)
+
 -- | Multiset agreement in @O(N log N)@: the same verdict as the old
 -- per-element 'filter' count scan over the deduped union
 -- (See Note [B3 Finished Single-Pass Keys]).
 sameMultiset :: [(LM.Identity, Int, Int)] -> [(LM.Identity, Int, Int)] -> Bool
 sameMultiset actual expected = countOccurrences actual == countOccurrences expected
   where
-    countOccurrences xs = Map.fromListWith (+) [(show x, 1 :: Int) | x <- xs]
+    -- Strict per-key counts: no lazy @fromListWith (+)@ accumulator chain
+    -- (See Note [B3 Finished Validate Perf]).
+    countOccurrences xs = List.foldl' bump Map.empty xs
+    bump :: Map.Map String Int -> (LM.Identity, Int, Int) -> Map.Map String Int
+    bump counts x = Map.alter inc (show x) counts
+    inc :: Maybe Int -> Maybe Int
+    inc Nothing = Just 1
+    inc (Just n) = let m = n + 1 in m `seq` Just m
 
 reqNonempty :: String -> JVal -> Either String String
 reqNonempty ctx val = do
@@ -701,9 +762,16 @@ reqHex64 ctx val = do
 -- both sides without changing protected scalar-plan behavior.
 checkLowerHex64 :: String -> String -> Either String ()
 checkLowerHex64 ctx text =
-  unless (length text == 64 && all isLowerHexChar text)
+  unless (go (0 :: Int) text)
     (Left (ctx ++ " is not 64 lowercase hex characters"))
   where
+    -- One strict pass instead of the old @length@ plus @all@ scans, with
+    -- identical verdicts (See Note [B3 Finished Validate Perf]).
+    go 64 [] = True
+    go count (c : cs)
+      | isLowerHexChar c = go (count + 1) cs
+      | otherwise = False
+    go _ _ = False
     isLowerHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 asBool :: String -> JVal -> Either String Bool
@@ -1045,10 +1113,18 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   -- label today; an allocated resume label joins the same way), and
   -- the method name must agree with ANY of them. Single-entry
   -- callers keep the exact previous behaviour, messages included.
-  case [label | (binding, label) <- labelMap, binding == fmBinding m] of
-    [] -> Left ("method binding without a recorded label at " ++ ctx)
-    labels -> unless (any (\label -> fmName m == "b" ++ show label) labels)
-      (Left ("method name disagrees with the recorded label at " ++ ctx))
+  -- One pass over the recorded labels: presence and name agreement
+  -- share the same traversal instead of a comprehension plus an 'any'
+  -- scan (See Note [B3 Finished Validate Perf]).
+  let (hasRecord, nameAgrees) = List.foldl'
+        (\(found, agrees) (binding, label) ->
+          if binding /= fmBinding m then (found, agrees)
+          else (True, agrees || fmName m == "b" ++ show label))
+        (False, False) labelMap
+  unless hasRecord
+    (Left ("method binding without a recorded label at " ++ ctx))
+  unless nameAgrees
+    (Left ("method name disagrees with the recorded label at " ++ ctx))
   unless (isMethodOwner (fmOwner m))
     (Left ("method.owner is not hs/<unit>/<module slash> at " ++ ctx))
   unless (isMethodName (fmName m))
@@ -1058,11 +1134,18 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   unless (2 <= fmMaxLocals m)
     (Left ("method.max_locals below receiver+fiber at " ++ ctx))
   let labels = [name | FLabel name <- fmCode m]
+      labelSet = Set.fromList labels
   unless (hasNoDupsOnSet id labels)
     (Left ("duplicate label at " ++ ctx))
-  mapM_ (checkTarget labels ctx)
-    ([target | FGoto target <- fmCode m] ++ [target | FIfNe target <- fmCode m]
-      ++ [target | FIfEq target <- fmCode m] ++ [target | FIfLt target <- fmCode m])
+  -- One pass collects the four branch-target groups in code order with no
+  -- intermediate (++) lists; groups are still validated goto-first, so the
+  -- first reported offender matches the old traversal exactly
+  -- (See Note [B3 Finished Validate Perf]).
+  let (gotoTargets, ifneTargets, ifeqTargets, ifltTargets) = collectTargets (fmCode m)
+  mapM_ (checkTarget labelSet ctx) gotoTargets
+  mapM_ (checkTarget labelSet ctx) ifneTargets
+  mapM_ (checkTarget labelSet ctx) ifeqTargets
+  mapM_ (checkTarget labelSet ctx) ifltTargets
   unless (not (null (fmCode m)))
     (Left ("method without code at " ++ ctx))
   let indices = map miIndex (fmInfos m)
@@ -1083,7 +1166,11 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   -- when their payload/local vectors differ. Absent scopes keep the
   -- exact generic one-REF behaviour below.
   let scopeKeys = [(smsOwner s, smsInfo s) | s <- spineScopes]
-      scopeMatches = [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
+      -- One 'Set' over the method infos replaces the per-scope linear
+      -- 'elem' scan (See Note [B3 Finished Validate Perf]).
+      infoSet = Set.fromList (map show (fmInfos m))
+      scopeMatches =
+        [s | s <- spineScopes, smsOwner s == fmBinding m, Set.member (show (smsInfo s)) infoSet]
   unless (hasNoDupsOnSet show scopeKeys)
     (Left ("duplicate scheduling spine scope at " ++ ctx))
   unless (length scopeMatches <= 1)
@@ -1124,8 +1211,8 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
       then checkCaptureThunkWindows ctx privateInfos provided labelMap moduleMethods m
       else checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
   where
-    checkTarget labels c target =
-      unless (target `elem` labels)
+    checkTarget known c target =
+      unless (target `Set.member` known)
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
 
 -- | Private declarations validate by real family: closed THUNK0 rows
@@ -2952,14 +3039,17 @@ checkFrameDiscipline ctx code
       _ -> Left ("frame popR is not discarded with pop at " ++ ctx)
 
 -- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
--- dots, longer than the prefix.
+-- dots, longer than the prefix. One strict pass with no @take 3@
+-- allocation and no separate @notElem@\/@length@ traversals, with
+-- identical verdicts (See Note [B3 Finished Validate Perf]).
 isMethodOwner :: String -> Bool
-isMethodOwner owner =
-  take 3 owner == "hs/" && '.' `notElem` owner && length owner > 3
+isMethodOwner ('h' : 's' : '/' : rest) = not (null rest) && all (/= '.') rest
+isMethodOwner _ = False
 
--- | Method names are @b@ plus a canonical block label.
+-- | Method names are @b@ plus a canonical block label. One strict pass
+-- with identical verdicts (See Note [B3 Finished Validate Perf]).
 isMethodName :: String -> Bool
-isMethodName ('b' : digits) = not (null digits) && all isLabelChar digits
+isMethodName ('b' : first : rest) = isLabelChar first && all isLabelChar rest
 isMethodName _ = False
 
 -- | Labels are ASCII alphanumerics plus @_@ and @$@, matching the

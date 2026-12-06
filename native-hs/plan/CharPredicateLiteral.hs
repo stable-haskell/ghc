@@ -56,9 +56,20 @@ type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
+  | noDupKeys fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
+
+-- | Duplicate-key probe in one strict pass over the pairs: no @map fst@
+-- intermediate and no second @length@ traversal
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+noDupKeys :: Fields -> Bool
+noDupKeys = go Set.empty
+  where
+    go _ [] = True
+    go seen ((key, _) : rest)
+      | key `Set.member` seen = False
+      | otherwise = let seen' = Set.insert key seen in seen' `seq` go seen' rest
 
 field :: String -> Fields -> Either String JVal
 field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
@@ -91,30 +102,78 @@ asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
 canonicalOrd :: String -> Bool
+-- | Canonical bounded-int32 spelling in one strict pass: at most eleven
+-- characters are examined, with the same verdicts as the old
+-- @length@/@all@/lexicographic multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
 canonicalOrd "0" = True
-canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
-  && length digits <= 10 && all asciiDigit digits
-  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd digits@(first : rest)
+  | first < '1' || first > '9' = False
+  | otherwise = go 1 rest
+  where
+    go :: Int -> String -> Bool
+    go count [] = count <= 10 && (count < 10 || digits <= "2147483647")
+    go count (c : cs)
+      | not (asciiDigit c) = False
+      | count + 1 > 10 = False
+      | otherwise = go (count + 1) cs
 canonicalOrd [] = False
 
 -- Close the identity shape before using Gate.Ident's full six-field Eq.
 -- Qualified selections still use the existing unique top-level selector;
 -- identities of formal and operand must agree in EVERY field.
+-- | Closed identity attribute names: one 'Set' membership probe per key
+-- instead of a per-key @(==)@ chain over a rebuilt list
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+identityKeys :: Set.Set String
+identityKeys = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+-- | Single-pass identity cell extraction: one traversal collects the
+-- closed-key verdict plus every cell the validators below read, replacing
+-- the six former linear scans (three 'text' reads, three 'lookup' probes).
+-- Validation order and every diagnostic match the old scans exactly: keys
+-- are unique after 'object', so first-wins equals the old 'lookup'
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+collectIdentCells
+  :: Fields
+  -> (Bool, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal)
+collectIdentCells = go False Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go bad entity name ns ordc unit modul [] = (bad, entity, name, ns, ordc, unit, modul)
+    go bad entity name ns ordc unit modul ((key, val) : rest) =
+      let bad' = bad || key `Set.notMember` identityKeys
+      in case key of
+        "entity" -> go bad' (Just val) name ns ordc unit modul rest
+        "name" -> go bad' entity (Just val) ns ordc unit modul rest
+        "ns" -> go bad' entity name (Just val) ordc unit modul rest
+        "ord" -> go bad' entity name ns (Just val) unit modul rest
+        "unit" -> go bad' entity name ns ordc (Just val) modul rest
+        "module" -> go bad' entity name ns ordc unit (Just val) rest
+        _ -> go bad' entity name ns ordc unit modul rest
+
+-- | Read one collected cell with the old 'text' diagnostics: a missing
+-- cell reports the missing field, a non-string cell its expected shape.
+cellText :: String -> Maybe JVal -> Either String String
+cellText name Nothing = Left ("missing field: " ++ name)
+cellText _ (Just (JStr s)) = Right s
+cellText name _ = Left (name ++ ": expected string")
+
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
-      (map fst fields)) (Left (site ++ ": unsupported identity field"))
-  entity <- text "entity" fields
-  name <- text "name" fields
-  namespace <- text "ns" fields
+  let (unknownKey, entityCell, nameCell, nsCell, ordCell, unitCell, moduleCell) =
+        collectIdentCells fields
+  unless (not unknownKey) (Left (site ++ ": unsupported identity field"))
+  entity <- cellText "entity" entityCell
+  name <- cellText "name" nameCell
+  namespace <- cellText "ns" nsCell
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case ordCell of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (unitCell, moduleCell) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -135,14 +194,33 @@ formal value = do
 -- 0..0x10FFFF excluding surrogates D800-DFFF. Number/word literals,
 -- typed variants and out-of-range spellings refuse.
 charLiteral :: JVal -> Either String Integer
+-- | The literal object carries exactly the @l@/@value@ keys in either
+-- order: keys are unique after 'object', so one shape probe replaces the
+-- old @length@ plus @all elem@ scans
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+validLitKeys :: Fields -> Bool
+validLitKeys [(first, _), (second, _)] =
+  (first == "l" && second == "value") || (first == "value" && second == "l")
+validLitKeys _ = False
+
+-- | Bounded digit run in one strict pass: at most @bound@ characters are
+-- examined, with the same verdicts as the old @length@\/@all@ multi-pass
+-- (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
+boundedDigits :: Int -> Int -> String -> Bool
+boundedDigits bound count [] = count <= bound
+boundedDigits bound count (c : cs)
+  | not (asciiDigit c) = False
+  | count + 1 > bound = False
+  | otherwise = boundedDigits bound (count + 1) cs
+
 charLiteral value = do
   fields <- object "operand.lit" value
-  unless (length fields == 2 && all (`elem` ["l", "value"]) (map fst fields))
+  unless (validLitKeys fields)
     (Left "char literal must have exactly l/value keys")
   tag <- text "l" fields
   unless (tag == "char") (Left "literal is not char")
   digits <- text "value" fields
-  unless (length digits <= 7 && canonical digits)
+  unless (canonical digits)
     (Left "char literal is not bounded canonical decimal")
   let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 1114111) (Left "char literal exceeds max Unicode scalar 0x10FFFF")
@@ -150,7 +228,9 @@ charLiteral value = do
   Right number
   where
     canonical "0" = True
-    canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
+    canonical (first : rest)
+      | first < '1' || first > '9' = False
+      | otherwise = boundedDigits 7 1 rest
     canonical [] = False
 
 -- The flag records whether this leaf is a literal, without changing operand
@@ -222,9 +302,14 @@ projectCharPredicateLiteralPlan want method docHash sourceHash doc = do
         (Left "unary char-predicate body requires exactly one formal var and one literal")
       predicateCode opName left right
     _ -> Left "binary operation arity is not two"
-  let code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-        ++ predicate
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+  let -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        , predicate
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
         code admission

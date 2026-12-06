@@ -106,6 +106,26 @@ module ByteArrayLifecycleChain
 
 import Jstg.Ast
 import Control.Monad (unless)
+import qualified Data.Map.Strict as Map
+
+-- Note [B3 Lifecycle Single-Pass]
+-- Single-pass lifecycle chain classification and lowering.
+--
+-- 'primSigOf' used to rebuild the @(name, row)@ association list on every
+-- chain level and scan it linearly; 'primSigMap' builds the keyed 'Map'
+-- once. 'checkArgs' paired shapes positionally through an intermediate
+-- 'zip' list on top of two 'length' passes; the pairwise walk below
+-- carries no intermediate list (the two 'length' calls stay: the refusal
+-- names both arities). In 'ByteArrayLifecycleEmit', scope threading used
+-- an association list scanned per operand ('O(levels)' per chain, i.e.
+-- quadratic in chain length); 'Scope' is a 'Map' keyed by 'show', which is
+-- injective on the full binder identities carried here, and newest binding
+-- wins on both sides exactly as the old cons-plus-'lookup' did. The
+-- fingerprint primop set and the admitted runtime triples are 'Set's
+-- instead of per-level/per-call 'elem' scans. Code assembles with one
+-- 'concat' traversal; straight-line recursion tails stay right-nested
+-- (already linear). No new IR or runtime behavior; every refusal is
+-- byte-identical to the old traversal's.
 
 -- | Longest linear chain admitted. The retained worker threads 46 levels;
 -- the bound is slack for that shape while refusing absurd inputs with a
@@ -271,9 +291,15 @@ primSigTable =
       (wordFragment "word2Int#" "word" "int" Nothing)
   ]
 
+-- | Closed signature index: one 'Map' built once instead of rebuilding
+-- the association list and running a linear 'lookup' per chain level
+-- (See Note [B3 Lifecycle Single-Pass]).
+primSigMap :: Map.Map String PrimSig
+primSigMap = Map.fromList [(psName sig, sig) | sig <- primSigTable]
+
 -- | Closed lookup: the primop name keys exactly one verified row.
 primSigOf :: String -> Maybe PrimSig
-primSigOf name = lookup name [(psName sig, sig) | sig <- primSigTable]
+primSigOf name = Map.lookup name primSigMap
 
 -- | The closed admitted primop set, in first-appearance order: exactly the
 -- names of the signature table. Anything else refuses at its level.
@@ -352,7 +378,15 @@ classifyLifecycleChain = go 1
       unless (length args == length shapes)
         (Left ("lifecycle chain level " ++ show depth ++ " primop " ++ psName sig
           ++ " expects " ++ show (length shapes) ++ " arguments, found " ++ show (length args)))
-      mapM_ (checkArg depth (psName sig)) (zip shapes args)
+      -- Pairwise walk with no intermediate 'zip' list
+      -- (See Note [B3 Lifecycle Single-Pass]).
+      walk shapes args
+      where
+        walk (shape : shapes') (arg : args') = do
+          checkArg depth (psName sig) (shape, arg)
+          walk shapes' args'
+        walk [] [] = Right ()
+        walk _ _ = Right ()
 
     checkArg :: Int -> String -> (ArgShape, AstArg) -> Either String ()
     checkArg depth name (shape, arg) = case (shape, arg) of

@@ -49,6 +49,8 @@ import ByteArrayLifecycleChain
   )
 import Control.Monad (unless)
 import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import FinishedMethod (FinishedMethod (..), FinishedOp (..), InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import PlanModel (planDescriptor)
@@ -93,6 +95,12 @@ data FingerprintStep = FingerprintStep
 admittedFingerprintPrimops :: [String]
 admittedFingerprintPrimops = ["*#", "word8ToWord#", "word2Int#", "+#"]
 
+-- | Admitted fingerprint primops as one shared set: one 'Set' membership
+-- probe per scrutinee level instead of a linear 'elem' scan
+-- (See Note [B3 Lifecycle Single-Pass] in 'ByteArrayLifecycleChain').
+admittedFingerprintPrimopSet :: Set.Set String
+admittedFingerprintPrimopSet = Set.fromList admittedFingerprintPrimops
+
 -- | Peel the join-RHS linear tail: single-alternative @default@ primop
 -- cases whose value rides the case binder, ending in the terminal @+#@
 -- operation. Proves per-level result reps, @PrimAlt@ layout, @DefaultAlt@
@@ -123,7 +131,7 @@ classifyFingerprintTail = go 1
     tailScrutinee :: Int -> AstExpr -> Either String (String, [AstArg], [AstRep])
     tailScrutinee depth scrut = case scrut of
       AstOp (PrimOp name) args reps _
-        | name `elem` admittedFingerprintPrimops -> Right (name, args, reps)
+        | name `Set.member` admittedFingerprintPrimopSet -> Right (name, args, reps)
         | otherwise ->
             Left ("fingerprint tail level " ++ show depth
               ++ " uses a primop outside the admitted fingerprint set: " ++ name)
@@ -212,8 +220,16 @@ data Local = Local { localSlot :: Int, localLane :: Lane } deriving (Eq, Show)
 -- | Scope keys are full identities, never projected names: two
 -- binders agree only when unit, module, namespace, name, ordinal
 -- and parent all agree, so a same-named local from another scope
--- can never resolve through projection.
-type Scope = [(AstIdent, Local)]
+-- can never resolve through projection. The association list used to be
+-- scanned per operand; 'Scope' is a 'Map' keyed by 'show', which is
+-- injective on the full identities carried here, and 'Map.insert'
+-- (newest wins) agrees with the old cons-plus-'lookup' exactly
+-- (See Note [B3 Lifecycle Single-Pass] in 'ByteArrayLifecycleChain').
+type Scope = Map.Map String Local
+
+-- | Scope key: the full identity rendering, injective on 'AstIdent'.
+scopeKey :: AstIdent -> String
+scopeKey = show
 
 -- | Physical slot supply. Words start on even slots and occupy their
 -- pair; refs take the next free slot. Words therefore always start
@@ -243,6 +259,12 @@ lifecycleAdmittedTriples =
   , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
   ]
 
+-- | The admitted eight as one shared set: one 'Set' membership probe per
+-- static call instead of a linear 'elem' scan over the list above
+-- (See Note [B3 Lifecycle Single-Pass] in 'ByteArrayLifecycleChain').
+lifecycleAdmittedTripleSet :: Set.Set (String, String, String)
+lifecycleAdmittedTripleSet = Set.fromList lifecycleAdmittedTriples
+
 -- | The exact static triples named by a lowered method, in emission
 -- order. The focused check agrees this set against the eight
 -- admitted triples above: same set, no invented target.
@@ -271,18 +293,24 @@ lowerLifecycleEntry input = do
   unless (label >= 0 && label <= 2147483647)
     (Left "lifecycle entry label out of int range")
   let (formalLocal, slots0) = allocWord (Slots 2)
-      scope0 = [(binderIdent binder, Local formalLocal W) | binder <- lmiFormals input]
+      scope0 = Map.fromList
+        [(scopeKey (binderIdent binder), Local formalLocal W) | binder <- lmiFormals input]
       loadFormal =
         [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
         , FArrayLoadLong, FStoreWord formalLocal
         ]
   (levelOps, slots1, scope1) <- lowerLevels (lmiLevels input) slots0 scope0
   (termCode, termSlot, slots2) <- lowerTerminal (lmiTerminal input) slots1 scope1 label
-  let code = [FLabel entryName] ++ loadFormal ++ levelOps ++ termCode
-        ++ [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
-           , FLoadWord termSlot, FArrayStoreLong
-           , FLdcInt 2, FIReturn
-           ]
+  let code = concat
+        [ [FLabel entryName]
+        , loadFormal
+        , levelOps
+        , termCode
+        , [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
+          , FLoadWord termSlot, FArrayStoreLong
+          , FLdcInt 2, FIReturn
+          ]
+        ]
       maxLocals = nextSlot slots2
       info = MethodInfo (fromInteger label) Function entryName 1 1 0 0 0 False
       method = FinishedMethod (lmiBinding input) (lmiOwner input) entryName
@@ -316,14 +344,14 @@ checkSlotBound maxLocals op = case op of
 -- target. Heap/fence triples ride the proved row, never raw SkPrim.
 checkAdmittedTriple :: FinishedMethod -> (String, String, String) -> Either String ()
 checkAdmittedTriple _ triple =
-  unless (triple `elem` lifecycleAdmittedTriples)
+  unless (triple `Set.member` lifecycleAdmittedTripleSet)
     (Left "lifecycle method names a static call outside the admitted eight")
 
 -- | Resolve one operand to its load fragment: scoped variables load
 -- their proved slot and lane; int/word8 literals push their exact
 -- program value. Anything else refuses with its position named.
 loadOperand :: Scope -> AstArg -> Either String [FinishedOp]
-loadOperand scope (AstVar ident) = case lookup ident scope of
+loadOperand scope (AstVar ident) = case Map.lookup (scopeKey ident) scope of
   Just (Local slot W) -> Right [FLoadWord slot]
   Just (Local slot R) -> Right [FLoadRef slot]
   Nothing -> Left "lifecycle operand names a value outside the threaded scope"
@@ -352,7 +380,7 @@ receiverOps _ = []
 -- fragment must resolve to a word local. Anything else is a
 -- malformed program, never a silent mistranslation.
 requireWordLane :: Scope -> AstArg -> Either String ()
-requireWordLane scope (AstVar ident) = case lookup ident scope of
+requireWordLane scope (AstVar ident) = case Map.lookup (scopeKey ident) scope of
   Just (Local _ W) -> Right ()
   _ -> Left "lifecycle word operand rides a non-word local"
 requireWordLane _ _ = Right ()
@@ -366,10 +394,12 @@ lowerLevel level slots scope = do
   -- State positions are erased: only value positions replay. The
   -- row's shapes name each position, so skipping is positional,
   -- never name-based.
-  valueArgs <- case zip (psArgs (clSig level)) (clArgs level) of
-    paired | length paired == length (clArgs level) ->
-      Right [arg | (shape, arg) <- paired, isValueShape shape]
-    _ -> Left ("lifecycle level arguments disagree with its admitted row: " ++ clPrim level)
+  -- Positional value-operand walk: no intermediate 'zip' list and no
+  -- 'length' passes; leftover row shapes are skipped exactly as the old
+  -- @length paired == length args@ guard did, and a short argument list
+  -- refuses with the same diagnostic
+  -- (See Note [B3 Lifecycle Single-Pass] in 'ByteArrayLifecycleChain').
+  valueArgs <- walkValueArgs (psArgs (clSig level)) (clArgs level)
   argOps <- concat <$> mapM (loadOperand scope) valueArgs
   -- A static triple taking the implicit Fiber receiver first (the
   -- charged allocation, which allocates then debits the current
@@ -384,10 +414,10 @@ lowerLevel level slots scope = do
   _ <- case emission of
     EmitHeapCall _ -> Right ()
     _ -> mapM_ (requireWordLane scope) valueArgs
-  let callOps = receiverOps emission ++ argOps ++ fragOps
+  let callOps = concat [receiverOps emission, argOps, fragOps]
   (storeOps, slots', scope') <- bindResult (clPrim level) (clAlt level) (clResultReps level)
     (clCaseBinder level) (clBinders level) slots scope
-  Right (callOps ++ storeOps, slots', scope')
+  Right (concat [callOps, storeOps], slots', scope')
   where
     -- The produced value rides locals both binders name: a Solo
     -- level binds its value through the single alternative binder,
@@ -412,15 +442,22 @@ lowerLevel level slots scope = do
         case (alt, binders) of
           (AltSolo, [binder])
             | map repSpelling (binderReps binder) == [rep] ->
-                Right ([store], slotsAfter,
-                  (binderIdent caseBinder, found) : (binderIdent binder, found) : scopeNow)
+                Right ([store], slotsAfter, Map.insert (scopeKey (binderIdent caseBinder)) found
+                  (Map.insert (scopeKey (binderIdent binder)) found scopeNow))
           (AltSolo, _) ->
             Left ("lifecycle level binder layout disagrees with its case binder: " ++ prim)
           (_, []) ->
-            Right ([store], slotsAfter, (binderIdent caseBinder, found) : scopeNow)
+            Right ([store], slotsAfter, Map.insert (scopeKey (binderIdent caseBinder)) found scopeNow)
           (_, _) ->
             Left ("lifecycle level binder layout disagrees with its case binder: " ++ prim)
       _ -> Left ("lifecycle level result is outside the single-value contract: " ++ prim)
+    walkValueArgs :: [ArgShape] -> [AstArg] -> Either String [AstArg]
+    walkValueArgs (shape : shapes) (arg : args) = do
+      rest <- walkValueArgs shapes args
+      Right (if isValueShape shape then arg : rest else rest)
+    walkValueArgs _ [] = Right []
+    walkValueArgs [] (_ : _) =
+      Left ("lifecycle level arguments disagree with its admitted row: " ++ clPrim level)
 
 lowerLevels :: [ChainLevel] -> Slots -> Scope -> Either String ([FinishedOp], Slots, Scope)
 lowerLevels [] slots scope = Right ([], slots, scope)
@@ -453,14 +490,18 @@ lowerTerminal terminal slots scope label = case terminal of
         | repSpelling rep == "int" -> dispatch scope joinIdent scrutIdent defaultRhs litRhs
       _ -> Left "lifecycle terminal body is not the recognized default/10 join dispatch"
     let (joinSlot, slots') = allocWord slots
-        scope' = (binderIdent joinFormal, Local joinSlot W) : scope
+        scope' = Map.insert (scopeKey (binderIdent joinFormal)) (Local joinSlot W) scope
         eqLabel = "lc_eq10_" ++ show label
         joinLabel = "lc_join_" ++ show label
     (tailOps, resultSlot, slots'') <- lowerFingerprintTail tailBody scope' slots'
-    Right ( scrutOps ++ [FLdcLong 10, FLCmp, FIfEq eqLabel]
-      ++ [FLdcLong defaultLit, FStoreWord joinSlot, FGoto joinLabel]
-      ++ [FLabel eqLabel, FLdcLong litLit, FStoreWord joinSlot]
-      ++ [FLabel joinLabel] ++ tailOps
+    Right ( concat
+      [ scrutOps
+      , [FLdcLong 10, FLCmp, FIfEq eqLabel]
+      , [FLdcLong defaultLit, FStoreWord joinSlot, FGoto joinLabel]
+      , [FLabel eqLabel, FLdcLong litLit, FStoreWord joinSlot]
+      , [FLabel joinLabel]
+      , tailOps
+      ]
       , resultSlot, slots'')
   _ -> Left "lifecycle terminal is not the recognized let-no-escape fingerprint join"
 
@@ -493,7 +534,7 @@ lowerFingerprintTail tailBody scope slots = do
   unless (prim == "+#") (Left "lifecycle fingerprint terminal is not the closing +#")
   argOps <- concat <$> mapM (loadOperand scope') args
   let (resultSlot, slots'') = allocWord slots'
-  Right (stepOps ++ argOps ++ [FLAdd, FStoreWord resultSlot], resultSlot, slots'')
+  Right (concat [stepOps, argOps, [FLAdd, FStoreWord resultSlot]], resultSlot, slots'')
 
 lowerTailSteps :: [FingerprintStep] -> Slots -> Scope -> Either String ([FinishedOp], Slots, Scope)
 lowerTailSteps [] slots scope = Right ([], slots, scope)
@@ -509,6 +550,6 @@ lowerTailSteps (step : rest) slots scope = do
     prim -> Left ("lifecycle fingerprint step is outside the admitted word/integer set: " ++ prim)
   unless (fpReps step == ["int"] || fpReps step == ["word"])
     (Left ("lifecycle fingerprint step result is outside the int/word contract: " ++ fpPrim step))
-  let scope' = (binderIdent (fpBinder step), Local slot W) : scope
+  let scope' = Map.insert (scopeKey (binderIdent (fpBinder step))) (Local slot W) scope
   (more, slots'', scope'') <- lowerTailSteps rest slots' scope'
-  Right (argOps ++ frag ++ [FStoreWord slot] ++ more, slots'', scope'')
+  Right (concat [argOps, frag, [FStoreWord slot], more], slots'', scope'')
