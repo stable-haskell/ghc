@@ -3392,6 +3392,39 @@ public final class MallocOps {
   private static final java.lang.foreign.Arena SPT_ARENA =
       java.lang.foreign.Arena.ofShared();
 
+  /*
+   * Note [SPT key images]
+   * ~~~~~~~~~~~~~~~~~~~~~
+   * Upstream (rts/StaticPtrTable.c) hands out pointers to the table's own
+   * per-key storage from hs_spt_keys: no allocation per call, and the same
+   * key keeps the same address across calls for the table's lifetime. The
+   * per-call allocate-16-bytes shape this replaced leaked 16 bytes per key
+   * per enumeration into the process-lifetime arena and moved every key's
+   * address on every call. SPT_KEY_IMAGES instead mints each fingerprint's
+   * 16-byte native-order (w0, w1) image once (8-aligned, arena lifetime)
+   * and hs_spt_keys publishes those stable addresses; concurrent
+   * registrations stay linearizable through the two maps' atomics, and a
+   * lost computeIfAbsent race wastes at most one 16-byte orphan, never a
+   * visible address.
+   */
+
+  /** Stable per-key native image for {@code hs_spt_keys} (See Note [SPT key images]). */
+  private static final java.util.concurrent.ConcurrentHashMap<
+          SptKey, java.lang.foreign.MemorySegment>
+      SPT_KEY_IMAGES = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Stable 16-byte native image of a fingerprint (See Note [SPT key images]). */
+  private static java.lang.foreign.MemorySegment sptKeyImage(SptKey key) {
+    return SPT_KEY_IMAGES.computeIfAbsent(
+        key,
+        k -> {
+          java.lang.foreign.MemorySegment seg = SPT_ARENA.allocate(16, 8);
+          seg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0, k.w0());
+          seg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8, k.w1());
+          return seg;
+        });
+  }
+
   /**
    * Register a static-pointer closure under its fingerprint. Idempotent:
    * the first registration wins, matching RTS link order.
@@ -5891,8 +5924,8 @@ public final class MallocOps {
         return (long) STATIC_PTR_TABLE.size();
       }
       case "hs_spt_keys" -> {
-        // (Ptr a, CInt maxCount): write up to max native addresses of
-        // 16-byte (w0, w1) key buffers into the pointer array; return count.
+        // (Ptr a, CInt maxCount): write up to max stable per-key addresses
+        // (See Note [SPT key images]) into the pointer array; return count.
         if (args.length < 2) {
           return 0L;
         }
@@ -5910,13 +5943,10 @@ public final class MallocOps {
           if (count >= max) {
             break;
           }
-          java.lang.foreign.MemorySegment keySeg = SPT_ARENA.allocate(16, 8);
-          keySeg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0, k.w0());
-          keySeg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8, k.w1());
           out.set(
               java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED,
               (long) count * 8L,
-              keySeg.address());
+              sptKeyImage(k).address());
           count++;
         }
         return (long) count;
