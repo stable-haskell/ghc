@@ -195,43 +195,73 @@ def assert_attempt_caps_within_standing_envelope(
         raise OneShotClearanceError("no_output_seconds must be <= wall_seconds")
 
 
+def _fold_client_argv_shape(argv: list[str]) -> dict[str, object]:
+    """Single-pass fold of the standing-shape argv facts.
+
+    One scan collects flag membership, adjacent ``--option`` triples, and the
+    first ``--max-jobs``/``--cores`` value slots, replacing the former repeated
+    ``in`` scans, ``list.index`` rescans, and two sliding-window passes.
+    """
+    present: set[str] = set()
+    substitute_triple = False
+    sandbox_triple = False
+    jobs_value: str | None = None
+    jobs_seen = False
+    cores_value: str | None = None
+    cores_seen = False
+    argc = len(argv)
+    for index, token in enumerate(argv):
+        present.add(token)
+        if token == "--max-jobs" and not jobs_seen:
+            jobs_seen = True
+            jobs_value = argv[index + 1] if index + 1 < argc else None
+        elif token == "--cores" and not cores_seen:
+            cores_seen = True
+            cores_value = argv[index + 1] if index + 1 < argc else None
+        if index + 2 < argc and token == "--option":
+            if argv[index + 1] == "substitute" and argv[index + 2] == "false":
+                substitute_triple = True
+            if argv[index + 1] == "sandbox" and argv[index + 2] == "true":
+                sandbox_triple = True
+    return {
+        "present": present,
+        "substitute_triple": substitute_triple,
+        "sandbox_triple": sandbox_triple,
+        "jobs_seen": jobs_seen,
+        "jobs_value": jobs_value,
+        "cores_seen": cores_seen,
+        "cores_value": cores_value,
+    }
+
+
 def assert_client_argv_standing_shape(client_argv: Sequence[str]) -> None:
     argv = list(client_argv)
-    if "--offline" not in argv:
+    shape = _fold_client_argv_shape(argv)
+    present = shape["present"]
+    assert isinstance(present, set)
+    if "--offline" not in present:
         raise OneShotClearanceError("client argv must include --offline")
-    if "--rebuild" in argv:
+    if "--rebuild" in present:
         raise OneShotClearanceError("client argv must not include --rebuild")
-    if "--impure" in argv:
+    if "--impure" in present:
         raise OneShotClearanceError("client argv must not include --impure")
     joined = " ".join(argv)
-    if "--max-jobs" not in argv:
+    if "--max-jobs" not in present:
         raise OneShotClearanceError("client argv must include --max-jobs")
-    jobs_idx = argv.index("--max-jobs")
-    if jobs_idx + 1 >= len(argv) or argv[jobs_idx + 1] != "1":
+    if shape["jobs_value"] != "1":
         raise OneShotClearanceError("client argv --max-jobs must be 1")
-    if "--cores" not in argv:
+    if "--cores" not in present:
         raise OneShotClearanceError("client argv must include --cores")
-    cores_idx = argv.index("--cores")
-    if cores_idx + 1 >= len(argv) or argv[cores_idx + 1] != "4":
+    if shape["cores_value"] != "4":
         raise OneShotClearanceError("client argv --cores must be 4")
     if "--option substitute false" not in joined.replace("  ", " "):
         # tolerate separate tokens
-        ok = False
-        for i in range(len(argv) - 2):
-            if argv[i : i + 3] == ["--option", "substitute", "false"]:
-                ok = True
-                break
-        if not ok:
+        if not shape["substitute_triple"]:
             raise OneShotClearanceError(
                 "client argv must include --option substitute false"
             )
 
-    sandbox_ok = False
-    for i in range(len(argv) - 2):
-        if argv[i : i + 3] == ["--option", "sandbox", "true"]:
-            sandbox_ok = True
-            break
-    if not sandbox_ok:
+    if not shape["sandbox_triple"]:
         raise OneShotClearanceError(
             "client argv must include --option sandbox true"
         )

@@ -51,6 +51,14 @@ REQUIRED_VM_STAT_COUNTERS = (
     "Pages wired down",
     "Pages occupied by compressor",
 )
+# Precompiled once at import: per-call `re.search(rf"...")` became a dict
+# lookup + precompiled match, with byte-identical patterns and flags.
+_VM_PAGE_SIZE_RE = re.compile(r"page size of (\d+) bytes")
+_VM_COUNTER_RES = {
+    label: re.compile(rf"^{re.escape(label)}:\s+([0-9.]+)", re.MULTILINE)
+    for label in REQUIRED_VM_STAT_COUNTERS
+}
+_PS_SAMPLE_RE = re.compile(r"(\d+)\s+(\S+)(?:\s+(.*))?$")
 REQUIRED_ENV_KEYS = ("PATH",)
 
 SubprocessRunner = Callable[..., subprocess.CompletedProcess[str]]
@@ -119,12 +127,12 @@ def physical_memory_used_fraction(
         out = proc.stdout or ""
     except (OSError, subprocess.SubprocessError, PreflightDeadlineExceeded):
         return None
-    page_line = re.search(r"page size of (\d+) bytes", out)
+    page_line = _VM_PAGE_SIZE_RE.search(out)
     if page_line:
         page_size = int(page_line.group(1))
 
     def page_count(label: str) -> float | None:
-        match = re.search(rf"^{re.escape(label)}:\s+([0-9.]+)", out, re.MULTILINE)
+        match = _VM_COUNTER_RES[label].search(out)
         if not match:
             return None
         return float(match.group(1))
@@ -214,9 +222,14 @@ def argv_includes_nix_sandbox_true(client_argv: Sequence[str] | None) -> bool:
     if not client_argv:
         return False
     argv = list(client_argv)
-    needle = list(NIX_SANDBOX_TRUE_OPTION_ARGV)
+    # Slice-free adjacent-triple scan: identical adjacency semantics with no
+    # per-index 3-element list allocation.
     for index in range(len(argv) - 2):
-        if argv[index : index + 3] == needle:
+        if (
+            argv[index] == NIX_SANDBOX_TRUE_OPTION_ARGV[0]
+            and argv[index + 1] == NIX_SANDBOX_TRUE_OPTION_ARGV[1]
+            and argv[index + 2] == NIX_SANDBOX_TRUE_OPTION_ARGV[2]
+        ):
             return True
     return False
 
@@ -345,7 +358,7 @@ def _parse_ps_sample(line: str) -> ProcessSample | None:
     stripped = line.strip()
     if not stripped:
         return None
-    match = re.match(r"(\d+)\s+(\S+)(?:\s+(.*))?$", stripped)
+    match = _PS_SAMPLE_RE.match(stripped)
     if not match:
         return None
     return ProcessSample(int(match.group(1)), match.group(2), match.group(3) or "")
@@ -361,15 +374,21 @@ def _is_nix_build_client(comm: str, args: str) -> bool:
     tokens = text.split()
     if not tokens:
         return False
+    # First `nix`-named token decides (as before): index-based forward scan
+    # with no per-index list slicing.
+    first_nix = -1
     for index, token in enumerate(tokens):
-        if Path(token).name != "nix":
-            continue
-        for sub in tokens[index + 1 :]:
-            if sub == "--":
-                break
-            if sub == "build":
-                return True
+        if Path(token).name == "nix":
+            first_nix = index
+            break
+    if first_nix < 0:
         return False
+    for ahead in range(first_nix + 1, len(tokens)):
+        sub = tokens[ahead]
+        if sub == "--":
+            break
+        if sub == "build":
+            return True
     return False
 
 

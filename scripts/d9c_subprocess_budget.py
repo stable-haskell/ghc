@@ -376,7 +376,16 @@ class _AutonomousReaper:
 
     def __init__(self, *, start_daemon: bool = True) -> None:
         self._lock = threading.Lock()
+        # Note [Slot identity index]:
+        # `_slots` keeps insertion order for draining, while `_slot_ids` is an
+        # O(1) identity index over the same registrations. Identity (`id`) is
+        # interchangeable with `slot in self._slots` (dataclass `==`) here
+        # because every slot carries a unique `launch_nonce`, so distinct slots
+        # never compare equal. All mutations happen under `self._lock`, and
+        # removals stay in-place (`list.remove`) because `_REAPER_REGISTRY`
+        # aliases the live `_slots` list object.
         self._slots: list[_ReaperSlot] = []
+        self._slot_ids: set[int] = set()
         self._generation = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -616,6 +625,7 @@ class _AutonomousReaper:
             )
             self._next_launch_nonce += 1
             self._slots.append(slot)
+            self._slot_ids.add(id(slot))
             return slot
         finally:
             self._lock.release()
@@ -646,11 +656,13 @@ class _AutonomousReaper:
 
     def release_slot(self, slot: _ReaperSlot) -> bool:
         with self._lock:
-            if slot not in self._slots:
+            # See Note [Slot identity index].
+            if id(slot) not in self._slot_ids:
                 return False
             if not self._slot_pristine_for_release(slot):
                 return False
             self._slots.remove(slot)
+            self._slot_ids.discard(id(slot))
             return True
 
     def _enrich_slot_after_launch_locked(
@@ -827,7 +839,8 @@ class _AutonomousReaper:
     def clear_lease_cleanup_active(self, slot: _ReaperSlot) -> bool:
         """Clear lease ownership only while the exact slot remains registered here."""
         with self._lock:
-            if not any(registered is slot for registered in self._slots):
+            # See Note [Slot identity index].
+            if id(slot) not in self._slot_ids:
                 return False
             slot.lease_cleanup_active = False
             if slot.proc is None and not slot.identity_proven:
@@ -845,7 +858,8 @@ class _AutonomousReaper:
         return False
 
     def _slot_registered_here(self, slot: _ReaperSlot) -> bool:
-        return any(registered is slot for registered in self._slots)
+        # See Note [Slot identity index].
+        return id(slot) in self._slot_ids
 
     def _slot_proc_matches(
         self, slot: _ReaperSlot, proc: subprocess.Popen[bytes]
@@ -963,6 +977,7 @@ class _AutonomousReaper:
             ):
                 slot.incomplete = False
                 self._slots.remove(slot)
+                self._slot_ids.discard(id(slot))
                 return "finalized"
             slot.incomplete = True
             self._generation += 1
@@ -1212,11 +1227,12 @@ class _AutonomousReaper:
             before_completion()
         if not self._slot_complete(slot, monotonic_now=monotonic_now):
             with self._lock:
-                if slot in self._slots and slot.proc is not None:
+                # See Note [Slot identity index].
+                if id(slot) in self._slot_ids and slot.proc is not None:
                     slot.incomplete = True
             return False
         with self._lock:
-            if slot not in self._slots:
+            if id(slot) not in self._slot_ids:
                 return False
             if slot.generation != generation_at_discovery:
                 return False
@@ -1224,6 +1240,7 @@ class _AutonomousReaper:
                 return False
             slot.incomplete = False
             self._slots.remove(slot)
+            self._slot_ids.discard(id(slot))
         return True
 
     def _drain_once(
@@ -1339,7 +1356,8 @@ class _AutonomousReaper:
             before_removal()
         with self._lock:
             for slot, generation_at_discovery in completed_slots:
-                if slot not in self._slots:
+                # See Note [Slot identity index].
+                if id(slot) not in self._slot_ids:
                     continue
                 if slot.generation != generation_at_discovery:
                     continue
@@ -1347,6 +1365,7 @@ class _AutonomousReaper:
                     continue
                 slot.incomplete = False
                 self._slots.remove(slot)
+                self._slot_ids.discard(id(slot))
 
     def wait_drained(
         self,

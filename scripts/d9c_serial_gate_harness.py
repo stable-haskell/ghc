@@ -23,6 +23,9 @@ MARKER_RE = re.compile(
     r"^TERMINAL_MARKER (check_exit|ready_exit|exit)=(\d+) "
     r"log=(.+) utc=(\d{8}T\d{6}Z)$"
 )
+# Precompiled once: the former per-call `re.search` for the literal-token
+# defect probe (never accept CHECK_EXIT / READY_EXIT as exit values).
+_LITERAL_EXIT_TOKEN_RE = re.compile(r"=(CHECK_EXIT|READY_EXIT|EXIT)\b")
 
 
 class SerialGateHarnessError(ValueError):
@@ -65,12 +68,18 @@ def parse_numeric_exit_lines(text: str, key: str) -> list[int]:
 
 
 def parse_terminal_marker(text: str) -> tuple[str, int, str, str]:
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    if len(lines) != 1:
+    # One-pass non-empty-line count: identical error text, no throwaway list.
+    kept = 0
+    single = ""
+    for ln in text.splitlines():
+        if ln.strip():
+            kept += 1
+            single = ln
+    if kept != 1:
         raise SerialGateHarnessError(
-            f"marker must contain exactly one non-empty line, got {len(lines)}"
+            f"marker must contain exactly one non-empty line, got {kept}"
         )
-    match = MARKER_RE.match(lines[0])
+    match = MARKER_RE.match(single)
     if match is None:
         raise SerialGateHarnessError(
             "marker must be TERMINAL_MARKER <kind>_exit=<digits> log=... utc=..."
@@ -126,7 +135,7 @@ def assert_log_and_marker_numeric(
             f"expected exit {expected_exit}, got {marker_exit}"
         )
     # Literal-token defect: never accept CHECK_EXIT / READY_EXIT as exit values.
-    if re.search(r"=(CHECK_EXIT|READY_EXIT|EXIT)\b", marker_text):
+    if _LITERAL_EXIT_TOKEN_RE.search(marker_text):
         raise SerialGateHarnessError(
             "marker embeds literal EXIT token instead of numeric exit"
         )

@@ -144,6 +144,11 @@ _INVALID_STORE_PATH_PATTERNS = (
     re.compile(r"is not a valid store path", re.IGNORECASE),
     re.compile(r"is not valid(?:\s|$)", re.IGNORECASE),
 )
+# Single-pass equivalent of trying each member of _INVALID_STORE_PATH_PATTERNS
+# in order: a match by either alternative proves the same invalid-store fact.
+_INVALID_STORE_PATH_RE = re.compile(
+    r"is not a valid store path|is not valid(?:\s|$)", re.IGNORECASE
+)
 
 
 class ProbePreflightHold(Exception):
@@ -305,12 +310,19 @@ class ProbeAttributionRecordingObserver:
         trace: BoundedDiscoveryTrace,
         client_pgid: int,
         rows: Sequence[PsRow],
+        client_member_pids: set[int] | None = None,
     ) -> set[int]:
-        client_member_pids = {row.pid for row in rows if row.pgid == client_pgid}
+        # Callers that already hold the per-poll client-membership set pass it
+        # in so the same O(N) set is not rebuilt twice per poll.
+        members = (
+            client_member_pids
+            if client_member_pids is not None
+            else {row.pid for row in rows if row.pgid == client_pgid}
+        )
         return {
             pid
             for pid in trace.daemon_descendant_pids
-            if pid not in client_member_pids
+            if pid not in members
         }
 
     def __call__(self, client_pid: int) -> object:
@@ -395,10 +407,16 @@ class ProbeAttributionRecordingObserver:
             if obs.associated_daemon_pid is not None:
                 self.associated_daemon_pid = obs.associated_daemon_pid
 
+        # Single per-poll client-membership set shared by the builder-set
+        # filter below and the daemon-tree union computation that follows.
+        client_member_pids = {
+            row.pid for row in sample.rows if row.pgid == obs.client_pgid
+        }
         external_builders = self._external_builder_pids_outside_client_pgid(
             sample.discovery_trace,
             obs.client_pgid,
             sample.rows,
+            client_member_pids,
         )
         if external_builders:
             self.polls_with_external_builder_pids += 1
@@ -423,9 +441,6 @@ class ProbeAttributionRecordingObserver:
 
         from d9c_daemon_tree_disappearance import daemon_owned_process_tree_pid_set
 
-        client_member_pids = {
-            row.pid for row in sample.rows if row.pgid == obs.client_pgid
-        }
         tree_pids = daemon_owned_process_tree_pid_set(
             associated_daemon_pid=obs.associated_daemon_pid,
             daemon_descendant_pids=sample.discovery_trace.daemon_descendant_pids,
@@ -455,9 +470,14 @@ class ProbeAttributionRecordingObserver:
         )
         self._daemon_disappearance_plan_bound = True
         # Proof-set external_pids := recorded identities ∪ observer history.
+        # The union folds directly off the live key-view/set (no sorted-list
+        # round-trips); each sorted view below is byte-identical to before.
         recorded_identity_pids = sorted(self._external_builder_identity_priors.keys())
         history_pids = sorted(self._external_builder_pid_union)
-        proof_pids = sorted(set(recorded_identity_pids) | set(history_pids))
+        proof_pids = sorted(
+            self._external_builder_identity_priors.keys()
+            | self._external_builder_pid_union
+        )
         self._last_cancel_plan = {
             "client_pgid": cancel.client_pgid,
             "signal_pids": sorted(cancel.signal_pids),
@@ -499,7 +519,10 @@ class ProbeAttributionRecordingObserver:
             return None
         recorded_identity_pids = sorted(self._external_builder_identity_priors.keys())
         history_pids = sorted(self._external_builder_pid_union)
-        proof_pids = sorted(set(recorded_identity_pids) | set(history_pids))
+        proof_pids = sorted(
+            self._external_builder_identity_priors.keys()
+            | self._external_builder_pid_union
+        )
         return {
             "plan_bound": True,
             "external_pids": proof_pids,
@@ -767,9 +790,12 @@ def resolve_pinned_client_argv(contract: Mapping[str, object]) -> list[str]:
         if not isinstance(part, str):
             raise ValueError("client_argv_exact entries must be strings")
         resolved.append(part.replace("@probe_drv_hash@", token))
-    if drv_path not in resolved and not any(
-        isinstance(part, str) and part.startswith(f"{drv_path}^") for part in resolved
-    ):
+    # Single-pass pinned-drv reference check (exact or `.drv^<output>` form).
+    drv_prefix = f"{drv_path}^"
+    for part in resolved:
+        if part == drv_path or part.startswith(drv_prefix):
+            break
+    else:
         raise ValueError(
             "client_argv_exact must reference pinned drv path "
             "(bare .drv or .drv^<output>)"
@@ -803,10 +829,7 @@ def _path_info_proves_output_absent(out_path: str, proc: subprocess.CompletedPro
     text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
     if out_path not in text:
         return False
-    for pattern in _INVALID_STORE_PATH_PATTERNS:
-        if pattern.search(text):
-            return True
-    return False
+    return _INVALID_STORE_PATH_RE.search(text) is not None
 
 
 def _verify_authorized_gate(
@@ -1175,35 +1198,68 @@ def _requires_pinned_sandbox_true_option(data: Mapping[str, object]) -> bool:
     return False
 
 
-def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> None:
-    if "--offline" not in client_argv:
-        raise ValueError("client argv must include --offline")
-    if "--rebuild" in client_argv:
-        raise ValueError("client argv must not include --rebuild")
-    if "--impure" in client_argv:
-        raise ValueError("client argv must not include --impure")
+def _fold_launch_argv_shape(client_argv: list[str]) -> dict[str, object]:
+    """Single-pass fold of the standing Goal 0020 argv shape.
+
+    One scan collects flag membership, adjacent ``--option`` triples, and the
+    first ``--max-jobs``/``--cores`` value slots, replacing the former
+    repeated ``in`` scans, ``list.index`` rescans, and sliding-window passes.
+    """
+    present: set[str] = set()
     substitute_false = False
     sandbox_true = False
-    for index in range(len(client_argv) - 2):
-        if client_argv[index : index + 3] == ["--option", "substitute", "false"]:
-            substitute_false = True
-        if client_argv[index : index + 3] == ["--option", "sandbox", "true"]:
-            sandbox_true = True
-    if not substitute_false:
+    jobs_value: str | None = None
+    jobs_seen = False
+    cores_value: str | None = None
+    cores_seen = False
+    argc = len(client_argv)
+    for index, token in enumerate(client_argv):
+        present.add(token)
+        if token == "--max-jobs" and not jobs_seen:
+            jobs_seen = True
+            jobs_value = client_argv[index + 1] if index + 1 < argc else None
+        elif token == "--cores" and not cores_seen:
+            cores_seen = True
+            cores_value = client_argv[index + 1] if index + 1 < argc else None
+        if index + 2 < argc and token == "--option":
+            if client_argv[index + 1] == "substitute" and client_argv[index + 2] == "false":
+                substitute_false = True
+            if client_argv[index + 1] == "sandbox" and client_argv[index + 2] == "true":
+                sandbox_true = True
+    return {
+        "present": present,
+        "substitute_false": substitute_false,
+        "sandbox_true": sandbox_true,
+        "jobs_seen": jobs_seen,
+        "jobs_value": jobs_value,
+        "cores_seen": cores_seen,
+        "cores_value": cores_value,
+    }
+
+
+def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> None:
+    shape = _fold_launch_argv_shape(client_argv)
+    present = shape["present"]
+    assert isinstance(present, set)
+    if "--offline" not in present:
+        raise ValueError("client argv must include --offline")
+    if "--rebuild" in present:
+        raise ValueError("client argv must not include --rebuild")
+    if "--impure" in present:
+        raise ValueError("client argv must not include --impure")
+    if not shape["substitute_false"]:
         raise ValueError("client argv must include adjacent --option substitute false")
-    if _requires_pinned_sandbox_true_option(data) and not sandbox_true:
+    if _requires_pinned_sandbox_true_option(data) and not shape["sandbox_true"]:
         raise ValueError(
             "client argv must include adjacent --option sandbox true "
             "(effective sandbox without host-wide nix config change)"
         )
     # Standing Goal 0020 shape for one-shot / rule-14 launches.
-    if "--max-jobs" in client_argv:
-        jobs_idx = client_argv.index("--max-jobs")
-        if jobs_idx + 1 >= len(client_argv) or client_argv[jobs_idx + 1] != "1":
+    if shape["jobs_seen"]:
+        if shape["jobs_value"] != "1":
             raise ValueError("client argv --max-jobs must be 1")
-    if "--cores" in client_argv:
-        cores_idx = client_argv.index("--cores")
-        if cores_idx + 1 >= len(client_argv) or client_argv[cores_idx + 1] != "4":
+    if shape["cores_seen"]:
+        if shape["cores_value"] != "4":
             raise ValueError("client argv --cores must be 4")
     rev47 = data.get("explicitly_not")
     if isinstance(rev47, dict):

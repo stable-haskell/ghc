@@ -67,8 +67,16 @@ def _validate_sha256_digest(digest: str, *, context: str) -> None:
 
 
 def _resolved_under_root(root: Path, rel: str) -> Path:
-    root_resolved = root.resolve()
-    candidate = (root / rel).resolve()
+    return _resolved_under_resolved_root(root.resolve(), rel)
+
+
+def _resolved_under_resolved_root(root_resolved: Path, rel: str) -> Path:
+    """Resolve *rel* under an already-resolved root (single resolve per batch).
+
+    Identical containment contract to :func:`_resolved_under_root`; the caller
+    resolves the root once per batch instead of once per entry.
+    """
+    candidate = (root_resolved / rel).resolve()
     root_prefix = str(root_resolved) + os.sep
     if str(candidate) != str(root_resolved) and not str(candidate).startswith(root_prefix):
         raise PreLaunchPreservationError(f"destination escape not allowed: {rel!r}")
@@ -115,8 +123,9 @@ def parse_sha256_manifest(text: str) -> dict[str, str]:
 
 def verify_sha256_manifest(manifest_path: Path, dest_root: Path) -> None:
     parsed = parse_sha256_manifest(manifest_path.read_text(encoding="utf-8"))
+    dest_resolved = dest_root.resolve()
     for rel, want in parsed.items():
-        path = _resolved_under_root(dest_root, rel)
+        path = _resolved_under_resolved_root(dest_resolved, rel)
         if path.is_symlink():
             raise PreLaunchPreservationError(f"manifest entry must not be symlink: {rel!r}")
         if not path.is_file():
@@ -132,6 +141,7 @@ def _prevalidate_expected_source_hashes(
     allowlist: Sequence[str],
     expected: Mapping[str, Mapping[str, object]],
 ) -> None:
+    source_resolved = source_root.resolve()
     for rel in allowlist:
         spec = expected.get(rel)
         if not isinstance(spec, dict):
@@ -140,7 +150,7 @@ def _prevalidate_expected_source_hashes(
         if not want:
             continue
         _validate_sha256_digest(want, context=f"expected hash for {rel}")
-        src = _resolved_under_root(source_root, rel)
+        src = _resolved_under_resolved_root(source_resolved, rel)
         if not src.is_file():
             continue
         got = sha256_file(src)
@@ -162,15 +172,17 @@ def copy_allowlisted_paths(
     """Copy allowlisted relative paths under source_root into dest_root preserving bytes."""
     allowlist = list(allowlist)
     _validate_manifest_name(manifest_name)
-    for rel in allowlist:
-        _validate_allowlist_rel_path(rel)
-        _resolved_under_root(source_root, rel)
-        _resolved_under_root(dest_root, rel)
-
+    # Single-pass validate+probe: roots resolve once per batch (not per entry),
+    # and validation errors still precede any missing-artifact report in
+    # allowlist order, exactly as the former two-loop sequence produced.
+    source_resolved = source_root.resolve()
+    dest_resolved = dest_root.resolve()
     missing: list[str] = []
     for rel in allowlist:
-        src = _resolved_under_root(source_root, rel)
-        if not src.is_file():
+        _validate_allowlist_rel_path(rel)
+        _resolved_under_resolved_root(source_resolved, rel)
+        _resolved_under_resolved_root(dest_resolved, rel)
+        if not _resolved_under_resolved_root(source_resolved, rel).is_file():
             missing.append(rel)
 
     if fail_closed and missing:
@@ -186,10 +198,10 @@ def copy_allowlisted_paths(
     dest_root.mkdir(parents=True, exist_ok=True)
     copied: list[PreservationRecord] = []
     for rel in allowlist:
-        src = _resolved_under_root(source_root, rel)
+        src = _resolved_under_resolved_root(source_resolved, rel)
         if not src.is_file():
             continue
-        dst = _resolved_under_root(dest_root, rel)
+        dst = _resolved_under_resolved_root(dest_resolved, rel)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         digest = sha256_file(dst)
