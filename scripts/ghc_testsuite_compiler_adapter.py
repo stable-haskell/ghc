@@ -1084,13 +1084,19 @@ _TARGET_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*")
 # pinned frontend validates the entry point loudly.
 _MAIN_IS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*")
 
-# A ``-unit`` value: a plain unit id or an ``@``-prefixed unit-group
-# reference, as emitted by upstream ``testlib.simple_build``'s units
-# branch (``--make -unit @<unit>``; see the multiple-home-unit
-# lanes). The pinned frontend validates the unit loudly. The same
-# grammar validates ``-this-unit-id`` values (see Note [Adapter
-# home-unit identity value flag]): one shared unit-id notion, never a
-# per-test value list.
+# A ``-unit`` value: a plain unit id, an ``@``-prefixed unit-group
+# reference, or an ``@``-prefixed relative response-file path, as
+# emitted by upstream ``testlib.simple_build``'s units branch
+# (``--make -unit @<unit>``; see the multiple-home-unit lanes).
+# The single-file lanes spell the file bare (``@unitB``); the
+# subdirectory lanes spell it with its relative path
+# (``@t25139/u1``). The pinned frontend validates the unit loudly.
+# The same grammar validates ``-this-unit-id`` values (see Note
+# [Adapter home-unit identity value flag]): one shared unit-id
+# notion, never a per-test value list. Response-file paths share the
+# single working-directory component grammar (see
+# ``_is_working_dir_value``): relative, no traversal, no blank
+# components -- never a per-test path list.
 _UNIT_ID_RE = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.+-]*")
 
 # A ``-dppr-cols`` width payload: an optionally-signed ASCII decimal
@@ -1416,6 +1422,34 @@ def _is_working_dir_value(value: str) -> bool:
     if value.startswith('-') or value.startswith('/'):
         return False
     for component in value.split('/'):
+        # See Note [B3 Hot-grammar single compilation].
+        if _WORKDIR_COMPONENT_RE.fullmatch(component) is None:
+            return False
+    return True
+
+
+def _is_unit_response_path(value: str) -> bool:
+    """Whether ``value`` is a ``-unit @<file>`` relative response path.
+
+    Exactly ``@`` followed by a relative path whose components share
+    the single working-directory component grammar (see
+    :func:`_is_working_dir_value`): no NUL/newline/whitespace, never
+    dash-led (a flag is never eaten as the path), never absolute, and
+    no ``.`` / ``..`` / empty components (no traversal out of the
+    test directory). Evidenced live by the multiple-home-unit
+    subdirectory lanes (``-unit @t25139/u1``); the bare ``@<unit>``
+    spelling keeps riding via ``_UNIT_ID_RE``. The pinned real-GHC
+    frontend expands the file loudly (``expandResponse`` relative to
+    the invocation directory).
+    """
+    if not value.startswith('@') or len(value) < 2:
+        return False
+    path = value[1:]
+    if any(c in path for c in '\0\r\n \t'):
+        return False
+    if path.startswith('-') or path.startswith('/'):
+        return False
+    for component in path.split('/'):
         # See Note [B3 Hot-grammar single compilation].
         if _WORKDIR_COMPONENT_RE.fullmatch(component) is None:
             return False
@@ -1885,9 +1919,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
             if arg == '-main-is' and _MAIN_IS_RE.fullmatch(value) is None:
                 raise AdapterError(f'unsupported -main-is value {value!r}; '
                                    'need a dotted entry path like Main.main')
-            if arg == '-unit' and _UNIT_ID_RE.fullmatch(value) is None:
+            if arg == '-unit' and _UNIT_ID_RE.fullmatch(value) is None \
+                    and not _is_unit_response_path(value):
                 raise AdapterError(f'unsupported -unit value {value!r}; '
-                                   'need a unit id like main or @<unit>')
+                                   'need a unit id like main, @<unit>, '
+                                   'or @<relative/path> (no absolute/traversal/blank input)')
             forwarded.extend([arg, value])
         elif arg == "-this-unit-id":
             # Note [Adapter home-unit identity value flag]

@@ -78,10 +78,10 @@ LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
 # ``plan_run`` binds every helper byte before any setup: a stale pin
 # refuses the whole maintained entry (fail-closed), so each commit
 # that changes a helper reconciles its pin here in the same commit
-# (batch82 precedent). The config pin is unchanged; only the three
-# drifted helper pins move.
+# (batch82 precedent). The config pin is unchanged; only the adapter
+# pin moves here (sandbox/response-file lane), the other three ride.
 HELPERS = {
-    'scripts/ghc_testsuite_compiler_adapter.py': 'a74312826a003b956957fb988ceac70387627a1e897be800251b54529016cf19',
+    'scripts/ghc_testsuite_compiler_adapter.py': 'b6581c050f9343cf0bb7c5184f74d386a04be4be0719edca48041ddea2bdaf56',
     'scripts/ghc_testsuite_target_wrapper.py': '3351a424c3b5a2315acf5e3f26290ffe79d3efe839485d634fafe68958618cf3',
     'scripts/agent_env.py': '418a08836086a1900086d8a5bc62335aa51e0d36bee737139f9c3da7e7bd0d4c',
     'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',

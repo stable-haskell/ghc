@@ -560,6 +560,16 @@ def normalize_opt_level(flag: str) -> str | None:
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
     "-static", "-hide-all-packages", "-prof", "-fhpc", "-px",
+    # ``-no-user-package-db``: the upstream default ``TEST_HC_OPTS``
+    # line carries it on every driver compile and the adapter
+    # forwards it as a hermetic no-op (this lane has no package
+    # database at all); the pinned frontend accepts it natively, so
+    # it rides verbatim instead of dying as ``unrecognized
+    # arguments``. Neighboring database spellings (``-package-db``,
+    # ``-hide-package``, ``-trust``, ...) keep their own value lanes
+    # or refusals below -- only this evidenced default-line spelling
+    # joins the boolean set.
+    "-no-user-package-db",
     # ``-threaded``: accepted by GHC and inert under the driver's
     # ``-no-link`` frontend step (like ``-static``/``-prof`` above),
     # so the Tier-5 canonical benchmark argv
@@ -704,6 +714,47 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
                 continue
             extra.extend((tok, argv[i + 1]))
             i += 2
+            continue
+        if tok == "-unit":
+            # Note [Wrapper multi-unit response-file lane]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Upstream ``testlib.simple_build``'s units branch emits
+            # ``--make`` with one ``-unit @<file>`` pair per home
+            # unit (``-unit @unitB``, ``-unit @t25139/u1``). GHC
+            # declares ``-unit`` ``SepArg`` (``ghc/GHC/Driver/
+            # Session/Mode.hs`` ``addUnit``): the space form consumes
+            # the next token literally -- even dash-led -- exactly
+            # like the sibling value flags above, and the pinned
+            # frontend expands ``@<file>`` relative to the invocation
+            # directory (``GHC.ResponseFile`` ``expandResponse``).
+            # A trailing ``-unit`` rides lone so the lane below
+            # refuses it loudly with the missing wording (never
+            # silently dropped). The ``=``-joined spelling has no
+            # GHC ``SepArg`` precedent and stays a usage refusal
+            # below, exactly like every other unknown dash shape.
+            # ``-unit`` pairs are split back out by
+            # ``_split_unit_pairs``: with ``--make`` they select the
+            # multi-unit lane (one frontend session per unit); without
+            # ``--make`` the flag stays refused there, exactly as
+            # before (multi-unit identity has no evidenced shape
+            # outside ``--make``).
+            if i + 1 >= n:
+                extra.append(tok)
+                i += 1
+                continue
+            extra.extend((tok, argv[i + 1]))
+            i += 2
+            continue
+        if tok == "--make":
+            # ``--make`` mode: emitted by every upstream testsuite
+            # compile shape (``testlib.simple_build``) and honored
+            # natively by the pinned frontend (real GHC --make:
+            # multi-root union, module-target search, unit graph).
+            # Rides verbatim; the driver never invents its own make
+            # semantics. (Not a machine flag: ``--make`` starts with
+            # ``--``, so the ``-m`` prefix lane below never sees it.)
+            extra.append(tok)
+            i += 1
             continue
         if "=" in tok and tok.split("=", 1)[0] in _FRONTEND_VALUE_FLAGS:
             # ``-package=ghc-prim``: GHC ``HasArg`` flags accept the
@@ -929,6 +980,353 @@ def _select_source_spellings(positionals: list[str]) -> tuple[str | None, list[s
             return None, [], f"only one source file is supported, got: {sp}"
         extras.append(sp)
     return resolved[entry_index][0], extras, None
+
+
+# Note [Wrapper multi-unit and multi-root make lanes]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testlib.simple_build`` drives three ``--make`` shapes
+# beyond the driver's historical single source file, and stock GHC
+# accepts every one (verified against the pinned 9.14 oracle):
+#
+# * multi-unit (``--make -unit @<file> ...``): each ``@<file>`` is a
+#   GHC response file (``GHC.ResponseFile`` word splitting: blank
+#   separation with single/double-quote and backslash handling)
+#   holding one home unit's flags plus its module targets. Stock
+#   (``ghc/Main.hs`` ``doMake``) ignores leftover positionals in
+#   this mode (the dummy ``<test>.hs`` names no file) and compiles
+#   each unit with its own flags, in order.
+# * multi-root (``--make A B ...``): every ``.hs`` file is a root;
+#   stock compiles the union.
+# * bare module roots (``--make Main -isrc-exe -isrc-lib``): a
+#   suffix-less word is a module target resolved through the ``-i``
+#   import path; stock keeps the caller spelling for diagnostics
+#   (``Compiling Main ( src-exe/Main.hs, ... )``) while the import
+#   search stays directory-relative.
+#
+# The single-file contract without ``--make`` is unchanged
+# (``_select_source_spellings`` still refuses a second distinct
+# file, exactly as the pinned triads require): the helpers below
+# serve only the ``--make`` lane, selected in ``executable_command``.
+_UNIT_FILE_COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+
+
+def _is_unit_file_value(value: str) -> bool:
+    """Whether ``value`` is a ``-unit @<file>`` response-file reference.
+
+    Exactly ``@`` followed by a relative path whose components share
+    the single directory-component grammar above: no NUL/CR/LF,
+    no whitespace, never dash-led (a flag is never eaten as the
+    file), never absolute, and no ``.`` / ``..`` / empty components
+    (no traversal out of the invocation directory). Mirrors the
+    adapter's ``_is_unit_response_path`` (same grammar, same
+    evidence: ``@unitB``, ``@t25139/u1``); a bare unit id without
+    ``@`` has no file to expand and refuses in ``_split_unit_pairs``
+    with guidance, exactly like the missing-file case.
+    """
+    if not value.startswith("@") or len(value) < 2:
+        return False
+    path = value[1:]
+    if any(c in path for c in '\0\r\n \t'):
+        return False
+    if path.startswith('-') or path.startswith('/'):
+        return False
+    for component in path.split('/'):
+        if _UNIT_FILE_COMPONENT_RE.fullmatch(component) is None:
+            return False
+    return True
+
+
+def _split_unit_pairs(extra: list[str]) -> tuple[list[str], list[str], str | None]:
+    """Pull adjacent ``-unit <value>`` pairs out of frontend extras.
+
+    Returns ``(units, rest, error)``: ``units`` holds each pair's
+    value in order, ``rest`` the remaining flags untouched. A dangling
+    ``-unit`` (trailing lone spelling, exactly what the extractor
+    rides for a missing value) refuses with the missing wording; a
+    value that is not a ``@<file>`` reference refuses with guidance
+    (a bare unit id names no expandable file on this single-home-unit
+    lane). Anything else -- including NUL/CR/LF/whitespace-carrying,
+    dash-led, absolute, or traversing values -- refuses here,
+    fail-closed, before any filesystem use.
+    """
+    units: list[str] = []
+    rest: list[str] = []
+    i = 0
+    n = len(extra)
+    while i < n:
+        if extra[i] == "-unit":
+            if i + 1 >= n or not extra[i + 1]:
+                return [], [], ("-unit needs one nonempty value, "
+                                "got a trailing -unit with nothing after it")
+            value = extra[i + 1]
+            if not _is_unit_file_value(value):
+                return [], [], ("-unit needs a @file response-file value "
+                                f"like @unitB, got: {value!r}")
+            units.append(value)
+            i += 2
+            continue
+        rest.append(extra[i])
+        i += 1
+    return units, rest, None
+
+
+def _expand_unit_file(value: str, inv_cwd: Path) -> tuple[list[str], str | None]:
+    """Expand one ``-unit @<file>`` value to its response-file words.
+
+    Reads ``<invocation>/<file>`` as UTF-8 and splits it the way GHC
+    does (blank separation with single/double-quote and backslash
+    handling); a missing/unreadable file, undecodable bytes, an empty
+    word list, or NUL/CR/LF-smuggled words refuse fail-closed with
+    the file named. Newlines separate words (unit files are one
+    logical line); they never survive inside a word.
+    """
+    path = inv_cwd / value[1:]
+    try:
+        if not path.is_file():
+            return [], f"-unit response file is missing: {value[1:]}"
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, ValueError, UnicodeError) as exc:
+        return [], f"-unit response file unreadable ({value[1:]}): {exc}"
+    if '\0' in raw or '\r' in raw:
+        return [], f"-unit response file carries NUL/CR: {value[1:]}"
+    try:
+        import shlex as _shlex
+        words = _shlex.split(raw, posix=True)
+    except ValueError as exc:
+        return [], f"-unit response file does not split ({value[1:]}): {exc}"
+    if not words:
+        return [], f"-unit response file has no words: {value[1:]}"
+    if any('\0' in w or '\r' in w or '\n' in w for w in words):
+        return [], f"-unit response file carries NUL/CR/LF words: {value[1:]}"
+    return words, None
+
+
+# Value-taking flags that can appear inside a ``-unit @<file>``
+# response file with a separate value word (``-this-unit-id b``,
+# ``-o ./c/C``). The extractor's own value sets
+# (``_FRONTEND_VALUE_FLAGS`` for GHC ``HasArg``/``SepArg`` shapes,
+# ``_OPT_BARE_FLAGS`` for bare ``-opt<phase>``) cover most of them;
+# three more ride only here: ``-this-package-name`` (the unit's
+# package name, evidenced in every ``unitB``-style file),
+# ``-working-dir`` (the unit's relative-path offset, space form --
+# the ``=``-joined form rides whole and consumes nothing), and
+# ``-o`` (the unit's own link/output name -- a frontend detail,
+# never the driver's ``-o``). Bare ``-i`` takes no value (GHC
+# ``OptPrefix``), exactly like the extractor lane.
+_UNIT_VALUE_FLAGS = frozenset({
+    "-this-package-name", "-working-dir", "-o",
+})
+
+
+def _partition_unit_words(words: list[str]) -> tuple[list[str], list[str]]:
+    """Split expanded unit words into ``(flags, targets)``.
+
+    Value-taking flags (the extractor's value sets plus
+    ``_UNIT_VALUE_FLAGS``) consume the next word exactly like GHC's
+    ``SepArg``/``HasArg`` -- even dash-led -- so ``-this-unit-id
+    b`` never leaks its ``b`` into the targets. The ``=``-joined
+    spelling and every other dash-led word rides whole as one flag
+    (``-optP-include``, ``-working-dir=b2``); a lone ``-`` counts as
+    a target word (GHC's stdin marker -- the frontend, which is real
+    GHC, reports it loudly). Anything else is a module/file target.
+    """
+    flags: list[str] = []
+    targets: list[str] = []
+    i = 0
+    n = len(words)
+    while i < n:
+        word = words[i]
+        if (word in _FRONTEND_VALUE_FLAGS or word in _UNIT_VALUE_FLAGS
+                or word in _OPT_BARE_FLAGS) and i + 1 < n:
+            flags.extend((word, words[i + 1]))
+            i += 2
+            continue
+        if word.startswith("-") and len(word) > 1:
+            flags.append(word)
+            i += 1
+            continue
+        targets.append(word)
+        i += 1
+    return flags, targets
+
+
+def _working_dir_of(words: list[str]) -> str | None:
+    """Last ``-working-dir`` value among flag words, or None.
+
+    Both the space form (consuming the next word) and the ``=``-joined
+    form count, exactly like the adapter lane; anything else
+    (including a trailing lone flag) is left for the frontend, which
+    validates loudly. Used only to anchor target and ``-i``-dir
+    resolution the way GHC offsets relative paths
+    (``augmentByWorkingDirectory``), never to change directories.
+    """
+    base: str | None = None
+    i = 0
+    n = len(words)
+    while i < n:
+        word = words[i]
+        if word == "-working-dir" and i + 1 < n:
+            base = words[i + 1]
+            i += 2
+            continue
+        if word.startswith("-working-dir=") and len(word) > len("-working-dir="):
+            base = word[len("-working-dir="):]
+            i += 1
+            continue
+        i += 1
+    return base
+
+
+def _include_dirs_of(words: list[str]) -> list[str]:
+    """Joined ``-i<dir>`` import dirs among flag words, in order.
+
+    A bare ``-i`` clears the path (GHC ``OptPrefix`` semantics: the
+    default ``.`` is dropped); every other word is ignored here (in
+    particular ``-ignore-package`` consumes its own value and never
+    contributes a directory). The invocation directory itself stays
+    the default first entry, exactly like GHC's default import path.
+    """
+    dirs = ["."]
+    skip_next = False
+    for word in words:
+        if skip_next:
+            skip_next = False
+            continue
+        if word == "-i":
+            dirs = []
+        elif word == "-ignore-package":
+            skip_next = True
+        elif word.startswith("-i") and len(word) > 2:
+            dirs.append(word[2:])
+    return dirs
+
+
+def _resolve_make_target(inv_cwd: Path, spelling: str, include_dirs: list[str],
+                         base: str | None) -> Path | None:
+    """Resolve one ``--make`` root the way GHC guesses targets.
+
+    ``base`` is the ``-working-dir`` offset (or None for the
+    invocation directory); ``include_dirs`` is the ordered
+    ``-i`` path from ``_include_dirs_of`` (relative entries anchor
+    under ``base``, exactly like GHC offsets them). A spelling with
+    a directory part or a Haskell suffix is a file target (tried
+    as-is, then with ``.hs``/``.lhs``); a bare word is a module
+    target (each ``-i`` dir in order, dots spelling subdirectories,
+    ``.hs`` then ``.lhs``). ``None`` when nothing names a file --
+    the caller reports the driver's own missing-file wording, never
+    GHC's. Only the spelled directory and the include path are
+    searched; the frontend remains the loud validator of every
+    forwarded spelling.
+    """
+    if not spelling or "\0" in spelling:
+        return None
+    try:
+        root = inv_cwd if base is None else inv_cwd / base
+    except ValueError:
+        return None
+    try:
+        if "/" in spelling or spelling.endswith((".hs", ".lhs")):
+            candidates = ([spelling] if spelling.endswith((".hs", ".lhs"))
+                          else [spelling, spelling + ".hs", spelling + ".lhs"])
+            for candidate in candidates:
+                probe = root / candidate
+                try:
+                    if probe.is_file():
+                        return probe.resolve()
+                except (OSError, ValueError):
+                    return None
+            return None
+        stem = spelling.replace(".", "/")
+        search: list[Path] = [root]
+        for entry in include_dirs:
+            anchor = Path(entry) if os.path.isabs(entry) else root / entry
+            if anchor not in search:
+                search.append(anchor)
+        for directory in search:
+            for ext in (".hs", ".lhs"):
+                try:
+                    probe = directory / (stem + ext)
+                except ValueError:
+                    continue
+                try:
+                    if probe.is_file():
+                        return probe.resolve()
+                except (OSError, ValueError):
+                    return None
+        return None
+    except (OSError, ValueError):
+        return None
+
+
+def _select_make_sources(positionals: list[str], inv_cwd: Path,
+                         include_dirs: list[str], base: str | None
+                         ) -> tuple[str | None, Path | None, list[str], str | None]:
+    """Pick the ``--make`` entry plus redundant/extra source spellings.
+
+    Returns ``(entry, entry_path, extras, error)``. Like
+    ``_select_source_spellings`` (same-file duplicates keep the
+    ``.hs``-suffixed entry first so GHC's own duplicate report
+    renders byte-identically, and the same missing-file wording),
+    but every DISTINCT resolving ``.hs`` file rides as an extra root
+    instead of refusing: stock ``ghc --make`` compiles the union.
+    Bare module words resolve through ``include_dirs`` (see
+    ``_resolve_make_target``) while keeping the caller spelling for
+    diagnostics. A ``None`` entry with a ``None`` error means no
+    spellings at all (the caller prints usage).
+    """
+    if not positionals:
+        return None, None, [], None
+    resolved = [(sp, _resolve_make_target(inv_cwd, sp, include_dirs, base))
+                for sp in positionals]
+    hits = [i for i, (_sp, path) in enumerate(resolved)
+            if path is not None and path.suffix == ".hs"]
+    if not hits:
+        return None, None, [], f"need one existing .hs file, got: {positionals[0]}"
+    # Prefer an explicitly ``.hs``-suffixed spelling as the entry (the
+    # historical order, so duplicate-input diagnostics render exactly
+    # as before); a bare module top resolves to the entry only when no
+    # suffixed spelling names a file.
+    suffixed = [i for i in hits if resolved[i][0].endswith(".hs")]
+    entry_index = suffixed[0] if suffixed else hits[0]
+    entry_path = resolved[entry_index][1]
+    assert entry_path is not None
+    extras: list[str] = []
+    for i, (sp, path) in enumerate(resolved):
+        if i == entry_index:
+            continue
+        if path is None or path.suffix not in (".hs", ".lhs"):
+            return None, None, [], f"need one existing .hs file, got: {sp}"
+        extras.append(sp)
+    return resolved[entry_index][0], entry_path, extras, None
+
+
+# Output-dir shapes the extractor accepts with a separate value (kept
+# beside the driver's forced ``-outputdir`` below): only the exact
+# ``-outputdir`` spelling (space or ``=``-joined) redirects the
+# object path the progress lines render, so only it flips the owned
+# default. Every other directory shape (``-odir``/``-hidir``/...) has
+# no evidenced golden impact and rides through untouched, exactly
+# like stock.
+_CALLER_OUTPUTDIR_SPELLINGS = ("-outputdir",)
+
+
+def _has_caller_outputdir(words: list[str]) -> bool:
+    """Whether flag words carry a caller ``-outputdir`` shape.
+
+    Exactly ``-outputdir`` (whose value the extractor already paired)
+    or the ``-outputdir=`` prefix. The testsuite adapter refuses
+    ``-outputdir`` outright, so only direct-driver invocations can
+    carry it; the frontend builder then keeps the historical forced
+    ``-outputdir .`` so caller shapes can never redirect artifacts
+    outside the invocation directory.
+    """
+    for word in words:
+        if word in _CALLER_OUTPUTDIR_SPELLINGS:
+            return True
+        for flag in _CALLER_OUTPUTDIR_SPELLINGS:
+            if word.startswith(flag + "="):
+                return True
+    return False
 
 
 def bundle_command(argv: list[str]) -> int:
@@ -2776,17 +3174,58 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     # search never leaks into diagnostics, and sibling imports resolve
     # no matter which directory the frontend step runs in.
     spelling = getattr(args, "source", None) or str(src)
-    # ``-outputdir`` is always the invocation directory (``.``), exactly
-    # like ``ghc --make``: GHC then renders stock-identical relative
-    # object paths in progress lines. No ``-v0`` is injected: callers
-    # that need silence pass it explicitly (it rides verbatim in the
-    # extras), and its absence leaves the frontend's ``ghc``-binary
-    # default (verbosity 1, progress only for multi-module builds).
-    fe_argv = [str(tools["frontend"]), "--jstg-out", str(stage / "jstg"),
-               args.opt, *getattr(args, "extra_frontend_args", []),
-               "-no-link", "-outputdir", ".",
-               "-i" + str(src.parent), spelling,
-               *getattr(args, "extra_source_spellings", [])]
+    # ``-outputdir`` defaults to the invocation directory (``.``),
+    # exactly like ``ghc --make``: GHC then renders stock-identical
+    # relative object paths in progress lines. The ``--make`` lane
+    # (``args.frontend_outputdir``) omits it unless the caller
+    # carried an ``-outputdir`` shape (see ``_has_caller_outputdir``):
+    # forcing ``.`` diverts subdirectory objects (``M.o`` instead of
+    # ``src/M.o``) while flat layouts render identically either way.
+    # No ``-v0`` is injected: callers that need silence pass it
+    # explicitly (it rides verbatim in the extras), and its absence
+    # leaves the frontend's ``ghc``-binary default (verbosity 1,
+    # progress only for multi-module builds) -- except the multi-unit
+    # single-module lane, whose goldens carry the stock ``[1 of 1]``
+    # line (see ``args.frontend_verbosity_prefix``). Extra resolved
+    # include parents (``args.make_extra_include_dirs``) cover
+    # multi-root ``--make`` invocations whose roots span directories.
+    return _frontend_argv_for_session(
+        tools, args.opt, list(getattr(args, "extra_frontend_args", [])),
+        [], [spelling, *getattr(args, "extra_source_spellings", [])],
+        [src.parent, *getattr(args, "make_extra_include_dirs", [])],
+        getattr(args, "frontend_outputdir", "."),
+        list(getattr(args, "frontend_verbosity_prefix", [])),
+        stage)
+
+
+def _frontend_argv_for_session(tools: dict[str, Path], opt: str,
+                               shared_extras: list[str], session_flags: list[str],
+                               targets: list[str], include_parents: list[Path],
+                               outputdir: str | None, verbosity_prefix: list[str],
+                               stage: Path) -> list[str]:
+    """One frontend session argv for the owned ``--jstg-out`` hook route.
+
+    ``shared_extras`` are the invocation-wide caller flags;
+    ``session_flags`` the per-unit response-file flags (empty outside
+    the multi-unit lane). ``targets`` travel verbatim as spelled
+    (GHC resolves module/file targets itself, relative to the
+    invocation directory it runs in); ``include_parents`` become
+    absolute ``-i<dir>`` entries so sibling imports resolve when the
+    session's own flags name none. ``outputdir`` ``None`` means no
+    ``-outputdir`` at all (objects beside sources, stock-identical
+    rendering); otherwise it is forced after every caller shape, so
+    caller output dirs can never redirect artifacts outside the
+    invocation directory. ``verbosity_prefix`` (at most ``-v1`` from
+    the multi-unit single-module lane) precedes caller flags so an
+    explicit caller ``-v<n>`` still wins under last-wins.
+    """
+    fe_argv = [str(tools["frontend"]), "--jstg-out", str(stage / "jstg"), opt,
+               *verbosity_prefix, *shared_extras, *session_flags, "-no-link"]
+    if outputdir is not None:
+        fe_argv += ["-outputdir", outputdir]
+    for parent in include_parents:
+        fe_argv += ["-i" + str(parent)]
+    fe_argv += list(targets)
     return fe_argv
 
 
@@ -2857,13 +3296,44 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # and stays silent for single-module builds (like ``ghc -c``);
         # warnings and errors always print (they are diagnostics, not
         # progress). GHC-namespaced extras (upstream TEST_HC_OPTS
-        # baseline) ride along verbatim.
-        fe_argv = executable_frontend_argv(args, tools, src, stage)
+        # baseline) ride along verbatim. The multi-unit lane runs one
+        # frontend session per home unit (in ``-unit`` order) against
+        # the SHARED owned stage: every session exports its JSTG docs
+        # into the same ``<stage>/jstg`` tree the validator globs, so
+        # downstream stages see the union, exactly like stock's
+        # multi-unit session. A failed session aborts with its own
+        # exit status (stock stops at the first failing unit too).
+        sessions = getattr(args, "frontend_sessions", None)
+        if sessions is None:
+            src = Path(args.source).resolve()
+            fe_argvs = [executable_frontend_argv(args, tools, src, stage)]
+        else:
+            # No single source in the multi-unit lane (each session
+            # resolves its own); lowering helpers take ``None`` and
+            # stay inert without their opt-in specs, exactly as when
+            # those specs are absent.
+            src = None
+            shared_extras = list(getattr(args, "extra_frontend_args", []))
+            outputdir = getattr(args, "frontend_outputdir", None)
+            fe_argvs = [
+                _frontend_argv_for_session(
+                    tools, args.opt, shared_extras,
+                    list(session["flags"]), list(session["targets"]),
+                    [Path(p) for p in session.get("parents", [])],
+                    outputdir,
+                    ["-v1"] if session.get("v1") else [],
+                    stage)
+                for session in sessions
+            ]
+        fe = None
         # Verbatim: the frontend's exact stdout/stderr reach the caller
         # unframed, and its exit status is the driver's (zero wrapper
         # framing: no "failed: frontend exited N" / "--- stderr ---").
-        fe = executable_step("frontend", fe_argv, inv_cwd,
-                             args.timeout, frontend_env(tools), verbatim=True)
+        for fe_argv in fe_argvs:
+            fe = executable_step("frontend", fe_argv, inv_cwd,
+                                 args.timeout, frontend_env(tools), verbatim=True)
+            if fe.returncode != 0:
+                break
         done("frontend")
         if fe.returncode != 0:
             return fe.returncode
@@ -3113,6 +3583,13 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # extractor below (extraction order is load-bearing: passthrough
     # pairs win over bare -O tokens). ``allow_abbrev`` is off, so
     # surviving ``-o*`` shapes fail closed instead.
+    # See Note [Wrapper multi-unit and multi-root make lanes]: the
+    # ``--make`` shape (emitted by every upstream testsuite compile)
+    # selects the make lane in the source-selection block below. It is
+    # detected here on the raw argv -- the extractor below forwards it
+    # into the frontend extras (its own mode branch), so a later
+    # membership test on the cleaned argv would never see it.
+    raw_make = "--make" in rest
     rest, pass_extra, pass_verbose, pass_err = extract_frontend_passthrough(rest)
     if pass_err is not None:
         parser.error(pass_err)
@@ -3177,28 +3654,159 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # compiles half the program. The entry keeps the first ``.hs``
     # spelling; the remaining spellings ride in typed order for GHC's
     # own duplicate report.
-    positionals = ([a.source] if a.source else []) + extra_positionals
-    if positionals:
-        entry, extra_sources, source_err = _select_source_spellings(positionals)
-        if source_err is not None:
-            print(f"{prog}: {source_err}", file=sys.stderr)
+    #
+    # See Note [Wrapper multi-unit and multi-root make lanes]: the
+    # ``--make`` shape (emitted by every upstream testsuite compile,
+    # detected on the raw argv before extraction forwards it to the
+    # frontend extras) selects the make lane -- multi-unit sessions
+    # for ``-unit @<file>`` pairs, multi-root plus bare-module
+    # resolution otherwise. Every other invocation keeps the
+    # historical single-source contract above and below, byte for
+    # byte (the pinned triads require it). ``raw_make`` was captured
+    # on the raw argv before extraction (see above).
+    # The make lane only applies outside explicit compile-only mode:
+    # upstream never combines ``--make`` with ``-c``/``-fno-link``
+    # (``testlib.simple_build`` emits ``--make`` xor ``-c``), so a
+    # ``-c --make`` spelling stays refused exactly as before (exit 2,
+    # "unrecognized arguments"), and the pinned triads keep holding.
+    # ``a.compile_only``/``a.no_link`` are argparse-known here.
+    make_lane = raw_make and not (a.compile_only or a.no_link)
+    # Defaults for the plain lane; the make lane overrides below.
+    a.frontend_sessions = None
+    a.make_extra_include_dirs = []
+    a.frontend_outputdir = "."
+    a.frontend_verbosity_prefix = []
+    make_entry_path: Path | None = None
+    make_resolved_extras: list[Path] = []
+    if make_lane:
+        unit_values, unit_rest, unit_err = _split_unit_pairs(extra_frontend)
+        if unit_err is not None:
+            print(f"{prog}: {unit_err}", file=sys.stderr)
             return 2
-        assert entry is not None
-        a.source = entry
-        a.extra_source_spellings = extra_sources
+        if unit_values:
+            # Multi-unit mode: expand each response file in order.
+            # Stock ignores leftover positionals here (the dummy
+            # ``<test>.hs`` names no file), so no source is required.
+            inv_cwd = Path.cwd()
+            sessions: list[dict] = []
+            for value in unit_values:
+                words, expand_err = _expand_unit_file(value, inv_cwd)
+                if expand_err is not None:
+                    print(f"{prog}: {expand_err}", file=sys.stderr)
+                    return 2
+                flags, targets = _partition_unit_words(words)
+                sessions.append({"flags": flags, "targets": targets})
+            a.extra_frontend_args = unit_rest
+            # Per-session render data: resolved absolute ``-i`` parents
+            # (so sibling imports resolve when the session's own flags
+            # name none) and the ``-v1`` gate bypass for single-target
+            # sessions without explicit verbosity (stock prints the
+            # ``[1 of 1]`` line; the frontend's single-module silence
+            # gate would swallow it). The output directory is forced
+            # only when some session carries a caller ``-outputdir``
+            # shape; otherwise it is omitted for stock-identical
+            # beside-sources rendering (see ``_has_caller_outputdir``).
+            all_unit_words = [w for session in sessions for w in session["flags"]]
+            a.frontend_outputdir = (
+                "." if _has_caller_outputdir(unit_rest + all_unit_words)
+                else None)
+            shared_for_v = list(unit_rest)
+            for session in sessions:
+                words = shared_for_v + session["flags"]
+                base = _working_dir_of(words)
+                idirs = _include_dirs_of(words)
+                parents: list[str] = []
+                for target in session["targets"]:
+                    if target.startswith("-") and len(target) > 1:
+                        continue
+                    resolved = _resolve_make_target(inv_cwd, target, idirs, base)
+                    if resolved is not None:
+                        parent = str(resolved.parent)
+                        if parent not in parents:
+                            parents.append(parent)
+                session["parents"] = parents
+                explicit_v = any(_VERBOSITY_RE.match(w) for w in words)
+                session["v1"] = len(session["targets"]) == 1 and not explicit_v
+            a.frontend_sessions = sessions
+            a.source = None
+            a.extra_source_spellings = []
+        else:
+            flag_words = list(extra_frontend)
+            include_dirs = _include_dirs_of(flag_words)
+            work_base = _working_dir_of(flag_words)
+            positionals = ([a.source] if a.source else []) + extra_positionals
+            entry, entry_path, make_extras, make_err = _select_make_sources(
+                positionals, Path.cwd(), include_dirs, work_base)
+            if make_err is not None:
+                print(f"{prog}: {make_err}", file=sys.stderr)
+                return 2
+            if entry is None:
+                parser.print_usage(sys.stderr)
+                return 2
+            assert entry_path is not None
+            a.source = entry
+            a.extra_source_spellings = make_extras
+            make_entry_path = entry_path
+            parents: list[Path] = []
+            for spelling in [entry, *make_extras]:
+                resolved = _resolve_make_target(Path.cwd(), spelling,
+                                                include_dirs, work_base)
+                if resolved is not None:
+                    make_resolved_extras.append(resolved)
+                    if resolved.parent not in parents:
+                        parents.append(resolved.parent)
+            # The entry parent rides in the frontend argv's own
+            # ``-i``; only genuinely new directories join it.
+            a.make_extra_include_dirs = [p for p in parents[1:]
+                                         if p != parents[0]] if parents else []
+            a.frontend_outputdir = ("." if _has_caller_outputdir(flag_words)
+                                    else None)
     else:
-        a.extra_source_spellings = []
-    if not a.source:
+        if raw_make:
+            # ``--make`` with ``-c``/``-fno-link``: upstream never
+            # combines them (``--make`` xor ``-c``), so the mode flag
+            # the extractor forwarded stays refused exactly as before
+            # (exit 2, "unrecognized arguments").
+            parser.error("unrecognized arguments: --make")
+        if "-unit" in extra_frontend:
+            # Multi-unit identity has no evidenced shape outside
+            # ``--make``: the flag stays refused exactly as before
+            # (exit 2, "unrecognized arguments").
+            parser.error("unrecognized arguments: -unit")
+        positionals = ([a.source] if a.source else []) + extra_positionals
+        if positionals:
+            entry, extra_sources, source_err = _select_source_spellings(positionals)
+            if source_err is not None:
+                print(f"{prog}: {source_err}", file=sys.stderr)
+                return 2
+            assert entry is not None
+            a.source = entry
+            a.extra_source_spellings = extra_sources
+        else:
+            a.extra_source_spellings = []
+        if not a.source:
+            parser.print_usage(sys.stderr)
+            return 2
+    if a.frontend_sessions is None and not a.source:
         parser.print_usage(sys.stderr)
         return 2
     # ``a.source`` keeps the caller spelling (a bare multimod top stays
     # bare for the frontend's module target); resolve it for every local
     # filesystem use (suffix check, ``-i`` parent, ``-o`` stem, reads).
-    src = (_resolve_source_operand(Path.cwd(), a.source)
-           or Path(a.source))
-    if src.suffix != ".hs" or not src.is_file():
-        print(f"{prog}: need one existing .hs file, got: {a.source}", file=sys.stderr)
-        return 2
+    # The make lane reuses its already-resolved entry path; the unit
+    # lane has no single source (each session resolves its own).
+    src: Path | None
+    if a.frontend_sessions is not None:
+        src = None
+    elif make_lane:
+        assert make_entry_path is not None
+        src = make_entry_path
+    else:
+        src = (_resolve_source_operand(Path.cwd(), a.source)
+               or Path(a.source))
+        if src.suffix != ".hs" or not src.is_file():
+            print(f"{prog}: need one existing .hs file, got: {a.source}", file=sys.stderr)
+            return 2
     # No module-header sniffing: the pinned frontend compiles what it is
     # given and the compiler's --require-entry records (or refuses) the
     # entry. A wrong-module file fails with real diagnostics, never a guess.
@@ -3211,28 +3819,70 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # and no interpreter is consulted). Disabled via -fno-pureth /
     # GHC_JVM_PURETH=0.
     if bool(getattr(a, "pureth_enabled", True)):
-        try:
-            entry_text = src.read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"{prog}: cannot read source {src}: {exc}", file=sys.stderr)
-            return 2
-        refusal = pureth_gate_tree(
-            str(src), entry_text, list(getattr(a, "extra_frontend_args", [])))
-        if refusal is not None:
-            print(f"{prog}: {refusal}", file=sys.stderr)
-            return 3
-    a.compile_only = bool(a.compile_only or a.no_link)
-    if a.compile_only and a.prune_metadata:
-        print(f"{prog}: -c cannot be combined with --prune-metadata",
-              file=sys.stderr)
-        return 2
+        # Gate every compiled root: the entry (plain and make lanes),
+        # every extra make root, and every resolving unit target (with
+        # that session's shared-plus-unit flags for sibling import
+        # search). Unresolvable unit targets skip the gate -- the
+        # frontend reports them loudly, exactly like stock -- while a
+        # resolved-but-unreadable root fails closed, exactly as before.
+        shared_flags = list(getattr(a, "extra_frontend_args", []))
+        gate_roots: list[tuple[Path, list[str]]] = []
+        if a.frontend_sessions is not None:
+            inv_cwd = Path.cwd()
+            for session in a.frontend_sessions:
+                words = shared_flags + list(session["flags"])
+                base = _working_dir_of(words)
+                idirs = _include_dirs_of(words)
+                for target in session["targets"]:
+                    if target.startswith("-") and len(target) > 1:
+                        continue
+                    resolved = _resolve_make_target(inv_cwd, target, idirs, base)
+                    if resolved is not None:
+                        gate_roots.append((resolved, words))
+        elif make_lane:
+            assert src is not None
+            gate_roots = [(src, shared_flags),
+                          *((p, shared_flags) for p in make_resolved_extras
+                            if p != src)]
+        else:
+            assert src is not None
+            gate_roots = [(src, shared_flags)]
+        for gate_path, gate_flags in gate_roots:
+            try:
+                gate_text = gate_path.read_text(encoding="utf-8")
+            except OSError as exc:
+                print(f"{prog}: cannot read source {gate_path}: {exc}",
+                      file=sys.stderr)
+                return 2
+            refusal = pureth_gate_tree(str(gate_path), gate_text, gate_flags)
+            if refusal is not None:
+                print(f"{prog}: {refusal}", file=sys.stderr)
+                return 3
     # Explicit-output bit for GHC-95379 parity (see
     # compile_only_output_without_main): only a caller-supplied -o can
     # refuse a Main-less compile-only build; the driver's own default
     # below never does.
     a.explicit_output = bool(a.output)
+    # Stock ``ghc --make`` without ``-o`` links only around a Main
+    # module -- and this lane never replays a native link step (the
+    # frontend always runs ``-no-link``, so no ``[N of N] Linking``
+    # line is ever printed). Run the compile-only lane instead (no
+    # ``--require-entry``, no link step): Main-less multi-root and
+    # multi-unit builds exit 0 with exact diagnostics, exactly like
+    # stock's no-link decision, and Main-ful ones keep every compared
+    # byte except the link-lane line. With ``-o`` (or ``-c``/
+    # ``-fno-link``) nothing changes: the link lane still applies.
+    if (make_lane and not a.explicit_output
+            and not a.compile_only and not a.no_link):
+        a.compile_only = True
+    a.compile_only = bool(a.compile_only or a.no_link)
+    if a.compile_only and a.prune_metadata:
+        print(f"{prog}: -c cannot be combined with --prune-metadata",
+              file=sys.stderr)
+        return 2
     if not a.output:
-        a.output = (src.stem + ".jar") if a.compile_only else "Main.jar"
+        a.output = ((src.stem + ".jar")
+                    if a.compile_only and src is not None else "Main.jar")
     a.opt = pre_opt or a.opt or "-O1"
     home = install_home(a.home)
     tools, err = discover_executable_tools(home)
