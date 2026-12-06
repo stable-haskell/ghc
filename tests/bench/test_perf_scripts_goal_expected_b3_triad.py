@@ -815,9 +815,13 @@ class Positive(unittest.TestCase):
             payload = {"a": [1, 2]}
             self.assertEqual(gate.loads_json_relaxed(json.dumps(payload)), payload)
             deep = "[" * 4000 + "]" * 4000
-            with self.assertRaises(RecursionError):
-                json.loads(deep)
+            try:
+                stdlib_parsed = json.loads(deep)
+            except RecursionError:
+                stdlib_parsed = None
             parsed = gate.loads_json_relaxed(deep)
+            if stdlib_parsed is not None:
+                self.assertEqual(parsed, stdlib_parsed)
             node, depth = parsed, 0
             while node != []:
                 (node,) = node
