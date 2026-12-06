@@ -792,6 +792,55 @@ _HPC_FLAGS = (
     "-fhpc",
 )
 
+# Note [Pixel adapter flag classification]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``job-1460`` (``d3`` ``temurin-jar/opt``) showed oracle-PASS rows the
+# adapter refused on flags that are ordinary GHC general/dynamic flags
+# with no effect on the execution model, the package surface or the
+# oracle comparison.  Every flag the adapter sees falls in exactly one
+# class, decided by grammar, never by test name:
+#
+#   RIDE (forward verbatim; the pinned real-GHC frontend validates):
+#     * strictness/unboxing optimizer toggles ``-fpedantic-bottoms``,
+#       ``-funbox-strict-fields``, ``-fno-unbox-strict-fields``
+#       (``_PIXEL_W172_TOGGLES``; ``Session.hs`` ``flagSpec`` entries);
+#     * ``-finfo-table-map`` (IPE info-table provenance: STG/Cmm-level,
+#       carried transparently, same table);
+#     * debug-info levels ``-g0`` .. ``-g3`` (``_DEBUG_INFO_FLAGS``;
+#       exact spellings, native-debug only: the JVM lane has no DWARF,
+#       the frontend accepts and ignores the level exactly like stock
+#       on a non-DWARF backend);
+#     * ``-frefinement-level-hole-fits=<decimal>`` (the one evidenced
+#       ``=``-payload hole-fit width, ``_REFINEMENT_LEVEL_RE``; GHC
+#       ``intSuffix``).  Every other ``=`` payload still refuses.
+#
+#   REFUSE (fail closed, deliberately unchanged):
+#     * ``-fasm`` / ``-fllvm`` / ``-fvia-c`` / ``-fPIC``: they select a
+#       native code generator this lane does not have; forwarding would
+#       silently run a different pipeline than the row asks for.
+#     * ``-prof`` / ``-threaded`` / ``-single-threaded`` / ``-fexternal-
+#       interpreter``: execution-model changes (``-fhpc`` is the sole
+#       evidenced coverage spelling and rides via ``_HPC_FLAGS``).
+#     * bare ``-g`` (unevidenced here), ``-g4`` and any other ``-g``
+#       neighbor; ``-fno-info-table-map`` and other polarity siblings.
+#     * ``-trust`` / ``-distrust`` / ``-fpackage-trust``: every live row
+#       couples them with ``-package-db`` (refused: no package database
+#       on this lane), so admitting them alone unblocks no row.
+#     * ``-package stm`` / ``-package containers`` (and every other
+#       value outside ``_BLESSED_PACKAGES``): no evidence the pinned
+#       frontend tree resolves those units on this lane; admitting them
+#       would turn a clear refusal into a late resolution error.  A
+#       later slice owns them with its own pin update.
+#     * unknown ``-W`` names and ``-Werror=x-...`` payloads (``-Wfoo``):
+#       INV-TEST-003.  Valid ``x-`` custom categories keep riding via
+#       Note [Adapter custom warning categories] (unchanged).
+_PIXEL_W172_TOGGLES = (
+    "-fpedantic-bottoms", "-funbox-strict-fields",
+    "-fno-unbox-strict-fields", "-finfo-table-map",
+)
+_DEBUG_INFO_FLAGS = ("-g0", "-g1", "-g2", "-g3")
+_REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+")
+
 # Demand/arity optimizer spellings evidenced by live upstream
 # ``all.T`` rows (see Note [Adapter demand/arity optimizer toggles]):
 # ``-flate-dmd-anal`` (``cpranal/should_compile:T18401`` runs demand
@@ -1696,6 +1745,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif arg in _PIXEL_W172_TOGGLES or arg in _DEBUG_INFO_FLAGS \
+                or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
+            # See Note [Pixel adapter flag classification].
+            forwarded.append(arg)
         elif arg in _HPC_FLAGS:
             # See Note [Adapter HPC coverage flag]: exact coverage
             # spelling; the pinned frontend validates it loudly.
