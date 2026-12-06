@@ -4,7 +4,7 @@
       "detail": "reachable, queue idle",
       "disk_avail_gb": 96.0,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.6,
+      "disk_used_gb": 329.7,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -12,7 +12,7 @@
       "state": "idle"
     },
     {
-      "detail": "-B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
+      "detail": "reachable, queue idle",
       "disk_avail_gb": 40.1,
       "disk_total_gb": 228.3,
       "disk_used_gb": 147.5,
@@ -20,13 +20,13 @@
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "-B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys",
-      "disk_avail_gb": 31.4,
+      "disk_avail_gb": 31.3,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 161.2,
+      "disk_used_gb": 161.3,
       "disk_used_pct": 84,
       "eta": "",
       "host": "aarch64-darwin-4.lan",
@@ -34,7 +34,7 @@
       "state": "active"
     },
     {
-      "detail": "-m unittest tests.foundation.test_rca_job1469_region_escape_triad.Rca1469RegressionTests tests.foundation.test_rca_job14",
+      "detail": "reachable, queue idle",
       "disk_avail_gb": 57.7,
       "disk_total_gb": 228.3,
       "disk_used_gb": 146.0,
@@ -42,7 +42,7 @@
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     }
   ],
   "probed": true
