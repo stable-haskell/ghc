@@ -1913,12 +1913,9 @@ dispatch srv m msg = case m of
   "textDocument/signatureHelp" -> (srv, [signatureHelpResp srv msg])
   "textDocument/completion" -> (srv, [respOk rid (completionJson srv msg)])
     where rid = reqId msg
-  "textDocument/definition" -> (srv, [respOk rid (locJson (defAt srv msg))])
-    where rid = reqId msg
-  "textDocument/typeDefinition" -> (srv, [respOk rid (locJson (defAt srv msg))])
-    where rid = reqId msg
-  "textDocument/implementation" -> (srv, [respOk rid (locJson (defAt srv msg))])
-    where rid = reqId msg
+  "textDocument/definition" -> (srv, [defResp srv msg])
+  "textDocument/typeDefinition" -> (srv, [defResp srv msg])
+  "textDocument/implementation" -> (srv, [defResp srv msg])
   "textDocument/references" -> (srv, [respOk rid (locJson (refsAt srv msg))])
     where rid = reqId msg
   "textDocument/documentHighlight" -> (srv, [highlightResp srv msg])
@@ -2089,12 +2086,11 @@ didChange srv msg =
       in notif "textDocument/publishDiagnostics" body : ack
 
 hoverJson :: ServerState -> JVal -> String
-hoverJson srv msg =
-  let rid = reqId msg
-      file = fromIntegral (fromMaybe 1 (optInt msg "file"))
-      l = fromMaybe 0 (optInt msg "line")
-      c = fromMaybe 0 (optInt msg "col")
-  in case stabCursor (srvIndex srv) file l c of
+hoverJson srv msg = case requestPos msg of
+  Left why -> respErr (reqId msg) (-32602) ("invalid params: " ++ why)
+  Right (file, l, c) ->
+    let rid = reqId msg
+    in case stabCursor (srvIndex srv) file l c of
        Nothing -> respOk rid "null"
        Just n ->
          let base = nodeType n ++ "  [" ++ hoverFacts n ++ "]"
@@ -2116,12 +2112,70 @@ hoverJson srv msg =
 symBinder :: ServerState -> AstNode -> String
 symBinder srv n = Map.findWithDefault "" (nodeSym n) (srvSymNames srv)
 
-defAt :: ServerState -> JVal -> [(Int, Int, Int, Int)]
-defAt srv msg =
-  let file = fromIntegral (fromMaybe 1 (optInt msg "file"))
-      l = fromMaybe 0 (optInt msg "line")
-      c = fromMaybe 0 (optInt msg "col")
-  in singleDefinitionRanges srv file l c
+-- See Note [Stdio request positions].
+defResp :: ServerState -> JVal -> String
+defResp srv msg = case requestPos msg of
+  Left why -> respErr (reqId msg) (-32602) ("invalid params: " ++ why)
+  Right (file, l, c) ->
+    respOk (reqId msg) (locJson (singleDefinitionRanges srv file l c))
+
+-- Note [Stdio request positions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @hover@ and @definition@ (and @typeDefinition@, @implementation@)
+-- read the cursor through 'requestPos'. Two shapes are accepted:
+--
+-- * LSP 3.17: @textDocument.uri@ (@file://N@) plus @position@
+--   @{line, character}@ with a 0-based line; the internal index is
+--   1-based, so the line is shifted by one.
+-- * Legacy flat: @file@, 1-based @line@, @col@, each defaulting to the
+--   historical value (1, 0, 0) when absent.
+--
+-- A field that is present but not a non-negative integer, a non-object
+-- @position@, or an unparseable @uri@ is refused with @-32602@. It
+-- used to default silently to line 0, which answered an empty
+-- success for the standard LSP shape and for corrupt positions alike.
+-- A well-formed position outside the document still fails closed with
+-- an empty result.
+--
+-- See Note [Stdio request positions] at 'requestPos', 'defResp' and
+-- 'hoverJson'.
+
+-- | Cursor of a request as @(file, 1-based line, column)@, or the
+-- reason it is malformed. See Note [Stdio request positions].
+requestPos :: JVal -> Either String (FileId, Int, Int)
+requestPos msg = do
+  file <- reqFile
+  case jField scope "position" of
+    Just (JObj ps) -> do
+      l <- natField "position.line" (lookup "line" ps)
+      c <- natField "position.character" (lookup "character" ps)
+      Right (file, l + 1, c)
+    Just _ -> Left "position must be an object"
+    Nothing -> do
+      l <- fieldOr "line" 0
+      c <- fieldOr "col" 0
+      Right (file, l, c)
+  where
+    scope = scopeOf msg
+    reqFile = case jField scope "textDocument" of
+      Just (JObj ts) -> case lookup "uri" ts of
+        Just (JStr u) -> maybe (Left "bad uri") Right (parseFileUri u)
+        Just _ -> Left "uri must be a string"
+        Nothing -> flatFile
+      _noDoc -> flatFile
+    flatFile = case jField scope "file" of
+      Nothing -> Right 1
+      Just x -> fmap fromIntegral (natField "file" (Just x))
+    fieldOr k d = case jField scope k of
+      Nothing -> Right d
+      Just x -> natField k (Just x)
+
+-- | A field must be a non-negative integer; absent or any other value
+-- is refused. See Note [Stdio request positions].
+natField :: String -> Maybe JVal -> Either String Int
+natField k mv = case mv >>= jInt of
+  Just n | n >= 0 -> Right n
+  _otherwise -> Left (k ++ " must be a non-negative integer")
 
 refsAt :: ServerState -> JVal -> [(Int, Int, Int, Int)]
 refsAt srv msg =
