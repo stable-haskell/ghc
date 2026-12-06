@@ -3342,7 +3342,11 @@ allocTagCon ctx tc tag = do
 --   @llvm.cttz.iN@, both with @is_zero_undef = false@, so zero maps
 --   to the full width exactly like GHC (GHC's 'clz# 0##' is 64);
 -- * 'byteSwap16/32/64#' -> @llvm.bswap.iN@ (see the pre-existing
---   'byteSwap' helper and the ADR 0033 endian audit);
+--   'byteSwap' helper and the ADR 0033 endian audit); the
+--   width-implied 'byteSwap#' alias rides the 64-bit lane;
+-- * 'bitReverse#'/'bitReverse8/16/32/64#' -> @llvm.bitreverse.iN@
+--   (see the 'bitReverse' helper): narrow widths reverse the low
+--   bits of the machine word, exactly like GHC;
 -- * the boxed wrappers 'GHC.Internal.Word.byteSwap16/32/64'
 --   ('Data.Word.byteSwap16/32/64') unbox one 'W16#\/W32#\/W64#'
 --   level, run the same intrinsic, and rebox (see
@@ -4206,6 +4210,18 @@ lowerPrimop ctx name args rets tycon = case name of
   "byteSwap16#" -> byteSwap 16
   "byteSwap32#" -> byteSwap 32
   "byteSwap64#" -> byteSwap 64
+  -- 'byteSwap#' is the width-implied alias GHC emits for 64-bit lane
+  -- swaps (same Note): identical 64-bit reversal, never a guess.
+  "byteSwap#" -> byteSwap 64
+  -- Bit reversal (same Note): the mirrored bit order of an N-bit
+  -- word, lowered to the matching @llvm.bitreverse.iN@ intrinsic.
+  -- Narrow widths reverse the low @w@ bits of the machine word,
+  -- exactly like GHC's 'bitReverse8/16/32#' primops.
+  "bitReverse#" -> bitReverse 64
+  "bitReverse8#" -> bitReverse 8
+  "bitReverse16#" -> bitReverse 16
+  "bitReverse32#" -> bitReverse 32
+  "bitReverse64#" -> bitReverse 64
   -- Population count (see Note [Canonical Bit-Manipulation
   -- Lowering]): exact bit counts, narrow widths counting the low
   -- @w@ bits of the machine word. The 64-bit spellings below also
@@ -4361,6 +4377,24 @@ lowerPrimop ctx name args rets tycon = case name of
             (ICall TailNone CCC bswapTy
               (ValGlobal ("llvm.bswap.i" ++ show w)) [x] [])
         out <- coerceTo (swapped, narrow) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [Canonical Bit-Manipulation Lowering]:
+    -- @llvm.bitreverse.iN@ mirrors the @w@-wide lane exactly
+    -- (narrow widths reverse the low bits of the machine word,
+    -- matching the @bitReverseW#@ primops).
+    bitReverse w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a narrow
+        let intrin = "llvm.bitreverse.i" ++ show w
+        noteBitIntrin intrin
+        mirrored <-
+          emitV
+            (ICall TailNone CCC (TyFun narrow [narrow] False)
+              (ValGlobal intrin) [x] [])
+        out <- coerceTo (mirrored, narrow) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     -- See Note [Canonical Bit-Manipulation Lowering]: @llvm.ctpop@
@@ -17644,7 +17678,8 @@ bswapDecl w =
 
 -- | Declaration for one used bit-manipulation intrinsic (see Note
 -- [Canonical Bit-Manipulation Lowering]). The name determines the
--- prototype: @llvm.ctpop.iN@ takes one @iN@; @llvm.ctlz.iN@ and
+-- prototype: @llvm.ctpop.iN@ takes one @iN@; @llvm.bitreverse.iN@
+-- takes one @iN@; @llvm.ctlz.iN@ and
 -- @llvm.cttz.iN@ take @iN@ plus the @i1 is_zero_undef@ flag (always
 -- @false@ at use sites, matching GHC's defined zero behavior);
 -- @llvm.[us][usub/add].with.overflow.iN@ take two @iN@ and return
@@ -17660,6 +17695,8 @@ bitIntrinDecl name = case splitDots name of
     mkDecl name LExternal CCC (TyInt n) [(TyInt n, []), (i1, [])] [] []
   ["llvm", "cttz", 'i' : w] | [(n, "")] <- reads w ->
     mkDecl name LExternal CCC (TyInt n) [(TyInt n, []), (i1, [])] [] []
+  ["llvm", "bitreverse", 'i' : w] | [(n, "")] <- reads w ->
+    mkDecl name LExternal CCC (TyInt n) [(TyInt n, [])] [] []
   ["llvm", op, "with", "overflow", 'i' : w]
     | op `elem` ["uadd", "usub", "sadd", "ssub"]
     , [(n, "")] <- reads w ->

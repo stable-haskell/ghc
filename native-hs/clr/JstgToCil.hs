@@ -2016,7 +2016,8 @@ primTable = Map.fromList $
 -- | Single-argument representation conversions with exact CIL
 -- conversion sequences (truncating narrowings use the truncating
 -- @conv@ operators; widenings sign- or zero-extend according to the
--- source representation).
+-- source representation). In-place signed narrowings live below
+-- (See Note [Signed Narrowing Primops]).
 convTable :: Map.Map String (CilType, [CilInstr])
 convTable = Map.fromList
   [ ("intToInt32#", (TInt32, [IConv ConvI4]))
@@ -2079,6 +2080,25 @@ convTable = Map.fromList
   , ("narrow8Word#", (TInt64, [ILdcI8 255, IAnd]))
   , ("narrow16Word#", (TInt64, [ILdcI8 65535, IAnd]))
   , ("narrow32Word#", (TInt64, [ILdcI8 4294967295, IAnd]))
+  -- Note [Signed Narrowing Primops]
+  -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  -- GHC normalizes every 'Int8#'/'Int16#'/'Int32#' result with the
+  -- in-place signed narrowings 'narrow8Int#'/'narrow16Int#'/'narrow32Int#':
+  -- truncate the 64-bit lane to the width, then sign-extend back to
+  -- the full lane (exactly the LLVM 'narrowInt CSExt' lane in
+  -- 'MstgToLlvmBitcode', See Note [Canonical Bit-Manipulation
+  -- Lowering] there). The CIL @conv.i1@/@conv.i2@/@conv.i4@
+  -- operators are that exact sequence (truncate, then sign-extend to
+  -- the native int), so each narrowing is a single truncating
+  -- conversion staying in 'TInt64' -- never a mask (masking keeps the
+  -- high bits zero, which mis-signs every negative narrow value).
+  -- The unsigned 'narrow8/16/32Word#' entries above stay masks for
+  -- the same reason. The simulator's 'narrowConvD' agrees
+  -- ('conv.i1/i2/i4' sign-extend), so simulator goldens pin the
+  -- negative narrow values.
+  , ("narrow8Int#", (TInt64, [IConv ConvI1]))
+  , ("narrow16Int#", (TInt64, [IConv ConvI2]))
+  , ("narrow32Int#", (TInt64, [IConv ConvI4]))
   -- | Float\/word bit-casts reinterpret the IEEE-754 bits (no numeric
   -- conversion): the 64-bit cast calls straight through, while the
   -- 32-bit cast narrows the widened 'TFloat64' back to @float32@
