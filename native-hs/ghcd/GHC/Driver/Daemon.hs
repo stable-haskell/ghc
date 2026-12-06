@@ -17,6 +17,7 @@ module GHC.Driver.Daemon
   , seedsOf
   ) where
 
+import Data.Char (isControl)
 import Data.List (isPrefixOf)
 
 -- Note [Unified daemon dispatch]
@@ -48,6 +49,18 @@ import Data.List (isPrefixOf)
 -- The identity strings below are defined once here: the @--version@,
 -- @--health@ and MCP @initialize@ envelopes render byte-identical
 -- bytes whichever binary spells them.
+--
+--
+-- Note [Seed operands are well-formed paths]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A seed operand reaches the filesystem. A NUL byte truncates the path
+-- at the C boundary (so @a.ws\0evil@ would silently open @a.ws@), and
+-- other C0\/DEL control characters corrupt the one-line usage and
+-- diagnostic renderings. Operands longer than 'maxSeedOperand' (the
+-- common @PATH_MAX@) cannot name a file and are refused before any
+-- surface starts. 'validSeedOperand' therefore rejects control
+-- characters and over-long operands in addition to the rules in
+-- Note [Seed operands are file names].
 
 -- | Version line printed by @--version@.
 ghcdVersion :: String
@@ -101,7 +114,17 @@ seedsOf ("--seed" : f : xs)
   | validSeedOperand f = (f :) <$> seedsOf xs
 seedsOf _noPair = Nothing
 
--- | A seed operand must name a file: non-empty and not flag-shaped.
--- See Note [Seed operands are file names].
+-- | A seed operand must name a well-formed file path.
+-- See Note [Seed operands are file names] and
+-- Note [Seed operands are well-formed paths].
 validSeedOperand :: FilePath -> Bool
-validSeedOperand f = not (null f) && not (isPrefixOf "--" f)
+validSeedOperand f =
+  not (null f)
+    && not (isPrefixOf "--" f)
+    && not (any isControl f)
+    && length f <= maxSeedOperand
+
+-- | Longest accepted seed operand, in characters.
+-- See Note [Seed operands are well-formed paths].
+maxSeedOperand :: Int
+maxSeedOperand = 4096
