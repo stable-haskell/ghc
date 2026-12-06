@@ -109,8 +109,13 @@
 --   stay refused.
 -- * Non-recursive single-binding 'MLetNoEscape' groups over values
 --   and functions lower exactly like ordinary lets (See Note
---   [No-escape lets in WasmGC]); groups over suspensions,
---   recursive groups, and multi-binding groups stay refused.
+--   [No-escape lets in WasmGC]); groups over suspensions stay
+--   refused. Capturing closures -- single recursive lets as well as
+--   recursive and multi-binding groups whose members all meet the
+--   direct-call preconditions -- float to top level before discovery
+--   (See Note [Floated capturing closures in WasmGC], See Note
+--   [Floated recursive groups in WasmGC]); groups with value uses,
+--   void captures, or unresolvable captures stay refused.
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
@@ -118,9 +123,10 @@
 --   ('MCon', 'MAllocCon', 'MRegionVirtualCon', 'MConRhs', 'MSelector',
 --   'MAllocSelector', algebraic data alternatives), over-budget
 --   unboxed lanes, non-tail 'MUnboxedReturn' outside 'MMultiAlt',
---   recursive or multi-binding lets, recursive or multi-binding
---   'MLetNoEscape', 'MPolyAlt' without exactly one 'MDefaultAlt',
---   unbound variables, global data used as values) is refused.
+--   unfloatable lets (value uses, void or unresolvable captures),
+--   unfloatable 'MLetNoEscape', 'MPolyAlt' without exactly one
+--   'MDefaultAlt', unbound variables, global data used as values) is
+--   refused.
 --
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
@@ -6032,18 +6038,22 @@ checkLitArm alt = case alt of
 -- or any capture along the path to a use, every capture binder is
 -- known with a non-empty representation, the enclosing top binder
 -- is global (so the fresh name is), and the floated body keeps no
--- free locals. Higher-order uses (a closure passed by reference,
--- returned, or stored), partial applications, value scrutinees,
--- multi-binding groups, recursive no-escape groups, shadowed uses,
+-- free locals. Self-references are uses, not captures: a recursive
+-- call rewrites to the fresh top with the captures inserted, so
+-- self-recursive workers float exactly like non-recursive ones.
+-- Higher-order uses (a closure passed by reference, returned, or
+-- stored), partial applications, value scrutinees, shadowed uses,
 -- and unknown capture spellings all bail, leaving the binding
--- exactly as the stock lowering refuses it. Bindings with no uses
--- never float (nothing to rewrite); they stay for dead-let
--- elimination. The emptied let splices away, which is sound
--- because a closure right-hand side is effect-free. Nested floats
--- compose: an inner float excludes already-floated binders from its
--- own captures (their uses rewrite through the threaded
--- environment), so sibling and nested closures float independently
--- in one structural pass.
+-- exactly as the stock lowering refuses it. Multi-binding groups go
+-- through 'tryFloatGroup' (See Note [Floated recursive groups in
+-- WasmGC]) instead of bailing. Bindings with no uses never float
+-- (nothing to rewrite); they stay for dead-let elimination. The
+-- emptied let splices away, which is sound because a closure
+-- right-hand side is effect-free. Nested floats compose: an inner
+-- float excludes already-floated binders from its own captures
+-- (their uses rewrite through the threaded environment), so
+-- sibling and nested closures float independently in one
+-- structural pass.
 --
 -- Declared capture lists stay exact: the new top level declares no
 -- captures (all its frees are parameters or globals, and
@@ -6202,19 +6212,23 @@ floatExpr top reps env shadow expr st = case expr of
               shadowBody = Set.insert (binderIdent binder) shadow
               (body1, st2) = floatExpr top repsBody env shadowBody body st1
           in (MLet rec [MstgBind binder rhs1] body1, st2)
-    _ ->
-      let groupBinders = [b | MstgBind b _ <- binds]
-          repsRhs = case rec of
-            True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
-            False -> reps
-          shadowRhs = case rec of
-            True -> foldr (Set.insert . binderIdent) shadow groupBinders
-            False -> shadow
-          (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
-          repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
-          shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
-          (body1, st2) = floatExpr top repsBody env shadowBody body st1
-      in (MLet rec binds1 body1, st2)
+    _ -> case tryFloatGroup top reps env shadow rec binds body st of
+      Just (residual, spliced, st1) -> case residual of
+        [] -> (spliced, st1)
+        _ -> (MLet rec residual spliced, st1)
+      Nothing ->
+        let groupBinders = [b | MstgBind b _ <- binds]
+            repsRhs = case rec of
+              True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+              False -> reps
+            shadowRhs = case rec of
+              True -> foldr (Set.insert . binderIdent) shadow groupBinders
+              False -> shadow
+            (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
+            repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+            shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
+            (body1, st2) = floatExpr top repsBody env shadowBody body st1
+        in (MLet rec binds1 body1, st2)
   MLetNoEscape rec binds body -> case binds of
     [MstgBind binder rhs]
       | not rec ->
@@ -6226,19 +6240,23 @@ floatExpr top reps env shadow expr st = case expr of
                   shadowBody = Set.insert (binderIdent binder) shadow
                   (body1, st2) = floatExpr top repsBody env shadowBody body st1
               in (MLetNoEscape rec [MstgBind binder rhs1] body1, st2)
-    _ ->
-      let groupBinders = [b | MstgBind b _ <- binds]
-          repsRhs = case rec of
-            True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
-            False -> reps
-          shadowRhs = case rec of
-            True -> foldr (Set.insert . binderIdent) shadow groupBinders
-            False -> shadow
-          (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
-          repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
-          shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
-          (body1, st2) = floatExpr top repsBody env shadowBody body st1
-      in (MLetNoEscape rec binds1 body1, st2)
+    _ -> case tryFloatGroup top reps env shadow rec binds body st of
+      Just (residual, spliced, st1) -> case residual of
+        [] -> (spliced, st1)
+        _ -> (MLetNoEscape rec residual spliced, st1)
+      Nothing ->
+        let groupBinders = [b | MstgBind b _ <- binds]
+            repsRhs = case rec of
+              True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+              False -> reps
+            shadowRhs = case rec of
+              True -> foldr (Set.insert . binderIdent) shadow groupBinders
+              False -> shadow
+            (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
+            repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+            shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
+            (body1, st2) = floatExpr top repsBody env shadowBody body st1
+        in (MLetNoEscape rec binds1 body1, st2)
 
 -- | Rewrite alternative bodies with the case binder visible (See
 -- Note [Floated capturing closures in WasmGC]).
@@ -6362,6 +6380,244 @@ tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
   MSingleEntry _ -> Nothing
   MSelector _ _ _ -> Nothing
 
+-- Note [Floated recursive groups in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'tryFloatClosure' (See Note [Floated capturing closures in
+-- WasmGC]) floats one single-binding closure at a time: a recursive
+-- @letrec@ group whose members capture locals (GHC worker groups and
+-- mutual loop nests such as @go@/@safe@, where one member captures
+-- an outer parameter and the members call each other) still meets
+-- the @cannot lift@ refusal, because 'discover' only lifts closed
+-- local closures. 'tryFloatGroup' is the same lambda-lifting rewrite
+-- applied to the whole group at once, so every downstream table
+-- observes only closed local closures and needs no change.
+--
+-- Members with captures (or the action-use signal for capture-free
+-- members, See Note [Action closures through state primops in
+-- WasmGC]) float together: each gains a fresh top-level closure with
+-- its captures as leading parameters, and every saturated direct
+-- call -- self-calls, mutual calls between members, and calls from
+-- the group body -- rewrites to the fresh top with the captures
+-- inserted. Members without captures stay behind in a residual group
+-- with rewritten bodies (or the group splices away when every
+-- member floats). The whole group bails -- leaving the bindings
+-- exactly as the stock lowering refuses them -- when any member is
+-- not a non-nullary closure, a capture is unresolvable or void, a
+-- use is not a saturated direct call (higher-order, partial, or
+-- value uses still refuse), or a rewritten body keeps free locals.
+-- The float is all-or-nothing per group so a partially rewritten
+-- group can never escape; shadowing needs no special case because
+-- group members share one binding point (same-level references are
+-- uses, and nested binders are tracked during descent exactly as
+-- for single floats).
+
+-- | One group member selected for the float (See Note [Floated
+-- recursive groups in WasmGC]).
+data GroupPlan = GroupPlan
+  { gpBinder :: MstgBinder
+  , gpUpd :: String
+  , gpCcs :: String
+  , gpArgs :: [MstgBinder]
+  , gpCaps :: [MstgBinder]
+  , gpTreps :: Maybe [MstgRep]
+  , gpDead :: Maybe Bool
+  }
+
+-- | Attempt the float of a multi-binding closure group (See Note
+-- [Floated recursive groups in WasmGC]). Anything outside the
+-- supported shape returns 'Nothing' and the group stays exactly as
+-- the stock lowering refuses it. The result carries the residual
+-- group (possibly empty) with rewritten bodies plus the spliced
+-- body; floated members land in 'fsFloats' exactly like single
+-- floats.
+tryFloatGroup
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> Bool
+  -> [MstgBind]
+  -> MstgExpr
+  -> FloatSt
+  -> Maybe ([MstgBind], MstgExpr, FloatSt)
+tryFloatGroup top reps env shadow _rec binds body st =
+  case mapM asClosure binds of
+    Nothing -> Nothing
+    Just infos
+      | isLocalIdent (binderIdent top) -> Nothing
+      | otherwise -> case groupFloatArgs reps env shadow infos body of
+          Nothing -> Nothing
+          Just plans
+            | null plans -> Nothing
+            | otherwise -> floatGroupPlans top reps env shadow plans infos body st
+  where
+    asClosure (MstgBind binder rhs) = case rhs of
+      MClosure _ _ _ args cbody _ _
+        | not (null args) -> Just (binder, rhs, args, cbody)
+        | otherwise -> Nothing
+      _ -> Nothing
+
+-- | Check the group float preconditions (See Note [Floated recursive
+-- groups in WasmGC]): every member is a non-nullary closure, every
+-- capture resolves to a known non-void binder, no member is
+-- shadowed, and every in-scope use of every member (self-calls,
+-- mutual calls, and body calls alike) is a saturated direct call or
+-- an action-primop argument. Returns the float plans: members with
+-- captures (or the action-use signal when capture-free) always
+-- float, and capture-free members with saturated uses join them so
+-- floated bodies never reference a residual sibling -- but only when
+-- at least one capturing member floats, so groups that already
+-- compile (all members closed) stay exactly as before. Returns
+-- 'Nothing' when the group must stay.
+groupFloatArgs
+  :: Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [(MstgBinder, MstgRhs, [MstgBinder], MstgExpr)]
+  -> MstgExpr
+  -> Maybe [GroupPlan]
+groupFloatArgs reps env shadow infos body = case mapM perMember infos of
+  Nothing -> Nothing
+  Just elected ->
+    let capturers = [plan | (plan, True, _) <- elected]
+        -- A companion (capture-free member) joins the float only when
+        -- it has a saturated use to rewrite: dead companions stay
+        -- residual and lift at discovery exactly as before.
+        companions = [plan | (plan, False, uses) <- elected, uses > 0]
+    in case capturers of
+      [] -> Nothing
+      _ -> Just (capturers ++ companions)
+  where
+    members = Set.fromList [binderIdent b | (b, _, _, _) <- infos]
+    bodies = [cbody | (_, _, _, cbody) <- infos]
+    scopes = bodies ++ [body]
+    -- The verdict is the plan, whether the member must float
+    -- (captures, or the action-use signal when capture-free), and
+    -- the saturated-use count. 'Nothing' fails the whole group.
+    perMember (binder, rhs, args, cbody) =
+      let argIdents = map binderIdent args
+          envKeys = Map.keysSet env
+          stricts = Set.toList (freeVarsExprStrict cbody)
+          caps =
+            [ ident
+            | ident <- stricts
+            , isLocalIdent ident
+            , ident `notElem` argIdents
+            , ident /= binderIdent binder
+            , Set.notMember ident members
+            , Set.notMember ident envKeys
+            ]
+      in case mapM (`Map.lookup` reps) caps of
+        Nothing -> Nothing
+        Just capBinders
+          | any (null . binderReps) capBinders -> Nothing
+          | Set.member (binderIdent binder) shadow -> Nothing
+          | otherwise ->
+              let capSet = Set.fromList caps
+                  arity = length args
+                  (ok, n, a) = foldr combineCounts (True, 0, 0)
+                    [ scanUses (binderIdent binder) arity capSet Set.empty e
+                    | e <- scopes
+                    ]
+              in case rhs of
+                MClosure upd ccs _free _args _cbody treps dead ->
+                  let plan = GroupPlan binder upd ccs args capBinders treps dead
+                  in case (ok, null caps, n > 0, a > 0) of
+                    (False, _, _, _) -> Nothing
+                    (True, False, True, _) -> Just (plan, True, n + a)
+                    (True, True, _, True) -> Just (plan, True, n + a)
+                    (True, True, _, _) -> Just (plan, False, n + a)
+                    (True, False, _, _) -> Just (plan, False, n + a)
+                _ -> Nothing
+    combineCounts (ok1, n1, a1) (ok2, n2, a2) =
+      (ok1 && ok2, n1 + n2, a1 + a2)
+
+-- | Rewrite a floated group (See Note [Floated recursive groups in
+-- WasmGC]): fresh top identities for the float set, one rewrite of
+-- every member body and the group body, the free-local check per
+-- floated member, descent for nested floats, and residual assembly.
+floatGroupPlans
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [GroupPlan]
+  -> [(MstgBinder, MstgRhs, [MstgBinder], MstgExpr)]
+  -> MstgExpr
+  -> FloatSt
+  -> Maybe ([MstgBind], MstgExpr, FloatSt)
+floatGroupPlans top reps env shadow plans infos body st =
+  let olds = Set.fromList [binderIdent (gpBinder p) | p <- plans]
+      (newIdents, st1) = freshAll (length plans) st
+      env1 = foldr (\(p, ni) -> Map.insert (binderIdent (gpBinder p)) (ni, gpCaps p))
+        env (zip plans newIdents)
+      -- The rewrite shadow starts empty exactly as for single floats
+      -- (See Note [Floated capturing closures in WasmGC]): group
+      -- members share one binding point, so same-level references
+      -- are uses and only descent-added binders may block a rewrite.
+      rwMap = Map.fromList
+        [(binderIdent b, rwExpr env1 Set.empty cbody) | (b, _, _, cbody) <- infos]
+      restRw = rwExpr env1 Set.empty body
+      checkFree p = case Map.lookup (binderIdent (gpBinder p)) rwMap of
+        -- Total: 'rwMap' covers every group member, so 'Nothing'
+        -- is unreachable; it fails the float closed.
+        Nothing -> False
+        Just rw ->
+          let params = map binderIdent (gpCaps p ++ gpArgs p)
+          in noFreeLocals rw params
+  in case all checkFree plans of
+    False -> Nothing
+    True ->
+      let repsBase = foldr Map.delete reps (Set.toList olds)
+          residualBinders = [b | (b, _, _, _) <- infos, Set.notMember (binderIdent b) olds]
+          repsBase0 = foldr (\b -> Map.insert (binderIdent b) b) repsBase residualBinders
+          goMember (b, rhs, args, _) s =
+            let rw = case Map.lookup (binderIdent b) rwMap of
+                  Just r -> r
+                  -- Total: 'rwMap' covers every group member.
+                  Nothing -> MVar (binderIdent b)
+                caps = case [gpCaps p | p <- plans, binderIdent (gpBinder p) == binderIdent b] of
+                  [cs] -> cs
+                  _ -> []
+                repsInner = foldr (\p -> Map.insert (binderIdent p) p) repsBase0 (caps ++ args)
+                shadowInner = foldr (Set.insert . binderIdent) shadow (caps ++ args)
+                (cbody1, s1) = floatExpr top repsInner env1 shadowInner rw s
+            in case rhs of
+              MClosure upd ccs free _args _cbody treps dead ->
+                case [ (p, ni) | (p, ni) <- zip plans newIdents
+                               , binderIdent (gpBinder p) == binderIdent b ] of
+                  [(p, ni)] ->
+                    let newBinder = MstgBinder ni (repOfTreps (gpTreps p)) Nothing
+                        newBind = MstgBind newBinder
+                          (MClosure (gpUpd p) (gpCcs p) [] (gpCaps p ++ gpArgs p) cbody1 (gpTreps p) (gpDead p))
+                    in ([], [(binderIdent b, newBind)], s1)
+                  [] ->
+                    let res = stripBind olds
+                          (MstgBind b (MClosure upd ccs free args cbody1 treps dead))
+                    in ([res], [], s1)
+                  -- Total: each member is either floated or residual.
+                  _ -> ([], [], s)
+              -- Total: 'groupFloatArgs' admits closures only.
+              _ -> ([], [], s)
+          goAll [] s = ([], [], s)
+          goAll (info : rest) s =
+            let (rb1, np1, s1) = goMember info s
+                (rb2, np2, s2) = goAll rest s1
+            in (rb1 ++ rb2, np1 ++ np2, s2)
+          (residual0, newPairs0, st2) = goAll infos st1
+          repsBody = foldr Map.delete reps (Set.toList olds)
+          (body1, st3) = floatExpr top repsBody env1 shadow restRw st2
+          st4 = st3 { fsFloats = fsFloats st3 ++ newPairs0 }
+      in Just (residual0, body1, st4)
+  where
+    freshAll n s = go n s
+      where
+        go 0 s0 = ([], s0)
+        go k s0 =
+          let (i, s1) = freshTopIdent (binderIdent top) s0
+              (is, s2) = go (k - 1) s1
+          in (i : is, s2)
+
 -- | Check the float preconditions for one closure (See Note
 -- [Floated capturing closures in WasmGC]): non-empty parameters, a
 -- capture set with known non-void binders (empty only with an
@@ -6390,6 +6646,12 @@ floatClosureArgs reps env shadow binder args cbody body
             | ident <- stricts
             , isLocalIdent ident
             , ident `notElem` argIdents
+            -- A self-reference is not a capture: recursive calls
+            -- rewrite to the fresh top identity through the float
+            -- environment (See Note [Floated capturing closures in
+            -- WasmGC]), so the binder itself never joins its own
+            -- capture list.
+            , ident /= binderIdent binder
             , Set.notMember ident envKeys
             ]
       in case mapM (`Map.lookup` reps) caps of
