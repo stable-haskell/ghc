@@ -115,11 +115,11 @@ public final class StaticCLeafVerifier {
     if (libPath == null || symbolName == null || symbolName.isEmpty()) {
       return false;
     }
-    String key;
-    try {
-      key =
-          libPath.toAbsolutePath().normalize().toString() + "\0" + symbolName;
-    } catch (RuntimeException e) {
+    // B3: the cache-key rendering lives in the cold builder below so the hot
+    // entry carries zero invokedynamic string concats. A null key (path
+    // rendering failed) refuses exactly as the inline arm did.
+    String key = leafKey(libPath, symbolName);
+    if (key == null) {
       return false;
     }
     Boolean hit = CACHE.get(key);
@@ -141,6 +141,19 @@ public final class StaticCLeafVerifier {
     }
     CACHE.putIfAbsent(key, verdict);
     return verdict;
+  }
+
+  /**
+   * Cold cache-key builder for {@link #isVerifiedErrnoFreeLeaf} (see B3 note
+   * at the call site): the exact pre-B3 rendering, or null when path
+   * rendering fails. Never on the hot lookup path.
+   */
+  private static String leafKey(java.nio.file.Path libPath, String symbolName) {
+    try {
+      return libPath.toAbsolutePath().normalize().toString() + "\0" + symbolName;
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   /**

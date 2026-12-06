@@ -65,7 +65,11 @@ public final class OffAddrPointerOps {
     if ((byteOffset & 7L) != 0L) {
       return unalignedRead(base, byteOffset);
     }
-    return base.readAddrOff(byteOffset / 8);
+    // B3: the guard above proves byteOffset is an exact multiple of 8, so the
+    // shift is exactly the division for every long (negatives included: exact
+    // division coincides with floor), without paying a long-divide on the
+    // hot element path.
+    return base.readAddrOff(byteOffset >> 3);
   }
 
   /** Cold unaligned arm of {@link #readAddrOffAt}: exact prior semantics. */
