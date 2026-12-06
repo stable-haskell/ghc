@@ -381,12 +381,24 @@ public final class ModuleCodeWriter {
                   + constructor.name());
         }
       }
-      Set<String> privatePaths = new LinkedHashSet<>();
+      // Note [Single-pass owner index]: the spec carries method bindings
+      // as a positional list, but this gate only needs membership. The
+      // set is built once here so the per-context lookup below is O(1)
+      // instead of O(bindings); duplicate bindings (if any) still refuse
+      // at the collection join, whose positional checks are untouched.
+      Set<FinishedModuleReplay.Binding> methodBindingSet = new LinkedHashSet<>(methodBindings);
+      // Note [Single-pass owner index]: the duplicate-path gate used to
+      // render `owner + ":" + path` per context (one string concat plus a
+      // string hash per row). The record key below compares the same two
+      // fields by value with no rendering; collisions coincide exactly
+      // with the old string collisions because both sides derive from
+      // the same record and list equality.
+      Set<OwnerPathKey> privatePaths = new LinkedHashSet<>();
       Set<Integer> privateLabels = new LinkedHashSet<>();
       for (PrivateInfoContext context : privateInfos) {
-        if (!privatePaths.add(context.owner() + ":" + context.path())
+        if (!privatePaths.add(new OwnerPathKey(context.owner(), context.path()))
             || !privateLabels.add(context.label())
-            || !methodBindings.contains(context.owner())) {
+            || !methodBindingSet.contains(context.owner())) {
           throw new FinishedModuleReplay.FinishedRefused(
               "private-info context is duplicated or has no public owner method");
         }
@@ -432,6 +444,22 @@ public final class ModuleCodeWriter {
 
   /** One joined CAF registration: registry key, statics slot, info slot. */
   private record CafSlot(String key, int staticsIndex, int infoIndex) {}
+
+  /**
+   * One (owner, path) duplicate key for the spec-constructor private gate.
+   * See Note [Single-pass owner index].
+   */
+  private record OwnerPathKey(
+      FinishedModuleReplay.Binding owner, List<Integer> path) {}
+
+  /**
+   * One lexical method identity for the single-pass method index below:
+   * the owner binding, the {@code b<label>} method name, and the sole
+   * info index. Only single-info methods are indexed, matching the scan
+   * this replaces (which skipped multi-info methods outright).
+   */
+  private record LexicalMethodKey(
+      FinishedModuleReplay.Binding owner, String name, int infoIndex) {}
 
   /** Validated emission inputs: internal owner, class, methods, and joined CAF slots. */
   private record Parts(
@@ -763,20 +791,33 @@ public final class ModuleCodeWriter {
           spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
           spec.localFunctionInfos(), spec.spineScopes(), spec.capturedThunkInfos());
     }
+    // Note [Shared binding index]: the old per-method loop ran a
+    // nested linear scan over every group list plus the statics list
+    // for every method. Each group flattens to one
+    // membership set and the statics list to one set, so the loop body
+    // is O(1) per method; `groups.all()` still travels to
+    // `pairEntryInfo` untouched because that join is positional.
+    Set<FinishedModuleReplay.Binding> staticSet = new LinkedHashSet<>(spec.statics());
+    Set<Integer> refCaseSet = flattenToSet(groups.refCases());
+    Set<Integer> wordCaseSet = flattenToSet(groups.wordCases());
+    Set<Integer> doubleCaseSet = flattenToSet(groups.doubleCases());
+    Set<Integer> wordResultCaseSet = flattenToSet(groups.wordResultCases());
+    Set<Integer> schedulingSet = flattenToSet(groups.schedulingGroups());
+    Set<Integer> mainGroupSet = flattenToSet(groups.mainGroups());
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
       if (nonPublicPositions.contains(n)) continue;
-      boolean wordCase = containsPosition(groups.wordCases(), n);
-      boolean doubleCase = containsPosition(groups.doubleCases(), n);
-      boolean wordResultCase = containsPosition(groups.wordResultCases(), n);
-      boolean scheduling = containsPosition(groups.schedulingGroups(), n);
-      boolean mainGroup = containsPosition(groups.mainGroups(), n);
+      boolean wordCase = wordCaseSet.contains(n);
+      boolean doubleCase = doubleCaseSet.contains(n);
+      boolean wordResultCase = wordResultCaseSet.contains(n);
+      boolean scheduling = schedulingSet.contains(n);
+      boolean mainGroup = mainGroupSet.contains(n);
       checkCollectionAgreement(
-          m, spec.statics().contains(m.binding())
+          m, staticSet.contains(m.binding())
               && !((wordCase || doubleCase || wordResultCase)
                   && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
           pairEntryInfo(methods, groups.all(), n),
-          containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase, scheduling,
+          refCaseSet.contains(n), wordCase, doubleCase, wordResultCase, scheduling,
           mainGroup);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
@@ -806,10 +847,11 @@ public final class ModuleCodeWriter {
       }
       return Set.of();
     }
-    Map<FinishedModuleReplay.Binding, Set<Integer>> physicalLabels = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> physicalLabels =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       for (FinishedModuleReplay.MethodInfo info : method.infos()) {
-        physicalLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
+        physicalLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>(2))
             .add(info.index());
       }
     }
@@ -817,32 +859,50 @@ public final class ModuleCodeWriter {
     for (int i = 0; i < methods.size(); i++) {
       if (!localFunctionPositions.contains(i)) publicCandidates.add(methods.get(i));
     }
-    Map<FinishedModuleReplay.Binding, Set<Integer>> localLabels = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> localLabels =
+        new LinkedHashMap<>(spec.localFunctionInfos().size() * 2 + 1);
     for (LocalFunctionInfoContext context : spec.localFunctionInfos()) {
-      localLabels.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+      localLabels.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>(4))
           .add(context.label());
     }
     LexicalInfoContext.validatePlacement(spec.lexicalInfos(),
         LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), publicCandidates),
         Map.copyOf(localLabels));
     BodyLiteralContext.validatePhysicalMethods(spec.bodyLiterals(), physicalLabels);
+    // Note [Shared binding index]: the old per-context scan walked every
+    // method (rendering `b<label>` per candidate) for an O(lexical x
+    // methods) join. One pass below indexes single-info methods by their
+    // (owner, name, index) identity; rows then resolve O(1). Refusal
+    // order is preserved exactly: geometry is checked on the first
+    // match before ambiguity fires, and the missing/duplicated gate
+    // still runs last, so every input refuses with its old message.
+    Map<LexicalMethodKey, Integer> firstByMethod = new LinkedHashMap<>(methods.size() * 2 + 1);
+    Set<LexicalMethodKey> ambiguousMethods = new LinkedHashSet<>();
+    for (int position = 0; position < methods.size(); position++) {
+      FinishedModuleReplay.FinishedMethod method = methods.get(position);
+      if (method.infos().size() != 1) continue;
+      LexicalMethodKey key = new LexicalMethodKey(method.binding(), method.name(),
+          method.infos().get(0).index());
+      if (firstByMethod.putIfAbsent(key, position) != null) {
+        ambiguousMethods.add(key);
+      }
+    }
     Set<Integer> lexicalPositions = new LinkedHashSet<>();
     for (LexicalInfoContext context : spec.lexicalInfos()) {
-      int found = -1;
-      for (int position = 0; position < methods.size(); position++) {
-        FinishedModuleReplay.FinishedMethod method = methods.get(position);
-        if (!method.binding().equals(context.owner())
-            || !method.name().equals("b" + context.label())
-            || method.infos().size() != 1
-            || method.infos().get(0).index() != context.infoIndex()) continue;
-        if (found >= 0) {
-          throw new FinishedModuleReplay.FinishedRefused(
-              "lexical info method is ambiguous at label " + context.label());
-        }
-        validateLexicalMethodGeometry(context, method.infos().get(0));
-        found = position;
+      // One render per row; the scan used to render per candidate.
+      LexicalMethodKey key = new LexicalMethodKey(context.owner(), "b" + context.label(),
+          context.infoIndex());
+      Integer found = firstByMethod.get(key);
+      if (found == null) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "lexical info method is missing or duplicated at label " + context.label());
       }
-      if (found < 0 || !lexicalPositions.add(found)) {
+      validateLexicalMethodGeometry(context, methods.get(found).infos().get(0));
+      if (ambiguousMethods.contains(key)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "lexical info method is ambiguous at label " + context.label());
+      }
+      if (!lexicalPositions.add(found)) {
         throw new FinishedModuleReplay.FinishedRefused(
             "lexical info method is missing or duplicated at label " + context.label());
       }
@@ -850,25 +910,44 @@ public final class ModuleCodeWriter {
     return Set.copyOf(lexicalPositions);
   }
 
+  /**
+   * Single-pass (word, ref) bank counts over lexical slots. The old
+   * geometry gates streamed the slot list once per bank query (up to six
+   * passes per thunk); one loop below counts both banks together.
+   */
+  private static int[] slotBanks(List<LexicalInfoContext.Slot> slots) {
+    int words = 0;
+    int refs = 0;
+    for (LexicalInfoContext.Slot slot : slots) {
+      if (slot.rep() == LexicalInfoContext.Rep.INT) words++;
+      else refs++;
+    }
+    return new int[] {words, refs};
+  }
+
   /** Checks source capture/saved bank counts against the physical Info ABI fields. */
   static void validateLexicalMethodGeometry(
       LexicalInfoContext context, FinishedModuleReplay.MethodInfo info) {
     boolean agrees;
     if (context.role() instanceof LexicalInfoContext.Thunk thunk) {
+      // See slotBanks: one pass replaces six per-bank streams.
+      int[] banks = slotBanks(thunk.captures());
       agrees = info.kind() == FinishedModuleReplay.InfoKind.THUNK
           && info.formalArity() == thunk.factoryFormalArity()
-          && info.incomingW() == thunk.captureWords()
-          && info.incomingR() == thunk.captureRefs()
-          && info.savedW() == thunk.captureWords()
-          && info.savedR() == thunk.captureRefs()
-          && info.captureWordsFullWidth() == (thunk.captureWords() > 0);
+          && info.incomingW() == banks[0]
+          && info.incomingR() == banks[1]
+          && info.savedW() == banks[0]
+          && info.savedR() == banks[1]
+          && info.captureWordsFullWidth() == (banks[0] > 0);
     } else if (context.role() instanceof LexicalInfoContext.Resume resume) {
+      // See slotBanks: one pass replaces two per-bank streams.
+      int[] banks = slotBanks(resume.saved());
       agrees = info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
           && info.formalArity() == 1
           && info.incomingW() == resume.incomingWords()
           && info.incomingR() == resume.incomingRefs()
-          && info.savedW() == resume.savedWords()
-          && info.savedR() == resume.savedRefs()
+          && info.savedW() == banks[0]
+          && info.savedR() == banks[1]
           && !info.captureWordsFullWidth();
     } else {
       agrees = false;
@@ -879,17 +958,46 @@ public final class ModuleCodeWriter {
     }
   }
 
+  /**
+   * Note [Shared binding index]: the private, captured-thunk, sat, and
+   * main-group joins each scanned the full method list to regroup
+   * positions by owner (four O(methods) passes plus per-row scans). This
+   * single O(methods) pass builds the shared owner-to-positions index;
+   * every join below reuses it, so the grouping work happens once per
+   * {@code joinCollection} instead of once per join. Bucket lists are
+   * pre-sized to two because owners almost always place one or two
+   * methods; larger owners simply grow their bucket.
+   */
+  private static Map<FinishedModuleReplay.Binding, List<Integer>> indexPositionsByBinding(
+      List<FinishedModuleReplay.FinishedMethod> methods) {
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    for (int i = 0; i < methods.size(); i++) {
+      positionsByBinding.computeIfAbsent(methods.get(i).binding(), ignored -> new ArrayList<>(2))
+          .add(i);
+    }
+    return positionsByBinding;
+  }
+
+  /** Flattens grouped method positions into one O(1) membership set. */
+  private static Set<Integer> flattenToSet(List<List<Integer>> groups) {
+    int size = 0;
+    for (List<Integer> group : groups) size += group.size();
+    Set<Integer> flat = new LinkedHashSet<>(size * 2 + 1);
+    for (List<Integer> group : groups) flat.addAll(group);
+    return flat;
+  }
+
   private static Set<Integer> checkPrivateInfoContexts(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     if (spec.privateInfos().isEmpty()) return Set.of();
-    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding = new LinkedHashMap<>();
-    for (int i = 0; i < methods.size(); i++) {
-      positionsByBinding.computeIfAbsent(methods.get(i).binding(), ignored -> new ArrayList<>())
-          .add(i);
-    }
-    Map<FinishedModuleReplay.Binding, Set<Integer>> privateLabelsByOwner = new LinkedHashMap<>();
+    // See Note [Shared binding index].
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding =
+        indexPositionsByBinding(methods);
+    Map<FinishedModuleReplay.Binding, Set<Integer>> privateLabelsByOwner =
+        new LinkedHashMap<>(spec.privateInfos().size() * 2 + 1);
     for (PrivateInfoContext context : spec.privateInfos()) {
-      if (!privateLabelsByOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+      if (!privateLabelsByOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>(4))
           .add(context.label())) {
         throw new FinishedModuleReplay.FinishedRefused(
             "private-info label is duplicated for its owner");
@@ -897,17 +1005,19 @@ public final class ModuleCodeWriter {
     }
     Set<Integer> privatePositions = new LinkedHashSet<>();
     Map<FinishedModuleReplay.Binding, List<Integer>> positionsByPrivateOwner =
-        new LinkedHashMap<>();
+        new LinkedHashMap<>(privateLabelsByOwner.size() * 2 + 1);
     int previousPosition = -1;
     for (PrivateInfoContext context : spec.privateInfos()) {
       List<Integer> ownerPositions = positionsByBinding.get(context.owner());
       if (ownerPositions == null) {
         throw new FinishedModuleReplay.FinishedRefused("private-info owner method is missing");
       }
+      // Hoisted: one render per row instead of one per same-owner candidate.
+      String want = "b" + context.label();
       int privatePosition = -1;
       for (int position : ownerPositions) {
         FinishedModuleReplay.FinishedMethod candidate = methods.get(position);
-        if (candidate.name().equals("b" + context.label())
+        if (candidate.name().equals(want)
             && candidate.infos().size() == 1
             && candidate.infos().get(0).index() == context.infoIndex()) {
           if (privatePosition >= 0) {
@@ -932,7 +1042,7 @@ public final class ModuleCodeWriter {
                 + context.label());
       }
       previousPosition = privatePosition;
-      positionsByPrivateOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>())
+      positionsByPrivateOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>(2))
           .add(privatePosition);
     }
     for (Map.Entry<FinishedModuleReplay.Binding, List<Integer>> entry
@@ -984,11 +1094,9 @@ public final class ModuleCodeWriter {
   private static Set<Integer> checkCapturedThunkInfoContexts(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     if (spec.capturedThunkInfos().isEmpty()) return Set.of();
-    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding = new LinkedHashMap<>();
-    for (int i = 0; i < methods.size(); i++) {
-      positionsByBinding.computeIfAbsent(methods.get(i).binding(), ignored -> new ArrayList<>())
-          .add(i);
-    }
+    // See Note [Shared binding index].
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding =
+        indexPositionsByBinding(methods);
     Map<FinishedModuleReplay.Binding, Set<Integer>> capturedLabelsByOwner = new LinkedHashMap<>();
     for (CapturedThunkInfoContext pair : spec.capturedThunkInfos()) {
       if (!capturedLabelsByOwner.computeIfAbsent(pair.owner(), ignored -> new LinkedHashSet<>())
@@ -997,16 +1105,38 @@ public final class ModuleCodeWriter {
             "captured-thunk label is duplicated for its owner");
       }
     }
+    // Note [Shared binding index]: the old per-row
+    // `ownerPositions.stream().flatMap(...).min()` rescanned every owner
+    // info for every captured row. This one pass records each owner's
+    // primary (minimum placed info index); rows below read it O(1).
+    // Absent owners stay absent so the missing-owner refusal below fires
+    // exactly as before, and owners with no infos fall back to the row
+    // label, matching the old `orElse(pair.label())`.
+    Map<FinishedModuleReplay.Binding, Integer> primaryByOwner =
+        new LinkedHashMap<>(positionsByBinding.size() * 2 + 1);
+    for (Map.Entry<FinishedModuleReplay.Binding, List<Integer>> entry
+        : positionsByBinding.entrySet()) {
+      int min = Integer.MAX_VALUE;
+      for (int position : entry.getValue()) {
+        for (FinishedModuleReplay.MethodInfo info : methods.get(position).infos()) {
+          if (info.index() < min) min = info.index();
+        }
+      }
+      if (min != Integer.MAX_VALUE) primaryByOwner.put(entry.getKey(), min);
+    }
     Set<Integer> capturedPositions = new LinkedHashSet<>();
     for (CapturedThunkInfoContext pair : spec.capturedThunkInfos()) {
       List<Integer> ownerPositions = positionsByBinding.get(pair.owner());
       if (ownerPositions == null) {
         throw new FinishedModuleReplay.FinishedRefused("captured-thunk owner method is missing");
       }
+      // Hoisted out of the candidate scan: one `b<label>` render per row
+      // instead of one per same-owner candidate method.
+      String want = "b" + pair.label();
       int capturedPosition = -1;
       for (int position : ownerPositions) {
         FinishedModuleReplay.FinishedMethod candidate = methods.get(position);
-        if (candidate.name().equals("b" + pair.label())
+        if (candidate.name().equals(want)
             && candidate.infos().size() == 1
             && candidate.infos().get(0).index() == pair.label()) {
           if (capturedPosition >= 0) {
@@ -1020,9 +1150,7 @@ public final class ModuleCodeWriter {
         throw new FinishedModuleReplay.FinishedRefused(
             "captured-thunk local method is missing or duplicated");
       }
-      int primary = ownerPositions.stream()
-          .flatMap(position -> methods.get(position).infos().stream())
-          .mapToInt(FinishedModuleReplay.MethodInfo::index).min().orElse(pair.label());
+      int primary = primaryByOwner.getOrDefault(pair.owner(), pair.label());
       if (pair.label() <= primary) {
         throw new FinishedModuleReplay.FinishedRefused(
             "captured-thunk label aliases its public primary");
@@ -1058,11 +1186,9 @@ public final class ModuleCodeWriter {
   private static Set<Integer> checkMainGroupSatPositions(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     if (spec.mainGroupInfos().isEmpty()) return Set.of();
-    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding = new LinkedHashMap<>();
-    for (int i = 0; i < methods.size(); i++) {
-      positionsByBinding.computeIfAbsent(methods.get(i).binding(), ignored -> new ArrayList<>())
-          .add(i);
-    }
+    // See Note [Shared binding index].
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding =
+        indexPositionsByBinding(methods);
     Set<Integer> satPositions = new LinkedHashSet<>();
     for (int i = 0; i < spec.mainGroupInfos().size(); i++) {
       MainGroupInfoContext row = spec.mainGroupInfos().get(i);
@@ -1072,10 +1198,13 @@ public final class ModuleCodeWriter {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " sat owner method is missing");
       }
+      // Hoisted: one render per entry/sat label instead of one per
+      // same-owner candidate method.
+      String entryWant = "b" + row.labels().get(0);
       int entryPosition = -1;
       for (int position : ownerPositions) {
         FinishedModuleReplay.FinishedMethod candidate = methods.get(position);
-        if (candidate.name().equals("b" + row.labels().get(0))
+        if (candidate.name().equals(entryWant)
             && candidate.infos().size() == 1
             && candidate.infos().get(0).index() == row.labels().get(0)) {
           entryPosition = position;
@@ -1083,10 +1212,11 @@ public final class ModuleCodeWriter {
         }
       }
       for (int sat : row.satLabels()) {
+        String want = "b" + sat;
         int satPosition = -1;
         for (int position : ownerPositions) {
           FinishedModuleReplay.FinishedMethod candidate = methods.get(position);
-          if (candidate.name().equals("b" + sat)
+          if (candidate.name().equals(want)
               && candidate.infos().size() == 1
               && candidate.infos().get(0).index() == sat) {
             if (satPosition >= 0) {
@@ -1198,10 +1328,15 @@ public final class ModuleCodeWriter {
     List<List<Integer>> schedulingGroups = new ArrayList<>();
     List<List<Integer>> mainGroups = checkMainGroupInfoContexts(methods,
         privatePositions, mainGroupInfos, capturedThunkInfos);
+    // Note [Shared binding index]: the old per-binding
+    // `mainGroups.stream().anyMatch(positions::equals)` rescanned every
+    // resolved row; one set makes the admission test O(1) with the same
+    // list-equality semantics.
+    Set<List<Integer>> mainGroupSet = new LinkedHashSet<>(mainGroups);
     List<List<Integer>> admittedMainGroups = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
       boolean algebraicOwner = algebraicOwners.contains(bindings.get(positions.getFirst()));
-      if (!algebraicOwner && isMainGroupPositions(positions, mainGroups)) {
+      if (!algebraicOwner && mainGroupSet.contains(positions)) {
         pairs.add(List.copyOf(positions));
         admittedMainGroups.add(List.copyOf(positions));
         continue;
@@ -1293,6 +1428,22 @@ public final class ModuleCodeWriter {
       List<MainGroupInfoContext> mainGroupInfos,
       List<CapturedThunkInfoContext> capturedThunkInfos) {
     if (mainGroupInfos.isEmpty()) return List.of();
+    // See Note [Shared binding index]: the old per-row scan walked every
+    // method, rescanned the captured list per row, and ran a linear
+    // `labels.contains` per candidate. Owner positions, per-owner
+    // captured labels, and per-row label sets are each built once, so a
+    // row touches only its owner's methods with O(1) membership tests.
+    // `full` keeps envelope position order because owner buckets are
+    // built in ascending position order, and every refusal below fires
+    // on the same inputs as before.
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding =
+        indexPositionsByBinding(methods);
+    Map<FinishedModuleReplay.Binding, Set<Integer>> capturedLabelsByOwner =
+        new LinkedHashMap<>(capturedThunkInfos.size() * 2 + 1);
+    for (CapturedThunkInfoContext pair : capturedThunkInfos) {
+      capturedLabelsByOwner.computeIfAbsent(pair.owner(), ignored -> new LinkedHashSet<>(4))
+          .add(pair.label());
+    }
     List<List<Integer>> groups = new ArrayList<>();
     Set<FinishedModuleReplay.Binding> seenOwners = new LinkedHashSet<>();
     for (int i = 0; i < mainGroupInfos.size(); i++) {
@@ -1302,21 +1453,17 @@ public final class ModuleCodeWriter {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " duplicates a main-group owner");
       }
-      Set<Integer> capturedLabels = new LinkedHashSet<>();
-      for (CapturedThunkInfoContext pair : capturedThunkInfos) {
-        if (pair.owner().equals(row.owner())) {
-          capturedLabels.add(pair.label());
-        }
-      }
-      List<Integer> full = new ArrayList<>();
-      for (int n = 0; n < methods.size(); n++) {
+      Set<Integer> capturedLabels =
+          capturedLabelsByOwner.getOrDefault(row.owner(), Set.of());
+      Set<Integer> labelSet = new LinkedHashSet<>(row.labels());
+      List<Integer> full = new ArrayList<>(row.labels().size());
+      for (int n : positionsByBinding.getOrDefault(row.owner(), List.of())) {
         FinishedModuleReplay.FinishedMethod candidate = methods.get(n);
-        if (!candidate.binding().equals(row.owner())
-            || candidate.infos().size() != 1) {
+        if (candidate.infos().size() != 1) {
           continue;
         }
         int index = candidate.infos().get(0).index();
-        if (!row.labels().contains(index)) {
+        if (!labelSet.contains(index)) {
           continue;
         }
         if (!candidate.name().equals("b" + index)) {
@@ -1325,7 +1472,7 @@ public final class ModuleCodeWriter {
         }
         full.add(n);
       }
-      List<Integer> sequence = new ArrayList<>();
+      List<Integer> sequence = new ArrayList<>(full.size());
       for (int n : full) {
         sequence.add(methods.get(n).infos().get(0).index());
       }
@@ -1342,10 +1489,11 @@ public final class ModuleCodeWriter {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " label does not name a same-owner b<label> method");
       }
+      Set<Integer> satSet = new LinkedHashSet<>(row.satLabels());
       for (int k = 1; k < full.size(); k++) {
         int label = row.labels().get(k);
         FinishedModuleReplay.MethodInfo info = methods.get(full.get(k)).infos().get(0);
-        if (row.satLabels().contains(label)) {
+        if (satSet.contains(label)) {
           if (!isSatActionGeometry(row, info)) {
             throw new FinishedModuleReplay.FinishedRefused(
                 where + " label " + label + " is not a sat FUNCTION method");
@@ -1369,7 +1517,7 @@ public final class ModuleCodeWriter {
           }
         }
       }
-      List<Integer> pub = new ArrayList<>();
+      List<Integer> pub = new ArrayList<>(full.size());
       for (int n : full) {
         if (!privatePositions.contains(n)) {
           pub.add(n);
@@ -1382,16 +1530,6 @@ public final class ModuleCodeWriter {
       groups.add(List.copyOf(pub));
     }
     return List.copyOf(groups);
-  }
-
-  /** A duplicate binding is a Main group exactly when it matches one resolved row. */
-  private static boolean isMainGroupPositions(
-      List<Integer> positions, List<List<Integer>> mainGroups) {
-    return mainGroups.stream().anyMatch(positions::equals);
-  }
-
-  private static boolean containsPosition(List<List<Integer>> groups, int position) {
-    return groups.stream().anyMatch(group -> group.contains(position));
   }
 
   /**
@@ -3142,12 +3280,27 @@ public final class ModuleCodeWriter {
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods,
       List<List<Integer>> wordCases, List<List<Integer>> doubleCases,
       List<List<Integer>> wordResultCases, Set<Integer> privatePositions) {
+    // Note [Shared binding index]: the old loop ran `statics.contains`
+    // (O(statics)) plus up to three nested group scans per method, and
+    // `statics.indexOf` per CAF. The set and index map below are built
+    // once; membership and slot lookups are O(1) with identical
+    // results (the statics table is already proven distinct above, so
+    // the first-occurrence `indexOf` agrees with the map exactly).
+    Set<FinishedModuleReplay.Binding> staticSet = new LinkedHashSet<>(spec.statics());
+    Map<FinishedModuleReplay.Binding, Integer> staticIndex = new LinkedHashMap<>();
+    for (int s = 0; s < spec.statics().size(); s++) {
+      staticIndex.putIfAbsent(spec.statics().get(s), s);
+    }
+    Set<Integer> caseResumePositions = new LinkedHashSet<>();
+    caseResumePositions.addAll(flattenToSet(wordCases));
+    caseResumePositions.addAll(flattenToSet(doubleCases));
+    caseResumePositions.addAll(flattenToSet(wordResultCases));
     List<CafSlot> cafs = new ArrayList<>();
     Set<FinishedModuleReplay.Binding> owners = new LinkedHashSet<>();
     for (int position = 0; position < methods.size(); position++) {
       if (privatePositions.contains(position)) continue;
       FinishedModuleReplay.FinishedMethod method = methods.get(position);
-      boolean isStatic = spec.statics().contains(method.binding());
+      boolean isStatic = staticSet.contains(method.binding());
       FinishedModuleReplay.MethodInfo info = method.infos().get(0);
       boolean isThunk = info.kind().equals(FinishedModuleReplay.InfoKind.THUNK);
       if (isThunk && !isStatic) {
@@ -3157,9 +3310,7 @@ public final class ModuleCodeWriter {
       if (!isStatic) {
         continue;
       }
-      boolean caseResume = (containsPosition(wordCases, position)
-          || containsPosition(doubleCases, position)
-          || containsPosition(wordResultCases, position))
+      boolean caseResume = caseResumePositions.contains(position)
           && info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT;
       if (!isThunk && caseResume) {
         continue;
@@ -3176,7 +3327,7 @@ public final class ModuleCodeWriter {
       }
       cafs.add(new CafSlot(
           registrationKey(spec, method.binding()),
-          spec.statics().indexOf(method.binding()),
+          staticIndex.get(method.binding()),
           info.index()));
     }
     return List.copyOf(cafs);

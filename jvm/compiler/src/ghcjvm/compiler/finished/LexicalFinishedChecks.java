@@ -54,9 +54,10 @@ final class LexicalFinishedChecks {
     LexicalInfoContext.validatePlacement(contexts,
         LexicalInfoContext.publicEntryIndices(contexts, methods, localFunctions),
         localLabelsByOwner(localFunctions));
-    Map<Integer, LexicalInfoContext> byLabel = new HashMap<>();
+    Map<Integer, LexicalInfoContext> byLabel = new HashMap<>(contexts.size() * 2 + 1);
     for (LexicalInfoContext context : contexts) byLabel.put(context.label(), context);
-    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel = new HashMap<>();
+    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel =
+        new HashMap<>(methods.size() * 2 + 1);
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       if (method.infos().size() != 1) throw refused("lexical method must declare one Info");
       FinishedModuleReplay.MethodInfo info = method.infos().get(0);
@@ -64,7 +65,7 @@ final class LexicalFinishedChecks {
         throw refused("module lexical Info index is duplicated");
       }
     }
-    Set<FinishedModuleReplay.Binding> contextualOwners = new HashSet<>();
+    Set<FinishedModuleReplay.Binding> contextualOwners = new HashSet<>(contexts.size() * 2 + 1);
     for (LexicalInfoContext context : contexts) contextualOwners.add(context.owner());
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       if (contextualOwners.contains(method.binding())) {
@@ -104,20 +105,35 @@ final class LexicalFinishedChecks {
 
   private static void checkInfoGeometry(LexicalInfoContext context,
       FinishedModuleReplay.MethodInfo info) {
+    // Note [Single-pass bank counts]: the old gates streamed each slot
+    // list once per bank query (up to six passes per thunk). One loop
+    // below counts both banks together; the comparisons are unchanged.
     boolean valid;
     if (context.role() instanceof LexicalInfoContext.Thunk thunk) {
+      int words = 0;
+      int refs = 0;
+      for (LexicalInfoContext.Slot slot : thunk.captures()) {
+        if (slot.rep() == LexicalInfoContext.Rep.INT) words++;
+        else refs++;
+      }
       valid = info.kind() == FinishedModuleReplay.InfoKind.THUNK
           && info.formalArity() == thunk.factoryFormalArity()
-          && info.incomingW() == thunk.captureWords()
-          && info.incomingR() == thunk.captureRefs()
-          && info.savedW() == thunk.captureWords()
-          && info.savedR() == thunk.captureRefs()
-          && info.captureWordsFullWidth() == (thunk.captureWords() != 0);
+          && info.incomingW() == words
+          && info.incomingR() == refs
+          && info.savedW() == words
+          && info.savedR() == refs
+          && info.captureWordsFullWidth() == (words != 0);
     } else if (context.role() instanceof LexicalInfoContext.Resume resume) {
+      int words = 0;
+      int refs = 0;
+      for (LexicalInfoContext.Slot slot : resume.saved()) {
+        if (slot.rep() == LexicalInfoContext.Rep.INT) words++;
+        else refs++;
+      }
       valid = info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
           && info.formalArity() == 1
           && info.incomingW() == 0 && info.incomingR() == 1
-          && info.savedW() == resume.savedWords() && info.savedR() == resume.savedRefs()
+          && info.savedW() == words && info.savedR() == refs
           && !info.captureWordsFullWidth();
     } else {
       valid = false;
@@ -144,9 +160,15 @@ final class LexicalFinishedChecks {
             "reserveFailed", "()I"))
         || !(code.get(8) instanceof FinishedModuleReplay.IReturnOp)
         || !(code.get(9) instanceof FinishedModuleReplay.LabelOp reserved)
-        || !reserved.name().equals(branch.target())
-        || countCall(method, FIBER, "reserveCurrentSegment") != 1
-        || countCall(method, FIBER, "reserve") != 0) {
+        || !reserved.name().equals(branch.target())) {
+      throw refused("resume lacks its one bounded stable-segment reservation prefix");
+    }
+    // See Note [Single-pass call census]: one pass counts both reserve
+    // names; the two comparisons below are the old ones, unchanged.
+    Map<String, Long> reserveCalls =
+        countCalls(method, FIBER, "reserveCurrentSegment", "reserve");
+    if (reserveCalls.get("reserveCurrentSegment") != 1
+        || reserveCalls.get("reserve") != 0) {
       throw refused("resume lacks its one bounded stable-segment reservation prefix");
     }
     int at = 10;
@@ -154,8 +176,8 @@ final class LexicalFinishedChecks {
     expect(method, at++, new FinishedModuleReplay.InvokeOp(
         "invokevirtual", FIBER, "popR", "()Ljava/lang/Object;"));
     expect(method, at++, new FinishedModuleReplay.PopOp());
-    Set<Integer> localWords = new HashSet<>();
-    Set<Integer> localRefs = new HashSet<>();
+    Set<Integer> localWords = new HashSet<>(resume.savedWords() * 2 + 1);
+    Set<Integer> localRefs = new HashSet<>(resume.savedRefs() * 2 + 1);
     for (int i = 0; i < resume.savedRefs(); i++) {
       expect(method, at++, new FinishedModuleReplay.LoadOp("aload", 1));
       expect(method, at++, new FinishedModuleReplay.InvokeOp(
@@ -176,6 +198,23 @@ final class LexicalFinishedChecks {
         throw refused("resume saved word lane is not popped into one distinct typed local");
       }
     }
+    // Note [Single-pass copy scan]: the three overlap rules below
+    // used to rescan the whole method per saved local (one pass per
+    // word plus one per ref plus a final pass). The capture-copy store
+    // slots are collected once in code order; each rule then scans
+    // only that list. The visit order within each rule matches the old
+    // nested scans exactly, so the first refusal of a multiply-invalid
+    // method is unchanged.
+    List<Integer> copySlots = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
+          || !call.owner().equals("ghcjvm.rts.HeapClosureOps")
+          || !(call.name().equals("captureWords") || call.name().equals("captureRefs"))
+          || i + 1 >= code.size()
+          || !(code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store)
+          || !store.op().equals("astore")) continue;
+      copySlots.add(store.slot());
+    }
     for (int word : localWords) {
       for (int other : localWords) {
         if (word != other && (word == other + 1 || other == word + 1)) {
@@ -185,46 +224,29 @@ final class LexicalFinishedChecks {
       if (localRefs.contains(word) || localRefs.contains(word + 1)) {
         throw refused("resume saved word and REF locals overlap");
       }
-      for (int i = 0; i < code.size(); i++) {
-        FinishedModuleReplay.Op op = code.get(i);
-        if (op instanceof FinishedModuleReplay.InvokeOp call
-            && call.owner().equals("ghcjvm.rts.HeapClosureOps")
-            && (call.name().equals("captureWords") || call.name().equals("captureRefs"))) {
-          if (i + 1 < code.size() && code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store
-              && store.op().equals("astore")
-              && (store.slot() == word || store.slot() == word + 1)) {
-            throw refused("copied array local overlaps a saved two-slot word");
-          }
+      for (int slot : copySlots) {
+        if (slot == word || slot == word + 1) {
+          throw refused("copied array local overlaps a saved two-slot word");
         }
       }
     }
     for (int ref : localRefs) {
-      for (int i = 0; i < code.size(); i++) {
-        FinishedModuleReplay.Op op = code.get(i);
-        if (op instanceof FinishedModuleReplay.InvokeOp call
-            && call.owner().equals("ghcjvm.rts.HeapClosureOps")
-            && (call.name().equals("captureWords") || call.name().equals("captureRefs"))) {
-          if (i + 1 < code.size() && code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store
-              && store.op().equals("astore") && store.slot() == ref) {
-            throw refused("copied array local aliases a saved REF local");
-          }
+      for (int slot : copySlots) {
+        if (slot == ref) {
+          throw refused("copied array local aliases a saved REF local");
         }
       }
     }
-    for (int i = 0; i < code.size(); i++) {
-      if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
-          || !call.owner().equals("ghcjvm.rts.HeapClosureOps")
-          || !(call.name().equals("captureWords") || call.name().equals("captureRefs"))
-          || i + 1 >= code.size()
-          || !(code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store)
-          || !store.op().equals("astore")) continue;
-      if (localRefs.contains(store.slot()) || localWords.contains(store.slot())
-          || localWords.contains(store.slot() - 1)) {
+    for (int slot : copySlots) {
+      if (localRefs.contains(slot) || localWords.contains(slot)
+          || localWords.contains(slot - 1)) {
         throw refused("copied bank local overlaps a saved resume local");
       }
     }
-    if (countCall(method, FIBER, "popR") != resume.savedRefs() + 1
-        || countCall(method, FIBER, "popW") != resume.savedWords()) {
+    // See Note [Single-pass call census].
+    Map<String, Long> popCalls = countCalls(method, FIBER, "popR", "popW");
+    if (popCalls.get("popR") != resume.savedRefs() + 1
+        || popCalls.get("popW") != resume.savedWords()) {
       throw refused("resume physical pop counts disagree with source saved banks");
     }
   }
@@ -262,15 +284,22 @@ final class LexicalFinishedChecks {
             "invokevirtual", FIBER, "reserveFailed", "()I"))
         || !(code.get(8) instanceof FinishedModuleReplay.IReturnOp)
         || !(code.get(9) instanceof FinishedModuleReplay.LabelOp ready)
-        || !ready.name().equals(branch.target())
-        || countCall(method, FIBER, reserveName) != 1
-        || countCall(method, FIBER, otherReserve) != 0
-        || countCall(method, FIBER, "reserveFailed") != 1) {
+        || !ready.name().equals(branch.target())) {
       throw refused("contextual owner lacks its one role-correct reservation failure prefix");
     }
-    long pushW = countCall(method, FIBER, "pushW");
-    long pushR = countCall(method, FIBER, "pushR");
-    long pushInfo = countCall(method, FIBER, "pushInfo");
+    // See Note [Single-pass call census]: the reservation, push, and
+    // failure counts below used to cost six full passes; one pass
+    // counts all six names, and every comparison is unchanged.
+    Map<String, Long> frameCalls = countCalls(method, FIBER, reserveName, otherReserve,
+        "reserveFailed", "pushW", "pushR", "pushInfo");
+    if (frameCalls.get(reserveName) != 1
+        || frameCalls.get(otherReserve) != 0
+        || frameCalls.get("reserveFailed") != 1) {
+      throw refused("contextual owner lacks its one role-correct reservation failure prefix");
+    }
+    long pushW = frameCalls.get("pushW");
+    long pushR = frameCalls.get("pushR");
+    long pushInfo = frameCalls.get("pushInfo");
     if (pushW > 64 || pushR + pushInfo > 64
         || reserveW.value() != pushW || reserveR.value() != pushR + pushInfo) {
       throw refused("contextual owner reserve operands do not equal its complete push budget");
@@ -281,14 +310,13 @@ final class LexicalFinishedChecks {
       checkResumeDispatch(method, dispatch, constructorLayouts);
       return;
     }
-    long labels = code.stream().filter(op -> op instanceof FinishedModuleReplay.LabelOp).count();
-    long ifNe = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfNeOp).count();
-    long otherBranches = code.stream().filter(op -> op instanceof FinishedModuleReplay.GotoOp
-        || op instanceof FinishedModuleReplay.IfEqOp || op instanceof FinishedModuleReplay.IfLtOp).count();
-    long returns = code.stream().filter(op -> op instanceof FinishedModuleReplay.IReturnOp).count();
-    long otherReturns = code.stream().filter(op -> op instanceof FinishedModuleReplay.AReturnOp
-        || op instanceof FinishedModuleReplay.ReturnOp).count();
-    if (labels != 2 || ifNe != 1 || otherBranches != 0 || returns != 2 || otherReturns != 0
+    // See Note [Single-pass op census]: one pass below replaces the
+    // five stream passes this rule used to run; every comparison is
+    // unchanged.
+    OpCensus census = census(code);
+    if (census.labels() != 2 || census.ifNe() != 1
+        || census.gotoCount() + census.ifEq() + census.ifLt() != 0
+        || census.ireturns() != 2 || census.otherReturns() != 0
         || !(code.get(code.size() - 1) instanceof FinishedModuleReplay.IReturnOp)) {
       throw refused("contextual owner frame budget contains an internal branch or return");
     }
@@ -357,7 +385,8 @@ final class LexicalFinishedChecks {
       }
     }
     List<FinishedModuleReplay.Op> tail = method.code().subList(tailStart, method.code().size());
-    Set<Integer> tags = new HashSet<>();
+    Set<Integer> tags = new HashSet<>(
+        constructorLayouts == null ? 4 : constructorLayouts.size() * 2 + 1);
     if (constructorLayouts != null) {
       for (ConstructorLayoutContext layout : constructorLayouts) tags.add(layout.tag());
     }
@@ -380,7 +409,8 @@ final class LexicalFinishedChecks {
       ResumeDispatch dispatch, List<ConstructorLayoutContext> constructorLayouts) {
     List<FinishedModuleReplay.Op> code = method.code();
     List<FinishedModuleReplay.Op> tail = code.subList(dispatch.tailStart(), code.size());
-    Set<Integer> tags = new HashSet<>();
+    Set<Integer> tags = new HashSet<>(
+        constructorLayouts == null ? 4 : constructorLayouts.size() * 2 + 1);
     if (constructorLayouts != null) {
       for (ConstructorLayoutContext layout : constructorLayouts) tags.add(layout.tag());
     }
@@ -391,15 +421,18 @@ final class LexicalFinishedChecks {
     int arms = window.armLabels().size();
     int compares = window.tags().size();
     int gotos = window.gotoTarget() == null ? 0 : 1;
-    long labels = code.stream().filter(op -> op instanceof FinishedModuleReplay.LabelOp).count();
-    long ifNe = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfNeOp).count();
-    long ifEq = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfEqOp).count();
-    long gotoCount = code.stream().filter(op -> op instanceof FinishedModuleReplay.GotoOp).count();
-    long ifLt = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfLtOp).count();
-    long returns = code.stream().filter(op -> op instanceof FinishedModuleReplay.IReturnOp).count();
-    long otherReturns = code.stream().filter(op -> op instanceof FinishedModuleReplay.AReturnOp
-        || op instanceof FinishedModuleReplay.ReturnOp).count();
-    Set<String> labelNames = new HashSet<>();
+    // See Note [Single-pass op census]: one pass below replaces the
+    // seven stream passes this rule used to run; every comparison is
+    // unchanged.
+    OpCensus census = census(code);
+    long labels = census.labels();
+    long ifNe = census.ifNe();
+    long ifEq = census.ifEq();
+    long gotoCount = census.gotoCount();
+    long ifLt = census.ifLt();
+    long returns = census.ireturns();
+    long otherReturns = census.otherReturns();
+    Set<String> labelNames = new HashSet<>(code.size() / 4 + 1);
     for (FinishedModuleReplay.Op op : code) {
       if (op instanceof FinishedModuleReplay.LabelOp label) labelNames.add(label.name());
     }
@@ -467,8 +500,8 @@ final class LexicalFinishedChecks {
     }
     int slot = store.slot();
     int p = at + 8;
-    List<Long> compared = new ArrayList<>();
-    List<String> compareArms = new ArrayList<>();
+    List<Long> compared = new ArrayList<>(4);
+    List<String> compareArms = new ArrayList<>(4);
     while (p + 5 <= tail.size()
         && tail.get(p) instanceof FinishedModuleReplay.LoadOp reload
         && reload.op().equals("iload") && reload.slot() == slot
@@ -488,8 +521,8 @@ final class LexicalFinishedChecks {
       gotoTarget = go.target();
       p += 1;
     }
-    List<String> armLabels = new ArrayList<>();
-    List<List<FinishedModuleReplay.Op>> armList = new ArrayList<>();
+    List<String> armLabels = new ArrayList<>(4);
+    List<List<FinishedModuleReplay.Op>> armList = new ArrayList<>(4);
     while (p < tail.size()) {
       if (!(tail.get(p) instanceof FinishedModuleReplay.LabelOp arm)) return null;
       int q = p + 1;
@@ -502,12 +535,24 @@ final class LexicalFinishedChecks {
     for (int i = 0; i < compareArms.size(); i++) {
       if (!compareArms.get(i).equals(armLabels.get(i))) return null;
     }
-    if (compareArms.contains(armLabels.get(armLabels.size() - 1))) return null;
+    // Note [Single-pass duplicate scan]: the old tail ran a linear
+    // `contains` scan plus two set-copy duplicate checks. One pass per
+    // list below answers all three; every shape still resolves to the
+    // same window-or-null outcome.
+    Set<Long> seenTags = new HashSet<>(compared.size() * 2 + 1);
+    for (Long tag : compared) {
+      if (!seenTags.add(tag)) return null;
+    }
+    Set<String> seenCompareArms = new HashSet<>(compareArms.size() * 2 + 1);
+    seenCompareArms.addAll(compareArms);
+    Set<String> seenArms = new HashSet<>(armLabels.size() * 2 + 1);
+    for (String arm : armLabels) {
+      if (!seenArms.add(arm)) return null;
+    }
+    if (seenCompareArms.contains(armLabels.get(armLabels.size() - 1))) return null;
     if (gotoTarget != null && !gotoTarget.equals(armLabels.get(armLabels.size() - 1))) {
       return null;
     }
-    if (new HashSet<>(compared).size() != compared.size()) return null;
-    if (new HashSet<>(armLabels).size() != armLabels.size()) return null;
     return new DispatchWindow(
         List.copyOf(compared), List.copyOf(compareArms), gotoTarget,
         List.copyOf(armLabels), List.copyOf(armList));
@@ -621,21 +666,69 @@ final class LexicalFinishedChecks {
     }
   }
 
-  private static long countCall(FinishedModuleReplay.FinishedMethod method,
-      String owner, String name) {
-    return method.code().stream().filter(op -> op instanceof FinishedModuleReplay.InvokeOp call
-        && call.owner().equals(owner) && call.name().equals(name)).count();
+  /**
+   * One-pass branch/return census shared by the straight-line and
+   * dispatch frame rules.
+   */
+  private record OpCensus(long labels, long ifNe, long ifEq, long gotoCount,
+      long ifLt, long ireturns, long otherReturns) {}
+
+  /**
+   * Note [Single-pass op census]: the frame rules used to stream the
+   * method code once per counted op kind (five and seven passes). One
+   * loop below counts every kind together; each rule reads the kinds
+   * it needs, and every comparison is unchanged.
+   */
+  private static OpCensus census(List<FinishedModuleReplay.Op> code) {
+    long labels = 0;
+    long ifNe = 0;
+    long ifEq = 0;
+    long gotoCount = 0;
+    long ifLt = 0;
+    long ireturns = 0;
+    long otherReturns = 0;
+    for (FinishedModuleReplay.Op op : code) {
+      if (op instanceof FinishedModuleReplay.LabelOp) labels++;
+      else if (op instanceof FinishedModuleReplay.IfNeOp) ifNe++;
+      else if (op instanceof FinishedModuleReplay.IfEqOp) ifEq++;
+      else if (op instanceof FinishedModuleReplay.GotoOp) gotoCount++;
+      else if (op instanceof FinishedModuleReplay.IfLtOp) ifLt++;
+      else if (op instanceof FinishedModuleReplay.IReturnOp) ireturns++;
+      else if (op instanceof FinishedModuleReplay.AReturnOp
+          || op instanceof FinishedModuleReplay.ReturnOp) otherReturns++;
+    }
+    return new OpCensus(labels, ifNe, ifEq, gotoCount, ifLt, ireturns, otherReturns);
+  }
+
+  /**
+   * Note [Single-pass call census]: every frame rule used to run one
+   * full code pass per counted call (up to five passes per method).
+   * One pass below counts every requested name together; callers read
+   * the names they need, and every comparison is unchanged.
+   */
+  private static Map<String, Long> countCalls(FinishedModuleReplay.FinishedMethod method,
+      String owner, String... names) {
+    Map<String, Long> counts = new LinkedHashMap<>(names.length * 2 + 1);
+    for (String name : names) counts.put(name, 0L);
+    for (FinishedModuleReplay.Op op : method.code()) {
+      if (op instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals(owner)) {
+        Long seen = counts.get(call.name());
+        if (seen != null) counts.put(call.name(), seen + 1);
+      }
+    }
+    return counts;
   }
 
   private static void checkBodyLiteralReads(List<FinishedModuleReplay.FinishedMethod> methods,
       List<BodyLiteralContext> literals) {
-    Map<ReadKey, Integer> expected = new HashMap<>();
+    Map<ReadKey, Integer> expected = new HashMap<>(literals.size() * 2 + 1);
     for (BodyLiteralContext literal : literals) {
       for (BodyLiteralContext.Use use : literal.uses()) {
         expected.merge(new ReadKey(use.owner(), use.entryLabel(), literal.index()), 1, Integer::sum);
       }
     }
-    Map<ReadKey, Integer> actual = new HashMap<>();
+    Map<ReadKey, Integer> actual = new HashMap<>(literals.size() * 2 + 1);
     int fields = 0;
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
@@ -666,14 +759,15 @@ final class LexicalFinishedChecks {
   private static void checkAllocationWindows(List<FinishedModuleReplay.FinishedMethod> methods,
       List<LexicalInfoContext> contexts, Map<Integer, LexicalInfoContext> contextByLabel,
       List<ConstructorLayoutContext> constructorLayouts) {
-    Map<CopyKey, CopyResult> copies = new LinkedHashMap<>();
-    Set<CopyKey> consumedCopies = new HashSet<>();
-    Map<CopyKey, Integer> copyConsumedAt = new HashMap<>();
-    Set<OpPosition> copiedArrayLoads = new HashSet<>();
-    Set<OpPosition> constructedArrayClosures = new HashSet<>();
-    Set<OpPosition> strictThunkInits = new HashSet<>();
-    Set<OpPosition> strictThunkNews = new HashSet<>();
-    Set<StagePos> factoryStages = new HashSet<>();
+    int methodCount = methods.size();
+    Map<CopyKey, CopyResult> copies = new LinkedHashMap<>(methodCount * 2 + 1);
+    Set<CopyKey> consumedCopies = new HashSet<>(methodCount * 2 + 1);
+    Map<CopyKey, Integer> copyConsumedAt = new HashMap<>(methodCount * 2 + 1);
+    Set<OpPosition> copiedArrayLoads = new HashSet<>(methodCount * 2 + 1);
+    Set<OpPosition> constructedArrayClosures = new HashSet<>(methodCount * 2 + 1);
+    Set<OpPosition> strictThunkInits = new HashSet<>(methodCount * 2 + 1);
+    Set<OpPosition> strictThunkNews = new HashSet<>(methodCount * 2 + 1);
+    Set<StagePos> factoryStages = new HashSet<>(methodCount * 2 + 1);
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
@@ -698,8 +792,9 @@ final class LexicalFinishedChecks {
         }
       }
     }
-    Set<Integer> thunkTargets = new HashSet<>();
-    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel = new HashMap<>();
+    Set<Integer> thunkTargets = new HashSet<>(methods.size() * 2 + 1);
+    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel =
+        new HashMap<>(methods.size() * 2 + 1);
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       if (method.infos().size() == 1) {
         methodByLabel.putIfAbsent(method.infos().get(0).index(), method);
@@ -777,8 +872,11 @@ final class LexicalFinishedChecks {
           }
           ConstructorLayoutContext layout = constructorLayouts.get(target.value());
           layout.requireArrayRepresentable();
-          if (word.prefix() != layout.wordFields()
-              || refs.prefix() != layout.referenceFields()) {
+          // See ConstructorLayoutContext.bankCounts: one pass answers
+          // both bank queries below.
+          int[] banks = layout.bankCounts();
+          if (word.prefix() != banks[0]
+              || refs.prefix() != banks[1]) {
           throw refused("Con$ConN captured bank prefixes disagree with its source field layout");
           }
         }
@@ -822,19 +920,19 @@ final class LexicalFinishedChecks {
     Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> copySlotsByMethod =
         new IdentityHashMap<>();
     for (CopyResult result : copies.values()) {
-      copySlotsByMethod.computeIfAbsent(result.method(), ignored -> new HashSet<>())
+      copySlotsByMethod.computeIfAbsent(result.method(), ignored -> new HashSet<>(4))
           .add(result.local());
     }
     Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> copyLoadsByMethod =
         new IdentityHashMap<>();
     for (OpPosition load : copiedArrayLoads) {
-      copyLoadsByMethod.computeIfAbsent(load.method(), ignored -> new HashSet<>())
+      copyLoadsByMethod.computeIfAbsent(load.method(), ignored -> new HashSet<>(4))
           .add(load.index());
     }
     Map<FinishedModuleReplay.FinishedMethod, Set<Long>> stagesByMethod =
         new IdentityHashMap<>();
     for (StagePos stage : factoryStages) {
-      stagesByMethod.computeIfAbsent(stage.method(), ignored -> new HashSet<>())
+      stagesByMethod.computeIfAbsent(stage.method(), ignored -> new HashSet<>(4))
           .add(stageKey(stage.slot(), stage.index()));
     }
     for (FinishedModuleReplay.FinishedMethod method : methods) {
@@ -1159,12 +1257,15 @@ final class LexicalFinishedChecks {
 
   /** Direct class/descriptor derived from one int/lifted-only layout, else null. */
   private static String[] directShapeFor(ConstructorLayoutContext layout) {
-    if (layout.fieldReps().stream()
-        .anyMatch(rep -> !rep.equals("int") && !rep.equals("lifted"))) {
+    // See ConstructorLayoutContext.bankCounts: one pass replaces the
+    // three streams below; a foreign representation leaves the counts
+    // short of the table size, which returns null as before.
+    int[] banks = layout.bankCounts();
+    if (banks[0] + banks[1] != layout.fieldReps().size()) {
       return null;
     }
-    int words = layout.wordFields();
-    int refs = layout.referenceFields();
+    int words = banks[0];
+    int refs = banks[1];
     if (words == 0 && refs == 0) {
       return new String[]{"ghcjvm.rts.Con$C0", "(Lghcjvm/rts/Info;)V"};
     } else if (words == 1 && refs == 0) {
@@ -1209,15 +1310,17 @@ final class LexicalFinishedChecks {
    */
   private static Map<String, String> directConstructorShapes(
       List<ConstructorLayoutContext> constructorLayouts) {
-    Map<String, String> shapes = new HashMap<>();
+    Map<String, String> shapes = new HashMap<>(
+        constructorLayouts == null ? 4 : constructorLayouts.size() * 2 + 1);
     if (constructorLayouts == null) return shapes;
     for (ConstructorLayoutContext layout : constructorLayouts) {
-      if (layout.fieldReps().stream()
-          .anyMatch(rep -> !rep.equals("int") && !rep.equals("lifted"))) {
+      // See ConstructorLayoutContext.bankCounts.
+      int[] banks = layout.bankCounts();
+      if (banks[0] + banks[1] != layout.fieldReps().size()) {
         continue;
       }
-      int words = layout.wordFields();
-      int refs = layout.referenceFields();
+      int words = banks[0];
+      int refs = banks[1];
       if (words == 0 && refs == 0) {
         shapes.put("ghcjvm.rts.Con$C0", "(Lghcjvm/rts/Info;)V");
       } else if (words == 1 && refs == 0) {
@@ -1265,9 +1368,10 @@ final class LexicalFinishedChecks {
   /** Validated local-function labels by owner for the anchored lexical placement seam. */
   private static Map<FinishedModuleReplay.Binding, Set<Integer>> localLabelsByOwner(
       List<LocalFunctionInfoContext> localFunctions) {
-    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner =
+        new LinkedHashMap<>(localFunctions.size() * 2 + 1);
     for (LocalFunctionInfoContext context : localFunctions) {
-      byOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>())
+      byOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>(4))
           .add(context.label());
     }
     return Map.copyOf(byOwner);

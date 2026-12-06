@@ -32,10 +32,28 @@ public record ConstructorLayoutContext(
     return (int) fieldReps.stream().filter("lifted"::equals).count();
   }
 
+  /**
+   * Single-pass (word, reference) bank counts. The old gates streamed
+   * `fieldReps` once per query (up to three passes per layout); one
+   * loop below counts both banks together.
+   */
+  public int[] bankCounts() {
+    int words = 0;
+    int refs = 0;
+    for (String rep : fieldReps) {
+      if (rep.equals("int")) words++;
+      else if (rep.equals("lifted")) refs++;
+    }
+    return new int[] {words, refs};
+  }
+
   /** Refuses representations outside the currently emitted array banks. */
   public void requireArrayRepresentable() {
-    if (fieldReps.stream().anyMatch(rep -> !rep.equals("int") && !rep.equals("lifted"))
-        || wordFields() > 64 || referenceFields() > 64) {
+    // See bankCounts: one pass replaces the three streams below; any
+    // representation outside the two banks leaves the counts short of
+    // the table size, which refuses exactly like the old `anyMatch`.
+    int[] banks = bankCounts();
+    if (banks[0] + banks[1] != fieldReps.size() || banks[0] > 64 || banks[1] > 64) {
       throw new FinishedModuleReplay.FinishedRefused(
           "constructor layout exceeds the lexical array representation or bank bounds");
     }

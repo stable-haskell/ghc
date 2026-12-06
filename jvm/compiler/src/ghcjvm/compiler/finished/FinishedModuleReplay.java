@@ -6,6 +6,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1981,17 +1982,38 @@ public final class FinishedModuleReplay {
     }
   }
 
+  /** One (owner, label) scope identity for the private-thunk index below. */
+  private record ScopeThunkKey(Binding owner, int label) {}
+
   /** Ordinary closed cells require an explicit source-owned private context. */
   private static void checkPrivateThunkWindows(String ctx, FinishedMethod method,
       List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
-    List<String> declarations = new ArrayList<>();
+    // Note [Single-pass scope index]: the old per-row work rendered an
+    // `owner#label` string for a linear duplicate scan, rescanned the
+    // whole scope for targets, and rescanned it again for the owner
+    // minimum. The typed key set, the (owner, label) target index, and
+    // the per-owner primary indices are each built once; rows below
+    // resolve O(1) in the same refusal order as before.
+    Set<ScopeThunkKey> declarations = new LinkedHashSet<>(privateInfos.size() * 2 + 1);
+    Map<ScopeThunkKey, List<FinishedMethod>> targetsByKey =
+        new LinkedHashMap<>(scope.size() * 2 + 1);
+    Map<Binding, Integer> primaryByOwner = new LinkedHashMap<>(scope.size() * 2 + 1);
+    for (FinishedMethod candidate : scope) {
+      if (candidate.infos().size() == 1) {
+        ScopeThunkKey key =
+            new ScopeThunkKey(candidate.binding(), candidate.infos().get(0).index());
+        targetsByKey.computeIfAbsent(key, ignored -> new ArrayList<>(2)).add(candidate);
+      }
+      for (MethodInfo info : candidate.infos()) {
+        primaryByOwner.merge(candidate.binding(), info.index(), Math::min);
+      }
+    }
     for (PrivateInfoContext p : privateInfos) {
       if (p == null) throw new FinishedRefused("null private Info at " + ctx);
-      String key = p.owner() + "#" + p.label();
-      if (declarations.contains(key)) throw new FinishedRefused("duplicate private Info at " + ctx);
-      declarations.add(key);
-      List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(p.owner())
-          && m.infos().size() == 1 && m.infos().get(0).index() == p.label()).toList();
+      ScopeThunkKey key = new ScopeThunkKey(p.owner(), p.label());
+      if (!declarations.add(key)) throw new FinishedRefused("duplicate private Info at " + ctx);
+      List<FinishedMethod> targets =
+          targetsByKey.getOrDefault(key, List.of());
       // Family split: closed THUNK0 rows keep the closed rule, while
       // captured W1 rows validate through the captured-thunk gate below.
       // The module carrier passes every private row to every non-spine
@@ -2005,8 +2027,7 @@ public final class FinishedModuleReplay {
               || isCaptureGeometry(targets.get(0).infos().get(0)))) {
         throw new FinishedRefused("private Info is not one declared closed THUNK0 method at " + ctx);
       }
-      int primary = scope.stream().filter(m -> m.binding().equals(p.owner()))
-          .flatMap(m -> m.infos().stream()).mapToInt(MethodInfo::index).min().orElse(p.label());
+      int primary = primaryByOwner.getOrDefault(p.owner(), p.label());
       if (p.label() <= primary) throw new FinishedRefused("private Info aliases its public primary at " + ctx);
     }
     List<Op> code = method.code();
@@ -2017,7 +2038,14 @@ public final class FinishedModuleReplay {
       if (code.get(i) instanceof InvokeOp call && call.op().equals("invokespecial")
           && call.owner().equals("ghcjvm.rts.Thunk")) inits.add(i);
     }
-    if (!inits.equals(news.stream().map(i -> i + 6).toList())) {
+    // Element-wise window check without the intermediate mapped
+    // list the old stream built; sizes plus all offsets equal is
+    // exactly `List.equals` on the mapped list.
+    boolean window = inits.size() == news.size();
+    for (int k = 0; window && k < news.size(); k++) {
+      if (inits.get(k) != news.get(k) + 6) window = false;
+    }
+    if (!window) {
       throw new FinishedRefused("ordinary Thunk constructor lacks its exact allocation window at " + ctx);
     }
     // Constructor-only leaf thunks still own pending application frames.
@@ -2028,11 +2056,21 @@ public final class FinishedModuleReplay {
     if (method.infos().size() != 1 || !closedThunkInfo(method.infos().get(0))) {
       throw new FinishedRefused("ordinary Thunk allocation requires a closed THUNK0 method at " + ctx);
     }
-    long allocations = code.stream().filter(op -> op instanceof NewOp fresh
-        && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$W1"))).count();
-    if ((allocations != 1 && allocations != 2) || code.stream().anyMatch(op ->
-        op instanceof NewOp fresh && !fresh.cls().equals("ghcjvm.rts.Thunk")
-            && !fresh.cls().equals("ghcjvm.rts.Con$W1"))) {
+    // Note [Single-pass thunk census]: the old gates streamed the
+    // method code once per counted op (ten passes below). One loop
+    // tallies every counter together; every comparison is unchanged.
+    long allocations = 0;
+    boolean foreignNew = false;
+    for (Op op : code) {
+      if (op instanceof NewOp fresh) {
+        if (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$W1")) {
+          allocations++;
+        } else {
+          foreignNew = true;
+        }
+      }
+    }
+    if ((allocations != 1 && allocations != 2) || foreignNew) {
       throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum at " + ctx);
     }
     boolean reserve = code.size() >= 10 && code.get(0) instanceof LabelOp
@@ -2045,19 +2083,47 @@ public final class FinishedModuleReplay {
         && code.get(8) instanceof IReturnOp && code.get(9) instanceof LabelOp ready
         && branch.target().equals(ready.name());
     if (!reserve) throw new FinishedRefused("ordinary Thunk allocation lacks its untouched exact REF reservation at " + ctx);
-    java.util.function.Predicate<Op> frame = op -> op.equals(new InvokeOp("invokestatic",
-        "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"));
-    java.util.function.ToLongFunction<String> calls = name -> code.stream().filter(op ->
-        op instanceof InvokeOp call && call.op().equals("invokevirtual")
-            && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals(name)).count();
-    boolean straight = code.subList(10, code.size()).stream().noneMatch(op ->
-        op instanceof LabelOp || op instanceof GotoOp || op instanceof IfNeOp
-            || op instanceof IfEqOp || op instanceof IfLtOp);
-    if (calls.applyAsLong("pushR") != allocations || calls.applyAsLong("pushInfo") != allocations
-        || code.stream().filter(frame).count() != allocations || calls.applyAsLong("pushW") != 0
-        || calls.applyAsLong("popR") != 0 || calls.applyAsLong("popW") != 0
-        || calls.applyAsLong("reserve") != 1 || calls.applyAsLong("reserveCurrentSegment") != 0
-        || code.stream().filter(op -> op instanceof IReturnOp).count() != 2 || !straight) {
+    // See Note [Single-pass thunk census]. The frame equality below
+    // is the old `frame` predicate inlined into the shared pass.
+    boolean straight = true;
+    long pushR = 0;
+    long pushInfo = 0;
+    long frameRefs = 0;
+    long pushW = 0;
+    long popR = 0;
+    long popW = 0;
+    long reserveCalls = 0;
+    long reserveCurrentSegment = 0;
+    long ireturns = 0;
+    InvokeOp frameRef = new InvokeOp("invokestatic",
+        "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;");
+    for (int at = 0; at < code.size(); at++) {
+      Op op = code.get(at);
+      if (op instanceof InvokeOp call && call.op().equals("invokevirtual")
+          && call.owner().equals("ghcjvm.rts.Fiber")) {
+        switch (call.name()) {
+          case "pushR" -> pushR++;
+          case "pushInfo" -> pushInfo++;
+          case "pushW" -> pushW++;
+          case "popR" -> popR++;
+          case "popW" -> popW++;
+          case "reserve" -> reserveCalls++;
+          case "reserveCurrentSegment" -> reserveCurrentSegment++;
+          default -> { }
+        }
+      }
+      if (op.equals(frameRef)) frameRefs++;
+      if (op instanceof IReturnOp) ireturns++;
+      if (at >= 10 && (op instanceof LabelOp || op instanceof GotoOp || op instanceof IfNeOp
+          || op instanceof IfEqOp || op instanceof IfLtOp)) {
+        straight = false;
+      }
+    }
+    if (pushR != allocations || pushInfo != allocations
+        || frameRefs != allocations || pushW != 0
+        || popR != 0 || popW != 0
+        || reserveCalls != 1 || reserveCurrentSegment != 0
+        || ireturns != 2 || !straight) {
       throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum or exact allocation budget at " + ctx);
     }
     for (int i : news) {
@@ -2220,13 +2286,23 @@ public final class FinishedModuleReplay {
     if (!declared) {
       throw new FinishedRefused("captured-thunk row lacks an owned recorded private label at " + ctx);
     }
-    int primary = scope.stream().filter(m -> m.binding().equals(entry))
-        .flatMap(m -> m.infos().stream()).mapToInt(MethodInfo::index).min().orElse(target);
+    // See Note [Single-pass scope index]: one pass below replaces the
+    // per-row scope minimum scan and the target scan that used to
+    // follow it.
+    int primary = target;
+    List<FinishedMethod> targets = new ArrayList<>(2);
+    for (FinishedMethod candidate : scope) {
+      if (!candidate.binding().equals(entry)) continue;
+      for (MethodInfo candidateInfo : candidate.infos()) {
+        if (candidateInfo.index() < primary) primary = candidateInfo.index();
+      }
+      if (candidate.infos().size() == 1 && candidate.infos().get(0).index() == target) {
+        targets.add(candidate);
+      }
+    }
     if (target <= primary) {
       throw new FinishedRefused("captured-thunk row aliases its public primary at " + ctx);
     }
-    List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(entry)
-        && m.infos().size() == 1 && m.infos().get(0).index() == target).toList();
     if (targets.size() != 1) {
       throw new FinishedRefused("captured-thunk row lacks a unique declared target method at " + ctx);
     }
@@ -4322,6 +4398,13 @@ public final class FinishedModuleReplay {
     if (boolPush.size() != 1) {
       throw new FinishedRefused("bool frame push is not exactly one install at " + ctx);
     }
+    // Note [Single-pass bool census]: the loop below already walked
+    // every op for the reserve/push refusal scan; it now also tallies
+    // the `reserveFailed` returns and the entry calls, replacing the
+    // two stream passes that used to follow it. The loop's refusals
+    // still fire first, so refusal order is unchanged.
+    long failed = 0;
+    long enters = 0;
     for (Op op : code) {
       if (op instanceof InvokeOp call && call.op().equals("invokevirtual")
           && call.owner().equals("ghcjvm.rts.Fiber")) {
@@ -4333,18 +4416,19 @@ public final class FinishedModuleReplay {
             || call.name().equals("popW")) {
           throw new FinishedRefused("bool frame push carries raw push or pop effects at " + ctx);
         }
+        // The old stream compared the full op record, descriptor
+        // included; the descriptor check below keeps the tally exact.
+        if (call.name().equals("reserveFailed") && call.descriptor().equals("()I")) failed++;
+      }
+      if (op instanceof InvokeOp call && call.op().equals("invokestatic")
+          && isTriple(ENTER_NULLARY, call.owner(), call.name(), call.descriptor())) {
+        enters++;
       }
     }
-    long failed = code.stream().filter(op -> op.equals(new InvokeOp("invokevirtual",
-        "ghcjvm.rts.Fiber", "reserveFailed", "()I"))).count();
     if (failed != 1) {
       throw new FinishedRefused(
           "bool frame push lacks exactly one reserve_failed return at " + ctx);
     }
-    long enters = code.stream().filter(op -> op instanceof InvokeOp call
-        && call.op().equals("invokestatic")
-        && isTriple(ENTER_NULLARY, call.owner(), call.name(),
-            call.descriptor())).count();
     if (enters != 1) {
       throw new FinishedRefused(
           "bool frame push carries more than its entry call at " + ctx);

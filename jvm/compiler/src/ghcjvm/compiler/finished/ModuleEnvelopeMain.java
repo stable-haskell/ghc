@@ -151,6 +151,22 @@ public final class ModuleEnvelopeMain {
    */
   static final Set<String> REF_CASE_ARG_REPS = Set.of("lifted", "unlifted", "addr");
 
+  /**
+   * Admitted REF-case result shapes: the old code allocated this list of
+   * lists per entry row for one membership test. The constant set below
+   * answers the same test with no per-row allocation.
+   */
+  static final Set<List<String>> REF_CASE_RESULT_REPS =
+      Set.of(List.of(), List.of("lifted"), List.of("int"));
+
+  /**
+   * One envelope method identity for the manifest single-pass index:
+   * the owner binding, the rendered method name, and the sole info
+   * index. See Note [Provenance single pass].
+   */
+  private record EnvelopeMethodKey(
+      FinishedModuleReplay.Binding owner, String name, int infoIndex) {}
+
   /** Program-entry resource, the same entry name {@code Main} records. */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
 
@@ -475,10 +491,11 @@ public final class ModuleEnvelopeMain {
     Set<Integer> localFunctionPositions = LocalFunctionFinishedChecks.validate(
         methods, localFunctionInfos, lexicalInfos);
     if (!lexicalInfos.isEmpty()) {
-      Map<FinishedModuleReplay.Binding, Set<Integer>> allLabels = new LinkedHashMap<>();
+      Map<FinishedModuleReplay.Binding, Set<Integer>> allLabels =
+          new LinkedHashMap<>(methods.size() * 2 + 1);
       for (FinishedModuleReplay.FinishedMethod method : methods) {
         for (FinishedModuleReplay.MethodInfo info : method.infos()) {
-          allLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
+          allLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>(2))
               .add(info.index());
         }
       }
@@ -552,9 +569,10 @@ public final class ModuleEnvelopeMain {
   /** Validated local-function labels by owner for the anchored lexical seam. */
   private static Map<FinishedModuleReplay.Binding, Set<Integer>> localLabelsByOwner(
       List<LocalFunctionInfoContext> localFunctionInfos) {
-    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner =
+        new LinkedHashMap<>(localFunctionInfos.size() * 2 + 1);
     for (LocalFunctionInfoContext context : localFunctionInfos) {
-      byOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+      byOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>(4))
           .add(context.label());
     }
     return Map.copyOf(byOwner);
@@ -629,17 +647,39 @@ public final class ModuleEnvelopeMain {
   private static void checkCapturedThunkProvenance(
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<CapturedThunkInfoContext> captured) {
+    // Note [Provenance single pass]: the old per-row work ran an owner
+    // scan, a full method scan with a `b<label>` render per method, and
+    // a per-row owner-info minimum. Owner bindings, owner positions,
+    // and per-owner primary indices are each built once; rows below
+    // scan only their owner's methods with one render per row. Refusal
+    // order is unchanged (owner, then empty, then multiple, then
+    // primary alias, then geometry), so every input refuses as before.
+    Set<FinishedModuleReplay.Binding> boundOwners = new LinkedHashSet<>(methods.size() * 2 + 1);
+    Map<FinishedModuleReplay.Binding, List<FinishedModuleReplay.FinishedMethod>> methodsByOwner =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    Map<FinishedModuleReplay.Binding, Integer> primaryByOwner =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      boundOwners.add(method.binding());
+      List<FinishedModuleReplay.FinishedMethod> bucket = methodsByOwner.computeIfAbsent(
+          method.binding(), ignored -> new ArrayList<>(2));
+      bucket.add(method);
+      for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+        primaryByOwner.merge(method.binding(), info.index(), Math::min);
+      }
+    }
     for (int i = 0; i < captured.size(); i++) {
       CapturedThunkInfoContext pair = captured.get(i);
       String where = "envelope.captured_thunk_infos[" + i + "]";
-      if (methods.stream().noneMatch(m -> m.binding().equals(pair.owner()))) {
+      if (!boundOwners.contains(pair.owner())) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " owner is not a recorded method binding");
       }
-      List<FinishedModuleReplay.FinishedMethod> targets = new ArrayList<>();
-      for (FinishedModuleReplay.FinishedMethod method : methods) {
-        if (method.binding().equals(pair.owner())
-            && method.name().equals("b" + pair.label())
+      String want = "b" + pair.label();
+      List<FinishedModuleReplay.FinishedMethod> targets = new ArrayList<>(2);
+      for (FinishedModuleReplay.FinishedMethod method
+          : methodsByOwner.getOrDefault(pair.owner(), List.of())) {
+        if (method.name().equals(want)
             && method.infos().size() == 1
             && method.infos().get(0).index() == pair.label()) {
           targets.add(method);
@@ -653,9 +693,7 @@ public final class ModuleEnvelopeMain {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " resolves to more than one same-owner b<label> method");
       }
-      int primary = methods.stream().filter(m -> m.binding().equals(pair.owner()))
-          .flatMap(m -> m.infos().stream())
-          .mapToInt(FinishedModuleReplay.MethodInfo::index).min().orElse(pair.label());
+      int primary = primaryByOwner.getOrDefault(pair.owner(), pair.label());
       if (pair.label() <= primary) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " aliases its public primary info");
@@ -701,6 +739,29 @@ public final class ModuleEnvelopeMain {
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<MainGroupInfoContext> mainGroups,
       List<CapturedThunkInfoContext> capturedThunkInfos) {
+    // Note [Provenance single pass]: the old per-row work rescanned the
+    // method list for the owner check, rescanned the captured list for
+    // same-owner labels, ran a linear `labels.contains` per candidate,
+    // and recomputed every method's resume references per row. Owner
+    // bindings, per-owner captured labels, and per-position resume
+    // references are each built once per call; rows below reuse them
+    // with O(1) membership tests. Resolution order is unchanged (the
+    // candidate scan still walks envelope position order), so every
+    // refusal below fires on the same inputs as before.
+    Set<FinishedModuleReplay.Binding> boundOwners = new LinkedHashSet<>(methods.size() * 2 + 1);
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      boundOwners.add(method.binding());
+    }
+    Map<FinishedModuleReplay.Binding, Set<Integer>> capturedLabelsByOwner =
+        new LinkedHashMap<>(capturedThunkInfos.size() * 2 + 1);
+    for (CapturedThunkInfoContext pair : capturedThunkInfos) {
+      capturedLabelsByOwner.computeIfAbsent(pair.owner(), ignored -> new LinkedHashSet<>(4))
+          .add(pair.label());
+    }
+    Map<Integer, List<Integer>> refsByPosition = new LinkedHashMap<>(methods.size() * 2 + 1);
+    for (int n = 0; n < methods.size(); n++) {
+      refsByPosition.put(n, ModuleCodeWriter.ownedResumeReferences(methods.get(n)));
+    }
     Set<Integer> satPositions = new LinkedHashSet<>();
     Set<FinishedModuleReplay.Binding> seenOwners = new LinkedHashSet<>();
     for (int i = 0; i < mainGroups.size(); i++) {
@@ -710,25 +771,23 @@ public final class ModuleEnvelopeMain {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " duplicates a main-group owner");
       }
-      if (methods.stream().noneMatch(m -> m.binding().equals(row.owner()))) {
+      if (!boundOwners.contains(row.owner())) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " owner is not a recorded method binding");
       }
-      Set<Integer> capturedLabels = new LinkedHashSet<>();
-      for (CapturedThunkInfoContext pair : capturedThunkInfos) {
-        if (pair.owner().equals(row.owner())) {
-          capturedLabels.add(pair.label());
-        }
-      }
-      List<Integer> groupPositions = new ArrayList<>();
-      List<Integer> sequence = new ArrayList<>();
+      Set<Integer> capturedLabels =
+          capturedLabelsByOwner.getOrDefault(row.owner(), Set.of());
+      Set<Integer> labelSet = new LinkedHashSet<>(row.labels());
+      Set<Integer> satSet = new LinkedHashSet<>(row.satLabels());
+      List<Integer> groupPositions = new ArrayList<>(row.labels().size());
+      List<Integer> sequence = new ArrayList<>(row.labels().size());
       for (int n = 0; n < methods.size(); n++) {
         FinishedModuleReplay.FinishedMethod method = methods.get(n);
         if (!method.binding().equals(row.owner()) || method.infos().size() != 1) {
           continue;
         }
         int index = method.infos().get(0).index();
-        if (!row.labels().contains(index)) {
+        if (!labelSet.contains(index)) {
           continue;
         }
         if (!method.name().equals("b" + index)) {
@@ -753,7 +812,7 @@ public final class ModuleEnvelopeMain {
         int label = row.labels().get(k);
         FinishedModuleReplay.MethodInfo info =
             methods.get(groupPositions.get(k)).infos().get(0);
-        if (row.satLabels().contains(label)) {
+        if (satSet.contains(label)) {
           if (!isSatActionGeometry(row, info)) {
             throw new FinishedModuleReplay.FinishedRefused(
                 where + " label " + label + " is not a sat FUNCTION method");
@@ -780,28 +839,36 @@ public final class ModuleEnvelopeMain {
               where + " label " + label + " resume geometry disagrees");
         }
       }
-      List<Integer> labels = new ArrayList<>();
+      // See Note [Provenance single pass]: resume references come from
+      // the per-call cache, and both membership tests below are O(1)
+      // set lookups instead of linear list scans. The foreign-owner
+      // scan still visits methods in envelope position order and still
+      // throws on the first foreign edge, so refusal behavior is
+      // unchanged.
+      List<Integer> labels = new ArrayList<>(groupPositions.size());
       for (int n : groupPositions) {
         FinishedModuleReplay.MethodInfo info = methods.get(n).infos().get(0);
         if (info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT) {
           labels.add(info.index());
         }
       }
-      List<Integer> references = new ArrayList<>();
+      Set<Integer> resumeLabelSet = new LinkedHashSet<>(labels);
+      Set<Integer> groupSet = new LinkedHashSet<>(groupPositions);
+      List<Integer> references = new ArrayList<>(labels.size());
       for (int n : groupPositions) {
-        references.addAll(ModuleCodeWriter.ownedResumeReferences(methods.get(n)));
+        references.addAll(refsByPosition.get(n));
       }
       for (int n = 0; n < methods.size(); n++) {
-        if (!groupPositions.contains(n)
-            && ModuleCodeWriter.ownedResumeReferences(methods.get(n)).stream()
-                .anyMatch(labels::contains)) {
+        if (!groupSet.contains(n)
+            && refsByPosition.get(n).stream().anyMatch(resumeLabelSet::contains)) {
           throw new FinishedModuleReplay.FinishedRefused(
               where + " resume has a foreign frame owner");
         }
       }
+      Set<Integer> referenceSet = new LinkedHashSet<>(references);
       if (references.size() != labels.size()
-          || new LinkedHashSet<>(references).size() != references.size()
-          || !new LinkedHashSet<>(references).equals(new LinkedHashSet<>(labels))) {
+          || referenceSet.size() != references.size()
+          || !referenceSet.equals(resumeLabelSet)) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " resume frame edges are not the complete owned label set");
       }
@@ -1073,44 +1140,46 @@ public final class ModuleEnvelopeMain {
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
     List<Integer> publicMethods = new ArrayList<>();
+    // Note [Provenance single pass]: both loops below used to walk every
+    // method per private/captured row with a `b<label>` render per
+    // candidate. The index resolves each row O(1) with one render per
+    // row; refusal order is preserved (ambiguous before
+    // missing/duplicated), so every input refuses with its old message.
+    Map<EnvelopeMethodKey, Integer> firstByMethod = new LinkedHashMap<>(methods.size() * 2 + 1);
+    Set<EnvelopeMethodKey> ambiguousMethods = new LinkedHashSet<>();
+    for (int n = 0; n < methods.size(); n++) {
+      FinishedModuleReplay.FinishedMethod method = methods.get(n);
+      if (method.infos().size() != 1) continue;
+      EnvelopeMethodKey key = new EnvelopeMethodKey(method.binding(), method.name(),
+          method.infos().get(0).index());
+      if (firstByMethod.putIfAbsent(key, n) != null) {
+        ambiguousMethods.add(key);
+      }
+    }
     Set<Integer> privatePositions = new LinkedHashSet<>();
     for (PrivateInfoContext context : privateInfos) {
-      int found = -1;
-      for (int n = 0; n < methods.size(); n++) {
-        FinishedModuleReplay.FinishedMethod method = methods.get(n);
-        if (method.binding().equals(context.owner())
-            && method.name().equals("b" + context.label())
-            && method.infos().size() == 1
-            && method.infos().get(0).index() == context.infoIndex()) {
-          if (found >= 0) {
-            throw new FinishedModuleReplay.FinishedRefused(
-                "private-info local method is ambiguous in the envelope");
-          }
-          found = n;
-        }
+      EnvelopeMethodKey key = new EnvelopeMethodKey(context.owner(), "b" + context.label(),
+          context.infoIndex());
+      if (ambiguousMethods.contains(key)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info local method is ambiguous in the envelope");
       }
-      if (found < 0 || !privatePositions.add(found)) {
+      Integer found = firstByMethod.get(key);
+      if (found == null || !privatePositions.add(found)) {
         throw new FinishedModuleReplay.FinishedRefused(
             "private-info local method is missing or duplicated in the envelope");
       }
     }
     Set<Integer> capturedPositions = new LinkedHashSet<>();
     for (CapturedThunkInfoContext pair : capturedThunkInfos) {
-      int found = -1;
-      for (int n = 0; n < methods.size(); n++) {
-        FinishedModuleReplay.FinishedMethod method = methods.get(n);
-        if (method.binding().equals(pair.owner())
-            && method.name().equals("b" + pair.label())
-            && method.infos().size() == 1
-            && method.infos().get(0).index() == pair.label()) {
-          if (found >= 0) {
-            throw new FinishedModuleReplay.FinishedRefused(
-                "captured-thunk local method is ambiguous in the envelope");
-          }
-          found = n;
-        }
+      EnvelopeMethodKey key = new EnvelopeMethodKey(pair.owner(), "b" + pair.label(),
+          pair.label());
+      if (ambiguousMethods.contains(key)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "captured-thunk local method is ambiguous in the envelope");
       }
-      if (found < 0 || !capturedPositions.add(found)) {
+      Integer found = firstByMethod.get(key);
+      if (found == null || !capturedPositions.add(found)) {
         throw new FinishedModuleReplay.FinishedRefused(
             "captured-thunk local method is missing or duplicated in the envelope");
       }
@@ -1126,6 +1195,22 @@ public final class ModuleEnvelopeMain {
       FinishedModuleReplay.FinishedMethod method = methods.get(n);
       publicMethods.add(n);
       methodKeys.add(renderBinding(method.binding()));
+    }
+    // Note [Provenance single pass]: the row loop below used
+    // `methodKeys.indexOf(key)` (a linear string scan per row) and
+    // rebuilt the same-owner algebraic label set per candidate method.
+    // The key-to-rows index and the per-owner label sets are built once
+    // here; rows below reuse them with O(1) lookups. Row order,
+    // candidate order within a row, and every refusal are unchanged.
+    Map<String, List<Integer>> ownedByKey = new LinkedHashMap<>(methodKeys.size() * 2 + 1);
+    for (int n = 0; n < methodKeys.size(); n++) {
+      ownedByKey.computeIfAbsent(methodKeys.get(n), ignored -> new ArrayList<>(2)).add(n);
+    }
+    Map<FinishedModuleReplay.Binding, Set<Integer>> algebraicLabelsByOwner =
+        new LinkedHashMap<>(algebraicInfos.size() * 2 + 1);
+    for (AlgebraicInfoContext context : algebraicInfos) {
+      algebraicLabelsByOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>(4))
+          .add(context.label());
     }
     List<Boolean> seen = new ArrayList<>();
     for (int n = 0; n < methodKeys.size(); n++) {
@@ -1147,7 +1232,10 @@ public final class ModuleEnvelopeMain {
           EnvelopeJson.req(row, "kind", where), where + ".kind");
       List<Object> refs = EnvelopeJson.arr(
           EnvelopeJson.req(row, "refs", where), where + ".refs");
-      int method = methodKeys.indexOf(key);
+      // See Note [Provenance single pass]: the first matching key row
+      // is what `indexOf` returned; an empty list keeps the old -1 path.
+      List<Integer> ownedRows = ownedByKey.getOrDefault(key, List.of());
+      int method = ownedRows.isEmpty() ? -1 : ownedRows.get(0);
       if (kind.equals("refused")) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " is a refused binding; the envelope asserts full coverage");
@@ -1160,17 +1248,15 @@ public final class ModuleEnvelopeMain {
         // One manifest row belongs to the unique executable entry, not
         // to each return point sharing that full source binding. The
         // writer checks the complete owned resume graph independently.
-        List<Integer> owned = new ArrayList<>();
+        // `ownedRows` is already the ascending row list the old scan
+        // collected, so it is reused read-only below.
+        List<Integer> owned = ownedRows;
         int entry = -1;
-        for (int n = 0; n < methodKeys.size(); n++) {
-          if (!methodKeys.get(n).equals(key)) continue;
+        for (int n : ownedRows) {
           int methodPosition = publicMethods.get(n);
-          owned.add(n);
           FinishedModuleReplay.FinishedMethod candidate = methods.get(methodPosition);
-          Set<Integer> ownedAlgebraicLabels = new LinkedHashSet<>();
-          for (AlgebraicInfoContext context : algebraicInfos) {
-            if (context.owner().equals(candidate.binding())) ownedAlgebraicLabels.add(context.label());
-          }
+          Set<Integer> ownedAlgebraicLabels =
+              algebraicLabelsByOwner.getOrDefault(candidate.binding(), Set.of());
           List<FinishedModuleReplay.MethodInfo> executableInfos = candidate.infos().stream()
               .filter(info -> !ownedAlgebraicLabels.contains(info.index()))
               .filter(info -> info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT)
@@ -1252,8 +1338,7 @@ public final class ModuleEnvelopeMain {
             if (refCase && (args.size() != m.infos().get(0).incomingR()
                 || !args.stream().allMatch(REF_CASE_ARG_REPS::contains)
                 || !row.containsKey("result_reps")
-                || !List.of(List.of(), List.of("lifted"), List.of("int"))
-                    .contains(repList(row, "result_reps", where)))) {
+                || !REF_CASE_RESULT_REPS.contains(repList(row, "result_reps", where)))) {
               throw new FinishedModuleReplay.FinishedRefused(where + " REF case entry representations disagree");
             }
           }

@@ -17,7 +17,7 @@ final class LocalFunctionFinishedChecks {
   static Set<Integer> validate(List<FinishedModuleReplay.FinishedMethod> methods,
       List<LocalFunctionInfoContext> contexts, List<LexicalInfoContext> lexicalInfos) {
     if (contexts.isEmpty()) return Set.of();
-    Set<Integer> allIndices = new HashSet<>();
+    Set<Integer> allIndices = new HashSet<>(methods.size() * 2 + 1);
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       for (FinishedModuleReplay.MethodInfo info : method.infos()) {
         if (!allIndices.add(info.index())) throw refused("module Info indices are duplicated");
@@ -25,9 +25,9 @@ final class LocalFunctionFinishedChecks {
     }
 
     Map<FinishedModuleReplay.Binding, Integer> publicEntries = publicEntries(methods, contexts, lexicalInfos);
-    Set<Integer> labels = new HashSet<>();
-    Set<OwnerLocal> localIds = new HashSet<>();
-    Set<OwnerPath> paths = new HashSet<>();
+    Set<Integer> labels = new HashSet<>(contexts.size() * 2 + 1);
+    Set<OwnerLocal> localIds = new HashSet<>(contexts.size() * 2 + 1);
+    Set<OwnerPath> paths = new HashSet<>(contexts.size() * 2 + 1);
     int previousOwnerLabel = -1;
     int previousLocalLabel = -1;
     for (LocalFunctionInfoContext context : contexts) {
@@ -44,14 +44,15 @@ final class LocalFunctionFinishedChecks {
       previousOwnerLabel = ownerLabel;
       previousLocalLabel = context.label();
     }
-    Map<FinishedModuleReplay.Binding, List<LocalFunctionInfoContext>> byOwner = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, List<LocalFunctionInfoContext>> byOwner =
+        new LinkedHashMap<>(contexts.size() * 2 + 1);
     for (LocalFunctionInfoContext context : contexts) {
-      byOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>()).add(context);
+      byOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>(4)).add(context);
     }
     if (byOwner.values().stream().anyMatch(rows -> rows.size() > 256)) {
       throw refused("local Function owner exceeds 256 source rows");
     }
-    Set<Integer> positions = new HashSet<>();
+    Set<Integer> positions = new HashSet<>(contexts.size() * 2 + 1);
     for (Map.Entry<FinishedModuleReplay.Binding, List<LocalFunctionInfoContext>> entry : byOwner.entrySet()) {
       int base = publicEntries.get(entry.getKey());
       for (LexicalInfoContext lexical : lexicalInfos) {
@@ -88,21 +89,32 @@ final class LocalFunctionFinishedChecks {
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<LocalFunctionInfoContext> contexts,
       List<LexicalInfoContext> lexicalInfos) {
-    Map<FinishedModuleReplay.Binding, Set<Integer>> nonpublic = new HashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> nonpublic =
+        new HashMap<>(contexts.size() + lexicalInfos.size() * 2 + 1);
     for (LocalFunctionInfoContext context : contexts) {
-      nonpublic.computeIfAbsent(context.owner(), ignored -> new HashSet<>()).add(context.label());
+      nonpublic.computeIfAbsent(context.owner(), ignored -> new HashSet<>(4)).add(context.label());
     }
     for (LexicalInfoContext context : lexicalInfos) {
-      nonpublic.computeIfAbsent(context.owner(), ignored -> new HashSet<>()).add(context.label());
+      nonpublic.computeIfAbsent(context.owner(), ignored -> new HashSet<>(4)).add(context.label());
     }
-    Map<FinishedModuleReplay.Binding, Integer> entries = new HashMap<>();
+    // Note [Single-pass method index]: the old per-owner scan filtered
+    // the whole method list for every owner. One owner-to-infos index
+    // below serves all owners in the same candidate order; the
+    // one-candidate gate is unchanged.
+    Map<FinishedModuleReplay.Binding, List<FinishedModuleReplay.MethodInfo>> infosByOwner =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      infosByOwner.computeIfAbsent(method.binding(), ignored -> new ArrayList<>(2))
+          .addAll(method.infos());
+    }
+    Map<FinishedModuleReplay.Binding, Integer> entries =
+        new HashMap<>(nonpublic.size() * 2 + 1);
     for (FinishedModuleReplay.Binding owner : nonpublic.keySet()) {
       // The owning public binding is unique, but its profile is the actual
       // source carrier: cgrun008-style lexical owners are a public THUNK0
       // entry, not a FUNCTION. Local rows themselves stay FUNCTION.
-      List<FinishedModuleReplay.MethodInfo> candidates = methods.stream()
-          .filter(method -> method.binding().equals(owner))
-          .flatMap(method -> method.infos().stream())
+      List<FinishedModuleReplay.MethodInfo> candidates = infosByOwner
+          .getOrDefault(owner, List.of()).stream()
           .filter(info -> !nonpublic.get(owner).contains(info.index()))
           .filter(info -> info.kind() == FinishedModuleReplay.InfoKind.FUNCTION
               || (info.kind() == FinishedModuleReplay.InfoKind.THUNK && info.formalArity() == 0))

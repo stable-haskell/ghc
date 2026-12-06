@@ -27,6 +27,13 @@ public record CapturedThunkInfoContext(
     }
   }
 
+  /**
+   * Exact key set for the captured-thunk row parser. The old code
+   * allocated this list per row for a read-only membership test; the
+   * constant below answers the same test with no per-row allocation.
+   */
+  private static final List<String> ROW_REQUIRED = List.of("owner", "label");
+
   /** Strict parser for the optional nonempty envelope array. */
   public static List<CapturedThunkInfoContext> parse(Object value) {
     List<Object> rows =
@@ -36,11 +43,11 @@ public record CapturedThunkInfoContext(
           "envelope.captured_thunk_infos must be omitted when empty");
     }
     List<CapturedThunkInfoContext> contexts = new ArrayList<>(rows.size());
-    Set<OwnerLabel> seen = new LinkedHashSet<>();
+    Set<OwnerLabel> seen = new LinkedHashSet<>(rows.size() * 2 + 1);
     for (int i = 0; i < rows.size(); i++) {
       String where = "envelope.captured_thunk_infos[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
-      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("owner", "label"), where);
+      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, ROW_REQUIRED, where);
       FinishedModuleReplay.Binding owner =
           LexicalInfoContext.parseBindingIdentity(row.get("owner"), where + ".owner");
       int label = ModuleEnvelopeMain.EnvelopeJson.num(row.get("label"), where + ".label");

@@ -5,6 +5,7 @@ package ghcjvm.compiler.finished;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -124,28 +125,42 @@ public record LexicalInfoContext(
     }
   }
 
+  /**
+   * Exact key sets for the lexical row parser. The old code allocated
+   * these lists (plus one copied-and-extended allowed list) per row for
+   * a read-only membership test; the constants below answer the same
+   * test with no per-row allocation.
+   */
+  private static final List<String> THUNK_REQUIRED =
+      List.of("owner", "label", "info_index", "path", "role", "local",
+          "source_arity", "captures");
+  private static final List<String> THUNK_ALLOWED =
+      List.of("owner", "label", "info_index", "path", "role", "function_id",
+          "local", "source_arity", "captures");
+  private static final List<String> RESUME_REQUIRED =
+      List.of("owner", "label", "info_index", "path", "role", "entry_label",
+          "incoming", "saved");
+  private static final List<String> RESUME_ALLOWED =
+      List.of("owner", "label", "info_index", "path", "role", "function_id",
+          "entry_label", "incoming", "saved");
+
   /** Parse nonempty role-tagged lexical_infos using the native codec's exact key sets. */
   public static List<LexicalInfoContext> parse(Object value) {
     List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(value, "lexical_infos");
     if (rows.isEmpty()) throw refused("lexical_infos must be nonempty when selected");
     List<LexicalInfoContext> contexts = new ArrayList<>(rows.size());
-    Set<Integer> labels = new HashSet<>();
-    Set<SourcePath> sourcePaths = new HashSet<>();
-    Set<OwnerLocal> localBinders = new HashSet<>();
+    Set<Integer> labels = new HashSet<>(rows.size() * 2 + 1);
+    Set<SourcePath> sourcePaths = new HashSet<>(rows.size() * 2 + 1);
+    Set<OwnerLocal> localBinders = new HashSet<>(rows.size() * 2 + 1);
     for (int i = 0; i < rows.size(); i++) {
       String where = "lexical_infos[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
       String roleName = ModuleEnvelopeMain.EnvelopeJson.str(
           ModuleEnvelopeMain.EnvelopeJson.req(row, "role", where), where + ".role");
       Role role;
-      List<String> allowed = new ArrayList<>(List.of("owner", "label", "info_index", "path",
-          "role", "function_id"));
       switch (roleName) {
         case "thunk" -> {
-          exactKeys(row,
-              List.of("owner", "label", "info_index", "path", "role", "local",
-                  "source_arity", "captures"), where, allowedWith(allowed,
-                  "local", "source_arity", "captures"));
+          exactKeys(row, THUNK_REQUIRED, where, THUNK_ALLOWED);
           PrivateInfoContext.LocalKey local = localKey(row.get("local"), where + ".local");
           int sourceArity = ModuleEnvelopeMain.EnvelopeJson.num(row.get("source_arity"),
               where + ".source_arity");
@@ -153,10 +168,7 @@ public record LexicalInfoContext(
           role = new Thunk(local, sourceArity, captures);
         }
         case "resume" -> {
-          exactKeys(row,
-              List.of("owner", "label", "info_index", "path", "role", "entry_label",
-                  "incoming", "saved"), where, allowedWith(allowed,
-                  "entry_label", "incoming", "saved"));
+          exactKeys(row, RESUME_REQUIRED, where, RESUME_ALLOWED);
           int entryLabel = ModuleEnvelopeMain.EnvelopeJson.num(row.get("entry_label"),
               where + ".entry_label");
           List<Rep> incoming = reps(row.get("incoming"), where + ".incoming");
@@ -185,12 +197,6 @@ public record LexicalInfoContext(
       contexts.add(context);
     }
     return List.copyOf(contexts);
-  }
-
-  private static List<String> allowedWith(List<String> allowed, String... extra) {
-    List<String> out = new ArrayList<>(allowed);
-    out.addAll(List.of(extra));
-    return List.copyOf(out);
   }
 
   static String anchorKey(PrivateInfoContext.LocalKey functionId) {
@@ -236,17 +242,27 @@ public record LexicalInfoContext(
         throw refused("lexical info owner is absent from public entry inventory");
       }
     }
+    // Note [Single-pass method index]: the old preorder sort rendered
+    // `anchorKey` per comparison (one string concat per compare, O(n log
+    // n) renders). Each anchor is rendered once below and the sort
+    // compares the rendered keys, producing the identical order.
+    Map<LexicalInfoContext, String> anchorByContext =
+        new IdentityHashMap<>(contexts.size() * 2 + 1);
+    for (LexicalInfoContext context : contexts) {
+      anchorByContext.put(context, anchorKey(context.functionId()));
+    }
     List<LexicalInfoContext> expectedOrder = contexts.stream()
         .sorted(Comparator.comparingInt((LexicalInfoContext c) -> ownerOrder.get(c.owner()))
-            .thenComparing(c -> anchorKey(c.functionId()))
+            .thenComparing(c -> anchorByContext.get(c))
             .thenComparing(LexicalInfoContext::path, LexicalInfoContext::comparePaths))
         .toList();
     if (!contexts.equals(expectedOrder)) {
       throw refused("lexical infos are not in public-owner source preorder");
     }
-    Map<FinishedModuleReplay.Binding, List<LexicalInfoContext>> byOwner = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, List<LexicalInfoContext>> byOwner =
+        new LinkedHashMap<>(contexts.size() * 2 + 1);
     for (LexicalInfoContext context : contexts) {
-      byOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>()).add(context);
+      byOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>(4)).add(context);
     }
     List<Map.Entry<FinishedModuleReplay.Binding, Integer>> orderedOwners = ownerOrder.entrySet()
         .stream().sorted(Map.Entry.comparingByValue()).toList();
@@ -254,6 +270,14 @@ public record LexicalInfoContext(
       var ownerEntry = orderedOwners.get(ownerAt);
       List<LexicalInfoContext> ownerRows = byOwner.getOrDefault(ownerEntry.getKey(), List.of());
       if (ownerRows.isEmpty()) continue;
+      // Note [Single-pass method index]: the resume parent search below
+      // used to rescan every owner row (including resumes) per resume.
+      // Thunks are filtered once per owner; each resume then scans only
+      // the owner's thunks with the same match predicate as before.
+      List<LexicalInfoContext> ownerThunks = new ArrayList<>(ownerRows.size());
+      for (LexicalInfoContext candidate : ownerRows) {
+        if (candidate.role() instanceof Thunk) ownerThunks.add(candidate);
+      }
       int expectedLabel = ownerEntry.getValue() + 1;
       Set<Integer> reservedLocals =
           localFunctionLabelsByOwner.getOrDefault(ownerEntry.getKey(), Set.of());
@@ -265,9 +289,8 @@ public record LexicalInfoContext(
         if (context.role() instanceof Resume resume) {
           int parentLabel = ownerEntry.getValue();
           int parentPathLength = -1;
-          for (LexicalInfoContext candidate : ownerRows) {
-            if (candidate.role() instanceof Thunk
-                && Objects.equals(candidate.functionId(), context.functionId())
+          for (LexicalInfoContext candidate : ownerThunks) {
+            if (Objects.equals(candidate.functionId(), context.functionId())
                 && isInThunkRhs(candidate.path(), context.path())
                 && candidate.path().size() > parentPathLength) {
               parentPathLength = candidate.path().size();
@@ -317,25 +340,37 @@ public record LexicalInfoContext(
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<LocalFunctionInfoContext> localFunctions) {
     Objects.requireNonNull(localFunctions, "lexicalInfo.localFunctions");
-    Map<FinishedModuleReplay.Binding, Set<Integer>> privateByOwner = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> privateByOwner =
+        new LinkedHashMap<>(contexts.size() + localFunctions.size() * 2 + 1);
     for (LexicalInfoContext context : contexts) {
-      privateByOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>())
+      privateByOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>(8))
           .add(context.label());
     }
     for (LocalFunctionInfoContext local : localFunctions) {
       Objects.requireNonNull(local, "lexicalInfo.localFunction");
-      privateByOwner.computeIfAbsent(local.owner(), ignored -> new HashSet<>())
+      privateByOwner.computeIfAbsent(local.owner(), ignored -> new HashSet<>(8))
           .add(local.label());
     }
     methodPositions(contexts, methods);
     // A Java record is not proof that its private role matches a physical method.
     // Validate owner, FUNCTION kind, arity, capture banks and placement before hiding it.
     LocalFunctionFinishedChecks.validate(methods, localFunctions, contexts);
+    // Note [Single-pass method index]: the old per-owner scan walked
+    // every method for every owner. One owner-to-methods index below
+    // serves all owners; candidate order within an owner is unchanged,
+    // so the entry discovery refuses exactly as before.
+    Map<FinishedModuleReplay.Binding, List<FinishedModuleReplay.FinishedMethod>> methodsByOwner =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      methodsByOwner.computeIfAbsent(method.binding(), ignored -> new ArrayList<>(2))
+          .add(method);
+    }
     Map<FinishedModuleReplay.Binding, Integer> publicEntries = new LinkedHashMap<>();
     for (FinishedModuleReplay.Binding owner : privateByOwner.keySet()) {
       Integer entry = null;
-      for (FinishedModuleReplay.FinishedMethod method : methods) {
-        if (!method.binding().equals(owner) || method.infos().size() != 1) continue;
+      for (FinishedModuleReplay.FinishedMethod method
+          : methodsByOwner.getOrDefault(owner, List.of())) {
+        if (method.infos().size() != 1) continue;
         FinishedModuleReplay.MethodInfo info = method.infos().get(0);
         if (privateByOwner.get(owner).contains(info.index())) continue;
         if (info.kind() != FinishedModuleReplay.InfoKind.FUNCTION
@@ -351,28 +386,50 @@ public record LexicalInfoContext(
     return Map.copyOf(publicEntries);
   }
 
+  /**
+   * One lexical method identity for the single-pass index below: the
+   * owner binding, the {@code b<label>} method name, and the sole info
+   * index. Only single-info methods are indexed, matching the scan this
+   * replaces (which skipped multi-info methods outright).
+   */
+  private record LexicalMethodKey(
+      FinishedModuleReplay.Binding owner, String name, int infoIndex) {}
+
   /** Resolve every lexical row to exactly one method position in envelope order. */
   public static Set<Integer> methodPositions(
       List<LexicalInfoContext> contexts,
       List<FinishedModuleReplay.FinishedMethod> methods) {
-    Set<Integer> positions = new HashSet<>();
-    Set<Integer> lexicalLabels = new HashSet<>();
+    // Note [Single-pass method index]: the old per-context scan walked
+    // every method with a `b<label>` render per candidate. One pass
+    // below indexes single-info methods by (owner, name, index); rows
+    // then resolve O(1) with one render per row. Refusal order is
+    // preserved (duplicate label, then ambiguous, then missing or
+    // duplicated position), so every input refuses as before.
+    Map<LexicalMethodKey, Integer> firstByMethod =
+        new LinkedHashMap<>(methods.size() * 2 + 1);
+    Set<LexicalMethodKey> ambiguousMethods = new HashSet<>();
+    for (int i = 0; i < methods.size(); i++) {
+      FinishedModuleReplay.FinishedMethod method = methods.get(i);
+      if (method.infos().size() != 1) continue;
+      LexicalMethodKey key = new LexicalMethodKey(method.binding(), method.name(),
+          method.infos().get(0).index());
+      if (firstByMethod.putIfAbsent(key, i) != null) {
+        ambiguousMethods.add(key);
+      }
+    }
+    Set<Integer> positions = new HashSet<>(contexts.size() * 2 + 1);
+    Set<Integer> lexicalLabels = new HashSet<>(contexts.size() * 2 + 1);
     for (LexicalInfoContext context : contexts) {
       if (!lexicalLabels.add(context.label())) {
         throw refused("lexical method labels are duplicated");
       }
-      int found = -1;
-      for (int i = 0; i < methods.size(); i++) {
-        FinishedModuleReplay.FinishedMethod method = methods.get(i);
-        if (method.binding().equals(context.owner())
-            && method.name().equals("b" + context.label())
-            && method.infos().size() == 1
-            && method.infos().get(0).index() == context.infoIndex()) {
-          if (found >= 0) throw refused("lexical method placement is ambiguous");
-          found = i;
-        }
+      LexicalMethodKey key = new LexicalMethodKey(context.owner(), "b" + context.label(),
+          context.infoIndex());
+      if (ambiguousMethods.contains(key)) {
+        throw refused("lexical method placement is ambiguous");
       }
-      if (found < 0 || !positions.add(found)) {
+      Integer found = firstByMethod.get(key);
+      if (found == null || !positions.add(found)) {
         throw refused("lexical method placement is missing or duplicated");
       }
     }

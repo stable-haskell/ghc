@@ -5,6 +5,7 @@ package ghcjvm.compiler.finished;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -95,13 +96,34 @@ public record LocalFunctionInfoContext(
     sourceCaptures = List.copyOf(sourceCaptures);
     captureMap = List.copyOf(captureMap);
     physicalCaptures = List.copyOf(physicalCaptures);
+    // Note [Single-pass capture census]: the gates below used to stream
+    // `physicalCaptures` once per question (duplicate ids, unlifted
+    // scan, word count, ref count, id list, id set: six passes). One
+    // loop here answers all six together; every comparison below is
+    // unchanged.
+    Set<PrivateInfoContext.LocalKey> physicalIds =
+        new LinkedHashSet<>(physicalCaptures.size() * 2 + 1);
+    List<PrivateInfoContext.LocalKey> physicalIdOrder =
+        new ArrayList<>(physicalCaptures.size());
+    int captureWords = 0;
+    int captureRefs = 0;
+    boolean hasUnlifted = false;
+    boolean dupPhysical = false;
+    for (PhysicalCapture capture : physicalCaptures) {
+      if (!physicalIds.add(capture.id())) dupPhysical = true;
+      physicalIdOrder.add(capture.id());
+      if (capture.rep().equals("int")) captureWords++;
+      else if (capture.rep().equals("lifted") || capture.rep().equals("unlifted")) {
+        captureRefs++;
+        if (capture.rep().equals("unlifted")) hasUnlifted = true;
+      }
+    }
     if (label < 0 || infoIndex < 0 || label != infoIndex || path.isEmpty()
         || formalArity < 1 || formalArity > 64
         || incomingW < 0 || incomingR < 0
         || incomingW > 64 || incomingR > 64
         || new HashSet<>(sourceCaptures).size() != sourceCaptures.size()
-        || new HashSet<>(physicalCaptures.stream().map(PhysicalCapture::id).toList()).size()
-            != physicalCaptures.size()) {
+        || dupPhysical) {
       throw refused("local Function Info has invalid label, path, or bank geometry");
     }
     // Compact-constructor parameters are locals until the implicit
@@ -121,21 +143,18 @@ public record LocalFunctionInfoContext(
     } else if (formalArity != formalReps.size()
         || formalReps.stream().anyMatch(rep -> !rep.equals("lifted"))
         || !resultReps.equals(List.of("lifted"))
-        || physicalCaptures.stream().anyMatch(c -> c.rep().equals("unlifted"))) {
+        || hasUnlifted) {
       throw refused("local Function Info has invalid lifted formal/result");
     }
-    int expectedW = (int) physicalCaptures.stream().filter(c -> c.rep().equals("int")).count();
-    int expectedR = (parkedPrivate ? 0 : formalArity)
-        + (int) physicalCaptures.stream()
-            .filter(c -> c.rep().equals("lifted") || c.rep().equals("unlifted")).count();
+    // See Note [Single-pass capture census].
+    int expectedW = captureWords;
+    int expectedR = (parkedPrivate ? 0 : formalArity) + captureRefs;
     if (incomingW != expectedW || incomingR != expectedR) {
       throw refused("local Function Info incoming banks disagree with formals and physical captures");
     }
     if (sourceCaptures.size() != captureMap.size()) {
       throw refused("local Function source captures and capture map have different lengths");
     }
-    Set<PrivateInfoContext.LocalKey> physicalIds = new HashSet<>(
-        physicalCaptures.stream().map(PhysicalCapture::id).toList());
     for (int i = 0; i < sourceCaptures.size(); i++) {
       CaptureMap row = captureMap.get(i);
       if (!sourceCaptures.get(i).equals(row.source())
@@ -143,34 +162,54 @@ public record LocalFunctionInfoContext(
         throw refused("local Function capture map is not source-ordered or refers to absent physical slots");
       }
     }
-    List<PrivateInfoContext.LocalKey> firstUseOrder = new ArrayList<>();
-    Set<PrivateInfoContext.LocalKey> seenPhysical = new HashSet<>();
+    List<PrivateInfoContext.LocalKey> firstUseOrder = new ArrayList<>(physicalCaptures.size());
+    Set<PrivateInfoContext.LocalKey> seenPhysical =
+        new LinkedHashSet<>(physicalCaptures.size() * 2 + 1);
     for (CaptureMap mapping : captureMap) {
       for (PrivateInfoContext.LocalKey physical : mapping.physical()) {
         if (seenPhysical.add(physical)) firstUseOrder.add(physical);
       }
     }
-    if (!firstUseOrder.equals(physicalCaptures.stream().map(PhysicalCapture::id).toList())) {
+    // See Note [Single-pass capture census]: `physicalIdOrder` is the
+    // same source-ordered id list the old stream rebuilt here.
+    if (!firstUseOrder.equals(physicalIdOrder)) {
       throw refused("local Function physical captures are not the stable first-use projection of capture_map");
     }
   }
+
+  /**
+   * Exact key sets for the local-function row parser. The old code
+   * allocated these lists per row for a read-only membership test; the
+   * constants below answer the same test with no per-row allocation.
+   */
+  private static final List<String> ROW_REQUIRED =
+      List.of("owner", "id", "path", "label", "info_index", "formal_arity",
+          "formal_reps", "result_reps", "source_captures", "capture_map",
+          "physical_captures", "incoming_w", "incoming_r");
+  private static final List<String> CLOSURE_BODY_KEYS = List.of("kind", "id");
+  private static final List<String> CASE_ALTERNATIVE_KEYS = List.of("kind", "index");
+  private static final List<String> KIND_ONLY_KEYS = List.of("kind");
+  private static final List<String> CAPTURE_MAP_KEYS = List.of("source", "physical");
+  private static final List<String> PHYSICAL_KEYS = List.of("id", "rep");
+  private static final List<String> LOCAL_KEY_REQUIRED =
+      List.of("entity", "name", "ns", "ord");
+  private static final List<String> LOCAL_KEY_ALLOWED =
+      List.of("entity", "name", "ns", "ord", "parent");
 
   /** Strict parser for the optional nonempty envelope array. */
   public static List<LocalFunctionInfoContext> parse(Object value) {
     List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(value, "local_function_infos");
     if (rows.isEmpty()) throw refused("local_function_infos must be omitted when empty");
     List<LocalFunctionInfoContext> contexts = new ArrayList<>(rows.size());
-    Set<Integer> labels = new HashSet<>();
-    Set<OwnerLocal> localIds = new HashSet<>();
-    Set<OwnerPath> sourcePaths = new HashSet<>();
-    Map<FinishedModuleReplay.Binding, Integer> lastLabel = new LinkedHashMap<>();
-    Map<FinishedModuleReplay.Binding, Integer> ownerCounts = new LinkedHashMap<>();
+    Set<Integer> labels = new HashSet<>(rows.size() * 2 + 1);
+    Set<OwnerLocal> localIds = new HashSet<>(rows.size() * 2 + 1);
+    Set<OwnerPath> sourcePaths = new HashSet<>(rows.size() * 2 + 1);
+    Map<FinishedModuleReplay.Binding, Integer> lastLabel = new LinkedHashMap<>(rows.size() * 2 + 1);
+    Map<FinishedModuleReplay.Binding, Integer> ownerCounts = new LinkedHashMap<>(rows.size() * 2 + 1);
     for (int i = 0; i < rows.size(); i++) {
       String where = "local_function_infos[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
-      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("owner", "id", "path", "label",
-          "info_index", "formal_arity", "formal_reps", "result_reps", "source_captures",
-          "capture_map", "physical_captures", "incoming_w", "incoming_r"), where);
+      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, ROW_REQUIRED, where);
       FinishedModuleReplay.Binding owner = binding(row.get("owner"), where + ".owner");
       PrivateInfoContext.LocalKey id = localKey(row.get("id"), where + ".id");
       List<PathStep> path = path(row.get("path"), where + ".path");
@@ -212,14 +251,14 @@ public record LocalFunctionInfoContext(
       String kind = ModuleEnvelopeMain.EnvelopeJson.str(
           ModuleEnvelopeMain.EnvelopeJson.req(row, "kind", at), at + ".kind");
       if (kind.equals("closure_body")) {
-        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("kind", "id"), at);
+        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, CLOSURE_BODY_KEYS, at);
         out.add(new PathStep(kind, localKey(row.get("id"), at + ".id"), null));
       } else if (kind.equals("case_alternative")) {
-        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("kind", "index"), at);
+        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, CASE_ALTERNATIVE_KEYS, at);
         out.add(new PathStep(kind, null,
             ModuleEnvelopeMain.EnvelopeJson.num(row.get("index"), at + ".index")));
       } else {
-        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("kind"), at);
+        ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, KIND_ONLY_KEYS, at);
         out.add(new PathStep(kind, null, null));
       }
     }
@@ -232,7 +271,7 @@ public record LocalFunctionInfoContext(
     for (int i = 0; i < raw.size(); i++) {
       String at = where + "[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(raw.get(i), at);
-      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("source", "physical"), at);
+      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, CAPTURE_MAP_KEYS, at);
       out.add(new CaptureMap(localKey(row.get("source"), at + ".source"),
           localIds(row.get("physical"), at + ".physical")));
     }
@@ -245,7 +284,7 @@ public record LocalFunctionInfoContext(
     for (int i = 0; i < raw.size(); i++) {
       String at = where + "[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(raw.get(i), at);
-      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("id", "rep"), at);
+      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, PHYSICAL_KEYS, at);
       out.add(new PhysicalCapture(localKey(row.get("id"), at + ".id"),
           ModuleEnvelopeMain.EnvelopeJson.str(row.get("rep"), at + ".rep")));
     }
@@ -266,8 +305,8 @@ public record LocalFunctionInfoContext(
 
   private static PrivateInfoContext.LocalKey localKey(Object value, String where) {
     Map<String, Object> raw = ModuleEnvelopeMain.EnvelopeJson.obj(value, where);
-    ModuleEnvelopeMain.EnvelopeJson.exactKeys(raw, List.of("entity", "name", "ns", "ord"), where,
-        List.of("entity", "name", "ns", "ord", "parent"));
+    ModuleEnvelopeMain.EnvelopeJson.exactKeys(raw, LOCAL_KEY_REQUIRED, where,
+        LOCAL_KEY_ALLOWED);
     return new PrivateInfoContext.LocalKey(
         ModuleEnvelopeMain.EnvelopeJson.str(raw.get("entity"), where + ".entity"),
         ModuleEnvelopeMain.EnvelopeJson.str(raw.get("ns"), where + ".ns"),

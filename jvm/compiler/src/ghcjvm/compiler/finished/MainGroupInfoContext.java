@@ -66,6 +66,15 @@ public record MainGroupInfoContext(
     }
   }
 
+  /**
+   * Exact key sets for the main-group row parser. The old code
+   * allocated these lists per row for a read-only membership test;
+   * the constants below answer the same test with no per-row
+   * allocation.
+   */
+  private static final List<String> ROW_REQUIRED = List.of("owner", "labels");
+  private static final List<String> ROW_ALLOWED = List.of("owner", "labels", "sat_labels");
+
   /** Strict parser for the optional nonempty envelope array. */
   public static List<MainGroupInfoContext> parse(Object value) {
     List<Object> rows =
@@ -75,12 +84,11 @@ public record MainGroupInfoContext(
           "envelope.main_group_infos must be omitted when empty");
     }
     List<MainGroupInfoContext> contexts = new ArrayList<>(rows.size());
-    Set<FinishedModuleReplay.Binding> seenOwners = new LinkedHashSet<>();
+    Set<FinishedModuleReplay.Binding> seenOwners = new LinkedHashSet<>(rows.size() * 2 + 1);
     for (int i = 0; i < rows.size(); i++) {
       String where = "envelope.main_group_infos[" + i + "]";
       Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
-      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, List.of("owner", "labels"), where,
-          List.of("owner", "labels", "sat_labels"));
+      ModuleEnvelopeMain.EnvelopeJson.exactKeys(row, ROW_REQUIRED, where, ROW_ALLOWED);
       FinishedModuleReplay.Binding owner =
           LexicalInfoContext.parseBindingIdentity(row.get("owner"), where + ".owner");
       if (!seenOwners.add(owner)) {
@@ -90,7 +98,7 @@ public record MainGroupInfoContext(
       List<Object> rawLabels =
           ModuleEnvelopeMain.EnvelopeJson.arr(row.get("labels"), where + ".labels");
       List<Integer> labels = new ArrayList<>(rawLabels.size());
-      Set<Integer> seen = new LinkedHashSet<>();
+      Set<Integer> seen = new LinkedHashSet<>(rawLabels.size() * 2 + 1);
       for (int n = 0; n < rawLabels.size(); n++) {
         int label =
             ModuleEnvelopeMain.EnvelopeJson.num(rawLabels.get(n), where + ".labels[" + n + "]");
@@ -115,7 +123,7 @@ public record MainGroupInfoContext(
               where + ".sat_labels must be omitted when empty");
         }
         List<Integer> sats = new ArrayList<>(rawSat.size());
-        Set<Integer> seenSat = new LinkedHashSet<>();
+        Set<Integer> seenSat = new LinkedHashSet<>(rawSat.size() * 2 + 1);
         for (int n = 0; n < rawSat.size(); n++) {
           int sat = ModuleEnvelopeMain.EnvelopeJson.num(
               rawSat.get(n), where + ".sat_labels[" + n + "]");
@@ -129,13 +137,20 @@ public record MainGroupInfoContext(
           }
           sats.add(sat);
         }
+        // Note [Single-pass membership]: the old code ran a linear
+        // `labels.contains` per sat label plus a linear scan for the
+        // entry label. One set below answers both with the same
+        // outcomes.
+        Set<Integer> labelSet = new LinkedHashSet<>(labels);
         for (int n = 0; n < sats.size(); n++) {
-          if (!labels.contains(sats.get(n))) {
+          if (!labelSet.contains(sats.get(n))) {
             throw new FinishedModuleReplay.FinishedRefused(
                 where + ".sat_labels[" + n + "] is not a group label");
           }
         }
-        if (sats.contains(labels.get(0))) {
+        // `seenSat` holds exactly the sat labels, so this is the old
+        // `sats.contains(labels.get(0))` test with no linear scan.
+        if (seenSat.contains(labels.get(0))) {
           throw new FinishedModuleReplay.FinishedRefused(
               where + ".sat_labels names the entry label");
         }
