@@ -68,10 +68,29 @@
 -- strict window; no GHC\/java\/build launch happened here. Pinned
 -- GHC 9.14, base\/directory\/filepath plus the committed sibling
 -- modules (imported read-only, never edited).
+--
+-- Unified backend handoff (Phase B2): the five unified-driver
+-- backend spellings (@-fjvm@, @-fllvm@, @-fasm@, @-fclr@,
+-- @-fwasmgc@) ride verbatim into the forwarded compiler flags and
+-- resolve through the shared 'UnifiedBackend.selectBackend'
+-- registry once parsing succeeds -- the same registry
+-- 'UnifiedCli.compilerJobOf' resolves, so both spell the same
+-- conflict. One spelling selects its leg and the run proceeds; two
+-- distinct spellings refuse fail-closed with the canonical
+-- diagnostic before any install discovery or compilation. Every
+-- other @-f@ flag stays an ordinary compiler flag.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
 module Main where
 
 import Data.List (isPrefixOf, isSuffixOf)
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
+import UnifiedBackend
+  ( allBackends
+  , backendTargetOf
+  , btFlag
+  , describeBackendTarget
+  , selectBackend
+  )
 import InstalledResources
   ( DiscoveredResources (..)
   , InstalledLayout (..)
@@ -240,7 +259,8 @@ usage prog =
     ++ "  compilation (CURRENT INTERMEDIATE, UNRUN); absent, the bound native\n"
     ++ "  gate validates them instead (validated or refused, never silent).\n"
     ++ "  (A candidate automatic profile exists UNWIRED in the library and is\n"
-    ++ "  NOT active: no constants are claimed as installed-profile facts.)"
+    ++ "  NOT active: no constants are claimed as installed-profile facts.)\n"
+    ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
 -- @-c@\/@--make@), bare @-O@\/@-O0@\/@-O1@\/@-O2@, with the last exact
@@ -426,6 +446,12 @@ parseArgs argv = go argv emptyOpts
           case dpprColsPayload arg of
             Just _ -> go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
             Nothing -> Left ("unsupported -dppr-cols spelling " ++ show arg ++ "; need -dppr-cols=<decimal> or -dppr-cols<decimal>")
+      -- Unified backend spellings ride verbatim into 'coGhcArgs'
+      -- with the other forwarded compiler flags; the shared
+      -- 'selectBackend' registry resolves (or refuses) the selection
+      -- once parsing succeeds (see 'main').
+      -- See Note [Unified backend handoff] in 'UnifiedCli'.
+      | isBackendFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | isTestsuiteSource arg = addSource arg rest opts
       | otherwise = Left ("unsupported source/input " ++ show arg ++ "; need a .hs file or module name")
@@ -553,6 +579,34 @@ testsuiteForwardFlags =
   , "-cpp"
   , "-W", "-Wall", "-Werror"
   ]
+
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- | Whether the token is a unified-driver backend spelling. The five
+-- exact spellings ('-fjvm', '-fllvm', '-fasm', '-fclr', '-fwasmgc')
+-- resolve through the shared registry ('backendTargetOf'); every
+-- other @-f@ flag (notably @-fno-code@) stays an ordinary compiler
+-- flag and answers 'False'. Total: no shape throws.
+isBackendFlag :: String -> Bool
+isBackendFlag arg = case backendTargetOf arg of
+  Just _target -> True
+  Nothing -> False
+
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- | Usage segment naming the five backend spellings from the shared
+-- registry, so @--help@ and every refusal surface the same legs the
+-- strict layer resolves. Leg lowering arrives with the backend
+-- pipeline; this entry forwards the spelling to the real frontend
+-- with the other compiler flags.
+backendUsageSegment :: String
+backendUsageSegment =
+  "  Backend selection (unified single binary):"
+    ++ backendSpellings
+    ++ " One spelling selects its leg; two distinct spellings refuse.\n"
+    ++ "  Leg lowering arrives with the backend pipeline; the spelling\n"
+    ++ "  forwards to the real frontend with the other compiler flags."
+  where
+    backendSpellings =
+      " " ++ unwords (map (btFlag . describeBackendTarget) allBackends)
 
 -- | Whether the token is a GHC @-X@ language toggle the pinned
 -- frontend validates. Mirrors the adapter's @_is_language_toggle@:
@@ -1104,4 +1158,17 @@ main = do
           hPutStrLn stderr why
           hPutStrLn stderr (usage prog)
           exitWith (ExitFailure 2)
-        Right opts -> runJar opts >>= exitWith
+        -- Unified backend handoff (Phase B2): the forwarded compiler
+        -- words resolve through the shared 'selectBackend' registry --
+        -- the same registry 'UnifiedCli.compilerJobOf' resolves, so
+        -- both spell the same conflict. One spelling selects its leg
+        -- and the run proceeds; two distinct spellings refuse
+        -- fail-closed with the canonical diagnostic before any
+        -- install discovery or compilation.
+        -- See Note [Unified backend handoff] in 'UnifiedCli'.
+        Right opts -> case selectBackend (coGhcArgs opts) of
+          Left conflict -> do
+            hPutStrLn stderr conflict
+            hPutStrLn stderr (usage prog)
+            exitWith (ExitFailure 2)
+          Right _backend -> runJar opts >>= exitWith

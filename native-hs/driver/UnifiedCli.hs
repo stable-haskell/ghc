@@ -18,6 +18,9 @@ module UnifiedCli
   , hasDaemonToken
   , classifyUnifiedEither
   , compilerJobOf
+  , UnifiedDriverAction (..)
+  , routeUnifiedDriver
+  , driverRefusal
   ) where
 
 import GHC.Driver.Daemon
@@ -151,3 +154,77 @@ compilerJobOf :: [String] -> Either String CompilerJob
 compilerJobOf args = case selectBackend args of
   Left conflict -> Left conflict
   Right backend -> Right (CompilerJob backend args)
+
+-- Note [Unified backend handoff]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Phase-B2 driver handoff routes every unified-@ghc@ invocation
+-- through one pure function, 'routeUnifiedDriver', so the two
+-- compiler entrypoints (@driver/Main.hs@, @native-cli/JarMain.hs@)
+-- and the strict classifier agree by construction instead of each
+-- matching flag spellings ad hoc:
+--
+-- * daemon-shaped argv answers 'ServeDaemon' (served in-process by
+--   the linked daemon implementation, never by spawning @ghcd@);
+-- * compiler argv answers 'RunCompilerJob' carrying the 'CompilerJob'
+--   resolved by 'compilerJobOf' (single backend selection plus the
+--   untouched argv for the in-process compile pipeline; leg lowering
+--   itself arrives with the backend pipeline);
+-- * mixed shapes (a daemon-only token without a daemon shape, a bare
+--   @--daemon@ supervisor token pending the Phase-B supervised
+--   resident, or two distinct backend spellings) answer
+--   'RefuseDriver' carrying the refusal text ('unifiedUsage' for
+--   mixed modes, the 'selectBackend' conflict naming both spellings).
+--
+-- The handoff performs no process spawn and reads no files; entry
+-- points render a 'RefuseDriver' refusal to stderr and exit nonzero
+-- without starting any surface or compilation. 'routeUnifiedDriver'
+-- agrees with 'classifyUnifiedEither' on every argv: 'ServeDaemon'
+-- and 'RunCompilerJob' where the classifier answers 'Right', and a
+-- 'RefuseDriver' carrying the same 'Left' text where it refuses.
+-- Entry points that cannot reach the daemon contract
+-- (@native-cli/JarMain.hs@ is built without the @ghcd@ include)
+-- resolve the same registry through 'selectBackend' over their
+-- forwarded compiler words; the spellings and conflict diagnostic
+-- stay identical because there is exactly one registry.
+--
+-- Inspect a leg through 'describeBackendTarget' /
+-- 'backendCapabilities' ('UnifiedBackend') instead of matching flag
+-- spellings: every surface then names the same flag, object format,
+-- and capability set.
+
+-- | Classified unified-driver invocation for entrypoints: serve the
+-- daemon mode in-process, compile the resolved job in-process, or
+-- refuse fail-closed with the carried diagnostic.
+-- See Note [Unified backend handoff].
+data UnifiedDriverAction
+  = ServeDaemon DaemonMode
+  | RunCompilerJob CompilerJob
+  | RefuseDriver String
+  deriving (Eq, Show)
+
+-- | Route raw unified-@ghc@ argv to the driver action entrypoints
+-- serve. Daemon-shaped argv answers 'ServeDaemon'; clean compiler
+-- argv answers 'RunCompilerJob' with the job resolved by
+-- 'compilerJobOf'; mixed shapes and backend conflicts answer
+-- 'RefuseDriver' with the same text 'classifyUnifiedEither' carries.
+-- Total: no shape throws and no refusal exits here; the caller
+-- renders refusals to stderr and exits nonzero.
+-- See Note [Unified backend handoff].
+routeUnifiedDriver :: [String] -> UnifiedDriverAction
+routeUnifiedDriver args = case classifyDaemonArgs args of
+  Right mode -> ServeDaemon mode
+  Left _notDaemon
+    | hasDaemonToken args -> RefuseDriver unifiedUsage
+    | otherwise -> case compilerJobOf args of
+        Left conflict -> RefuseDriver conflict
+        Right job -> RunCompilerJob job
+
+-- | The refusal text of a routed action: 'Just' the diagnostic for
+-- 'RefuseDriver', 'Nothing' for actions entrypoints serve.
+-- Total: no shape throws.
+-- See Note [Unified backend handoff].
+driverRefusal :: UnifiedDriverAction -> Maybe String
+driverRefusal action = case action of
+  RefuseDriver refusal -> Just refusal
+  ServeDaemon _mode -> Nothing
+  RunCompilerJob _job -> Nothing

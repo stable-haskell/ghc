@@ -16,6 +16,12 @@ module UnifiedBackend
   , defaultBackend
   , parseBackendFlag
   , selectBackend
+  , BackendTarget (..)
+  , describeBackendTarget
+  , backendTargetOf
+  , BackendCapability (..)
+  , backendCapabilities
+  , supportsCapability
   ) where
 
 -- Note [Unified backend stubs]
@@ -106,3 +112,74 @@ selectBackend args = go args Nothing
           | backend == first -> go rest chosen
           | otherwise ->
               Left ("conflicting backends: " ++ backendFlag first ++ " and " ++ backendFlag backend)
+
+-- | Backend target descriptor: the emission contract one leg of the
+-- single binary serves. Driver entrypoints ('UnifiedCli',
+-- @driver/Main.hs@, @native-cli/JarMain.hs@) inspect the selected
+-- leg through 'describeBackendTarget' instead of matching flag
+-- spellings ad hoc, so every surface names the same flag, object
+-- format, and capability set.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+data BackendTarget = BackendTarget
+  { btBackend :: !UnifiedBackend
+  , btName :: !String
+  , btFlag :: !String
+  , btObjectFormat :: !String
+  , btDescription :: !String
+  } deriving (Eq, Ord, Show)
+
+-- | Describe one leg: name, flag, object format, and what the leg
+-- emits. Total: every leg answers.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+describeBackendTarget :: UnifiedBackend -> BackendTarget
+describeBackendTarget backend = case backend of
+  BackendAsm ->
+    BackendTarget backend "asm" "-fasm" "native object via NCG (.o)"
+      "Assembler leg: native objects through the NCG code generator."
+  BackendClr ->
+    BackendTarget backend "clr" "-fclr" "CLR assembly (.dll)"
+      "CLR leg: managed assemblies for the .NET runtime."
+  BackendJvm ->
+    BackendTarget backend "jvm" "-fjvm" "JVM bytecode in .jar"
+      "JVM leg: the project's primary emission target."
+  BackendLlvm ->
+    BackendTarget backend "llvm" "-fllvm" "native object via LLVM (.o)"
+      "LLVM leg: native objects through the LLVM code generator."
+  BackendWasmGc ->
+    BackendTarget backend "wasmgc" "-fwasmgc" "WasmGC module (.wasm)"
+      "WasmGC leg: WebAssembly modules with garbage collection."
+
+-- | Resolve one exact backend flag spelling to its target
+-- descriptor; 'Nothing' for every other token, including other @-f@
+-- flags, which stay ordinary compiler flags. Total: no shape throws.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+backendTargetOf :: String -> Maybe BackendTarget
+backendTargetOf flag = describeBackendTarget <$> parseBackendFlag flag
+
+-- | Structural capabilities one backend leg serves. Every leg lowers
+-- in-process ('CapInProcessLowering': no process spawn, no Python
+-- interpreter per INV-COMP-006); the emission capability names the
+-- object contract the leg produces.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+data BackendCapability
+  = CapNativeObject
+  | CapJvmBytecode
+  | CapClrAssembly
+  | CapWasmModule
+  | CapInProcessLowering
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Capabilities of one leg. Total: every leg answers.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+backendCapabilities :: UnifiedBackend -> [BackendCapability]
+backendCapabilities backend = case backend of
+  BackendAsm -> [CapNativeObject, CapInProcessLowering]
+  BackendClr -> [CapClrAssembly, CapInProcessLowering]
+  BackendJvm -> [CapJvmBytecode, CapInProcessLowering]
+  BackendLlvm -> [CapNativeObject, CapInProcessLowering]
+  BackendWasmGc -> [CapWasmModule, CapInProcessLowering]
+
+-- | Whether one leg serves one capability. Total: no shape throws.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+supportsCapability :: UnifiedBackend -> BackendCapability -> Bool
+supportsCapability backend capability = capability `elem` backendCapabilities backend

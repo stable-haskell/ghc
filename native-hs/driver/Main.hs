@@ -11,6 +11,15 @@
 -- native-hs/driver/Main.hs -o /tmp/linkmeta@
 -- then @\/tmp\/linkmeta decode
 -- native-hs/driver/fixtures-link-metadata/Main.link.json@.
+--
+-- Unified-driver handoff (Phase B2): non-linkmeta argv is refused on
+-- the usage path below, which additionally reports the unified
+-- backend resolution for the same argv through the shared
+-- 'UnifiedBackend' registry, so @-fasm@, @-fllvm@, @-fjvm@, @-fclr@,
+-- @-fwasmgc@ and their conflicts surface coherently instead of dying
+-- as an unknown shape. The @decode@\/@roundtrip@ lanes stay
+-- byte-identical.
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
 module Main where
 
 -- Note [B3 Prune Diag Perf]
@@ -24,6 +33,12 @@ import LinkMetadata (decodeManifest, encodeManifest, manifestSummary)
 import System.Environment (getArgs, getProgName)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import UnifiedBackend
+  ( backendFlag
+  , btObjectFormat
+  , describeBackendTarget
+  , selectBackend
+  )
 
 main :: IO ()
 main = do
@@ -31,10 +46,31 @@ main = do
   case args of
     ["decode", path] -> runDecode path
     ["roundtrip", path] -> runRoundtrip path
-    _ -> do
-      prog <- getProgName
-      hPutStrLn stderr (showString "usage: " . showString prog . showString " decode FILE.link.json | roundtrip FILE.link.json" $ "")
-      exitFailure
+    _ -> refuseUsage args
+
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- | Refuse non-linkmeta argv: the linkmeta usage plus the unified
+-- backend resolution for the same argv, so a backend spelling (or a
+-- backend conflict) surfaces through the shared registry on the
+-- refusal path. The linkmeta lanes stay byte-identical.
+refuseUsage :: [String] -> IO a
+refuseUsage args = do
+  prog <- getProgName
+  hPutStrLn stderr (showString "usage: " . showString prog . showString " decode FILE.link.json | roundtrip FILE.link.json" $ "")
+  hPutStrLn stderr (renderBackendSelection args)
+  exitFailure
+
+-- See Note [Unified backend handoff] in 'UnifiedCli'.
+-- | One-line backend resolution for driver diagnostics: the selected
+-- leg's flag and object format, the JVM default when argv carries no
+-- backend flag, or the canonical conflict diagnostic naming both
+-- spellings. Total: no shape throws.
+renderBackendSelection :: [String] -> String
+renderBackendSelection args = case selectBackend args of
+  Left conflict -> conflict
+  Right backend ->
+    "backend: " ++ backendFlag backend
+      ++ " (" ++ btObjectFormat (describeBackendTarget backend) ++ ")"
 
 runDecode :: FilePath -> IO ()
 runDecode path = do
