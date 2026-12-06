@@ -1,0 +1,30 @@
+0001-runtime-guard-T_NEG64-overflow-check-with-WANT_OVERF.patch	runtime	Guard `T_NEG64` overflow check with `WANT_OVERFLOW` (`WANT_OVERFLOW=0` disables Int/Int64 overflow traps)
+0002-flags-support-XNoImplicitPrelude-and-LANGUAGE-No-Imp.patch	[#365](https://github.com/augustss/MicroHs/issues/365)	Support `-XNoImplicitPrelude` / `-XImplicitPrelude` CLI flags
+0003-compile-extend-.hs-boot-knot-tying-atomic-cache-save.patch	[#278](https://github.com/augustss/MicroHs/issues/278)	Extend `.hs-boot` knot-tying, atomic cache saves, and faster abstraction
+0004-ffi-desugar-polymorphic-foreign-imports-via-shared-d.patch	ffi	Desugar polymorphic `foreign import` (`EForall` / `T_IO_CCALL`) via shared `dropForall`
+0005-deriving-share-largeRecordFieldLimit-128-and-fix-dsU.patch	[PR #567](https://github.com/augustss/MicroHs/pull/567), [PR #559](https://github.com/augustss/MicroHs/pull/559)	Share `largeRecordFieldLimit = 128` and fix `dsUpdateCase` for hidden constructors
+0006-parser-support-TypeFamilies-DataKinds-TupleSections-.patch	[#367](https://github.com/augustss/MicroHs/issues/367), [#446](https://github.com/augustss/MicroHs/issues/446), [#226](https://github.com/augustss/MicroHs/issues/226), [#294](https://github.com/augustss/MicroHs/issues/294), [#18](https://github.com/augustss/MicroHs/issues/18)	Parse `TypeFamilies`, `DataKinds`, `TupleSections`, pattern synonym `{}`, and link-only boot selector aliases
+0007-typecheck-harden-TypeFamilies-DataKinds-and-GADT-sol.patch	[#367](https://github.com/augustss/MicroHs/issues/367), [#446](https://github.com/augustss/MicroHs/issues/446), [#226](https://github.com/augustss/MicroHs/issues/226), [#501](https://github.com/augustss/MicroHs/issues/501)	Implement and harden `TypeFamilies`/`DataFamilies`, `DataKinds`, and GADT constraint solving
+0008-lib-tests-fix-Serialize-hClose-leak-and-add-regressi.patch	stdlib	Fix `Serialize` `hClose` leak and add regression tests (`NoImpPrelude`, `DataKinds`, `PolyFFI`, `TypeFam`)
+0009-typecheck-deriving-harden-TypeFamilies-DataKinds-GAD.patch	[#367](https://github.com/augustss/MicroHs/issues/367), [#446](https://github.com/augustss/MicroHs/issues/446)	Harden TypeFamilies/DataKinds/GADT/records and fix upstream `derRead` nullary constructor precedence
+0010-typecheck-deriving-compile-fix-GADT-conFieldTys-rewr.patch	typecheck	Fix GADT `conFieldTys`, `rewriteGivens` orientation, `dsUpdateCase` `expandSyn`, and CLI-only `NoImplicitPrelude`
+0011-lib-expose-System.IO.Internal-in-base.cabal-for-hand.patch	stdlib	Expose `System.IO.Internal` in `base.cabal` for handle FFI compatibility
+0012-typecheck-cache-defer-EUVar-headed-constraints-in-so.patch	typecheck+cache	Defer EUVar-headed constraints in `solveMany` and stream uncompressed `saveCache`
+0013-typecheck-desugar-ApplicativeDo-compatible-do-blocks.patch	cabal	Desugar `ApplicativeDo`-compatible `do` blocks via `fmap`/`<*>`
+0014-deriving-handle-deriving-via-Generically-for-data-ty.patch	cabal	Handle `deriving via Generically` for data types via `derSemigroup`/`derMonoid`
+0015-main-read-and-write-compilation-cache-under-fno-code.patch	-	Read and write compilation cache under -fno-code
+0016-compiler-fix-import-hiding-layout-and-stage1-type-ch.patch	simplify	compiler: fix import hiding, layout, and stage1 type
+0017-deriving-generate-linear-enum-code-and-expand-Functo.patch	simplify	deriving: generate linear enum code and expand Functor
+0018-typecheck-export-families-and-instantiate-associated.patch	simplify	typecheck: export families and instantiate associated
+0019-typecheck-generate-record-pattern-synonym-selectors.patch	simplify	typecheck: generate record pattern synonym selectors
+0020-tests-exercise-family-superclasses-and-explicit-type.patch	simplify	tests: exercise family superclasses and explicit type
+0021-typecheck-use-the-base-Maybe-API-for-associated-data.patch	simplify	typecheck: use the base Maybe API for associated data
+0022-generics-derive-balanced-Rep-types-and-metadata.patch	simplify	generics: derive balanced Rep types and metadata
+0023-deriving-expand-newtype-synonyms-before-eta-reductio.patch	simplify	deriving: expand newtype synonyms before eta reduction
+0024-typecheck-import-traversal-explicitly-for-self-hosti.patch	simplify	typecheck: import traversal explicitly for self-hosting
+0025-base-keep-ap-and-liftM-on-monadic-binds.patch	simplify	base: keep ap and liftM on monadic binds
+0026-lib-hide-GHC.Generics.prec-in-Data.Functor.Classes.patch	simplify	lib: hide GHC.Generics.prec in Data.Functor.Classes
+0027-Honor-ApplicativeDo-when-desugaring-do-blocks.patch	simplify	Honor ApplicativeDo when desugaring do blocks
+0028-Invalidate-old-family-caches-and-match-the-Applicati.patch	simplify	Invalidate old family caches and match the
+0029-Load-generic-representations-only-for-Generic-derivi.patch	simplify	Load generic representations only for Generic deriving
+0030-Require-owning-class-instances-for-associated-family.patch	simplify	Require owning class instances for associated family

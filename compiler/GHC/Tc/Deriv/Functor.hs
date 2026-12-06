@@ -1139,8 +1139,8 @@ f_RDR = mkVarUnqual (fsLit "f")
 z_RDR = mkVarUnqual (fsLit "z")
 
 as_RDRs, bs_RDRs :: Infinite RdrName
-as_RDRs = [ mkVarUnqual (mkFastString ("a"++show i)) | i <- Inf.enumFrom (1::Int) ]
-bs_RDRs = [ mkVarUnqual (mkFastString ("b"++show i)) | i <- Inf.enumFrom (1::Int) ]
+as_RDRs = fmap (\i -> mkVarUnqual (mkFastString ("a"++show i))) (Inf.enumFrom (1::Int))
+bs_RDRs = fmap (\i -> mkVarUnqual (mkFastString ("b"++show i))) (Inf.enumFrom (1::Int))
 
 as_Vars, bs_Vars :: Infinite (LHsExpr GhcPs)
 as_Vars = fmap nlHsVar as_RDRs

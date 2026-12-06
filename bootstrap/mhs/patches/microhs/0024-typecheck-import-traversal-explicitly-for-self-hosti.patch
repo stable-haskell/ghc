@@ -1,0 +1,24 @@
+From 17ce3b00ee1e0319b437666acdfa02567a80208b Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:10:22 +0900
+Subject: [PATCH 24/26] typecheck: import traversal explicitly for self-hosting
+
+---
+ src/MicroHs/TypeCheck.hs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index e8297833..77e4b36a 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -24,6 +24,7 @@ import Data.Char
+ import Data.Function
+ import Data.List
+ import Data.Maybe
++import Data.Traversable(traverse)
+ import MicroHs.Builtin
+ import MicroHs.Deriving
+ import MicroHs.EncodeData(maxConstructors, maxFields)
+-- 
+2.54.0
+

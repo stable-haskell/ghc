@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MonadComprehensions #-}
@@ -3670,6 +3671,9 @@ dodgy_msg kind tc ie
 dodgy_msg_insert :: GlobalRdrElt -> IE GhcRn
 dodgy_msg_insert tc_gre = IEThingAll (Nothing, noAnn) ii Nothing
   where
+#if defined(__MHS__)
+    ii :: LIEWrappedName GhcRn
+#endif
     ii = noLocA (IEName noExtField $ noLocA $ greName tc_gre)
 
 pprTypeDoesNotHaveFixedRuntimeRep :: Type -> FixedRuntimeRepProvenance -> SDoc
@@ -4547,7 +4551,9 @@ pprMismatchMsg ctxt
 
     count_args ty = count isVisiblePiTyBinder $ fst $ splitPiTys ty
 
-    ppr_torc TypeLike       = text "type";
+    -- mhs splits `;`-separated equations of one binding into two bindings
+    -- ("Multiply defined"); newline-separate them instead (same semantics).
+    ppr_torc TypeLike       = text "type"
     ppr_torc ConstraintLike = text "constraint"
 
     describe_rep :: RuntimeRepType -> Maybe SDoc
@@ -5151,8 +5157,12 @@ tcSolverReportMsgHints ctxt = \case
 
 mismatchMsgHints :: SolverReportErrCtxt -> MismatchMsg -> [GhcHint]
 mismatchMsgHints ctxt msg =
+#if defined(__MHS__)
+  maybeToList (do { (exp, act) <- mismatchMsg_ExpectedActuals msg; hint <- suggestAddSig ctxt exp act; return hint })
+#else
   maybeToList [ hint | (exp,act) <- mismatchMsg_ExpectedActuals msg
                      , hint <- suggestAddSig ctxt exp act ]
+#endif
 
 mismatchMsg_ExpectedActuals :: MismatchMsg -> Maybe (Type, Type)
 mismatchMsg_ExpectedActuals = \case
@@ -7473,6 +7483,17 @@ pprErrCtxtMsg = \case
     , isComprehensionContext ctxt
     -> hang (text "In the expression:") 2 (ppr e)
     | otherwise
+#if defined(__MHS__)
+    -- mhs drops existential class constraints in where-bindings when the
+    -- constructor also carries a type-family equality; inline the helper
+    -- as a case in the RHS instead (same semantics).
+    -> hang (text "In a stmt of" <+> pprAStmtContext ctxt <> colon)
+       2 (case stmt of
+            -- For Group and Transform Stmts, don't print the nested stmts!
+            TransStmt { trS_by = by, trS_using = using
+                      , trS_form = form } -> pprTransStmt by using form
+            _ -> pprStmt stmt)
+#else
     -> hang (text "In a stmt of" <+> pprAStmtContext ctxt <> colon)
        2 (ppr_stmt stmt)
     where
@@ -7480,6 +7501,7 @@ pprErrCtxtMsg = \case
       ppr_stmt (TransStmt { trS_by = by, trS_using = using
                           , trS_form = form }) = pprTransStmt by using form
       ppr_stmt stmt = pprStmt stmt
+#endif
 
   DerivInstCtxt pred ->
     text "When deriving the instance for" <+> parens (ppr pred)

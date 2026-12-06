@@ -1,0 +1,543 @@
+diff --git a/ghc-compat.cabal b/ghc-compat.cabal
+index 725ec37..a6f4236 100644
+--- a/ghc-compat.cabal
++++ b/ghc-compat.cabal
+@@ -26,6 +26,11 @@ source-repository head
+
+ library
+     exposed-modules:
++        GHC.Base
++        GHC.Clock
++        GHC.Environment
++        GHC.Fingerprint.Type
++        GHC.IO.Unsafe
+         GHC.Conc
+         GHC.Conc.Sync
+         GHC.Exts
+@@ -58,6 +63,6 @@ library
+         Language.Haskell.TH.Quote
+         Language.Haskell.TH.Syntax
+         System.Posix.Internals
+-    build-depends:    base >=4.4 && <6.9
++    build-depends:    base ==0.17.3.0, deepseq ==1.5.1.0
+     hs-source-dirs:   src
+     default-language: Haskell2010
+diff --git a/src/GHC/Base.hs b/src/GHC/Base.hs
+new file mode 100644
+index 0000000..fdd3c66
+--- /dev/null
++++ b/src/GHC/Base.hs
+@@ -0,0 +1,8 @@
++module GHC.Base (Bool(..), build, oneShot, unsafeChr) where
++
++import Data.Bool (Bool(..))
++import GHC.Exts (build, oneShot)
++import Primitives (primChr)
++
++unsafeChr :: Int -> Char
++unsafeChr = primChr
+diff --git a/src/GHC/Clock.hs b/src/GHC/Clock.hs
+new file mode 100644
+index 0000000..54d25cb
+--- /dev/null
++++ b/src/GHC/Clock.hs
+@@ -0,0 +1,10 @@
++module GHC.Clock (getMonotonicTime, getMonotonicTimeNSec) where
++
++import Data.Word (Word64)
++import System.IO.TimeMilli (getBootTimeMicro)
++
++getMonotonicTime :: IO Double
++getMonotonicTime = (/ 1000000) . fromIntegral <$> getBootTimeMicro
++
++getMonotonicTimeNSec :: IO Word64
++getMonotonicTimeNSec = (* 1000) . fromIntegral <$> getBootTimeMicro
+diff --git a/src/GHC/Conc.hs b/src/GHC/Conc.hs
+index a6417bf..61a14ab 100644
+--- a/src/GHC/Conc.hs
++++ b/src/GHC/Conc.hs
+@@ -1,10 +1,31 @@
+ module GHC.Conc(
+   threadStatus,
++  getAllocationCounter,
++  getNumProcessors,
++  getNumCapabilities,
++  setNumCapabilities,
+   ensureIOManagerIsRunning,
+   ThreadId(..),
+   ) where
+ import Control.Concurrent
+ import GHC.Exts
++import Data.Int (Int64)
+
+ ensureIOManagerIsRunning :: IO ()
+ ensureIOManagerIsRunning = return ()
++
++-- The bootstrap runtime has no per-thread allocation counter.
++getAllocationCounter :: IO Int64
++getAllocationCounter = pure 0
++
++-- The bootstrap runtime is single-threaded: one processor, one capability.
++-- These local definitions shadow any same-named re-exports from
++-- Control.Concurrent.
++getNumProcessors :: IO Int
++getNumProcessors = pure 1
++
++getNumCapabilities :: IO Int
++getNumCapabilities = pure 1
++
++setNumCapabilities :: Int -> IO ()
++setNumCapabilities _ = pure ()
+diff --git a/src/GHC/Conc/Sync.hs b/src/GHC/Conc/Sync.hs
+index ae65473..aa20ff3 100644
+--- a/src/GHC/Conc/Sync.hs
++++ b/src/GHC/Conc/Sync.hs
+@@ -1,3 +1,11 @@
+ -- GHC compatibility
+-module GHC.Conc.Sync(STM, TVar, newTVar, newTVarIO, readTVar, writeTVar) where
++module GHC.Conc.Sync(STM, TVar, newTVar, newTVarIO, readTVar, writeTVar, sharedCAF, numCapabilities) where
+ import Control.Concurrent.STM
++import Foreign.Ptr (Ptr)
++
++-- The bootstrap is statically linked and has one capability.
++sharedCAF :: a -> (Ptr a -> IO (Ptr a)) -> IO a
++sharedCAF value _ = pure value
++
++numCapabilities :: Int
++numCapabilities = 1
+diff --git a/src/GHC/Environment.hs b/src/GHC/Environment.hs
+new file mode 100644
+index 0000000..a4d6ca0
+--- /dev/null
++++ b/src/GHC/Environment.hs
+@@ -0,0 +1,6 @@
++module GHC.Environment (getFullArgs) where
++
++import System.Environment (getArgs, getProgName)
++
++getFullArgs :: IO [String]
++getFullArgs = (:) <$> getProgName <*> getArgs
+diff --git a/src/GHC/Exts.hs b/src/GHC/Exts.hs
+index 67e58c8..b4e5836 100644
+--- a/src/GHC/Exts.hs
++++ b/src/GHC/Exts.hs
+@@ -2,7 +2,7 @@ module GHC.Exts(
+   TYPE,
+   --
+   build, augment,
+-  inline,
++  inline, oneShot, SpecConstrAnnotation(..), Any, IsList(..), sortWith,
+   --
+   Int(I#), Int#, (==#), (<#),
+   isTrue#,
+@@ -36,6 +36,10 @@ module GHC.Exts(
+ import qualified Control.Monad.ST_Type as ST
+ import GHC.Internal.Types
+ import Data.Proxy
++import Data.Any (Any)
++import Data.Data (Data)
++import Data.List (sortBy)
++import Data.Ord (comparing)
+
+ data TYPE     -- this is nothing like TYPE in GHC, but allows imports to be unaltered
+
+@@ -216,3 +220,25 @@ data MutableArray# s a
+ type Proxy# = Proxy
+ proxy# :: Proxy# a
+ proxy# = Proxy
++
++-- Optimizer annotations consumed only by GHC.
++oneShot :: (a -> b) -> a -> b
++oneShot f = f
++
++data SpecConstrAnnotation = NoSpecConstr | ForceSpecConstr
++  deriving (Data, Eq)
++
++class IsList l where
++  type Item l
++  fromList :: [Item l] -> l
++  fromListN :: Int -> [Item l] -> l
++  fromListN _ = fromList
++  toList :: l -> [Item l]
++
++instance IsList [a] where
++  type Item [a] = a
++  fromList = id
++  toList = id
++
++sortWith :: Ord b => (a -> b) -> [a] -> [a]
++sortWith f = sortBy (comparing f)
+diff --git a/src/GHC/Fingerprint.hs b/src/GHC/Fingerprint.hs
+index c8fb0f0..dedde61 100644
+--- a/src/GHC/Fingerprint.hs
++++ b/src/GHC/Fingerprint.hs
+@@ -1,9 +1,22 @@
+-module GHC.Fingerprint (
+-  Fingerprint(..), fingerprint0,
+-) where
++module GHC.Fingerprint
++  ( Fingerprint(..)
++  , fingerprint0, fingerprintData, fingerprintString, fingerprintFingerprints
++  , getFileHash
++  ) where
+
++import Foreign
++import qualified Data.ByteString as BS
++import qualified Data.ByteString.Unsafe as BS
+ import Data.Word.Word64
+ import Numeric (showHex)
++import System.IO.Unsafe (unsafeDupablePerformIO)
++
++import Control.DeepSeq (NFData(..))
++import Data.Data (Data)
++import qualified Data.Bits as DBits
++import Data.Bits ((.|.))
++import Data.Char (ord)
++import Foreign.C.Types (CSize(..))
+
+ data Fingerprint = Fingerprint {-# UNPACK #-} !Word64 {-# UNPACK #-} !Word64
+   deriving ( Eq  -- ^ @since base-4.4.0.0
+@@ -19,5 +32,97 @@ instance Show Fingerprint where
+       hex16 i = let hex = showHex i ""
+                  in replicate (16 - length hex) '0' ++ hex
+
++instance NFData Fingerprint where
++  rnf (Fingerprint a b) = rnf a `seq` rnf b
++
++deriving instance Data Fingerprint
++
++foreign import ccall "md5Array" c_md5Array :: Ptr Word8 -> Ptr Word8 -> CSize -> IO ()
++
+ fingerprint0 :: Fingerprint
+ fingerprint0 = Fingerprint 0 0
++
++fingerprintByteString :: BS.ByteString -> Fingerprint
++fingerprintByteString bs = unsafeDupablePerformIO $
++  BS.unsafeUseAsCStringLen bs $ \(ptr, len) -> fingerprintData (castPtr ptr) len
++
++-- Real MD5 digests via the MicroHs runtime's md5Array, decoded in the
++-- fixed big-endian 128-bit format of Storable Fingerprint (bytes[0..7]
++-- -> high, bytes[8..15] -> low), bit-identical to what GHC computes.
++fingerprintData :: Ptr Word8 -> Int -> IO Fingerprint
++fingerprintData ptr len =
++  allocaBytes 16 $ \pdigest -> do
++    -- Never pass a null input pointer: hash the digest buffer itself
++    -- with length 0 when there is nothing to hash.
++    let (pin, n) | len <= 0  = (pdigest, 0)
++                 | otherwise = (ptr, len)
++    c_md5Array pin pdigest (fromIntegral n)
++    hi <- peekBE64 pdigest
++    lo <- peekBE64 (pdigest `plusPtr` 8)
++    return (Fingerprint hi lo)
++  where
++    peekBE64 :: Ptr Word8 -> IO Word64
++    peekBE64 p = do
++      b0 <- peekElemOff p 0
++      b1 <- peekElemOff p 1
++      b2 <- peekElemOff p 2
++      b3 <- peekElemOff p 3
++      b4 <- peekElemOff p 4
++      b5 <- peekElemOff p 5
++      b6 <- peekElemOff p 6
++      b7 <- peekElemOff p 7
++      return (fromIntegral b0 `DBits.shiftL` 56 .|.
++              fromIntegral b1 `DBits.shiftL` 48 .|.
++              fromIntegral b2 `DBits.shiftL` 40 .|.
++              fromIntegral b3 `DBits.shiftL` 32 .|.
++              fromIntegral b4 `DBits.shiftL` 24 .|.
++              fromIntegral b5 `DBits.shiftL` 16 .|.
++              fromIntegral b6 `DBits.shiftL` 8 .|.
++              fromIntegral b7)
++
++fingerprintString :: String -> Fingerprint
++fingerprintString str = unsafeDupablePerformIO $ do
++  let n = length str
++  allocaBytes (max 1 (4 * n)) $ \pbuf -> do
++    pokeChars pbuf str 0
++    fingerprintData pbuf (4 * n)
++  where
++    pokeChars :: Ptr Word8 -> String -> Int -> IO ()
++    pokeChars _ [] _ = return ()
++    pokeChars p (c : cs) o = do
++      let w :: Word32
++          w = fromIntegral (ord c)
++      pokeElemOff p o     (fromIntegral (w `DBits.shiftR` 24) :: Word8)
++      pokeElemOff p (o+1) (fromIntegral (w `DBits.shiftR` 16) :: Word8)
++      pokeElemOff p (o+2) (fromIntegral (w `DBits.shiftR` 8) :: Word8)
++      pokeElemOff p (o+3) (fromIntegral w :: Word8)
++      pokeChars p cs (o + 4)
++
++fingerprintFingerprints :: [Fingerprint] -> Fingerprint
++fingerprintFingerprints fs = unsafeDupablePerformIO $ do
++  let n = length fs
++  allocaBytes (max 1 (16 * n)) $ \pbuf -> do
++    pokeFPs pbuf fs 0
++    fingerprintData pbuf (16 * n)
++  where
++    pokeFPs :: Ptr Word8 -> [Fingerprint] -> Int -> IO ()
++    pokeFPs _ [] _ = return ()
++    pokeFPs p (Fingerprint a b : rest) o = do
++      pokeBE64 p o a
++      pokeBE64 p (o + 8) b
++      pokeFPs p rest (o + 16)
++    pokeBE64 :: Ptr Word8 -> Int -> Word64 -> IO ()
++    pokeBE64 p o w = do
++      pokeElemOff p o     (fromIntegral (w `DBits.shiftR` 56) :: Word8)
++      pokeElemOff p (o+1) (fromIntegral (w `DBits.shiftR` 48) :: Word8)
++      pokeElemOff p (o+2) (fromIntegral (w `DBits.shiftR` 40) :: Word8)
++      pokeElemOff p (o+3) (fromIntegral (w `DBits.shiftR` 32) :: Word8)
++      pokeElemOff p (o+4) (fromIntegral (w `DBits.shiftR` 24) :: Word8)
++      pokeElemOff p (o+5) (fromIntegral (w `DBits.shiftR` 16) :: Word8)
++      pokeElemOff p (o+6) (fromIntegral (w `DBits.shiftR` 8) :: Word8)
++      pokeElemOff p (o+7) (fromIntegral w :: Word8)
++
++getFileHash :: FilePath -> IO Fingerprint
++getFileHash path = do
++  bs <- BS.readFile path
++  return $! fingerprintByteString bs
+diff --git a/src/GHC/Fingerprint/Type.hs b/src/GHC/Fingerprint/Type.hs
+new file mode 100644
+index 0000000..3bf5281
+--- /dev/null
++++ b/src/GHC/Fingerprint/Type.hs
+@@ -0,0 +1,3 @@
++module GHC.Fingerprint.Type (Fingerprint(..)) where
++
++import GHC.Fingerprint (Fingerprint(..))
+diff --git a/src/GHC/Foreign.hs b/src/GHC/Foreign.hs
+index db70a1b..b60a064 100644
+--- a/src/GHC/Foreign.hs
++++ b/src/GHC/Foreign.hs
+@@ -38,6 +38,7 @@ module GHC.Foreign (
+
+     charIsRepresentable,
+   ) where
++import Prelude
+ import Control.Exception(catch, bracket, IOException)
+ import Control.Monad
+ import Foreign.C.Types(CChar)
+diff --git a/src/GHC/IO.hs b/src/GHC/IO.hs
+index 0c514d1..23394b4 100644
+--- a/src/GHC/IO.hs
++++ b/src/GHC/IO.hs
+@@ -1,3 +1,7 @@
+-module GHC.IO(unsafeUnmask, uninterruptibleMask_, IO(IO)) where
++module GHC.IO (unsafeUnmask, uninterruptibleMask_, IO(IO), catchException, unsafeDupablePerformIO, unsafePerformIO) where
+ import Control.Exception
+ import GHC.Exts
++import System.IO.Unsafe (unsafeDupablePerformIO, unsafePerformIO)
++
++catchException :: Exception e => IO a -> (e -> IO a) -> IO a
++catchException = catch
+diff --git a/src/GHC/IO/Buffer.hs b/src/GHC/IO/Buffer.hs
+index 25b48f8..605ca72 100644
+--- a/src/GHC/IO/Buffer.hs
++++ b/src/GHC/IO/Buffer.hs
+@@ -68,6 +68,7 @@ module GHC.IO.Buffer (
+     writeCharBufPtr,
+     charSize,
+  ) where
++import Prelude
+ import Control.Error
+ import Data.Word
+ import Foreign.C.Types
+diff --git a/src/GHC/IO/Encoding.hs b/src/GHC/IO/Encoding.hs
+index a42c314..c60af66 100644
+--- a/src/GHC/IO/Encoding.hs
++++ b/src/GHC/IO/Encoding.hs
+@@ -36,6 +36,7 @@ module GHC.IO.Encoding (
+         argvEncoding
+     ) where
+
++import Prelude
+ import GHC.IO.Buffer
+ import GHC.IO.Encoding.Failure
+ import GHC.IO.Encoding.Types
+diff --git a/src/GHC/IO/Encoding/Failure.hs b/src/GHC/IO/Encoding/Failure.hs
+index ec08083..2befd9e 100644
+--- a/src/GHC/IO/Encoding/Failure.hs
++++ b/src/GHC/IO/Encoding/Failure.hs
+@@ -23,6 +23,7 @@ module GHC.IO.Encoding.Failure (
+     isSurrogate,
+     recoverDecode, recoverEncode,
+   ) where
++import Prelude
+ import Data.Char
+ import Data.Word
+ import GHC.IO.Buffer
+diff --git a/src/GHC/IO/Encoding/Iconv.hs b/src/GHC/IO/Encoding/Iconv.hs
+index 1ae22c0..124ae39 100644
+--- a/src/GHC/IO/Encoding/Iconv.hs
++++ b/src/GHC/IO/Encoding/Iconv.hs
+@@ -27,6 +27,7 @@ module GHC.IO.Encoding.Iconv (
+    localeEncodingName
+ #endif
+  ) where
++import Prelude
+
+ #include "MachDeps.h"
+
+diff --git a/src/GHC/IO/Encoding/Latin1.hs b/src/GHC/IO/Encoding/Latin1.hs
+index 09916f5..08b1c9b 100644
+--- a/src/GHC/IO/Encoding/Latin1.hs
++++ b/src/GHC/IO/Encoding/Latin1.hs
+@@ -35,6 +35,7 @@ module GHC.IO.Encoding.Latin1 (
+   latin1_checked_encode,
+   ascii_encode,
+   ) where
++import Prelude
+ import Data.Char
+ import GHC.IO.Buffer
+ import GHC.IO.Encoding.Failure
+diff --git a/src/GHC/IO/Encoding/Types.hs b/src/GHC/IO/Encoding/Types.hs
+index 2b6a9fe..b871336 100644
+--- a/src/GHC/IO/Encoding/Types.hs
++++ b/src/GHC/IO/Encoding/Types.hs
+@@ -28,6 +28,7 @@ module GHC.IO.Encoding.Types (
+     DecodeBuffer, EncodeBuffer,
+     DecodingBuffer, EncodingBuffer,
+   ) where
++import Prelude
+ import Data.Word
+ import GHC.IO.Buffer
+
+diff --git a/src/GHC/IO/Encoding/UTF16.hs b/src/GHC/IO/Encoding/UTF16.hs
+index c27ae5a..55af9e7 100644
+--- a/src/GHC/IO/Encoding/UTF16.hs
++++ b/src/GHC/IO/Encoding/UTF16.hs
+@@ -39,6 +39,7 @@ module GHC.IO.Encoding.UTF16 (
+   utf16le_encode,
+   ) where
+
++import Prelude
+ import GHC.IO.Buffer
+ import GHC.IO.Encoding.Failure
+ import GHC.IO.Encoding.Types
+diff --git a/src/GHC/IO/Encoding/UTF32.hs b/src/GHC/IO/Encoding/UTF32.hs
+index b7583d3..5e4b036 100644
+--- a/src/GHC/IO/Encoding/UTF32.hs
++++ b/src/GHC/IO/Encoding/UTF32.hs
+@@ -39,6 +39,7 @@ module GHC.IO.Encoding.UTF32 (
+   utf32le_encode,
+   ) where
+
++import Prelude
+ import GHC.IO.Buffer
+ import GHC.IO.Encoding.Failure
+ import GHC.IO.Encoding.Types
+diff --git a/src/GHC/IO/Encoding/UTF8.hs b/src/GHC/IO/Encoding/UTF8.hs
+index c7fc796..7b5c0a7 100644
+--- a/src/GHC/IO/Encoding/UTF8.hs
++++ b/src/GHC/IO/Encoding/UTF8.hs
+@@ -34,6 +34,7 @@ module GHC.IO.Encoding.UTF8 (
+   utf8_bom, mkUTF8_bom
+   ) where
+
++import Prelude
+ import GHC.IO.Buffer
+ import GHC.IO.Encoding.Failure
+ import GHC.IO.Encoding.Types
+diff --git a/src/GHC/IO/Exception.hs b/src/GHC/IO/Exception.hs
+index 7c6ac02..98ffe15 100644
+--- a/src/GHC/IO/Exception.hs
++++ b/src/GHC/IO/Exception.hs
+@@ -1,4 +1,5 @@
+-module GHC.IO.Exception (IOErrorType(..), IOException(..), unsupportedOperation) where
++module GHC.IO.Exception (IOErrorType(..), IOException(..), unsupportedOperation, FixIOException(..)) where
++import Control.Exception (FixIOException(..))
+ import System.IO.Error
+
+ unsupportedOperation :: IOError
+diff --git a/src/GHC/IO/Unsafe.hs b/src/GHC/IO/Unsafe.hs
+new file mode 100644
+index 0000000..2e74c89
+--- /dev/null
++++ b/src/GHC/IO/Unsafe.hs
+@@ -0,0 +1,16 @@
++module GHC.IO.Unsafe
++  ( module System.IO.Unsafe
++  , noDuplicate
++  , unsafeDupableInterleaveIO
++  , FixIOException(..)
++  ) where
++
++import Control.Exception (FixIOException(..))
++import System.IO.Unsafe
++
++-- There is no parallel evaluation in the bootstrap runtime.
++noDuplicate :: IO ()
++noDuplicate = pure ()
++
++unsafeDupableInterleaveIO :: IO a -> IO a
++unsafeDupableInterleaveIO = unsafeInterleaveIO
+diff --git a/src/GHC/IORef.hs b/src/GHC/IORef.hs
+index f8fb171..eb7ba17 100644
+--- a/src/GHC/IORef.hs
++++ b/src/GHC/IORef.hs
+@@ -1,4 +1,4 @@
+-module GHC.IORef where
++module GHC.IORef (module Data.IORef, module GHC.IORef) where
+ import Data.IORef
+
+ primAtomic :: IO a -> IO a
+diff --git a/src/GHC/Internal/IO/Device.hs b/src/GHC/Internal/IO/Device.hs
+index a36ee59..d8aa2d3 100644
+--- a/src/GHC/Internal/IO/Device.hs
++++ b/src/GHC/Internal/IO/Device.hs
+@@ -26,6 +26,7 @@ module GHC.Internal.IO.Device (
+         IODeviceType(..),
+         SeekMode(..)
+     ) where
++import Prelude
+ import Control.Exception(throwIO)
+ import Data.Ix
+ import Data.Word
+diff --git a/src/GHC/TypeLits.hs b/src/GHC/TypeLits.hs
+index 1ea4ad6..a5106ed 100644
+--- a/src/GHC/TypeLits.hs
++++ b/src/GHC/TypeLits.hs
+@@ -1 +1,18 @@
+-module GHC.TypeLits where
++module GHC.TypeLits
++  ( Nat, Symbol, KnownNat(..), KnownSymbol(..)
++  , SomeNat(..), SomeSymbol(..), CmpSymbol, AppendSymbol
++  ) where
++
++import Data.TypeLits
++import Data.Proxy (Proxy)
++
++data SomeNat where
++  SomeNat :: KnownNat n => Proxy n -> SomeNat
++
++data SomeSymbol where
++  SomeSymbol :: KnownSymbol s => Proxy s -> SomeSymbol
++
++-- These families can occur in polymorphic signatures. MicroHs does not
++-- reduce type-level strings, so no reduction equations are defined here.
++type family CmpSymbol (a :: Symbol) (b :: Symbol) :: Ordering
++type family AppendSymbol (a :: Symbol) (b :: Symbol) :: Symbol
+diff --git a/src/GHC/Word.hs b/src/GHC/Word.hs
+index 271f461..6e3aadf 100644
+--- a/src/GHC/Word.hs
++++ b/src/GHC/Word.hs
+@@ -1,4 +1,8 @@
+-module GHC.Word where
++module GHC.Word
++  ( module Data.Word
++  , Word#, pattern W#, Word8#, pattern W8#, Word16#, pattern W16#
++  , Word32#, pattern W32#, Word64#, pattern W64#
++  ) where
+ import Data.Word
+
+ type Word# = Word
+diff --git a/src/GHC/Stack.hs b/src/GHC/Stack.hs
+--- a/src/GHC/Stack.hs
++++ b/src/GHC/Stack.hs
+@@ -22,6 +22,7 @@ data CallStack
+   = EmptyCallStack
+   | PushCallStack [Char] SrcLoc CallStack
+   | FreezeCallStack CallStack
++  deriving (Eq, Show)
+ 
+ getCallStack :: CallStack -> [([Char], SrcLoc)]
+ getCallStack stk = case stk of

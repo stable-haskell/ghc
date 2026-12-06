@@ -1,0 +1,67 @@
+From a58914e665934ecc017b2a72f677a2c4904f0f5e Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 02:52:25 +0900
+Subject: [PATCH 12/14] typecheck+cache: defer EUVar-headed constraints in
+ solveMany and stream uncompressed saveCache
+
+---
+ src/MicroHs/CompileCache.hs |  3 +--
+ src/MicroHs/TypeCheck.hs    | 21 +++++++++++++--------
+ 2 files changed, 14 insertions(+), 10 deletions(-)
+
+diff --git a/src/MicroHs/CompileCache.hs b/src/MicroHs/CompileCache.hs
+index 14bbc135..74600ffe 100644
+--- a/src/MicroHs/CompileCache.hs
++++ b/src/MicroHs/CompileCache.hs
+@@ -164,11 +164,10 @@ cacheHeader version = BS.pack $ "MicroHs cache, compiler " ++ version ++ ", form
+ -- leave a truncated cache behind.
+ saveCache :: String -> FilePath -> Cache -> IO ()
+ saveCache version fn cash = do
+-  bs <- writeSerializedCompressedBS (forceCache cash)
+   let tmp = fn ++ ".tmp"
+   h <- openBinaryFile tmp WriteMode
+   BS.hPut h (cacheHeader version)
+-  BS.hPut h bs
++  hSerialize h (forceCache cash)
+   hClose h
+   renameFile tmp fn
+ 
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 2d9994d7..2bf2ee82 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -5372,8 +5372,6 @@ solveMany ((di, ct) : cnss) uns sol imp | Just (_, (dd, _)) <- find (eqEType ct
+ solveMany (cns@(di, ct) : cnss) uns sol imp = do
+ --  tcTrace ("solveMany: trying " ++ showEType ct)
+   let loc = getSLoc di
+-      (iCls, cts) = getApp ct
+-      solver = head [ s | (p, s) <- solvers, p iCls ]
+   ads <- gets argDicts
+   -- Check if we have an exact match among the arguments dictionaries.
+   -- This is important to find tupled dictionaries in recursive calls.
+@@ -5381,12 +5379,19 @@ solveMany (cns@(di, ct) : cnss) uns sol imp = do
+     ai : _ -> do
+ --      tcTrace $ "solve with arg " ++ show ct
+       solveMany cnss uns ((ct, (di, EVar ai)) : sol) imp
+-    [] -> do
+-      msol <- solver loc iCls cts
+---      tcTrace ("solveMany msol=" ++ show msol)
+-      case msol of
+-        Nothing           -> solveMany        cnss  (cns : uns)                  sol         imp
+-        Just (de, gs, is) -> solveMany (gs ++ cnss)        uns ((ct, (di, de)) : sol) (is ++ imp)
++    [] ->
++      -- A constraint headed by an unsolved unification variable (e.g. a
++      -- Constraint-kinded parameter like `c (Identity a)` before fundep
++      -- improvement resolves `c`) must stay unsolved until `c` is unified.
++      case getAppM ct of
++        Nothing -> solveMany cnss (cns : uns) sol imp
++        Just (iCls, cts) -> do
++          let solver = head [ s | (p, s) <- solvers, p iCls ]
++          msol <- solver loc iCls cts
++--          tcTrace ("solveMany msol=" ++ show msol)
++          case msol of
++            Nothing           -> solveMany        cnss  (cns : uns)                  sol         imp
++            Just (de, gs, is) -> solveMany (gs ++ cnss)        uns ((ct, (di, de)) : sol) (is ++ imp)
+ 
+ solveInst :: SolveOne
+ solveInst loc iCls cts = do

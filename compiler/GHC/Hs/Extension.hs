@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes     #-}      -- for pprIfTc, etc.
 {-# LANGUAGE ConstraintKinds         #-}
+{-# LANGUAGE CPP                     #-}
 {-# LANGUAGE DataKinds               #-}
 {-# LANGUAGE DeriveDataTypeable      #-}
 {-# LANGUAGE EmptyDataDeriving       #-}
@@ -118,7 +119,14 @@ type IsSrcSpanAnn p a = ( Anno (IdGhcP p) ~ EpAnn a,
 instance UnXRec (GhcPass p) where
   unXRec = unLoc
 instance MapXRec (GhcPass p) where
+#if defined(__MHS__)
+  -- MicroHs cannot solve the Functor constraint through the
+  -- XRec (GhcPass p) type family, so map over the underlying
+  -- GenLocated directly; same meaning as fmap.
+  mapXRec f (L l x) = L l (f x)
+#else
   mapXRec = fmap
+#endif
 
 -- instance WrapXRec (GhcPass p) a where
 --   wrapXRec = noLocA
@@ -155,6 +163,9 @@ Bottom line: if you add a TTG extension constructor that uses DataConCantHappen,
 sure that any uses of it as a field are strict.
 -}
 
+data Pass = Parsed | Renamed | Typechecked
+         deriving (Data)
+
 -- | Used as a data type index for the hsSyn AST; also serves
 -- as a singleton type for Pass
 data GhcPass (c :: Pass) where
@@ -168,9 +179,6 @@ instance Typeable p => Data (GhcPass p) where
   gunfold _ _ _ = panic "instance Data GhcPass"
   toConstr  _   = panic "instance Data GhcPass"
   dataTypeOf _  = panic "instance Data GhcPass"
-
-data Pass = Parsed | Renamed | Typechecked
-         deriving (Data)
 
 -- Type synonyms as a shorthand for tagging
 type GhcPs   = GhcPass 'Parsed      -- Output of parser

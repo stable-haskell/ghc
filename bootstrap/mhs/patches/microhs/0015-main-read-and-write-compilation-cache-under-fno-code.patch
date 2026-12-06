@@ -1,0 +1,30 @@
+From 421488b52da7d0339f7982a8e7c0e5c0129c2051 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 10:46:14 +0900
+Subject: [PATCH] main: read and write compilation cache under -fno-code
+
+---
+ src/MicroHs/Main.hs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/MicroHs/Main.hs b/src/MicroHs/Main.hs
+index 05c6ff86..c7714a7d 100644
+--- a/src/MicroHs/Main.hs
++++ b/src/MicroHs/Main.hs
+@@ -278,9 +278,11 @@ mainNoCode flags amns = do
+     putStrLn "Building"
+   let mns = map mkIdent amns
+   t1 <- getTimeMilli
+-  cash <- compileMany flags mns emptyCache
++  cash0 <- getCached flags
++  cash <- compileMany flags mns cash0
+   let mdls = getCompMdls cash
+-  force mdls `seq` putStrLn "No code generated"
++  force mdls `seq` maybeSaveCache flags cash
++  putStrLn "No code generated"
+   t2 <- getTimeMilli
+   when (verbose flags > 0) $
+     putStrLn $ "Build time " ++ show (t2 - t1) ++ " ms"
+-- 
+2.54.0
+

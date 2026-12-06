@@ -98,7 +98,7 @@ import GHC.Utils.Misc
 import GHC.Settings.Config (cProjectUnitId)
 
 import Control.DeepSeq (NFData(..))
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import Data.List (sortBy)
 import Data.Function
 import Data.Bifunctor
