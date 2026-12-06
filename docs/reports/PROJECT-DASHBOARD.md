@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `4f8e17961` - master - Generated 2026-12-06 17:34 UTC.
+HEAD `92cdcc083` - master - Generated 2026-12-06 17:50 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 198 commits / 24h; 39 worktrees tracked
+- Fleet: 200 commits / 24h; 39 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 198 commits; 7d: 1012; 14d: 2207; 28d: 3049; 56d: 6575; Since 2026-08-20: 9,192 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 200 commits; 7d: 1015; 14d: 2210; 28d: 3052; 56d: 6578; Since 2026-08-20: 9,195 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,9 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `92cdcc083` 2026-12-07 02:36 [CONSOLIDATION] feat(unified-w165-native-cli-opts): serve GHC probes and plan daemon argv through the shared unified-driver fold
+- `ba459dc5f` 2026-12-07 02:30 [PERF] fix(ghcd): settle B3 perf timing with best-of-three GC-quieted samples
+- `f443c0f52` 2026-12-07 02:35 [PERF] chore(reports): refresh dashboards after Wave 161/163/164 harvests
 - `4f8e17961` 2026-12-07 02:18 [PIXEL] fix(pixel-w164-finished-replay): fail wide lload/lstore at max_locals-1 closed at verify
 - `b6990db7e` 2026-12-07 02:17 [GEN] feat(unified-w164-driver-emit): bridge planned compile jobs to checked emission receipts in-process from driver/
 - `23e417400` 2026-12-07 02:23 [MULTIBACKEND] feat(mb-w164): lower atomic IntArray store and fetch-ALU family on CLR
@@ -162,9 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `ff3b377ad` 2026-12-07 01:19 [GEN] fix(ghcd): thread lowerClauses Either through GhcdSlice8..15Check lowerBody
 - `04f4d3109` 2026-12-07 01:21 [PERF] chore(reports): refresh dashboards after Wave 158-159 harvests
 - `875e3be2c` 2026-12-07 01:21 [RTS] fix(test-rts-spt): scope uncommitted lane check so background dashboard writes do not false-fail
-- `873e9c475` 2026-12-07 01:12 [GEN] feat(mb-w159): lower killThread# through cooperative MaskEnqueue delivery
-- `6660b8e93` 2026-12-07 01:05 [GEN] feat(unified-w159-phase-b3-driver): connect routeUnifiedDriver end to end with capability validation
-- `7ae45b3f7` 2026-12-07 01:06 [CAS/IR] fix(compiler-abi-w156-clusters): admit Prim.Exception raise aliases; narrow forcing cases
 
 ## Dependency Graph
 
@@ -247,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 12:22 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 12:38 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -116h34m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -116h04m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -116h04m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -116h04m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -106h04m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -106h34m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -116h04m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -116h04m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -116h50m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -116h20m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -116h20m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -116h20m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -106h20m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -106h50m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -116h20m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -116h20m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -110h34m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -110h34m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -123h34m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -110h50m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -110h50m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -123h50m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -123h34m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -123h50m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -116h04m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -106h04m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -106h04m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -116h20m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -106h20m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -106h20m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,9 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 
 ## Recent master Landings
 
+- `92cdcc083` 2026-12-07 02:36 [CONSOLIDATION] feat(unified-w165-native-cli-opts): serve GHC probes and plan daemon argv through the shared unified-driver fold
+- `ba459dc5f` 2026-12-07 02:30 [PERF] fix(ghcd): settle B3 perf timing with best-of-three GC-quieted samples
+- `f443c0f52` 2026-12-07 02:35 [PERF] chore(reports): refresh dashboards after Wave 161/163/164 harvests
 - `4f8e17961` 2026-12-07 02:18 [PIXEL] fix(pixel-w164-finished-replay): fail wide lload/lstore at max_locals-1 closed at verify
 - `b6990db7e` 2026-12-07 02:17 [GEN] feat(unified-w164-driver-emit): bridge planned compile jobs to checked emission receipts in-process from driver/
 - `23e417400` 2026-12-07 02:23 [MULTIBACKEND] feat(mb-w164): lower atomic IntArray store and fetch-ALU family on CLR
@@ -329,9 +332,6 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 - `ff3b377ad` 2026-12-07 01:19 [GEN] fix(ghcd): thread lowerClauses Either through GhcdSlice8..15Check lowerBody
 - `04f4d3109` 2026-12-07 01:21 [PERF] chore(reports): refresh dashboards after Wave 158-159 harvests
 - `875e3be2c` 2026-12-07 01:21 [RTS] fix(test-rts-spt): scope uncommitted lane check so background dashboard writes do not false-fail
-- `873e9c475` 2026-12-07 01:12 [GEN] feat(mb-w159): lower killThread# through cooperative MaskEnqueue delivery
-- `6660b8e93` 2026-12-07 01:05 [GEN] feat(unified-w159-phase-b3-driver): connect routeUnifiedDriver end to end with capability validation
-- `7ae45b3f7` 2026-12-07 01:06 [CAS/IR] fix(compiler-abi-w156-clusters): admit Prim.Exception raise aliases; narrow forcing cases
 
 ## Remote Hosts
 
