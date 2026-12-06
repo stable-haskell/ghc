@@ -705,6 +705,8 @@ tailSites instr =
     I_F64ConvertUI64 -> none
     I_I64TruncSF64 -> none
     I_I64TruncUF64 -> none
+    I_I64ReinterpretF64 -> none
+    I_F64ReinterpretI64 -> none
     I_LocalGet _ -> none
     I_LocalSet _ -> none
     I_LocalTee _ -> none
@@ -979,6 +981,8 @@ checkTailPositions mod_ =
     checkLast _ (I_F64ConvertUI64) = Right ()
     checkLast _ (I_I64TruncSF64) = Right ()
     checkLast _ (I_I64TruncUF64) = Right ()
+    checkLast _ (I_I64ReinterpretF64) = Right ()
+    checkLast _ (I_F64ReinterpretI64) = Right ()
     checkLast _ (I_LocalGet _) = Right ()
     checkLast _ (I_LocalSet _) = Right ()
     checkLast _ (I_LocalTee _) = Right ()
@@ -1265,6 +1269,8 @@ mapChildBodies f instr = case instr of
   I_F64ConvertUI64 -> instr
   I_I64TruncSF64 -> instr
   I_I64TruncUF64 -> instr
+  I_I64ReinterpretF64 -> instr
+  I_F64ReinterpretI64 -> instr
   I_LocalGet _ -> instr
   I_LocalSet _ -> instr
   I_LocalTee _ -> instr
@@ -1659,6 +1665,8 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_F64ConvertUI64 -> []
       I_I64TruncSF64 -> []
       I_I64TruncUF64 -> []
+      I_I64ReinterpretF64 -> []
+      I_F64ReinterpretI64 -> []
       I_GlobalGet _ -> []
       I_GlobalSet _ -> []
       I_Br _ -> []
@@ -1788,6 +1796,8 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_F64ConvertUI64 -> []
       I_I64TruncSF64 -> []
       I_I64TruncUF64 -> []
+      I_I64ReinterpretF64 -> []
+      I_F64ReinterpretI64 -> []
       I_LocalGet _ -> []
       I_LocalSet _ -> []
       I_LocalTee _ -> []

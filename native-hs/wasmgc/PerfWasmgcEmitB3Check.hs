@@ -360,6 +360,8 @@ sampleInstrs =
   , I_F64ConvertSI64
   , I_I64TruncSF64
   , I_I64TruncUF64
+  , I_I64ReinterpretF64
+  , I_F64ReinterpretI64
   , I_RefNull HT_Any
   , I_RefNull (HT_Var 3)
   , I_RefFunc 9

@@ -497,6 +497,8 @@ pInstr bs o = do
     0xB1 -> Right (I_I64TruncUF64, o1)
     0xB9 -> Right (I_F64ConvertSI64, o1)
     0xBA -> Right (I_F64ConvertUI64, o1)
+    0xBD -> Right (I_I64ReinterpretF64, o1)
+    0xBF -> Right (I_F64ReinterpretI64, o1)
     _ -> Left ("unsupported opcode: " ++ show b)
   where
     pU con o' = do
@@ -1518,6 +1520,8 @@ checkInstr cx _ st I_F64ConvertSI64 = alu10r cx st VT_I64 VT_F64
 checkInstr cx _ st I_F64ConvertUI64 = alu10r cx st VT_I64 VT_F64
 checkInstr cx _ st I_I64TruncSF64 = alu10r cx st VT_F64 VT_I64
 checkInstr cx _ st I_I64TruncUF64 = alu10r cx st VT_F64 VT_I64
+checkInstr cx _ st I_I64ReinterpretF64 = alu10r cx st VT_F64 VT_I64
+checkInstr cx _ st I_F64ReinterpretI64 = alu10r cx st VT_I64 VT_F64
 
 -- | @[t] -> [t]@.
 alu1 :: Ctx -> St -> ValType -> Either String St

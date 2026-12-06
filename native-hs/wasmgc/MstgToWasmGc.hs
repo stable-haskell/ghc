@@ -51,7 +51,9 @@
 --   (See Note [Tier-3 primop families]): @Int#@\/@Word#@\/@Int64#@\/@Word64#@
 --   arithmetic, bitwise, shifts, comparisons and conversions on @i64@
 --   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
---   on @f64@ lanes; other multi-result primops (@plusWord2#@, ...)
+--   on @f64@ lanes, and the @Double#@\/@Word64#@ bitcasts
+--   (See Note [Double-word bitcasts in WasmGC]); other multi-result
+--   primops (@plusWord2#@, ...)
 --   are refused (the dual-lane quotient\/remainder pair lowers via
 --   'cmpQuotRem', See Note [Tier-3 primop families]; the tag-conversion
 --   pair lowers via 'cmpTagToEnum'\/'cmpDataToTag', See Note [Tag
@@ -220,7 +222,9 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- conversions on the @f64@ lane. The table ('primSpec') is data-driven:
 -- each entry names
 -- its arity, operand lane, result lane and a pure fragment emitter, so
--- adding a primop is adding a row. Other multi-result primops
+-- adding a primop is adding a row. The @Double#@\/@Word64#@ bitcasts
+-- are ordinary single-result rows (See Note [Double-word bitcasts in
+-- WasmGC]). Other multi-result primops
 -- (@plusWord2#@, ...) stay refused; the dual-lane quotient\/remainder
 -- pair (@quotRemInt#@, @quotRemWord#@) bypasses the table and lowers to
 -- the guarded single-lane fragments ('cmpQuotRem'), while unboxed
@@ -334,6 +338,30 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- least @2^64@) trap, matching the WebAssembly semantics the
 -- 'WasmGcVerifier' and 'WasmGcSimOracle' both enforce; GHC leaves
 -- those inputs undefined, so trapping is the fail-closed choice.
+--
+-- Note [Double-word bitcasts in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 bitcasts @castDoubleToWord64# :: Double# ->
+-- Word64#@ and @castWord64ToDouble# :: Word64# -> Double#@ copy the
+-- IEEE-754 binary64 pattern. Numeric conversions (@double2Word#@,
+-- @word2Double#@) are a different family: they truncate or round and
+-- trap on NaN, infinities and out-of-range magnitudes, and @-0.0@
+-- becomes @0@. Real @.hs@ code (decode\/encode, byte builders,
+-- hashing) needs the bit-preserving pair. Refusing it is a pure
+-- multibackend parity gap against the JVM lane
+-- ('MstgToJvmClass' @doubleBitsToWord@ \/ @longBitsToDouble@).
+--
+-- Both rows are ordinary 'primSpec' entries ('f2i' \/ 'i2f'):
+-- @Word64#@ rides the @i64@ lane exactly like @Word#@. The opcodes
+-- are @i64.reinterpret_f64@ ('I_I64ReinterpretF64', @0xBD@) and
+-- @f64.reinterpret_i64@ ('I_F64ReinterpretI64', @0xBF@). Both are
+-- total: every bit pattern, including NaN payloads, infinities and
+-- both signed zeros, is a defined result. The binary32 twins
+-- (@castFloatToWord32#@, @castWord32ToFloat#@) stay refused
+-- ('floatBitcastGap'): @Float#@ is widened onto @f64@
+-- (See Note [Float widening]) and a correct binary32 pattern needs
+-- an @f32@ lane this subset does not have, so those spellings fail
+-- closed instead of returning the widened @f64@ bits.
 --
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1085,6 +1113,9 @@ primSpec name = lookup name table
       , ("word2Float#", i2f (unary (++ [I_F64ConvertUI64])))
       -- See Note [Float-word conversions in WasmGC].
       , ("float2Word#", f2i (unary (++ [I_I64TruncUF64])))
+      -- See Note [Double-word bitcasts in WasmGC].
+      , ("castDoubleToWord64#", f2i (unary (++ [I_I64ReinterpretF64])))
+      , ("castWord64ToDouble#", i2f (unary (++ [I_F64ReinterpretI64])))
       , ("float2Double#", f1 (unary id))
       , ("double2Float#", f1 (unary id))
       ]
@@ -1209,12 +1240,29 @@ concurrencyGap name = lookup name table
         )
       ]
 
--- | Refuse with the dedicated concurrency message when one exists,
--- else the generic unknown-primop refusal.
+-- | Binary32 bitcasts stay refused (See Note [Double-word bitcasts
+-- in WasmGC]). Returning the widened @f64@ bits would miscompile
+-- @Word32#@.
+floatBitcastGap :: String -> Maybe String
+floatBitcastGap name = lookup name table
+  where
+    table =
+      [ ( "castFloatToWord32#"
+        , "castFloatToWord32# needs an f32 lane (unsupported)"
+        )
+      , ( "castWord32ToFloat#"
+        , "castWord32ToFloat# needs an f32 lane (unsupported)"
+        )
+      ]
+
+-- | Refuse with the dedicated concurrency or binary32-bitcast
+-- message when one exists, else the generic unknown-primop refusal.
 refusePrimop :: String -> Either String a
 refusePrimop name = case concurrencyGap name of
   Just msg -> refuse msg
-  Nothing -> refuse ("unsupported primop: " ++ name)
+  Nothing -> case floatBitcastGap name of
+    Just msg -> refuse msg
+    Nothing -> refuse ("unsupported primop: " ++ name)
 
 -- | Value-lane sort of a cell primop from the site result reps (See
 -- Note [Sequential synchronisation cells in WasmGC]): boxed values

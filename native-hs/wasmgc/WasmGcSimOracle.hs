@@ -40,8 +40,11 @@
 -- * f64 arithmetic: sqrt=0x9F, add=0xA0, sub=0xA1, mul=0xA2,
 --   div=0xA3. Conversions: i32.wrap_i64=0xA7,
 --   i64.extend_i32_s=0xAC, i64.extend_i32_u=0xAD,
---   i64.trunc_f64_s=0xB0, f64.convert_i64_s=0xB8. All other numeric
---   (f32, saturating, reinterpret) opcodes are refused.
+--   i64.trunc_f64_s=0xB0, i64.trunc_f64_u=0xB1,
+--   f64.convert_i64_s=0xB9, f64.convert_i64_u=0xBA,
+--   i64.reinterpret_f64=0xBD, f64.reinterpret_i64=0xBF
+--   (See Note [Double-word bitcasts in WasmGC] in 'MstgToWasmGc').
+--   All other numeric (f32, saturating) opcodes are refused.
 -- * References: ref.null=0xD0 (heap-type immediate), ref.is_null=0xD1,
 --   ref.func=0xD2 (u32), ref.eq\/as_non_null\/br_on_null refused.
 -- * GC prefix 0xFB with 'WasmGcAst'-style sub-opcodes:
@@ -117,6 +120,7 @@ import qualified Data.IntMap.Strict as IntMap
 import Data.List (isPrefixOf)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 
 -- Note [B3 WasmGC Runner Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -661,6 +665,8 @@ decodeOne bs op o = case op of
   0xB1 -> Right (I_I64TruncUF64, o)
   0xB9 -> Right (I_F64ConvertSI64, o)
   0xBA -> Right (I_F64ConvertUI64, o)
+  0xBD -> Right (I_I64ReinterpretF64, o)
+  0xBF -> Right (I_F64ReinterpretI64, o)
   0xD0 -> do
     (ht, o1) <- decodeHeapType bs o
     Right (I_RefNull ht, o1)
@@ -1604,6 +1610,16 @@ execOne st ins = case ins of
     if isNaN x || x < 0.0 || x >= 18446744073709551616.0
       then Left "invalid conversion to integer"
       else Right (pushV (VI64 (fromInteger (truncate x :: Integer))) st1, FNext)
+  -- See Note [Double-word bitcasts in WasmGC] in 'MstgToWasmGc':
+  -- copy the IEEE-754 bits. 'castDoubleToWord64' /
+  -- 'castWord64ToDouble' keep NaN payloads; the signed 'VI64'
+  -- channel is the same two's-complement pattern.
+  I_I64ReinterpretF64 -> do
+    (x, st1) <- popF64 st
+    Right (pushV (VI64 (fromIntegral (castDoubleToWord64 x) :: Int64)) st1, FNext)
+  I_F64ReinterpretI64 -> do
+    (a, st1) <- popI64 st
+    Right (pushV (VF64 (castWord64ToDouble (fromIntegral a :: Word64))) st1, FNext)
   I_LocalGet x -> case IntMap.lookup (fromIntegral x) (iLocals st) of
     Just v -> Right (pushV v st, FNext)
     Nothing -> Left "uninitialized local"

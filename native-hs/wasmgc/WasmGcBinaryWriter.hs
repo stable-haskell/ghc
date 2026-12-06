@@ -26,6 +26,8 @@
 --   (the AST has no i64 rotl\/rotr)
 -- * conversions: i32.wrap_i64=0xA7 i64.extend_i32_s=0xAC
 --   i64.extend_i32_u=0xAD f64.convert_i64_s=0xB9 i64.trunc_f64_s=0xB0
+--   i64.reinterpret_f64=0xBD f64.reinterpret_i64=0xBF
+--   (See Note [Double-word bitcasts in WasmGC] in 'MstgToWasmGc')
 -- * f64: add=0xA0 sub=0xA1 mul=0xA2 div=0xA3 sqrt=0x9F eq=0x61
 --   ne=0x62 lt=0x63 gt=0x64 le=0x65 ge=0x66
 -- * references: ref.null=0xD0 ref.is_null=0xD1 ref.func=0xD2
@@ -211,6 +213,8 @@ checkConstBounds mod_ =
       I_F64ConvertUI64 -> Right ()
       I_I64TruncSF64 -> Right ()
       I_I64TruncUF64 -> Right ()
+      I_I64ReinterpretF64 -> Right ()
+      I_F64ReinterpretI64 -> Right ()
       I_LocalGet _ -> Right ()
       I_LocalSet _ -> Right ()
       I_LocalTee _ -> Right ()
@@ -651,6 +655,8 @@ encInstrAppendB9 I_F64ConvertUI64 tail_ = 0xBA : tail_
 encInstrAppendB9 I_F64Neg tail_ = 0x9A : tail_
 encInstrAppendB9 I_I64TruncSF64 tail_ = 0xB0 : tail_
 encInstrAppendB9 I_I64TruncUF64 tail_ = 0xB1 : tail_
+encInstrAppendB9 I_I64ReinterpretF64 tail_ = 0xBD : tail_
+encInstrAppendB9 I_F64ReinterpretI64 tail_ = 0xBF : tail_
 encInstrAppendB9 (I_RefNull h) tail_ = 0xD0 : (encHeapType h ++ tail_)
 encInstrAppendB9 (I_RefFunc f) tail_ = 0xD2 : (L.encodeU32 f ++ tail_)
 encInstrAppendB9 I_RefIsNull tail_ = 0xD1 : tail_
@@ -1061,6 +1067,8 @@ encInstr I_F64ConvertUI64 = [0xBA]
 encInstr I_F64Neg = [0x9A]
 encInstr I_I64TruncSF64 = [0xB0]
 encInstr I_I64TruncUF64 = [0xB1]
+encInstr I_I64ReinterpretF64 = [0xBD]
+encInstr I_F64ReinterpretI64 = [0xBF]
 encInstr (I_RefNull h) = [0xD0] ++ encHeapType h
 encInstr (I_RefFunc f) = [0xD2] ++ L.encodeU32 f
 encInstr I_RefIsNull = [0xD1]
@@ -1332,6 +1340,8 @@ putInstrB3 I_F64ConvertUI64 = BB.word8 0xBA
 putInstrB3 I_F64Neg = BB.word8 0x9A
 putInstrB3 I_I64TruncSF64 = BB.word8 0xB0
 putInstrB3 I_I64TruncUF64 = BB.word8 0xB1
+putInstrB3 I_I64ReinterpretF64 = BB.word8 0xBD
+putInstrB3 I_F64ReinterpretI64 = BB.word8 0xBF
 putInstrB3 (I_RefNull h) = BB.word8 0xD0 <> putHeapTypeB3 h
 putInstrB3 (I_RefFunc f) = BB.word8 0xD2 <> L.putU32B3 f
 putInstrB3 I_RefIsNull = BB.word8 0xD1
