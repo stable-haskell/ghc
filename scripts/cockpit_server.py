@@ -72,6 +72,13 @@ FEEDBACK_MAX_BYTES = 16 * 1024
 _MILESTONE_HTTP_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
 MCP_MAX_BYTES = 64 * 1024
 
+# Note [Batch 139 single-pass hot paths]: the per-row/per-request ``re.sub``
+# string patterns below are precompiled once so the queue-HTML render and
+# log-path helpers never recompile a pattern per row (O(N) compiles for N
+# rows). Outputs are byte-identical to the inline ``re.sub`` forms.
+_SHORT_HOST_RE = re.compile(r"^aarch64-darwin-(\d+)\.lan$")
+_SAFE_JOB_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]")
+
 
 def _active_todo_milestones(repo: Path) -> list[str]:
     """Distinct non-``undecided`` milestones live in ``TODO.md`` (never raises)."""
@@ -326,12 +333,20 @@ def _activity_signal_events(limit: int) -> list:
         except Exception:
             rca_dirname = None
         if rca_dirname:
-            cand = sorted(Path(str(rca_dirname)).glob("*.json"),
-                          key=lambda p: p.stat().st_mtime,
-                          reverse=True)[:limit]
-            for path in cand:
+            # Note [Batch 139 single-pass RCA stat]: one ``stat`` per
+            # candidate feeds both the newest-first ordering and the event
+            # epoch. The previous sort-key ``stat`` plus the per-row
+            # re-``stat`` issued N+limit syscalls for N candidates with
+            # identical output; a stat failure still aborts the whole RCA
+            # section via the surrounding fail-closed ``except``.
+            cand = sorted(
+                ((p.stat().st_mtime, p)
+                 for p in Path(str(rca_dirname)).glob("*.json")),
+                key=lambda t: t[0],
+                reverse=True)[:limit]
+            for mtime_raw, path in cand:
                 try:
-                    mtime = float(path.stat().st_mtime)
+                    mtime = float(mtime_raw)
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
@@ -1105,7 +1120,7 @@ def queue_partial_html(queue: dict) -> str:
         return f"{int(s // 3600)}h {int((s % 3600) // 60)}m"
 
     def _short_host(host: object) -> str:
-        return re.sub(r"^aarch64-darwin-(\d+)\.lan$", r"mac-\1", str(host or ""))
+        return _SHORT_HOST_RE.sub(r"mac-\1", str(host or ""))
 
     wrows: list[str] = []
     for row in waiting:
@@ -1238,21 +1253,34 @@ def lookup_queue_job(job_id: str, repo: Path) -> dict | None:
         except ImportError:
             import remote_queue as _rq  # type: ignore[no-redef]
         snap = _rq.snapshot()
+        # Note [Batch 139 single-pass band index]: one pass over the three
+        # bands records the first row per id (band priority
+        # running > queued > recent, first row wins within a band), then a
+        # single O(1) lookup replaces the repeated per-band linear scans.
+        by_id: dict[str, dict] = {}
         for band in ("running", "queued", "recent"):
             rows = snap.get(band, [])
             if not isinstance(rows, list):
                 continue
             for row in rows:
-                if isinstance(row, dict) and str(row.get("id")) == jid:
-                    return {
-                        "id": jid,
-                        "label": str(row.get("label", jid)),
-                        "host": row.get("host"),
-                        "status": str(row.get("status", "unknown")),
-                        "rc": row.get("rc"),
-                        "cmd": row.get("cmd"),
-                        "remote_log": row.get("remote_log"),
-                    }
+                if not isinstance(row, dict):
+                    continue
+                # Note: keyed by ``str(id)`` exactly as the previous
+                # per-band equality scan (including null/empty ids).
+                rid = str(row.get("id"))
+                if rid not in by_id:
+                    by_id[rid] = row
+        row = by_id.get(jid)
+        if row is not None:
+            return {
+                "id": jid,
+                "label": str(row.get("label", jid)),
+                "host": row.get("host"),
+                "status": str(row.get("status", "unknown")),
+                "rc": row.get("rc"),
+                "cmd": row.get("cmd"),
+                "remote_log": row.get("remote_log"),
+            }
     except Exception:
         pass
     try:
@@ -1320,7 +1348,7 @@ def builder_local_log_path(job_id: str) -> Path:
         base = Path(_bq.builder_logs_dir())
     except Exception:
         base = Path("/tmp/jvm-ghc-events/builders/logs")
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))[:80] or "job"
+    safe = _SAFE_JOB_CHARS_RE.sub("_", str(job_id))[:80] or "job"
     return base / f"{safe}.log"
 
 

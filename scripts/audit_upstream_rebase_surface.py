@@ -79,6 +79,22 @@ HOOK_BASENAME_RE = re.compile(r"(Hook|Hooks|HookAdapter|Plugin)\.(hs|java)$")
 
 ADDITIVE_MODULE_RE = re.compile(r"^module\s+(GhcJvm|GHC)\.", re.MULTILINE)
 
+# Note [Batch 139 single-pass hot paths]: ``parse_patch_file`` evaluated
+# one ``re.search`` per ``diff --git`` line (recompiled each time) and
+# ``subsystem_of`` ran one substring scan per keyword per item. Both are
+# precompiled once here: the diff-header extractor and one alternation
+# per subsystem keyword group (existence per group is all the priority
+# loop needs, so the alternation result is identical to the ``any(...)``
+# scan). Outputs are byte-identical.
+_DIFF_GIT_B_RE = re.compile(r" b/(.+)$")
+
+_ADDITIVE_PY_RE = re.compile(r"patches/ghc/(adapter|sentinel|identity)/[^/]+\.py$")
+
+_SUBSYSTEM_RES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile("|".join(re.escape(k) for k in keywords)), subsystem)
+    for keywords, subsystem in SUBSYSTEM_KEYWORDS
+)
+
 EXCLUDE_DIR_NAMES = frozenset(
     {
         ".git",
@@ -117,8 +133,8 @@ class PatchFileStat:
 
 def subsystem_of(text: str) -> str:
     lowered = text.lower()
-    for keywords, subsystem in SUBSYSTEM_KEYWORDS:
-        if any(k in lowered for k in keywords):
+    for rx, subsystem in _SUBSYSTEM_RES:
+        if rx.search(lowered):
             return subsystem
     return "Frontend"
 
@@ -129,12 +145,15 @@ def _excluded(rel: Path) -> bool:
 
 def iter_repo_files(root: Path):
     """Yield repo-relative posix paths of candidate source files, sorted."""
+    # Note [Batch 139 single trailing sort]: the per-base ``sorted`` of
+    # raw ``rglob`` order was pure waste (the final ``sorted(set(...))``
+    # governs output order); one trailing sort covers all bases.
     out: list[str] = []
     for base in ("frontend", "native-hs", "jvm", "patches"):
         top = root / base
         if not top.is_dir():
             continue
-        for path in sorted(top.rglob("*")):
+        for path in top.rglob("*"):
             if not path.is_file():
                 continue
             rel = path.relative_to(root)
@@ -158,7 +177,7 @@ def parse_patch_file(path: Path) -> PatchFileStat | None:
     for line in raw.decode("utf-8", errors="replace").splitlines():
         if line.startswith("diff --git"):
             in_diff = True
-            m = re.search(r" b/(.+)$", line)
+            m = _DIFF_GIT_B_RE.search(line)
             if not m:
                 return None  # malformed header: refuse to guess
             current = m.group(1)
@@ -182,63 +201,64 @@ def parse_patch_file(path: Path) -> PatchFileStat | None:
 
 def scan_root(root: Path) -> tuple[list[SurfaceItem], list[str]]:
     """Scan *root*; return (items, unparsed_patch_files). Deterministic."""
+    # Note [Batch 139 single dispatch pass]: the three previous passes
+    # over ``rels`` (patches, hook seams, additive modules) are one
+    # dispatch loop now; per-path classification is unchanged and the
+    # final sort governs item order, so the report is byte-identical.
     items: list[SurfaceItem] = []
     unparsed: list[str] = []
     rels = iter_repo_files(root)
 
-    # 1. Patches: every touched upstream file is invasive unless it has the
-    # exact thin-hook shape (pure small addition mentioning a hook).
-    patch_paths = sorted(r for r in rels if r.endswith(".patch"))
-    for rel in patch_paths:
-        stat = parse_patch_file(root / rel)
-        if stat is None:
-            unparsed.append(rel)
+    for rel in rels:
+        # 1. Patches: every touched upstream file is invasive unless it
+        # has the exact thin-hook shape (pure small addition mentioning
+        # a hook).
+        if rel.endswith(".patch"):
+            stat = parse_patch_file(root / rel)
+            if stat is None:
+                unparsed.append(rel)
+                continue
+            stat.path = rel
+            for upstream in sorted(stat.files):
+                hunks, added, removed, hook = stat.files[upstream]
+                thin = (
+                    removed == 0
+                    and hunks <= THIN_MAX_HUNKS
+                    and added <= THIN_MAX_ADDED
+                    and hook
+                )
+                klass = "THIN_HOOK_SEAM" if thin else "INVASIVE_PATCH"
+                items.append(
+                    SurfaceItem(
+                        path=upstream,
+                        klass=klass,
+                        subsystem=subsystem_of(rel + "\n" + upstream),
+                        source=rel,
+                        hunks=hunks,
+                        added=added,
+                        removed=removed,
+                    )
+                )
             continue
-        stat.path = rel
-        for upstream in sorted(stat.files):
-            hunks, added, removed, hook = stat.files[upstream]
-            thin = (
-                removed == 0
-                and hunks <= THIN_MAX_HUNKS
-                and added <= THIN_MAX_ADDED
-                and hook
-            )
-            klass = "THIN_HOOK_SEAM" if thin else "INVASIVE_PATCH"
+
+        # 2. Hook seam modules (name shape, production sources only).
+        name = rel.rsplit("/", 1)[-1]
+        if (
+            HOOK_BASENAME_RE.search(name)
+            and (rel.endswith(".hs") or rel.endswith(".java"))
+            and "/test/" not in rel
+            and "/tests/" not in rel
+            and not name.startswith("test_")
+            and not name.startswith("Test")
+        ):
             items.append(
                 SurfaceItem(
-                    path=upstream,
-                    klass=klass,
-                    subsystem=subsystem_of(rel + "\n" + upstream),
-                    source=rel,
-                    hunks=hunks,
-                    added=added,
-                    removed=removed,
+                    path=rel, klass="THIN_HOOK_SEAM", subsystem=subsystem_of(rel)
                 )
             )
+            continue
 
-    # 2. Hook seam modules (name shape, production sources only).
-    hook_rels: set[str] = set()
-    for rel in rels:
-        if rel.endswith(".patch"):
-            continue
-        name = rel.rsplit("/", 1)[-1]
-        if not HOOK_BASENAME_RE.search(name):
-            continue
-        if not (rel.endswith(".hs") or rel.endswith(".java")):
-            continue
-        if "/test/" in rel or "/tests/" in rel:
-            continue
-        if name.startswith("test_") or name.startswith("Test"):
-            continue
-        hook_rels.add(rel)
-        items.append(
-            SurfaceItem(path=rel, klass="THIN_HOOK_SEAM", subsystem=subsystem_of(rel))
-        )
-
-    # 3. Additive modules: our own namespaces, never an upstream path.
-    for rel in rels:
-        if rel in hook_rels or rel.endswith(".patch"):
-            continue
+        # 3. Additive modules: our own namespaces, never an upstream path.
         is_additive = False
         if rel.endswith(".hs"):
             if rel.startswith("patches/ghc/plugin/"):
@@ -255,7 +275,7 @@ def scan_root(root: Path) -> tuple[list[SurfaceItem], list[str]]:
                 if ADDITIVE_MODULE_RE.search(head):
                     is_additive = True
         elif rel.endswith(".py"):
-            if re.match(r"patches/ghc/(adapter|sentinel|identity)/[^/]+\.py$", rel):
+            if _ADDITIVE_PY_RE.match(rel):
                 base = rel.rsplit("/", 1)[-1]
                 if not base.startswith("test_"):
                     is_additive = True
@@ -454,12 +474,13 @@ class DrillSchemaError(ValueError):
 
 def iter_adapter_files(root: Path) -> list[str]:
     """Repo-relative posix paths of .hs/.py files under the adapter scope."""
+    # Note [Batch 139 single trailing sort]: see ``iter_repo_files``.
     out: list[str] = []
     for base in ADAPTER_SCOPE_DIRS:
         top = root / base
         if not top.is_dir():
             continue
-        for path in sorted(top.rglob("*")):
+        for path in top.rglob("*"):
             if not path.is_file():
                 continue
             if path.suffix not in {".hs", ".py"}:
@@ -785,6 +806,11 @@ def _hunk_interval(start: int, count: int | None) -> tuple[int, int]:
     return (start, start + count)
 
 
+def _intervals_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
+    """Half-open overlap predicate (single evaluation point for the sweep)."""
+    return a_start < b_end and b_start < a_end
+
+
 def parse_queue_patch(raw: bytes) -> dict:
     """Parse one queue patch; fail closed on bytes/structure, never guess.
 
@@ -939,23 +965,31 @@ def build_patch_queue_audit(root: Path) -> dict:
             core_edit_files.append(upstream)
         if len(patches) > 1:
             multi_patch_files.append({"file": upstream, "patches": patches})
+        # Note [Batch 139 sweep-line contention]: hunks arrive sorted
+        # by (start, end, patch), so only predecessors whose end extends
+        # past the current start can overlap it — the inner scan touches
+        # the active window instead of all later hunks. The emitted pair
+        # set is identical to the previous O(H^2) double loop (a pruned
+        # predecessor provably cannot overlap the current hunk), and the
+        # trailing sort governs output order.
         ordered = sorted(slot["hunks"], key=lambda h: (h[1], h[2], h[0]))
-        for i in range(len(ordered)):
-            for j in range(i + 1, len(ordered)):
-                if ordered[i][0] == ordered[j][0]:
+        active: list[tuple[str, int, int]] = []
+        for rel0, a_start, a_end in ordered:
+            active = [a for a in active if a[2] > a_start]
+            for rel_a, b_start, b_end in active:
+                if rel_a == rel0:
                     continue
-                a_start, a_end = ordered[i][1], ordered[i][2]
-                b_start, b_end = ordered[j][1], ordered[j][2]
-                if a_start < b_end and b_start < a_end:
+                if _intervals_overlap(b_start, b_end, a_start, a_end):
                     overlapping.append(
                         {
                             "file": upstream,
-                            "patch_a": ordered[i][0],
-                            "patch_b": ordered[j][0],
-                            "range_a": [a_start, a_end],
-                            "range_b": [b_start, b_end],
+                            "patch_a": rel_a,
+                            "patch_b": rel0,
+                            "range_a": [b_start, b_end],
+                            "range_b": [a_start, a_end],
                         }
                     )
+            active.append((rel0, a_start, a_end))
         if upstream in FORBIDDEN_CORE_PATCH_FILES:
             forbidden.append({"file": upstream, "patches": patches})
     for entry in per_patch:
@@ -1171,12 +1205,13 @@ def classify_ghc_module(module: str) -> str:
 
 def iter_api_tier_files(root: Path) -> list[str]:
     """Repo-relative posix paths of .hs/.hs-boot files in the tier scope."""
+    # Note [Batch 139 single trailing sort]: see ``iter_repo_files``.
     out: list[str] = []
     for base in API_TIER_SCOPE_DIRS:
         top = root / base
         if not top.is_dir():
             continue
-        for path in sorted(top.rglob("*")):
+        for path in top.rglob("*"):
             if not path.is_file():
                 continue
             if path.suffix not in API_TIER_SUFFIXES:

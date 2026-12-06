@@ -43,6 +43,19 @@ BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 MILESTONE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 EST_RE = re.compile(r"^(\d+)m$")
 TODO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+# Note [Batch 139 single-pass hot paths]: patterns evaluated per TODO
+# title (``_norm_title_for_match`` runs once per item per ``_find_item``
+# scan) and per mutation line are precompiled once so repeated lookups
+# never recompile. All substitutions are byte-identical to the previous
+# inline ``re`` string forms.
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_WS_RUN_RE = re.compile(r"\s+")
+_MILESTONE_TAG_RE = re.compile(r"\[milestone:[^\]]*\]")
+_DEPS_TAG_RE = re.compile(r"\[deps:[^\]]*\]")
+_EMPTY_TICKS_RE = re.compile(r"`\s*`")
+_WS2_RE = re.compile(r"\s{2,}")
+_TODO_BOX_RE = re.compile(r"^(\s*)- \[( |x)\](.*)$")
 RESOURCE_CLASSES = ("L", "M", "H", "X")
 
 TAG_RE = buildqueue.TAG_RE
@@ -183,13 +196,13 @@ def todo_list(
 
 
 def _norm_title_for_match(s: str) -> str:
-    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(s or "")).strip()
+    t = _MD_LINK_RE.sub(r"\1", str(s or "")).strip()
     if t.endswith("..."):
         t = t[:-3].rstrip()
     elif t.endswith("\u2026"):
         t = t[:-1].rstrip()
     t = t.replace("*", "").replace("`", "")
-    t = re.sub(r"\s+", " ", t).strip()
+    t = _WS_RUN_RE.sub(" ", t).strip()
     return t.lower()
 
 
@@ -219,25 +232,34 @@ def _find_step(item: dict, step_title_or_id: str) -> dict | None:
     return None
 
 
-def _all_ids(items: list[dict]) -> set[str]:
+def _ids_and_graph(items: list[dict]) -> tuple[set[str], dict[str, list[str]]]:
+    """Single-pass id set + dependency graph over items and steps.
+
+    Note [Batch 139 single-pass id/graph]: the add/step/deps mutations
+    previously walked the item tree once for ``_all_ids`` (up to twice)
+    and again for ``_dep_graph``; this one pass derives both with
+    identical contents.
+    """
     ids: set[str] = set()
+    graph: dict[str, list[str]] = {}
     for it in items:
         if it.get("id"):
             ids.add(it["id"])
+            graph[it["id"]] = [d for d in it["deps"] if d]
         for st in it["steps"]:
             if st.get("id"):
                 ids.add(st["id"])
+                graph[st["id"]] = [d for d in st["deps"] if d]
+    return ids, graph
+
+
+def _all_ids(items: list[dict]) -> set[str]:
+    ids, _ = _ids_and_graph(items)
     return ids
 
 
 def _dep_graph(items: list[dict]) -> dict[str, list[str]]:
-    graph: dict[str, list[str]] = {}
-    for it in items:
-        if it.get("id"):
-            graph[it["id"]] = [d for d in it["deps"] if d]
-        for st in it["steps"]:
-            if st.get("id"):
-                graph[st["id"]] = [d for d in st["deps"] if d]
+    _, graph = _ids_and_graph(items)
     return graph
 
 
@@ -324,9 +346,9 @@ def todo_set_milestone(
 
     def _mut(lines: list[str]) -> list[str]:
         line = lines[lineno - 1].rstrip("\n")
-        line = re.sub(r"\[milestone:[^\]]*\]", "", line).rstrip()
-        line = re.sub(r"`\s*`", "", line).rstrip()
-        line = re.sub(r"\s{2,}", " ", line).rstrip()
+        line = _MILESTONE_TAG_RE.sub("", line).rstrip()
+        line = _EMPTY_TICKS_RE.sub("", line).rstrip()
+        line = _WS2_RE.sub(" ", line).rstrip()
         if new_milestone:
             bm = BOLD_RE.search(line)
             insert = f" [milestone:{new_milestone}]"
@@ -362,13 +384,12 @@ def todo_add_item(
         item_id = _next_todo_id(parsed["items"])
     elif not TODO_ID_RE.match(item_id):
         raise TodoError(f"invalid item id [{item_id}]")
-    if item_id in _all_ids(parsed["items"]):
+    known, graph = _ids_and_graph(parsed["items"])
+    if item_id in known:
         raise TodoError(f"duplicate id [{item_id}]")
-    known = _all_ids(parsed["items"])
     for d in deps or []:
         if d not in known:
             raise TodoError(f"unknown dep [{d}]")
-    graph = _dep_graph(parsed["items"])
     graph[item_id] = list(deps or [])
     _check_no_cycle(graph)
     line = f"- [ ] **{title.strip()}**" + _format_tags(
@@ -414,13 +435,12 @@ def todo_add_step(
         step_id = _next_todo_id(parsed["items"], prefix="step")
     elif not TODO_ID_RE.match(step_id):
         raise TodoError(f"invalid step id [{step_id}]")
-    if step_id in _all_ids(parsed["items"]):
+    known, graph = _ids_and_graph(parsed["items"])
+    if step_id in known:
         raise TodoError(f"duplicate id [{step_id}]")
-    known = _all_ids(parsed["items"])
     for d in deps or []:
         if d not in known:
             raise TodoError(f"unknown dep [{d}]")
-    graph = _dep_graph(parsed["items"])
     graph[step_id] = list(deps or [])
     _check_no_cycle(graph)
     line = f"  - [ ] **{step_title.strip()}**" + _format_tags(
@@ -459,7 +479,7 @@ def todo_check_step(
     def _mut(lines: list[str]) -> list[str]:
         line = lines[lineno - 1]
         new_box = "x" if done else " "
-        m = re.match(r"^(\s*)- \[( |x)\](.*)$", line.rstrip("\n"))
+        m = _TODO_BOX_RE.match(line.rstrip("\n"))
         if not m:
             raise TodoError(f"line {lineno} is not a checkbox line")
         newline = f"{m.group(1)}- [{new_box}]{m.group(3)}"
@@ -473,13 +493,12 @@ def todo_check_step(
 
 def todo_set_deps(todo_path: str, item_or_step_id: str, deps: list[str]) -> dict:
     parsed = parse_todo_file(todo_path)
-    known = _all_ids(parsed["items"])
+    known, graph = _ids_and_graph(parsed["items"])
     if item_or_step_id not in known:
         raise TodoError(f"unknown id [{item_or_step_id}]")
     for d in deps:
         if d not in known:
             raise TodoError(f"unknown dep [{d}]")
-    graph = _dep_graph(parsed["items"])
     graph[item_or_step_id] = list(deps)
     _check_no_cycle(graph)
     target_lineno = None
@@ -493,8 +512,8 @@ def todo_set_deps(todo_path: str, item_or_step_id: str, deps: list[str]) -> dict
 
     def _mut(lines: list[str]) -> list[str]:
         line = lines[target_lineno - 1].rstrip("\n")
-        line = re.sub(r"\[deps:[^\]]*\]", "", line).rstrip()
-        line = re.sub(r"`\s*`", "", line).rstrip()
+        line = _DEPS_TAG_RE.sub("", line).rstrip()
+        line = _EMPTY_TICKS_RE.sub("", line).rstrip()
         if deps:
             insert = f"[deps:{','.join(deps)}]"
             if line.endswith("`"):

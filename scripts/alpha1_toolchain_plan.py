@@ -64,6 +64,12 @@ CXX_VOCAB = frozenset({"-lc++", "-lstdc++", "-lm", "-lc"})
 
 LEGACY_MARKERS = ("system-cxx-std-lib", "ghc-toolchain")
 
+# Note [Batch 139 single-pass hot paths]: the ``check_repo`` subprocess
+# import probe is precompiled once (it runs once per scanned file), and
+# the triple ordering is computed once instead of re-sorted on every
+# ``resolve`` error and every ``check_repo``/``--list-targets`` call.
+_SUBPROCESS_IMPORT_RE = re.compile(r"(?m)^\s*(?:import|from)\s+subprocess\b")
+
 
 @dataclass(frozen=True)
 class ToolchainRow:
@@ -172,6 +178,9 @@ TARGETS: dict[str, ToolchainRow] = {
 }
 
 
+_SORTED_TRIPLES: tuple[str, ...] = tuple(sorted(TARGETS))
+
+
 class ToolchainError(ValueError):
     """Deterministic fail-closed error for unknown/refused toolchain plans."""
 
@@ -185,7 +194,7 @@ def resolve(triple: str, overrides: dict[str, str] | None = None) -> dict[str, s
     row = TARGETS.get(triple)
     if row is None:
         raise ToolchainError(
-            f"unknown target triple {triple!r}; supported: {sorted(TARGETS)}"
+            f"unknown target triple {triple!r}; supported: {list(_SORTED_TRIPLES)}"
         )
     settings: dict[str, str] = {
         "target-triple": row.triple,
@@ -285,7 +294,7 @@ def check_repo(root: Path) -> list[str]:
     (empty means abolished).
     """
     findings: list[str] = []
-    for triple in sorted(TARGETS):
+    for triple in _SORTED_TRIPLES:
         try:
             text = emit_settings_text(resolve(triple))
         except ToolchainError as exc:
@@ -303,7 +312,7 @@ def check_repo(root: Path) -> list[str]:
             findings.append(f"missing expected toolchain file {path}")
             continue
         text = path.read_text(encoding="utf-8")
-        spawns = re.search(r"(?m)^\s*(?:import|from)\s+subprocess\b", text)
+        spawns = _SUBPROCESS_IMPORT_RE.search(text)
         if spawns and "ghc-toolchain" in text:
             findings.append(f"{path}: subprocess invocation near legacy prober")
     return findings
@@ -319,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     if args.list_targets:
-        for triple in sorted(TARGETS):
+        for triple in _SORTED_TRIPLES:
             print(triple)
         return 0
     if args.emit_settings:
