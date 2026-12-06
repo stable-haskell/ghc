@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE TypeFamilies #-}
 
@@ -24,6 +25,9 @@ import GHC.Prelude hiding ( init, last )
 import GHC.Types.Unique
 import GHC.Types.Unique.Set
 import GHC.Types.SrcLoc (unLoc)
+#if defined(__MHS__)
+import GHC.Types.SrcLoc (GenLocated(..))
+#endif
 import GHC.Utils.Outputable
 import GHC.Parser.Annotation ( SrcSpanAnnL )
 import GHC.Hs.Extension (GhcPass (..), OutputableBndrId)
@@ -50,9 +54,18 @@ bfMap :: (LIdP (GhcPass p) -> LIdP (GhcPass p'))
 bfMap f = go
   where
     go (Var    a  ) = Var     $ f a
+#if defined(__MHS__)
+    -- MicroHs cannot see through 'XRec (GhcPass p)' to the 'Functor
+    -- (GenLocated SrcSpanAnnL)' instance; map the 'L' constructor directly.
+    go (And    bfs) = And     $ map goL bfs
+    go (Or     bfs) = Or      $ map goL bfs
+    go (Parens bf ) = Parens  $ goL bf
+    goL (L l x) = L l (go x)
+#else
     go (And    bfs) = And     $ map (fmap go) bfs
     go (Or     bfs) = Or      $ map (fmap go) bfs
     go (Parens bf ) = Parens  $ fmap go bf
+#endif
 
 bfTraverse  :: Applicative f
             => (LIdP (GhcPass p) -> f (LIdP (GhcPass p')))
@@ -61,9 +74,17 @@ bfTraverse  :: Applicative f
 bfTraverse f = go
   where
     go (Var    a  ) = Var    <$> f a
+#if defined(__MHS__)
+    -- As in 'bfMap' above: traverse the 'L' constructor directly.
+    go (And    bfs) = And    <$> traverse @[] goT bfs
+    go (Or     bfs) = Or     <$> traverse @[] goT bfs
+    go (Parens bf ) = Parens <$> goT bf
+    goT (L l x) = L l <$> go x
+#else
     go (And    bfs) = And    <$> traverse @[] (traverse go) bfs
     go (Or     bfs) = Or     <$> traverse @[] (traverse go) bfs
     go (Parens bf ) = Parens <$> traverse go bf
+#endif
 
 
 
