@@ -1141,6 +1141,10 @@ effectfulPrimops =
   , "maskAsyncExceptions#"
   , "unmaskAsyncExceptions#"
   , "casIntArray#"
+  , "casInt8Array#"
+  , "casInt16Array#"
+  , "casInt32Array#"
+  , "casInt64Array#"
   , "fetchAddIntArray#"
   , "fetchSubIntArray#"
   , "fetchOrIntArray#"
@@ -4265,6 +4269,11 @@ lowerPrimop ctx name args rets tycon = case name of
   -- spawns through raw references (see 'forkRaw'), never through
   -- lowered values.
   "casIntArray#" -> casIntArray
+  -- Fixed-width compare-and-swap lanes (See Note [Sub-Word Array CAS]).
+  "casInt8Array#" -> casNarrowArray 8
+  "casInt16Array#" -> casNarrowArray 16
+  "casInt32Array#" -> casNarrowArray 32
+  "casInt64Array#" -> casNarrowArray 64
   "fetchAddIntArray#" -> fetchAddIntArray
   "fetchSubIntArray#" -> fetchSubIntArray
   "fetchOrIntArray#" -> fetchOrIntArray
@@ -5534,6 +5543,42 @@ lowerPrimop ctx name args rets tycon = case name of
               "MstgToLlvmBitcode: casIntArray# needs a word result rep"
         _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs 5 args"
+    -- Note [Sub-Word Array CAS]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'casInt8Array#', 'casInt16Array#', 'casInt32Array#' and
+    -- 'casInt64Array#' are the compare-and-swap lanes over the typed
+    -- element slots the plain 'read*Array#'/'write*Array#' family
+    -- uses: the byte slot ('bufByteSlot') for 8 bits, the narrow
+    -- slot ('bufNarrowSlot') for 16 and 32 bits, and the word slot
+    -- ('bufSlot') for 64 bits, so the CAS lane aliases the plain
+    -- lanes exactly. The index counts elements of the lane width.
+    -- Each is one strong, sequentially consistent, system-scope
+    -- 'cmpxchg' at the lane type (the writer derives the exchanged
+    -- width from the operand types, so no new encoding is
+    -- introduced) with natural alignment, returning the predecessor
+    -- element -- the same contract as 'casIntArray#' (See Note
+    -- [Atomic Array Words]). The expected and replacement values are
+    -- truncated to the lane width, and the result keeps the lane
+    -- width ('Int8#'..'Int64#'); a result rep list that is not
+    -- exactly one integer rep refuses loudly.
+    -- See Note [Sub-Word Array CAS] at 'casNarrowArray'.
+    casNarrowArray w = case args of
+      [b, i, old, new, _s] -> case rets of
+        [_] -> do
+          slot <- case w of
+            8 -> bufByteSlot b i
+            64 -> bufSlot b i
+            _ -> bufNarrowSlot w b i
+          expect <- coerceTo old (TyInt w)
+          replacement <- coerceTo new (TyInt w)
+          won <- emitV
+            (ICmpXchg False slot expect replacement
+              AOSeqCst AOSeqCst SyncSystem (Just (w `div` 8)))
+          prev <- emitV (IExtractValue won [0])
+          buildStruct rets [(prev, TyInt w)]
+        _ -> lowerFail
+          ("MstgToLlvmBitcode: " ++ name ++ " needs one result rep")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 5 args")
     fetchAddIntArray = fetchRMWOp RMWAdd "fetchAddIntArray#"
     fetchSubIntArray = fetchRMWOp RMWSub "fetchSubIntArray#"
     fetchOrIntArray = fetchRMWOp RMWOr "fetchOrIntArray#"
