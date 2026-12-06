@@ -7,8 +7,10 @@ Phase B7 admits ``-static``/``-dynamic``/``-fPIC``/``-fno-PIC`` and bare
 ``Note [Unified native-CLI build mode]``). Before B7 all five died as
 ``unknown or incomplete flag``.
 
-Regression: probes keep precedence over the new flags; the package stack
-flags (``-package-db``, ``-hide-all-packages``) and ``-i-x`` stay refused;
+Regression: probes keep precedence over the new flags; unrelated
+unimplemented flags (``-fhpc``, ``-keep-tmp-files``, ``-i-x``) stay
+refused (package stack flags ``-package-db``/``-hide-all-packages``
+advanced in B8 and are pinned by ``test_unified_w171_native_cli_b8_triad``);
 the help text names the note.
 Positive (+): the flags parse and plan through to install discovery
 (hermetic env: ``install undiscoverable``, exit 2, never a parse refusal).
@@ -75,8 +77,8 @@ class UnifiedW170NativeCliB7TriadTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("Note [Unified native-CLI build mode]", proc.stdout)
 
-    def test_regression_package_stack_flags_stay_refused(self) -> None:
-        for args in (["-package-db", "/x", "T1.hs"], ["-hide-all-packages", "T1.hs"],
+    def test_regression_unimplemented_flags_stay_refused(self) -> None:
+        for args in (["-fhpc", "T1.hs"], ["-keep-tmp-files", "T1.hs"],
                      ["-i-x", "T1.hs"]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
