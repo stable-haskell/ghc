@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `ff283b5cf` - master - Generated 2026-12-06 21:09 UTC.
+HEAD `b19ed1d94` - master - Generated 2026-12-06 23:16 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 222 commits / 24h; 39 worktrees tracked
+- Fleet: 230 commits / 24h; 39 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 222 commits; 7d: 1090; 14d: 2285; 28d: 3127; 56d: 6653; Since 2026-08-20: 9,270 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 230 commits; 7d: 1098; 14d: 2293; 28d: 3135; 56d: 6661; Since 2026-08-20: 9,278 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,14 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `b19ed1d94` 2026-12-07 06:18 [GEN] fix(ghcd): refuse duplicate and over-numerous --seed operands
+- `79264e9af` 2026-12-07 06:18 [CAS/IR] feat(declscc): lower MultiWayIf (if | g -> e | otherwise -> r) through the DeclSCC frontend
+- `fc2df7d24` 2026-12-07 06:17 [MULTIBACKEND] feat(mb-w178): lower unsigned sub-word Word8#/Word16#/Word32# primops in WasmGC backend
+- `e0e62e2c8` 2026-12-07 06:19 [MULTIBACKEND] feat(mb-w178): lower pdep/pext and mulIntMayOflo# on CLR
+- `3b430798b` 2026-12-07 06:13 [GEN] feat(native-cli): admit adapter boot units under -package/-package= (B14)
+- `93ebe732b` 2026-12-07 06:13 [GEN] feat(unified-w178-driver-b16): single bundle CLI report joining plan, manifest and verify verdict
+- `9862ea417` 2026-12-07 06:13 [PIXEL] test(pixel-w163): pin REF lane as additive-only past the pre-fix rev
+- `e7d99eb7e` 2026-12-07 06:09 [PERF] chore(reports): refresh dashboards after Wave 176 harvests
 - `ff283b5cf` 2026-12-07 05:49 [GEN] fix(ghcd): refuse control-character and over-long --seed operands
 - `71cc78f5c` 2026-12-07 05:50 [CAS/IR] feat(declscc): lower pattern guards (| p <- e = r) through the DeclSCC frontend
 - `8bfa5445b` 2026-12-07 05:50 [MULTIBACKEND] feat(mb-w176): lower signed sub-word Int8#/Int16#/Int32# primops in WasmGC backend
@@ -157,14 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
 - `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
 - `aac289e9d` 2026-12-07 04:41 [GEN] feat(unified-w173-native-cli-b10): accept -O3 (clamped to -O2) in the native CLI
-- `ce816d4e8` 2026-12-07 04:43 [GEN] feat(unified-w173-driver-b13): checked executable/archive assembly of multi-target bundles
-- `374257c92` 2026-12-07 04:45 [PIXEL] feat(pixel-w173): admit Core optimizer toggles; document refused -package/-W groups
-- `7bb0fe5f7` 2026-12-07 04:59 [RTS] chore(reports): sync generated dashboard artifacts
-- `944480bc3` 2026-12-07 04:11 [MULTIBACKEND] feat(mb-w172): lower fabsDouble#/fabsFloat# in WasmGC backend
-- `149156ba5` 2026-12-07 04:06 [GEN] feat(unified-w172-native-cli-b9): accept warning groups, -Wwarn and more pinned warning names in the native CLI
-- `facc33cc3` 2026-12-07 04:08 [GEN] feat(unified-w172-driver-b12): multi-target bundle builds with cross-leg consistency and interface-delta propagation
-- `e2ca7c7da` 2026-12-07 04:12 [MULTIBACKEND] feat(mb-w172): lower ByteArray#-to-Addr# copies and non-overlapping copy on CLR
-- `ab79b9e69` 2026-12-07 04:07 [PIXEL] feat(pixel-w172): admit job-1460 optimizer, debug-info and hole-fit adapter flags
 
 ## Dependency Graph
 
@@ -247,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 15:57 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 18:04 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.62x median actual/est over 269 samples (MAE 24.2m); calibrated ETA ~26.6h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.3h (80th-pct ratio 1.08x).
+Estimate calibration: 0.63x median actual/est over 270 samples (MAE 25.3m); calibrated ETA ~26.9h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~75.1h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -120h09m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -119h39m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -119h39m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -119h39m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -109h39m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -110h09m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -119h39m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -119h39m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -122h16m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -121h46m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -121h46m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -121h46m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -111h46m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -112h16m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -121h46m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -121h46m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -114h09m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -114h09m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -127h09m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -116h16m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -116h16m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -129h16m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -127h09m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -129h16m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -119h39m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -109h39m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -109h39m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -121h46m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -111h46m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -111h46m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,14 @@ Estimate calibration: 0.62x median actual/est over 269 samples (MAE 24.2m); cali
 
 ## Recent master Landings
 
+- `b19ed1d94` 2026-12-07 06:18 [GEN] fix(ghcd): refuse duplicate and over-numerous --seed operands
+- `79264e9af` 2026-12-07 06:18 [CAS/IR] feat(declscc): lower MultiWayIf (if | g -> e | otherwise -> r) through the DeclSCC frontend
+- `fc2df7d24` 2026-12-07 06:17 [MULTIBACKEND] feat(mb-w178): lower unsigned sub-word Word8#/Word16#/Word32# primops in WasmGC backend
+- `e0e62e2c8` 2026-12-07 06:19 [MULTIBACKEND] feat(mb-w178): lower pdep/pext and mulIntMayOflo# on CLR
+- `3b430798b` 2026-12-07 06:13 [GEN] feat(native-cli): admit adapter boot units under -package/-package= (B14)
+- `93ebe732b` 2026-12-07 06:13 [GEN] feat(unified-w178-driver-b16): single bundle CLI report joining plan, manifest and verify verdict
+- `9862ea417` 2026-12-07 06:13 [PIXEL] test(pixel-w163): pin REF lane as additive-only past the pre-fix rev
+- `e7d99eb7e` 2026-12-07 06:09 [PERF] chore(reports): refresh dashboards after Wave 176 harvests
 - `ff283b5cf` 2026-12-07 05:49 [GEN] fix(ghcd): refuse control-character and over-long --seed operands
 - `71cc78f5c` 2026-12-07 05:50 [CAS/IR] feat(declscc): lower pattern guards (| p <- e = r) through the DeclSCC frontend
 - `8bfa5445b` 2026-12-07 05:50 [MULTIBACKEND] feat(mb-w176): lower signed sub-word Int8#/Int16#/Int32# primops in WasmGC backend
@@ -324,26 +332,16 @@ Estimate calibration: 0.62x median actual/est over 269 samples (MAE 24.2m); cali
 - `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
 - `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
 - `aac289e9d` 2026-12-07 04:41 [GEN] feat(unified-w173-native-cli-b10): accept -O3 (clamped to -O2) in the native CLI
-- `ce816d4e8` 2026-12-07 04:43 [GEN] feat(unified-w173-driver-b13): checked executable/archive assembly of multi-target bundles
-- `374257c92` 2026-12-07 04:45 [PIXEL] feat(pixel-w173): admit Core optimizer toggles; document refused -package/-W groups
-- `7bb0fe5f7` 2026-12-07 04:59 [RTS] chore(reports): sync generated dashboard artifacts
-- `944480bc3` 2026-12-07 04:11 [MULTIBACKEND] feat(mb-w172): lower fabsDouble#/fabsFloat# in WasmGC backend
-- `149156ba5` 2026-12-07 04:06 [GEN] feat(unified-w172-native-cli-b9): accept warning groups, -Wwarn and more pinned warning names in the native CLI
-- `facc33cc3` 2026-12-07 04:08 [GEN] feat(unified-w172-driver-b12): multi-target bundle builds with cross-leg consistency and interface-delta propagation
-- `e2ca7c7da` 2026-12-07 04:12 [MULTIBACKEND] feat(mb-w172): lower ByteArray#-to-Addr# copies and non-overlapping copy on CLR
-- `ab79b9e69` 2026-12-07 04:07 [PIXEL] feat(pixel-w172): admit job-1460 optimizer, debug-info and hole-fit adapter flags
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 1, done 4, failed 16, cancelled 0.
-- job-1461: [P1] d4-p0-pixel-temurin-normal-v2 on aarch64-darwin-4.lan: running
+Running 1, queued 0, done 5, failed 14, cancelled 1.
 - job-1479: [P1] d3-p0-pixel-temurin-opt-b9687f588 on aarch64-darwin-3.lan: running
-- job-1462: [P1] d4-p0-pixel-graal-normal-v2 on aarch64-darwin-4.lan: queued
 
