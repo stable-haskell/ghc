@@ -244,15 +244,34 @@ class StaticPtrTriad(unittest.TestCase):
 
     def test_lane_owns_only_its_files(self):
         """This lane's diff stays inside its three owned files."""
-        proc = subprocess.run(
-            ["git", "status", "--short", "-uno"],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
         allowed = {
             "jvm/rts/src/ghcjvm/rts/MallocOps.java",
             "jvm/rts/test/ghcjvm/rts/StaticPtrTableCheck.java",
             "tests/foundation/test_pixel_w159_rts_staticptr_triad.py",
         }
+        owned_dirty = subprocess.run(
+            ["git", "status", "--short", "-uno", "--", *sorted(allowed)],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        self.assertEqual(owned_dirty.returncode, 0, owned_dirty.stderr)
+        if not owned_dirty.stdout.strip():
+            # Already committed on history: verify the introducing commit scope.
+            commit = subprocess.run(
+                ["git", "log", "-n", "1", "--name-only", "--format=",
+                 "-S", "Note [SPT key images]", "--",
+                 "jvm/rts/src/ghcjvm/rts/MallocOps.java"],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+            self.assertEqual(commit.returncode, 0, commit.stderr)
+            lines = [p.strip() for p in commit.stdout.splitlines() if p.strip()]
+            self.assertTrue(lines, "expected commit introducing Note [SPT key images]")
+            for path in lines:
+                self.assertIn(
+                    path, allowed,
+                    "lane w159 owns only its three files, found: %s" % path)
+            return
+        proc = subprocess.run(
+            ["git", "status", "--short", "-uno"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         for line in proc.stdout.splitlines():
             path = line.strip().split()[-1]
             self.assertIn(
