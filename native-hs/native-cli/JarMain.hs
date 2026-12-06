@@ -94,9 +94,11 @@ import UnifiedBackend
   , btFlag
   , describeBackendTarget
   )
+import CliHelpAndCompletions (knownExtensionNames)
 import UnifiedCli
   ( CompilerJob (cjArgv)
   , UnifiedDriverPlan (..)
+  , hasDaemonToken
   , planUnifiedDriver
   , renderDriverPlan
   , renderServeMode
@@ -164,6 +166,54 @@ nativeInfo prog =
       Right plan -> renderDriverPlan plan
     backendSpellings =
       " " ++ unwords (map (btFlag . describeBackendTarget) allBackends)
+
+-- | Bare numeric version for @--numeric-version@: the dotted number
+-- from the 'nativeVersion' line without the @-prototype@ qualifier
+-- (GHC's numeric probe likewise strips every non-numeric suffix, so
+-- tooling can compare versions mechanically). Pure and total.
+-- See Note [Unified native-CLI opts] below.
+nativeNumericVersion :: String
+nativeNumericVersion = "0.1.0"
+
+-- | Pinned Haskell language editions for @--supported-languages@, one
+-- per line on stdout. The pinned GHC 9.14 oracle answers
+-- @Haskell98@, @Haskell2010@, @GHC2021@, @GHC2024@ (verified against
+-- the oracle binary; its longer probe lists every
+-- @Extension@\/@NoExtension@ pair, which this entry does NOT
+-- duplicate -- see '--supported-extensions' below). The real
+-- frontend validates each edition loudly; this list only names the
+-- editions the prototype forwards. Pure and total.
+-- See Note [Unified native-CLI opts] below.
+supportedLanguages :: [String]
+supportedLanguages =
+  [ "Haskell98"
+  , "Haskell2010"
+  , "GHC2021"
+  , "GHC2024"
+  ]
+
+-- | The install's resource library directory for @--print-libdir@: the
+-- discovered home's @libexec\/ghc-jvm@ directory, which plays the
+-- GHC-libdir role here (schemas, compiler\/RTS jars, tool records --
+-- the artifacts compilation binds). Pure and total in the argument;
+-- the caller discovers the install first (undiscoverable installs
+-- refuse before this is applied).
+-- See Note [Unified native-CLI opts] below.
+printLibdirOf :: DiscoveredResources -> FilePath
+printLibdirOf resources =
+  installHome (discoveredLayout resources) </> "libexec/ghc-jvm"
+
+-- | Explicit @--home DIR@ scan for install-bound probes
+-- (@--print-libdir@): the first @--home@ pair's value wins, exactly
+-- like the compile path's explicit-home precedence; a dangling
+-- @--home@ or any other shape contributes nothing and discovery
+-- falls back to @GHC_JVM_HOME@\/exe-relative selection. Total: no
+-- shape throws and no probe reads further than this scan.
+-- See Note [Unified native-CLI opts] below.
+explicitHomeOf :: [String] -> Maybe FilePath
+explicitHomeOf ("--home" : v : _) = Just v
+explicitHomeOf (_ : rest) = explicitHomeOf rest
+explicitHomeOf [] = Nothing
 
 -- | Parsed operator invocation. Tool bindings stay explicit (see the
 -- header); everything else resolves with install defaults.
@@ -254,7 +304,8 @@ usage prog =
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
     ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
-    ++ " [GHC-FLAGS] [--help] [--version] [--info]\n"
+    ++ " [GHC-FLAGS] [--help] [--version] [--numeric-version] [--info]\n"
+    ++ " [--supported-extensions] [--supported-languages] [--print-libdir]\n"
     ++ "  one source file is required (several with -c/--make, or several\n"
     ++ "  without -o for compile-only: with -o several sources link);\n"
     ++ "  OUT defaults to <Base>.jar beside the working directory; home,\n"
@@ -293,6 +344,16 @@ usage prog =
     ++ "  NOT active: no constants are claimed as installed-profile facts.)\n"
     ++ "  --info prints target, backend/package facts and the default\n"
     ++ "  unified-driver plan line, then exits 0 (after --help/--version).\n"
+    ++ "  --numeric-version prints the bare 0.1.0 number and exits 0.\n"
+    ++ "  --supported-extensions prints the shared curated extension\n"
+    ++ "  names (one per line, same table as --help extensions) and\n"
+    ++ "  exits 0; --supported-languages prints the four pinned\n"
+    ++ "  editions and exits 0; --print-libdir prints the discovered\n"
+    ++ "  install's libexec/ghc-jvm directory and exits 0 (undiscoverable\n"
+    ++ "  installs refuse with exit 2, like compilation). Daemon tokens\n"
+    ++ "  (--daemon/--lsp/--dap/--mcp/--seed/--health/--self-check) plan\n"
+    ++ "  through the shared unified-driver fold and refuse with exit 2:\n"
+    ++ "  this CLI links no serve lane. See Note [Unified native-CLI opts].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -1243,8 +1304,87 @@ runJar opts job = do
 --   (INV-COMP-006): selection, validation, and rendering stay pure
 --   and total in the shared modules.
 --
--- | Entry point: @--help@\/@--version@\/@--info@ win wherever they
--- appear, in that precedence order.
+-- Note [Unified native-CLI opts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B4++ serves the remaining GHC-probe spellings in-process
+-- without touching 'native-hs/driver/', 'native-hs/ghcd/', or the
+-- Makefile, and forwards daemon-shaped argv through the shared
+-- 'planUnifiedDriver' fold instead of refusing it in the compiler
+-- parser. Precedence is positional-exact and total: @--help@, then
+-- @--version@, then @--numeric-version@, then @--info@, then
+-- @--supported-extensions@, then @--supported-languages@, then
+-- @--print-libdir@ (each checked by exact-token membership, so
+-- @--FLAG=@ shapes are NOT probes -- they fall through to
+-- 'parseArgs' and refuse as unknown flags with exit 2 like any
+-- other misspelling), then the daemon gate, then the compile path.
+--
+-- * @--numeric-version@ prints the bare 'nativeNumericVersion'
+--   number on stdout and exits 0 with empty stderr: no install
+--   discovery, no compilation, no spawn.
+-- * @--supported-extensions@ prints the shared curated
+--   'knownExtensionNames' table ('CliHelpAndCompletions', the same
+--   source the @--help@ extensions topic renders), one name per
+--   line, and exits 0. This is the curated subset the repo's
+--   help\/completion surfaces share -- NOT byte-identical to the
+--   oracle @ghc --supported-extensions@ (which additionally lists
+--   every @NoExtension@ counter and further flags); the real
+--   frontend validates each loudly, so the probe names candidates
+--   rather than attesting oracle parity.
+-- * @--supported-languages@ prints the four pinned editions
+--   ('supportedLanguages': @Haskell98@, @Haskell2010@, @GHC2021@,
+--   @GHC2024@, verified against the pinned GHC 9.14 oracle head),
+--   one per line, and exits 0. Later oracle editions would extend
+--   this pinned list; the frontend owns validation.
+-- * @--print-libdir@ discovers the install through the shared
+--   'discoverInstalledResources' (explicit @--home@ wins via
+--   'explicitHomeOf', else @GHC_JVM_HOME@\/exe-relative, exactly
+--   like compilation) and prints 'printLibdirOf' -- the home's
+--   @libexec\/ghc-jvm@ directory, which plays the GHC-libdir role
+--   here (schemas, compiler\/RTS jars, tool records). Success exits
+--   0 on stdout; an undiscoverable install refuses with the
+--   compile path's exact discovery diagnostic and exit 2 (no
+--   usage, mirroring 'runJar'). No record is validated beyond what
+--   discovery itself binds, and no probe spawns anything.
+-- * Daemon gate: argv carrying any 'hasDaemonToken' member plans
+--   the RAW argv through 'planUnifiedDriver' -- the same fold the
+--   compile path serves. Daemon shapes answer 'PlanServeDaemon'
+--   and refuse with the capability diagnostic (rendered mode plus
+--   the no-serve-lane note this CLI shares with its dead compile
+--   branch below); mixed shapes answer 'Left' with the shared
+--   daemon usage. Both exit 2 with the CLI usage beside them. A
+--   compile plan is unreachable here ('hasDaemonToken' holds, so
+--   the fold only answers daemon or refusal) and fails closed
+--   with exit 2. The fold performs no process delegation and
+--   reads no files, so this wiring adds no interpreter or spawn
+--   dependency (INV-COMP-006); classification stays pure in the
+--   shared modules while serving stays absent by construction.
+--
+-- Every probe wins over conflicts, capability violations, and
+-- missing sources without install discovery (except
+-- @--print-libdir@, whose discovery IS the probe); repeated and
+-- reordered invocations print byte-identical bytes.
+
+-- | Serve @--print-libdir@: discover the install (explicit @--home@
+-- wins, else @GHC_JVM_HOME@\/exe-relative) and print its resource
+-- library directory; undiscoverable installs refuse exactly like the
+-- compile path's discovery failure. See Note [Unified native-CLI
+-- opts] above.
+runPrintLibdir :: [String] -> IO ()
+runPrintLibdir argv = do
+  disco <- discoverInstalledResources (explicitHomeOf argv)
+  case disco of
+    Left refusal -> do
+      hPutStrLn stderr ("install undiscoverable: " ++ show refusal)
+      exitWith (ExitFailure 2)
+    Right resources -> do
+      putStrLn (printLibdirOf resources)
+      exitWith ExitSuccess
+
+-- | Entry point: @--help@\/@--version@\/@--numeric-version@\/
+-- @--info@\/@--supported-extensions@\/@--supported-languages@\/
+-- @--print-libdir@ win wherever they appear, in that precedence
+-- order; daemon-shaped argv then plans through the shared
+-- unified-driver fold and refuses (no serve lane linked here).
 main :: IO ()
 main = do
   argv <- getArgs
@@ -1257,6 +1397,14 @@ main = do
       then do
         putStrLn (nativeVersion prog)
         exitWith ExitSuccess
+      -- Numeric probe (Phase B4++): after @--help@/@--version@, the
+      -- exact @--numeric-version@ token wins and prints the bare
+      -- number with no install discovery or compilation.
+      -- See Note [Unified native-CLI opts] below.
+      else if "--numeric-version" `elem` argv
+      then do
+        putStrLn nativeNumericVersion
+        exitWith ExitSuccess
       -- Introspection surface (Phase B4+): after @--help@/@--version@,
       -- @--info@ wins wherever it appears and reports through the
       -- shared plan fold without install discovery or compilation.
@@ -1265,6 +1413,50 @@ main = do
         then do
           putStrLn (nativeInfo prog)
           exitWith ExitSuccess
+      -- Extension/language probes (Phase B4++): exact tokens win and
+      -- render from the shared\/pinned tables with no install
+      -- discovery, compilation, or process delegation.
+      -- See Note [Unified native-CLI opts] below.
+      else if "--supported-extensions" `elem` argv
+        then do
+          putStr (unlines knownExtensionNames)
+          exitWith ExitSuccess
+        else if "--supported-languages" `elem` argv
+        then do
+          putStr (unlines supportedLanguages)
+          exitWith ExitSuccess
+      -- Install probe (Phase B4++): the exact @--print-libdir@ token
+      -- wins and prints the discovered install's resource library
+      -- directory; undiscoverable installs refuse exactly like the
+      -- compile path's discovery failure (exit 2, no usage).
+      -- See Note [Unified native-CLI opts] below.
+      else if "--print-libdir" `elem` argv
+        then runPrintLibdir argv
+      -- Daemon gate (Phase B4++): argv carrying any daemon-only token
+      -- plans through the shared 'planUnifiedDriver' fold -- the same
+      -- fold the compile path serves -- instead of dying in the
+      -- compiler parser with an unknown-flag diagnostic. Daemon
+      -- shapes answer the capability refusal (this CLI links no
+      -- serve lane) and mixed shapes answer the shared usage; both
+      -- exit 2 with the CLI usage beside them. A compile plan here
+      -- is unreachable ('hasDaemonToken' holds, so the fold only
+      -- answers daemon or refusal) and fails closed.
+      -- See Note [Unified native-CLI opts] below.
+      else if hasDaemonToken argv
+        then case planUnifiedDriver argv of
+          Left refusal -> do
+            hPutStrLn stderr refusal
+            hPutStrLn stderr (usage prog)
+            exitWith (ExitFailure 2)
+          Right (PlanServeDaemon mode) -> do
+            hPutStrLn stderr ("source-to-jar refuses daemon mode "
+              ++ renderServeMode mode
+              ++ " (no serve lane in this CLI)")
+            hPutStrLn stderr (usage prog)
+            exitWith (ExitFailure 2)
+          Right (PlanCompileJob _job) -> do
+            hPutStrLn stderr (usage prog)
+            exitWith (ExitFailure 2)
         else case parseArgs argv of
         Left why -> do
           hPutStrLn stderr why
