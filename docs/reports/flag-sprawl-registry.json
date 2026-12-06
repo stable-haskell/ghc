@@ -2421,7 +2421,7 @@
       "defining": [
         {
           "file": "scripts/eco_cabal_install.py",
-          "line": 322,
+          "line": 333,
           "role": "mention",
           "detail": "mention"
         },
@@ -16303,13 +16303,13 @@
         },
         {
           "file": "scripts/eco_ghcup.py",
-          "line": 1290,
+          "line": 1329,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_ghcup.py",
-          "line": 2547,
+          "line": 2586,
           "role": "mention",
           "detail": "mention"
         },
@@ -17593,43 +17593,43 @@
       "defining": [
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 63,
+          "line": 74,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 63,
+          "line": 74,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 758,
+          "line": 774,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 921,
+          "line": 937,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 922,
+          "line": 938,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1043,
+          "line": 1061,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1048,
+          "line": 1066,
           "role": "mention",
           "detail": "mention"
         },
@@ -17663,19 +17663,19 @@
       "defining": [
         {
           "file": "scripts/eco_cabal_install.py",
-          "line": 503,
+          "line": 514,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_cabal_install.py",
-          "line": 503,
+          "line": 514,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/eco_cabal_install.py",
-          "line": 621,
+          "line": 632,
           "role": "mention",
           "detail": "mention"
         }
@@ -25459,13 +25459,13 @@
         },
         {
           "file": "scripts/eco_cabal_install.py",
-          "line": 2467,
+          "line": 2546,
           "role": "override",
           "detail": "-D={posi_lib}"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1136,
+          "line": 1154,
           "role": "override",
           "detail": "-D={posi}"
         },
