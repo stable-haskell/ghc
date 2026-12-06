@@ -1643,12 +1643,16 @@ maybeAddSpace tys doc
   , lhsTypeHasLeadingPromotionQuote ty = space <> doc
   | otherwise                          = doc
 
-lhsTypeHasLeadingPromotionQuote :: LHsType (GhcPass p) -> Bool
+lhsTypeHasLeadingPromotionQuote :: forall p. LHsType (GhcPass p) -> Bool
+-- MicroHs does not reduce 'XRec' for a bare pass variable. Pin both
+-- walks to 'GhcPass' p so the context location is 'GenLocated'.
 lhsTypeHasLeadingPromotionQuote ty
   = goL ty
   where
+    goL :: LHsType (GhcPass p) -> Bool
     goL (L _ ty) = go ty
 
+    go :: HsType (GhcPass p) -> Bool
     go (HsForAllTy{})        = False
     go (HsQualTy{ hst_ctxt = ctxt, hst_body = body})
       | (L _ (c:_)) <- ctxt = goL c
