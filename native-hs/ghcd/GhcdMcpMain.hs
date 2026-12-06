@@ -20,6 +20,7 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (..), hGetLine, hPutStrLn, hSetBuffering, stdin, stdout, stderr, isEOF)
 import System.Posix.Files (setFileMode, unionFileModes, ownerReadMode, ownerWriteMode)
+import GHC.Driver.Daemon (seedsOf)
 import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
@@ -47,6 +48,16 @@ import GhcdMcpTypes
 -- missing or unreadable seed is reported on stderr with a nonzero
 -- exit before any surface starts; a lazy-IO throw must never escape
 -- mid-serve.
+--
+-- Note [Standalone seeds share the unified classifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This entry used to carry its own @seedsOf@ copy that accepted any
+-- operand after @--seed@: empty, flag-shaped (@--stdio@), NUL or other
+-- control characters, repeats, and unbounded pair lists. It now uses
+-- 'GHC.Driver.Daemon.seedsOf', so @ghcd-mcp@ and @ghcd --mcp@ refuse
+-- exactly the same seed shapes (See Note [Seed operands are file names],
+-- Note [Seed operands are well-formed paths] and Note [Seed lists are
+-- bounded and duplicate-free] in "GHC.Driver.Daemon").
 main :: IO ()
 main = do
   args <- getArgs
@@ -72,14 +83,6 @@ main = do
 usageMcp :: String
 usageMcp =
   "usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames
-
--- | Parse @[--seed FILE]...@; 'Nothing' on any other shape
--- (unknown flags, a dangling @--seed@).
--- See Note [Standalone entry fail-closed contract].
-seedsOf :: [String] -> Maybe [FilePath]
-seedsOf [] = Just []
-seedsOf ("--seed" : f : xs) = (f :) <$> seedsOf xs
-seedsOf _badShape = Nothing
 
 -- | Install seed files as committed base epoch 0. Parsing is pure and
 -- in-memory; no disk writes occur (the seed reads are the operator's own
