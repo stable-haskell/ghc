@@ -626,22 +626,32 @@ matchClause m = case m of
     e <- grhssBody g
     return (ps, e)
 
--- | Right-hand side of a guarded-equation group: exactly one
--- unguarded equation is supported, mirroring the toy parser's total
--- clauses. The @where@ clause nests as one recursive 'ELet' group,
--- exactly like 'HsLet'.
+-- | Right-hand side of an equation group: one unguarded equation, or
+-- boolean guards ending in @otherwise@ (See Note [Boolean Guard
+-- Desugaring] in 'SurfaceSyntax'). The @where@ clause nests as one
+-- recursive 'ELet' group around the whole guard chain, exactly like
+-- 'HsLet'.
 grhssBody :: H.GRHSs H.GhcPs (H.LHsExpr H.GhcPs) -> Either String Expr
 grhssBody g = case g of
   H.GRHSs{ H.grhssGRHSs = alts, H.grhssLocalBinds = lbs } ->
     case NE.toList alts of
-      [lgrhs] -> case unLoc lgrhs of
-        H.GRHS _ guards rhs -> case guards of
-          [] -> do
-            body <- cvtExpr (unLoc rhs)
-            nestWhere lbs body
-          _ -> Left "guarded equations are outside the DeclSCC subset"
       [] -> Left "empty right-hand side"
-      _ -> Left "multiple equations on one left-hand side are outside the DeclSCC subset"
+      [lgrhs] | H.GRHS _ [] rhs <- unLoc lgrhs -> do
+        body <- cvtExpr (unLoc rhs)
+        nestWhere lbs body
+      lgrhss -> do
+        pairs <- mapM (guardAlt . unLoc) lgrhss
+        body <- guardedRhs pairs
+        nestWhere lbs body
+
+-- | One @| guard = rhs@ alternative: exactly one boolean qualifier.
+guardAlt :: H.GRHS H.GhcPs (H.LHsExpr H.GhcPs) -> Either String (Expr, Expr)
+guardAlt (H.GRHS _ guards rhs) = case guards of
+  [lstmt] | H.BodyStmt _ cond _ _ <- unLoc lstmt ->
+    (,) <$> cvtExpr (unLoc cond) <*> cvtExpr (unLoc rhs)
+  [_] -> Left "pattern guards are outside the DeclSCC subset"
+  [] -> Left "multiple equations on one left-hand side are outside the DeclSCC subset"
+  _ -> Left "multi-qualifier guards are outside the DeclSCC subset"
 
 -- | Nest a @where@ clause as one recursive 'ELet' group. Local type
 -- signatures vanish (cut-points are top-level only); local pattern

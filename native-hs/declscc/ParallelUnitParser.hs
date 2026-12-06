@@ -910,8 +910,7 @@ parseSigOrVal = do
         _ -> return [DSig v t]
     _ -> do
       pats <- manyClausePats
-      expectSym "="
-      e <- parseExpr
+      e <- parseRhs
       return [DVal v [(pats, e)]]
   where
     manyClausePats = do
@@ -919,11 +918,36 @@ parseSigOrVal = do
       m <- peek
       case m of
         Just (TSym "=") -> return []
+        Just (TSym "|") -> return []
         Just _ -> do
           p <- parsePat
           ps <- manyClausePats
           return (p : ps)
         Nothing -> return []
+
+-- | Right-hand side of one clause: @= e@ or boolean guards
+-- @| g = e@ (one or more, on following lines too).
+-- See Note [Boolean Guard Desugaring] in 'SurfaceSyntax'.
+parseRhs :: P Expr
+parseRhs = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "|") -> parseGuards []
+    _ -> expectSym "=" >> parseExpr
+  where
+    parseGuards acc = do
+      expectSym "|"
+      g <- parseExpr
+      expectSym "="
+      e <- parseExpr
+      more <- tryP (skipNewlines >> peek >>= \t -> case t of
+        Just (TSym "|") -> return ()
+        _ -> pfail "no more guards")
+      let acc' = acc ++ [(g, e)]
+      case more of
+        Just () -> parseGuards acc'
+        Nothing -> either pfail return (guardedRhs acc')
 
 parseData :: P Decl
 parseData = do
@@ -1175,8 +1199,7 @@ parseInstance = do
     parseMethodClause = do
       v <- anyIdent
       pats <- manyPats
-      expectSym "="
-      e <- parseExpr
+      e <- parseRhs
       return (v, (pats, e))
     mergeMethod (v, c) [] = [(v, [c])]
     mergeMethod (v, c) ((v2, cs) : rest)
@@ -1187,6 +1210,7 @@ parseInstance = do
       m <- peek
       case m of
         Just (TSym "=") -> return []
+        Just (TSym "|") -> return []
         Just _ -> do
           p <- parsePat
           ps <- manyPats

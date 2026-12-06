@@ -42,6 +42,7 @@ module SurfaceSyntax
   , tyFreeVars
   , exprFreeVars
   , lowerClauses
+  , guardedRhs
   ) where
 
 import qualified Data.Set as Set
@@ -250,6 +251,40 @@ lowerClauses clauses@((firstPats, _) : _) =
           PVar x -> ELet [(x, EVar Nothing a)] (go r)
           PWild -> go r
           _ -> ECase (EVar Nothing a) [(p, go r), (PWild, rest)]
+
+-- | Desugar the guarded alternatives of one equation into an @if@
+-- chain. See Note [Boolean Guard Desugaring].
+guardedRhs :: [(Expr, Expr)] -> Either String Expr
+guardedRhs [] = Left "guarded equation without alternatives"
+guardedRhs [(g, rhs)]
+  | isTrivialGuard g = Right rhs
+  | otherwise = Left
+      "guards must end in `otherwise` (non-exhaustive guards are outside the DeclSCC subset)"
+guardedRhs ((g, rhs) : rest) = EIf g rhs <$> guardedRhs rest
+
+-- | @otherwise@ and @True@ (lexed as a variable, constructor or
+-- boolean literal depending on the front end) always succeed.
+isTrivialGuard :: Expr -> Bool
+isTrivialGuard g = case g of
+  EVar Nothing "otherwise" -> True
+  EVar Nothing "True" -> True
+  ELit (LBool True) -> True
+  _ -> False
+
+-- Note [Boolean Guard Desugaring]
+-- An equation @f ps | g1 = r1 | g2 = r2 | otherwise = r3@ lowers to
+-- @if g1 then r1 else if g2 then r2 else r3@ before it reaches the
+-- resolver, so guards need no new AST node, resolver case, typechecker
+-- rule or lowering: they inherit the existing 'EIf' pipeline (Bool
+-- scrutinee, one shared else branch). The last guard must be
+-- @otherwise@ or @True@; falling through to the next clause when every
+-- guard fails would need the clause-failure thunk shared across the
+-- guards, so a guard list that can fall off its end is refused loudly
+-- instead of being miscompiled. Pattern guards, view patterns and
+-- comma-separated guard qualifiers are likewise refused. A @where@
+-- clause scopes over every guard, so front ends nest it around the
+-- whole chain. Both 'ParallelUnitParser' and 'GhcParserExtractor' build
+-- the chain here, so the two front ends cannot disagree.
 
 -- | Free (unqualified or qualified) term variables of an expression.
 --
