@@ -136,23 +136,50 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _pre_change_rev() -> str:
+    """Return ``HEAD`` when uncommitted, else parent of the introducing commit."""
+    dirty = subprocess.run(
+        ["git", "status", "--short", "-uno", "--",
+         TVAR.relative_to(REPO).as_posix()],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if dirty.returncode == 0 and dirty.stdout.strip():
+        return "HEAD"
+    intro = subprocess.run(
+        ["git", "log", "-n", "1", "--format=%H",
+         "-S", "Note [Single-Queue Retry Wait Edges]", "--",
+         TVAR.relative_to(REPO).as_posix()],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    sha = intro.stdout.strip()
+    return f"{sha}~1" if sha else "HEAD"
+
+
 def _head_source(path: Path) -> str:
     """Committed (pre-change) bytes of a tracked file for fail-first proof."""
+    rev = _pre_change_rev()
     proc = subprocess.run(
-        ["git", "show", f"HEAD:{path.relative_to(REPO).as_posix()}"],
+        ["git", "show", f"{rev}:{path.relative_to(REPO).as_posix()}"],
         cwd=str(REPO),
         capture_output=True,
         text=True,
         timeout=60,
     )
     if proc.returncode != 0:
-        raise AssertionError(f"git show HEAD failed for {path}: {proc.stderr[-500:]}")
+        raise AssertionError(f"git show {rev} failed for {path}: {proc.stderr[-500:]}")
     return proc.stdout
 
 
 def _head_has(path: Path) -> bool:
+    rev = _pre_change_rev()
     proc = subprocess.run(
-        ["git", "cat-file", "-e", f"HEAD:{path.relative_to(REPO).as_posix()}"],
+        ["git", "cat-file", "-e", f"{rev}:{path.relative_to(REPO).as_posix()}"],
         cwd=str(REPO),
         capture_output=True,
         timeout=60,
