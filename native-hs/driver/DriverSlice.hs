@@ -52,6 +52,7 @@ module DriverSlice
   ) where
 
 import Control.Exception (SomeException, try)
+import Data.List (isSuffixOf)
 import System.Environment (lookupEnv)
 import System.Posix.Files (fileAccess)
 
@@ -511,7 +512,7 @@ checkReadable home path desc = do
 stagingDirFor :: FilePath -> String -> FilePath
 stagingDirFor out uniq =
   let dir = dirNameOf out
-      sep = if last dir == '/' then "" else "/"
+      sep = if "/" `isSuffixOf` dir then "" else "/"
   in dir ++ sep ++ baseNameOf out ++ ".staging-" ++ uniq
 
 -- | Staged-artifact path: @\<stage\>\/out.jar@, mirroring the driver's

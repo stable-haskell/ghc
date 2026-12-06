@@ -195,12 +195,15 @@ firstInt s = case allInts s of
 -- leading @-@ is accepted so @-1@ still reads as @1@ (signs normalize
 -- downstream via 'nonNeg' in the counts layer).
 allInts :: String -> [Int]
-allInts s = [read ds | w <- words s, Just ds <- [tokInt w]]
+allInts s = [digitsToInt ds | w <- words s, Just ds <- [tokInt w]]
   where
     tokInt w = case stripPunct w of
       ('-':ds) | not (null ds) && all isDigit ds -> Just ds
       t | not (null t) && all isDigit t -> Just t
       _ -> Nothing
+    -- Total, saturating-free decimal fold (no partial 'read'); tokInt
+    -- guarantees ds is non-empty digits. See Note [B20 Partial Function Elimination].
+    digitsToInt = foldl (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0
     stripPunct w = reverse (dropWhile isCloser (reverse (dropWhile (== '(') w)))
     isCloser c = c `elem` closeChars
     closeChars = ",.):;"

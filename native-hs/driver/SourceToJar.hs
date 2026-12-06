@@ -4749,8 +4749,31 @@ moduleOfMainIs value = case splitDots value of
   [_] -> Nothing
   parts
     | any null parts -> Nothing
-    | otherwise -> Just (intercalate "." (init parts))
+    | otherwise -> Just (intercalate "." (dropFinal parts))
 --
+{- Note [B20 Partial Function Elimination]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+INV-QUAL-004: driver code avoids partial Prelude functions ('last',
+'init', 'foldr1', 'read', '!!', 'Text.head') whose failure mode is an
+uncaught exception on a malformed input. Each former call site was
+replaced by a total form with the same result on every previously
+defined input:
+
+  * 'last' / 'init' -> 'isSuffixOf' / 'dropFinal' / non-empty folds.
+  * 'read' on digit runs -> a decimal fold.
+  * '!!' on a fixed digit table -> 'intToDigit' of a reduced index.
+  * '!!' on zip bytes -> a bounds-checked 'drop' (callers already
+    length-guard the record, so the 0 fallback is unreachable on
+    well-formed input and never admits a truncated record).
+  * 'Text.head' after a width guard -> 'Text.isPrefixOf'.
+-}
+
+-- | All but the final element (total; empty stays empty).
+-- See Note [B20 Partial Function Elimination].
+dropFinal :: [a] -> [a]
+dropFinal (x : rest@(_ : _)) = x : dropFinal rest
+dropFinal _ = []
+
 -- | Split on @.@, keeping empty segments so malformed spellings are
 -- detectable (never silently glued).
 splitDots :: String -> [String]

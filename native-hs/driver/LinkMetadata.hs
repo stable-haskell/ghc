@@ -63,7 +63,7 @@ module LinkMetadata
   , manifestSummary
   ) where
 
-import Data.Char (chr, isDigit, isHexDigit, ord)
+import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
 import Data.List (sort, sortOn)
 
 -- ------------------------------------------------------------ constants
@@ -301,7 +301,9 @@ hexEscape c =
   ['\\', 'u', '0', '0', hexDigit (n `div` 16), hexDigit (n `mod` 16)]
   where
     n = ord c
-    hexDigit k = "0123456789abcdef" !! k
+    -- Total: digits 0..15 only (callers pass div/mod 16 of a control char).
+    -- See Note [B20 Partial Function Elimination].
+    hexDigit k = intToDigit (k `mod` 16)
 
 -- ------------------------------------------------------------ model
 

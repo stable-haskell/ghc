@@ -73,7 +73,7 @@ parseNumber (Cursor input offset) =
       rest = Text.drop digitCount input
   in if Text.null digits
        then Left "V1.1: invalid number"
-       else if digitCount > 1 && Text.head digits == '0'
+       else if digitCount > 1 && "0" `Text.isPrefixOf` digits
          then Left "V1.1: leading zero"
          else case Text.uncons rest of
            Just ('.', _) -> Left "V1.1: fraction or exponent"

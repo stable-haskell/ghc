@@ -934,7 +934,15 @@ declineForFresh bound fresh =
 -- | Little-endian 16-bit value from a byte list at an offset.
 u16le :: [Word8] -> Int -> Int
 u16le bytes off =
-  fromIntegral (bytes !! off) + 256 * fromIntegral (bytes !! (off + 1))
+  byteAt off + 256 * byteAt (off + 1)
+  where
+    -- Total: bytes past the end read as 0. Every caller length-guards
+    -- the record first (22 / 46 / 30 bytes), so truncation refuses
+    -- before this fallback is reachable.
+    -- See Note [B20 Partial Function Elimination].
+    byteAt i = case drop i bytes of
+      (b : _) -> fromIntegral b
+      [] -> 0
 
 -- | Little-endian 32-bit value from a byte list at an offset.
 u32le :: [Word8] -> Int -> Integer

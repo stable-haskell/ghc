@@ -239,7 +239,7 @@ parseVersion s = map readNum (splitDot s)
       (a, _) -> [a]
     readNum w =
       let ds = takeWhile isDigit w
-       in if null ds then 0 else read ds
+       in foldl (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0 ds
 
 cmpVersion :: String -> String -> Ordering
 cmpVersion a b = compare (pad (parseVersion a)) (pad (parseVersion b))
@@ -554,14 +554,19 @@ mergeLibraryStanzas sts =
    in case [s | s <- stripped, rsKind s == "library"] of
         [] -> stripped
         [_] -> stripped
-        _ ->
-          let normed = map normalizeSrcDirs [s | s <- stripped, rsKind s == "library"]
-              merged = foldr1 combineLibs normed
-           in case break (\s -> rsKind s == "library") stripped of
+        firstLib : otherLibs ->
+          let normed = map normalizeSrcDirs (firstLib : otherLibs)
+              -- Right fold over the non-empty list, total by construction.
+              -- See Note [B20 Partial Function Elimination].
+              merged = foldrNonEmpty combineLibs (normalizeSrcDirs firstLib) (map normalizeSrcDirs otherLibs)
+           in normed `seq` case break (\s -> rsKind s == "library") stripped of
                 (pre, _:post) ->
                   pre ++ [merged] ++ [s | s <- post, rsKind s /= "library"]
                 _ -> stripped
   where
+    foldrNonEmpty f x xs = case xs of
+      [] -> x
+      y : ys -> f x (foldrNonEmpty f y ys)
     normalizeSrcDirs s
       | any ((== "hs-source-dirs") . fst) (rsFields s) = s
       | otherwise = s { rsFields = ("hs-source-dirs", ["."]) : rsFields s }

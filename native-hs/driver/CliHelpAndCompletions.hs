@@ -1178,13 +1178,18 @@ completeExtensionPath prefix = case lastDotIndex prefix of
 completeContext :: DriverKind -> [String] -> String -> [String]
 completeContext kind prevs prefix = case prevs of
   [] -> completeWord kind prefix
-  _ -> case last prevs of
+  _ -> case lastWord prevs of
     "-x" -> filter (prefix `isPrefixOf`) (xLanguages kind)
     "--completions" -> filter (prefix `isPrefixOf`) completionShells
     "--rts-abi" -> filter (prefix `isPrefixOf`) ["bridge", "production"]
     "--pure-th" -> filter (prefix `isPrefixOf`) ["expand", "check-hermetic"]
     flag | flag `Set.member` valueFlagSet -> []
     _ -> completeWord kind prefix
+  where
+    -- Total last element; @prevs@ is non-empty here, the empty word
+    -- keeps the function total without a partial 'last'.
+    -- See Note [B20 Partial Function Elimination].
+    lastWord = foldl (\_ w -> w) ""
 
 -- ------------------------------------------------------------ scripts
 

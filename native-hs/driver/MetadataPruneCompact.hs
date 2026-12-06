@@ -39,7 +39,7 @@ module MetadataPruneCompact
   ) where
 
 import Control.Monad (foldM, unless)
-import Data.Char (chr, isDigit, ord)
+import Data.Char (chr, intToDigit, isDigit, ord)
 import Data.List (intersperse, sortBy)
 import qualified Data.List (foldl')
 import qualified Data.ByteString as BS
@@ -113,7 +113,7 @@ parseCNumber input offset =
       rest = Text.drop width input
   in if width == 0
        then Left "V1.1: invalid number"
-       else if width > 1 && Text.head digits == '0'
+       else if width > 1 && "0" `Text.isPrefixOf` digits
          then Left "V1.1: leading zero"
          else case Text.uncons rest of
            Just ('.', _) -> Left "V1.1: fraction or exponent"
@@ -314,7 +314,9 @@ renderCText text = Builder.fromText "\"" <> escapeRuns text <> Builder.fromText 
       | c < '\x20' =
           Builder.fromText (Text.pack ['\\', 'u', '0', '0', hexDigit (ord c `div` 16), hexDigit (ord c `mod` 16)])
       | otherwise = Builder.singleton c
-    hexDigit n = "0123456789abcdef" !! n
+    -- Total: digits 0..15 only (callers pass div/mod 16 of a control char).
+    -- See Note [B20 Partial Function Elimination].
+    hexDigit k = intToDigit (k `mod` 16)
 
 -- | Canonical bytes of one value as 'Text', used for identity keys.
 compactIdentityText :: CompactValue -> Text.Text
