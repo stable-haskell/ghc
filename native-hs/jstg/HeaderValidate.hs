@@ -16,9 +16,9 @@
 -- prerequisite and yield Uncovered. Pass means only these header functions.
 module HeaderValidate (validateHeader) where
 
-import Data.List (intercalate, nub, sort)
+import Data.List (intercalate, sort)
 import Jstg.Json (JVal (..))
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 type Fields = [(String, JVal)]
 type Check a = Either Verdict a
@@ -161,7 +161,8 @@ get key = maybe JNull id . lookup key
 object :: String -> JVal -> Check Fields
 object path (JObj obj) = unique path obj >> pure obj
 object path _ = Left (Uncovered (path ++ ": JSON object/V1.3 prerequisite not met"))
+-- See Note [W169 strict key-scan scale] in Validate.
 unique :: String -> Fields -> Check ()
 unique path obj
-  | length (map fst obj) == length (nub (map fst obj)) = Right ()
+  | not (hasDuplicateKeys (map fst obj)) = Right ()
   | otherwise = Left (Uncovered (path ++ ": canonical JSON duplicate-key prerequisite not met"))

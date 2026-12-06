@@ -75,9 +75,10 @@ module Validate
   ( Verdict (..)
   , validateDoc
   , validateJson
+  , hasDuplicateKeys
   ) where
 
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Jstg.Json (JVal (..), parseJson)
 
 data Verdict
@@ -683,6 +684,25 @@ checkNames names =
   case findDup names of
     Just d -> Uncovered ("duplicate top-level binding name (no schema rule): " ++ d)
     Nothing -> Pass
+
+-- Note [W169 strict key-scan scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Five second-checker modules (Header/Literal/Metadata/Table/Schema
+-- validate) probed each object's key list with
+-- @length ks == length (nub ks)@: a quadratic 'elem' walk per object, so
+-- one in-contract object with tens of thousands of keys cost O(k^2)
+-- before any real refusal.  They now share 'hasDuplicateKeys' (one sort
+-- plus one adjacent pass, O(k log k)).  The boolean answer is identical
+-- to the 'nub' form on every input, so verdicts and needles are
+-- unchanged; only CPU time moves.  Same contract as the W163 'findDup'
+-- fix below and the B3 'FeatureValidate' probe.
+
+-- | True iff some key occurs twice; O(k log k).
+-- See Note [W169 strict key-scan scale].
+hasDuplicateKeys :: [String] -> Bool
+hasDuplicateKeys names = any (uncurry (==)) (zip sorted (drop 1 sorted))
+  where
+    sorted = sort names
 
 -- Note [W163 duplicate-binder scale]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -21,10 +21,10 @@
 module TableValidate (validateTables) where
 
 import Data.Char (ord)
-import Data.List (intercalate, nub, sortBy)
+import Data.List (intercalate, sortBy)
 import Jstg.Json (JVal (..))
 import Numeric (showHex)
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 type Check a = Either Verdict a
 type Key = String
@@ -348,8 +348,9 @@ natural path minimumValue (JNum raw) = do
   pure n
 natural path _ _ = uncovered (path ++ ": expected natural")
 
+-- See Note [W169 strict key-scan scale] in Validate.
 object :: String -> JVal -> Check [(String, JVal)]
-object path (JObj row) = ensure (length (nub (map fst row)) == length row)
+object path (JObj row) = ensure (not (hasDuplicateKeys (map fst row)))
   (path ++ ": duplicate object keys") >> pure row
 object path _ = uncovered (path ++ ": expected object")
 

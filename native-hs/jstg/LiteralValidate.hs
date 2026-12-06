@@ -15,9 +15,9 @@
 -- accepted code points here: no additional Unicode scalar-value policy.
 module LiteralValidate (validateLiterals) where
 
-import Data.List (intercalate, nub)
+import Data.List (intercalate)
 import Jstg.Json (JVal (..))
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 type Check a = Either Verdict a
 type Fields = [(String, JVal)]
@@ -206,9 +206,10 @@ uncovered = Left . Uncovered
 ensure :: Bool -> String -> Check ()
 ensure True _ = Right ()
 ensure False message = uncovered message
+-- See Note [W169 strict key-scan scale] in Validate.
 object :: String -> JVal -> Check Fields
 object path (JObj obj) = do
-  ensure (length (map fst obj) == length (nub (map fst obj))) (path ++ ": duplicate object keys")
+  ensure (not (hasDuplicateKeys (map fst obj))) (path ++ ": duplicate object keys")
   pure obj
 object path _ = uncovered (path ++ ": expected object")
 keys :: String -> [String] -> [String] -> Fields -> Check ()

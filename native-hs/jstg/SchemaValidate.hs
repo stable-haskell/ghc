@@ -34,7 +34,7 @@ import Data.List (isPrefixOf, nub, sortOn)
 import Data.Ratio ((%), denominator)
 import Jstg.Json (JVal (..))
 import Text.Read (readMaybe)
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 data Mode = Every | ExactlyOne
 data Task = Eval Int JVal JVal | Push Bool | Collect Int Mode | Negate
@@ -1071,6 +1071,7 @@ bounded = boundedFuel docNodeBound
 boundedBoot :: JVal -> Either String ()
 boundedBoot = boundedFuel bootDocNodeBound
 
+-- See Note [W169 strict key-scan scale] in Validate.
 boundedFuel :: Int -> JVal -> Either String ()
 boundedFuel limit root = walk limit [(0 :: Int, root)]
   where
@@ -1080,7 +1081,7 @@ boundedFuel limit root = walk limit [(0 :: Int, root)]
       | fuel <= 0 || depth > 4096 = Left "input node/depth bound exceeded"
       | otherwise = case value of
           JObj fields
-            | length fields /= length (nub (map fst fields)) -> Left "duplicate JSON keys require canonical-reader rejection"
+            | hasDuplicateKeys (map fst fields) -> Left "duplicate JSON keys require canonical-reader rejection"
             | any (badString . fst) fields -> Left "object key exceeds string/scalar bound"
             | otherwise -> next (map snd fields)
           JArr values -> next values
