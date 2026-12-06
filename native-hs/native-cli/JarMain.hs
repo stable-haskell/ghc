@@ -643,6 +643,7 @@ parseArgs argv = go argv emptyOpts
       -- See Note [Unified native-CLI iface] below.
       | "-B" `isPrefixOf` arg = bindLibDir arg rest opts
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isNumericFFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningErrorPayload arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -790,9 +791,7 @@ bootPackages = [blessedPackage, "bytestring", "ghc-prim", "ghc", "ghc-bignum"]
 -- @_VERSION_MACRO_FLAGS@, @_HADDOCK_FLAGS@, @_SOURCE_PATH_FLAGS@,
 -- @_CPP_FLAGS@, @_WARNING_GROUPS@). The pinned frontend validates
 -- each loudly, exactly like the native oracle run. Neighboring
--- unlisted spellings (@-funbox-strict-fields@,
--- @-fno-unbox-strict-fields@, @-finfo-table-map@,
--- @-fno-info-table-map@, @-fhpc@, non-warning @-optc@ payloads,
+-- unlisted spellings (@-fhpc@, non-warning @-optc@ payloads,
 -- @-hide-all-packages@, @-fexternal-interpreter@, ...) stay on the
 -- refusal path: no generic @-f@\/@-d@\/@-opt@ escape. Safe C warning
 -- controls ride via 'isOptcWarning' (glued\/@=@-joined) and the
@@ -862,7 +861,38 @@ testsuiteForwardFlags =
   , "-cpp"
   , "-W", "-Wall", "-Werror"
   , "-Wwarn"
+  -- See Note [Unified native-CLI harmless -f toggles].
+  , "-funbox-strict-fields", "-fno-unbox-strict-fields"
+  , "-finfo-table-map", "-fno-info-table-map", "-fpackage-trust"
+  , "-fregs-graph", "-floopification", "-ffull-laziness"
+  , "-fno-ignore-asserts", "-fno-break-points"
+  , "-fwrite-if-simplified-core", "-forig-thunk-info"
+  , "-fno-omit-yields", "-fno-safe-haskell", "-fdicts-strict"
+  , "-fcatch-nonexhaustive-cases", "-ffloat-in", "-fliberate-case"
+  , "-fstatic-argument-transformation", "-fkeep-auto-rules"
+  , "-fforce-recomp", "-fpedantic-bottoms"
+  , "-fno-local-float-out-top-level", "-fsolve-constant-dicts"
   ]
+
+-- | Numeric @-f\<name\>=\<N\>@ toggles the testsuite forwards
+-- (@-freduction-depth@, @-frefinement-level-hole-fits@,
+-- @-fmax-pmcheck-models@, @-fppr-cols@). Exactly the pinned prefix
+-- followed by 1..9 ASCII digits; signs, blanks, empty payloads and
+-- near-miss names answer 'False'.
+-- See Note [Unified native-CLI harmless -f toggles].
+isNumericFFlag :: String -> Bool
+isNumericFFlag arg = any check numericFPrefixes
+  where
+    check prefix
+      | prefix `isPrefixOf` arg =
+          let digits = drop (length prefix) arg
+           in not (null digits) && length digits <= 9 && all (`elem` ['0' .. '9']) digits
+      | otherwise = False
+
+numericFPrefixes :: [String]
+numericFPrefixes =
+  [ "-freduction-depth=", "-frefinement-level-hole-fits="
+  , "-fmax-pmcheck-models=", "-fppr-cols=" ]
 
 -- See Note [Unified backend handoff] in 'UnifiedCli'.
 -- | Whether the token is a unified-driver backend spelling. The five
@@ -938,6 +968,12 @@ warningNames =
   , "unused-type-patterns"
   -- See Note [Unified native-CLI warning groups].
   , "unused-do-bind", "unused-local-binds", "unused-pattern-binds"
+  -- See Note [Unified native-CLI harmless -f toggles].
+  , "extended-warnings", "deprecations", "warnings-deprecations"
+  , "typed-holes", "unsafe", "inferred-safe-imports", "inaccessible-code"
+  , "deferred-out-of-scope-variables", "deferred-type-errors"
+  , "useless-specialisations", "unsupported-calling-conventions"
+  , "x-partial"
   , "missing-fields", "missing-export-lists", "missing-deriving-strategies"
   , "orphans", "star-is-type", "compat-unqualified-imports"
   , "identities", "monomorphism-restriction", "noncanonical-monad-instances"
@@ -1710,6 +1746,22 @@ runJar opts job = do
 -- exit 2. Probes keep precedence; @-fhpc@, @-keep-tmp-files@, @-i-x@,
 -- @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is spawned
 -- (INV-COMP-006).
+--
+-- Note [Unified native-CLI harmless -f toggles]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B15 (Pixel job-1460 RCA) admits the remaining harmless
+-- testsuite spellings: exact optimiser/diagnostic @-f@ toggles in
+-- 'testsuiteForwardFlags' (@-funbox-strict-fields@, @-ffloat-in@,
+-- @-fforce-recomp@, ...), numeric @-freduction-depth=N@,
+-- @-frefinement-level-hole-fits=N@, @-fmax-pmcheck-models=N@ and
+-- @-fppr-cols=N@ ('isNumericFFlag', 1..9 digits), and the real GHC
+-- warnings @extended-warnings@, @deprecations@, @typed-holes@, @unsafe@,
+-- @x-partial@ and friends in 'warningNames'. All ride verbatim in CLI
+-- order; the pinned frontend validates them loudly. Typos
+-- (@-fflul-laziness@), signed, empty or non-decimal numeric payloads
+-- refuse with exit 2. @-fhpc@, @-keep-tmp-files@, @-i-x@, @-Wx-custom@,
+-- @-XNoSuchExt@ and @-package stm@\/@containers@ stay refused; no
+-- subprocess is spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI package identity and parallelism]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
