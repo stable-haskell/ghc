@@ -199,6 +199,67 @@ legHofspecOrdinalForged = case runBoth
     && isGhost untyped && isGhost typed
   Nothing -> False
 
+-- $lifted GhostRow wave: the record carries compiler-derived
+-- 'base$liftedN' rows for a top-level document worker or a nested binder
+-- spelling (see Note [Derived $lifted worker provenance] in
+-- 'NativePlanAuto'). Both entries must scope inert clones out exactly
+-- like an unrecorded worker, and must agree that malformed or forged
+-- '$lifted' spellings still refuse GhostRow fail-closed.
+legLiftedInert :: Bool
+legLiftedInert = runBoth
+  (document [group False [bind (vid "Main" "go")]])
+  (record [row (vid "Main" "go") 7, row (vid "Main" "go$lifted1") 8])
+  [(vid "Main" "go", 7), (vid "Main" "go$lifted1", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legLiftedNested :: Bool
+legLiftedNested = runBoth nestedGoDoc
+  (record [row (vid "Main" "main") 7, row (vid "Main" "go$lifted1") 8])
+  [(vid "Main" "main", 7), (vid "Main" "go$lifted1", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+  where
+    nestedGoDoc = document [group False [topWithNested]]
+    topWithNested = JObj [("binder", binder (vid "Main" "main")),
+      ("rhs", nestedTopClosure)]
+    nestedTopClosure = JObj [("kind", JStr "closure"),
+      ("update", JStr "single-entry"), ("ccs", JStr "caf"),
+      ("free", JArr []), ("args", JArr []), ("body", letBody)]
+    letBody = JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [nestedGoBind]), ("body", litBody)]
+    nestedGoBind = JObj [("binder", nestedGoBinder), ("rhs", closure)]
+    nestedGoBinder = JObj [("id", localGo),
+      ("reps", JArr [JStr "lifted"])]
+    localGo = JObj [("entity", JStr "binding"), ("name", JStr "go"),
+      ("ns", JStr "v"), ("ord", JNum "0")]
+
+legLiftedChained :: Bool
+legLiftedChained = runBoth
+  (document [group False [bind (vid "Main" "go")]])
+  (record [row (vid "Main" "go") 7,
+    row (vid "Main" "go$lifted0$hofspec1") 8,
+    row (vid "Main" "go$hofspec0$lifted1") 9])
+  [(vid "Main" "go", 7), (vid "Main" "go$lifted0$hofspec1", 8),
+    (vid "Main" "go$hofspec0$lifted1", 9)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legLiftedForged :: Bool
+legLiftedForged = case runBoth
+  (document [group False [bind (vid "Main" "go")]])
+  (record [row (vid "Main" "go") 7, row (vid "Main" "evil$lifted0") 8])
+  [(vid "Main" "go", 7), (vid "Main" "evil$lifted0", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
+legLiftedDigitless :: Bool
+legLiftedDigitless = case runBoth
+  (document [group False [bind (vid "Main" "go")]])
+  (record [row (vid "Main" "go") 7, row (vid "Main" "go$lifted") 8])
+  [(vid "Main" "go", 7), (vid "Main" "go$lifted", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
 legPartial :: Bool
 legPartial = refused && admitted
   where
@@ -342,6 +403,11 @@ checks =
   , ("hofspec digitless parity", legHofspecDigitless)
   , ("hofspec ordinal-base inert parity", legHofspecOrdinalInert)
   , ("hofspec ordinal-base forged parity", legHofspecOrdinalForged)
+  , ("lifted inert parity", legLiftedInert)
+  , ("lifted nested-base parity", legLiftedNested)
+  , ("lifted chained parity", legLiftedChained)
+  , ("lifted forged parity", legLiftedForged)
+  , ("lifted digitless parity", legLiftedDigitless)
   , ("partial-doc refusal", legPartial)
   , ("duplicate parity", legDuplicate)
   , ("field ord-absent vs ord-0 distinct parity", legFieldOrdDistinct)

@@ -893,6 +893,197 @@ tableOrdinalChecks =
         (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
         _ -> RefuseAuto (BadRecord UnparseableRecord)
 
+-- Lambda-lifted fixtures ($lifted GhostRow wave): lambda-lifting
+-- synthesizes fresh top-level bindings named 'base$liftedN' AFTER the
+-- entry document is emitted (or floats a nested binder 'base' passed
+-- into the nested pool), so the record carries a 'go$lifted1' row while
+-- the entry document binds only 'go' at top level (or only nested under
+-- 'main'). The pre-fix row check demands exact top-level membership and
+-- refuses the whole build with
+-- 'BadRecord (GhostRow (WorkerIdent ... "go$lifted1" ...))'. The lenient
+-- tier below mirrors the existing header-only style; the valid tier
+-- further below decodes fully valid documents and classifies through the
+-- genuine router, exactly like the driver. See
+-- Note [Derived $lifted worker provenance] in 'NativePlanAuto'.
+goTop, dsTop :: JVal
+goTop = identity "go" Nothing
+dsTop = identity "ds" Nothing
+
+goLifted, dsLifted, goLifted12 :: JVal
+goLifted = identity "go$lifted1" Nothing
+dsLifted = identity "ds$lifted1" Nothing
+goLifted12 = identity "go$lifted12" Nothing
+
+chainedGoLH, chainedGoHL :: JVal
+chainedGoLH = identity "go$lifted0$hofspec1" Nothing
+chainedGoHL = identity "go$hofspec0$lifted1" Nothing
+
+evilLifted, digitlessLifted, emptyLiftedBase, paddedLifted, junkLifted :: JVal
+evilLifted = identity "evil$lifted0" Nothing
+digitlessLifted = identity "go$lifted" Nothing
+emptyLiftedBase = identity "$lifted0" Nothing
+paddedLifted = identity "go$lifted01" Nothing
+junkLifted = identity "go$lifted0x" Nothing
+
+foreignLifted :: JVal
+foreignLifted = JObj [("entity",JStr "binding"),("unit",JStr "other"),
+  ("module",JStr "Other"),("name",JStr "go$lifted1"),("ns",JStr "v")]
+
+liftedTopDoc :: JVal
+liftedTopDoc = document [goTop, dsTop]
+
+liftedTopRecord :: JVal
+liftedTopRecord = record [row goTop 7, row goLifted 8]
+
+liftedTopTuples :: [(Ident, MethodSpec, LaneVerdict)]
+liftedTopTuples = [tuple goTop 7 OutsideNativeIR, tuple goLifted 8 OutsideNativeIR]
+
+-- Lenient entry document with 'go' nested under 'main' (the live
+-- loop-worker shape: the loop worker the record later carries as
+-- 'go$lifted1'\/'ds$lifted1' is bound only in a nested position).
+nestedGoBind :: JVal
+nestedGoBind = JObj [("binder", JObj [("id", localId "go")]), ("rhs", JObj [])]
+
+nestedDsBind :: JVal
+nestedDsBind = JObj [("binder", JObj [("id", localId "ds")]), ("rhs", JObj [])]
+
+nestedGoDoc, nestedDsDoc :: JVal
+nestedGoDoc = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", mainTop)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [nestedGoBind]), ("body", JObj [])])])]])]
+nestedDsDoc = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", mainTop)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [nestedDsBind]), ("body", JObj [])])])]])]
+
+nestedGoRecord :: JVal
+nestedGoRecord = record [row mainTop 7, row goLifted 8]
+
+nestedGoTuples :: [(Ident, MethodSpec, LaneVerdict)]
+nestedGoTuples = [tuple mainTop 7 OutsideNativeIR, tuple goLifted 8 OutsideNativeIR]
+
+-- Fully valid entry documents for the genuine router path: a top-level
+-- 'go' closure, and a top-level 'main' closure with nested 'go'.
+validLiftedTopDoc :: JVal
+validLiftedTopDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validTopBinder goTop), ("rhs", validClosure [] litExpr)]])]]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+validNestedGoDoc :: JVal
+validNestedGoDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validTopBinder mainTop), ("rhs", validClosure [] (JObj [("e", JStr "let"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validNestedBinder "go"), ("rhs", validClosure [validFormal "n"] litExpr)]]), ("body", litExpr)]))]])]]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+liftedChecks :: [(String,Bool)]
+liftedChecks =
+  [("lifted top-level base scopes out instead of ghost-refusing",
+      run expected liftedTopDoc liftedTopRecord liftedTopTuples == KeepOrdinary NoEligible)
+  ,("lifted nested base scopes out instead of ghost-refusing",
+      run expected nestedGoDoc nestedGoRecord nestedGoTuples == KeepOrdinary NoEligible)
+  ,("second nested base scopes out",
+      run expected nestedDsDoc (record [row mainTop 7, row dsLifted 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple dsLifted 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("lifted clone plus genuine eligible still selects",
+      run expected liftedTopDoc liftedTopRecord
+        [tuple goTop 7 (UniqueAdmitted (plan goTop 7)), tuple goLifted 8 OutsideNativeIR]
+        == RecompileOne (worker goTop) (plan goTop 7))
+  ,("lifted selectable clone still ghost-refuses",
+      run expected liftedTopDoc liftedTopRecord
+        [tuple goTop 7 OutsideNativeIR, tuple goLifted 8 (UniqueAdmitted (plan goLifted 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker goLifted))))
+  ,("lifted ambiguous clone still ghost-refuses",
+      run expected liftedTopDoc liftedTopRecord
+        [tuple goTop 7 OutsideNativeIR, tuple goLifted 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker goLifted))))
+  ,("multi-digit lifted suffix scopes out",
+      run expected liftedTopDoc (record [row goTop 7, row goLifted12 9])
+        [tuple goTop 7 OutsideNativeIR, tuple goLifted12 9 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("chained lifted-hofspec suffix scopes out",
+      run expected liftedTopDoc
+        (record [row goTop 7, row chainedGoHL 8, row chainedGoLH 9])
+        [tuple goTop 7 OutsideNativeIR, tuple chainedGoHL 8 OutsideNativeIR,
+         tuple chainedGoLH 9 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("chained nested-base lifted-hofspec scopes out",
+      run expected nestedGoDoc (record [row mainTop 7, row chainedGoLH 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple chainedGoLH 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("forged lifted base still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row evilLifted 8])
+        [tuple goTop 7 OutsideNativeIR, tuple evilLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker evilLifted))))
+  ,("lifted nested-spelling mismatch still ghost-refuses",
+      run expected nestedDoc (record [row mainTop 7, row goLifted 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple goLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker goLifted))))
+  ,("digitless lifted tag still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row digitlessLifted 8])
+        [tuple goTop 7 OutsideNativeIR, tuple digitlessLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker digitlessLifted))))
+  ,("empty lifted base still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row emptyLiftedBase 8])
+        [tuple goTop 7 OutsideNativeIR, tuple emptyLiftedBase 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker emptyLiftedBase))))
+  ,("zero-padded lifted suffix still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row paddedLifted 8])
+        [tuple goTop 7 OutsideNativeIR, tuple paddedLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker paddedLifted))))
+  ,("junk lifted suffix still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row junkLifted 8])
+        [tuple goTop 7 OutsideNativeIR, tuple junkLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker junkLifted))))
+  ,("cross-unit lifted forgery still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row foreignLifted 8])
+        [tuple goTop 7 OutsideNativeIR, tuple foreignLifted 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker foreignLifted))))
+  ,("lifted clone classifies outside native IR through the real router",
+      case realClassifyForLiftedTop of
+        Right [(_, _, OutsideNativeIR), (_, _, OutsideNativeIR)] -> True
+        _ -> False)
+  ,("lifted clone decides ordinary through the real pipeline",
+      realDecide validLiftedTopDoc liftedTopRecord == Right (KeepOrdinary NoEligible))
+  ,("lifted nested clone decides ordinary through the real pipeline",
+      realDecide validNestedGoDoc nestedGoRecord == Right (KeepOrdinary NoEligible))
+  ,("untyped and typed entries agree on the lifted document",
+      case realClassifyForLiftedTop of
+        Right classified -> run expected validLiftedTopDoc liftedTopRecord classified
+          == decideAutoDocForLiftedTop classified
+        Left _ -> False)
+  ,("untyped and typed entries agree on the nested lifted document",
+      case realClassifyForNestedGo of
+        Right classified -> run expected validNestedGoDoc nestedGoRecord classified
+          == decideAutoDocForNestedGo classified
+        Left _ -> False)
+  ]
+  where
+    realClassifyForLiftedTop = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected liftedTopRecord)
+      ast <- Ast.readAstDoc validLiftedTopDoc
+      realClassify decoded ast validLiftedTopDoc
+    decideAutoDocForLiftedTop classified =
+      case (decodeTargetRecord expected liftedTopRecord, Ast.readAstDoc validLiftedTopDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+    realClassifyForNestedGo = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected nestedGoRecord)
+      ast <- Ast.readAstDoc validNestedGoDoc
+      realClassify decoded ast validNestedGoDoc
+    decideAutoDocForNestedGo classified =
+      case (decodeTargetRecord expected nestedGoRecord, Ast.readAstDoc validNestedGoDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -906,7 +1097,7 @@ main = do
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
-      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks)
+      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of
