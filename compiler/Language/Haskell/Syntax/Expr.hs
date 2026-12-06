@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveDataTypeable #-}
@@ -203,7 +204,12 @@ for several reasons:
 -- E.g. @(>>=)@ is filled in before the renamer by the appropriate 'Name' for
 --      @(>>=)@, and then instantiated by the type checker with its type args
 --      etc
+#if !defined(__MHS__)
+-- MicroHs merges each '.hs-boot' with its real module but rejects a type
+-- family declared in both; the boot file's declaration is the single one
+-- under MicroHs (same meaning). GHC keeps declaring it in both files.
 type family SyntaxExpr p
+#endif
 
 {-
 Note [Record selectors in the AST]
