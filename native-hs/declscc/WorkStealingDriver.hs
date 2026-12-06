@@ -97,6 +97,10 @@ runWaves nWorkers ru = case typeSccGraph ru of
       let fullGraph = valueGraphFull ru
           cutGraph = valueGraphCut ru
           fullSccs = sccsOf fullGraph
+          -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': one Tarjan
+          -- pass per graph; the type count reuses this list instead of
+          -- re-running 'sccsOf' over the same graph.
+          typeSccs = sccsOf typeGraph
           levels = sccLayers cutGraph
       waveRes <- runLevels nWorkers ru tcenv Map.empty levels
       case waveRes of
@@ -117,7 +121,7 @@ runWaves nWorkers ru = case typeSccGraph ru of
                 -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph':
                 -- sorted-set construction, never 'nub'.
                 , urWorkersUsed = Set.size (Set.fromList (Map.elems workerOf))
-                , urTypeSccCount = length (sccsOf typeGraph)
+                , urTypeSccCount = length typeSccs
                 , urValueSccCount = length fullSccs
                 , urDepthFull = condensationDepth fullGraph
                 , urDepthCut = condensationDepth cutGraph

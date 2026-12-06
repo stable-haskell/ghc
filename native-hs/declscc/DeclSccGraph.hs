@@ -168,11 +168,25 @@ valueGraphFull ru =
       Nothing -> []
       Just tq -> [tq]
 
+-- Note [Tri-cluster cut points]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Cut-point sharding generalizes from pairs to N-way value cycles: when
+-- every member of a declaration cycle carries an explicit top-level
+-- signature, the cut graph holds N singletons (each checks concurrently
+-- against the sealed signature environment) while the full graph retains
+-- the single N-member SCC, so 'H_sem' still hashes the whole mutual group
+-- once. An unsigned N-cycle stays whole in BOTH graphs: splitting it
+-- would feed inference fragments that only solve together, so the group
+-- typechecks as one wave on exactly one worker. The
+-- 'DeclSccFrontendCheck' tri-cluster legs pin the N=3 instance (3 cut
+-- SCCs versus 1 full SCC signed; 1 versus 1 unsigned).
+--
 -- | The typecheck cut-point graph: edges into explicitly-signed
 -- callees are dropped, because the caller's checking only needs the
 -- already-sealed signature, never the callee's right-hand side.
 -- Splice edges survive the cut: @$(s)@ needs @s@'s evaluated code (a
 -- staging dependency), never just its type.
+-- See Note [Tri-cluster cut points].
 valueGraphCut :: ResolvedUnit -> Map QName [QName]
 valueGraphCut ru =
   let full = valueGraphFull ru

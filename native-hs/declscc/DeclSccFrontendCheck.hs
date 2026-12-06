@@ -1,15 +1,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Verification suite for the module-free declaration-SCC frontend.
 --
--- Coverage (100+ checks): multi-file parsing (headers, exports,
+-- Coverage (150+ checks): multi-file parsing (headers, exports,
 -- qualified\/hiding\/SOURCE imports, boot files, parallel order),
 -- cross-file cyclic types and functions without @.hs-boot@, file-split
 -- 'H_sem' invariance, legacy boot compatibility and mismatch refusal,
 -- explicit-signature cut-point concurrency (@-N4@, depth 1 versus 32),
--- 400-declaration god-module sharding with worker-count-invariant
--- hashes, Template Haskell minimal splice-cone fencing, and negative
--- semantic refusals (private import, ambiguity, signature mismatch,
--- overlapping instances, dangling bindings).
+-- three-way mutual-recursion cut points (N=3 signed shards versus
+-- retained unsigned cycles; see Note [Tri-cluster cut points] in
+-- 'DeclSccGraph'), 400-declaration god-module sharding with
+-- worker-count-invariant hashes, Template Haskell minimal splice-cone
+-- fencing, and negative semantic refusals (private import, ambiguity,
+-- signature mismatch, overlapping instances, dangling bindings).
 --
 -- Run on @aarch64-darwin-3.lan@ (never on the local laptop):
 --
@@ -214,6 +216,29 @@ godFixture :: Int -> String
 godFixture n =
   unlines (("module God where") : ["v" ++ show i ++ " = " ++ show i | i <- [1 .. n]])
 
+-- | Three-way mutual value recursion: the smallest declaration cycle
+-- wider than a pair. See Note [Tri-cluster cut points] in
+-- 'DeclSccGraph'.
+fixtureTri :: String
+fixtureTri = unlines
+  [ "module Tri (f, g, h) where"
+  , "f :: Int -> Int"
+  , "f x = g x + h x"
+  , "g :: Int -> Int"
+  , "g x = h x + f x"
+  , "h :: Int -> Int"
+  , "h x = f x + g x"
+  ]
+
+-- | Unsigned three-way cycle: inference must see the whole group.
+fixtureTriU :: String
+fixtureTriU = unlines
+  [ "module TriU (f, g, h) where"
+  , "f x = g x + h x"
+  , "g x = h x + f x"
+  , "h x = f x + g x"
+  ]
+
 -- | Template Haskell fixture: a 3-SCC helper cone plus @k@
 -- independent declarations and one splice site.
 thFixture :: Int -> (String, String, String)
@@ -271,6 +296,7 @@ main = do
   testSpliceCone ref
   testClasses ref
   testNegatives ref
+  testTriCluster ref
   (p, f) <- readIORef ref
   putStrLn ("passed " ++ show p ++ "/" ++ show (p + f) ++ " checks")
   if f == 0 then exitSuccess else exitFailure
@@ -807,3 +833,53 @@ testNegatives ref = do
         Just ur -> checkEq ref "re-export schemes" 2 (Map.size (urSchemes ur))
         Nothing -> return ()
     _ -> check ref "parse re-export trio" False
+
+-- ------------------------------------------------------------ group 10: tri-cluster
+--
+-- Three-way mutual value recursion pins the N>2 cut-point contract.
+-- See Note [Tri-cluster cut points] in 'DeclSccGraph'.
+
+testTriCluster :: Counter -> IO ()
+testTriCluster ref = do
+  mS <- mustParse ref "Tri.hs" fixtureTri
+  mU <- mustParse ref "TriU.hs" fixtureTriU
+  case (mS, mU) of
+    (Just s, Just u) -> do
+      mSigned <- mustCompile ref "signed tri-cluster compiles" 4 [s]
+      mUnsigned <- mustCompile ref "unsigned tri-cluster compiles" 4 [u]
+      case (mSigned, mUnsigned) of
+        (Just signed, Just unsigned) -> do
+          checkEq ref "tri schemes solved" 3 (Map.size (urSchemes signed))
+          checkEq ref "tri unsigned schemes solved" 3 (Map.size (urSchemes unsigned))
+          check ref "tri SCC shares one H_sem"
+            (let hs = Map.elems (urHashes signed)
+             in length hs == 3 && length (nub hs) == 1)
+          check ref "signed tri uses 3 workers" (urWorkersUsed signed == 3)
+          check ref "unsigned tri uses 1 worker" (urWorkersUsed unsigned == 1)
+          case resolveUnit [s] of
+            Left _ -> check ref "resolve signed tri" False
+            Right ru -> do
+              check ref "resolve signed tri" True
+              checkEq ref "signed tri cut SCCs" 3 (length (sccsOf (valueGraphCut ru)))
+              checkEq ref "signed tri full SCCs" 1 (length (sccsOf (valueGraphFull ru)))
+              checkEq ref "signed tri cut depth" 1 (condensationDepth (valueGraphCut ru))
+          case resolveUnit [u] of
+            Left _ -> check ref "resolve unsigned tri" False
+            Right ru -> do
+              check ref "resolve unsigned tri" True
+              -- Regression: the unsigned cycle must stay whole in the
+              -- cut graph, so inference sees the full mutually
+              -- recursive group in one wave instead of fragments that
+              -- only solve together.
+              checkEq ref "unsigned tri stays one cut SCC" 1 (length (sccsOf (valueGraphCut ru)))
+        _ -> return ()
+    _ -> return ()
+  -- An unbound identifier inside a retained unsigned cycle fails
+  -- closed instead of hanging the wave.
+  let modTB = "module TriBad (f, g, h) where\nf x = g x + 1\ng x = h x + 1\nh x = zzz x + 1\n"
+  mB <- mustParse ref "TriBad.hs" modTB
+  case mB of
+    Just b -> mustFail ref "unknown identifier in unsigned cycle refused"
+      (compileUnit 4 [b])
+      ("unknown identifier" `isInfixOf`)
+    Nothing -> return ()
