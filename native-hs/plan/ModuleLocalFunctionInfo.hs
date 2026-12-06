@@ -16,7 +16,7 @@ import Jstg.Ast
 import Jstg.Json (JVal (..))
 import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal
  , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRowsWithLocals)
-import ModuleLexicalThunkPlan
+import ModuleLexicalThunkPlan hiding (ordNubOn, allUniqueOn, censusBanks)
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
 
 -- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full

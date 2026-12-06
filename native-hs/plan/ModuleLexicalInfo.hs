@@ -53,49 +53,10 @@ lexicalMethodInfo row=case row of
    MethodInfo (fromInteger label) ReturnPoint (name label) 1 0 1 w r False
  where name label="b"++show label
 
--- Note [B3 Native Plan Stm Perf]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- This slice lowers in O(N log N). Order-preserving 'ordNubOn' and
--- 'allUniqueOn' over a strict 'Set' index (keyed on 'show' spellings:
--- 'AstIdent' is 'Eq'-only) replace the quadratic 'nub' scans;
--- 'walkMember' threads an exact singleton-match scope 'Map' instead
--- of repeated linear scope scans; per-call 'anchor'/'label' 'Set' and
--- 'Map' indexes replace repeated table scans; counting walks are
--- fused into one 'censusBanks' pass; and resume-entry selection is a
--- single longest-path fold instead of sort-plus-reverse. Emission
--- order and refusal behavior are unchanged.
-ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
-ordNubOn keyOf = go Set.empty
-  where
-    go _ [] = []
-    go seen (x : xs)
-      | Set.member (keyOf x) seen = go seen xs
-      | otherwise = x : go (Set.insert (keyOf x) seen) xs
-allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
-allUniqueOn keyOf = go Set.empty
-  where
-    go _ [] = True
-    go seen (x : xs) =
-      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
--- | One-pass INT/lifted/other census over captures.
-censusBanks :: [LexicalCapture] -> (Int, Int, Int)
-censusBanks = foldr countRep (0, 0, 0)
-  where
-    countRep c (ni, nr, no)
-      | captureReps c == [AstRep "int"] = (ni + 1, nr, no)
-      | captureReps c == [AstRep "lifted"] = (ni, nr + 1, no)
-      | otherwise = (ni, nr, no + 1)
--- | Exact singleton-match scope index: 'Map' rows hold one capture
--- each, so missing and ambiguous rows refuse exactly as before.
-type ScopeIx=Map.Map String [LexicalCapture]
-scopeIxFrom :: [LexicalCapture] -> ScopeIx
-scopeIxFrom scope = Map.fromListWith (++) [(show (captureIdentity c), [c]) | c <- scope]
-scopeIxExtend :: [LexicalCapture] -> ScopeIx -> ScopeIx
-scopeIxExtend caps ix = foldr (\c m -> Map.insertWith (++) (show (captureIdentity c)) [c] m) ix caps
-lookupLocalIx :: ScopeIx -> AstIdent -> Either String LexicalCapture
-lookupLocalIx ix ident = case Map.lookup (show ident) ix of
-  Just [c] -> Right c
-  _ -> Left "lexical local/capture is missing or ambiguous in source scope"
+-- See Note [B3 Native Plan Stm Perf] in ModuleLexicalThunkPlan:
+-- 'ModuleLexicalInfo' reuses 'ModuleLexicalThunkPlan's shared O(N log N)
+-- 'allUniqueOn', 'censusBanks', 'ScopeIx', 'scopeIxFrom', 'scopeIxExtend',
+-- and 'lookupLocalIx' helpers rather than duplicating them locally.
 
 -- Source preorder is lexical path order; a thunk's allocating let precedes
 -- its RHS's case nodes, and both precede the let tail. No naming heuristics.

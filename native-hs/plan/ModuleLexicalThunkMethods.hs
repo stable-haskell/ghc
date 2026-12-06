@@ -19,7 +19,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
-import ModuleLexicalThunkPlan hiding (capture, word)
+import ModuleLexicalThunkPlan hiding (capture, word, ordNubOn, allUniqueOn, censusBanks)
 import ModuleLexicalInfo
 import ModuleLocalFunctionInfo (LocalFunctionInfo, lfiIdentity, lfiLabel, lfiPhysicalCaptures, localFunctionMethodInfo)
 import ModuleProduce (bindingPlacement)
