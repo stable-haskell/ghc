@@ -446,6 +446,21 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- already cover the output. @quotRemIntN#@ (dual-lane) and the
 -- sub-word array\/Addr# accessors stay refused.
 --
+-- Note [Unsigned sub-word integers in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 @Word8#@, @Word16#@ and @Word32#@ ride the @i64@ lane
+-- zero-extended; every row preserves that invariant.
+--
+-- * @plus@, @sub@, @times@ (older rows) and @uncheckedShiftL@ compute
+--   in @i64@ and mask back to the width; @not@ masks after the
+--   all-ones xor and @wordToWordN#@ masks.
+-- * @quot@, @rem@, @and@, @or@, @xor@, @uncheckedShiftRL@ and the
+--   comparisons act on in-range zero-extended operands, so the
+--   unsigned @i64@ opcodes are exact without re-masking. Division by
+--   zero traps as it does for @quotWord#@.
+-- * @quotRemWordN#@ (dual-lane) and sub-word array accessors stay
+--   refused.
+--
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
@@ -1068,6 +1083,35 @@ sizedIntRows = concatMap rowsFor [(8, "8"), (16, "16"), (32, "32")]
       , ("word" ++ n ++ "ToInt" ++ n ++ "#", i1 (unary (narrowS w)))
       ]
 
+-- | Unsigned sub-word rows (See Note [Unsigned sub-word integers in
+-- WasmGC]): @Word8#@\/@Word16#@\/@Word32#@ values ride @i64@
+-- zero-extended, so unsigned opcodes apply and only results that can
+-- leave the range re-mask.
+sizedWordRows :: [(String, PrimSpec)]
+sizedWordRows = concatMap rowsFor [(8, "8"), (16, "16"), (32, "32")]
+  where
+    i2 = PrimSpec [LaneI64, LaneI64] VT_I64
+    i1 = PrimSpec [LaneI64] VT_I64
+    rowsFor :: (Integer, String) -> [(String, PrimSpec)]
+    rowsFor (w, n) =
+      [ ("wordToWord" ++ n ++ "#", i1 (unary (narrowMask m)))
+      , ("quotWord" ++ n ++ "#", i2 (binary (binI64 I_I64DivU)))
+      , ("remWord" ++ n ++ "#", i2 (binary (binI64 I_I64RemU)))
+      , ("andWord" ++ n ++ "#", i2 (binary (binI64 I_I64And)))
+      , ("orWord" ++ n ++ "#", i2 (binary (binI64 I_I64Or)))
+      , ("xorWord" ++ n ++ "#", i2 (binary (binI64 I_I64Xor)))
+      , ("notWord" ++ n ++ "#", i1 (unary (narrowMask m . notI64)))
+      , ("uncheckedShiftLWord" ++ n ++ "#", i2 (binary (narrowBin m I_I64Shl)))
+      , ("uncheckedShiftRLWord" ++ n ++ "#", i2 (binary (binI64 I_I64ShrU)))
+      , ("eqWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("leWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64LeU)))
+      , ("gtWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64GtU)))
+      , ("geWord" ++ n ++ "#", i2 (binary (cmpI64 I_I64GeU)))
+      ]
+      where m = 2 ^ w - 1
+
 -- | Re-narrow the result of a binary @i64@ fragment to a signed
 -- sub-word (See Note [Signed sub-word integers in WasmGC]).
 narrowBinS :: Integer -> ([Instr] -> [Instr] -> [Instr]) -> [Instr] -> [Instr] -> [Instr]
@@ -1103,7 +1147,7 @@ byteSwap64 a =
 -- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
 -- spellings; @Float#@ rides @f64@ (See Note [Float widening]).
 primSpec :: String -> Maybe PrimSpec
-primSpec name = lookup name (table ++ sizedIntRows)
+primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
   where
     i2 = PrimSpec [LaneI64, LaneI64] VT_I64
     i1 = PrimSpec [LaneI64] VT_I64
@@ -1245,21 +1289,7 @@ primSpec name = lookup name (table ++ sizedIntRows)
       , ("timesWord8#", i2 (binary (narrowBin 0xFF I_I64Mul)))
       , ("timesWord16#", i2 (binary (narrowBin 0xFFFF I_I64Mul)))
       , ("timesWord32#", i2 (binary (narrowBin 0xFFFFFFFF I_I64Mul)))
-      , ("andWord8#", i2 (binary (binI64 I_I64And)))
-      , ("orWord8#", i2 (binary (binI64 I_I64Or)))
-      , ("xorWord8#", i2 (binary (binI64 I_I64Xor)))
-      , ("notWord8#", i1 (unary notI64))
-      , ("eqWord8#", i2 (binary (cmpI64 I_I64Eq)))
-      , ("neWord8#", i2 (binary (cmpI64 I_I64Ne)))
-      , ("ltWord8#", i2 (binary (cmpI64 I_I64LtU)))
-      , ("leWord8#", i2 (binary (cmpI64 I_I64LeU)))
-      , ("gtWord8#", i2 (binary (cmpI64 I_I64GtU)))
-      , ("geWord8#", i2 (binary (cmpI64 I_I64GeU)))
-      , ("andWord16#", i2 (binary (binI64 I_I64And)))
-      , ("orWord16#", i2 (binary (binI64 I_I64Or)))
-      , ("xorWord16#", i2 (binary (binI64 I_I64Xor)))
-      , ("ltWord16#", i2 (binary (cmpI64 I_I64LtU)))
-      , ("ltWord32#", i2 (binary (cmpI64 I_I64LtU)))
+      -- See Note [Unsigned sub-word integers in WasmGC].
       , ("+##", f2 (binary (binF64 I_F64Add)))
       , ("-##", f2 (binary (binF64 I_F64Sub)))
       , ("*##", f2 (binary (binF64 I_F64Mul)))
