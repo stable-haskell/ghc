@@ -441,6 +441,24 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- next to the quotient\/remainder rows; 'timesWord2#' and
 -- 'timesInt2#' stay refused (they need a 128-bit product).
 --
+-- Note [Floored division pair in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @divModInt# n d = (# divInt# n d, modInt# n d #)@ rounds toward
+-- negative infinity, unlike the truncating @quotRemInt#@. It rides
+-- the dual-lane 'carryPair' path (both lanes @i64@, each recomputed
+-- from the pure operand fragments) and composes existing opcodes, so
+-- the AST, writer, verifiers, heap lowering and sim oracle need no
+-- new instruction. With @q, r@ the guarded truncated pair
+-- ('quotS'\/'remS') and @adj = (r /= 0) & ((r ^ d) <s 0)@:
+--
+-- * @div = q - adj@
+-- * @mod = r + (d & (0 - adj))@
+--
+-- A zero divisor traps in the shared @i64.rem_s@ as for @quotInt#@
+-- (fail closed). @minBound \`divMod\` (-1)@ takes the guarded @-1@
+-- branch: quotient wraps to @minBound@, remainder @0@, no trap.
+-- The sized @quotRemIntN#@\/@quotRemWordN#@ pairs stay refused.
+--
 -- Note [Signed sub-word integers in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- GHC 9.14 @Int8#@, @Int16#@ and @Int32#@ ride the @i64@ lane
@@ -1034,10 +1052,32 @@ carryPair name = case name of
   "addIntC#" -> Just (addW, addOverflowS)
   "subIntC#" -> Just (subW, subOverflowS)
   "plusWord2#" -> Just (addCarryU, addW)
+  -- See Note [Floored division pair in WasmGC].
+  "divModInt#" -> Just (divFloorS, modFloorS)
   _ -> Nothing
   where
     addW = binI64 I_I64Add
     subW = binI64 I_I64Sub
+
+-- | Floor-correction flag of a signed division: 1 when the truncated
+-- remainder is non-zero and its sign differs from the divisor's
+-- (See Note [Floored division pair in WasmGC]).
+floorAdjust :: [Instr] -> [Instr] -> [Instr]
+floorAdjust n d =
+  r ++ [I_I64Const 0, I_I64Ne]
+    ++ r ++ d ++ [I_I64Xor, I_I64Const 0, I_I64LtS]
+    ++ [I_I32And, I_I64ExtendI32U]
+  where r = remS n d
+
+-- | @divInt#@ quotient lane: truncated quotient minus the correction.
+divFloorS :: [Instr] -> [Instr] -> [Instr]
+divFloorS n d = binI64 I_I64Sub (quotS n d) (floorAdjust n d)
+
+-- | @modInt#@ remainder lane: truncated remainder plus the divisor
+-- when the correction fires (@d .&. negate adj@).
+modFloorS :: [Instr] -> [Instr] -> [Instr]
+modFloorS n d =
+  binI64 I_I64Add (remS n d) (binI64 I_I64And d (negI64 (floorAdjust n d)))
 
 -- | Unsigned add carry: @(a + b) <u a@.
 addCarryU :: [Instr] -> [Instr] -> [Instr]
