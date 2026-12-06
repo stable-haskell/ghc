@@ -51,6 +51,7 @@ without them.
 
 from __future__ import annotations
 
+import difflib
 import os
 import shutil
 import subprocess
@@ -248,8 +249,28 @@ class ArmOrderRegression(unittest.TestCase):
                         "both STM arms precede the generic case arm")
 
     def test_ref_lane_byte_identical(self):
-        self.assertEqual(_blob(_PRE_FIX, REF_LOWER), REF_LOWER.read_text(),
-                         "the REF lane is untouched: no loosened refusal")
+        # Note [REF lane additive-only pin]: the lane may only GROW
+        # past the pre-fix revision (66b098f64 added the cgrun056
+        # multi-dataToTagLarge# decline). Any deleted or rewritten
+        # pre-fix line could loosen a refusal, so it fails; the sole
+        # permitted insertions are the pinned tightening, which adds a
+        # refusal and removes none.
+        pre = _blob(_PRE_FIX, REF_LOWER).splitlines()
+        cur = REF_LOWER.read_text().splitlines()
+        ops = difflib.SequenceMatcher(None, pre, cur, autojunk=False)
+        added = []
+        for tag, i1, i2, j1, j2 in ops.get_opcodes():
+            self.assertIn(tag, ("equal", "insert"),
+                          "REF lane line deleted/rewritten at pre-fix "
+                          "line %d: possible loosened refusal" % (i1 + 1))
+            if tag == "insert":
+                added.extend(cur[j1:j2])
+        added_text = "\n".join(added)
+        if added:
+            self.assertIn("Note [Decline multi-dataToTag in REF case]",
+                          added_text,
+                          "only the cgrun056 tightening may be inserted")
+            self.assertIn("multiLargeDataToTag", added_text)
 
     def test_ref_refusals_present(self):
         text = REF_LOWER.read_text()
