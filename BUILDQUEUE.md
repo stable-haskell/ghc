@@ -35,15 +35,19 @@ committed to Git.
 
 ## Operator Policy (Active)
 
-1. **Correctness-First Strategic Pivot (Active — User Decision 2026-12-06):**
-   - **Pause speculative `perf-*-b3` micro-optimization waves** (C2 inline outlining, script `O(N)` refactors, descriptor hoisting) until the `testsuite-pixel` correctness shield is **100% green**. Keep only lightweight periodic perf baseline snapshots to guard against regressions.
-   - **Dedicate ~80–90% of `muse-spark-1.3` lanes and all 3 remote Macs (`darwin-3`/`4`/`5`) to `testsuite-pixel`:**
-     - First, verify & enable the `ghcd` + `boot-archive` speedup (`50507b6e4`) on live `temurin-jar`/`graal-jar` pixel runs so full runs finish in ~30–45m instead of 4–6h.
-     - **Wave 1 (Now):** Finish `stock` (`9.14.1`, `99.98%` normal) & `stock-stable-ghc` (`99.72%` normal), and systematically drain **`temurin-jar` (`normal` + `opt`) failure clusters from `74%` → `100%` green**.
-     - **Wave 2 (In parallel on `darwin-3`/`4`/`5`):** Bring up native **`ghc-ng-ncg` (`-fasm`)**, **`ghc-ng-llvm`**, and fresh **`graal-jar` (`normal` + `opt`)** to **100% green**.
-     - **Wave 3 (Next):** Drive **`clr` (`.NET 10`)** and **`wasmgc` (`Wasmtime`)** to green (followed by self-hosted `temurin-ncg` / `temurin-llvm`).
-   - Once the pixel correctness shield is green, resume aggressive `perf-parity-100pct` waves with 100% regression confidence (using both Suite-37/NoFib and JUnit pixel timing correlation).
-2. **Same-Commit Full-Target Perf Waves:** When running perf baseline snapshots (or once perf waves resume), pin **one exact `master` commit SHA** across all targets (`temurin`, `graalvm`, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`.
+1. **Correctness & Unified In-GHC Architecture First (User Decision 2026-12-06):**
+   - **Defer performance honing (`perf-parity-100pct` → `P2`) until the end** — NO isolated microbenchmark tuning, and NO further `perf-*-b3` optimization waves on the soon-to-be-retired split `jvm/compiler/` Java subprocess! Only optimize performance earlier when strictly imperative because testing/compiling takes too long (e.g., `ghcd` + `boot-archive` pixel speedup), and wait for full, clean perf coverage across all Perf pages before honing.
+   - **Active P0 Execution Order:**
+     1. **`testsuite-pixel` → 100% green** (all 3 Macs `darwin-3`/`4`/`5` + `muse` lanes):
+        - Enable & verify `ghcd` + `boot-archive` speedup (`50507b6e4`) on live `temurin-jar`/`graal-jar` pixel runs (~30–45m vs 4–6h).
+        - **Wave 1 (Now):** Finish `stock` (`9.14.1`, `99.98%` normal) & `stock-stable-ghc` (`99.72%` normal), and drain **`temurin-jar` (`normal` + `opt`) from `74%` → `100%` green**.
+        - **Wave 2 (In parallel on `darwin-3`/`4`/`5`):** Bring up native **`ghc-ng-ncg` (`-fasm`)**, **`ghc-ng-llvm`**, and fresh **`graal-jar` (`normal` + `opt`)** to **100% green**.
+        - **Wave 3 (Next):** Drive **`clr` (`.NET 10`)** and **`wasmgc` (`Wasmtime`)** pixel to green (then self-hosted `temurin-ncg`/`temurin-llvm`).
+     2. **`mstg-multibackend`** correctness across all targets.
+     3. **`unified-ghc-single-binary` (Goal 0037 — promoted to `P0`):** Finish the proper **in-GHC single-binary merge** (`./boot && ./configure && hadrian/build`, folding all backends + `--daemon`/`--lsp`/`--dap`/`--mcp` in-process and retiring the frontend/backend split).
+   - **Next (P1/P2 after P0):** `flagship-apps`, `stackage-conformance`, and `release-distribution`.
+   - **Final phase (P2 after unified in-GHC + 100% green pixel + clean full Perf pages):** `perf-parity-100pct` honing across all targets with zero guesswork.
+2. **Same-Commit Full-Target Perf Baselines:** Keep only lightweight periodic same-commit perf snapshots across all targets (`temurin`, `graalvm`, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`) to ensure full, clean perf page coverage and guard against regressions until Phase 4 perf honing begins.
 3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
 4. **Minimal-Flag Test Entrypoints (`INV-QUAL-008`):** Dispatch remote pixel, NoFib, and perf-wave jobs via thin, `shellcheck`-clean, fail-fast wrappers (`scripts/pixel.sh <variant>@<gitrev> <way>`, `scripts/nofib.sh <variant>@<gitrev> <speed>`, `scripts/perf-wave.sh <target>@<gitrev> [warm|cold|all]`) with built-in freshness guards and early fail-closed preflight — never hand-rolled 15-flag shell one-liners.
 

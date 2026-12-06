@@ -8,7 +8,7 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
-| `perf-parity-100pct` | P0 | ACTIVE | 80 | 52 | 7 |
+| `perf-parity-100pct` | P2 | ACTIVE | 80 | 52 | 7 |
 | `testsuite-pixel` | P0 | QUALIFYING | 99 | 60 | 10 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
@@ -16,7 +16,7 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs
 | `release-distribution` | P2 | ACTIVE | 85 | 55 | 4 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
 | `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
-| `unified-ghc-single-binary` | P1 | ACTIVE | 35 | 0 | 3 |
+| `unified-ghc-single-binary` | P0 | ACTIVE | 35 | 0 | 3 |
 
 **Open Slices** (`missing_to_100[]`; only Slices are scheduled on the Gantt)
 

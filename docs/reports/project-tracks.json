@@ -301,7 +301,7 @@
       "short_title": "Perf Parity (Suite/NoFib)",
       "title": "Full-Coverage Performance Parity (<2.0x / ~1.0x across Suite-37, NoFib-118, Cold/AOT & Multi-Backend)",
       "status": "ACTIVE",
-      "priority": "P0",
+      "priority": "P2",
       "engine_pct": 80,
       "prod_pct": 52,
       "depends_on": [
@@ -1417,7 +1417,7 @@
       "short_title": "Unified GHC (alpha.2)",
       "title": "Upstream-GHC-Identical Single-Binary Build (Goal 0037: Fold ghcd + Eliminate Frontend/Backend Split)",
       "status": "ACTIVE",
-      "priority": "P1",
+      "priority": "P0",
       "milestone": "alpha.2",
       "engine_pct": 35,
       "prod_pct": 0,
