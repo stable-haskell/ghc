@@ -163,6 +163,7 @@ module SourceToJar
   , JarFailure (..)
   , JarSuccess (..)
   , mkJarSuccess
+  , checkAssemblyAdmission
   , StageCommand (..)
   , buildClasspath
   , validatorClasspath
@@ -317,7 +318,7 @@ import Control.Exception
 import Data.Char (chr, isSpace, toLower)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, isSuffixOf, sort)
+import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
@@ -603,7 +604,8 @@ data JarSuccess = JarSuccess
 -- references, the merged assembly in the ordinary assembly slot).
 -- A boot compile leg never carries a reuse receipt, and a reuse is
 -- never evidenced by a boot compile argv: each leg's typed receipt
--- matches the work that ran.
+-- matches the work that ran. Admission evidence is validated first
+-- (see Note [JarSuccess assembly admission]).
 mkJarSuccess :: FilePath -> Integer -> Int -> [String] -> [String]
   -> Maybe [String] -> Maybe [String]
   -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String]
@@ -623,6 +625,7 @@ mkJarSuccess out bytes jstgBytes compileArgv assembleArgv
     (Just _, Nothing, Just _, Nothing, _) ->
       Left "native reuse claim must carry an archive-reuse receipt with no boot compile argv"
     _ -> Left "envelope/boot receipts must be all Nothing (legacy), all Just with a boot-compile receipt (native claim), envelope-only with an archive-reuse receipt (claim reuse leg), or all Nothing with an archive-reuse receipt (declined-fallback reuse leg)"
+  checkAssemblyAdmission out bytes jstgBytes compileArgv assembleArgv
   case envelopeArgv of
     Just env -> do
       case env of
@@ -699,6 +702,41 @@ mkJarSuccess out bytes jstgBytes compileArgv assembleArgv
     , jsBootStageArgv = bootStage
     , jsBootReuse = bootReuse
     }
+
+-- Note [JarSuccess assembly admission]
+-- A 'JarSuccess' is receipt evidence for a published archive, so it must
+-- never describe an archive that cannot exist or an assembly that the
+-- Java assembler would itself refuse. 'mkJarSuccess' therefore rejects,
+-- before any slot-shape check: an empty or NUL-bearing output path; a
+-- byte count below the 22-byte empty-ZIP end-of-central-directory
+-- record (no JAR is smaller); a negative JSTG byte count; an empty or
+-- NUL-bearing logical compile/assembly argv; and an assembly argv that
+-- names the same @--program@ jar twice (the assembler refuses a class
+-- or link record present in two jars as a duplicate, so evidence
+-- claiming success with a repeated program is corrupt). The check is a
+-- pure function of its arguments, hence deterministic and
+-- order-independent of the staging wrappers. See Note [Required bound
+-- boot archive] for the reuse lane that supplies extra @--program@s.
+checkAssemblyAdmission :: FilePath -> Integer -> Int -> [String] -> [String]
+  -> Either String ()
+checkAssemblyAdmission out bytes jstgBytes compileArgv assembleArgv = do
+  if null out then Left "jar output path is empty" else pure ()
+  if '\NUL' `elem` out then Left "jar output path contains NUL" else pure ()
+  if bytes < minZipBytes
+    then Left "jar byte count is below the 22-byte empty-archive minimum"
+    else pure ()
+  if jstgBytes < 0 then Left "jstg byte count is negative" else pure ()
+  mapM_ checkArgv [("compile", compileArgv), ("assembly", assembleArgv)]
+  let programs = [p | ("--program", p) <- zip assembleArgv (drop 1 assembleArgv)]
+  if length (nub programs) /= length programs
+    then Left "assembly argv names the same --program jar twice"
+    else pure ()
+  where
+    minZipBytes = 22
+    checkArgv (leg, argv)
+      | null argv = Left (leg ++ " argv is empty")
+      | any ('\NUL' `elem`) argv = Left (leg ++ " argv contains NUL")
+      | otherwise = pure ()
 
 -- | One Java stage invocation: the full evidence argv (starting with
 -- the tool, kept for receipts) plus the supervised exec pair. Built
