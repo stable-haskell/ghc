@@ -674,6 +674,12 @@ isDerivedLiftedRow identities nested full = case nativeIdentity full of
 --   the method rest is an arbitrary non-empty Occ spelling ('==',
 --   '/='), never validated beyond non-emptiness.
 --
+-- * specialization: '$s<base>' (the literal '$s' prefix followed by the
+--   non-empty specialized name, e.g. '$sgo' or '$w$spmapu'): GHC's
+--   auto-specialiser and SPECIALISE pragmas name the clone with the bare
+--   prefix when no caller infix applies. The base must be a top-level
+--   document worker, like every non-'$lifted' layer.
+--
 -- Chained derivations in any order ('$wgo$hofspec0',
 -- 'go$lifted0_$sfoo') resolve recursively through the same rule, bounded
 -- by a small fuel depth; document names are short and each pass emits at
@@ -700,6 +706,17 @@ workerBase :: String -> Maybe String
 workerBase ('$' : 'w' : base)
   | not (null base) = Just base
 workerBase _ = Nothing
+
+-- | Strip the compiler-synthesized '$s' specialization prefix (see
+-- Note [Derived GHC worker provenance]). Only the position-zero prefix
+-- strips ('a$sb' keeps no provenance). Total: names without the prefix,
+-- or with an empty base, yield Nothing. Longer '$s'-led spellings
+-- ('$spec', '$sat') only confer provenance when their remainder is
+-- itself a bound top-level worker.
+specPrefixBase :: String -> Maybe String
+specPrefixBase ('$' : 's' : base)
+  | not (null base) = Just base
+specPrefixBase _ = Nothing
 
 -- | Strip one compiler-synthesized '<anchor>_$s<rest>' (SpecConstr) or
 -- '<anchor>_$c<rest>' (instance-method) infix layer (see
@@ -844,9 +861,11 @@ isDerivedGhcWorkerRow identities nested full = case nativeIdentity full of
         Just base -> Just (True, base)
         Nothing -> case workerBase n of
           Just base -> Just (False, base)
-          Nothing -> case specCloneAnchor n of
-            Just (anchor, _) -> Just (False, anchor)
-            Nothing -> stripOptimizerLayer n
+          Nothing -> case specPrefixBase n of
+            Just base -> Just (False, base)
+            Nothing -> case specCloneAnchor n of
+              Just (anchor, _) -> Just (False, anchor)
+              Nothing -> stripOptimizerLayer n
     -- See Note [Compiler-derived inert worker rows]: optimizer-minted
     -- suffixes, anchored at a top-level or nested spelling.
     stripOptimizerLayer n = case hotLicmBase n of

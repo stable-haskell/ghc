@@ -1017,6 +1017,17 @@ optimizerChecks =
   ,("char builder rev family scopes out", optimizerInert "cbs_rev_0")
   ,("stream fold join loop scopes out", optimizerInert "sff_jloop")
   ,("stream fold join loop numbered scopes out", optimizerInert "sff_jloop_3")
+  ,("bare specialization prefix scopes out", optimizerInert "$sgo")
+  ,("worker over bare specialization scopes out", optimizerInert "$w$sgo")
+  ,("hofspec over bare specialization scopes out", optimizerInert "$w$sgo$hofspec0")
+  ,("forged specialization base still ghost-refuses", optimizerRefused "$sevil")
+  ,("bare specialization prefix still ghost-refuses", optimizerRefused "$s")
+  ,("infix specialization spelling still ghost-refuses", optimizerRefused "evil$sgo")
+  ,("selectable bare specialization still ghost-refuses",
+      run expected liftedTopDoc (record [row goTop 7, row (optimizerRow "$sgo") 8])
+        [tuple goTop 7 OutsideNativeIR
+        ,tuple (optimizerRow "$sgo") 8 (UniqueAdmitted (plan (optimizerRow "$sgo") 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker (optimizerRow "$sgo")))))
   ,("forged hot licm base still ghost-refuses", optimizerRefused "evil_hot_licm0")
   ,("padded hot licm suffix still ghost-refuses", optimizerRefused "go_hot_licm01")
   ,("digitless hot licm still ghost-refuses", optimizerRefused "go_hot_licm")
