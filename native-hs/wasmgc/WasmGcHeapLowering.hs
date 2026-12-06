@@ -696,6 +696,10 @@ tailSites instr =
     I_F64Sqrt -> none
     I_F64Neg -> none
     I_F64Abs -> none
+    I_F64Ceil -> none
+    I_F64Floor -> none
+    I_F64Trunc -> none
+    I_F64Nearest -> none
     I_F64Eq -> none
     I_F64Ne -> none
     I_F64Lt -> none
@@ -973,6 +977,10 @@ checkTailPositions mod_ =
     checkLast _ (I_F64Sqrt) = Right ()
     checkLast _ (I_F64Neg) = Right ()
     checkLast _ (I_F64Abs) = Right ()
+    checkLast _ (I_F64Ceil) = Right ()
+    checkLast _ (I_F64Floor) = Right ()
+    checkLast _ (I_F64Trunc) = Right ()
+    checkLast _ (I_F64Nearest) = Right ()
     checkLast _ (I_F64Eq) = Right ()
     checkLast _ (I_F64Ne) = Right ()
     checkLast _ (I_F64Lt) = Right ()
@@ -1262,6 +1270,10 @@ mapChildBodies f instr = case instr of
   I_F64Sqrt -> instr
   I_F64Neg -> instr
   I_F64Abs -> instr
+  I_F64Ceil -> instr
+  I_F64Floor -> instr
+  I_F64Trunc -> instr
+  I_F64Nearest -> instr
   I_F64Eq -> instr
   I_F64Ne -> instr
   I_F64Lt -> instr
@@ -1659,6 +1671,10 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_F64Sqrt -> []
       I_F64Neg -> []
       I_F64Abs -> []
+      I_F64Ceil -> []
+      I_F64Floor -> []
+      I_F64Trunc -> []
+      I_F64Nearest -> []
       I_F64Eq -> []
       I_F64Ne -> []
       I_F64Lt -> []
@@ -1791,6 +1807,10 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_F64Sqrt -> []
       I_F64Neg -> []
       I_F64Abs -> []
+      I_F64Ceil -> []
+      I_F64Floor -> []
+      I_F64Trunc -> []
+      I_F64Nearest -> []
       I_F64Eq -> []
       I_F64Ne -> []
       I_F64Lt -> []

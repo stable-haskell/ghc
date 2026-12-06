@@ -487,6 +487,10 @@ pInstr bs o = do
     0x9F -> Right (I_F64Sqrt, o1)
     0x9A -> Right (I_F64Neg, o1)
     0x99 -> Right (I_F64Abs, o1)
+    0x9B -> Right (I_F64Ceil, o1)
+    0x9C -> Right (I_F64Floor, o1)
+    0x9D -> Right (I_F64Trunc, o1)
+    0x9E -> Right (I_F64Nearest, o1)
     0xA0 -> Right (I_F64Add, o1)
     0xA1 -> Right (I_F64Sub, o1)
     0xA2 -> Right (I_F64Mul, o1)
@@ -1512,6 +1516,10 @@ checkInstr cx _ st I_F64Div = alu2 cx st VT_F64
 checkInstr cx _ st I_F64Sqrt = alu1 cx st VT_F64
 checkInstr cx _ st I_F64Neg = alu1 cx st VT_F64
 checkInstr cx _ st I_F64Abs = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Ceil = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Floor = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Trunc = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Nearest = alu1 cx st VT_F64
 checkInstr cx _ st I_F64Eq = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Ne = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Lt = cmp2 cx st VT_F64

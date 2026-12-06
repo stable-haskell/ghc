@@ -662,6 +662,10 @@ decodeOne bs op o = case op of
   0xAD -> Right (I_I64ExtendI32U, o)
   0x9A -> Right (I_F64Neg, o)
   0x99 -> Right (I_F64Abs, o)
+  0x9B -> Right (I_F64Ceil, o)
+  0x9C -> Right (I_F64Floor, o)
+  0x9D -> Right (I_F64Trunc, o)
+  0x9E -> Right (I_F64Nearest, o)
   0xB0 -> Right (I_I64TruncSF64, o)
   0xB1 -> Right (I_I64TruncUF64, o)
   0xB9 -> Right (I_F64ConvertSI64, o)
@@ -1601,6 +1605,11 @@ execOne st ins = case ins of
   I_F64Abs -> do
     (a, st1) <- popF64 st
     Right (pushV (VF64 (abs a)) st1, FNext)
+  -- See Note [Float rounding in WasmGC] in 'MstgToWasmGc'.
+  I_F64Ceil -> roundF64 ceilF64 st
+  I_F64Floor -> roundF64 floorF64 st
+  I_F64Trunc -> roundF64 truncF64 st
+  I_F64Nearest -> roundF64 nearestF64 st
   I_I64TruncSF64 -> do
     (x, st1) <- popF64 st
     if isNaN x || x < -9223372036854775808.0 || x >= 9223372036854775808.0
@@ -1948,6 +1957,31 @@ remUI64 st = do
     else Right (pushV (VI64 (fromIntegral (x `rem` y))) st2, FNext)
 
 -- | f64 binary operation (IEEE semantics via 'Double').
+-- | Apply an @f64@ rounding to the stack top (See Note [Float
+-- rounding in WasmGC] in 'MstgToWasmGc').
+roundF64 :: (Double -> Integer) -> Interp -> Either String (Interp, Flow)
+roundF64 rnd st = do
+  (a, st1) <- popF64 st
+  Right (pushV (VF64 (roundWith rnd a)) st1, FNext)
+
+-- | Total rounding: NaN, infinities and integral magnitudes (at or
+-- above @2^52@ every @f64@ is integral) pass through bit-exactly; a
+-- zero result keeps the operand's sign, as @f64.ceil@ and friends do
+-- (@ceil(-0.5) = -0.0@).
+roundWith :: (Double -> Integer) -> Double -> Double
+roundWith rnd x
+  | isNaN x || isInfinite x || abs x >= 4503599627370496 = x
+  | r == 0 && (x < 0 || isNegativeZero x) = -0.0
+  | otherwise = fromInteger r
+  where r = rnd x
+
+ceilF64, floorF64, truncF64, nearestF64 :: Double -> Integer
+ceilF64 = ceiling
+floorF64 = floor
+truncF64 = truncate
+-- 'round' is round-half-to-even, as @f64.nearest@ requires.
+nearestF64 = round
+
 binF64 :: (Double -> Double -> Double) -> Interp -> Either String (Interp, Flow)
 binF64 f st = do
   (b, st1) <- popF64 st

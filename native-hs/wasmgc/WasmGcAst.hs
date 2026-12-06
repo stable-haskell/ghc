@@ -147,6 +147,7 @@ data Instr
   | I_I64ExtendI32S | I_I64ExtendI32U
   | I_I32WrapI64
   | I_F64Add | I_F64Sub | I_F64Mul | I_F64Div | I_F64Sqrt | I_F64Neg | I_F64Abs
+  | I_F64Ceil | I_F64Floor | I_F64Trunc | I_F64Nearest
   | I_F64Eq | I_F64Ne | I_F64Lt | I_F64Gt | I_F64Le | I_F64Ge
   | I_F64ConvertSI64 | I_F64ConvertUI64 | I_I64TruncSF64 | I_I64TruncUF64
   | I_I64ReinterpretF64 | I_F64ReinterpretI64

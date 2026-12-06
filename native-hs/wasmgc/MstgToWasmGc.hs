@@ -364,6 +364,25 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- an @f32@ lane this subset does not have, so those spellings fail
 -- closed instead of returning the widened @f64@ bits.
 --
+-- Note [Float rounding in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @sqrtFloat#@ lowers exactly like @sqrtDouble#@ ('I_F64Sqrt',
+-- @0x9F@): @Float#@ rides @f64@ (See Note [Float widening]), and the
+-- square root of a widened binary32 value is the correctly rounded
+-- binary64 root, so no extra opcode is needed. Negative operands give
+-- NaN and @sqrt(-0.0) = -0.0@; the opcode is total, nothing traps.
+--
+-- The four WebAssembly rounding opcodes @f64.ceil@, @f64.floor@,
+-- @f64.trunc@ and @f64.nearest@ ('I_F64Ceil' @0x9B@, 'I_F64Floor'
+-- @0x9C@, 'I_F64Trunc' @0x9D@, 'I_F64Nearest' @0x9E@) are carried
+-- through the AST, 'WasmGcBinaryWriter', both verifiers,
+-- 'WasmGcSimOracle' and 'WasmGcHeapLowering'. GHC 9.14 has no
+-- @ceilDouble#@-style primop (@ceiling@\/@floor@ go through libm
+-- FFI), so no 'primSpec' row names them: they are instruction-level
+-- support for lowering passes. All four are total @[f64] -> [f64]@,
+-- preserve NaN and infinities, keep the sign of a zero result, and
+-- @nearest@ rounds half to even.
+--
 -- Note [Absolute value in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The genuine GHC 9.14 @fabsDouble# :: Double# -> Double#@ and
@@ -1314,6 +1333,7 @@ primSpec name = lookup name (table ++ sizedIntRows ++ sizedWordRows)
       , ("divideFloat#", f2 (binary (binF64 I_F64Div)))
       , ("negateFloat#", f1 (unary (++ [I_F64Neg])))
       , ("fabsFloat#", f1 (unary (++ [I_F64Abs])))
+      , ("sqrtFloat#", f1 (unary (++ [I_F64Sqrt])))
       , ("eqFloat#", g2 (binary (cmpF64 I_F64Eq)))
       , ("neFloat#", g2 (binary (cmpF64 I_F64Ne)))
       , ("ltFloat#", g2 (binary (cmpF64 I_F64Lt)))
