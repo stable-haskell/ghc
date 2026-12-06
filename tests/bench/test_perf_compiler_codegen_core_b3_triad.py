@@ -246,6 +246,12 @@ def _changed_paths():
          "--format=%H"],
         timeout=60,
     ).stdout.strip()
+    if not rev:
+        rev = _run(
+            ["git", "log", "-n", "1", "--diff-filter=A", "--format=%H", "--",
+             "tests/bench/test_perf_compiler_codegen_core_b3_triad.py"],
+            timeout=60,
+        ).stdout.strip()
     if rev:
         r = _run(["git", "show", "--name-only", "--format=", rev], timeout=60)
         return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()], rev
