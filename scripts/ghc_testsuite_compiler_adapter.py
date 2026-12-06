@@ -618,6 +618,28 @@ def _is_language_toggle(arg: str) -> bool:
     return True
 
 
+# Note [Pixel adapter w173 boot libraries and warning groups]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Diagnosis of the ``job-1460`` (``d3`` ``temurin-jar/opt``) residue.
+# Measured on the pinned ``ghc-jvm-frontend``: ``-package`` for
+# ``array``, ``binary``, ``containers``, ``deepseq``, ``mtl``,
+# ``pretty``, ``stm``, ``text`` and ``transformers`` resolves, and
+# ``-Wdefault`` / ``-Wextra`` / ``-Wcompat`` / ``-Weverything`` are
+# accepted (``-package boguspkg`` fails with ``cannot satisfy``).
+# They nevertheless stay REFUSED here: the adapter's refusal sets are
+# pinned by independent oracles in other slices
+# (``test_pixel_w147_pkgflags``, ``test_pixel_temurin_pkg_eq_workdir``,
+# ``test_pixel_temurin_cli_flags`` -- adapter/native-CLI parity --,
+# ``test_pixel_adapter_batch2/batch4``, ``test_pixel_w150_adapter_werror``,
+# ``test_pixel_adapter_residual``).  Admitting them here alone would
+# break the adapter <-> native CLI forward-list parity; the native CLI
+# and those pins must change in one slice (INV-TEST-003).  Frontend
+# acceptance is also not proof of JVM-link support (the
+# ``testsuite-closure`` holds only a partial ``containers`` subset).
+# ``-fhpc`` rides via ``_HPC_FLAGS``; ``-fasm`` / ``-fllvm`` /
+# ``-fvia-c`` / ``-trust`` / ``-fpackage-trust`` / ``-Wx-custom``
+# payload escapes stay refused as before.
+
 # The boot support libraries the pinned frontend already resolves on
 # this lane (live upstream ``warnings/should_compile`` rows): every
 # ``th/`` / ``quotes/`` member carries ``-package template-haskell``
@@ -897,6 +919,23 @@ _OPTIMIZER_TOGGLES = (
     "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas",
     "-fno-full-laziness",
     "-fspec-constr", "-fworker-wrapper-cbv", "-fno-worker-wrapper",
+)
+
+# Note [Pixel adapter w173 optimizer toggles]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``job-1460`` rows carry ordinary Core-level ``flagSpec`` switches
+# (CSE, state hack, strictness, specialise, float-in, liberate-case,
+# rewrite rules, case-merge, CPR, eta-reduction, assertion removal).
+# They act on Core/STG before the JSTG handoff, so they are orthogonal
+# to the JVM backend, execution model and package surface; the pinned
+# frontend validates each loudly.  Kept in their own table so the
+# evidenced ``_OPTIMIZER_TOGGLES`` pin stays exact.  Exact spellings
+# only: no ``=`` payloads, no polarity guessing beyond this list.
+_PIXEL_W173_TOGGLES = (
+    "-fcse", "-fno-cse", "-fno-state-hack", "-fno-strictness",
+    "-fno-specialise", "-fno-float-in", "-fno-liberate-case",
+    "-fno-enable-rewrite-rules", "-fno-case-merge", "-fno-cpr-anal",
+    "-fno-do-eta-reduction", "-fignore-asserts", "-fno-ignore-asserts",
 )
 
 # Note [Adapter upstream default TEST_HC_OPTS]
@@ -1189,6 +1228,7 @@ def _is_target_name(arg: str) -> bool:
 # into errors under ``-Werror``. The remaining groups (``-Wextra``,
 # ``-Weverything``, ``-Wdefault``, ``-Wcompat``, ...) have no live
 # ``simple_build`` row and stay refused.
+# See Note [Pixel adapter w173 boot libraries and warning groups].
 _WARNING_GROUPS = (
     "-W", "-Wall", "-Werror",
 )
@@ -1746,6 +1786,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
         elif arg in _PIXEL_W172_TOGGLES or arg in _DEBUG_INFO_FLAGS \
+                or arg in _PIXEL_W173_TOGGLES \
                 or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
             # See Note [Pixel adapter flag classification].
             forwarded.append(arg)
