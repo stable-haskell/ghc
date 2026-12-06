@@ -622,16 +622,20 @@ def _is_language_toggle(arg: str) -> bool:
 # this lane (live upstream ``warnings/should_compile`` rows): every
 # ``th/`` / ``quotes/`` member carries ``-package template-haskell``
 # via ``extra_hc_opts``; ``UnusedPackages`` carries ``-package=``
-# for ``bytestring`` (plus the still-refused ``base`` / ``process`` /
-# ``ghc``, owned by a later slice with its own pin updates) and
-# ``T23212`` carries ``-package=ghc-prim``. GHC ``HasArg`` accepts
-# both the space form and the ``=``-joined form for ``-package``
-# (and the pinned frontend validates each exposed unit loudly), so
-# both spellings ride under one shared allowlist: any other
-# ``-package`` value (or a missing value) still refuses, exactly
-# like the pre-existing bare-``-package`` pin.
+# for ``bytestring`` and the ``cmm/should_compile`` family carries
+# ``-package ghc`` (plus the still-refused ``base`` / ``process`` /
+# ``containers``, owned by a later slice with its own pin updates),
+# one row carries ``-package=ghc-prim``, and the ``hide-all-packages``
+# row exposes ``ghc-bignum`` beside ``ghc-prim``. GHC ``HasArg``
+# accepts both the space form and the ``=``-joined form for
+# ``-package`` (and the pinned frontend validates each exposed unit
+# loudly), so both spellings ride under one shared allowlist: any
+# other ``-package`` value (or a missing value) still refuses,
+# exactly like the pre-existing bare-``-package`` pin. See Note
+# [Adapter blessed boot-package value flag] at the ``-package``
+# branch in :func:`compile_arguments`.
 _BLESSED_PACKAGES = frozenset({
-    "template-haskell", "bytestring", "ghc-prim",
+    "template-haskell", "bytestring", "ghc-prim", "ghc", "ghc-bignum",
 })
 
 # Output-normalization spellings the cluster's ``compile`` goldens are
@@ -771,6 +775,21 @@ _INTERFACE_SPELLINGS = (
 _CODEGEN_TOGGLES = (
     "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter",
     "-fobject-code",
+)
+
+# Note [Adapter HPC coverage flag]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC defines ``-fhpc`` as an ordinary general flag (``Session.hs``
+# ``flagSpec "hpc" Opt_Hpc``): it annotates the program for
+# Haskell Program Coverage, carried transparently by the JSTG
+# pipeline as tick annotations; on backends without HPC support
+# GHC itself warns ``Ignoring -fhpc`` and continues. Live
+# ``hpc`` and ``typecheck`` coverage rows compile with exactly
+# this spelling. Exact spelling only: the ``=``-joined shape has
+# no GHC meaning for this flag and refuses. See Note [Adapter
+# HPC coverage flag] at the branch in :func:`compile_arguments`.
+_HPC_FLAGS = (
+    "-fhpc",
 )
 
 # Demand/arity optimizer spellings evidenced by live upstream
@@ -928,10 +947,28 @@ _NO_HS_MAIN_FLAGS = (
 # ``-no-user-package-db``. This lane has no package database at all
 # (``--print-libdir`` refuses; see ``query``), so the flag is a
 # hermetic no-op the pinned frontend accepts natively. Neighboring
-# database spellings (``-package-db``, ``-hide-all-packages``,
-# ``-hide-package``, ``-trust``) stay refused.
+# database spellings (``-package-db``, ``-hide-package``,
+# ``-trust``) stay refused.
 _PACKAGE_DB_SUPPRESSION_FLAGS = (
     "-no-user-package-db",
+)
+
+# Note [Adapter explicit package visibility flag]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC defines ``-hide-all-packages`` as an ordinary ``NoArg`` flag
+# (``Session.hs``: ``setGeneralFlag Opt_HideAllPackages``): it
+# hides every package, and each explicit ``-package`` then
+# re-exposes exactly one unit, validated loudly by the pinned
+# frontend. Live ``rename/should_compile`` and ``package`` rows
+# combine it with ``-package ghc-prim`` / ``-package ghc-bignum``
+# / ``-this-unit-id`` under ``-v0``; the multimod ``driver``
+# lanes pair it with ``-package-db``-adjacent shapes that stay
+# refused here. Exact spelling only: the ``=``-joined shape has
+# no GHC meaning for a ``NoArg`` flag and refuses. See Note
+# [Adapter explicit package visibility flag] at the branch in
+# :func:`compile_arguments`.
+_HIDE_ALL_PACKAGES_FLAGS = (
+    "-hide-all-packages",
 )
 
 # Link-time RTS support from the default line: ``-rtsopts`` lets the
@@ -1115,16 +1152,20 @@ _WARNING_GROUPS = (
 # for exactly the same pinned names (``Session.hs`` accepts the
 # payload for every warning flag; ``--show-options`` lists the same
 # name set under ``-W``, ``-Werror=`` and ``-Wno-error=`` alike).
-# Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``), custom
-# categories (``-Wx-...``, ``-Wno-x-...``), warning categories
-# (``deprecations``, ``extended-warnings``, ``warnings-deprecations``)
-# and every other ``=``-payload spelling (``-Werror=<group>`` for
-# unpinned groups such as ``extra``, ``-Wwarn=...``, ``-Wno-error=``
-# for unpinned names, empty payloads) stay refused: they are outside
-# the pinned vocabulary this lane forwards, and existing pins
-# (batch2 ``-Wfoo`` / ``-Werror=compat``, batch3 ``-Wbar`` /
-# ``-Werror=x-dangerous`` / ``-Wwarn=extended-warnings``) plus
-# INV-TEST-003 hold.
+# Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
+# warning categories (``deprecations``, ``extended-warnings``,
+# ``warnings-deprecations``) and every other ``=``-payload spelling
+# (``-Werror=<group>`` for unpinned groups such as ``extra``,
+# ``-Wwarn=...`` including custom-category payloads such as
+# ``-Wwarn=x-mostly-harmless``, ``-Wno-error=`` for unpinned names
+# including custom-category payloads, empty payloads) stay refused:
+# they are outside the pinned vocabulary this lane forwards, and
+# existing pins (batch2 ``-Wfoo`` / ``-Werror=compat``, batch3
+# ``-Wbar`` / ``-Wwarn=extended-warnings``) plus INV-TEST-003 hold.
+# Custom categories (``-Wx-...`` / ``-Wno-x-...``) ride instead via
+# ``_is_custom_warning_flag`` (see Note [Adapter custom warning
+# categories]); the ``-Werror=x-dangerous`` payload stays refused
+# under the same existing pin.
 _WARNING_NAMES = (
     "all-missed-specialisations", "cpp-undef",
     "defaulted-exception-context", "deprecated-flags",
@@ -1225,6 +1266,60 @@ def _is_warning_error_payload(arg: str) -> bool:
     for prefix in ("-Wno-error=", "-Werror="):
         if arg.startswith(prefix):
             return arg[len(prefix):] in _WARNING_NAMES
+    return False
+
+
+# Note [Adapter custom warning categories]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A ``WARNING`` pragma may carry a user-defined category such as
+# ``x-partial`` or ``x-custom`` (``Warnings.hs``:
+# ``validWarningCategory``): the category is either the known
+# ``deprecations`` spelling or starts with ``x-`` and holds only
+# letters, digits, apostrophes and dashes. Such warnings are
+# controlled with ``-Wx-custom`` / ``-Wno-x-custom``
+# (``Session.hs`` ``customOrUnrecognisedWarning`` distinguishes
+# them from genuinely unrecognised spellings the same way), and
+# the pinned frontend validates each loudly. This lane forwards
+# exactly the ``-W`` / ``-Wno-`` polarity pair for valid custom
+# categories -- the five live ``rename/should_compile`` rows need
+# ``-Wx-custom`` beside ``-Wno-duplicate-exports`` -- while the
+# ``=``-payload family (``-Werror=x-...`` / ``-Wwarn=x-...`` /
+# ``-Wno-error=x-...``), the warning-group spellings
+# (``deprecations``, ``extended-warnings``,
+# ``warnings-deprecations``) and every other ``-W`` shape stay
+# refused under the existing pins. Grammar, never a per-warning
+# list: no test, suite, or category name is enumerated here. See
+# Note [Adapter custom warning categories] at the branch in
+# :func:`compile_arguments`.
+_CUSTOM_WARNING_CATEGORY_RE = re.compile(r"x-[A-Za-z0-9'-]+")
+
+
+def _is_custom_warning_category(value: str) -> bool:
+    """Whether ``value`` is a GHC user-defined warning category.
+
+    Exactly ``x-`` plus one or more of letters, digits,
+    apostrophes and dashes (character-class scan, so no
+    NUL/newline/whitespace smuggling and no ``=`` payloads):
+    the ``Warnings.hs`` ``validWarningCategory`` grammar minus
+    the ``deprecations`` spelling, which stays refused under the
+    existing warning-group pins.
+    """
+    # See Note [B3 Hot-grammar single compilation].
+    return _CUSTOM_WARNING_CATEGORY_RE.fullmatch(value) is not None
+
+
+def _is_custom_warning_flag(arg: str) -> bool:
+    """Whether ``arg`` is a custom-category warning spelling.
+
+    Exactly ``-W<cat>`` / ``-Wno-<cat>`` with
+    :func:`_is_custom_warning_category` holding for ``cat``
+    (prefix scan, so no newline smuggling and no ``=`` payloads):
+    GHC generates both polarities uniformly, and the pinned
+    real-GHC frontend validates each loudly.
+    """
+    for prefix in ("-Wno-", "-W"):
+        if arg.startswith(prefix):
+            return _is_custom_warning_category(arg[len(prefix):])
     return False
 
 
@@ -1361,7 +1456,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
     GHC ``-X`` language toggles (``-X<Name>`` / ``-XNo<Name>``, leading
     uppercase) and the blessed boot-unit spellings (``-package`` /
     ``-package=`` for ``template-haskell`` / ``bytestring`` /
-    ``ghc-prim``, plus ``-working-dir`` / ``-working-dir=``) ride
+    ``ghc-prim`` / ``ghc`` / ``ghc-bignum``, plus ``-working-dir`` /
+    ``-working-dir=``) ride
     verbatim too: every upstream ``th/`` / ``quotes/`` /
     ``quasiquotation/`` member carries them via ``extra_hc_opts``,
     and the pinned frontend validates each loudly. The cluster's
@@ -1372,7 +1468,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``),
-    exact codegen spellings (``_CODEGEN_TOGGLES``), demand/arity and
+    exact codegen spellings (``_CODEGEN_TOGGLES``), the exact HPC
+    coverage spelling (``_HPC_FLAGS``; see Note [Adapter HPC
+    coverage flag]), demand/arity and
     specialisation optimizer spellings (``_OPTIMIZER_TOGGLES``; see
     Note [Adapter demand/arity optimizer toggles] and Note [Adapter
     specialisation optimizer toggles]), the exact
@@ -1389,8 +1487,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_DUMP_CONTROL_FLAGS``), the evidenced unbounded dumps
     (``_UNBOUNDED_DUMP_FLAGS``), the C-source lane marker
     (``_NO_HS_MAIN_FLAGS``), package-db suppression
-    (``_PACKAGE_DB_SUPPRESSION_FLAGS``), the RTS link option
-    (``_RTS_LINK_FLAGS``), diagnostic-rendering spellings
+    (``_PACKAGE_DB_SUPPRESSION_FLAGS``), the explicit
+    package-visibility spelling (``_HIDE_ALL_PACKAGES_FLAGS``; see
+    Note [Adapter explicit package visibility flag]), the RTS link
+    option (``_RTS_LINK_FLAGS``), diagnostic-rendering spellings
     (``_RENDERING_FLAGS``), the warning-behavior spelling
     (``_WARNING_ERROR_FLAGS``), debug-output suppression
     (``_DEBUG_OUTPUT_FLAGS``), check-output spellings
@@ -1407,6 +1507,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...) and the
     ``-Werror=<name>`` / ``-Wno-error=<name>`` payload spellings for
     the same pinned names (see ``_is_warning_error_payload``),
+    ``-W<cat>`` / ``-Wno-<cat>`` spellings for valid ``x-`` custom
+    warning categories (see ``_is_custom_warning_flag``),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
     module entry-point rows), the blessed boot-unit value flag
     (``-package`` space and ``=`` spellings; see Note [Adapter
@@ -1435,10 +1537,13 @@ def compile_arguments(argv: list[str]) -> list[str]:
     toggles beyond the evidenced ``_CODEGEN_TOGGLES`` /
     ``_OPTIMIZER_TOGGLES`` spellings,
     profiling/threaded/dynamic
-    flags, the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
+    flags (other than the evidenced ``-fhpc`` coverage spelling,
+    which rides via ``_HPC_FLAGS``), the GHCi flag
+    (``-ignore-dot-ghci``: no interpreter lane),
     dependency mode (``-M``: makefile-dependency output, never a
-    compile), package-database spellings beyond the one suppression
-    (``-package-db``, ``-hide-all-packages``, ``-trust``),
+    compile), package-database spellings beyond the suppression
+    and visibility spellings
+    (``-package-db``, ``-hide-package``, ``-trust``),
     ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir lane:
     only ``driver`` ``cmm_src`` rows pair ``-outputdir`` with
     refused ``-no-hs-main`` on refused ``.cmm`` inputs; every other
@@ -1449,10 +1554,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
     non-warning ``-optc`` payloads -- safe C warning controls ride
     via ``_is_optc_warning`` / the ``-optc`` value flag instead),
     ``--backpack`` (no Backpack elaboration on this
-    lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown/custom
+    lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
-    ``-Wx-...``, warning categories) and the remaining ``-W``
-    ``=``-payload spellings (``-Werror=x-dangerous``,
+    warning-group categories) and the remaining ``-W``
+    ``=``-payload spellings (custom-category payloads such as
+    ``-Werror=x-dangerous`` / ``-Wwarn=x-mostly-harmless`` /
+    ``-Wno-error=x-harmless``,
     ``-Werror=<unpinned-group>``, ``-Wwarn=...``,
     ``-Wno-error=<unpinned-name>``), other ``=``-payload
     spellings beyond the pinned ``=never`` / ``=always`` rendering
@@ -1526,6 +1633,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact preprocessing spelling; real GHC validates
         elif _is_warning_flag(arg):
             forwarded.append(arg)  # pinned warning group/flag; real GHC validates
+        elif _is_custom_warning_flag(arg):
+            # See Note [Adapter custom warning categories]: the
+            # ``-W`` / ``-Wno-`` polarity pair for valid ``x-``
+            # categories; the pinned frontend validates each loudly.
+            forwarded.append(arg)
         elif arg in _LINT_FLAGS:
             forwarded.append(arg)  # exact lint spelling; real GHC validates
         elif arg in ('-fno-code', '-fwrite-ide-info',
@@ -1543,6 +1655,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif arg in _HPC_FLAGS:
+            # See Note [Adapter HPC coverage flag]: exact coverage
+            # spelling; the pinned frontend validates it loudly.
+            forwarded.append(arg)
         elif arg in _OPTIMIZER_TOGGLES:
             # Note [Adapter demand/arity optimizer toggles]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1679,6 +1795,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact C-source lane marker; pinned CLI owns link
         elif arg in _PACKAGE_DB_SUPPRESSION_FLAGS:
             forwarded.append(arg)  # exact hermetic no-op; real GHC validates
+        elif arg in _HIDE_ALL_PACKAGES_FLAGS:
+            # See Note [Adapter explicit package visibility flag]:
+            # exact visibility spelling; the pinned frontend owns
+            # package visibility and validates the combination
+            # with each explicit -package loudly.
+            forwarded.append(arg)
         elif arg in _RTS_LINK_FLAGS:
             forwarded.append(arg)  # exact link option; runtime +RTS brackets ride verbatim
         elif arg in _RENDERING_FLAGS:
@@ -1863,24 +1985,26 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg == '-package':
             # Note [Adapter blessed boot-package value flag]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-            # Live upstream ``warnings/should_compile`` rows expose
-            # boot units explicitly: ``th/`` / ``quotes/`` members
-            # carry ``-package template-haskell`` (space form),
-            # ``UnusedPackages`` carries ``-package=bytestring``
-            # (``=`` form) and ``T23212`` carries
-            # ``-package=ghc-prim`` (``=`` form). GHC ``HasArg``
-            # accepts both spellings for ``-package`` (``Session.hs``
-            # ``exposePackage``), so both ride here under the one
-            # shared ``_BLESSED_PACKAGES`` allowlist -- never a
-            # per-test value list, never a generic ``-package``
-            # escape (``-package-db``, ``-hide-all-packages``,
+            # Live upstream rows expose boot units explicitly: the
+            # ``th/`` / ``quotes/`` family carries
+            # ``-package template-haskell`` (space form), one family
+            # carries ``-package=bytestring`` (``=`` form), one row
+            # carries ``-package=ghc-prim`` (``=`` form) and the
+            # ``cmm`` family carries ``-package ghc`` (space form).
+            # GHC ``HasArg`` accepts both spellings for ``-package``
+            # (``Session.hs`` ``exposePackage``), so both ride here
+            # under the one shared ``_BLESSED_PACKAGES`` allowlist
+            # -- never a per-test value list, never a generic
+            # ``-package`` escape (``-package-db``,
             # ``-package-id`` stay refused; unknown units like
-            # ``foo`` / ``boguspkg`` / ``containers`` refuse). The
-            # space form consumes the next token literally (a
-            # following source positional is never eaten: only an
-            # allowlisted unit rides, anything else -- missing,
-            # dash-led, NUL/newline/whitespace-carrying, or foreign
-            # -- refuses here). The pinned frontend validates each
+            # ``foo`` / ``boguspkg`` / ``containers`` refuse; see
+            # Note [Adapter explicit package visibility flag] for
+            # the ``-hide-all-packages`` lane). The space form
+            # consumes the next token literally (a following source
+            # positional is never eaten: only an allowlisted unit
+            # rides, anything else -- missing, dash-led,
+            # NUL/newline/whitespace-carrying, or foreign --
+            # refuses here). The pinned frontend validates each
             # exposed unit loudly. Pure package surface: no codegen,
             # no execution model.
             index += 1

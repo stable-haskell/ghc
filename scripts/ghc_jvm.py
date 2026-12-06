@@ -529,7 +529,7 @@ def normalize_opt_level(flag: str) -> str | None:
 # FRONTEND-GAP extends the set below with the further shapes the
 # testsuite matrix carries: ``-rtsopts``/``-rtsopts=``,
 # ``+RTS ... -RTS``, ``-j``/``-j<n>``, ``-m`` machine flags,
-# ``-g``/``-g<n>``, ``-prof``/``-px``/``-threaded``,
+# ``-g``/``-g<n>``, ``-prof``/``-fhpc``/``-px``/``-threaded``,
 # ``-fplugin*``/``-ffrontend-opt``,
 # ``-dinline-check``/``-drule-check``, and ``-I``/``-i`` lone-shape
 # corrections; WO-OPTASM-COMPILE-BUCKET-8-3A adds the remaining
@@ -546,7 +546,11 @@ def normalize_opt_level(flag: str) -> str | None:
 # cost-centre annotations that the JSTG pipeline carries transparently
 # (see Note [Profiling ticks are backend-transparent] in
 # ``frontend/app/Main.hs``), so the frontend accepts them exactly as
-# GHC does; ``-px`` rides alongside as the compile-time half of
+# GHC does; ``-fhpc`` rides alongside as the coverage half (GHC
+# ``flagSpec "hpc"``; the pinned frontend validates it loudly and,
+# on backends without HPC support, warns ``Ignoring -fhpc`` exactly
+# like stock -- see Note [HPC coverage is backend-transparent]
+# below). ``-px`` rides alongside as the compile-time half of
 # ``+RTS -xc`` (``CcsProfPhaseHook`` maps both onto
 # ``-Dghcjvm.rts.xc=true`` at launch). ``-threaded`` rides verbatim
 # the same way: GHC validates it loudly, codegen stays backend-
@@ -555,7 +559,7 @@ def normalize_opt_level(flag: str) -> str | None:
 # RTS library is ever linked.
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-    "-static", "-hide-all-packages", "-prof", "-px",
+    "-static", "-hide-all-packages", "-prof", "-fhpc", "-px",
     # ``-threaded``: accepted by GHC and inert under the driver's
     # ``-no-link`` frontend step (like ``-static``/``-prof`` above),
     # so the Tier-5 canonical benchmark argv
@@ -564,6 +568,19 @@ _FRONTEND_BOOL_FLAGS = frozenset({
     # argparse. Threading on the JVM target is RTS-managed.
     "-threaded",
 })
+
+
+# Note [HPC coverage is backend-transparent]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``-fhpc`` annotates the program for Haskell Program Coverage
+# (``StgTick``-carried, like ``-prof`` above); the JSTG pipeline
+# carries the ticks transparently and the pinned frontend (real
+# GHC) validates the spelling loudly. The unstable part of HPC
+# -- ``.mix``/``.tix`` file emission beside the build products --
+# stays the frontend's own behavior, exactly like stock: the
+# driver never invents, renames, or cleans those files, so a
+# coverage build in a writable cwd behaves byte-identically to
+# ``ghc -fhpc``. See ``_FRONTEND_BOOL_FLAGS``.
 
 # Flags taking a separate value token (``-package base``,
 # ``-package-env FILE``, ``-outputdir DIR``, ...). The value is
@@ -2714,7 +2731,7 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     tokens such as the upstream ``TEST_HC_OPTS`` diagnostic baseline,
     plus the WO-COMPILE-TRIAGE passthrough shapes (extended by
     WO-STDERR-FRONTEND-GAP) -- boolean ``-w``/``-haddock``/``-cpp``/
-    ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``/
+    ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``/``-fhpc``/
     ``-threaded``,
     joined ``-D``/``-U``/``-I``/``-i`` and lone ``-I``/``-i``/
     ``-D``/``-U``/``-RTS``, ``-v<n>``, value-taking ``-package``/
@@ -3113,7 +3130,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # -dcore-lint, -dstg-lint) reaches the frontend through this
     # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
     # (extended by WO-STDERR-FRONTEND-GAP: boolean -w/-haddock/-cpp/
-    # -no-hs-main/-static/-hide-all-packages/-prof/-threaded, -v<n> verbosity,
+    # -no-hs-main/-static/-hide-all-packages/-prof/-fhpc/-threaded, -v<n> verbosity,
     # value-taking -package/-package-db/-package-env/-main-is/-this-unit-id/
     # -with-rtsopts/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
     # -fplugin/-dinline-check/-optc/... pairs plus
