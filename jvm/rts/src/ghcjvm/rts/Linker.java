@@ -1414,17 +1414,13 @@ public final class Linker {
 
   private List<Binding> reachExtraExceptionRoots(List<String> startModules)
       throws Refused, Json.Refused {
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      return List.of();
-    }
-    // Wave 35D: bound the foreign-export discovery universe before
-    // scanning. Wired jars parse exactly the build-time reachable set;
-    // unwired jars keep the legacy full parse (same refusal universe).
-    if (wired != null) {
-      ensureWiredModulesParsed();
-    } else {
-      ensureAllManifestsParsed();
-    }
+    // See Note [RTS exception placeholders resolve independently of the
+    // FFI gate] in CatchFrame: the nine exception CAFs below are core RTS
+    // semantics (blackhole <<loop>>, deadlock detection, arithmetic), not
+    // user-FFI artifacts, so they are reached (and later registered) even
+    // when user FFI is refused. findEntry parses each module manifest on
+    // demand, so pure programs pay at most nine small on-demand parses.
+    // Absent bindings (pruned images) stay skipped, exactly as before.
     List<Binding> found = new ArrayList<>();
     for (String[] pair : RTS_EXCEPTION_CAFS) {
       Binding b = findEntry(pair[0], pair[1]);
@@ -1435,6 +1431,17 @@ public final class Linker {
         }
         found.add(b);
       }
+    }
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      return found;
+    }
+    // Wave 35D: bound the foreign-export discovery universe before
+    // scanning. Wired jars parse exactly the build-time reachable set;
+    // unwired jars keep the legacy full parse (same refusal universe).
+    if (wired != null) {
+      ensureWiredModulesParsed();
+    } else {
+      ensureAllManifestsParsed();
     }
     // OPT-14: scan only the pre-indexed $fstableZC exports, not all bindings.
     // D-084: only the exact "base" unit or a versioned "base-" unit is the

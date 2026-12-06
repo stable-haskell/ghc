@@ -720,8 +720,9 @@ public final class CatchFrame extends Code {
    * Dispatcher.unwindRaise} (inline {@code popR}/{@code popW} mask restore
    * for {@code MaskFrame}, the exact {@link ThunkUpdate#unwind} blackhole
    * settlement for {@code ThunkUpdate}, {@link Fiber#popFrame} otherwise), then the
-   * fused catch pops exactly like {@code Compiled.unwind} (including {@code
-   * resolveRtsExceptionCaf} under the already-granted FFI gate and the
+   * fused catch pops exactly like {@code Compiled.unwind} (including the
+   * unconditional {@code resolveRtsExceptionCaf} probe (see Note [RTS
+   * exception placeholders resolve independently of the FFI gate]) and the
    * {@code Exception.cmm:601} mask transition: from UNMASKED without a
    * matching {@code MaskFrame} on top, push the raise-mask restore and run
    * the handler {@code MASKED_INTERRUPTIBLE}). The exception lands in
@@ -1620,9 +1621,11 @@ public final class CatchFrame extends Code {
    * Wave 29BA: shared {@code STACK_OVERFLOW} fault clear plus RTS-exception
    * CAF resolution for the three cold-dispatcher handler-install legs
    * ({@link Compiled#unwind}, {@code unwindLazy}, {@code unwindLazyWide}),
-   * outlined so each leg stays under HotSpot's inline budget. Runs only
-   * under the caller's {@code allowUserFfi} snapshot (the install cannot
-   * observe FFI-gated placeholders otherwise); the unconditional {@link
+   * outlined so each leg stays under HotSpot's inline budget. The
+   * {@code STACK_OVERFLOW} fault clear keeps the caller's {@code
+   * allowUserFfi} snapshot; the placeholder resolution itself is
+   * unconditional (See Note [RTS exception placeholders resolve
+   * independently of the FFI gate]). The unconditional {@link
    * Fiber#clearStackOverflowFault} stays at the call sites (D-103). Register
    * and fault effects are exactly the replaced per-leg sequences.
    */
@@ -1632,10 +1635,10 @@ public final class CatchFrame extends Code {
       if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
         f.clearFault();
       }
-      Object resolved = Compiled.resolveRtsExceptionCaf(argument);
-      if (resolved != null) {
-        argument = resolved;
-      }
+    }
+    Object resolved = Compiled.resolveRtsExceptionCaf(argument);
+    if (resolved != null) {
+      argument = resolved;
     }
     return argument;
   }
@@ -2065,6 +2068,39 @@ public final class CatchFrame extends Code {
     return Abi.CONTINUE;
   }
 
+  /*
+   * Note [RTS exception placeholders resolve independently of the FFI gate]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The RTS-owned exception placeholders (RtsExceptions.nonTermination
+   * for blackhole <<loop>>, blockedIndefinitelyOnMVar/STM for deadlock
+   * detection, the arithmetic and stack-overflow stand-ins) are core
+   * evaluation semantics, not user-FFI artifacts: they arise in pure
+   * programs (a self-looping thunk under forkIO's `catch action
+   * childHandler`, see concurrent/should_run T4030) and every Haskell
+   * catch# handler is compiled against the REAL exception shape
+   * (SomeException is a wide constructor). Delivering the raw Con.C0
+   * placeholder to such a handler tears the type system: the handler
+   * entry checkcasts to the wide shape and the fiber dies with
+   * ClassCastException instead of reporting the exception.
+   *
+   * Therefore placeholder -> linked-CAF resolution
+   * (Compiled.resolveRtsExceptionCaf) runs on EVERY catch# handler
+   * install, and the nine exception CAFs are linked as extra roots,
+   * unconditionally: never gated on ghcjvm.allowUserFfi, which permits
+   * user FFI only (Loader/FFI admission). When the image genuinely lacks
+   * the CAF (pruned/broken packaging) resolution misses and the raw
+   * placeholder is delivered, as before: that packaging defect surfaces
+   * as the handler's own fault, never masked here. The choke points are
+   * the base/legacy/wide installs (installHandler), the sync-inline tail
+   * (finishRaiseInline), the lazy argument tail (resolveRaiseArgument),
+   * and the Pap-free direct register images (installLazyNarrow,
+   * tryInstallLazyWide, which re-probe idempotently at entry); the
+   * catchSTM# delivery (StmCatchOps.enterHandler) resolves through the
+   * same helper for the same reason. Resolution is idempotent (a linked
+   * CAF is never Con.C0, so a second probe is one instanceof), and no
+   * JMM, masking, or stack discipline moves (INV-STACK-001..005,
+   * INV-RTS-001..003): only which object lands in r[0] changes.
+   */
   /**
    * Shared direct/compiled handler install: the restore goes atop the freed
    * slots (the install cannot fail — both geometries freed at least 1W+1R),
@@ -2082,6 +2118,14 @@ public final class CatchFrame extends Code {
    */
   private static void installHandler(
       Fiber f, Info handler, Object argument, boolean allowUserFfi) {
+    // See Note [RTS exception placeholders resolve independently of the
+    // FFI gate]: every install offers the linked CAF when one is present.
+    // Idempotent for already-resolved arguments (never Con.C0): one
+    // instanceof when the registry has nothing to offer.
+    Object resolved = Compiled.resolveRtsExceptionCaf(argument);
+    if (resolved != null) {
+      argument = resolved;
+    }
     int raiseMask = f.mask;
     // WT-7-5: mask condition first so the common unmasked catch# never pays
     // even the cached read; the snapshot still honors dynamic
@@ -2130,6 +2174,16 @@ public final class CatchFrame extends Code {
   private static int installLazyNarrow(
       Fiber f, Info handlerEntry, Object c0, Object c1, int freeCount, Object argument,
       boolean allowUserFfi) {
+    // See Note [RTS exception placeholders resolve independently of the
+    // FFI gate]: the direct register image must carry the linked CAF,
+    // exactly like installHandler does for the trampoline legs. Live
+    // callers pre-resolve, so this is normally one instanceof
+    // (idempotent: a linked CAF is never Con.C0); it keeps this leg
+    // correct for every future caller on its own.
+    Object resolvedNarrow = Compiled.resolveRtsExceptionCaf(argument);
+    if (resolvedNarrow != null) {
+      argument = resolvedNarrow;
+    }
     if (handlerEntry == null
         || handlerEntry.kind != Abi.FUNCTION
         || freeCount < 0
@@ -2237,6 +2291,16 @@ public final class CatchFrame extends Code {
       Fiber f, Info handlerEntry, Object c0, Object c1, Object c2, Object c3,
       long w0, long w1, int refCount, int wordCount, int laneMask,
       Object argument, boolean allowUserFfi) {
+    // See Note [RTS exception placeholders resolve independently of the
+    // FFI gate]: the direct register image must carry the linked CAF,
+    // exactly like installHandler does for the trampoline legs. Live
+    // callers pre-resolve, so this is normally one instanceof
+    // (idempotent: a linked CAF is never Con.C0); it keeps this leg
+    // correct for every future caller on its own.
+    Object resolvedWide = Compiled.resolveRtsExceptionCaf(argument);
+    if (resolvedWide != null) {
+      argument = resolvedWide;
+    }
     if (handlerEntry == null
         || handlerEntry.kind != Abi.FUNCTION
         || !checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
@@ -2351,6 +2415,17 @@ public final class CatchFrame extends Code {
       return payload;
     }
     return raised;
+  }
+
+  /**
+   * Package-visible projection of {@link Compiled#resolveRtsExceptionCaf}
+   * for non-{@code catch#} delivery legs (see {@link StmCatchOps}): the
+   * linked CAF for an RTS-owned placeholder, or {@code null} when the
+   * argument is not a placeholder or the image lacks the CAF. Never
+   * throws; a miss delivers the raw argument exactly as before.
+   */
+  static Object resolveRtsExceptionCaf(Object arg) {
+    return Compiled.resolveRtsExceptionCaf(arg);
   }
 
   @Override

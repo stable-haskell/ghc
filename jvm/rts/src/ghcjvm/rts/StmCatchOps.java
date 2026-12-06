@@ -297,6 +297,16 @@ public final class StmCatchOps {
    */
   public static int enterHandler(Fiber f, Object handler, HsException raised) {
     Object ex = CatchFrame.handlerArgument(raised);
+    // See Note [RTS exception placeholders resolve independently of the
+    // FFI gate] in CatchFrame: catchSTM# handlers are compiled against
+    // the real exception shape too, so a placeholder (blackhole
+    // <<loop>>, blockedIndefinitelyOnSTM from the empty-read-set abort)
+    // resolves to the linked CAF here as well. Idempotent, and a miss
+    // delivers the raw argument exactly as before.
+    Object resolved = CatchFrame.resolveRtsExceptionCaf(ex);
+    if (resolved != null) {
+      ex = resolved;
+    }
     // D-128: a catchSTM handler that caught a stack overflow continues on
     // the next schedule: clear the fault like CatchFrame.installHandler.
     f.clearStackOverflowFault();
