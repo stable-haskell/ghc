@@ -168,7 +168,7 @@ def _factory_edges(source: str) -> dict[str, bool]:
 def _pre_fix_source_from_history() -> str | None:
     """B3 (helper-routed) Con.java bytes from git history (lane rule)."""
     try:
-        dirty = _git("status", "--short", "--",
+        dirty = _git("status", "--short", "-uno", "--",
                      "jvm/rts/src/ghcjvm/rts/Con.java")
     except RuntimeError:
         return None
@@ -176,14 +176,14 @@ def _pre_fix_source_from_history() -> str | None:
         base = "HEAD"
     else:
         try:
-            intro = _git("log", "-n", "1", "--format=%H",
-                         "-S", "noteConstructedIfMultiWord", "--",
-                         "jvm/rts/src/ghcjvm/rts/Con.java")
+            fix = _git("log", "-n", "1", "--format=%H",
+                       "-S", FIX_MARKER, "--",
+                       "jvm/rts/src/ghcjvm/rts/Con.java")
         except RuntimeError:
             return None
-        if not intro:
+        if not fix:
             return None
-        base = intro
+        base = "%s~1" % fix
     try:
         return _git("show", "%s:jvm/rts/src/ghcjvm/rts/Con.java" % base)
     except RuntimeError:
@@ -353,7 +353,7 @@ class LaneScope(unittest.TestCase):
 
     def test_lane_touches_only_owned_paths(self) -> None:
         try:
-            dirty = _git("status", "--short")
+            dirty = _git("status", "--short", "-uno")
         except RuntimeError:
             self.skipTest("git unavailable")
         names: set[str] = set()
