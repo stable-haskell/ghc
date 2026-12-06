@@ -4,7 +4,7 @@
       "detail": "reachable, queue idle",
       "disk_avail_gb": 96.0,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.6,
+      "disk_used_gb": 329.7,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -34,15 +34,15 @@
       "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
-      "disk_avail_gb": 58.6,
+      "detail": "| head -n 1)\\012export COREUTILS=$(ls -d /nix/store/*coreutils*/bin | head -n 1)\\012export PINNED_GHC_BIN=/nix/store/yvg",
+      "disk_avail_gb": 58.5,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 145.1,
+      "disk_used_gb": 145.3,
       "disk_used_pct": 72,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     }
   ],
   "probed": true
