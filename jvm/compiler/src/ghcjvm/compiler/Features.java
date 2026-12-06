@@ -17,6 +17,10 @@ import java.util.Set;
  *
  * <p>The v1 adapter bundle policy in {@code patches/ghc/jstg/features.py}
  * ({@code SUPPORTED_FEATURES}) is a different format; it is not this set.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * the FE-3 static-init refusals below are built with {@code .concat(...)}
+ * (never {@code +}): zero {@code invokedynamic} string-concat.
  */
 public final class Features {
   private Features() {}
@@ -57,15 +61,16 @@ public final class Features {
     UNSUPPORTED_CONSTRUCT = Map.copyOf(m);
     for (String f : KNOWN) {
       if (!SUPPORTED.contains(f) && !UNSUPPORTED_CONSTRUCT.containsKey(f)) {
-        throw new ExceptionInInitializerError("FE-3: UNSUPPORTED_CONSTRUCT missing " + f);
+        throw new ExceptionInInitializerError("FE-3: UNSUPPORTED_CONSTRUCT missing ".concat(f));
       }
     }
     for (String f : SUPPORTED) {
       if (!KNOWN.contains(f)) {
-        throw new ExceptionInInitializerError("FE-3: SUPPORTED not subset of KNOWN: " + f);
+        throw new ExceptionInInitializerError("FE-3: SUPPORTED not subset of KNOWN: ".concat(f));
       }
       if (UNSUPPORTED_CONSTRUCT.containsKey(f)) {
-        throw new ExceptionInInitializerError("FE-3: SUPPORTED feature still in UNSUPPORTED_CONSTRUCT: " + f);
+        throw new ExceptionInInitializerError(
+            "FE-3: SUPPORTED feature still in UNSUPPORTED_CONSTRUCT: ".concat(f));
       }
     }
   }

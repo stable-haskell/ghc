@@ -9,6 +9,11 @@ package ghcjvm.compiler;
  * known (Brief C attribution). The sharding envelope below is normative in
  * {@code docs/operations/RESOURCE-BUDGETS.md} (Goal 0024, operator D6);
  * this class freezes the numbers the emitter enforces.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * every failure construction below is outlined off the hot check and
+ * built with {@code .concat(...)} (never {@code +}), so the hot
+ * require-paths carry zero {@code invokedynamic} string-concat.
  */
 public final class ClassLimits {
   private ClassLimits() {}
@@ -151,7 +156,8 @@ public final class ClassLimits {
   private static Codegen.Failure methodCodeFailure(String ownerPretty, int codeBytes) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
     return new Codegen.Failure(
-        who + ": method code length " + codeBytes + " exceeds METHOD_CODE_MAX=" + METHOD_CODE_MAX);
+        who.concat(": method code length ").concat(String.valueOf(codeBytes))
+            .concat(" exceeds METHOD_CODE_MAX=").concat(String.valueOf(METHOD_CODE_MAX)));
   }
 
   /**
@@ -170,7 +176,8 @@ public final class ClassLimits {
   private static Codegen.Failure poolFailure(String ownerPretty, int poolEntries) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
     return new Codegen.Failure(
-        who + ": constant pool size " + poolEntries + " exceeds POOL_MAX=" + POOL_MAX);
+        who.concat(": constant pool size ").concat(String.valueOf(poolEntries))
+            .concat(" exceeds POOL_MAX=").concat(String.valueOf(POOL_MAX)));
   }
 
   /**
@@ -188,7 +195,8 @@ public final class ClassLimits {
   private static Codegen.Failure methodCountFailure(String ownerPretty, int methodCount) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
     return new Codegen.Failure(
-        who + ": method count " + methodCount + " exceeds METHODS_COUNT_MAX=" + METHODS_COUNT_MAX);
+        who.concat(": method count ").concat(String.valueOf(methodCount))
+            .concat(" exceeds METHODS_COUNT_MAX=").concat(String.valueOf(METHODS_COUNT_MAX)));
   }
 
   /**
@@ -210,9 +218,10 @@ public final class ClassLimits {
   private static Codegen.Failure shardEstimateFailure(
       String ownerPretty, String what, int entries, int bytesPerEntry, long estimate) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
-    return new Codegen.Failure(who + ": " + what + " worst-case estimate " + estimate
-        + " bytes (" + entries + " entries at " + bytesPerEntry + " B/entry) exceeds METHOD_CODE_MAX="
-        + METHOD_CODE_MAX);
+    return new Codegen.Failure(who.concat(": ").concat(what).concat(" worst-case estimate ")
+        .concat(String.valueOf(estimate)).concat(" bytes (").concat(String.valueOf(entries))
+        .concat(" entries at ").concat(String.valueOf(bytesPerEntry))
+        .concat(" B/entry) exceeds METHOD_CODE_MAX=").concat(String.valueOf(METHOD_CODE_MAX)));
   }
 
   /**
@@ -231,8 +240,9 @@ public final class ClassLimits {
   /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
   private static Codegen.Failure shardCodeFailure(String ownerPretty, String methodName, int codeBytes) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
-    return new Codegen.Failure(who + ": shard method " + methodName + " code length " + codeBytes
-        + " exceeds SHARD_CODE_MAX=" + SHARD_CODE_MAX);
+    return new Codegen.Failure(who.concat(": shard method ").concat(methodName)
+        .concat(" code length ").concat(String.valueOf(codeBytes))
+        .concat(" exceeds SHARD_CODE_MAX=").concat(String.valueOf(SHARD_CODE_MAX)));
   }
 
   /**
@@ -252,10 +262,13 @@ public final class ClassLimits {
   private static Codegen.Failure stage1FootprintFailure(String ownerPretty, int poolEntries, int methodCount) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
     if (poolEntries > POOL_SAFE) {
-      return new Codegen.Failure(who + ": constant pool size " + poolEntries + " exceeds POOL_SAFE=" + POOL_SAFE
-          + " (Stage 2: shard classes under ADR 0012 section 1)");
+      return new Codegen.Failure(who.concat(": constant pool size ")
+          .concat(String.valueOf(poolEntries)).concat(" exceeds POOL_SAFE=")
+          .concat(String.valueOf(POOL_SAFE))
+          .concat(" (Stage 2: shard classes under ADR 0012 section 1)"));
     }
-    return new Codegen.Failure(who + ": method count " + methodCount + " exceeds METHODS_SAFE=" + METHODS_SAFE
-        + " (Stage 2: shard classes under ADR 0012 section 1)");
+    return new Codegen.Failure(who.concat(": method count ").concat(String.valueOf(methodCount))
+        .concat(" exceeds METHODS_SAFE=").concat(String.valueOf(METHODS_SAFE))
+        .concat(" (Stage 2: shard classes under ADR 0012 section 1)"));
   }
 }

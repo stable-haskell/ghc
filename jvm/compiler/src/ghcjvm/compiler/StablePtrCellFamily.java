@@ -81,6 +81,11 @@ import java.util.Set;
  *   StablePtrCells.writeStablePtrOffAddr/writeWord8OffAddrAsStablePtr
  *   (LAddr;J;Object;)V}.</li>
  * </ul>
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared lowering per shape ({@code emitBaRead}
+ * / {@code emitBaWrite} / {@code emitOffRead} / {@code emitOffWrite}),
+ * cold builders via {@code .concat(...)}.
  */
 public final class StablePtrCellFamily implements PrimopFamilySpi {
   @Override

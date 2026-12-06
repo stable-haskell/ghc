@@ -17,6 +17,25 @@ import java.util.Set;
  * immutable-array views (clone / thaw / unsafeThaw). Emitters moved from
  * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/array.json}.
+ *
+ * <p>Note [B3 Compiler Tail Fams Perf]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Batch 138 tail-family throughput slice (Array, Bulk, Concurrency,
+ * StableName, StablePtrCell, StablePtr, Tag, Ar6Gate, ClassLimits,
+ * Features; every other {@code *Family} and {@code Codegen} untouched):
+ * hot emission paths carry only slot loads plus the call. Class-load
+ * {@code static final} {@code ClassDesc}/{@code MethodTypeDesc} constants
+ * (duplicate shapes share one instance: the freeze/clone {@code
+ * (HsArray,int,int)->HsArray} slice below, the StablePtr make/deRef
+ * {@code (Object)->Object} shape), duplicated emitter bodies live in
+ * exactly one shared lambda per shape (see the aliasing comments at each
+ * {@code out.put}), and every refusal's string formatting plus exception
+ * construction sits in an outlined cold builder using {@code
+ * .concat(...)} (never {@code +}: zero {@code invokedynamic}
+ * string-concat in hot paths and checked helpers). 100% general-purpose
+ * (keyed only on lane shapes and slot identity; zero workload, symbol,
+ * module, or constant recognition; zero new flags, INV-QUAL-006).
+ * Byte-identical emission and refusal contracts throughout.
  */
 public final class ArrayFamily implements PrimopFamilySpi {
   @Override
@@ -47,8 +66,10 @@ public final class ArrayFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_HS_ARRAY);
   private static final MethodTypeDesc MT_FREEZE_SLICE =
       MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
-  private static final MethodTypeDesc MT_CLONE_SLICE =
-      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
+  // B3 shape table (see Note [B3 Compiler Tail Fams Perf]): the clone
+  // slice carries the exact frozen (HsArray,int,int)->HsArray shape, so
+  // it shares the one freeze-slice instance (byte-identical emission).
+  private static final MethodTypeDesc MT_CLONE_SLICE = MT_FREEZE_SLICE;
   private static final MethodTypeDesc MT_COPY_TO =
       MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
   private static final MethodTypeDesc MT_ARRAY_CAX =

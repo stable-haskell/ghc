@@ -38,6 +38,10 @@ import java.util.Set;
  * <p>Family shape anticipates six future bulk rows (copy/fill siblings
  * under the owed F-N1-broad/F-O1/F-O2 contract); no future row is named,
  * claimed, or emitted here.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared lowering per row shape, cold builders
+ * via {@code .concat(...)}.
  */
 public final class BulkFamily implements PrimopFamilySpi {
   @Override

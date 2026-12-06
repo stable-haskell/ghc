@@ -27,6 +27,10 @@ import java.util.Set;
  * emitters (moved from {@code Primops.registerDataToTagFamily}).
  * {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/tag.json}.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared emitter per shape, cold builders via
+ * {@code .concat(...)}.
  */
 public final class TagFamily implements PrimopFamilySpi {
   @Override
@@ -103,12 +107,12 @@ public final class TagFamily implements PrimopFamilySpi {
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */
   private static Codegen.Failure failDataToTagArity(String name) {
-    return new Codegen.Failure(name + " expects a single lifted argument");
+    return new Codegen.Failure(name.concat(" expects a single lifted argument"));
   }
 
   /** B3 cold arm: lane refusal construction lives off the hot path. */
   private static Codegen.Failure failDataToTagLane(String name) {
-    return new Codegen.Failure(name + " expects a reference-lane argument local");
+    return new Codegen.Failure(name.concat(" expects a reference-lane argument local"));
   }
 
   /**

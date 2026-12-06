@@ -9,7 +9,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Emitters for makeStablePtr#, deRefStablePtr#, and eqStablePtr#. */
+/**
+ * Emitters for makeStablePtr#, deRefStablePtr#, and eqStablePtr#.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared emitter per shape, cold builders via
+ * {@code .concat(...)}.
+ */
 public final class StablePtrFamily implements PrimopFamilySpi {
   @Override
   public String id() {
@@ -31,7 +37,10 @@ public final class StablePtrFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_STABLE_PTR_OPS = ClassDesc.of("ghcjvm.rts.StablePtrOps");
   private static final MethodTypeDesc MT_MAKE = MethodTypeDesc.of(CD_Object, CD_Object);
-  private static final MethodTypeDesc MT_DEREF = MethodTypeDesc.of(CD_Object, CD_Object);
+  // B3 shape table (see Note [B3 Compiler Tail Fams Perf]): deRef carries
+  // the exact frozen (Object)->Object shape, so it shares the one make
+  // instance (byte-identical emission).
+  private static final MethodTypeDesc MT_DEREF = MT_MAKE;
   private static final MethodTypeDesc MT_EQUAL = MethodTypeDesc.of(CD_long, CD_Object, CD_Object);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();

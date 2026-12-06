@@ -16,6 +16,10 @@ import java.util.Set;
  * projects the unique live-entry id. Neither parks nor needs Codegen-owned
  * dispatch; both fit the ordinary Spec-lane ABI. {@code Primops} keeps the
  * {@code Spec} shapes. Claims: {@code primops/families/stablename.json}.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared emitter per shape, cold builders via
+ * {@code .concat(...)}.
  */
 public final class StableNameFamily implements PrimopFamilySpi {
   @Override

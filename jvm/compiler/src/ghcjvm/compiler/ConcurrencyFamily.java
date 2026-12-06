@@ -23,6 +23,10 @@ import java.util.Set;
  * the Spec emitter refuses (MF17-4). {@code yield#} never parks (no
  * BLOCK arm): it returns {@link Abi#YIELD}, which the existing
  * scheduler arm re-readies, so the claim sets {@code parks:false}.
+ *
+ * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
+ * hoisted descriptors, one shared lowering per shape, cold builders
+ * via {@code .concat(...)}.
  */
 public final class ConcurrencyFamily implements PrimopFamilySpi {
   @Override
@@ -95,6 +99,9 @@ public final class ConcurrencyFamily implements PrimopFamilySpi {
    * <p>B3 outlined refusal: both arity and lane refusals in the handler
    * below share this one cold throw site with a single message.
    */
+  // B3 outlined refusal (see Note [B3 Compiler Tail Fams Perf] on
+  // ArrayFamily): message construction lives off the hot path; the
+  // literal needs no concatenation at all.
   private static Codegen.Failure failYield() {
     return new Codegen.Failure("yield# expects a State# argument");
   }
