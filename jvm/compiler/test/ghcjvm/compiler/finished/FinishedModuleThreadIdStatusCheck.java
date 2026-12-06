@@ -75,6 +75,20 @@ public final class FinishedModuleThreadIdStatusCheck {
   private static final String STATUS_CALL =
       "{\"descriptor\":\"(Lghcjvm/rts/ThreadId;)[I\",\"name\":\"status\","
           + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.ThreadOps\"}";
+  /**
+   * Note [ThreadIdStatus resumed max_locals]
+   *
+   * <p>The resumed window stores its three {@code i2l} lanes with
+   * {@code lstore 9}, {@code lstore 11} and {@code lstore 13}. JVMS
+   * 2.6.1 gives a long two local slots, so {@code lstore 13} occupies
+   * slots 13 and 14 and requires {@code max_locals >= 15}. A document
+   * declaring {@code "14"} is refused by the wide-slot bound in
+   * {@code FinishedModuleReplay} (which stays strict); the fixtures
+   * therefore declare {@code "15"}, and the refusal legs then reach
+   * their intended cast/feed/index refusal rather than failing early
+   * on the slot bound.
+   */
+  private static final String RESUMED_LOCALS = "15";
   private static final String IRETURN = "{\"op\":\"ireturn\"}";
 
   private static final String BASE = "{\"binding\":%%BINDING%%,"
@@ -303,7 +317,7 @@ public final class FinishedModuleThreadIdStatusCheck {
     // Object-bank load, the [I cast, and the indexed iaload lanes. The
     // direct status-on-stack positive above never exercises this
     // erasure: only this window proves the cast is present.
-    String resumedDoc = doc(resumed(), "14");
+    String resumedDoc = doc(resumed(), RESUMED_LOCALS);
     FinishedModuleReplay.FinishedMethod resumedMethod =
         FinishedModuleReplay.decode(resumedDoc);
     List<FinishedModuleReplay.Op> resumedOps = resumedMethod.code();
@@ -315,21 +329,25 @@ public final class FinishedModuleThreadIdStatusCheck {
             && resumedOps.get(12).equals(new FinishedModuleReplay.ArrayOp("iaload"))
             && resumedOps.get(16).equals(new FinishedModuleReplay.ArrayOp("iaload")));
     expectVerifyAccepted("bank-fed int-array restore verifies", resumedDoc);
+    expectVerifyRefused("resumed lstore 13 with max_locals 14 refuses",
+        doc(resumed(), "14"));
+    check("resumed with max_locals 15 replays",
+        !instructionNames(replayElements(resumedDoc)).isEmpty());
     expectVerifyRefused("forged long-array cast refuses",
         doc(resumed().replace(CAST_INT_ARRAY,
-            "{\"class\":\"[J\",\"op\":\"checkcast\"}"), "14"));
+            "{\"class\":\"[J\",\"op\":\"checkcast\"}"), RESUMED_LOCALS));
     expectVerifyRefused("int-array cast without the bank feed refuses",
         doc("{\"op\":\"aload\",\"slot\":3}," + CAST_INT_ARRAY + ","
             + resumed().substring(resumed().indexOf(CAST_INT_ARRAY)
                 + CAST_INT_ARRAY.length() + 1),
-            "14"));
+            RESUMED_LOCALS));
     expectVerifyRefused("int-array cast without an indexed iaload use refuses",
         doc(BANK_LOAD + "," + CAST_INT_ARRAY + ","
-            + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0}," + IRETURN, "14"));
+            + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0}," + IRETURN, RESUMED_LOCALS));
     expectVerifyRefused("int-array cast from an out-of-capacity bank index refuses",
         doc(resumed().replace("{\"op\":\"ldc_int\",\"value\":0}",
             "{\"op\":\"ldc_int\",\"value\":64}"),
-            "14"));
+            RESUMED_LOCALS));
 
     // Resumed replay legs: the real bytes order the int-array
     // CHECKCAST before the three IALOAD lanes (the first lane's DUP
