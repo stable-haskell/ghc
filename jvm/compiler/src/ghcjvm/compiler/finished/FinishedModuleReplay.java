@@ -2903,8 +2903,14 @@ public final class FinishedModuleReplay {
     List<Integer> stored = pops.stream().filter(i -> i + 1 < code.size()
         && code.get(i + 1) instanceof StoreOp s && s.op().equals("astore")).toList();
     if (stored.isEmpty()) return; // the established discard-only popR lane
-    if (stored.size() != 1 || pops.size() != 2 || infos.size() != 1) {
-      throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
+    if (!(stored.size() == 1 && pops.size() == 2 && infos.size() == 1
+        && infos.get(0).savedR() == 1)) {
+      // See Note [Multi-save nested case resumes] below: anything but the
+      // exact single-save shape runs the multi-save gate, which admits
+      // only the exact producer idiom and refuses everything else.
+      checkMultiSavedRefPops(ctx, maxLocals, infos, code, pops, stored,
+          ordinaryReserves, stableReserves);
+      return;
     }
     MethodInfo info = infos.get(0);
     boolean voidIncoming = info.incomingR() == 0 && info.incomingW() == 0;
@@ -2949,6 +2955,106 @@ public final class FinishedModuleReplay {
     if ((!immediate && !observed && !pushedBack && !nestedForce && !sharedEmptyForce)
         || local < 2 || local >= maxLocals) {
       throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
+    }
+    if (!ordinaryReserves.isEmpty() || !stableReserves.isEmpty()) {
+      if (!ordinaryReserves.isEmpty() || stableReserves.size() != 1
+          || stableReserves.get(0) >= infoPop - 1) {
+        throw new FinishedRefused(
+            "saved REF pop requires one stable current-segment reserve at " + ctx);
+      }
+      int reserve = stableReserves.get(0);
+      if (reserve + 5 >= code.size()
+          || !(code.get(reserve + 1) instanceof IfNeOp branch)
+          || !(code.get(reserve + 2) instanceof LoadOp receiver
+              && receiver.op().equals("aload") && receiver.slot() == 1)
+          || !(code.get(reserve + 3) instanceof InvokeOp failed
+              && isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
+                  failed.owner(), failed.name(), failed.descriptor()))
+          || !(code.get(reserve + 4) instanceof IReturnOp)
+          || !(code.get(reserve + 5) instanceof LabelOp label)
+          || !label.name().equals(branch.target())) {
+        throw new FinishedRefused("saved REF stable reserve lacks its immediate failure return at " + ctx);
+      }
+    }
+  }
+
+  /**
+   * Note [Multi-save nested case resumes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A nested strict/join/worker ({@code $wgo}-style) case resume may keep
+   * several saved references live across an inner case, so this gate
+   * admits the exact multi-save producer idiom alongside the single-save
+   * lane above: one info pop, then exactly one pop/store/republish
+   * triple per saved slot, densely packed in order, each payload stored
+   * to a distinct bounded local and immediately re-rooted to
+   * {@code Fiber.r[0]}. Saved and incoming reference counts stay within
+   * the {@code 0..63} resume-lane bounds with exact formal/incoming
+   * agreement and no word banks. This mirrors the Haskell producer
+   * contract (see Note [Nested data dispatch with multi-save resumes]
+   * in {@code ModuleRefCaseLower} and the {@code 0..63} resume-lane
+   * bounds in {@code ModuleRequest}): the single-save cap was a
+   * validation convenience, never a soundness bound. The group-level
+   * geometry gate owns the same bounds (see Note [Multi-save nested
+   * case resumes] in {@code ModuleCodeWriter}); this gate additionally
+   * pins exact saved-vs-emitted-pop agreement. Anything else (a payload
+   * gap, a shared or out-of-range local, a missing republish, any word
+   * bank, any count mismatch, any reserve outside the single stable
+   * window) still refuses deterministically.
+   */
+  private static void checkMultiSavedRefPops(
+      String ctx, int maxLocals, List<MethodInfo> infos, List<Op> code,
+      List<Integer> pops, List<Integer> stored,
+      List<Integer> ordinaryReserves, List<Integer> stableReserves) {
+    if (infos.size() != 1) {
+      throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
+    }
+    MethodInfo info = infos.get(0);
+    if (info.kind() != InfoKind.RETURN_POINT || info.savedW() != 0) {
+      throw new FinishedRefused("saved REF pop is not a multi-save REF resume info at " + ctx);
+    }
+    int saved = info.savedR();
+    if (saved < 1 || saved > 63 || stored.size() != saved
+        || pops.size() != stored.size() + 1) {
+      throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
+    }
+    if (info.incomingR() < 0 || info.incomingR() > 63
+        || info.formalArity() != info.incomingR()) {
+      throw new FinishedRefused(
+          "saved REF resume formal disagrees with its incoming count at " + ctx);
+    }
+    int infoPop = pops.get(0);
+    if (infoPop <= 0 || infoPop + 1 >= code.size()
+        || !(code.get(infoPop - 1) instanceof LoadOp load && load.op().equals("aload")
+            && load.slot() == 1)
+        || !(code.get(infoPop + 1) instanceof PopOp)) {
+      throw new FinishedRefused("saved REF resume does not begin with its Info pop at " + ctx);
+    }
+    Set<Integer> locals = new LinkedHashSet<>();
+    for (int k = 0; k < stored.size(); k++) {
+      int payloadPop = stored.get(k);
+      if (payloadPop != infoPop + 3 + 8 * k) {
+        throw new FinishedRefused("saved REF multi-save payload is not densely packed at " + ctx);
+      }
+      int local = ((StoreOp) code.get(payloadPop + 1)).slot();
+      if (local < 2 || local >= maxLocals || !locals.add(local)) {
+        throw new FinishedRefused(
+            "saved REF multi-save payload lacks its distinct bounded local at " + ctx);
+      }
+      if (payloadPop + 6 >= code.size()
+          || !(code.get(payloadPop - 1) instanceof LoadOp recv
+              && recv.op().equals("aload") && recv.slot() == 1)
+          || !(code.get(payloadPop + 2) instanceof LoadOp fiber
+              && fiber.op().equals("aload") && fiber.slot() == 1)
+          || !(code.get(payloadPop + 3) instanceof FieldOp bank
+              && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          || !(code.get(payloadPop + 4) instanceof LdcIntOp zero && zero.value() == 0)
+          || !(code.get(payloadPop + 5) instanceof LoadOp root
+              && root.op().equals("aload") && root.slot() == local)
+          || !(code.get(payloadPop + 6) instanceof ArrayOp store
+              && store.op().equals("aastore"))) {
+        throw new FinishedRefused(
+            "saved REF multi-save payload lacks its bounded republish window at " + ctx);
+      }
     }
     if (!ordinaryReserves.isEmpty() || !stableReserves.isEmpty()) {
       if (!ordinaryReserves.isEmpty() || stableReserves.size() != 1

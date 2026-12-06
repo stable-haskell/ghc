@@ -2846,13 +2846,31 @@ public final class ModuleCodeWriter {
     return references;
   }
 
+  /**
+   * Note [Multi-save nested case resumes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A nested strict/join/worker ({@code $wgo}-style) case resume may keep
+   * any number of saved references live across an inner case, and an arm
+   * that only threads saved state may deliver no fresh value at all, so
+   * this lane admits incoming/saved reference counts {@code 0..63} with
+   * exact formal/incoming agreement and no word banks or full-width
+   * capture. This mirrors the Haskell producer contract (see Note
+   * [Nested data dispatch with multi-save resumes] in
+   * {@code ModuleRefCaseLower} and the {@code 0..63} resume-lane bounds
+   * in {@code ModuleRequest}): the single-save cap was a validation
+   * convenience, never a soundness bound. Saved-vs-emitted-code
+   * agreement stays owned by the per-method saved-pop gate (see Note
+   * [Multi-save nested case resumes] in {@code FinishedModuleReplay}),
+   * and duplicate, out-of-order, word-bank, formal-mismatch, or
+   * out-of-range resume placements still refuse deterministically at
+   * this gate or the group gate above.
+   */
   private static void checkRefCaseResumeGeometry(
       FinishedModuleReplay.MethodInfo info, String ctx) {
     if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT
-        || info.incomingW() != 0 || info.incomingR() < 0 || info.incomingR() > 1
+        || info.incomingW() != 0 || info.incomingR() < 0 || info.incomingR() > 63
         || info.formalArity() != info.incomingR() || info.savedW() != 0
-        || info.savedR() < 0 || info.savedR() > 1
-        || (info.savedR() == 1 && info.incomingR() != 1)
+        || info.savedR() < 0 || info.savedR() > 63
         || info.captureWordsFullWidth()) {
       throw new FinishedModuleReplay.FinishedRefused("REF case resume geometry disagrees at " + ctx);
     }
