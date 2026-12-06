@@ -1508,10 +1508,14 @@ ppr_mono_ty (HsKindSig _ ty kind)
 ppr_mono_ty (HsListTy _ ty)       = brackets (ppr_mono_lty ty)
 ppr_mono_ty (HsIParamTy _ n ty)   = (ppr n <+> dcolon <+> ppr_mono_lty ty)
 ppr_mono_ty (HsSpliceTy ext s)    =
+    -- MicroHs does not reduce 'XSpliceTy' in a 'ghcPass' branch, so
+    -- 'ext' stays 'XSpliceTy' ('GhcPass' p). On GhcRn that is
+    -- 'HsUntypedSpliceResult' ('LHsType' 'GhcRn').
     case ghcPass @p of
       GhcPs -> pprUntypedSplice True Nothing s
-      GhcRn | HsUntypedSpliceNested n <- ext -> pprUntypedSplice True (Just n) s
-      GhcRn | HsUntypedSpliceTop _ t  <- ext -> ppr t
+      GhcRn -> case (unsafeCoerce ext :: HsUntypedSpliceResult (LHsType GhcRn)) of
+        HsUntypedSpliceNested n -> pprUntypedSplice True (Just n) s
+        HsUntypedSpliceTop _ t  -> ppr t
       GhcTc -> pprUntypedSplice True Nothing s
 ppr_mono_ty (HsExplicitListTy _ prom tys)
   | isPromoted prom = quote $ brackets (maybeAddSpace tys $ interpp'SP tys)
@@ -1544,12 +1548,14 @@ ppr_mono_ty (HsParTy _ ty)
 ppr_mono_ty (HsDocTy _ ty doc)
   = pprWithDoc doc $ ppr_mono_lty ty
 
+-- MicroHs does not reduce 'XXType' when 'ghcPass' matches, so each
+-- branch still sees 'XXType' ('GhcPass' p).
 ppr_mono_ty (XHsType t) = case ghcPass @p of
-  GhcPs -> case t of
+  GhcPs -> case (unsafeCoerce t :: HsTypeGhcPsExt) of
     HsCoreTy ty     -> ppr ty
     HsBangTy _ b ty -> ppr b <> ppr_mono_lty ty
     HsRecTy _ flds  -> pprHsConDeclRecFields flds
-  GhcRn -> ppr t
+  GhcRn -> ppr (unsafeCoerce t :: HsCoreTy)
 
 --------------------------
 ppr_fun_ty :: (OutputableBndrId p)
@@ -1603,12 +1609,13 @@ hsTypeNeedsParens p = go_hs_ty
     go_hs_ty (HsOpTy{})               = p >= opPrec
     go_hs_ty (HsParTy{})              = False
     go_hs_ty (HsDocTy _ (L _ t) _)    = go_hs_ty t
+    -- Same 'XXType' reduction gap as 'ppr_mono_ty'.
     go_hs_ty (XHsType t)             = case ghcPass @p of
-      GhcPs -> case t of
+      GhcPs -> case (unsafeCoerce t :: HsTypeGhcPsExt) of
         HsCoreTy ty -> go_core_ty ty
         HsBangTy{}  -> p > topPrec
         HsRecTy{}   -> False
-      GhcRn -> go_core_ty t
+      GhcRn -> go_core_ty (unsafeCoerce t :: HsCoreTy)
 
     go_core_ty (TyVarTy{})    = False
     go_core_ty (AppTy{})      = p >= appPrec
