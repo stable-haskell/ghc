@@ -84,6 +84,18 @@ _SUPPORT_NEEDS_CACHE: dict[str, tuple[bool, bool]] = {}
 CAMPAIGN = "suite35"
 TARGETS = ("clr", "llvm-pb", "wasmgc")
 
+# Note [Tier5 loader parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Tier5 cells ride the exact Slot 8 cell contract
+# (``run_canonical_multibackend.load_cells``): a named variant reaches
+# the executable as ``--variant=<v>`` via ``parameters`` (``default``
+# cells pass nothing, preserving legacy argv), and ``bench.json``
+# ``c_sources`` companions ride the cell into the native ``ghc -O2``
+# command (``cmb.c_companion_sources``). The tier5 include plumbing
+# stays separate (``cell_harness_dir`` stages ``Tier5Util``/``Jstg``
+# beside the harness); only search paths change, never compiled bytes,
+# so INV-TEST-003/004 pairing is unaffected.
+#
 # The 10 tier5/layer1 programs completing the 39 (manifest 29 + 10).
 TIER5_LAYER1 = (
     "alex-happy-parsec-frontends",
@@ -103,7 +115,13 @@ TIER5_UTIL = "Tier5Util.hs"
 
 
 def load_tier5_layer1_cells(suite_root: Path) -> list[dict]:
-    """Load the tier5/layer1 canonical cells (source-driven)."""
+    """Load the tier5/layer1 canonical cells (source-driven).
+
+    See Note [Tier5 loader parity]: the cell contract mirrors
+    ``run_canonical_multibackend.load_cells`` (variant argv injection
+    plus ``c_sources`` companions) so tier5 denominators ride the same
+    native ``ghc -O2`` command shape as the Slot 8 tiers.
+    """
     cells: list[dict] = []
     layer1 = suite_root / "tier5" / "layer1"
     if not layer1.is_dir():
@@ -115,16 +133,34 @@ def load_tier5_layer1_cells(suite_root: Path) -> list[dict]:
         source = bench_json.parent / spec.get("source", "Main.hs")
         if not source.is_file():
             continue
+        # See Note [Tier5 loader parity]: companion list is data-driven
+        # (``bench.json`` ``c_sources``, default ``[]``); sibling
+        # ``*.c`` files are additionally auto-discovered by
+        # ``cmb.c_companion_sources`` on the native leg, exactly like
+        # the Slot 8 tiers.
+        raw_c = spec.get("c_sources", [])
+        c_sources = ([str(v) for v in raw_c]
+                     if isinstance(raw_c, list) else [])
         for variant in spec.get("variants", ["default"]):
             entry_map = spec.get("target_entries", {})
             if not isinstance(entry_map, dict):
                 entry_map = {}
+            # See Note [Tier5 loader parity]: a named variant reaches
+            # the executable as ``--variant=<v>`` (``default`` cells
+            # pass nothing, preserving legacy argv). Without this, a
+            # non-default tier5 cell (``parsec``, ``bellman-ford``,
+            # ``heap-merge``, ``inline-let``) silently runs the default
+            # code path and both variants measure the same denominator.
+            params = dict(spec.get("parameters", {}))
+            if variant != "default":
+                params.setdefault("variant", variant)
             cells.append({
                 "benchmark": bid,
                 "variant": variant,
                 "tier": "tier5",
                 "source": str(source),
-                "parameters": spec.get("parameters", {}),
+                "c_sources": list(c_sources),
+                "parameters": params,
                 "target_entries": {
                     str(k): str(v)
                     for k, v in entry_map.items()
