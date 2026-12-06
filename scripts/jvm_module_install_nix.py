@@ -38,7 +38,15 @@ BANNER = """
 
 def build_root() -> Path:
     """Absolute BUILD_ROOT (relative values resolve against the repo root)."""
-    sys.path.insert(0, str(ROOT / "scripts"))
+    # Note [B3 scripts path guard]: the scripts-dir entry is inserted
+    # once (mirroring ``jvm_module_build_fast``). The old unconditional
+    # ``insert(0, ...)`` prepended a duplicate on every call, growing
+    # ``sys.path`` without bound across repeated installs in one
+    # process and slowing every subsequent import scan; the resolved
+    # root is unchanged.
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in set(sys.path):
+        sys.path.insert(0, scripts_dir)
     import build_root_guard
 
     return build_root_guard.resolve_build_root(ROOT)

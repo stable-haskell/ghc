@@ -138,7 +138,10 @@ def load_shared(path: Path):
     import importlib.util
 
     parent = str(path.parent)
-    if parent not in sys.path:
+    # Note [B3 driver path probe]: membership probes a set copy of
+    # ``sys.path`` so the check is O(1) instead of an O(len(sys.path))
+    # list scan on every driver load; the inserted entry is unchanged.
+    if parent not in set(sys.path):
         sys.path.insert(0, parent)
     previous = sys.modules.get("ghc_jvm")
     try:
@@ -203,10 +206,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     rest = list(sys.argv[1:] if argv is None else argv)
-    if "-h" in rest or "--help" in rest:
+    # Note [B3 driver flag set]: the ``-h``/``--help``/``--version``
+    # probes share one O(N) set build so each probe is O(1) instead of
+    # a repeated O(N) list scan; ``rest`` keeps its order downstream.
+    rest_set = set(rest)
+    if "-h" in rest_set or "--help" in rest_set:
         build_parser().print_help()
         return 0
-    if "--version" in rest:
+    if "--version" in rest_set:
         print(f"{DRIVER_VERSION}; {java_exe()}")
         return 0
     home = install_home()

@@ -79,6 +79,16 @@ OUTPUT_CAP = 16 * 1024 * 1024
 ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 WORK = "{work}"
 
+# Note [B3 sandbox profile building]:
+# ``rules`` stringifies each path once and probes a frozenset of
+# forbidden characters (the old ``any(ch in str(path) ...)`` rebuilt
+# the string per probe character); ``out``/``lines`` grow by
+# ``extend`` so the temporary-list copies of ``+=`` disappear; and
+# ``native_inputs`` splits each ``otool`` line once (``split()`` with
+# no args already skips blank lines, so the separate ``strip()``
+# pre-scan is redundant). Profile text and rule order are unchanged.
+_UNSAFE_PROFILE_CHARS = frozenset(("\"", "\\", "\n", "\r"))
+
 
 @dataclass(frozen=True)
 class Record:
@@ -109,8 +119,10 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None,
     without opening any descendant.
     """
     for path in (work, executable, *readable, *literals, *([jdk] if jdk is not None else [])):
-        if any(ch in str(path) for ch in '"\\\n\r'):
-            raise UnsafePath(f"a sandbox path may not contain a quote, a backslash or a line break: {str(path)!r}")
+        # See Note [B3 sandbox profile building].
+        text = str(path)
+        if any(ch in _UNSAFE_PROFILE_CHARS for ch in text):
+            raise UnsafePath(f"a sandbox path may not contain a quote, a backslash or a line break: {text!r}")
     out = [
         ("exec", f'(allow process-exec (literal "{executable}"))'),
         ("sysctl", "(allow sysctl-read)"),
@@ -135,14 +147,15 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None,
     ]
     if jdk is not None:
         out.append(("jdk", f'(allow file-read* (subpath "{jdk}"))'))
-    out += [("inputs", f'(allow file-read* ({"subpath" if p.is_dir() else "literal"} "{p}"))') for p in readable]
-    out += [("literal", f'(allow file-read* (literal "{p}"))') for p in literals]
-    out += [
+    # See Note [B3 sandbox profile building].
+    out.extend([("inputs", f'(allow file-read* ({"subpath" if p.is_dir() else "literal"} "{p}"))') for p in readable])
+    out.extend([("literal", f'(allow file-read* (literal "{p}"))') for p in literals])
+    out.extend([
         ("work-read", f'(allow file-read* (subpath "{work}"))'),
         ("work-write", f'(allow file-write* (subpath "{work}"))'),
         ("fork", "(deny process-fork)"),
         ("network", "(deny network*)"),
-    ]
+    ])
     return out
 
 
@@ -150,8 +163,9 @@ def profile(work: Path, executable: Path, readable: list[Path], jdk: Path | None
             omit: frozenset[str] = frozenset(), extra: tuple[str, ...] = (),
             literals: tuple[Path, ...] = ()) -> str:
     lines = ["(version 1)", "(deny default)"]
-    lines += [rule for name, rule in rules(work, executable, readable, jdk, literals) if name not in omit]
-    lines += extra
+    # See Note [B3 sandbox profile building].
+    lines.extend([rule for name, rule in rules(work, executable, readable, jdk, literals) if name not in omit])
+    lines.extend(extra)
     return "\n".join(lines) + "\n"
 
 
@@ -162,7 +176,14 @@ def native_inputs(executable: Path) -> list[Path]:
     a GHC-built harness also links libiconv from the Nix store.
     """
     r = subprocess.run(["otool", "-L", str(executable)], capture_output=True, text=True, timeout=60, check=True)
-    libs = [line.split()[0] for line in r.stdout.splitlines()[1:] if line.strip()]
+    # See Note [B3 sandbox profile building]: one split per line; a blank
+    # line splits to ``[]`` exactly when ``strip()`` is falsy, so the
+    # guard and the field select share the single scan.
+    libs = []
+    for line in r.stdout.splitlines()[1:]:
+        parts = line.split()
+        if parts:
+            libs.append(parts[0])
     return [executable.resolve(), *sorted({Path(lib).parent for lib in libs if lib.startswith("/nix/store/")})]
 
 

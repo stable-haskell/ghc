@@ -26,6 +26,7 @@ import os
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -75,16 +76,27 @@ def real_compiler() -> str:
     return os.environ.get("GHC_JVM_REAL_COMPILER", DEFAULT_COMPILER)
 
 
+# Note [B3 client response buffering]:
+# The daemon response accumulates in a chunk list joined once. Repeated
+# ``buf += chunk`` on immutable ``bytes`` copies the whole prefix per
+# chunk (O(N^2) on large stdout/stderr payloads). The delimiter is the
+# single byte ``b"\n"``, which can never straddle two chunks, so testing
+# each chunk preserves the exact loop-exit behavior while the running
+# total preserves the exact size-limit check.
 def _read_response(conn: socket.socket) -> dict:
-    buf = b""
-    while b"\n" not in buf:
+    parts: list[bytes] = []
+    total = 0
+    while True:
         chunk = conn.recv(65536)
         if not chunk:
             break
-        buf += chunk
-        if len(buf) > 256 * 1024 * 1024:
+        parts.append(chunk)
+        total += len(chunk)
+        if total > 256 * 1024 * 1024:
             raise ValueError("response exceeds size limit")
-    line, _, _ = buf.partition(b"\n")
+        if b"\n" in chunk:
+            break
+    line, _, _ = b"".join(parts).partition(b"\n")
     if not line.strip():
         raise ValueError("empty daemon response")
     return json.loads(line.decode("utf-8"))
@@ -108,8 +120,6 @@ def _verify_daemon_socket(conn: socket.socket, socket_path: str) -> bool:
         return False
     try:
         if hasattr(socket, "SO_PEERCRED"):
-            import struct
-
             raw = conn.getsockopt(
                 socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
             )
@@ -118,8 +128,6 @@ def _verify_daemon_socket(conn: socket.socket, socket_path: str) -> bool:
                 return False
         else:
             # Best-effort macOS LOCAL_PEERCRED (level 0, type 0x001) check.
-            import struct
-
             try:
                 raw = conn.getsockopt(0, 0x001, 128)
             except OSError:
@@ -407,11 +415,16 @@ def main(argv: list[str] | None = None) -> int:
         or os.environ.get("GHC_JVM_DAEMON_SOCKET")
         or default_socket_path(real_compiler())
     )
-    if "--daemon-status" in args:
+    # Note [B3 client flag set]: the four management-flag probes share one
+    # O(N) set build so each probe is O(1) instead of a repeated O(N)
+    # list scan; ``args`` keeps its order and the ``--no-daemon``
+    # filtering is unchanged.
+    arg_set = set(args)
+    if "--daemon-status" in arg_set:
         return _ghcd_control("--status", socket_path)
-    if "--daemon-stop" in args:
+    if "--daemon-stop" in arg_set:
         return _ghcd_control("--shutdown", socket_path)
-    if "--no-daemon" in args:
+    if "--no-daemon" in arg_set:
         args = [a for a in args if a != "--no-daemon"]
         return run_bypass(args)
     if bypass_requested():
@@ -422,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if "-" in args:
+    # See Note [B3 client flag set].
+    if "-" in arg_set:
         stdin_b64 = base64.b64encode(sys.stdin.buffer.read()).decode("ascii")
     else:
         # Never block on TTY stdin when no '-' argument requests it.

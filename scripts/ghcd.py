@@ -38,6 +38,7 @@ import select
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -64,6 +65,13 @@ QUERY_FLAGS = (
     "--supported-languages",
     "--print-libdir",
 )
+
+# Note [B3 query-flag set]:
+# ``QUERY_FLAGS`` stays a tuple (public contract: stable order for help
+# text and any external introspection), while ``is_metadata_query``
+# probes the frozenset copy so the per-request probe is O(1) instead of
+# an O(len(QUERY_FLAGS)) tuple scan on every compile request.
+_QUERY_FLAGS_SET = frozenset(QUERY_FLAGS)
 
 _ATTACHED_JOBS_RE = re.compile(r"^-j(\d+)$")
 
@@ -142,6 +150,14 @@ def default_compiler() -> str:
     return os.environ.get("GHC_JVM_REAL_COMPILER", DEFAULT_COMPILER)
 
 
+# Note [B3 scheduler argv scan]:
+# ``normalize_argv_for_scheduler`` is one left-to-right pass over
+# ``argv`` (no rescan, no quadratic ``argv[:i]``/``argv[i + 1:]``
+# slicing). The attached-``-j`` regex is precompiled at module level
+# and attempted only when the arg starts with ``-j`` (the pattern is
+# anchored ``^-j`` so anything else cannot match); every other shape
+# is a constant-time prefix/equality test. Output order and the
+# last-wins ``requested`` value are unchanged.
 def normalize_argv_for_scheduler(
     argv: list[str],
 ) -> tuple[list[str], int | None]:
@@ -174,7 +190,9 @@ def normalize_argv_for_scheduler(
             # Never consume the next argument: GHC has no "-j <N>" spelling.
             i += 1
             continue
-        attached = _ATTACHED_JOBS_RE.match(arg)
+        # See Note [B3 scheduler argv scan]: the pattern is anchored
+        # ``^-j``, so non-``-j`` args skip the regex engine entirely.
+        attached = _ATTACHED_JOBS_RE.match(arg) if arg.startswith("-j") else None
         if attached:
             requested = int(attached.group(1))
             i += 1
@@ -203,7 +221,8 @@ def normalize_argv_for_scheduler(
 
 def is_metadata_query(argv: list[str]) -> bool:
     """True for exact single-flag metadata queries served via the fast-path."""
-    return len(argv) == 1 and argv[0] in QUERY_FLAGS
+    # See Note [B3 query-flag set].
+    return len(argv) == 1 and argv[0] in _QUERY_FLAGS_SET
 
 
 def _b64encode(data: bytes) -> str:
@@ -226,17 +245,39 @@ def _send_json(conn: socket.socket, obj: dict) -> None:
     conn.sendall((json.dumps(obj, sort_keys=True) + "\n").encode("utf-8"))
 
 
-def _read_request(conn: socket.socket, *, limit: int = 64 * 1024 * 1024) -> dict:
-    conn.settimeout(30.0)
-    buf = b""
-    while b"\n" not in buf:
+# Note [B3 socket line buffering]:
+# Socket readers accumulate ``recv`` chunks in a list and join once.
+# Repeated ``buf += chunk`` on immutable ``bytes`` copies the whole
+# prefix per chunk (O(N^2) on large compile requests). The delimiter
+# is the single byte ``b"\n"``, which can never straddle two chunks,
+# so testing each chunk preserves the exact loop-exit behavior while
+# the running total preserves the exact size-limit check.
+def _recv_line(conn: socket.socket, *, limit: int | None = None, what: str = "request") -> bytes:
+    """One newline-delimited frame (bytes before ``b"\n"``).
+
+    Raises ``ValueError("<what> exceeds size limit")`` exactly when the
+    old accumulate-then-check loop raised; callers map empty frames to
+    their own errors as before.
+    """
+    parts: list[bytes] = []
+    total = 0
+    while True:
         chunk = conn.recv(65536)
         if not chunk:
             break
-        buf += chunk
-        if len(buf) > limit:
-            raise ValueError("request exceeds size limit")
-    line, _, _ = buf.partition(b"\n")
+        parts.append(chunk)
+        total += len(chunk)
+        if limit is not None and total > limit:
+            raise ValueError(f"{what} exceeds size limit")
+        if b"\n" in chunk:
+            break
+    line, _, _ = b"".join(parts).partition(b"\n")
+    return line
+
+
+def _read_request(conn: socket.socket, *, limit: int = 64 * 1024 * 1024) -> dict:
+    conn.settimeout(30.0)
+    line = _recv_line(conn, limit=limit, what="request")
     if not line.strip():
         raise ValueError("empty request")
     return json.loads(line.decode("utf-8"))
@@ -264,8 +305,6 @@ def _verify_peer_uid(conn: socket.socket, socket_path: str) -> bool:
         return False
     try:
         if hasattr(socket, "SO_PEERCRED"):
-            import struct
-
             raw = conn.getsockopt(
                 socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
             )
@@ -275,8 +314,6 @@ def _verify_peer_uid(conn: socket.socket, socket_path: str) -> bool:
         else:
             # Best-effort macOS LOCAL_PEERCRED (level 0, type 0x001) check:
             # struct xucred starts with (version, uid) as native uint32s.
-            import struct
-
             try:
                 raw = conn.getsockopt(0, 0x001, 128)
             except OSError:
@@ -338,13 +375,8 @@ def _probe_live(sock_path: str, *, timeout: float = 2.0) -> bool:
         conn.settimeout(timeout)
         conn.connect(sock_path)
         _send_json(conn, {"op": "status"})
-        buf = b""
-        while b"\n" not in buf:
-            chunk = conn.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        line, _, _ = buf.partition(b"\n")
+        # See Note [B3 socket line buffering].
+        line = _recv_line(conn)
         resp = json.loads(line.decode("utf-8"))
         return isinstance(resp, dict) and resp.get("status") == "ok"
     except (OSError, ValueError):
@@ -915,13 +947,8 @@ def _client_status(socket_path: str) -> int:
         return 1
     try:
         _send_json(conn, {"op": "status"})
-        buf = b""
-        while b"\n" not in buf:
-            chunk = conn.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        line, _, _ = buf.partition(b"\n")
+        # See Note [B3 socket line buffering].
+        line = _recv_line(conn)
         resp = json.loads(line.decode("utf-8"))
         print(json.dumps(resp, indent=2, sort_keys=True))
         return 0

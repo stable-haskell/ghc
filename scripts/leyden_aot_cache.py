@@ -59,6 +59,28 @@ ROOT = Path(__file__).resolve().parents[1]
 _SAFE_CHARS = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
 _SHELL_CHARS = set(";&|$`'\"\\(){}[]<>*?!~#^")
 
+# Note [B3 leyden single-pass validation]:
+# Fixed membership tuples become frozensets (``in`` is O(1), never an
+# O(width) scan), and every multi-pass character scan over one value
+# folds into a single left-to-right pass: ``check_safe_path_token``
+# records the first violation per class in one pass and reports in
+# the historical class-priority order (whitespace/control, then shell
+# char, then charset), so every refusal string is unchanged;
+# ``leyden_cli_prefix`` computes the compact-headers presence once
+# instead of rescanning ``extra`` per polarity branch; and
+# ``ensure_shared_cache`` probes a ``train_set`` copy instead of
+# rescanning the flag list per polarity/grant append. Iteration order
+# of every emitted argv/prefix list is unchanged.
+_HEX_DIGITS = frozenset("0123456789abcdef")
+_AFFIRMATIVE_VALUES = frozenset(("1", "true", "yes"))
+_REFUSED_JVM_FLAGS = frozenset(("-jar", "-cp", "-classpath"))
+_LAYOUT_EXACT_FLAGS = frozenset((
+    "-XX:+UseCompressedOops",
+    "-XX:-UseCompressedOops",
+    "-XX:+UseCompressedClassPointers",
+    "-XX:-UseCompressedClassPointers",
+))
+
 
 def require_outside_repo(out: Path) -> Path:
     """Raw evidence must live outside the worktree."""
@@ -78,9 +100,21 @@ def check_safe_path_token(value: str, suffix: str) -> str:
         raise ValueError(f"refused AOT path (want *{suffix}): {value!r}")
     if ".." in value:
         raise ValueError(f"refused AOT path (.. segment): {value!r}")
-    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+    # See Note [B3 leyden single-pass validation]: one pass records the
+    # first violation per class; reporting keeps the historical class
+    # priority (whitespace/control wins over shell char regardless of
+    # position, exactly like the old sequential ``any`` scans).
+    bad_space = bad_shell = False
+    for c in value:
+        if not bad_space and (c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F):
+            bad_space = True
+        elif not bad_shell and (c in _SHELL_CHARS or c == "="):
+            bad_shell = True
+        if bad_space and bad_shell:
+            break
+    if bad_space:
         raise ValueError(f"refused AOT path (whitespace/control): {value!r}")
-    if any(c in _SHELL_CHARS for c in value) or "=" in value:
+    if bad_shell:
         raise ValueError(f"refused AOT path (shell char): {value!r}")
     if not _SAFE_CHARS.match(value):
         raise ValueError(f"refused AOT path (charset): {value!r}")
@@ -99,7 +133,8 @@ def run_jvm(
     for flag in jvm_flags:
         if not flag or any(c.isspace() or ord(c) < 0x20 for c in flag):
             raise ValueError(f"refused JVM flag: {flag!r}")
-        if flag in ("-jar", "-cp", "-classpath") or flag.startswith("-Xbootclasspath"):
+        # See Note [B3 leyden single-pass validation].
+        if flag in _REFUSED_JVM_FLAGS or flag.startswith("-Xbootclasspath"):
             raise ValueError(f"refused JVM flag (jar/classpath surgery): {flag!r}")
     argv = [java, *flags, *jvm_flags, "-jar", str(jar), *jar_args]
     start = time.perf_counter_ns()
@@ -145,10 +180,13 @@ def leyden_cli_prefix(jvm_flags: list[str] | None = None) -> list[str]:
     """
     extra = list(jvm_flags or [])
     prefix = ["-Xrs", "-Dghcjvm.reexec.xrs=true", AOT_NATIVE_ACCESS]
+    # See Note [B3 leyden single-pass validation]: one ``any`` scan,
+    # shared by both polarity branches, instead of one scan per branch.
+    has_compact = any("UseCompactObjectHeaders" in flag for flag in extra)
     if _compact_headers_enabled(extra):
-        if not any("UseCompactObjectHeaders" in flag for flag in extra):
+        if not has_compact:
             prefix.append("-XX:+UseCompactObjectHeaders")
-    elif not any("UseCompactObjectHeaders" in flag for flag in extra):
+    elif not has_compact:
         prefix.append("-XX:-UseCompactObjectHeaders")
     return prefix
 
@@ -379,7 +417,8 @@ _DEP_KEEP_PREFIXES = ("org/bouncycastle/", "META-INF/versions/", "META-INF/servi
 def _aot_env_disabled() -> bool:
     """Whether :env:`GHC_JVM_NO_AOT` disables the AOT dimension."""
     value = os.environ.get(AOT_DISABLE_ENV, "").strip().lower()
-    return value in ("1", "true", "yes")
+    # See Note [B3 leyden single-pass validation].
+    return value in _AFFIRMATIVE_VALUES
 
 
 def _compact_headers_enabled(extra_jvm_flags: list[str] | None = None) -> bool:
@@ -389,9 +428,8 @@ def _compact_headers_enabled(extra_jvm_flags: list[str] | None = None) -> bool:
     (also ``true``/``yes``) or an explicit ``-XX:-UseCompactObjectHeaders``
     polarity opts out.
     """
-    if os.environ.get("GHCJVM_NO_COMPACT_HEADERS", "").strip().lower() in (
-        "1", "true", "yes",
-    ):
+    # See Note [B3 leyden single-pass validation].
+    if os.environ.get("GHCJVM_NO_COMPACT_HEADERS", "").strip().lower() in _AFFIRMATIVE_VALUES:
         return False
     for flag in extra_jvm_flags or []:
         if flag == "-XX:-UseCompactObjectHeaders":
@@ -537,12 +575,8 @@ def _layout_flags(extra_jvm_flags: list[str] | None = None) -> list[str]:
         if (
             (flag.startswith(("-XX:+Use", "-XX:-Use")) and flag.endswith("GC"))
             or flag.startswith("-Dghcjvm.")
-            or flag in (
-                "-XX:+UseCompressedOops",
-                "-XX:-UseCompressedOops",
-                "-XX:+UseCompressedClassPointers",
-                "-XX:-UseCompressedClassPointers",
-            )
+            # See Note [B3 leyden single-pass validation].
+            or flag in _LAYOUT_EXACT_FLAGS
         ):
             selected.add(flag)
     return sorted(selected)
@@ -587,14 +621,16 @@ def shared_cache_key(
 
 def shared_jar_path(cache_dir: Path, key: str) -> Path:
     """Canonical shared-JAR path for ``key`` (validated hex token)."""
-    if not key or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+    # See Note [B3 leyden single-pass validation].
+    if not key or len(key) != 64 or any(c not in _HEX_DIGITS for c in key):
         raise ValueError(f"refused AOT key (want 64 lowercase hex chars): {key!r}")
     return cache_dir / f"ghc-jvm-shared-{key}.jar"
 
 
 def shared_aot_path(cache_dir: Path, key: str) -> Path:
     """Canonical shared ``.aot`` path for ``key``."""
-    if not key or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+    # See Note [B3 leyden single-pass validation].
+    if not key or len(key) != 64 or any(c not in _HEX_DIGITS for c in key):
         raise ValueError(f"refused AOT key (want 64 lowercase hex chars): {key!r}")
     return cache_dir / f"ghc-jvm-shared-{key}.aot"
 
@@ -686,7 +722,9 @@ def _encode_boot_digests(boot_entries: dict[str, bytes]) -> bytes:
     for name in sorted(boot_entries):
         if not name.startswith("hs/"):
             continue
-        if not (name.endswith(".class") or name.endswith(".link.json")):
+        # See Note [B3 leyden single-pass validation]: one C-level
+        # suffix scan instead of two.
+        if not name.endswith((".class", ".link.json")):
             continue
         key_utf8 = name.encode("utf-8")
         if len(key_utf8) > 0xFFFF:
@@ -842,12 +880,19 @@ def ensure_shared_cache(
                     f"(want {AOT_NATIVE_ACCESS})"
                 )
         train_flags = list(extra)
-        if compact and "-XX:+UseCompactObjectHeaders" not in train_flags:
+        # See Note [B3 leyden single-pass validation]: one set copy
+        # probes all three appends in O(1) each instead of rescanning
+        # the flag list per append; ``train_flags`` order is unchanged.
+        train_set = set(train_flags)
+        if compact and "-XX:+UseCompactObjectHeaders" not in train_set:
             train_flags.append("-XX:+UseCompactObjectHeaders")
-        if not compact and "-XX:-UseCompactObjectHeaders" not in train_flags:
+            train_set.add("-XX:+UseCompactObjectHeaders")
+        if not compact and "-XX:-UseCompactObjectHeaders" not in train_set:
             train_flags.append("-XX:-UseCompactObjectHeaders")
-        if AOT_NATIVE_ACCESS not in train_flags:
+            train_set.add("-XX:-UseCompactObjectHeaders")
+        if AOT_NATIVE_ACCESS not in train_set:
             train_flags.append(AOT_NATIVE_ACCESS)
+            train_set.add(AOT_NATIVE_ACCESS)
         tmp_conf = aot_path.with_name(aot_path.name + ".aotconf.tmp")
         tmp_aot = aot_path.with_name(aot_path.name + ".tmp")
         for stale in (tmp_conf, tmp_aot):

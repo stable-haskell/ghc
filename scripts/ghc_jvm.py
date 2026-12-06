@@ -1044,6 +1044,11 @@ DEMO_PROG = "jvm-unknown-java25-ghc"
 DEMO_VERSION = "jvm-unknown-java25-ghc 0.1 (target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)"
 REQUIRED_JAVA_MAJOR = "25"
 
+# Precompiled from ``REQUIRED_JAVA_MAJOR`` at import (see Note [B3 PureTH
+# single-pass scans]): the version probe ran ``re.search`` on a fresh
+# f-string pattern per call.
+_JAVA_VERSION_RE = re.compile('version "%s(?:[."]|$)' % (REQUIRED_JAVA_MAJOR,))
+
 
 def install_home(explicit: str | None = None) -> Path:
     """The install prefix: --home wins, then GHC_JVM_HOME, then the prefix
@@ -1149,7 +1154,8 @@ def check_java25(exe: str) -> str | None:
     first = next((ln for ln in out.splitlines() if ln.strip()), "")
     if r.returncode != 0:
         return f"{exe} -version failed (rc={r.returncode}); refusing this JDK"
-    if not re.search(rf'version "{REQUIRED_JAVA_MAJOR}(?:[.\"]|$)', first):
+    # See Note [B3 PureTH single-pass scans].
+    if not _JAVA_VERSION_RE.search(first):
         return f"requires Java 25 (got: {first.strip() or 'no version output'}); refusing other JDKs"
     return None
 
@@ -1983,16 +1989,22 @@ def _pureth_is_ascii_letter(ch: str) -> bool:
     return "a" <= ch <= "z" or "A" <= ch <= "Z"
 
 
-def _pureth_span_quoter(text: str) -> tuple[str, str] | None:
-    """Split a quoter name off a ``[`` bracket (mirrors ``spanQuoter``)."""
-    if not text or not _pureth_is_ascii_letter(text[0]):
-        return None
-    i = 1
-    while i < len(text) and (_pureth_is_ascii_letter(text[i])
-                             or "0" <= text[i] <= "9" or text[i] in "_'"):
+def _pureth_span_quoter_at(source: str, start: int) -> tuple[str, int] | None:
+    """Quoter name and ``|`` index at ``start`` (mirrors ``spanQuoter``).
+
+    Index-based twin of the old slicing helper: the caller guarantees
+    ``source[start]`` is an ASCII letter (as both call sites check), so
+    the scan starts at ``start + 1`` and no ``source[start:]`` copy is
+    made. Returns ``(name, pipe_index)`` or ``None`` exactly when the
+    old helper returned a pair or ``None``.
+    """
+    i = start + 1
+    n = len(source)
+    while i < n and (_pureth_is_ascii_letter(source[i])
+                     or "0" <= source[i] <= "9" or source[i] in "_'"):
         i += 1
-    if i < len(text) and text[i] == "|":
-        return text[:i], text[i + 1:]
+    if i < n and source[i] == "|":
+        return source[start:i], i
     return None
 
 
@@ -2002,12 +2014,15 @@ def _pureth_find_quasi(source: str) -> str | None:
     while i < len(source):
         if source[i] == "[" and i + 1 < len(source) \
                 and _pureth_is_ascii_letter(source[i + 1]):
-            hit = _pureth_span_quoter(source[i + 1:])
+            # See Note [B3 PureTH single-pass scans]: index arithmetic
+            # replaces the ``source[i + 1:]`` copy; ``pipe + 1`` is the
+            # old ``i + 1 + len(name) + 1``.
+            hit = _pureth_span_quoter_at(source, i + 1)
             if hit is not None:
-                name, rest = hit
+                name, pipe = hit
                 if name not in PURETH_QUOTE_KINDS:
                     return name
-                i += 1 + len(name) + 1
+                i = pipe + 1
                 continue
         i += 1
     return None
@@ -2026,13 +2041,10 @@ def _pureth_has_dollar_name(source: str) -> bool:
     """Whether the source carries a single-dollar ``$name`` splice:
     a ``$`` followed by a name-start character (mirrors
     ``hasDollarNameSplice``)."""
-    for i in range(len(source) - 1):
-        if source[i] == "$" and (
-                ("a" <= source[i + 1] <= "z")
-                or ("A" <= source[i + 1] <= "Z")
-                or source[i + 1] == "_"):
-            return True
-    return False
+    # See Note [B3 PureTH single-pass scans]: one C-level scan instead
+    # of a per-character Python loop; ``[A-Za-z_]`` is exactly the
+    # name-start test above (a trailing lone ``$`` cannot match).
+    return _PURETH_DOLLAR_NAME_RE.search(source) is not None
 
 
 def pureth_has_executable_splice(gate: str) -> bool:
@@ -2080,7 +2092,8 @@ def _pureth_has_empty_splice(source: str) -> bool:
             at = source.find(marker, start)
             if at < 0:
                 break
-            if re.match(r"[ \t\n\r]*\)", source[at + len(marker):]):
+            # See Note [B3 PureTH single-pass scans].
+            if _PURETH_EMPTY_CLOSE_RE.match(source, at + len(marker)):
                 return True
             start = at + 1
     return False
@@ -2090,19 +2103,23 @@ def _pureth_has_unclosed_quasi(source: str) -> bool:
     """Whether the source opens a quasi-quote that never closes
     (mirrors ``hasUnclosedQuasi``)."""
     i = 0
-    while i < len(source):
+    # See Note [B3 PureTH single-pass scans]: ``find`` with a start
+    # offset replaces the ``source[...]`` tail copies (``in`` on a
+    # slice copies the tail); a missing closer is found identically.
+    n = len(source)
+    while i < n:
         if source.startswith("[|", i):
-            if "|]" not in source[i + 2:]:
+            if source.find("|]", i + 2) < 0:
                 return True
             i += 2
             continue
-        if source[i] == "[" and i + 1 < len(source) \
+        if source[i] == "[" and i + 1 < n \
                 and _pureth_is_ascii_letter(source[i + 1]):
-            hit = _pureth_span_quoter(source[i + 1:])
+            hit = _pureth_span_quoter_at(source, i + 1)
             if hit is not None:
-                if "|]" not in source[i + 1 + len(hit[0]) + 1:]:
+                if source.find("|]", hit[1] + 1) < 0:
                     return True
-                i += 1 + len(hit[0]) + 1
+                i = hit[1] + 1
                 continue
         i += 1
     return False
@@ -2118,7 +2135,8 @@ def _pureth_is_sandboxed_dep(path: str) -> bool:
     if len(path) >= 2 and path[1] == ":" \
             and _pureth_is_ascii_letter(path[0]):
         return False
-    return all(seg != ".." for seg in re.split(r"[/\\]", path))
+    # See Note [B3 PureTH single-pass scans].
+    return all(seg != ".." for seg in _PURETH_PATH_SEP_RE.split(path))
 
 
 def _pureth_strip_sandboxed_deps(source: str) -> str:
@@ -2133,7 +2151,13 @@ def _pureth_strip_sandboxed_deps(source: str) -> str:
     out: list[str] = []
     i = 0
     while i < len(source):
-        sym = next((s for s in syms if source.startswith(s, i)), "")
+        # See Note [B3 PureTH single-pass scans]: one tuple ``startswith``
+        # (single C call) replaces the generator of per-symbol probes;
+        # first characters (``q``/``a``) are distinct so at most one
+        # symbol matches.
+        sym = ""
+        if source.startswith(syms, i):
+            sym = syms[0] if source.startswith(syms[0], i) else syms[1]
         if sym \
                 and not is_tok(source[i - 1] if i > 0 else None) \
                 and not is_tok(source[i + len(sym)] if i + len(sym) < len(source) else None):
@@ -2228,7 +2252,10 @@ def _pureth_named_quoter_open_at(gate: str, at: int, end: int) -> str | None:
         k += 1
     if k >= end or gate[k] != "|":
         return None
-    if gate[at + 1:k] in ("e", "d", "t", "p"):
+    # See Note [B3 PureTH single-pass scans]: a one-character slice is
+    # in the 4-tuple exactly when the character is in the quote-kind
+    # set, with no slice copy.
+    if k - (at + 1) == 1 and gate[at + 1] in PURETH_QUOTE_KINDS:
         return None
     return gate[at:k + 1]
 
@@ -2398,8 +2425,14 @@ def pureth_find_impurity(source: str) -> tuple[str, str] | None:
     # executable splice position skip the banned table; ill-scoped
     # shapes and unknown quoters still fail closed below.
     if pureth_has_executable_splice(gate):
+        # See Note [B3 PureTH single-pass scans]: one lookahead-regex
+        # pass collects every boundary-matching token; the table-order
+        # select below returns exactly the old first hit (tokens are
+        # unique, so a set holds the same existence facts as the ~70
+        # ``find`` scans).
+        present = {m.group(1) for m in _PURETH_BANNED_RE.finditer(gate)}
         for category, token in PURETH_BANNED_TOKENS:
-            if _pureth_token_hit(token, gate):
+            if token in present:
                 return (category, token)
     quoter = _pureth_find_quasi(gate)
     if quoter is not None and quoter not in PURETH_BLESSED_QUOTERS:
@@ -2449,19 +2482,65 @@ def pureth_gate_source(module: str, source: str) -> str | None:
 PURETH_SIBLING_MAX_DEPTH = 8
 PURETH_SIBLING_CAP = 128
 
-_IMPORT_LINE_RE = None
+# Note [B3 PureTH single-pass scans]:
+# The PureTH cold-lane scanners are hot on large generated sources, so
+# every repeated ``re.<op>`` inline compile is hoisted to one module
+# import (the import-line pattern eagerly: the lazy getter recompiled
+# nothing after the first call but paid a function call plus
+# ``import re`` statement on every import line). Concretely:
+# ``_JAVA_VERSION_RE`` (version probe), ``_IMPORT_LINE_RE`` (sibling
+# import lines), ``_PURETH_DOLLAR_NAME_RE`` (the old per-character
+# ``$name`` Python loop is one C scan), ``_PURETH_EMPTY_CLOSE_RE``
+# (empty-splice closers), ``_PURETH_PATH_SEP_RE`` (sandbox path
+# separators), ``_PURETH_MODULE_RE`` (module headers),
+# ``_PURETH_SHA_RE`` (attestation digests), and ``_PURETH_BANNED_RE``
+# (below). Slice copies (``source[i + 1:]``) become index arithmetic
+# via ``_pureth_span_quoter_at``; the ``queue.pop(0)`` BFS becomes a
+# head index; the ``{- -}`` comment strip builds the line in one
+# pass; and the ~70 banned-token ``find`` loop becomes one combined
+# lookahead-regex pass whose hit set is resolved in deterministic
+# table order (tokens are unique, so the first table hit is unchanged
+# -- see ``test_banned_token_table_unique``). Every diagnostic string
+# and verdict is unchanged.
+_IMPORT_LINE_RE = re.compile(
+    r"^[ \t]*import[ \t]+"
+    r"(?:qualified[ \t]+)?(?:safe[ \t]+)?"
+    r"(?:\{-#\s*SOURCE\s*#\-\}[ \t]+)?"
+    r"([A-Z][\w.']*)")
+_PURETH_DOLLAR_NAME_RE = re.compile(r"\$[A-Za-z_]")
+_PURETH_EMPTY_CLOSE_RE = re.compile(r"[ \t\n\r]*\)")
+_PURETH_PATH_SEP_RE = re.compile(r"[/\\]")
+_PURETH_MODULE_RE = re.compile(r"\s*module\s+([A-Za-z][\w.']*)")
+_PURETH_SHA_RE = re.compile(r"[0-9a-f]{64}")
+_PURETH_BANNED_RE = re.compile(
+    "(?=(?<![A-Za-z0-9_'#])("
+    + "|".join(re.escape(_tok) for _, _tok in PURETH_BANNED_TOKENS)
+    + r")(?![A-Za-z0-9_'#]))")
 
 
-def _pureth_import_re():
-    global _IMPORT_LINE_RE
-    if _IMPORT_LINE_RE is None:
-        import re as _re
-        _IMPORT_LINE_RE = _re.compile(
-            r"^[ \t]*import[ \t]+"
-            r"(?:qualified[ \t]+)?(?:safe[ \t]+)?"
-            r"(?:\{-#\s*SOURCE\s*#\-\}[ \t]+)?"
-            r"([A-Z][\w.']*)")
-    return _IMPORT_LINE_RE
+def _pureth_strip_line_block_comments(code: str) -> tuple[str, bool]:
+    """Strip one-line ``{- -}`` spans, each replaced by one space.
+
+    Single left-to-right pass: the old loop rebuilt the whole line per
+    comment (``code[:start] + " " + code[end + 2:]``, O(comments x
+    line)). Pairing is identical (first ``{-}`` with the first
+    following ``-}``); an unclosed opener truncates the tail exactly
+    like the old ``code[:start]``. Returns ``(stripped, unclosed)``.
+    """
+    pieces: list[str] = []
+    pos = 0
+    while True:
+        start = code.find("{-", pos)
+        if start < 0:
+            pieces.append(code[pos:])
+            return "".join(pieces), False
+        end = code.find("-}", start + 2)
+        if end < 0:
+            pieces.append(code[pos:start])
+            return "".join(pieces), True
+        pieces.append(code[pos:start])
+        pieces.append(" ")
+        pos = end + 2
 
 
 def pureth_sibling_modules(source: str) -> list[str]:
@@ -2479,20 +2558,14 @@ def pureth_sibling_modules(source: str) -> list[str]:
                 continue
             code = code[end + 2:]
             in_block = False
-        while True:
-            start = code.find("{-")
-            if start < 0:
-                break
-            end = code.find("-}", start + 2)
-            if end < 0:
-                code = code[:start]
-                in_block = True
-                break
-            code = code[:start] + " " + code[end + 2:]
+        # See Note [B3 PureTH single-pass scans].
+        code, unclosed = _pureth_strip_line_block_comments(code)
+        if unclosed:
+            in_block = True
         cut = code.find("--")
         if cut >= 0:
             code = code[:cut]
-        match = _pureth_import_re().match(code)
+        match = _IMPORT_LINE_RE.match(code)
         if match is not None:
             out.append(match.group(1))
     return out
@@ -2541,8 +2614,13 @@ def pureth_gate_tree(source_path: str, source_text: str,
     queue: list[tuple[str, int]] = [
         (mod, 0) for mod in pureth_sibling_modules(source_text)]
     classified = 0
-    while queue and classified < PURETH_SIBLING_CAP:
-        module, depth = queue.pop(0)
+    # See Note [B3 PureTH single-pass scans]: dequeuing from the front
+    # memmoves the whole backlog per dequeue (O(N^2) on wide sibling
+    # fans); the head index dequeues in O(1) with identical FIFO order.
+    qh = 0
+    while qh < len(queue) and classified < PURETH_SIBLING_CAP:
+        module, depth = queue[qh]
+        qh += 1
         rel = module.replace(".", _os.path.sep)
         candidate = None
         for base in dirs:
@@ -2616,7 +2694,8 @@ def pureth_is_enabled(cli: str | None, env: dict[str, str] | None = None) -> tup
 def pureth_module_of(source_path: str, source: str) -> str:
     """Module name for PureTH diagnostics: the ``module M`` header when
     present, else the file stem (deterministic either way)."""
-    match = re.match(r"\s*module\s+([A-Za-z][\w.']*)", source)
+    # See Note [B3 PureTH single-pass scans].
+    match = _PURETH_MODULE_RE.match(source)
     if match:
         return match.group(1)
     return Path(source_path).stem
@@ -2908,7 +2987,8 @@ def parse_prune_attestation(output: str) -> str | None:
         if (isinstance(doc, dict) and doc.get("validated") is True
                 and isinstance(doc.get("jar"), str)
                 and isinstance(doc.get("sha256"), str)
-                and re.fullmatch(r"[0-9a-f]{64}", doc["sha256"])):
+                # See Note [B3 PureTH single-pass scans].
+                and _PURETH_SHA_RE.fullmatch(doc["sha256"])):
             sha = doc["sha256"]
     return sha
 

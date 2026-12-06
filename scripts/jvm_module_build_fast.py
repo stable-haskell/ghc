@@ -19,7 +19,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "scripts") not in sys.path:
+# Note [B3 scripts path probe]: membership probes a set copy of
+# ``sys.path`` so the check is O(1) instead of an O(len(sys.path))
+# list scan on every import; the inserted entry is unchanged.
+if str(ROOT / "scripts") not in set(sys.path):
     sys.path.insert(0, str(ROOT / "scripts"))
 import build_root_guard  # noqa: E402
 

@@ -81,6 +81,17 @@ DAEMON_ENV_VARS = (
     "GHC_DAEMON_SOCKET", "GHC_JVM_DAEMON_SOCKET",
 )
 
+# Note [B3 daemon env stripping]:
+# ``DAEMON_ENV_VARS`` stays a tuple (public contract: stable order for
+# documentation and any external introspection), while
+# ``strip_daemon_env`` probes the frozenset copy so each of the N
+# environment keys costs O(1) instead of an O(len(DAEMON_ENV_VARS))
+# tuple scan. ``validate_socket_path`` likewise probes a frozenset of
+# the three forbidden characters instead of re-scanning the path per
+# character.
+_DAEMON_ENV_SET = frozenset(DAEMON_ENV_VARS)
+_BAD_SOCKET_CHARS = frozenset(("\0", "\r", "\n"))
+
 #: Bound for a Unix socket path (macOS ``sun_path`` is 104 bytes; the
 #: most restrictive common limit, so a pinned path works everywhere).
 MAX_SOCKET_PATH_BYTES = 104
@@ -141,7 +152,8 @@ def validate_socket_path(path: str) -> str | None:
     """
     if not path or not Path(path).is_absolute():
         return "daemon socket must be an absolute path, got %r" % (path,)
-    if any(c in path for c in "\0\r\n"):
+    # See Note [B3 daemon env stripping].
+    if any(c in _BAD_SOCKET_CHARS for c in path):
         return "daemon socket carries NUL/newline; refusing %r" % (path,)
     if len(path.encode("utf-8")) > MAX_SOCKET_PATH_BYTES:
         return ("daemon socket exceeds %d bytes: %r "
@@ -171,7 +183,8 @@ def strip_daemon_env(environ: dict[str, str]) -> dict[str, str]:
 
     Never mutates its input; keys absent stay absent.
     """
-    return {k: v for k, v in environ.items() if k not in DAEMON_ENV_VARS}
+    # See Note [B3 daemon env stripping].
+    return {k: v for k, v in environ.items() if k not in _DAEMON_ENV_SET}
 
 
 def probe_daemon(prefix: list[str], environ: dict[str, str],
