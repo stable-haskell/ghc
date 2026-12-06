@@ -65,6 +65,7 @@ import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString.Builder as BB
 import Data.IORef
 import Data.List (group, intercalate, sort, sortOn)
+import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, findExecutable, getPermissions, listDirectory, readable, renameFile)
@@ -100,8 +101,10 @@ import GHC.Driver.Session
   , pgm_L
   , xopt
   )
+import GHC.Driver.Session.Units (initMulti)
 import qualified GHC.LanguageExtensions.Type as LangExt
 import GHC.Platform (Platform)
+import GHC.ResponseFile (unescapeArgs)
 import GHC.Settings (ToolSettings (..))
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.StgToCmm (codeGen)
@@ -121,9 +124,10 @@ import GHC.Utils.Panic (GhcException (..), assertPpr, handleGhcException, throwG
 import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_iface)
-import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Module (Definite (..), GenUnit (..), GenWithIsBoot (..), Module, ModuleName, mkModule, moduleName, moduleNameString, moduleUnit, unitString)
+import GHC.Unit.Module.Deps (Dependencies (dep_direct_mods))
 import GHC.Unit.Module.Graph (ModuleGraph, mgModSummaries)
-import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Unit.Module.ModIface (mi_deps, mi_mod_hash)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Types.SourceError (throwErrors)
@@ -190,6 +194,81 @@ takeCompileModes = go False
       | otherwise =
           let (noLink', rest) = go noLink fs
           in (noLink', f : rest)
+
+-- Note [Home-unit mode flags are GHC modes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- '-unit' is a GHC driver mode flag, not a dynamic flag: the pinned
+-- @ghc/GHC/Driver/Session/Mode.hs@ parses it with 'SepArg' ('addUnit',
+-- ahead of dynamic flags), and @ghc/Main.hs@ runs 'initMulti' over the
+-- collected unit arguments for 'DoMake'. 'parseDynamicFlags' knows no
+-- '-unit' spelling, so it lands in the leftover operands -- where
+-- 'refuseUnknownFlags' dies on it ('ghc: unrecognised flag: -unit',
+-- exit 1) before any compilation runs. Every 'multiunit_compile' row
+-- (e.g. @driver/multipleHomeUnits@) therefore fails at usage.
+--
+-- The mode settles before dynamic flags, exactly where GHC settles it:
+-- 'takeHomeUnits' scans the response-expanded command line for exact
+-- '-unit' tokens and consumes the following token as the unit argument
+-- (whatever it is, mirroring 'SepArg'; a missing argument is a
+-- 'UsageError' like GHC's 'missingArgErr'). '--unit' and glued
+-- '-unit@file' never match (GHC's 'arg_ok' demands a null remainder
+-- for 'SepArg'), so they fall through to 'refuseUnknownFlags' exactly
+-- like upstream. Response files expand recursively here, mirroring
+-- 'processArgs', so a top-level '@args' file containing '-unit'
+-- behaves like the @ghc@ binary; an unreadable file is a 'UsageError'
+-- ('Could not open response file'), never silent. The extracted unit
+-- arguments ride 'initMulti' below (the same call 'doMake' makes, with
+-- a frontend lint enforcing the refusal contract per unit), which
+-- expands each unit file, parses its flags, and builds the
+-- multi-home-unit session; targets are then guessed with their unit
+-- ('GHC.guessTarget' with 'Just' the unit), never as bare module
+-- names. When units are present the units define their own roots and
+-- command-line positionals are ignored, exactly like 'doMake'.
+-- Stripping here -- before 'parseDynamicFlags' -- is load-bearing: a
+-- unit file's own '-this-unit-id'/'-i'/module names would otherwise
+-- rewrite the single home unit and poison target guessing before the
+-- refusal could fire. '--jstg-only' refuses '-unit' outright (see the
+-- call sites): per-unit artifact isolation is unimplemented, and a
+-- loud refusal beats silently escaping the owned scratch dirs.
+--
+-- Response files expand in the same pass ('expandTopArgs'), mirroring
+-- 'processArgs': a top-level '@args' file's tokens rejoin the stream
+-- and '-unit' inside one still settles as a mode. A '-unit' token
+-- always consumes the following token raw -- even an '@file' spelling
+-- ('SepArg' takes its argument verbatim; 'initMulti' expands it
+-- later) -- so unit arguments never leak into the main parse.
+-- Collected units keep 'addUnit' order (prepend, i.e. reverse command
+-- line): 'initMulti' receives exactly what 'doMake' receives, so the
+-- active unit and target roots agree with @ghc@ whatever they are. An
+-- unreadable file is a 'UsageError' ('Could not open response file'),
+-- never silent.
+takeHomeUnits :: [String] -> Either String ([String], [String])
+takeHomeUnits = go [] []
+  where
+    go units rest [] = Right (units, reverse rest)
+    go units rest ("-unit" : arg : xs) = go (arg : units) rest xs
+    go _ _ ["-unit"] = Left "missing argument for flag: -unit"
+    go units rest (x : xs) = go units (x : rest) xs
+
+-- See Note [Home-unit mode flags are GHC modes].
+expandTopArgs :: [String] -> IO [String]
+expandTopArgs = go
+  where
+    go [] = pure []
+    go ("-unit" : arg : xs) = (\rest -> "-unit" : arg : rest) <$> go xs
+    go ["-unit"] = pure ["-unit"]
+    go (('@' : file) : xs) = do
+      expanded <- go . unescapeArgs =<< readFile file
+      rest <- go xs
+      pure (expanded ++ rest)
+    go (x : xs) = (x :) <$> go xs
+
+-- See Note [Home-unit mode flags are GHC modes].
+lintUnitFlags :: DynFlags -> [(String, Maybe G.Phase)] -> [String] -> [String] -> IO ()
+lintUnitFlags df _srcs _objs _ldInputs =
+  unless (null refused) (usage ("refused flags: " ++ unwords refused))
+  where
+    refused = refusedFlags False df
 
 usage :: String -> IO a
 usage msg = do
@@ -438,8 +517,8 @@ installJstgOnlyPhaseHook allowed outDir = do
 -- | The batch progress messager 'G.load' uses (@mkBatchMsg@ in
 -- @GHC.Driver.Make@, not exported): per-module @[n of m] Compiling@
 -- lines stay identical to the two-pass driver.
-batchMessager :: Bool -> G.Ghc Messager
-batchMessager explicitVerbosity = do
+batchMessager :: Bool -> Bool -> G.Ghc Messager
+batchMessager explicitVerbosity hasUnits = do
   env <- getSession
   let stock =
         ( if Set.size (hsc_all_home_unit_ids env) > 1
@@ -447,7 +526,7 @@ batchMessager explicitVerbosity = do
             else batchMsg
         )
   -- See Note [Single-module compiles stay silent].
-  pure (if explicitVerbosity then stock else quietUnlessMulti stock)
+  pure (if explicitVerbosity || hasUnits then stock else quietUnlessMulti stock)
 
 -- Note [Single-module compiles stay silent]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -467,7 +546,11 @@ batchMessager explicitVerbosity = do
 -- comparison. (A single-module graph reached through @--make@
 -- spellings, e.g. @ghc --make Single.hs@, prints @[1 of 1]@ under
 -- stock but stays silent here; no driver invokes that shape against
--- a golden.)
+-- a golden. A single-module graph reached through @-unit@ mode
+-- arguments is NOT silenced: the upstream multi-unit driver always
+-- prints (e.g. @multipleHomeUnits_single1@ goldens
+-- @[1 of 1] Compiling A@), so 'hasUnits' bypasses the gate. See
+-- Note [Home-unit mode flags are GHC modes].)
 quietUnlessMulti :: Messager -> Messager
 quietUnlessMulti inner hsc_env ix@(_, total) recomp node
   | total <= 1 = pure ()
@@ -546,6 +629,8 @@ main = do
     usage "--jstg-only requires explicit -no-link"
   when (optJstgOnly opts && "-fno-code" `elem` optRest opts) $
     usage "--jstg-only is incompatible with -fno-code"
+  when (optJstgOnly opts && "-unit" `elem` optRest opts) $
+    usage "--jstg-only does not support -unit home units"
   case optDiscover opts of
     -- Discovery reports dependency analysis with the exact caller
     -- flags, so it accepts the compile surface: @--jstg-only@ runs
@@ -581,6 +666,17 @@ main = do
   (ok, noCode, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ handleGhcException onGhcCommandError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
+    -- See Note [Home-unit mode flags are GHC modes]: the mode settles
+    -- before dynamic flags, exactly like 'parseModeFlags'.
+    eExpanded <- liftIO (try (expandTopArgs (optRest opts)) :: IO (Either IOException [String]))
+    expandedArgs <- case eExpanded of
+      Left err -> throwGhcException (UsageError ("Could not open response file: " ++ show err))
+      Right args -> pure args
+    (homeUnits, restArgs) <- case takeHomeUnits expandedArgs of
+      Left err -> throwGhcException (UsageError err)
+      Right x -> pure x
+    when (optJstgOnly opts && not (null homeUnits)) $
+      liftIO (usage "--jstg-only does not support -unit home units")
     -- Note [Default verbosity mirrors the ghc binary]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- The @ghc@ binary defaults to verbosity 1 for compile modes
@@ -590,10 +686,10 @@ main = do
     -- unless the command line carries an explicit verbosity flag, so
     -- progress, warnings, and dumps render exactly like @ghc@ in every
     -- mode. See Note [Single-module compiles stay silent].
-    let explicitV = hasExplicitVerbosity (optRest opts)
+    let explicitV = hasExplicitVerbosity restArgs
         df0' = if explicitV then df0 else df0 {verbosity = 1}
     let allowedBackend = backendName (backend df0')
-    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0' (map (mkGeneralLocated "on the commandline") (optRest opts))
+    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0' (map (mkGeneralLocated "on the commandline") restArgs)
     -- See Note [Compile mode flags are GHC modes].
     let (modeNoLink, files') = takeCompileModes files
         df1' = if modeNoLink then df1 { ghcLink = NoLink } else df1
@@ -620,11 +716,20 @@ main = do
     -- See Note [Literate preprocessing finds unlit].
     dfLiterate <- liftIO (resolveUnlit libdir (pgm_L df0) dfIsolated)
     _ <- G.setSessionDynFlags (gopt_set dfLiterate Opt_ForceRecomp)
-    let optArg = last ("-O0" : filter isOptArg (optRest opts))
+    let optArg = last ("-O0" : filter isOptArg restArgs)
     forM_ outDir $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
-    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files'
+    -- See Note [Home-unit mode flags are GHC modes]: with '-unit' mode
+    -- arguments the units define their own roots ('initMulti', the same
+    -- call 'doMake' makes); command-line positionals are ignored,
+    -- exactly like @ghc@.
+    targets <- case NE.nonEmpty homeUnits of
+      Nothing -> mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files'
+      Just neUnits -> do
+        unitSrcs <- initMulti neUnits lintUnitFlags
+        mapM (\(src, uid, phase) -> G.guessTarget src uid phase) unitSrcs
     G.setTargets targets
+    multiUnits <- (> 1) . Set.size . hsc_all_home_unit_ids <$> getSession
     -- Pre-depanal boundary: pragma flags are applied by T_FileArgs before
     -- CPP/HsPp (pinned Pipeline.hs:721-733), so refuse there, before any
     -- pragma-driven preprocessing write. Post-depanal checks below remain
@@ -643,7 +748,8 @@ main = do
     -- hashing, preprocessing and header parsing under 'Opt_ForceRecomp').
     -- On dependency-analysis failure the graph is empty and the errors
     -- rethrow after 'load'', exactly as 'G.load' ('loadWithCache') does.
-    messager <- batchMessager explicitV
+    -- See Note [Single-module compiles stay silent].
+    messager <- batchMessager explicitV (not (null homeUnits))
     (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     -- A failed downsweep leaves an empty graph (as the old caught probe
     -- did with 'Nothing'): refusal checks see no modules and discovery
@@ -677,28 +783,37 @@ main = do
     -- The codegen hook reads the same graph 'load'' compiles, so it
     -- is installed after dependency analysis with the summary index.
     forM_ outDir $ \_ ->
-      installHook (optJstgOnly opts) optArg summaryIndex pending failures
+      installHook (optJstgOnly opts) optArg multiUnits summaryIndex pending failures
     case optDiscover opts of
       Just out -> liftIO (emitDiscovered out graph0) >> liftIO (exitWith ExitSuccess)
       Nothing -> pure ()
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    finalGraph <- G.getModuleGraph
+    -- See Note [Unit-qualified JSTG documents and dependency resolution]:
+    -- the home modules of the graph that actually compiled, indexed by
+    -- name for the renamer-precise dependency resolution below.
+    let nameIndex = Map.fromListWith (++) [(ms_mod_name ms, [ms_mod ms]) | ms <- mgModSummaries finalGraph]
     -- A module's interface, and with it its ABI hash, is made after codegen,
     -- so the documents are completed and written here (spec V2.7).
     when (G.succeeded res) $ forM_ outDir $ \dir -> do
       hug <- hsc_HUG <$> getSession
       held <- liftIO (readIORef pending)
-      forM_ (reverse held) $ \(name, this, imports, doc) -> liftIO $ do
-        own <- hashOf hug this
-        deps <- concat <$> mapM (\m -> maybe [] (\h -> [(moduleNameString (moduleName m), h)]) <$> hashOf hug m) imports
-        case own of
+      forM_ (reverse held) $ \(this, ms, doc) -> liftIO $ do
+        let name = displayModule multiUnits this
+        mIface <- lookupHugByModule this hug
+        case mIface of
           Nothing -> modifyIORef' failures ((name, ["no interface after compilation"]) :)
-          Just h -> writeDocument dir written name (withInterface h (nubSort deps) doc)
-    finalGraph <- G.getModuleGraph
+          Just hmi -> do
+            let iface = hm_iface hmi
+                own = show (mi_mod_hash iface)
+                depMods = map (resolveHomeDep nameIndex (mi_deps iface) this) (homeImpNames ms)
+            deps <- concat <$> mapM (\m -> maybe [] (\h -> [(moduleNameString (moduleName m), h)]) <$> hashOf hug m) [m | Just m <- depMods]
+            writeDocument dir written name (withInterface own (nubSort deps) doc)
     -- See Note [No-code backend is typecheck-only success].
     dfFinal <- G.getSessionDynFlags
     let noCode = backendName (backend dfFinal) == NoBackend
-    pure (res, noCode, map (moduleNameString . ms_mod_name) (mgModSummaries finalGraph))
+    pure (res, noCode, map (displayModule multiUnits . ms_mod) (mgModSummaries finalGraph))
   unless (G.succeeded ok) (exitWith (ExitFailure 1))
   fails <- readIORef failures
   forM_ (reverse fails) $ \(m, msgs) -> forM_ msgs $ \msg -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": " ++ msg)
@@ -899,14 +1014,62 @@ emitDiscovered out mgraph = case mgraph of
               hPutStrLn stderr ("ghc-jvm-frontend: discovered source for " ++ name ++ " is missing or unreadable: " ++ absolute ++ "; refusing discovery")
               exitWith (ExitFailure 1)
 
-installHook :: Bool -> String -> Map.Map Module [ModSummary] -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
-installHook jstgOnly optArg summaryIndex pending failures = do
+-- Note [Unit-qualified JSTG documents and dependency resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- With more than one home unit, GHC qualifies module names with the
+-- unit ('Compiling A[a]', see the @multipleHomeUnits001@ golden), and
+-- one JSTG document is written per compiled (unit, module) pair: the
+-- file and progress names follow GHC's own rule ('M' for a single home
+-- unit, 'M[uid]' otherwise, via 'displayModule'), so a module built in
+-- two units ('multipleHomeUnits_shared': 'A[shared1]' plus
+-- 'A[shared2]') exports two documents instead of clobbering one
+-- 'A.jstg.json'. The document content already carries its unit and
+-- module ('ExportInput' identity), so downstream consumers keep
+-- reading identity from content while the filename stays unique per
+-- pair. The missing-document check compares the same qualified names
+-- against the written files, so a lost pair fails loudly (exit 3)
+-- instead of hiding behind a name-keyed set.
+--
+-- Import dependencies resolve to the renamer's choice, not to this
+-- module's unit: 'resolveHomeDep' consults the module's own interface
+-- ('dep_direct_mods', which covers other home units) first, then the
+-- same-unit home module (GHC's home-before-dependency rule, e.g.
+-- 'import_order'), then the unique same-named home module (direct
+-- cross-unit imports, e.g. 'E[e]' importing 'B[b]'), and drops only
+-- what nothing resolves (the old behavior). For single-unit builds the
+-- interface always names this unit, so every document is byte-identical
+-- to before.
+displayModule :: Bool -> Module -> String
+displayModule multi m
+  | multi = moduleNameString (moduleName m) ++ "[" ++ unitString (moduleUnit m) ++ "]"
+  | otherwise = moduleNameString (moduleName m)
+
+-- See Note [Unit-qualified JSTG documents and dependency resolution].
+homeImpNames :: ModSummary -> [ModuleName]
+homeImpNames ms = [unLoc n | (_, _, n) <- ms_home_imps ms]
+
+-- See Note [Unit-qualified JSTG documents and dependency resolution].
+resolveHomeDep :: Map.Map ModuleName [Module] -> Dependencies -> Module -> ModuleName -> Maybe Module
+resolveHomeDep index deps this name =
+  case nubSort [u | (_, u, mnwib) <- Set.toList (dep_direct_mods deps), gwib_mod mnwib == name] of
+    [u] -> Just (mkModule (RealUnit (Definite u)) name)
+    _ ->
+      case [m | m <- Map.findWithDefault [] name index, moduleUnit m == moduleUnit this] of
+        (m : _) -> Just m
+        [] ->
+          case Map.findWithDefault [] name index of
+            [m] -> Just m
+            _ -> Nothing
+
+installHook :: Bool -> String -> Bool -> Map.Map Module [ModSummary] -> IORef [(Module, ModSummary, J)] -> IORef [(String, [String])] -> G.Ghc ()
+installHook jstgOnly optArg multiUnits summaryIndex pending failures = do
   env <- getSession
   let logger = hsc_logger env
       tmpfs = hsc_tmpfs env
       hook cfg ipm tycons ccs binds = do
         let this = stgToCmmThisModule cfg
-            name = moduleNameString (moduleName this)
+            -- See Note [Unit-qualified JSTG documents and dependency resolution].
+            name = displayModule multiUnits this
         -- The module's effective flags, with its OPTIONS_GHC, are those of its
         -- summary. The index covers the dependency-analysis graph 'load''
         -- compiles, in graph order, so this lookup sees exactly what the
@@ -914,7 +1077,7 @@ installHook jstgOnly optArg summaryIndex pending failures = do
         liftIO $ case Map.findWithDefault [] this summaryIndex of
           [ms] -> case exportModule (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion (producerVersion jstgOnly) tycons binds) of
             Left msgs -> modifyIORef' failures ((name, msgs) :)
-            Right doc -> modifyIORef' pending ((name, this, [mkModule (moduleUnit this) (unLoc n) | (_, _, n) <- ms_home_imps ms], doc) :)
+            Right doc -> modifyIORef' pending ((this, ms, doc) :)
           found -> modifyIORef' failures ((name, ["expected one module summary, found " ++ show (length found)]) :)
         if jstgOnly
           then pure $ if stgToCmmOmitIfPragmas cfg
