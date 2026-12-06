@@ -613,6 +613,29 @@ produceEnvelopeNative docHash srcHash raw rawDoc = do
 -- consumer. No Java lowering is ever consulted: scope declines name
 -- their kind and integrity failures name their contradiction, so
 -- drivers can tell the two apart.
+--
+-- Note [W154 entry STM coverage]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The collection route must cover every shape the producer mints a
+-- body alternative for: 'assemblePlanned' ('ModuleProduce') mints
+-- plan-less alternatives for the fourteen STM families
+-- ('stmWriteSeqShape', 'stmWriteValueShape', 'entrySeqWorkerShape',
+-- 'stmRaiseCafShape', 'stmRetryShape', 'catchRetryAppShape',
+-- 'isDirectCatchStm', 'satNestShape', 'catchStmAppShape',
+-- 'entrySeqShape', 'bypassBranchShape', 'bypassShape', 'forwardShape',
+-- 'literalShape'), and the router ('isRefBinding') sends them down
+-- the REF lane, so the collection lowering chain ('lowerOne') must
+-- carry the same fourteen arms the library lane
+-- ('helperLowerOrdinary') already carries. A covered binding whose
+-- lowering fails contradicts its claimed source shape and stays an
+-- invalid document. A plan-less entry with no alternative, or whose
+-- alternative no probe claims, is instead a valid document outside
+-- the producer scope: the envelope declines it ('UnsupportedShape',
+-- exit 1) rather than reporting it as a self-contradiction
+-- ('InvalidDocument', exit 3). The assembly re-derivation
+-- ('ModuleRefTailJoin.refAdaptEntry') keeps the contradiction verdict
+-- for the same spellings: there the pair bridge already proved the
+-- shape, so disagreement contradicts the assembly inputs.
 collectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
 collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
@@ -808,6 +831,93 @@ collectionEnvelope docHash srcHash raw doc = do
           case lowerTerminalForwardMethod doc req fwdAlt of
             Right fwdMethod -> Right [fwdMethod]
             Left why -> Left (InvalidDocument ("collection terminal forward contradicts its source shape: " ++ why))
+        -- The STM families lower through the same source-proven
+        -- lowerings as the library lane. See Note [W154 entry STM coverage].
+        -- The collection route mints the same body alternatives for
+        -- them, so it lowers them the same way instead of falling
+        -- through to the scope-decline below.
+        (_, _, Nothing, _) | Just seqAlt <- lookupAlt ident, stmWriteSeqShape doc ident ->
+          case lowerStmWriteTailMethod doc req seqAlt of
+            Right seqMethod -> Right [seqMethod]
+            Left why -> Left (InvalidDocument ("collection STM write-seq contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just cafAlt <- lookupAlt ident, stmRaiseCafShape doc ident ->
+          case lowerStmRaiseCafMethod doc req cafAlt of
+            Right cafMethod -> Right [cafMethod]
+            Left why -> Left (InvalidDocument ("collection STM raise-CAF contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just retAlt <- lookupAlt ident, stmRetryShape doc ident ->
+          case lowerStmRetryMethod doc req retAlt of
+            Right retMethod -> Right [retMethod]
+            Left why -> Left (InvalidDocument ("collection STM retry contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just valAlt <- lookupAlt ident, stmWriteValueShape doc ident ->
+          case lowerStmWriteValueMethod doc req valAlt of
+            Right valMethod -> Right [valMethod]
+            Left why -> Left (InvalidDocument ("collection STM write-value contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just workerAlt <- lookupAlt ident, entrySeqWorkerShape doc ident ->
+          case lowerStmEntrySeqWorkerMethod doc req workerAlt of
+            Right workerMethod -> Right [workerMethod]
+            Left why -> Left (InvalidDocument ("collection STM entry-seq worker contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just appAlt <- lookupAlt ident, catchRetryAppShape doc ident ->
+          case lowerCatchRetryAppMethod doc req appAlt of
+            Right appMethod -> Right [appMethod]
+            Left why -> Left (InvalidDocument ("collection STM catchRetry# contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just dirAlt <- lookupAlt ident, isDirectCatchStm doc ident ->
+          case lowerCatchStmDirectMethod doc req dirAlt of
+            Right dirMethod -> Right [dirMethod]
+            Left why -> Left (InvalidDocument ("collection STM catchSTM# contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just satAlt <- lookupAlt ident, satNestShape doc ident ->
+          case lowerCatchStmSatNestMethod doc req satAlt of
+            Right nestMethod -> case checkStmSatNestJoin doc req satAlt nestMethod of
+              Right () -> case lowerNestedPrivateChildMethod doc req satAlt of
+                Right childMethod -> case checkNestedPrivateChildJoin doc req satAlt childMethod of
+                  Right () -> case lowerNestedPrivateHandlerMethods doc req satAlt of
+                    Right handlerMethods -> case checkNestedPrivateHandlerJoin doc req satAlt handlerMethods of
+                      Right () -> Right (nestMethod : childMethod : handlerMethods)
+                      Left why -> Left (InvalidDocument ("collection STM nested-sat handler join contradicts its source shape: " ++ why))
+                    Left why -> Left (InvalidDocument ("collection STM nested-sat handler contradicts its source shape: " ++ why))
+                  Left why -> Left (InvalidDocument ("collection STM nested-sat child join contradicts its source shape: " ++ why))
+                Left why -> Left (InvalidDocument ("collection STM nested-sat child contradicts its source shape: " ++ why))
+              Left why -> Left (InvalidDocument ("collection STM nested-sat contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM nested-sat contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just satAlt <- lookupAlt ident, catchStmAppShape doc ident ->
+          case (,) <$> lowerCatchStmSatMethod doc req satAlt <*> lowerSatTailMethod doc req satAlt of
+            Right (entryMethod, actionMethod) -> Right [entryMethod, actionMethod]
+            Left why -> Left (InvalidDocument ("collection STM catchSTM# sat contradicts its source shape: " ++ why))
+        -- The transact-then-observe entry-seq spine lowers through its
+        -- source-proven whole-spine lowering, as on the library lane.
+        (_, _, Nothing, _) | Just branchAlt <- lookupAlt ident, bypassBranchShape doc ident ->
+          case lowerBypassBranchMethods doc req branchAlt of
+            Right branchMethods -> case checkStmEntrySeqBypassBranchJoin doc req branchAlt branchMethods of
+              Right () -> Right branchMethods
+              Left why -> Left (InvalidDocument ("collection STM retry-bypass branch contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM retry-bypass branch contradicts its source shape: " ++ why))
+        -- The no-newTVar retry-bypass entry lowers through its
+        -- source-proven whole-entry lowering, as on the library lane.
+        (_, _, Nothing, _) | Just bypassAlt <- lookupAlt ident, bypassShape doc ident ->
+          case lowerStmEntrySeqBypassMethods doc req bypassAlt of
+            Right bypassMethods -> case checkStmEntrySeqBypassJoin doc req bypassAlt bypassMethods of
+              Right () -> Right bypassMethods
+              Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM retry-bypass entry contradicts its source shape: " ++ why))
+        -- The int-forward wrapper lowers through its source-proven
+        -- whole-wrapper lowering, as on the library lane.
+        (_, _, Nothing, _) | Just forwardAlt <- lookupAlt ident, forwardShape doc ident ->
+          case lowerStmEntrySeqForwardMethods doc req forwardAlt of
+            Right forwardMethods -> case checkStmEntrySeqForwardJoin doc req forwardAlt forwardMethods of
+              Right () -> Right forwardMethods
+              Left why -> Left (InvalidDocument ("collection STM int-forward wrapper contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM int-forward wrapper contradicts its source shape: " ++ why))
+        -- The nullary literal worker lowers through its source-proven
+        -- single-method lowering, as on the library lane.
+        (_, _, Nothing, _) | Just literalAlt <- lookupAlt ident, literalShape doc ident ->
+          case lowerStmEntrySeqLiteralMethods doc req literalAlt of
+            Right literalMethods -> case checkStmEntrySeqLiteralJoin doc req literalAlt literalMethods of
+              Right () -> Right literalMethods
+              Left why -> Left (InvalidDocument ("collection STM literal worker contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("collection STM literal worker contradicts its source shape: " ++ why))
+        (_, _, Nothing, _) | Just seqAlt <- lookupAlt ident, entrySeqShape doc ident ->
+          case lowerStmEntrySeqMethods doc req seqAlt of
+            Right seqMethods -> Right seqMethods
+            Left why -> Left (InvalidDocument ("collection STM entry-seq contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
           case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right fwdMethods) -> Right fwdMethods
@@ -820,8 +930,13 @@ collectionEnvelope docHash srcHash raw doc = do
             Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
             Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
             Nothing -> Left (InvalidDocument ("collection REF entry does not engage: " ++ LM.prettyIdentity ident))
-          (Nothing, _) -> Left (InvalidDocument ("collection plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
-          (Just _, Nothing) -> Left (InvalidDocument ("collection REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+          -- A plan-less entry the producer gave no body alternative
+          -- for, or whose alternative no lane probe claims, is a valid
+          -- document outside the producer scope. See Note [W154 entry STM coverage].
+          -- Never a self-contradiction: the envelope declines it
+          -- instead of reporting exit 3.
+          (Nothing, _) -> Left (UnsupportedShape ("collection plan-less entry is outside the producer scope: " ++ LM.prettyIdentity ident))
+          (Just _, Nothing) -> Left (UnsupportedShape ("collection REF alternative is outside the producer scope: " ++ LM.prettyIdentity ident))
         (_, _, Just plan, _) -> case lowerPlaced doc geo placed (ident, entryLabel, plan, entryInfos) of
           Right scalarMethods -> Right scalarMethods
           Left genericWhy -> Left (UnsupportedShape genericWhy)
@@ -1284,8 +1399,11 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
         Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
         Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
         Nothing -> Left (InvalidDocument ("library REF entry does not engage: " ++ LM.prettyIdentity ident))
-      (Nothing, _) -> Left (InvalidDocument ("library plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
-      (Just _, Nothing) -> Left (InvalidDocument ("library REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+      -- As on the collection route. See Note [W154 entry STM coverage].
+      -- An unclaimed plan-less helper entry is outside the producer
+      -- scope, never a self-contradiction.
+      (Nothing, _) -> Left (UnsupportedShape ("library plan-less entry is outside the producer scope: " ++ LM.prettyIdentity ident))
+      (Just _, Nothing) -> Left (UnsupportedShape ("library REF alternative is outside the producer scope: " ++ LM.prettyIdentity ident))
     Just plan
       | any isFrameOp (pCode plan) ->
           Left (UnsupportedShape ("library frame continuation is outside the producer scope: " ++ LM.prettyIdentity ident))
