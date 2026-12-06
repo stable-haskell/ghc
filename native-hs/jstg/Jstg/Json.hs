@@ -5,9 +5,27 @@
 -- arrays, strings (with escapes), numbers (kept as raw text),
 -- booleans and null. Object key order and duplicates are preserved
 -- as parsed; callers decide what to enforce.
+--
+-- Note [W179 JSON decoder bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audit (observed): the decoder accepted (a) arbitrarily deep nesting,
+-- so a short @[[[[...@ input (64 MiB of @[@ passes BoundedInput) grew
+-- the Haskell stack without limit, (b) @--5@ as a number because the
+-- integer part recursed on every @-@, (c) arbitrarily long digit runs,
+-- (d) lone or reversed UTF-16 surrogate @\\u@ escapes, which yield
+-- 'Char's that are not Unicode scalar values, and (e) raw control
+-- characters (< U+0020) inside strings, which RFC 8259 forbids.
+-- Truncation (unterminated string/array/object, short @\\u@ escape)
+-- was already refused.  JSON has no back-references, so a cycle cannot
+-- be expressed; a bounded depth is the cycle/blow-up guard.
+-- Limits: 'maxDepth' = 4096 (the deepest committed fixture is 2001),
+-- 'maxNumberLength' = 4096 characters.  Valid surrogate pairs combine
+-- into one scalar; every other surrogate is refused.
 module Jstg.Json
   ( JVal (..)
   , parseJson
+  , maxDepth
+  , maxNumberLength
   ) where
 
 import Data.Char (chr, isDigit, ord)
@@ -23,9 +41,17 @@ data JVal
 
 type PResult a = Either String (a, String)
 
+-- | Maximum container nesting accepted by 'parseJson'.
+maxDepth :: Int
+maxDepth = 4096
+
+-- | Maximum characters in one number token.
+maxNumberLength :: Int
+maxNumberLength = 4096
+
 parseJson :: String -> Either String JVal
 parseJson input =
-  case parseValue (skipWs input) of
+  case parseValue 0 (skipWs input) of
     Left err -> Left err
     Right (val, rest) ->
       case skipWs rest of
@@ -35,17 +61,18 @@ parseJson input =
 skipWs :: String -> String
 skipWs = dropWhile (`elem` " \t\n\r")
 
-parseValue :: String -> PResult JVal
-parseValue [] = Left "unexpected end of input"
-parseValue ('{' : rest) = fmap (\(kvs, r) -> (JObj kvs, r)) (parseObject rest)
-parseValue ('[' : rest) = fmap (\(vs, r) -> (JArr vs, r)) (parseArray rest)
-parseValue s@('"' : _) = fmap (\(t, r) -> (JStr t, r)) (parseString s)
-parseValue s@('t' : _) = literal s "true" (JBool True)
-parseValue s@('f' : _) = literal s "false" (JBool False)
-parseValue s@('n' : _) = literal s "null" JNull
-parseValue s@(c : _)
-  | c == '-' || isDigit c = fmap (\(t, r) -> (JNum t, r)) (parseNumber s)
-  | otherwise = Left ("unexpected character: " ++ [c])
+parseValue :: Int -> String -> PResult JVal
+parseValue _ [] = Left "unexpected end of input"
+parseValue d s@(c0 : rest0)
+  | (c0 == '{' || c0 == '[') && d >= maxDepth = Left "JSON nesting too deep"
+  | c0 == '{' = fmap (\(kvs, r) -> (JObj kvs, r)) (parseObject (d + 1) rest0)
+  | c0 == '[' = fmap (\(vs, r) -> (JArr vs, r)) (parseArray (d + 1) rest0)
+  | c0 == '"' = fmap (\(t, r) -> (JStr t, r)) (parseString s)
+  | c0 == 't' = literal s "true" (JBool True)
+  | c0 == 'f' = literal s "false" (JBool False)
+  | c0 == 'n' = literal s "null" JNull
+  | c0 == '-' || isDigit c0 = fmap (\(t, r) -> (JNum t, r)) (parseNumber s)
+  | otherwise = Left ("unexpected character: " ++ [c0])
 
 literal :: String -> String -> JVal -> PResult JVal
 literal s word val =
@@ -53,48 +80,48 @@ literal s word val =
     then Right (val, drop (length word) s)
     else Left ("expected literal " ++ word)
 
-parseObject :: String -> PResult [(String, JVal)]
-parseObject s =
+parseObject :: Int -> String -> PResult [(String, JVal)]
+parseObject d s =
   case skipWs s of
     [] -> Left "unterminated object"
     ('}' : rest) -> Right ([], rest)
     s' -> do
       (key, r1) <- parseString s'
       r2 <- expect ':' (skipWs r1)
-      (val, r3) <- parseValue (skipWs r2)
-      (more, r4) <- restOfObject (skipWs r3)
+      (val, r3) <- parseValue d (skipWs r2)
+      (more, r4) <- restOfObject d (skipWs r3)
       Right ((key, val) : more, r4)
 
-restOfObject :: String -> PResult [(String, JVal)]
-restOfObject [] = Left "unterminated object"
-restOfObject ('}' : rest) = Right ([], rest)
-restOfObject (',' : rest) = do
+restOfObject :: Int -> String -> PResult [(String, JVal)]
+restOfObject _ [] = Left "unterminated object"
+restOfObject _ ('}' : rest) = Right ([], rest)
+restOfObject d (',' : rest) = do
   let s' = skipWs rest
   (key, r1) <- parseString s'
   r2 <- expect ':' (skipWs r1)
-  (val, r3) <- parseValue (skipWs r2)
-  (more, r4) <- restOfObject (skipWs r3)
+  (val, r3) <- parseValue d (skipWs r2)
+  (more, r4) <- restOfObject d (skipWs r3)
   Right ((key, val) : more, r4)
-restOfObject _ = Left "expected ',' or '}' in object"
+restOfObject _ _ = Left "expected ',' or '}' in object"
 
-parseArray :: String -> PResult [JVal]
-parseArray s =
+parseArray :: Int -> String -> PResult [JVal]
+parseArray d s =
   case skipWs s of
     [] -> Left "unterminated array"
     (']' : rest) -> Right ([], rest)
     s' -> do
-      (val, r1) <- parseValue s'
-      (more, r2) <- restOfArray (skipWs r1)
+      (val, r1) <- parseValue d s'
+      (more, r2) <- restOfArray d (skipWs r1)
       Right (val : more, r2)
 
-restOfArray :: String -> PResult [JVal]
-restOfArray [] = Left "unterminated array"
-restOfArray (']' : rest) = Right ([], rest)
-restOfArray (',' : rest) = do
-  (val, r1) <- parseValue (skipWs rest)
-  (more, r2) <- restOfArray (skipWs r1)
+restOfArray :: Int -> String -> PResult [JVal]
+restOfArray _ [] = Left "unterminated array"
+restOfArray _ (']' : rest) = Right ([], rest)
+restOfArray d (',' : rest) = do
+  (val, r1) <- parseValue d (skipWs rest)
+  (more, r2) <- restOfArray d (skipWs r1)
   Right (val : more, r2)
-restOfArray _ = Left "expected ',' or ']' in array"
+restOfArray _ _ = Left "expected ',' or ']' in array"
 
 expect :: Char -> String -> Either String String
 expect _ [] = Left "unexpected end of input"
@@ -109,9 +136,30 @@ parseString ('"' : rest) = go rest []
     go ('"' : r) acc = Right (reverse acc, r)
     go ('\\' : c : r) acc = do
       (ch, r') <- parseEscape c r
-      go r' (ch : acc)
-    go (c : r) acc = go r (c : acc)
+      (ch', r'') <- joinSurrogate ch r'
+      go r'' (ch' : acc)
+    go (c : r) acc
+      | ord c < 0x20 = Left "raw control character in string"
+      | otherwise = go r (c : acc)
 parseString _ = Left "expected string"
+
+-- | Combine a high surrogate with a following @\\uDC00..DFFF@ escape;
+-- refuse any other surrogate (see Note [W179 JSON decoder bounds]).
+joinSurrogate :: Char -> String -> Either String (Char, String)
+joinSurrogate ch r
+  | isHigh n = case r of
+      ('\\' : 'u' : more) -> do
+        (lo, r') <- parseEscape 'u' more
+        if isLow (ord lo)
+          then Right (chr (0x10000 + (n - 0xD800) * 0x400 + (ord lo - 0xDC00)), r')
+          else Left "invalid surrogate pair"
+      _ -> Left "unpaired high surrogate"
+  | isLow n = Left "unpaired low surrogate"
+  | otherwise = Right (ch, r)
+  where
+    n = ord ch
+    isHigh x = x >= 0xD800 && x <= 0xDBFF
+    isLow x = x >= 0xDC00 && x <= 0xDFFF
 
 parseEscape :: Char -> String -> Either String (Char, String)
 parseEscape 'n' r = Right ('\n', r)
@@ -142,20 +190,29 @@ hexVal = foldl (\a c -> a * 16 + ord (hexDigit c) - ord '0') 0
       | otherwise = chr (ord c - ord 'A' + ord '0' + 10)
 
 parseNumber :: String -> PResult String
-parseNumber s = do
-  (intPart, r1) <- parseIntPart s
-  (fracPart, r2) <- parseFracPart r1
-  (expPart, r3) <- parseExpPart r2
-  Right (intPart ++ fracPart ++ expPart, r3)
+parseNumber s
+  | length (take (maxNumberLength + 1) (takeWhile numChar s)) > maxNumberLength =
+      Left "number too long"
+  | otherwise = do
+      (intPart, r1) <- parseIntPart s
+      (fracPart, r2) <- parseFracPart r1
+      (expPart, r3) <- parseExpPart r2
+      Right (intPart ++ fracPart ++ expPart, r3)
 
 parseIntPart :: String -> PResult String
-parseIntPart ('-' : r) = fmap (\(d, x) -> ('-' : d, x)) (parseIntPart r)
-parseIntPart ('0' : r) = Right ("0", r)
-parseIntPart s@(c : _)
+parseIntPart ('-' : r) = fmap (\(d, x) -> ('-' : d, x)) (parseUnsignedInt r)
+parseIntPart s = parseUnsignedInt s
+
+parseUnsignedInt :: String -> PResult String
+parseUnsignedInt ('0' : r) = Right ("0", r)
+parseUnsignedInt s@(c : _)
   | isDigit c =
       let (ds, r) = span isDigit s
        in Right (ds, r)
-parseIntPart _ = Left "invalid number"
+parseUnsignedInt _ = Left "invalid number"
+
+numChar :: Char -> Bool
+numChar c = isDigit c || c `elem` "+-.eE"
 
 parseFracPart :: String -> PResult String
 parseFracPart ('.' : r) =
