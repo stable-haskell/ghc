@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-06 14:05 UTC",
+  "generated_utc": "2026-12-06 14:19 UTC",
   "rows": [
     {
       "actual_min": 24.0,
@@ -7656,24 +7656,53 @@
       "roll_raw_mae": 32.34625,
       "slice_id": "job-1459",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 2.14,
+      "cal_abs": 25.360000000000003,
+      "cal_hit": 0,
+      "cal_ll": 2.5533801756387655,
+      "cal_pred": 27.500000000000004,
+      "cum_cal_hit": 0.28679245283018867,
+      "cum_cal_ll": 0.7000893460620414,
+      "cum_cal_mae": 19.833845911949698,
+      "cum_cal_rmse": 31.39999030702791,
+      "cum_raw_hit": 0.2528301886792453,
+      "cum_raw_ll": 0.8103385397956799,
+      "cum_raw_mae": 24.007622641509435,
+      "cum_raw_rmse": 33.72099481511118,
+      "date": "2026-12-06",
+      "est_min": 45.0,
+      "guarded": false,
+      "idx": 265,
+      "mult": 0.6111111111111112,
+      "ratio": 0.04755555555555556,
+      "raw_abs": 42.86,
+      "raw_hit": 0,
+      "raw_ll": 3.0458566607365594,
+      "resource_class": "M",
+      "roll_cal_mae": 28.517500000000002,
+      "roll_raw_mae": 37.08,
+      "slice_id": "job-1463",
+      "track_id": "remote-queue"
     }
   ],
   "schema_version": 1,
   "source": {
     "file": "docs/reports/estimate-calibration.json",
-    "total_records": 264,
-    "valid_samples": 264
+    "total_records": 265,
+    "valid_samples": 265
   },
   "summary": {
-    "cal_hit": 0.2878787878787879,
-    "cal_ll": 0.6930693050409173,
-    "cal_mae": 19.812913510101026,
-    "cal_rmse": 31.42066181632231,
+    "cal_hit": 0.28679245283018867,
+    "cal_ll": 0.7000893460620414,
+    "cal_mae": 19.833845911949698,
+    "cal_rmse": 31.39999030702791,
     "date_from": "2026-11-27",
     "date_to": "2026-12-06",
-    "mae_improve_pct": 17.22619514830024,
+    "mae_improve_pct": 17.38521465404589,
     "p50_ratio": 0.6333333333333333,
-    "p80_ratio": 1.1044444444444446,
+    "p80_ratio": 1.1022222222222224,
     "per_class": {
       "H": {
         "cal_mae": 28.0,
@@ -7700,16 +7729,16 @@
         "unguarded_mult": 0.7416666666666667
       },
       "M": {
-        "cal_mae": 18.06442708333333,
+        "cal_mae": 18.0993341307815,
         "guard_reason": "",
         "guarded_fallback": false,
         "max_ratio": 3.705111111111111,
-        "mean_bias": 2.2029767628205126,
+        "mean_bias": 2.0710964912280696,
         "min_ratio": 0.023111111111111114,
-        "mult": 0.6111111111111112,
-        "raw_mae": 22.885384615384623,
-        "samples": 208,
-        "unguarded_mult": 0.6111111111111112
+        "mult": 0.6,
+        "raw_mae": 22.98095693779905,
+        "samples": 209,
+        "unguarded_mult": 0.6
       },
       "X": {
         "cal_mae": 79.0909090909091,
@@ -7724,14 +7753,14 @@
         "unguarded_mult": 0.4888888888888889
       }
     },
-    "r2_cal": 0.26294010327304673,
-    "r2_raw": 0.15304723655922403,
-    "raw_hit": 0.2537878787878788,
-    "raw_ll": 0.8018706681254494,
-    "raw_mae": 23.936212121212122,
-    "raw_rmse": 33.681663454026484,
+    "r2_cal": 0.2632196491055506,
+    "r2_raw": 0.15027232327446005,
+    "raw_hit": 0.2528301886792453,
+    "raw_ll": 0.8103385397956799,
+    "raw_mae": 24.007622641509435,
+    "raw_rmse": 33.72099481511118,
     "roll20_cal_med_ll": 0.7277723794839459,
     "roll20_raw_med_ll": 0.7330463517956534,
-    "samples": 264
+    "samples": 265
   }
 }

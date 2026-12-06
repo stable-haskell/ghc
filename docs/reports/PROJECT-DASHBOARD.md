@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `3e59f7ad0` - master - Generated 2026-12-06 14:06 UTC.
+HEAD `3970e6678` - master - Generated 2026-12-06 14:56 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 183 commits / 24h; 37 worktrees tracked
+- Fleet: 183 commits / 24h; 35 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 183 commits; 7d: 1117; 14d: 2258; 28d: 3032; 56d: 6586; Since 2026-08-20: 9,133 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 183 commits; 7d: 1123; 14d: 2264; 28d: 3038; 56d: 6592; Since 2026-08-20: 9,139 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,12 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `3970e6678` 2026-12-06 23:52 [PIXEL] fix(pixel-w149-simplcore): withhold frontend cotune for pragma-leveled modules
+- `45dbf69ff` 2026-12-06 23:50 [PIXEL] fix(pixel-w156-canon): raise canonical container-width bound 2048 -> 32768
+- `2ba4dbe37` 2026-12-06 23:16 [STACKAGE] fix(ghcd): reconcile w148 roundtrip with w147 daemon refusal contract
+- `3095ccb2e` 2026-12-06 21:02 [CONSOLIDATION] fix(ghcd): rebase MCP roundtrip hardening onto master over unified daemon fold
+- `ad3552b66` 2026-12-06 23:18 [GEN] feat(unified-w147-phase-a2-cli): land driver multi-mode dispatch with backend stubs
+- `f50d3407a` 2026-12-06 23:06 [PERF] chore(reports): refresh project and estimation dashboards after Wave 147-154 harvests
 - `3e59f7ad0` 2026-12-06 22:46 [PIXEL] fix(pixel-w154-exit3): mirror STM lowering arms into entry route; decline unknown shapes
 - `1dff698a7` 2026-12-06 22:17 [GEN] feat(unified-w149): gate JVM jar assembly on per-class emission verify
 - `0c05d4fd8` 2026-12-06 22:30 [PIXEL] fix(pixel-w154-frontend-rename): accept -unit home units and export per-unit JSTG
@@ -159,12 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `826fa2f1d` 2026-12-06 15:54 [PERF] chore(roadmap): promote unified-ghc-single-binary to P0 and defer perf-parity-100pct to P2 post-merge
 - `9a8a2794c` 2026-12-06 15:48 [PERF] chore(reports): refresh flag-sprawl-registry after wave harvest
 - `5bbf4b187` 2026-12-06 15:46 [PERF] docs(buildqueue): pivot fleet to Correctness-First (testsuite-pixel to 100% green before further perf micro-opt waves)
-- `521b2fbe6` 2026-12-06 15:44 [PERF] perf(rts-runtime-misc): O(N)/single-pass optimization and INV-QUAL-007 triad
-- `4f83c0dde` 2026-12-06 15:34 [PERF] perf/rts-concurrency-sched-b3: Blocker/Stack/SparkPool/ForkOps/ThreadOps fast-path opt
-- `4ad4f8ef3` 2026-12-06 15:27 [PERF] chore(reports): refresh flag-sprawl-registry after wave harvest
-- `b80ce4e33` 2026-12-06 15:21 [PERF] perf(scripts-ghcd-driver-b3): complete slice wt-perf-scripts-ghcd-driver-b3
-- `ade5da0d3` 2026-12-06 15:13 [PERF] perf(native-llvm-rem-b3): single-pass remainder of LLVM Phase B corpus/harness builders
-- `dfeeff781` 2026-12-06 14:42 [PERF] perf(...): complete slice wt-perf-compiler-intrinsics2-b3
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 08:56 UTC); total work: 103.7h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 09:44 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.63x median actual/est over 264 samples (MAE 23.9m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.7h (80th-pct ratio 1.10x).
+Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -113h06m -> +0h05m on Local-1 [P0 M 147m (raw 240m · M 0.61x)]
-- mstg-multibackend/mb-dotnet: -112h36m -> +0h05m on Local-10 [P0 M 73m (raw 120m · M 0.61x)]
-- mstg-multibackend/mb-llvm: -112h36m -> +0h05m on Local-11 [P0 M 73m (raw 120m · M 0.61x)]
-- mstg-multibackend/mb-wasmgc: -112h36m -> +0h05m on Local-12 [P0 M 73m (raw 120m · M 0.61x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -102h36m -> +0h05m on Local-2 [P2 M 92m (raw 150m · M 0.61x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -103h06m -> +0h05m on Local-3 [P2 M 147m (raw 240m · M 0.61x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -112h36m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.61x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -112h36m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.61x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h55m on Local-6 [P1 M 55m (raw 90m · M 0.61x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h55m on Local-7 [P1 M 55m (raw 90m · M 0.61x)]
-- flagship-apps/flagship:hscolour: +0h00m -> +0h55m on Local-8 [P1 M 55m (raw 90m · M 0.61x)]
+- testsuite-pixel/pixel:temurin-jar: -113h56m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -113h26m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -113h26m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -113h26m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -103h26m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -103h56m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -113h26m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -113h26m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
+- flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
+- flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -107h06m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -107h06m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -120h06m -> +0h05m on Remote-3 [P0 X 60m]
-- perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h16m on Local-5 [P2 M 55m (raw 90m · M 0.61x)]
-- release-distribution/dist-curl-sh-installer: +0h24m -> +1h01m on Local-4 [P2 M 37m (raw 60m · M 0.61x)]
-- release-distribution/dist-flake-nix-static-prebuilds: +0h55m -> +1h32m on Local-6 [P2 M 37m (raw 60m · M 0.61x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -120h06m -> +0h05m on Remote-3 [P0 X 60m]
-- perf-parity-100pct/perf:nofib-118-sub2x: +1h32m -> +4h35m on Local-10 [P2 M 183m (raw 300m · M 0.61x)]
-- stackage-conformance/stackage-l0-core-71: -112h36m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -102h36m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -102h36m -> +0h05m on Remote-1 [P2 X 120m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -107h56m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -107h56m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -120h56m -> +0h05m on Remote-3 [P0 X 60m]
+- perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
+- release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
+- release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
+- testsuite-pixel/pixel:stock-stable-ghc: -120h56m -> +0h05m on Remote-3 [P0 X 60m]
+- perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
+- stackage-conformance/stackage-l0-core-71: -113h26m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -103h26m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -103h26m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -289,13 +289,19 @@ Estimate calibration: 0.63x median actual/est over 264 samples (MAE 23.9m); cali
 - perf-parity-100pct/perf:multibackend-radar: +18h30m -> +22h30m on Remote-1 [P2 X 240m]
 - stackage-conformance/stackage-l2-midtier-1000: +21h00m -> +25h00m on Remote-2 [P2 X 240m] [critical]
 - stackage-conformance/stackage-l3-full-3500: +25h00m -> +31h00m on Remote-1 [P2 X 360m] [critical]
-- release-distribution/dist-live-signed-release-cut: +31h00m -> +31h37m on Local-1 [P2 M 37m (raw 60m · M 0.61x)] [critical]
-- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +31h37m -> +32h50m on Local-1 [P0 M 73m (raw 120m · M 0.61x)] [critical]
-- unified-ghc-single-binary/unified:haskell-jvm-backend: +32h50m -> +38h50m on Remote-1 [P0 X 360m] [critical]
-- unified-ghc-single-binary/unified:hadrian-upstream-build: +38h50m -> +42h50m on Remote-1 [P0 X 240m] [critical]
+- release-distribution/dist-live-signed-release-cut: +31h00m -> +31h36m on Local-1 [P2 M 36m (raw 60m · M 0.60x)] [critical]
+- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +31h36m -> +32h48m on Local-1 [P0 M 72m (raw 120m · M 0.60x)] [critical]
+- unified-ghc-single-binary/unified:haskell-jvm-backend: +32h48m -> +38h48m on Remote-1 [P0 X 360m] [critical]
+- unified-ghc-single-binary/unified:hadrian-upstream-build: +38h48m -> +42h48m on Remote-1 [P0 X 240m] [critical]
 
 ## Recent master Landings
 
+- `3970e6678` 2026-12-06 23:52 [PIXEL] fix(pixel-w149-simplcore): withhold frontend cotune for pragma-leveled modules
+- `45dbf69ff` 2026-12-06 23:50 [PIXEL] fix(pixel-w156-canon): raise canonical container-width bound 2048 -> 32768
+- `2ba4dbe37` 2026-12-06 23:16 [STACKAGE] fix(ghcd): reconcile w148 roundtrip with w147 daemon refusal contract
+- `3095ccb2e` 2026-12-06 21:02 [CONSOLIDATION] fix(ghcd): rebase MCP roundtrip hardening onto master over unified daemon fold
+- `ad3552b66` 2026-12-06 23:18 [GEN] feat(unified-w147-phase-a2-cli): land driver multi-mode dispatch with backend stubs
+- `f50d3407a` 2026-12-06 23:06 [PERF] chore(reports): refresh project and estimation dashboards after Wave 147-154 harvests
 - `3e59f7ad0` 2026-12-06 22:46 [PIXEL] fix(pixel-w154-exit3): mirror STM lowering arms into entry route; decline unknown shapes
 - `1dff698a7` 2026-12-06 22:17 [GEN] feat(unified-w149): gate JVM jar assembly on per-class emission verify
 - `0c05d4fd8` 2026-12-06 22:30 [PIXEL] fix(pixel-w154-frontend-rename): accept -unit home units and export per-unit JSTG
@@ -326,22 +332,19 @@ Estimate calibration: 0.63x median actual/est over 264 samples (MAE 23.9m); cali
 - `826fa2f1d` 2026-12-06 15:54 [PERF] chore(roadmap): promote unified-ghc-single-binary to P0 and defer perf-parity-100pct to P2 post-merge
 - `9a8a2794c` 2026-12-06 15:48 [PERF] chore(reports): refresh flag-sprawl-registry after wave harvest
 - `5bbf4b187` 2026-12-06 15:46 [PERF] docs(buildqueue): pivot fleet to Correctness-First (testsuite-pixel to 100% green before further perf micro-opt waves)
-- `521b2fbe6` 2026-12-06 15:44 [PERF] perf(rts-runtime-misc): O(N)/single-pass optimization and INV-QUAL-007 triad
-- `4f83c0dde` 2026-12-06 15:34 [PERF] perf/rts-concurrency-sched-b3: Blocker/Stack/SparkPool/ForkOps/ThreadOps fast-path opt
-- `4ad4f8ef3` 2026-12-06 15:27 [PERF] chore(reports): refresh flag-sprawl-registry after wave harvest
-- `b80ce4e33` 2026-12-06 15:21 [PERF] perf(scripts-ghcd-driver-b3): complete slice wt-perf-scripts-ghcd-driver-b3
-- `ade5da0d3` 2026-12-06 15:13 [PERF] perf(native-llvm-rem-b3): single-pass remainder of LLVM Phase B corpus/harness builders
-- `dfeeff781` 2026-12-06 14:42 [PERF] perf(...): complete slice wt-perf-compiler-intrinsics2-b3
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 3, failed 17, cancelled 0.
+Running 2, queued 2, done 4, failed 16, cancelled 0.
 - job-1454: [P1] d4-p0-pixel-graal-normal on aarch64-darwin-4.lan: running
+- job-1460: [P1] d3-p0-pixel-temurin-opt-v2 on aarch64-darwin-3.lan: running
+- job-1461: [P1] d4-p0-pixel-temurin-normal-v2 on aarch64-darwin-4.lan: queued
+- job-1462: [P1] d4-p0-pixel-graal-normal-v2 on aarch64-darwin-4.lan: queued
 
