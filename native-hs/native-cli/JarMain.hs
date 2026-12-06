@@ -86,7 +86,7 @@
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 module Main where
 
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf, nub)
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import UnifiedBackend
   ( allBackends
@@ -398,6 +398,10 @@ usage prog =
     ++ "  -static, -dynamic, -fPIC, -fno-PIC and bare -i (empty the import\n"
     ++ "  path) are forwarded to the frontend.\n"
     ++ "  See Note [Unified native-CLI build mode].\n"
+    ++ "  -package-db PATH, -package-env FILE|-, -clear-package-db,\n"
+    ++ "  -global-package-db, -user-package-db and -hide-all-packages are\n"
+    ++ "  forwarded; contradictions refuse.\n"
+    ++ "  See Note [Unified native-CLI package stack].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -588,6 +592,11 @@ parseArgs argv = go argv emptyOpts
       | isOptcWarningValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-optc", v]})
       | otherwise = Left ("-optc needs one warning-shaped value like -Wno-implicit, got: " ++ v)
     go ("-optc" : []) _ = Left "missing value for -optc"
+    -- See Note [Unified native-CLI package stack].
+    go ("-package-db" : v : rest) opts = stackValue "-package-db" False v rest opts
+    go ("-package-db" : []) _ = Left "missing value for -package-db"
+    go ("-package-env" : v : rest) opts = stackValue "-package-env" True v rest opts
+    go ("-package-env" : []) _ = Left "missing value for -package-env"
     go ("-ignore-dot-ghci" : _) _ =
       Left "unsupported GHCi flag -ignore-dot-ghci; no interpreter lane (use -fno-code lane flags)"
     go (arg : rest) opts
@@ -649,6 +658,17 @@ parseArgs argv = go argv emptyOpts
     dirFlag name set v rest
       | null v || any (`elem` "\0\r\n") v = Left ("-" ++ name ++ " needs one nonempty directory (no NUL/newline smuggling)")
       | otherwise = go rest (set v)
+    -- | One package-stack value word (@-package-db PATH@,
+    -- @-package-env FILE@): nonempty, free of NUL\/CR\/LF, and not
+    -- flag-led (only @-package-env -@, the "no environment" spelling,
+    -- may be a bare dash). Rides verbatim in CLI order.
+    stackValue :: String -> Bool -> String -> [String] -> JarCliOpts -> Either String JarCliOpts
+    stackValue name dashOk v rest opts
+      | null v || any (`elem` "\0\r\n") v =
+          Left (name ++ " needs one nonempty value (no NUL/newline smuggling)")
+      | "-" `isPrefixOf` v && not (dashOk && v == "-") =
+          Left (name ++ " needs a path, not a flag, got: " ++ show v)
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ [name, v]})
     addSource arg rest opts
       | null (coSource opts) = go rest (opts {coSource = arg})
       -- Whole-source load on every lane: the entry plus testsuite
@@ -660,6 +680,10 @@ parseArgs argv = go argv emptyOpts
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
+      | "-user-package-db" `elem` coGhcArgs opts && "-no-user-package-db" `elem` coGhcArgs opts =
+          Left "-user-package-db contradicts -no-user-package-db"
+      | length (nub (envValues (coGhcArgs opts))) > 1 =
+          Left "-package-env given with contradictory values"
       | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
       | coPrune opts && coSaveMainJstg opts /= Nothing = Left "--save-main-jstg applies to the automatic entry; refusing with --prune"
       | isCompileOnly opts && coNativePlanPair opts = Left "--native-plan-pair needs a link; refusing with compile-only (-c / --make without -o)"
@@ -681,6 +705,11 @@ parseArgs argv = go argv emptyOpts
         || (not (null (coExtraSources opts)) && coJarOut opts == Nothing)
     bootJavaSet :: JarCliOpts -> Bool
     bootJavaSet opts = coBootJavaDeadlineMs opts /= Nothing || coBootJavaHeap opts /= Nothing || coBootJavaPath opts /= Nothing
+    -- | Values of every forwarded @-package-env@ pair, in CLI order.
+    envValues :: [String] -> [String]
+    envValues ("-package-env" : v : more) = v : envValues more
+    envValues (_ : more) = envValues more
+    envValues [] = []
     allOrNone :: [Bool] -> Bool
     allOrNone flags = and flags || not (or flags)
 
@@ -753,6 +782,9 @@ testsuiteForwardFlags =
   , "-no-user-package-db"
   -- See Note [Unified native-CLI build mode].
   , "-static", "-dynamic", "-fPIC", "-fno-PIC"
+  -- See Note [Unified native-CLI package stack].
+  , "-clear-package-db", "-global-package-db", "-user-package-db"
+  , "-hide-all-packages"
   , "-rtsopts"
   , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
@@ -1492,6 +1524,22 @@ runJar opts job = do
 -- refused: the CLI owns the stack via @-no-user-package-db
 -- -package-env -@. Probes keep precedence; no subprocess is spawned
 -- (INV-COMP-006).
+--
+-- Note [Unified native-CLI package stack]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B8 admits the package-db stack flags cabal, Hadrian and the
+-- testsuite put on the line: the valueless @-clear-package-db@,
+-- @-global-package-db@, @-user-package-db@ (plus the existing
+-- @-no-user-package-db@) and @-hide-all-packages@, and the split
+-- value forms @-package-db PATH@ and @-package-env FILE@. All ride
+-- verbatim in CLI order through 'UnifiedCli.planUnifiedDriver'; the
+-- pinned frontend owns resolution, so stack order is preserved.
+-- Fail closed (exit 2): a missing, empty, NUL\/CR\/LF-carrying or
+-- flag-led value (only @-package-env -@ may be a bare dash);
+-- @=@-joined spellings (unknown flags); @-user-package-db@ together
+-- with @-no-user-package-db@; and two distinct @-package-env@
+-- values. This supersedes the B7 refusal of these spellings. Probes
+-- keep precedence; no subprocess is spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI iface]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
