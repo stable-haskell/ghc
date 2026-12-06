@@ -73,6 +73,7 @@ import qualified Data.Set as Set
 import Jstg.Ast
 import JarWriter (writeJar)
 import qualified JvmClosureLower as Closure
+import qualified JvmEmitVerify as EmitVerify
 import qualified JvmPrimopLower as Primop
 import JvmPureRtsGen (pureRtsClasses)
 import MstgAst (MstgModule)
@@ -184,7 +185,13 @@ mstgToJvmProgram mm entry args = do
 -- | Pack a compiled program as an executable @.jar@ with the main
 -- class recorded in the manifest.
 jvmAssembleJar :: JvmProgram -> Either String BS.ByteString
-jvmAssembleJar prog = writeJar (Just (dotName (jvmMainClass prog))) entries
+jvmAssembleJar prog = do
+  -- See Note [Emitted-Class Verification Gate] in JvmEmitVerify:
+  -- every class clears the per-class gate before any jar byte is
+  -- written, so a corrupt class fails closed here instead of at
+  -- HotSpot load.
+  _ <- EmitVerify.verifyEmittedClasses (jvmMainClass prog) (jvmClasses prog)
+  writeJar (Just (dotName (jvmMainClass prog))) entries
   where
     entries = [(name ++ ".class", bytes) | (name, bytes) <- jvmClasses prog]
     dotName = map (\c -> if c == '/' then '.' else c)

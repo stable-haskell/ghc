@@ -79,6 +79,7 @@ library
     , Jstg.Json
     -- JVM bridge helpers and jar assembly.
     , JvmClosureLower
+    , JvmEmitVerify
     , JvmPrimopLower
     , JvmPureRtsGen
     , JarWriter
