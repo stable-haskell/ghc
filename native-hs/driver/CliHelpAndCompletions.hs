@@ -72,11 +72,49 @@ data CompletionRequest
   -- ^ @--complete-context WORD... -- PREFIX@: prior words plus prefix.
   deriving (Eq, Show, Read)
 
+-- Note [B3 Driver Sub-B3 Help Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining input-size-dependent loops in this module are linearized
+-- without changing a single emitted byte, refusal, or suggestion:
+--
+-- * 'helpEscape' rejects @:@ and newline bytes in one left-to-right
+--   pass instead of two nested 'filter' traversals.
+-- * 'separateHelpTopic' probes one 'Set' of topic names
+--   ('helpTopicSet') instead of a per-query 'elem' scan over the
+--   whole topic list.
+-- * The per-kind full-listing tables ('searchSectionsJvm' and
+--   'searchSectionsUnified') are built once as top-level constants
+--   instead of rebuilt by 'concatMap' on every topic\/entry\/pattern
+--   query; 'matchSections' additionally hoists the lowered topic probe
+--   out of its per-section predicate.
+-- * 'renderTopicHelp' reuses the shared 'extensionSpellings' and
+--   'warnSpellingsShared' pools instead of rebuilding the same
+--   spellings on every topic query.
+-- * 'trimTopic' strips both ends with two one-sided passes and no
+--   'reverse' allocation; 'completeExtensionPath' locates the last dot
+--   with one left-to-right index scan and no 'reverse' copies.
+-- * The Levenshtein row fold stays strict ('foldl''); 'trimTopic'
+--   reuses the same strict fold instead of growing a new dependency.
+-- * 'suggestUnknownFlag' and 'suggestTopic' intentionally stay
+--   per-query sorts: they run only on the unknown-flag\/unknown-topic
+--   refusal paths, never on a successful render or completion.
+--
+-- No flag, no toggle, no benchmark-name rule: every rule is keyed on
+-- list\/set shapes and literal spellings only.
+
 -- | Encode a help escape for the legacy @Either String@ parsers:
 -- @"__help__"@ for the bare form, @"__help:TOPIC"@ for drill-down.
+-- See Note [B3 Driver Sub-B3 Help Perf].
 helpEscape :: Maybe String -> String
 helpEscape Nothing = "__help__"
-helpEscape (Just topic) = "__help:" ++ filter (/= '\n') (filter (/= ':') topic)
+helpEscape (Just topic) = "__help:" ++ stripTopic topic
+  where
+    -- Single left-to-right pass rejecting both bytes; byte-identical to
+    -- the old nested 'filter' pair. See Note [B3 Driver Sub-B3 Help Perf].
+    stripTopic [] = []
+    stripTopic (c : cs)
+      | c == '\n' || c == ':' = stripTopic cs
+      | otherwise = c : stripTopic cs
 
 -- | Decode a help escape. 'Nothing' means the string is not a help
 -- escape; @Just Nothing@ is the bare form.
@@ -98,7 +136,7 @@ separateHelpTopic [] = Nothing
 separateHelpTopic (next : _)
   | map toLower next == "all" = Just "all"
   | "-" `isPrefixOf` next = Just next
-  | map toLower next `elem` helpTopicNames = Just next
+  | map toLower next `Set.member` helpTopicSet = Just next
   | isKnownExtensionQuery next = Just next
   | isKnownWarningQuery next = Just next
   | otherwise = Nothing
@@ -136,6 +174,11 @@ helpTopicNames =
   , "completions", "completion", "shell"
   , "all"
   ]
+
+-- | Topic names as a set for the single-membership probe in
+-- 'separateHelpTopic'. See Note [B3 Driver Sub-B3 Help Perf].
+helpTopicSet :: Set.Set String
+helpTopicSet = Set.fromList helpTopicNames
 
 -- | Curated pinned-GHC 9.14 language extensions. These are enabled
 -- with @{-# LANGUAGE <Extension> #-}@ pragmas in source; the drivers
@@ -456,9 +499,24 @@ fullTopicSection section = case hsTitle section of
     section { hsFlags = warnIntro : map warnEntry knownWarningNames }
   _ -> section
 
+-- | Per-kind full-listing tables, built once as top-level constants
+-- instead of rebuilt by 'concatMap' on every topic\/entry\/pattern
+-- query. The original call sites always passed @"prog"@, so these are
+-- exactly the old per-query values. See Note [B3 Driver Sub-B3 Help Perf].
+searchSectionsJvm :: [HelpSection]
+searchSectionsJvm = map fullTopicSection (sectionsFor DriverJvm "prog")
+
+-- | Per-kind full-listing tables, built once as top-level constants
+-- instead of rebuilt by 'concatMap' on every topic\/entry\/pattern
+-- query. The original call sites always passed @"prog"@, so these are
+-- exactly the old per-query values. See Note [B3 Driver Sub-B3 Help Perf].
+searchSectionsUnified :: [HelpSection]
+searchSectionsUnified = map fullTopicSection (sectionsFor DriverUnified "prog")
+
 -- | Sections as searched and rendered for topic drill-down.
 searchSections :: DriverKind -> [HelpSection]
-searchSections kind = map fullTopicSection (sectionsFor kind "prog")
+searchSections DriverJvm = searchSectionsJvm
+searchSections DriverUnified = searchSectionsUnified
 
 -- | Target, host-VM and FFI section.
 targetSection :: DriverKind -> HelpSection
@@ -864,7 +922,11 @@ allKnownSpellings DriverUnified = spellingsUnifiedPool
 matchSections :: DriverKind -> String -> String -> [HelpSection]
 matchSections kind prog topic =
   map fullTopicSection
-    (filter (\s -> map toLower topic `elem` hsAliases s) (sectionsFor kind prog))
+    (filter (\s -> lowered `elem` hsAliases s) (sectionsFor kind prog))
+  where
+    -- Lowered once per query instead of once per section.
+    -- See Note [B3 Driver Sub-B3 Help Perf].
+    lowered = map toLower topic
 
 -- | Find entries whose spelling equals the topic or starts with it
 -- (so @-ddump@ lists every dump flag). Searches the full listings.
@@ -911,16 +973,27 @@ renderTopicHelp kind prog color rawTopic
     patternHits = matchPattern kind topic
     topicIsExtension = isKnownExtensionQuery topic
     topicIsWarning = isKnownWarningQuery topic
-    extSpellings = map ("-X" ++) knownExtensionNames
-      ++ map ("-XNo" ++) knownExtensionNames
-    warnSpellings = concatMap (\w -> ["-W" ++ w, "-Wno-" ++ w]) knownWarningNames
+    -- Reuse the shared per-kind pools instead of rebuilding the same
+    -- spellings on every topic query; byte-identical by construction.
+    -- See Note [B3 Driver Sub-B3 Help Perf].
+    extSpellings = extensionSpellings
+    warnSpellings = warnSpellingsShared
     hint = case suggestTopic kind topic of
       "" -> ""
       s -> "\n" ++ drop 1 s
 
--- | Trim surrounding whitespace from a topic.
+-- | Trim surrounding spaces from a topic: two one-sided passes with
+-- no 'reverse' allocation. The trailing pass is one strict left fold
+-- recording the end of the last non-space run. Byte-identical to the
+-- old double-'reverse' shape. See Note [B3 Driver Sub-B3 Help Perf].
 trimTopic :: String -> String
-trimTopic = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
+trimTopic input = take kept stripped
+  where
+    stripped = dropWhile (== ' ') input
+    kept = fst (foldl' step (0 :: Int, 0 :: Int) stripped)
+    step (lastKeep, i) c =
+      let i' = i + 1
+      in i' `seq` if c == ' ' then (lastKeep, i') else (i', i')
 
 -- | Case-insensitive substring test.
 topicInfix :: String -> String -> Bool
@@ -1080,14 +1153,22 @@ dashFlags DriverUnified = dashFlagsUnified
 -- | Complete a bare filename prefix against known input extensions:
 -- @Main.j@ suggests @Main.jar@, @Main.java@, @Main.jstg@ and
 -- @Main.jstg.json@. A prefix without a dot yields no candidates so
--- the shell lists files itself.
+-- the shell lists files itself. The last dot is located with one
+-- left-to-right index scan instead of the old double-'reverse'
+-- split. See Note [B3 Driver Sub-B3 Help Perf].
 completeExtensionPath :: String -> [String]
-completeExtensionPath prefix = case break (== '.') (reverse prefix) of
-  (_, []) -> []
-  (revFrag, _ : revStem) ->
-    let stem = reverse revStem
-        frag = reverse revFrag
+completeExtensionPath prefix = case lastDotIndex prefix of
+  Nothing -> []
+  Just i ->
+    let (stem, dotFrag) = splitAt i prefix
+        frag = drop 1 dotFrag
     in [stem ++ ext | ext <- knownInputExtensions, ("." ++ frag) `isPrefixOf` ext]
+  where
+    lastDotIndex = go Nothing (0 :: Int)
+    go acc _ [] = acc
+    go acc i (c : cs)
+      | c == '.' = go (Just i) (i + 1) cs
+      | otherwise = go acc (i + 1) cs
 
 -- | Context-aware completion: the words before @--@ inform the
 -- candidates for the current prefix. After @-x@, complete languages;

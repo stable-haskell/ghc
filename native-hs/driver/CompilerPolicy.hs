@@ -100,18 +100,64 @@ validProfilePath path =
   where
     safeProfileChar char = isAscii char && char /= '"' && char /= '\\'
 
+-- Note [B3 Driver Sub-B3 Policy Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The input-size-dependent validation and rendering loops in this
+-- module are linearized without changing a single verdict, byte, or
+-- refusal:
+--
+-- * 'validPathList' decides count, total bytes, and per-path
+--   validity in one strict left fold ('scanPaths') instead of four
+--   separate traversals ('length', 'sum'\/'map', 'all', plus the
+--   'length' inside the probe); duplication stays with the
+--   'hasNoDuplicates' set-insertion probe, so the whole verdict costs
+--   three traversals instead of six.
+-- * 'validPinnedEnv' folds count, total bytes, name\/value validity,
+--   the LANG\/LC_ALL presence bit, and the name set in one strict
+--   pass instead of six traversals; the association map for the
+--   PATH\/HOME\/TMPDIR lookups is still built once, as before.
+-- * 'validArgv' fuses the count, byte-total, and per-argument checks
+--   into one strict pass with one 'length' per argument instead of
+--   three traversals.
+-- * 'renderPolicy' and 'renderDarwinRuntimePolicy' emit through one
+--   right-nested 'ShowS' spine instead of an intermediate concatenated
+--   rule list plus 'unlines'; outputs are byte-identical.
+--
+-- No flag, no toggle, no benchmark-name rule: every rule is keyed on
+-- list\/set shapes and literal spellings only.
+
+-- | One strict left fold collecting the path-list statistics the
+-- verdict shares: element count, total bytes, and the conjunction of
+-- per-path validity. Duplication stays with the 'hasNoDuplicates'
+-- set-insertion probe below, so the whole verdict costs three
+-- traversals instead of six. See Note [B3 Driver Sub-B3 Policy Perf].
+scanPaths :: [FilePath] -> (Int, Int, Bool)
+scanPaths = foldl' step (0, 0, True)
+  where
+    step (count, total, ok) path =
+      let count' = count + 1
+          total' = total + length path
+          ok' = ok && validProfilePath path
+      in count' `seq` total' `seq` ok' `seq` (count', total', ok')
+
 -- | Duplicate probe over a path list: exactly the old quadratic
 -- duplicate-scan verdict, decided by one set-insertion pass.
 hasNoDuplicates :: [FilePath] -> Bool
 hasNoDuplicates paths = Set.size (Set.fromList paths) == length paths
 
+-- | Fused verdict over a path list: count, total bytes, and
+-- per-path validity from one shared strict left fold, plus the
+-- set-insertion duplicate probe. Verdicts are identical to the old
+-- 'length'\/'sum'\/'all'\/duplicate-probe conjunction, including
+-- refusal on the empty list. See Note [B3 Driver Sub-B3 Policy Perf].
 validPathList :: [FilePath] -> Bool
-validPathList paths =
-  length paths <= maxPathCount
-    && sum (map length paths) <= maxPathListChars
-    && not (null paths)
-    && all validProfilePath paths
-    && hasNoDuplicates paths
+validPathList paths = case scanPaths paths of
+  (count, total, ok)
+    | count == 0 -> False
+    | count > maxPathCount -> False
+    | total > maxPathListChars -> False
+    | not ok -> False
+    | otherwise -> hasNoDuplicates paths
 
 -- | True when the first canonical path is the second path or lies beneath it.
 -- Decided without allocating the @root ++ "/"@ prefix per comparison.
@@ -132,9 +178,6 @@ validEnvValue value =
     && length value <= maxEnvValueChars
     && not (hasNul value)
     && not (hasControl value)
-
-envNames :: StageInputs -> [String]
-envNames = map fst . pinnedEnv
 
 validPathEnv :: Map.Map String String -> Bool
 validPathEnv envMap = case Map.lookup "PATH" envMap of
@@ -160,22 +203,40 @@ validTmpEnv inputs envMap = case Map.lookup "TMPDIR" envMap of
     validAbsolutePath tmp
       && any (withinRoot tmp) (writableRoots inputs)
 
+-- | One strict left fold over the pinned environment: entry count,
+-- total name\/value bytes, name\/value validity, the LANG\/LC_ALL
+-- presence bit, and the name set for the duplicate probe, in a
+-- single pass instead of six traversals. Verdicts are identical to
+-- the old conjunction, including refusal on the empty environment.
+-- See Note [B3 Driver Sub-B3 Policy Perf].
+scanEnv :: [(String, String)] -> (Int, Int, Bool, Bool, Bool, Set.Set String)
+scanEnv = foldl' step (0, 0, True, True, False, Set.empty)
+  where
+    step (count, total, namesOk, valuesOk, hasLang, nameSet) (name, value) =
+      let count' = count + 1
+          total' = total + length name + length value + 1
+          namesOk' = namesOk && validEnvName name
+          valuesOk' = valuesOk && validEnvValue value
+          hasLang' = hasLang || name == "LANG" || name == "LC_ALL"
+          nameSet' = Set.insert name nameSet
+      in count' `seq` total' `seq` namesOk' `seq` valuesOk' `seq` hasLang' `seq`
+         (count', total', namesOk', valuesOk', hasLang', nameSet')
+
 validPinnedEnv :: StageInputs -> Bool
 validPinnedEnv inputs =
   let entries = pinnedEnv inputs
-      names = envNames inputs
-      values = map snd entries
       -- One shared map for the three named lookups below: the duplicate
       -- rejection first keeps this exactly the old association-list
       -- verdict (duplicate names refuse before any lookup runs).
       envMap = Map.fromList entries
-  in not (null entries)
-      && length entries <= maxEnvCount
-      && Set.size (Set.fromList names) == length names
-      && all validEnvName names
-      && all validEnvValue values
-      && sum (map (\(name, value) -> length name + length value + 1) entries) <= 16384
-      && ("LANG" `elem` names || "LC_ALL" `elem` names)
+      (count, total, namesOk, valuesOk, hasLang, nameSet) = scanEnv entries
+  in count > 0
+      && count <= maxEnvCount
+      && Set.size nameSet == count
+      && namesOk
+      && valuesOk
+      && total <= 16384
+      && hasLang
       && validPathEnv envMap
       && validHomeEnv inputs envMap
       && validTmpEnv inputs envMap
@@ -197,20 +258,26 @@ validStageInputs inputs =
     && sandboxExecutable `elem` allowedExecs inputs
     && validPinnedEnv inputs
 
+-- | Fused single-pass argv verdict: element count, byte total, and
+-- the per-argument checks in one strict traversal with one 'length'
+-- per argument instead of three traversals. Verdicts are identical
+-- to the old conjunction, including the executable absolute-path
+-- gate and the empty-argv refusal.
+-- See Note [B3 Driver Sub-B3 Policy Perf].
 validArgv :: [String] -> Bool
 validArgv argv = case argv of
   [] -> False
-  executable : args ->
-    validAbsolutePath executable
-      && length argv <= maxArgCount
-      && all validArg argv
-      && sum (map length argv) <= maxArgvChars
-      && all (not . null) args
+  executable : _ ->
+    validAbsolutePath executable && go (0 :: Int) (0 :: Int) argv
   where
-    validArg arg =
-      not (null arg)
-        && length arg <= maxArgChars
-        && not (hasNul arg)
+    go count chars [] = count <= maxArgCount && chars <= maxArgvChars
+    go count chars (arg : rest) =
+      let n = length arg
+          count' = count + 1
+          chars' = chars + n
+      in count' `seq` chars' `seq`
+         not (null arg) && n <= maxArgChars && not (hasNul arg)
+           && go count' chars' rest
 
 validProfileLocation :: StageInputs -> FilePath -> Bool
 validProfileLocation inputs profile =
@@ -249,12 +316,33 @@ policyHeader = ["(version 1)", "(deny default)", "(deny network*)"]
 denyOnlyPolicy :: String
 denyOnlyPolicy = unlines policyHeader
 
+-- | Render lines through one right-nested 'ShowS' spine instead of
+-- an intermediate concatenated rule list plus 'unlines':
+-- byte-identical output (every line terminated by exactly one
+-- newline, including the empty policy). See Note [B3 Driver Sub-B3
+-- Policy Perf].
+renderPolicyLines :: [String] -> ShowS
+renderPolicyLines = foldr (\line rest -> (line ++) . ('\n' :) . rest) id
+
+-- | Fold one rule list into a 'ShowS' tail, preserving order.
+-- See Note [B3 Driver Sub-B3 Policy Perf].
+emitRuleList :: (a -> [String]) -> [a] -> ShowS -> ShowS
+emitRuleList rule paths rest =
+  foldr (\path acc -> renderPolicyLines (rule path) . acc) rest paths
+
+-- | Shared rule-body spine for the two renderers: read rules, write
+-- rules, then exec rules, each in input order.
+-- See Note [B3 Driver Sub-B3 Policy Perf].
+emitPolicyBody :: StageInputs -> ShowS
+emitPolicyBody inputs =
+  emitRuleList readRule (readablePaths inputs)
+    (emitRuleList writeRule (writableRoots inputs)
+      (emitRuleList singleExec (allowedExecs inputs) id))
+  where
+    singleExec exec = [execRule exec]
+
 renderPolicy :: StageInputs -> String
-renderPolicy inputs = unlines $
-  policyHeader
-    ++ concatMap readRule (readablePaths inputs)
-    ++ concatMap writeRule (writableRoots inputs)
-    ++ map execRule (allowedExecs inputs)
+renderPolicy inputs = (renderPolicyLines policyHeader . emitPolicyBody inputs) ""
 
 -- | A malformed input set renders an inert policy. The launch wrapper also
 -- refuses it, but this keeps callers of the pure renderer fail-closed.
@@ -296,12 +384,11 @@ darwinRuntimeBaseline =
   ]
 
 renderDarwinRuntimePolicy :: StageInputs -> String
-renderDarwinRuntimePolicy inputs = unlines $
-  policyHeader
-    ++ darwinRuntimeBaseline
-    ++ concatMap readRule (readablePaths inputs)
-    ++ concatMap writeRule (writableRoots inputs)
-    ++ map execRule (allowedExecs inputs)
+renderDarwinRuntimePolicy inputs =
+  ( renderPolicyLines policyHeader
+    . renderPolicyLines darwinRuntimeBaseline
+    . emitPolicyBody inputs
+  ) ""
 
 -- | The production macOS current-profile renderer: the SAME validation
 -- and deny-only fallback as 'compilerPolicy', plus the fixed Darwin

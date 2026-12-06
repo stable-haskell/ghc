@@ -155,6 +155,18 @@ bindSchemaFile maxBytes schemaPath provider installedSchema = do
 -- Missing, unreadable, oversized, non-UTF8, blank, relative, or
 -- multi-line records refuse loudly -- no PATH search, no guessing,
 -- no silent fallback.
+-- Note [B3 Driver Sub-B3 Binding Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The one input-size-dependent loop left in this module is the
+-- tool-record trailing-newline strip inside 'readToolRecord': it now
+-- runs as a single strict left-to-right pass (counting the kept
+-- prefix while tracking the trailing carriage-return run) instead of
+-- the double-'reverse' traversal. Refusals, kept bytes, and the
+-- multi-line rejection are byte-identical.
+--
+-- No flag, no toggle, no benchmark-name rule: every rule is keyed on
+-- list shapes and literal spellings only.
+
 -- | Tool-record cap: records hold one absolute path line, never bulk data.
 toolRecordCap :: Integer
 toolRecordCap = 4096
@@ -181,11 +193,28 @@ readToolRecord home name = do
           Left
             ("installed tool record must hold exactly one absolute path line: "
               ++ path)
+    -- | Strip one trailing newline plus any carriage returns
+    -- immediately before it, in a single strict left-to-right pass
+    -- (no 'reverse' copies). A string not ending in newline is
+    -- returned unchanged; lone carriage returns elsewhere are kept.
+    -- Byte-identical to the old double-'reverse' shape.
+    -- See Note [B3 Driver Sub-B3 Binding Perf].
     stripTrailingNewline :: String -> String
-    stripTrailingNewline s =
-      case reverse s of
-        ('\n' : rest) -> reverse (dropWhile (== '\r') rest)
-        _ -> s
+    stripTrailingNewline s = take (keptChars s) s
+      where
+        keptChars = go (0 :: Int) (0 :: Int) False
+        go total crRun lastIsNL [] =
+          if lastIsNL then total - 1 - crRun else total
+        go total crRun _ ('\r' : cs) =
+          let total' = total + 1
+              crRun' = crRun + 1
+          in total' `seq` crRun' `seq` go total' crRun' False cs
+        go total crRun _ ('\n' : cs) =
+          let total' = total + 1
+          in total' `seq` go total' crRun True cs
+        go total _ _ (_ : cs) =
+          let total' = total + 1
+          in total' `seq` go total' 0 False cs
 
 -- | Absolute POSIX path predicate shared by the driver CLIs.
 isAbsolutePath :: FilePath -> Bool

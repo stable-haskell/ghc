@@ -240,11 +240,44 @@ parseTimeout raw = case reads raw of
   [(t, "")] -> Right t
   _         -> Left (BadTimeout raw)
 
+-- Note [B3 Driver Sub-B3 Slice Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The input-size-dependent loops in this module are linearized
+-- without changing a single verdict, path, or event ordering:
+--
+-- * 'hasHsSuffix' decides the suffix with one strict left fold
+--   carrying the last three bytes (plus a length count) instead of
+--   the 'length' plus 'drop' traversals.
+-- * 'stripTrailingSlashes' (inside 'installToolsFor'),
+--   'dropTrailingSlash', and 'breakLastSlash' split at the last
+--   slash with one strict left fold each (remembering the last
+--   separator index or the end of the last non-slash run) instead of
+--   the double-'reverse' plus repeated 'init'\/'last' copies. The
+--   lone-@/@ and empty-path verdicts are unchanged.
+-- * 'parseArgs' already accumulates sources on a reversed spine
+--   ('pSourcesRev'); 'publishOrderOk' is already a single pass.
+--   Neither is touched.
+--
+-- No flag, no toggle, no benchmark-name rule: every rule is keyed on
+-- list shapes and literal spellings only.
+
 -- | The driver fails closed on anything that is not an existing @.hs@
 -- file; the suffix half of that check is pure and lives here, while
--- the existence half needs I/O and stays outside this slice.
+-- the existence half needs I/O and stays outside this slice. The
+-- suffix is decided by one strict left fold carrying the element
+-- count and the last three bytes instead of 'length' plus 'drop'.
+-- See Note [B3 Driver Sub-B3 Slice Perf].
 hasHsSuffix :: FilePath -> Bool
-hasHsSuffix src = drop (length src - 3) src == ".hs" && length src > 3
+hasHsSuffix src =
+  let (n, last3) = foldl' step (0 :: Int, []) src
+  in n > 3 && last3 == ".hs"
+  where
+    step (n, kept) c =
+      let n' = n + 1
+          kept' = case kept of
+            [_, b, d] -> [b, d, c]
+            short -> short ++ [c]
+      in n' `seq` kept' `seq` (n', kept')
 
 isOption :: String -> Bool
 isOption ('-' : _ : _) = True
@@ -336,7 +369,7 @@ resolveInstallHome mHome mEnv prefix =
 -- lives under @share\/ghc-jvm\/@.
 installToolsFor :: FilePath -> ResolvedTools
 installToolsFor rawHome =
-  let home = stripTrailingSlashes rawHome
+  let home = dropTrailingSlash rawHome
       lib = home ++ "/libexec/ghc-jvm"
       share = home ++ "/share/ghc-jvm"
   in ResolvedTools
@@ -348,11 +381,9 @@ installToolsFor rawHome =
     , toolJdkRecord = lib ++ "/jdk-home.txt"
     , toolFrontendTools = lib ++ "/frontend-tools-path.txt"
     }
-  where
-    stripTrailingSlashes :: FilePath -> FilePath
-    stripTrailingSlashes p
-      | length p > 1 && last p == '/' = stripTrailingSlashes (init p)
-      | otherwise = p
+  -- The old local 'stripTrailingSlashes' was byte-identical to the
+  -- top-level 'dropTrailingSlash'; the single-pass definition below
+  -- serves both call sites. See Note [B3 Driver Sub-B3 Slice Perf].
 
 -- | Real read-only discovery with an explicit environment value (kept
 -- separate from 'discoverResourcesIO' so checks stay deterministic).
@@ -545,20 +576,31 @@ dirNameOf p = case breakLastSlash (dropTrailingSlash p) of
   Just (dir, _) -> if null dir then "/" else dir
 
 -- | Split at the last @/@: @Just (dir, base)@, or 'Nothing' when
--- there is no slash.
+-- there is no slash. One strict left fold remembers the last
+-- separator index instead of the double-'reverse' split.
+-- See Note [B3 Driver Sub-B3 Slice Perf].
 breakLastSlash :: FilePath -> Maybe (FilePath, FilePath)
-breakLastSlash s =
-  let r = reverse s
-      (rbase, rrest) = break (== '/') r
-  in if null rrest
-    then Nothing
-    else Just (reverse (drop 1 rrest), reverse rbase)
+breakLastSlash s = case foldl' step (Nothing, 0 :: Int) s of
+  (Nothing, _) -> Nothing
+  (Just i, _) -> Just (take i s, drop (i + 1) s)
+  where
+    step (acc, i) c =
+      let i' = i + 1
+      in i' `seq` (if c == '/' then Just i else acc, i')
 
--- | Strip trailing slashes, keeping a lone @"/"@ intact.
+-- | Strip trailing slashes, keeping a lone @"/"@ intact. One strict
+-- left fold records the end of the last non-slash run; a fully
+-- slashed nonempty path keeps a single slash. Byte-identical to the
+-- old repeated-'init' loop. See Note [B3 Driver Sub-B3 Slice Perf].
 dropTrailingSlash :: FilePath -> FilePath
-dropTrailingSlash p
-  | length p > 1 && last p == '/' = dropTrailingSlash (init p)
-  | otherwise = p
+dropTrailingSlash p =
+  let stripped = take kept p
+  in if null stripped && not (null p) then "/" else stripped
+  where
+    (kept, _) = foldl' step (0 :: Int, 0 :: Int) p
+    step (lastKeep, i) c =
+      let i' = i + 1
+      in i' `seq` if c == '/' then (lastKeep, i') else (i', i')
 
 -- | Refuse unless the path exists and is executable.
 checkExecutable

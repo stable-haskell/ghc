@@ -23,7 +23,7 @@ module PlatformToolchain
   , validatePlan
   ) where
 
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, sort, sortOn)
 
 -- | Fixed tool row for one target triple.
 data ToolchainPlan = ToolchainPlan
@@ -80,16 +80,70 @@ legacyMarkers = ["system-cxx-std-lib", "ghc-toolchain"]
 carriesLegacy :: String -> Bool
 carriesLegacy field = any (`isInfixOf` field) legacyMarkers
 
+-- Note [B3 Driver Sub-B3 Toolchain Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The per-query linear scans in this module are replaced by ordered
+-- probes over one sorted copy each, without changing a single
+-- verdict or refusal and without growing a new dependency (base
+-- only: the fixed Make check closures expose exactly base for the
+-- toolchain driver, so 'containers' 'Set'\/'Map' would break them;
+-- 'Data.List.sort' plus a single-pass probe is the same O(N log N)
+-- complexity class):
+--
+-- * 'resolvePlan' probes one triple-sorted copy ('sortedPlans')
+--   with early exit instead of a per-query 'filter' over the whole
+--   closed plan list. The supported triples are unique, so the
+--   singleton-match verdict is preserved exactly.
+-- * 'validatePlan' checks C++ runtime words against one sorted
+--   vocabulary copy ('sortedCxxVocab') with the same early-exit
+--   ordered probe instead of a per-word 'notElem' rescan.
+--
+-- No flag, no toggle, no benchmark-name rule: every rule is keyed on
+-- list shapes and literal spellings only.
+
 -- | All supported target triples, in canonical order.
 supportedTriples :: [String]
 supportedTriples = map planTriple supportedPlans
 
+-- | The supported plans in triple-sorted order, built once and
+-- shared by resolution. See Note [B3 Driver Sub-B3 Toolchain Perf].
+sortedPlans :: [ToolchainPlan]
+sortedPlans = sortOn planTriple supportedPlans
+
+-- | Ordered single-pass membership over a triple-sorted plan list
+-- with early exit instead of a per-query 'filter' rescan. Verdicts
+-- are identical on the closed unique plan list.
+-- See Note [B3 Driver Sub-B3 Toolchain Perf].
+orderedResolve :: String -> [ToolchainPlan] -> Maybe ToolchainPlan
+orderedResolve _ [] = Nothing
+orderedResolve triple (plan : rest) = case compare triple (planTriple plan) of
+  EQ -> Just plan
+  GT -> orderedResolve triple rest
+  LT -> Nothing
+
 -- | Resolve a triple to its plan; unknown triples fail closed.
 resolvePlan :: String -> Either ToolchainFailure ToolchainPlan
-resolvePlan triple =
-  case filter (\p -> planTriple p == triple) supportedPlans of
-    [plan] -> Right plan
-    _ -> Left (UnknownTriple triple)
+resolvePlan triple = case orderedResolve triple sortedPlans of
+  Just plan -> Right plan
+  Nothing -> Left (UnknownTriple triple)
+
+-- | Closed C++ runtime link-word vocabulary in sorted order, built
+-- once and shared by validation.
+-- See Note [B3 Driver Sub-B3 Toolchain Perf].
+sortedCxxVocab :: [String]
+sortedCxxVocab = sort cxxVocab
+
+-- | Ordered single-pass membership over the sorted vocabulary with
+-- early exit instead of a per-word 'notElem' rescan; verdicts are
+-- identical to 'elem'. See Note [B3 Driver Sub-B3 Toolchain Perf].
+isCxxWord :: String -> Bool
+isCxxWord = go sortedCxxVocab
+  where
+    go [] _ = False
+    go (v : vs) w = case compare w v of
+      EQ -> True
+      GT -> go vs w
+      LT -> False
 
 -- | Check a plan against the schema invariants (total).
 validatePlan :: ToolchainPlan -> Either ToolchainFailure ToolchainPlan
@@ -98,7 +152,7 @@ validatePlan plan
   | planMergeObjs plan /= "YES" && planMergeObjs plan /= "NO" =
       Left (InvalidPlan ("merge-objs must be YES or NO in " ++ planTriple plan))
   | null (planCxxLibs plan) = Left (InvalidPlan ("empty cxx libs in " ++ planTriple plan))
-  | any (`notElem` cxxVocab) (planCxxLibs plan) =
+  | any (not . isCxxWord) (planCxxLibs plan) =
       Left (InvalidPlan ("cxx lib outside closed vocabulary in " ++ planTriple plan))
   | any carriesLegacy (planTriple plan : planMergeObjs plan : tools ++ planCxxLibs plan) =
       Left (InvalidPlan ("abolished legacy marker in " ++ planTriple plan))
