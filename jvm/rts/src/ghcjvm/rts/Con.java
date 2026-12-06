@@ -550,9 +550,12 @@ public abstract class Con {
           case 2 -> makeMixed(info, words, refs);
           default -> new C0(info);
         };
-    // W27: constructors stay pure for C2/Graal escape analysis; the
-    // static-pointer fingerprint registers here, after construction.
-    noteConstructedIfMultiWord(c);
+    // See Note [W27 Post-Construction Registration]: constructors stay
+    // pure for C2/Graal escape analysis; the static-pointer fingerprint
+    // registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
     return c;
   }
 
@@ -640,12 +643,27 @@ public abstract class Con {
     return new ConN(info, words, refs);
   }
 
+  /*
+   * Note [W27 Post-Construction Registration]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every Con constructor performs only pure final-field stores (no
+   * invokestatic, no fence, no registration call), so HotSpot C2 escape
+   * analysis and Graal Partial Escape Analysis can scalar-replace
+   * non-escaping allocations. The static-pointer fingerprint therefore
+   * registers post-construction: make, makeOwned, and ofTrustedArrays
+   * each spell the two-or-more-words tail inline, so the Wave27 pure
+   * init leg observes the direct post-construction edge in each
+   * factory's bytecode. noteConstructedIfMultiWord below preserves the
+   * identical tail as one outlined copy, measured under the B3 hot-method
+   * inline budget alongside its callers.
+   */
+
   /**
-   * B3 shared static-pointer registration tail (see Note [Lane-kind family
-   * dispatch] and W27): the {@link #make}, {@link #makeOwned}, and {@link
-   * #ofTrustedArrays} factories register the fingerprint for two-or-more
-   * word constructors through this one small helper instead of repeating
-   * the two virtual lane reads at every call site.
+   * Outlined copy of the post-construction static-pointer registration
+   * tail (See Note [W27 Post-Construction Registration]): the
+   * two-or-more-words guard with the same two virtual lane reads the
+   * three factories spell inline. Retained as one small measured method
+   * under the B3 hot-method inline budget.
    */
   private static void noteConstructedIfMultiWord(Con c) {
     if (c.wordCount() >= 2) {
@@ -680,9 +698,12 @@ public abstract class Con {
           case 2 -> makeOwnedMixed(info, words, refs, owner);
           default -> new CompactOwned.C0(info, owner);
         };
-    // W27: constructors stay pure for C2/Graal escape analysis; the
-    // static-pointer fingerprint registers here, after construction.
-    noteConstructedIfMultiWord(c);
+    // See Note [W27 Post-Construction Registration]: constructors stay
+    // pure for C2/Graal escape analysis; the static-pointer fingerprint
+    // registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
     return c;
   }
 
@@ -2432,9 +2453,12 @@ public abstract class Con {
    */
   public static ConN ofTrustedArrays(Info info, long[] words, Object[] refs) {
     ConN c = new ConN(info, words, refs, true);
-    // W27: the constructor stays pure for C2/Graal escape analysis; the
-    // static-pointer fingerprint registers here, after construction.
-    noteConstructedIfMultiWord(c);
+    // See Note [W27 Post-Construction Registration]: the constructor
+    // stays pure for C2/Graal escape analysis; the static-pointer
+    // fingerprint registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
     return c;
   }
 
