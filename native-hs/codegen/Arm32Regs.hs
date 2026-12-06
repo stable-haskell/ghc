@@ -74,11 +74,33 @@ freeGprsAudited = freeGprs . lrMayAllocate
 stgDReserved :: [Int]
 stgDReserved = [8, 9, 10, 11]
 
--- | Allocatable D-register numbers. D32 gives d0..d7,d12..d31 (minus
--- reserved); D16 gives d0..d7,d12..d15 (minus reserved).
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'freeDRegs' constructs its range
+-- directly in one pass: the emitted ranges (@0..7@, @12..15@, @16..31@)
+-- are disjoint from 'stgDReserved' (@8..11@) by construction, so the old
+-- per-element @notElem@ filter was a no-op scan. See Note
+-- [B3 Arch Elf Perf].
+
+-- | Allocatable D-register numbers. D32 gives d0..d7,d12..d31;
+-- D16 gives d0..d7,d12..d15. The ranges avoid 'stgDReserved' (@8..11@)
+-- by construction, so no filtering pass is needed.
+-- See Note [B3 Arch Elf Perf].
 freeDRegs :: Bool -> [Int]
-freeDRegs isD32 =
-  filter (`notElem` stgDReserved) ([0 .. 7] ++ [12 .. 15] ++ if isD32 then [16 .. 31] else [])
+freeDRegs isD32 = [0 .. 7] ++ [12 .. 15] ++ if isD32 then [16 .. 31] else []
 
 -- | Barrel-shifter operation on Operand2.
 data Shift

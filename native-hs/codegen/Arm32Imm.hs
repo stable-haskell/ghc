@@ -23,20 +23,41 @@ rotR w n =
   let k = n `mod` 32
   in if k == 0 then w else (w `shiftR` k) .|. (w `shiftL` (32 - k))
 
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the rotation search threads one
+-- strictly-evaluated rotated value through a single pass instead of
+-- recomputing @rotR@ twice per step. See Note [B3 Arch Elf Perf].
+
 -- | Encode a word as @(imm8, rot4)@ such that @ROR(imm8, 2*rot4) == w@.
 -- Tries all 16 rotations; 'Nothing' means unencodable.
+-- See Note [B3 Arch Elf Perf].
 encodeModImm :: Word32 -> Maybe (Word8, Word8)
-encodeModImm w = go 0
+encodeModImm w = go 0 w
   where
     -- The search rotates @w@ right, but the ARM field rotates the byte
     -- right: a match at search step @r@ means the byte must rotate right
-    -- by @32 - 2*r@, i.e. the field holds @(16 - r) mod 16@.
-    go :: Int -> Maybe (Word8, Word8)
-    go r
+    -- by @32 - 2*r@, i.e. the field holds @(16 - r) mod 16@. The
+    -- current rotation @v = rotR w (2*r)@ is threaded through, so each
+    -- step costs one 2-bit rotation instead of two full recomputations.
+    go :: Int -> Word32 -> Maybe (Word8, Word8)
+    go r v
       | r > 15 = Nothing
-      | rotR w (2 * r) <= 0xFF =
-          Just (fromIntegral (rotR w (2 * r)), fromIntegral ((16 - r) `mod` 16))
-      | otherwise = go (r + 1)
+      | v <= 0xFF = Just (fromIntegral v, fromIntegral ((16 - r) `mod` 16))
+      | otherwise = let v' = rotR v 2 in v' `seq` go (r + 1) v'
 
 -- | 'True' iff the word fits a modified immediate.
 isModImm :: Word32 -> Bool

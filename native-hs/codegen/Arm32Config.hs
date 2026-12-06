@@ -23,7 +23,27 @@ module Arm32Config
   , fpuDirective
   ) where
 
+import qualified Data.Set as Set
 import Data.Word (Word32)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'targetFromArch' builds one strict
+-- extension 'Set' in a single pass instead of scanning the extension
+-- list once per predicate. See Note [B3 Arch Elf Perf].
 
 -- | Configured float ABI.
 data FloatMode
@@ -162,15 +182,17 @@ detectTarget cm fOver fpuOver idivOver = do
 -- @(exts, abiTag)@ where @abiTag@ is 0=SOFT, 1=SOFTFP, 2=HARD.
 targetFromArch :: [ArmISAExt] -> Int -> ArmTarget
 targetFromArch exts abiTag =
-  let mode = case abiTag of
+  let extSet = Set.fromList exts
+      has e = Set.member e extSet
+      mode = case abiTag of
         2 -> FPHard
         1 -> FPSoftFP
         _ -> FPSoft
       dregs = case mode of
         FPSoft -> 0
-        _ | NEON `elem` exts || VFPv3 `elem` exts -> 32
+        _ | has NEON || has VFPv3 -> 32
           | otherwise -> 16
-  in ArmTarget mode dregs (IDIV `elem` exts) True
+  in ArmTarget mode dregs (has IDIV) True
 
 -- | ELF header float-ABI flags for the target.
 floatHeaderFlags :: ArmTarget -> Word32

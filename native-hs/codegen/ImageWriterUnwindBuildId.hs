@@ -39,9 +39,31 @@ module ImageWriterUnwindBuildId
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word32, Word64, Word8)
 import MstgCasHasher (sha256)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'emitFunctionStarts' and
+-- 'emitUnwindInfo' frame bytes with one 'BB.Builder' pass each instead
+-- of building intermediate @[ByteString]\/@[Word8]@ lists for
+-- 'B.concat'\/'B.pack'. See Note [B3 Arch Elf Perf].
 
 -- Note [Function-starts delta encoding]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -143,18 +165,6 @@ expectEq what want got
 
 -- ------------------------------------------------------------ ULEB128
 
--- | Minimal unsigned LEB128 encoding, least-significant group first.
-encodeUleb :: Word64 -> B.ByteString
-encodeUleb w = B.pack (go w)
-  where
-    go :: Word64 -> [Word8]
-    go v =
-      let low = fromIntegral (v .&. 0x7F) :: Word8
-          rest = v `shiftR` 7
-       in if rest == 0
-            then [low]
-            else (low .|. 0x80) : go rest
-
 -- | Decode one ULEB128 at @off@; returns the value and the next offset.
 decodeUleb :: B.ByteString -> Int -> Either String (Word64, Int)
 decodeUleb bs off = go off 0 0
@@ -175,13 +185,27 @@ decodeUleb bs off = go off 0 0
 
 -- ------------------------------------------------------------ LC_FUNCTION_STARTS
 
+-- | Minimal unsigned LEB128 encoding into a 'BB.Builder' single
+-- pass (no intermediate byte list; See Note [B3 Arch Elf Perf]).
+encodeUlebB :: Word64 -> BB.Builder
+encodeUlebB w = go w
+  where
+    go :: Word64 -> BB.Builder
+    go v =
+      let low = fromIntegral (v .&. 0x7F) :: Word8
+          rest = v `shiftR` 7
+       in if rest == 0
+            then BB.word8 low
+            else BB.word8 (low .|. 0x80) <> go rest
+
 -- | Compress sorted function-start addresses into the
 -- @LC_FUNCTION_STARTS@ delta stream plus the zero terminator.
 -- See Note [Function-starts delta encoding].
+-- Frames deltas with one 'BB.Builder' pass (See Note [B3 Arch Elf Perf]).
 emitFunctionStarts :: [Word64] -> Either String B.ByteString
 emitFunctionStarts addrs = do
   checkSorted 0 addrs
-  Right (B.concat (encodeDeltas 0 addrs))
+  Right (BL.toStrict (BB.toLazyByteString (buildDeltas 0 addrs)))
   where
     checkSorted :: Word64 -> [Word64] -> Either String ()
     checkSorted _ [] = Right ()
@@ -189,9 +213,9 @@ emitFunctionStarts addrs = do
       | a <= prev =
           Left "unwind: unsorted or overlapping LC_FUNCTION_STARTS addresses"
       | otherwise = checkSorted a rest
-    encodeDeltas :: Word64 -> [Word64] -> [B.ByteString]
-    encodeDeltas _ [] = [B.singleton 0]
-    encodeDeltas prev (a : rest) = encodeUleb (a - prev) : encodeDeltas a rest
+    buildDeltas :: Word64 -> [Word64] -> BB.Builder
+    buildDeltas _ [] = BB.word8 0
+    buildDeltas prev (a : rest) = encodeUlebB (a - prev) <> buildDeltas a rest
 
 -- | Decode an @LC_FUNCTION_STARTS@ stream back to addresses.
 -- See Note [Function-starts delta encoding].
@@ -241,7 +265,7 @@ emitUnwindInfo :: [(Word32, Word32)] -> Either String B.ByteString
 emitUnwindInfo entries = do
   checkEntries False 0 entries
   case entries of
-    [] -> Right (B.pack (concatMap putU32LE headerEmpty))
+    [] -> Right (BL.toStrict (BB.toLazyByteString (mconcat (map BB.word32LE headerEmpty))))
     ((firstOff, _) : _) ->
       let n = length entries
           header =
@@ -252,8 +276,10 @@ emitUnwindInfo entries = do
             ]
           index = [firstOff, 40, 0]
           page = [unwindKindRegular, 0, fromIntegral n]
-          body = concatMap (\(off, enc) -> putU32LE off ++ putU32LE enc) entries
-       in Right (B.pack (concatMap putU32LE (header ++ index ++ page) ++ body))
+          body = mconcat [BB.word32LE off <> BB.word32LE enc | (off, enc) <- entries]
+       in Right
+            (BL.toStrict
+              (BB.toLazyByteString (mconcat (map BB.word32LE (header ++ index ++ page)) <> body)))
   where
     headerEmpty :: [Word32]
     headerEmpty =

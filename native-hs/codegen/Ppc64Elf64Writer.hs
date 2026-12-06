@@ -137,6 +137,9 @@ module Ppc64Elf64Writer
   , emitPpc64ExecTLS
   , verifyPpc64ExecTLS
   , assembleText
+  , labelIndexB3
+  , strTabIndexB3
+  , strOff
   ) where
 
 import qualified Data.ByteString as B
@@ -144,7 +147,10 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.List (sortBy)
+import qualified Data.List as List
+import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 
 import Ppc64BinaryEncode
@@ -195,6 +201,74 @@ w32 = BB.word32LE
 w64 :: Word64 -> BB.Builder
 w64 = BB.word64LE
 
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list combinators in the Arm32\/Rv64\/
+-- Ppc64\/S390x\/X86_64 ELF and direct-compiler driver modules with
+-- strict indexed structures and single-pass folds, keeping every
+-- emitted byte and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output (first occurrence wins everywhere, exactly like the
+-- old linear scans). In this module:
+--
+-- * 'assembleText' threads a duplicate-name 'Set' and difference-list
+--   accumulators, replacing the per-function @any@ scan and the
+--   @(++)@-appended byte\/extent\/relocation lists;
+-- * 'labelIndexB3' indexes every function label once per link, replacing
+--   the per-relocation @(lookup fname funcs, lookup fname offs,
+--   collectLabels)@ scan chain in every local linker (relocatable,
+--   Full\/Full5, TLS-exec and both shared-object linkers);
+-- * kept relocations accumulate on a difference list in the relocatable
+--   and Full linkers; the TLS-exec linker indexes labels, functions
+--   and absolute symbols up front instead of scanning per relocation;
+-- * 'strTabIndexB3' indexes @.strtab@ offsets once per emission,
+--   replacing the per-symbol 'strOff' scan in the relocatable, Full,
+--   Full5 and dynamic symtab builders;
+-- * every symbol-index site (@symIdx@ in the five relocatable
+--   emitters, external-collision and local-entry coverage checks, the
+--   IFUNC slot check and 'nubPlt') counts or indexes once with strict
+--   'Map's\/'Set's instead of per-symbol @lookup@\/@any@\/
+--   @length . filter@\/quadratic @elem@ scans;
+-- * 'getU32'\/'getU64' decode with direct shifts instead of folding a
+--   @[0..3]\/@[0..7]@ index list per word, and 'getName' counts length
+--   with an 'Int' counter instead of @length@ per byte.
+-- 'strOff' itself stays as the total byte-scan oracle.
+-- See Note [B3 Arch Elf Perf].
+
+-- | Function-label index for local linking: every function's labels
+-- resolved to absolute @.text@ offsets in one pass, so each relocation
+-- consults two 'Map' lookups instead of re-scanning @funcs@\/@offs@
+-- and re-running 'collectLabels' (See Note [B3 Arch Elf Perf]).
+labelIndexB3 :: [(String, [PpcInstr])] -> [(String, Int)] -> Map.Map String (Map.Map String Int)
+labelIndexB3 funcs offs = Map.fromList
+  [ (fname, Map.fromListWith (\_ old -> old) [(l, base + off) | (l, off) <- collectLabels is])
+  | (fname, is) <- funcs
+  , Just base <- [Map.lookup fname baseMap]
+  ]
+  where
+    baseMap :: Map.Map String Int
+    baseMap = Map.fromList offs
+
+-- | @.strtab@ name-to-offset index built in one strict left fold.
+-- First occurrence wins, matching the old byte scan exactly
+-- (See Note [B3 Arch Elf Perf]).
+strTabIndexB3 :: [String] -> Map.Map String Word32
+strTabIndexB3 names = snd (List.foldl' insert (1, Map.empty) names)
+  where
+    insert :: (Int, Map.Map String Word32) -> String -> (Int, Map.Map String Word32)
+    insert (off, m) n =
+      ( off + length n + 1
+      , if Map.member n m then m else Map.insert n (fromIntegral off) m
+      )
+
 -- | Assemble all functions into one @.text@ image starting at offset 0.
 -- Returns the raw bytes, the function extents @(name, offset, size)@ and
 -- the branch relocations @(offset, kind, symbol)@ in emission order.
@@ -207,43 +281,47 @@ assembleText funcs = do
   if null funcs
     then Left "emitPpc64Obj: no functions"
     else Right ()
-  go 0 [] [] [] funcs
+  go 0 Set.empty id id id funcs
   where
-    go :: Int -> [Word8] -> [(String, Int, Int)] -> [(String, Int, PRelocKind, String)]
+    go :: Int -> Set.Set String
+       -> ([Word8] -> [Word8])
+       -> ([(String, Int, Int)] -> [(String, Int, Int)])
+       -> ([(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)])
        -> [(String, [PpcInstr])]
        -> Either String ([Word8], [(String, Int, Int)], [(String, Int, PRelocKind, String)])
-    go _ accBytes accFuncs accRelas [] =
-      Right (accBytes, accFuncs, accRelas)
-    go base accBytes accFuncs accRelas ((name, is) : rest) = do
-      if any (\(n, _, _) -> n == name) accFuncs
+    go _ _ dBytes dFuncs dRelas [] =
+      Right (dBytes [], dFuncs [], dRelas [])
+    go base seen dBytes dFuncs dRelas ((name, is) : rest) = do
+      if Set.member name seen
         then Left ("emitPpc64Obj: duplicate function " ++ name)
         else Right ()
       enc <- maybe (Left ("emitPpc64Obj: unencodable " ++ name)) Right (encodeProc is)
       let start = base
-      (bytes, relas, size) <- foldl (step name start) (Right ([], [], 0)) enc
+      (dBytes', dRelas', size) <- foldl (step name start) (Right (id, id, 0)) enc
       if size == 0
         then Left ("emitPpc64Obj: empty function " ++ name)
         else Right ()
       if size `mod` 4 /= 0
         then Left ("emitPpc64Obj: misaligned size " ++ name)
         else Right ()
-      go (start + size) (accBytes ++ bytes) (accFuncs ++ [(name, start, size)])
-        (accRelas ++ relas) rest
+      go (start + size) (Set.insert name seen)
+        (dBytes . dBytes') (dFuncs . ((name, start, size) :))
+        (dRelas . dRelas') rest
     step :: String
          -> Int
-         -> Either String ([Word8], [(String, Int, PRelocKind, String)], Int)
+         -> Either String ([Word8] -> [Word8], [(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)], Int)
          -> (Int, PEnc)
-         -> Either String ([Word8], [(String, Int, PRelocKind, String)], Int)
+         -> Either String ([Word8] -> [Word8], [(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)], Int)
     step fname start acc (off, ew) = do
-      (bytes, relas, _) <- acc
+      (dBytes, dRelas, _) <- acc
       let absOff = start + off
       case ew of
-        PWord bs -> Right (bytes ++ bs, relas, off + 4)
+        PWord bs -> Right (dBytes . (bs ++), dRelas, off + 4)
         PReloc kind sym tmpl ->
-          Right (bytes ++ tmplBytes tmpl, relas ++ [(fname, absOff, kind, sym)], off + 4)
+          Right (dBytes . (tmplBytes tmpl ++), dRelas . ((fname, absOff, kind, sym) :), off + 4)
         PRelocPref kind sym pref suff ->
-          Right (bytes ++ tmplBytes pref ++ tmplBytes suff
-            , relas ++ [(fname, absOff, kind, sym)], off + 8)
+          Right (dBytes . (tmplBytes pref ++) . (tmplBytes suff ++)
+            , dRelas . ((fname, absOff, kind, sym) :), off + 8)
     -- | Template word bytes, little-endian (zero displacement field).
     tmplBytes :: Word32 -> [Word8]
     tmplBytes w =
@@ -267,12 +345,18 @@ emitPpc64Obj
 emitPpc64Obj funcs absSyms extraRelas = do
   (text, funcExts, branchRelas) <- assembleText funcs
   let textLen = length text
-      funcOffs = [(n, off) | (n, off, _) <- funcExts]
+      -- Symbol indexes built once per emission (See Note
+      -- [B3 Arch Elf Perf]): function and absolute positions come from
+      -- strict 'Map's instead of per-symbol 'lookup'\/position scans.
+      funcIdx = Map.fromListWith (\_ old -> old)
+        (zipWith (\(n, _, _) i -> (n, i)) funcExts [0 :: Int ..])
+      absIdx = Map.fromListWith (\_ old -> old)
+        (zip (map fst absSyms) [0 :: Int ..])
   -- Resolve intra-function branches statically; keep the rest.
   (textBytes, keptRelas) <- linkLocal funcExts text branchRelas
   let absNames = [n | (n, _) <- absSyms]
-  mapM_ (checkSym funcOffs absSyms) [s | (_, _, s) <- keptRelas]
-  mapM_ (checkExtra textLen funcOffs absSyms) extraRelas
+  mapM_ (checkSym funcIdx absIdx) [s | (_, _, s) <- keptRelas]
+  mapM_ (checkExtra textLen funcIdx absIdx) extraRelas
   let allRelas = [(off, kind, sym, 0) | (off, kind, sym) <- keptRelas]
         ++ extraRelas
       -- Symbol table: null, .text section, functions, absolute.
@@ -290,9 +374,9 @@ emitPpc64Obj funcs absSyms extraRelas = do
       offShstr = offStr + B.length strtab
       offShdr = alignUp (offShstr + B.length shstrtab) 8
       symIdx name =
-        case (lookup name funcOffs, lookup name absSyms) of
-          (Just _, _) -> Just (2 + funcPos name funcExts)
-          (_, Just _) -> Just (2 + length funcSyms + absPos name absSyms)
+        case (Map.lookup name funcIdx, Map.lookup name absIdx) of
+          (Just i, _) -> Just (2 + i)
+          (_, Just i) -> Just (2 + length funcSyms + i)
           _ -> Nothing
   symTab <- buildSymtab funcSyms absSyms strtab
   relaBytes <- buildRela allRelas symIdx
@@ -341,32 +425,35 @@ emitPpc64Obj funcs absSyms extraRelas = do
   Right (body6 `B.append` BL.toStrict (BB.toLazyByteString shdr))
   where
     -- | Patch intra-function branches; keep cross-function relocations.
+    -- Labels come from 'labelIndexB3' and kept relocations accumulate on
+    -- a difference list (See Note [B3 Arch Elf Perf]).
     linkLocal :: [(String, Int, Int)] -> [Word8]
               -> [(String, Int, PRelocKind, String)]
               -> Either String ([Word8], [(Int, PRelocKind, String)])
-    linkLocal exts textBytes relas = foldl step (Right (textBytes, [])) relas
+    linkLocal exts textBytes relas =
+      case foldl step (Right (textBytes, id)) relas of
+        Left e -> Left e
+        Right (bytes, dKept) -> Right (bytes, dKept [])
       where
-        offs = [(n, off) | (n, off, _) <- exts]
-        labelsOf fname =
-          case (lookup fname funcs, lookup fname offs) of
-            (Just is, Just base) -> [(l, base + off) | (l, off) <- collectLabels is]
-            _ -> []
+        labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
+        targetOf fname sym =
+          Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
-          (bytes, kept) <- acc
-          case (kind, lookup sym (labelsOf fname)) of
+          (bytes, dKept) <- acc
+          case (kind, targetOf fname sym) of
             (RK_PCREL34, Just target) -> do
               let (pref, suff) = wordsAt8 bytes off
               patch <- resolvePrefReloc pref suff
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt8 bytes off patch, kept)
+              Right (patchAt8 bytes off patch, dKept)
             (RK_PCREL34, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (_, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt bytes off patch, kept)
-            (_, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+              Right (patchAt bytes off patch, dKept)
+            (_, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
         wordAt :: [Word8] -> Int -> Word32
         wordAt bs off =
           fromIntegral (bytesAt bs off 0)
@@ -387,22 +474,16 @@ emitPpc64Obj funcs absSyms extraRelas = do
         patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
         patchAt8 bs off patch =
           take off bs ++ patch ++ drop (off + 8) bs
-    checkSym funcOffs absNames sym =
-      case (lookup sym funcOffs, lookup sym absNames) of
+    checkSym fIdx aIdx sym =
+      case (Map.lookup sym fIdx, Map.lookup sym aIdx) of
         (Just _, _) -> Right ()
         (_, Just _) -> Right ()
         _ -> Left ("emitPpc64Obj: undefined symbol " ++ sym)
-    checkExtra textLen funcOffs absNames (off, _, sym, _) = do
+    checkExtra textLen fIdx aIdx (off, _, sym, _) = do
       if off < 0 || off + 4 > textLen || off `mod` 4 /= 0
         then Left "emitPpc64Obj: synthetic rela offset out of bounds"
         else Right ()
-      checkSym funcOffs absNames sym
-    funcPos name exts = case [i | ((n, _, _), i) <- zip exts [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
-    absPos name syms = case [i | ((n, _), i) <- zip syms [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
+      checkSym fIdx aIdx sym
 
 -- | @.strtab@: NUL, then each name NUL-terminated. The section symbol
 -- uses offset 0 (the empty name).
@@ -472,7 +553,7 @@ syment name bind typ shndx value size = mconcat
 buildSymtab
   :: [(String, Word64, Word64)] -> [(String, Word64)] -> B.ByteString
   -> Either String B.ByteString
-buildSymtab funcSyms absSyms strtab = do
+buildSymtab funcSyms absSyms _strtab = do
   funcEnts <- mapM funcEnt funcSyms
   absEnts <- mapM absEnt absSyms
   Right (BL.toStrict (BB.toLazyByteString (mconcat
@@ -480,11 +561,16 @@ buildSymtab funcSyms absSyms strtab = do
      , syment 0 0 3 1 0 0
      ] ++ funcEnts ++ absEnts))))
   where
+    -- One @.strtab@ index per emission (See Note [B3 Arch Elf Perf]).
+    strIdx = strTabIndexB3 (map (\(n, _, _) -> n) funcSyms ++ map fst absSyms)
+    strLookup name = case Map.lookup name strIdx of
+      Just off -> Right off
+      Nothing -> Left ("emitPpc64Obj: name missing " ++ name)
     funcEnt (name, value, size) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (syment off 1 2 1 value size)
     absEnt (name, value) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (syment off 1 0 0xFFF1 value 0)
 
 -- | @.rela.text@ bytes: @(offset, sym<<32|type, addend)@ triples.
@@ -517,18 +603,28 @@ getU16 bs off
 getU32 :: B.ByteString -> Int -> Either String Word32
 getU32 bs off
   | off < 0 || off + 4 > B.length bs = Left "ppc64-elf: out of bounds (u32)"
-  | otherwise = Right (foldl step 0 [0 .. 3])
-  where
-    step :: Word32 -> Int -> Word32
-    step acc k = acc .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 8)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 24)
+        )
 
 getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "ppc64-elf: out of bounds (u64)"
-  | otherwise = Right (foldl step 0 [0 .. 7])
-  where
-    step :: Word64 -> Int -> Word64
-    step acc k = acc .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 8)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 24)
+            .|. (fromIntegral (B.index bs (off + 4)) `shiftL` 32)
+            .|. (fromIntegral (B.index bs (off + 5)) `shiftL` 40)
+            .|. (fromIntegral (B.index bs (off + 6)) `shiftL` 48)
+            .|. (fromIntegral (B.index bs (off + 7)) `shiftL` 56)
+        )
 
 -- | One parsed section header.
 data Shdr = Shdr
@@ -559,19 +655,22 @@ getShdr bs shoff i = do
       (fromIntegral off) (fromIntegral size))
 
 -- | Read a NUL-terminated name at an offset inside a string table.
+-- The length cap rides on an 'Int' counter, not a per-byte 'length'
+-- scan (See Note [B3 Arch Elf Perf]).
 getName :: B.ByteString -> Int -> Int -> Either String String
-getName bs tabOff off = go (tabOff + off) []
+getName bs tabOff off = go (tabOff + off) [] 0
   where
-    go p acc = do
+    go :: Int -> String -> Int -> Either String String
+    go p acc n = do
       if p < 0 || p >= B.length bs
         then Left "ppc64-elf: string out of bounds"
         else Right ()
       let b = B.index bs p
       if b == 0
         then Right (reverse acc)
-        else if length acc > 255
+        else if n > 255
           then Left "ppc64-elf: symbol name too long"
-          else go (p + 1) (toEnum (fromIntegral b) : acc)
+          else go (p + 1) (toEnum (fromIntegral b) : acc) (n + 1)
 
 -- | Classify an ELFv2 relocation number shared by both verifiers (the
 -- Slice 1 and Full readers must agree on the relocation class table;
@@ -693,10 +792,10 @@ verifyPpc64Obj bs = do
         then Left "ppc64-elf: section outside file"
         else Right (B.take size (B.drop off bs))
     -- | Parsed symbol: @(index, name, value, size, type, section)@.
-    parseSyms symOff symSize strTabOff strTabSize = go 0 []
+    parseSyms symOff symSize strTabOff strTabSize = go 0 Set.empty []
       where
         nSyms = symSize `div` 24
-        go i acc
+        go i seenNames acc
           | i >= nSyms = Right (reverse acc)
           | otherwise = do
               let base = symOff + i * 24
@@ -711,13 +810,13 @@ verifyPpc64Obj bs = do
               let bind = info `shiftR` 4
                   typ = info .&. 0xF
               if i == 0
-                then go (i + 1) acc
+                then go (i + 1) seenNames acc
                 else if i == 1
                   then do
                     if bind /= 0 || typ /= 3 || shndx /= 1
                       then Left "ppc64-elf: bad section symbol"
                       else Right ()
-                    go (i + 1) acc
+                    go (i + 1) seenNames acc
                   else do
                     if toInteger nameOff >= toInteger strTabSize
                       then Left "ppc64-elf: symbol name outside strtab"
@@ -734,10 +833,11 @@ verifyPpc64Obj bs = do
                     if typ == 0 && shndx /= 0xFFF1
                       then Left "ppc64-elf: NOTYPE symbol not ABS"
                       else Right ()
-                    if any (\(j, n, _, _, _, _) -> j /= i && n == name) acc
+                    if Set.member name seenNames
                       then Left "ppc64-elf: duplicate symbol"
                       else Right ()
-                    go (i + 1) ((i, name, value, size, typ, shndx) : acc)
+                    go (i + 1) (Set.insert name seenNames)
+                      ((i, name, value, size, typ, shndx) : acc)
         byteAt p
           | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
           | otherwise = Right (B.index bs p)
@@ -745,6 +845,8 @@ verifyPpc64Obj bs = do
       where
         nRelas = relaSize `div` 24
         symNames = [(j, n) | (j, n, _, _, _, _) <- syms]
+        -- Index built once per parse (See Note [B3 Arch Elf Perf]).
+        symMapRela = Map.fromList symNames
         go i acc
           | i >= nRelas = Right (reverse acc)
           | otherwise = do
@@ -762,7 +864,7 @@ verifyPpc64Obj bs = do
                 then Left "ppc64-elf: rela offset out of .text"
                 else Right ()
               kind <- classifyRela typ
-              name <- case lookup symIdx symNames of
+              name <- case Map.lookup symIdx symMapRela of
                 Just n -> Right n
                 Nothing -> Left "ppc64-elf: rela symbol out of range"
               go (i + 1) (PpcRela off kind name addend : acc)
@@ -930,10 +1032,9 @@ emitPpc64ObjFull
 emitPpc64ObjFull funcs absSyms extSyms = do
   (text, funcExts, branchRelas) <- assembleText funcs
   let textLen = length text
-      funcOffs = [(n, off) | (n, off, _) <- funcExts]
   (textBytes, keptRelas) <- linkLocalFull funcExts text branchRelas
-  mapM_ (checkFullSym funcOffs) [s | (_, _, s) <- keptRelas]
-  mapM_ (checkTocAbs funcOffs) keptRelas
+  mapM_ checkFullSym [s | (_, _, s) <- keptRelas]
+  mapM_ checkTocAbs keptRelas
   mapM_ checkExt extSyms
   let allRelas = [(off, kind, sym, 0) | (off, kind, sym) <- keptRelas]
       funcSyms = [(n, fromIntegral off :: Word64, fromIntegral size :: Word64)
@@ -952,13 +1053,22 @@ emitPpc64ObjFull funcs absSyms extSyms = do
       offStr = offSym + symSize
       offShstr = offStr + B.length strtab
       offShdr = alignUp (offShstr + B.length shstrtab) 8
+      -- Symbol indexes built once per emission (first occurrence
+      -- winning, exactly like the old position scans; See Note
+      -- [B3 Arch Elf Perf]).
+      funcIdxF = Map.fromListWith (\_ old -> old)
+        (zipWith (\(n, _, _) i -> (n, i)) funcExts [0 :: Int ..])
+      absIdxF = Map.fromListWith (\_ old -> old)
+        (zip (map fst absSyms) [0 :: Int ..])
+      extIdxF = Map.fromListWith (\_ old -> old)
+        (zip extSyms [0 :: Int ..])
       symIdx name =
-        case (lookup name funcOffs, lookup name absSyms) of
-          (Just _, _) -> Just (3 + funcPos name funcExts)
-          (Nothing, Just _) ->
-            Just (3 + length funcSyms + absPos name absSyms)
+        case (Map.lookup name funcIdxF, Map.lookup name absIdxF) of
+          (Just i, _) -> Just (3 + i)
+          (Nothing, Just i) ->
+            Just (3 + length funcSyms + i)
           (Nothing, Nothing) ->
-            case extPos name extSyms of
+            case Map.lookup name extIdxF of
               Just k -> Just (3 + length funcSyms + length absSyms + k)
               Nothing -> Nothing
   symTab <- buildFullSymtab funcSyms absSyms extSyms strtab
@@ -1016,64 +1126,64 @@ emitPpc64ObjFull funcs absSyms extSyms = do
     linkLocalFull :: [(String, Int, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)]
       -> Either String ([Word8], [(Int, PRelocKind, String)])
-    linkLocalFull exts textBytes relas = foldl step (Right (textBytes, [])) relas
+    linkLocalFull exts textBytes relas =
+      case foldl step (Right (textBytes, id)) relas of
+        Left e -> Left e
+        Right (bytes, dKept) -> Right (bytes, dKept [])
       where
-        offs = [(n, off) | (n, off, _) <- exts]
-        labelsOf fname =
-          case (lookup fname funcs, lookup fname offs) of
-            (Just is, Just base) -> [(l, base + off) | (l, off) <- collectLabels is]
-            (Just _, Nothing) -> []
-            (Nothing, _) -> []
+        labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
+        targetOf fname sym =
+          Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
-          (bytes, kept) <- acc
-          case (kind, lookup sym (labelsOf fname)) of
+          (bytes, dKept) <- acc
+          case (kind, targetOf fname sym) of
             (RK_REL24, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt bytes off patch, kept)
-            (RK_REL24, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+              Right (patchAt bytes off patch, dKept)
+            (RK_REL24, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
             (RK_REL24_NOTOC, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt bytes off patch, kept)
+              Right (patchAt bytes off patch, dKept)
             (RK_REL24_NOTOC, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_TLSGD, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt bytes off patch, kept)
-            (RK_TLSGD, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+              Right (patchAt bytes off patch, dKept)
+            (RK_TLSGD, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
             (RK_PCREL34, Just target) -> do
               let (pref, suff) = wordsAt8 bytes off
               patch <- resolvePrefReloc pref suff
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt8 bytes off patch, kept)
+              Right (patchAt8 bytes off patch, dKept)
             (RK_PCREL34, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_PCREL34, Just target) -> do
               let (pref, suff) = wordsAt8 bytes off
               patch <- resolveGotPrefReloc pref suff
                 (fromIntegral off) (fromIntegral target)
-              Right (patchAt8 bytes off patch, kept)
+              Right (patchAt8 bytes off patch, dKept)
             (RK_GOT_PCREL34, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
-            (RK_TOC16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
-            (RK_TOC16_LO_DS, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
-            (RK_TPREL16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
-            (RK_TPREL16_LO, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
+            (RK_TOC16_HA, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
+            (RK_TOC16_LO_DS, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
+            (RK_TPREL16_HA, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
+            (RK_TPREL16_LO, Nothing) -> Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_TPREL16_DS, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_TLSGD_HA, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_TLSGD_LO, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_TPREL_HA, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_GOT_TPREL_LO_DS, Nothing) ->
-              Right (bytes, kept ++ [(off, kind, sym)])
+              Right (bytes, dKept . ((off, kind, sym) :))
             (RK_JMP_SLOT, Nothing) ->
               Left "emitPpc64Obj: dynamic relocation in static object"
             (RK_RELATIVE, Nothing) ->
@@ -1101,15 +1211,15 @@ emitPpc64ObjFull funcs absSyms extSyms = do
         patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
         patchAt8 bs off patch =
           take off bs ++ patch ++ drop (off + 8) bs
-    checkFullSym funcOffs sym =
-      case (lookup sym funcOffs, lookup sym absSyms) of
-        (Just _, _) -> Right ()
-        (Nothing, Just _) -> Right ()
-        (Nothing, Nothing) ->
-          if any (== sym) extSyms
-            then Right ()
-            else Left ("emitPpc64Obj: undefined symbol " ++ sym)
-    checkTocAbs funcOffs (_, kind, sym) = case kind of
+    -- Symbol membership comes from the scope 'Set's built once per
+    -- emission (See Note [B3 Arch Elf Perf]).
+    checkFullSym sym =
+      if Set.member sym funcSetE
+          || Set.member sym absSetE
+          || Map.member sym extCountsE
+        then Right ()
+        else Left ("emitPpc64Obj: undefined symbol " ++ sym)
+    checkTocAbs (_, kind, sym) = case kind of
       RK_REL24 -> Right ()
       RK_REL24_NOTOC -> Right ()
       RK_TLSGD -> Right ()
@@ -1131,31 +1241,30 @@ emitPpc64ObjFull funcs absSyms extSyms = do
       RK_IRELATIVE ->
         Left "emitPpc64Obj: dynamic relocation in static object"
       where
-        requireAbs s = case (lookup s funcOffs, lookup s absSyms) of
-          (Just _, _) ->
+        -- Scope 'Set's built once per emission
+        -- (See Note [B3 Arch Elf Perf]).
+        requireAbs s
+          | Set.member s funcSetE =
             Left ("emitPpc64Obj: TOC symbol must be absolute: " ++ s)
-          (Nothing, Just _) -> Right ()
-          (Nothing, Nothing) ->
+          | Set.member s absSetE = Right ()
+          | otherwise =
             Left ("emitPpc64Obj: undefined symbol " ++ s)
+    -- Single membership 'Set's plus one counting pass replace the
+    -- per-external @any@/@length . filter@ scans
+    -- (See Note [B3 Arch Elf Perf]).
+    funcSetE = Set.fromList [n | (n, _) <- funcs]
+    absSetE = Set.fromList [n | (n, _) <- absSyms]
+    extCountsE = Map.fromListWith (+) [(e, 1 :: Int) | e <- extSyms]
     checkExt e = do
-      if any ((== e) . fst) funcs
+      if Set.member e funcSetE
         then Left ("emitPpc64Obj: external collides with function " ++ e)
         else Right ()
-      if any ((== e) . fst) absSyms
+      if Set.member e absSetE
         then Left ("emitPpc64Obj: external collides with absolute " ++ e)
         else Right ()
-      if length (filter (== e) extSyms) /= 1
+      if Map.findWithDefault 0 e extCountsE /= 1
         then Left ("emitPpc64Obj: duplicate external " ++ e)
         else Right ()
-    funcPos name exts = case [i | ((n, _, _), i) <- zip exts [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
-    absPos name syms = case [i | ((n, _), i) <- zip syms [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
-    extPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..], n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
 
 -- | Byte offset of @.eh_frame@ inside a Full @.shstrtab@.
 shNameEh :: B.ByteString -> Word32
@@ -1167,7 +1276,7 @@ shNameEh shstr = shNameOff shstr ".eh_frame"
 buildFullSymtab
   :: [(String, Word64, Word64)] -> [(String, Word64)] -> [String]
   -> B.ByteString -> Either String B.ByteString
-buildFullSymtab funcSyms absSyms extSyms strtab = do
+buildFullSymtab funcSyms absSyms extSyms _strtab = do
   funcEnts <- mapM funcEnt funcSyms
   absEnts <- mapM absEnt absSyms
   extEnts <- mapM extEnt extSyms
@@ -1177,14 +1286,20 @@ buildFullSymtab funcSyms absSyms extSyms strtab = do
      , syment 0 0 3 3 0 0
      ] ++ funcEnts ++ absEnts ++ extEnts))))
   where
+    -- One @.strtab@ index per emission (See Note [B3 Arch Elf Perf]).
+    strIdx = strTabIndexB3
+      (map (\(n, _, _) -> n) funcSyms ++ map fst absSyms ++ extSyms)
+    strLookup name = case Map.lookup name strIdx of
+      Just off -> Right off
+      Nothing -> Left ("emitPpc64Obj: name missing " ++ name)
     funcEnt (name, value, size) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (syment off 1 2 1 value size)
     absEnt (name, value) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (syment off 1 0 0xFFF1 value 0)
     extEnt name = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (syment off 1 2 0 0 0)
 
 -- | Verify a Full relocatable object
@@ -1298,10 +1413,10 @@ verifyPpc64ObjFull bs = do
         then Left "ppc64-elf: section outside file"
         else Right (B.take size (B.drop off bs))
     -- | Parsed symbol: @(index, name, value, size, type, section)@.
-    parseSyms symOff symSize strTabOff strTabSize = go 0 []
+    parseSyms symOff symSize strTabOff strTabSize = go 0 Set.empty []
       where
         nSyms = symSize `div` 24
-        go i acc
+        go i seenNames acc
           | i >= nSyms = Right (reverse acc)
           | otherwise = do
               let base = symOff + i * 24
@@ -1316,19 +1431,19 @@ verifyPpc64ObjFull bs = do
               let bind = info `shiftR` 4
                   typ = info .&. 0xF
               if i == 0
-                then go (i + 1) acc
+                then go (i + 1) seenNames acc
                 else if i == 1
                   then do
                     if bind /= 0 || typ /= 3 || shndx /= 1
                       then Left "ppc64-elf: bad section symbol"
                       else Right ()
-                    go (i + 1) acc
+                    go (i + 1) seenNames acc
                   else if i == 2
                     then do
                       if bind /= 0 || typ /= 3 || shndx /= 3
                         then Left "ppc64-elf: bad section symbol"
                         else Right ()
-                      go (i + 1) acc
+                      go (i + 1) seenNames acc
                     else do
                       if toInteger nameOff >= toInteger strTabSize
                         then Left "ppc64-elf: symbol name outside strtab"
@@ -1348,10 +1463,11 @@ verifyPpc64ObjFull bs = do
                       if typ == 2 && shndx == 0 && (value /= 0 || size /= 0)
                         then Left "ppc64-elf: UNDEF symbol must be empty"
                         else Right ()
-                      if any (\(j, n, _, _, _, _) -> j /= i && n == name) acc
+                      if Set.member name seenNames
                         then Left "ppc64-elf: duplicate symbol"
                         else Right ()
-                      go (i + 1) ((i, name, value, size, typ, shndx) : acc)
+                      go (i + 1) (Set.insert name seenNames)
+                        ((i, name, value, size, typ, shndx) : acc)
         byteAt p
           | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
           | otherwise = Right (B.index bs p)
@@ -1359,6 +1475,8 @@ verifyPpc64ObjFull bs = do
       where
         nRelas = relaSize `div` 24
         symNames = [(j, n) | (j, n, _, _, _, _) <- syms]
+        -- Index built once per parse (See Note [B3 Arch Elf Perf]).
+        symMapRela = Map.fromList symNames
         go i acc
           | i >= nRelas = Right (reverse acc)
           | otherwise = do
@@ -1376,7 +1494,7 @@ verifyPpc64ObjFull bs = do
                 then Left "ppc64-elf: rela offset out of .text"
                 else Right ()
               kind <- classifyRela typ
-              name <- case lookup symIdx symNames of
+              name <- case Map.lookup symIdx symMapRela of
                 Just n -> Right n
                 Nothing -> Left "ppc64-elf: rela symbol out of range"
               go (i + 1) (PpcRela off kind name addend : acc)
@@ -1852,7 +1970,7 @@ symentOther name bind typ other shndx value size = mconcat
 buildFullSymtab5
   :: [(String, Word64, Word64)] -> [(String, Word64)] -> [String]
   -> [(String, Int)] -> B.ByteString -> Either String B.ByteString
-buildFullSymtab5 funcSyms absSyms extSyms localEntries strtab = do
+buildFullSymtab5 funcSyms absSyms extSyms localEntries _strtab = do
   funcEnts <- mapM funcEnt funcSyms
   absEnts <- mapM absEnt absSyms
   extEnts <- mapM extEnt extSyms
@@ -1862,18 +1980,24 @@ buildFullSymtab5 funcSyms absSyms extSyms localEntries strtab = do
      , symentOther 0 0 3 0 3 0 0
      ] ++ funcEnts ++ absEnts ++ extEnts))))
   where
+    -- One @.strtab@ index per emission (See Note [B3 Arch Elf Perf]).
+    strIdx = strTabIndexB3
+      (map (\(n, _, _) -> n) funcSyms ++ map fst absSyms ++ extSyms)
+    strLookup name = case Map.lookup name strIdx of
+      Just off -> Right off
+      Nothing -> Left ("emitPpc64Obj: name missing " ++ name)
     funcEnt (name, value, size) = do
-      off <- strOff strtab name
+      off <- strLookup name
       entry <- maybe (Left ("ppc64-elf: localentry missing for " ++ name))
         Right (lookup name localEntries)
       other <- maybe (Left ("ppc64-elf: bad localentry for " ++ name))
         Right (localEntryStOther entry)
       Right (symentOther off 1 2 other 1 value size)
     absEnt (name, value) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (symentOther off 1 0 0 0xFFF1 value 0)
     extEnt name = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (symentOther off 1 2 0 0 0 0)
 
 -- | Emit a Full5 relocatable object with local entries
@@ -1918,11 +2042,10 @@ emitPpc64ObjFullWith
 emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
   (text, funcExts, branchRelas) <- assembleText funcs
   let textLen = length text
-      funcOffs = [(n, off) | (n, off, _) <- funcExts]
   checkLocalEntries funcExts localEntries
   (textBytes, keptRelas) <- linkLocalFull5 funcExts text branchRelas
-  mapM_ (checkFullSym funcOffs) [s | (_, _, s) <- keptRelas]
-  mapM_ (checkTlsAbs funcOffs) keptRelas
+  mapM_ checkFullSym [s | (_, _, s) <- keptRelas]
+  mapM_ checkTlsAbs keptRelas
   mapM_ checkExt extSyms
   let allRelas = [(off, kind, sym, 0) | (off, kind, sym) <- keptRelas]
       funcSyms = [(n, fromIntegral off :: Word64, fromIntegral size :: Word64)
@@ -1943,13 +2066,22 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
       offStr = offSym + symSize
       offShstr = offStr + B.length strtab
       offShdr = alignUp (offShstr + B.length shstrtab) 8
+      -- Symbol indexes built once per emission (first occurrence
+      -- winning, exactly like the old position scans; See Note
+      -- [B3 Arch Elf Perf]).
+      funcIdx5 = Map.fromListWith (\_ old -> old)
+        (zipWith (\(n, _, _) i -> (n, i)) funcExts [0 :: Int ..])
+      absIdx5 = Map.fromListWith (\_ old -> old)
+        (zip (map fst absSyms) [0 :: Int ..])
+      extIdx5 = Map.fromListWith (\_ old -> old)
+        (zip extSyms [0 :: Int ..])
       symIdx name =
-        case (lookup name funcOffs, lookup name absSyms) of
-          (Just _, _) -> Just (3 + funcPos name funcExts)
-          (Nothing, Just _) ->
-            Just (3 + length funcSyms + absPos name absSyms)
+        case (Map.lookup name funcIdx5, Map.lookup name absIdx5) of
+          (Just i, _) -> Just (3 + i)
+          (Nothing, Just i) ->
+            Just (3 + length funcSyms + i)
           (Nothing, Nothing) ->
-            case extPos name extSyms of
+            case Map.lookup name extIdx5 of
               Just k -> Just (3 + length funcSyms + length absSyms + k)
               Nothing -> Nothing
   symTab <- buildFullSymtab5 funcSyms absSyms extSyms localEntries strtab
@@ -2012,14 +2144,19 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
       -> Either String ()
     checkLocalEntries funcExts les = do
       let names = [n | (n, _, _) <- funcExts]
-          given = [n | (n, _) <- les]
-      if any (\n -> length (filter (== n) given) /= 1) names
+          -- Single counting pass plus one membership 'Set' replace the
+          -- per-function @length . filter@ and @any@ scans
+          -- (See Note [B3 Arch Elf Perf]).
+          givenCounts = Map.fromListWith (+)
+            [(n, 1 :: Int) | (n, _) <- les]
+          funcSet = Set.fromList names
+      if any (\n -> Map.findWithDefault 0 n givenCounts /= 1) names
         then Left "emitPpc64Obj: localentry entries must cover every function exactly once"
         else Right ()
-      mapM_ checkEntry les
+      mapM_ (checkEntry funcSet) les
       where
-        checkEntry (n, v) = do
-          if any (\(m, _, _) -> m == n) funcExts
+        checkEntry known (n, v) = do
+          if Set.member n known
             then Right ()
             else Left ("emitPpc64Obj: localentry for unknown function " ++ n)
           if v == 0 || v == 8
@@ -2033,15 +2170,13 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
       -> Either String ([Word8], [(Int, PRelocKind, String)])
     linkLocalFull5 exts textBytes relas = foldl step (Right (textBytes, [])) relas
       where
-        offs = [(n, off) | (n, off, _) <- exts]
-        labelsOf fname =
-          case (lookup fname funcs, lookup fname offs) of
-            (Just is, Just base) -> [(l, base + off) | (l, off) <- collectLabels is]
-            (Just _, Nothing) -> []
-            (Nothing, _) -> []
+        -- Labels indexed once per link (See Note [B3 Arch Elf Perf]).
+        labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
+        targetOf fname sym =
+          Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
           (bytes, kept) <- acc
-          case (kind, lookup sym (labelsOf fname)) of
+          case (kind, targetOf fname sym) of
             (RK_REL24, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
@@ -2122,15 +2257,15 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
         patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
         patchAt8 bs off patch =
           take off bs ++ patch ++ drop (off + 8) bs
-    checkFullSym funcOffs sym =
-      case (lookup sym funcOffs, lookup sym absSyms) of
-        (Just _, _) -> Right ()
-        (Nothing, Just _) -> Right ()
-        (Nothing, Nothing) ->
-          if any (== sym) extSyms
-            then Right ()
-            else Left ("emitPpc64Obj: undefined symbol " ++ sym)
-    checkTlsAbs funcOffs (_, kind, sym) = case kind of
+    -- Symbol membership comes from the scope 'Set's built once per
+    -- emission (See Note [B3 Arch Elf Perf]).
+    checkFullSym sym =
+      if Set.member sym funcSetE
+          || Set.member sym absSetE
+          || Map.member sym extCountsE
+        then Right ()
+        else Left ("emitPpc64Obj: undefined symbol " ++ sym)
+    checkTlsAbs (_, kind, sym) = case kind of
       RK_REL24 -> Right ()
       RK_REL24_NOTOC -> Right ()
       RK_TLSGD -> Right ()
@@ -2152,37 +2287,36 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
       RK_IRELATIVE ->
         Left "emitPpc64Obj: dynamic relocation in static object"
       where
-        requireAbs s = case (lookup s funcOffs, lookup s absSyms) of
-          (Just _, _) ->
+        -- Scope 'Set's built once per emission
+        -- (See Note [B3 Arch Elf Perf]).
+        requireAbs s
+          | Set.member s funcSetE =
             Left ("emitPpc64Obj: TOC symbol must be absolute: " ++ s)
-          (Nothing, Just _) -> Right ()
-          (Nothing, Nothing) ->
+          | Set.member s absSetE = Right ()
+          | otherwise =
             Left ("emitPpc64Obj: undefined symbol " ++ s)
-        requireTlsAbs s = case (lookup s funcOffs, lookup s absSyms) of
-          (Just _, _) ->
+        requireTlsAbs s
+          | Set.member s funcSetE =
             Left ("emitPpc64Obj: TLS symbol must be absolute: " ++ s)
-          (Nothing, Just _) -> Right ()
-          (Nothing, Nothing) ->
+          | Set.member s absSetE = Right ()
+          | otherwise =
             Left ("emitPpc64Obj: undefined symbol " ++ s)
+    -- Single membership 'Set's plus one counting pass replace the
+    -- per-external @any@/@length . filter@ scans
+    -- (See Note [B3 Arch Elf Perf]).
+    funcSetE = Set.fromList [n | (n, _) <- funcs]
+    absSetE = Set.fromList [n | (n, _) <- absSyms]
+    extCountsE = Map.fromListWith (+) [(e, 1 :: Int) | e <- extSyms]
     checkExt e = do
-      if any ((== e) . fst) funcs
+      if Set.member e funcSetE
         then Left ("emitPpc64Obj: external collides with function " ++ e)
         else Right ()
-      if any ((== e) . fst) absSyms
+      if Set.member e absSetE
         then Left ("emitPpc64Obj: external collides with absolute " ++ e)
         else Right ()
-      if length (filter (== e) extSyms) /= 1
+      if Map.findWithDefault 0 e extCountsE /= 1
         then Left ("emitPpc64Obj: duplicate external " ++ e)
         else Right ()
-    funcPos name exts = case [i | ((n, _, _), i) <- zip exts [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
-    absPos name syms = case [i | ((n, _), i) <- zip syms [0 :: Int ..], n == name] of
-      (i : _) -> i
-      [] -> 0
-    extPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..], n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
 
 -- | Verify a Full5 relocatable object: the Full checks plus
 -- per-function @st_other@ local entries and structural FDE CFI
@@ -2317,10 +2451,10 @@ verifyPpc64ObjFullWith split12 bs frames = do
         then Left "ppc64-elf: section outside file"
         else Right (B.take size (B.drop off bs))
     -- | Parsed symbol: @(index, name, value, size, type, section, other)@.
-    parseSyms symOff symSize strTabOff strTabSize = go 0 []
+    parseSyms symOff symSize strTabOff strTabSize = go 0 Set.empty []
       where
         nSyms = symSize `div` 24
-        go i acc
+        go i seenNames acc
           | i >= nSyms = Right (reverse acc)
           | otherwise = do
               let base = symOff + i * 24
@@ -2336,19 +2470,19 @@ verifyPpc64ObjFullWith split12 bs frames = do
               let bind = info `shiftR` 4
                   typ = info .&. 0xF
               if i == 0
-                then go (i + 1) acc
+                then go (i + 1) seenNames acc
                 else if i == 1
                   then do
                     if bind /= 0 || typ /= 3 || shndx /= 1
                       then Left "ppc64-elf: bad section symbol"
                       else Right ()
-                    go (i + 1) acc
+                    go (i + 1) seenNames acc
                   else if i == 2
                     then do
                       if bind /= 0 || typ /= 3 || shndx /= 3
                         then Left "ppc64-elf: bad section symbol"
                         else Right ()
-                      go (i + 1) acc
+                      go (i + 1) seenNames acc
                     else do
                       if toInteger nameOff >= toInteger strTabSize
                         then Left "ppc64-elf: symbol name outside strtab"
@@ -2374,10 +2508,11 @@ verifyPpc64ObjFullWith split12 bs frames = do
                       if typ == 0 && other /= 0
                         then Left "ppc64-elf: ABS symbol with local entry"
                         else Right ()
-                      if any (\(j, n, _, _, _, _, _) -> j /= i && n == name) acc
+                      if Set.member name seenNames
                         then Left "ppc64-elf: duplicate symbol"
                         else Right ()
-                      go (i + 1) ((i, name, value, size, typ, shndx, other) : acc)
+                      go (i + 1) (Set.insert name seenNames)
+                        ((i, name, value, size, typ, shndx, other) : acc)
         byteAt p
           | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
           | otherwise = Right (B.index bs p)
@@ -2385,6 +2520,8 @@ verifyPpc64ObjFullWith split12 bs frames = do
       where
         nRelas = relaSize `div` 24
         symNames = [(j, n) | (j, n, _, _, _, _, _) <- syms]
+        -- Index built once per parse (See Note [B3 Arch Elf Perf]).
+        symMapRela = Map.fromList symNames
         go i acc
           | i >= nRelas = Right (reverse acc)
           | otherwise = do
@@ -2402,7 +2539,7 @@ verifyPpc64ObjFullWith split12 bs frames = do
                 then Left "ppc64-elf: rela offset out of .text"
                 else Right ()
               kind <- classifyRela typ
-              name <- case lookup symIdx symNames of
+              name <- case Map.lookup symIdx symMapRela of
                 Just n -> Right n
                 Nothing -> Left "ppc64-elf: rela symbol out of range"
               go (i + 1) (PpcRela off kind name addend : acc)
@@ -2517,17 +2654,23 @@ buildDynShstrtab = B.pack (0 : concatMap sectionName
 buildDynSymtab
   :: [(String, Word64, Word64, Word8)] -> [String] -> B.ByteString
   -> Either String B.ByteString
-buildDynSymtab defSyms impSyms strtab = do
+buildDynSymtab defSyms impSyms _strtab = do
   defEnts <- mapM defEnt defSyms
   impEnts <- mapM impEnt impSyms
   Right (BL.toStrict (BB.toLazyByteString (mconcat
     ([ symentOther 0 0 0 0 0 0 0 ] ++ defEnts ++ impEnts))))
   where
+    -- One @.dynstr@ index per emission (See Note [B3 Arch Elf Perf]).
+    strIdx = strTabIndexB3
+      (map (\(n, _, _, _) -> n) defSyms ++ impSyms)
+    strLookup name = case Map.lookup name strIdx of
+      Just off -> Right off
+      Nothing -> Left ("emitPpc64Obj: name missing " ++ name)
     defEnt (name, value, size, other) = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (symentOther off 1 2 other 1 value size)
     impEnt name = do
-      off <- strOff strtab name
+      off <- strLookup name
       Right (symentOther off 1 2 0 0 0 0)
 
 -- | Emit a shared (@ET_DYN@) object
@@ -2554,7 +2697,8 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
   defSyms <- checkDynExports funcExts exports
   checkDynImports funcOffs imports
   checkGotSpecs funcOffs exports imports gotSpecs
-  mapM_ (checkPltSlot gotSpecs) pltSyms
+  let pltSlotMap = Map.fromList [(n, k) | (n, _, k) <- gotSpecs]
+  mapM_ (checkPltSlot pltSlotMap) pltSyms
   if null gotSpecs
     then Left "emitPpc64Obj: shared object needs a .got slot"
     else Right ()
@@ -2570,7 +2714,9 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
       pltAddrs = [(s, pltLink + i * 16) | (s, i) <- zip pltSyms [0 :: Int ..]]
       gotOffs = [(n, off) | (n, off, _) <- gotSpecs]
   textBytes <- linkLocalDyn funcOffs gotOffs gotLink pltAddrs text branchRelas
-  stubBytes <- mapM (stubFor gotOffs gotLink pltAddrs) pltSyms
+  let gotMapStub = Map.fromList gotOffs
+      pltMapStub = Map.fromList pltAddrs
+  stubBytes <- mapM (stubFor gotMapStub gotLink pltMapStub) pltSyms
   let gotBytes = buildGot gotSize gotSpecs
       pltBytes = concat stubBytes
       pltSize = length pltBytes
@@ -2591,9 +2737,15 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
       offStr = offSym + symSize
       offShstr = offStr + B.length strtab
       offShdr = alignUp (offShstr + B.length shstrtab) 8
+      -- Defined\/import indexes built once (first occurrence winning,
+      -- exactly like the old position scans; See Note [B3 Arch Elf Perf]).
+      defIdxD = Map.fromListWith (\_ old -> old)
+        (zipWith (\(n, _, _, _) i -> (n, i)) defSyms [0 :: Int ..])
+      impIdxD = Map.fromListWith (\_ old -> old)
+        (zip imports [0 :: Int ..])
       symIdx name
         | null name = Just 0
-        | otherwise = case (defPos name defSyms, impPos name imports) of
+        | otherwise = case (Map.lookup name defIdxD, Map.lookup name impIdxD) of
             (Just i, _) -> Just (1 + i)
             (Nothing, Just j) -> Just (1 + length defSyms + j)
             (Nothing, Nothing) -> Nothing
@@ -2665,19 +2817,27 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     checkDynExports :: [(String, Int, Int)] -> [(String, Int)]
       -> Either String [(String, Word64, Word64, Word8)]
     checkDynExports funcExts exps = do
-      let names = [n | (n, _, _) <- funcExts]
-          given = [n | (n, _) <- exps]
-      if any (\n -> length (filter (== n) given) > 1) given
+      -- Duplicate and exact-coverage checks use one counting pass
+      -- plus strict indexes built once (See Note [B3 Arch Elf Perf]).
+      if Set.size (Set.fromList given) /= length given
         then Left "emitPpc64Obj: duplicate dynamic export"
         else Right ()
-      if any (\n -> length (filter (== n) given) /= 1) names
+      if any (\nm -> Map.findWithDefault 0 nm givenCounts /= 1)
+        [n | (n, _, _) <- funcExts]
         then Left "emitPpc64Obj: exports must cover every function exactly once"
         else Right ()
       mapM_ checkEntry exps
       mapM toSym exps
       where
+        -- Strict indexes built once per check
+        -- (See Note [B3 Arch Elf Perf]).
+        given = [n | (n, _) <- exps]
+        givenCounts =
+          Map.fromListWith (+) [(nm, 1 :: Int) | nm <- given]
+        funcSetDyn = Set.fromList [n | (n, _, _) <- funcExts]
+        funcMapDyn = Map.fromList [(m, (o, s)) | (m, o, s) <- funcExts]
         checkEntry (n, v) = do
-          if any (\(m, _, _) -> m == n) funcExts
+          if Set.member n funcSetDyn
             then Right ()
             else Left ("emitPpc64Obj: export of unknown function " ++ n)
           if v == 0 || v == 8
@@ -2686,7 +2846,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
         toSym (n, e) = do
           (off, size) <- maybe
             (Left ("emitPpc64Obj: export of unknown function " ++ n)) Right
-            (lookup n [(m, (o, s)) | (m, o, s) <- funcExts])
+            (Map.lookup n funcMapDyn)
           other <- maybe
             (Left ("emitPpc64Obj: bad export localentry for " ++ n)) Right
             (localEntryStOther e)
@@ -2696,11 +2856,15 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     checkDynImports :: [(String, Int)] -> [String] -> Either String ()
     checkDynImports funcOffs imps = mapM_ checkOne imps
       where
+        -- One membership 'Set' plus one counting pass
+        -- (See Note [B3 Arch Elf Perf]).
+        funcSetDyn = Set.fromList [n | (n, _) <- funcOffs]
+        impCountsDyn = Map.fromListWith (+) [(nm, 1 :: Int) | nm <- imps]
         checkOne s = do
-          if any ((== s) . fst) funcOffs
+          if Set.member s funcSetDyn
             then Left ("emitPpc64Obj: import collides with function " ++ s)
             else Right ()
-          if length (filter (== s) imps) /= 1
+          if Map.findWithDefault 0 s impCountsDyn /= 1
             then Left ("emitPpc64Obj: duplicate dynamic import " ++ s)
             else Right ()
     -- | Slot offsets must be 8-aligned and disjoint, names unique;
@@ -2710,29 +2874,33 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
       -> [(String, Int, GotKind)] -> Either String ()
     checkGotSpecs funcOffs exps imps specs = do
       mapM_ checkOne specs
-      if any (\n -> length [m | (m, _, _) <- specs, m == n] /= 1)
-        [n | (n, _, _) <- specs]
+      if Set.size (Set.fromList [n | (n, _, _) <- specs]) /= length specs
         then Left "emitPpc64Obj: duplicate .got slot"
         else Right ()
       checkOverlap (sortBy (comparing (\(_, off, _) -> off)) specs)
       where
+        -- Strict indexes built once per check
+        -- (See Note [B3 Arch Elf Perf]).
+        funcValSetDyn = Set.fromList [off | (_, off) <- funcOffs]
+        expSetDyn = Set.fromList [n | (n, _) <- exps]
+        impSetDyn = Set.fromList imps
         checkOne (name, off, kind) = do
           if off < 0 || off `mod` 8 /= 0
             then Left ("emitPpc64Obj: unaligned .got entry " ++ name)
             else Right ()
           case kind of
             GotRelative v ->
-              if any ((== v) . snd) funcOffs
+              if Set.member v funcValSetDyn
                 then Right ()
                 else Left
                   ("emitPpc64Obj: .got relative target is not a function: "
                     ++ name)
             GotJump sym ->
-              if any ((== sym) . fst) exps || sym `elem` imps
+              if Set.member sym expSetDyn || Set.member sym impSetDyn
                 then Right ()
                 else Left ("emitPpc64Obj: unknown dynamic symbol " ++ sym)
             GotIFunc res ->
-              if any ((== res) . fst) exps
+              if Set.member res expSetDyn
                 then Right ()
                 else Left ("emitPpc64Obj: IFUNC resolver is not an export: "
                   ++ name)
@@ -2743,17 +2911,19 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
             then Left ("emitPpc64Obj: overlapping .got entries at " ++ n1)
             else checkOverlap rest
     -- | Every @.plt@ stub serves a @GotJump@ or @GotIFunc@ slot.
-    checkPltSlot :: [(String, Int, GotKind)] -> String -> Either String ()
-    checkPltSlot specs sym =
-      case lookup sym [(n, k) | (n, _, k) <- specs] of
+    checkPltSlot :: Map.Map String GotKind -> String -> Either String ()
+    checkPltSlot slotMap sym =
+      case Map.lookup sym slotMap of
         Just (GotJump _) -> Right ()
         Just (GotIFunc _) -> Right ()
         Just (GotRelative _) ->
           Left ("emitPpc64Obj: .plt stub needs a JMP_SLOT: " ++ sym)
         Nothing -> Left ("emitPpc64Obj: .plt stub without .got slot: " ++ sym)
-    -- | Deduplicated stub names for the duplicate-stub check.
+    -- | Deduplicated stub names for the duplicate-stub check: one
+    -- strict 'Set' instead of the quadratic @elem@-accumulator scan
+    -- (only the length is compared; See Note [B3 Arch Elf Perf]).
     nubPlt :: [String] -> [String]
-    nubPlt = foldr (\s acc -> if s `elem` acc then acc else s : acc) []
+    nubPlt = Set.toList . Set.fromList
     -- | The @.rela.dyn@ entry for a @.got@ slot: the dynamic class, the
     -- symbol (empty for @RELATIVE@) and the addend. @GotIFunc@ slots
     -- carry no @.rela.dyn@ entry: the loader binds them through
@@ -2768,40 +2938,43 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     -- statically, imports bind to their @.plt@ stubs) and @PCREL34@
     -- references (which must name @.got@ slots). Static TOC\/TLS
     -- relocations and dynamic classes never arise from the encoder and
-    -- fail closed.
+    -- fail closed. Labels indexed once per link
+    -- (See Note [B3 Arch Elf Perf]).
     linkLocalDyn :: [(String, Int)] -> [(String, Int)] -> Int
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
       foldl step (Right textBytes) relas
       where
-        labelsOf fname =
-          case (lookup fname funcs, lookup fname funcOffs) of
-            (Just is, Just base) ->
-              [(l, base + off) | (l, off) <- collectLabels is]
-            (Just _, Nothing) -> []
-            (Nothing, _) -> []
+        labels = labelIndexB3 funcs funcOffs
+        -- Per-link indexes replace per-relocation scans
+        -- (See Note [B3 Arch Elf Perf]).
+        funcMapLink = Map.fromList funcOffs
+        pltMapLink = Map.fromList pltAddrs
+        gotMapLink = Map.fromList gotOffs
+        targetOf fname sym =
+          Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
           bytes <- acc
           case kind of
-            RK_REL24 -> case lookup sym (labelsOf fname) of
+            RK_REL24 -> case targetOf fname sym of
               Just target -> do
                 patch <- resolveReloc RK_REL24 (wordAt bytes off)
                   (fromIntegral off) (fromIntegral target)
                 Right (patchAt bytes off patch)
-              Nothing -> case lookup sym funcOffs of
+              Nothing -> case Map.lookup sym funcMapLink of
                 Just target -> do
                   patch <- resolveReloc RK_REL24 (wordAt bytes off)
                     (fromIntegral off) (fromIntegral target)
                   Right (patchAt bytes off patch)
-                Nothing -> case lookup sym pltAddrs of
+                Nothing -> case Map.lookup sym pltMapLink of
                   Just stub -> do
                     patch <- resolveReloc RK_REL24 (wordAt bytes off)
                       (fromIntegral off) (fromIntegral stub)
                     Right (patchAt bytes off patch)
                   Nothing ->
                     Left ("emitPpc64Obj: undefined symbol " ++ sym)
-            RK_PCREL34 -> case lookup sym gotOffs of
+            RK_PCREL34 -> case Map.lookup sym gotMapLink of
               Just slotOff -> do
                 let (pref, suff) = wordsAt8 bytes off
                 patch <- resolvePrefReloc pref suff
@@ -2810,7 +2983,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
               Nothing ->
                 Left ("emitPpc64Obj: PC-relative must name a .got slot: "
                   ++ sym)
-            RK_GOT_PCREL34 -> case lookup sym gotOffs of
+            RK_GOT_PCREL34 -> case Map.lookup sym gotMapLink of
               Just slotOff -> do
                 let (pref, suff) = wordsAt8 bytes off
                 patch <- resolveGotPrefReloc pref suff
@@ -2867,15 +3040,15 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
           take off bs ++ patch ++ drop (off + 8) bs
     -- | One 16-byte @.plt@ stub: an emit-resolved PC-relative load of
     -- the slot address into @%r12@, then an indirect branch.
-    stubFor :: [(String, Int)] -> Int -> [(String, Int)] -> String
+    stubFor :: Map.Map String Int -> Int -> Map.Map String Int -> String
       -> Either String [Word8]
-    stubFor gotOffs gotLink pltAddrs sym = do
+    stubFor gotMapStub gotLink pltMapStub sym = do
       slotOff <- maybe
         (Left ("emitPpc64Obj: missing .got slot " ++ sym)) Right
-        (lookup sym gotOffs)
+        (Map.lookup sym gotMapStub)
       stubOff <- maybe
         (Left ("emitPpc64Obj: missing .plt stub " ++ sym)) Right
-        (lookup sym pltAddrs)
+        (Map.lookup sym pltMapStub)
       enc <- maybe
         (Left ("emitPpc64Obj: unencodable plt stub " ++ sym)) Right
         (encodeProc [PPLD_PC r12 sym, PMTCTR r12, PBCTR])
@@ -2902,15 +3075,6 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
         le64 :: Int -> [Word8]
         le64 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
                  | k <- [0 :: Int .. 7]]
-    defPos name syms = case [i | ((n, _, _, _), i) <- zip syms [0 :: Int ..]
-                             , n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
-    impPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..]
-                               , n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
-
 -- | Verify a shared (@ET_DYN@) object: the eight-section layout, the
 -- dynamic symbol table, the @.rela.dyn@ coverage of @.got@, the @.got@
 -- contents and the @.plt@ stub shapes
@@ -3056,7 +3220,8 @@ verifyPpc64DynObj bs = do
     else Right ()
   let jmpOffs = [off | DynRela off RK_JMP_SLOT _ _ <- relas]
       nStubs = shSize pltSh `div` 16
-  mapM_ (checkPltStub bs (shOff pltSh) pltLink gotLink jmpOffs) [0 .. nStubs - 1]
+  mapM_ (checkPltStub bs (shOff pltSh) pltLink gotLink
+    (Set.fromList jmpOffs)) [0 .. nStubs - 1]
   Right (PpcDynObject (B.unpack textBytes)
     [(n, fromIntegral v, fromIntegral s) | (n, v, s, _) <- funcDefs]
     gotLink (B.unpack gotBytes) pltLink (B.unpack pltBytes) relas
@@ -3072,7 +3237,7 @@ verifyPpc64DynObj bs = do
     -- resolution. Index 0 (null) is skipped like the Full verifiers
     -- skip their null entries.
     parseDynSyms symOff symSize strTabOff strTabSize textSize = do
-      syms <- go 0 []
+      syms <- go 0 Set.empty []
       let funcDefs = [(n, v, s, o)
                      | (_, n, v, s, t, x, o) <- syms, t == 2, x == 1]
           impNames = [n | (_, n, _, _, t, x, _) <- syms, t == 2, x == 0]
@@ -3080,7 +3245,7 @@ verifyPpc64DynObj bs = do
       Right (funcDefs, impNames, symNames)
       where
         nSyms = symSize `div` 24
-        go i acc
+        go i seenNames acc
           | i >= nSyms = Right (reverse acc)
           | otherwise = do
               let base = symOff + i * 24
@@ -3096,7 +3261,7 @@ verifyPpc64DynObj bs = do
               let bind = info `shiftR` 4
                   typ = info .&. 0xF
               if i == 0
-                then go (i + 1) acc
+                then go (i + 1) seenNames acc
                 else do
                   if toInteger nameOff >= toInteger strTabSize
                     then Left "ppc64-elf: symbol name outside dynstr"
@@ -3127,10 +3292,11 @@ verifyPpc64DynObj bs = do
                           then Left "ppc64-elf: UNDEF symbol with local entry"
                           else Right ()
                       else Left "ppc64-elf: bad dynamic symbol section"
-                  if any (\(j, n, _, _, _, _, _) -> j /= i && n == name) acc
+                  if Set.member name seenNames
                     then Left "ppc64-elf: duplicate dynamic symbol"
                     else Right ()
-                  go (i + 1) ((i, name, value, size, typ, shndx, other) : acc)
+                  go (i + 1) (Set.insert name seenNames)
+                    ((i, name, value, size, typ, shndx, other) : acc)
         byteAt p
           | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
           | otherwise = Right (B.index bs p)
@@ -3139,10 +3305,15 @@ verifyPpc64DynObj bs = do
     -- be 8-aligned inside @.got@ and name a slot exactly once;
     -- @RELATIVE@ entries carry symbol zero and a defined-function
     -- addend, @JMP_SLOT@ entries a dynamic symbol and zero addend.
-    parseDynRelas relaOff relaSize symNames gotLink gotSize defVals = go 0 []
+    parseDynRelas relaOff relaSize symNames gotLink gotSize defVals =
+      go 0 Set.empty []
       where
+        -- Symbol/addend indexes built once per parse
+        -- (See Note [B3 Arch Elf Perf]).
+        symMapDyn = Map.fromList symNames
+        defSetDyn = Set.fromList defVals
         nRelas = relaSize `div` 24
-        go i acc
+        go i seenSlots acc
           | i >= nRelas = Right (reverse acc)
           | otherwise = do
               let base = relaOff + i * 24
@@ -3168,13 +3339,13 @@ verifyPpc64DynObj bs = do
                   if symIdx == 0
                     then Right ""
                     else Left "ppc64-elf: RELATIVE rela with nonzero symbol"
-                RK_JMP_SLOT -> case lookup symIdx symNames of
+                RK_JMP_SLOT -> case Map.lookup symIdx symMapDyn of
                   Just n -> Right n
                   Nothing -> Left "ppc64-elf: JMP_SLOT symbol out of range"
                 _ -> Left "ppc64-elf: unknown dynamic rela type"
               case kind of
                 RK_RELATIVE ->
-                  if addend `elem` defVals
+                  if Set.member addend defSetDyn
                     then Right ()
                     else Left
                       "ppc64-elf: RELATIVE addend is not a defined function"
@@ -3183,10 +3354,11 @@ verifyPpc64DynObj bs = do
                     then Right ()
                     else Left "ppc64-elf: JMP_SLOT rela with nonzero addend"
                 _ -> Left "ppc64-elf: unknown dynamic rela type"
-              if any (\(DynRela o _ _ _) -> o == slot) acc
+              if Set.member slot seenSlots
                 then Left "ppc64-elf: duplicate dynamic slot"
                 else Right ()
-              go (i + 1) (DynRela slot kind name addend : acc)
+              go (i + 1) (Set.insert slot seenSlots)
+                (DynRela slot kind name addend : acc)
     -- | The two dynamic relocation classes; static classes never appear
     -- in @.rela.dyn@ (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE
     -- relocations] in Ppc64BinaryEncode).
@@ -3268,7 +3440,8 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
   defSyms <- checkDynExports funcExts exports
   checkDynImports funcOffs imports
   checkGotSpecs funcOffs exports imports gotSpecs
-  mapM_ (checkPltSlot gotSpecs) pltSyms
+  let pltSlotMap = Map.fromList [(n, k) | (n, _, k) <- gotSpecs]
+  mapM_ (checkPltSlot pltSlotMap) pltSyms
   if null gotSpecs
     then Left "emitPpc64Obj: shared object needs a .got slot"
     else Right ()
@@ -3285,7 +3458,9 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
       pltAddrs = [(s, pltLink + i * 16) | (s, i) <- zip pltSyms [0 :: Int ..]]
       gotOffs = [(n, off) | (n, off, _) <- gotSpecs]
   textBytes <- linkLocalDyn funcOffs gotOffs gotLink pltAddrs text branchRelas
-  stubBytes <- mapM (stubFor gotOffs gotLink pltAddrs) pltSyms
+  let gotMapStub = Map.fromList gotOffs
+      pltMapStub = Map.fromList pltAddrs
+  stubBytes <- mapM (stubFor gotMapStub gotLink pltMapStub) pltSyms
   let gotBytes = buildGot gotSize gotSpecs
       pltBytes = concat stubBytes
       pltSize = length pltBytes
@@ -3310,9 +3485,15 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
       offStr = offSym + symSize
       offShstr = offStr + B.length strtab
       offShdr = alignUp (offShstr + B.length shstrtab) 8
+      -- Defined\/import indexes built once (first occurrence winning,
+      -- exactly like the old position scans; See Note [B3 Arch Elf Perf]).
+      defIdxD = Map.fromListWith (\_ old -> old)
+        (zipWith (\(n, _, _, _) i -> (n, i)) defSyms [0 :: Int ..])
+      impIdxD = Map.fromListWith (\_ old -> old)
+        (zip imports [0 :: Int ..])
       symIdx name
         | null name = Just 0
-        | otherwise = case (defPos name defSyms, impPos name imports) of
+        | otherwise = case (Map.lookup name defIdxD, Map.lookup name impIdxD) of
             (Just i, _) -> Just (1 + i)
             (Nothing, Just j) -> Just (1 + length defSyms + j)
             (Nothing, Nothing) -> Nothing
@@ -3390,19 +3571,27 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
     checkDynExports :: [(String, Int, Int)] -> [(String, Int)]
       -> Either String [(String, Word64, Word64, Word8)]
     checkDynExports funcExts exps = do
-      let names = [n | (n, _, _) <- funcExts]
-          given = [n | (n, _) <- exps]
-      if any (\n -> length (filter (== n) given) > 1) given
+      -- Duplicate and exact-coverage checks use one counting pass
+      -- plus strict indexes built once (See Note [B3 Arch Elf Perf]).
+      if Set.size (Set.fromList given) /= length given
         then Left "emitPpc64Obj: duplicate dynamic export"
         else Right ()
-      if any (\n -> length (filter (== n) given) /= 1) names
+      if any (\nm -> Map.findWithDefault 0 nm givenCounts /= 1)
+        [n | (n, _, _) <- funcExts]
         then Left "emitPpc64Obj: exports must cover every function exactly once"
         else Right ()
       mapM_ checkEntry exps
       mapM toSym exps
       where
+        -- Strict indexes built once per check
+        -- (See Note [B3 Arch Elf Perf]).
+        given = [n | (n, _) <- exps]
+        givenCounts =
+          Map.fromListWith (+) [(nm, 1 :: Int) | nm <- given]
+        funcSetDyn = Set.fromList [n | (n, _, _) <- funcExts]
+        funcMapDyn = Map.fromList [(m, (o, s)) | (m, o, s) <- funcExts]
         checkEntry (n, v) = do
-          if any (\(m, _, _) -> m == n) funcExts
+          if Set.member n funcSetDyn
             then Right ()
             else Left ("emitPpc64Obj: export of unknown function " ++ n)
           if v == 0 || v == 8
@@ -3411,7 +3600,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
         toSym (n, e) = do
           (off, size) <- maybe
             (Left ("emitPpc64Obj: export of unknown function " ++ n)) Right
-            (lookup n [(m, (o, s)) | (m, o, s) <- funcExts])
+            (Map.lookup n funcMapDyn)
           other <- maybe
             (Left ("emitPpc64Obj: bad export localentry for " ++ n)) Right
             (localEntryStOther e)
@@ -3421,11 +3610,15 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
     checkDynImports :: [(String, Int)] -> [String] -> Either String ()
     checkDynImports funcOffs imps = mapM_ checkOne imps
       where
+        -- One membership 'Set' plus one counting pass
+        -- (See Note [B3 Arch Elf Perf]).
+        funcSetDyn = Set.fromList [n | (n, _) <- funcOffs]
+        impCountsDyn = Map.fromListWith (+) [(nm, 1 :: Int) | nm <- imps]
         checkOne s = do
-          if any ((== s) . fst) funcOffs
+          if Set.member s funcSetDyn
             then Left ("emitPpc64Obj: import collides with function " ++ s)
             else Right ()
-          if length (filter (== s) imps) /= 1
+          if Map.findWithDefault 0 s impCountsDyn /= 1
             then Left ("emitPpc64Obj: duplicate dynamic import " ++ s)
             else Right ()
     -- | Slot offsets must be 8-aligned and disjoint, names unique;
@@ -3437,29 +3630,33 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
       -> [(String, Int, GotKind)] -> Either String ()
     checkGotSpecs funcOffs exps imps specs = do
       mapM_ checkOne specs
-      if any (\n -> length [m | (m, _, _) <- specs, m == n] /= 1)
-        [n | (n, _, _) <- specs]
+      if Set.size (Set.fromList [n | (n, _, _) <- specs]) /= length specs
         then Left "emitPpc64Obj: duplicate .got slot"
         else Right ()
       checkOverlap (sortBy (comparing (\(_, off, _) -> off)) specs)
       where
+        -- Strict indexes built once per check
+        -- (See Note [B3 Arch Elf Perf]).
+        funcValSetDyn = Set.fromList [off | (_, off) <- funcOffs]
+        expSetDyn = Set.fromList [n | (n, _) <- exps]
+        impSetDyn = Set.fromList imps
         checkOne (name, off, kind) = do
           if off < 0 || off `mod` 8 /= 0
             then Left ("emitPpc64Obj: unaligned .got entry " ++ name)
             else Right ()
           case kind of
             GotRelative v ->
-              if any ((== v) . snd) funcOffs
+              if Set.member v funcValSetDyn
                 then Right ()
                 else Left
                   ("emitPpc64Obj: .got relative target is not a function: "
                     ++ name)
             GotJump sym ->
-              if any ((== sym) . fst) exps || sym `elem` imps
+              if Set.member sym expSetDyn || Set.member sym impSetDyn
                 then Right ()
                 else Left ("emitPpc64Obj: unknown dynamic symbol " ++ sym)
             GotIFunc res ->
-              if any ((== res) . fst) exps
+              if Set.member res expSetDyn
                 then Right ()
                 else Left ("emitPpc64Obj: IFUNC resolver is not an export: "
                   ++ name)
@@ -3470,17 +3667,19 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
             then Left ("emitPpc64Obj: overlapping .got entries at " ++ n1)
             else checkOverlap rest
     -- | Every @.plt@ stub serves a @GotJump@ or @GotIFunc@ slot.
-    checkPltSlot :: [(String, Int, GotKind)] -> String -> Either String ()
-    checkPltSlot specs sym =
-      case lookup sym [(n, k) | (n, _, k) <- specs] of
+    checkPltSlot :: Map.Map String GotKind -> String -> Either String ()
+    checkPltSlot slotMap sym =
+      case Map.lookup sym slotMap of
         Just (GotJump _) -> Right ()
         Just (GotIFunc _) -> Right ()
         Just (GotRelative _) ->
           Left ("emitPpc64Obj: .plt stub needs a JMP_SLOT: " ++ sym)
         Nothing -> Left ("emitPpc64Obj: .plt stub without .got slot: " ++ sym)
-    -- | Deduplicated stub names for the duplicate-stub check.
+    -- | Deduplicated stub names for the duplicate-stub check: one
+    -- strict 'Set' instead of the quadratic @elem@-accumulator scan
+    -- (only the length is compared; See Note [B3 Arch Elf Perf]).
     nubPlt :: [String] -> [String]
-    nubPlt = foldr (\s acc -> if s `elem` acc then acc else s : acc) []
+    nubPlt = Set.toList . Set.fromList
     -- | The @.rela.dyn@ entry for a @.got@ slot: the dynamic class, the
     -- symbol (empty for @RELATIVE@) and the addend. @GotIFunc@ slots
     -- carry none (they bind through @.rela.plt@).
@@ -3500,17 +3699,26 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
         then Left "emitPpc64Obj: IFUNC image needs a .rela.plt entry"
         else Right ()
       let slots = [s | (s, _) <- ifs]
-      if any (\s -> length (filter (== s) slots) /= 1) slots
+          -- Single counting pass replaces the per-slot
+          -- @length . filter@ scan (See Note [B3 Arch Elf Perf]).
+          slotCounts = Map.fromListWith (+)
+            [(s, 1 :: Int) | s <- slots]
+      if any (\s -> Map.findWithDefault 0 s slotCounts /= 1) slots
         then Left "emitPpc64Obj: duplicate IFUNC slot"
         else Right ()
       mapM_ (checkTlsSlotAlign ".rela.plt") [0]
       mapM toEntry ifs
       where
+        -- Single slot/function indexes replace the per-entry
+        -- association scans (See Note [B3 Arch Elf Perf]).
+        specKindMap = Map.fromList [(n, k) | (n, _, k) <- specs]
+        specOffMap = Map.fromList [(n, o) | (n, o, _) <- specs]
+        funcOffMapIF = Map.fromList funcOffs
         toEntry (slot, res) = do
           kind <- maybe
             (Left ("emitPpc64Obj: IFUNC slot without .got slot: " ++ slot))
             Right
-            (lookup slot [(n, k) | (n, _, k) <- specs])
+            (Map.lookup slot specKindMap)
           case kind of
             GotIFunc res2 ->
               if res2 == res
@@ -3524,51 +3732,54 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
           slotOff <- maybe
             (Left ("emitPpc64Obj: IFUNC slot without .got slot: " ++ slot))
             Right
-            (lookup slot [(n, o) | (n, o, _) <- specs])
+            (Map.lookup slot specOffMap)
           resOff <- maybe
             (Left ("emitPpc64Obj: IFUNC resolver is not a function: " ++ res))
             Right
-            (lookup res funcOffs)
+            (Map.lookup res funcOffMapIF)
           checkIfuncResolver (fromIntegral resOff) (fromIntegral textLen)
           Right (slotOff, fromIntegral resOff)
     -- | Patch intra-object @REL24@ branches (defined functions resolve
     -- statically, imports bind to their @.plt@ stubs) and @PCREL34@
     -- references (which must name @.got@ slots). Static TOC\/TLS
     -- relocations and dynamic classes never arise from the encoder and
-    -- fail closed.
+    -- fail closed. Labels indexed once per link
+    -- (See Note [B3 Arch Elf Perf]).
     linkLocalDyn :: [(String, Int)] -> [(String, Int)] -> Int
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
       foldl step (Right textBytes) relas
       where
-        labelsOf fname =
-          case (lookup fname funcs, lookup fname funcOffs) of
-            (Just is, Just base) ->
-              [(l, base + off) | (l, off) <- collectLabels is]
-            (Just _, Nothing) -> []
-            (Nothing, _) -> []
+        labels = labelIndexB3 funcs funcOffs
+        -- Per-link indexes replace per-relocation scans
+        -- (See Note [B3 Arch Elf Perf]).
+        funcMapLink = Map.fromList funcOffs
+        pltMapLink = Map.fromList pltAddrs
+        gotMapLink = Map.fromList gotOffs
+        targetOf fname sym =
+          Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
           bytes <- acc
           case kind of
-            RK_REL24 -> case lookup sym (labelsOf fname) of
+            RK_REL24 -> case targetOf fname sym of
               Just target -> do
                 patch <- resolveReloc RK_REL24 (wordAt bytes off)
                   (fromIntegral off) (fromIntegral target)
                 Right (patchAt bytes off patch)
-              Nothing -> case lookup sym funcOffs of
+              Nothing -> case Map.lookup sym funcMapLink of
                 Just target -> do
                   patch <- resolveReloc RK_REL24 (wordAt bytes off)
                     (fromIntegral off) (fromIntegral target)
                   Right (patchAt bytes off patch)
-                Nothing -> case lookup sym pltAddrs of
+                Nothing -> case Map.lookup sym pltMapLink of
                   Just stub -> do
                     patch <- resolveReloc RK_REL24 (wordAt bytes off)
                       (fromIntegral off) (fromIntegral stub)
                     Right (patchAt bytes off patch)
                   Nothing ->
                     Left ("emitPpc64Obj: undefined symbol " ++ sym)
-            RK_PCREL34 -> case lookup sym gotOffs of
+            RK_PCREL34 -> case Map.lookup sym gotMapLink of
               Just slotOff -> do
                 let (pref, suff) = wordsAt8 bytes off
                 patch <- resolvePrefReloc pref suff
@@ -3577,7 +3788,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
               Nothing ->
                 Left ("emitPpc64Obj: PC-relative must name a .got slot: "
                   ++ sym)
-            RK_GOT_PCREL34 -> case lookup sym gotOffs of
+            RK_GOT_PCREL34 -> case Map.lookup sym gotMapLink of
               Just slotOff -> do
                 let (pref, suff) = wordsAt8 bytes off
                 patch <- resolveGotPrefReloc pref suff
@@ -3634,15 +3845,15 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
           take off bs ++ patch ++ drop (off + 8) bs
     -- | One 16-byte @.plt@ stub: an emit-resolved PC-relative load of
     -- the slot address into @%r12@, then an indirect branch.
-    stubFor :: [(String, Int)] -> Int -> [(String, Int)] -> String
+    stubFor :: Map.Map String Int -> Int -> Map.Map String Int -> String
       -> Either String [Word8]
-    stubFor gotOffs gotLink pltAddrs sym = do
+    stubFor gotMapStub gotLink pltMapStub sym = do
       slotOff <- maybe
         (Left ("emitPpc64Obj: missing .got slot " ++ sym)) Right
-        (lookup sym gotOffs)
+        (Map.lookup sym gotMapStub)
       stubOff <- maybe
         (Left ("emitPpc64Obj: missing .plt stub " ++ sym)) Right
-        (lookup sym pltAddrs)
+        (Map.lookup sym pltMapStub)
       enc <- maybe
         (Left ("emitPpc64Obj: unencodable plt stub " ++ sym)) Right
         (encodeProc [PPLD_PC r12 sym, PMTCTR r12, PBCTR])
@@ -3669,22 +3880,15 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
         le64 :: Int -> [Word8]
         le64 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
                  | k <- [0 :: Int .. 7]]
-    defPos name syms = case [i | ((n, _, _, _), i) <- zip syms [0 :: Int ..]
-                             , n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
-    impPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..]
-                               , n == name] of
-      (i : _) -> Just i
-      [] -> Nothing
-
 -- | Verify one 16-byte @.plt@ stub at file offset @pltOff + i * 16@:
 -- an emit-resolved PC-relative load into @%r12@ (the cross-stub global
 -- entry invariant) whose target is one of the @jmpOffs@ GOT slots,
 -- then @MTCTR %r12@ and @BCTR@
 -- (See Note [PowerPC64 dynamic shared objects] and Note [PowerPC64
 -- ELFv2 dynamic PLT calls and TOC save] in Ppc64BinaryEncode).
-checkPltStub :: B.ByteString -> Int -> Int -> Int -> [Int] -> Int
+-- | The accepted GOT offsets are indexed once per object into a
+-- 'Set' (See Note [B3 Arch Elf Perf]).
+checkPltStub :: B.ByteString -> Int -> Int -> Int -> Set.Set Int -> Int
   -> Either String ()
 checkPltStub bs pltOff pltLink gotLink jmpOffs i = do
   let base = pltOff + i * 16
@@ -3728,7 +3932,7 @@ checkPltStub bs pltOff pltLink gotLink jmpOffs i = do
     then Left "ppc64-elf: PLT stub outside .got"
     else Right ()
   let t = fromInteger (target - toInteger gotLink) :: Int
-  if t `elem` jmpOffs
+  if Set.member t jmpOffs
     then Right ()
     else Left "ppc64-elf: PLT stub outside .got"
 
@@ -3898,7 +4102,7 @@ verifyPpc64DynObjIFunc bs = do
       ifuncOffs = [off | DynRela off RK_IRELATIVE _ _ <- pltRelas]
       nStubs = shSize pltSh `div` 16
   mapM_ (checkPltStub bs (shOff pltSh) pltLink gotLink
-    (jmpOffs ++ ifuncOffs)) [0 .. nStubs - 1]
+    (Set.fromList (jmpOffs ++ ifuncOffs))) [0 .. nStubs - 1]
   Right (PpcDynObject (B.unpack textBytes)
     [(n, fromIntegral v, fromIntegral s) | (n, v, s, _) <- funcDefs]
     gotLink (B.unpack gotBytes) pltLink (B.unpack pltBytes) relas
@@ -3914,7 +4118,7 @@ verifyPpc64DynObjIFunc bs = do
     -- import names and the @(index, name)@ table for relocation
     -- resolution.
     parseDynSyms symOff symSize strTabOff strTabSize textSize = do
-      syms <- go 0 []
+      syms <- go 0 Set.empty []
       let funcDefs = [(n, v, s, o)
                      | (_, n, v, s, t, x, o) <- syms, t == 2, x == 1]
           impNames = [n | (_, n, _, _, t, x, _) <- syms, t == 2, x == 0]
@@ -3922,7 +4126,7 @@ verifyPpc64DynObjIFunc bs = do
       Right (funcDefs, impNames, symNames)
       where
         nSyms = symSize `div` 24
-        go i acc
+        go i seenNames acc
           | i >= nSyms = Right (reverse acc)
           | otherwise = do
               let base = symOff + i * 24
@@ -3938,7 +4142,7 @@ verifyPpc64DynObjIFunc bs = do
               let bind = info `shiftR` 4
                   typ = info .&. 0xF
               if i == 0
-                then go (i + 1) acc
+                then go (i + 1) seenNames acc
                 else do
                   if toInteger nameOff >= toInteger strTabSize
                     then Left "ppc64-elf: symbol name outside dynstr"
@@ -3969,10 +4173,11 @@ verifyPpc64DynObjIFunc bs = do
                           then Left "ppc64-elf: UNDEF symbol with local entry"
                           else Right ()
                       else Left "ppc64-elf: bad dynamic symbol section"
-                  if any (\(j, n, _, _, _, _, _) -> j /= i && n == name) acc
+                  if Set.member name seenNames
                     then Left "ppc64-elf: duplicate dynamic symbol"
                     else Right ()
-                  go (i + 1) ((i, name, value, size, typ, shndx, other) : acc)
+                  go (i + 1) (Set.insert name seenNames)
+                    ((i, name, value, size, typ, shndx, other) : acc)
         byteAt p
           | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
           | otherwise = Right (B.index bs p)
@@ -3980,10 +4185,15 @@ verifyPpc64DynObjIFunc bs = do
     -- one entry; @RELATIVE@ entries carry symbol zero and a
     -- defined-function addend, @JMP_SLOT@ entries a dynamic symbol and
     -- zero addend.
-    parseDynRelas relaOff relaSize symNames gotLink gotSize defVals = go 0 []
+    parseDynRelas relaOff relaSize symNames gotLink gotSize defVals =
+      go 0 Set.empty []
       where
+        -- Symbol/addend indexes built once per parse
+        -- (See Note [B3 Arch Elf Perf]).
+        symMapDyn = Map.fromList symNames
+        defSetDyn = Set.fromList defVals
         nRelas = relaSize `div` 24
-        go i acc
+        go i seenSlots acc
           | i >= nRelas = Right (reverse acc)
           | otherwise = do
               let base = relaOff + i * 24
@@ -4009,13 +4219,13 @@ verifyPpc64DynObjIFunc bs = do
                   if symIdx == 0
                     then Right ""
                     else Left "ppc64-elf: RELATIVE rela with nonzero symbol"
-                RK_JMP_SLOT -> case lookup symIdx symNames of
+                RK_JMP_SLOT -> case Map.lookup symIdx symMapDyn of
                   Just n -> Right n
                   Nothing -> Left "ppc64-elf: JMP_SLOT symbol out of range"
                 _ -> Left "ppc64-elf: unknown dynamic rela type"
               case kind of
                 RK_RELATIVE ->
-                  if addend `elem` defVals
+                  if Set.member addend defSetDyn
                     then Right ()
                     else Left
                       "ppc64-elf: RELATIVE addend is not a defined function"
@@ -4024,10 +4234,11 @@ verifyPpc64DynObjIFunc bs = do
                     then Right ()
                     else Left "ppc64-elf: JMP_SLOT rela with nonzero addend"
                 _ -> Left "ppc64-elf: unknown dynamic rela type"
-              if any (\(DynRela o _ _ _) -> o == slot) acc
+              if Set.member slot seenSlots
                 then Left "ppc64-elf: duplicate dynamic slot"
                 else Right ()
-              go (i + 1) (DynRela slot kind name addend : acc)
+              go (i + 1) (Set.insert slot seenSlots)
+                (DynRela slot kind name addend : acc)
     -- | The two @.rela.dyn@ relocation classes; static classes never
     -- appear there (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE
     -- relocations] in Ppc64BinaryEncode).
@@ -4199,19 +4410,26 @@ emitPpc64ExecTLS funcs absSyms tocBase tpBase textVA tlsVA tlsSize = do
     linkExec base toc tp fns exts textBytes relas =
       foldl step (Right textBytes) relas
       where
-        labelSyms =
+        -- One label index, function map and function set per link:
+        -- first occurrence wins in every index, exactly like the old
+        -- linear scans (See Note [B3 Arch Elf Perf]).
+        funcMap = Map.fromListWith (\_ old -> old) fns
+        labelMap :: Map.Map String Word64
+        labelMap = Map.fromListWith (\_ old -> old)
           [(l, base + fromIntegral (foff + loff))
           | (fname, foff, _) <- exts
-          , (l, loff) <- case lookup fname fns of
+          , (l, loff) <- case Map.lookup fname funcMap of
               Just is -> collectLabels is
               Nothing -> []]
-        look sym = case (lookup sym labelSyms, lookup sym absSyms) of
+        extSet = Set.fromList [n | (n, _, _) <- exts]
+        absMap = Map.fromListWith (\_ old -> old) absSyms
+        look sym = case (Map.lookup sym labelMap, Map.lookup sym absMap) of
           (Just a, _) -> Right a
           (Nothing, Just a) -> Right a
           (Nothing, Nothing) ->
             Left ("emitPpc64Obj: undefined symbol " ++ sym)
         step acc (fname, off, kind, sym) = do
-          if any (\(n, _, _) -> n == fname) exts
+          if Set.member fname extSet
             then Right ()
             else Left ("emitPpc64Obj: unknown function " ++ fname)
           bytes <- acc

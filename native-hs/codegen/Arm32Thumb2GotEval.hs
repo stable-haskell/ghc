@@ -25,13 +25,39 @@ module Arm32Thumb2GotEval
   , densityWinPct
   , DensityReport (..)
   , compareIsas
+  , compareManyB3
+  , totalTextBytesB3
   , TagBit (..)
   , TntcEntry (..)
   , GotDecoupledEntry (..)
   , tagProblem
   , tntcBranchCost
   , gotBranchCost
+  , showsHexAddrB3
   ) where
+
+import qualified Data.List as List
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the hex renderer is a 'ShowS'
+-- difference list ('showsHexAddrB3') with no intermediate @(++)@, and
+-- batch summaries ('compareManyB3', 'totalTextBytesB3') fold strictly
+-- in one pass instead of @sum . map@ traversals. See Note
+-- [B3 Arch Elf Perf].
 
 -- | Instruction set selected for @.text@ emission.
 data Isa
@@ -80,6 +106,17 @@ data DensityReport = DensityReport
 compareIsas :: Proc -> DensityReport
 compareIsas p =
   DensityReport (procName p) (procTextBytes A32 p) (procTextBytes T32 p) (densityWinPct p)
+
+-- | Compare a batch of procedures in one strict pass: reports are
+-- consed onto a reversed accumulator and reversed once, never
+-- @(++)@-appended per element. See Note [B3 Arch Elf Perf].
+compareManyB3 :: [Proc] -> [DensityReport]
+compareManyB3 ps = reverse (List.foldl' (\acc p -> compareIsas p : acc) [] ps)
+
+-- | Total @.text@ bytes of a batch under an ISA, in one strict pass
+-- (no @sum . map@ double traversal). See Note [B3 Arch Elf Perf].
+totalTextBytesB3 :: Isa -> [Proc] -> Int
+totalTextBytesB3 isa = List.foldl' (\acc p -> acc + procTextBytes isa p) 0
 
 -- | Which bit-0 convention an entry address follows.
 data TagBit
@@ -139,13 +176,22 @@ gotBranchCost isa _ = procTextBytes isa (Proc "got-branch" 0 1)
 -- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: total nibble rendering;
 -- 'hexNibble' agrees with the old 16-entry table on @0 .. 15@ and maps
 -- anything else to @'?'@ instead of the partial '(!!)'.
-showHexAddr :: Int -> String
-showHexAddr n = go n ""
+-- The 'ShowS' difference-list form threads the accumulator with no
+-- intermediate @(++)@ (See Note [B3 Arch Elf Perf]).
+showsHexAddrB3 :: Int -> ShowS
+showsHexAddrB3 n = go n
   where
-    go 0 acc = if null acc then "0" else acc
-    go m acc = go (m `div` 16) (hexNibble (m `mod` 16) : acc)
+    go 0
+      | n == 0 = showChar '0'
+      | otherwise = id
+    go m = go (m `div` 16) . showsHexNibble (m `mod` 16)
+    showsHexNibble :: Int -> ShowS
+    showsHexNibble r = showChar (hexNibble r)
     hexNibble :: Int -> Char
     hexNibble r
       | r >= 0 && r <= 9 = toEnum (fromEnum '0' + r)
       | r >= 10 && r <= 15 = toEnum (fromEnum 'a' + r - 10)
       | otherwise = '?'
+
+showHexAddr :: Int -> String
+showHexAddr n = showsHexAddrB3 n ""

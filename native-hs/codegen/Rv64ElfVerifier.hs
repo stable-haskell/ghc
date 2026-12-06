@@ -13,12 +13,35 @@ module Rv64ElfVerifier
   ( Rv64ElfInfo (..)
   , verifyRv64ElfPie
   , patchRv64GotSlot
+  , slotCovered
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Control.Monad (unless)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module GOT-slot coverage consults one
+-- strict symbol-VMA 'Set' built per image instead of scanning the
+-- symbol list per slot, and the RELA addend audit consults one indexed
+-- slot 'Map' instead of @drop j@ per entry. See Note [B3 Arch Elf Perf].
 
 -- | Facts extracted from a verified image.
 data Rv64ElfInfo = Rv64ElfInfo
@@ -168,10 +191,11 @@ textWord tb k =
 
 -- | A slot is covered when it equals a known symbol VMA or lies in the
 -- resolved range of a @JAL@ (exact target) or @AUIPC@ (unsigned @%hi@ base
--- plus signed 12-bit @%lo@) word in @.text@.
-slotCovered :: B.ByteString -> Word64 -> [(String, Word64)] -> Word64 -> Bool
-slotCovered textBytes textVma syms slot
-  | slot `elem` map snd syms = True
+-- plus signed 12-bit @%lo@) word in @.text@. The symbol VMAs arrive as
+-- one strict 'Set' built per image (See Note [B3 Arch Elf Perf]).
+slotCovered :: B.ByteString -> Word64 -> Set.Set Word64 -> Word64 -> Bool
+slotCovered textBytes textVma symSet slot
+  | Set.member slot symSet = True
   | otherwise = any covers [0 .. B.length textBytes `div` 4 - 1]
   where
     covers k =
@@ -331,7 +355,8 @@ verifyRv64ElfPie bs = do
   unless (not (null syms)) (Left "rv64elf-pie: empty symtab")
   -- Every slot resolves through .text or a known symbol.
   textBlob <- getBytes bs (fromIntegral (shOff textSh)) (fromIntegral (shSize textSh))
-  mapM_ (checkSlot textBlob (shAddr textSh) syms) slots
+  let symSet = Set.fromList (map snd syms)
+  mapM_ (checkSlot textBlob (shAddr textSh) symSet) slots
   -- .rela.dyn: one RELATIVE entry per slot, addend equals the slot value.
   relaSh <- atShdr shdrs 5
   expectEq ".rela.dyn type" 4 (shType relaSh)
@@ -347,7 +372,8 @@ verifyRv64ElfPie bs = do
   let nRela = fromIntegral (shSize relaSh `div` 24) :: Int
       relaOffI = fromIntegral (shOff relaSh) :: Int
   expectEq ".rela.dyn count" nGot nRela
-  mapM_ (checkRela relaOffI (shAddr gotSh) nSyms slots) [0 .. nRela - 1]
+  let slotMap = Map.fromList (zip ([0 ..] :: [Int]) slots)
+  mapM_ (checkRela relaOffI (shAddr gotSh) nSyms slotMap) [0 .. nRela - 1]
   -- .dynamic: DT_NULL terminated with matching RELA tags.
   dynSh <- atShdr shdrs 6
   expectEq ".dynamic type" 6 (shType dynSh)
@@ -392,12 +418,12 @@ verifyRv64ElfPie bs = do
     checkColdRecord blob i =
       unless (B.index blob (i * 28 + 27) == 0)
         (Left "rv64elf-pie: cold table has nonzero pad byte")
-    checkSlot :: B.ByteString -> Word64 -> [(String, Word64)] -> Word64 -> Either String ()
-    checkSlot textBytes textVma syms slot =
-      unless (slotCovered textBytes textVma syms slot)
+    checkSlot :: B.ByteString -> Word64 -> Set.Set Word64 -> Word64 -> Either String ()
+    checkSlot textBytes textVma symSet slot =
+      unless (slotCovered textBytes textVma symSet slot)
         (Left "rv64elf-pie: GOT slot outside JAL/AUIPC range and unknown symbol")
-    checkRela :: Int -> Word64 -> Word64 -> [Word64] -> Int -> Either String ()
-    checkRela base gotVma nSyms slots j = do
+    checkRela :: Int -> Word64 -> Word64 -> Map.Map Int Word64 -> Int -> Either String ()
+    checkRela base gotVma nSyms slotMap j = do
       ro <- getU64 bs (base + j * 24)
       ri <- getU64 bs (base + j * 24 + 8)
       addend <- getU64 bs (base + j * 24 + 16)
@@ -406,8 +432,8 @@ verifyRv64ElfPie bs = do
       unless (sym < nSyms) (Left "rv64elf-pie: rela sym out of bounds")
       expectEq "rv64elf-pie: rela type" 3 rtype
       expectEq "rv64elf-pie: rela offset" (gotVma + fromIntegral (j * 8)) ro
-      want <- case drop j slots of
-        (w : _) | j >= 0 -> Right w
+      want <- case Map.lookup j slotMap of
+        Just w | j >= 0 -> Right w
         _ -> Left "rv64elf-pie: rela slot out of range"
       expectEq "rv64elf-pie: rela addend" want addend
     readDyn :: Int -> Int -> Either String (Word64, Word64)

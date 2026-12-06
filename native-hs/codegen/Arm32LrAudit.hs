@@ -19,6 +19,7 @@ module Arm32LrAudit
   , lrMayAllocate
   , LrAllocConfig (..)
   , lrAllocConfig
+  , classifyUses
   ) where
 
 import Data.Char (isAlphaNum, toLower)
@@ -131,27 +132,52 @@ inArmScope = all scopeOk
     scopeOk cond =
       let l = map toLower cond
       in "arm_host_arch" `isInfixOf` l
-          || not (any (`isInfixOf` l) otherArchMarkers)
+          || not (any (`isInfixOf` l) loweredOtherArchMarkers)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'auditLrUses' classifies the scan in
+-- one strict pass (save\/restore\/clobber presence plus the reversed
+-- unexplained-use list) instead of three @elem@ scans and a separate
+-- @filter@ pass, and the non-ARM marker table is lowered once at the
+-- top level instead of per line. See Note [B3 Arch Elf Perf].
+
+-- | Condition markers that select a non-ARM host architecture, lowered
+-- once (they are already lowercase; See Note [B3 Arch Elf Perf]).
+loweredOtherArchMarkers :: [String]
+loweredOtherArchMarkers = otherArchMarkers
 
 -- | Audit a batch of @(label, content)@ RTS texts.  The verdict is
 -- 'LrSafeToAllocate' iff the scan finds at least one save and one
 -- restore, every remaining mention is a clobber declaration or a
 -- return, and nothing is left unexplained.
+-- See Note [B3 Arch Elf Perf].
 auditLrUses :: [(String, String)] -> ([LrUse], LrAuditVerdict)
 auditLrUses files =
   let uses = concatMap (uncurry scanLrUses) files
-      kinds = map useKind uses
-      has k = k `elem` kinds
-      others = filter ((== LrOther) . useKind) uses
+      (hasSave, hasRestore, hasClobber, others) = classifyUses uses
       verdict
         | not (null others) =
             LrUnsafe
               [ "unexplained lr use at " ++ useFile u ++ ":" ++ show (useLine u)
               | u <- others
               ]
-        | not (has LrSave) = LrUnsafe ["no lr save (stmfd/push) found in scanned texts"]
-        | not (has LrRestore) = LrUnsafe ["no lr restore (ldmfd/pop) found in scanned texts"]
-        | not (has LrClobberDecl) =
+        | not hasSave = LrUnsafe ["no lr save (stmfd/push) found in scanned texts"]
+        | not hasRestore = LrUnsafe ["no lr restore (ldmfd/pop) found in scanned texts"]
+        | not hasClobber =
             LrUnsafe ["lr not listed in the StgRun asm clobber set"]
         | otherwise =
             LrSafeToAllocate
@@ -162,6 +188,21 @@ auditLrUses files =
               , "ARM-state STG code only; ARM<->Thumb calls go through linker veneers, never through lr"
               ]
   in (uses, verdict)
+
+-- | Single strict pass over the scan: presence flags plus unexplained
+-- uses in scan order (accumulated reversed, then flipped once).
+-- See Note [B3 Arch Elf Perf].
+classifyUses :: [LrUse] -> (Bool, Bool, Bool, [LrUse])
+classifyUses uses = finish (go False False False [] uses)
+  where
+    go s r c acc [] = (s, r, c, acc)
+    go s r c acc (u : rest) = case useKind u of
+      LrSave -> go True r c acc rest
+      LrRestore -> go s True c acc rest
+      LrClobberDecl -> go s r True acc rest
+      LrReturn -> go s r c acc rest
+      LrOther -> go s r c (u : acc) rest
+    finish (s, r, c, acc) = (s, r, c, reverse acc)
 
 -- | The predicate the integrator wires into codegen: 'True' iff the
 -- audit verdict permits allocating @lr@ (the @withLr@ argument of

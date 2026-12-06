@@ -30,6 +30,25 @@ import Data.Word (Word8, Word16, Word32, Word64)
 
 import S390xBinaryEncode (elfClass64, elfDataMSB, emS390)
 
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the big-endian readers decode words
+-- with direct shifts in one pass instead of folding a @[0..3]\/@[0..7]@
+-- index list per word. See Note [B3 Arch Elf Perf].
+
 -- | Size of @Elf64_Ehdr@.
 ehSize :: Int
 ehSize = 64
@@ -126,18 +145,28 @@ getU16 bs off
 getU32 :: B.ByteString -> Int -> Either String Word32
 getU32 bs off
   | off < 0 || off + 4 > B.length bs = Left "s390x-elf: out of bounds (u32)"
-  | otherwise = Right (foldl step 0 [0 .. 3])
-  where
-    step :: Word32 -> Int -> Word32
-    step acc k = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+  | otherwise =
+      Right
+        ( (fromIntegral (B.index bs off) `shiftL` 24)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 8)
+            .|. fromIntegral (B.index bs (off + 3))
+        )
 
 getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "s390x-elf: out of bounds (u64)"
-  | otherwise = Right (foldl step 0 [0 .. 7])
-  where
-    step :: Word64 -> Int -> Word64
-    step acc k = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+  | otherwise =
+      Right
+        ( (fromIntegral (B.index bs off) `shiftL` 56)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 48)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 40)
+            .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 32)
+            .|. (fromIntegral (B.index bs (off + 4)) `shiftL` 24)
+            .|. (fromIntegral (B.index bs (off + 5)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 6)) `shiftL` 8)
+            .|. fromIntegral (B.index bs (off + 7))
+        )
 
 -- | Verify a Slice 1 image. Fails closed on: short files, bad magic,
 -- non-64-bit class, non-big-endian data, wrong machine, odd-length

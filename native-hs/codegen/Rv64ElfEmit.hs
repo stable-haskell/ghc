@@ -27,7 +27,30 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module GOT slots resolve through one indexed
+-- slot 'Map' per image (replacing the linear 'lookupIndex' scan per
+-- fixup), LO12 pairing consults one per-atom AUIPC-offset index
+-- (replacing the per-LO12 scan over all fixups), registry-fixup
+-- coverage uses a strict offset 'Set', and 'buildBlob' frames with one
+-- 'BB.Builder' pass. See Note [B3 Arch Elf Perf].
 
 -- | Canonical link base (the kernel slides @ET_DYN@ images).
 elfLinkBase :: Word64
@@ -155,19 +178,18 @@ layoutOffs al lens = go 0 lens
           (os, end) = go (o + l) ls
        in (o : os, end)
 
--- | Concatenate pieces at ascending offsets, zero-filling alignment gaps.
+-- | Concatenate pieces at ascending offsets, zero-filling alignment
+-- gaps, in one 'BB.Builder' pass (See Note [B3 Arch Elf Perf]).
 buildBlob :: Int -> [(Int, B.ByteString)] -> B.ByteString
-buildBlob total pieces = go 0 pieces
+buildBlob total pieces =
+  BL.toStrict (BB.toLazyByteString (go 0 pieces))
   where
-    go :: Int -> [(Int, B.ByteString)] -> B.ByteString
-    go pos [] = B.replicate (total - pos) 0
+    go :: Int -> [(Int, B.ByteString)] -> BB.Builder
+    go pos [] = BB.byteString (B.replicate (total - pos) 0)
     go pos ((o, bs) : rest) =
-      B.concat [B.replicate (o - pos) 0, bs, go (o + B.length bs) rest]
-
--- | Total 0-based index lookup.
-lookupIndex :: String -> [String] -> Maybe Int
-lookupIndex _ [] = Nothing
-lookupIndex s (x : xs) = if s == x then Just 0 else fmap (1 +) (lookupIndex s xs)
+      BB.byteString (B.replicate (o - pos) 0)
+        <> BB.byteString bs
+        <> go (o + B.length bs) rest
 
 -- ------------------------------------------------------------ fixup patching
 
@@ -193,15 +215,17 @@ resolveTarget symMap f =
     Nothing -> Left ("emitRv64Elf: unresolved fixup target: " ++ rxfTarget f)
     Just v -> Right (v + fromIntegral (rxfAddend f))
 
--- | Address a GOT pair must reference: the fixup target's slot VMA plus addend.
-gotSlotFor :: [String] -> Word64 -> Rv64Fixup -> Either String Word64
-gotSlotFor gotSyms gotVma f
+-- | Address a GOT pair must reference: the fixup target's slot VMA
+-- plus addend, through one indexed slot 'Map' per image instead of a
+-- linear scan per fixup (See Note [B3 Arch Elf Perf]).
+gotSlotFor :: Map.Map String Word64 -> Word64 -> Rv64Fixup -> Either String Word64
+gotSlotFor slotMap gotVma f
   | rxfTarget f == "__ghc_entry_got" =
       Right (gotVma + fromIntegral (rxfAddend f))
   | otherwise =
-      case lookupIndex (rxfTarget f) gotSyms of
+      case Map.lookup (rxfTarget f) slotMap of
         Nothing -> Left ("emitRv64Elf: GOT fixup target is not a GOT symbol: " ++ rxfTarget f)
-        Just i -> Right (gotVma + fromIntegral (i * 8) + fromIntegral (rxfAddend f))
+        Just v -> Right (v + fromIntegral (rxfAddend f))
 
 -- | J-type immediate field for a signed byte @delta@ (bit 0 implicit).
 jalImm :: Word32 -> Word32
@@ -215,9 +239,10 @@ jalImm u =
 -- | Patch one fixup word. Opcode\/register bits are preserved; only the
 -- immediate field is rewritten. The @LO12@ halves (@Rv64GotLd@,
 -- @Rv64GotAddi@) read the already-patched partner @AUIPC@ word, so
--- callers apply them after all other fixups.
-applyRv64Fixup :: Map.Map String Word64 -> [String] -> Word64 -> Word64 -> [Rv64Fixup] -> B.ByteString -> Rv64Fixup -> Either String B.ByteString
-applyRv64Fixup symMap gotSyms gotVma atomBase fixes code f = do
+-- callers apply them after all other fixups. AUIPC partner offsets
+-- arrive pre-indexed per target (See Note [B3 Arch Elf Perf]).
+applyRv64Fixup :: Map.Map String Word64 -> Map.Map String Word64 -> Map.Map String [Int] -> Word64 -> Word64 -> B.ByteString -> Rv64Fixup -> Either String B.ByteString
+applyRv64Fixup symMap slotMap auipcMap gotVma atomBase code f = do
   let off = rxfOffset f
   unless (off >= 0 && off + 4 <= B.length code)
     (Left ("emitRv64Elf: fixup out of bounds at offset " ++ show off))
@@ -227,8 +252,8 @@ applyRv64Fixup symMap gotSyms gotVma atomBase fixes code f = do
       -- offset in the same immediate field (bits 31:20), computed
       -- against the already-patched partner @AUIPC@ word.
       patchLo12 = do
-        slot <- gotSlotFor gotSyms gotVma f
-        auipcOff <- case [rxfOffset g | g <- fixes, isGotAuipc g, rxfTarget g == rxfTarget f, rxfOffset g < off] of
+        slot <- gotSlotFor slotMap gotVma f
+        auipcOff <- case [o | o <- Map.findWithDefault [] (rxfTarget f) auipcMap, o < off] of
           [] -> Left ("emitRv64Elf: unpaired GOT LO12 fixup at offset " ++ show off)
           os -> Right (maximum os)
         auipcWord <- readWord32LE code auipcOff
@@ -249,7 +274,7 @@ applyRv64Fixup symMap gotSyms gotVma atomBase fixes code f = do
         (Left ("emitRv64Elf: Rv64Jal target not 2-byte aligned at offset " ++ show off))
       writeWord32LE code off ((old .&. 0xFFF) .|. jalImm (fromIntegral delta))
     Rv64GotAuipc -> do
-      slot <- gotSlotFor gotSyms gotVma f
+      slot <- gotSlotFor slotMap gotVma f
       let delta = toInteger slot - toInteger site
           hi = fromIntegral ((delta + 0x800) `shiftR` 12) .&. 0xFFFFF :: Word32
       writeWord32LE code off ((old .&. 0xFFF) .|. (hi `shiftL` 12))
@@ -257,17 +282,20 @@ applyRv64Fixup symMap gotSyms gotVma atomBase fixes code f = do
     Rv64GotAddi -> patchLo12
 
 -- | Patch every fixup of one atom. Registry fixups for the atom name apply
--- only at offsets the atom's own list does not cover.
-patchAtom :: Map.Map String Word64 -> [String] -> Word64 -> Map.Map String [Rv64Fixup] -> Word64 -> (Rv64Atom, Int) -> Either String B.ByteString
-patchAtom symMap gotSyms gotVma fixupMap textVma (atom, coff) = do
+-- only at offsets the atom's own list does not cover. Offset coverage
+-- is a strict 'Set' and AUIPC partners are indexed once per atom
+-- (See Note [B3 Arch Elf Perf]).
+patchAtom :: Map.Map String Word64 -> Map.Map String Word64 -> Word64 -> Map.Map String [Rv64Fixup] -> Word64 -> (Rv64Atom, Int) -> Either String B.ByteString
+patchAtom symMap slotMap gotVma fixupMap textVma (atom, coff) = do
   let base = textVma + fromIntegral coff
       listed = ratomFixups atom
-      seen = map rxfOffset listed
-      extra = filter (\g -> rxfOffset g `notElem` seen) (Map.findWithDefault [] (ratomName atom) fixupMap)
+      seenSet = Set.fromList (map rxfOffset listed)
+      extra = filter (\g -> not (Set.member (rxfOffset g) seenSet)) (Map.findWithDefault [] (ratomName atom) fixupMap)
       fixes = listed ++ extra
+      auipcMap = Map.fromListWith (++) [(rxfTarget g, [rxfOffset g]) | g <- fixes, isGotAuipc g]
       code0 = ratomCode atom
-  code1 <- foldM (applyRv64Fixup symMap gotSyms gotVma base fixes) code0 [f | f <- fixes, not (isGotLo12 f)]
-  foldM (applyRv64Fixup symMap gotSyms gotVma base fixes) code1 [f | f <- fixes, isGotLo12 f]
+  code1 <- foldM (applyRv64Fixup symMap slotMap auipcMap gotVma base) code0 [f | f <- fixes, not (isGotLo12 f)]
+  foldM (applyRv64Fixup symMap slotMap auipcMap gotVma base) code1 [f | f <- fixes, isGotLo12 f]
 
 -- ------------------------------------------------------------ emission
 
@@ -322,7 +350,12 @@ emitRv64Elf comp = do
       resolveGot s = case Map.lookup s symMap of
         Nothing -> Left ("emitRv64Elf: unresolvable GOT symbol: " ++ s)
         Just v -> Right v
-  patched <- mapM (patchAtom symMap gotSyms gotVma (crvFixups comp) textVma) (zip atoms offs)
+      -- Positional slot VMAs indexed once per image: slot @i@ lives at
+      -- @gotVma + 8*i@, first occurrence winning exactly like the old
+      -- linear scan (See Note [B3 Arch Elf Perf]).
+      slotMap = Map.fromListWith (\_ old -> old)
+        (zip gotSyms [gotVma + fromIntegral (8 * i) | i <- [0 :: Int ..]])
+  patched <- mapM (patchAtom symMap slotMap gotVma (crvFixups comp) textVma) (zip atoms offs)
   let codeBlob = buildBlob codeLen (zip offs patched)
   slotVmas <- mapM resolveGot gotSyms
   let gotBlob = B.concat (map word64LE slotVmas)

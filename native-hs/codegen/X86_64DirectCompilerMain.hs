@@ -7,6 +7,27 @@
 -- zero @.o@, zero @as@\/@ld@\/@clang@, zero Python.
 module Main (main) where
 
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'mergeModules' concatenates the four
+-- module fields in one @foldr@ pass instead of four 'concatMap'
+-- traversals, and 'parseArgs' conses inputs onto a reversed accumulator
+-- (reversed once) instead of @(++)@-appending per flag. See Note
+-- [B3 Arch Elf Perf].
+
 import qualified Data.ByteString as B
 import CodeAtom (ArchABI (..))
 import ElfVerifier (ElfGotInfo (..), verifyElfWithGot)
@@ -46,7 +67,11 @@ defaultOptions :: Options
 defaultOptions = Options [] False TargetLinuxX86 "main" Nothing Nothing Nothing Nothing
 
 parseArgs :: [String] -> Either String Options
-parseArgs = go defaultOptions
+parseArgs args = case go defaultOptions args of
+  -- Inputs are consed in reverse during the scan (See Note
+  -- [B3 Arch Elf Perf]); restore CLI order once here.
+  Right opts -> Right opts { oInputs = reverse (oInputs opts) }
+  Left e -> Left e
   where
     go opts [] = Right opts
     go _ ["-o"] = Left "missing output path after -o"
@@ -64,7 +89,7 @@ parseArgs = go defaultOptions
         "win-amd64" -> go (opts {oTarget = TargetWinAmd64}) rest
         _ -> Left ("unknown --arch: " ++ name ++ " (want linux-x86_64|win-amd64)")
       _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag)
-        | otherwise -> go (opts {oInputs = oInputs opts ++ [flag]}) rest
+        | otherwise -> go (opts {oInputs = flag : oInputs opts}) rest
 
 -- ------------------------------------------------------------ inputs
 
@@ -81,15 +106,21 @@ decodeInput profile path bytes
   where
     hasSuffix suffix name = drop (length name - length suffix) name == suffix && length name >= length suffix
 
+-- | Link modules field-wise in one @foldr@ pass: each module's four
+-- fields are prepended once, replacing four 'concatMap' traversals
+-- (See Note [B3 Arch Elf Perf]).
 mergeModules :: [MstgModule] -> Either String MstgModule
 mergeModules [] = Left "no input modules"
-mergeModules (first : rest) =
-  Right
+mergeModules mods@(first : _) =
+  let (items, dcons, tcons, exts) = foldr combine ([], [], [], []) mods
+      combine m (i, d, t, e) =
+        (mstgItems m ++ i, mstgDataCons m ++ d, mstgTyCons m ++ t, mstgExternals m ++ e)
+  in Right
     ( first
-        { mstgItems = concatMap mstgItems (first : rest)
-        , mstgDataCons = concatMap mstgDataCons (first : rest)
-        , mstgTyCons = concatMap mstgTyCons (first : rest)
-        , mstgExternals = concatMap mstgExternals (first : rest)
+        { mstgItems = items
+        , mstgDataCons = dcons
+        , mstgTyCons = tcons
+        , mstgExternals = exts
         }
     )
 

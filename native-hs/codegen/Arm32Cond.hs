@@ -6,9 +6,32 @@ module Arm32Cond
   , condSuffix
   , condInvert
   , condNegate
+  , allConds
+  , condTableB3
+  , condFromCodeB3
   ) where
 
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the reverse code lookup is a single
+-- strict 'Map' built once ('condTableB3'), replacing a linear scan over
+-- all constructors per query. See Note [B3 Arch Elf Perf].
 
 -- | A32 condition field values (ARM ARM A8.3).
 data Cond
@@ -89,3 +112,18 @@ condInvert c = case c of
 -- | Swap the sense of a signed/unsigned comparison by swapping operands.
 condNegate :: Cond -> Cond
 condNegate = condInvert
+
+-- | Every condition code, in 'Enum' order (single-pass enumerator for
+-- audit harnesses; See Note [B3 Arch Elf Perf]).
+allConds :: [Cond]
+allConds = [minBound .. maxBound]
+
+-- | Reverse encoding index: 4-bit field value to condition, built once
+-- in a single pass (See Note [B3 Arch Elf Perf]).
+condTableB3 :: Map.Map Word8 Cond
+condTableB3 = Map.fromList [(condCode c, c) | c <- allConds]
+
+-- | Total reverse lookup of a 4-bit condition field.
+-- See Note [B3 Arch Elf Perf].
+condFromCodeB3 :: Word8 -> Maybe Cond
+condFromCodeB3 = flip Map.lookup condTableB3

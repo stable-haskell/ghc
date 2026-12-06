@@ -30,6 +30,7 @@ module Arm32ToolchainDetect
   , macrosFromDefineLines
   , detectArmFloatAbi
   , detectArmFpu
+  , dRegsForFpu
   , detectArmDRegs
   , detectArmIdiv
   , detectArmTarget
@@ -38,9 +39,31 @@ module Arm32ToolchainDetect
   , applyArmOverrides
   ) where
 
-import Data.List (sort)
+import qualified Data.List as List
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the macro map is built by one strict
+-- left fold ('macrosFromDefineLinesB3'), the FPU extension set is
+-- detected once and shared between the target view and the D-register
+-- count, and override contradiction checks compare strict 'Set's
+-- instead of sorting both sides. See Note [B3 Arch Elf Perf].
 
 -- | Configured float ABI.
 data ArmFloatAbi
@@ -86,11 +109,11 @@ data ArmIdivOverride
 -- | Build a macro map from @cc -dM -E@ output lines of the form
 -- @#define NAME BODY@ or @#define NAME@. Non-define lines are ignored.
 macrosFromDefineLines :: [String] -> Map String String
-macrosFromDefineLines = Map.fromList . foldr collect []
+macrosFromDefineLines = List.foldl' insertOne Map.empty
   where
-    collect :: String -> [(String, String)] -> [(String, String)]
-    collect line acc = case words line of
-      ("#define" : name : rest) -> (name, unwords rest) : acc
+    insertOne :: Map String String -> String -> Map String String
+    insertOne acc line = case words line of
+      ("#define" : name : rest) -> Map.insert name (unwords rest) acc
       _ -> acc
 
 -- | True when the macro is defined (present in the map).
@@ -125,27 +148,38 @@ detectArmFpu macros
   | any (defined macros) d32Witnesses = [ArmVFPv3]
   | otherwise = [ArmVFPv3D16]
 
+-- | D-register count for a detected extension set: 0 without an FPU,
+-- 32 for NEON or a D32 witness, otherwise 16. Single strict pass over
+-- the (at most two-element) set (See Note [B3 Arch Elf Perf]).
+dRegsForFpu :: [ArmFpuExt] -> Int
+dRegsForFpu exts
+  | Set.null extSet = 0
+  | Set.member ArmNeon extSet || Set.member ArmVFPv3 extSet = 32
+  | otherwise = 16
+  where
+    extSet = Set.fromList exts
+
 -- | Detect the D-register count: 0 without an FPU, 32 for NEON or a
 -- D32 witness, otherwise 16.
 detectArmDRegs :: Map String String -> Int
-detectArmDRegs macros = case detectArmFpu macros of
-  [] -> 0
-  exts
-    | ArmNeon `elem` exts || ArmVFPv3 `elem` exts -> 32
-    | otherwise -> 16
+detectArmDRegs = dRegsForFpu . detectArmFpu
 
 -- | Detect hardware integer divide support.
 detectArmIdiv :: Map String String -> Bool
 detectArmIdiv macros = macros `defined` "__ARM_FEATURE_IDIV"
 
--- | Detect the full target view from the macro map.
+-- | Detect the full target view from the macro map. The FPU
+-- extension set is detected once and shared with the D-register
+-- count instead of being scanned twice (See Note [B3 Arch Elf Perf]).
 detectArmTarget :: Map String String -> ArmTarget
 detectArmTarget macros = ArmTarget
   { atFloatAbi = detectArmFloatAbi macros
-  , atFpu = detectArmFpu macros
-  , atDRegs = detectArmDRegs macros
+  , atFpu = fpu
+  , atDRegs = dRegsForFpu fpu
   , atIdiv = detectArmIdiv macros
   }
+  where
+    fpu = detectArmFpu macros
 
 -- | Parse a @--arm-float-abi=@ value: @hard@, @softfp@ or @soft@.
 parseArmFloatAbi :: String -> Either String ArmFloatAbi
@@ -191,7 +225,7 @@ applyArmOverrides macros abiOv fpuOv idivOv = do
     checkFpu :: [ArmFpuExt] -> ArmFpuOverride -> Either String [ArmFpuExt]
     checkFpu det NoFpuOverride = Right det
     checkFpu det (ForceFpu want)
-      | sort want == sort det = Right det
+      | Set.fromList want == Set.fromList det = Right det
       | otherwise = Left
           ( "contradiction: --arm-fpu=" ++ show want
             ++ " but toolchain macros detect " ++ show det
@@ -209,7 +243,4 @@ applyArmOverrides macros abiOv fpuOv idivOv = do
           "contradiction: --no-arm-idiv but toolchain macros define __ARM_FEATURE_IDIV"
 
     dRegsFor :: [ArmFpuExt] -> Int
-    dRegsFor [] = 0
-    dRegsFor exts
-      | ArmNeon `elem` exts || ArmVFPv3 `elem` exts = 32
-      | otherwise = 16
+    dRegsFor = dRegsForFpu

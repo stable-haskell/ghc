@@ -20,6 +20,7 @@ module S390xElfReloc
   , RelocSummary (..)
   , DynEntry (..)
   , knownRelocTypes
+  , knownRelocTypeSetB3
   , encodeRela
   , decodeRela
   , emitRelocObject
@@ -29,6 +30,7 @@ module S390xElfReloc
   , LinkUnit (..)
   , LinkSummary (..)
   , extractLinkUnit
+  , dupGlobalB3
   , linkRelocObjects
   , shtInitArray
   , shtFiniArray
@@ -50,8 +52,31 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.Int (Int64)
-import Data.List (nub)
+import qualified Data.List as List
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
+
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module the relocation-type gate is a strict
+-- 'Set' ('knownRelocTypeSetB3'), duplicate-global detection counts
+-- definitions once ('dupGlobalB3'), per-entry resolution consults one
+-- global-definition 'Set' and one indexed symbol 'Map' per unit, and
+-- the PLT\/GOT census folds once. See Note [B3 Arch Elf Perf].
 
 import S390xBinaryEncode
   ( SRelocKind (..)
@@ -256,13 +281,19 @@ checkSymSpec textLen s = do
          else Right ()
     else Right ()
 
+-- | Relocation type numbers as a strict 'Set': built once,
+-- @O(log n)@ membership per entry instead of a list scan.
+-- See Note [B3 Arch Elf Perf].
+knownRelocTypeSetB3 :: Set.Set Word32
+knownRelocTypeSetB3 = Set.fromList knownRelocTypes
+
 -- | Check one emitter @RELA@ entry against the @.text@ length and the
 -- symbol count (including the implicit null entry).
 checkRelaSpec :: Int -> Int -> RelaEntry -> Either String ()
 checkRelaSpec textLen numSyms e = do
-  if relaType e `notElem` knownRelocTypes
-    then Left "s390x-reloc: unknown relocation type"
-    else Right ()
+  if Set.member (relaType e) knownRelocTypeSetB3
+    then Right ()
+    else Left "s390x-reloc: unknown relocation type"
   if fromIntegral (relaSym e) >= numSyms
     then Left "s390x-reloc: symbol index out of range"
     else Right ()
@@ -284,6 +315,20 @@ checkRelaSpec textLen numSyms e = do
          then Left "s390x-reloc: addend out of range"
          else checkRelaAddend (relaType e) (relaAddend e)
     else checkRelaAddend (relaType e) (relaAddend e)
+
+-- | First duplicate global in definition order, via one strict
+-- counting pass: definition counts are built once ('Map.fromListWith'),
+-- then the first name with a count above one is reported, exactly as
+-- the old @nub@\/@filter@ scan did. 'Nothing' means no duplicates.
+-- See Note [B3 Arch Elf Perf].
+dupGlobalB3 :: [String] -> Maybe String
+dupGlobalB3 defined =
+  case [n | n <- defined, Map.findWithDefault 0 n counts > 1] of
+    (d : _) -> Just d
+    [] -> Nothing
+  where
+    counts :: Map.Map String Int
+    counts = Map.fromListWith (+) [(n, 1) | n <- defined]
 
 -- | Check one @RELA@ addend against its relocation kind. Every
 -- @*DBL@ kind halves @(S+A-P)@: the symbol value and the patch site
@@ -868,12 +913,13 @@ linkRelocObjects objs = do
         , linkBind s == 1
         , linkShndx s /= 0
         ]
-      dupes = nub
-        [n | n <- defined, length (filter (== n) defined) > 1]
-  case dupes of
-    (d : _) -> Left ("s390x-link: duplicate global symbol `" ++ d ++ "`")
-    [] -> Right ()
-  resolved <- fmap sum (mapM (resolveUnit defined) units)
+      defSet = Set.fromList defined
+      symMaps = [Map.fromList (zip [1 ..] (unitSyms u)) | u <- units]
+  case dupGlobalB3 defined of
+    Just d -> Left ("s390x-link: duplicate global symbol `" ++ d ++ "`")
+    Nothing -> Right ()
+  resolved <- fmap sum
+    (mapM (\(u, m) -> resolveUnit defSet u m) (zip units symMaps))
   let isPlt e = relaType e == relocNumber RK_PLT32DBL
         || relaType e == relocNumber RK_JMPSLOT
         || relaType e == relocNumber RK_TLS_GDCALL
@@ -882,32 +928,35 @@ linkRelocObjects objs = do
         || relaType e == relocNumber RK_TLS_IE64
         || relaType e == relocNumber RK_GOT20
         || relaType e == relocNumber RK_GOT64
-      plt = length [e | u <- units, e <- unitRelas u, isPlt e]
-      got = length [e | u <- units, e <- unitRelas u, isGot e]
+      countCensus (p, g) e =
+        (p + (if isPlt e then 1 else 0), g + (if isGot e then 1 else 0))
+      (plt, got) =
+        List.foldl' countCensus (0, 0) [e | u <- units, e <- unitRelas u]
   Right (LinkSummary (length units) (length defined) resolved plt got)
   where
-    resolveUnit :: [String] -> LinkUnit -> Either String Int
-    resolveUnit defs u = fmap sum (mapM (resolveOne defs u) (unitRelas u))
-    resolveOne :: [String] -> LinkUnit -> RelaEntry -> Either String Int
-    resolveOne defs u e = do
+    resolveUnit :: Set.Set String -> LinkUnit -> Map.Map Int LinkSym -> Either String Int
+    resolveUnit defs u symMap =
+      fmap sum (mapM (resolveOne defs symMap) (unitRelas u))
+    resolveOne :: Set.Set String -> Map.Map Int LinkSym -> RelaEntry -> Either String Int
+    resolveOne defs symMap e = do
       let idx = fromIntegral (relaSym e) :: Int
       if idx == 0
         then Right 0
         else do
-          s <- atSym u idx
+          s <- atSym symMap idx
           if linkShndx s /= 0
             then Right 0
-            else if linkName s `elem` defs
+            else if Set.member (linkName s) defs
               then Right 1
               else Left
                 ("s390x-link: unresolved UNDEF reference `"
                   ++ linkName s ++ "`")
-    -- Total bounds-checked indexing (see 'atHdr' above): the guarded
-    -- partial list index is replaced by a drop-match that fails closed
-    -- in 'Either' (INV-QUAL-004).
-    atSym :: LinkUnit -> Int -> Either String LinkSym
-    atSym u idx = case drop (idx - 1) (unitSyms u) of
-      (s : _) | idx >= 1 -> Right s
+    -- Total bounds-checked indexing: one indexed 'Map' per unit replaces
+    -- the per-entry @drop@ scan, failing closed in 'Either'
+    -- (INV-QUAL-004; See Note [B3 Arch Elf Perf]).
+    atSym :: Map.Map Int LinkSym -> Int -> Either String LinkSym
+    atSym symMap idx = case Map.lookup idx symMap of
+      Just s | idx >= 1 -> Right s
       _ -> Left "s390x-link: symbol index out of range"
 
 -- ---------------------------------------------------------------------------

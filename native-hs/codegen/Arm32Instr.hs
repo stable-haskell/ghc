@@ -5,6 +5,9 @@ module Arm32Instr
   , FpSize (..)
   , FpReg (..)
   , AtomicWidth (..)
+  , Operand2 (..)
+  , MemWidth (..)
+  , MemAddr (..)
   , Instr (..)
   , isControlFlow
   , isCallOrJump
@@ -322,24 +325,45 @@ amodeMem mw base off
       (matConst regIp (fromIntegral off) ++ [IAdd False C_AL regIp base (OpReg regIp)], MemAddr regIp 0 mw)
   | otherwise = ([], MemAddr base off mw)
 
+-- Note [B3 Arch Elf Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 replaces quadratic list scans in the Arm32\/Rv64\/Ppc64\/
+-- S390x\/X86_64 ELF and direct-compiler driver modules with strict
+-- indexed structures and single-pass folds, keeping every emitted byte
+-- and every refusal diagnostic identical:
+--
+-- * @(++)@-accumulation becomes difference lists or @Builder@
+--   single-pass framing;
+-- * @nub@\/@elem@\/per-symbol @lookup@ scans become strict @Map@\/@Set@
+--   indexes built once per emission;
+-- * repeated section\/reloc traversals become one strict fold producing
+--   every accumulator together.
+--
+-- Determinism is untouched: indexes only accelerate lookups, never
+-- reorder output. In this module 'lintIpUsage' accumulates diagnostics
+-- on a reversed difference list in one strict pass instead of
+-- @(++)@-appending per control-flow boundary. See Note
+-- [B3 Arch Elf Perf].
+
 -- | @-dasm-lint@ check: ip (r12) must never be live across a branch, call,
 -- jump, or basic-block boundary. A value written to ip must be consumed
 -- before any control-flow instruction or label; otherwise the linker
 -- veneers and RTS stubs that clobber ip would corrupt Haskell state.
+-- See Note [B3 Arch Elf Perf].
 lintIpUsage :: [Instr] -> [String]
-lintIpUsage = go False 0
+lintIpUsage = reverse . go False 0 []
   where
-    go :: Bool -> Int -> [Instr] -> [String]
-    go _ _ [] = []
-    go pending n (i : is)
+    go :: Bool -> Int -> [String] -> [Instr] -> [String]
+    go _ _ acc [] = acc
+    go pending n acc (i : is)
       | isBoundary i =
-          (if pending
-             then ["ip (r12) live across control flow at instruction " ++ show n]
-             else []) ++ go False (n + 1) is
+          go False (n + 1)
+            (if pending then err n : acc else acc) is
       | otherwise =
           let pending' = pending || (regIp `elem` instrWritesGpr i)
               pending'' = if regIp `elem` instrReadsGpr i then False else pending'
-          in go pending'' (n + 1) is
+          in go pending'' (n + 1) acc is
+    err n = "ip (r12) live across control flow at instruction " ++ show n
     isBoundary i = case i of
       ILabel _ -> True
       _ -> isControlFlow i
