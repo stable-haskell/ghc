@@ -4272,6 +4272,7 @@ isStatefulPrimop name = name `elem`
   , "writeIntArray#", "writeWordArray#", "writeWord8Array#"
   , "indexWord8ArrayAsWord#", "writeWord8ArrayAsWord#"
   , "copyByteArray#", "copyMutableByteArray#", "setByteArray#"
+  , "copyMutableByteArrayNonOverlapping#"
   , "shrinkMutableByteArray#", "fetchAddIntArray#"
   , "fetchSubIntArray#", "fetchAndIntArray#", "fetchOrIntArray#"
   , "fetchXorIntArray#", "fetchNandIntArray#"
@@ -4653,8 +4654,12 @@ statefulCode primop vals = case (primop, vals) of
     len <- coerceTo TInt64 (lty, lcode)
     val <- coerceTo TInt64 (vty, vcode)
     Right (PairIt, TVoid, arr ++ off ++ len ++ val ++ [ICall byteArrayFill])
-  ("copyMutableByteArray#", [(saty, sacode), (soty, socode)
-      , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
+  -- See Note [ByteArray to Address Copies]: the non-overlapping
+  -- spelling shares the overlap-safe blit.
+  (copyOp, [(saty, sacode), (soty, socode)
+      , (daty, dacode), (doty, docode), (nty, ncode)])
+    | copyOp == "copyMutableByteArray#"
+      || copyOp == "copyMutableByteArrayNonOverlapping#" -> do
     src <- coerceTo (TClass byteArrayRef) (saty, sacode)
     soff <- coerceTo TInt64 (soty, socode)
     dst <- coerceTo (TClass byteArrayRef) (daty, dacode)
@@ -6579,7 +6584,8 @@ isAddrMemOp name
       , "fetchAddWordAddr#", "fetchSubWordAddr#"
       , "fetchAndWordAddr#", "fetchOrWordAddr#"
       , "fetchXorWordAddr#", "fetchNandWordAddr#"
-      , "atomicCasWordAddr#" ] = True
+      , "atomicCasWordAddr#"
+      , "copyByteArrayToAddr#", "copyMutableByteArrayToAddr#" ] = True
   | otherwise = case lookupElemLane name of
       Just lane -> isAddrElemOp lane && elOp lane /= ElIndex
       Nothing -> False
@@ -6707,6 +6713,18 @@ lowerAddrCmp name args = case args of
       _ -> throwL ("internal: unhandled address comparison: " ++ name)
   _ -> throwL ("primop arity mismatch: " ++ name)
 
+-- Note [ByteArray to Address Copies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 keeps 'copyByteArrayToAddr#' and
+-- 'copyMutableByteArrayToAddr#' (@src soff dstAddr n s@) as written in
+-- Final STG, the mirror of 'copyAddrToByteArray#'. The destination
+-- 'Addr#' decomposes to @(array, byte offset)@ (See Note [Pointer
+-- Arithmetic on Interior Addresses]) and the copy rides the shared
+-- 'byteArrayBlit' lane, so overlap behaviour matches the other
+-- address blits. 'copyMutableByteArrayNonOverlapping#' is the same
+-- operation as 'copyMutableByteArray#' with a no-overlap contract
+-- and lowers through that arm.
+--
 -- | Lower one stateful address-relative operation (see Note [Pointer
 -- Arithmetic on Interior Addresses]). Results pair the null state
 -- lane with the payload under the kernel convention (see
@@ -6804,6 +6822,24 @@ lowerAddrMemOp name args = case (name, args) of
         [ (TClass byteArrayRef, [ILdLoc tArrS]), (TInt64, [ILdLoc tOffS])
         , (TClass byteArrayRef, dArr), (TInt64, n1), (TInt64, n2) ])
     return (TObject, setupS ++ blit ++ repairState [ILdNull])
+  -- See Note [ByteArray to Address Copies].
+  (op, [sA, soA, dA, nA]) | op == "copyByteArrayToAddr#"
+                            || op == "copyMutableByteArrayToAddr#" -> do
+    (tyS, codeS) <- lowerArg sA
+    sArr <- either throwL return (coerceTo (TClass byteArrayRef) (tyS, codeS))
+    (tyO, codeO) <- lowerArg soA
+    sOff <- either throwL return (coerceTo TInt64 (tyO, codeO))
+    (tyD, codeD) <- lowerArg dA
+    (setupD, tArrD, tOffD) <- decomposeAddr (tyD, codeD)
+    (tyN, codeN) <- lowerArg nA
+    n <- either throwL return (coerceTo TInt64 (tyN, codeN))
+    blit <- either throwL return
+      (typedCall op byteArrayBlit
+        [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64]
+        [ (TClass byteArrayRef, sArr), (TInt64, sOff)
+        , (TClass byteArrayRef, [ILdLoc tArrD]), (TInt64, [ILdLoc tOffD])
+        , (TInt64, n) ])
+    return (TObject, setupD ++ blit ++ repairState [ILdNull])
   ("atomicExchangeAddrAddr#", [aA, vA]) -> do
     (tyA, codeA) <- lowerArg aA
     (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
