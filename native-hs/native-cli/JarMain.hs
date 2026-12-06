@@ -405,6 +405,8 @@ usage prog =
     ++ "  -W<group> and -Wno-<group> (default, extra, all, everything, compat,\n"
     ++ "  unused-binds) and -Wwarn are forwarded; custom -Wx-... names refuse.\n"
     ++ "  See Note [Unified native-CLI warning groups].\n"
+    ++ "  -O3 selects -O2 like GHC (the last level wins); -O4.. and -Odph refuse.\n"
+    ++ "  See Note [Unified native-CLI optimisation levels].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -483,6 +485,9 @@ parseArgs argv = go argv emptyOpts
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
     go ("-O2" : rest) opts = go rest (opts {coOpt = "-O2"})
+    -- GHC clamps every level above 2 to -O2; only -O3 is admitted.
+    -- See Note [Unified native-CLI optimisation levels].
+    go ("-O3" : rest) opts = go rest (opts {coOpt = "-O2"})
     go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
     go ("-v1" : rest) opts = go rest (opts {coQuiet = False, coGhcArgs = coGhcArgs opts ++ ["-v1"]})
     -- Debug verbosity: forwarded to the real frontend like -v1, and
@@ -1574,6 +1579,18 @@ runJar opts job = do
 -- unlisted names refuse with exit 2 (no generic @-W@ escape).
 -- @-O@\/@-O0@\/@-O1@\/@-O2@ and @-X\<Ext\>@ are unchanged. Probes
 -- keep precedence; no subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI optimisation levels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B10 completes the optimisation-level vocabulary. @-O@ (the
+-- @-O1@ alias), @-O0@, @-O1@ and @-O2@ were exact tokens already,
+-- as were @-X\<Ext\>@\/@-XNo\<Ext\>@ toggles. B10 adds @-O3@, which
+-- GHC documents as identical to @-O2@, so it selects @-O2@ and the
+-- last exact level wins. Everything else (@-O4@, @-Odph@, @-O-1@,
+-- @-O2x@, @-Ofast@) refuses with exit 2: no generic @-O\<n\>@
+-- escape. Probes keep precedence; @-fhpc@, @-keep-tmp-files@, @-i-x@
+-- and custom @-Wx-...@ stay refused; no subprocess is spawned
+-- (INV-COMP-006).
 --
 -- Note [Unified native-CLI iface]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
