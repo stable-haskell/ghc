@@ -32,6 +32,7 @@ Negative (-)
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -85,7 +86,9 @@ class FinishedReplayWideSlotTriad(unittest.TestCase):
         self.assertEqual(
             proc.returncode, 0,
             "FinishedModuleReplayCheck failed:\n" + proc.stdout + proc.stderr)
-        self.assertIn("checks=289 failures=0", proc.stdout + proc.stderr)
+        m = re.search(r"checks=(\d+)\s+failures=0", proc.stdout + proc.stderr)
+        self.assertIsNotNone(m, proc.stdout + proc.stderr)
+        self.assertGreaterEqual(int(m.group(1)), 289)
         for row in WIDE_ROWS:
             with self.subTest(row=row):
                 self.assertIn("PASS " + row, proc.stdout)

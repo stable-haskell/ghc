@@ -1020,6 +1020,15 @@ public final class DefectsFinishedWaveCheck {
         List.of());
   }
 
+  // Note [D-160 distinct result slot]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // ofWord1Ref1Window loads its word with lload(4), a wide local that
+  // occupies slots 4 AND 5 (JVMS 2.6.1).  A result slot of 5 therefore
+  // aliased the high half of that wide slot, and checkLocalFrameOverlap
+  // rightly refuses "narrow slot 5 splits wide slot 4".  The "distinct
+  // local verifies" leg uses result slot 6 (max_locals = 7), which
+  // overlaps neither half.  The overlap case is pinned by the D-160
+  // replay-overlap triad.
   private static void d160() {
     // ofRef1: the scratch stage reusing the captureRefs local refuses.
     {
@@ -1085,6 +1094,22 @@ public final class DefectsFinishedWaveCheck {
     {
       List<FinishedModuleReplay.Op> code = new ArrayList<>(lexicalCallerPrefix());
       code.addAll(ofWord1Ref1Window(3, 4, 5));
+      code.addAll(List.of(ldc(0), ireturn()));
+      FinishedModuleReplay.FinishedMethod caller =
+          method(spineBinding(), "b1", 7, List.of(
+              info(1, FinishedModuleReplay.InfoKind.RETURN_POINT, "s", 1, 0, 1, 0, 0,
+                  false)),
+              List.copyOf(code));
+      List<FinishedModuleReplay.FinishedMethod> methods =
+          List.of(lexicalEntry(), caller, lexicalTarget(2, 1, 1, 1, 1, true));
+      List<LexicalInfoContext> contexts = List.of(lexicalCaller(), target11);
+      expectRefusedContaining("D-160 ofWord1Ref1 result aliasing wide lload high half refuses",
+          () -> verifyLexicalCaller(caller, methods, contexts), "splits wide slot");
+    }
+    {
+      List<FinishedModuleReplay.Op> code = new ArrayList<>(lexicalCallerPrefix());
+      // See Note [D-160 distinct result slot].
+      code.addAll(ofWord1Ref1Window(3, 4, 6));
       code.addAll(List.of(ldc(0), ireturn()));
       FinishedModuleReplay.FinishedMethod caller =
           method(spineBinding(), "b1", 7, List.of(
