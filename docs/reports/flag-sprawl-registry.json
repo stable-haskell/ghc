@@ -481,13 +481,13 @@
         },
         {
           "file": "native-hs/codegen/Rv64DirectCompilerMain.hs",
-          "line": 46,
+          "line": 71,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/X86_64DirectCompilerMain.hs",
-          "line": 54,
+          "line": 79,
           "role": "read",
           "detail": "flag"
         },
@@ -18883,7 +18883,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 451,
+          "line": 453,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23213,7 +23213,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 451,
+          "line": 453,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
