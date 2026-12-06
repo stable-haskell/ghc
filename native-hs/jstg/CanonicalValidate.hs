@@ -2,7 +2,7 @@
 -- | V1.1 over finite, strictly UTF-8-decoded text. The caller must reject
 -- malformed UTF-8 bytes and apply a byte cap before constructing this String.
 -- No UTF-8 byte-decoding, header, schema or semantic claim is made here.
-module CanonicalValidate (validateCanonical, validateCanonicalDoc) where
+module CanonicalValidate (validateCanonical, validateCanonicalDoc, renderCanonical) where
 
 import Data.Char (ord)
 import Data.List (intersperse)
@@ -140,6 +140,14 @@ scalar char = let code = ord char in code < 0xd800 || code > 0xdfff && code <= 0
 
 asciiDigit :: Char -> Bool
 asciiDigit char = char >= '0' && char <= '9'
+
+-- | The canonical text of a document tree, or the reason it has none
+-- (null, non-integer numbers, duplicate or unsorted keys, non-scalar
+-- text).  This is the exact renderer 'validateCanonical' compares
+-- against, exported so round-trip properties can build canonical text
+-- from a tree.
+renderCanonical :: JVal -> Either String String
+renderCanonical = render
 
 render :: JVal -> Either String String
 render root = walk [Value root] []
