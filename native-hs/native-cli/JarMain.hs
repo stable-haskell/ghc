@@ -298,6 +298,11 @@ data JarCliOpts = JarCliOpts
   , coHidir :: !(Maybe FilePath)
   , coOdir :: !(Maybe FilePath)
   , coHiedir :: !(Maybe FilePath)
+  -- | @-stubdir DIR@ \/ @-dumpdir DIR@: validated and recorded only.
+  -- The JVM lane emits no C stubs and no on-disk dump files, so
+  -- nothing consumes them; see 'Note [Unified native-CLI build paths]'.
+  , coStubdir :: !(Maybe FilePath)
+  , coDumpdir :: !(Maybe FilePath)
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -387,6 +392,9 @@ usage prog =
     ++ "  0; --abi-hash prints the pinned interface ABI identity line and\n"
     ++ "  exits 0. Neither discovers the install nor compiles; malformed\n"
     ++ "  shapes refuse with exit 2. See Note [Unified native-CLI iface].\n"
+    ++ "  -stubdir DIR and -dumpdir DIR are validated (nonempty, no\n"
+    ++ "  NUL/newline) and accepted; the JVM lane writes neither C stubs\n"
+    ++ "  nor dump files. See Note [Unified native-CLI build paths].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -431,6 +439,8 @@ parseArgs argv = go argv emptyOpts
         , coHidir = Nothing
         , coOdir = Nothing
         , coHiedir = Nothing
+        , coStubdir = Nothing
+        , coDumpdir = Nothing
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -562,6 +572,11 @@ parseArgs argv = go argv emptyOpts
     go ("-odir" : []) _ = Left "missing value for -odir"
     go ("-hiedir" : v : rest) opts = dirFlag "hiedir" (setHiedir opts) v rest
     go ("-hiedir" : []) _ = Left "missing value for -hiedir"
+    -- See Note [Unified native-CLI build paths] below.
+    go ("-stubdir" : v : rest) opts = dirFlag "stubdir" (\d -> opts {coStubdir = Just d}) v rest
+    go ("-stubdir" : []) _ = Left "missing value for -stubdir"
+    go ("-dumpdir" : v : rest) opts = dirFlag "dumpdir" (\d -> opts {coDumpdir = Just d}) v rest
+    go ("-dumpdir" : []) _ = Left "missing value for -dumpdir"
     go ("-hie-file" : v : rest) opts
       | null v || any (`elem` "\0\r\n") v = Left "-hie-file needs one nonempty value (no NUL/newline smuggling)"
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-hie-file", v]})
@@ -1438,6 +1453,22 @@ runJar opts job = do
 -- iface]): @--show-iface@ after @--print-libdir@, then
 -- @--abi-hash@, then the daemon gate.
 
+-- Note [Unified native-CLI build paths]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B6 admits the GHC placement spellings @-stubdir DIR@ and
+-- @-dumpdir DIR@ beside @-outputdir@\/@-hidir@\/@-odir@\/@-hiedir@.
+-- They share 'dirFlag': the split spelling only, one nonempty value
+-- free of NUL\/CR\/LF, a missing value refuses at parse time with
+-- exit 2. The JVM lane produces no foreign-export C stubs and no
+-- on-disk dump files, so the values are recorded ('coStubdir',
+-- 'coDumpdir') and never reach the frontend or the filesystem; this
+-- keeps makefile-style command lines compiling without widening the
+-- forwarded word set. Probes keep their precedence (see Note
+-- [Unified native-CLI iface]): @--help@\/@--info@\/@--show-iface@
+-- answer before parsing. @-package-db@ and @-hide-all-packages@
+-- stay refused: the frontend owns the package stack (see
+-- 'testsuiteForwardFlags'). No subprocess is spawned (INV-COMP-006).
+--
 -- Note [Unified native-CLI iface]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Phase B5 serves the interface\/ABI surface in-process without
