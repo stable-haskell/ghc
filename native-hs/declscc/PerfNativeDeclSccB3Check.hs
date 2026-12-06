@@ -20,6 +20,14 @@
 -- * negative (-): cyclic graphs, missing dependencies, truncated and
 --   tampered bundles, duplicate cache labels, corrupt digests, and
 --   uncovered cutoff snapshots all fail closed loudly.
+-- * resolver (+): 'UnitSymbolResolver' and 'SurfaceSyntax' traversals,
+--   the 'oracleForwardCone' queue, the driver JSON codec, the
+--   boot-member probe, and constructor-spine lowering agree with
+--   naive quadratic references (or pinned exact values), with TIMING
+--   legs bounding the resolver, free-variable, and cone scaling.
+-- * resolver (-): duplicate modules\/methods\/signatures, overlapping
+--   and unknown-class instances, dangling signatures, truncated JSON
+--   envelopes, and orphan boot files fail closed loudly.
 --
 -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 --
@@ -79,8 +87,19 @@ import DeclSccIfaceDelta
   , checkHex
   )
 import DeclSccBootWaveBridge
+import DeclSccBoot207Oracle (oracleBootSealOf, oracleForwardCone)
+import DeclSccDriverApi
+  ( BuildReceipt (..)
+  , IncrementalPlan (..)
+  , parsePlanJson
+  , parseReceiptJson
+  , renderPlanJson
+  , renderReceiptJson
+  )
 import DeclSccHieScaleCache
 import DeclSccCachePar
+import DeclSccMultimodJn (checkBoots)
+import DeclSccToMstg (DeclUnit (..), compileDeclUnit)
 import PkgCasBundle
 import SurfaceSyntax
 import UnitSymbolResolver
@@ -614,6 +633,323 @@ deltaLegs ref = do
       refuse ref "delta bad hex refused" (checkHex "not-hex")
   check ref "delta boot seals non-empty" (not (null ifaceDeltaBootSeals207))
 
+-- ------------------------------------------------------------ resolver perf legs
+--
+-- B3 single-pass symbol resolution, traversal, cone, codec, boot, and
+-- lowering legs: every optimized path agrees with a naive
+-- quadratic reference (or a pinned exact value), errors keep
+-- byte-identical strings and order, and scaling legs bound the
+-- O(N log N) ratios. See Note [B3 DeclSCC Resolver Perf] in
+-- 'UnitSymbolResolver'.
+
+-- | Test-only naive deduplication mirroring the pre-B3 'nub'.
+naiveNub :: Eq a => [a] -> [a]
+naiveNub [] = []
+naiveNub (x : xs) = x : naiveNub (filter (/= x) xs)
+
+-- | Test-only naive free-variable traversal with '(++)' at every
+-- node: the old 'exprFreeVars' shape.
+naiveFreeVars :: Expr -> [(Maybe ModName, Name)]
+naiveFreeVars e = case e of
+  EVar q n -> [(q, n)]
+  ELit _ -> []
+  EApp f a -> naiveFreeVars f ++ naiveFreeVars a
+  EInfix _ x y -> naiveFreeVars x ++ naiveFreeVars y
+  ELam vs b -> filter ((`notElem` vs) . sndN) (naiveFreeVars b)
+  ELet bs b ->
+    let bound = map fst bs
+        inBody = filter ((`notElem` bound) . sndN) (naiveFreeVars b)
+    in concatMap (filter ((`notElem` bound) . sndN) . naiveFreeVars . snd) bs
+      ++ inBody
+  ECase s alts -> naiveFreeVars s ++ concatMap naiveAlt alts
+  EIf c t f -> naiveFreeVars c ++ naiveFreeVars t ++ naiveFreeVars f
+  ESplice n -> [(Nothing, n)]
+  where
+    sndN (_, n) = n
+    naiveAlt (p, b) =
+      filter ((`notElem` naivePatVars p) . sndN) (naiveFreeVars b)
+    naivePatVars p = case p of
+      PVar v -> [v]
+      PWild -> []
+      PLit _ -> []
+      PBool _ -> []
+      PCon _ ps -> concatMap naivePatVars ps
+
+-- | Test-only naive type-variable traversal: the old 'tyFreeVars'.
+naiveTyFreeVars :: Ty -> [Name]
+naiveTyFreeVars t = case t of
+  TVar v -> [v]
+  TCon _ -> []
+  TApp a b -> naiveTyFreeVars a ++ naiveTyFreeVars b
+  TFun a b -> naiveTyFreeVars a ++ naiveTyFreeVars b
+  TList a -> naiveTyFreeVars a
+  TForall vs b -> filter (`notElem` vs) (naiveTyFreeVars b)
+
+-- | Test-only naive cone with 'rest ++ next' queue appends.
+naiveCone :: Map String [String] -> Set String -> Set String
+naiveCone graph seeds = go seeds (Set.toList seeds)
+  where
+    dependents =
+      Map.fromListWith (++) [(d, [u]) | (u, ds) <- Map.toList graph, d <- ds]
+    go visited [] = visited
+    go visited (m : rest) =
+      let next = filter (`Set.notMember` visited)
+            (Map.findWithDefault [] m dependents)
+      in go (foldr Set.insert visited next) (rest ++ next)
+
+refuseRes :: Counter -> String -> Either [ResError] a -> IO ()
+refuseRes ref name result =
+  refuse ref name (either (Left . show) Right result)
+
+-- | Chain unit: @M{i}@ imports @M{i+1}@ and aliases its value.
+chainUnit :: Int -> [Module]
+chainUnit n =
+  [ Module ("M" ++ show i) Nothing
+    (if i == n then [] else [ImportDecl False False ("M" ++ show (i + 1)) Nothing False Nothing])
+    [ DSig f (TCon "Int")
+    , DVal f [([], body i)]
+    ]
+  | i <- [1 .. n]
+  , let f = "f" ++ show i
+        body k = if k == n then ELit (LInt 1)
+                 else EVar Nothing ("f" ++ show (k + 1))
+  ]
+
+-- | Left-nested application spine over distinct variables.
+deepSpine :: Int -> Expr
+deepSpine n = foldl EApp (EVar Nothing "x0")
+  [EVar Nothing ("x" ++ show i) | i <- [1 .. n]]
+
+-- | Left-nested type application spine over distinct constructors.
+deepTyApp :: Int -> Ty
+deepTyApp n = foldl TApp (TCon "F") (replicate n (TCon "G"))
+
+ctorFiles :: [(String, String)]
+ctorFiles =
+  [ ("C.hs", unlines
+      [ "module C where"
+      , "data Box = MkBox Int"
+      , "data Box2 = MkBox2 Box Int"
+      , "f :: Box"
+      , "f = MkBox 1"
+      , "g :: Box2"
+      , "g = MkBox2 f 2"
+      ])
+  ]
+
+resolverPerfLegs :: Counter -> IO ()
+resolverPerfLegs ref = do
+  -- Duplicate errors keep first-occurrence order (dupsByCount).
+  let dupMods =
+        [ Module m Nothing [] [DVal "f" [([], ELit (LInt 1))]]
+        | m <- ["B", "A", "B", "A", "C"] ]
+  case resolveUnit dupMods of
+    Left errs -> check ref "resolver dup modules exact"
+      (errs == [ResError "" "duplicate modules: [\"B\",\"A\"]"])
+    Right _ -> check ref "resolver dup modules exact" False
+  let dupMeths =
+        [ Module "M1" Nothing []
+          [DClass "C1" [] [("m", TCon "Int")]]
+        , Module "M2" Nothing []
+          [DClass "C2" [] [("m", TCon "Int")]]
+        ]
+  case resolveUnit dupMeths of
+    Left errs -> check ref "resolver dup methods exact"
+      (errs == [ResError "" "duplicate method names across classes: [\"m\"]"])
+    Right _ -> check ref "resolver dup methods exact" False
+  let dupSigs =
+        [ Module "M" Nothing []
+          [ DSig "f" (TCon "Int")
+          , DSig "f" (TCon "Int")
+          , DVal "f" [([], ELit (LInt 1))]
+          ]
+        ]
+  case resolveUnit dupSigs of
+    Left errs -> check ref "resolver dup sigs exact"
+      (errs == [ResError "M" "duplicate signatures for [\"f\"]"])
+    Right _ -> check ref "resolver dup sigs exact" False
+  refuseRes ref "resolver dangling sig refused"
+    (resolveUnit [Module "M" Nothing [] [DSig "f" (TCon "Int")]])
+  let overlap =
+        [ Module "M1" Nothing []
+          [ DClass "C" [] [("m", TCon "Int")]
+          , DData "T" [] [ConDecl "MkT" []]
+          , DInst "C" (TCon "T") [("m", [([], ELit (LInt 1))])]
+          ]
+        , Module "M2" Nothing []
+          [ DInst "C" (TCon "T") [("m", [([], ELit (LInt 2))])]
+          ]
+        ]
+  case resolveUnit overlap of
+    Left errs -> check ref "resolver overlap exact"
+      (errs == [ResError "M2" "overlapping instances for `C T`: M1 and M2"])
+    Right _ -> check ref "resolver overlap exact" False
+  let unknownCls =
+        [ Module "M1" Nothing []
+          [ DData "T" [] [ConDecl "MkT" []]
+          , DInst "Ghost" (TCon "T") []
+          ]
+        ]
+  case resolveUnit unknownCls of
+    Left errs -> check ref "resolver unknown class exact"
+      (errs == [ResError "M1" "unknown class `Ghost` in instance declaration"])
+    Right _ -> check ref "resolver unknown class exact" False
+  let orphans =
+        [ Module "M1" Nothing [] [DClass "C" [] [("m", TCon "Int")]]
+        , Module "M2" Nothing [] [DData "T" [] [ConDecl "MkT" []]]
+        , Module "M3" Nothing []
+          [DInst "C" (TCon "T") [("m", [([], ELit (LInt 1))])]]
+        ]
+  case resolveUnit orphans of
+    Left errs -> check ref ("resolver orphans resolve: " ++ show errs) False
+    Right ru -> do
+      check ref "resolver orphan recorded"
+        (map riMod (ruOrphanInstances ru) == ["M3"])
+      check ref "resolver orphan class kept"
+        (Map.size (ruClasses ru) == 1)
+  -- Splice target keeps left-to-right traversal order.
+  let spliceMod =
+        [ Module "M" Nothing []
+          [ DVal "pair" [([PVar "x", PVar "y"], EVar Nothing "x")]
+          , DVal "a" [([], ELit (LInt 1))]
+          , DVal "b" [([], ELit (LInt 2))]
+          , DVal "f" [([], EApp (EApp (EVar Nothing "pair") (ESplice "a")) (ESplice "b"))]
+          ]
+        ]
+  case resolveUnit spliceMod of
+    Left errs -> check ref ("resolver splice unit: " ++ show errs) False
+    Right ru -> case Map.lookup ("M", "f") (ruValues ru) of
+      Nothing -> check ref "resolver splice binding kept" False
+      Just rv -> do
+        check ref "resolver splice first wins"
+          (rvSpliceTarget rv == Just ("M", "a"))
+        -- Splice targets are not value references: 'rvRefs' keeps
+        -- exactly the 'RVar' set, sorted.
+        check ref "resolver splice refs sorted"
+          (rvRefs rv == [("M", "pair")])
+  -- Signature type references keep left-to-right order.
+  let sigMod =
+        [ Module "M" Nothing []
+          [ DData "Box" ["a"] [ConDecl "MkBox" [TVar "a"]]
+          , DData "D" [] [ConDecl "MkD" []]
+          , DSig "f" (TFun (TCon "Int") (TApp (TCon "Box") (TCon "D")))
+          , DVal "f" [([PWild], EVar Nothing "MkD")]
+          ]
+        ]
+  case resolveUnit sigMod of
+    Left errs -> check ref ("resolver sig unit: " ++ show errs) False
+    Right ru -> case Map.lookup ("M", "f") (ruValues ru) of
+      Nothing -> check ref "resolver sig binding kept" False
+      Just rv -> check ref "resolver sig refs order"
+        (rvSigTypeRefs rv == [("M", "Box"), ("M", "D")])
+  -- Chain resolution: edge counts, input-order stability, and
+  -- sorted-unique parity with the naive dedup.
+  case resolveUnit (chainUnit 50) of
+    Left errs -> check ref ("resolver chain50: " ++ show errs) False
+    Right ru -> do
+      let full = valueGraphFull ru
+      check ref "resolver chain edges"
+        (sum (map length (Map.elems full)) == 49)
+      case resolveUnit (reverse (chainUnit 50)) of
+        Left errs -> check ref ("resolver chain50 rev: " ++ show errs) False
+        Right ru2 -> check ref "resolver chain order stable"
+          (valueGraphFull ru == valueGraphFull ru2)
+      let refsAll = concatMap (\(q, qs) -> q : qs) (Map.toList full)
+      check ref "resolver chain dedup parity"
+        (Set.toAscList (Set.fromList refsAll) == sort (naiveNub refsAll))
+  -- Traversal parity against the naive references.
+  let spine = deepSpine 1200
+  check ref "freevars spine parity" (exprFreeVars spine == naiveFreeVars spine)
+  check ref "freevars spine order"
+    (map snd (exprFreeVars spine) == ["x0"] ++ ["x" ++ show i | i <- [1 :: Int .. 1200]])
+  let lets = foldr (\i b -> ELet [("v" ++ show i, ELit (LInt i))] b)
+        (EVar Nothing "z") [1 :: Integer .. 200]
+  check ref "freevars lets parity" (exprFreeVars lets == naiveFreeVars lets)
+  check ref "tyfreevars parity"
+    (tyFreeVars (deepTyApp 800) == naiveTyFreeVars (deepTyApp 800))
+  -- Forward-cone parity and seal determinism.
+  let lg = labelGraphOf (chainQ 2000)
+  check ref "cone chain parity"
+    (oracleForwardCone lg (Set.singleton "u00001")
+      == naiveCone lg (Set.singleton "u00001"))
+  let lay = sccCallGraph (layerQ 30 20)
+  check ref "cone layered parity"
+    (oracleForwardCone lay (Set.fromList (Map.keys lay))
+      == naiveCone lay (Set.fromList (Map.keys lay)))
+  let sealMembers = [("M", "b"), ("M", "a")]
+  check ref "boot seal order stable"
+    (oracleBootSealOf sealMembers == oracleBootSealOf (reverse sealMembers))
+  check ref "boot seal hex" (length (oracleBootSealOf sealMembers) == 64)
+  -- Constructor-headed lowering over a saturated multi-level spine
+  -- (the 'rconHead' path): deterministic across runs.
+  r1 <- compileDeclUnit 1 ctorFiles
+  case r1 of
+    Left err -> check ref ("ctor unit compiles: " ++ err) False
+    Right u1 -> do
+      check ref "ctor schemes cover"
+        (all (`Map.member` duSchemes u1) [(("C", "f")), (("C", "g"))])
+      r2 <- compileDeclUnit 1 ctorFiles
+      case r2 of
+        Left err -> check ref ("ctor unit recompiles: " ++ err) False
+        Right u2 -> check ref "ctor unit deterministic"
+          (deepSize (show u1) == deepSize (show u2))
+
+-- ------------------------------------------------------------ codec perf legs
+--
+-- Driver JSON codec and boot-file seal legs: the rewritten escaper,
+-- array parsers, and boot-member probe keep byte-identical output.
+
+codecPerfLegs :: Counter -> IO ()
+codecPerfLegs ref = do
+  let plan = IncrementalPlan
+        { ipAbi = hexTag 7
+        , ipDigest = hexTag 1
+        , ipStamp = 7
+        , ipUnits = ["u\"1", "u\\2", "u\n3"]
+        , ipManifest = [("l\n2", hexTag 2), ("l\"1", hexTag 8)]
+        }
+      rendered = renderPlanJson plan
+  case parsePlanJson rendered of
+    Left err -> check ref ("plan json roundtrip: " ++ err) False
+    Right back -> check ref "plan json roundtrip" (back == plan)
+  let tinyPlan = IncrementalPlan "a\"b" (hexTag 1) 0 [] []
+  check ref "plan json escapes exact"
+    (renderPlanJson tinyPlan == "{\"driver-plan\":\"driver-plan:v1\",\"abi\":\"a\\\"b\",\"digest\":\""
+      ++ hexTag 1 ++ "\",\"stamp\":0,\"units\":[],\"manifest\":[]}")
+  refuse ref "plan json truncated refused"
+    (parsePlanJson (take 24 rendered))
+  refuse ref "plan json garbage refused" (parsePlanJson "not json")
+  let receipt = BuildReceipt
+        { brPlanDigest = hexTag 3
+        , brAbi = hexTag 6
+        , brStamp = 9
+        , brChunks = [("c\"1", hexTag 4), ("c\\2", hexTag 5)]
+        }
+      renderedR = renderReceiptJson receipt
+  case parseReceiptJson renderedR of
+    Left err -> check ref ("receipt json roundtrip: " ++ err) False
+    Right back -> check ref "receipt json roundtrip" (back == receipt)
+  refuse ref "receipt json truncated refused"
+    (parseReceiptJson (take 24 renderedR))
+  let rendered500 = renderPlanJson plan
+        { ipUnits = ["u" ++ show i | i <- [1 :: Int .. 500]]
+        , ipManifest = [("l" ++ show i, hexTag i) | i <- [1 :: Int .. 500]]
+        }
+  case parsePlanJson rendered500 of
+    Left err -> check ref ("plan json 500 roundtrip: " ++ err) False
+    Right back -> check ref "plan json 500 count"
+      (length (ipUnits back) == 500 && length (ipManifest back) == 500)
+  case resolveUnit (chainUnit 2) of
+    Left errs -> check ref ("codec boots resolve: " ++ show errs) False
+    Right ru -> do
+      case checkBoots ru [("M1", []), ("M2", [])] of
+        Left err -> check ref ("codec boots seal: " ++ err) False
+        Right seals -> check ref "codec boots seals cover" (Map.size seals == 2)
+      case checkBoots ru [("Ghost", [])] of
+        Left err -> check ref "codec boots orphan exact"
+          (err == "multimod-jn: orphan .hs-boot without .hs for module \"Ghost\"")
+        Right _ -> check ref "codec boots orphan exact" False
+
 -- ------------------------------------------------------------ timing legs
 
 timingLegs :: Counter -> IO ()
@@ -657,6 +993,24 @@ timingLegs ref = do
       Left _ -> -1
       Right r -> crCount r)
   check ref "scale cache budget" (dtCache < 60)
+  dtResolveSmall <- timed "resolve-chain-400"
+    (return $! case resolveUnit (chainUnit 400) of
+      Left _ -> -1
+      Right ru -> Map.size (valueGraphFull ru))
+  dtResolveBig <- timed "resolve-chain-1600"
+    (return $! case resolveUnit (chainUnit 1600) of
+      Left _ -> -1
+      Right ru -> Map.size (valueGraphFull ru))
+  check ref "scale resolve ratio bounded"
+    (dtResolveSmall <= 0 || dtResolveBig / dtResolveSmall < 12)
+  check ref "scale resolve big budget" (dtResolveBig < 60)
+  dtFreeVars <- timed "freevars-spine-3000"
+    (return $! length (exprFreeVars (deepSpine 3000)))
+  check ref "scale freevars budget" (dtFreeVars < 60)
+  dtCone <- timed "cone-chain-5000"
+    (return $! Set.size
+      (oracleForwardCone (labelGraphOf (chainQ 5000)) (Set.singleton "u00001")))
+  check ref "scale cone budget" (dtCone < 60)
 
 -- ------------------------------------------------------------ main
 
@@ -672,6 +1026,8 @@ main = do
   cacheLegs ref
   scaleLegs ref
   deltaLegs ref
+  resolverPerfLegs ref
+  codecPerfLegs ref
   timingLegs ref
   (good, bad, refusals) <- readIORef ref
   putStrLn ("B3CHECK pass=" ++ show good

@@ -44,6 +44,7 @@ module DeclSccMultimodJn
   , ChainReceipt (..)
   , parseBootParallel
   , moduleGraphOf
+  , checkBoots
   , renderMultimodManifest
   , verifyModuleManifest
   , multimodCombinedOf
@@ -409,14 +410,23 @@ compileMultimodJn jobs hsFiles bootFiles = do
 -- declaration must match the implementation. Returns the sorted boot
 -- seals. The first failure in canonical module order wins.
 -- See Note [Deterministic Multimodule -jN Builds].
+-- See Note [B3 Boot Check Perf].
+--
+-- Note [B3 Boot Check Perf]
+-- The boot-file orphan probe tested @modName `elem` ruModules ru@
+-- per boot file (O(B x M) list scans). The unit module set is now
+-- built once per 'checkBoots' call, so each probe costs O(log M);
+-- the first failure in canonical module order still wins, so error
+-- strings are byte-identical.
 checkBoots :: ResolvedUnit -> [(String, [BootDecl])] -> Either String (Map String String)
 checkBoots ru boots = go boots Map.empty
   where
+    modSet = Set.fromList (ruModules ru)
     go remaining acc = case remaining of
       [] -> Right acc
       ((modName, decls) : rest) -> case null modName of
         True -> Left "multimod-jn: boot file has an empty module name"
-        False -> case modName `elem` ruModules ru of
+        False -> case modName `Set.member` modSet of
           False -> Left ("multimod-jn: orphan .hs-boot without .hs for module "
             ++ show modName)
           True -> case verifyBoot ru modName decls of

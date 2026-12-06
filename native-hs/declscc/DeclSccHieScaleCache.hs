@@ -312,6 +312,14 @@ data HieIndex = HieIndex
 -- | Build the type-occurrence index over every corpus @.hie@ file.
 -- Each dependent edge contributes one reference from the dependency
 -- to the dependent module. See Note [Scale Hie Cache].
+-- See Note [B3 Hie Index Perf].
+--
+-- Note [B3 Hie Index Perf]
+-- The reverse reference map used to merge each duplicate key with
+-- @sort (a ++ b)@, re-sorting the whole accumulated list per edge
+-- (O(E x R log R) for R dependents). Edges now group with O(1)
+-- conses ('Map.fromListWith' over singletons) and each key sorts
+-- once: O(E + R log R) per key, byte-identical sorted lists.
 buildHieIndex :: ScaleCorpus -> HieIndex
 buildHieIndex corpus =
   HieIndex defs refs
@@ -324,11 +332,15 @@ buildHieIndex corpus =
         , (occ, ty) <- Map.toList (hieOccs f)
         ]
     refs =
-      Map.fromListWith (\a b -> sort (a ++ b))
-        [ ((dep, "go"), [smName m])
-        | m <- corpusModules corpus
-        , dep <- smDeps m
-        ]
+      -- See Note [B3 Hie Index Perf]: cons-group then sort once per
+      -- key; the sorted lists are byte-identical to the old
+      -- per-duplicate @sort (a ++ b)@ accumulation.
+      Map.map sort
+        (Map.fromListWith (++)
+          [ ((dep, "go"), [smName m])
+          | m <- corpusModules corpus
+          , dep <- smDeps m
+          ])
 
 -- | Resolve the type text of one @(module, occurrence)@ definition
 -- (unknown modules and occurrences fail closed loudly).

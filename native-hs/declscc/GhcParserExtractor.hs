@@ -58,6 +58,7 @@ module GhcParserExtractor
 
 import Data.Char (isUpper)
 import Data.Maybe (maybeToList)
+import qualified Data.Set as Set
 import qualified Data.List.NonEmpty as NE
 
 import qualified GHC
@@ -777,9 +778,9 @@ lamToExpr mg = do
   cls <- matchClauses mg
   case cls of
     [(ps, body)] | all isVarWild ps -> do
-      let used = [n | (_, n) <- exprFreeVars body]
+      let usedSet = Set.fromList [n | (_, n) <- exprFreeVars body]
           cands = ["lamWild" ++ show i | i <- [1 :: Int ..]]
-          fresh = filter (`notElem` used) cands
+          fresh = filter (`Set.notMember` usedSet) cands
           binders = zipWith pick ps fresh
           pick (PVar v) _ = v
           pick PWild f = f
@@ -800,11 +801,19 @@ lamToExpr mg = do
       Left "multi-pattern lambda alternatives are outside the DeclSCC subset"
 
 -- | Fresh lambda binder apart from every free variable of the body.
+-- See Note [B3 Fresh Binder Perf].
+--
+-- Note [B3 Fresh Binder Perf]
+-- The fresh-binder search filtered an infinite candidate list with a
+-- per-candidate linear 'notElem' scan over the body's used names
+-- (O(candidates x used)). The used names now form one strict 'Set',
+-- so each candidate probe costs O(log U); the first fresh candidate
+-- is unchanged, so lowered binders are byte-identical.
 freshLamBinder :: Expr -> Either String Name
 freshLamBinder body =
-  let used = [n | (_, n) <- exprFreeVars body]
+  let usedSet = Set.fromList [n | (_, n) <- exprFreeVars body]
       cands = ["lamArg" ++ show i | i <- [1 :: Int ..]]
-  in case filter (`notElem` used) cands of
+  in case filter (`Set.notMember` usedSet) cands of
     (v : _) -> Right v
     [] -> Left "exhausted lambda binder names"
 

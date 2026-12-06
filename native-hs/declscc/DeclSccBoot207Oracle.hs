@@ -62,6 +62,7 @@ module DeclSccBoot207Oracle
   , planOracleCutover
   , verifyOracleCutover
   , verifyOracleByteIdentity
+  , oracleBootSealOf
   , oracleForwardCone
   , renderOracleWavesParallel
   , refuseBareCycle
@@ -75,7 +76,7 @@ module DeclSccBoot207Oracle
   ) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import Data.List (intercalate, isInfixOf, nub, sort)
+import Data.List (intercalate, isInfixOf, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -343,9 +344,11 @@ oracleMstgHashOf ru members =
 -- never observes member order.
 -- See Note [Boot-207 Differential Rebuild Oracle].
 oracleBootSealOf :: [QName] -> String
+-- See Note [B3 Oracle Cone Perf]: 'Set.toAscList' is exactly
+-- 'sort' . 'nub' in O(N log N).
 oracleBootSealOf members =
   hashHex ("oracle-boot:v1:" ++ intercalate ","
-    (sort (nub [qnameMod q | q <- members])))
+    (Set.toAscList (Set.fromList [qnameMod q | q <- members])))
 
 -- | One per-SCC chunk descriptor: the interface aggregate binds the
 -- sorted member interface hashes under an interface tag, the body
@@ -486,17 +489,29 @@ verifyOracleCutover cold inc expected = do
 -- the transitive dependent cone of a seed set, implemented locally
 -- in the oracle (never reusing the handoff's own cone code).
 -- See Note [Boot-207 Differential Rebuild Oracle].
+-- See Note [B3 Oracle Cone Perf].
+-- Note [B3 Oracle Cone Perf]
+-- The cone worklist used to append each frontier to the queue tail
+-- with @rest ++ next@, copying the whole queue per visited node
+-- (O(N^2) total). The worklist below is a two-list queue: the
+-- frontier conses onto the back list and the back list reverses
+-- onto the front exactly when the front empties, so every edge is
+-- processed once (O(N + E) total). The collected result is a 'Set',
+-- so the traversal order never observes: the sealed cone is
+-- byte-identical. 'oracleBootSealOf' likewise builds its sorted
+-- owner set with one 'Set' construction instead of 'sort' . 'nub'.
 oracleForwardCone :: Map String [String] -> Set String -> Set String
-oracleForwardCone graph seeds = go seeds (Set.toList seeds)
+oracleForwardCone graph seeds = go seeds (Set.toList seeds) []
   where
     dependents =
       Map.fromListWith (++) [(d, [u]) | (u, ds) <- Map.toList graph, d <- ds]
-    go visited [] = visited
-    go visited (m : rest) =
+    go visited [] [] = visited
+    go visited [] back = go visited (reverse back) []
+    go visited (m : rest) back =
       let next =
             filter (`Set.notMember` visited) (Map.findWithDefault [] m dependents)
           visitedNow = foldr Set.insert visited next
-      in go visitedNow (rest ++ next)
+      in go visitedNow rest (foldr (:) back next)
 
 -- | Render every wave frame concurrently (one lightweight thread
 -- per wave, mirroring the parallel lowering workers) and

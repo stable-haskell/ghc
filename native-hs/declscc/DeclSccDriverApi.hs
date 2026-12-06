@@ -68,7 +68,7 @@ module DeclSccDriverApi
   ) where
 
 import Data.Char (isDigit)
-import Data.List (intercalate, sort, stripPrefix)
+import Data.List (intercalate, sort, sortOn, stripPrefix)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -361,10 +361,25 @@ escapeChar c = case c of
 
 -- | Escape a full JSON string body.
 -- See Note [Driver Query API].
+-- See Note [B3 Driver Codec Perf].
+--
+-- Note [B3 Driver Codec Perf]
+-- The codec paths used to cost O(N^2): 'jsonEscape' appended one
+-- escaped character per input character (@escapeChar c ++ recurse@,
+-- copying the whole rendered prefix per character), and the array
+-- parsers snoced each element with @acc ++ [next]@. The escaper is
+-- now a 'ShowS' difference list (one O(1) append per character,
+-- same bytes) and both array parsers accumulate cons-reversed and
+-- reverse once at the closing bracket (same element order, same
+-- refusal strings). The fixed renderers ('renderPlanJson',
+-- 'renderReceiptJson', 'renderEntry') concatenate a constant number
+-- of fields and stay direct.
 jsonEscape :: String -> String
-jsonEscape input = case input of
-  [] -> []
-  (c : rest) -> escapeChar c ++ jsonEscape rest
+jsonEscape input = go input ""
+  where
+    go text acc = case text of
+      [] -> acc
+      (c : rest) -> escapeChar c ++ go rest acc
 
 -- | Render one JSON string value with quotes.
 -- See Note [Driver Query API].
@@ -384,7 +399,11 @@ renderEntry (label, key) =
   "{\"label\":" ++ jsonString label ++ ",\"key\":" ++ jsonString key ++ "}"
 
 -- | Render the canonical plan JSON: fixed field order, sorted units,
--- sorted manifest. See Note [Driver Query API].
+-- sorted manifest. The manifest is sorted here (not left to callers)
+-- so every rendered plan satisfies 'requireSortedManifest' on parse;
+-- 'planIncrementalBuild' already seals sorted manifests, for which
+-- the sort is a byte-identical no-op.
+-- See Note [Driver Query API].
 renderPlanJson :: IncrementalPlan -> String
 renderPlanJson plan =
   "{\"driver-plan\":" ++ jsonString driverApiVersion
@@ -392,7 +411,8 @@ renderPlanJson plan =
     ++ ",\"digest\":" ++ jsonString (ipDigest plan)
     ++ ",\"stamp\":" ++ show (ipStamp plan)
     ++ ",\"units\":" ++ renderJsonStrings (ipUnits plan)
-    ++ ",\"manifest\":[" ++ intercalate "," (map renderEntry (ipManifest plan))
+    ++ ",\"manifest\":["
+    ++ intercalate "," (map renderEntry (sortOn fst (ipManifest plan)))
     ++ "]}"
 
 -- | Render the canonical receipt JSON: fixed field order, replayed
@@ -460,11 +480,13 @@ parseJsonStrings tag input = case input of
       go r1 [first]
   _other -> Left ("driver api: truncated " ++ tag ++ " JSON: expected array")
   where
+    -- See Note [B3 Driver Codec Perf]: cons-reversed accumulation,
+    -- single reverse at the closing bracket (same element order).
     go remaining acc = case remaining of
       (',' : rest) -> do
         (next, r1) <- parseJsonString tag rest
-        go r1 (acc ++ [next])
-      (']' : rest) -> Right (acc, rest)
+        go r1 (next : acc)
+      (']' : rest) -> Right (reverse acc, rest)
       _other ->
         Left ("driver api: truncated " ++ tag ++ " JSON: expected array end")
 
@@ -491,11 +513,13 @@ parseEntries tag input = case input of
       go r1 [first]
   _other -> Left ("driver api: truncated " ++ tag ++ " JSON: expected array")
   where
+    -- See Note [B3 Driver Codec Perf]: cons-reversed accumulation,
+    -- single reverse at the closing bracket (same element order).
     go remaining acc = case remaining of
       (',' : rest) -> do
         (next, r1) <- parseEntry tag rest
-        go r1 (acc ++ [next])
-      (']' : rest) -> Right (acc, rest)
+        go r1 (next : acc)
+      (']' : rest) -> Right (reverse acc, rest)
       _other ->
         Left ("driver api: truncated " ++ tag ++ " JSON: expected array end")
 

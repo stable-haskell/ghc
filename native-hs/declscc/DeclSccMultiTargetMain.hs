@@ -32,7 +32,8 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import Control.Exception (onException)
-import Data.List (intercalate, nub)
+import Data.List (intercalate)
+import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
 import System.FilePath ((</>), (<.>), takeDirectory)
 import System.IO (hClose, hPutStr, openTempFile)
@@ -117,11 +118,27 @@ parseArgs = go defaultOptions
     -- repeats append, so de-duplicate here (order-preserving) to keep
     -- one emission per target and the single-target @-o@ file layout.
     -- See Note [Deterministic driver -jN outputs].
+    -- See Note [B3 Driver Args Perf].
+    --
+    -- Note [B3 Driver Args Perf]
+    -- Flag and target lists used to grow with @xs ++ [x]@ per flag
+    -- (O(F^2) copies) and de-duplicated with 'nub' (O(T^2)). The
+    -- accumulator below conses (O(1) per flag) and reverses once at
+    -- the end; 'ordNubTargets' keeps first-occurrence order exactly
+    -- like the old 'nub', so emission order and the single-target
+    -- @-o@ layout are byte-identical.
     go opts [] = Right opts
-      { oTargets = case nub (oTargets opts) of
+      { oTargets = case ordNubTargets (reverse (oTargets opts)) of
           [] -> [TJvmJar]
           unique -> unique
+      , oInputs = reverse (oInputs opts)
       }
+    ordNubTargets = goTargets Set.empty
+      where
+        goTargets _ [] = []
+        goTargets seen (t : ts)
+          | t `Set.member` seen = goTargets seen ts
+          | otherwise = t : goTargets (Set.insert t seen) ts
     go _ ["-o"] = Left "missing output path after -o"
     go opts ("-o" : path : rest) = go (opts {oOut = Just path}) rest
     go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
@@ -132,15 +149,15 @@ parseArgs = go defaultOptions
     go opts ("--reuse-abi" : rest) = go (opts {oReuseAbi = True}) rest
     go opts ("--regen-codegen" : rest) = go (opts {oRegenCodegen = True}) rest
     go opts ("--target" : name : rest)
-      | name == "all" = go (opts {oTargets = allTargets}) rest
+      | name == "all" = go (opts {oTargets = reverse allTargets}) rest
       | otherwise = case parseTarget name of
-          Right t -> go (opts {oTargets = oTargets opts ++ [t]}) rest
+          Right t -> go (opts {oTargets = t : oTargets opts}) rest
           Left err -> Left err
     go opts (flag : rest) = case break (== '=') flag of
       ("--target", '=' : name)
-        | name == "all" -> go (opts {oTargets = allTargets}) rest
+        | name == "all" -> go (opts {oTargets = reverse allTargets}) rest
         | otherwise -> case parseTarget name of
-            Right t -> go (opts {oTargets = oTargets opts ++ [t]}) rest
+            Right t -> go (opts {oTargets = t : oTargets opts}) rest
             Left err -> Left err
       ("--entry", '=' : name) -> go (opts {oEntry = name}) rest
       ("--cas-dir", '=' : dir) -> go (opts {oCasDir = dir}) rest
@@ -148,7 +165,7 @@ parseArgs = go defaultOptions
         Right optsNext -> go optsNext rest
         Left err -> Left err
       _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag ++ "\n" ++ usage)
-        | otherwise -> go (opts {oInputs = oInputs opts ++ [flag]}) rest
+        | otherwise -> go (opts {oInputs = flag : oInputs opts}) rest
 
 -- ------------------------------------------------------------ CAS
 

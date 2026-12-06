@@ -41,7 +41,7 @@ module UnitSymbolResolver
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (nub, sort)
+import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -200,33 +200,92 @@ type MethodTable = Map Name (QName, Ty)
 -- | Raw instance index: class name -> [(head constructor, module)].
 type InstanceIndex = Map Name [(String, ModName)]
 
+-- Note [B3 DeclSCC Resolver Perf]
+-- Unit-wide resolution used to scan lists quadratically: 'nub' over
+-- method, module, value, type, and signature names (O(N^2) per
+-- unit); per-element 'elem' \/ 'notElem' \/ 'any' probes of export,
+-- binder, class, and constructor tables inside tight loops
+-- (O(imports x exports), O(bindings x binders)); quadratic '(++)'
+-- spine appends in the 'RExpr' free-variable universes (O(depth^2)
+-- per body); an O(N^2) clause-grouping pass ('mergeVals' with
+-- 'partitionSame'); and pairwise instance-overlap enumeration over
+-- the whole instance list. The replacements below are single-pass
+-- and order-preserving, so every success value and every 'ResError'
+-- string is byte-identical:
+--
+-- * 'ordNub' \/ 'dupsByCount': 'Set' \/ 'Map' counting with
+--   first-occurrence order (exactly 'nub' order, O(N log N));
+-- * export, binder, signature, and class tables are 'Set's built
+--   once per module instead of per-probe list scans;
+-- * 'universe' traversals are difference lists (O(1) per spine
+--   level, same left-to-right order), deduplicated with
+--   'Set.toAscList' (exactly 'sort' . 'nub');
+-- * 'mergeVals' groups clauses through one strict 'Map' pass keyed
+--   by binding name with first-occurrence indexes (same order,
+--   same concatenated clause lists);
+-- * 'checkInstanceOverlap' groups by (class, head constructor) and
+--   sorts the emitted index pairs, reproducing the pairwise order
+--   exactly while each group stays local;
+-- * scope binders are 'Set's (membership is all the resolver ever
+--   tests), and strict 'foldl'' replaces lazy 'foldl' in scope
+--   construction.
+-- Membership tests over grammar- or policy-bounded spellings (the
+-- primitive-type names, import-spec constructor lists) stay
+-- list-based: those lists are bounded by the language, not the
+-- input. See Note [B3 DeclSCC Resolver Perf] at 'ordNub',
+-- 'collectMethods', 'checkDupModules', 'ownValNames',
+-- 'moduleExportsWith', 'buildScopes', 'groupDecls',
+-- 'resolveOneInst', 'checkInstanceOverlap', 'checkUnknownClasses',
+-- 'isOrphan', and 'resolveExprBody'.
+
+-- | Order-preserving deduplication: exactly 'nub' order
+-- (first occurrence wins) in O(N log N).
+-- See Note [B3 DeclSCC Resolver Perf].
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Elements occurring more than once, in first-occurrence order:
+-- exactly @[x | x <- nub xs, length (filter (== x) xs) > 1]@ in
+-- O(N log N). Error strings showing duplicates keep byte-identical
+-- order. See Note [B3 DeclSCC Resolver Perf].
+dupsByCount :: Ord a => [a] -> [a]
+dupsByCount xs =
+  ordNub [ x | x <- xs, Map.findWithDefault 0 x counts > (1 :: Int) ]
+  where
+    counts = Map.fromListWith (+) [(x, 1 :: Int) | x <- xs]
+
 resolveUnit :: [Module] -> Either [ResError] ResolvedUnit
 resolveUnit mods = do
   checkDupModules
   conMap <- collectCons
-  let typeMap = collectTypes
-  let classMap = collectClasses
-  methodTable <- collectMethods classMap
+  methodTable <- collectMethods unitClassMap
+  -- See Note [B3 DeclSCC Resolver Perf]: unit-wide indexes built
+  -- once so per-declaration probes are O(log N).
   let instIndex = collectInstIndex
-  exportMaps <- collectExports typeMap classMap
+  exportMaps <- collectExports unitTypeMap unitClassMap
   scopes <- buildScopes exportMaps methodTable
-  _ <- checkRawInstClasses classMap
+  _ <- checkRawInstClasses unitClassMap
   vals <- resolveValues scopes conMap methodTable instIndex
-  insts <- resolveInstances scopes conMap classMap methodTable instIndex
+  insts <- resolveInstances scopes conMap unitClassMap methodTable instIndex
   let synth = synthInstVals insts
       allVals = Map.union vals synth
-  _ <- checkDangling allVals typeMap
+  _ <- checkDangling allVals unitTypeMap
   let dups = checkInstanceOverlap insts
-  case dups ++ checkUnknownClasses classMap insts of
+  case dups ++ checkUnknownClasses unitClassMap insts of
     [] -> Right ResolvedUnit
       { ruModules = map modName mods
       , ruValues = allVals
-      , ruTypes = typeMap
+      , ruTypes = unitTypeMap
       , ruCons = conMap
-      , ruClasses = classMap
+      , ruClasses = unitClassMap
       , ruInstances = insts
-      , ruOrphanInstances = filter (isOrphan typeMap classMap) insts
-      , ruMethods = methodTableQ classMap
+      , ruOrphanInstances = filter (isOrphan typeDefMods classDefMods) insts
+      , ruMethods = methodTableQ unitClassMap
       }
     errs -> Left errs
   where
@@ -239,15 +298,42 @@ resolveUnit mods = do
       ]
 
     -- Method occurrence names must be unit-unique.
+    -- See Note [B3 DeclSCC Resolver Perf]: duplicates counted with
+    -- one 'Map' pass instead of 'nub' plus per-name scans.
     collectMethods :: Map QName ResClass -> Either [ResError] MethodTable
     collectMethods cmap =
       let pairs = [ (m, ((rcMod rc, rcName rc), t))
                   | ((_, _), rc) <- Map.toList cmap, (m, t) <- rcMethods rc ]
-          dups = [ m | m <- nub (map fst pairs)
-                 , length (filter ((== m) . fst) pairs) > 1 ]
+          dups = dupsByCount (map fst pairs)
       in if null dups
         then Right (Map.fromList pairs)
         else Left [ResError "" ("duplicate method names across classes: " ++ show dups)]
+
+    -- Unit-wide indexes built once so per-declaration probes are
+    -- O(log N). See Note [B3 DeclSCC Resolver Perf].
+    unitTypeMap :: Map QName ResType
+    unitTypeMap = collectTypes
+    unitClassMap :: Map QName ResClass
+    unitClassMap = collectClasses
+    typeNamesByMod :: Map ModName (Set Name)
+    typeNamesByMod = Map.fromList
+      [ (modName m, Set.fromList (concatMap definedNames (modDecls m)))
+      | m <- mods ]
+      where
+        definedNames (DData tn _ _) = [tn]
+        definedNames (DNewtype tn _ _) = [tn]
+        definedNames (DTypeSyn tn _ _) = [tn]
+        definedNames (DClass cn _ _) = [cn]
+        definedNames _ = []
+    classDefMods :: Map Name (Set ModName)
+    classDefMods = Map.fromListWith Set.union
+      [(rcName rc, Set.singleton (rcMod rc)) | (_, rc) <- Map.toList unitClassMap]
+    typeDefMods :: Map Name (Set ModName)
+    typeDefMods = Map.fromListWith Set.union
+      [(rtName rt, Set.singleton (rtMod rt)) | (_, rt) <- Map.toList unitTypeMap]
+    methodsByClass :: Map Name [[(Name, Ty)]]
+    methodsByClass = Map.fromListWith (++)
+      [(c, [rcMethods rc]) | ((_, c), rc) <- Map.toList unitClassMap]
 
     -- Raw class\/head\/module index from declarations (no bodies needed).
     collectInstIndex :: InstanceIndex
@@ -308,7 +394,7 @@ resolveUnit mods = do
           , rvSig = Nothing
           , rvSigTypeRefs = []
           , rvBody = b
-          , rvRefs = sort (nub [ q | RVar q <- universe b ])
+          , rvRefs = Set.toAscList (Set.fromList [ q | RVar q <- universe b ])
           , rvSpliceTarget = case [ q | RSplice q <- universe b ] of
               [] -> Nothing
               (q : _) -> Just q
@@ -316,14 +402,19 @@ resolveUnit mods = do
       | i <- insts, (m, b) <- riMethods i
       ]
       where
-        universe b = b : case b of
-          RApp f a -> universe f ++ universe a
-          RInfix _ x y -> universe x ++ universe y
-          RLam _ x -> universe x
-          RLet bs x -> concatMap (universe . snd) bs ++ universe x
-          RCase s as -> universe s ++ concatMap (universe . snd) as
-          RIf c t f -> universe c ++ universe t ++ universe f
-          _ -> []
+        -- See Note [B3 DeclSCC Resolver Perf]: difference-list
+        -- traversal, same left-to-right order as the old '(++)'
+        -- version; 'Set.toAscList' is exactly 'sort' . 'nub'.
+        universe b = go b []
+          where
+            go x acc = x : case x of
+              RApp f a -> go f (go a acc)
+              RInfix _ x2 y -> go x2 (go y acc)
+              RLam _ x2 -> go x2 acc
+              RLet bs x2 -> foldr (\(_, rhs) rest -> go rhs rest) (go x2 acc) bs
+              RCase s as -> go s (foldr (\(_, rhs) rest -> go rhs rest) acc as)
+              RIf c t f2 -> go c (go t (go f2 acc))
+              _ -> acc
 
     synthName :: ResInst -> Name -> Name
     synthName i m = instMethodName (riClass i) (tyHeadCon (riHead i)) m
@@ -331,10 +422,11 @@ resolveUnit mods = do
     modByName :: Map ModName Module
     modByName = Map.fromList [(modName m, m) | m <- mods]
 
+    -- See Note [B3 DeclSCC Resolver Perf]: one counting pass,
+    -- first-occurrence order preserved for the error string.
     checkDupModules =
       let allNames = map modName mods
-          dups = nub [ n | n <- allNames
-                     , length (filter (== n) allNames) > 1 ]
+          dups = dupsByCount allNames
       in if null dups then Right ()
         else Left [ResError "" ("duplicate modules: " ++ show dups)]
 
@@ -390,21 +482,23 @@ resolveUnit mods = do
 
     -- Every module's own value names (signatures are attached to
     -- bindings, never exported alone).
+    -- See Note [B3 DeclSCC Resolver Perf]: 'ordNub' keeps 'nub'
+    -- order in O(N log N).
     ownValNames :: Module -> [Name]
-    ownValNames m = nub [ v | DVal v _ <- modDecls m ]
+    ownValNames m = ordNub [ v | DVal v _ <- modDecls m ]
 
     -- Every module's own method names.
     ownMethodNames :: Module -> [Name]
     ownMethodNames m =
-      nub [ method | DClass _ _ ms <- modDecls m, (method, _) <- ms ]
+      ordNub [ method | DClass _ _ ms <- modDecls m, (method, _) <- ms ]
 
     -- Every module's own top-level names, before export filtering.
     ownNames :: Module -> ([Name], [Name], [Name], [(Name, [Name])])
     ownNames m =
       let vals = ownValNames m
-          types = nub [ t | d <- modDecls m, t <- typeNamesOf d ]
-          classes = nub [ c | DClass c _ _ <- modDecls m ]
-          cons = nub [ (t, [ c | ConDecl c _ <- cs ]) | d <- modDecls m, (t, cs) <- typeConsOf d ]
+          types = ordNub [ t | d <- modDecls m, t <- typeNamesOf d ]
+          classes = ordNub [ c | DClass c _ _ <- modDecls m ]
+          cons = ordNub [ (t, [ c | ConDecl c _ <- cs ]) | d <- modDecls m, (t, cs) <- typeConsOf d ]
       in (vals, types, classes, [(t, cs) | (t, cs) <- cons])
       where
         typeNamesOf (DData t _ _) = [t]
@@ -416,9 +510,17 @@ resolveUnit mods = do
     -- Re-exports (@module Other@) union the already-computed exports of
     -- the re-exported module from the bottom-up 'exportCache'.
     moduleExportsWith :: Map ModName Exports -> Module -> Either [ResError] Exports
+    -- See Note [B3 DeclSCC Resolver Perf]: name tables are
+    -- 'Set's built once per module (not per-spec list scans) and
+    -- the constructor table is a 'Map'; the missing-constructor
+    -- filter keeps spec order, so errors are byte-identical.
     moduleExportsWith cache m =
       let (vals, types, classes, cons) = ownNames m
-          sigOnly = [v | DSig v _ <- modDecls m]
+          valSet = Set.fromList vals
+          typeSet = Set.fromList types
+          classSet = Set.fromList classes
+          sigSet = Set.fromList [v | DSig v _ <- modDecls m]
+          consMap = Map.fromList cons
       in case modExports m of
         Nothing -> Right Exports
           { exVals = Set.fromList [(modName m, v) | v <- vals]
@@ -426,23 +528,24 @@ resolveUnit mods = do
           , exClasses = Set.fromList [(modName m, c) | c <- classes]
           , exCons = Map.fromList [((modName m, t), Set.fromList cs) | (t, cs) <- cons]
           }
-        Just specs -> foldl (applySpec vals types classes cons sigOnly) (Right emptyExports) specs
+        Just specs -> foldl' (applySpec valSet typeSet classSet consMap sigSet) (Right emptyExports) specs
       where
         applySpec vals types classes cons sigs acc spec = do
           e <- acc
           let err s = Left [ResError (modName m) ("export list: " ++ s)]
           case spec of
             XVar v
-              | v `elem` vals -> Right e { exVals = Set.insert (modName m, v) (exVals e) }
-              | v `elem` types -> Right e { exTypes = Set.insert (modName m, v) (exTypes e) }
-              | v `elem` classes -> Right e { exClasses = Set.insert (modName m, v) (exClasses e) }
+              | v `Set.member` vals -> Right e { exVals = Set.insert (modName m, v) (exVals e) }
+              | v `Set.member` types -> Right e { exTypes = Set.insert (modName m, v) (exTypes e) }
+              | v `Set.member` classes -> Right e { exClasses = Set.insert (modName m, v) (exClasses e) }
               -- A signature without a binding still owns its export:
               -- 'groupDecls' refuses the dangling signature itself.
-              | v `elem` sigs -> Right e { exVals = Set.insert (modName m, v) (exVals e) }
+              | v `Set.member` sigs -> Right e { exVals = Set.insert (modName m, v) (exVals e) }
               | otherwise -> err ("`" ++ v ++ "` is not defined in " ++ modName m)
             XData t mcs
-              | t `elem` types ->
-                let allCs = fromMaybe [] (lookup t cons)
+              | t `Set.member` types ->
+                let allCs = fromMaybe [] (Map.lookup t cons)
+                    allSet = Set.fromList allCs
                     tq = (modName m, t)
                 in case mcs of
                   Nothing -> Right e
@@ -450,7 +553,7 @@ resolveUnit mods = do
                     , exCons = Map.insert tq (Set.fromList allCs) (exCons e)
                     }
                   Just cs ->
-                    case filter (`notElem` allCs) cs of
+                    case filter (`Set.notMember` allSet) cs of
                       [] -> Right e
                         { exTypes = Set.insert tq (exTypes e)
                         , exCons = Map.insertWith Set.union tq (Set.fromList cs) (exCons e)
@@ -458,7 +561,7 @@ resolveUnit mods = do
                       missing -> err ("constructor(s) " ++ show missing ++ " of `" ++ t
                         ++ "` are not defined in " ++ modName m)
               -- @Class(..)@ exports the class and all its methods.
-              | t `elem` classes ->
+              | t `Set.member` classes ->
                 Right e { exClasses = Set.insert (modName m, t) (exClasses e) }
               | otherwise -> err ("type `" ++ t ++ "` is not defined in " ++ modName m)
             XMod other ->
@@ -508,21 +611,30 @@ resolveUnit mods = do
     -- environments. Class methods ride along with their class, both
     -- locally and through imports.
     buildScopes :: Map ModName Exports -> MethodTable -> Either [ResError] (Map ModName Scope)
+    -- See Note [B3 DeclSCC Resolver Perf]: the per-class
+    -- method index is built once (sorted exactly like the old
+    -- 'Map.toList' scan) and each import's entry list is built
+    -- once, not once per import spec.
     buildScopes exports methods = do
       scopes <- mapM (buildScope exports) mods
       return (Map.fromList scopes)
       where
+        classMethodIndex :: Map QName [Name]
+        classMethodIndex =
+          Map.map (sortOn id)
+            (Map.fromListWith (++)
+              [(cq, [m2]) | (m2, (cq, _)) <- Map.toList methods])
         buildScope exps m = do
           let own = ownScope m
-          withImports <- foldl (applyImport exps m) (Right own) (modImports m)
+          withImports <- foldl' (applyImport exps m) (Right own) (modImports m)
           return (modName m, withImports)
         ownScope m =
           let (vals, _, _, _) = ownNames m
               meths = ownMethodNames m
               entries = [(v, EntVal (modName m, v)) | v <- vals]
                 ++ [(mt, EntVal (modName m, mt)) | mt <- meths]
-              s0 = foldl (\sc (v, e) -> addUnqual v e sc) emptyScope entries
-              s1 = foldl (\sc (v, e) -> addQual (modName m) v e sc) s0 entries
+              s0 = foldl' (\sc (v, e) -> addUnqual v e sc) emptyScope entries
+              s1 = foldl' (\sc (v, e) -> addQual (modName m) v e sc) s0 entries
           in s1
         applyImport exps m acc imp = do
           sc <- acc
@@ -536,31 +648,31 @@ resolveUnit mods = do
             Just e -> Right e
           _ <- Right target
           let qual = fromMaybe (impMod imp) (impAlias imp)
+              teEntries = allEntries te
           -- Qualified entries always land, under both the real name and
           -- the alias (Haskell allows both @M.x@ and @A.x@).
-          case selectedNames te imp of
+          case selectedNames teEntries te imp of
             Left es -> Left es
             Right names ->
               -- Hiding only removes unqualified names: qualified
               -- access always sees the full export list.
-              let qualNames = if impHiding imp then allEntries te else names
-                  scQ = foldl (addQEntry qual) sc qualNames
+              let qualNames = if impHiding imp then teEntries else names
+                  scQ = foldl' (addQEntry qual) sc qualNames
                   scQA = if qual /= impMod imp
-                    then foldl (addQEntry (impMod imp)) scQ qualNames
+                    then foldl' (addQEntry (impMod imp)) scQ qualNames
                     else scQ
               -- Unqualified entries land only for non-qualified imports,
               -- minus hiding.
               in if impQualified imp
                 then Right scQA
-                else Right (foldl addUEntry scQA names)
+                else Right (foldl' addUEntry scQA names)
           where
-            selectedNames teS impS =
-              let allE = allEntries teS
-              in case impSpecs impS of
+            selectedNames allE teM impS =
+              case impSpecs impS of
                 Nothing -> Right allE
                 Just ss
                   | impHiding impS -> Right (filter (not . matchesAny ss) allE)
-                  | otherwise -> concat <$> mapM (matchSpec teS) ss
+                  | otherwise -> concat <$> mapM (matchSpec allE teM) ss
             allEntries teA =
               [ (v, EntVal q) | q@(_, v) <- Set.toList (exVals teA) ] ++
               [ (c, EntCon c)
@@ -573,8 +685,10 @@ resolveUnit mods = do
               | qc@(_, c) <- Set.toList (exClasses teA)
               , let qm = fst qc
               , mth <- classMethodsOf qm c ]
+            -- See Note [B3 DeclSCC Resolver Perf]: indexed
+            -- once per unit (same ascending order as the old scan).
             classMethodsOf qm c =
-              [ m2 | (m2, (cq, _)) <- Map.toList methods, cq == (qm, c) ]
+              Map.findWithDefault [] (qm, c) classMethodIndex
             matchesAny ss (n, _) = any (specMatches n) ss
               where
                 specMatches nm (IVar v) = nm == v
@@ -582,15 +696,17 @@ resolveUnit mods = do
                 specMatches nm (IData t (Just cs)) = nm == t || nm `elem` cs
             -- Selecting a name the target does not export is a loud
             -- unexported-symbol error (no silent empty scope).
-            matchSpec teM spec =
-              let allE = allEntries teM
-                  unexp n = Left [ResError (modName m)
+            -- See Note [B3 DeclSCC Resolver Perf]: the entry
+            -- list is built once per import and shared; the 'IVar'
+            -- probe is a single filter pass.
+            matchSpec allE teM spec =
+              let unexp n = Left [ResError (modName m)
                     ("import of `" ++ impMod imp ++ "`: `" ++ n
                       ++ "` is not exported (unexported symbol)")]
               in case spec of
-                IVar v
-                  | v `elem` map fst allE -> Right (filter ((== v) . fst) allE)
-                  | otherwise -> unexp v
+                IVar v -> case filter ((== v) . fst) allE of
+                  [] -> unexp v
+                  found -> Right found
                 IData t mcs ->
                   let tyQs = [ q | q@(_, o) <- Set.toList (exTypes teM), o == t ]
                       clsQs = [ q | q@(_, o) <- Set.toList (exClasses teM), o == t ]
@@ -598,15 +714,17 @@ resolveUnit mods = do
                     ([tq], _) ->
                       let exportedCs = Set.toList
                             (fromMaybe Set.empty (Map.lookup tq (exCons teM)))
+                          exportedSet = Set.fromList exportedCs
                           wantCs = fromMaybe exportedCs mcs
-                      in case filter (`notElem` exportedCs) wantCs of
+                      in case filter (`Set.notMember` exportedSet) wantCs of
                         (c : _) -> unexp c
                         [] -> Right ((t, EntType tq)
                           : [(c, EntCon c) | c <- wantCs])
                     ([], [cq]) ->
                       let exportedMs = classMethodsOf (fst cq) t
+                          exportedMSet = Set.fromList exportedMs
                           wantMs = fromMaybe exportedMs mcs
-                      in case filter (`notElem` exportedMs) wantMs of
+                      in case filter (`Set.notMember` exportedMSet) wantMs of
                         (c : _) -> unexp c
                         [] -> Right ((t, EntClass cq)
                           : [(c, EntVal (fst cq, c)) | c <- wantMs])
@@ -631,18 +749,22 @@ resolveUnit mods = do
         -- separated by signatures) and attach the optional signature.
         -- Signatures without a binding fail loudly; value names
         -- colliding with the module's own method names fail loudly.
+        -- See Note [B3 DeclSCC Resolver Perf]: duplicate and
+        -- dangling signatures are counted through one 'Map' pass;
+        -- clause groups merge through one strict indexed pass
+        -- (same first-occurrence order, same clause lists).
         groupDecls :: Module -> Either [ResError] [(Name, Maybe Ty, [([Pat], Expr)])]
         groupDecls mo =
           let sigs = [(v, t) | DSig v t <- modDecls mo]
               vals = [(v, cs) | DVal v cs <- modDecls mo] ++
                      [("$splice$" ++ s, [([], ESplice s)]) | DSplice s <- modDecls mo]
-              valNames = map fst vals
-              meths = ownMethodNames mo
-              dupSigs = [ v | v <- nub (map fst sigs)
-                        , length (filter ((== v) . fst) sigs) > 1 ]
-              danglingSigs = [ v | (v, _) <- sigs, v `notElem` valNames ]
-              collisions = [ v | v <- valNames
-                           , v `elem` meths && take 8 v /= "$splice$" ]
+              valSet = Set.fromList (map fst vals)
+              methSet = Set.fromList (ownMethodNames mo)
+              sigMap = Map.fromList sigs
+              dupSigs = dupsByCount (map fst sigs)
+              danglingSigs = [ v | (v, _) <- sigs, v `Set.notMember` valSet ]
+              collisions = [ v | v <- map fst vals
+                           , v `Set.member` methSet && take 8 v /= "$splice$" ]
           in if not (null dupSigs)
             then Left [ResError (modName mo) ("duplicate signatures for " ++ show dupSigs)]
             else if not (null danglingSigs)
@@ -651,26 +773,23 @@ resolveUnit mods = do
               else if not (null collisions)
                 then Left [ResError (modName mo)
                   ("value bindings collide with methods: " ++ show collisions)]
-                else mapM (attachSig sigs) (mergeVals vals)
+                else mapM (attachSig sigMap) (mergeVals vals)
           where
-            mergeVals [] = []
-            mergeVals ((v, cs) : rest) =
-              let (same, others) = partitionSame v rest
-              in (v, cs ++ concatMap snd same) : mergeVals others
-            partitionSame _ [] = ([], [])
-            partitionSame v ((v2, cs) : rest)
-              | v == v2 =
-                let (same, others) = partitionSame v rest
-                in ((v2, cs) : same, others)
-              | otherwise =
-                let (same, others) = partitionSame v rest
-                in (same, (v2, cs) : others)
+            mergeVals pairs =
+              [ (v, concat chunks)
+              | (_, (v, chunks)) <- sortOn fst
+                  [(i, (v, reverse revs)) | (v, (i, revs)) <- Map.toList idxMap] ]
+              where
+                idxMap = snd (foldl' step (0 :: Int, Map.empty) pairs)
+                step (next, acc) (v, cs) = case Map.lookup v acc of
+                  Nothing -> (next + 1, Map.insert v (next, [cs]) acc)
+                  Just (i, revs) -> (next, Map.insert v (i, cs : revs) acc)
             attachSig sigs (v, cs) = do
               let arity = map (length . fst) cs
-              if length (nub arity) > 1
+              if Set.size (Set.fromList arity) > 1
                 then Left [ResError (modName mo)
                   ("clauses of `" ++ v ++ "` disagree on arity: " ++ show arity)]
-                else Right (v, lookup v sigs, cs)
+                else Right (v, Map.lookup v sigs, cs)
         resolveOne sc cons mo (v, msig, cs) = do
           _ <- checkValName mo v
           let sigRefs = maybe [] (resolveTyRefs mo) msig
@@ -679,7 +798,7 @@ resolveUnit mods = do
             Left err -> Left [ResError (modName mo) ("`" ++ v ++ "`: " ++ err)]
             Right loweredBody -> Right loweredBody
           body <- resolveExprBody sc cons mo methodTable instIndex lowered
-          let refs = sort (nub [ q | RVar q <- universe body ])
+          let refs = Set.toAscList (Set.fromList [ q | RVar q <- universe body ])
               splice = case [ q | RSplice q <- universe body ] of
                 [] -> Nothing
                 (q : _) -> Just q
@@ -689,27 +808,39 @@ resolveUnit mods = do
             Right refsT -> Right (v, ResVal (modName mo) v msig
               (filter ((/= "*prim*") . fst) refsT) body refs splice)
           where
-            universe b = b : case b of
-              RApp f a -> universe f ++ universe a
-              RInfix _ x y -> universe x ++ universe y
-              RLam _ x -> universe x
-              RLet bs x -> concatMap (universe . snd) bs ++ universe x
-              RCase s as -> universe s ++ concatMap (\(p, x) -> universePat p ++ universe x) as
-              RIf c t f -> universe c ++ universe t ++ universe f
-              _ -> []
-            universePat _ = []
+            -- See Note [B3 DeclSCC Resolver Perf]: difference-list
+            -- traversal, same left-to-right order as the old '(++)'
+            -- version; 'Set.toAscList' is exactly 'sort' . 'nub'.
+            -- (Patterns bind only names, contributing no references,
+            -- so the old 'universePat' concatenation is the identity.)
+            universe b = go b []
+              where
+                go x acc = x : case x of
+                  RApp f a -> go f (go a acc)
+                  RInfix _ x2 y -> go x2 (go y acc)
+                  RLam _ x2 -> go x2 acc
+                  RLet bs x2 -> foldr (\(_, rhs) rest -> go rhs rest) (go x2 acc) bs
+                  RCase s as -> go s (foldr (\(_, rhs) rest -> go rhs rest) acc as)
+                  RIf c t f2 -> go c (go t (go f2 acc))
+                  _ -> acc
         -- Type references inside signatures: primitives need no
         -- import; anything else must be the own module or an imported
         -- type\/class.
+        -- See Note [B3 DeclSCC Resolver Perf]: difference-list
+        -- collection, same left-to-right order as the old '(++)'
+        -- version; the per-module defined-name 'Set' replaces the
+        -- per-occurrence declaration scan.
         resolveTyRefs mo t = map (resolveTyCon mo) (tyConNames t)
           where
-            tyConNames ty = case ty of
-              TVar _ -> []
-              TCon n -> [n]
-              TApp a b -> tyConNames a ++ tyConNames b
-              TFun a b -> tyConNames a ++ tyConNames b
-              TList a -> tyConNames a
-              TForall _ b -> tyConNames b
+            tyConNames ty = go ty []
+              where
+                go s acc = case s of
+                  TVar _ -> acc
+                  TCon n -> n : acc
+                  TApp a b -> go a (go b acc)
+                  TFun a b -> go a (go b acc)
+                  TList a -> go a acc
+                  TForall _ b -> go b acc
             resolveTyCon mo2 n =
               let (mq, occ) = splitQualLocal n
               in case mq of
@@ -726,12 +857,7 @@ resolveUnit mods = do
                   | otherwise -> Left (ResError (modName mo2)
                       ("unknown type `" ++ n ++ "` in signature; import it first"))
             typeDefinedHere mo2 occ =
-              any (definesType occ) (modDecls mo2)
-            definesType occ (DData tn _ _) = tn == occ
-            definesType occ (DNewtype tn _ _) = tn == occ
-            definesType occ (DTypeSyn tn _ _) = tn == occ
-            definesType occ (DClass cn _ _) = cn == occ
-            definesType _ _ = False
+              occ `Set.member` Map.findWithDefault Set.empty (modName mo2) typeNamesByMod
 
     -- Resolve instance methods (clauses are lowered, then resolved
     -- like ordinary bodies). Bodies reuse the top-level 'checkValName',
@@ -746,13 +872,15 @@ resolveUnit mods = do
           where
             sc = fromMaybe emptyScope (Map.lookup (modName m) scs)
             instDecls = [(c, h, ms) | DInst c h ms <- modDecls m]
+        -- See Note [B3 DeclSCC Resolver Perf]: same-named
+        -- classes share one precomputed bucket; agreement is an
+        -- all-equal check, exactly the old 'nub' pattern match.
         resolveOneInst sc cons cmap mo (cls, headTy, methods) = do
           let methodTys = case Map.lookup (modName mo, cls) cmap of
                 Just rc -> rcMethods rc
-                Nothing -> case nub [ ms | ((_qm, c), rc) <- Map.toList cmap
-                                         , c == cls, let ms = rcMethods rc ] of
-                  [ms] -> ms
-                  _ -> []
+                Nothing -> case Map.findWithDefault [] cls methodsByClass of
+                  [] -> []
+                  (ms : rest) -> if all (== ms) rest then ms else []
           rms <- mapM (resolveMethod sc cons mo cls methodTys) methods
           return ResInst
             { riMod = modName mo
@@ -775,19 +903,29 @@ resolveUnit mods = do
     -- Two instances with the same class and head constructor overlap:
     -- coherence must never depend on worker scheduling, so the seal
     -- refuses them deterministically (sorted, before any checking).
+    -- See Note [B3 DeclSCC Resolver Perf]: instances group by
+    -- (class, head constructor) through one 'Map' pass; each group
+    -- emits its index pairs in ascending order and the union is
+    -- sorted, reproducing the old pairwise enumeration order
+    -- exactly while each group stays local.
     checkInstanceOverlap :: [ResInst] -> [ResError]
     checkInstanceOverlap insts =
       [ ResError (riMod b)
         ("overlapping instances for `" ++ riClass a ++ " " ++ headCon (riHead a)
           ++ "`: " ++ riMod a ++ " and " ++ riMod b)
-      | (a, b) <- pairs insts
-      , riClass a == riClass b
-      , headCon (riHead a) == headCon (riHead b)
-      ]
+      | (_, (a, b)) <- sortOn fst allPairs ]
       where
-        pairs [] = []
-        pairs (x : xs) = [(x, y) | y <- xs] ++ pairs xs
         headCon = tyHeadCon
+        keyed = zip [0 :: Int ..] insts
+        groups = Map.fromListWith (++)
+          [((riClass i, headCon (riHead i)), [(n, i)]) | (n, i) <- keyed]
+        allPairs =
+          [ ((m, n), (a, b))
+          | members <- Map.elems groups
+          , let ordered = sortOn fst members
+          , (m, a) <- ordered
+          , (n, b) <- ordered
+          , m < n ]
 
     tyHeadCon :: Ty -> String
     tyHeadCon (TCon n) = snd (splitQualLocal n)
@@ -797,24 +935,30 @@ resolveUnit mods = do
 
     -- Instances whose class is unknown fail loudly (a misspelled class
     -- must never become an empty dictionary).
+    -- See Note [B3 DeclSCC Resolver Perf]: the known-class 'Set' is
+    -- built once, not scanned per instance.
     checkUnknownClasses :: Map QName ResClass -> [ResInst] -> [ResError]
     checkUnknownClasses cmap insts =
-      [ ResError (riMod i) ("unknown class `" ++ riClass i
-          ++ "` in instance declaration")
-      | i <- insts
-      , not (any ((== riClass i) . rcName . snd) (Map.toList cmap))
-      ]
+      let known = Set.fromList [rcName rc | (_, rc) <- Map.toList cmap]
+      in [ ResError (riMod i) ("unknown class `" ++ riClass i
+            ++ "` in instance declaration")
+         | i <- insts
+         , riClass i `Set.notMember` known
+         ]
 
     -- An orphan instance defines neither the class nor the head type's
     -- constructor in its own module. Recorded (not fatal): the seal
     -- still refuses overlap deterministically.
-    isOrphan :: Map QName ResType -> Map QName ResClass -> ResInst -> Bool
-    isOrphan types classes inst =
-      let classHere = any ((== riMod inst) . rcMod . snd)
-            (filter ((== riClass inst) . rcName . snd) (Map.toList classes))
+    -- See Note [B3 DeclSCC Resolver Perf]: defining-module 'Set's
+    -- are indexed once per unit ('classDefMods', 'typeDefMods'),
+    -- not filtered per instance.
+    isOrphan :: Map Name (Set ModName) -> Map Name (Set ModName) -> ResInst -> Bool
+    isOrphan typeDefs classDefs inst =
+      let classHere = riMod inst `Set.member`
+            Map.findWithDefault Set.empty (riClass inst) classDefs
           hc = tyHeadCon (riHead inst)
-          typeHere = any ((== riMod inst) . rtMod . snd)
-            (filter ((== hc) . rtName . snd) (Map.toList types))
+          typeHere = riMod inst `Set.member`
+            Map.findWithDefault Set.empty hc typeDefs
       in not classHere && not typeHere
 
 -- | Synthetic value name for one instance method implementation.
@@ -851,7 +995,11 @@ checkValName mo v = case v of
 -- ('selectMethod'); zero or several instances fail loudly.
 resolveExprBody :: Scope -> Map Name QName -> Module -> MethodTable -> InstanceIndex
                 -> Expr -> Either [ResError] RExpr
-resolveExprBody sc cons mo methodTable instIndex = go []
+-- See Note [B3 DeclSCC Resolver Perf]: binders are a 'Set'
+-- (membership is all the resolver ever tests), so shadowing probes
+-- and binder extensions are O(log N), never O(bound) scans and
+-- '(++)' copies.
+resolveExprBody sc cons mo methodTable instIndex = go Set.empty
   where
     selectMethod :: Name -> Either [ResError] RExpr
     selectMethod mth = case Map.lookup mth methodTable of
@@ -876,11 +1024,11 @@ resolveExprBody sc cons mo methodTable instIndex = go []
       ELit l -> Right (RLit l)
       EApp f a -> RApp <$> go bound f <*> go bound a
       EInfix o x y -> RInfix o <$> go bound x <*> go bound y
-      ELam vs b -> RLam vs <$> go (vs ++ bound) b
+      ELam vs b -> RLam vs <$> go (Set.union (Set.fromList vs) bound) b
       ELet bs b ->
-        let names = map fst bs
-        in RLet <$> mapM (\(v, x) -> (,) v <$> go (names ++ bound) x) bs
-             <*> go (names ++ bound) b
+        let boundNow = Set.union (Set.fromList (map fst bs)) bound
+        in RLet <$> mapM (\(v, x) -> (,) v <$> go boundNow x) bs
+             <*> go boundNow b
       ECase s alts -> RCase <$> go bound s <*> mapM (goAlt bound) alts
       EIf c t f -> RIf <$> go bound c <*> go bound t <*> go bound f
       ESplice n -> case resolveSpliceTarget n of
@@ -889,7 +1037,7 @@ resolveExprBody sc cons mo methodTable instIndex = go []
           ("splice target `" ++ n ++ "` is not a visible value")]
     goAlt bound (p, b) = do
       (rp, binders) <- resolvePat mo cons p
-      rb <- go (binders ++ bound) b
+      rb <- go (Set.union (Set.fromList binders) bound) b
       return (rp, rb)
     resolveSpliceTarget n =
       case Map.lookup n (scUnqual sc) of
@@ -897,7 +1045,7 @@ resolveExprBody sc cons mo methodTable instIndex = go []
         _ -> Nothing
     resolveVar bound mq n = case mq of
       Just q
-        | n `elem` bound -> Left [ResError (modName mo)
+        | n `Set.member` bound -> Left [ResError (modName mo)
             ("qualified name `" ++ q ++ "." ++ n ++ "` is shadowed by a local")]
         | otherwise -> case Map.lookup (q, n) (scQual sc) of
             Just [EntVal tq]
@@ -922,7 +1070,7 @@ resolveExprBody sc cons mo methodTable instIndex = go []
               Nothing -> Left [ResError (modName mo)
                 ("unknown qualified name `" ++ q ++ "." ++ n ++ "`")]
       Nothing
-        | n `elem` bound -> Right (RLocal n)
+        | n `Set.member` bound -> Right (RLocal n)
         | otherwise -> case Map.lookup n cons of
             Just _ -> Right (RCon n)
             Nothing -> case Map.lookup n (scUnqual sc) of

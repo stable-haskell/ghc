@@ -634,12 +634,21 @@ lowerLit lit = case lit of
 
 -- | Head of an application spine: a constructor with its collected
 -- arguments, if constructor-headed.
+-- See Note [B3 Spine Lowering Perf].
+--
+-- Note [B3 Spine Lowering Perf]
+-- Collecting a constructor spine of depth D used to append one
+-- argument per level (@as ++ [x]@, O(D^2) total per binding; every
+-- saturated constructor allocation paid it in 'lowerOneBind'). The
+-- collector below walks to the head once, consing arguments onto a
+-- difference list: O(D) total, same head and same argument order,
+-- and 'Nothing' for exactly the same non-constructor heads.
 rconHead :: RExpr -> Maybe (Name, [RExpr])
-rconHead (RCon c) = Just (c, [])
-rconHead (RApp f x) = case rconHead f of
-  Just (c, as) -> Just (c, as ++ [x])
-  Nothing -> Nothing
-rconHead _ = Nothing
+rconHead e = go e []
+  where
+    go (RCon c) acc = Just (c, acc)
+    go (RApp f x) acc = go f (x : acc)
+    go _ _ = Nothing
 
 -- | Parent tycon occurrence of a constructor, or a loud refusal.
 conParentOf :: LowerEnv -> String -> Name -> Either LowerError String

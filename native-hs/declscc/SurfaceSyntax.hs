@@ -44,6 +44,8 @@ module SurfaceSyntax
   , lowerClauses
   ) where
 
+import qualified Data.Set as Set
+
 -- | Module names such as @ cross-file @"Even"@.
 type ModName = String
 
@@ -157,14 +159,38 @@ data BootDecl
 
 -- | Free type variables of a surface type (bound 'TForall' variables
 -- excluded).
+--
+-- See Note [B3 Surface Traversal Perf].
 tyFreeVars :: Ty -> [Name]
-tyFreeVars t = case t of
-  TVar v -> [v]
-  TCon _ -> []
-  TApp a b -> tyFreeVars a ++ tyFreeVars b
-  TFun a b -> tyFreeVars a ++ tyFreeVars b
-  TList a -> tyFreeVars a
-  TForall vs b -> filter (`notElem` vs) (tyFreeVars b)
+tyFreeVars t = go t []
+  where
+    go ty acc = case ty of
+      TVar v -> v : acc
+      TCon _ -> acc
+      TApp a b -> go a (go b acc)
+      TFun a b -> go a (go b acc)
+      TList a -> go a acc
+      TForall vs b -> without vs (go b []) ++ acc
+    without vs = filter (`Set.notMember` Set.fromList vs)
+
+-- Note [B3 Surface Traversal Perf]
+-- Free-variable collection ('tyFreeVars', 'exprFreeVars') and the
+-- fresh-binder search in 'lowerClauses' used to concatenate child
+-- lists with '(++)' at every node, so a left-nested application or
+-- operator spine of depth N copied O(N) names per level (O(N^2)
+-- total), and every binder filter scanned its binder list linearly
+-- per candidate name. The traversals below are single-pass
+-- difference lists: each node conses its own names and composes the
+-- child continuations, so a spine costs O(1) per level and the whole
+-- traversal is O(N log B) for B binders in scope (binder filters
+-- test a strict 'Set', never a linear scan). Binder filtering still
+-- materializes the subtree list at each binder (exactly the names
+-- the old code filtered), so outputs are byte-identical: same
+-- occurrence order, same first-fresh-binder choice. Constant-size
+-- membership tests (punctuation, keyword, and constructor spellings
+-- in the parser) stay list-based: their lists are bounded by the
+-- grammar, not the input. See Note [B3 Surface Traversal Perf] at
+-- 'exprFreeVars' and 'lowerClauses'.
 
 -- | Lower multi-clause bindings (and single clauses with patterns)
 -- into nested lambdas, lets, and cases. Clauses must be non-empty and
@@ -190,10 +216,12 @@ lowerClauses [] = Left "lowerClauses: no clauses"
 lowerClauses clauses@((firstPats, _) : _) =
   ELam args <$> chain clauses
   where
+    -- See Note [B3 Surface Traversal Perf]: the used-name set is
+    -- built once, so each fresh-binder candidate costs O(log U).
     arity = length firstPats
-    used = concatMap clauseNames clauses
+    used = Set.fromList (concatMap clauseNames clauses)
     args = take arity [ "matchArg" ++ show i | i <- [1 :: Int ..]
-                      , ("matchArg" ++ show i) `notElem` used ]
+                      , ("matchArg" ++ show i) `Set.notMember` used ]
     clauseNames (pats, body) =
       concatMap patVars pats ++ [ n | (_, n) <- exprFreeVars body ]
     patVars p = case p of
@@ -220,23 +248,29 @@ lowerClauses clauses@((firstPats, _) : _) =
           _ -> ECase (EVar Nothing a) [(p, go r), (PWild, rest)]
 
 -- | Free (unqualified or qualified) term variables of an expression.
+--
+-- See Note [B3 Surface Traversal Perf].
 exprFreeVars :: Expr -> [(Maybe ModName, Name)]
-exprFreeVars e = case e of
-  EVar q n -> [(q, n)]
-  ELit _ -> []
-  EApp f a -> exprFreeVars f ++ exprFreeVars a
-  EInfix _ x y -> exprFreeVars x ++ exprFreeVars y
-  ELam vs b -> filter ((`notElem` vs) . snd') (exprFreeVars b)
-  ELet bs b ->
-    let bound = map fst bs
-        inBody = filter ((`notElem` bound) . snd') (exprFreeVars b)
-    in concatMap (filter ((`notElem` bound) . snd') . exprFreeVars . snd) bs ++ inBody
-  ECase s alts -> exprFreeVars s ++ concatMap altFvs alts
-  EIf c t f -> exprFreeVars c ++ exprFreeVars t ++ exprFreeVars f
-  ESplice n -> [(Nothing, n)]
+exprFreeVars e = go e []
   where
+    go ex acc = case ex of
+      EVar q n -> (q, n) : acc
+      ELit _ -> acc
+      EApp f a -> go f (go a acc)
+      EInfix _ x y -> go x (go y acc)
+      ELam vs b -> without vs (go b []) ++ acc
+      ELet bs b ->
+        let bound = Set.fromList (map fst bs)
+            inBody = withoutSet bound (go b []) ++ acc
+            rhs (_, rhsBody) rest = withoutSet bound (go rhsBody []) ++ rest
+        in foldr rhs inBody bs
+      ECase s alts -> go s (foldr alt [] alts ++ acc)
+      EIf c t f -> go c (go t (go f acc))
+      ESplice n -> (Nothing, n) : acc
+    alt (p, b) rest = without (patVars p) (go b []) ++ rest
+    without vs = filter ((`Set.notMember` Set.fromList vs) . snd')
+    withoutSet bound = filter ((`Set.notMember` bound) . snd')
     snd' (_, n) = n
-    altFvs (p, b) = filter ((`notElem` patVars p) . snd') (exprFreeVars b)
     patVars p = case p of
       PVar v -> [v]
       PWild -> []

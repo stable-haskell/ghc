@@ -612,6 +612,14 @@ renderClosureReceipt receipt =
 -- | Parse one canonical build receipt, failing closed on truncation,
 -- bad tags, corrupt digests, negative wave counts, and trailing
 -- fields. See Note [Package Closure Fingerprint].
+-- See Note [B3 Closure Receipt Perf].
+--
+-- Note [B3 Closure Receipt Perf]
+-- The artifact-array parser snoced every element with
+-- @acc ++ [next]@, copying the whole prefix per artifact (O(N^2)
+-- on large receipts). The parser now accumulates cons-reversed and
+-- reverses once at the closing bracket: same artifact order, same
+-- refusal strings, O(N) total.
 parseClosureReceipt :: String -> Either String ClosureBuildReceipt
 parseClosureReceipt input = do
   r1 <- expectLit "{\"digest\":" input
@@ -659,9 +667,12 @@ parseClosureReceipt input = do
           (first, r1) <- parseQuoted rest
           goList r1 [first]
       _other -> Left "pkg closure: truncated closure receipt: expected array"
+    -- See Note [B3 Closure Receipt Perf]: cons-reversed
+    -- accumulation, single reverse at the closing bracket (same
+    -- artifact order, same refusal strings).
     goList text acc = case text of
       (',' : rest) -> do
         (next, r1) <- parseQuoted rest
-        goList r1 (acc ++ [next])
-      (']' : rest) -> Right (acc, rest)
+        goList r1 (next : acc)
+      (']' : rest) -> Right (reverse acc, rest)
       _other -> Left "pkg closure: truncated closure receipt: expected array end"
