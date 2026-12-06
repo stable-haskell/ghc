@@ -244,12 +244,12 @@ hsConPatArgs (InfixCon p1 p2) = [p1,p2]
 
 takeHsConPatTyArgs :: forall p. (UnXRec p) => [LPat p] -> [HsTyPat (NoGhcTc p)]
 #if defined(__MHS__)
--- MicroHs does not propagate the scrutinee element type into a cons
--- pattern over a type synonym, so ascribe the view result and the
--- recursive-call argument (same meaning).
+-- MicroHs cannot decompose the 'XRec p' application to unify the
+-- recursive call, so ascribe the view result and pin the recursive
+-- call with '@p' (same meaning).
 takeHsConPatTyArgs (p : ps)
   | InvisPat _ tp <- (unXRec @p p :: Pat p)
-  = tp : takeHsConPatTyArgs (ps :: [LPat p])
+  = tp : (takeHsConPatTyArgs @p ps)
 #else
 takeHsConPatTyArgs (p : ps)
   | InvisPat _ tp <- unXRec @p p
