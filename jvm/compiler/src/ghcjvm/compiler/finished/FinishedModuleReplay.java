@@ -1361,11 +1361,17 @@ public final class FinishedModuleReplay {
       checkMVarEnterWindows(ctx, method.maxLocals(), method.code(),
           scopedMVarCastPositions(matchedScope, method.code()));
     } else {
-      // Validated single-reference field reads skip the generic enter window
-      // exactly like scope-declared incoming projections do; everything else
-      // keeps the exact generic refusal.
+      // See Note [MVar enter attempts keep their exact window]: validated
+      // single-reference field reads skip the generic enter window exactly
+      // like scope-declared incoming projections do, but a read carrying
+      // the enter stage prefix is an enter attempt, never a standalone
+      // projection, so only non-attempt reads are exempt and everything
+      // else keeps the exact generic refusal.
+      Set<Integer> reads = r1ReadCastPositions(method.maxLocals(), method.code());
+      Set<Integer> exempt = new java.util.HashSet<>(reads);
+      exempt.removeIf(pos -> hasMVarEnterStagePrefix(method.code(), pos));
       checkMVarEnterWindows(ctx, method.maxLocals(), method.code(),
-          r1ReadCastPositions(method.maxLocals(), method.code()));
+          Set.copyOf(exempt));
     }
     checkMVarAllocWindows(ctx, method.maxLocals(), method.code());
     checkMVarTransferWindows(ctx, method.maxLocals(), method.code());
@@ -1907,6 +1913,45 @@ public final class FinishedModuleReplay {
       }
     }
     return Set.copyOf(out);
+  }
+
+  /**
+   * Note [MVar enter attempts keep their exact window]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A validated single-reference {@code Con$R1} read (see
+   * {@code checkR1ReadWindows}) is only a standalone source-driven
+   * resume projection when it carries no enter staging: the MVar enter
+   * window opens with a five-op staged payload publish
+   * ({@code aload Fiber}, {@code getfield Fiber.r}, {@code ldc},
+   * {@code aload}, {@code aastore}) immediately before the bounded
+   * reload the loose read window already validated. Any cast with that
+   * skeleton in the nine ops before it is an enter attempt, even when
+   * its slots, indices, or terminal status are mutated, so the generic
+   * enter gate must validate it exactly instead of exempting it: the
+   * loose read window only pins the middle seven ops (reload, cast,
+   * unwrap), leaving the stage equality, the publish root, and the
+   * {@code RETURN} status unchecked. Matching stays at the opcode and
+   * owner skeleton so register and index mutations still count as
+   * attempts and refuse in the exact gate; only values the exact gate
+   * itself pins are left to it. A bare projection with no stage prefix
+   * keeps its exemption and still passes.
+   */
+  private static boolean hasMVarEnterStagePrefix(List<Op> code, int castAt) {
+    if (castAt < 9) {
+      return false;
+    }
+    FieldOp fiberR = new FieldOp("getfield",
+        "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;");
+    return code.get(castAt - 9).equals(new LoadOp("aload", 1))
+        && code.get(castAt - 8).equals(fiberR)
+        && code.get(castAt - 7) instanceof LdcIntOp
+        && code.get(castAt - 6) instanceof LoadOp stage
+        && stage.op().equals("aload")
+        && code.get(castAt - 5).equals(new ArrayOp("aastore"))
+        && code.get(castAt - 4).equals(new LoadOp("aload", 1))
+        && code.get(castAt - 3).equals(fiberR)
+        && code.get(castAt - 2) instanceof LdcIntOp
+        && code.get(castAt - 1).equals(new ArrayOp("aaload"));
   }
 
   /**
