@@ -35,11 +35,15 @@ committed to Git.
 
 ## Operator Policy (Active)
 
-1. **Testsuite Pixel Rollout Ladder:**
-   - **Wave 1 (Now):** Drive `stock` (`ghc-9.14.1`), `stock-stable-ghc`, and `temurin-jar` (`normal` + `opt`) to **100%** green.
-   - **Wave 2 (Now — parallel on `darwin-5`):** Saturate all 3 remote Macs (`darwin-3`/`4`/`5`, never leave `darwin-5` idle waiting for short soaks) by running native `ghc-ng-ncg` (`-fasm`), `ghc-ng-llvm` from latest `HEAD`, and fresh `graal-jar` (`normal`/`opt`) pixel runs on `darwin-5` in parallel with Wave 1 + perf waves.
-   - **Wave 3 (Once `graal-jar` is green):** Drive `clr` (`.NET 10`) and `wasmgc` (`Wasmtime`) to green (followed by self-hosted `temurin-ncg` / `temurin-llvm`).
-2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
+1. **Correctness-First Strategic Pivot (Active — User Decision 2026-12-06):**
+   - **Pause speculative `perf-*-b3` micro-optimization waves** (C2 inline outlining, script `O(N)` refactors, descriptor hoisting) until the `testsuite-pixel` correctness shield is **100% green**. Keep only lightweight periodic perf baseline snapshots to guard against regressions.
+   - **Dedicate ~80–90% of `muse-spark-1.3` lanes and all 3 remote Macs (`darwin-3`/`4`/`5`) to `testsuite-pixel`:**
+     - First, verify & enable the `ghcd` + `boot-archive` speedup (`50507b6e4`) on live `temurin-jar`/`graal-jar` pixel runs so full runs finish in ~30–45m instead of 4–6h.
+     - **Wave 1 (Now):** Finish `stock` (`9.14.1`, `99.98%` normal) & `stock-stable-ghc` (`99.72%` normal), and systematically drain **`temurin-jar` (`normal` + `opt`) failure clusters from `74%` → `100%` green**.
+     - **Wave 2 (In parallel on `darwin-3`/`4`/`5`):** Bring up native **`ghc-ng-ncg` (`-fasm`)**, **`ghc-ng-llvm`**, and fresh **`graal-jar` (`normal` + `opt`)** to **100% green**.
+     - **Wave 3 (Next):** Drive **`clr` (`.NET 10`)** and **`wasmgc` (`Wasmtime`)** to green (followed by self-hosted `temurin-ncg` / `temurin-llvm`).
+   - Once the pixel correctness shield is green, resume aggressive `perf-parity-100pct` waves with 100% regression confidence (using both Suite-37/NoFib and JUnit pixel timing correlation).
+2. **Same-Commit Full-Target Perf Waves:** When running perf baseline snapshots (or once perf waves resume), pin **one exact `master` commit SHA** across all targets (`temurin`, `graalvm`, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`.
 3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
 4. **Minimal-Flag Test Entrypoints (`INV-QUAL-008`):** Dispatch remote pixel, NoFib, and perf-wave jobs via thin, `shellcheck`-clean, fail-fast wrappers (`scripts/pixel.sh <variant>@<gitrev> <way>`, `scripts/nofib.sh <variant>@<gitrev> <speed>`, `scripts/perf-wave.sh <target>@<gitrev> [warm|cold|all]`) with built-in freshness guards and early fail-closed preflight — never hand-rolled 15-flag shell one-liners.
 
