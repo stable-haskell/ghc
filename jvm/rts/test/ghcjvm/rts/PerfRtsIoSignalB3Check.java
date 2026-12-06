@@ -390,7 +390,9 @@ public final class PerfRtsIoSignalB3Check {
     present("sig-os-flag", sig, "refuseOsFlag", String.class, String.class);
     present("fd-checked", fd, "refuseCheckedFd", long.class, String.class);
     present("fd-lifted-probe", fd, "probeLifted",
-        Class.forName("ghcjvm.rts.Addr"), String.class, long.class, long.class);
+        Class.forName("ghcjvm.rts.Addr"),
+        Class.forName("ghcjvm.rts.PosixFdOps$LiftedLabel"),
+        Class.forName("ghcjvm.rts.NativeSegment"), long.class, long.class);
     present("fd-whence", fd, "refuseWhence", long.class);
     // The 4-arg slice write exists only with the slice (the old 3-arg
     // entry delegates to it).

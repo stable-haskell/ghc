@@ -589,9 +589,16 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
         claim/publish/enter sites inline at their hot callers."""
         if not self._is_temurin():
             self.skipTest("PrintInlining proof needs Temurin C2")
+        # -XX:-BackgroundCompilation forces synchronous JIT compilation on
+        # the invoking thread: the R1.refAt inline tree for timingLeg is
+        # logged deterministically instead of racing main-thread exit
+        # (a background C2 task may not finish before the check ends,
+        # leaving no inline line at all). The inline + size assertions
+        # below are unchanged: Thunk$R1::refAt inlines at 21 bytes.
         cmd = ([_java_bin(), "-Xmx1g", "-Xverify:all"]
                + ["--enable-native-access=ALL-UNNAMED"]
-               + ["-XX:+UnlockDiagnosticVMOptions", "-XX:+PrintInlining"]
+               + ["-XX:+UnlockDiagnosticVMOptions", "-XX:+PrintInlining",
+                  "-XX:-BackgroundCompilation"]
                + ["-cp", RTS + ":" + RTS_TEST, NEW_CHECK_CLASS])
         r = _run(cmd, timeout=600)
         self.assertEqual(
