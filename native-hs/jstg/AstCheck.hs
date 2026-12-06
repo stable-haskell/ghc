@@ -264,8 +264,8 @@ boundaryVectors :: [(String, Bool)]
 boundaryVectors =
   [ ("depth2048-decoder-boundary", isRight (readAstDoc (set "profile" (nest 2047) base)))
   , ("depth2049-decoder-refusal", isLeft (readAstDoc (set "profile" (nest 2048) base)))
-  , ("width2049-decoder-boundary", isRight (readAstDoc (set "requires" (JArr (replicate 2049 (JBool True))) base)))
-  , ("width2050-decoder-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 2050 (JBool True))) base)))
+  , ("width32768-decoder-boundary", isRight (readAstDoc (set "requires" (JArr (replicate 32768 (JBool True))) base)))
+  , ("width32769-decoder-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 32769 (JBool True))) base)))
   , ("node-bound-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 40 (JArr (replicate 2048 (JBool True))))) base)))
   , ("text-bound-refusal", isLeft (readAstDoc (set "opt" (JStr (replicate 1048577 'a')) base)))
   , ("unbounded-vec-count-is-preserved-text", readBody (set "result_reps" (texts ["vec:" ++ replicate 50 '9' ++ ":double"]) opExpr) ==

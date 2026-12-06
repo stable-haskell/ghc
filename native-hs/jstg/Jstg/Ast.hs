@@ -96,16 +96,30 @@ data AstEnvelope = AstEnvelope
   , envMaxWidth :: !Int
   } deriving (Eq, Show)
 
--- | Default envelope: exactly the canonical preflight bounds (see
--- Note [Sequential statement chains and container depth] in
--- CanonicalValidate), so 'readAstDoc' admits whatever the preflight
--- admits and refuses whatever it refuses on depth.
+-- | Default envelope: the canonical preflight bounds (see
+-- Note [Sequential statement chains and container depth] and
+-- Note [Canonical validation bounds] in CanonicalValidate), so
+-- 'readAstDoc' admits whatever the preflight admits up to 32768
+-- entries per container, and refuses whatever it refuses on depth.
+-- The 32768 width mirrors the preflight's 32768-commas cap: a
+-- 32768-entry all-scalar container costs 32768 fuel against the
+-- 65536 budget, so width binds before fuel on single-container
+-- extremes and no valid 32768-element container false-exhausts
+-- (a 64-arm @CmmSwitchTest64@-scale switch costs hundreds of fuel;
+-- a 12.4 MB @GHC.Internal.Classes@-scale document exceeds the 1MiB
+-- text cap first and routes to the boot-archive envelope below,
+-- never to fuel exhaustion here). The decoder counts entries where
+-- the preflight counts commas: both caps are 32768, so they agree
+-- on every document up to 32768 entries; a 32769-entry scalar
+-- container is the single documented edge the preflight admits and
+-- the decoder refuses fail-closed. Wider or multi-giant documents
+-- stay fail-closed under this envelope.
 defaultAstEnvelope :: AstEnvelope
 defaultAstEnvelope = AstEnvelope
   { envMaxNodes = 65537
   , envMaxChars = 1048576
   , envMaxDepth = 2048
-  , envMaxWidth = 2049
+  , envMaxWidth = 32768
   }
 
 -- | Boot-archive envelope: admits all 207 pinned GHC-9.14
@@ -162,10 +176,12 @@ readAstDocWithEnvelope envelope value = do
       , "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"]
 
 -- Defense before recursive conversion, not a replacement parser/validator.
--- Canonical admission permits <=2048 open containers, <=2048 commas/container,
--- <=65536 container/comma tokens and <=1MiB source characters. A finite tree
--- then has <=65537 JVal nodes; decoded key/string characters cannot exceed the
--- source length. These derived guards do not narrow that admitted envelope.
+-- Canonical admission permits <=2048 open containers, <=32768 commas
+-- per container (see Note [Canonical validation bounds] in
+-- CanonicalValidate), <=65536 container/comma tokens and <=1MiB
+-- source characters. A finite tree then has <=65537 JVal nodes;
+-- decoded key/string characters cannot exceed the source length.
+-- These derived guards do not narrow that admitted envelope.
 preflight :: AstEnvelope -> JVal -> Either String ()
 preflight envelope root =
   walk (envMaxNodes envelope) (envMaxChars envelope) [(0 :: Int, root)]

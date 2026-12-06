@@ -71,12 +71,19 @@ validateCanonicalDoc source = case preflight source of
 -- CmmSwitchTest64.hs document with Uncovered "canonical container
 -- width/token bound exceeded" at the old 2048 bound). The 32768
 -- figure mirrors the already-accepted finite width cap of the tree
--- decoder's boot-archive envelope (envMaxWidth = 32768 in Jstg.Ast,
--- sized for the real 18,508-wide GHC.Internal.Classes boot module),
--- so the text gate and the tree decoder agree on what fits. Fuel
--- still bounds the total: even a max-width container costs at most
--- 32769 fuel against the 65536 budget. Depth, escape, BOM,
--- non-scalar and text checks are unchanged.
+-- decoder's envelopes (envMaxWidth = 32768 in both the default and
+-- the boot-archive envelope in Jstg.Ast, sized for the real
+-- 18,508-wide GHC.Internal.Classes boot module), so the text gate
+-- and the tree decoder agree on what fits up to 32768 entries per
+-- container. Fuel still bounds the total: even a max-width
+-- container costs at most 32769 fuel against the 65536 budget, and
+-- only multi-giant documents past the fuel budget -- still refused
+-- fail-closed with the same Uncovered needle -- route to the boot
+-- pipeline. The decoder counts entries where the preflight counts
+-- commas, so a 32769-entry scalar container is the single
+-- documented edge the preflight admits and the decoder refuses
+-- fail-closed. Depth, escape, BOM, non-scalar and text checks are
+-- unchanged.
 -- Permit at most 2048 simultaneously open containers (see Note
 -- [Sequential statement chains and container depth]). The text,
 -- token and comma-count bounds still apply before parsing; the
