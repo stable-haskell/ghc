@@ -46,6 +46,7 @@ library
       GHC.Driver.Backend.JVM
       GHC.Driver.Backend.CLR
       GHC.Driver.Backend.WasmGC
+      UnifiedBackendPipeline
       PureThAst
       PkgCasFormat
       GreenCst

@@ -21,7 +21,10 @@
 -- 'verifyBootJar' used to rely on the JVM default verifier and passed
 -- no explicit flag; it now pins @-Xverify:all@ so HotSpot verifies
 -- every loaded class exactly like the @jvm\/compiler@ lane's
--- @Loader.check@ strict-verification gate.
+-- @Loader.check@ strict-verification gate. The pinned flags live in
+-- 'UnifiedBackendPipeline' ('strictVerifyFlags'), not in a string
+-- literal here, so the gate has one source of truth.
+-- See Note [Unified Backend Pipeline Binding] in UnifiedBackendPipeline.
 module JvmBootVerifyCheck
   ( VerifyReport (..)
   , verifyBootJar
@@ -31,6 +34,7 @@ module JvmBootVerifyCheck
 import Data.Char (isSpace)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
+import UnifiedBackendPipeline (strictVerifyFlags)
 
 -- | Outcome of one boot-jar verification run.
 data VerifyReport = VerifyReport
@@ -46,7 +50,7 @@ data VerifyReport = VerifyReport
 -- nonzero exit or unparseable output fails.
 verifyBootJar :: FilePath -> FilePath -> IO (Either String VerifyReport)
 verifyBootJar java jar = do
-  (code, out, err) <- readProcessWithExitCode java ["-Xverify:all", "-cp", jar, "bridge.rt.BootVerifier", jar] ""
+  (code, out, err) <- readProcessWithExitCode java (strictVerifyFlags ++ ["-cp", jar, "bridge.rt.BootVerifier", jar]) ""
   case (code, parseVerifyOutput jar out) of
     (ExitSuccess, Right (loaded, failed))
       | failed == 0 -> return (Right (VerifyReport jar loaded failed []))
@@ -60,11 +64,11 @@ verifyBootJar java jar = do
 parseVerifyOutput :: FilePath -> String -> Either String (Int, Int)
 parseVerifyOutput jar out = case (findNum "BOOT-VERIFY ok=", findNum "BOOT-VERIFY fail=") of
   (Just loaded, Just failed) -> Right (loaded, failed)
-  _ -> Left ("missing BOOT-VERIFY counters in output for " ++ jar)
+  _other -> Left ("missing BOOT-VERIFY counters in output for " ++ jar)
   where
     findNum prefix = case [line | line <- lines out, prefix `isPrefixOf` line] of
       (line : _) -> case reads (drop (length prefix) line) :: [(Int, String)] of
         [(n, rest)] | n >= 0 && all isSpace rest -> Just n
-        _ -> Nothing
-      _ -> Nothing
+        _otherRead -> Nothing
+      _otherLine -> Nothing
     isPrefixOf prefix text = take (length prefix) text == prefix
