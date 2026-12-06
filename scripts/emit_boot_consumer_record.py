@@ -89,6 +89,12 @@ TOOL = "emit_boot_consumer_record.py"
 
 SCHEMA = 1
 TOP_KEYS = ("consumer", "docs", "producer", "profile", "schema", "validation")
+
+# Note [B3 hoisted key order]
+# ``grammar_problem`` runs per record; sorting the six expected keys on
+# every call is pure overhead. The sorted order is a module constant so
+# validation stays O(N) in the record size with O(1) key-shape work.
+_TOP_KEYS_SORTED = sorted(TOP_KEYS)
 HEX_CHARS = frozenset("0123456789abcdef")
 RECORD_CAP = 1048576
 DOC_TIMEOUT = 300
@@ -273,7 +279,7 @@ def grammar_problem(raw: bytes) -> str | None:
         return f"record is not valid JSON: {exc}"
     if not isinstance(value, dict):
         return "record must be a JSON object"
-    if sorted(value.keys()) != sorted(TOP_KEYS):
+    if sorted(value.keys()) != _TOP_KEYS_SORTED:
         return f"record keys must be exactly {list(TOP_KEYS)} (got {sorted(value.keys())})"
     if value.get("schema") != SCHEMA:
         return f"record schema must be {SCHEMA}"
@@ -549,6 +555,12 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     # capped read (no receipt path or temporary copy exists).
     docs_dir = snapshot / "docs"
     ordered: list[tuple[str, str]] = []
+    # Note [B3 single doc read]
+    # Each installed doc used to be read twice (once to hash, once to
+    # parse). One bounded read serves both the SHA-256 and the JSON parse
+    # from the same bytes, halving snapshot I/O; refusal messages and
+    # order are unchanged (a read failure still reports "cannot hash",
+    # a decode failure still reports "unreadable").
     for position, row in enumerate(rows):
         if not isinstance(row, dict):
             return refuse(f"index doc row {position} is not an object")
@@ -559,16 +571,17 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
         if not installed.is_file():
             return refuse(f"index doc is missing from the snapshot: {rel}")
         try:
-            live = sha256_file(installed)
+            raw_doc = installed.read_bytes()
         except OSError as exc:
             return refuse(f"cannot hash installed doc {rel}: {exc}")
+        live = hashlib.sha256(raw_doc).hexdigest()
         if live != digest:
             return refuse(
                 f"installed doc {rel} does not match the index row "
                 f"(live {live}, index {digest})"
             )
         try:
-            parsed = json.loads(installed.read_bytes().decode("utf-8"))
+            parsed = json.loads(raw_doc.decode("utf-8"))
         except (OSError, ValueError) as exc:
             return refuse(f"installed doc {rel} unreadable after receipt reuse: {exc}")
         reason = main_program_reason(parsed)
@@ -673,6 +686,8 @@ def mint(args: argparse.Namespace) -> int:
     docs_dir = snapshot / "docs"
     ordered: list[tuple[str, str]] = []
     failures: list[str] = []
+    # See Note [B3 single doc read]: one read serves the SHA-256 and the
+    # JSON parse from the same bytes; refusal messages and order match.
     for position, row in enumerate(rows):
         if not isinstance(row, dict):
             return refuse(f"index doc row {position} is not an object")
@@ -683,9 +698,10 @@ def mint(args: argparse.Namespace) -> int:
         if not installed.is_file():
             return refuse(f"index doc is missing from the snapshot: {rel}")
         try:
-            live = sha256_file(installed)
+            raw_doc = installed.read_bytes()
         except OSError as exc:
             return refuse(f"cannot hash installed doc {rel}: {exc}")
+        live = hashlib.sha256(raw_doc).hexdigest()
         if live != digest:
             return refuse(
                 f"installed doc {rel} does not match the index row "
@@ -696,7 +712,7 @@ def mint(args: argparse.Namespace) -> int:
             failures.append(f"{rel}: {report}")
             continue
         try:
-            parsed = json.loads(installed.read_bytes().decode("utf-8"))
+            parsed = json.loads(raw_doc.decode("utf-8"))
         except (OSError, ValueError) as exc:
             return refuse(f"installed doc {rel} unreadable after validation: {exc}")
         reason = main_program_reason(parsed)

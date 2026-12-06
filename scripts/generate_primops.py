@@ -45,6 +45,32 @@ KNOWN_TOP_LEVEL = frozenset(
     }
 )
 
+# Note [B3 hoisted primop patterns]
+# The parser below used to compile its ``re`` patterns on every call:
+# ``normalize_rep`` (per signature, operand, and result), ``parse_attrs``
+# (per primop block), and ``top_level_token`` (per source line). Each
+# pattern is compiled once at module load; matching semantics are
+# identical, so every emitted row is byte-identical.
+_WS_RE = re.compile(r"\s+")
+_PRIMTYPE_RE = re.compile(r"^primtype\b")
+_PSEUDOOP_RE = re.compile(r"^pseudoop\b")
+_PRIMOP_HEAD_RE = re.compile(r"^primop\s+\S+")
+_SECTION_RE = re.compile(r'section\s+"([^"]*)"')
+_PRIMOP_LINE_RE = re.compile(
+    r'primop\s+(\S+)\s+"([^"]+)"\s*(.*)$',
+)
+_ATTR_KEY_RE = re.compile(
+    r"\b(effect|out_of_line|commutable|code_size|work_free|cheap|strictness|"
+    r"fixity|vector|deprecated_msg|div_like|defined_bits|can_fail_warning)\s*=\s*"
+)
+_ATTR_KEY_PREFIX_RE = re.compile(
+    r"^(effect|out_of_line|commutable|code_size|work_free|cheap|strictness|"
+    r"fixity|vector|deprecated_msg|div_like|defined_bits|can_fail_warning)\s*="
+)
+_PRIMOP_COUNT_RE = re.compile(r"^primop\s+\S+", re.M)
+_NONSPACE_RE = re.compile(r"(\S+)")
+_SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_]")
+
 # AccessOps expansion size (AccessOps.hs byteArrayAccessOps / addrAccessOps).
 ACCESS_OPS_PER_DIRECTIVE = 90
 
@@ -1031,7 +1057,8 @@ def access_ops_expansion_count() -> int:
 
 def independent_expected_row_count(source_text: str) -> int:
     """``primop `` lines plus AccessOps expansions (not the generator's parse)."""
-    primop_lines = len(re.findall(r"^primop\s+\S+", source_text, re.M))
+    # See Note [B3 hoisted primop patterns].
+    primop_lines = len(_PRIMOP_COUNT_RE.findall(source_text))
     per = access_ops_expansion_count()
     ba = 0
     aa = 0
@@ -1069,6 +1096,7 @@ def consume_braced_haddock(lines: list[str], start: int) -> int:
 
 def top_level_token(stripped: str) -> str | None:
     """Return the top-level keyword for a non-empty, non-comment line."""
+    # See Note [B3 hoisted primop patterns].
     if stripped.startswith("----"):
         return None  # decorative separator; not a semantic token
     if stripped.startswith("{"):
@@ -1077,11 +1105,11 @@ def top_level_token(stripped: str) -> str | None:
         return "section"
     if stripped == "defaults":
         return "defaults"
-    if re.match(r"^primtype\b", stripped):
+    if _PRIMTYPE_RE.match(stripped):
         return "primtype"
-    if re.match(r"^pseudoop\b", stripped):
+    if _PSEUDOOP_RE.match(stripped):
         return "pseudoop"
-    if re.match(r"^primop\s+\S+", stripped):
+    if _PRIMOP_HEAD_RE.match(stripped):
         return "primop"
     if stripped == "bytearray_access_ops":
         return "bytearray_access_ops"
@@ -1234,7 +1262,8 @@ def split_unboxed_tuple(inner: str) -> list[str]:
 
 
 def normalize_rep(rep: str) -> str:
-    return re.sub(r"\s+", " ", rep.strip())
+    # See Note [B3 hoisted primop patterns].
+    return _WS_RE.sub(" ", rep.strip())
 
 
 def explode_result(res: str) -> list[str]:
@@ -1399,6 +1428,15 @@ def family_claimed_names(
     deliberately out of scope here; the A1 gate asserts this set equals
     ``spec_gen.check``'s emission, so the two cannot silently diverge.
     """
+    # Note [B3 indexed template claims]
+    # Vector-row claims used to reload and revalidate a whole catalog file
+    # per claim and then scan all its operations per claim
+    # (claims x operations), plus a final ``externals.count`` scan per
+    # external (quadratic duplicate detection). Each catalog is now loaded
+    # once per ``family_claimed_names`` call and indexed by template, so
+    # claims resolve with O(1) lookups; duplicate detection is one pass
+    # over a counter dict. Claim order, error precedence, and messages are
+    # unchanged: catalogs still load lazily on first need, in file order.
     if not table_path.is_file():
         die(f"missing table {table_path}")
     internal_to_name: dict[str, str] = {}
@@ -1437,6 +1475,10 @@ def family_claimed_names(
         die(f"no family files in {families_dir}")
     seen: dict[str, str] = {}
     externals: list[str] = []
+    # See Note [B3 indexed template claims]: lazily built once per family,
+    # in claim order, so the first vector-row claim for a family pays the
+    # catalog load and later claims hit the index.
+    template_names_cache: dict[str, dict[str, list[str]]] = {}
     for fam_path in files:
         try:
             doc = json.loads(
@@ -1467,34 +1509,64 @@ def family_claimed_names(
                 )
             if is_vector_row(internal_to_vector[internal]):
                 if fam_path.stem == "vecbytearray" and internal in VBA_TEMPLATES:
-                    for op in load_vba_catalog():
-                        if vba_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecbytearray")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_vba_catalog():
+                            by_template.setdefault(
+                                vba_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecbytearray"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 if fam_path.stem == "vecintegral" and internal in VINT_TEMPLATES:
-                    for op in load_vint_catalog():
-                        if vint_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecintegral")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_vint_catalog():
+                            by_template.setdefault(
+                                vint_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecintegral"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 if fam_path.stem == "vecarith" and internal in VARITH_TEMPLATES:
-                    for op in load_varith_catalog():
-                        if varith_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecarith")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_varith_catalog():
+                            by_template.setdefault(
+                                varith_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecarith"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 if fam_path.stem == "vecfmaminmax" and internal in VFMA_TEMPLATES:
-                    for op in load_vfma_catalog():
-                        if vfma_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecfmaminmax")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_vfma_catalog():
+                            by_template.setdefault(
+                                vfma_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecfmaminmax"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 if fam_path.stem == "vecstruct" and internal in VSTRUCT_TEMPLATES:
-                    for op in load_vstruct_catalog():
-                        if vstruct_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecstruct")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_vstruct_catalog():
+                            by_template.setdefault(
+                                vstruct_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecstruct"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 if fam_path.stem == "vecoffaddr" and internal in VOFFADDR_TEMPLATES:
-                    for op in load_voffaddr_catalog():
-                        if voffaddr_template_of(op) == internal:
-                            externals.append(str(op["name"]))
+                    by_template = template_names_cache.get("vecoffaddr")
+                    if by_template is None:
+                        by_template = {}
+                        for op in load_voffaddr_catalog():
+                            by_template.setdefault(
+                                voffaddr_template_of(op), []).append(str(op["name"]))
+                        template_names_cache["vecoffaddr"] = by_template
+                    externals.extend(by_template.get(internal, []))
                     continue
                 die(
                     f"{fam_path.name}: vector-row claim "
@@ -1502,7 +1574,11 @@ def family_claimed_names(
                 )
             externals.append(internal_to_name[internal])
     if len(set(externals)) != len(externals):
-        dupes = sorted({n for n in externals if externals.count(n) > 1})
+        name_counts: dict[str, int] = {}
+        for claimed in externals:
+            name_counts[claimed] = name_counts.get(claimed, 0) + 1
+        dupes = sorted(
+            name for name, count in name_counts.items() if count > 1)
         die(f"duplicate external names in claims: {dupes[:5]} (SG16-1)")
     return frozenset(externals)
 
@@ -1586,14 +1662,13 @@ def extract_type_and_attrs(body_lines: list[str]) -> tuple[str, str, dict[str, s
 def parse_attrs(attr_text: str) -> dict[str, str]:
     attrs: dict[str, str] = {}
     # Tokenise by finding key = value pairs.
+    # See Note [B3 hoisted primop patterns]: the key pattern is compiled
+    # once, and the value match runs positionally (no per-attribute
+    # slice copy).
     pos = 0
     text = attr_text
-    key_re = re.compile(
-        r"\b(effect|out_of_line|commutable|code_size|work_free|cheap|strictness|"
-        r"fixity|vector|deprecated_msg|div_like|defined_bits|can_fail_warning)\s*=\s*"
-    )
     while True:
-        m = key_re.search(text, pos)
+        m = _ATTR_KEY_RE.search(text, pos)
         if not m:
             break
         key = m.group(1)
@@ -1613,16 +1688,24 @@ def parse_attrs(attr_text: str) -> dict[str, str]:
             attrs[key] = text[i:j].strip()
             pos = j
         else:
-            mval = re.match(r"(\S+)", text[i:])
+            mval = _NONSPACE_RE.match(text, i)
             if not mval:
                 break
             attrs[key] = mval.group(1)
-            pos = i + mval.end()
+            pos = mval.end()
     return attrs
 
 
+# Note [B3 precomputed line views]
+# ``parse_primops`` re-examines lines many times: the primop-body scan
+# re-strips the blank-lookahead window, and the body collector re-strips
+# lines it appends. Both views (comment-stripped, and stripped) are
+# computed once up front, so each source line is stripped exactly once
+# and the parse stays a single forward pass.
 def parse_primops(source_text: str, *, target_defined: set[str], implemented: set[str]) -> list[PrimopRow]:
     lines = source_text.splitlines()
+    code = [strip_line_comment(l) for l in lines]
+    stripped_lines = [c.strip() for c in code]
     state = ParseState()
     rows: list[PrimopRow] = []
     i = 0
@@ -1696,8 +1779,9 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
 
     while i < len(lines):
         raw = lines[i]
-        line = strip_line_comment(raw).rstrip()
-        stripped = line.strip()
+        # See Note [B3 precomputed line views].
+        line = code[i].rstrip()
+        stripped = stripped_lines[i]
         if not stripped:
             i += 1
             continue
@@ -1732,7 +1816,8 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             continue
 
         if tok == "section":
-            m = re.match(r'section\s+"([^"]*)"', stripped)
+            # See Note [B3 hoisted primop patterns].
+            m = _SECTION_RE.match(stripped)
             state.section = m.group(1) if m else stripped
             i += 1
             # Optional section documentation on following lines.
@@ -1743,15 +1828,11 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             j = i + 1
             block: list[str] = []
             while j < len(lines):
-                raw_line = lines[j]
-                s = strip_line_comment(raw_line).strip()
+                # See Note [B3 precomputed line views].
+                s = stripped_lines[j]
                 if is_block_terminator(s):
                     break
-                if s and not re.match(
-                    r"^(effect|out_of_line|commutable|code_size|work_free|cheap|strictness|"
-                    r"fixity|vector|deprecated_msg|div_like|defined_bits|can_fail_warning)\s*=",
-                    s,
-                ):
+                if s and not _ATTR_KEY_PREFIX_RE.match(s):
                     break
                 if s:
                     block.append(s)
@@ -1765,7 +1846,8 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
         if tok == "primtype":
             i += 1
             while i < len(lines):
-                s = strip_line_comment(lines[i]).strip()
+                # See Note [B3 precomputed line views].
+                s = stripped_lines[i]
                 if not s:
                     i += 1
                     continue
@@ -1781,7 +1863,8 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             # Recognised but not expanded into table rows (not AccessOps surface).
             i += 1
             while i < len(lines):
-                s = strip_line_comment(lines[i]).strip()
+                # See Note [B3 precomputed line views].
+                s = stripped_lines[i]
                 if not s:
                     i += 1
                     continue
@@ -1804,24 +1887,23 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             continue
 
         if tok == "primop":
-            m = re.match(
-                r'primop\s+(\S+)\s+"([^"]+)"\s*(.*)$',
-                stripped,
-            )
+            # See Note [B3 hoisted primop patterns].
+            m = _PRIMOP_LINE_RE.match(stripped)
             if not m:
                 die(f"unparseable primop line {i + 1}: {raw}")
             internal, name, rest = m.group(1), m.group(2), m.group(3)
             body = [rest] if rest.strip() else []
             j = i + 1
             while j < len(lines):
-                s = strip_line_comment(lines[j]).strip()
+                # See Note [B3 precomputed line views].
+                s = stripped_lines[j]
                 if not s:
                     k = j + 1
-                    while k < len(lines) and not strip_line_comment(lines[k]).strip():
+                    while k < len(lines) and not stripped_lines[k]:
                         k += 1
                     if k >= len(lines):
                         break
-                    nxt = strip_line_comment(lines[k]).strip()
+                    nxt = stripped_lines[k]
                     if is_block_terminator(nxt):
                         break
                     body.append("")
@@ -1829,7 +1911,7 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
                     continue
                 if is_block_terminator(s):
                     break
-                body.append(strip_line_comment(lines[j]))
+                body.append(code[j])
                 j += 1
             cat_rest, type_sig, attrs = extract_type_and_attrs(body)
             category = cat_rest
@@ -2087,7 +2169,8 @@ def write_test_skeletons(rows: list[PrimopRow], out_dir: Path) -> None:
         names.append(r.name)
 
     def safe_id(n: str) -> str:
-        return re.sub(r"[^A-Za-z0-9_]", "_", n)
+        # See Note [B3 hoisted primop patterns].
+        return _SAFE_ID_RE.sub("_", n)
 
     body = [
         "#!/usr/bin/env python3",

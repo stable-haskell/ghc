@@ -50,6 +50,12 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+# Note [B3 single relative path]
+# ``Path.relative_to`` walks the ancestor chain; the fallback walk below
+# used to compute it twice per file (once for ``.parts``, once for
+# ``.as_posix()``). One binding serves the skip-dir test, the exclude
+# test, and the appended string, so the walk stays a single pass with
+# O(1) set/tuple membership throughout.
 def iter_handoff_paths() -> list[str]:
     proc = subprocess.run(
         ["git", "ls-files"],
@@ -62,10 +68,10 @@ def iter_handoff_paths() -> list[str]:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file():
                 continue
-            rel_parts = path.relative_to(ROOT).parts
-            if any(part in SKIP_DIR_NAMES for part in rel_parts):
+            rel_path = path.relative_to(ROOT)
+            if any(part in SKIP_DIR_NAMES for part in rel_path.parts):
                 continue
-            rel = path.relative_to(ROOT).as_posix()
+            rel = rel_path.as_posix()
             if rel in EXCLUDE or rel.endswith(SUFFIXES):
                 continue
             rels.append(rel)

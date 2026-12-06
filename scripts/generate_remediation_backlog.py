@@ -67,6 +67,13 @@ _EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]"
 )
 
+# Note [B3 hoisted slug pattern]
+# ``_slug`` runs once per test id, cell id, and benchmark name (thousands
+# of calls per backlog build); compiling the ``[^a-z0-9]+`` pattern on
+# every call is pure overhead. The module-level pattern keeps the
+# emitted slugs byte-identical with O(1) amortized match setup.
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
 # Note [Checkout-independent provenance]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ``generated_from`` used to record the absolute ``--testsuite``/``--perf``
@@ -128,7 +135,7 @@ def load_json(path: Path) -> object:
 
 
 def _slug(text: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+    slug = _SLUG_RE.sub("-", str(text).lower()).strip("-")
     return slug or "unknown"
 
 
@@ -663,8 +670,11 @@ def compute_remediation_delta(
 def _top_delta_suites(tids: list[str], key: str) -> list[dict]:
     """Rank suites by delta membership: ``(-count, suite)``, top 5."""
     tallies: dict[str, int] = {}
+    # Derive each suite once per id instead of twice (one binding serves
+    # the lookup and the store); the tallies are unchanged.
     for tid in tids:
-        tallies[_subdir_of(tid)] = tallies.get(_subdir_of(tid), 0) + 1
+        suite = _subdir_of(tid)
+        tallies[suite] = tallies.get(suite, 0) + 1
     ranked = sorted(tallies.items(), key=lambda kv: (-kv[1], kv[0]))
     return [{**{"suite": suite}, **{key: count}}
             for suite, count in ranked[:TOP_DELTA_SUITES]]
@@ -725,22 +735,29 @@ def build_backlog(
         _fail("duplicate item IDs generated")
     if not items:
         _fail("backlog derivation is empty; refusing empty output")
+    # Note [B3 single-pass summary]
+    # The summary used to rescan ``items`` eight times (two priority
+    # tallies plus three source plus three kind comprehensions). One pass
+    # accumulates every counter; the resulting mapping is identical.
+    p2 = 0
+    p3 = 0
+    by_source = {"testsuite": 0, "perf_suite": 0, "perf_nofib": 0}
+    by_kind = {"regression": 0, "cluster": 0, "outlier": 0}
+    for it in items:
+        if it["priority"] == "P2":
+            p2 += 1
+        if it["priority"] == "P3":
+            p3 += 1
+        if it["source"] in by_source:
+            by_source[it["source"]] += 1
+        if it["kind"] in by_kind:
+            by_kind[it["kind"]] += 1
     summary = {
         "total": len(items),
-        "p2_regression_alerts": sum(
-            1 for it in items if it["priority"] == "P2"
-        ),
-        "p3_idle_slot_fillers": sum(
-            1 for it in items if it["priority"] == "P3"
-        ),
-        "by_source": {
-            source: sum(1 for it in items if it["source"] == source)
-            for source in ("testsuite", "perf_suite", "perf_nofib")
-        },
-        "by_kind": {
-            kind: sum(1 for it in items if it["kind"] == kind)
-            for kind in ("regression", "cluster", "outlier")
-        },
+        "p2_regression_alerts": p2,
+        "p3_idle_slot_fillers": p3,
+        "by_source": by_source,
+        "by_kind": by_kind,
     }
     return {
         "schema_version": SCHEMA_VERSION,
@@ -803,15 +820,19 @@ def render_markdown(backlog: dict) -> str:
         "UNBLOCKED | TIMEOUT_ELIMINATED |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
+    # See Note [B3 single-pass summary]: one walk over the deltas builds
+    # both the table rows and the note lines; emitted bytes are unchanged
+    # because both lists still follow ``remediation_delta`` order.
+    delta_table: list[str] = []
+    delta_notes: list[str] = []
     for delta in backlog.get("remediation_delta", []):
         counts = delta["counts"]
-        lines.append(
+        delta_table.append(
             f"| `{delta['facet']}` | `{delta['prev_run_id']}` -> "
             f"`{delta['latest_run_id']}` | {counts['fixed']} | "
             f"{counts['regressed']} | {counts['net']:+d} | "
             f"{counts['unblocked']} | {counts['timeout_eliminated']} |"
         )
-    for delta in backlog.get("remediation_delta", []):
         improved = ", ".join(
             f"{row['suite']} ({row['fixed']})"
             for row in delta["top_improved_suites"]
@@ -820,11 +841,13 @@ def render_markdown(backlog: dict) -> str:
             f"{row['suite']} ({row['regressed']})"
             for row in delta["top_regressed_suites"]
         ) or "(none)"
-        lines.append("")
-        lines.append(
+        delta_notes.append("")
+        delta_notes.append(
             f"- `{delta['facet']}` top improved suites: {improved}; "
             f"top regressed suites: {regressed}."
         )
+    lines.extend(delta_table)
+    lines.extend(delta_notes)
     lines += [
         "",
         "## Queue (ranked)",

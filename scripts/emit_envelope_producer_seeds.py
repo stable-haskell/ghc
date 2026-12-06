@@ -58,6 +58,12 @@ STORE_TAIL_CHARS = frozenset(
 
 HEX_CHARS = frozenset("0123456789abcdef")
 
+# Note [B3 byte-set membership]
+# ``bytes in bytes`` scans the 16-byte haystack per lookup; the frozenset
+# below makes every per-byte hex check O(1). The accepted language is
+# unchanged (exactly the 16 ASCII lowercase hex bytes).
+_HEX_BYTE_SET = frozenset(b"0123456789abcdef")
+
 MAX_ROOTS = 64
 MAX_LINE_BYTES = 512
 MAX_RECORD_BYTES = 65536
@@ -143,9 +149,7 @@ def check_record_bytes(raw: bytes) -> str | None:
     first = lines[0]
     if first.startswith(b"envelope "):
         hexpart = first[len(b"envelope "):]
-    if len(hexpart) != 64 or any(
-        byte not in b"0123456789abcdef" for byte in hexpart
-    ):
+    if len(hexpart) != 64 or any(byte not in _HEX_BYTE_SET for byte in hexpart):
         return (
             "record first line must be 'envelope <64 lowercase hex>' "
             f"(got {first!r})"
@@ -289,11 +293,23 @@ def main(argv: list[str] | None = None) -> int:
         return refuse(
             f"{len(roots)} seed roots exceed the {MAX_ROOTS}-root bound"
         )
+    # Note [B3 single-pass root validation]
+    # Validation and duplicate detection share one pass: every root is
+    # validated in input order (first bad root refuses exactly as before)
+    # while a ``seen`` set records duplicates for the trailing refusal, so
+    # no second ``set(roots)`` walk is needed. Refusal precedence is
+    # unchanged: any invalid root refuses before any duplicate does.
+    seen: set[str] = set()
+    duplicate = False
     for root in roots:
         root_problem = check_root(root)
         if root_problem is not None:
             return refuse(root_problem)
-    if len(set(roots)) != len(roots):
+        if root in seen:
+            duplicate = True
+        else:
+            seen.add(root)
+    if duplicate:
         return refuse("seed root list duplicate entries")
     if not args.out or "\0" in args.out:
         return refuse("--out must name the record path to write")

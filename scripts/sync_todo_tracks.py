@@ -96,14 +96,37 @@ def open_tracks(data: dict) -> tuple[list[dict], int]:
     return open_, len(tracks)
 
 
+# Note [B3 single-pass render]
+# ``render_block`` used to walk ``open_`` three times (slice count, track
+# rows, slice rows). The loop below builds the track rows, the slice rows,
+# and the open-slice count in one pass; row order and bytes are unchanged
+# because both row lists still follow ``open_`` file order.
 def render_block(data: dict) -> str:
     """Render the full sentinel block (markers included, ``\\n``-joined)."""
     open_, total = open_tracks(data)
     done = total - len(open_)
-    open_slices = sum(
-        len(t.get("missing_to_100") or []) for t in open_
-        if isinstance(t.get("missing_to_100"), list)
-    )
+    track_lines: list[str] = []
+    slice_lines: list[str] = []
+    open_slices = 0
+    for track in open_:
+        missing = track.get("missing_to_100") or []
+        rows = missing if isinstance(missing, list) else []
+        open_slices += len(rows)
+        count = len(missing) if isinstance(missing, list) else "?"
+        track_lines.append(
+            f"| `{_cell(track.get('id'))}` | {_cell(track.get('priority'))} "
+            f"| {_cell(track.get('status'))} | {_pct(track.get('engine_pct'))} "
+            f"| {_pct(track.get('prod_pct'))} | {count} |"
+        )
+        for sl in rows:
+            if not isinstance(sl, dict):
+                continue
+            slice_lines.append(
+                f"| `{_cell(track.get('id'))}` | `{_cell(sl.get('id'))}` "
+                f"| {_cell(sl.get('state'))} | {_cell(sl.get('resource_class'))} "
+                f"| {_est_min(sl.get('est_min'))} | {_cell(sl.get('dep'))} "
+                f"| {_cell(sl.get('title'))} |"
+            )
     lines = [BEGIN, ""]
     lines.append(
         f"Active Tracks: {len(open_)}/{total} open "
@@ -115,33 +138,14 @@ def render_block(data: dict) -> str:
     lines.append("")
     lines.append("| Track | Priority | Status | Eng% | Prod% | Open slices |")
     lines.append("| --- | --- | --- | --- | --- | --- |")
-    for track in open_:
-        missing = track.get("missing_to_100") or []
-        count = len(missing) if isinstance(missing, list) else "?"
-        lines.append(
-            f"| `{_cell(track.get('id'))}` | {_cell(track.get('priority'))} "
-            f"| {_cell(track.get('status'))} | {_pct(track.get('engine_pct'))} "
-            f"| {_pct(track.get('prod_pct'))} | {count} |"
-        )
+    lines.extend(track_lines)
     lines.append("")
     lines.append("**Open Slices** (`missing_to_100[]`; "
                  "only Slices are scheduled on the Gantt)")
     lines.append("")
     lines.append("| Track | Slice | State | Class | Est(min) | Dep | Title |")
     lines.append("| --- | --- | --- | --- | --- | --- | --- |")
-    for track in open_:
-        missing = track.get("missing_to_100") or []
-        if not isinstance(missing, list):
-            continue
-        for sl in missing:
-            if not isinstance(sl, dict):
-                continue
-            lines.append(
-                f"| `{_cell(track.get('id'))}` | `{_cell(sl.get('id'))}` "
-                f"| {_cell(sl.get('state'))} | {_cell(sl.get('resource_class'))} "
-                f"| {_est_min(sl.get('est_min'))} | {_cell(sl.get('dep'))} "
-                f"| {_cell(sl.get('title'))} |"
-            )
+    lines.extend(slice_lines)
     lines.append("")
     lines.append(END)
     return "\n".join(lines) + "\n"

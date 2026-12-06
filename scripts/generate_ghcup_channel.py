@@ -67,6 +67,14 @@ TARGET_CELLS = (
 
 REQUIRED_TAGS = ("JVM-25", "latest")
 
+# Note [B3 hoisted channel constants]
+# ``sorted(REQUIRED_TAGS)`` and the per-target archive/subdir names used to
+# be recomputed on every verification leaf (4x per channel). The sorted
+# tags are a module constant and the per-target names are built once per
+# ``verify_channel`` call, so verification stays a single pass over the
+# four platform cells with O(1) lookups throughout.
+REQUIRED_TAGS_SORTED = sorted(REQUIRED_TAGS)
+
 FORMAT = "ghcup-channel-v2"
 TOOL = "ghc-jvm-ghc"
 JVM_SERIES = 25
@@ -150,8 +158,11 @@ def render_channel(version: str, base_uri: str, changelog: str,
     for tag in REQUIRED_TAGS:
         lines.append('        - %s' % _quote(tag))
     lines.append("      viChangeLog: %s" % _quote(changelog))
-    lines.append("      viPostInstall: %s" % _literal_block(post_install, 8)[0])
-    for extra in _literal_block(post_install, 8)[1:]:
+    # See Note [B3 hoisted channel constants]: expand the literal block
+    # once instead of twice.
+    post_block = _literal_block(post_install, 8)
+    lines.append("      viPostInstall: %s" % post_block[0])
+    for extra in post_block[1:]:
         lines.append(extra)
     grouped: dict = {}
     for arch, platform, filename, subdir, digest in cells:
@@ -406,7 +417,7 @@ def verify_channel(channel_file: Path, dist_dir: Path,
         _fail(errors, "bad version-entry keys: %s" % sorted(entry.keys()))
         return errors
     tags = entry["viTags"]
-    if not isinstance(tags, list) or sorted(tags) != sorted(REQUIRED_TAGS) \
+    if not isinstance(tags, list) or sorted(tags) != REQUIRED_TAGS_SORTED \
             or len(tags) != len(REQUIRED_TAGS):
         _fail(errors, "viTags must be exactly %s" % (list(REQUIRED_TAGS),))
     elif any(not isinstance(tag, str) or not _TAG_RE.match(tag)
@@ -420,6 +431,14 @@ def verify_channel(channel_file: Path, dist_dir: Path,
         _fail(errors, "viPostInstall must be non-empty")
     expected_cells = {(arch, platform): (target) for target, arch, platform
                       in TARGET_CELLS}
+    # See Note [B3 hoisted channel constants]: per-target file names are
+    # derived once, not recomputed on every platform leaf.
+    archive_by_target = {
+        target: archive_name(version, target) for target, _, _ in TARGET_CELLS
+    }
+    subdir_by_target = {
+        target: top_name(version, target) for target, _, _ in TARGET_CELLS
+    }
     seen: set = set()
     try:
         sums = read_sums(dist_dir)
@@ -443,14 +462,15 @@ def verify_channel(channel_file: Path, dist_dir: Path,
                 continue
             seen.add((arch, platform))
             target = expected_cells[(arch, platform)]
-            name = archive_name(version, target)
+            name = archive_by_target[target]
+            want_subdir = subdir_by_target[target]
             _check_https(leaf.get("dlUri"), where, errors)
             if isinstance(leaf.get("dlUri"), str) and \
                     not leaf["dlUri"].endswith("/" + name):
                 _fail(errors, "dlUri at %s must end with /%s" % (where, name))
-            if leaf.get("dlSubdir") != top_name(version, target):
+            if leaf.get("dlSubdir") != want_subdir:
                 _fail(errors, "dlSubdir at %s must be %r"
-                      % (where, top_name(version, target)))
+                      % (where, want_subdir))
             digest = leaf.get("dlHash")
             if not isinstance(digest, str) or not _HEX64_RE.match(digest):
                 _fail(errors, "dlHash at %s must be 64 lowercase hex"
