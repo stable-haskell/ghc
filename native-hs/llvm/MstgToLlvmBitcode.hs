@@ -3418,6 +3418,37 @@ allocTagCon ctx tc tag = do
 -- such spelling refuses loudly). See Note [Fixed-Width Word
 -- Arithmetic] at 'lowerPrimop'.
 --
+-- Note [Canonical Numeric Conversion Completions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The remaining pinned-GHC 9.14 numeric conversions that real
+-- fixed-width and float-bit-twiddling '.hs' sources emit (verified
+-- name by name against the pinned GHC and the sibling JVM lane in
+-- 'native-hs/mstg/JvmPrimopLower.hs' and 'MstgToJvmClass.hs', which
+-- lower every one of these spellings): narrow 'Word8#'/'Word16#'/
+-- 'Word32#' to 'Int#' zero-extend through 'intCast' 'CZExt' (the
+-- unsigned mirror of the sign-extending 'int8ToInt#'/'int16ToInt#'/
+-- 'int32ToInt#' siblings), 'Word64#' to 'Int#' is a same-width bit
+-- identity ('intCast' 'CBitCast'), the 64-bit cross-width
+-- 'intToWord64#'/'wordToInt64#' are same-width bit identities on
+-- 64-bit targets (neighbours of 'intToInt64#'/'wordToWord64#'), the
+-- narrow same-width 'int8ToWord8#'/'int16ToWord16#'/'int32ToWord32#'
+-- are bit identities and 'word8ToWord16#' zero-extends, and 'Int64#'
+-- to and from 'Double#' uses the exact numeric casts
+-- ('int64ToDouble#' via 'CSIToFP', 'doubleToInt64#' via 'FPToSI',
+-- truncating toward zero exactly like the 'double2Int#' sibling).
+-- The float/double bit-pattern re-interpretations
+-- ('castFloatToWord32#', 'castWord32ToFloat#',
+-- 'castDoubleToWord64#', 'castWord64ToDouble#') are NOT numeric
+-- conversions: they 'bitcast' the exact lane ('floatBitsToWord'/
+-- 'wordBitsToFloat'), so e.g. the bits of @1.5f@ re-interpret as
+-- @0x3FC00000@ and back without rounding, matching GHC bit for
+-- bit. A 'bitcast' between float/double and integer lanes is not a
+-- pointer cast (see the Mandatory IR Quality Contract in the module
+-- header), so the zero-cast gate admits it. Any other conversion
+-- spelling still refuses loudly at 'lowerPrimop'. See Note
+-- [Canonical Numeric Conversion Completions] at 'lowerPrimop',
+-- 'floatBitsToWord' and 'wordBitsToFloat'.
+--
 -- Note [Byte-Array Sizes and Typed Element Lanes]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'newByteArray#' buffers carry the exact requested BYTE count in
@@ -3791,8 +3822,9 @@ ensureForkEntry ctx code sig capLanes = do
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
 -- to struct builds; tagToEnum# allocates from the constructor table.
 -- See Note [Canonical Bit-Manipulation Lowering] for the
--- bit-counting intrinsics and See Note [Canonical Carry Lowering] for
--- the multi-word carry primops.
+-- bit-counting intrinsics, See Note [Canonical Carry Lowering] for
+-- the multi-word carry primops and See Note [Canonical Numeric
+-- Conversion Completions] for the remaining conversion spellings.
 lowerPrimop
   :: Ctx
   -> String
@@ -3940,6 +3972,11 @@ lowerPrimop ctx name args rets tycon = case name of
   "word64ToWord#" -> intCast CBitCast
   "int64ToWord64#" -> intCast CBitCast
   "word64ToInt64#" -> intCast CBitCast
+  -- 64-bit cross-width conversions GHC emits for fixed-width
+  -- interop (See Note [Canonical Numeric Conversion Completions]):
+  -- same-width bit identities on 64-bit targets.
+  "intToWord64#" -> intCast CBitCast
+  "wordToInt64#" -> intCast CBitCast
   -- Same-width bit identities GHC emits for 'Int#'/'Word#' casts.
   "int2Word#" -> intCast CBitCast
   "word2Int#" -> intCast CBitCast
@@ -3955,6 +3992,20 @@ lowerPrimop ctx name args rets tycon = case name of
   "word8ToWord#" -> intCast CZExt
   "word16ToWord#" -> intCast CZExt
   "word32ToWord#" -> intCast CZExt
+  -- Narrow 'Word#' to 'Int#' conversions (See Note [Canonical
+  -- Numeric Conversion Completions]): zero-extension, the unsigned
+  -- mirror of the sign-extending 'int8ToInt#' siblings above.
+  "word8ToInt#" -> intCast CZExt
+  "word16ToInt#" -> intCast CZExt
+  "word32ToInt#" -> intCast CZExt
+  "word64ToInt#" -> intCast CBitCast
+  -- Narrow same-width bit identities and the narrow
+  -- zero-extension GHC emits for fixed-width interop (See Note
+  -- [Canonical Numeric Conversion Completions]).
+  "int8ToWord8#" -> intCast CBitCast
+  "int16ToWord16#" -> intCast CBitCast
+  "int32ToWord32#" -> intCast CBitCast
+  "word8ToWord16#" -> intCast CZExt
   "wordToWord8#" -> intCast CTrunc
   "wordToWord16#" -> intCast CTrunc
   "wordToWord32#" -> intCast CTrunc
@@ -4008,6 +4059,19 @@ lowerPrimop ctx name args rets tycon = case name of
   "doubleToInt#" -> intConvert CFPToSI
   "doubleToWord#" -> intConvert CFPToUI
   "doubleToFloat#" -> floatConvert CFPTrunc
+  -- 'Int64#' to and from 'Double#' numeric conversions (See Note
+  -- [Canonical Numeric Conversion Completions]): exact numeric
+  -- casts, truncating toward zero exactly like the 'double2Int#'
+  -- sibling.
+  "int64ToDouble#" -> floatConvert CSIToFP
+  "doubleToInt64#" -> intConvert CFPToSI
+  -- Float/double bit-pattern re-interpretations (See Note
+  -- [Canonical Numeric Conversion Completions]): exact 'bitcast'
+  -- lanes, never numeric conversions.
+  "castFloatToWord32#" -> floatBitsToWord TyFloat 32
+  "castWord32ToFloat#" -> wordBitsToFloat TyFloat 32
+  "castDoubleToWord64#" -> floatBitsToWord TyDouble 64
+  "castWord64ToDouble#" -> wordBitsToFloat TyDouble 64
   -- Pinned GHC 9.14 'Double#' symbolic spellings (See Note
   -- [Canonical Float Symbolic Primops]): IEEE-754 arithmetic,
   -- ordered comparisons and conversions. The wordish 'plusDouble#'
@@ -4520,6 +4584,29 @@ lowerPrimop ctx name args rets tycon = case name of
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     intConvert op = floatConvert op
+    -- Exact float/double bit-pattern lanes (See Note [Canonical
+    -- Numeric Conversion Completions]): 'bitcast' between the
+    -- float/double lane and the same-width integer lane, coercing
+    -- both ends through 'coerceTo' exactly like 'byteSwap' so
+    -- drifted lanes convert instead of refusing.
+    floatBitsToWord floatTy w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a floatTy
+        bits <- emitV (ICast CBitCast x narrow)
+        out <- coerceTo (bits, narrow) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    wordBitsToFloat floatTy w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a narrow
+        f <- emitV (ICast CBitCast x floatTy)
+        out <- coerceTo (f, floatTy) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     -- Shared exact float cores (see Note [Canonical Float Symbolic
     -- Primops]): thin wrappers over the top-level
     -- 'floatIntrinsicCore', 'floatPowCore' and 'libmCore' shared
