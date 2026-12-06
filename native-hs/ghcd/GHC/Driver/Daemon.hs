@@ -18,7 +18,7 @@ module GHC.Driver.Daemon
   ) where
 
 import Data.Char (isControl)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, nub)
 
 -- Note [Unified daemon dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -61,6 +61,17 @@ import Data.List (isPrefixOf)
 -- surface starts. 'validSeedOperand' therefore rejects control
 -- characters and over-long operands in addition to the rules in
 -- Note [Seed operands are file names].
+--
+--
+-- Note [Seed lists are bounded and duplicate-free]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each @--seed FILE@ pair loads a workspace file into the MCP surface.
+-- Repeating the same operand would load (and index) the file twice and
+-- hide a scripting mistake, and an unbounded pair list lets one argv
+-- pin arbitrary startup work. 'seedsOf' therefore refuses a repeated
+-- operand (compared byte-for-byte; @./a.ws@ and @a.ws@ stay distinct
+-- spellings) and more than 'maxSeedCount' pairs, fail-closed, before
+-- any surface starts.
 
 -- | Version line printed by @--version@.
 ghcdVersion :: String
@@ -108,11 +119,19 @@ classifyDaemonArgs _other = Left daemonUsage
 -- | Parse @[--seed FILE]...@; 'Nothing' on any other shape (a dangling
 -- @--seed@, an unknown flag, or a stray positional).
 -- See Note [Unified daemon dispatch].
+-- Repeated operands and over-long lists are refused.
+-- See Note [Seed lists are bounded and duplicate-free].
 seedsOf :: [String] -> Maybe [FilePath]
-seedsOf [] = Just []
-seedsOf ("--seed" : f : xs)
-  | validSeedOperand f = (f :) <$> seedsOf xs
-seedsOf _noPair = Nothing
+seedsOf args = do
+  seeds <- pairs args
+  if length seeds <= maxSeedCount && length (nub seeds) == length seeds
+    then Just seeds
+    else Nothing
+  where
+    pairs [] = Just []
+    pairs ("--seed" : f : xs)
+      | validSeedOperand f = (f :) <$> pairs xs
+    pairs _noPair = Nothing
 
 -- | A seed operand must name a well-formed file path.
 -- See Note [Seed operands are file names] and
@@ -128,3 +147,8 @@ validSeedOperand f =
 -- See Note [Seed operands are well-formed paths].
 maxSeedOperand :: Int
 maxSeedOperand = 4096
+
+-- | Most @--seed@ pairs accepted on one command line.
+-- See Note [Seed lists are bounded and duplicate-free].
+maxSeedCount :: Int
+maxSeedCount = 256
