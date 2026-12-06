@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `178491357` - master - Generated 2026-12-06 18:20 UTC.
+HEAD `c20b66a72` - master - Generated 2026-12-06 18:30 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 211 commits / 24h; 37 worktrees tracked
+- Fleet: 208 commits / 24h; 37 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 211 commits; 7d: 1032; 14d: 2227; 28d: 3069; 56d: 6595; Since 2026-08-20: 9,212 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 208 commits; 7d: 1035; 14d: 2230; 28d: 3072; 56d: 6598; Since 2026-08-20: 9,215 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,9 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `c20b66a72` 2026-12-07 03:25 [GEN] feat(unified-w169-native-cli-b6): accept -stubdir/-dumpdir placement flags in the native CLI with fail-closed value validation
+- `a2843ebe1` 2026-12-07 03:22 [CONSOLIDATION] fix(unified-w167-ghcd-fold): force jsonl-scale String zero-copy so the 3.5x bound holds under multi-lane load
+- `90103dca1` 2026-12-07 03:21 [RTS] chore(reports): refresh dashboards after w168-01/05 harvests
 - `178491357` 2026-12-07 03:17 [GEN] feat(unified-w167-driver-b8): assemble linked packages into checked exe receipts with batch and structured diagnostics
 - `1524bcd50` 2026-12-07 03:17 [PIXEL] fix(pixel-w168): ThreadIdStatus resumed fixtures declare max_locals 15 for lstore 13
 - `fe368cb73` 2026-12-07 03:13 [PERF] chore(reports): refresh dashboards after Wave 165/166/167 harvests
@@ -162,9 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `3b9c0af23` 2026-12-07 02:04 [GEN] fix(ghcd): account skipped files in GhcdFuzz207Check PASS gate
 - `fa58e234d` 2026-12-07 02:06 [RTS] chore(reports): refresh dashboards after RegionEscapeLowering RCA & w162 harvests
 - `593c19749` 2026-12-07 02:00 [GEN] fix(compiler-region-escape): pass mutable scratch scope to collectFormalUses
-- `a83db8b82` 2026-12-07 02:03 [RTS] fix(test-rts-stm): resolve pre-fix revision from introducing commit post-commit
-- `94ab873bc` 2026-12-07 01:53 [RTS] fix(rts-w162): single-queue TVar retry wait edges
-- `c68372f3c` 2026-12-07 01:47 [GEN] feat(unified-w162-driver-mstg): verify multi-module .mstg per target leg in-process from driver/
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 13:08 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 13:18 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -117h20m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -116h50m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -116h50m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -116h50m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -106h50m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -107h20m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -116h50m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -116h50m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -117h30m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -117h00m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -117h00m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -117h00m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -107h00m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -107h30m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -117h00m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -117h00m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -111h20m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -111h20m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -124h20m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -111h30m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -111h30m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -124h30m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -124h20m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -124h30m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -116h50m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -106h50m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -106h50m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -117h00m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -107h00m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -107h00m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,9 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 
 ## Recent master Landings
 
+- `c20b66a72` 2026-12-07 03:25 [GEN] feat(unified-w169-native-cli-b6): accept -stubdir/-dumpdir placement flags in the native CLI with fail-closed value validation
+- `a2843ebe1` 2026-12-07 03:22 [CONSOLIDATION] fix(unified-w167-ghcd-fold): force jsonl-scale String zero-copy so the 3.5x bound holds under multi-lane load
+- `90103dca1` 2026-12-07 03:21 [RTS] chore(reports): refresh dashboards after w168-01/05 harvests
 - `178491357` 2026-12-07 03:17 [GEN] feat(unified-w167-driver-b8): assemble linked packages into checked exe receipts with batch and structured diagnostics
 - `1524bcd50` 2026-12-07 03:17 [PIXEL] fix(pixel-w168): ThreadIdStatus resumed fixtures declare max_locals 15 for lstore 13
 - `fe368cb73` 2026-12-07 03:13 [PERF] chore(reports): refresh dashboards after Wave 165/166/167 harvests
@@ -329,22 +332,19 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 - `3b9c0af23` 2026-12-07 02:04 [GEN] fix(ghcd): account skipped files in GhcdFuzz207Check PASS gate
 - `fa58e234d` 2026-12-07 02:06 [RTS] chore(reports): refresh dashboards after RegionEscapeLowering RCA & w162 harvests
 - `593c19749` 2026-12-07 02:00 [GEN] fix(compiler-region-escape): pass mutable scratch scope to collectFormalUses
-- `a83db8b82` 2026-12-07 02:03 [RTS] fix(test-rts-stm): resolve pre-fix revision from introducing commit post-commit
-- `94ab873bc` 2026-12-07 01:53 [RTS] fix(rts-w162): single-queue TVar retry wait edges
-- `c68372f3c` 2026-12-07 01:47 [GEN] feat(unified-w162-driver-mstg): verify multi-module .mstg per target leg in-process from driver/
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-5.lan: active - | head -n 1)\012export COREUTILS=$(ls -d /nix/store/*coreutils*/bin | head -n 1)\012export PINNED_GHC_BIN=/nix/store/yvg
+- aarch64-darwin-5.lan: active - -m unittest tests.foundation.test_rca_job1469_region_escape_triad.Rca1469RegressionTests tests.foundation.test_rca_job14
 
 ## Remote Build Queue
 
-Running 3, queued 1, done 3, failed 17, cancelled 0.
+Running 3, queued 1, done 2, failed 18, cancelled 0.
 - job-1460: [P1] d3-p0-pixel-temurin-opt-v2 on aarch64-darwin-3.lan: running
 - job-1461: [P1] d4-p0-pixel-temurin-normal-v2 on aarch64-darwin-4.lan: running
-- job-1476: [P0] d5-p0-leased-green-verify-fe368cb73 on aarch64-darwin-5.lan: running
+- job-1477: [P0] d5-p0-full-green-verify-90103dca1 on aarch64-darwin-5.lan: running
 - job-1462: [P1] d4-p0-pixel-graal-normal-v2 on aarch64-darwin-4.lan: queued
 
