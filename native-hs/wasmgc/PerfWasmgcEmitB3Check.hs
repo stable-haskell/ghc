@@ -357,6 +357,7 @@ sampleInstrs =
   , I_I32WrapI64
   , I_F64Add
   , I_F64Sqrt
+  , I_F64Abs
   , I_F64ConvertSI64
   , I_I64TruncSF64
   , I_I64TruncUF64

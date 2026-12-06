@@ -203,6 +203,7 @@ checkConstBounds mod_ =
       I_F64Div -> Right ()
       I_F64Sqrt -> Right ()
       I_F64Neg -> Right ()
+      I_F64Abs -> Right ()
       I_F64Eq -> Right ()
       I_F64Ne -> Right ()
       I_F64Lt -> Right ()
@@ -653,6 +654,7 @@ encInstrAppendB9 I_F64Ge tail_ = 0x66 : tail_
 encInstrAppendB9 I_F64ConvertSI64 tail_ = 0xB9 : tail_
 encInstrAppendB9 I_F64ConvertUI64 tail_ = 0xBA : tail_
 encInstrAppendB9 I_F64Neg tail_ = 0x9A : tail_
+encInstrAppendB9 I_F64Abs tail_ = 0x99 : tail_
 encInstrAppendB9 I_I64TruncSF64 tail_ = 0xB0 : tail_
 encInstrAppendB9 I_I64TruncUF64 tail_ = 0xB1 : tail_
 encInstrAppendB9 I_I64ReinterpretF64 tail_ = 0xBD : tail_
@@ -1065,6 +1067,7 @@ encInstr I_F64Ge = [0x66]
 encInstr I_F64ConvertSI64 = [0xB9]
 encInstr I_F64ConvertUI64 = [0xBA]
 encInstr I_F64Neg = [0x9A]
+encInstr I_F64Abs = [0x99]
 encInstr I_I64TruncSF64 = [0xB0]
 encInstr I_I64TruncUF64 = [0xB1]
 encInstr I_I64ReinterpretF64 = [0xBD]
@@ -1338,6 +1341,7 @@ putInstrB3 I_F64Ge = BB.word8 0x66
 putInstrB3 I_F64ConvertSI64 = BB.word8 0xB9
 putInstrB3 I_F64ConvertUI64 = BB.word8 0xBA
 putInstrB3 I_F64Neg = BB.word8 0x9A
+putInstrB3 I_F64Abs = BB.word8 0x99
 putInstrB3 I_I64TruncSF64 = BB.word8 0xB0
 putInstrB3 I_I64TruncUF64 = BB.word8 0xB1
 putInstrB3 I_I64ReinterpretF64 = BB.word8 0xBD

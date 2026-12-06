@@ -661,6 +661,7 @@ decodeOne bs op o = case op of
   0xAC -> Right (I_I64ExtendI32S, o)
   0xAD -> Right (I_I64ExtendI32U, o)
   0x9A -> Right (I_F64Neg, o)
+  0x99 -> Right (I_F64Abs, o)
   0xB0 -> Right (I_I64TruncSF64, o)
   0xB1 -> Right (I_I64TruncUF64, o)
   0xB9 -> Right (I_F64ConvertSI64, o)
@@ -1597,6 +1598,9 @@ execOne st ins = case ins of
   I_F64Neg -> do
     (a, st1) <- popF64 st
     Right (pushV (VF64 (negate a)) st1, FNext)
+  I_F64Abs -> do
+    (a, st1) <- popF64 st
+    Right (pushV (VF64 (abs a)) st1, FNext)
   I_I64TruncSF64 -> do
     (x, st1) <- popF64 st
     if isNaN x || x < -9223372036854775808.0 || x >= 9223372036854775808.0

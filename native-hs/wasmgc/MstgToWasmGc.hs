@@ -363,6 +363,23 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- an @f32@ lane this subset does not have, so those spellings fail
 -- closed instead of returning the widened @f64@ bits.
 --
+-- Note [Absolute value in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The genuine GHC 9.14 @fabsDouble# :: Double# -> Double#@ and
+-- @fabsFloat# :: Float# -> Float#@ clear the IEEE sign bit. They are
+-- not @max x (negateDouble# x)@: that spelling mishandles @-0.0@
+-- (it keeps the sign of zero) and NaN. WebAssembly @f64.abs@
+-- ('I_F64Abs', @0x99@) is the exact bit operation, total over every
+-- input (NaN payloads are preserved, @-0.0@ becomes @+0.0@), so no
+-- trap guard is needed. Both rows are ordinary 'primSpec' entries
+-- ('f1'); @Float#@ rides @f64@ (See Note [Float widening]), where
+-- the sign bit sits at the same position, and the widened value is
+-- already exact. 'WasmGcVerifier' and 'WasmGcPhase2Verifier' decode
+-- @0x99@ as @[f64] -> [f64]@, the three 'WasmGcBinaryWriter'
+-- encoders emit it, the five 'WasmGcHeapLowering' sweeps thread it,
+-- and 'WasmGcSimOracle' applies 'abs' (which clears the sign of
+-- @-0.0@ and NaN in GHC.Float, matching the opcode).
+--
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
@@ -1086,6 +1103,7 @@ primSpec name = lookup name table
       , ("/##", f2 (binary (binF64 I_F64Div)))
       , ("negateDouble#", f1 (unary (++ [I_F64Neg])))
       , ("sqrtDouble#", f1 (unary (++ [I_F64Sqrt])))
+      , ("fabsDouble#", f1 (unary (++ [I_F64Abs])))
       , ("==##", g2 (binary (cmpF64 I_F64Eq)))
       , ("/=##", g2 (binary (cmpF64 I_F64Ne)))
       , ("<##", g2 (binary (cmpF64 I_F64Lt)))
@@ -1102,6 +1120,7 @@ primSpec name = lookup name table
       , ("timesFloat#", f2 (binary (binF64 I_F64Mul)))
       , ("divideFloat#", f2 (binary (binF64 I_F64Div)))
       , ("negateFloat#", f1 (unary (++ [I_F64Neg])))
+      , ("fabsFloat#", f1 (unary (++ [I_F64Abs])))
       , ("eqFloat#", g2 (binary (cmpF64 I_F64Eq)))
       , ("neFloat#", g2 (binary (cmpF64 I_F64Ne)))
       , ("ltFloat#", g2 (binary (cmpF64 I_F64Lt)))
