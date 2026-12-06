@@ -157,9 +157,9 @@ simplify :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
 simplify f (Var a) = case f a of
   Nothing -> Var a
   Just b  -> mkBool b
-simplify f (And xs) = mkAnd (map (\(L l x) -> L l (simplify f x)) xs)
-simplify f (Or xs)  = mkOr  (map (\(L l x) -> L l (simplify f x)) xs)
-simplify f (Parens x) = simplify f (unLoc x)
+simplify f (And xs) = mkAnd (map (\(L l x) -> L l (simplify @p f x)) xs)
+simplify f (Or xs)  = mkOr  (map (\(L l x) -> L l (simplify @p f x)) xs)
+simplify f (Parens x) = simplify @p f (unLoc x)
 #else
 simplify :: forall p. Eq (LIdP (GhcPass p))
           => (LIdP (GhcPass p) ->  Maybe Bool)
@@ -177,8 +177,9 @@ simplify f (Parens x) = simplify f (unLoc x)
 -- if it is, returns Nothing
 -- if it is not, return (Just remainder)
 #if defined(__MHS__)
--- As in 'simplify' above: spell the constraint expanded for MicroHs.
-isUnsatisfied :: Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
+-- As in 'simplify' above: spell the constraint expanded for MicroHs,
+-- and instantiate the recursive call at the same rigid pass.
+isUnsatisfied :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
 #else
 isUnsatisfied :: Eq (LIdP (GhcPass p))
 #endif
@@ -190,7 +191,11 @@ isUnsatisfied f bf
     | otherwise  = Just bf'
   where
   f' x = if f x then Just True else Nothing
+#if defined(__MHS__)
+  bf' = simplify @p f' bf
+#else
   bf' = simplify f' bf
+#endif
 
 -- prop_simplify:
 --   eval f x == True   <==>  isTrue  (simplify (Just . f) x)
