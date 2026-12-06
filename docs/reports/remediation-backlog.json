@@ -13,112 +13,92 @@
       "temurin-jar/normal",
       "temurin-jar/opt"
     ],
-    "latest_snapshot": "2026-12-02-post-527db397b-w94z",
+    "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
     "perf_history": "docs/reports/perf-history.json",
-    "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
+    "prev_snapshot": "2026-12-02-post-527db397b-w94z",
     "stock_run_id": "runtests:stock-ghc-9.14.1:normal",
     "testsuite_store": "docs/reports/testsuite-pixel-normal.json"
   },
   "items": [
     {
-      "detail": "Canonical warm cell bignum-arith-show:arith regressed from 7.193x to 9.093x (+26.4%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell atomic-primops-cas:default regressed from 2.531x to 3.744x (+47.9%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "bignum-arith-show:arith",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 9.093163073771333,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 7.192567011168161,
-        "regression_pct": 26.42
+        "cell": "atomic-primops-cas:default",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 3.7440436079940986,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 2.531005045052503,
+        "regression_pct": 47.93
       },
-      "id": "perf-suite-regression-bignum-arith-show-arith",
+      "id": "perf-suite-regression-atomic-primops-cas-default",
       "impact_score": 95.0,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: bignum-arith-show:arith (+26.4% vs prev wave)"
+      "title": "Perf wave regression: atomic-primops-cas:default (+47.9% vs prev wave)"
     },
     {
-      "detail": "Canonical warm cell bignum-arith-show:show regressed from 1.698x to 6.013x (+254.1%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell primes:default regressed from 2.461x to 4.372x (+77.6%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "bignum-arith-show:show",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 6.012821599732034,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 1.698074614852074,
-        "regression_pct": 254.1
+        "cell": "primes:default",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 4.371768604857361,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 2.461031556497539,
+        "regression_pct": 77.64
       },
-      "id": "perf-suite-regression-bignum-arith-show-show",
+      "id": "perf-suite-regression-primes-default",
       "impact_score": 95.0,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: bignum-arith-show:show (+254.1% vs prev wave)"
+      "title": "Perf wave regression: primes:default (+77.6% vs prev wave)"
     },
     {
-      "detail": "Canonical warm cell carry-overflow:default regressed from 1.330x to 1.709x (+28.5%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell tail-sum:integer-tail regressed from 0.091x to 0.126x (+37.7%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "carry-overflow:default",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 1.7092128743492745,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 1.33020515685234,
-        "regression_pct": 28.49
+        "cell": "tail-sum:integer-tail",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 0.1256529552860761,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 0.09124007622183641,
+        "regression_pct": 37.72
       },
-      "id": "perf-suite-regression-carry-overflow-default",
+      "id": "perf-suite-regression-tail-sum-integer-tail",
       "impact_score": 95.0,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: carry-overflow:default (+28.5% vs prev wave)"
+      "title": "Perf wave regression: tail-sum:integer-tail (+37.7% vs prev wave)"
     },
     {
-      "detail": "Canonical warm cell exception-catch-unwind:sync regressed from 7.469x to 13.437x (+79.9%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell word-bitops:direct regressed from 0.128x to 0.148x (+15.0%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "exception-catch-unwind:sync",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 13.43745420776159,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 7.469187201205317,
-        "regression_pct": 79.91
+        "cell": "word-bitops:direct",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 0.14759682615438321,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 0.1283159235810329,
+        "regression_pct": 15.03
       },
-      "id": "perf-suite-regression-exception-catch-unwind-sync",
+      "id": "perf-suite-regression-word-bitops-direct",
       "impact_score": 95.0,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: exception-catch-unwind:sync (+79.9% vs prev wave)"
-    },
-    {
-      "detail": "Canonical warm cell thunk-sieve:default regressed from 0.725x to 0.976x (+34.6%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
-      "est_min": 35,
-      "evidence": {
-        "cell": "thunk-sieve:default",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 0.9760404609804773,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 0.7251985280416682,
-        "regression_pct": 34.59
-      },
-      "id": "perf-suite-regression-thunk-sieve-default",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Perf wave regression: thunk-sieve:default (+34.6% vs prev wave)"
+      "title": "Perf wave regression: word-bitops:direct (+15.0% vs prev wave)"
     },
     {
       "detail": "Test codeGen/should_run:cgrun056 was PASS in runtests:temurin-jar:opt:64daecef3 (commit 64daecef3) and became FAIL in runtests:temurin-jar:opt:8aec8382272a (commit 8aec8382272ae6b34ede90a3e3aa3dccad394b1f). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Compiling cgrun056.hs Linking cgrun056 source-to-jar refused: envelope failed: ProcExit 1 --- stderr --- ghcjvm.compiler.finished.ModuleEnvelopeMain: finished-method refused: envelope[0] refused: finished-method refused: collection method bindings are not distinct full identities supervisor: tool-terminal si_code si_status 1 1 --- stdout ---",
@@ -167,104 +147,44 @@
       "title": "Testsuite regression: lib/integer:gcdInteger [temurin-jar/opt]"
     },
     {
-      "detail": "Canonical warm cell integer-divmod:default regressed from 2.816x to 3.179x (+12.9%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell rb-tree-map:default regressed from 1.813x to 1.983x (+9.4%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "integer-divmod:default",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 3.178695838495153,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 2.815922565945091,
-        "regression_pct": 12.88
+        "cell": "rb-tree-map:default",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 1.9831948659059573,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 1.8134292282819697,
+        "regression_pct": 9.36
       },
-      "id": "perf-suite-regression-integer-divmod-default",
-      "impact_score": 92.88,
+      "id": "perf-suite-regression-rb-tree-map-default",
+      "impact_score": 89.36,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: integer-divmod:default (+12.9% vs prev wave)"
+      "title": "Perf wave regression: rb-tree-map:default (+9.4% vs prev wave)"
     },
     {
-      "detail": "Canonical warm cell bytestring-builder-binary:default regressed from 1.827x to 2.038x (+11.5%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
+      "detail": "Canonical warm cell bignum-arith-show:arith regressed from 9.093x to 9.921x (+9.1%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
-        "cell": "bytestring-builder-binary:default",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 2.0377346868412642,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 1.8268564042148023,
-        "regression_pct": 11.54
+        "cell": "bignum-arith-show:arith",
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "latest_warm_ratio": 9.921174284837821,
+        "prev_snapshot": "2026-12-02-post-527db397b-w94z",
+        "prev_warm_ratio": 9.093163073771333,
+        "regression_pct": 9.11
       },
-      "id": "perf-suite-regression-bytestring-builder-binary-default",
-      "impact_score": 91.54,
+      "id": "perf-suite-regression-bignum-arith-show-arith",
+      "impact_score": 89.11,
       "kind": "regression",
       "priority": "P2",
       "queue_role": "regression_alert",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Perf wave regression: bytestring-builder-binary:default (+11.5% vs prev wave)"
-    },
-    {
-      "detail": "Canonical warm cell exception-catch-unwind:async regressed from 9.562x to 10.560x (+10.4%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
-      "est_min": 35,
-      "evidence": {
-        "cell": "exception-catch-unwind:async",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 10.560233256313014,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 9.561872716767827,
-        "regression_pct": 10.44
-      },
-      "id": "perf-suite-regression-exception-catch-unwind-async",
-      "impact_score": 90.44,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Perf wave regression: exception-catch-unwind:async (+10.4% vs prev wave)"
-    },
-    {
-      "detail": "Canonical warm cell rfib:default regressed from 1.338x to 1.417x (+5.9%) between 2026-12-01-post-865aa0f49-w94z and 2026-12-02-post-527db397b-w94z.",
-      "est_min": 35,
-      "evidence": {
-        "cell": "rfib:default",
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "latest_warm_ratio": 1.416927842922948,
-        "prev_snapshot": "2026-12-01-post-865aa0f49-w94z",
-        "prev_warm_ratio": 1.3375480547078278,
-        "regression_pct": 5.93
-      },
-      "id": "perf-suite-regression-rfib-default",
-      "impact_score": 85.93,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Perf wave regression: rfib:default (+5.9% vs prev wave)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark simple runs at 62.03x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "simple",
-        "category": "spectral",
-        "jvm_ms": 4898.934,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 78.97149999999999,
-        "ratio": 62.034202212190486
-      },
-      "id": "perf-nofib-outlier-simple",
-      "impact_score": 79.99,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: simple (62.03x)"
+      "title": "Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave)"
     },
     {
       "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:9b964fb1c).",
@@ -807,588 +727,532 @@
       "title": "Gap cluster: warnings FAIL (82 tests, temurin-jar/normal)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark fluid runs at 53.58x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark simple runs at 58.75x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "simple",
+        "category": "spectral",
+        "jvm_ms": 4645.354,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 79.076,
+        "ratio": 58.745434771612125
+      },
+      "id": "perf-nofib-outlier-simple",
+      "impact_score": 79.37,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: simple (58.75x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark fluid runs at 53.45x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "fluid",
         "category": "real",
-        "jvm_ms": 3439.5195,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 64.19200000000001,
-        "ratio": 53.58174694666001
+        "jvm_ms": 3417.554,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 63.941,
+        "ratio": 53.44855413584398
       },
       "id": "perf-nofib-outlier-fluid",
-      "impact_score": 76.79,
+      "impact_score": 76.72,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: fluid (53.58x)"
+      "title": "NoFib outlier: fluid (53.45x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark anna runs at 48.69x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark anna runs at 49.03x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "anna",
         "category": "real",
-        "jvm_ms": 4559.611999999999,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 93.6505,
-        "ratio": 48.68753503718613
+        "jvm_ms": 4618.093,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 94.184,
+        "ratio": 49.03267009258473
       },
       "id": "perf-nofib-outlier-anna",
-      "impact_score": 74.34,
+      "impact_score": 74.52,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: anna (48.69x)"
+      "title": "NoFib outlier: anna (49.03x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark mate runs at 41.19x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "mate",
-        "category": "spectral",
-        "jvm_ms": 2007.1415,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 48.7315,
-        "ratio": 41.18776356155669
-      },
-      "id": "perf-nofib-outlier-mate",
-      "impact_score": 70.59,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: mate (41.19x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark sphere runs at 40.75x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark sphere runs at 40.85x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "sphere",
         "category": "spectral",
-        "jvm_ms": 3825.049,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 93.8775,
-        "ratio": 40.74510931799419
+        "jvm_ms": 3715.114,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 90.936,
+        "ratio": 40.85416116829418
       },
       "id": "perf-nofib-outlier-sphere",
-      "impact_score": 70.37,
+      "impact_score": 70.43,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: sphere (40.75x)"
+      "title": "NoFib outlier: sphere (40.85x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark hidden runs at 40.58x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "hidden",
-        "category": "real",
-        "jvm_ms": 3217.938,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 79.303,
-        "ratio": 40.577758722873035
-      },
-      "id": "perf-nofib-outlier-hidden",
-      "impact_score": 70.29,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: hidden (40.58x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark cacheprof runs at 37.65x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "cacheprof",
-        "category": "real",
-        "jvm_ms": 2984.9995,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 79.275,
-        "ratio": 37.65373068432671
-      },
-      "id": "perf-nofib-outlier-cacheprof",
-      "impact_score": 68.83,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: cacheprof (37.65x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark scs runs at 37.38x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "scs",
-        "category": "real",
-        "jvm_ms": 2969.566,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 79.4485,
-        "ratio": 37.37724437843383
-      },
-      "id": "perf-nofib-outlier-scs",
-      "impact_score": 68.69,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: scs (37.38x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark rewrite runs at 36.92x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark rewrite runs at 40.19x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "rewrite",
         "category": "spectral",
-        "jvm_ms": 2344.12,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 63.484,
-        "ratio": 36.924579421586536
+        "jvm_ms": 2442.043,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 60.761,
+        "ratio": 40.19096130741759
       },
       "id": "perf-nofib-outlier-rewrite",
-      "impact_score": 68.46,
+      "impact_score": 70.1,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: rewrite (36.92x)"
+      "title": "NoFib outlier: rewrite (40.19x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark parser runs at 36.45x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark mate runs at 39.72x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "mate",
+        "category": "spectral",
+        "jvm_ms": 1931.282,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 48.622,
+        "ratio": 39.72033235983711
+      },
+      "id": "perf-nofib-outlier-mate",
+      "impact_score": 69.86,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: mate (39.72x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark scs runs at 37.77x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "scs",
+        "category": "real",
+        "jvm_ms": 2971.371,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 78.674,
+        "ratio": 37.7681444950047
+      },
+      "id": "perf-nofib-outlier-scs",
+      "impact_score": 68.88,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: scs (37.77x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark cacheprof runs at 36.74x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "cacheprof",
+        "category": "real",
+        "jvm_ms": 2895.871,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 78.816,
+        "ratio": 36.742171640276084
+      },
+      "id": "perf-nofib-outlier-cacheprof",
+      "impact_score": 68.37,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: cacheprof (36.74x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark parser runs at 36.49x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "parser",
         "category": "real",
-        "jvm_ms": 2332.1355,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 63.9785,
-        "ratio": 36.45186273513759
+        "jvm_ms": 2331.147,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 63.879,
+        "ratio": 36.493166768421545
       },
       "id": "perf-nofib-outlier-parser",
-      "impact_score": 68.23,
+      "impact_score": 68.25,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: parser (36.45x)"
+      "title": "NoFib outlier: parser (36.49x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark prolog runs at 35.90x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "prolog",
-        "category": "real",
-        "jvm_ms": 2300.28,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 64.075,
-        "ratio": 35.89980491611393
-      },
-      "id": "perf-nofib-outlier-prolog",
-      "impact_score": 67.95,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: prolog (35.90x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark puzzle runs at 35.88x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
-      "est_min": 35,
-      "evidence": {
-        "benchmark": "puzzle",
-        "category": "spectral",
-        "jvm_ms": 4360.441,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 121.51650000000001,
-        "ratio": 35.88353022017586
-      },
-      "id": "perf-nofib-outlier-puzzle",
-      "impact_score": 67.94,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_nofib",
-      "title": "NoFib outlier: puzzle (35.88x)"
-    },
-    {
-      "detail": "Canonical fast NoFib benchmark paraffins runs at 35.18x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark paraffins runs at 36.27x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "paraffins",
         "category": "imaginary",
-        "jvm_ms": 2233.9309999999996,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 63.507999999999996,
-        "ratio": 35.175584178371224
+        "jvm_ms": 2214.969,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 61.064,
+        "ratio": 36.27291038909996
       },
       "id": "perf-nofib-outlier-paraffins",
-      "impact_score": 67.59,
+      "impact_score": 68.14,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: paraffins (35.18x)"
+      "title": "NoFib outlier: paraffins (36.27x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark hartel/nucleic2 runs at 35.15x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark prolog runs at 36.17x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
-        "benchmark": "hartel/nucleic2",
-        "category": "spectral",
-        "jvm_ms": 2768.9925000000003,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 78.7705,
-        "ratio": 35.15265867298037
+        "benchmark": "prolog",
+        "category": "real",
+        "jvm_ms": 2307.671,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 63.798,
+        "ratio": 36.171525753158406
       },
-      "id": "perf-nofib-outlier-hartel-nucleic2",
-      "impact_score": 67.58,
+      "id": "perf-nofib-outlier-prolog",
+      "impact_score": 68.09,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: hartel/nucleic2 (35.15x)"
+      "title": "NoFib outlier: prolog (36.17x)"
     },
     {
-      "detail": "Canonical fast NoFib benchmark hpg runs at 35.16x native in 2026-12-02-post-527db397b-w94z (threshold 5.0x).",
+      "detail": "Canonical fast NoFib benchmark exact-reals runs at 36.04x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "exact-reals",
+        "category": "spectral",
+        "jvm_ms": 2192.507,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 60.827,
+        "ratio": 36.044963585249974
+      },
+      "id": "perf-nofib-outlier-exact-reals",
+      "impact_score": 68.02,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: exact-reals (36.04x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark puzzle runs at 35.74x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "puzzle",
+        "category": "spectral",
+        "jvm_ms": 4330.614,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 121.185,
+        "ratio": 35.735561331848
+      },
+      "id": "perf-nofib-outlier-puzzle",
+      "impact_score": 67.87,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: puzzle (35.74x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark hidden runs at 35.49x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "hidden",
+        "category": "real",
+        "jvm_ms": 3205.42,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 90.318,
+        "ratio": 35.490378440620916
+      },
+      "id": "perf-nofib-outlier-hidden",
+      "impact_score": 67.75,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: hidden (35.49x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark hpg runs at 35.50x native in 2026-12-06-post-9ed229a39-s65 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
         "benchmark": "hpg",
         "category": "real",
-        "jvm_ms": 2779.8805,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_ms": 79.0685,
-        "ratio": 35.15787576594978
+        "jvm_ms": 2797.544,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_ms": 78.798,
+        "ratio": 35.5027284956471
       },
       "id": "perf-nofib-outlier-hpg",
-      "impact_score": 67.58,
+      "impact_score": 67.75,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_nofib",
-      "title": "NoFib outlier: hpg (35.16x)"
+      "title": "NoFib outlier: hpg (35.50x)"
     },
     {
-      "detail": "Canonical warm suite cell exception-catch-unwind:sync runs at 13.44x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "exception-catch-unwind:sync",
-        "jvm_warm_ms": 75.08244790555555,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 5.585772222222222,
-        "warm_ratio": 13.43745420776159
-      },
-      "id": "perf-suite-outlier-exception-catch-unwind-sync",
-      "impact_score": 63.44,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: exception-catch-unwind:sync (13.44x)"
-    },
-    {
-      "detail": "Canonical warm suite cell exception-catch-unwind:async runs at 10.56x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "exception-catch-unwind:async",
-        "jvm_warm_ms": 6.393709916666667,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.6373055555555556,
-        "warm_ratio": 10.560233256313014
-      },
-      "id": "perf-suite-outlier-exception-catch-unwind-async",
-      "impact_score": 60.56,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: exception-catch-unwind:async (10.56x)"
-    },
-    {
-      "detail": "Canonical warm suite cell bignum-arith-show:arith runs at 9.09x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell bignum-arith-show:arith runs at 9.92x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
         "cell": "bignum-arith-show:arith",
-        "jvm_warm_ms": 0.06592662222222223,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.007822222222222223,
-        "warm_ratio": 9.093163073771333
+        "jvm_warm_ms": 0.12057333888888888,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.007905555555555556,
+        "warm_ratio": 9.921174284837821
       },
       "id": "perf-suite-outlier-bignum-arith-show-arith",
-      "impact_score": 59.09,
+      "impact_score": 59.92,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: bignum-arith-show:arith (9.09x)"
+      "title": "Slow warm cell: bignum-arith-show:arith (9.92x)"
     },
     {
-      "detail": "Canonical warm suite cell bernoulli:default runs at 7.49x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell bernoulli:default runs at 7.18x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
         "cell": "bernoulli:default",
-        "jvm_warm_ms": 42.884561850000004,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 5.725883333333333,
-        "warm_ratio": 7.487005442952922
+        "jvm_warm_ms": 40.96417865555556,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 5.701161111111111,
+        "warm_ratio": 7.1814188121526925
       },
       "id": "perf-suite-outlier-bernoulli-default",
-      "impact_score": 57.49,
+      "impact_score": 57.18,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: bernoulli:default (7.49x)"
+      "title": "Slow warm cell: bernoulli:default (7.18x)"
     },
     {
-      "detail": "Canonical warm suite cell stm-contended-bank:default runs at 6.86x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell stm-contended-bank:default runs at 7.18x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
         "cell": "stm-contended-bank:default",
-        "jvm_warm_ms": 2.949675988888889,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.45377222222222224,
-        "warm_ratio": 6.858160986700716
+        "jvm_warm_ms": 3.0720041666666664,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.45192777777777776,
+        "warm_ratio": 7.180854549001468
       },
       "id": "perf-suite-outlier-stm-contended-bank-default",
-      "impact_score": 56.86,
+      "impact_score": 57.18,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: stm-contended-bank:default (6.86x)"
+      "title": "Slow warm cell: stm-contended-bank:default (7.18x)"
     },
     {
-      "detail": "Canonical warm suite cell bignum-arith-show:show runs at 6.01x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "bignum-arith-show:show",
-        "jvm_warm_ms": 0.09856481111111112,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.018222222222222223,
-        "warm_ratio": 6.012821599732034
-      },
-      "id": "perf-suite-outlier-bignum-arith-show-show",
-      "impact_score": 56.01,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: bignum-arith-show:show (6.01x)"
-    },
-    {
-      "detail": "Canonical warm suite cell mvar-pingpong:default runs at 4.86x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell mvar-pingpong:default runs at 4.59x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
         "cell": "mvar-pingpong:default",
-        "jvm_warm_ms": 3.5352219499999995,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.7595555555555555,
-        "warm_ratio": 4.859742938887651
+        "jvm_warm_ms": 3.3405068944444447,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.7592611111111112,
+        "warm_ratio": 4.593904449862338
       },
       "id": "perf-suite-outlier-mvar-pingpong-default",
-      "impact_score": 54.86,
+      "impact_score": 54.59,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: mvar-pingpong:default (4.86x)"
+      "title": "Slow warm cell: mvar-pingpong:default (4.59x)"
     },
     {
-      "detail": "Canonical warm suite cell word-bitops:wrapper runs at 4.42x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell bignum-arith-show:show runs at 4.57x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
-        "cell": "word-bitops:wrapper",
-        "jvm_warm_ms": 134.02543125555556,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 30.32923333333333,
-        "warm_ratio": 4.4182690597730225
+        "cell": "bignum-arith-show:show",
+        "jvm_warm_ms": 0.07288800555555557,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.01757777777777778,
+        "warm_ratio": 4.570718483934092
       },
-      "id": "perf-suite-outlier-word-bitops-wrapper",
-      "impact_score": 54.42,
+      "id": "perf-suite-outlier-bignum-arith-show-show",
+      "impact_score": 54.57,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: word-bitops:wrapper (4.42x)"
+      "title": "Slow warm cell: bignum-arith-show:show (4.57x)"
     },
     {
-      "detail": "Canonical warm suite cell integer-divmod:default runs at 3.18x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "integer-divmod:default",
-        "jvm_warm_ms": 4.130964344444444,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 1.2964555555555555,
-        "warm_ratio": 3.178695838495153
-      },
-      "id": "perf-suite-outlier-integer-divmod-default",
-      "impact_score": 53.18,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: integer-divmod:default (3.18x)"
-    },
-    {
-      "detail": "Canonical warm suite cell ffi-downcall-upcall:foreignptr-finalize runs at 3.06x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "ffi-downcall-upcall:foreignptr-finalize",
-        "jvm_warm_ms": 0.14092270555555556,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.050105555555555556,
-        "warm_ratio": 3.060295688246147
-      },
-      "id": "perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize",
-      "impact_score": 53.06,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.06x)"
-    },
-    {
-      "detail": "Canonical warm suite cell exception-catch-unwind:cancel-O0 runs at 3.04x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "exception-catch-unwind:cancel-O0",
-        "jvm_warm_ms": 3.6122201333333335,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 1.2054111111111112,
-        "warm_ratio": 3.0435498584417844
-      },
-      "id": "perf-suite-outlier-exception-catch-unwind-cancel-o0",
-      "impact_score": 53.04,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: exception-catch-unwind:cancel-O0 (3.04x)"
-    },
-    {
-      "detail": "Canonical warm suite cell thread-ring:default runs at 3.03x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "thread-ring:default",
-        "jvm_warm_ms": 8.294092838888888,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 2.7507777777777775,
-        "warm_ratio": 3.0270270651614664
-      },
-      "id": "perf-suite-outlier-thread-ring-default",
-      "impact_score": 53.03,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: thread-ring:default (3.03x)"
-    },
-    {
-      "detail": "Canonical warm suite cell ffi-downcall-upcall:unsafe-downcall runs at 2.57x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "ffi-downcall-upcall:unsafe-downcall",
-        "jvm_warm_ms": 0.11751250555555556,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.04892777777777778,
-        "warm_ratio": 2.5681883990215115
-      },
-      "id": "perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall",
-      "impact_score": 52.57,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.57x)"
-    },
-    {
-      "detail": "Canonical warm suite cell atomic-primops-cas:default runs at 2.53x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
-      "est_min": 35,
-      "evidence": {
-        "cell": "atomic-primops-cas:default",
-        "jvm_warm_ms": 2.741516461111111,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 1.1191222222222224,
-        "warm_ratio": 2.531005045052503
-      },
-      "id": "perf-suite-outlier-atomic-primops-cas-default",
-      "impact_score": 52.53,
-      "kind": "outlier",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "perf_suite",
-      "title": "Slow warm cell: atomic-primops-cas:default (2.53x)"
-    },
-    {
-      "detail": "Canonical warm suite cell primes:default runs at 2.46x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell primes:default runs at 4.37x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
         "cell": "primes:default",
-        "jvm_warm_ms": 1.2151594722222223,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 0.5175555555555555,
-        "warm_ratio": 2.461031556497539
+        "jvm_warm_ms": 2.1584196777777778,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.5215833333333333,
+        "warm_ratio": 4.371768604857361
       },
       "id": "perf-suite-outlier-primes-default",
-      "impact_score": 52.46,
+      "impact_score": 54.37,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: primes:default (2.46x)"
+      "title": "Slow warm cell: primes:default (4.37x)"
     },
     {
-      "detail": "Canonical warm suite cell bytestring-builder-binary:default runs at 2.04x native in 2026-12-02-post-527db397b-w94z (threshold 2.0x).",
+      "detail": "Canonical warm suite cell word-bitops:wrapper runs at 4.37x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
       "est_min": 35,
       "evidence": {
-        "cell": "bytestring-builder-binary:default",
-        "jvm_warm_ms": 16.067784,
-        "latest_snapshot": "2026-12-02-post-527db397b-w94z",
-        "native_warm_ms": 7.863477777777777,
-        "warm_ratio": 2.0377346868412642
+        "cell": "word-bitops:wrapper",
+        "jvm_warm_ms": 132.44949095,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 30.302194444444446,
+        "warm_ratio": 4.370662159242349
       },
-      "id": "perf-suite-outlier-bytestring-builder-binary-default",
-      "impact_score": 52.04,
+      "id": "perf-suite-outlier-word-bitops-wrapper",
+      "impact_score": 54.37,
       "kind": "outlier",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "perf_suite",
-      "title": "Slow warm cell: bytestring-builder-binary:default (2.04x)"
+      "title": "Slow warm cell: word-bitops:wrapper (4.37x)"
+    },
+    {
+      "detail": "Canonical warm suite cell atomic-primops-cas:default runs at 3.74x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "atomic-primops-cas:default",
+        "jvm_warm_ms": 2.807073455555556,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.7902555555555555,
+        "warm_ratio": 3.7440436079940986
+      },
+      "id": "perf-suite-outlier-atomic-primops-cas-default",
+      "impact_score": 53.74,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: atomic-primops-cas:default (3.74x)"
+    },
+    {
+      "detail": "Canonical warm suite cell integer-divmod:default runs at 3.23x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "integer-divmod:default",
+        "jvm_warm_ms": 4.320575016666667,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 1.3606833333333332,
+        "warm_ratio": 3.2258036928209592
+      },
+      "id": "perf-suite-outlier-integer-divmod-default",
+      "impact_score": 53.23,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: integer-divmod:default (3.23x)"
+    },
+    {
+      "detail": "Canonical warm suite cell ffi-downcall-upcall:foreignptr-finalize runs at 3.07x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:foreignptr-finalize",
+        "jvm_warm_ms": 0.14009861666666668,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.04883333333333333,
+        "warm_ratio": 3.0694855052389984
+      },
+      "id": "perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize",
+      "impact_score": 53.07,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.07x)"
+    },
+    {
+      "detail": "Canonical warm suite cell thread-ring:default runs at 2.91x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "thread-ring:default",
+        "jvm_warm_ms": 7.902639161111112,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 2.7250777777777775,
+        "warm_ratio": 2.912062689571288
+      },
+      "id": "perf-suite-outlier-thread-ring-default",
+      "impact_score": 52.91,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: thread-ring:default (2.91x)"
+    },
+    {
+      "detail": "Canonical warm suite cell ffi-downcall-upcall:unsafe-downcall runs at 2.47x native in 2026-12-06-post-9ed229a39-s65 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:unsafe-downcall",
+        "jvm_warm_ms": 0.11232957777777779,
+        "latest_snapshot": "2026-12-06-post-9ed229a39-s65",
+        "native_warm_ms": 0.04872777777777778,
+        "warm_ratio": 2.466379061216662
+      },
+      "id": "perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall",
+      "impact_score": 52.47,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.47x)"
     }
   ],
   "remediation_delta": [
@@ -10888,16 +10752,16 @@
   "summary": {
     "by_kind": {
       "cluster": 20,
-      "outlier": 31,
-      "regression": 11
+      "outlier": 27,
+      "regression": 8
     },
     "by_source": {
       "perf_nofib": 15,
-      "perf_suite": 25,
+      "perf_suite": 18,
       "testsuite": 22
     },
-    "p2_regression_alerts": 11,
-    "p3_idle_slot_fillers": 51,
-    "total": 62
+    "p2_regression_alerts": 8,
+    "p3_idle_slot_fillers": 47,
+    "total": 55
   }
 }

@@ -157,7 +157,7 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 
 | Runtime | Speed | Geomean | Source |
 | --- | --- | --- | --- |
-| Temurin | `fast` | 21.1x (114/118 · partial) | last: 21.1x @ `2026-12-02-post-527db397b-w94z` |
+| Temurin | `fast` | 21.2x (114/118 · partial) | `2026-12-06-post-9ed229a39-s65` (current) |
 | Temurin | `norm` | 11.0x (112/118 · partial) | last: 11.0x @ `2026-12-01-post-865aa0f49-w94z` |
 | Temurin | `slow` | 6.83x (108/118 · partial) | last: 6.83x @ `2026-12-01-post-865aa0f49-w94z` |
 | GraalVM | `fast` | 27.7x (113/118 · partial) | last: 27.7x @ `2026-12-01-post-865aa0f49-w94z` |
@@ -171,7 +171,7 @@ _Compute (inner, excl. JVM/AOT startup) and AOT training / startup overhead are 
 
 | Wave | Compute geomean (inner, excl. startup) | Median JVM startup | AOT training |
 | --- | --- | --- | --- |
-| `2026-12-02-post-527db397b-w94z` | — (pre-split wall only) | — (pre-split wall only) | train 210.3 (full) / startup — |
+| `2026-12-06-post-9ed229a39-s65` | — (pre-split wall only) | — (pre-split wall only) | train 4,655.4 (full) / startup — |
 
 
 <details>
@@ -246,7 +246,7 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `2026-12-04-post-07dac20b8-w94z` | `07dac20b8` | 1.36x | 11.2x | n/a | 11.0x (last: `2026-12-01-post-865aa0f49-w94z`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | post-Batch87-5Targets (d3-w94z) |
 | `2026-12-04-post-02136cf07-b100` | `02136cf07` | 1.45x | 11.2x | n/a | 11.0x (last: `2026-12-01-post-865aa0f49-w94z`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | post-Batch93-5Targets (d3-b100) |
 | `2026-12-06-post-75cd26010-b126` | `75cd26010` | 1.48x | 11.0x | n/a | 11.0x (last: `2026-12-01-post-865aa0f49-w94z`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | post-Batch126-5Targets (d3-d4) |
-| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 1.36x | 10.9x | n/a | 11.0x (last: `2026-12-01-post-865aa0f49-w94z`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #65 (B136+last-piece, 5 Targets d3+d4) |
+| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 1.36x | 10.9x | 21.2x | 11.0x (last: `2026-12-01-post-865aa0f49-w94z`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #65 (B136+last-piece, 5 Targets d3+d4) |
 
 _Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i, wave-36, wave-37, wave-38, wave-39, wave-40, wave-43, wave-44, 2026-11-30-post-w34z-darwin4, 2026-11-30-post-d7fc4af90-w94, 2026-12-01-post-865aa0f49-w94z, 2026-12-02-post-527db397b-w94z, 2026-12-03-post-e2943daad-w94z, 2026-12-04-post-7127e0f8e-w94z, 2026-12-04-post-07dac20b8-w94z, 2026-12-04-post-02136cf07-b100, 2026-12-06-post-75cd26010-b126, 2026-12-06-post-9ed229a39-s65._
 
@@ -473,6 +473,7 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-44` | 112/118 | 18.9x | 9.84x | 22.1x | 32.9x | 15.8x | 23.0x | 14.8x | 15.2x | — | — (pre-split wall only) |
 | `2026-12-01-post-865aa0f49-w94z` | 113/118 | 24.0x | 14.6x | 26.8x | 39.9x | 19.9x | 27.9x | 21.3x | 20.6x | — | — (pre-split wall only) |
 | `2026-12-02-post-527db397b-w94z` | 114/118 | 21.1x | 12.7x | 24.1x | 35.7x | 16.6x | 24.7x | 19.0x | 18.3x | — | train 210.3 (full) / startup — |
+| `2026-12-06-post-9ed229a39-s65` | 114/118 | 21.2x | 12.4x | 23.6x | 36.0x | 16.8x | 24.7x | 18.9x | 18.5x | — | train 4,655.4 (full) / startup — |
 
 
 ## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
@@ -483,7 +484,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 
 | Speed | Runtime | Passed / Total | Geomean | log10 | p10 / p50 / p90 | imaginary | real | shootout | spectral |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | Temurin | — | last: 21.1x @ `2026-12-02-post-527db397b-w94z` (114/118 · partial) | — | — | — | — | — | — |
+| `fast` | Temurin | 114/118 | 21.2x (114/118 · partial) | 1.327 | 12.4x / 23.6x / 36.0x | 16.8x | 18.5x | 18.9x | 24.7x |
 | `fast` | GraalVM | — | last: 27.7x @ `2026-12-01-post-865aa0f49-w94z` (113/118 · partial) | — | — | — | — | — | — |
 | `norm` | Temurin | — | last: 11.0x @ `2026-12-01-post-865aa0f49-w94z` (112/118 · partial) | — | — | — | — | — | — |
 | `norm` | GraalVM | — | last: 13.3x @ `2026-12-02-post-527db397b-w94z` (113/118 · partial) | — | — | — | — | — | — |
@@ -557,7 +558,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-12-04-post-07dac20b8-w94z` | `07dac20b8` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-12-04-post-02136cf07-b100` | `02136cf07` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-12-06-post-75cd26010-b126` | `75cd26010` | n/a | n/a | n/a | n/a | n/a | n/a |
-| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 21.2x | n/a | n/a | n/a | n/a | n/a |
 
 
 ## NoFib input-size / time scaling (fast · norm · slow)
@@ -609,7 +610,7 @@ Commit cohort: same-commit (`9ed229a39`).
 | Concurrency & STM | 2.91x (5/6) | 6.53x (5/6) | n/a | n/a | n/a |
 | Exceptions & FFI | 1.42x (4/7) | 2.66x (4/7) | n/a | 0.20x (3/7) | n/a |
 | Cold Startup | 18.4x (4/4) | 20.8x (4/4) | n/a | n/a | n/a |
-| NoFib | 21.1x (114/118) | 13.3x (113/118) | n/a | n/a | n/a |
+| NoFib | 21.2x (114/118) | 13.3x (113/118) | n/a | n/a | n/a |
 
 ### Coverage accounting (Why N < M)
 
