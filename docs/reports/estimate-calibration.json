@@ -3381,6 +3381,34 @@
       "started_at": "2026-12-06T00:17:22+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 22.62,
+      "completed_at": "2026-12-06T01:45:26+00:00",
+      "delta_min": -22.38,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1383 (d5-p0-validator-83cls-zgc-triads-f82319f69)",
+      "ratio": 0.5026,
+      "resource_class": "M",
+      "slice_id": "job-1383",
+      "started_at": "2026-12-06T01:22:49+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 76.25,
+      "completed_at": "2026-12-06T02:39:04+00:00",
+      "delta_min": 31.25,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1381 (d3-p0-nofib-norm-f82319f69-temurin)",
+      "ratio": 1.6944,
+      "resource_class": "M",
+      "slice_id": "job-1381",
+      "started_at": "2026-12-06T01:22:49+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"

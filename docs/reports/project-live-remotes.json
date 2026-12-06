@@ -2,9 +2,9 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 96.0,
+      "disk_avail_gb": 95.8,
       "disk_total_gb": 460.4,
-      "disk_used_gb": 329.6,
+      "disk_used_gb": 329.8,
       "disk_used_pct": 78,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
@@ -13,9 +13,9 @@
     },
     {
       "detail": "reachable, queue idle",
-      "disk_avail_gb": 32.0,
+      "disk_avail_gb": 31.8,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 154.5,
+      "disk_used_gb": 154.7,
       "disk_used_pct": 83,
       "eta": "",
       "host": "aarch64-darwin-3.lan",
@@ -23,26 +23,26 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
-      "disk_avail_gb": 39.6,
+      "detail": "scripts/run_nofib.py --speed norm --jvm graal --java /nix/store/zg6f03af8di8cmim0f4jwdzr4yqmdi7k-graalvm-ce-25.0.2/bin/j",
+      "disk_avail_gb": 39.1,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 152.9,
+      "disk_used_gb": 153.5,
       "disk_used_pct": 80,
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
-      "disk_avail_gb": 57.8,
+      "detail": "-c \"import os,shutil,subprocess,sys\\ndef _nix_ok():\\n  try:\\n  import shutil as _sh\\n  if not (os.path.isfile('flake.nix",
+      "disk_avail_gb": 57.4,
       "disk_total_gb": 228.3,
-      "disk_used_gb": 145.9,
+      "disk_used_gb": 146.4,
       "disk_used_pct": 72,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     }
   ],
   "probed": true

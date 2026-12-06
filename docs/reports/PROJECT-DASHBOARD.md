@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2aaffd3fe` - master - Generated 2026-12-06 01:10 UTC.
+HEAD `67806d7d0` - master - Generated 2026-12-06 02:40 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 223 commits / 24h; 69 worktrees tracked
+- Fleet: 213 commits / 24h; 81 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 223 commits; 7d: 1040; 14d: 2181; 28d: 2955; 56d: 6509; Since 2026-08-20: 9,056 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 213 commits; 7d: 1047; 14d: 2188; 28d: 2962; 56d: 6516; Since 2026-08-20: 9,063 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,13 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 
 ## Recent master Landings
 
+- `67806d7d0` 2026-12-06 10:39 [PERF] perf(compiler-intrinsics-b3): hoist constants & optimize compiler intrinsics + triad
+- `f82319f69` 2026-12-06 10:21 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 137-139 harvest
+- `ca6d9f36b` 2026-12-06 10:09 [GEN] Batch 139: O(N) single-pass cockpit/MCP/toolchain-plan/rebase-audit scripts
+- `ba12e9065` 2026-12-06 10:09 [PERF] perf(scripts-d9c-b3): O(N) single-pass D9c supervision/gate/budget scripts + triad
+- `232a22810` 2026-12-06 10:14 [PERF] perf(rts-scheduler-core-b3): C2 inline-budget & zero-indy optimization for Apply/Capability/Park + triad
+- `a054bdb6e` 2026-12-06 09:51 [PERF] perf(native-arch-elf-b3): O(N log N) multi-arch ELF & direct-compiler driver modules + triad
+- `8ed063dd2` 2026-12-06 10:12 [PERF] reports(perf): attach 116+/118 GraalVM 25 NoFib fast summary to Snapshot #65
 - `2aaffd3fe` 2026-12-06 09:30 [PERF] perf(validator-b3): O(N) single-pass JSTG validator & allocation optimization + triad
 - `11666c000` 2026-12-06 09:54 [PERF] reports(perf): attach 114/118 Temurin NoFib fast summary to Snapshot #65
 - `383309a5b` 2026-12-06 08:54 [PERF] reports(perf): ingest Snapshot #65 @ 9ed229a39 (5 targets d3+d4)
@@ -158,13 +165,6 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 - `f531cfe2c` 2026-12-06 05:00 [PERF] BATCH 135: native LLVM phase-B corpus O(N log N) perf (Builder/Set/Map single-pass)
 - `28011110a` 2026-12-06 05:03 [PERF] perf(native-llvm-core-b3): linear-time core LLVM bitcode lane (Builder/ShowS/Set single-pass)
 - `abf24f1f6` 2026-12-06 04:50 [PERF] BATCH 135: native frontend-tools O(N log N) perf (Builder/ShowS single-pass)
-- `e589b2403` 2026-12-06 05:05 [PERF] perf(native-driver-remaining-b3): set/map/ShowS single-pass scans + check triad
-- `686a39e45` 2026-12-06 04:50 [PERF] perf(native-codegen-atoms-b3): O(N log N) atom/codegen slice
-- `0fb4f9a73` 2026-12-06 04:44 [GEN] fix(soak): align atomicReadWordAddr# shape probe (1,1) and avoid invokedynamic concat in ByteArrayAddrCopyOps.coldStaticBase
-- `86b9ae3c4` 2026-12-06 04:30 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 132-134 harvest
-- `a48707096` 2026-12-06 04:15 [PERF] perf(native-mstg-omni-b3): unified CLI/daemon/omni/in-tree driver and reuse O(N log N)
-- `f619a662b` 2026-12-06 04:23 [PERF] BATCH 134: native plan-core O(N log N) perf (Builder/Set/Map single-pass)
-- `73de7cd13` 2026-12-06 03:46 [PERF] BATCH 134: linearize O(N^2) loops in perf/testsuite runners (b3)
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation flagship-apps ghcd-daemon jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 43.9h (done ~2026-12-07 21:02 UTC); total work: 104.1h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 43.9h (done ~2026-12-07 22:32 UTC); total work: 104.1h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.63x median actual/est over 257 samples (MAE 23.6m); calibrated ETA ~27.8h; P50 (nominal) ETA ~43.9h / P80 (conservative) ETA ~75.7h (80th-pct ratio 1.09x).
+Estimate calibration: 0.63x median actual/est over 259 samples (MAE 23.6m); calibrated ETA ~27.8h; P50 (nominal) ETA ~43.9h / P80 (conservative) ETA ~76.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -100h10m -> +0h05m on Local-1 [P0 M 149m (raw 240m · M 0.62x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -89h40m -> +0h05m on Local-10 [P0 M 93m (raw 150m · M 0.62x)]
-- mstg-multibackend/mb-dotnet: -99h40m -> +0h05m on Local-11 [P0 M 75m (raw 120m · M 0.62x)]
-- mstg-multibackend/mb-llvm: -99h40m -> +0h05m on Local-12 [P0 M 75m (raw 120m · M 0.62x)]
-- mstg-multibackend/mb-wasmgc: -99h40m -> +0h05m on Local-2 [P0 M 75m (raw 120m · M 0.62x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -90h10m -> +0h05m on Local-3 [P0 M 149m (raw 240m · M 0.62x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -99h40m -> +0h05m on Local-4 [P2 M 25m (raw 40m · M 0.62x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -99h40m -> +0h05m on Local-5 [P2 M 22m (raw 35m · M 0.62x)]
+- testsuite-pixel/pixel:temurin-jar: -101h40m -> +0h05m on Local-1 [P0 M 149m (raw 240m · M 0.62x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -91h10m -> +0h05m on Local-10 [P0 M 93m (raw 150m · M 0.62x)]
+- mstg-multibackend/mb-dotnet: -101h10m -> +0h05m on Local-11 [P0 M 75m (raw 120m · M 0.62x)]
+- mstg-multibackend/mb-llvm: -101h10m -> +0h05m on Local-12 [P0 M 75m (raw 120m · M 0.62x)]
+- mstg-multibackend/mb-wasmgc: -101h10m -> +0h05m on Local-2 [P0 M 75m (raw 120m · M 0.62x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -91h40m -> +0h05m on Local-3 [P0 M 149m (raw 240m · M 0.62x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -101h10m -> +0h05m on Local-4 [P2 M 25m (raw 40m · M 0.62x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -101h10m -> +0h05m on Local-5 [P2 M 22m (raw 35m · M 0.62x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h56m on Local-6 [P0 M 56m (raw 90m · M 0.62x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h56m on Local-7 [P1 M 56m (raw 90m · M 0.62x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h56m on Local-8 [P1 M 56m (raw 90m · M 0.62x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h56m on Local-9 [P1 M 56m (raw 90m · M 0.62x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -94h10m -> +0h05m on Remote-1 [P0 X 150m]
-- perf-parity-100pct/perf:cold-startup-aot: -89h40m -> +0h05m on Remote-2 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -89h40m -> +0h05m on Remote-3 [P0 X 120m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -95h40m -> +0h05m on Remote-1 [P0 X 150m]
+- perf-parity-100pct/perf:cold-startup-aot: -91h10m -> +0h05m on Remote-2 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -91h10m -> +0h05m on Remote-3 [P0 X 120m]
 - release-distribution/dist-flake-nix-source-builds: +0h22m -> +1h29m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
 - release-distribution/dist-curl-sh-installer: +0h25m -> +1h02m on Local-4 [P2 M 37m (raw 60m · M 0.62x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h56m -> +1h33m on Local-6 [P2 M 37m (raw 60m · M 0.62x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h33m -> +4h40m on Local-10 [P0 M 187m (raw 300m · M 0.62x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -94h10m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -107h10m -> +0h05m on Remote-3 [P0 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -107h10m -> +0h05m on Remote-1 [P0 X 60m]
-- stackage-conformance/stackage-l0-core-71: -99h40m -> +0h05m on Remote-3 [P2 X 90m] [critical]
+- testsuite-pixel/pixel:ghc-ng-ncg: -95h40m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -108h40m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -108h40m -> +0h05m on Remote-1 [P0 X 60m]
+- stackage-conformance/stackage-l0-core-71: -101h10m -> +0h05m on Remote-3 [P2 X 90m] [critical]
 - perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-1 [P0 X 240m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-3 [P0 X 240m]
@@ -296,6 +296,13 @@ Estimate calibration: 0.63x median actual/est over 257 samples (MAE 23.6m); cali
 
 ## Recent master Landings
 
+- `67806d7d0` 2026-12-06 10:39 [PERF] perf(compiler-intrinsics-b3): hoist constants & optimize compiler intrinsics + triad
+- `f82319f69` 2026-12-06 10:21 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 137-139 harvest
+- `ca6d9f36b` 2026-12-06 10:09 [GEN] Batch 139: O(N) single-pass cockpit/MCP/toolchain-plan/rebase-audit scripts
+- `ba12e9065` 2026-12-06 10:09 [PERF] perf(scripts-d9c-b3): O(N) single-pass D9c supervision/gate/budget scripts + triad
+- `232a22810` 2026-12-06 10:14 [PERF] perf(rts-scheduler-core-b3): C2 inline-budget & zero-indy optimization for Apply/Capability/Park + triad
+- `a054bdb6e` 2026-12-06 09:51 [PERF] perf(native-arch-elf-b3): O(N log N) multi-arch ELF & direct-compiler driver modules + triad
+- `8ed063dd2` 2026-12-06 10:12 [PERF] reports(perf): attach 116+/118 GraalVM 25 NoFib fast summary to Snapshot #65
 - `2aaffd3fe` 2026-12-06 09:30 [PERF] perf(validator-b3): O(N) single-pass JSTG validator & allocation optimization + triad
 - `11666c000` 2026-12-06 09:54 [PERF] reports(perf): attach 114/118 Temurin NoFib fast summary to Snapshot #65
 - `383309a5b` 2026-12-06 08:54 [PERF] reports(perf): ingest Snapshot #65 @ 9ed229a39 (5 targets d3+d4)
@@ -325,22 +332,22 @@ Estimate calibration: 0.63x median actual/est over 257 samples (MAE 23.6m); cali
 - `f531cfe2c` 2026-12-06 05:00 [PERF] BATCH 135: native LLVM phase-B corpus O(N log N) perf (Builder/Set/Map single-pass)
 - `28011110a` 2026-12-06 05:03 [PERF] perf(native-llvm-core-b3): linear-time core LLVM bitcode lane (Builder/ShowS/Set single-pass)
 - `abf24f1f6` 2026-12-06 04:50 [PERF] BATCH 135: native frontend-tools O(N log N) perf (Builder/ShowS single-pass)
-- `e589b2403` 2026-12-06 05:05 [PERF] perf(native-driver-remaining-b3): set/map/ShowS single-pass scans + check triad
-- `686a39e45` 2026-12-06 04:50 [PERF] perf(native-codegen-atoms-b3): O(N log N) atom/codegen slice
-- `0fb4f9a73` 2026-12-06 04:44 [GEN] fix(soak): align atomicReadWordAddr# shape probe (1,1) and avoid invokedynamic concat in ByteArrayAddrCopyOps.coldStaticBase
-- `86b9ae3c4` 2026-12-06 04:30 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 132-134 harvest
-- `a48707096` 2026-12-06 04:15 [PERF] perf(native-mstg-omni-b3): unified CLI/daemon/omni/in-tree driver and reuse O(N log N)
-- `f619a662b` 2026-12-06 04:23 [PERF] BATCH 134: native plan-core O(N log N) perf (Builder/Set/Map single-pass)
-- `73de7cd13` 2026-12-06 03:46 [PERF] BATCH 134: linearize O(N^2) loops in perf/testsuite runners (b3)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - scripts/run_nofib.py --speed norm --jvm graal --java /nix/store/zg6f03af8di8cmim0f4jwdzr4yqmdi7k-graalvm-ce-25.0.2/bin/j
+- aarch64-darwin-5.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
 
 ## Remote Build Queue
 
-Running 0, queued 0, done 8, failed 12, cancelled 0.
+Running 2, queued 5, done 10, failed 10, cancelled 0.
+- job-1382: [P0] d4-p0-nofib-norm-f82319f69-graal on aarch64-darwin-4.lan: running
+- job-1391: [P0] d5-p0-chain2-83cls-zgc-soak-f82319f69 on aarch64-darwin-5.lan: running
+- job-1385: [P0] d3-p0-chain2-mb-llvm-nofib-norm-f82319f69 on aarch64-darwin-3.lan: queued
+- job-1386: [P0] d3-p0-chain3-temurin-s66-clw-f82319f69 on aarch64-darwin-3.lan: queued
+- job-1387: [P0] d4-p0-chain1-mb-clr-nofib-fast-f82319f69 on aarch64-darwin-4.lan: queued
+- job-1388: [P0] d4-p0-chain2-mb-wasmgc-nofib-fast-f82319f69 on aarch64-darwin-4.lan: queued
+- job-1389: [P0] d4-p0-chain3-graal-s66-f82319f69 on aarch64-darwin-4.lan: queued
 
