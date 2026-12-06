@@ -41,6 +41,21 @@ import java.util.Set;
  * module, symbol, literal, or constant is recognized anywhere. See Note
  * [Fold case].
  *
+ * <p>Note [Fold case preserves refused arms]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A {@code lit} alternative over a string literal is never a matchable
+ * value: a string alternative is not an {@code Addr} value
+ * (expression literals and literal arguments are the H1 path), so
+ * {@code Admission} refuses any case carrying one ({@code literal
+ * string is not supported}). Every rule below only deletes arms or
+ * narrows whole cases to one arm, so applying any of them to such a
+ * case would destroy the downstream refusal and launder malformed
+ * input into an accepted program (the H1Alt shape: a same-rhs
+ * collapse deleted the refused arm and the link succeeded). A case
+ * carrying a string {@code lit} arm therefore stays verbatim (fail
+ * closed) for {@code Admission} to refuse. Well-typed programs never
+ * carry string arms, so accepted programs are unaffected.
+ *
  * <p>Note [Fold case]
  * ~~~~~~~~~~~~~~~~~~~
  * The backend compiles a {@code default} arm as the catch-all
@@ -309,9 +324,13 @@ public final class FoldCasePass implements JstgPass {
   /**
    * Try the Note [Fold case] rules on one bottom-up case.
    * See Note [Fold case]: every rule only drops arms or narrows whole
-   * cases to one arm.
+   * cases to one arm. See Note [Fold case preserves refused arms]: a
+   * case carrying a string {@code lit} arm stays verbatim.
    */
   private static Expr foldCase(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
+    if (hasStringAlt(c)) {
+      return c;
+    }
     // Rule 1: case over a manifest literal takes exactly one arm.
     if (c.scrut() instanceof LitE lit && "prim".equals(c.altType().t())) {
       ctx.recordMatch(NAME, FOLD_LIT);
@@ -355,6 +374,23 @@ public final class FoldCasePass implements JstgPass {
       return single;
     }
     return cur;
+  }
+
+  /**
+   * True when a case carries a {@code lit} alternative over a string
+   * literal. See Note [Fold case preserves refused arms]: such a case
+   * is malformed input {@code Admission} must refuse, so no rule may
+   * delete the arm. Keyed only on the alternative kind and the literal
+   * kind; no workload, module, symbol, or constant is recognized.
+   */
+  private static boolean hasStringAlt(CaseE c) {
+    for (int i = 0; i < c.alts().size(); i++) {
+      Alt a = c.alts().get(i);
+      if ("lit".equals(a.c()) && a.lit() != null && "string".equals(a.lit().kind())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -680,6 +716,8 @@ public final class FoldCasePass implements JstgPass {
    * Collapse a multi-arm case whose arms all compute the same value.
    * Returns the input case when any arm differs, mentions its own
    * alternative binders, or would orphan a surviving stored free.
+   * Cases carrying a string {@code lit} arm never reach this rule
+   * (see Note [Fold case preserves refused arms]).
    * See Note [Fold case].
    */
   private static Expr collapseSameRhs(OptCtx ctx, CaseE c) {
