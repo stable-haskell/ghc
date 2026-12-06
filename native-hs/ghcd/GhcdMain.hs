@@ -30,6 +30,14 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
+import GHC.Driver.Daemon
+  ( DaemonMode (..)
+  , classifyDaemonArgs
+  , daemonUsage
+  , ghcdHealth
+  , ghcdVersion
+  , mcpProtocolVersion
+  )
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       FolderDelta (..), WatchedDelta (..),
@@ -216,47 +224,29 @@ dedupSortedMain (x : y : rest)
 -- Every loop is total over abrupt pipe closes: a throw on read or
 -- write ends the loop quietly instead of crashing the process.
 
--- | Version line printed by @--version@.
-ghcdVersion :: String
-ghcdVersion = "ghcd 0.1.0.0 (GHC 9.14, JSTG 3.0, RTS 1.0, JVM 25)"
-
--- | Usage line printed on fail-closed refusal.
-usage :: String
-usage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check)"
-
--- | Health line printed by @--health@: the resident surfaces behind the
--- single binary. Deterministic; exit 0 with no surface started.
-ghcdHealth :: String
-ghcdHealth = "ghcd health: ok (lsp dap mcp)"
-
--- | MCP protocol version spoken by @--mcp@ @initialize@.
-mcpProtocolVersion :: String
-mcpProtocolVersion = "2025-06-18"
-
+-- | Single-binary entrypoint: argv classification and every identity
+-- string is the shared 'GHC.Driver.Daemon' contract (one classifier
+-- for @ghcd@ and the unified @ghc@ dispatch), so daemon protocol
+-- parity holds by construction; this wrapper only serves the
+-- classified mode. The framing contract per surface is unchanged.
+-- See Note [Unified daemon dispatch] in 'GHC.Driver.Daemon' and
+-- See Note [Unified CLI dispatch].
 main :: IO ()
 main = do
   args <- getArgs
-  case args of
-    ["--version"] -> putStrLn ghcdVersion
-    ["--health"] -> putStrLn ghcdHealth
-    ["--self-check"] -> selfCheck
-    ["--lsp"] -> serveLsp
-    ["--dap"] -> serveDap
-    ("--mcp" : rest) -> case seedsOf rest of
-      Just seeds -> serveMcp seeds
-      Nothing -> refuse args
-    _other -> refuse args
+  case classifyDaemonArgs args of
+    Right DaemonVersion -> putStrLn ghcdVersion
+    Right DaemonHealth -> putStrLn ghcdHealth
+    Right DaemonSelfCheck -> selfCheck
+    Right DaemonLsp -> serveLsp
+    Right DaemonDap -> serveDap
+    Right (DaemonMcp seeds) -> serveMcp seeds
+    Left _usage -> refuse args
   where
     refuse got = do
       hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
-      hPutStrLn stderr usage
+      hPutStrLn stderr daemonUsage
       exitFailure
-
--- | Parse @[--seed FILE]...@; 'Nothing' on any other shape.
-seedsOf :: [String] -> Maybe [FilePath]
-seedsOf [] = Just []
-seedsOf ("--seed" : f : xs) = (f :) <$> seedsOf xs
-seedsOf _noPair = Nothing
 
 -- ------------------------------------------------------------ LSP
 

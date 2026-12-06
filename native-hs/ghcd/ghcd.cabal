@@ -54,6 +54,7 @@ executable ghcd
     , GhcDiagnosticsJson
     , GhcParserExtractor
     , SurfaceSyntax
+    , GHC.Driver.Daemon
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   if os(linux)
     extra-libraries: crypto
