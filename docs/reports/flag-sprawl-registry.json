@@ -7881,13 +7881,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java",
-          "line": 148,
+          "line": 155,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java",
-          "line": 151,
+          "line": 158,
           "role": "mention",
           "detail": "mention"
         },
@@ -12024,12 +12024,12 @@
       "test_refs": 6,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:116",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:117",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java",
-          "line": 116,
+          "line": 117,
           "role": "mention",
           "detail": "mention"
         },
@@ -12618,12 +12618,12 @@
       "test_refs": 15,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:116",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:117",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java",
-          "line": 116,
+          "line": 117,
           "role": "mention",
           "detail": "mention"
         },
