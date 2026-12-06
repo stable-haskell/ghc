@@ -13,7 +13,8 @@ files below) removes general compiler-side overhead across the ``bignat`` /
   ``findCtor`` shape lists become static constants; per-attempt
   result-shape lists become constants; the ``I#`` box key becomes a
   literal; per-``Extr`` keys become an ``EnumMap`` and per-``OpSpec`` JVM
-  descriptors become cached fields.
+  descriptors become cached fields, and the emitting class descriptor is
+  read from ``Codegen.thisClass`` instead of rebuilt per emission.
 * cheaper recognition: pre-sized ``ArrayList`` plus single-pass loops
   replace every hot-dispatcher ``Stream`` pipeline; the ``BytePack`` 3-entry
   index map becomes a linear scan; the ``List`` tail-let walk folds into
@@ -149,6 +150,8 @@ POSITIVE_MARKERS = (
     "positive-wordbit-tables",
     "positive-helper-liveFormals-ListIntrinsic",
     "positive-helper-liveReps-BigNatIntrinsic",
+    "positive-helper-thisClass-cached",
+    "positive-helper-thisClass-cold",
     "positive-memchr-gates",
     "positive-memchr-found",
     "positive-memchr-miss",

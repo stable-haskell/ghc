@@ -718,6 +718,71 @@ final class BigNatIntrinsic {
     }
   }
 
+  /*
+   * Note [B3 Compiler Intrinsics Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every hot intrinsic dispatcher in this file must recognize-and-refuse
+   * without allocating: constructor identity keys are interned once per
+   * class-load (see EXTRA_KEYS), per-spec JVM descriptors are computed once
+   * in OpSpec, live formal/rep filters use one pre-sized pass (no streams),
+   * and refusal/failure text is built only in cold helpers. The emitting
+   * class descriptor is likewise never rebuilt: Codegen caches
+   * ClassDesc.ofInternalName(className) in its final thisClass field, so
+   * thisClassOf reads that field through the same private-lookup plus
+   * reflective fallback as docOf, and the ofInternalName parse survives
+   * only as the cold fallback. All values are identical to the rebuilt
+   * ones, so emission is byte-identical.
+   */
+
+  /**
+   * Cached getter for {@code Codegen.thisClass}, resolved once via
+   * {@code MethodHandles.privateLookupIn} with a reflective fallback (same
+   * pattern as {@link #docOf}). See Note [B3 Compiler Intrinsics Perf].
+   */
+  private static final MethodHandle MH_THIS_CLASS_GETTER = resolveThisClassGetter();
+
+  private static volatile java.lang.reflect.Field fThisClassDirect;
+
+  private static MethodHandle resolveThisClassGetter() {
+    try {
+      return MethodHandles.privateLookupIn(Codegen.class, MethodHandles.lookup())
+          .findGetter(Codegen.class, "thisClass", ClassDesc.class);
+    } catch (Throwable t) {
+      try {
+        java.lang.reflect.Field thisClassField = Codegen.class.getDeclaredField("thisClass");
+        thisClassField.setAccessible(true);
+        fThisClassDirect = thisClassField;
+      } catch (ReflectiveOperationException e) {
+        fThisClassDirect = null;
+      }
+      return null;
+    }
+  }
+
+  /**
+   * The emitting class descriptor for {@code cg}, without rebuilding it.
+   * See Note [B3 Compiler Intrinsics Perf].
+   */
+  private static ClassDesc thisClassOf(Codegen cg) {
+    try {
+      if (MH_THIS_CLASS_GETTER != null) {
+        return (ClassDesc) MH_THIS_CLASS_GETTER.invoke(cg);
+      }
+      java.lang.reflect.Field f = fThisClassDirect;
+      if (f != null) {
+        return (ClassDesc) f.get(cg);
+      }
+    } catch (Throwable t) {
+      // Fall through to the cold rebuild below.
+    }
+    return coldThisClass(cg);
+  }
+
+  /** Cold rebuild of the emitting class descriptor, out of the hot emitters. */
+  private static ClassDesc coldThisClass(Codegen cg) {
+    return ClassDesc.ofInternalName(cg.className);
+  }
+
   /** Reads the admitted {@link Doc} from an explicitly passed {@link Codegen}. */
   private static Doc docOf(Codegen cg) {
     if (cg == null) {
@@ -911,7 +976,7 @@ final class BigNatIntrinsic {
         cb.lload(l.slot());
       }
     }
-    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    ClassDesc thisClass = thisClassOf(cg);
     for (Extr e : spec.extras()) {
       String key = keyOf(e);
       if (isInfo(e)) {
@@ -1103,7 +1168,7 @@ final class BigNatIntrinsic {
       return false;
     }
     CodeBuilder cb = m.cb;
-    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    ClassDesc thisClass = thisClassOf(cg);
     int isCi = consIdx(cg, Extr.IS);
     Label slow = cb.newLabel();
     switch (kind) {
@@ -1142,7 +1207,7 @@ final class BigNatIntrinsic {
       return false;
     }
     CodeBuilder cb = m.cb;
-    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    ClassDesc thisClass = thisClassOf(cg);
     int isCi = consIdx(cg, Extr.IS);
     Label slow = cb.newLabel();
     int vSlot = m.local(args.get(0).id()).slot();
@@ -1984,7 +2049,7 @@ final class BigNatIntrinsic {
       }
       cb.lload(e.slot());
     }
-    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    ClassDesc thisClass = thisClassOf(cg);
     int isCi = consIdx(cg, Extr.IS);
     int ipCi = consIdx(cg, Extr.IP);
     cb.aload(1);

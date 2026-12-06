@@ -68,8 +68,9 @@ import java.util.Map;
  *   static constants ({@code BytePack}); per-attempt result-shape lists
  *   become constants ({@code Memchr}); the {@code I#} box key becomes a
  *   literal ({@code WordBit}); per-{@code Extr} keys become an {@code
- *   EnumMap} and per-{@code OpSpec} JVM descriptors become cached fields
- *   ({@code BigNat}).
+ *   EnumMap} and per-{@code OpSpec} JVM descriptors become cached fields,
+ *   and the emitting class descriptor is read from {@code Codegen.thisClass}
+ *   instead of rebuilt per emission ({@code BigNat}).
  *   <li>Cheaper recognition: pre-sized {@code ArrayList}s plus single-pass
  *   loops replace every hot-dispatcher {@code Stream} pipeline; the {@code
  *   BytePack} 3-entry index map becomes a linear scan; the {@code List}
@@ -277,6 +278,9 @@ public final class PerfCompilerIntrinsicsB3Check {
     hasDeclaredMethod(BigNatIntrinsic.class, "boundArgs");
     hasDeclaredMethod(BigNatIntrinsic.class, "liveReps");
     hasDeclaredMethod(BigNatIntrinsic.class, "failISSpec");
+    hasStaticField(BigNatIntrinsic.class, "MH_THIS_CLASS_GETTER");
+    hasDeclaredMethod(BigNatIntrinsic.class, "thisClassOf");
+    hasDeclaredMethod(BigNatIntrinsic.class, "coldThisClass");
   }
 
   // ---------------------------------------------------------- descriptor parity
@@ -1023,6 +1027,17 @@ public final class PerfCompilerIntrinsicsB3Check {
           ((List<?>) live).equals(List.of(Rep.LIFTED, Rep.INT)),
           "liveReps drift: " + live);
     }
+    // The cached emitting-class read must equal the rebuilt descriptor, and
+    // the cold rebuild must equal it too (fail-closed identity on the
+    // reflective fallback lane).
+    Fresh fx = freshCodegen("ghc-internal", "GHC.Internal.Bignum.BigNat");
+    Object rebuilt = ClassDesc.ofInternalName(fx.cg().className);
+    Object cached = invokeHelper(BigNatIntrinsic.class, "thisClassOf", Codegen.class, fx.cg());
+    check("positive-helper-thisClass-cached", rebuilt.equals(cached),
+        "thisClassOf drift: " + cached);
+    Object cold = invokeHelper(BigNatIntrinsic.class, "coldThisClass", Codegen.class, fx.cg());
+    check("positive-helper-thisClass-cold", rebuilt.equals(cold),
+        "coldThisClass drift: " + cold);
   }
 
   private static OpE foreignOp(String label, int arity, List<Rep> results) {
