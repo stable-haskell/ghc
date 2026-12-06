@@ -35,6 +35,7 @@ import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
@@ -71,9 +72,13 @@ import java.util.Map;
  *       with {@code literal string is not supported}.</li>
  *   <li>Positive ({@code +}): well-typed folds still fire -- a
  *       number-literal same-rhs collapse, a literal-match narrowing,
- *       and the H1Pass wrapper inlining that drops only dead pure
- *       actuals all behave exactly as before, and the surviving
- *       H1Pass entry still links and runs.</li>
+ *       and legitimate wrapper inlining over non-string formals (a
+ *       synthetic all-used {@code Int#} wrapper beta-reduces to the
+ *       direct primop) all behave exactly as before; the H1Pass call
+ *       whose string formals are unused stays a call (its string
+ *       statics survive; see Note [Wrapper inline preserves string literal actuals]
+ *       in {@code SmallWrapperInlinePass}), and the surviving H1Pass
+ *       entry still links and runs.</li>
  *   <li>Negative ({@code -}): malformed shapes stay fail-closed --
  *       a string arm beside a default over a manifest literal, and
  *       duplicated string arms, all survive the pass for
@@ -361,24 +366,72 @@ public final class FoldCaseStringArmCheck {
   }
 
   /**
-   * Positive: legitimate wrapper inlining is untouched by the gate.
-   * H1Pass still beta-reduces to the direct primop through the full
-   * default pipeline.
+   * Positive: legitimate wrapper inlining is untouched by the
+   * string-literal gate. A synthetic small wrapper over non-string
+   * formals -- {@code w x y = x +# y}, both formals used, called
+   * with {@code 100#} and {@code n} -- still beta-reduces to the
+   * direct primop through the full default pipeline.
+   *
+   * <p>The H1Pass fixture deliberately does NOT inline: its wrapper
+   * {@code f} leaves both string formals unused, so inlining would
+   * delete two string-literal actuals (two static {@code Addr}s).
+   * That site fails closed per Note [Wrapper inline preserves string
+   * literal actuals] in {@code SmallWrapperInlinePass} and stays a
+   * call; the pin below guards that fail-closed shape.
    */
   private static void positiveWrapperInlineIntact() {
+    Ident w = topId("fx", "FxWrapInline", "w");
+    Ident entryId = topId("fx", "FxWrapInline", "entry");
+    Ident x = lid("x", 10);
+    Ident y = lid("y", 11);
+    Ident n = lid("n", 12);
+    Closure wrap = new Closure("reentrant", "dont-care", List.of(),
+        List.of(lb(x, List.of(Rep.INT)), lb(y, List.of(Rep.INT))),
+        new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(y)),
+            List.of(Rep.INT), null),
+        List.of(Rep.INT), false);
+    Closure entryCl = new Closure("reentrant", "dont-care", List.of(),
+        List.of(lb(n, List.of(Rep.INT))),
+        new App(w, List.of(new LitArg(num("100")), new VarArg(n))),
+        List.of(Rep.INT), false);
+    Doc pre = new Doc("fx", "FxWrapInline", List.of(),
+        List.of(new BindGroup(false, List.of(
+            new Bind(tb(w, List.of(Rep.LIFTED)), wrap),
+            new Bind(tb(entryId, List.of(Rep.LIFTED)), entryCl)))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+    try {
+      JstgVerify.verify(pre);
+    } catch (Throwable t) {
+      check("fsa: wrapper inline intact", false, "fixture refuses: " + t);
+      return;
+    }
+    Doc post;
+    try {
+      post = JstgOpt.run(pre, "default", new OptCtx());
+    } catch (Throwable t) {
+      check("fsa: wrapper inline intact", false, String.valueOf(t));
+      return;
+    }
+    Expr out = topBody(post, "entry");
+    boolean inlined = out instanceof OpE o && o.op() != null && "+#".equals(o.op().name());
+    check("fsa: wrapper inline intact", inlined, String.valueOf(out));
     try {
       Path src = h1Fixture("H1Pass.jstg.json");
       if (src == null) {
         check("fsa: H1Pass fixture present", false, "H1Pass.jstg.json");
         return;
       }
-      Doc pre = Reader.read(Files.readAllBytes(src));
-      Doc post = JstgOpt.run(pre, "default", new OptCtx());
-      Expr out = topBody(post, "entry");
-      boolean inlined = out instanceof OpE o && o.op() != null && "+#".equals(o.op().name());
-      check("fsa: wrapper inline intact", inlined, String.valueOf(out));
+      Doc h1pre = Reader.read(Files.readAllBytes(src));
+      Doc h1post = JstgOpt.run(h1pre, "default", new OptCtx());
+      Expr h1out = topBody(h1post, "entry");
+      boolean kept = h1out instanceof App a && a.args().size() == 3
+          && a.args().get(0) instanceof LitArg la0 && "string".equals(la0.lit().kind())
+          && a.args().get(1) instanceof LitArg la1 && "string".equals(la1.lit().kind())
+          && a.args().get(2) instanceof VarArg;
+      check("fsa: H1Pass string actuals preserved", kept, String.valueOf(h1out));
     } catch (Throwable t) {
-      check("fsa: wrapper inline intact", false, String.valueOf(t));
+      check("fsa: H1Pass string actuals preserved", false, String.valueOf(t));
     }
   }
 
