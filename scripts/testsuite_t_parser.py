@@ -80,6 +80,17 @@ import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Note [B3 Comment-test token scan]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``find_commented_tests`` tokenizes whole ``all.T`` files, so the
+# per-COMMENT-token check must not recompile its pattern on every
+# token (O(T) ``re`` cache probes + pattern builds).  The module-level
+# ``_COMMENT_TEST_RE`` below is compiled once and reused for every
+# token; it matches exactly the commented-``test(`` shape the old
+# inline ``re.match`` accepted (no strings attached, so the fallback
+# line scan keeps using ``COMMENTED_RE`` unchanged).
+_COMMENT_TEST_RE = re.compile(r"#\s*test\s*\(")
+
 COMMENTED_RE = re.compile(r"^\s*#\s*test\s*\(")
 
 # Gate classifiers: (gate_tag, predicate over the opts item source text).
@@ -432,7 +443,7 @@ def find_commented_tests(source):
     try:
         toks = tokenize.generate_tokens(io.StringIO(source).readline)
         for tok in toks:
-            if tok.type == tokenize.COMMENT and re.match(r"#\s*test\s*\(", tok.string):
+            if tok.type == tokenize.COMMENT and _COMMENT_TEST_RE.match(tok.string):
                 out.append((tok.start[0], tok.string.strip()))
     except (tokenize.TokenError, SyntaxError):
         for i, line in enumerate(source.splitlines(), 1):

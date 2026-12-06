@@ -224,6 +224,7 @@ from leg counts. No regex admits new cases.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -658,21 +659,50 @@ def inventory() -> Inventory:
         raise ValueError(f"codeGen live={len(inv.codegen_names)} != 174")
     if inv.total != EXPECTED_INVENTORY["total"]:
         raise ValueError(f"total live={inv.total} != 227")
-    seen: set[str] = set()
-    dupes: set[str] = set()
-    for n in inv.primops_names + inv.codegen_names:
-        if n in seen:
-            dupes.add(n)
-        seen.add(n)
+    # See Note [B3 Exec-route declaration single pass]: one pass over
+    # both name lists (no ``list`` concatenation copy) builds the
+    # occurrence map backing both the duplicate check and the
+    # exactly-once T7319 check, replacing the extra ``list.count`` scan.
+    name_counts: dict[str, int] = {}
+    for n in itertools.chain(inv.primops_names, inv.codegen_names):
+        name_counts[n] = name_counts.get(n, 0) + 1
+    dupes = {n for n, c in name_counts.items() if c > 1}
     if dupes:
         raise ValueError(f"duplicate live names: {sorted(dupes)}")
-    if inv.codegen_names.count("T7319") != 1:
+    if name_counts.get("T7319", 0) != 1:
         raise ValueError("commented duplicate T7319 not excluded exactly-once")
     return inv
 
 
 def _exact_declaration_line(name: str) -> str:
     return f"test('{name}', normal, compile_and_run, [''])"
+
+
+# Note [B3 Exec-route declaration single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Every declaration batch used to re-read both ``all.T`` files once
+# per case (file I/O + decode per case) and rescan every line per
+# case (O(cases x lines)).  The fold reads each ``all.T`` once per
+# batch and indexes its declaration lines by test name in the same
+# pass, so each case is an O(1) dict lookup.  The index is exact:
+# case names never contain quotes, so ``by_name[name]`` holds exactly
+# the lines starting with ``test('name'`` that the old list
+# comprehension collected, in file order (hence identical ``hits``
+# / ``strays`` values in every refusal message).
+_DECL_NAME_RE = re.compile(r"^test\('([^']*)'")
+
+
+def _all_t_decl_index(files: dict[str, Path]) -> dict[str, dict[str, list[str]]]:
+    """Read each ``all.T`` once; map test name to its declaration lines."""
+    index: dict[str, dict[str, list[str]]] = {}
+    for subdir, path in files.items():
+        by_name: dict[str, list[str]] = {}
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            m = _DECL_NAME_RE.match(ln)
+            if m:
+                by_name.setdefault(m.group(1), []).append(ln)
+        index[subdir] = by_name
+    return index
 
 
 def selected_declarations_exact(inv: Inventory,
@@ -689,22 +719,22 @@ def selected_declarations_exact(inv: Inventory,
         "primops/should_run": PRIMOPS_ALL_T,
         "codeGen/should_run": CODEGEN_ALL_T,
     }
+    # See Note [B3 Exec-route declaration single pass].
+    index = _all_t_decl_index(files)
     for case in cases:
         if case.name not in live:
             raise ValueError(f"{case.name}: not a live declaration")
         if case.subdir not in files:
             raise ValueError(f"{case.name}: unknown subdir {case.subdir}")
         want = _exact_declaration_line(case.name)
-        own = files[case.subdir].read_text(encoding="utf-8").splitlines()
-        hits = [ln for ln in own if ln.startswith(f"test('{case.name}'")]
+        hits = index[case.subdir].get(case.name, [])
         if hits != [want]:
             raise ValueError(
                 f"{case.name}: not exactly {want!r} in {case.subdir}/all.T: {hits!r}")
-        for other_subdir, other_path in files.items():
+        for other_subdir in files:
             if other_subdir == case.subdir:
                 continue
-            strays = [ln for ln in other_path.read_text(encoding="utf-8").splitlines()
-                      if ln.startswith(f"test('{case.name}'")]
+            strays = index[other_subdir].get(case.name, [])
             if strays:
                 raise ValueError(f"{case.name}: stray declaration in "
                                  f"{other_subdir}/all.T: {strays!r}")
@@ -729,6 +759,8 @@ def provisional_declarations_exact(inv: Inventory) -> None:
         "primops/should_run": PRIMOPS_ALL_T,
         "codeGen/should_run": CODEGEN_ALL_T,
     }
+    # See Note [B3 Exec-route declaration single pass].
+    index = _all_t_decl_index(files)
     selected = {c.name for c in CASES}
     for case in PROVISIONAL_CASES:
         if case.name in selected:
@@ -738,16 +770,14 @@ def provisional_declarations_exact(inv: Inventory) -> None:
         if case.subdir not in files:
             raise ValueError(f"{case.name}: unknown subdir {case.subdir}")
         want = _exact_declaration_line(case.name)
-        own = files[case.subdir].read_text(encoding="utf-8").splitlines()
-        hits = [ln for ln in own if ln.startswith(f"test('{case.name}'")]
+        hits = index[case.subdir].get(case.name, [])
         if hits != [want]:
             raise ValueError(
                 f"{case.name}: not exactly {want!r} in {case.subdir}/all.T: {hits!r}")
-        for other_subdir, other_path in files.items():
+        for other_subdir in files:
             if other_subdir == case.subdir:
                 continue
-            strays = [ln for ln in other_path.read_text(encoding="utf-8").splitlines()
-                      if ln.startswith(f"test('{case.name}'")]
+            strays = index[other_subdir].get(case.name, [])
             if strays:
                 raise ValueError(f"{case.name}: stray declaration in "
                                  f"{other_subdir}/all.T: {strays!r}")

@@ -760,11 +760,23 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     closure_dir = build_dir / "testsuite-closure"
     closure_dir.mkdir(parents=True, exist_ok=True)
     boot_docs_dir = build_dir / "boot-archive" / "docs"
-    boot_doc_names = (
-        {p.name for p in boot_docs_dir.iterdir() if p.name.endswith(".jstg.json")}
-        if boot_docs_dir.is_dir()
-        else set()
-    )
+    # See Note [B3 Python Tooling Perf]: one directory walk collects
+    # both the boot-doc file names and their declared modules, instead
+    # of walking (and re-parsing) the boot-docs tree twice.
+    boot_doc_names: set[str] = set()
+    boot_modules: set[str] = set()
+    if boot_docs_dir.is_dir():
+        for p in boot_docs_dir.iterdir():
+            if not p.name.endswith(".jstg.json"):
+                continue
+            boot_doc_names.add(p.name)
+            try:
+                mod = json.loads(p.read_text(encoding="utf-8")).get("module")
+            except (OSError, ValueError):
+                continue
+            name = mod.get("name") if isinstance(mod, dict) else mod
+            if isinstance(name, str) and name:
+                boot_modules.add(name)
     for dup_name in boot_doc_names:
         dup = closure_dir / dup_name
         if dup.is_file():
@@ -778,18 +790,6 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     # batch driver keys the frozen boot program by module and fatals on
     # duplicates, so these must be unlinked and never rebuilt, exactly
     # like the same-filename duplicates above.
-    boot_modules: set[str] = set()
-    if boot_docs_dir.is_dir():
-        for p in boot_docs_dir.iterdir():
-            if not p.name.endswith(".jstg.json"):
-                continue
-            try:
-                mod = json.loads(p.read_text(encoding="utf-8")).get("module")
-            except (OSError, ValueError):
-                continue
-            name = mod.get("name") if isinstance(mod, dict) else mod
-            if isinstance(name, str) and name:
-                boot_modules.add(name)
     # Modules the batch driver already loads from its committed vendored
     # documents must never be emitted here either (same duplicate-module
     # startup refusal as boot-shipped modules; see

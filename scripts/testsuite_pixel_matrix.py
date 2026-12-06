@@ -214,7 +214,24 @@ def _commit_subject(commit):
 # ...).  Every raster/HTML/stats consumer buckets them through
 # :func:`canonical_status` so the coarse legend stays intact and
 # genuinely unknown strings fail closed instead of rendering silently.
-_COARSE_HEADS = ("FAIL", "BLOCKED", "SKIPPED")
+#
+# Note [B3 Tally single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``canonical_status`` runs per recorded outcome (thousands per
+# ingested run), so the refinable-head vocabulary is a frozenset for
+# O(1) lookup; ``_tally_summary_counts`` likewise dispatches the
+# direct coarse buckets through ``_TALLY_DIRECT`` instead of an
+# eight-way string-compare chain (the ``FAIL`` residual keeps its
+# exact compile/timeout split below, untouched).
+_COARSE_HEADS = frozenset(("FAIL", "BLOCKED", "SKIPPED"))
+_TALLY_DIRECT = {
+    "PASS": "passed",
+    "UNEXPECTED_PASS": "xpass",
+    "EXPECTED_BROKEN": "xfail",
+    "BLOCKED": "blocked",
+    "SKIPPED": "skipped",
+    "NOT_RUN": "notrun",
+}
 
 
 def canonical_status(status):
@@ -567,16 +584,28 @@ def ingest_ledger(ledger_path, by_id):
         for ev in evs:
             by_way.setdefault(ev.get("way", "normal"), []).append(ev)
         for way, wevs in sorted(by_way.items()):
+            # Note [B3 Ledger-ingest single pass]: one pass over the
+            # way's events collects outcome raws, earliest timestamp,
+            # and per-cell status/flakiness together (the old code
+            # scanned ``attempts`` three extra times: status dict,
+            # flaky dict with two ``set()`` builds per cell, and a
+            # full sort just for the minimum timestamp).
             attempts = {}
+            ts = None
             for ev in wevs:
+                stamp = ev.get("executed_at_utc", "")
+                if ts is None or stamp < ts:
+                    ts = stamp
                 tid = _canon(ev.get("suite", ""), ev.get("test", ""))
                 if tid in by_id:
                     attempts.setdefault(tid, []).append(ev.get("outcome"))
-            outcomes = {tid: _cell_status(raws, by_id[tid], way)
-                        for tid, raws in attempts.items()}
-            flaky = {tid: sorted(set(raws)) for tid, raws in attempts.items()
-                     if len(set(raws)) > 1}
-            ts = sorted(e.get("executed_at_utc", "") for e in wevs)[0]
+            outcomes = {}
+            flaky = {}
+            for tid, raws in attempts.items():
+                outcomes[tid] = _cell_status(raws, by_id[tid], way)
+                uniq = sorted(set(raws))
+                if len(uniq) > 1:
+                    flaky[tid] = uniq
             runs.append({
                 "run_id": "ledger:%s:%s" % (commit[:12], way),
                 "source": "ledger",
@@ -992,20 +1021,13 @@ def _tally_summary_counts(outcome_values):
     tally = {"passed": 0, "xpass": 0, "xfail": 0, "fail": 0,
              "compile_fail": 0, "timeouts": 0, "blocked": 0,
              "skipped": 0, "notrun": 0}
+    # See Note [B3 Tally single pass]: dict dispatch for the direct
+    # buckets; the ``FAIL`` residual keeps its exact split below.
     for status, weight in outcome_values:
         coarse = canonical_status(status)
-        if coarse == "PASS":
-            tally["passed"] += weight
-        elif coarse == "UNEXPECTED_PASS":
-            tally["xpass"] += weight
-        elif coarse == "EXPECTED_BROKEN":
-            tally["xfail"] += weight
-        elif coarse == "BLOCKED":
-            tally["blocked"] += weight
-        elif coarse == "SKIPPED":
-            tally["skipped"] += weight
-        elif coarse == "NOT_RUN":
-            tally["notrun"] += weight
+        direct = _TALLY_DIRECT.get(coarse)
+        if direct is not None:
+            tally[direct] += weight
         else:
             tally["fail"] += weight
             if status == "FAIL:COMPILE":

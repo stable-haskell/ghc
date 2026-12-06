@@ -201,7 +201,14 @@ def resolve_fixture(test_id, testsuite_root):
     root = Path(testsuite_root)
     suite, _, rest = test_id.partition("/")
     name = rest.split(":")[-1]
-    candidates = sorted(root.glob("**/%s.hs" % name))
+    # See Note [B3 Profile single-pass helpers]: sampled tests often
+    # share a fixture name, so the recursive walk runs at most once
+    # per (root, name) pair per process.
+    cache_key = (str(root), name)
+    candidates = _FIXTURE_GLOB_CACHE.get(cache_key)
+    if candidates is None:
+        candidates = sorted(root.glob("**/%s.hs" % name))
+        _FIXTURE_GLOB_CACHE[cache_key] = candidates
     # Prefer the candidate living under the matching suite directory so
     # duplicate test names in other suites never alias to each other.
     for cand in candidates:
@@ -249,7 +256,9 @@ def run_probe(argv, cwd, timeout_s):
 def trim_probe_outputs(node):
     """Recursively replace probe ``stdout``/``stderr`` with 500-char tails."""
     if isinstance(node, dict):
-        if set(("status", "wall_s")) <= set(node) and (
+        # See Note [B3 Profile single-pass helpers]: frozenset
+        # membership needs no per-node ``set(...)`` allocation.
+        if _PROBE_OUTPUT_KEYS <= node.keys() and (
                 "stdout" in node or "stderr" in node):
             node = dict(node)
             for key in ("stdout", "stderr"):
@@ -282,6 +291,43 @@ def parse_trace_phases(stderr_text):
     return {key: round(val, 3) for key, val in sorted(phases.items())}
 
 
+# Note [B3 Profile single-pass helpers]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The scaling fit redefined its Gaussian-elimination ``solve`` closure
+# on every call (a fresh function object per verdict); the pure 2x2 /
+# 3x3 solver below is defined once at module level and reused.
+# ``trim_probe_outputs`` likewise compared against a freshly built
+# ``set(...)`` per dict node while recursing; the module-level
+# frozenset membership test below allocates nothing per node.
+# ``resolve_fixture`` walks the whole testsuite tree per sampled test,
+# so per-name results are memoized for the process lifetime (the walk
+# result for a (root, name) pair cannot change mid-run).
+def _solve_normal_equations(mat, vec):
+    """Gaussian elimination for the 2x2 / 3x3 normal equations."""
+    size = len(vec)
+    aug = [row[:] + [vec[i]] for i, row in enumerate(mat)]
+    for col in range(size):
+        piv = max(range(col, size), key=lambda r: abs(aug[r][col]))
+        if abs(aug[piv][col]) < 1e-12:
+            return None
+        aug[col], aug[piv] = aug[piv], aug[col]
+        for row in range(col + 1, size):
+            factor = aug[row][col] / aug[col][col]
+            for k in range(col, size + 1):
+                aug[row][k] -= factor * aug[col][k]
+    out = [0.0] * size
+    for i in range(size - 1, -1, -1):
+        out[i] = (aug[i][size] - sum(aug[i][j] * out[j]
+                                     for j in range(i + 1, size)))
+        out[i] /= aug[i][i]
+    return out
+
+
+_PROBE_OUTPUT_KEYS = frozenset(("status", "wall_s"))
+
+_FIXTURE_GLOB_CACHE: dict[tuple[str, str], list] = {}
+
+
 def fit_linear_quadratic(points):
     """Least-squares linear vs quadratic fit; return R^2 pair + verdict.
 
@@ -298,26 +344,6 @@ def fit_linear_quadratic(points):
     if sst <= 0:
         return 1.0, 1.0, "constant"
 
-    def solve(mat, vec):
-        # Gaussian elimination for the 2x2 / 3x3 normal equations.
-        size = len(vec)
-        aug = [row[:] + [vec[i]] for i, row in enumerate(mat)]
-        for col in range(size):
-            piv = max(range(col, size), key=lambda r: abs(aug[r][col]))
-            if abs(aug[piv][col]) < 1e-12:
-                return None
-            aug[col], aug[piv] = aug[piv], aug[col]
-            for row in range(col + 1, size):
-                factor = aug[row][col] / aug[col][col]
-                for k in range(col, size + 1):
-                    aug[row][k] -= factor * aug[col][k]
-        out = [0.0] * size
-        for i in range(size - 1, -1, -1):
-            out[i] = (aug[i][size] - sum(aug[i][j] * out[j]
-                                         for j in range(i + 1, size)))
-            out[i] /= aug[i][i]
-        return out
-
     def r2(predict):
         ssr = sum((p[1] - predict(p[0])) ** 2 for p in points)
         return max(0.0, 1.0 - ssr / sst)
@@ -326,12 +352,12 @@ def fit_linear_quadratic(points):
     sxx = sum(p[0] * p[0] for p in points)
     sy = sum(p[1] for p in points)
     sxy = sum(p[0] * p[1] for p in points)
-    lin = solve([[n, sx], [sx, sxx]], [sy, sxy])
+    lin = _solve_normal_equations([[n, sx], [sx, sxx]], [sy, sxy])
     r2_lin = r2(lambda x: lin[0] + lin[1] * x) if lin else 0.0
     sx3 = sum(p[0] ** 3 for p in points)
     sx4 = sum(p[0] ** 4 for p in points)
     sx2y = sum(p[0] * p[0] * p[1] for p in points)
-    quad = solve([[n, sx, sxx], [sx, sxx, sx3], [sxx, sx3, sx4]],
+    quad = _solve_normal_equations([[n, sx, sxx], [sx, sxx, sx3], [sxx, sx3, sx4]],
                  [sy, sxy, sx2y])
     if quad:
         r2_quad = r2(lambda x: quad[0] + quad[1] * x + quad[2] * x * x)

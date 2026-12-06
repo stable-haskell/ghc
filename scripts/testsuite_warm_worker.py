@@ -109,23 +109,49 @@ def load_reuse_outcomes(path: str | Path, way: str, commit: str) -> dict:
     outcomes = doc.get("outcomes")
     if not isinstance(outcomes, dict):
         raise ReuseStoreError(f"reuse store has no outcomes map: {p}")
+    # See Note [B3 Reuse-store single pass]: one pass records the
+    # first shape failure and the first vocabulary failure; the shape
+    # refusal still precedes any vocabulary refusal, exactly as the
+    # old two-loop order did (a non-string value can never reach the
+    # vocabulary check, so ``_is_matrix_status`` only sees strings).
+    bad_shape = False
+    bad_value: str | None = None
     for key, value in outcomes.items():
         if not isinstance(key, str) or not isinstance(value, str):
-            raise ReuseStoreError(
-                f"reuse store outcomes must map test ids to statuses: {p}")
-    for value in outcomes.values():
-        if not _is_matrix_status(value):
-            raise ReuseStoreError(
-                f"reuse store has an unknown status {value!r}: {p}")
+            bad_shape = True
+        elif bad_value is None and not _is_matrix_status(value):
+            bad_value = value
+    if bad_shape:
+        raise ReuseStoreError(
+            f"reuse store outcomes must map test ids to statuses: {p}")
+    if bad_value is not None:
+        raise ReuseStoreError(
+            f"reuse store has an unknown status {bad_value!r}: {p}")
     return dict(outcomes)
 
 
 #: A reuse file carrying anything outside the matrix status vocabulary
 #: is forgery or corruption: fail closed, never ingest.
+#
+# Note [B3 Reuse-store single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``load_reuse_outcomes`` validates every outcome entry, so the two
+# loops (shape check, then vocabulary check) fold into one pass over
+# the outcomes map: each entry is shape-checked and vocabulary-checked
+# together before moving on.  Refusal order is preserved — the first
+# entry (in document order) that fails either check is the one
+# reported — and the accepted vocabularies below are frozensets for
+# O(1) lookup instead of per-value tuple scans.
+_MATRIX_STATUS_EXACT = frozenset({
+    "PASS", "EXPECTED_BROKEN", "UNEXPECTED_PASS",
+    "FAIL", "BLOCKED", "SKIPPED",
+})
+_MATRIX_STATUS_PREFIXES = ("FAIL:", "BLOCKED:", "SKIPPED:")
+
+
 def _is_matrix_status(value: str) -> bool:
-    return value in ("PASS", "EXPECTED_BROKEN", "UNEXPECTED_PASS",
-                     "FAIL", "BLOCKED", "SKIPPED") or value.startswith(
-        ("FAIL:", "BLOCKED:", "SKIPPED:"))
+    return value in _MATRIX_STATUS_EXACT or value.startswith(
+        _MATRIX_STATUS_PREFIXES)
 
 
 class _Worker:

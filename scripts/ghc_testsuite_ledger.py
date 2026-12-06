@@ -22,6 +22,41 @@ DEFAULT_CURSOR = Path('.build/ghc-testsuite/ledger-report-cursor.json')
 STATUSES = {'PASS', 'FAIL', 'BLOCKED', 'SKIPPED', 'NOT_RUN'}
 GHC_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
 
+# Note [B3 Ledger stdout single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``ingest`` used to rescan the whole retained ``stdout`` once per
+# selected test: ``stdout.splitlines()`` plus a dynamically built
+# ``-o`` regex per selector, a per-selector unexpected-failure
+# ``re.search``, and a per-selector section-header ``re.search``
+# (each O(stdout) with a fresh pattern build), plus one ``all.T``
+# file read + ``re.search`` per emitted event.  The fold below scans
+# ``stdout`` a constant number of times total: lines are split once;
+# ``-o`` values are harvested in one pass (recording every value each
+# adapter line carries, first line wins — exactly what the old
+# per-test ``next(...)`` returned); unexpected failures use one
+# combined literal alternation over the selected pairs (matched text
+# maps back to its pair, so the failure set is identical); section
+# starts/ends come from one combined header scan plus ``str.find``
+# for the ``SUMMARY for`` terminator (the same leftmost boundary the
+# old per-section ``end`` search produced, including non-selected
+# headers since every ``=====>`` header in the output is itself a
+# selector); and ``all.T`` bytes/sha/member-patterns are cached per
+# suite with per-test compiled patterns.  Refusal strings, outcome
+# rules, and event JSON are unchanged.
+_SELECTOR_RE = re.compile(r'=====>\s+([A-Za-z0-9_.-]+)\(([^)]+)\)')
+_PYTEST_SELECTOR_RE = re.compile(r'test_([A-Za-z0-9_.-]+)_normal\b')
+_PYTEST_PAREN_SELECTOR_RE = re.compile(r'test_([A-Za-z0-9_.-]+)_normal\s*\(')
+_COMPILER_ENV_RE = re.compile(r'GHC_JVM_TEST_COMPILER=([^\s]+)')
+_BEGIN_RUN_RE = re.compile(r'Beginning test run at (.+)')
+_EXPECTED_PASSES_RE = re.compile(r'(\d+) expected passes')
+_HEX64_RE = re.compile(r'[0-9a-f]{64}')
+_ADAPTER_OUTPUT_VALUES_RE = re.compile(r'\s-o\s+(\S+)')
+_REFUSAL_DETAIL_RES = (
+    re.compile(r'source-to-jar refused[^\n]*'),
+    re.compile(r'(?:Compile failed|Wrong exit code)[^\n]*'),
+)
+_SUMMARY_TERMINATOR = 'SUMMARY for'
+
 
 def git_commit(repo: Path) -> str:
     try:
@@ -145,14 +180,14 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     selected = list(request.get('selected_requests', []))
     if not selected and request.get('selected_case'):
         selected = [request['selected_case']]
-    selectors = re.findall(r'=====>\s+([A-Za-z0-9_.-]+)\(([^)]+)\)', stdout)
+    selectors = _SELECTOR_RE.findall(stdout)
     if not selected and not selectors:
         # A retained pytest selector is sufficient to record a pre-harness
         # BLOCKED attempt, but never to claim discovery or a test outcome.
         argv_text = ' '.join(str(token) for token in inv.get('argv', []))
-        selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\b', argv_text)
+        selected = _PYTEST_SELECTOR_RE.findall(argv_text)
         if not selected:
-            selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\s*\(', stdout + '\n' + stderr)
+            selected = _PYTEST_PAREN_SELECTOR_RE.findall(stdout + '\n' + stderr)
         selected = list(dict.fromkeys(selected))
     if not selectors and not selected:
         raise ValueError('no retained official selector or named request; cannot classify this run')
@@ -171,7 +206,7 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     artifact_bindings = {name: files.get(path, f'UNKNOWN: no accepted binding for {path}') for name, path in artifact_paths.items()}
     install_prov = request.get('installation_provenance', {})
     argv_text = ' '.join(map(str, inv.get('argv', [])))
-    compiler_match = re.search(r'GHC_JVM_TEST_COMPILER=([^\s]+)', argv_text)
+    compiler_match = _COMPILER_ENV_RE.search(argv_text)
     compiler_path = compiler_match.group(1) if compiler_match else inv.get('env', {}).get('GHC_JVM_TEST_COMPILER', '')
     invocation_prefix = str(Path(compiler_path).resolve().parent.parent) if compiler_path else ''
     request_prefix = install_prov.get('prefix', '')
@@ -209,12 +244,12 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     profile_bindings = request.get('profile_bindings', {})
     profiles = {'compiler': profile_bindings.get('compiler', 'UNKNOWN: compiler profile bytes not captured at attempt time'),
                 'runtime': profile_bindings.get('runtime', 'UNKNOWN: runtime profile bytes not captured at attempt time')}
-    profile_known = all(re.fullmatch(r'[0-9a-f]{64}', str(value)) for value in profiles.values())
+    profile_known = all(_HEX64_RE.fullmatch(str(value)) for value in profiles.values())
     profile_sha = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_known else 'UNKNOWN: incomplete profile-content binding'
     profile_paths = request.get('profile_paths', {})
     evidence_paths = [p for p in (inv_path, result_path, out_path, err_path, request_path) if p.is_file()]
     evidence = [{'path': str(p.resolve()), 'sha256': sha(p)} for p in evidence_paths]
-    start_match = re.search(r'Beginning test run at (.+)', stdout)
+    start_match = _BEGIN_RUN_RE.search(stdout)
     raw_time = start_match.group(1).strip() if start_match else 'UNKNOWN: upstream run start absent'
     utc_time, time_basis = execution_utc(request.get('attempt_started_at_utc', ''))
     suite_request = request.get('directory', '') or request.get('selected_directory', '')
@@ -226,13 +261,22 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     requested_members = requested_selection.get('members', [])
     named_selection_known = bool(requested_selection.get('name') and requested_members and all_t_sha)
     requested_by_test = {str(m.get('test')): m for m in requested_members}
+    # See Note [B3 Ledger stdout single pass]: one pass harvests every
+    # ``-o`` value each adapter line carries (first line wins per
+    # value), replacing the per-selector ``splitlines`` + dynamic
+    # ``-o`` regex scan.
+    stdout_lines = stdout.splitlines()
+    command_by_test: dict[str, str] = {}
+    for line in stdout_lines:
+        if 'ghc_testsuite_compiler_adapter.py' not in line:
+            continue
+        for value in _ADAPTER_OUTPUT_VALUES_RE.findall(line):
+            command_by_test.setdefault(value, line)
     effective_by_test = {}
     for test, way in selectors:
         if way != 'normal':
             continue
-        command = next((line for line in stdout.splitlines()
-                        if 'ghc_testsuite_compiler_adapter.py' in line
-                        and re.search(r'\s-o\s+' + re.escape(test) + r'(?:\s|$)', line)), '')
+        command = command_by_test.get(test, '')
         effective_by_test[test] = exact_compiler_arguments(command, test) if command else (
             ['UNKNOWN: no compiler command'], [])
     profile_sha = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_known else 'UNKNOWN: incomplete profile-content binding'
@@ -253,20 +297,44 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     selection = {**selection_material, 'id': selection_id}
     for member in selection['members']:
         member['id'] = hashlib.sha256(json.dumps({'selection_id': selection_id, **member}, sort_keys=True).encode()).hexdigest() if not selection_id.startswith('UNKNOWN:') else 'UNKNOWN: selection definition is incomplete'
+    # See Note [B3 Ledger stdout single pass]: member lookup by O(1)
+    # dict instead of a per-event linear scan (members are unique per
+    # test, so first and only match coincide).
+    selection_member_by_key = {(m.get('test'), m.get('way')): m for m in selection['members']}
+    # ... and per-suite ``all.T`` bytes/sha plus per-test compiled
+    # member patterns, so each suite file is read at most once no
+    # matter how many events reference it.
+    all_t_cache: dict[str, tuple[str, str | None]] = {}
+    member_pat_cache: dict[str, re.Pattern] = {}
     complete = []
 
     def make_event(test, way, index, outcome, flags, compiler_args, discovered, phase='NONE', detail=''):
         suite = suite_request or ('codeGen/should_run' if str(test).startswith('cgrun') else 'primops/should_run')
-        all_t = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/tests') / suite / 'all.T'
-        selection_all_t_sha = all_t_sha or (sha(all_t) if all_t.is_file() else 'UNKNOWN: no pinned all.T binding')
-        source_member = bool(all_t.is_file() and re.search(r"test\s*\(\s*['\"]" + re.escape(str(test)) + r"['\"]", all_t.read_text(errors='replace')))
+        cached = all_t_cache.get(suite)
+        if cached is None:
+            all_t = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/tests') / suite / 'all.T'
+            if all_t.is_file():
+                cached = (all_t_sha or sha(all_t), all_t.read_text(errors='replace'))
+            else:
+                cached = (all_t_sha or 'UNKNOWN: no pinned all.T binding', None)
+            all_t_cache[suite] = cached
+        selection_all_t_sha, all_t_text = cached
+        if all_t_text is None:
+            source_member = False
+        else:
+            test_key = str(test)
+            member_pat = member_pat_cache.get(test_key)
+            if member_pat is None:
+                member_pat = re.compile(r"test\s*\(\s*['\"]" + re.escape(test_key) + r"['\"]")
+                member_pat_cache[test_key] = member_pat
+            source_member = bool(member_pat.search(all_t_text))
         recipe = {'way': way, 'flags': flags, 'compiler_arguments': compiler_args,
                   'profile_paths': profile_paths, 'profile_sha256': profile_sha}
         request_impl = request.get('implementation_provenance', request.get('implementation', {}))
         install_prov = request.get('installation_provenance', {})
         actual_selected = selected or [request.get('selected_case')]
         selection_for_event = selection
-        member = next((m for m in selection.get('members', []) if m.get('test') == str(test) and m.get('way') == way), None)
+        member = selection_member_by_key.get((str(test), way))
         request_flags_match = bool(member and member.get('effective_flags') == flags
                                    and member.get('compiler_arguments') == compiler_args)
         member_id = (member.get('id') if member and profile_known and request_flags_match and way == 'normal'
@@ -318,16 +386,60 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         return event
 
     normal_count = sum(way == 'normal' for _, way in selectors)
-    pass_count = int((re.search(r'(\d+) expected passes', stdout) or [None, '0'])[1])
-    failed_cases = {(test, way) for test, way in selectors
-                    if re.search(r'\*\*\* unexpected failure for ' + re.escape(test) + r'\(' + re.escape(way) + r'\)', stdout)}
+    pass_count = int((_EXPECTED_PASSES_RE.search(stdout) or [None, '0'])[1])
+    # See Note [B3 Ledger stdout single pass]: one combined literal
+    # alternation over the selected pairs replaces the per-selector
+    # failure ``re.search`` (matched text maps back to its pair), and
+    # one combined header scan plus ``str.find`` terminator positions
+    # replaces the per-selector section ``re.search`` pair.  Every
+    # ``=====>`` header in the output is itself a selector, so the
+    # combined scan sees the same boundaries the old ``end`` pattern
+    # did, and ``stop`` is the same leftmost boundary slice.
+    unique_pairs = list(dict.fromkeys(selectors))
+    if unique_pairs:
+        pair_keys = ['%s(%s)' % (test, way) for test, way in unique_pairs]
+        key_to_pair = dict(zip(pair_keys, unique_pairs))
+        alternation = '|'.join(re.escape(key) for key in pair_keys)
+        failure_pat = re.compile(r'\*\*\* unexpected failure for (%s)' % alternation)
+        failed_cases = {key_to_pair[m.group(1)] for m in failure_pat.finditer(stdout)}
+        header_pat = re.compile(r'=====>\s+(%s)' % alternation)
+        header_hits = [(m.start(), key_to_pair[m.group(1)]) for m in header_pat.finditer(stdout)]
+    else:
+        failed_cases = set()
+        header_hits = []
+    header_first: dict[tuple[str, str], int] = {}
+    for pos, pair in header_hits:
+        header_first.setdefault(pair, pos)
+    header_positions = [pos for pos, _ in header_hits]
+    header_index = {pos: i for i, pos in enumerate(header_positions)}
+    summary_positions: list[int] = []
+    probe = stdout.find(_SUMMARY_TERMINATOR)
+    while probe != -1:
+        summary_positions.append(probe)
+        probe = stdout.find(_SUMMARY_TERMINATOR, probe + 1)
+    section_bounds: dict[tuple[str, str], tuple[int, int]] = {}
+    for pair in unique_pairs:
+        start = header_first[pair]
+        stop = len(stdout)
+        nxt = header_index[start] + 1
+        if nxt < len(header_positions):
+            stop = header_positions[nxt]
+        for spos in summary_positions:
+            if spos >= start + 1:
+                if spos < stop:
+                    stop = spos
+                break
+        section_bounds[pair] = (start, stop)
     reconciled_pass_count = normal_count - sum(way == 'normal' for _, way in failed_cases)
     for index, (test, way) in enumerate(selectors):
-        section_start = re.search(r'=====>\s+' + re.escape(test) + r'\(' + re.escape(way) + r'\)', stdout)
-        section = stdout[section_start.start():] if section_start else ''
-        end = re.search(r'=====>\s+[A-Za-z0-9_.-]+\([^)]+\)|SUMMARY for', section[1:])
-        if end:
-            section = section[:end.start() + 1]
+        bounds = section_bounds.get((test, way))
+        if bounds is None:
+            section = ''
+            discovered = False
+        else:
+            start, stop = bounds
+            section = stdout[start:stop]
+            discovered = True
         failed = (test, way) in failed_cases
         if way == 'normal' and not failed and pass_count == reconciled_pass_count:
             outcome = 'PASS'
@@ -343,11 +455,11 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
                 phase = 'RUNTIME'
             else:
                 phase = 'OFFICIAL_HARNESS_FAILURE'
-            found = re.search(r'source-to-jar refused[^\n]*', section) or re.search(r'(?:Compile failed|Wrong exit code)[^\n]*', section)
+            found = _REFUSAL_DETAIL_RES[0].search(section) or _REFUSAL_DETAIL_RES[1].search(section)
             detail = found.group(0) if found else 'UNKNOWN: per-test reason absent'
-        command = next((line for line in stdout.splitlines() if 'ghc_testsuite_compiler_adapter.py' in line and re.search(r'\s-o\s+' + re.escape(test) + r'(?:\s|$)', line)), '')
+        command = command_by_test.get(test, '')
         flags, compiler_args = exact_compiler_arguments(command, test) if command else (['UNKNOWN: no compiler command'], [])
-        record = make_event(test, way, index, outcome, flags, compiler_args, bool(section_start), phase, detail)
+        record = make_event(test, way, index, outcome, flags, compiler_args, discovered, phase, detail)
         complete.append(record)
         single_case_scope = (len(selectors) == 1 and normal_count == 1
                              and (not selected or selected == [test]))

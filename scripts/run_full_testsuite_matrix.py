@@ -1205,8 +1205,10 @@ def profiling_skip(test: dict, args, way: str) -> str | None:
     native = args.target in NATIVE_ORACLE_TARGETS
     way_flags = (WAY_HC_FLAGS if native else JVM_WRAPPER_OPT_FLAGS).get(way, [])
     hc_extra = _effective_hc_extra(test, Path(args.ghcsource))
-    if "-prof" not in [str(t) for t in way_flags] \
-            and "-prof" not in [str(t) for t in hc_extra]:
+    # No per-call list materialization: generator membership probes the
+    # flag spellings without building two throwaway lists per test.
+    if "-prof" not in (str(t) for t in way_flags) \
+            and "-prof" not in (str(t) for t in hc_extra):
         return None
     if lane_have_profiling(args):
         return None
@@ -1354,6 +1356,14 @@ def _stage_suite_path(suite_dir: Path, rel: str, staging: Path,
     suffixes are skipped; every write stays confined to ``staging``.
     Returns True when at least one new path joined ``staged``.
     """
+    # Note [B3 Staging dedup sets]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The ``dst not in staged`` / ``tok not in wanted`` checks below
+    # used to scan caller-owned dedup lists (O(staged) per staged
+    # file, i.e. quadratic over a suite tree).  Each list keeps its
+    # exact order and contents for callers, but membership is answered
+    # by a companion set that is built from the incoming list once
+    # per call and kept in sync on every append.
     if not rel or os.path.isabs(rel):
         return False
     parts = Path(rel).parts
@@ -1366,6 +1376,8 @@ def _stage_suite_path(suite_dir: Path, rel: str, staging: Path,
             return False
     except OSError:
         return False
+    # See Note [B3 Staging dedup sets].
+    staged_set = set(staged)
     added = False
     if src.is_file():
         dst = staging.joinpath(*parts)
@@ -1373,8 +1385,9 @@ def _stage_suite_path(suite_dir: Path, rel: str, staging: Path,
             dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
                 shutil.copy2(src, dst)
-            if dst not in staged:
+            if dst not in staged_set:
                 staged.append(dst)
+                staged_set.add(dst)
                 added = True
         except OSError:
             return False
@@ -1409,8 +1422,10 @@ def _stage_suite_path(suite_dir: Path, rel: str, staging: Path,
             dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
                 shutil.copy2(full, dst)
-            if dst not in staged:
+            # See Note [B3 Staging dedup sets].
+            if dst not in staged_set:
                 staged.append(dst)
+                staged_set.add(dst)
                 added = True
         except OSError:
             continue
@@ -1470,7 +1485,10 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
     # artifacts; extra_files and hc-referenced files join them below.
     _DO_NOT_STAGE = (".hi", ".o", ".dyn_hi", ".dyn_o", ".out",
                      ".hi-boot", ".o-boot", ".run")
+    # See Note [B3 Staging dedup sets]: ``wanted`` keeps caller-visible
+    # order while ``wanted_set`` answers the per-entry membership probes.
     wanted: list[str] = []
+    wanted_set: set[str] = set()
     try:
         siblings = sorted(os.listdir(suite_dir))
     except OSError:
@@ -1479,16 +1497,19 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
         if (entry.startswith(name) and entry != name
                 and not entry.endswith(".run")
                 and os.path.splitext(entry)[1] not in _DO_NOT_STAGE):
-            if entry not in wanted:
+            if entry not in wanted_set:
+                wanted_set.add(entry)
                 wanted.append(entry)
     for stem in [name]:
         resolved = _resolve_in(suite_dir, stem)
-        if resolved and resolved not in wanted:
+        if resolved and resolved not in wanted_set:
+            wanted_set.add(resolved)
             wanted.append(resolved)
     for top in _split_top_modules(
             test.get("mm") or test.get("top_module", "")):
         resolved = _resolve_in(suite_dir, top)
-        if resolved and resolved not in wanted:
+        if resolved and resolved not in wanted_set:
+            wanted_set.add(resolved)
             wanted.append(resolved)
     mc = test.get("mc")
     mods: list[str] = []
@@ -1498,7 +1519,8 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
         mods = [mc]
     for mod in mods:
         resolved = _resolve_in(suite_dir, mod)
-        if resolved and resolved not in wanted:
+        if resolved and resolved not in wanted_set:
+            wanted_set.add(resolved)
             wanted.append(resolved)
     extras = list(test.get("ef") or []) + list(test.get("csrc") or [])
     # Catalog "cs"/"c" carry testlib c_src entries (C/assembler/Cmm
@@ -1513,7 +1535,8 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
             extras.append(val)
     for extra in extras:
         extra = str(extra)
-        if extra not in wanted:
+        if extra not in wanted_set:
+            wanted_set.add(extra)
             wanted.append(extra)
     # Test-level flags (catalog "hc") may name suite files positionally
     # (e.g. extra_hc_opts "T11076_prim.cmm" or "CCallConv_c.c"): anything
@@ -1521,9 +1544,11 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
     # invocation can reference it by relative name.
     hc_raw = test.get("hc") if isinstance(test.get("hc"), str) else ""
     for tok in (hc_raw or "").split():
-        if tok not in wanted:
+        if tok not in wanted_set:
+            wanted_set.add(tok)
             wanted.append(tok)
     staged: list[Path] = []
+    staged_set: set[Path] = set()
     for filename in wanted:
         # Sandbox confinement (see _confined_suite_file): catalog
         # entries never read outside the suite dir. The explicit
@@ -1541,7 +1566,9 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
                 shutil.copy2(cand, dst)
             # Distinct suite paths can share a basename (ghcsource-rooted
             # "c" entries resolving to an already-staged file): keep one.
-            if dst not in staged:
+            # See Note [B3 Staging dedup sets].
+            if dst not in staged_set:
+                staged_set.add(dst)
                 staged.append(dst)
     # Note [Import-directed helper-subdir staging]
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

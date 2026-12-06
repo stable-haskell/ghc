@@ -71,6 +71,20 @@ REQUIRED_SUITE_KEYS = frozenset({
 
 PASS_VERDICTS = ("pass-exact", "pass-normalized")
 
+# Note [B3 Pixel-report single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``build_report`` tallied its cells in five separate passes (bucket
+# assignment, target/bucket counts, suite set, temurin sum, graal
+# sum).  The fold assigns buckets and accumulates every summary
+# figure in one pass over ``cells``; the sort stays exactly where it
+# was (bucket assignment never affected its keys), so cell order and
+# every summary figure are unchanged.  The small membership tuples
+# below gain O(1) frozenset companions for the per-cell/per-suite
+# ``in`` checks (``startswith`` call sites keep their tuples, which
+# that API requires).
+_PASS_VERDICT_SET = frozenset(PASS_VERDICTS)
+_PIXEL_TARGET_SET = frozenset(PIXEL_TARGETS)
+
 ALLOWED_VERDICTS = {
     "pass-exact",
     "pass-normalized",
@@ -104,6 +118,7 @@ NOTRUN_PREFIXES = (
 )
 
 REFUSED_VERDICTS = ("pending", "timeout")
+_REFUSED_VERDICT_SET = frozenset(REFUSED_VERDICTS)
 
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -148,7 +163,7 @@ def _load_json(path: Path) -> object:
 def _verdict_allowed(verdict: object) -> bool:
     if not isinstance(verdict, str):
         return False
-    if verdict in REFUSED_VERDICTS:
+    if verdict in _REFUSED_VERDICT_SET:
         return False
     if verdict in ALLOWED_VERDICTS:
         return True
@@ -184,14 +199,14 @@ def _validate_suite(suite: object) -> dict:
                 "suite %s: verdict not in taxonomy: %r" % (where, verdict))
     _check_hex64(suite["buildKey"], "buildKey", where)
     _check_hex64(suite["testKey"], "testKey", where)
-    if suite["verdict"] in PASS_VERDICTS and not (
+    if suite["verdict"] in _PASS_VERDICT_SET and not (
             suite.get("nativeExit") == 0 and suite.get("targetExit") == 0):
         raise PixelError(
             "suite %s: unverified temurin pass claim %r "
             "(nativeExit=%r targetExit=%r)"
             % (where, suite["verdict"],
                suite.get("nativeExit"), suite.get("targetExit")))
-    if suite["graalVerdict"] in PASS_VERDICTS and not (
+    if suite["graalVerdict"] in _PASS_VERDICT_SET and not (
             suite.get("nativeExit") == 0 and suite.get("graalExit") == 0):
         raise PixelError(
             "suite %s: unverified graal pass claim %r "
@@ -264,7 +279,7 @@ def bucket_of(verdict: str) -> str:
         if tail in ("compile-frontend", "th-impurity", "c-ffi-symbol"):
             return "blocked"
         return "mismatch"
-    if verdict in PASS_VERDICTS or verdict == "native-pass":
+    if verdict in _PASS_VERDICT_SET or verdict == "native-pass":
         return "pass"
     if verdict == "test-failure-parity":
         return "parity"
@@ -375,7 +390,7 @@ def _wave5_cells(pixel_path: Path) -> tuple[list[dict], dict]:
         for key in ("package", "suite", "target", "verdict"):
             if key not in cell:
                 raise PixelError("wave-5 cell missing key: %s" % key)
-        if cell["target"] not in PIXEL_TARGETS:
+        if cell["target"] not in _PIXEL_TARGET_SET:
             raise PixelError(
                 "wave-5 cell has unknown target: %r" % (cell["target"],))
         if not _verdict_allowed(cell["verdict"]):
@@ -408,21 +423,28 @@ def build_report(conformance: Path, wave_dir: Path | None,
         extra, summary = _wave5_cells(wave5_pixel)
         cells.extend(extra)
         waves.append(summary)
-    for cell in cells:
-        cell["bucket"] = bucket_of(str(cell["verdict"]))
-    cells.sort(key=lambda c: (c["package"], c["suite"], c["target"]))
+    # See Note [B3 Pixel-report single pass]: one tally pass assigns
+    # buckets and accumulates every summary figure (the sort keeps its
+    # exact position: bucket assignment never affected its keys).
     targets: dict[str, int] = {}
     buckets: dict[str, int] = {}
+    suite_keys: set[tuple[str, str]] = set()
+    temurin = 0
+    graal = 0
     for cell in cells:
-        targets[cell["target"]] = targets.get(cell["target"], 0) + 1
-        buckets[cell["bucket"]] = buckets.get(cell["bucket"], 0) + 1
-    suites = sorted({(c["package"], c["suite"]) for c in cells})
-    temurin = sum(1 for c in cells
-                  if c["target"] == "jvm-temurin25"
-                  and c["verdict"] in PASS_VERDICTS)
-    graal = sum(1 for c in cells
-                if c["target"] == "jvm-graalvm25"
-                and c["verdict"] in PASS_VERDICTS)
+        bucket = bucket_of(str(cell["verdict"]))
+        cell["bucket"] = bucket
+        target = cell["target"]
+        targets[target] = targets.get(target, 0) + 1
+        buckets[bucket] = buckets.get(bucket, 0) + 1
+        suite_keys.add((cell["package"], cell["suite"]))
+        if cell["verdict"] in _PASS_VERDICT_SET:
+            if target == "jvm-temurin25":
+                temurin += 1
+            elif target == "jvm-graalvm25":
+                graal += 1
+    cells.sort(key=lambda c: (c["package"], c["suite"], c["target"]))
+    suites = sorted(suite_keys)
     return {
         "schema": SCHEMA,
         "provenance": {

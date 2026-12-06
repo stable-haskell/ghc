@@ -260,6 +260,27 @@ PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds"
 PRIM_BOUNDS_MARKER_BYTES = b"check-prim-bounds\n"
 PRIM_BOUNDS_PROPERTY = "-Dghcjvm.checkPrimBounds=true"
 
+# Note [B3 Jar-entry single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Both JAR-entry gates below used ``names.count(...)`` — a full O(N)
+# scan of the namelist per query — and the manifest gate recompiled
+# its line-unfold pattern on every call.  The fold builds one
+# ``name -> occurrences`` map per ``namelist()`` in a single pass and
+# answers both the duplicate-marker and exactly-one-manifest checks
+# by O(1) dict lookup; the unfold pattern is compiled once at module
+# level.  Refusal strings, order, and ``KeyError``-absence handling
+# are unchanged (a zero count still flows into ``getinfo``, whose
+# ``KeyError`` maps to the same absence outcome as before).
+_MANIFEST_FOLD_RE = re.compile(r"\r?\n ")
+
+
+def _entry_counts(names: list[str]) -> dict[str, int]:
+    """Count JAR entry-name occurrences in a single pass."""
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
 
 def prim_bounds_jvm_opts(target: str) -> list[str]:
     """Return the prim-bounds launch property for a packaged JAR target.
@@ -278,8 +299,9 @@ def prim_bounds_jvm_opts(target: str) -> list[str]:
     """
     try:
         with zipfile.ZipFile(target) as jar:
-            names = jar.namelist()
-            if names.count(PRIM_BOUNDS_MARKER) > 1:
+            # See Note [B3 Jar-entry single pass].
+            counts = _entry_counts(jar.namelist())
+            if counts.get(PRIM_BOUNDS_MARKER, 0) > 1:
                 raise Refused("duplicate check-prim-bounds marker; refusing")
             try:
                 info = jar.getinfo(PRIM_BOUNDS_MARKER)
@@ -300,9 +322,10 @@ def check_target(target: str) -> None:
         raise Refused("target must be the existing produced packaged JAR")
     try:
         with zipfile.ZipFile(target) as jar:
-            names = jar.namelist()
+            # See Note [B3 Jar-entry single pass].
+            counts = _entry_counts(jar.namelist())
             manifest = "META-INF/MANIFEST.MF"
-            if names.count(manifest) != 1:
+            if counts.get(manifest, 0) != 1:
                 raise Refused("target must have exactly one JAR manifest")
             info = jar.getinfo(manifest)
             if info.file_size > 16384:
@@ -313,7 +336,7 @@ def check_target(target: str) -> None:
     # Only the main manifest section governs java -jar. Accept normal manifest
     # folding, but refuse duplicate launch attributes rather than pick one.
     attributes: dict[str, str] = {}
-    unfolded = re.sub(r"\r?\n ", "", text).splitlines()
+    unfolded = _MANIFEST_FOLD_RE.sub("", text).splitlines()
     for line in unfolded:
         if not line:
             break

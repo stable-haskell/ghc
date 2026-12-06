@@ -1068,6 +1068,18 @@ _DPPR_COLS_INT_RE = re.compile(r"[+-]?[0-9]+")
 # neither this nor the ``=`` form and refuses as missing.
 _DPPR_COLS_JOINED_RE = re.compile(r"-dppr-cols[+-]?[0-9]+")
 
+# Note [B3 Hot-grammar single compilation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The warning/home-unit/include/working-dir classifiers below run per
+# compiler argument (hundreds per observed command), and each used an
+# inline ``re.fullmatch(r"...")`` — recompiling (or at best
+# cache-probing) the same pattern on every argument.  The grammars
+# are compiled once here and reused by every call; ``fullmatch``
+# semantics and refusal strings are unchanged.
+_WARNING_CONTROL_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
+_INCLUDE_DIR_BODY_RE = re.compile(r"[^\0\r\n\s]+")
+_WORKDIR_COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+
 
 def _is_target_name(arg: str) -> bool:
     """Whether ``arg`` is a GHC --make target word (grammar, never a list)."""
@@ -1232,7 +1244,8 @@ def _is_warning_control(arg: str) -> bool:
     """
     for prefix in ("-fwarn-", "-fno-warn-"):
         if arg.startswith(prefix):
-            return re.fullmatch(r"[a-z][a-z0-9-]*", arg[len(prefix):]) is not None
+            # See Note [B3 Hot-grammar single compilation].
+            return _WARNING_CONTROL_NAME_RE.fullmatch(arg[len(prefix):]) is not None
     return False
 
 
@@ -1254,7 +1267,8 @@ def _is_include_dir(arg: str) -> bool:
     rest = arg[2:]
     if rest.startswith("-"):
         return False
-    return re.fullmatch(r"[^\0\r\n\s]+", rest) is not None
+    # See Note [B3 Hot-grammar single compilation].
+    return _INCLUDE_DIR_BODY_RE.fullmatch(rest) is not None
 
 
 def _is_optc_warning_value(value: str) -> bool:
@@ -1279,8 +1293,9 @@ def _is_optc_warning_value(value: str) -> bool:
         return True
     for prefix in ("-Wno-", "-W"):
         if value.startswith(prefix):
-            return re.fullmatch(r"[a-z][a-z0-9-]*",
-                                value[len(prefix):]) is not None
+            # See Note [B3 Hot-grammar single compilation].
+            return _WARNING_CONTROL_NAME_RE.fullmatch(
+                value[len(prefix):]) is not None
     return False
 
 
@@ -1306,7 +1321,8 @@ def _is_working_dir_value(value: str) -> bool:
     if value.startswith('-') or value.startswith('/'):
         return False
     for component in value.split('/'):
-        if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*", component) is None:
+        # See Note [B3 Hot-grammar single compilation].
+        if _WORKDIR_COMPONENT_RE.fullmatch(component) is None:
             return False
     return True
 

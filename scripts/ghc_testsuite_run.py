@@ -215,6 +215,23 @@ def installation_state(target, environ: Mapping[str, str], repo: Path,
             'installed_components_sha256': hashlib.sha256(json.dumps(installed, sort_keys=True).encode()).hexdigest()}
 
 
+# Note [B3 Observed-command single pass]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The retained-command check located the adapter script with four
+# scans (``tokens.count`` + ``tokens.index`` over the token list and
+# ``command.count`` + ``command.index`` over the raw string).  The
+# fold below locates it in one pass per view: a single enumeration
+# records every adapter-equal token position, and two C-speed
+# ``str.find`` probes (first hit, then any second non-overlapping
+# hit) replace the ``count``/``index`` pair over the raw string.
+# ``find``/``count`` agree on non-overlapping occurrences, so the
+# missing/ambiguous refusal fires on exactly the same inputs, and the
+# recorded ``first`` index is the same value ``command.index`` used to
+# return.  The shell-operator token check likewise reuses one
+# module-level compiled pattern instead of recompiling per token.
+_SHELL_OPERATOR_RE = re.compile(r'[<>;&|()]+')
+
+
 def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
     """Inspect one retained upstream printed command; never execute shell text.
 
@@ -232,9 +249,17 @@ def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
     lexer.whitespace_split = True
     lexer.commenters = ''
     tokens = list(lexer)
-    if tokens.count(adapter) != 1 or command.count(adapter) != 1:
+    # See Note [B3 Observed-command single pass]: one enumeration
+    # replaces the ``count`` + ``index`` pair over the token list.
+    adapter_positions = [i for i, tok in enumerate(tokens) if tok == adapter]
+    # ... and two ``find`` probes replace ``command.count`` +
+    # ``command.index`` over the raw string (same non-overlapping
+    # occurrence semantics; ``first`` is the old ``index`` value).
+    first = command.find(adapter)
+    if len(adapter_positions) != 1 or first < 0 \
+            or command.find(adapter, first + len(adapter)) != -1:
         raise Refused('missing/ambiguous observed adapter')
-    arguments = tokens[tokens.index(adapter) + 1:]
+    arguments = tokens[adapter_positions[0] + 1:]
     # shlex removes quote provenance from a standalone quoted '<'. Confirm
     # actual unquoted punctuation before treating any token as redirection.
     angles, quote, escaped = [], None, False
@@ -257,14 +282,14 @@ def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
         elif char in '<>':
             angles.append((index, char))
     operators = [(i, token) for i, token in enumerate(arguments)
-                 if re.fullmatch(r'[<>;&|()]+', token)]
+                 if _SHELL_OPERATOR_RE.fullmatch(token)]
     if not operators:
         if angles:
             raise Refused('redirection outside observed compiler arguments')
         return tuple(arguments)
     if len(operators) != 1 or operators[0][1] != '<' \
             or len(angles) != 1 or angles[0][1] != '<' \
-            or angles[0][0] < command.index(adapter) + len(adapter):
+            or angles[0][0] < first + len(adapter):
         raise Refused('unsupported/ambiguous observed shell operator')
     index = operators[0][0]
     target = arguments[index + 1:]
