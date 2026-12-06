@@ -493,7 +493,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 320,
+          "line": 363,
           "role": "read",
           "detail": "flag"
         },
@@ -659,7 +659,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 340,
+          "line": 383,
           "role": "read",
           "detail": "flag"
         },
@@ -801,13 +801,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 616,
+          "line": 674,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 630,
+          "line": 688,
           "role": "read",
           "detail": "flag"
         },
@@ -1323,13 +1323,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 474,
+          "line": 532,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 1024,
+          "line": 1097,
           "role": "read",
           "detail": "flag"
         },
@@ -1459,7 +1459,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 476,
+          "line": 534,
           "role": "read",
           "detail": "flag"
         },
@@ -1665,7 +1665,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 472,
+          "line": 530,
           "role": "read",
           "detail": "value=N"
         },
@@ -1917,13 +1917,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 480,
+          "line": 538,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 1024,
+          "line": 1097,
           "role": "read",
           "detail": "flag"
         },
@@ -3755,7 +3755,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 186,
+          "line": 196,
           "role": "mention",
           "detail": "mention"
         }
@@ -7929,43 +7929,43 @@
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 300,
+          "line": 333,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 306,
+          "line": 339,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 311,
+          "line": 344,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 319,
+          "line": 352,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 368,
+          "line": 399,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 395,
+          "line": 426,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 403,
+          "line": 434,
           "role": "read",
           "detail": "get"
         },
@@ -18827,8 +18827,8 @@
       "default": "false",
       "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 725,
-      "override_refs": 487,
+      "test_refs": 726,
+      "override_refs": 488,
       "hot_reads": 60,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1815",
       "values_seen": [],
@@ -19329,7 +19329,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 186,
+          "line": 196,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23393,13 +23393,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 183,
+          "line": 193,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 184,
+          "line": 194,
           "role": "override",
           "detail": "setProperty=true"
         },
@@ -23483,7 +23483,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
-          "line": 302,
+          "line": 315,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
