@@ -814,6 +814,113 @@ def resolve_test_hc(hc, target, python):
     return hc
 
 
+# Note [Jar-lane make recipes need a single-token TEST_HC]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Jar-backend runs drive the driver compiler channel through the
+# compiler adapter as a multi-token command (``python -B <adapter>``;
+# see :func:`resolve_test_hc`).  The driver itself never splits that
+# string and stays green, but every ``pre_cmd``/``makefile_test``
+# recipe re-enters make, and upstream ``testsuite/mk/boilerplate.mk``
+# canonicalises ``TEST_HC`` with ``override TEST_HC := $(shell which
+# '$(TEST_HC)')``: a spaced command is not a program name, ``which``
+# returns empty, and the next stanza (``$(error Cannot find ghc: )``)
+# kills EVERY make invocation with exit 2 -- observed as the 16-test
+# ``[pre_cmd failed: 2]`` framework-failure cluster on the
+# temurin-jar lanes (``exec_signals``, ``ffi002``, ``ffi023``,
+# ``hs_try_putmvar002``, ``IOManager``,
+# ``multipleHomeUnits_o-files``, ``process007``, ``rts_clearMemory``,
+# ``size_hello_artifact_gzip``, ``size_hello_unicode_gzip``,
+# ``T2615``, ``T5402``, ``T5594``, ``T6006`` via ``$MAKE`` plus
+# ``process011``/``T4198`` via ``{compiler}``; darwin-3
+# ``d3-pixel-temurin-opt`` and darwin-4 ``d4-pixel-temurin-normal``).
+# Native lanes never hit this: their ``TEST_HC`` is already a single
+# absolute path.  :func:`test_hc_shim_for_make` therefore exports a
+# stable, single-token, executable ``sh`` shim (same hash-keyed
+# tempdir pattern as :func:`ghc_pkg_wrapper`/:func:`_timeout_shim`)
+# that ``exec``s the adapter command verbatim for make recipes only;
+# the driver channel (``--config compiler=``, the ``--dry-run``
+# bundle, ghc-config pre-warm naming) keeps the multi-token form
+# byte-identical (see :func:`main`).  The shim forwards argv and exit
+# status unchanged, so recipes execute the real adapter instead of
+# dying at parse; adapter-jurisdiction refusals (``.c`` companions,
+# link profile without ``-o`` -- Slot-9-owned, deliberate, exit 2)
+# still surface as the adapter's own verdict, never as a harness
+# parse error.  A fresh staged top additionally needs its on-demand
+# ``ghc-config`` binary + config ``mk`` pre-seeded: the adapter
+# cannot produce a runnable native binary (``+RTS --info`` has no JVM
+# lane), so :func:`prewarm_ghc_config` accepts a native-companion
+# ``build_hc`` for jar lanes (see :func:`native_companion_ghc`) while
+# native lanes keep the historical single-compiler behavior
+# byte-identical.
+def test_hc_shim_for_make(test_hc):
+    """Single-token executable ``TEST_HC`` for make recipes (or passthrough).
+
+    Single-token values (every native lane) return unchanged, so
+    native recipe behavior is byte-identical.  Multi-token values (the
+    jar-lane ``python -B <adapter>`` command) return a stable cached
+    ``sh`` shim (``exec``-ing the tokens verbatim) whose absolute path
+    satisfies boilerplate's ``which``/``test -x`` gates.  The input
+    is a shell-quoted command string (as produced by
+    :func:`resolve_test_hc` via ``shlex.join``); tokens are taken
+    verbatim, never re-guessed.  Refuses fail-closed (``SystemExit``)
+    on NUL bytes, unparseable quoting, or a non-executable first
+    token (a shim that could not exec would trade the loud parse
+    error for a later opaque failure).
+    """
+    text = str(test_hc or "")
+    if "\0" in text:
+        raise SystemExit(
+            "refusing NUL in TEST_HC for make recipes: set --hc to a "
+            "plain compiler path")
+    try:
+        parts = shlex.split(text)
+    except ValueError as exc:
+        raise SystemExit(
+            "cannot shim multi-token TEST_HC %r for make recipes: %s "
+            "(pass a single-token compiler path)" % (text, exc))
+    if len(parts) < 2:
+        return text
+    prog = parts[0]
+    if not (_executable(prog) or shutil.which(prog)):
+        raise SystemExit(
+            "cannot shim multi-token TEST_HC %r for make recipes: %r "
+            "is not executable nor on PATH (pass a working compiler "
+            "command)" % (text, prog))
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    cached = (Path(tempfile.gettempdir())
+              / ("jvm-ghc-runtests-test-hc-" + digest))
+    body = ("#!/bin/sh\nexec %s \"$@\"\n"
+            % " ".join(shlex.quote(part) for part in parts))
+    if not cached.is_file() or cached.read_text() != body:
+        cached.write_text(body)
+        try:
+            cached.chmod(0o755)
+        except OSError as exc:
+            raise SystemExit(
+                "cannot make TEST_HC shim executable: %s" % exc)
+    return str(cached)
+
+
+def native_companion_ghc(hc, ghc_pkg):
+    """Absolute native ``ghc`` beside the lane companions, or ``""``.
+
+    Jar lanes need a real native GHC to seed the on-demand
+    ``ghc-config`` binary + config ``mk`` in a fresh staged top (see
+    Note [Jar-lane make recipes need a single-token TEST_HC]): the
+    shimmed adapter command cannot produce a runnable native binary.
+    Precedence is ``ghc`` beside ``ghc-pkg`` (the companion bindist
+    ships both) then beside ``--hc``; ``""`` when neither exists
+    (pre-warm stays skipped, exactly as before).
+    """
+    for base in (ghc_pkg, hc):
+        if not base:
+            continue
+        cand = str(Path(base).parent / "ghc")
+        if _executable(cand):
+            return cand
+    return ""
+
+
 def _adapter_yes(info, key) -> bool:
     """True when an adapter ``--info`` field reads ``YES``."""
     return info.get(key, "NO").strip().upper() == "YES"
@@ -2226,13 +2333,14 @@ def _mtime_or_missing(path):
         return -1.0
 
 
-def prewarm_ghc_config(top, test_hc, env):
+def prewarm_ghc_config(top, test_hc, env, build_hc=None):
     """Serially warm ``ghc-config`` + config mk; True when warm.
 
     ``top`` is the effective testsuite top (staged or checkout),
-    ``test_hc`` the resolved ``TEST_HC`` string, ``env`` the driver
-    child environment (source of ``EXTRA_HC_OPTS`` and ``PATH``).
-    Builds ``<top>/ghc-config/ghc-config`` exactly as
+    ``test_hc`` the recipe ``TEST_HC`` string (naming the ``mk``
+    files exactly as ``boilerplate.mk`` derives them), ``env`` the
+    driver child environment (source of ``EXTRA_HC_OPTS`` and
+    ``PATH``).  Builds ``<top>/ghc-config/ghc-config`` exactly as
     ``boilerplate.mk`` would (``TEST_HC`` + ``EXTRA_HC_OPTS`` words +
     ``--make -o <bin> <hs>``) when it is missing or older than its
     ``.hs``, then generates ``<top>/mk/<name>.mk`` (see
@@ -2243,6 +2351,14 @@ def prewarm_ghc_config(top, test_hc, env):
     silently) for multi-token ``TEST_HC`` commands and non-absolute
     compilers; warns and returns False on any failure (fail open:
     the run then behaves exactly as before).
+
+    ``build_hc`` overrides the compiler used for the build and
+    generation steps (jar lanes per Note [Jar-lane make recipes need
+    a single-token TEST_HC]: the recipe ``TEST_HC`` is a shimmed
+    adapter command that cannot produce a runnable native binary, so
+    the lane's native companion builds instead while the ``mk`` names
+    still derive from ``test_hc``).  ``None`` keeps the historical
+    single-compiler behavior byte-identical (native lanes).
     """
     hc = str(test_hc or "")
     if len(hc.split()) != 1:
@@ -2250,8 +2366,11 @@ def prewarm_ghc_config(top, test_hc, env):
         # paths: make's own unquoted hash probe cannot name the mk
         # file there, so leave the whole warm-up out of scope.
         return False
-    if not (os.path.isabs(hc) and os.path.isfile(hc)
-            and os.access(hc, os.X_OK)):
+    builder = str(build_hc or test_hc or "")
+    if len(builder.split()) != 1:
+        return False
+    if not (os.path.isabs(builder) and os.path.isfile(builder)
+            and os.access(builder, os.X_OK)):
         return False
     top_path = Path(top) if top is not None else None
     if top_path is None or not top_path.is_dir():
@@ -2279,7 +2398,8 @@ def prewarm_ghc_config(top, test_hc, env):
         if (not binary.is_file()
                 or _mtime_or_missing(hs) > _mtime_or_missing(binary)):
             build = subprocess.run(
-                [hc] + extra + ["--make", "-o", str(binary), str(hs)],
+                [builder] + extra + ["--make", "-o", str(binary),
+                                     str(hs)],
                 cwd=str(cfg_dir), env=child, capture_output=True,
                 text=True, timeout=PREWARM_BUILD_TIMEOUT, check=False)
             if build.returncode != 0 or not binary.is_file():
@@ -2299,7 +2419,7 @@ def prewarm_ghc_config(top, test_hc, env):
                or _mtime_or_missing(binary) > _mtime_or_missing(mk_file)
                for mk_file in mk_files):
             gen = subprocess.run(
-                [str(binary), hc], cwd=str(cfg_dir), env=child,
+                [str(binary), builder], cwd=str(cfg_dir), env=child,
                 capture_output=True, text=True,
                 timeout=PREWARM_GEN_TIMEOUT, check=False)
             if gen.returncode != 0:
@@ -3987,6 +4107,13 @@ def main(argv=None) -> int:
     # the driver's compiler seam (Slot-9-owned adapter; this runner
     # only references its path).  Native runs keep --hc verbatim.
     test_hc = resolve_test_hc(args.hc, args.target, python)
+    # See Note [Jar-lane make recipes need a single-token TEST_HC]:
+    # make recipes get the shim (single-token, executable) while the
+    # driver channel below keeps the multi-token form byte-identical.
+    # Native lanes shim to themselves (no output, no behavior change).
+    recipe_test_hc = test_hc_shim_for_make(test_hc)
+    if recipe_test_hc != test_hc:
+        print("recipe-test-hc: %s -> %s" % (test_hc, recipe_test_hc))
     ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
                              facts["libdir"])
     if should_pin_ghc_pkg_db(args.ghc_pkg, args.hc, ghc_pkg,
@@ -4093,7 +4220,10 @@ def main(argv=None) -> int:
               "(GHC_PACKAGE_PATH/GHC_ENVIRONMENT) from the driver "
               "child environment: pre_cmd recipes now resolve only "
               "the compiler under test")
-    env["TEST_HC"] = test_hc
+    # See Note [Jar-lane make recipes need a single-token TEST_HC]:
+    # recipes execute through the shim; the driver channel (bundle,
+    # ``--config compiler=``) already carries the multi-token form.
+    env["TEST_HC"] = recipe_test_hc
     if unlit_flag:
         # Makefile-test channel for the -pgmL override above: the
         # driver inherits this env, and test.mk appends it to every
@@ -4180,8 +4310,20 @@ def main(argv=None) -> int:
     # race to build (exit-2 / misattributed-output flakes).  Warm
     # them serially with the tree's own recipe before spawning the
     # driver; a skipped or failed warm-up keeps today's behavior plus
-    # a loud warning.
-    prewarm_ghc_config(top, test_hc, env)
+    # a loud warning.  See also Note [Jar-lane make recipes need a
+    # single-token TEST_HC]: the recipe TEST_HC on jar lanes is a
+    # shimmed adapter command that cannot emit a runnable native
+    # binary, so the lane's native companion builds instead (names
+    # still derive from the shim, exactly what in-run makes read).
+    if recipe_test_hc != test_hc:
+        native_hc = native_companion_ghc(args.hc, ghc_pkg)
+        if native_hc:
+            prewarm_ghc_config(top, recipe_test_hc, env,
+                               build_hc=native_hc)
+        # Else: no native compiler to seed with; on-demand builds
+        # proceed exactly as before this change (fail open).
+    else:
+        prewarm_ghc_config(top, test_hc, env)
     # See Note [Interpreter-debug capability probe]: a non-debug
     # TEST_HC binary refuses -D RTS sessions (interpreter/makefile
     # tests fail opaquely with [bad exit code (2)]); fail open with
