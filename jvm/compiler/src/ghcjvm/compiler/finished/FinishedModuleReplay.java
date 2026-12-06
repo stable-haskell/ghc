@@ -5059,13 +5059,17 @@ public final class FinishedModuleReplay {
     } else if (op instanceof LoadOp load) {
       // The record shape alone does not admit the lane: an unknown
       // load spelling must refuse here, not at replay.
+      // See Note [Wide locals occupy two slots].
       switch (load.op()) {
-        case "lload", "aload", "iload" -> checkSlot(ctx, maxLocals, load.slot());
+        case "lload" -> checkWideSlot(ctx, maxLocals, load.slot());
+        case "aload", "iload" -> checkSlot(ctx, maxLocals, load.slot());
         default -> throw new FinishedRefused("unknown load at " + ctx + ": " + load.op());
       }
     } else if (op instanceof StoreOp store) {
+      // See Note [Wide locals occupy two slots].
       switch (store.op()) {
-        case "lstore", "astore", "istore" -> checkSlot(ctx, maxLocals, store.slot());
+        case "lstore" -> checkWideSlot(ctx, maxLocals, store.slot());
+        case "astore", "istore" -> checkSlot(ctx, maxLocals, store.slot());
         default -> throw new FinishedRefused("unknown store at " + ctx + ": " + store.op());
       }
     } else if (op instanceof LdcIntOp || op instanceof LdcLongOp
@@ -5175,6 +5179,29 @@ public final class FinishedModuleReplay {
     if (slot < 0 || slot >= maxLocals) {
       throw new FinishedRefused(
           "slot outside max_locals at " + ctx + ": " + slot);
+    }
+  }
+
+  /**
+   * Note [Wide locals occupy two slots]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code lload}/{@code lstore} move a 64-bit word across TWO JVM
+   * local slots ({@code slot} and {@code slot + 1}, JVMS 2.6.1), so a
+   * wide access at {@code max_locals - 1} passes the narrow
+   * {@code slot < max_locals} bound yet overflows the frame: the
+   * HotSpot verifier rejects it at link time instead of failing
+   * closed here. The scoped unboxed windows already pin this
+   * ({@code slot < max_locals - 1}, e.g. {@code isObserveWindow});
+   * this gate lifts the same invariant to every generic wide access
+   * so standalone unboxed spills fail closed at verify with the
+   * recorded {@code max_locals}, before the Class-File API or the
+   * verifier ever sees them. Narrow ({@code aload}/{@code astore}/
+   * {@code iload}/{@code istore}) slots keep the single-slot bound.
+   */
+  private static void checkWideSlot(String ctx, int maxLocals, int slot) {
+    if (slot < 0 || slot + 1 >= maxLocals) {
+      throw new FinishedRefused(
+          "wide slot outside max_locals at " + ctx + ": " + slot);
     }
   }
 

@@ -1078,6 +1078,39 @@ public final class FinishedModuleReplayCheck {
         doc(SAMPLE_CODE, "%%DESC%%", "\"(I)I\""));
     expectVerifyRefused("small max_locals refuses",
         doc(SAMPLE_CODE, "%%LOCALS%%", "1"));
+    // See Note [Wide locals occupy two slots] in FinishedModuleReplay:
+    // lload/lstore occupy slot and slot+1, so the top local refuses
+    // while the penultimate local verifies. The narrow top-local
+    // probe below proves the bound is wide-only, not a general
+    // off-by-one. Each leg reuses the full SAMPLE_CODE body (which
+    // passes every other gate) with a stack-neutral wide spill
+    // spliced before the final status return.
+    String wideTail = "{\"op\":\"ldc_long\",\"value\":7},"
+        + "{\"op\":\"lstore\",\"slot\":2},"
+        + "{\"op\":\"lload\",\"slot\":2},"
+        + "{\"op\":\"pop2\"},"
+        + "{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    String wideBase = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}", wideTail);
+    String wideTopStore = wideBase.replace(
+        "{\"op\":\"lstore\",\"slot\":2}", "{\"op\":\"lstore\",\"slot\":3}");
+    String wideTopLoad = wideBase.replace(
+        "{\"op\":\"lload\",\"slot\":2}", "{\"op\":\"lload\",\"slot\":3}");
+    String narrowTopBase = SAMPLE_CODE.replace(
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}",
+        ALOAD1 + ","
+            + "{\"op\":\"astore\",\"slot\":3},"
+            + "{\"op\":\"ldc_int\",\"value\":0},"
+            + "{\"op\":\"ireturn\"}");
+    expectVerifyAccepted("wide lstore at max_locals-2 verifies",
+        doc(wideBase, "%%LOCALS%%", "4"));
+    expectVerifyRefused("wide lstore at max_locals-1 refuses",
+        doc(wideTopStore, "%%LOCALS%%", "4"));
+    expectVerifyRefused("wide lload at max_locals-1 refuses",
+        doc(wideTopLoad, "%%LOCALS%%", "4"));
+    expectVerifyAccepted("narrow astore at max_locals-1 verifies",
+        doc(narrowTopBase, "%%LOCALS%%", "4"));
     expectVerifyRefused("empty code refuses", doc(""));
     expectVerifyRefused("undefined goto refuses",
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
