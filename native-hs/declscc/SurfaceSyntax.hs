@@ -42,6 +42,7 @@ module SurfaceSyntax
   , tyFreeVars
   , exprFreeVars
   , lowerClauses
+  , lowerViewCase
   , Guard (..)
   , guardedRhs
   ) where
@@ -76,6 +77,10 @@ data Pat
     -- | @x\@p@: bind @x@ to the scrutinee and match @p@.
     -- See Note [As-Pattern Desugaring] in 'DeclSccToMstg'.
   | PAs Name Pat
+    -- | @(f -> p)@: apply @f@ to the scrutinee and match the result
+    -- against @p@. Eliminated by 'lowerClauses' and 'lowerViewCase'
+    -- before the resolver; See Note [View Pattern Desugaring].
+  | PView Expr Pat
   deriving (Eq, Show)
 
 -- | Literals.
@@ -218,40 +223,197 @@ tyFreeVars t = go t []
 -- partial operator remains on this path.
 lowerClauses :: [([Pat], Expr)] -> Either String Expr
 lowerClauses [] = Left "lowerClauses: no clauses"
-lowerClauses clauses@((firstPats, _) : _) =
-  ELam args <$> chain clauses
+lowerClauses (c0@(firstPats, _) : cs0) =
+  ELam args <$> runGen used (chain c0 cs0)
   where
     -- See Note [B3 Surface Traversal Perf]: the used-name set is
     -- built once, so each fresh-binder candidate costs O(log U).
     arity = length firstPats
-    used = Set.fromList (concatMap clauseNames clauses)
+    allClauses = c0 : cs0
+    used = Set.fromList (concatMap clauseNames allClauses)
     args = take arity [ "matchArg" ++ show i | i <- [1 :: Int ..]
                       , ("matchArg" ++ show i) `Set.notMember` used ]
     clauseNames (pats, body) =
-      concatMap patVars pats ++ [ n | (_, n) <- exprFreeVars body ]
-    patVars p = case p of
-      PVar v -> [v]
-      PWild -> []
-      PLit _ -> []
-      PBool _ -> []
-      PCon _ ps -> concatMap patVars ps
-      PAs v p' -> v : patVars p'
-    chain [c] = Right (lowerOne c)
-    chain (c : cs) = fall c <$> chain cs
-    chain [] = Left "lowerClauses: no clauses"
+      concatMap patNames pats ++ [ n | (_, n) <- exprFreeVars body ]
+    chain c [] = lowerOne c
+    chain c (d : ds) = do
+      rest <- chain d ds
+      fall c rest
     lowerOne (pats, body) = nest (zip args pats) body
-    nest [] b = b
+    nest [] b = pure b
     nest ((a, p) : r) b = case p of
-      PVar x -> ELet [(x, EVar Nothing a)] (nest r b)
+      PVar x -> ELet [(x, EVar Nothing a)] <$> nest r b
       PWild -> nest r b
-      _ -> ECase (EVar Nothing a) [(p, nest r b)]
+      _ -> do
+        inner <- nest r b
+        matchTop (EVar Nothing a) p inner Nothing
     fall (pats, body) rest = go (zip args pats)
       where
-        go [] = body
+        go [] = pure body
         go ((a, p) : r) = case p of
-          PVar x -> ELet [(x, EVar Nothing a)] (go r)
+          PVar x -> ELet [(x, EVar Nothing a)] <$> go r
           PWild -> go r
-          _ -> ECase (EVar Nothing a) [(p, go r), (PWild, rest)]
+          _ -> do
+            inner <- go r
+            matchTop (EVar Nothing a) p inner (Just rest)
+
+-- | @case@ whose alternatives may carry view patterns, lowered to a
+-- view-free 'ECase' nest. Without any view pattern this is exactly
+-- @'ECase' s alts@. Both front ends build every @case@ (and
+-- case-lambda) through here.
+-- See Note [View Pattern Desugaring].
+lowerViewCase :: Expr -> [(Pat, Expr)] -> Either String Expr
+lowerViewCase s alts
+  | not (any (hasView . fst) alts) = Right (ECase s alts)
+  | otherwise = runGen used $ case s of
+      EVar Nothing _ -> go s alts
+      _ -> do
+        sv <- fresh
+        ELet [(sv, s)] <$> go (EVar Nothing sv) alts
+  where
+    used = Set.fromList
+      ([ n | (_, n) <- exprFreeVars s ]
+       ++ concat [ patNames p ++ [ n | (_, n) <- exprFreeVars b ]
+                 | (p, b) <- alts ])
+    go sv as = case break (hasView . fst) as of
+      (pre, []) -> pure (ECase sv pre)
+      (pre, (p, b) : rest) -> do
+        restE <- if null rest then pure Nothing else Just <$> go sv rest
+        viewE <- matchTop sv p b restE
+        pure (if null pre then viewE else ECase sv (pre ++ [(PWild, viewE)]))
+
+-- | Fresh-name supply with fail-closed errors: reads the names in use
+-- and threads the next candidate index.
+newtype Gen a = Gen (Set.Set Name -> Int -> Either String (a, Int))
+
+runGen :: Set.Set Name -> Gen a -> Either String a
+runGen used (Gen g) = fst <$> g used 0
+
+instance Functor Gen where
+  fmap f (Gen g) = Gen $ \u i -> case g u i of
+    Left e -> Left e
+    Right (a, j) -> Right (f a, j)
+
+instance Applicative Gen where
+  pure a = Gen $ \_ i -> Right (a, i)
+  Gen gf <*> Gen ga = Gen $ \u i -> case gf u i of
+    Left e -> Left e
+    Right (f, j) -> case ga u j of
+      Left e -> Left e
+      Right (a, k) -> Right (f a, k)
+
+instance Monad Gen where
+  Gen g >>= k = Gen $ \u i -> case g u i of
+    Left e -> Left e
+    Right (a, j) -> let Gen h = k a in h u j
+
+genFail :: String -> Gen a
+genFail e = Gen $ \_ _ -> Left e
+
+-- | A binder name apart from everything in use.
+fresh :: Gen Name
+fresh = Gen $ \u i0 ->
+  let go k = let n = "viewArg" ++ show k
+             in if n `Set.member` u then go (k + 1) else Right (n, k + 1)
+  in go i0
+
+hasView :: Pat -> Bool
+hasView p = case p of
+  PView _ _ -> True
+  PCon _ ps -> any hasView ps
+  PAs _ q -> hasView q
+  PVar _ -> False
+  PWild -> False
+  PLit _ -> False
+  PBool _ -> False
+
+-- | Binders of a pattern plus the free names of its view expressions
+-- (the names a fresh binder must avoid).
+patNames :: Pat -> [Name]
+patNames p = case p of
+  PVar v -> [v]
+  PWild -> []
+  PLit _ -> []
+  PBool _ -> []
+  PCon _ ps -> concatMap patNames ps
+  PAs v q -> v : patNames q
+  PView e q -> [ n | (_, n) <- exprFreeVars e ] ++ patNames q
+
+-- | Replace each view pattern by a fresh variable, returning the
+-- placeholder, the view function and the (possibly again view-bearing)
+-- inner pattern in left-to-right order.
+elimPat :: Pat -> Gen (Pat, [(Name, Expr, Pat)])
+elimPat p = case p of
+  PView f q -> do
+    v <- fresh
+    pure (PVar v, [(v, f, q)])
+  PCon c ps -> do
+    rs <- mapM elimPat ps
+    pure (PCon c (map fst rs), concatMap snd rs)
+  PAs n q -> do
+    (q', cs) <- elimPat q
+    pure (PAs n q', cs)
+  PVar _ -> pure (p, [])
+  PWild -> pure (p, [])
+  PLit _ -> pure (p, [])
+  PBool _ -> pure (p, [])
+
+-- | Binders of a view-free pattern, left to right.
+boundVars :: Pat -> [Name]
+boundVars p = case p of
+  PVar v -> [v]
+  PWild -> []
+  PLit _ -> []
+  PBool _ -> []
+  PCon _ ps -> concatMap boundVars ps
+  PAs v q -> v : boundVars q
+  PView _ q -> boundVars q
+
+-- | 'matchPat' with the failure continuation shared: a non-atomic
+-- failure expression is let-bound once so each failing check refers to
+-- it by name instead of copying it.
+matchTop :: Expr -> Pat -> Expr -> Maybe Expr -> Gen Expr
+matchTop s p body mfail = case mfail of
+  Just fl | hasView p, not (atomic fl) -> do
+    n <- fresh
+    ELet [(n, fl)] <$> matchPat s p body (Just (EVar Nothing n))
+  _ -> matchPat s p body mfail
+  where
+    atomic e = case e of
+      EVar _ _ -> True
+      ELit _ -> True
+      _ -> False
+
+-- | Match @s@ against @p@: run @body@ on success, @mfail@ (when given)
+-- on failure. A view pattern becomes a fresh variable in the outer
+-- pattern plus a nested @case f v of q -> ...@ check.
+matchPat :: Expr -> Pat -> Expr -> Maybe Expr -> Gen Expr
+matchPat s p body mfail = do
+  (p', checks) <- elimPat p
+  let order = boundVars p'
+  mapM_ (scopeCheck order) checks
+  inner <- foldr step (pure body) checks
+  let fallback = [ (PWild, fl) | Just fl <- [mfail], not (varLike p') ]
+  pure (ECase s ((p', inner) : fallback))
+  where
+    step (v, f, q) k = do
+      b <- k
+      matchPat (EApp f (EVar Nothing v)) q b mfail
+    -- A view expression sees the binders to its left only. The nested
+    -- case puts every binder of the outer pattern in scope, so a
+    -- right-hand binder that would capture a name the view uses is
+    -- refused instead of silently rebinding it.
+    scopeCheck order (v, f, _) =
+      let later = Set.fromList (drop 1 (dropWhile (/= v) order))
+          clash = [ n | (_, n) <- exprFreeVars f, n `Set.member` later ]
+      in case clash of
+        [] -> pure ()
+        (n : _) -> genFail ("view pattern expression uses `" ++ n
+          ++ "`, which a pattern to its right rebinds")
+    varLike q = case q of
+      PVar _ -> True
+      PWild -> True
+      _ -> False
 
 -- | One guard qualifier of a guarded alternative.
 data Guard
@@ -320,6 +482,19 @@ isTrivialGuard g = case g of
 -- loudly instead, and multi-qualifier alternatives stay refused.
 -- Both front ends build the chain here, so they cannot disagree.
 
+-- Note [View Pattern Desugaring]
+-- @(f -> p)@ needs no new resolver, typechecker or lowering rule: it
+-- is a fresh variable @v@ in the outer pattern plus a nested
+-- @case f v of { p -> body; _ -> failure }@, so it inherits the
+-- existing ECase pipeline. 'lowerClauses' (clause arguments) and
+-- 'lowerViewCase' (case alternatives, case-lambdas) eliminate every
+-- 'PView' before the resolver sees a pattern. The failure continuation
+-- (the next clause or alternative) is let-bound once and referenced by
+-- name from each failing check, so it is never copied. A view
+-- expression sees the binders to its left only (as in GHC): a binder to
+-- its right that would capture a name it uses is refused loudly.
+-- Both front ends build their cases here, so they cannot disagree.
+
 -- | Free (unqualified or qualified) term variables of an expression.
 --
 -- See Note [B3 Surface Traversal Perf].
@@ -340,7 +515,15 @@ exprFreeVars e = go e []
       ECase s alts -> go s (foldr alt [] alts ++ acc)
       EIf c t f -> go c (go t (go f acc))
       ESplice n -> (Nothing, n) : acc
-    alt (p, b) rest = without (patVars p) (go b []) ++ rest
+    alt (p, b) rest = viewFree p ++ without (patVars p) (go b []) ++ rest
+    viewFree q = case q of
+      PView ve q' -> go ve (viewFree q')
+      PCon _ ps -> concatMap viewFree ps
+      PAs _ q' -> viewFree q'
+      PVar _ -> []
+      PWild -> []
+      PLit _ -> []
+      PBool _ -> []
     without vs = filter ((`Set.notMember` Set.fromList vs) . snd')
     withoutSet bound = filter ((`Set.notMember` bound) . snd')
     snd' (_, n) = n
@@ -351,3 +534,4 @@ exprFreeVars e = go e []
       PBool _ -> []
       PCon _ ps -> concatMap patVars ps
       PAs v p' -> v : patVars p'
+      PView _ p' -> patVars p'

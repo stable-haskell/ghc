@@ -675,6 +675,7 @@ naiveFreeVars e = case e of
       PBool _ -> []
       PCon _ ps -> concatMap naivePatVars ps
       PAs v p' -> v : naivePatVars p'
+      PView _ p' -> naivePatVars p'
 
 -- | Test-only naive type-variable traversal: the old 'tyFreeVars'.
 naiveTyFreeVars :: Ty -> [Name]

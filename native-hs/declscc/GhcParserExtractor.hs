@@ -732,7 +732,7 @@ cvtExpr e = case e of
   H.HsCase _ scrut mg -> do
     s <- cvtExpr (unLoc scrut)
     alts <- caseAlts mg
-    return (ECase s alts)
+    lowerViewCase s alts
   H.HsIf _ c t f ->
     EIf <$> cvtExpr (unLoc c) <*> cvtExpr (unLoc t) <*> cvtExpr (unLoc f)
   -- See Note [MultiWayIf Desugaring] in 'SurfaceSyntax'.
@@ -807,7 +807,7 @@ lamToExpr mg = do
       (_, body0) : _ -> do
         v <- freshLamBinder body0
         alts <- mapM singlePat cls
-        return (ELam [v] (ECase (EVar Nothing v) alts))
+        ELam [v] <$> lowerViewCase (EVar Nothing v) alts
   where
     isVarWild PWild = True
     isVarWild (PVar _) = True
@@ -843,7 +843,7 @@ lamCaseToExpr mg = do
     (_, body0) : _ -> do
       v <- freshLamBinder body0
       alts <- mapM toAlt cls
-      return (ELam [v] (ECase (EVar Nothing v) alts))
+      ELam [v] <$> lowerViewCase (EVar Nothing v) alts
   where
     toAlt ([p], body) = Right (p, body)
     toAlt _ = Left "case-lambda alternatives take exactly one pattern"
@@ -867,9 +867,9 @@ exprSplice u = ESplice <$> spliceTarget u
 
 -- | Extract a surface pattern. Constructor, literal, boolean, and
 -- list patterns are supported (lists desugar through the wired-in
--- @(:)@\/@[]@ constructors); lazy, strict, view, or-, n+k,
--- tuple, sum, record, and type patterns are refused loudly. An
--- as-pattern @x\@p@ keeps its binder ('PAs').
+-- @(:)@\/@[]@ constructors); lazy, strict, or-, n+k,
+-- tuple, sum, record, and type patterns are refused loudly. A view
+-- pattern @(f -> p)@ keeps its function ('PView'). An as-pattern @x\@p@ keeps its binder ('PAs').
 cvtPat :: H.Pat H.GhcPs -> Either String Pat
 cvtPat p = case p of
   H.VarPat _ n -> PVar <$> rdrOcc n
@@ -898,7 +898,8 @@ cvtPat p = case p of
     Left "or-patterns are outside the DeclSCC subset"
   H.NPlusKPat{} ->
     Left "n+k patterns are outside the DeclSCC subset"
-  H.ViewPat _ _ _ -> Left "view patterns are outside the DeclSCC subset"
+  -- See Note [View Pattern Desugaring] in 'SurfaceSyntax'.
+  H.ViewPat _ f p' -> PView <$> cvtExpr (unLoc f) <*> cvtPat (unLoc p')
   H.SigPat _ p' _ -> cvtPat (unLoc p')
   H.SplicePat _ _ ->
     Left "splice patterns are outside the DeclSCC subset"

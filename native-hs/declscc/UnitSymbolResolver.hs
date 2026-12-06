@@ -1107,6 +1107,8 @@ resolvePat mo cons p = case p of
   PAs v inner -> do
     (rp, bs) <- resolvePat mo cons inner
     return (RPAs v rp, v : bs)
+  PView _ _ -> Left [ResError (modName mo)
+    "view pattern reached the resolver (SurfaceSyntax must eliminate it)"]
   PCon c ps
     | c == ":" && length ps == 2 -> do
       (rps, bs) <- unzip <$> mapM (resolvePat mo cons) ps

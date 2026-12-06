@@ -428,8 +428,14 @@ parsePat = parseConsPat
         TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
           return (PCon (snd (splitQual v)) [])
         TInt n -> return (PLit n)
+        -- @(f -> p)@ is a view pattern: try an expression followed by
+        -- @->@ first, else a plain parenthesised pattern.
+        -- See Note [View Pattern Desugaring] in 'SurfaceSyntax'.
         TSym "(" -> do
-          p <- parsePat
+          v <- tryP (parseExpr <* expectSym "->")
+          p <- case v of
+            Just f -> PView f <$> parsePat
+            Nothing -> parsePat
           expectSym ")"
           return p
         _ -> pfail ("expected pattern but found " ++ show t)
@@ -656,7 +662,7 @@ parseCase = do
   s <- parseExpr
   expectIdent "of"
   alts <- parseAlts
-  return (ECase s alts)
+  either pfail return (lowerViewCase s alts)
   where
     parseAlts = do
       skipSep
