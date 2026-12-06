@@ -13,6 +13,16 @@
 -- and ord; sorting object keys removes only JSON object ordering. Persistent
 -- lexical environments implement enter/leave without leaking sibling scopes
 -- and preserve an outer binding when the same identity is nested again.
+--
+-- Note [W160 join-point scoping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Join points are ordinary local binders at V4.1: let-no-escape shares
+-- letExpr with let, so the rec-aware scope threading (right-hand sides
+-- in the inner scope exactly when rec) matches _Semantics.let for
+-- recursive join groups, while update, type_reps and dead_end values
+-- stay unchecked here by design (later rules own them). Unknown
+-- expression and rhs kinds stay Uncovered, never admitted.
+-- See Note [W160 real-STG shape audit] in SchemaValidate.
 module ScopeValidate (validateScope) where
 
 import Data.Char (ord)

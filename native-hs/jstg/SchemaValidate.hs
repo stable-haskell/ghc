@@ -5,6 +5,21 @@
 -- first, then the document. This module does not hash bytes, check canonical
 -- JSON, validate the profile/header contract, or implement semantic V3--V9.
 -- Unsupported schema constructs and resource limits refuse with Uncovered.
+--
+-- Note [W160 real-STG shape audit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The closed evaluator admits every real GHC 9.14 STG shape the w160
+-- audit verified -- recursive let-no-escape join points with jumped-to
+-- and single-entry closures, unarised multi-rep binders with multi
+-- alt-types and unboxed constructor table entries, tagToEnum# carrying
+-- result_tycon, dataToTag# without it -- through its GENERIC constructs
+-- only: the letExpr e enum covers both let tags, the closure update
+-- enum covers all four updates, opExpr carries the optional
+-- result_tycon on any op, and the certified oneOf dispatch (see
+-- certify) spans every pinned group. No shape-specific case exists, so
+-- unknown op shapes keep failing here (Fail) while the tagToEnum#
+-- coupling stays a V6.6 and reader concern. Refusal strings are
+-- unchanged. See Note [W160 join-point scoping] in ScopeValidate.
 module SchemaValidate
   ( validateSchema
   , validateSchemaWithStats
