@@ -248,6 +248,9 @@ module SourceToJar
   , frontendCompileArgsFor
   , frontendImportDir
   , stripFrontendSuccessTerminal
+  , frontendStdoutBytes
+  , forwardFrontendStdout
+  , forwardFrontendStderr
   , digestDiscoveredHelpers
   , helperUnitSources
   , checkHelpersStable
@@ -411,8 +414,10 @@ import PruneStage
 import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
+  , frontendStdoutBytes
   , runCaptured
   , runCapturedIn
+  , stripFrontendSuccessTerminal
   )
 import System.Directory
   ( canonicalizePath
@@ -429,7 +434,7 @@ import System.Directory
   )
 import System.Environment (lookupEnv)
 import System.FilePath ((</>), isAbsolute, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName)
-import System.IO (IOMode (ReadMode), hClose, hGetBuf, hPutStrLn, stderr, withBinaryFile)
+import System.IO (IOMode (ReadMode), hClose, hFlush, hGetBuf, hPutStrLn, stderr, stdout, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
 import System.Posix.User (getEffectiveUserID)
@@ -4028,37 +4033,16 @@ extraFrontendRequest req layout jstgDir ghcDir display =
 -- rule -- so genuine GHC diagnostics never reached the driver. The
 -- slot7 rule stands for WRAPPER noise only (announcements stay gated
 -- on @-v1@/@-v3@, debug lines on @-v3@): 'toOutcome' now forwards
--- the captured frontend stderr bytes verbatim on 'ProcOk'. The
--- supervised capture appends exactly one terminal marker line
--- (@supervisor: tool-terminal si_code si_status 1 0\n@, see
--- 'DriverBinding.supervisorTerminal') to the frontend's own stderr,
--- which is wrapper chrome, never a GHC diagnostic:
--- 'stripFrontendSuccessTerminal' removes exactly that trailing line
--- and nothing else. Clean compiles (stderr is exactly the marker)
--- stay byte-silent; capped/incomplete/failed streams refuse loudly
--- with the capture as evidence (mirroring 'runStage'), never
--- silently truncated. Failure paths are unchanged: the
--- 'FrontendFailed' envelope still carries the raw diagnostic.
+-- the captured frontend stderr bytes verbatim on 'ProcOk', minus the
+-- wrapper terminal marker (See Note [Supervisor success terminal
+-- marker] in 'SupervisedCapture': 'stripFrontendSuccessTerminal'
+-- removes exactly that trailing line and nothing else.
+-- Clean compiles (stderr is exactly the marker) stay byte-silent;
+-- capped/incomplete/failed streams refuse loudly with the capture as
+-- evidence (mirroring 'runStage'), never silently truncated. Failure
+-- paths are unchanged: the 'FrontendFailed' envelope still carries
+-- the raw diagnostic.
 --
--- | Exact supervised-run terminal marker on a clean frontend run
--- (see 'DriverBinding.supervisorTerminal'): wrapper chrome the
--- success path strips, never a GHC diagnostic.
-frontendSuccessTerminal :: BS.ByteString
-frontendSuccessTerminal =
-  BS.pack (map (fromIntegral . fromEnum) "supervisor: tool-terminal si_code si_status 1 0\n")
-
--- | Strip exactly one trailing success terminal marker line from
--- captured frontend stderr; identity otherwise (see Note [Frontend
--- diagnostics on success]). Only the byte-exact status-0 marker at
--- the very end strips: a mid-stream marker-like line or a
--- nonzero-status marker is genuine-or-foreign evidence and stays, so
--- it fails loudly in the golden compare instead of vanishing.
-stripFrontendSuccessTerminal :: BS.ByteString -> BS.ByteString
-stripFrontendSuccessTerminal bytes
-  | frontendSuccessTerminal `BS.isSuffixOf` bytes =
-      BS.take (BS.length bytes - BS.length frontendSuccessTerminal) bytes
-  | otherwise = bytes
-
 -- | Forward genuine frontend diagnostics on a clean frontend run:
 -- the captured stderr minus the wrapper terminal marker, written
 -- byte-verbatim to our own stderr. Capped, incomplete, or failed
@@ -4073,6 +4057,48 @@ forwardFrontendStderr captured = case coStderr captured of
     | not (doEOF drained) -> pure (Left (FrontendFailed captured))
     | otherwise -> do
         BS.hPut stderr (stripFrontendSuccessTerminal (BS.pack (doKept drained)))
+        pure (Right ())
+
+-- Note [Frontend dump output on success]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC dump flags (@-ddump-types@, @-ddump-parsed@,
+-- @-ddump-parsed-ast@, @-ddump-simpl@, ...) print to the frontend's
+-- stdout yet exit 0, and testlib redirects the compiler stdout into
+-- @comp.stderr@ for the golden compare (live Wave 1: @ado004@
+-- carries @-ddump-types@ via its own @OPTIONS_GHC@ pragma, and every
+-- @haddock/should_compile_flag_haddock@ row carries @-haddock@
+-- plus a dump flag -- all exit 0 with empty actual stderr). The
+-- compile-only lane ('runOneFrontend') and the link lane
+-- ('Pipeline.runStagesWithVerifierIn') used to drop the captured
+-- frontend
+-- stdout on 'ProcOk', so genuine dump bytes never reached the
+-- driver. 'toOutcome' now forwards the captured frontend stdout
+-- bytes byte-verbatim to our own stdout on 'ProcOk'
+-- ('frontendStdoutBytes': no marker strip -- the wrapper terminal
+-- marker lives on stderr only, See Note [Supervisor success terminal
+-- marker] in 'SupervisedCapture'). Stdout forwards before stderr so
+-- a combined golden still reads dump-then-diagnostic; stream-exact
+-- interleaving across the two fds is the harness's merge, exactly
+-- like the oracle run. Capped, incomplete, or failed stdout refuses
+-- loudly with the capture as evidence ('FrontendFailed', mirroring
+-- 'forwardFrontendStderr'): dump bytes must never be silently
+-- truncated on a path the goldens compare byte-exactly. Failure
+-- paths are unchanged.
+--
+-- | Forward genuine frontend dump output on a clean frontend run:
+-- the captured stdout, written byte-verbatim to our own stdout. No
+-- banner or marker is added or removed here: the @Compiling@ lines
+-- stay on the announcer path (silent by default on the compile-only
+-- lane), and the wrapper terminal marker never lands on stdout.
+forwardFrontendStdout :: CapturedOutcome -> IO (Either PipelineFailure ())
+forwardFrontendStdout captured = case coStdout captured of
+  Left _ -> pure (Left (FrontendFailed captured))
+  Right drained
+    | doCapped drained -> pure (Left (FrontendFailed captured))
+    | not (doEOF drained) -> pure (Left (FrontendFailed captured))
+    | otherwise -> do
+        BS.hPut stdout (frontendStdoutBytes drained)
+        hFlush stdout
         pure (Right ())
 
 -- | Run one thin frontend compilation, staged exactly like the entry
@@ -4138,13 +4164,21 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
     -- See Note [Frontend diagnostics on success]: 'ProcOk' forwards
     -- the genuine frontend stderr (minus the wrapper terminal
     -- marker) to our own stderr, so @-W@ warnings reach the driver
-    -- exactly like upstream GHC; anything else keeps the
+    -- exactly like upstream GHC; See Note [Frontend dump output on
+    -- success]: 'ProcOk' also forwards the genuine frontend stdout
+    -- byte-verbatim to our own stdout, so @-ddump-*@ output reaches
+    -- the driver exactly like upstream GHC (testlib merges it into
+    -- @comp.stderr@ for the golden compare). Anything else keeps the
     -- 'FrontendFailed' envelope byte-identical.
     toOutcome :: [String] -> CapturedOutcome -> IO (Either PipelineFailure [String])
     toOutcome executed captured = case coProc captured of
       ProcOk -> do
-        forwarded <- forwardFrontendStderr captured
-        pure (const executed <$> forwarded)
+        forwardedOut <- forwardFrontendStdout captured
+        case forwardedOut of
+          Left failure -> pure (Left failure)
+          Right () -> do
+            forwardedErr <- forwardFrontendStderr captured
+            pure (const executed <$> forwardedErr)
       _ -> pure (Left (FrontendFailed captured))
 
 -- | Ensure the owned frontend child-tmp leaf: create-and-verify it

@@ -115,9 +115,12 @@ module SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , drainJoinSecs
+  , frontendStdoutBytes
+  , frontendSuccessTerminal
   , runCaptured
   , runCapturedIn
   , runCapturedTimed
+  , stripFrontendSuccessTerminal
   ) where
 
 import BootPhaseTiming (withBootGap, withSupervisedWait, withUntimedFallback)
@@ -171,6 +174,7 @@ import Control.Exception
   , try
   )
 import Control.Monad (unless, void)
+import qualified Data.ByteString as BS
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
@@ -244,6 +248,46 @@ data CapturedOutcome = CapturedOutcome
 -- bound -- not the reap event -- decides abandonment.
 drainJoinSecs :: Double
 drainJoinSecs = 5
+
+-- Note [Supervisor success terminal marker]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The supervised capture appends exactly one terminal marker line
+-- (@supervisor: tool-terminal si_code si_status 1 0\n@, see
+-- 'DriverBinding.supervisorTerminal') to the frontend's own stderr.
+-- It is wrapper chrome, never a GHC diagnostic: success-path
+-- forwarding strips exactly that trailing line and nothing else
+-- ('stripFrontendSuccessTerminal'), while frontend stdout rides
+-- byte-verbatim ('frontendStdoutBytes') -- a marker-like line inside
+-- dump output (for example a string literal in a @-ddump-types@
+-- rendering) must survive. Only the byte-exact status-0 marker at
+-- the very end strips: a mid-stream marker-like line or a
+-- nonzero-status marker is genuine-or-foreign evidence and stays, so
+-- it fails loudly in the golden compare instead of vanishing.
+--
+-- | Exact supervised-run terminal marker on a clean frontend run
+-- (see Note [Supervisor success terminal marker]): wrapper chrome
+-- the success path strips, never a GHC diagnostic.
+frontendSuccessTerminal :: BS.ByteString
+frontendSuccessTerminal =
+  BS.pack (map (fromIntegral . fromEnum) "supervisor: tool-terminal si_code si_status 1 0\n")
+
+-- | Strip exactly one trailing success terminal marker line from
+-- captured frontend stderr; identity otherwise (see Note
+-- [Supervisor success terminal marker]). Only the byte-exact
+-- status-0 marker at the very end strips.
+stripFrontendSuccessTerminal :: BS.ByteString -> BS.ByteString
+stripFrontendSuccessTerminal bytes
+  | frontendSuccessTerminal `BS.isSuffixOf` bytes =
+      BS.take (BS.length bytes - BS.length frontendSuccessTerminal) bytes
+  | otherwise = bytes
+
+-- | Frontend stdout bytes ride byte-verbatim on the success path: no
+-- marker strip applies here (see Note [Supervisor success terminal
+-- marker]). The supervisor terminal marker lives on stderr only, so
+-- a marker-like line inside compiler dump output is genuine GHC
+-- evidence and must survive.
+frontendStdoutBytes :: DrainOutcome -> BS.ByteString
+frontendStdoutBytes = BS.pack . doKept
 
 -- | Fallback bound for collecting a box after leftover drainers were
 -- killed (seconds). Killed drainers fill their box via 'finally';

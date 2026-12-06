@@ -171,6 +171,7 @@ import SourceToJar
   , planSidecarFor
   , renderFailure
   , renderPrune
+  , frontendStdoutBytes
   , stripFrontendSuccessTerminal
   , runSourceToJar
   , runSourceToJarAnnounced
@@ -660,6 +661,60 @@ successDiagnosticLegs = do
     check
       "stripped warnings keep multibyte quotes byte-identical"
       (openQ `isInfixOf` BS.unpack (stripFrontendSuccessTerminal (warning <> terminal)))
+  return (first + second + third + fourth + fifth + sixth)
+
+-- | Success-path dump-output legs (See Note [Frontend dump output on
+-- success] in 'SourceToJar'): frontend stdout rides byte-verbatim --
+-- no marker strip, multibyte intact -- while the shared strip helper
+-- still owns stderr only. All shapes are pure byte checks over the
+-- exact helper the IO forward path applies.
+successDumpLegs :: IO Int
+successDumpLegs = do
+  let ascii = map (fromIntegral . fromEnum)
+      drain s =
+        let kept = ascii s
+         in DrainOutcome kept (length kept) False 0 True False
+      marker = "supervisor: tool-terminal si_code si_status 1 0\n"
+      -- @-ddump-types@ rendering shape: declaration types plus the
+      -- @Dependent modules@ footer the @ado004@ golden ends in.
+      dump =
+        "TYPE x :: Int\nDependent modules: [Main]\nDependent packages: [base]\n"
+      -- A marker-like line a dump may genuinely carry (for example a
+      -- string literal in the rendered program): stdout must keep it,
+      -- even trailing, where stderr would strip it.
+      marked = "note: " ++ marker ++ "tail\n"
+      trailing = dump ++ marker
+      -- U+2018/U+2019 as GHC emits them (explicit UTF-8 bytes: the
+      -- ascii helper would truncate code points above 0xFF).
+      openQ = [0xE2, 0x80, 0x98] :: [Word8]
+      closeQ = [0xE2, 0x80, 0x99] :: [Word8]
+      uni = BS.pack (ascii "TYPE " ++ openQ ++ ascii "x" ++ closeQ ++ ascii " :: Int\n")
+  first <-
+    check
+      "dump stdout rides byte-verbatim"
+      (frontendStdoutBytes (drain dump) == BS.pack (ascii dump))
+  second <-
+    check
+      "marker-like line inside dump output survives"
+      (frontendStdoutBytes (drain marked) == BS.pack (ascii marked))
+  third <-
+    check
+      "trailing marker-shaped line survives on stdout"
+      (frontendStdoutBytes (drain trailing) == BS.pack (ascii trailing)
+        && stripFrontendSuccessTerminal (BS.pack (ascii trailing)) /= BS.pack (ascii trailing))
+  fourth <-
+    check
+      "dump stdout keeps multibyte bytes byte-identical"
+      (frontendStdoutBytes (DrainOutcome (BS.unpack uni) (BS.length uni) False 0 True False) == uni)
+  fifth <-
+    check
+      "empty dump stdout stays empty"
+      (frontendStdoutBytes (drain "") == BS.empty)
+  sixth <-
+    check
+      "stdout verbatim and stderr strip disagree exactly on the marker"
+      (let errDrain = drain (dump ++ marker)
+        in BS.length (frontendStdoutBytes errDrain) - BS.length (stripFrontendSuccessTerminal (BS.pack (ascii (dump ++ marker)))) == length marker)
   return (first + second + third + fourth + fifth + sixth)
 
 -- | All-boot-Java intermediate legs (pure config gate, CANDIDATE
@@ -1986,7 +2041,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ primBoundsLegs ++ rtsBracketLegs ++ libraryEntryLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root, libraryBytesLegs root])
+        own <- sequence (pureLegs ++ primBoundsLegs ++ rtsBracketLegs ++ libraryEntryLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, successDumpLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root, libraryBytesLegs root])
         return (sum own))
   if fails /= 0
     then do

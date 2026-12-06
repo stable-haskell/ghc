@@ -83,10 +83,16 @@ module Pipeline
   , runPipelineTimedWithVerifier
   , runPipelineTimedWithVerifierIn
   , bindTool
+  -- Success-path dump forwarding (See Note [Frontend dump output on
+  -- success] in 'SourceToJar'): exported so the forwarding contract
+  -- stays directly executable by tests, mirroring the exported
+  -- 'SourceToJar' forwarders.
+  , forwardFrontendStreams
   ) where
 
 import qualified AtomicOutput
 import BoundedInput (BoundedInput (..), readBoundedInput)
+import Capture (DrainOutcome (..))
 import qualified Data.ByteString as BS
 import Control.Exception
   ( AsyncException
@@ -118,8 +124,16 @@ import ProcAdapter
 import qualified ResourceAdmission
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import StagePolicyIO (StagedPolicy (..), wrapRequestArgv)
-import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured, runCapturedIn)
+import SupervisedCapture
+  ( CaptureCaps (..)
+  , CapturedOutcome (..)
+  , frontendStdoutBytes
+  , runCaptured
+  , runCapturedIn
+  , stripFrontendSuccessTerminal
+  )
 import System.Directory (canonicalizePath, doesFileExist)
+import System.IO (hFlush, stderr, stdout)
 import Validate (Verdict (..))
 
 -- | Bound on the frontend-produced JSTG file: refused before
@@ -235,6 +249,29 @@ runStagesWithVerifier :: Timing -> ResourceVerifier -> PipelineRequest -> IO (Ei
 runStagesWithVerifier timing verifier req =
   runStagesWithVerifierIn Nothing timing verifier req
 
+-- See Note [Frontend dump output on success] in 'SourceToJar':
+-- forward genuine frontend streams on a clean frontend run -- the
+-- captured stdout byte-verbatim to our own stdout (compiler dump
+-- output: no marker strip, See Note [Supervisor success terminal
+-- marker] in 'SupervisedCapture') and the captured stderr minus the
+-- wrapper terminal marker to our own stderr (diagnostics). Capped,
+-- incomplete, or failed streams refuse with the capture as evidence
+-- ('FrontendFailed'): bytes the goldens compare byte-exactly must
+-- never be silently truncated. Stdout forwards before stderr so a
+-- combined golden still reads dump-then-diagnostic.
+forwardFrontendStreams :: CapturedOutcome -> IO (Either PipelineFailure ())
+forwardFrontendStreams captured =
+  case (coStdout captured, coStderr captured) of
+    (Right out, Right err)
+      | doCapped out || doCapped err -> pure (Left (FrontendFailed captured))
+      | not (doEOF out) || not (doEOF err) -> pure (Left (FrontendFailed captured))
+      | otherwise -> do
+          BS.hPut stdout (frontendStdoutBytes out)
+          hFlush stdout
+          BS.hPut stderr (stripFrontendSuccessTerminal (BS.pack (doKept err)))
+          pure (Right ())
+    _ -> pure (Left (FrontendFailed captured))
+
 -- | Shared private MaybeCwd worker: old entries pass 'Nothing', the
 -- 'In' entries pass 'Just'. The directory reaches only the existing
 -- sole frontend capture below.
@@ -282,50 +319,64 @@ runStagesWithVerifierIn mCwd timing verifier req = do
                             Just dir -> runCapturedIn dir fe (plCaps req)
                         case coProc captured of
                           ProcOk -> do
-                            -- Migration-blocking read transport: the frozen
-                            -- 'BoundedInput' helper owns the cap+1 bounded
-                            -- binary read and strict UTF-8 via established
-                            -- boot libs. The owned-producer-file
-                            -- precondition is the caller's (freshness above
-                            -- + single driver); no false TOCTOU claim here.
-                            input <- readBoundedInput (plMaxJstgBytes req) (plJstgOut req)
-                            case input of
-                              Left failure ->
-                                return (Left (JstgUnreadable (plJstgOut req) (show failure)))
-                              Right bounded -> do
-                                let content = decodedText bounded
-                                    nBytes = byteCount bounded
-                                    bytes = rawBytes bounded
-                                verdict <- withPhase timing FullValidation $
-                                  evaluate (FullValidation.validatePipeline (plSchema req) content)
-                                case verdict of
-                                      Pass -> case buildSupervisorArgv fe of
-                                        -- Unreachable in practice: the same
-                                        -- pure builder already succeeded
-                                        -- inside the run above. Kept total
-                                        -- (no 'error'): the observed
-                                        -- outcome stands, receipt or not.
-                                        Left _ -> return (Left (FrontendFailed captured))
-                                        Right argv -> do
-                                          published <- withPhase timing JstgPublication $
-                                            tryPublish (plPublish req) bytes
-                                          case published of
-                                            Left why -> return (Left (PublishFailed (plPublish req) why))
-                                            Right () ->
-                                              return
-                                                ( Right
-                                                    ( PipelineSuccess
-                                                        (installHome (ResourceAdmission.admittedLayout admitted))
-                                                        (length snaps)
-                                                        (ResourceAdmission.carriedObligations admitted)
-                                                        tool
-                                                        argv
-                                                        nBytes
-                                                        (plPublish req)
+                            -- See Note [Frontend dump output on success]
+                            -- in 'SourceToJar': 'ProcOk' forwards the
+                            -- genuine frontend stdout (dump output) and
+                            -- stderr (diagnostics minus the wrapper
+                            -- terminal marker) to our own streams before
+                            -- any admission read, so @-ddump-*@ and @-W@*
+                            -- bytes reach the driver exactly like the
+                            -- oracle run. Capped, incomplete, or failed
+                            -- streams refuse loudly ('FrontendFailed'),
+                            -- never silently truncated.
+                            forwarded <- forwardFrontendStreams captured
+                            case forwarded of
+                              Left failure -> return (Left failure)
+                              Right () -> do
+                                -- Migration-blocking read transport: the frozen
+                                -- 'BoundedInput' helper owns the cap+1 bounded
+                                -- binary read and strict UTF-8 via established
+                                -- boot libs. The owned-producer-file
+                                -- precondition is the caller's (freshness above
+                                -- + single driver); no false TOCTOU claim here.
+                                input <- readBoundedInput (plMaxJstgBytes req) (plJstgOut req)
+                                case input of
+                                  Left failure ->
+                                    return (Left (JstgUnreadable (plJstgOut req) (show failure)))
+                                  Right bounded -> do
+                                    let content = decodedText bounded
+                                        nBytes = byteCount bounded
+                                        bytes = rawBytes bounded
+                                    verdict <- withPhase timing FullValidation $
+                                      evaluate (FullValidation.validatePipeline (plSchema req) content)
+                                    case verdict of
+                                          Pass -> case buildSupervisorArgv fe of
+                                            -- Unreachable in practice: the same
+                                            -- pure builder already succeeded
+                                            -- inside the run above. Kept total
+                                            -- (no 'error'): the observed
+                                            -- outcome stands, receipt or not.
+                                            Left _ -> return (Left (FrontendFailed captured))
+                                            Right argv -> do
+                                              published <- withPhase timing JstgPublication $
+                                                tryPublish (plPublish req) bytes
+                                              case published of
+                                                Left why -> return (Left (PublishFailed (plPublish req) why))
+                                                Right () ->
+                                                  return
+                                                    ( Right
+                                                        ( PipelineSuccess
+                                                            (installHome (ResourceAdmission.admittedLayout admitted))
+                                                            (length snaps)
+                                                            (ResourceAdmission.carriedObligations admitted)
+                                                            tool
+                                                            argv
+                                                            nBytes
+                                                            (plPublish req)
+                                                        )
                                                     )
-                                                )
-                                      refused ->
-                                        return (Left (ValidationFailed (refusingStage (plSchema req) content) refused))
+                                          refused ->
+                                            return (Left (ValidationFailed (refusingStage (plSchema req) content) refused))
                           _ -> return (Left (FrontendFailed captured))
 
 -- | Bind the requested tool to the EXACT discovered qualified
