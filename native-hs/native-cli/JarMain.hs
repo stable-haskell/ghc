@@ -86,7 +86,8 @@
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 module Main where
 
-import Data.List (isPrefixOf, isSuffixOf, nub)
+import Data.Char (isAlpha, isAlphaNum)
+import Data.List (isPrefixOf, isSuffixOf, nub, stripPrefix)
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import UnifiedBackend
   ( allBackends
@@ -411,6 +412,9 @@ usage prog =
     ++ "  -X<Ext>/-XNo<Ext> take any GHC 9.14 extension; unknown names refuse.\n"
     ++ "  -fdiagnostics-color={always,auto,never}, -ferror-spans, -fno-error-spans.\n"
     ++ "  See Note [Unified native-CLI language extensions].\n"
+    ++ "  -threaded, -dynamic-too, -rtsopts=<policy>, -hisuf/-osuf <ext>,\n"
+    ++ "  -D<name>[=<v>], -U<name>, -I<dir> are forwarded.\n"
+    ++ "  See Note [Unified native-CLI RTS and linking options].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -557,6 +561,11 @@ parseArgs argv = go argv emptyOpts
       | null v || any (`elem` "\0\r\n") v = Left "-with-rtsopts needs one nonempty value (no NUL/newline smuggling)"
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-with-rtsopts", v]})
     go ("-with-rtsopts" : []) _ = Left "missing value for -with-rtsopts"
+    -- See Note [Unified native-CLI RTS and linking options].
+    go ("-hisuf" : v : rest) opts = suffixFlag "-hisuf" v rest opts
+    go ("-hisuf" : []) _ = Left "missing value for -hisuf"
+    go ("-osuf" : v : rest) opts = suffixFlag "-osuf" v rest opts
+    go ("-osuf" : []) _ = Left "missing value for -osuf"
     -- Note [RTS bracket forwarding]: a @+RTS ... -RTS@ word bracket
     -- among the forwarded GHC flags (the upstream heap-cap rows carry
     -- it as extra compiler words, split into separate argv words by
@@ -631,6 +640,7 @@ parseArgs argv = go argv emptyOpts
       | arg == "-i" = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = []})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isRtsoptsPolicy arg || isCppDefine arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-this-unit-id=" `isPrefixOf` arg =
           if isUnitValue (drop (length "-this-unit-id=") arg)
             then go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
@@ -648,6 +658,10 @@ parseArgs argv = go argv emptyOpts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | isTestsuiteSource arg = addSource arg rest opts
       | otherwise = Left ("unsupported source/input " ++ show arg ++ "; need a .hs file or module name")
+    -- | One @-hisuf@\/@-osuf@ pair: a nonempty alphanumeric suffix.
+    suffixFlag flag v rest opts
+      | isSuffixValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ [flag, v]})
+      | otherwise = Left (flag ++ " needs one alphanumeric suffix like hi or o, got: " ++ show v)
     setOutputDir opts v = opts {coOutputDir = Just v}
     setHidir opts v = opts {coHidir = Just v}
     setOdir opts v = opts {coOdir = Just v}
@@ -798,6 +812,8 @@ testsuiteForwardFlags =
   , "-clear-package-db", "-global-package-db", "-user-package-db"
   , "-hide-all-packages"
   , "-rtsopts"
+  -- See Note [Unified native-CLI RTS and linking options].
+  , "-threaded", "-dynamic-too"
   , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
   , "-fdiagnostics-as-json", "-ferror-spans"
@@ -961,6 +977,37 @@ isWithRtsoptsEq arg =
   "-with-rtsopts=" `isPrefixOf` arg
     && let payload = drop (length "-with-rtsopts=") arg
        in not (null payload) && all (`notElem` "\0\r\n") payload
+
+-- | Whether the token is a @-rtsopts=\<policy\>@ spelling with a
+-- policy GHC documents (@all@, @some@, @none@, @ignore@, @ignoreAll@).
+isRtsoptsPolicy :: String -> Bool
+isRtsoptsPolicy arg = case stripPrefix "-rtsopts=" arg of
+  Just v -> v `elem` ["all", "some", "none", "ignore", "ignoreAll"]
+  Nothing -> False
+
+-- | Whether the value is a plausible @-hisuf@\/@-osuf@ suffix:
+-- nonempty, alphanumeric or underscore only (no dots, dashes, paths,
+-- NUL\/CR\/LF).
+isSuffixValue :: String -> Bool
+isSuffixValue v = not (null v) && all (\c -> isAlphaNum c && c < '\x80' || c == '_') v
+
+-- | Whether the token is a C-preprocessor forwarding spelling:
+-- @-D\<name\>[=\<value\>]@, @-U\<name\>@ (identifier names) or
+-- @-I\<dir\>@ (nonempty, not flag-led, no whitespace\/NUL\/CR\/LF).
+isCppDefine :: String -> Bool
+isCppDefine arg = case arg of
+  ('-' : 'D' : rest) ->
+    let (name, val) = break (== '=') rest
+    in isCppName name && all (`notElem` "\0\r\n") val
+  ('-' : 'U' : name) -> isCppName name
+  ('-' : 'I' : dir@(c : _)) ->
+    c /= '-' && all (`notElem` "\0\r\n \t") dir
+  _ -> False
+  where
+    isCppName n = case n of
+      (c : cs) -> (isAlpha c && c < '\x80' || c == '_')
+        && all (\x -> isAlphaNum x && x < '\x80' || x == '_') cs
+      [] -> False
 
 -- | Whether the value is a safe C-compiler warning control. Mirrors
 -- the adapter's @_is_optc_warning_value@: exactly @-w@, @-W@, or
@@ -1598,6 +1645,22 @@ runJar opts job = do
 -- @-fdiagnostics-color=\<v\>@ refuses. Probes keep precedence;
 -- @-fhpc@, @-keep-tmp-files@, @-i-x@ and custom @-Wx-...@ stay
 -- refused; no subprocess is spawned (INV-COMP-006).
+--
+-- Note [Unified native-CLI RTS and linking options]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B12 admits the RTS\/linking family: @-threaded@,
+-- @-dynamic-too@, @-rtsopts=\<policy\>@ (all, some, none, ignore,
+-- ignoreAll), the split @-hisuf \<ext\>@\/@-osuf \<ext\>@ pairs
+-- (alphanumeric suffix only) and the CPP spellings @-D\<name\>[=\<v\>]@,
+-- @-U\<name\>@ and @-I\<dir\>@. They ride verbatim in CLI order onto
+-- the forwarded compiler flags, like the existing @-rtsopts@,
+-- @-with-rtsopts@ and @-fno-warn-\<name\>@\/@-Wno-\<name\>@ controls, which
+-- stay governed by the closed warning-name set. Unknown policies
+-- (@-rtsopts=bogus@), dotted or empty suffixes, non-identifier @-D@\/@-U@
+-- names, bare @-D@\/@-U@\/@-I@ and flag-led @-I@ payloads refuse with
+-- exit 2. Probes keep precedence; @-fhpc@, @-keep-tmp-files@, @-i-x@,
+-- @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is spawned
+-- (INV-COMP-006).
 --
 -- Note [Unified native-CLI optimisation levels]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
