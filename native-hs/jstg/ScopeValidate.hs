@@ -26,20 +26,110 @@
 module ScopeValidate (validateScope) where
 
 import Data.Char (ord)
-import Data.List (sortOn)
+import Data.List (sortBy, sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
 type Check a = Either Verdict a
 type Ident = JVal
 type Scope = [Ident]
-data Context = Context (String, String) [(Int, Ident)] [Ident]
+data Context = Context (String, String) IdentSet IdentSet
 
--- | Structural digest for membership pre-filtering ONLY. Equal idents
+-- Note [W166 scope/table scale]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'use' used to resolve every global reference with a linear walk over
+-- ALL top-level binders ('memberDigest' over 'tops') plus a linear walk
+-- over ALL externals, so a document with T top-level binders and U global
+-- uses cost O(T x U) full-identity comparisons: 8000 bindings took ~3 s
+-- and 16000 took ~11 s in V4.1 alone (a 32k-binding document would take
+-- ~45 s), far below any input byte cap. The replacement sorts the binder
+-- identities once and stores them in a balanced search tree keyed by the
+-- existing structural digest ('hashJVal') refined by a total structural
+-- order ('cmpIdent', whose 'EQ' coincides exactly with '(==)'), so each
+-- lookup costs O(log T) comparisons and the whole resolution pass costs
+-- O((T + U) log T). Membership answers are booleans, so the control flow
+-- and every verdict message are identical on all inputs; only CPU time
+-- changes. The local 'scope' walk stays a linear list: scope depth is
+-- lexical nesting depth (never document scale). Per-object key walks
+-- ('hasDupKeys', 'keys') stay linear lists: object key counts are
+-- schema-bounded, never document scale.
+-- 'TableValidate' applies the same balanced-tree pattern to its
+-- constructor/tycon tables (its 'sorted' check additionally keeps the
+-- traversal-order first-failure report); see 'See Note [W166
+-- scope/table scale] in ScopeValidate' in TableValidate.
+data IdentSet = Tip | Bin !Int Ident IdentSet IdentSet
+-- Bin digest key left right: the digest orders first (cheap Int compare),
+-- the structural order decides ties, exactly matching sort order.
+
+-- | Total structural order refining '(==)': 'cmpIdent a b == EQ' holds
+-- exactly when 'a == b', so tree lookup agrees with list membership.
+cmpIdent :: Ident -> Ident -> Ordering
+cmpIdent JNull JNull = EQ
+cmpIdent (JBool a) (JBool b) = compare a b
+cmpIdent (JNum a) (JNum b) = compare a b
+cmpIdent (JStr a) (JStr b) = compare a b
+cmpIdent (JArr a) (JArr b) = cmpList a b
+cmpIdent (JObj a) (JObj b) = cmpPairs a b
+cmpIdent a b = compare (tagRank a) (tagRank b)
+
+tagRank :: JVal -> Int
+tagRank JNull = 0
+tagRank (JBool _) = 1
+tagRank (JNum _) = 2
+tagRank (JStr _) = 3
+tagRank (JArr _) = 4
+tagRank (JObj _) = 5
+
+cmpList :: [JVal] -> [JVal] -> Ordering
+cmpList [] [] = EQ
+cmpList [] (_ : _) = LT
+cmpList (_ : _) [] = GT
+cmpList (a : as) (b : bs) = case cmpIdent a b of
+  EQ -> cmpList as bs
+  other -> other
+
+cmpPairs :: [(String, JVal)] -> [(String, JVal)] -> Ordering
+cmpPairs [] [] = EQ
+cmpPairs [] (_ : _) = LT
+cmpPairs (_ : _) [] = GT
+cmpPairs ((k1, v1) : rest1) ((k2, v2) : rest2) = case compare k1 k2 of
+  EQ -> case cmpIdent v1 v2 of
+    EQ -> cmpPairs rest1 rest2
+    other -> other
+  other -> other
+
+-- | Sort once by (digest, identity), then build a balanced tree by
+-- halving. One-time O(T log T); every later lookup is O(log T).
+buildIdentSet :: [Ident] -> IdentSet
+buildIdentSet idents = build (sortBy cmpKey [(hashJVal ident, ident) | ident <- idents])
+  where
+    cmpKey (d1, i1) (d2, i2) = case compare d1 d2 of
+      EQ -> cmpIdent i1 i2
+      other -> other
+    build [] = Tip
+    build entries = case splitAt (length entries `div` 2) entries of
+      (left, (digest, key) : right) -> Bin digest key (build left) (build right)
+      _ -> Tip
+
+-- | Tree lookup with the same (digest, identity) order as the build, so
+-- the answer agrees with the old linear 'memberDigest' walk on every input.
+memberIdentSet :: Ident -> IdentSet -> Bool
+memberIdentSet ident set = go (hashJVal ident) ident set
+  where
+    go _ _ Tip = False
+    go digest key (Bin digestNode keyNode left right) = case compare digest digestNode of
+      LT -> go digest key left
+      GT -> go digest key right
+      EQ -> case cmpIdent key keyNode of
+        LT -> go digest key left
+        GT -> go digest key right
+        EQ -> True
+
+-- | Structural digest ordering the 'IdentSet' tree. Equal idents
 -- always hash equal, so an Int mismatch proves absence and skips the
--- full structural compare; a match still runs the exact '(==)' decider,
--- so scope/top-level/external verdicts are bit identical with or without
--- the filter. Only CPU time changes.
+-- full structural compare; a match still runs the exact 'cmpIdent'
+-- decider, so scope/top-level/external verdicts are bit identical with
+-- or without the digest. Only CPU time changes.
 hashJVal :: JVal -> Int
 hashJVal JNull = 1
 hashJVal (JBool False) = 2
@@ -68,12 +158,6 @@ hashJValChars h [] = h
 hashJValChars h (c : rest) =
   let h' = h * 33 + ord c in h' `seq` hashJValChars h' rest
 
-memberDigest :: Int -> Ident -> [(Int, Ident)] -> Bool
-memberDigest _ _ [] = False
-memberDigest d ident ((d', ident') : rest)
-  | d == d' && ident == ident' = True
-  | otherwise = memberDigest d ident rest
-
 validateScope :: JVal -> Verdict
 validateScope value = either id (const Pass) $ do
   doc <- object "#" value
@@ -90,7 +174,7 @@ validateScope value = either id (const Pass) $ do
   external <- field "#" "externals" doc >>= array "#/externals"
   extIds <- indexedM externalId "#/externals" external
   let tops = concatMap fst collected
-      ctx = Context home [(hashJVal ident, ident) | ident <- tops] extIds
+      ctx = Context home (buildIdentSet tops) (buildIdentSet extIds)
   mapM_ (uncurry (rhs ctx [])) (concatMap snd collected)
 
 -- Top-level visibility is document-wide, including strings and all groups,
@@ -211,13 +295,13 @@ arguments ctx scope path node = do
         _ -> uncovered (here ++ ": argument must have exactly var or lit")
 
 use :: Context -> Scope -> String -> JVal -> Check ()
-use (Context home tops externals) scope path value = do
+use (Context home topSet extSet) scope path value = do
   ident <- identity path value
   if not (isGlobal ident)
     then resolved (ident `elem` scope) "local identity is not in scope"
-    else if memberDigest (hashJVal ident) ident tops
+    else if memberIdentSet ident topSet
       then pure ()
-      else if ident `elem` externals
+      else if memberIdentSet ident extSet
         then do
           pair <- modulePair path (renameModule ident)
           resolved (pair /= home) "home-module external is not a top-level binder"

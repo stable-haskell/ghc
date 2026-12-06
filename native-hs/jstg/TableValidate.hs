@@ -21,7 +21,7 @@
 module TableValidate (validateTables) where
 
 import Data.Char (ord)
-import Data.List (intercalate, nub)
+import Data.List (intercalate, nub, sortBy)
 import Jstg.Json (JVal (..))
 import Numeric (showHex)
 import Validate (Verdict (..))
@@ -32,6 +32,75 @@ type Site = (Key, String)
 data Constructor = Constructor Key Integer Key String
 data Tycon = Tycon Key [(Key, Integer)] String
 data Uses = Uses [Site] [Site] [Site]
+
+-- See Note [W166 scope/table scale] in ScopeValidate.
+--
+-- The constructor/tycon tables below had the same document-scale
+-- quadratic shape: 'sorted' compared every table ID against every
+-- earlier ID ('key `notElem` seen'), each used constructor/tycon site
+-- scanned the whole key list ('key `elem` conKeys'), and 'agreement'
+-- plus 'resultObligation' re-scanned the tycon list per site
+-- ('findType'). An 8000-entry table document took ~121 s in V9 alone.
+-- The replacement stores each key list once in a balanced search tree
+-- ('buildMap', one-time O(n log n)) and answers every membership query
+-- in O(log n). 'sorted' additionally keeps the exact traversal-order
+-- first-failure report: the first duplicate index (same traversal-first
+-- rule as 'findDup' in Validate, see Note [W163 duplicate-binder
+-- scale]) is compared against the first order-violation index, and the
+-- earlier one is reported (a duplicate wins a tie, exactly as the old
+-- walk checked duplication before order at each position). Every
+-- reported path and message is therefore identical on all inputs; only
+-- CPU time changes. Per-tycon listing scans ('matches', per-entry
+-- equality) stay linear: listings are entry-scale, never table-scale.
+data TreeMap k v = TreeTip | TreeBin k v (TreeMap k v) (TreeMap k v)
+
+-- | Sort stably by key (equal keys keep traversal order), keep the
+-- first occurrence of each key -- exactly the old 'findType'
+-- setdefault-keeps-first semantics on every input, including tables
+-- that later fail 'sorted' -- then build a balanced tree by halving.
+buildMap :: Ord k => [(k, v)] -> TreeMap k v
+buildMap = build . dedupFirst . sortBy (\a b -> compare (fst a) (fst b))
+  where
+    dedupFirst [] = []
+    dedupFirst ((key, value) : rest) =
+      (key, value) : dedupFirst (dropWhile ((== key) . fst) rest)
+    build [] = TreeTip
+    build entries = case splitAt (length entries `div` 2) entries of
+      (left, (key, value) : right) -> TreeBin key value (build left) (build right)
+      _ -> TreeTip
+
+lookupMap :: Ord k => k -> TreeMap k v -> Maybe v
+lookupMap _ TreeTip = Nothing
+lookupMap key (TreeBin keyNode value left right) = case compare key keyNode of
+  LT -> lookupMap key left
+  GT -> lookupMap key right
+  EQ -> Just value
+
+memberMap :: Ord k => k -> TreeMap k v -> Bool
+memberMap key set = case lookupMap key set of
+  Just _ -> True
+  Nothing -> False
+
+-- | Traversal-first duplicate index: the duplicated key whose SECOND
+-- occurrence index is smallest is exactly the first duplicate the old
+-- seen-list walk reported. Same rule as 'findDup' in Validate.
+firstDupIndex :: Ord k => [k] -> Maybe Int
+firstDupIndex keyList =
+  bestSecond Nothing (sortBy (\a b -> compare (fst a) (fst b)) (zip keyList [(0 :: Int) ..]))
+  where
+    bestSecond best [] = best
+    bestSecond best ((key, _) : tagged) =
+      let (second, rest) = secondInRun key tagged
+      in bestSecond (tighter best second) rest
+    secondInRun key tagged =
+      case span ((== key) . fst) tagged of
+        ([], rest) -> (Nothing, rest)
+        ((_, second) : _, rest) -> (Just second, rest)
+    tighter best Nothing = best
+    tighter Nothing (Just second) = Just second
+    tighter (Just first) (Just second)
+      | second < first = Just second
+      | otherwise = Just first
 
 empty :: Uses
 empty = Uses [] [] []
@@ -58,22 +127,21 @@ validateTables value = either id (const Pass) $ do
 tables :: [Constructor] -> [Tycon] -> Uses -> Check ()
 tables cons types (Uses usedCons usedTypes results) = do
   sorted "V9.1" [(key, path ++ "/id") | Constructor key _ _ path <- cons]
-  mapM_ (\(key, path) -> violation "V9.1" (key `elem` conKeys) path "used constructor has no table entry") usedCons
+  mapM_ (\(key, path) -> violation "V9.1" (memberMap key conSet) path "used constructor has no table entry") usedCons
   mapM_ resultObligation results
   sorted "V9.2" [(key, path ++ "/id") | Tycon key _ path <- types]
   mapM_ tags types
-  mapM_ (\(key, path) -> violation "V9.2" (key `elem` typeKeys) path "used tycon has no table entry")
+  mapM_ (\(key, path) -> violation "V9.2" (memberMap key typeSet) path "used tycon has no table entry")
     (usedTypes ++ [(key, path ++ "/tycon") | Constructor _ _ key path <- cons])
   mapM_ agreement cons
   where
-    conKeys = [key | Constructor key _ _ _ <- cons]
-    typeKeys = [key | Tycon key _ _ <- types]
-    findType key = case [entries | Tycon found entries _ <- types, key == found] of
-      entries : _ -> Just entries -- Reference setdefault keeps first entry.
-      [] -> Nothing
+    conSet = buildMap [(key, ()) | Constructor key _ _ _ <- cons]
+    typeSet = buildMap [(key, ()) | Tycon key _ _ <- types]
+    typeMap = buildMap [(key, entries) | Tycon key entries _ <- types]
+    findType key = lookupMap key typeMap
     resultObligation (key, site) = case findType key of
       Nothing -> pure () -- Missing type entry belongs to V9.2.
-      Just entries -> mapM_ (\(con, _) -> violation "V9.1" (con `elem` conKeys) site
+      Just entries -> mapM_ (\(con, _) -> violation "V9.1" (memberMap con conSet) site
         "result_tycon lists a constructor without a table entry") entries
     tags (Tycon _ entries path) = mapM_ (\(i, (_, tag)) -> violation "V9.2" (tag == i + 1)
       (path ++ "/constructors/" ++ show i ++ "/tag") "tycon tags must run 1..n in order")
@@ -85,14 +153,37 @@ tables cons types (Uses usedCons usedTypes results) = do
         violation "V9.3" (not (null matches)) (path ++ "/tycon") "tycon does not list this constructor"
         violation "V9.3" (tag `elem` matches) (path ++ "/tag") "constructor tag disagrees with tycon listing"
 
+-- | Order-preserving first-failure duplicate/order check. The reported
+-- (path, message) pair is exactly what the old seen-list walk reported:
+-- the old walk stopped at the first index failing either leg (checking
+-- duplication before order at each position), so comparing the first
+-- duplicate index against the first order-violation index -- with the
+-- duplicate winning a tie -- selects the identical site and message.
 sorted :: String -> [Site] -> Check ()
-sorted rule = go [] Nothing
+sorted rule sites = case pick (firstDupIndex keyList) (firstOrderIndex keyList) of
+  Nothing -> pure ()
+  Just (index, isDup) -> case drop index sites of
+    (_, path) : _ -> violation rule False path
+      (if isDup then "duplicate table identity" else "table IDs are not in canonical JSON order")
+    [] -> pure () -- Unreachable: a reported index always selects a site.
   where
-    go _ _ [] = pure ()
-    go seen previous ((key, path) : rest) = do
-      violation rule (key `notElem` seen) path "duplicate table identity"
-      violation rule (maybe True (<= key) previous) path "table IDs are not in canonical JSON order"
-      go (key : seen) (Just key) rest
+    keyList = map fst sites
+    pick Nothing Nothing = Nothing
+    pick (Just dup) Nothing = Just (dup, True)
+    pick Nothing (Just order) = Just (order, False)
+    pick (Just dup) (Just order)
+      | dup <= order = Just (dup, True)
+      | otherwise = Just (order, False)
+
+-- | First index whose key is smaller than its predecessor: the exact old
+-- order leg as a linear scan with early exit.
+firstOrderIndex :: Ord k => [k] -> Maybe Int
+firstOrderIndex keyList = go (0 :: Int) Nothing keyList
+  where
+    go _ _ [] = Nothing
+    go index previous (key : rest)
+      | maybe False (key <) previous = Just index
+      | otherwise = go (index + 1) (Just key) rest
 
 constructor :: String -> JVal -> Check Constructor
 constructor path value = do
