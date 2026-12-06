@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9143f4bc0` - master - Generated 2026-12-06 16:28 UTC.
+HEAD `61442a077` - master - Generated 2026-12-06 16:31 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 198 commits / 24h; 38 worktrees tracked
+- Fleet: 200 commits / 24h; 38 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 198 commits; 7d: 983; 14d: 2178; 28d: 3020; 56d: 6546; Since 2026-08-20: 9,163 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 200 commits; 7d: 985; 14d: 2180; 28d: 3022; 56d: 6548; Since 2026-08-20: 9,165 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,8 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `61442a077` 2026-12-07 01:22 [MULTIBACKEND] feat(mb-w159): close LLVM numeric conversion parity gap
+- `22353ecae` 2026-12-07 01:28 [RTS] chore(reports): refresh dashboards after w159-slot-03/04 harvests
 - `9143f4bc0` 2026-12-07 01:17 [GEN] fix(plan-auto): admit derived GHC worker rows in inert lanes
 - `ff3b377ad` 2026-12-07 01:19 [GEN] fix(ghcd): thread lowerClauses Either through GhcdSlice8..15Check lowerBody
 - `04f4d3109` 2026-12-07 01:21 [PERF] chore(reports): refresh dashboards after Wave 158-159 harvests
@@ -163,8 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `1dff698a7` 2026-12-06 22:17 [GEN] feat(unified-w149): gate JVM jar assembly on per-class emission verify
 - `0c05d4fd8` 2026-12-06 22:30 [PIXEL] fix(pixel-w154-frontend-rename): accept -unit home units and export per-unit JSTG
 - `ee41a5402` 2026-12-06 22:23 [MULTIBACKEND] fix(mb-w149): float recursive capturing groups in WasmGC lowering
-- `d1b1f6a77` 2026-12-06 22:13 [PIXEL] fix(pixel-w148-dump-stderr): forward captured frontend stdout on ProcOk
-- `df51062e3` 2026-12-06 21:48 [PIXEL] fix(pixel-w150-precmd): shim multi-token TEST_HC for make recipes
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class cas-declscc closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 11:16 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 11:19 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); calibrated ETA ~27.1h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~74.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -115h28m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -114h58m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -114h58m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -114h58m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -104h58m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -105h28m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -114h58m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -114h58m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -115h31m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -115h01m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -115h01m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -115h01m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -105h01m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -105h31m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -115h01m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -115h01m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -109h28m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -109h28m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -122h28m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -109h31m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -109h31m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -122h31m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -122h28m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -122h31m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -114h58m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -104h58m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -104h58m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -115h01m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -105h01m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -105h01m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,8 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 
 ## Recent master Landings
 
+- `61442a077` 2026-12-07 01:22 [MULTIBACKEND] feat(mb-w159): close LLVM numeric conversion parity gap
+- `22353ecae` 2026-12-07 01:28 [RTS] chore(reports): refresh dashboards after w159-slot-03/04 harvests
 - `9143f4bc0` 2026-12-07 01:17 [GEN] fix(plan-auto): admit derived GHC worker rows in inert lanes
 - `ff3b377ad` 2026-12-07 01:19 [GEN] fix(ghcd): thread lowerClauses Either through GhcdSlice8..15Check lowerBody
 - `04f4d3109` 2026-12-07 01:21 [PERF] chore(reports): refresh dashboards after Wave 158-159 harvests
@@ -330,8 +332,6 @@ Estimate calibration: 0.63x median actual/est over 265 samples (MAE 24.0m); cali
 - `1dff698a7` 2026-12-06 22:17 [GEN] feat(unified-w149): gate JVM jar assembly on per-class emission verify
 - `0c05d4fd8` 2026-12-06 22:30 [PIXEL] fix(pixel-w154-frontend-rename): accept -unit home units and export per-unit JSTG
 - `ee41a5402` 2026-12-06 22:23 [MULTIBACKEND] fix(mb-w149): float recursive capturing groups in WasmGC lowering
-- `d1b1f6a77` 2026-12-06 22:13 [PIXEL] fix(pixel-w148-dump-stderr): forward captured frontend stdout on ProcOk
-- `df51062e3` 2026-12-06 21:48 [PIXEL] fix(pixel-w150-precmd): shim multi-token TEST_HC for make recipes
 
 ## Remote Hosts
 
