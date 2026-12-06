@@ -624,20 +624,21 @@ public final class Dispatcher {
           status = arm;
         }
         case Abi.DONE -> {
-          // D-102: drain before publishing DONE: a throwTo posted after the
-          // last throttled in-loop drain must raise instead of meeting an
-          // already-DONE fiber. A committed delivery re-enters the loop.
-          // D-129/EXIT_REQUEST: EXIT_REQUEST is noncatchable (Abi.java:31)
-          // and must never be rewritten to RAISE — drain only on DONE with
-          // no exit request, never on FAULT or EXIT_REQUEST.
-          if (FAST_RUNTIME
-              && (f.scheduler == null || f.scheduler.exitRequest == null)) {
-            drainAtSafePoint(f);
-            if (f.deliveringAsync) {
-              status = Abi.RAISE;
-              continue;
-            }
-          }
+          // Note [D-014t DONE-Terminal Drain]: the DONE arm never drains
+          // the owner inbox here, in either runtime mode. The body has
+          // returned DONE, so the fiber is logically terminal even though
+          // the owner has not published DONE yet; draining here would meet
+          // a still-RUNNING fiber and deliver a throwTo that the
+          // post-publish owner drain (Scheduler.runOneFinishSlow, which
+          // publishes DONE BEFORE draining) meets as DONE and releases as
+          // dead. With no catch frame installed that premature delivery
+          // unwinds to Fiber.uncaught, a spurious 'uncaught user' fault
+          // visible only under the fast runtime (D-014t: the default mode
+          // records none, with identical step/runq outcomes). The retired
+          // D-102 "must raise" intent for this window is exactly that
+          // divergence; D-129/EXIT_REQUEST never drained here either.
+          // INV-RTS-002 is intact: every live safe point still drains;
+          // DONE is a terminal boundary, not a delivery point.
           // W12-4: terminal non-BLOCK return — flush and deactivate.
           // (BLOCK above is intentionally untouched: WE-1, park already exited.)
           AllocationCounterOps.exitNurseryBuffering(f);
