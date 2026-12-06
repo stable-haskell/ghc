@@ -415,6 +415,8 @@ usage prog =
     ++ "  -threaded, -dynamic-too, -rtsopts=<policy>, -hisuf/-osuf <ext>,\n"
     ++ "  -D<name>[=<v>], -U<name>, -I<dir> are forwarded.\n"
     ++ "  See Note [Unified native-CLI RTS and linking options].\n"
+    ++ "  -package-name <n>, -j[N], -feager-blackholing, -fexcess-precision.\n"
+    ++ "  See Note [Unified native-CLI package identity and parallelism].\n"
     ++ backendUsageSegment
 
 -- | Parse argv: flags anywhere, one positional source (several with
@@ -553,6 +555,11 @@ parseArgs argv = go argv emptyOpts
       | not (isUnitValue v) = Left ("unsupported -this-unit-id value " ++ show v ++ "; need a unit id like main or unit-1.0")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-this-unit-id", v]})
     go ("-this-unit-id" : []) _ = Left "missing value for -this-unit-id"
+    -- See Note [Unified native-CLI package identity and parallelism].
+    go ("-package-name" : v : rest) opts
+      | isPackageNameValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-package-name", v]})
+      | otherwise = Left ("-package-name needs one package name like base or my-pkg-1.0, got: " ++ show v)
+    go ("-package-name" : []) _ = Left "missing value for -package-name"
     go ("-main-is" : v : rest) opts
       | not (isMainIsValue v) = Left ("unsupported -main-is value " ++ show v ++ "; need a dotted entry path like Main.main")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-main-is", v]})
@@ -640,6 +647,7 @@ parseArgs argv = go argv emptyOpts
       | arg == "-i" = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = []})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isJobsFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isRtsoptsPolicy arg || isCppDefine arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-this-unit-id=" `isPrefixOf` arg =
           if isUnitValue (drop (length "-this-unit-id=") arg)
@@ -814,6 +822,9 @@ testsuiteForwardFlags =
   , "-rtsopts"
   -- See Note [Unified native-CLI RTS and linking options].
   , "-threaded", "-dynamic-too"
+  -- See Note [Unified native-CLI package identity and parallelism].
+  , "-feager-blackholing", "-fno-eager-blackholing"
+  , "-fexcess-precision", "-fno-excess-precision"
   , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
   , "-fdiagnostics-as-json", "-ferror-spans"
@@ -977,6 +988,21 @@ isWithRtsoptsEq arg =
   "-with-rtsopts=" `isPrefixOf` arg
     && let payload = drop (length "-with-rtsopts=") arg
        in not (null payload) && all (`notElem` "\0\r\n") payload
+
+-- | Whether the value is a package name: a 'isUnitValue' id without
+-- the @\@@ unit-group prefix. See Note [Unified native-CLI package
+-- identity and parallelism].
+isPackageNameValue :: String -> Bool
+isPackageNameValue v = isUnitValue v && take 1 v /= "@"
+
+-- | Whether the token is @-j@ or @-j\<N\>@ with N in 1..1024
+-- (decimal digits only, no sign, no leading zero). See Note [Unified
+-- native-CLI package identity and parallelism].
+isJobsFlag :: String -> Bool
+isJobsFlag arg = case stripPrefix "-j" arg of
+  Just "" -> True
+  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && (read ds :: Int) <= 1024
+  Nothing -> False
 
 -- | Whether the token is a @-rtsopts=\<policy\>@ spelling with a
 -- policy GHC documents (@all@, @some@, @none@, @ignore@, @ignoreAll@).
@@ -1661,6 +1687,20 @@ runJar opts job = do
 -- exit 2. Probes keep precedence; @-fhpc@, @-keep-tmp-files@, @-i-x@,
 -- @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is spawned
 -- (INV-COMP-006).
+--
+-- Note [Unified native-CLI package identity and parallelism]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B13 adds the split @-package-name \<name\>@ (an unit-id-shaped
+-- name without the @\@@ group prefix), @-j@ and @-j\<N\>@ (N in 1..1024,
+-- decimal digits only), @-feager-blackholing@ and @-fexcess-precision@
+-- (plus their @-fno-@ forms). @-this-unit-id@, @-haddock@,
+-- @-fwrite-interface@ and @-fno-code@ were admitted earlier and stay.
+-- All ride verbatim in CLI order onto the forwarded compiler flags;
+-- @-package-name@ with a missing, flag-led, blank, @\@@-led or
+-- NUL\/whitespace value, and @-j0@, @-jx@, @-j-1@ or @-j99999@ refuse
+-- with exit 2. Probes keep precedence; @-fhpc@, @-keep-tmp-files@,
+-- @-i-x@, @-Wx-...@ and @-XNoSuchExt@ stay refused; no subprocess is
+-- spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI optimisation levels]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
