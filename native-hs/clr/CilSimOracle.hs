@@ -2036,8 +2036,8 @@ stepOne env ds store heap fr rest fuel = do
     ONewObj token -> doNewObj token
     OThrow -> Left "CilSimOracle: throw is unsupported (no dispatcher)"
     ORet -> doReturn
-    OAdd -> arithD advance (frPc fr) (frStack fr) (+) (+) "add"
-    OSub -> arithD advance (frPc fr) (frStack fr) (-) (-) "sub"
+    OAdd -> wrapArith advance (frPc fr) (frStack fr) (+) (+) "add"
+    OSub -> wrapArith advance (frPc fr) (frStack fr) (-) (-) "sub"
     OMul -> mulWrap advance (frPc fr) (frStack fr)
     ODiv -> guardedDivD advance (frPc fr) (frStack fr) quot (/) "div"
     ODivUn -> divUn advance (frPc fr) (frStack fr) quot "div.un"
@@ -2052,7 +2052,7 @@ stepOne env ds store heap fr rest fuel = do
     ONeg -> do
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "neg"
       w <- case v of
-        VInt a -> VInt <$> intGuard (negate a)
+        VInt a -> Right (VInt (fromU64 (toU64 (negate a))))  -- wraps: neg minBound
         VDouble a -> Right (VDouble (negate a))
         _ -> Left ("CilSimOracle: neg needs a number, found "
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
@@ -2366,19 +2366,20 @@ arith advance pc stack f what = do
   g <- intGuard (f a b)
   advance (VInt g : s3)
 
--- | Binary arithmetic dispatching on operand type: integers use the
--- guarded integer operation, doubles the floating one; mixed operands
--- fail loudly (Day-2 kernels never mix them).
-arithD :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
-  -> (Integer -> Integer -> Integer) -> (Double -> Double -> Double)
-  -> String -> Either String OracleValue
-arithD advance pc stack fi fd what = do
+-- | Wrapping 64-bit @add@/@sub@ for the integer lane (ECMA-335
+-- III.1.5: the unchecked forms the backend emits wrap). The software
+-- 128-bit multiply carry chain ('timesInt2Core' in 'JstgToCil') and
+-- the bit deposit\/extract loops add unsigned limb values whose sums
+-- exceed @int64@ by construction, exactly like 'mulWrap'; doubles
+-- stay exact and mixed operands fail loudly.
+wrapArith :: ([OracleValue] -> Either String OracleValue) -> Int
+  -> [OracleValue] -> (Integer -> Integer -> Integer)
+  -> (Double -> Double -> Double) -> String -> Either String OracleValue
+wrapArith advance pc stack fi fd what = do
   (b, s2) <- pop1 stack pc what
   (a, s3) <- pop1 s2 pc what
   case (a, b) of
-    (VInt x, VInt y) -> do
-      g <- intGuard (fi x y)
-      advance (VInt g : s3)
+    (VInt x, VInt y) -> advance (VInt (fromU64 (toU64 (fi x y))) : s3)
     (VDouble x, VDouble y) -> advance (VDouble (fd x y) : s3)
     _ -> Left ("CilSimOracle: " ++ what ++ " needs two integers or two "
       ++ "doubles, found " ++ show a ++ " and " ++ show b
@@ -2389,7 +2390,7 @@ arithD advance pc stack fi fd what = do
 -- software population-count widening multiply overflows @int64@ by
 -- construction ('lowerPopCnt64' in 'JstgToCil'), so a range guard
 -- here would refuse exact code; doubles stay exact and mixed
--- operands fail loudly like 'arithD'.
+-- operands fail loudly.
 mulWrap :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
   -> Either String OracleValue
 mulWrap advance pc stack = do

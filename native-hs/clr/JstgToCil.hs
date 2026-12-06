@@ -3965,6 +3965,9 @@ lowerExpr expr = case expr of
       | name == "plusWord2#" -> lowerPlusWord2 (stripVoidArgs args)
       | name == "timesWord2#" -> lowerTimesWord2 (stripVoidArgs args)
       | name == "timesInt2#" -> lowerTimesInt2 (stripVoidArgs args)
+      | name == "mulIntMayOflo#" -> lowerMulIntMayOflo (stripVoidArgs args)
+      | Just w <- lookup name pdepPextWidths ->
+          lowerPdepPext name w (stripVoidArgs args)
       | name == "quotRemWord2#" -> lowerQuotRemWord2 (stripVoidArgs args)
       | name == "addWordC#" || name == "subWordC#"
         || name == "addIntC#" || name == "subIntC#" ->
@@ -5923,6 +5926,100 @@ lowerTimesInt2 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerTimesInt2 args = case args of
   [a1, a2] -> do
     (c1, c2) <- wordPair a1 a2
+    (body, tHN, tHi, tLo) <- timesInt2Core c1 c2
+    return (TObject,
+      body
+        ++ [ ILdLoc tHN, IBox TInt64
+           , ILdLoc tHi, IBox TInt64
+           , ILdLoc tLo, IBox TInt64
+           , INewObj valueTuple2Ctor, INewObj valueTuple2Ctor ])
+  _ -> throwL "primop arity mismatch: timesInt2#"
+
+-- Note [Exact Multiply Overflow Probe]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mulIntMayOflo#' is only specified as "nonzero if the signed
+-- product /may/ overflow" (GHC's own users test @/= 0@), so an exact
+-- answer is a valid refinement. 'timesInt2Core' already computes
+-- whether the high word of the 128-bit product is not the
+-- sign-extension of the low word; that flag is exactly the overflow
+-- predicate, reused here instead of a second multiply sequence.
+-- No upstream 'mulIntMayOflo#' consumer can distinguish the exact
+-- answer from a conservative one other than by the zero/nonzero test.
+
+-- | Lower @mulIntMayOflo#@ as the exact 'timesInt2Core' flag (0 or 1).
+lowerMulIntMayOflo :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerMulIntMayOflo args = case args of
+  [a1, a2] -> do
+    (c1, c2) <- wordPair a1 a2
+    (body, tHN, _, _) <- timesInt2Core c1 c2
+    return (TInt64, body ++ [ILdLoc tHN])
+  _ -> throwL "primop arity mismatch: mulIntMayOflo#"
+
+-- Note [Parallel Bit Deposit and Extract]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'pdep#'/'pext#' (and the 8/16/32/64-bit spellings) are lowered
+-- portably, never to the x86 BMI2 intrinsics, so the CLR output runs
+-- on every host. The loop visits the set bits of the mask low to
+-- high, one iteration each: @low = mask & -mask@;
+-- deposit tests the next source bit @k@ and ors @low@ into the
+-- result, extract tests @src & low@ and ors @k@; then @mask &= mask-1@
+-- and @k <<= 1@. Sized spellings narrow both operands to their
+-- width first, so the result also stays within the width, matching
+-- native GHC.
+
+-- | Operand widths (in bits) of the @pdep@/@pext@ spellings.
+pdepPextWidths :: [(String, Int)]
+pdepPextWidths =
+  [ (stem ++ sfx, w)
+  | stem <- ["pdep", "pext"]
+  , (sfx, w) <- [("#", 64), ("8#", 8), ("16#", 16), ("32#", 32), ("64#", 64)]
+  ]
+
+-- | Lower one @pdep@/@pext@ application (see Note [Parallel Bit
+-- Deposit and Extract]).
+lowerPdepPext :: String -> Int -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerPdepPext name width args = case args of
+  [a1, a2] -> do
+    (c1, c2) <- wordPair a1 a2
+    src <- freshSlot TInt64
+    mask <- freshSlot TInt64
+    res <- freshSlot TInt64
+    k <- freshSlot TInt64
+    low <- freshSlot TInt64
+    loopL <- freshLabel "pbits$loop"
+    doneL <- freshLabel "pbits$done"
+    skipL <- freshLabel "pbits$skip"
+    let narrow
+          | width >= 64 = []
+          | otherwise = [ILdcI8 (2 ^ width - 1), IAnd]
+        isDeposit = take 4 name == "pdep"
+        -- Source bit tested, and bit or-ed into the result.
+        (testBit, setBit)
+          | isDeposit = (k, low)
+          | otherwise = (low, k)
+    return (TInt64,
+      c1 ++ narrow ++ [IStLoc src] ++ c2 ++ narrow ++ [IStLoc mask]
+        ++ [ILdcI8 0, IStLoc res, ILdcI8 1, IStLoc k
+           , ILabel loopL
+           , ILdLoc mask, ILdcI8 0, ICeq, IBrTrue doneL
+           , ILdLoc mask, ILdLoc mask, INeg, IAnd, IStLoc low
+           , ILdLoc src, ILdLoc testBit, IAnd, ILdcI8 0, ICeq, IBrTrue skipL
+           , ILdLoc res, ILdLoc setBit, IOr, IStLoc res
+           , ILabel skipL
+           , ILdLoc mask, ILdLoc mask, ILdcI8 1, ISub, IAnd, IStLoc mask
+           , ILdLoc k, ILdcI4 1, IShl, IStLoc k
+           , IBr loopL
+           , ILabel doneL
+           , ILdLoc res ])
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Signed 64x64 -> 128-bit multiply over the two operand codes.
+-- Returns code leaving @(isHighNeeded, high, low)@ in the returned
+-- slots; shared by 'lowerTimesInt2' and 'lowerMulIntMayOflo' (see
+-- Note [Exact Multiply Overflow Probe]).
+timesInt2Core :: [CilInstr] -> [CilInstr]
+  -> Lower ([CilInstr], Word32, Word32, Word32)
+timesInt2Core c1 c2 = do
     tA <- freshSlot TInt64
     tB <- freshSlot TInt64
     tALo <- freshSlot TInt64
@@ -5945,7 +6042,7 @@ lowerTimesInt2 args = case args of
           [ ILdLoc t, mask, IAnd, IStLoc tLo_
           , ILdLoc t, ILdcI4 32, IShrUn, IStLoc tHi_ ]
         prod x y tp = [ILdLoc x, ILdLoc y, IMul, IStLoc tp]
-    return (TObject,
+    return (
       c1 ++ [IStLoc tA] ++ c2 ++ [IStLoc tB]
         ++ split tA tALo tAHi
         ++ split tB tBLo tBHi
@@ -5970,11 +6067,8 @@ lowerTimesInt2 args = case args of
            -- @isHighNeeded = (high /= signExt(low))@.
            , ILdLoc tHi, ILdLoc tLo, ILdcI4 63, IShr, IXor
            , ILdcI8 0, ICeq, ILdcI8 1, IXor, IStLoc tHN
-           , ILdLoc tHN, IBox TInt64
-           , ILdLoc tHi, IBox TInt64
-           , ILdLoc tLo, IBox TInt64
-           , INewObj valueTuple2Ctor, INewObj valueTuple2Ctor ])
-  _ -> throwL "primop arity mismatch: timesInt2#"
+           ]
+      , tHN, tHi, tLo)
 
 -- | Lower @quotRemWord2#@: the 128-bit @(high, low)@ dividend divided
 -- by a 64-bit divisor through a 128-iteration restoring-division
