@@ -68,150 +68,231 @@ final class Schema {
     }
   }
 
+  // See Note [B3 Validator Perf]: one small predicate per schema keyword,
+  // each inlined by C2 at its hot call site; the dispatch below stays a
+  // straight call sequence with no diagnostic allocation.
+  private static boolean isRefValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value instance, Depth depth, String refusePath) {
+    String ref = (String) sch.get("$ref");
+    Object target = JstgSchema.resolve(defs, ref);
+    return isValidNested(defs, target, instance, depth, refusePath);
+  }
+
+  private static boolean isTypeValid(Map<String, Object> sch, Value instance) {
+    return isType(instance, (String) sch.get("type"));
+  }
+
+  private static boolean isConstValid(Map<String, Object> sch, Value instance) {
+    return domEquals(sch.get("const"), instance);
+  }
+
+  private static boolean isEnumValid(Map<String, Object> sch, Value instance) {
+    for (Object option : asList(sch.get("enum"))) {
+      if (domEquals(option, instance)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isRequiredValid(Map<String, Object> sch, Value.Obj o) {
+    for (Object prop : asList(sch.get("required"))) {
+      if (!o.fields().containsKey(prop)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isPropertiesValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value.Obj o, Depth depth, String refusePath) {
+    Map<String, Object> props = asMap(sch.get("properties"));
+    for (var entry : props.entrySet()) {
+      if (o.fields().containsKey(entry.getKey())) {
+        if (!isValidNested(defs, entry.getValue(), o.fields().get(entry.getKey()), depth, refusePath)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean isAdditionalValid(Map<String, Object> sch, Value.Obj o) {
+    Object extra = sch.get("additionalProperties");
+    if (!(extra instanceof Boolean b) || b) {
+      return true;
+    }
+    Map<String, Object> props =
+        sch.containsKey("properties") ? asMap(sch.get("properties")) : Map.of();
+    for (String key : o.fields().keySet()) {
+      if (!props.containsKey(key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isItemsValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value.Arr a, Depth depth, String refusePath) {
+    Object items = sch.get("items");
+    for (Value element : a.items()) {
+      if (!isValidNested(defs, items, element, depth, refusePath)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isPatternValid(Map<String, Object> sch, Value.Str s) {
+    return regexSearch((String) sch.get("pattern"), s.text());
+  }
+
+  private static boolean isMinLengthValid(Map<String, Object> sch, Value.Str s) {
+    return (long) s.text().length() >= ((Number) sch.get("minLength")).longValue();
+  }
+
+  private static boolean isMinimumValid(Map<String, Object> sch, Value instance) {
+    return numValue(instance) >= ((Number) sch.get("minimum")).longValue();
+  }
+
+  private static boolean isMaximumValid(Map<String, Object> sch, Value instance) {
+    return numValue(instance) <= ((Number) sch.get("maximum")).longValue();
+  }
+
+  private static boolean isMinItemsValid(Map<String, Object> sch, Value.Arr a) {
+    return (long) a.items().size() >= ((Number) sch.get("minItems")).longValue();
+  }
+
+  private static boolean isUniqueValid(Map<String, Object> sch, Value.Arr a) {
+    Object unique = sch.get("uniqueItems");
+    return !(unique instanceof Boolean b) || !b || uniqueElements(a.items());
+  }
+
+  private static boolean isAllOfValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value instance, Depth depth, String refusePath) {
+    for (Object branch : asList(sch.get("allOf"))) {
+      if (!isValidNested(defs, branch, instance, depth, refusePath)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isOneOfValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value instance, Depth depth, String refusePath) {
+    int matches = 0;
+    for (Object branch : asList(sch.get("oneOf"))) {
+      if (isValidNested(defs, branch, instance, depth, refusePath)) {
+        matches++;
+        if (matches > 1) {
+          return false;
+        }
+      }
+    }
+    return matches == 1;
+  }
+
+  private static boolean isIfValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value instance, Depth depth, String refusePath) {
+    boolean holds = isValidNested(defs, sch.get("if"), instance, depth, refusePath);
+    if (holds && sch.containsKey("then")) {
+      return isValidNested(defs, sch.get("then"), instance, depth, refusePath);
+    }
+    if (!holds && sch.containsKey("else")) {
+      return isValidNested(defs, sch.get("else"), instance, depth, refusePath);
+    }
+    return true;
+  }
+
+  private static boolean isNotValid(
+      Map<String, Object> defs, Map<String, Object> sch, Value instance, Depth depth, String refusePath) {
+    return !isValidNested(defs, sch.get("not"), instance, depth, refusePath);
+  }
+
   private static boolean isValidBody(
       Map<String, Object> defs, Object schema, Value instance, Depth depth, String refusePath) {
     if (schema instanceof Boolean b) {
       return b;
     }
     Map<String, Object> sch = asMap(schema);
-    if (sch.containsKey("$ref")) {
-      String ref = (String) sch.get("$ref");
-      Object target = JstgSchema.resolve(defs, ref);
-      if (!isValidNested(defs, target, instance, depth, refusePath)) {
-        return false;
-      }
+    if (sch.containsKey("$ref")
+        && !isRefValid(defs, sch, instance, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("type")) {
-      if (!isType(instance, (String) sch.get("type"))) {
-        return false;
-      }
+    if (sch.containsKey("type") && !isTypeValid(sch, instance)) {
+      return false;
     }
-    if (sch.containsKey("const")) {
-      if (!domEquals(sch.get("const"), instance)) {
-        return false;
-      }
+    if (sch.containsKey("const") && !isConstValid(sch, instance)) {
+      return false;
     }
-    if (sch.containsKey("enum")) {
-      boolean found = false;
-      for (Object option : asList(sch.get("enum"))) {
-        if (domEquals(option, instance)) {
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
-        return false;
-      }
+    if (sch.containsKey("enum") && !isEnumValid(sch, instance)) {
+      return false;
     }
-    if (sch.containsKey("required") && instance instanceof Value.Obj o) {
-      for (Object prop : asList(sch.get("required"))) {
-        if (!o.fields().containsKey(prop)) {
-          return false;
-        }
-      }
+    if (sch.containsKey("required")
+        && instance instanceof Value.Obj o
+        && !isRequiredValid(sch, o)) {
+      return false;
     }
-    if (sch.containsKey("properties") && instance instanceof Value.Obj o) {
-      Map<String, Object> props = asMap(sch.get("properties"));
-      for (var entry : props.entrySet()) {
-        if (o.fields().containsKey(entry.getKey())) {
-          if (!isValidNested(defs, entry.getValue(), o.fields().get(entry.getKey()), depth, refusePath)) {
-            return false;
-          }
-        }
-      }
+    if (sch.containsKey("properties")
+        && instance instanceof Value.Obj o
+        && !isPropertiesValid(defs, sch, o, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("additionalProperties") && instance instanceof Value.Obj o) {
-      Object extra = sch.get("additionalProperties");
-      Map<String, Object> props =
-          sch.containsKey("properties") ? asMap(sch.get("properties")) : Map.of();
-      if (extra instanceof Boolean b && !b) {
-        for (String key : o.fields().keySet()) {
-          if (!props.containsKey(key)) {
-            return false;
-          }
-        }
-      }
+    if (sch.containsKey("additionalProperties")
+        && instance instanceof Value.Obj o
+        && !isAdditionalValid(sch, o)) {
+      return false;
     }
-    if (sch.containsKey("items") && instance instanceof Value.Arr a) {
-      Object items = sch.get("items");
-      for (Value element : a.items()) {
-        if (!isValidNested(defs, items, element, depth, refusePath)) {
-          return false;
-        }
-      }
+    if (sch.containsKey("items")
+        && instance instanceof Value.Arr a
+        && !isItemsValid(defs, sch, a, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("pattern") && instance instanceof Value.Str s) {
-      if (!regexSearch((String) sch.get("pattern"), s.text())) {
-        return false;
-      }
+    if (sch.containsKey("pattern")
+        && instance instanceof Value.Str s
+        && !isPatternValid(sch, s)) {
+      return false;
     }
-    if (sch.containsKey("minLength") && instance instanceof Value.Str s) {
-      long min = ((Number) sch.get("minLength")).longValue();
-      if (s.text().length() < min) {
-        return false;
-      }
+    if (sch.containsKey("minLength")
+        && instance instanceof Value.Str s
+        && !isMinLengthValid(sch, s)) {
+      return false;
     }
-    if (sch.containsKey("minimum") && instance instanceof Value.Num) {
-      long min = ((Number) sch.get("minimum")).longValue();
-      if (numValue(instance) < min) {
-        return false;
-      }
+    if (sch.containsKey("minimum")
+        && instance instanceof Value.Num
+        && !isMinimumValid(sch, instance)) {
+      return false;
     }
-    if (sch.containsKey("maximum") && instance instanceof Value.Num) {
-      long max = ((Number) sch.get("maximum")).longValue();
-      if (numValue(instance) > max) {
-        return false;
-      }
+    if (sch.containsKey("maximum")
+        && instance instanceof Value.Num
+        && !isMaximumValid(sch, instance)) {
+      return false;
     }
-    if (sch.containsKey("minItems") && instance instanceof Value.Arr a) {
-      long min = ((Number) sch.get("minItems")).longValue();
-      if (a.items().size() < min) {
-        return false;
-      }
+    if (sch.containsKey("minItems")
+        && instance instanceof Value.Arr a
+        && !isMinItemsValid(sch, a)) {
+      return false;
     }
-    if (sch.containsKey("uniqueItems") && instance instanceof Value.Arr a) {
-      Object unique = sch.get("uniqueItems");
-      if (unique instanceof Boolean b && b && !uniqueElements(a.items())) {
-        return false;
-      }
+    if (sch.containsKey("uniqueItems")
+        && instance instanceof Value.Arr a
+        && !isUniqueValid(sch, a)) {
+      return false;
     }
-    if (sch.containsKey("allOf")) {
-      for (Object branch : asList(sch.get("allOf"))) {
-        if (!isValidNested(defs, branch, instance, depth, refusePath)) {
-          return false;
-        }
-      }
+    if (sch.containsKey("allOf")
+        && !isAllOfValid(defs, sch, instance, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("oneOf")) {
-      int matches = 0;
-      for (Object branch : asList(sch.get("oneOf"))) {
-        if (isValidNested(defs, branch, instance, depth, refusePath)) {
-          matches++;
-          if (matches > 1) {
-            return false;
-          }
-        }
-      }
-      if (matches != 1) {
-        return false;
-      }
+    if (sch.containsKey("oneOf")
+        && !isOneOfValid(defs, sch, instance, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("if")) {
-      boolean holds = isValidNested(defs, sch.get("if"), instance, depth, refusePath);
-      if (holds && sch.containsKey("then")) {
-        if (!isValidNested(defs, sch.get("then"), instance, depth, refusePath)) {
-          return false;
-        }
-      } else if (!holds && sch.containsKey("else")) {
-        if (!isValidNested(defs, sch.get("else"), instance, depth, refusePath)) {
-          return false;
-        }
-      }
+    if (sch.containsKey("if")
+        && !isIfValid(defs, sch, instance, depth, refusePath)) {
+      return false;
     }
-    if (sch.containsKey("not")) {
-      if (isValidNested(defs, sch.get("not"), instance, depth, refusePath)) {
-        return false;
-      }
+    if (sch.containsKey("not")
+        && !isNotValid(defs, sch, instance, depth, refusePath)) {
+      return false;
     }
     return true;
   }
@@ -579,11 +660,17 @@ final class Schema {
   }
 
   private static boolean uniqueElements(List<Value> items) {
-    for (int i = 0; i < items.size(); i++) {
-      for (int j = i + 1; j < items.size(); j++) {
-        if (Value.deepEquals(items.get(i), items.get(j))) {
-          return false;
-        }
+    // See Note [B3 Validator Perf]: single-pass O(N) duplicate probe. The
+    // canonical rendering is injective on canonical values (sorted keys, no
+    // duplicate keys, scalar formatting fixed), so rendering equality is
+    // exactly deep equality; the message names no elements, so the verdict
+    // is unchanged.
+    java.util.HashSet<String> seen = java.util.HashSet.newHashSet(items.size());
+    for (Value item : items) {
+      String rendering =
+          new String(Canonical.render(item), java.nio.charset.StandardCharsets.UTF_8);
+      if (!seen.add(rendering)) {
+        return false;
       }
     }
     return true;
@@ -602,6 +689,32 @@ final class Schema {
     return text.endsWith("\n") && compiled.matcher(text.substring(0, text.length() - 1)).matches();
   }
 
+  /** Schema-dom list equality against an array value (const/enum). */
+  private static boolean domListEquals(List<Object> dom, Value.Arr a) {
+    if (dom.size() != a.items().size()) {
+      return false;
+    }
+    for (int k = 0; k < a.items().size(); k++) {
+      if (!domEquals(dom.get(k), a.items().get(k))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Schema-dom map equality against an object value (const/enum). */
+  private static boolean domMapEquals(Map<String, Object> m, Value.Obj o) {
+    if (!o.fields().keySet().equals(m.keySet())) {
+      return false;
+    }
+    for (var entry : m.entrySet()) {
+      if (!domEquals(entry.getValue(), o.fields().get(entry.getKey()))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Schema-dom equality against a document value (const/enum). */
   static boolean domEquals(Object dom, Value instance) {
     if (dom instanceof String s) {
@@ -614,30 +727,10 @@ final class Schema {
       return instance instanceof Value.Num t && ((Number) dom).longValue() == t.number();
     }
     if (dom instanceof List) {
-      if (!(instance instanceof Value.Arr a) || asList(dom).size() != a.items().size()) {
-        return false;
-      }
-      for (int k = 0; k < a.items().size(); k++) {
-        if (!domEquals(asList(dom).get(k), a.items().get(k))) {
-          return false;
-        }
-      }
-      return true;
+      return instance instanceof Value.Arr a && domListEquals(asList(dom), a);
     }
     if (dom instanceof Map) {
-      if (!(instance instanceof Value.Obj o)) {
-        return false;
-      }
-      Map<String, Object> m = asMap(dom);
-      if (!o.fields().keySet().equals(m.keySet())) {
-        return false;
-      }
-      for (var entry : m.entrySet()) {
-        if (!domEquals(entry.getValue(), o.fields().get(entry.getKey()))) {
-          return false;
-        }
-      }
-      return true;
+      return instance instanceof Value.Obj o && domMapEquals(asMap(dom), o);
     }
     return false;
   }

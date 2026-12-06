@@ -10,6 +10,17 @@ import java.util.Map;
  * The header rules of {@code docs/spec/JSTG-V2.md}, porting
  * {@code jstg2/header.py}: V1.2 (top-level keys, format, version), V2.3
  * (opt_flags), V2.4 (requires), V2.6 (profile), and V2.7 (interface).
+ *
+ * <p>See Note [B3 Validator Perf]: the hot key/profile/interface scans below
+ * run once per document on the valid path, so they use O(1) set membership
+ * (never linear {@code List.contains}), pre-sized accumulators, and
+ * allocation-free exact-shape checks. Path building on the hot path uses
+ * {@code String.concat} (never {@code +}, which would emit an
+ * {@code invokedynamic} string-concat in the hot method), while every
+ * refusal {@code Finding} (paths and messages alike) is built in a
+ * {@code cold*} helper that the hot scan calls only on the refusal branch.
+ * Refusal accumulators stay lazily grown: pre-sizing them by the input size
+ * would waste on the valid path, where they are always empty.
  */
 final class Header {
   private Header() {}
@@ -26,10 +37,21 @@ final class Header {
   static final List<String> ACCEPTED_VERSIONS =
       List.of("2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft");
 
+  /** O(1) membership for the hot scans (see Note [B3 Validator Perf]). */
+  private static final java.util.Set<String> ACCEPTED_VERSION_SET = java.util.Set.copyOf(ACCEPTED_VERSIONS);
+
+  private static final List<String> PROFILE_KEYS =
+      List.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
+
+  private static final java.util.Set<String> PROFILE_KEY_SET = java.util.Set.copyOf(PROFILE_KEYS);
+
   static final List<String> TOP_KEYS =
       List.of(
           "bindings", "constructors", "externals", "format", "interface", "module", "opt",
           "opt_flags", "producer", "profile", "requires", "tycons", "version");
+
+  /** O(1) membership for the hot unknown-key scan (see Note [B3 Validator Perf]). */
+  private static final java.util.Set<String> TOP_KEY_SET = java.util.Set.copyOf(TOP_KEYS);
 
   static final String MACHINE_MODEL = "jvm64";
   static final int WORD_BITS = 64;
@@ -61,12 +83,47 @@ final class Header {
     return SECTION_RULES.getOrDefault(key == null ? null : key.toString(), "V1.2");
   }
 
+  // See Note [B3 Validator Perf]: refusal builders. Each cold* helper owns
+  // the Finding (path and message) for one refusal shape, so the hot scan
+  // above stays small and free of string-concat bytecode.
+  private static void coldMissingKey(List<Finding> findings, String key) {
+    findings.add(new Finding("V1.2", "#/".concat(key), "missing top-level key " + Canonical.pyRepr(key)));
+  }
+
+  private static void coldMissingHeader(List<Finding> findings, String rule, String key) {
+    findings.add(new Finding(rule, "#/".concat(key), key + " is missing"));
+  }
+
+  private static void coldUnknownKey(List<Finding> findings, String key) {
+    findings.add(
+        new Finding(
+            "V1.2", "#/".concat(Canonical.escapePointer(key)), "unknown top-level key " + Canonical.pyRepr(key)));
+  }
+
+  private static void coldBadFormat(List<Finding> findings, Value format) {
+    findings.add(
+        new Finding(
+            "V1.2",
+            "#/format",
+            "format is " + Canonical.pyReprValue(format) + ", not " + Canonical.pyRepr(FORMAT)));
+  }
+
+  private static void coldBadVersion(List<Finding> findings, Value version) {
+    findings.add(
+        new Finding(
+            "V1.2",
+            "#/version",
+            "version " + Canonical.pyReprValue(version) + " is not one of " + String.join(", ", ACCEPTED_VERSIONS)));
+  }
+
   /**
    * V1.2 on a JSON object: exactly the top-level keys, format jstg, and an
    * accepted version. A missing header key is also reported under its rule.
    */
   static void topLevel(Value.Obj doc, List<Finding> findings) {
-    ArrayList<String> missing = new ArrayList<>();
+    // See Note [B3 Validator Perf]: bounded pre-size (13 keys); the unknown
+    // scan probes the O(1) set, not the list.
+    ArrayList<String> missing = new ArrayList<>(TOP_KEYS.size());
     for (String key : TOP_KEYS) {
       if (!doc.fields().containsKey(key)) {
         missing.add(key);
@@ -74,71 +131,99 @@ final class Header {
     }
     missing.sort(Canonical::compareKeys);
     for (String key : missing) {
-      findings.add(new Finding("V1.2", "#/" + key, "missing top-level key " + Canonical.pyRepr(key)));
+      coldMissingKey(findings, key);
       if (HEADER_RULES.containsKey(key)) {
-        findings.add(new Finding(HEADER_RULES.get(key), "#/" + key, key + " is missing"));
+        coldMissingHeader(findings, HEADER_RULES.get(key), key);
       }
     }
-    ArrayList<String> unknown = new ArrayList<>();
+    ArrayList<String> unknown = new ArrayList<>(doc.fields().size());
     for (String key : doc.fields().keySet()) {
-      if (!TOP_KEYS.contains(key)) {
+      if (!TOP_KEY_SET.contains(key)) {
         unknown.add(key);
       }
     }
     unknown.sort(Canonical::compareKeys);
     for (String key : unknown) {
-      findings.add(
-          new Finding("V1.2", "#/" + Canonical.escapePointer(key), "unknown top-level key " + Canonical.pyRepr(key)));
+      coldUnknownKey(findings, key);
     }
     // The oracle reports every unequal value under V1.2, whatever its type:
     // doc["format"] != FORMAT fires for numbers, booleans, arrays, and
     // objects too, with the value's own repr in the message.
     Value format = doc.fields().get("format");
     if (format != null && !(format instanceof Value.Str s && s.text().equals(FORMAT))) {
-      findings.add(
-          new Finding(
-              "V1.2",
-              "#/format",
-              "format is " + Canonical.pyReprValue(format) + ", not " + Canonical.pyRepr(FORMAT)));
+      coldBadFormat(findings, format);
     }
     Value version = doc.fields().get("version");
-    if (version != null && !(version instanceof Value.Str s && ACCEPTED_VERSIONS.contains(s.text()))) {
-      findings.add(
-          new Finding(
-              "V1.2",
-              "#/version",
-              "version " + Canonical.pyReprValue(version) + " is not one of " + String.join(", ", ACCEPTED_VERSIONS)));
+    if (version != null && !(version instanceof Value.Str s && ACCEPTED_VERSION_SET.contains(s.text()))) {
+      coldBadVersion(findings, version);
     }
+  }
+
+  // See Note [B3 Validator Perf]: refusal builders for the profile scan.
+  private static void coldProfileShape(List<Finding> findings) {
+    findings.add(new Finding("V2.6", "#/profile", "profile is an object"));
+  }
+
+  private static void coldProfileMissing(List<Finding> findings, String key) {
+    findings.add(new Finding("V2.6", "#/profile", "profile is missing " + Canonical.pyRepr(key)));
+  }
+
+  private static void coldProfileUnknown(List<Finding> findings, String key) {
+    findings.add(
+        new Finding(
+            "V2.6",
+            "#/profile/".concat(Canonical.escapePointer(key)),
+            "unknown profile key " + Canonical.pyRepr(key)));
+  }
+
+  private static void coldProfileType(List<Finding> findings, String key, boolean wantString) {
+    findings.add(
+        new Finding("V2.6", "#/profile/".concat(key), key + " is a " + (wantString ? "string" : "number")));
+  }
+
+  private static void coldProfileValue(List<Finding> findings, String key, String got, String want) {
+    findings.add(
+        new Finding(
+            "V2.6",
+            "#/profile/".concat(key),
+            key + " is " + Canonical.pyRepr(got) + "; this reader is built for " + Canonical.pyRepr(want)));
+  }
+
+  private static void coldProfileInt(List<Finding> findings, String key, int got, int want) {
+    findings.add(
+        new Finding(
+            "V2.6",
+            "#/profile/".concat(key),
+            key + " is " + got + "; this reader is built for " + want));
   }
 
   /** V2.6 on a document that passed V1.2. */
   static void profile(Value.Obj doc, List<Finding> findings) {
     Value value = doc.fields().get("profile");
     if (!(value instanceof Value.Obj p)) {
-      findings.add(new Finding("V2.6", "#/profile", "profile is an object"));
+      coldProfileShape(findings);
       return;
     }
-    List<String> types = List.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
-    ArrayList<String> missing = new ArrayList<>();
-    for (String key : types) {
+    // See Note [B3 Validator Perf]: bounded pre-size; O(1) set membership.
+    ArrayList<String> missing = new ArrayList<>(PROFILE_KEYS.size());
+    for (String key : PROFILE_KEYS) {
       if (!p.fields().containsKey(key)) {
         missing.add(key);
       }
     }
     missing.sort(Canonical::compareKeys);
     for (String key : missing) {
-      findings.add(new Finding("V2.6", "#/profile", "profile is missing " + Canonical.pyRepr(key)));
+      coldProfileMissing(findings, key);
     }
-    ArrayList<String> unknown = new ArrayList<>();
+    ArrayList<String> unknown = new ArrayList<>(p.fields().size());
     for (String key : p.fields().keySet()) {
-      if (!types.contains(key)) {
+      if (!PROFILE_KEY_SET.contains(key)) {
         unknown.add(key);
       }
     }
     unknown.sort(Canonical::compareKeys);
     for (String key : unknown) {
-      findings.add(
-          new Finding("V2.6", "#/profile/" + Canonical.escapePointer(key), "unknown profile key " + Canonical.pyRepr(key)));
+      coldProfileUnknown(findings, key);
     }
     checkProfileType(p, findings, "jstg_abi", true);
     checkProfileType(p, findings, "machine_model", true);
@@ -146,7 +231,9 @@ final class Header {
     checkProfileType(p, findings, "source_profile", true);
     checkProfileType(p, findings, "word_bits", false);
     Value version = doc.fields().get("version");
-    String wantAbi = version instanceof Value.Str s ? "jstg-" + s.text() : null;
+    // The parser never builds a null identity text, so the concat below
+    // cannot meet a null operand; the shape is still refusal-cold.
+    String wantAbi = version instanceof Value.Str s ? "jstg-".concat(s.text()) : null;
     checkProfileValue(p, findings, "jstg_abi", wantAbi);
     checkProfileValue(p, findings, "machine_model", MACHINE_MODEL);
     checkProfileInt(p, findings, "word_bits", WORD_BITS);
@@ -159,28 +246,21 @@ final class Header {
     }
     boolean ok = wantString ? v instanceof Value.Str : v instanceof Value.Num;
     if (!ok) {
-      findings.add(
-          new Finding("V2.6", "#/profile/" + key, key + " is a " + (wantString ? "string" : "number")));
+      coldProfileType(findings, key, wantString);
     }
   }
 
   private static void checkProfileValue(Value.Obj p, List<Finding> findings, String key, String want) {
     Value v = p.fields().get(key);
     if (v instanceof Value.Str s && want != null && !s.text().equals(want)) {
-      findings.add(
-          new Finding(
-              "V2.6", "#/profile/" + key, key + " is " + Canonical.pyRepr(s.text()) + "; this reader is built for " + Canonical.pyRepr(want)));
+      coldProfileValue(findings, key, s.text(), want);
     }
   }
 
   private static void checkProfileInt(Value.Obj p, List<Finding> findings, String key, int want) {
     Value v = p.fields().get(key);
     if (v instanceof Value.Num n && n.number() != want) {
-      findings.add(
-          new Finding(
-              "V2.6",
-              "#/profile/" + key,
-              key + " is " + n.number() + "; this reader is built for " + want));
+      coldProfileInt(findings, key, n.number(), want);
     }
   }
 
@@ -202,40 +282,83 @@ final class Header {
     return true;
   }
 
+  // See Note [B3 Validator Perf]: refusal builders for the interface scan.
+  private static void coldInterfaceShape(List<Finding> findings) {
+    findings.add(new Finding("V2.7", "#/interface", "interface is an object with exactly hash and imports"));
+  }
+
+  private static void coldHash(List<Finding> findings, String path) {
+    findings.add(new Finding("V2.7", path, "a hash is 32 lowercase hexadecimal digits"));
+  }
+
+  private static void coldImportsShape(List<Finding> findings) {
+    findings.add(new Finding("V2.7", "#/interface/imports", "imports is an array"));
+  }
+
+  private static void coldImportShape(List<Finding> findings, String path) {
+    findings.add(new Finding("V2.7", path, "an import is an object with exactly hash and module"));
+  }
+
+  private static void coldImportModule(List<Finding> findings, String path) {
+    findings.add(new Finding("V2.7", path, "module is a non-empty string"));
+  }
+
+  private static void coldDup(List<Finding> out, String rule, String path, String what, String value) {
+    out.add(new Finding(rule, path, what + " holds " + Canonical.pyRepr(value) + " twice"));
+  }
+
+  private static void coldUnsorted(
+      List<Finding> out, String rule, String path, String what, String value, String previous) {
+    out.add(
+        new Finding(
+            rule,
+            path,
+            what + " is not sorted: " + Canonical.pyRepr(value) + " follows " + Canonical.pyRepr(previous)));
+  }
+
   /** V2.7 on a document that passed V1.2. */
   static void interfaceSection(Value.Obj doc, List<Finding> findings) {
     Value value = doc.fields().get("interface");
+    // See Note [B3 Validator Perf]: allocation-free exact-shape check: the
+    // key set is exactly {hash, imports} iff the size is 2 and both keys are
+    // present (no LinkedHashSet copy per document).
     if (!(value instanceof Value.Obj iface)
-        || !iface.fields().keySet().equals(new java.util.LinkedHashSet<>(List.of("hash", "imports")))) {
-      findings.add(new Finding("V2.7", "#/interface", "interface is an object with exactly hash and imports"));
+        || iface.fields().size() != 2
+        || !iface.fields().containsKey("hash")
+        || !iface.fields().containsKey("imports")) {
+      coldInterfaceShape(findings);
       return;
     }
     Value hash = iface.fields().get("hash");
     if (!(hash instanceof Value.Str s) || !isHash(s.text())) {
-      findings.add(new Finding("V2.7", "#/interface/hash", "a hash is 32 lowercase hexadecimal digits"));
+      coldHash(findings, "#/interface/hash");
     }
     Value imports = iface.fields().get("imports");
     if (!(imports instanceof Value.Arr a)) {
-      findings.add(new Finding("V2.7", "#/interface/imports", "imports is an array"));
+      coldImportsShape(findings);
       return;
     }
-    ArrayList<String> names = new ArrayList<>();
+    // See Note [B3 Validator Perf]: pre-sized to the entry count; the hot
+    // per-entry path uses concat, never string-concat bytecode.
+    ArrayList<String> names = new ArrayList<>(a.items().size());
     List<Value> entries = a.items();
     for (int k = 0; k < entries.size(); k++) {
       Value entry = entries.get(k);
-      String path = "#/interface/imports/" + k;
+      String path = "#/interface/imports/".concat(Integer.toString(k));
       if (!(entry instanceof Value.Obj e)
-          || !e.fields().keySet().equals(new java.util.LinkedHashSet<>(List.of("hash", "module")))) {
-        findings.add(new Finding("V2.7", path, "an import is an object with exactly hash and module"));
+          || e.fields().size() != 2
+          || !e.fields().containsKey("hash")
+          || !e.fields().containsKey("module")) {
+        coldImportShape(findings, path);
         continue;
       }
       Value eh = e.fields().get("hash");
       if (!(eh instanceof Value.Str hs) || !isHash(hs.text())) {
-        findings.add(new Finding("V2.7", path + "/hash", "a hash is 32 lowercase hexadecimal digits"));
+        coldHash(findings, path.concat("/hash"));
       }
       Value module = e.fields().get("module");
       if (!(module instanceof Value.Str ms) || ms.text().isEmpty()) {
-        findings.add(new Finding("V2.7", path + "/module", "module is a non-empty string"));
+        coldImportModule(findings, path.concat("/module"));
         continue;
       }
       names.add(ms.text());
@@ -247,20 +370,14 @@ final class Header {
 
   /** Adjacent sortedness/uniqueness, exactly as {@code header._sorted_unique}. */
   static List<Finding> sortedUnique(List<String> values, String path, String rule, String what) {
+    // Refusal-only list: stays lazily grown (see Note [B3 Validator Perf]).
     ArrayList<Finding> out = new ArrayList<>();
     for (int k = 1; k < values.size(); k++) {
       if (values.get(k).equals(values.get(k - 1))) {
-        out.add(new Finding(rule, path + "/" + k, what + " holds " + Canonical.pyRepr(values.get(k)) + " twice"));
+        coldDup(out, rule, path.concat("/").concat(Integer.toString(k)), what, values.get(k));
       } else if (Canonical.compareKeys(values.get(k), values.get(k - 1)) < 0) {
-        out.add(
-            new Finding(
-                rule,
-                path + "/" + k,
-                what
-                    + " is not sorted: "
-                    + Canonical.pyRepr(values.get(k))
-                    + " follows "
-                    + Canonical.pyRepr(values.get(k - 1))));
+        coldUnsorted(
+            out, rule, path.concat("/").concat(Integer.toString(k)), what, values.get(k), values.get(k - 1));
       }
     }
     return out;
@@ -273,13 +390,15 @@ final class Header {
   }
 
   private static List<String> stringsOf(Value.Obj doc, String key) {
-    ArrayList<String> out = new ArrayList<>();
     Value v = doc.fields().get(key);
-    if (v instanceof Value.Arr a) {
-      for (Value item : a.items()) {
-        if (item instanceof Value.Str s) {
-          out.add(s.text());
-        }
+    if (!(v instanceof Value.Arr a)) {
+      return List.of();
+    }
+    // See Note [B3 Validator Perf]: single pass, pre-sized to the array.
+    ArrayList<String> out = new ArrayList<>(a.items().size());
+    for (Value item : a.items()) {
+      if (item instanceof Value.Str s) {
+        out.add(s.text());
       }
     }
     return out;

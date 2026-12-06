@@ -148,10 +148,16 @@ public final class Validator {
       throw new IllegalStateException("validation interrupted", e);
     }
     if (failure[0] instanceof Depth.Exceeded exceeded) {
+      // See Note [B3 Validator Perf]: concat keeps this refusal branch free
+      // of string-concat bytecode; the text still tracks Depth.MAX_DEPTH.
       return new Validation(
           List.of(
               new Finding(
-                  "V1.1", exceeded.path, "nesting exceeds the validator depth limit (" + Depth.MAX_DEPTH + ")")),
+                  "V1.1",
+                  exceeded.path,
+                  "nesting exceeds the validator depth limit ("
+                      .concat(Integer.toString(Depth.MAX_DEPTH))
+                      .concat(")"))),
           null);
     }
     if (failure[0] instanceof StackOverflowError) {
@@ -197,13 +203,17 @@ public final class Validator {
       parsed = Canonical.parse(data);
     } catch (Canonical.CanonicalError e) {
       if (Lenient.isJsonObject(data)) {
-        return new Validation(List.of(new Finding("V1.1", "#", "not canonical JSON: " + e.getMessage())), null);
+        return new Validation(
+            List.of(new Finding("V1.1", "#", "not canonical JSON: ".concat(e.getMessage()))), null);
       }
       return new Validation(List.of(new Finding("V1.3", "#", "the input is not a JSON object")), null);
     }
     if (!(parsed instanceof Value.Obj doc)) {
       return new Validation(
-          List.of(new Finding("V1.3", "#", "the input is a JSON " + jsonKind(parsed) + ", not an object")), null);
+          List.of(
+              new Finding(
+                  "V1.3", "#", "the input is a JSON ".concat(jsonKind(parsed)).concat(", not an object"))),
+          null);
     }
 
     ArrayList<Finding> findings = new ArrayList<>();

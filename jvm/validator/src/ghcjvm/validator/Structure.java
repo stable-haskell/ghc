@@ -12,6 +12,11 @@ import java.util.Map;
  * own shallow definition ({@link JstgSchema}) with nested nodes removed, and
  * the walk descends into the nested nodes itself, so a failure is reported
  * under the rule of the node that owns it.
+ *
+ * <p>See Note [B3 Validator Perf]: the hot walk builds child paths with
+ * {@code String.concat} (never {@code +}), probes the O(1) identity-set
+ * fast path before the full scan, and builds every refusal {@code Finding}
+ * in a {@code cold*} helper called only on the refusal branch.
  */
 final class Structure {
   private final Map<String, Object> defs;
@@ -26,6 +31,27 @@ final class Structure {
 
   private void add(String rule, String path, String message) {
     findings.add(new Finding(rule, path, message));
+  }
+
+  // See Note [B3 Validator Perf]: refusal builders for the structure walk.
+  private void coldSchemaError(String owner, String path, Schema.Error error) {
+    add(owner, path.concat(Canonical.suffix(error.path())), Schema.describe(error));
+  }
+
+  private void coldWrongIdentity(String wrongRule, String path, String first, String wanted) {
+    add(wrongRule, path, first + " identity where " + wanted + " identity is required");
+  }
+
+  private void coldV51Item(String path) {
+    add("V5.1", path, "a bindings element is a bind item or a string item");
+  }
+
+  private void coldV53Rhs(String path) {
+    add("V5.3", path, "a right-hand side is a closure (kind closure) or a constructor (kind con)");
+  }
+
+  private void coldV61Expr(String path, Value node) {
+    add("V6.1", path, "not an expression: e is " + exprHead(node));
   }
 
   // Note [Validator shallow validity probe]: Schema.errors() builds
@@ -54,7 +80,8 @@ final class Structure {
       if (keyRules != null && error.path().size() == 1) {
         owner = keyRules.getOrDefault(error.path().get(0).toString(), rule);
       }
-      add(owner, path + Canonical.suffix(error.path()), Schema.describe(error));
+      // See Note [B3 Validator Perf]: the diagnostic concat lives out of line.
+      coldSchemaError(owner, path, error);
     }
     return errors.isEmpty();
   }
@@ -88,7 +115,8 @@ final class Structure {
     if (allowed.contains(guess) && Schema.isValid(defs, defs.get(guess), node, depth, path)) {
       return;
     }
-    ArrayList<String> kinds = new ArrayList<>();
+    // See Note [B3 Validator Perf]: pre-sized to the identity-kind count.
+    ArrayList<String> kinds = new ArrayList<>(IDENTITY_KINDS.size());
     for (String kind : IDENTITY_KINDS) {
       if (Schema.isValid(defs, defs.get(kind), node, depth, path)) {
         kinds.add(kind);
@@ -107,7 +135,8 @@ final class Structure {
         }
         wanted.append(kindLabel(allowed.get(k)));
       }
-      add(wrongRule, path, kindLabel(kinds.get(0)) + " identity where " + wanted + " identity is required");
+      // See Note [B3 Validator Perf]: the diagnostic concat lives out of line.
+      coldWrongIdentity(wrongRule, path, kindLabel(kinds.get(0)), wanted.toString());
       return;
     }
     check(closestIdentity(node), node, path, "V3.1");
@@ -157,31 +186,37 @@ final class Structure {
 
   private static final Object ROOT = JstgSchema.root();
 
+  /** The root refusal block: every error owned by its top-level section. */
+  private void documentErrors(List<Schema.Error> errors) {
+    for (Schema.Error error : errors) {
+      Object top = error.path().isEmpty() ? null : error.path().get(0);
+      // See Note [B3 Validator Perf]: the diagnostic concat lives out of line.
+      coldSchemaError(Header.sectionRule(top), "#", error);
+    }
+  }
+
   void document(Value.Obj doc) {
     // See Note [Validator shallow validity probe].
     if (!Schema.isValid(defs, ROOT, doc, depth, "#")) {
       List<Schema.Error> errors = Schema.errors(defs, ROOT, doc, depth, "#");
       errors.sort(Schema::compareErrorPaths);
-      for (Schema.Error error : errors) {
-        Object top = error.path().isEmpty() ? null : error.path().get(0);
-        add(Header.sectionRule(top), "#" + Canonical.suffix(error.path()), Schema.describe(error));
-      }
+      documentErrors(errors);
     }
     List<Value> bindings = Value.items(doc, "bindings");
     for (int k = 0; k < bindings.size(); k++) {
-      item(bindings.get(k), "#/bindings/" + k);
+      item(bindings.get(k), "#/bindings/".concat(Integer.toString(k)));
     }
     List<Value> constructors = Value.items(doc, "constructors");
     for (int k = 0; k < constructors.size(); k++) {
-      constructorEntry(constructors.get(k), "#/constructors/" + k);
+      constructorEntry(constructors.get(k), "#/constructors/".concat(Integer.toString(k)));
     }
     List<Value> tycons = Value.items(doc, "tycons");
     for (int k = 0; k < tycons.size(); k++) {
-      tyconEntry(tycons.get(k), "#/tycons/" + k);
+      tyconEntry(tycons.get(k), "#/tycons/".concat(Integer.toString(k)));
     }
     List<Value> externals = Value.items(doc, "externals");
     for (int k = 0; k < externals.size(); k++) {
-      externalEntry(externals.get(k), "#/externals/" + k);
+      externalEntry(externals.get(k), "#/externals/".concat(Integer.toString(k)));
     }
   }
 
@@ -193,21 +228,23 @@ final class Structure {
       for (int j = 0; j < binds.size(); j++) {
         Value bind = binds.get(j);
         if (bind instanceof Value.Obj) {
+          String bindPath = path.concat("/binds/").concat(Integer.toString(j));
           if (Value.has(bind, "binder")) {
-            topBinder(Value.field(bind, "binder"), path + "/binds/" + j + "/binder");
+            topBinder(Value.field(bind, "binder"), bindPath.concat("/binder"));
           }
           if (Value.has(bind, "rhs")) {
-            rhs(Value.field(bind, "rhs"), path + "/binds/" + j + "/rhs");
+            rhs(Value.field(bind, "rhs"), bindPath.concat("/rhs"));
           }
         }
       }
     } else if ("string".equals(kind)) {
       check("stringItem", item, path, "V5.1");
       if (Value.has(item, "binder")) {
-        topBinder(Value.field(item, "binder"), path + "/binder");
+        topBinder(Value.field(item, "binder"), path.concat("/binder"));
       }
     } else {
-      add("V5.1", path, "a bindings element is a bind item or a string item");
+      // See Note [B3 Validator Perf]: the diagnostic lives out of line.
+      coldV51Item(path);
     }
   }
 
@@ -215,10 +252,10 @@ final class Structure {
     check("topBinder", node, path, "V5.2");
     if (node instanceof Value.Obj) {
       if (Value.has(node, "id")) {
-        identity(Value.field(node, "id"), path + "/id", TOP_BINDING, "V3.2");
+        identity(Value.field(node, "id"), path.concat("/id"), TOP_BINDING, "V3.2");
       }
       if (Value.has(node, "reps")) {
-        reps(Value.field(node, "reps"), path + "/reps");
+        reps(Value.field(node, "reps"), path.concat("/reps"));
       }
     }
   }
@@ -227,10 +264,10 @@ final class Structure {
     check("binder", node, path, "V5.2");
     if (node instanceof Value.Obj) {
       if (Value.has(node, "id")) {
-        identity(Value.field(node, "id"), path + "/id", LOCAL, "V3.4");
+        identity(Value.field(node, "id"), path.concat("/id"), LOCAL, "V3.4");
       }
       if (Value.has(node, "reps")) {
-        reps(Value.field(node, "reps"), path + "/reps");
+        reps(Value.field(node, "reps"), path.concat("/reps"));
       }
     }
   }
@@ -238,7 +275,7 @@ final class Structure {
   private void reps(Value node, String path) {
     check("reps", node, path, "V8.1");
     for (int k = 0; k < Value.arrayOf(node).size(); k++) {
-      check("rep", Value.arrayOf(node).get(k), path + "/" + k, "V8.1");
+      check("rep", Value.arrayOf(node).get(k), path.concat("/").concat(Integer.toString(k)), "V8.1");
     }
   }
 
@@ -250,26 +287,27 @@ final class Structure {
         check("closure", node, path, "V5.3");
         List<Value> args = Value.items(node, "args");
         for (int k = 0; k < args.size(); k++) {
-          binder(args.get(k), path + "/args/" + k);
+          binder(args.get(k), path.concat("/args/").concat(Integer.toString(k)));
         }
         if (Value.has(node, "body")) {
-          expr(Value.field(node, "body"), path + "/body");
+          expr(Value.field(node, "body"), path.concat("/body"));
         }
         List<Value> free = Value.items(node, "free");
         for (int k = 0; k < free.size(); k++) {
-          identity(free.get(k), path + "/free/" + k, BINDING, "V4.2");
+          identity(free.get(k), path.concat("/free/").concat(Integer.toString(k)), BINDING, "V4.2");
         }
         if (Value.has(node, "type_reps")) {
-          reps(Value.field(node, "type_reps"), path + "/type_reps");
+          reps(Value.field(node, "type_reps"), path.concat("/type_reps"));
         }
       } else if ("con".equals(kind)) {
         check("conRhs", node, path, "V5.4");
         if (Value.has(node, "con")) {
-          identity(Value.field(node, "con"), path + "/con", CONSTRUCTOR, "V5.4");
+          identity(Value.field(node, "con"), path.concat("/con"), CONSTRUCTOR, "V5.4");
         }
-        args(Value.field(node, "args"), path + "/args");
+        args(Value.field(node, "args"), path.concat("/args"));
       } else {
-        add("V5.3", path, "a right-hand side is a closure (kind closure) or a constructor (kind con)");
+        // See Note [B3 Validator Perf]: the diagnostic lives out of line.
+        coldV53Rhs(path);
       }
     } finally {
       depth.leave();
@@ -279,12 +317,12 @@ final class Structure {
   private void args(Value node, String path) {
     for (int k = 0; k < Value.arrayOf(node).size(); k++) {
       Value arg = Value.arrayOf(node).get(k);
-      String here = path + "/" + k;
+      String here = path.concat("/").concat(Integer.toString(k));
       if (check("arg", arg, here, "V7.1")) {
         if (Value.has(arg, "var")) {
-          identity(Value.field(arg, "var"), here + "/var", BINDING, "V4.1");
+          identity(Value.field(arg, "var"), here.concat("/var"), BINDING, "V4.1");
         } else {
-          lit(Value.field(arg, "lit"), here + "/lit");
+          lit(Value.field(arg, "lit"), here.concat("/lit"));
         }
       }
     }
@@ -295,7 +333,86 @@ final class Structure {
     if (node instanceof Value.Obj o
         && "rubbish".equals(Value.text(o, "l"))
         && Value.has(node, "reps")) {
-      reps(Value.field(node, "reps"), path + "/reps");
+      reps(Value.field(node, "reps"), path.concat("/reps"));
+    }
+  }
+
+  /** The per-expression arms, kept out of the dispatch for inline size. */
+  private void exprApp(Value node, String path) {
+    if (Value.has(node, "fun")) {
+      identity(Value.field(node, "fun"), path.concat("/fun"), BINDING, "V4.1");
+    }
+    args(Value.field(node, "args"), path.concat("/args"));
+  }
+
+  private void exprLit(Value node, String path) {
+    if (Value.has(node, "lit")) {
+      lit(Value.field(node, "lit"), path.concat("/lit"));
+    }
+  }
+
+  private void exprCon(Value node, String path) {
+    if (Value.has(node, "con")) {
+      identity(Value.field(node, "con"), path.concat("/con"), CONSTRUCTOR, "V6.1");
+    }
+    args(Value.field(node, "args"), path.concat("/args"));
+    List<Value> reps = Value.items(node, "arg_reps");
+    for (int k = 0; k < reps.size(); k++) {
+      reps(reps.get(k), path.concat("/arg_reps/").concat(Integer.toString(k)));
+    }
+  }
+
+  private void exprOp(Value node, String path) {
+    if (Value.has(node, "op")) {
+      check("op", Value.field(node, "op"), path.concat("/op"), "V6.3");
+    }
+    args(Value.field(node, "args"), path.concat("/args"));
+    if (Value.has(node, "result_reps")) {
+      reps(Value.field(node, "result_reps"), path.concat("/result_reps"));
+    }
+    if (Value.has(node, "result_tycon")) {
+      identity(Value.field(node, "result_tycon"), path.concat("/result_tycon"), TYCON, "V6.6");
+    }
+  }
+
+  private void exprCase(Value node, String path) {
+    if (Value.has(node, "scrut")) {
+      expr(Value.field(node, "scrut"), path.concat("/scrut"));
+    }
+    if (Value.has(node, "binder")) {
+      binder(Value.field(node, "binder"), path.concat("/binder"));
+    }
+    if (Value.has(node, "alt_type")) {
+      altType(Value.field(node, "alt_type"), path.concat("/alt_type"));
+    }
+    List<Value> alts = Value.items(node, "alts");
+    for (int k = 0; k < alts.size(); k++) {
+      alt(alts.get(k), path.concat("/alts/").concat(Integer.toString(k)));
+    }
+  }
+
+  private void exprLet(Value node, String path) {
+    List<Value> binds = Value.items(node, "binds");
+    for (int k = 0; k < binds.size(); k++) {
+      Value bind = binds.get(k);
+      if (bind instanceof Value.Obj) {
+        String bindPath = path.concat("/binds/").concat(Integer.toString(k));
+        if (Value.has(bind, "binder")) {
+          binder(Value.field(bind, "binder"), bindPath.concat("/binder"));
+        }
+        if (Value.has(bind, "rhs")) {
+          rhs(Value.field(bind, "rhs"), bindPath.concat("/rhs"));
+        }
+      }
+    }
+    if (Value.has(node, "body")) {
+      expr(Value.field(node, "body"), path.concat("/body"));
+    }
+  }
+
+  private void exprTick(Value node, String path) {
+    if (Value.has(node, "body")) {
+      expr(Value.field(node, "body"), path.concat("/body"));
     }
   }
 
@@ -304,81 +421,19 @@ final class Structure {
     try {
       String e = node instanceof Value.Obj o ? Value.text(o, "e") : null;
       if (e == null || !EXPR_DEFS.containsKey(e)) {
-        add("V6.1", path, "not an expression: e is " + exprHead(node));
+        // See Note [B3 Validator Perf]: the diagnostic lives out of line.
+        coldV61Expr(path, node);
         return;
       }
       check(EXPR_DEFS.get(e), node, path, "V6.1", EXPR_KEY_RULES.get(e));
       switch (e) {
-        case "app" -> {
-          if (Value.has(node, "fun")) {
-            identity(Value.field(node, "fun"), path + "/fun", BINDING, "V4.1");
-          }
-          args(Value.field(node, "args"), path + "/args");
-        }
-        case "lit" -> {
-          if (Value.has(node, "lit")) {
-            lit(Value.field(node, "lit"), path + "/lit");
-          }
-        }
-        case "con" -> {
-          if (Value.has(node, "con")) {
-            identity(Value.field(node, "con"), path + "/con", CONSTRUCTOR, "V6.1");
-          }
-          args(Value.field(node, "args"), path + "/args");
-          List<Value> reps = Value.items(node, "arg_reps");
-          for (int k = 0; k < reps.size(); k++) {
-            reps(reps.get(k), path + "/arg_reps/" + k);
-          }
-        }
-        case "op" -> {
-          if (Value.has(node, "op")) {
-            check("op", Value.field(node, "op"), path + "/op", "V6.3");
-          }
-          args(Value.field(node, "args"), path + "/args");
-          if (Value.has(node, "result_reps")) {
-            reps(Value.field(node, "result_reps"), path + "/result_reps");
-          }
-          if (Value.has(node, "result_tycon")) {
-            identity(Value.field(node, "result_tycon"), path + "/result_tycon", TYCON, "V6.6");
-          }
-        }
-        case "case" -> {
-          if (Value.has(node, "scrut")) {
-            expr(Value.field(node, "scrut"), path + "/scrut");
-          }
-          if (Value.has(node, "binder")) {
-            binder(Value.field(node, "binder"), path + "/binder");
-          }
-          if (Value.has(node, "alt_type")) {
-            altType(Value.field(node, "alt_type"), path + "/alt_type");
-          }
-          List<Value> alts = Value.items(node, "alts");
-          for (int k = 0; k < alts.size(); k++) {
-            alt(alts.get(k), path + "/alts/" + k);
-          }
-        }
-        case "let", "let-no-escape" -> {
-          List<Value> binds = Value.items(node, "binds");
-          for (int k = 0; k < binds.size(); k++) {
-            Value bind = binds.get(k);
-            if (bind instanceof Value.Obj) {
-              if (Value.has(bind, "binder")) {
-                binder(Value.field(bind, "binder"), path + "/binds/" + k + "/binder");
-              }
-              if (Value.has(bind, "rhs")) {
-                rhs(Value.field(bind, "rhs"), path + "/binds/" + k + "/rhs");
-              }
-            }
-          }
-          if (Value.has(node, "body")) {
-            expr(Value.field(node, "body"), path + "/body");
-          }
-        }
-        case "tick" -> {
-          if (Value.has(node, "body")) {
-            expr(Value.field(node, "body"), path + "/body");
-          }
-        }
+        case "app" -> exprApp(node, path);
+        case "lit" -> exprLit(node, path);
+        case "con" -> exprCon(node, path);
+        case "op" -> exprOp(node, path);
+        case "case" -> exprCase(node, path);
+        case "let", "let-no-escape" -> exprLet(node, path);
+        case "tick" -> exprTick(node, path);
         default -> throw new IllegalStateException(e);
       }
     } finally {
@@ -402,10 +457,10 @@ final class Structure {
     check("altType", node, path, "V6.4");
     if (node instanceof Value.Obj o) {
       if ("alg".equals(Value.text(o, "t")) && Value.has(node, "tycon")) {
-        identity(Value.field(node, "tycon"), path + "/tycon", TYCON, "V6.4");
+        identity(Value.field(node, "tycon"), path.concat("/tycon"), TYCON, "V6.4");
       }
       if ("prim".equals(Value.text(o, "t")) && Value.has(node, "rep")) {
-        check("rep", Value.field(node, "rep"), path + "/rep", "V8.1");
+        check("rep", Value.field(node, "rep"), path.concat("/rep"), "V8.1");
       }
     }
   }
@@ -417,19 +472,19 @@ final class Structure {
     }
     List<Value> binders = Value.items(node, "binders");
     for (int k = 0; k < binders.size(); k++) {
-      binder(binders.get(k), path + "/binders/" + k);
+      binder(binders.get(k), path.concat("/binders/").concat(Integer.toString(k)));
     }
     Value con = Value.field(node, "con");
-    if (con != null && check("altCon", con, path + "/con", "V6.4")) {
+    if (con != null && check("altCon", con, path.concat("/con"), "V6.4")) {
       String c = con instanceof Value.Obj o ? Value.text(o, "c") : null;
       if ("data".equals(c)) {
-        identity(Value.field(con, "con"), path + "/con/con", CONSTRUCTOR, "V6.4");
+        identity(Value.field(con, "con"), path.concat("/con/con"), CONSTRUCTOR, "V6.4");
       } else if ("lit".equals(c)) {
-        lit(Value.field(con, "lit"), path + "/con/lit");
+        lit(Value.field(con, "lit"), path.concat("/con/lit"));
       }
     }
     if (Value.has(node, "rhs")) {
-      expr(Value.field(node, "rhs"), path + "/rhs");
+      expr(Value.field(node, "rhs"), path.concat("/rhs"));
     }
   }
 
@@ -437,13 +492,13 @@ final class Structure {
     check("constructorEntry", node, path, "V9.1");
     if (node instanceof Value.Obj) {
       if (Value.has(node, "id")) {
-        identity(Value.field(node, "id"), path + "/id", CONSTRUCTOR, "V9.1");
+        identity(Value.field(node, "id"), path.concat("/id"), CONSTRUCTOR, "V9.1");
       }
       if (Value.has(node, "tycon")) {
-        identity(Value.field(node, "tycon"), path + "/tycon", TYCON, "V9.1");
+        identity(Value.field(node, "tycon"), path.concat("/tycon"), TYCON, "V9.1");
       }
       if (Value.has(node, "field_reps")) {
-        reps(Value.field(node, "field_reps"), path + "/field_reps");
+        reps(Value.field(node, "field_reps"), path.concat("/field_reps"));
       }
     }
   }
@@ -452,13 +507,17 @@ final class Structure {
     check("tyconEntry", node, path, "V9.2");
     if (node instanceof Value.Obj) {
       if (Value.has(node, "id")) {
-        identity(Value.field(node, "id"), path + "/id", TYCON, "V9.2");
+        identity(Value.field(node, "id"), path.concat("/id"), TYCON, "V9.2");
       }
       List<Value> constructors = Value.items(node, "constructors");
       for (int k = 0; k < constructors.size(); k++) {
         Value con = constructors.get(k);
         if (con instanceof Value.Obj && Value.has(con, "id")) {
-          identity(Value.field(con, "id"), path + "/constructors/" + k + "/id", CONSTRUCTOR, "V9.1");
+          identity(
+              Value.field(con, "id"),
+              path.concat("/constructors/").concat(Integer.toString(k)).concat("/id"),
+              CONSTRUCTOR,
+              "V9.1");
         }
       }
     }
@@ -468,10 +527,10 @@ final class Structure {
     check("externalEntry", node, path, "V9.4");
     if (node instanceof Value.Obj) {
       if (Value.has(node, "id")) {
-        identity(Value.field(node, "id"), path + "/id", GLOBAL, "V4.3");
+        identity(Value.field(node, "id"), path.concat("/id"), GLOBAL, "V4.3");
       }
       if (Value.has(node, "reps")) {
-        reps(Value.field(node, "reps"), path + "/reps");
+        reps(Value.field(node, "reps"), path.concat("/reps"));
       }
     }
   }

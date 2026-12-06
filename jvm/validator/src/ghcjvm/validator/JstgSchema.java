@@ -26,7 +26,9 @@ final class JstgSchema {
   private JstgSchema() {}
 
   private static Map<String, Object> m(Object... kv) {
-    LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+    // See Note [B3 Validator Perf]: pre-sized to the pair count, so the
+    // static contract build never resizes (kv.length is twice the entries).
+    LinkedHashMap<String, Object> out = new LinkedHashMap<>(Math.max(16, kv.length));
     for (int k = 0; k < kv.length; k += 2) {
       out.put((String) kv[k], kv[k + 1]);
     }
@@ -38,7 +40,9 @@ final class JstgSchema {
   }
 
   private static Map<String, Object> ref(String name) {
-    return m("$ref", "#/$defs/" + name);
+    // See Note [B3 Validator Perf]: concat, never string-concat bytecode,
+    // even in this static-init builder, so the package audit stays uniform.
+    return m("$ref", "#/$defs/".concat(name));
   }
 
   /** The empty schema: every value is valid (a stripped node reference). */
@@ -80,7 +84,9 @@ final class JstgSchema {
     if (ref.startsWith(prefix) && defs.containsKey(ref.substring(prefix.length()))) {
       return defs.get(ref.substring(prefix.length()));
     }
-    throw new IllegalArgumentException("unsupported schema reference " + ref);
+    // See Note [B3 Validator Perf]: concat keeps even this unreachable
+    // throw free of string-concat bytecode; resolve runs on the hot path.
+    throw new IllegalArgumentException("unsupported schema reference ".concat(ref));
   }
 
   private static final Map<String, Object> DEFINITIONS = buildDefinitions();
@@ -92,7 +98,9 @@ final class JstgSchema {
   }
 
   private static Map<String, Object> buildDefinitions() {
-    LinkedHashMap<String, Object> defs = new LinkedHashMap<>();
+    // See Note [B3 Validator Perf]: pre-sized past the definition count, so
+    // the static contract build never resizes.
+    LinkedHashMap<String, Object> defs = new LinkedHashMap<>(64);
 
     defs.put("name", m("type", "string", "minLength", 1L));
     defs.put("nat", m("type", "integer", "minimum", 0L, "maximum", 2147483647L));

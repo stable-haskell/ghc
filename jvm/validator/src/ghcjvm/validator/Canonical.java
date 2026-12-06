@@ -42,7 +42,8 @@ public final class Canonical {
     public final String reason;
 
     CanonicalError(int offset, String reason) {
-      super("byte " + offset + ": " + reason);
+      // See Note [B3 Validator Perf]: concat, never string-concat bytecode.
+      super("byte ".concat(Integer.toString(offset)).concat(": ").concat(reason));
       this.offset = offset;
       this.reason = reason;
     }
@@ -75,6 +76,47 @@ public final class Canonical {
     return b >= 0x80 && b <= 0xBF;
   }
 
+  // See Note [B3 Validator Perf]: one tiny decoder per multibyte length, so
+  // the hot ASCII loop stays small enough to inline; each reports the same
+  // sequence-start offset the inline code did.
+  private static int decodeTwo(byte[] data, int i, int b0) {
+    if (i + 1 >= data.length || !isContinuation(data[i + 1] & 0xFF)) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    return ((b0 & 0x1F) << 6) | (data[i + 1] & 0x3F);
+  }
+
+  private static int decodeThree(byte[] data, int i, int b0) {
+    if (i + 2 >= data.length) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    int b1 = data[i + 1] & 0xFF;
+    int b2 = data[i + 2] & 0xFF;
+    if (!isContinuation(b1) || !isContinuation(b2)) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    if ((b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 > 0x9F)) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    return ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+  }
+
+  private static int decodeFour(byte[] data, int i, int b0) {
+    if (i + 3 >= data.length) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    int b1 = data[i + 1] & 0xFF;
+    int b2 = data[i + 2] & 0xFF;
+    int b3 = data[i + 3] & 0xFF;
+    if (!isContinuation(b1) || !isContinuation(b2) || !isContinuation(b3)) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    if ((b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 > 0x8F)) {
+      throw new CanonicalError(i, "invalid UTF-8");
+    }
+    return ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+  }
+
   /**
    * Decodes strict UTF-8, recording the starting byte offset of every scalar
    * value. Overlongs, surrogates, values past U+10FFFF, stray continuations,
@@ -99,39 +141,13 @@ public final class Canonical {
         cp = b0;
         len = 1;
       } else if (b0 >= 0xC2 && b0 <= 0xDF) {
-        if (i + 1 >= data.length || !isContinuation(data[i + 1] & 0xFF)) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        cp = ((b0 & 0x1F) << 6) | (data[i + 1] & 0x3F);
+        cp = decodeTwo(data, i, b0);
         len = 2;
       } else if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if (i + 2 >= data.length) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        int b1 = data[i + 1] & 0xFF;
-        int b2 = data[i + 2] & 0xFF;
-        if (!isContinuation(b1) || !isContinuation(b2)) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        if ((b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 > 0x9F)) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+        cp = decodeThree(data, i, b0);
         len = 3;
       } else if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if (i + 3 >= data.length) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        int b1 = data[i + 1] & 0xFF;
-        int b2 = data[i + 2] & 0xFF;
-        int b3 = data[i + 3] & 0xFF;
-        if (!isContinuation(b1) || !isContinuation(b2) || !isContinuation(b3)) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        if ((b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 > 0x8F)) {
-          throw new CanonicalError(i, "invalid UTF-8");
-        }
-        cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+        cp = decodeFour(data, i, b0);
         len = 4;
       } else {
         throw new CanonicalError(i, "invalid UTF-8");
@@ -200,15 +216,50 @@ public final class Canonical {
 
     CanonicalError failExpecting(int index, String expected) {
       if (index >= cp.length) {
-        return fail(index, "unexpected end of input, expected " + expected);
+        return fail(index, "unexpected end of input, expected ".concat(expected));
       }
       if (isWhitespace(cp[index])) {
         return fail(index, "whitespace outside a string");
       }
-      return fail(index, "expected " + expected + ", found " + pyReprChar(cp[index]));
+      return fail(index, "expected ".concat(expected).concat(", found ").concat(pyReprChar(cp[index])));
     }
 
-    /** Reads the string starting at {@code i}; returns the text and end index. */
+    /* Reads the string starting at {@code i}; returns the text and end index. */
+    /**
+     * Appends the escape at {@code j} (the backslash) and returns the index
+     * past it. Throws at {@code j} on any non-canonical escape, exactly as
+     * the inline code did.
+     */
+    int appendEscape(StringBuilder out, int j) {
+      if (j + 1 >= cp.length) {
+        throw fail(j, "non-canonical escape \\");
+      }
+      int e = cp[j + 1];
+      if (e == '"' || e == '\\') {
+        out.appendCodePoint(e);
+        return j + 2;
+      }
+      if (e != 'u') {
+        throw fail(j, "non-canonical escape \\".concat(new String(Character.toChars(e))));
+      }
+      if (j + 5 >= cp.length) {
+        throw fail(j, "malformed \\u escape");
+      }
+      String hex = new String(cp, j + 2, 4);
+      if (!isHex4(hex)) {
+        throw fail(j, "malformed \\u escape");
+      }
+      if (!hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
+        throw fail(j, "uppercase hex digits in \\u".concat(hex));
+      }
+      int v = Integer.parseInt(hex, 16);
+      if (v >= 0x20) {
+        throw fail(j, "escape \\u".concat(hex).concat(" of a character that is written as itself"));
+      }
+      out.appendCodePoint(v);
+      return j + 6;
+    }
+
     Object[] string(int i) {
       StringBuilder out = new StringBuilder();
       int j = i + 1;
@@ -218,34 +269,7 @@ public final class Canonical {
           return new Object[] {out.toString(), j + 1};
         }
         if (c == '\\') {
-          if (j + 1 >= cp.length) {
-            throw fail(j, "non-canonical escape \\");
-          }
-          int e = cp[j + 1];
-          if (e == '"' || e == '\\') {
-            out.appendCodePoint(e);
-            j += 2;
-            continue;
-          }
-          if (e != 'u') {
-            throw fail(j, "non-canonical escape \\" + new String(Character.toChars(e)));
-          }
-          if (j + 5 >= cp.length) {
-            throw fail(j, "malformed \\u escape");
-          }
-          String hex = new String(cp, j + 2, 4);
-          if (!isHex4(hex)) {
-            throw fail(j, "malformed \\u escape");
-          }
-          if (!hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
-            throw fail(j, "uppercase hex digits in \\u" + hex);
-          }
-          int v = Integer.parseInt(hex, 16);
-          if (v >= 0x20) {
-            throw fail(j, "escape \\u" + hex + " of a character that is written as itself");
-          }
-          out.appendCodePoint(v);
-          j += 6;
+          j = appendEscape(out, j);
           continue;
         }
         if (c < 0x20) {
@@ -256,6 +280,32 @@ public final class Canonical {
       }
       // No closing quote on this scan: pinpoint like string_error.
       throw stringError(i);
+    }
+
+    /**
+     * Skips the escape at {@code j} (the backslash), returning the index past
+     * it. Reports at {@code j} on any non-canonical escape, exactly as the
+     * inline code did.
+     */
+    int skipBadEscape(int j) {
+      String e = j + 1 < cp.length ? new String(Character.toChars(cp[j + 1])) : "";
+      if (e.equals("\"") || e.equals("\\")) {
+        return j + 2;
+      }
+      if (!e.equals("u")) {
+        throw fail(j, "non-canonical escape \\".concat(e));
+      }
+      String hex = j + 6 <= cp.length ? new String(cp, j + 2, 4) : "";
+      if (hex.length() != 4 || !isHex4(hex)) {
+        throw fail(j, "malformed \\u escape");
+      }
+      if (!hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
+        throw fail(j, "uppercase hex digits in \\u".concat(hex));
+      }
+      if (Integer.parseInt(hex, 16) >= 0x20) {
+        throw fail(j, "escape \\u".concat(hex).concat(" of a character that is written as itself"));
+      }
+      return j + 6;
     }
 
     /** Locates the first non-canonical character of the string at {@code i}. */
@@ -270,25 +320,7 @@ public final class Canonical {
           return fail(j, String.format("raw control character U+%04X in a string", c));
         }
         if (c == '\\') {
-          String e = j + 1 < cp.length ? new String(Character.toChars(cp[j + 1])) : "";
-          if (e.equals("\"") || e.equals("\\")) {
-            j += 2;
-            continue;
-          }
-          if (!e.equals("u")) {
-            return fail(j, "non-canonical escape \\" + e);
-          }
-          String hex = j + 6 <= cp.length ? new String(cp, j + 2, 4) : "";
-          if (hex.length() != 4 || !isHex4(hex)) {
-            return fail(j, "malformed \\u escape");
-          }
-          if (!hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
-            return fail(j, "uppercase hex digits in \\u" + hex);
-          }
-          if (Integer.parseInt(hex, 16) >= 0x20) {
-            return fail(j, "escape \\u" + hex + " of a character that is written as itself");
-          }
-          j += 6;
+          j = skipBadEscape(j);
           continue;
         }
         j++;
@@ -348,6 +380,70 @@ public final class Canonical {
     }
   }
 
+  // See Note [B3 Validator Perf]: one reusable cursor per document drives
+  // the attach loop below, so the object/array attach arms can live out of
+  // line (inline size) without allocating per value.
+  private static final class Attach {
+    Value value;
+    int i;
+    boolean attached;
+  }
+
+  /** Opens a non-empty object at {@code i} (the char after {@code '{'}); returns the index after {@code ':'}. */
+  private static int openObject(Reader r, Deque<Frame> stack, int i) {
+    Object[] kv = r.key(i + 1);
+    ObjFrame frame = new ObjFrame();
+    frame.prevKey = (String) kv[0];
+    stack.push(frame);
+    return r.colon((Integer) kv[1]);
+  }
+
+  /** Attaches one completed value to the enclosing object; returns {@code true} to keep attaching. */
+  private static boolean attachObject(Reader r, int[] cp, int n, Deque<Frame> stack, Attach st) {
+    ObjFrame of = (ObjFrame) stack.peek();
+    of.fields.put(of.prevKey, st.value);
+    if (st.i < n && cp[st.i] == ',') {
+      Object[] kv = r.key(st.i + 1);
+      String key = (String) kv[0];
+      if (key.equals(of.prevKey)) {
+        throw r.fail(st.i + 1, "duplicate key ".concat(pyRepr(key)));
+      }
+      if (compareKeys(key, of.prevKey) < 0) {
+        throw r.fail(
+            st.i + 1, "key ".concat(pyRepr(key)).concat(" not sorted after ").concat(pyRepr(of.prevKey)));
+      }
+      of.prevKey = key;
+      st.i = r.colon((Integer) kv[1]);
+      st.attached = true;
+      return false;
+    }
+    if (st.i < n && cp[st.i] == '}') {
+      st.value = of.finish();
+      stack.pop();
+      st.i++;
+      return true;
+    }
+    throw r.failExpecting(st.i, "',' or '}'");
+  }
+
+  /** Attaches one completed value to the enclosing array; returns {@code true} to keep attaching. */
+  private static boolean attachArray(Reader r, int[] cp, int n, Deque<Frame> stack, Attach st) {
+    ArrFrame af = (ArrFrame) stack.peek();
+    af.items.add(st.value);
+    if (st.i < n && cp[st.i] == ',') {
+      st.i++;
+      st.attached = true;
+      return false;
+    }
+    if (st.i < n && cp[st.i] == ']') {
+      st.value = af.finish();
+      stack.pop();
+      st.i++;
+      return true;
+    }
+    throw r.failExpecting(st.i, "',' or ']'");
+  }
+
   /**
    * Parses one canonical document. Mirrors {@code _Reader.value}: iterative
    * over an explicit stack, so nesting is heap-bound.
@@ -357,6 +453,8 @@ public final class Canonical {
     int n = cp.length;
     int i = 0;
     Deque<Frame> stack = new ArrayDeque<>();
+    // See Note [B3 Validator Perf]: one cursor per document (not per value).
+    Attach at = new Attach();
     while (true) {
       if (i >= n) {
         throw r.fail(i, "unexpected end of input, expected a value");
@@ -368,11 +466,7 @@ public final class Canonical {
           value = new Value.Obj(Value.newFields());
           i += 2;
         } else {
-          Object[] kv = r.key(i + 1);
-          ObjFrame frame = new ObjFrame();
-          frame.prevKey = (String) kv[0];
-          stack.push(frame);
-          i = r.colon((Integer) kv[1]);
+          i = openObject(r, stack, i);
           continue;
         }
       } else if (c == '[') {
@@ -405,53 +499,27 @@ public final class Canonical {
       } else if (isWhitespace(c)) {
         throw r.fail(i, "whitespace outside a string");
       } else {
-        throw r.fail(i, "expected a value, found " + pyReprChar(c));
+        throw r.fail(i, "expected a value, found ".concat(pyReprChar(c)));
       }
 
       // A value is complete: attach it to the enclosing containers.
-      boolean attached = false;
+      at.value = value;
+      at.i = i;
+      at.attached = false;
       while (!stack.isEmpty()) {
-        Frame frame = stack.peek();
-        if (frame instanceof ObjFrame of) {
-          of.fields.put(of.prevKey, value);
-          if (i < n && cp[i] == ',') {
-            Object[] kv = r.key(i + 1);
-            String key = (String) kv[0];
-            if (key.equals(of.prevKey)) {
-              throw r.fail(i + 1, "duplicate key " + pyRepr(key));
-            }
-            if (compareKeys(key, of.prevKey) < 0) {
-              throw r.fail(i + 1, "key " + pyRepr(key) + " not sorted after " + pyRepr(of.prevKey));
-            }
-            of.prevKey = key;
-            i = r.colon((Integer) kv[1]);
-            attached = true;
-            break;
-          }
-          if (i < n && cp[i] == '}') {
-            value = of.finish();
-            stack.pop();
-            i++;
-            continue;
-          }
-          throw r.failExpecting(i, "',' or '}'");
+        boolean keep;
+        if (stack.peek() instanceof ObjFrame) {
+          keep = attachObject(r, cp, n, stack, at);
         } else {
-          ArrFrame af = (ArrFrame) frame;
-          af.items.add(value);
-          if (i < n && cp[i] == ',') {
-            i++;
-            attached = true;
-            break;
-          }
-          if (i < n && cp[i] == ']') {
-            value = af.finish();
-            stack.pop();
-            i++;
-            continue;
-          }
-          throw r.failExpecting(i, "',' or ']'");
+          keep = attachArray(r, cp, n, stack, at);
+        }
+        if (!keep) {
+          break;
         }
       }
+      value = at.value;
+      i = at.i;
+      boolean attached = at.attached;
       if (stack.isEmpty() && !attached) {
         if (i < n) {
           boolean onlyNewline = i + 1 == n && cp[i] == '\n';
@@ -541,6 +609,40 @@ public final class Canonical {
     return render(value, 32);
   }
 
+  // See Note [B3 Validator Perf]: the throw lives out of line.
+  private static IllegalArgumentException coldNoForm(Object item) {
+    return new IllegalArgumentException("no canonical form for ".concat(String.valueOf(item)));
+  }
+
+  /** Pushes one array's items (plus separators) onto the render worklist. */
+  private static void pushItems(Deque<Object> work, List<Value> items) {
+    work.push("]");
+    for (int k = items.size() - 1; k >= 0; k--) {
+      if (k < items.size() - 1) {
+        work.push(",");
+      }
+      work.push(items.get(k));
+    }
+  }
+
+  /** Pushes one object's sorted fields (plus separators) onto the render worklist. */
+  private static void pushFields(Deque<Object> work, Value.Obj o) {
+    ArrayList<String> keys = new ArrayList<>(o.fields().keySet());
+    keys.sort(Canonical::compareKeys);
+    work.push("}");
+    for (int k = keys.size() - 1; k >= 0; k--) {
+      if (k < keys.size() - 1) {
+        work.push(",");
+      }
+      String key = keys.get(k);
+      work.push(o.fields().get(key));
+      StringBuilder kt = new StringBuilder(key.length() + 3);
+      renderString(key, kt);
+      kt.append(':');
+      work.push(kt.toString());
+    }
+  }
+
   /** Renders with a pre-sized buffer; the hint is allocation-only, never semantic. */
   private static byte[] render(Value value, int capacityHint) {
     StringBuilder out = new StringBuilder(Math.max(32, capacityHint));
@@ -560,32 +662,12 @@ public final class Canonical {
         out.append(key);
       } else if (item instanceof Value.Arr a) {
         out.append('[');
-        List<Value> items = a.items();
-        work.push("]");
-        for (int k = items.size() - 1; k >= 0; k--) {
-          if (k < items.size() - 1) {
-            work.push(",");
-          }
-          work.push(items.get(k));
-        }
+        pushItems(work, a.items());
       } else if (item instanceof Value.Obj o) {
         out.append('{');
-        ArrayList<String> keys = new ArrayList<>(o.fields().keySet());
-        keys.sort(Canonical::compareKeys);
-        work.push("}");
-        for (int k = keys.size() - 1; k >= 0; k--) {
-          if (k < keys.size() - 1) {
-            work.push(",");
-          }
-          String key = keys.get(k);
-          work.push(o.fields().get(key));
-          StringBuilder kt = new StringBuilder(key.length() + 3);
-          renderString(key, kt);
-          kt.append(':');
-          work.push(kt.toString());
-        }
+        pushFields(work, o);
       } else {
-        throw new IllegalArgumentException("no canonical form for " + item);
+        throw coldNoForm(item);
       }
     }
     return out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -800,7 +882,7 @@ public final class Canonical {
       }
       return out.append('}').toString();
     }
-    throw new IllegalArgumentException("no repr for schema value " + dom);
+    throw new IllegalArgumentException("no repr for schema value ".concat(String.valueOf(dom)));
   }
 
   /**
@@ -838,6 +920,6 @@ public final class Canonical {
       }
       return out.append('}').toString();
     }
-    throw new IllegalArgumentException("no repr for " + v);
+    throw new IllegalArgumentException("no repr for ".concat(String.valueOf(v)));
   }
 }

@@ -35,7 +35,7 @@ final class Depth {
     final String path;
 
     Exceeded(String path) {
-      super("nesting exceeds the validator depth limit (" + MAX_DEPTH + ")");
+      super("nesting exceeds the validator depth limit (".concat(Integer.toString(MAX_DEPTH)).concat(")"));
       this.path = path;
     }
   }

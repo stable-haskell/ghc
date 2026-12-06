@@ -16,13 +16,15 @@ final class Evidence {
   private Evidence() {}
 
   static String mint(String documentSha256) {
+    // See Note [B3 Validator Perf]: concat, never string-concat bytecode, on
+    // this per-accepted-document path.
     return String.join(
         " ",
-        Validator.ENGINE_ID + "/" + Validator.ENGINE_VERSION,
+        Validator.ENGINE_ID.concat("/").concat(Validator.ENGINE_VERSION),
         "accept",
-        "schema=" + Validator.SCHEMA_ID + "@" + Validator.SCHEMA_SHA256,
-        "contract=" + String.join(",", Validator.CONTRACT_VERSIONS),
+        "schema=".concat(Validator.SCHEMA_ID).concat("@").concat(Validator.SCHEMA_SHA256),
+        "contract=".concat(String.join(",", Validator.CONTRACT_VERSIONS)),
         "deps=jdk-only",
-        "doc=sha256:" + documentSha256);
+        "doc=sha256:".concat(documentSha256));
   }
 }
