@@ -209,17 +209,31 @@ isUnsatisfied f bf
 --   eval f x == False  <==>  isFalse (simplify (Just . f) x)
 
 -- If the boolean formula holds, does that mean that the given atom is always true?
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint reduced for MicroHs.
+impliesAtom :: Eq (IdGhcP p) => BooleanFormula (GhcPass p) -> LIdP (GhcPass p) -> Bool
+#else
 impliesAtom :: Eq (IdP (GhcPass p)) => BooleanFormula (GhcPass p) -> LIdP (GhcPass p) -> Bool
+#endif
 Var x  `impliesAtom` y = (unLoc x) == (unLoc y)
 And xs `impliesAtom` y = any (\x -> unLoc x `impliesAtom` y) xs
            -- we have all of xs, so one of them implying y is enough
 Or  xs `impliesAtom` y = all (\x -> unLoc x `impliesAtom` y) xs
 Parens x `impliesAtom` y = unLoc x `impliesAtom` y
 
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint reduced for MicroHs.
+implies :: (Uniquable (IdGhcP p)) => BooleanFormula (GhcPass p) -> BooleanFormula (GhcPass p) -> Bool
+#else
 implies :: (Uniquable (IdP (GhcPass p))) => BooleanFormula (GhcPass p) -> BooleanFormula (GhcPass p) -> Bool
+#endif
 implies e1 e2 = go (Clause emptyUniqSet [e1]) (Clause emptyUniqSet [e2])
   where
+#if defined(__MHS__)
+    go :: Uniquable (IdGhcP p) => Clause (GhcPass p) -> Clause (GhcPass p) -> Bool
+#else
     go :: Uniquable (IdP (GhcPass p)) => Clause (GhcPass p) -> Clause (GhcPass p) -> Bool
+#endif
     go l@Clause{ clauseExprs = hyp:hyps } r =
         case hyp of
             Var x | memberClauseAtoms (unLoc x) r -> True
