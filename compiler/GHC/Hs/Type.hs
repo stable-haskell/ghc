@@ -1418,11 +1418,16 @@ pprHsOuterFamEqnTyVarBndrs (HsOuterExplicit{hso_bndrs = qtvs}) =
 
 -- | Prints the outermost @forall@ in a type signature if one is written.
 -- If there is no outermost @forall@, nothing is printed.
-pprHsOuterSigTyVarBndrs :: OutputableBndrId p
+pprHsOuterSigTyVarBndrs :: forall p. OutputableBndrId p
                         => HsOuterSigTyVarBndrs (GhcPass p) -> SDoc
 pprHsOuterSigTyVarBndrs (HsOuterImplicit{}) = empty
+-- The binders are NoGhcTc. MicroHs does not keep IsPass (NoGhcTcPass p)
+-- from OutputableBndrId p, so print each concrete pass.
 pprHsOuterSigTyVarBndrs (HsOuterExplicit{hso_bndrs = bndrs}) =
-  pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
+  case ghcPass @p of
+    GhcPs -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
+    GhcRn -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
+    GhcTc -> pprHsForAllTelescope (mkHsForAllInvisTele noAnn bndrs)
 
 -- | Prints a forall; When passed an empty list, prints @forall .@/@forall ->@
 -- only when @-dppr-debug@ is enabled.
