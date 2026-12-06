@@ -111,9 +111,27 @@ localSite m ret params = CallSite progRef m False [] ret params
 -- oracle printer), timed assembly, native oracle source, corpus stdout.
 mkKernel :: String -> String -> String -> String -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkKernel bench variant app stdout methods extras kernelCode =
-  let prog = progType (methods ++ [printOracleMethod])
+  let prog = progType (snocB3 methods printOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
+
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly once
+-- instead of once per preceding @(++)@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+
+-- | Single-pass name tag: one left-to-right fill with no intermediate
+-- @(++)@ result, value-identical to @pre ++ suf@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+tagB3 :: String -> String -> String
+tagB3 pre suf = showString pre suf
 
 -- ---------------------------------------------------------------------------
 -- word-bitops: loop-free bit operations over the LCG word stream.
@@ -268,12 +286,12 @@ wordHelpers
 wordHelpers prefix =
   (nextSite, mixSite, [nextM, popM, clzM, ctzM, swapM, mixM])
   where
-    nextN = prefix ++ "Next"
-    popN = prefix ++ "Pop"
-    clzN = prefix ++ "Clz"
-    ctzN = prefix ++ "Ctz"
-    swapN = prefix ++ "Swap"
-    mixN = prefix ++ "Mix"
+    nextN = tagB3 prefix "Next"
+    popN = tagB3 prefix "Pop"
+    clzN = tagB3 prefix "Clz"
+    ctzN = tagB3 prefix "Ctz"
+    swapN = tagB3 prefix "Swap"
+    mixN = tagB3 prefix "Mix"
     nextSite = localSite nextN TInt64 [TInt64]
     popSite = localSite popN TInt32 [TInt64]
     clzSite = localSite clzN TInt32 [TInt64]
@@ -356,14 +374,14 @@ wordNative = unlines
 wordDirectKernel :: RealKernel
 wordDirectKernel =
   mkKernel "word-bitops" "direct" "live-word-bitops-direct" "6450170324462725651\n"
-    (helpers ++ [wordRunMethod nextSite mixSite]) [] wordNative
+    (snocB3 helpers (wordRunMethod nextSite mixSite)) [] wordNative
   where
     (nextSite, mixSite, helpers) = wordHelpers "D"
 
 wordWrapperKernel :: RealKernel
 wordWrapperKernel =
   mkKernel "word-bitops" "wrapper" "live-word-bitops-wrapper" "6450170324462725651\n"
-    (helpers ++ [wordRunMethod nextSite mixSite]) [] wordNative
+    (snocB3 helpers (wordRunMethod nextSite mixSite)) [] wordNative
   where
     (nextSite, mixSite, helpers) = wordHelpers "W"
 
@@ -1310,23 +1328,25 @@ bbRunMethod plantFirst plantLast =
     , CilLocal TInt64 False, CilLocal TInt64 False
     , CilLocal TInt32 False, CilLocal TInt32 False
     ]
-    ( [ ILdcI8 0, IStLoc 2
-      , ILdcI4 0, IStLoc 5
-      , ILabel (Label "bbr-loop")
-      , ILdLoc 5, ILdcI4 16, IClt, IBrFalse (Label "bbr-done")
-      , ILdcI4 262144, INewArr TUInt8, IStLoc 0
-      , ILdcI4 262144, INewArr TUInt8, IStLoc 1
-      , ILdLoc 0, ILdcI4 1, ILdLoc 5, IAdd, ICall bbFillSite
-      , ILdLoc 1, ILdcI4 1, ILdLoc 5, IAdd, ICall bbFillSite
-      ]
-      ++ plant
-      ++ [ ILdLoc 0, ILdLoc 1, ILdcI4 262144, ICall bbCmpSite, IStLoc 4 ]
-      ++ sumCall
-      ++ [ ILdLoc 2, ILdLoc 4, IConv ConvI8, ILdLoc 3, IAdd, IAdd, IStLoc 2
-      , ILdLoc 5, ILdcI4 1, IAdd, IStLoc 5
-      , IBr (Label "bbr-loop")
-      , ILabel (Label "bbr-done")
-      , ILdLoc 2, IRet
+    (appendB3
+      [ [ ILdcI8 0, IStLoc 2
+        , ILdcI4 0, IStLoc 5
+        , ILabel (Label "bbr-loop")
+        , ILdLoc 5, ILdcI4 16, IClt, IBrFalse (Label "bbr-done")
+        , ILdcI4 262144, INewArr TUInt8, IStLoc 0
+        , ILdcI4 262144, INewArr TUInt8, IStLoc 1
+        , ILdLoc 0, ILdcI4 1, ILdLoc 5, IAdd, ICall bbFillSite
+        , ILdLoc 1, ILdcI4 1, ILdLoc 5, IAdd, ICall bbFillSite
+        ]
+      , plant
+      , [ ILdLoc 0, ILdLoc 1, ILdcI4 262144, ICall bbCmpSite, IStLoc 4 ]
+      , sumCall
+      , [ ILdLoc 2, ILdLoc 4, IConv ConvI8, ILdLoc 3, IAdd, IAdd, IStLoc 2
+        , ILdLoc 5, ILdcI4 1, IAdd, IStLoc 5
+        , IBr (Label "bbr-loop")
+        , ILabel (Label "bbr-done")
+        , ILdLoc 2, IRet
+        ]
       ]
     )
   where
@@ -1446,19 +1466,19 @@ bbEqKernel, bbFirstKernel, bbLastKernel, bbCopyKernel :: RealKernel
 bbEqKernel =
   mkKernel "bytearray-compare-copy" "eq" "live-bytearray-compare-copy-eq"
     "524180800\n"
-    (bbHelpers ++ [bbRunMethod False False]) [] (bbNative False False False)
+    (snocB3 bbHelpers (bbRunMethod False False)) [] (bbNative False False False)
 bbFirstKernel =
   mkKernel "bytearray-compare-copy" "first-diff"
     "live-bytearray-compare-copy-first-diff" "524180800\n"
-    (bbHelpers ++ [bbRunMethod True False]) [] (bbNative True False False)
+    (snocB3 bbHelpers (bbRunMethod True False)) [] (bbNative True False False)
 bbLastKernel =
   mkKernel "bytearray-compare-copy" "last-diff"
     "live-bytearray-compare-copy-last-diff" "524179248\n"
-    (bbHelpers ++ [bbRunMethod False True]) [] (bbNative False True False)
+    (snocB3 bbHelpers (bbRunMethod False True)) [] (bbNative False True False)
 bbCopyKernel =
   mkKernel "bytearray-compare-copy" "copy" "live-bytearray-compare-copy-copy"
     "524180800\n"
-    (bbHelpers ++ [bbCopyRunMethod]) [] (bbNative False False True)
+    (snocB3 bbHelpers bbCopyRunMethod) [] (bbNative False False True)
 
 -- ---------------------------------------------------------------------------
 -- addr-scan-copy/default: pattern fill, bulk copy, checksum read-back.
@@ -1545,7 +1565,7 @@ asKernel :: RealKernel
 asKernel =
   mkKernel "addr-scan-copy" "default" "live-addr-scan-copy-default"
     "524286095\n"
-    (bbHelpers ++ [asFillMethod, asRunMethod]) [] asNative
+    (appendB3 [bbHelpers, [asFillMethod, asRunMethod]]) [] asNative
 
 -- ---------------------------------------------------------------------------
 -- bignum-arith-show/arith: 32 rounds modulo 2^4096 - 159 over u32 limbs.

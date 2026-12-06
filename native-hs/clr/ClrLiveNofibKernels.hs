@@ -39,6 +39,8 @@
 -- Pure Haskell, @base@ only, no 'IO'.
 module ClrLiveNofibKernels
   ( nofibKernels
+  , nofibKernelIndexB3
+  , lookupNofibB3
   ) where
 
 import CilAst
@@ -63,6 +65,7 @@ import ClrLiveKernelCommon
   , staticMethod
   , writeI64Site
   )
+import qualified Data.Map.Strict as Map
 
 -- | The @Bench.Program@ type: public sealed abstract over
 -- 'sysObject', carrying @Run@, @PrintOracle@ and kernel helpers.
@@ -1384,3 +1387,17 @@ nofibKernels =
   , ackKernel
   , paraffinsKernel
   ]
+
+-- | Strict single-pass kernel index: one left-to-right 'foldl'' over
+-- 'nofibKernels', so name resolution is @O(log N)@ per probe instead of
+-- a repeated linear scan. Built once; the campaign-time hot path
+-- looks up by exact benchmark name.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+nofibKernelIndexB3 :: Map.Map String RealKernel
+nofibKernelIndexB3 =
+  foldl' (\m k -> Map.insert (rkBenchmark k) k m) Map.empty nofibKernels
+
+-- | Single-probe kernel lookup through 'nofibKernelIndexB3'.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+lookupNofibB3 :: String -> Maybe RealKernel
+lookupNofibB3 = flip Map.lookup nofibKernelIndexB3

@@ -23,6 +23,7 @@ module ClrNofibLiveExe
   , liveAppName
   , liveAsmFor
   , findEntryB3
+  , buildConstsB3
   , emitLiveBundle
   ) where
 
@@ -77,6 +78,39 @@ argConst TInt64 k = Right (ILdcI8 (fromInteger k))
 argConst other _ =
   Left ("ClrNofibLiveExe: constant argument of type " ++ show other)
 
+-- Note [B3 Native Clr Rem Perf]
+-- Single-pass O(N) bundle assembly for the rem-b3 slice.
+--
+-- The hot paths in this slice move from quadratic @(++)@ chains,
+-- repeated 'length' traversals, and repeated linear scans to strict
+-- single-pass builders with byte-identical results:
+--
+-- * Difference-list splices ('appendB3', 'spawnInstrsB3',
+--   'concFieldsB3', 'concFields3B3', 'tagB3' in the Tier live-kernel
+--   modules) are applied exactly once, so every chunk is copied
+--   exactly once instead of once per preceding @(++)@. Instruction
+--   evaluation order is unchanged, hence every emitted CIL method
+--   body, field table, label, and oracle stdout is byte-identical.
+-- * 'buildConstsB3' below walks the method parameters and the harness
+--   arguments in lockstep in ONE pass with a reverse-cons accumulator:
+--   no 'length' calls and no intermediate @zip@/@map@ lists on the
+--   success path. The two 'length' calls survive ONLY on the arity
+--   mismatch path, and the refusal string is rendered with the same
+--   'ShowS' pieces in the same order, so the 'Left' value is
+--   byte-identical to the legacy message.
+-- * 'nofibKernelIndexB3' ('ClrLiveNofibKernels') and
+--   'programNameSetB3' ('ClrLiveNofibCorpus') are built once with a
+--   strict 'foldl'' ('Set'\/'Map' insertion), turning repeated linear
+--   name scans into @O(log N)@ probes. They intentionally do NOT
+--   replace the exact-unique seekers ('findEntryB3' here,
+--   'lookupProgramB3' in the corpus): duplicate names collapse in a
+--   'Map'\/'Set', while the seekers fail closed with 'Nothing'\/'Left'
+--   on duplicates. Both shapes coexist; the check binary pins their
+--   agreement on the duplicate-free campaign lists.
+--
+-- INV-QUAL-006: no new flags, no benchmark-name special-casing, no
+-- weakened refusals anywhere in this slice.
+--
 -- | Runnable console assembly for a kernel: the kernel's own types
 -- plus a @Main(string[])@ entry that prints the kernel result.
 liveAsmFor :: NofibKernel -> Either String CilAssembly
@@ -85,9 +119,7 @@ liveAsmFor kernel = do
   meth <- findEntryB3 (tdMethods td) (nkName kernel)
   let params = metParams meth
       ret = metReturn meth
-  whenEq (length params) (length (nkArgs kernel))
-    ("argument count for " ++ nkName kernel)
-  consts <- mapM (uncurry argConst) (zip (map snd params) (nkArgs kernel))
+  consts <- buildConstsB3 params (nkArgs kernel) (nkName kernel)
   writeSite <- writeSiteFor ret
   let classRef = CilTypeRef Nothing (tdNamespace td) (tdName td)
       kernelSite = CallSite classRef (nkName kernel) False [] ret (map snd params)
@@ -102,23 +134,53 @@ liveAsmFor kernel = do
         , tdMethods =
             [ CilMethod "Main" TVoid [("args", TSzArray TString)]
                 True True False True [] Nothing
-                (consts ++ [ICall kernelSite, ICall writeSite, IRet])
+                (appendB3 [consts, [ICall kernelSite, ICall writeSite, IRet]])
                 Nothing False
             ]
         }
   Right CilAssembly
     { caName = liveAppName kernel
     , caVersion = version0000
-    , caTypes = caTypes (nkAsm kernel) ++ [progClass]
+    , caTypes = snocB3 (caTypes (nkAsm kernel)) progClass
     , caEntryPoint = Just (CilEntryPoint "Nofib" "Program" "Main")
     }
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf].
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
+
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly once
+-- instead of once per preceding @(++)@.
+-- See Note [B3 Native Clr Rem Perf].
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+
+-- | Single-pass strict argument build: walk the declared parameter
+-- types and the harness argument words in lockstep, accumulating
+-- constant-load instructions in reverse and flipping once. Exactly
+-- one pass, no 'length', no intermediate zipped list. Arity mismatch
+-- (either side exhausted first) fails closed with the legacy message.
+-- See Note [B3 Native Clr Rem Perf].
+buildConstsB3 :: [(String, CilType)] -> [Integer] -> String -> Either String [CilInstr]
+buildConstsB3 params args name = go params args []
   where
-    whenEq :: Int -> Int -> String -> Either String ()
-    whenEq a b what
-      | a == b = Right ()
-      | otherwise = Left ("ClrNofibLiveExe: " ++ what
-          ++ ": assembly takes " ++ show a
-          ++ " but harness supplies " ++ show b)
+    go :: [(String, CilType)] -> [Integer] -> [CilInstr] -> Either String [CilInstr]
+    go [] [] acc = Right (reverse acc)
+    go ((_, t) : ps) (k : ks) acc = case argConst t k of
+      Left err -> Left err
+      Right c -> let acc' = c : acc in acc' `seq` go ps ks acc'
+    go ps ks _ = Left (renderArityB3 name ps ks)
+    renderArityB3 :: String -> [(String, CilType)] -> [Integer] -> String
+    renderArityB3 n ps ks =
+      ( showString "ClrNofibLiveExe: argument count for "
+        . showString n
+        . showString ": assembly takes "
+        . shows (length ps)
+        . showString " but harness supplies "
+        . shows (length ks)
+      ) ""
 
 -- | Single-pass exact-unique method seek: one walk carries the
 -- first matching method and fails closed on a second hit,

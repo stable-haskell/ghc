@@ -71,9 +71,21 @@ localSite m ret params = CallSite progRef m False [] ret params
 -- oracle printer), timed assembly, native oracle source, corpus stdout.
 mkKernel :: String -> String -> String -> String -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkKernel bench variant app stdout methods extras kernelCode =
-  let prog = progType (methods ++ [printOracleMethod])
+  let prog = progType (snocB3 methods printOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
+
+-- | Single-pass splice of instruction chunks: the difference-list
+-- composition is applied once, so every chunk is copied exactly once
+-- instead of once per preceding @(++)@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- ---------------------------------------------------------------------------
 -- collatz/default: Int64 transition counting over 10000 starts.
@@ -257,17 +269,31 @@ solveSite = localSite "Solve" TInt32 [TInt32, TSzArray TInt32, TSzArray TInt32]
 orderSite :: CallSite
 orderSite = localSite "ColOrder" (TSzArray TInt32) []
 
+-- | The cyclic column order @[1 .. 9] ++ [0]@, built in one pass
+-- with no @(++)@: @go j@ emits @j@ then continues, parking @0@ at
+-- the end. Value-identical to the legacy @([1 .. 9] ++ [0])@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+colOrderValsB3 :: [Int]
+colOrderValsB3 = go 1
+  where
+    go :: Int -> [Int]
+    go j
+      | j >= 10 = [0]
+      | otherwise = j : go (j + 1)
+
 -- | @ColOrder()@: the cyclic order @[(1 + j) mod 10 | j <- 0 .. 9]@.
 orderMethod :: CilMethod
 orderMethod =
   staticMethod "ColOrder" (TSzArray TInt32) []
     [CilLocal (TSzArray TInt32) False]
-    ( [ILdcI4 10, INewArr TInt32, IStLoc 0]
-      ++ concat
+    (appendB3
+      [ [ILdcI4 10, INewArr TInt32, IStLoc 0]
+      , concat
         [ [ILdLoc 0, ILdcI4 (i32 j), ILdcI4 (i32 v), IStElem ElemI4]
-        | (j, v) <- zip [0 .. 9] ([1 .. 9] ++ [0])
+        | (j, v) <- zip [0 .. 9] colOrderValsB3
         ]
-      ++ [ILdLoc 0, IRet]
+      , [ILdLoc 0, IRet]
+      ]
     )
 
 -- | @Safe(c, board, row)@: 1 iff @c@ differs from every earlier column and

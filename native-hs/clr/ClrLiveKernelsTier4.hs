@@ -97,9 +97,23 @@ localSite m ret params = CallSite progRef m False [] ret params
 -- oracle printer), timed assembly, native oracle source, corpus stdout.
 mkKernel :: String -> String -> String -> String -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkKernel bench variant app stdout methods extras kernelCode =
-  let prog = progType (methods ++ [printOracleMethod])
+  let prog = progType (snocB3 methods printOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
+
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly once
+-- instead of once per preceding @(++)@. The @JPO@\/@JPA@ bodies below
+-- are the motivating case: six left-nested chunks re-copied the head
+-- on every @(++)@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- | The frozen @Hello.jstg.json@ document (benchmark
 -- @stage2.backend@ input), embedded verbatim.
@@ -234,7 +248,7 @@ progTypeF fs ms = CilTypeDef "Bench" "Program" True True True rtObject fs ms
 -- | Assemble one Tier-4 kernel carrying static fields.
 mkKernelF :: String -> String -> String -> String -> [CilField] -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkKernelF bench variant app stdout fields methods extras kernelCode =
-  let prog = progTypeF fields (methods ++ [printOracleMethod])
+  let prog = progTypeF fields (snocB3 methods printOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
 
@@ -557,7 +571,8 @@ jPOMethod =
     [ CilLocal TInt32 False, CilLocal TInt32 False
     , CilLocal TInt32 False, CilLocal TInt64 False
     ]
-    ([ ILdSFld (progField "JN" TInt32), ILdcI4 1, IAdd
+    (appendB3
+      [ [ ILdSFld (progField "JN" TInt32), ILdcI4 1, IAdd
     , IStSFld (progField "JN" TInt32)
     , ILdArg 1, ILdcI4 1, IAdd, IStLoc 0
     , ILdArg 3, IStLoc 1
@@ -573,8 +588,9 @@ jPOMethod =
     , IBr (Label "jpo-ret")
     , ILabel (Label "jpo-key")
     , ILdArg 0, ILdLoc 0, ILdArg 2, ILdLoc 1, ILdcI4 0, ICall jPSSite, IStLoc 3
-    ] ++ jUnpack 3 0 1 ++
-    [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
+      ]
+      , jUnpack 3 0 1
+      , [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
     , ILdArg 0, ILdLoc 0, ILdElem ElemU1, ILdcI4 58, ICeq, IBrTrue (Label "jpo-colon")
     , ILdcI4 1, IStSFld (progField "JE" TInt32)
     , ILdLoc 0, ILdcI4 1, IAdd, IStLoc 0
@@ -585,8 +601,9 @@ jPOMethod =
     , ILdLoc 0, ILdcI4 1, IAdd, IStLoc 0
     , ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
     , ILdArg 0, ILdLoc 0, ILdArg 2, ILdLoc 1, ICall jPVSite, IStLoc 3
-    ] ++ jUnpack 3 0 1 ++
-    [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
+      ]
+      , jUnpack 3 0 1
+      , [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
     , ILdArg 0, ILdLoc 0, ILdElem ElemU1, IStLoc 2
     , ILdLoc 2, ILdcI4 44, ICeq, IBrFalse (Label "jpo-end")
     , ILdArg 2, ILdLoc 1, ILdcI4 44, IStElem ElemU1
@@ -603,7 +620,9 @@ jPOMethod =
     , ILdLoc 1, ILdcI4 1, IAdd, IStLoc 1
     , ILdLoc 0, ILdcI4 1, IAdd, IStLoc 0
     , ILabel (Label "jpo-ret")
-    ] ++ jPack 1 0)
+      ]
+      , jPack 1 0
+      ])
 
 -- | @JPA(buf, pos, out, opos) -> int64@: parse\/render an array.
 -- Locals: @p@ (0), @o@ (1), @c@ (2), @t@ (3, int64 packed).
@@ -613,7 +632,8 @@ jPAMethod =
     [ CilLocal TInt32 False, CilLocal TInt32 False
     , CilLocal TInt32 False, CilLocal TInt64 False
     ]
-    ([ ILdSFld (progField "JN" TInt32), ILdcI4 1, IAdd
+    (appendB3
+      [ [ ILdSFld (progField "JN" TInt32), ILdcI4 1, IAdd
     , IStSFld (progField "JN" TInt32)
     , ILdArg 1, ILdcI4 1, IAdd, IStLoc 0
     , ILdArg 3, IStLoc 1
@@ -629,8 +649,9 @@ jPAMethod =
     , IBr (Label "jpa-ret")
     , ILabel (Label "jpa-val")
     , ILdArg 0, ILdLoc 0, ILdArg 2, ILdLoc 1, ICall jPVSite, IStLoc 3
-    ] ++ jUnpack 3 0 1 ++
-    [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
+      ]
+      , jUnpack 3 0 1
+      , [ ILdArg 0, ILdLoc 0, ICall jSkipWsSite, IStLoc 0
     , ILdArg 0, ILdLoc 0, ILdElem ElemU1, IStLoc 2
     , ILdLoc 2, ILdcI4 44, ICeq, IBrFalse (Label "jpa-end")
     , ILdArg 2, ILdLoc 1, ILdcI4 44, IStElem ElemU1
@@ -647,7 +668,9 @@ jPAMethod =
     , ILdLoc 1, ILdcI4 1, IAdd, IStLoc 1
     , ILdLoc 0, ILdcI4 1, IAdd, IStLoc 0
     , ILabel (Label "jpa-ret")
-    ] ++ jPack 1 0)
+      ]
+      , jPack 1 0
+      ])
 
 -- | @JPS(buf, pos, out, opos, count) -> int64@: parse\/render a
 -- string with escape validation; bump @JN@ iff @count@ is nonzero.

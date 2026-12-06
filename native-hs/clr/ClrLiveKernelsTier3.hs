@@ -423,9 +423,38 @@ concPrintOracleMethod =
 -- native oracle source, corpus stdout.
 mkConcKernel :: String -> String -> String -> String -> [CilField] -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkConcKernel bench variant app stdout fields methods extras kernelCode =
-  let prog = progTypeF fields (methods ++ [concPrintOracleMethod])
+  let prog = progTypeF fields (snocB3 methods concPrintOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
+
+-- | Single-pass splice of chunk lists: the difference-list
+-- composition is applied once, so every chunk is copied exactly once
+-- instead of once per preceding @(++)@.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+appendB3 :: [[a]] -> [a]
+appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+
+-- | Single-pass two-block field splice (static thread/cell tables).
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+concFieldsB3 :: [CilField] -> [CilField] -> [CilField]
+concFieldsB3 a b = appendB3 [a, b]
+
+-- | Single-pass three-block field splice (static tables plus the
+-- kernel's own extra fields).
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+concFields3B3 :: [CilField] -> [CilField] -> [CilField] -> [CilField]
+concFields3B3 a b c = appendB3 [a, b, c]
+
+-- | Single-pass instruction splice for the resolve prologue plus the
+-- spawn body: identical bytes, one application.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+spawnInstrsB3 :: [CilInstr] -> [CilInstr] -> [CilInstr]
+spawnInstrsB3 pre body = appendB3 [pre, body]
 
 -- | Static MVar-cell arrays (every cell kernel): locks, values, flags.
 cellFields :: [CilField]
@@ -526,7 +555,7 @@ spawnTSMethod =
     , CilLocal (TClass sysDelegateRef) False, CilLocal (TClass sysThreadStartRef) False
     , CilLocal (TClass sysThread) False
     ]
-    (resolveMethodInstrs ++
+    (spawnInstrsB3 resolveMethodInstrs
     [ IStLoc 2
     , ILdStr "System.Threading.ThreadStart", ICall typeGetTypeSite, IStLoc 3
     , ILdLoc 3, ILdLoc 2, ICall createDelegateSite, IStLoc 4
@@ -552,7 +581,7 @@ spawnPTSMethod =
     , CilLocal (TClass sysDelegateRef) False, CilLocal (TClass sysPThreadStartRef) False
     , CilLocal (TClass sysThread) False, CilLocal TObject False
     ]
-    (resolveMethodInstrs ++
+    (spawnInstrsB3 resolveMethodInstrs
     [ IStLoc 2
     , ILdStr "System.Threading.ParameterizedThreadStart", ICall typeGetTypeSite, IStLoc 3
     , ILdLoc 3, ILdLoc 2, ICall createDelegateSite, IStLoc 4
@@ -772,7 +801,7 @@ atomicKernel :: RealKernel
 atomicKernel =
   mkConcKernel "atomic-primops-cas" "default" "live-atomic-cas"
     "40001\n"
-    (threadFields ++
+    (concFieldsB3 threadFields
       [ CilField "CLK" TObject True False False
       , CilField "CELL" TInt64 True False False
       , CilField "RETR" TInt64 True False False
@@ -860,7 +889,7 @@ mvarKernel :: RealKernel
 mvarKernel =
   mkConcKernel "mvar-pingpong" "default" "live-mvar-pingpong"
     "20001\n"
-    (threadFields ++ cellFields)
+    (concFieldsB3 threadFields cellFields)
     [ spawnTSMethod, initThreadsMethod, joinAllMethod
     , initCellsMethod, takeCellMethod, putCellMethod
     , mvarWMethod "MVarW1" 0 1, mvarWMethod "MVarW2" 1 0
@@ -1049,7 +1078,7 @@ stmKernel :: RealKernel
 stmKernel =
   mkConcKernel "stm-contended-bank" "default" "live-stm-bank"
     "16018\n"
-    (threadFields ++ cellFields ++
+    (concFields3B3 threadFields cellFields
       [ CilField "ACCT" (TSzArray TInt32) True False False
       , CilField "CMT" TObject True False False
       , CilField "FUNDED" TInt32 True False False
@@ -1159,7 +1188,7 @@ ringKernel :: RealKernel
 ringKernel =
   mkConcKernel "thread-ring" "default" "live-thread-ring"
     "20001\n"
-    (threadFields ++ cellFields ++
+    (concFields3B3 threadFields cellFields
       [ CilField "RSL" TObject True False False
       , CilField "RES" TInt32 True False False
       , CilField "RSET" TBool True False False
@@ -1333,7 +1362,7 @@ enumKernel :: RealKernel
 enumKernel =
   mkConcKernel "thread-enumerate" "default" "live-thread-enumerate"
     "64001\n"
-    (threadFields ++ cellFields ++
+    (concFields3B3 threadFields cellFields
       [ CilField "REG" (TSzArray TInt32) True False False
       , CilField "RDC" TInt32 True False False
       , CilField "RDL" TObject True False False
@@ -1448,7 +1477,7 @@ excAsyncKernel :: RealKernel
 excAsyncKernel =
   mkConcKernel "exception-catch-unwind" "async" "live-exception-async"
     "2001\n"
-    (threadFields ++ cellFields ++
+    (concFields3B3 threadFields cellFields
       [ CilField "PEX" TBool True False False
       , CilField "PEXL" TObject True False False
       , CilField "DONEV" TInt32 True False False
@@ -1556,7 +1585,7 @@ excCancelKernel :: RealKernel
 excCancelKernel =
   mkConcKernel "exception-catch-unwind" "cancel-O0" "live-exception-cancel"
     "2001\n"
-    (threadFields ++
+    (concFieldsB3 threadFields
       [ CilField "STOPS" TInt32 True False False
       , CilField "DONEC" TInt32 True False False
       ])

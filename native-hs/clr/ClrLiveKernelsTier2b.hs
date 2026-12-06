@@ -94,9 +94,14 @@ localSite m ret params = CallSite progRef m False [] ret params
 -- oracle printer), timed assembly, native oracle source, corpus stdout.
 mkKernel :: String -> String -> String -> String -> [CilMethod] -> [CilTypeDef] -> String -> RealKernel
 mkKernel bench variant app stdout methods extras kernelCode =
-  let prog = progType (methods ++ [printOracleMethod])
+  let prog = progType (snocB3 methods printOracleMethod)
       asm = mkTimedAssembly app prog extras
   in RealKernel bench variant app prog extras asm (mkNativeSource kernelCode) stdout
+
+-- | Single-pass snoc: one traversal, no @(++)@ re-copy.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+snocB3 :: [a] -> a -> [a]
+snocB3 xs y = foldr (:) [y] xs
 
 -- ---------------------------------------------------------------------------
 -- bignum-arith-show/show: decimal digit fold of 2^4096 + 1.

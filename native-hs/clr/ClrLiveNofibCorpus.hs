@@ -98,7 +98,12 @@ module ClrLiveNofibCorpus
   , programNames
   , lookupProgram
   , lookupProgramB3
+  , programCountB3
+  , programNameSetB3
+  , memberProgramB3
   ) where
+
+import qualified Data.Set as Set
 
 -- | One live NoFib kernel: benchmark name, NoFib category, kernel
 -- description, program source, and exact expected stdout.
@@ -370,3 +375,22 @@ lookupProgramB3 want programs = case firstHit programs of
     firstHit (prog : rest)
       | lpBench prog == want = Just (prog, rest)
       | otherwise = firstHit rest
+
+-- | Strict single-pass program count: one 'foldl'' with no 'length'
+-- call, so campaign tooling that only needs the corpus size never
+-- retains the spine.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+programCountB3 :: Int
+programCountB3 = foldl' (\n _ -> n + 1) 0 allPrograms
+
+-- | Strict single-pass name set: one 'foldl'' insertion pass over
+-- 'allPrograms', so membership probes are @O(log N)@ 'Set' lookups
+-- instead of repeated linear scans.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+programNameSetB3 :: Set.Set String
+programNameSetB3 = foldl' (\s p -> Set.insert (lpBench p) s) Set.empty allPrograms
+
+-- | Single-probe membership through 'programNameSetB3'.
+-- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
+memberProgramB3 :: String -> Bool
+memberProgramB3 = flip Set.member programNameSetB3
