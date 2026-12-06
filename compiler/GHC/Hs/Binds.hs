@@ -1041,14 +1041,26 @@ type instance XRuleBndrSig  (GhcPass _) = AnnTyVarBndr
 type instance XCRuleBndr    (GhcPass _) = AnnTyVarBndr
 type instance XXRuleBndr    (GhcPass _) = DataConCantHappen
 
-instance (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) where
+instance forall p. (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) where
    ppr (RuleBndrs { rb_tyvs = tyvs, rb_tmvs = tmvs })
      = pp_forall_ty tyvs <+> pp_forall_tm tyvs
      where
+       -- Binders are NoGhcTc. MicroHs drops IsPass (NoGhcTcPass p)
+       -- and does not reduce Anno, so the located Outputable instance
+       -- does not match. Print each payload at a concrete pass. Same
+       -- text as ppr of the located binder without -dppr-debug.
        pp_forall_ty Nothing     = empty
-       pp_forall_ty (Just qtvs) = forAllLit <+> fsep (map ppr qtvs) <> dot
+       pp_forall_ty (Just qtvs) =
+         forAllLit <+> fsep (case ghcPass @p of
+           GhcPs -> map (\(L _ b) -> ppr b) qtvs
+           GhcRn -> map (\(L _ b) -> ppr b) qtvs
+           GhcTc -> map (\(L _ b) -> ppr b) qtvs) <> dot
        pp_forall_tm Nothing | null tmvs = empty
-       pp_forall_tm _ = forAllLit <+> fsep (map ppr tmvs) <> dot
+       pp_forall_tm _ =
+         forAllLit <+> fsep (case ghcPass @p of
+           GhcPs -> map (\(L _ b) -> ppr b) tmvs
+           GhcRn -> map (\(L _ b) -> ppr b) tmvs
+           GhcTc -> map (\(L _ b) -> ppr b) tmvs) <> dot
 
 instance (OutputableBndrId p) => Outputable (RuleBndr (GhcPass p)) where
    ppr (RuleBndr _ name) = ppr name
