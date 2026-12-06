@@ -4132,6 +4132,15 @@ lowerPrimop ctx name args rets tycon = case name of
   "fabsFloat#" -> floatIntrinsic "llvm.fabs.f32" TyFloat
   "**##" -> floatPowIntrinsic "llvm.pow.f64" TyDouble
   "powerFloat#" -> floatPowIntrinsic "llvm.pow.f32" TyFloat
+  -- Fused multiply-add family (See Note [Fused Multiply-Add Lowering]).
+  "fmaddDouble#" -> floatFma False False "llvm.fma.f64" TyDouble
+  "fmsubDouble#" -> floatFma False True "llvm.fma.f64" TyDouble
+  "fnmaddDouble#" -> floatFma True False "llvm.fma.f64" TyDouble
+  "fnmsubDouble#" -> floatFma True True "llvm.fma.f64" TyDouble
+  "fmaddFloat#" -> floatFma False False "llvm.fma.f32" TyFloat
+  "fmsubFloat#" -> floatFma False True "llvm.fma.f32" TyFloat
+  "fnmaddFloat#" -> floatFma True False "llvm.fma.f32" TyFloat
+  "fnmsubFloat#" -> floatFma True True "llvm.fma.f32" TyFloat
   "tanDouble#" -> libmCall "tan" TyDouble
   "asinDouble#" -> libmCall "asin" TyDouble
   "acosDouble#" -> libmCall "acos" TyDouble
@@ -4662,6 +4671,8 @@ lowerPrimop ctx name args rets tycon = case name of
     floatPowIntrinsic intrin wantTy =
       floatPowCore name intrin wantTy args rets
     libmCall label wantTy = libmCore name label wantTy args rets
+    floatFma negProd negAddend intrin wantTy =
+      floatFmaCore name negProd negAddend intrin wantTy args rets
     quotRemPrim = case args of
       [a, b] -> case rets of
         [tq, tr] -> do
@@ -10709,6 +10720,44 @@ floatPowCore src intrin wantTy lowered rets = case lowered of
             (ValGlobal intrin) [x, y] [])
         pure (val, ret)
   _ -> lowerFail ("MstgToLlvmBitcode: " ++ src ++ " needs 2 args")
+
+-- Note [Fused Multiply-Add Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 spells the fused family @fmaddDouble# x y z = x*y + z@,
+-- @fmsubDouble# = x*y - z@, @fnmaddDouble# = negate (x*y) + z@ and
+-- @fnmsubDouble# = negate (x*y) - z@ (and the same four on 'Float#').
+-- Each is one @llvm.fma.f64@\/@llvm.fma.f32@ call -- a single
+-- rounding, as the primops promise -- with the sign variants formed
+-- by exact 'IFNeg' of the product factor @x@ (the negated product
+-- is exactly @(-x)*y@) and of the addend @z@. Negation is an exact
+-- sign flip, so no extra rounding is introduced. The intrinsic is
+-- declared once per module via 'noteBitIntrin'/'bitIntrinDecl'. A
+-- result rep that is not the lane type, or an arity other than
+-- three, refuses loudly.
+-- See Note [Fused Multiply-Add Lowering] at 'floatFmaCore'.
+floatFmaCore
+  :: String -> Bool -> Bool -> String -> LlvmType
+  -> [(LlvmValue, LlvmType)] -> [LlvmType] -> M (LlvmValue, LlvmType)
+floatFmaCore src negProd negAddend intrin wantTy lowered rets =
+  case lowered of
+    [a, b, c] -> do
+      ret <- oneRet rets src
+      if ret /= wantTy
+        then lowerFail
+          ("MstgToLlvmBitcode: " ++ src ++ " needs " ++ show wantTy
+            ++ " result, got " ++ show ret)
+        else do
+          x0 <- coerceTo a wantTy
+          y <- coerceTo b wantTy
+          z0 <- coerceTo c wantTy
+          x <- if negProd then emitV (IFNeg wantTy x0) else pure x0
+          z <- if negAddend then emitV (IFNeg wantTy z0) else pure z0
+          noteBitIntrin intrin
+          val <- emitV
+            (ICall TailNone CCC (TyFun wantTy [wantTy, wantTy, wantTy] False)
+              (ValGlobal intrin) [x, y, z] [])
+          pure (val, ret)
+    _ -> lowerFail ("MstgToLlvmBitcode: " ++ src ++ " needs 3 args")
 
 -- | Exact libm core shared by the unboxed primops at 'lowerPrimop'
 -- and the boxed wrappers below (see Note [Canonical Float Symbolic
@@ -18111,7 +18160,7 @@ bswapDecl w =
 -- @llvm.[us][usub/add].with.overflow.iN@ take two @iN@ and return
 -- the @(result, overflow)@ pair; the float transcendental family
 -- (@llvm.sqrt\/sin\/cos\/exp\/log\/fabs.f64\/f32@ take one float,
--- @llvm.pow.f64\/f32@ takes two) matches the exact libm prototype.
+-- @llvm.pow.f64\/f32@ takes two, @llvm.fma.f64\/f32@ takes three) matches the exact libm prototype.
 -- Anything else is a loud internal error, never a guessed prototype.
 bitIntrinDecl :: String -> LlvmFunc
 bitIntrinDecl name = case splitDots name of
@@ -18144,6 +18193,11 @@ bitIntrinDecl name = case splitDots name of
     , n == (32 :: Int) || n == 64 ->
       let t = if n == 64 then TyDouble else TyFloat
        in mkDecl name LExternal CCC t [(t, []), (t, [])] [] []
+  ["llvm", "fma", 'f' : w]
+    | [(n, "")] <- reads w
+    , n == (32 :: Int) || n == 64 ->
+      let t = if n == 64 then TyDouble else TyFloat
+       in mkDecl name LExternal CCC t [(t, []), (t, []), (t, [])] [] []
   _ -> error ("MstgToLlvmBitcode: unknown bit intrinsic: " ++ name)
   where
     splitDots s = case break (== '.') s of
