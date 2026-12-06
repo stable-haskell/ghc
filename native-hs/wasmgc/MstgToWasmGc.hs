@@ -380,6 +380,26 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- and 'WasmGcSimOracle' applies 'abs' (which clears the sign of
 -- @-0.0@ and NaN in GHC.Float, matching the opcode).
 --
+-- Note [Sub-word bit counts in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 spells @popCnt{8,16,32}#@, @clz{8,16,32}#@ and
+-- @ctz{8,16,32}# :: Word# -> Word#@; they count within the low @w@
+-- bits only. All nine ride the @i64@ lane and compose from the
+-- existing 'I_I64Popcnt', 'I_I64Clz' and 'I_I64Ctz', so no opcode,
+-- verifier or writer change is needed:
+--
+-- * @popCnt_w x = popcnt (x & mask_w)@ - high garbage bits must not
+--   be counted.
+-- * @clz_w x = clz (x & mask_w) - (64 - w)@ - the masked word has
+--   @64 - w@ leading zeros it does not own; @x & mask_w == 0@ gives
+--   @64 - (64 - w) = w@, the GHC answer.
+-- * @ctz_w x = ctz (x | 2^w)@ - the sentinel bit makes the all-zero
+--   field answer @w@ (not 64) without a branch, and bits above @w@
+--   are shadowed by it.
+--
+-- Operands are normalised by 'narrowMask' or the sentinel, so they
+-- need not be pre-narrowed by the caller.
+--
 -- Note [Unboxed layouts in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
@@ -899,6 +919,19 @@ narrowBin mask op a b = a ++ b ++ [op, I_I64Const mask, I_I64And]
 narrowMask :: Integer -> [Instr] -> [Instr]
 narrowMask mask a = a ++ [I_I64Const mask, I_I64And]
 
+-- | Sub-word population count (See Note [Sub-word bit counts in WasmGC]).
+popCntW :: Integer -> [Instr] -> [Instr]
+popCntW width a = narrowMask (2 ^ width - 1) a ++ [I_I64Popcnt]
+
+-- | Sub-word count of leading zeros (See Note [Sub-word bit counts in WasmGC]).
+clzW :: Integer -> [Instr] -> [Instr]
+clzW width a =
+  narrowMask (2 ^ width - 1) a ++ [I_I64Clz, I_I64Const (64 - width), I_I64Sub]
+
+-- | Sub-word count of trailing zeros (See Note [Sub-word bit counts in WasmGC]).
+ctzW :: Integer -> [Instr] -> [Instr]
+ctzW width a = a ++ [I_I64Const (2 ^ width), I_I64Or, I_I64Ctz]
+
 -- | Signed quotient/remainder with the @minBound \`quot\` (-1)@
 -- overflow guard (See Note [Quotient guards]). The @then@ fragment
 -- computes the guarded result, the @else@ fragment divides.
@@ -1071,6 +1104,15 @@ primSpec name = lookup name table
       , ("clz#", i1 (unary (++ [I_I64Clz])))
       , ("ctz64#", i1 (unary (++ [I_I64Ctz])))
       , ("ctz#", i1 (unary (++ [I_I64Ctz])))
+      , ("popCnt8#", i1 (unary (popCntW 8)))
+      , ("popCnt16#", i1 (unary (popCntW 16)))
+      , ("popCnt32#", i1 (unary (popCntW 32)))
+      , ("clz8#", i1 (unary (clzW 8)))
+      , ("clz16#", i1 (unary (clzW 16)))
+      , ("clz32#", i1 (unary (clzW 32)))
+      , ("ctz8#", i1 (unary (ctzW 8)))
+      , ("ctz16#", i1 (unary (ctzW 16)))
+      , ("ctz32#", i1 (unary (ctzW 32)))
       , ("byteSwap64#", i1 (unary byteSwap64))
       , ("byteSwap#", i1 (unary byteSwap64))
       , ("plusWord8#", i2 (binary (narrowBin 0xFF I_I64Add)))
