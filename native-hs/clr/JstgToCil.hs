@@ -6560,13 +6560,19 @@ isAddrCmp name = name `elem`
   [ "eqAddr#", "neAddr#", "ltAddr#", "gtAddr#", "leAddr#", "geAddr#" ]
 
 -- | True for stateful address-relative operations (see Note [Pointer
--- Arithmetic on Interior Addresses]).
+-- Arithmetic on Interior Addresses] and Note [Atomic Address
+-- Read-Modify-Write]).
 isAddrMemOp :: String -> Bool
 isAddrMemOp name
   | name `elem`
       [ "setAddrRange#", "copyAddrToAddr#"
       , "copyAddrToAddrNonOverlapping#", "copyAddrToByteArray#"
-      , "atomicExchangeAddrAddr#" ] = True
+      , "atomicExchangeAddrAddr#"
+      , "atomicReadWordAddr#", "atomicWriteWordAddr#"
+      , "fetchAddWordAddr#", "fetchSubWordAddr#"
+      , "fetchAndWordAddr#", "fetchOrWordAddr#"
+      , "fetchXorWordAddr#", "fetchNandWordAddr#"
+      , "atomicCasWordAddr#" ] = True
   | otherwise = case lookupElemLane name of
       Just lane -> isAddrElemOp lane && elOp lane /= ElIndex
       Nothing -> False
@@ -6698,6 +6704,36 @@ lowerAddrCmp name args = case args of
 -- Arithmetic on Interior Addresses]). Results pair the null state
 -- lane with the payload under the kernel convention (see
 -- 'lowerCasIntArray').
+--
+-- Note [Atomic Address Read-Modify-Write]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 threads the full-word address-atomic 'Addr#' family
+-- through Final STG exactly as written: 'atomicReadWordAddr#' for the
+-- atomic load, 'atomicWriteWordAddr#' for the atomic store, the
+-- read-modify-write operators 'fetchAddWordAddr#'/
+-- 'fetchSubWordAddr#'/'fetchAndWordAddr#'/'fetchOrWordAddr#'/
+-- 'fetchXorWordAddr#'/'fetchNandWordAddr#' (each returning the
+-- previously stored word), and 'atomicCasWordAddr#' comparing the
+-- word lane against the expected value (the winner test is
+-- @prev == expected@, exactly as the native primop specifies). Unlike
+-- the array-indexed family (see Note [Atomic IntArray
+-- Read-Modify-Write]), these take no index: the address decomposes
+-- to @(array, byte offset)@ (see Note [Pointer Arithmetic on
+-- Interior Addresses]) and the word sub-index is @offset >> 3@,
+-- exact under GHC's word alignment of 8-byte elements (see Note
+-- [Unboxed Element Lanes]). The store rides the shared word lane
+-- (see 'writeWordOp'); each read-modify-write boxes the observed
+-- word and rewrites the cell through a re-read plus the ALU operator
+-- ('fetchNandWordAddr#' stores @~(old .&. operand)@, verified
+-- against the pinned native run). Like 'lowerCasIntArray' and the
+-- atomic read, the sequence is single-capability exact: this tier
+-- has no preemptive scheduler, so no preemptive writer can
+-- interleave the read-modify-write; true multi-threaded atomicity (a
+-- locked or interlocked word lane) arrives with the scheduler and
+-- its memory model, at which point this lowering is the caller of
+-- that lane rather than its reimplementation. The sub-word
+-- 'atomicCasWord8Addr#' spelling keeps refusing loudly as the
+-- separate concurrency slice the element-lane Note already reserves.
 lowerAddrMemOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerAddrMemOp name args = case (name, args) of
   (op, [aA, iA]) | Just lane <- lookupElemLane op
@@ -6776,8 +6812,66 @@ lowerAddrMemOp name args = case (name, args) of
         [TClass byteArrayRef, TInt64, TObject]
         [arrObj, (TInt64, sub), (TObject, newVal)])
     return (TObject, setup ++ old ++ [IStLoc oldS] ++ setC ++ repairDupState [ILdLoc oldS])
+  -- See Note [Atomic Address Read-Modify-Write]: the atomic load
+  -- observes the decomposed word lane.
+  ("atomicReadWordAddr#", [aA]) -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    readC <- either throwL return
+      (readWordOp byteArrayGetWord TObject [ILdLoc tArr]
+        TInt64 [ILdLoc tOff, ILdcI4 3, IShrUn])
+    return (TObject, setup ++ repairDupState readC)
+  -- See Note [Atomic Address Read-Modify-Write]: the atomic store
+  -- rides the shared word lane.
+  ("atomicWriteWordAddr#", [aA, vA]) -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyV, codeV) <- lowerArg vA
+    store <- either throwL return
+      (writeWordOp byteArraySetWord TObject [ILdLoc tArr]
+        TInt64 [ILdLoc tOff, ILdcI4 3, IShrUn] tyV codeV)
+    return (TObject, setup ++ store ++ repairState [ILdNull])
+  -- See Note [Atomic Address Read-Modify-Write]: each operator
+  -- rewrites the decomposed cell through a re-read plus the ALU
+  -- operator and reports the previously stored word.
+  ("fetchAddWordAddr#", [aA, vA]) -> fetchAddrAlu [IAdd] aA vA
+  ("fetchSubWordAddr#", [aA, vA]) -> fetchAddrAlu [ISub] aA vA
+  ("fetchAndWordAddr#", [aA, vA]) -> fetchAddrAlu [IAnd] aA vA
+  ("fetchOrWordAddr#", [aA, vA]) -> fetchAddrAlu [IOr] aA vA
+  ("fetchXorWordAddr#", [aA, vA]) -> fetchAddrAlu [IXor] aA vA
+  ("fetchNandWordAddr#", [aA, vA]) -> fetchAddrAlu [IAnd, INot] aA vA
+  -- See Note [Atomic Address Read-Modify-Write]: compare-exchange
+  -- over the decomposed word lane (mirrors 'lowerCasIntArray').
+  ("atomicCasWordAddr#", [aA, oA, nA]) -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyO, codeO) <- lowerArg oA
+    old <- either throwL return (coerceTo TInt64 (tyO, codeO))
+    (tyN, codeN) <- lowerArg nA
+    new <- either throwL return (coerceTo TInt64 (tyN, codeN))
+    skipL <- freshLabel "cas$addrSkip"
+    let arrC = [ILdLoc tArr, ICastClass (TClass byteArrayRef)]
+        idxC = [ILdLoc tOff, ILdcI4 3, IShrUn]
+        body = arrC ++ idxC ++ [ICall byteArrayGetWord]
+          ++ [IDup] ++ old ++ [ICeq, IBrFalse skipL]
+          ++ arrC ++ idxC ++ new ++ [ICall byteArraySetWord]
+          ++ [ILabel skipL]
+    boxed <- either throwL return (boxToObject (TInt64, body))
+    return (TObject, setup ++ repairDupState boxed)
   _ -> throwL ("primop arity mismatch: " ++ name)
   where
+    -- | Read-modify-write over the decomposed word lane (see Note
+    -- [Atomic Address Read-Modify-Write]).
+    fetchAddrAlu :: [CilInstr] -> Ast.AstArg -> Ast.AstArg
+      -> Lower (CilType, [CilInstr])
+    fetchAddrAlu ops aA vA = do
+      (tyA, codeA) <- lowerArg aA
+      (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+      (tyV, codeV) <- lowerArg vA
+      (_, _, code) <- either throwL return
+        (fetchAlu ops (TObject, [ILdLoc tArr])
+          (TInt64, [ILdLoc tOff, ILdcI4 3, IShrUn]) (tyV, codeV))
+      return (TObject, setup ++ repairDupState code)
     -- | Blit @len@ bytes between two addresses (see Note [Pointer
     -- Arithmetic on Interior Addresses]).
     lowerAddrBlit :: String -> Ast.AstArg -> Ast.AstArg -> Ast.AstArg
