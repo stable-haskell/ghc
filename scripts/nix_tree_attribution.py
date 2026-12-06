@@ -11,6 +11,13 @@ from enum import Enum
 from typing import Callable, Iterable, Mapping, Sequence
 
 NIX_BASE32_ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz"
+# Note [B3 base32 membership sets]: ``normalize_nix_comm`` and
+# ``is_plausible_truncated_nix_store_comm`` tested every hash character with
+# ``ch not in <32-char str>`` (and ``ch in <str> or ch in "-."``), an O(N)
+# scan per character of every candidate path. The frozensets below make
+# each test O(1) with identical accept/reject behavior.
+_NIX_BASE32_SET = frozenset(NIX_BASE32_ALPHABET)
+_NIX_TRUNCATED_SET = frozenset(NIX_BASE32_ALPHABET + "-.")
 ALLOWED_NIX_COMM_BASENAMES = frozenset({"nix", "nix-build", "nix-daemon"})
 
 BOUNDED_PS_COMM_ONLY = "pid=,comm="
@@ -124,7 +131,7 @@ def normalize_nix_comm(raw: str) -> str | None:
     if not match:
         return None
     store_hash, basename = match.group(1), match.group(3)
-    if any(ch not in NIX_BASE32_ALPHABET for ch in store_hash):
+    if any(ch not in _NIX_BASE32_SET for ch in store_hash):
         return None
     if basename not in ALLOWED_NIX_COMM_BASENAMES:
         return None
@@ -143,7 +150,7 @@ def is_plausible_truncated_nix_store_comm(comm: str) -> bool:
         return False
     # Truncation mid-hash or mid-name: only nix base32 / hyphen / dot fragments.
     for ch in rest:
-        if ch in NIX_BASE32_ALPHABET or ch in "-.":
+        if ch in _NIX_TRUNCATED_SET:
             continue
         return False
     return True
@@ -162,7 +169,12 @@ def recover_canonical_nix_executable(
     """
     direct = normalize_nix_comm(comm)
     if direct is not None:
-        if _STORE_COMM_RE.match(comm):
+        # Note [B3 prefix instead of re-match]: a non-None ``direct`` comes
+        # either from the bare-basename allowlist (never a ``/nix/store/``
+        # path) or from ``_STORE_COMM_RE`` (which is start-anchored on
+        # ``/nix/store/``), so ``startswith`` decides the same branch with
+        # no second regex evaluation.
+        if comm.startswith("/nix/store/"):
             return direct, comm
         return direct, None
     if not args or not is_plausible_truncated_nix_store_comm(comm):

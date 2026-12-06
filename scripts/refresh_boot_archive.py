@@ -160,17 +160,23 @@ def load_inventory_list(path: Path) -> list[str]:
         raise SystemExit(
             f"refresh_boot_archive: inventory list unreadable: {path}: {exc}"
         )
+    # Note [B3 inventory dedup set]: ``text in stems`` scanned the growing
+    # list per inventory line (O(N^2) total). The ``seen`` set answers the
+    # duplicate test in O(1) while ``stems`` keeps the ordered output and
+    # the exact duplicate/malformed error precedence.
     stems: list[str] = []
+    seen: set[str] = set()
     for line in lines:
         text = line.split("#", 1)[0].strip()
         if not text:
             continue
         check_module_stem(text, f"--stage-list {path}")
-        if text in stems:
+        if text in seen:
             raise SystemExit(
                 f"refresh_boot_archive: inventory list {path} "
                 f"holds a duplicate stem {text!r}"
             )
+        seen.add(text)
         stems.append(text)
     if not stems:
         raise SystemExit(
@@ -195,8 +201,17 @@ def plan_staging(
     index_stems: set[str], wanted: list[str]
 ) -> tuple[list[str], list[str]]:
     """Split a wanted staging list into (present, absent), order kept."""
-    return ([m for m in wanted if m in index_stems],
-            [m for m in wanted if m not in index_stems])
+    # Note [B3 single staging partition]: the (present, absent) split used
+    # to filter ``wanted`` twice. One pass appends each stem to its bucket
+    # with the same membership test and order, so both lists are unchanged.
+    present: list[str] = []
+    absent: list[str] = []
+    for m in wanted:
+        if m in index_stems:
+            present.append(m)
+        else:
+            absent.append(m)
+    return present, absent
 
 
 def frontend_flags(cotune: bool, *, o2_unfoldings: bool = False) -> list[str]:
@@ -705,11 +720,17 @@ def resolve_staging_request(
     stage_modules: list[str] | None,
 ) -> list[str]:
     """Ordered deduped staging list from the three staging selectors."""
+    # Note [B3 staging dedup set]: ``stem not in wanted`` scanned the
+    # growing ordered list per candidate stem (O(N^2) total). The
+    # ``wanted_set`` companion answers the test in O(1); ``wanted`` keeps
+    # the exact first-seen order.
     wanted: list[str] = []
+    wanted_set: set[str] = set()
 
     def _extend(items: list[str]) -> None:
         for stem in items:
-            if stem not in wanted:
+            if stem not in wanted_set:
+                wanted_set.add(stem)
                 wanted.append(stem)
 
     if stage_th_support:

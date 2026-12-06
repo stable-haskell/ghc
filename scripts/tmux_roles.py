@@ -117,13 +117,18 @@ def resolve_pane_from_list(target: str,
     role = canonical_role(raw)
     if not role:
         return fallback
+    # Note [B3 single resolve sweep]: role-then-title used to scan
+    # ``panes`` twice (each pane paying two ``canonical_role`` regex
+    # evaluations per sweep). One ordered pass returns the first role hit
+    # immediately -- which is exactly the two-pass winner -- and otherwise
+    # remembers the first title hit; the fallback is unchanged.
+    title_hit: str | None = None
     for p in panes:
         if canonical_role(p.get("role", "")) == role:
             return p["pane_id"]
-    for p in panes:
-        if canonical_role(p.get("title", "")) == role:
-            return p["pane_id"]
-    return fallback
+        if title_hit is None and canonical_role(p.get("title", "")) == role:
+            title_hit = p["pane_id"]
+    return title_hit if title_hit is not None else fallback
 
 
 def resolve_pane(target: str,

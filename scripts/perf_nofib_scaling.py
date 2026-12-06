@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
@@ -1000,9 +1001,18 @@ SCALING_BACKENDS: tuple[str, ...] = (
 )
 
 
-def _geometric_mean(values: list[float]) -> float:
-    log_sum = sum(math.log(v) for v in values)
-    return math.exp(log_sum / len(values))
+# Note [B3 allocation-free geomean]: the mean used to take a materialized
+# list, forcing both call sites to build throwaway lists (a per-program
+# comprehension and ``list(single.values())``). It now folds any iterable
+# in one pass with the same ``+``-accumulation order ``sum`` uses, so the
+# floating-point result is identical with no temporary list.
+def _geometric_mean(values: Iterable[float]) -> float:
+    log_sum = 0.0
+    count = 0
+    for v in values:
+        log_sum += math.log(v)
+        count += 1
+    return math.exp(log_sum / count)
 
 
 def _load_ratio_tables(perf_history_path: Path, clr_path: Path,
@@ -1029,7 +1039,7 @@ def _load_ratio_tables(perf_history_path: Path, clr_path: Path,
         if not isinstance(entry, dict) or not _is_good(entry.get("ratio")):
             raise ValueError(f"perf-history {snapshot_id} lacks ratio for {key}")
         jvm_ratios[name] = float(entry["ratio"])
-    jvm_geomean = _geometric_mean([jvm_ratios[name] for name in corpus])
+    jvm_geomean = _geometric_mean(jvm_ratios[name] for name in corpus)
 
     tables: dict[str, tuple[float, str, str]] = {}
     for name in corpus:
@@ -1050,7 +1060,7 @@ def _load_ratio_tables(perf_history_path: Path, clr_path: Path,
             bench = row.get("benchmark")
             if isinstance(bench, str) and _is_good(ratio):
                 single[bench] = float(ratio)
-        geomean = _geometric_mean(list(single.values()))
+        geomean = _geometric_mean(single.values())
         for name in corpus:
             if name in single:
                 tables[f"{backend}:{name}"] = (

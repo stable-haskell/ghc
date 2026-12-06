@@ -210,10 +210,41 @@ def keeps_by_family(name: str) -> bool:
     return bool(KEEP_NIX_MARKER.match(name))
 
 
+# Note [B3 precompiled deny patterns]: ``matches_deny`` used to call
+# ``re.search(pat.upper(), upper)`` per (env key, pattern), recompiling
+# every deny pattern for every key in the environment (O(keys x patterns)
+# compilations) and rebuilding ``pat.upper()`` each time. The default
+# patterns are compiled once at import; any caller-supplied pattern is
+# compiled once per process via ``_deny_re`` (keyed by the uppercased
+# pattern, which is the exact string the search runs). ``re.compile(pat).
+# search(upper)`` is byte-identical to ``re.search(pat, upper)`` with no
+# flags, and ``patterns is DEFAULT_DENY_PATTERNS`` keeps the hot path a
+# straight tuple scan for the in-repo callers that pass the tuple itself.
+_DENY_RES = tuple(re.compile(pat.upper()) for pat in DEFAULT_DENY_PATTERNS)
+_DENY_RE_CACHE: dict[str, re.Pattern[str]] = {
+    pat.upper(): rx for pat, rx in zip(DEFAULT_DENY_PATTERNS, _DENY_RES)
+}
+
+
+def _deny_re(pattern: str) -> re.Pattern[str]:
+    """Compile-once accessor for a deny pattern (uppercased, then cached)."""
+    key = pattern.upper()
+    rx = _DENY_RE_CACHE.get(key)
+    if rx is None:
+        rx = re.compile(key)
+        _DENY_RE_CACHE[key] = rx
+    return rx
+
+
 def matches_deny(name: str, patterns: tuple[str, ...] | list[str]) -> bool:
     upper = name.upper()
+    if patterns is DEFAULT_DENY_PATTERNS:
+        for rx in _DENY_RES:
+            if rx.search(upper):
+                return True
+        return False
     for pat in patterns:
-        if re.search(pat.upper(), upper):
+        if _deny_re(pat).search(upper):
             return True
     return False
 
@@ -227,9 +258,18 @@ def sanitize_env(
     patterns = list(DEFAULT_DENY_PATTERNS)
     if extra_deny:
         patterns.extend(extra_deny)
+    # Compile the deny list once per call (not once per key): the per-key
+    # loop below is then pure O(1) cache-hit searches (see Note [B3 ...]).
+    compiled = [_deny_re(pat) for pat in patterns]
     out: dict[str, str] = {}
     for key, value in src.items():
-        if matches_deny(key, patterns):
+        upper = key.upper()
+        denied = False
+        for rx in compiled:
+            if rx.search(upper):
+                denied = True
+                break
+        if denied:
             continue
         if key in KEEP or keeps_by_family(key):
             out[key] = value

@@ -30,6 +30,8 @@ from typing import Any
 
 ENTRY_PATH = "META-INF/ghcjvm/entry.json"
 
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+
 
 class PruneError(ValueError):
     """An unsafe, malformed, or unsupported pruning input."""
@@ -131,14 +133,24 @@ def _read_program(snapshot: bytes) -> tuple[
     list[zipfile.ZipInfo], dict[str, bytes], dict[str, dict[str, Any]],
     dict[str, tuple[str, dict[str, Any]]], str, dict[str, str], set[str], dict[str, Any], bytes,
 ]:
+    # Note [B3 hoisted entry-name validation]: the duplicate-name check used
+    # to build the name list and then a throwaway ``set`` over it (two
+    # passes), and ``main``/``prune_program_jar`` re-ran inline
+    # ``re.fullmatch`` patterns on every call. The fused loop below builds
+    # both in one pass (same duplicate error precedence: before the
+    # ``_safe_name`` walk), and ``_HEX64_RE`` is compiled once at import.
     try:
         archive = zipfile.ZipFile(io.BytesIO(snapshot), "r")
     except zipfile.BadZipFile as exc:
         raise PruneError(f"cannot read program JAR: {exc}") from exc
     with archive:
         infos = archive.infolist()
-        names = [info.filename for info in infos]
-        if len(set(names)) != len(names):
+        names: list[str] = []
+        seen_names: set[str] = set()
+        for info in infos:
+            names.append(info.filename)
+            seen_names.add(info.filename)
+        if len(seen_names) != len(names):
             raise PruneError("program JAR has duplicate ZIP entry names")
         for name in names:
             _safe_name(name)
@@ -308,7 +320,7 @@ def prune_program_jar(
     destination = destination.resolve()
     if source == destination:
         raise PruneError("source and destination must be different paths")
-    if not re.fullmatch(r"[0-9a-f]{64}", validated_sha256):
+    if not _HEX64_RE.fullmatch(validated_sha256):
         raise PruneError("validated_sha256 must be 64 lowercase hexadecimal characters")
     try:
         snapshot = source.read_bytes()
@@ -403,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         help="SHA-256 of the unchanged original program after production RTS validation",
     )
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[0-9a-f]{64}", args.validated_sha256):
+    if not _HEX64_RE.fullmatch(args.validated_sha256):
         parser.error("--validated-sha256 must be 64 lowercase hexadecimal characters")
     if not args.program.is_file():
         parser.error(f"program JAR does not exist: {args.program}")

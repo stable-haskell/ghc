@@ -73,6 +73,14 @@ PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 TERMINAL = ("done", "failed", "cancelled")
 
+# Note [B3 membership sets]: ``TERMINAL``/``PRIORITIES``/``REMOTE_HOSTS``
+# stay tuples because refusal messages render them with ``list(...)`` in a
+# fixed order, but every hot ``in`` test below consults the O(1) frozenset
+# companions instead of scanning the tuples per job.
+_TERMINAL_SET = frozenset(TERMINAL)
+_PRIORITIES_SET = frozenset(PRIORITIES)
+_REMOTE_HOSTS_SET = frozenset(REMOTE_HOSTS)
+
 SCHEMA_VERSION = 1
 DEFAULT_STATE_FILE = "/tmp/jvm-ghc-events/remote-queue.json"
 STATE_ENV_VAR = "JVM_GHC_REMOTE_QUEUE_FILE"
@@ -290,10 +298,10 @@ def _validate_enqueue(label: str, cmd: str, host: str, priority: str,
         return "refusing empty --label"
     if not cmd or not cmd.strip():
         return "refusing empty --cmd"
-    if priority not in PRIORITIES:
+    if priority not in _PRIORITIES_SET:
         return (f"invalid --priority {priority!r}; "
                 f"want one of {list(PRIORITIES)}")
-    if host != "any" and host not in REMOTE_HOSTS:
+    if host != "any" and host not in _REMOTE_HOSTS_SET:
         return (f"invalid --host {host!r}; "
                 f"want 'any' or one of {list(REMOTE_HOSTS)}")
     if not isinstance(timeout_s, (int, float)) or isinstance(timeout_s, bool) \
@@ -356,10 +364,17 @@ def _find(state: dict, job_id: str) -> dict | None:
 
 def _prune_completed(state: dict) -> None:
     """Keep queued/running unbounded; retain the last 20 completed jobs."""
-    live = [j for j in state["jobs"]
-            if not isinstance(j, dict) or j.get("status") not in TERMINAL]
-    done = [j for j in state["jobs"]
-            if isinstance(j, dict) and j.get("status") in TERMINAL]
+    # Note [B3 single prune partition]: live/completed used to be selected
+    # by two full comprehensions over ``state["jobs"]``. One pass routes
+    # each entry to its bucket with the same predicates and order; the
+    # sort and the ``[-20:]`` retention are unchanged.
+    live: list = []
+    done: list = []
+    for j in state["jobs"]:
+        if isinstance(j, dict) and j.get("status") in _TERMINAL_SET:
+            done.append(j)
+        else:
+            live.append(j)
     done.sort(key=lambda j: (float(j.get("finished_at") or 0), str(j.get("id"))))
     state["jobs"] = live + done[-KEEP_COMPLETED:]
 
@@ -470,7 +485,7 @@ def snapshot(state_file: str | Path | None = None) -> dict:
             queued.append(row)
         elif status == "running":
             running.append(row)
-        elif status in TERMINAL:
+        elif status in _TERMINAL_SET:
             recent.append(row)
     recent.sort(key=lambda r: str(r.get("id")), reverse=True)
     return {"counts": counts, "running": running, "queued": queued,
@@ -785,7 +800,7 @@ def dispatch_once(hosts: list[dict] | None = None,
             if not isinstance(h, dict) or h.get("state") != "idle":
                 continue
             hname = str(h.get("host"))
-            if hname not in REMOTE_HOSTS:
+            if hname not in _REMOTE_HOSTS_SET:
                 continue
             ok_disk, _reason = _host_disk_ok(h, min_gb)
             if not ok_disk:
@@ -801,11 +816,20 @@ def dispatch_once(hosts: list[dict] | None = None,
     try:
         with _locked_state(path, exclusive=True) as guard:
             state = guard.state
-            busy = {str(j.get("assigned_host")) for j in state["jobs"]
-                    if isinstance(j, dict) and j.get("status") == "running"
-                    and j.get("assigned_host")}
-            queued = [j for j in state["jobs"]
-                      if isinstance(j, dict) and j.get("status") == "queued"]
+            # Note [B3 single dispatch scan]: the busy-host set and the
+            # queued-job list used to be built by two full comprehensions
+            # over ``state["jobs"]``. One pass classifies each entry with
+            # the same predicates into the same containers and order.
+            busy: set[str] = set()
+            queued: list[dict] = []
+            for j in state["jobs"]:
+                if not isinstance(j, dict):
+                    continue
+                if j.get("status") == "running":
+                    if j.get("assigned_host"):
+                        busy.add(str(j.get("assigned_host")))
+                elif j.get("status") == "queued":
+                    queued.append(j)
             if not queued:
                 return []
             to_launch: list[tuple[dict, str]] = []

@@ -218,12 +218,15 @@ def read_cached_log(job_id: str, tail_lines: int | None = 400,
             text = raw.decode("utf-8", errors="replace")
         except Exception:
             continue
-        total = len(text.splitlines()) if text else 0
+        # Note [B3 single splitlines pass]: the tail slice used to split
+        # the decoded text twice (once for the total, once for the slice).
+        # One split feeds both the count and the ``[-N:]`` window.
+        lines = text.splitlines() if text else []
+        total = len(lines)
         if tail_lines is None:
             return (text, path, total, False)
         if total <= tail_lines:
             return (text, path, total, False)
-        lines = text.splitlines()
         return ("\n".join(lines[-tail_lines:]) + "\n",
                 path, total, True)
     return (None, None, 0, False)

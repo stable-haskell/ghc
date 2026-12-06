@@ -28,10 +28,15 @@ else:
     active = [g for g in state["goals"] if g["status"] == "active"]
     # ADR 0014: several goals may be active. Prefer state["active_goal"] when it
     # names one of them; otherwise the lowest id.
+    # Note [B3 active-goal index]: the preferred-goal lookup used to scan
+    # ``active`` twice (``any`` + ``next``). One dict serves both the
+    # membership test and the selection; ids are unique (``goals`` above is
+    # keyed by id), so the chosen goal is identical.
     preferred = state.get("active_goal")
     if active:
-        if preferred and any(g["id"] == preferred for g in active):
-            g = next(g for g in active if g["id"] == preferred)
+        active_by_id = {g["id"]: g for g in active}
+        if preferred and preferred in active_by_id:
+            g = active_by_id[preferred]
         else:
             g = sorted(active, key=lambda x: x["id"])[0]
         extras = [a["id"] for a in active if a["id"] != g["id"]]

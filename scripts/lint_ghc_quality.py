@@ -89,7 +89,22 @@ _SEE_NOTE_RE = re.compile(
 )
 _NOTE_DEF_RE = re.compile(r"Note\s*\[([^\]\n]+)\]")
 
+# Note [B3 hoisted hot-path patterns]: the ``ghc-options`` header test used
+# to run ``re.match`` with an inline pattern on every ``.cabal`` line, and
+# ``pragma_allows`` rebuilt ``set(PARTIAL_NAMES + ("!!",))`` on every
+# partial hit. Both now live at module scope; the compiled
+# ``_GHC_OPTIONS_RE.match`` is byte-identical to the inline ``re.match``
+# (start-anchored, ``(?i)`` == ``re.IGNORECASE``).
+_GHC_OPTIONS_RE = re.compile(r"ghc-options\s*:", re.IGNORECASE)
+_PARTIAL_OR_BANG = frozenset(PARTIAL_NAMES + ("!!",))
+
 _HS_OPERATOR_CHARS = set("!$%&*+./<=>?@\\^|:-~#")
+# Note [B3 char-class sets]: the per-character scanners below test single
+# characters against tiny string/tuple literals on every position of every
+# line. Frozensets make those membership tests O(1) without changing any
+# accepted/rejected character.
+_HS_NAME_TAIL = frozenset("_')]}")
+_HS_QUOTE_TAIL = frozenset("_'")
 
 
 def split_haskell_line(line, depth):
@@ -161,7 +176,7 @@ def split_haskell_line(line, depth):
 
 def _is_char_literal_start(line, i):
     """Heuristic: ``'`` opens a char literal unless it extends a name."""
-    if i > 0 and (line[i - 1].isalnum() or line[i - 1] in "_')]}"):
+    if i > 0 and (line[i - 1].isalnum() or line[i - 1] in _HS_NAME_TAIL):
         return False
     j = i + 1
     if j < len(line) and line[j] == "\\":
@@ -169,12 +184,12 @@ def _is_char_literal_start(line, i):
         while k < len(line) and line[k] not in ("'", "\n"):
             k += 1
         if k < len(line) and line[k] == "'":
-            return not (k + 1 < len(line) and (line[k + 1].isalnum() or line[k + 1] in "_'"))
+            return not (k + 1 < len(line) and (line[k + 1].isalnum() or line[k + 1] in _HS_QUOTE_TAIL))
         return False
     if j < len(line) and line[j] not in ("'", "\n"):
         k = j + 1
         if k < len(line) and line[k] == "'":
-            return not (k + 1 < len(line) and (line[k + 1].isalnum() or line[k + 1] in "_'"))
+            return not (k + 1 < len(line) and (line[k + 1].isalnum() or line[k + 1] in _HS_QUOTE_TAIL))
     return False
 
 
@@ -284,7 +299,7 @@ def pragma_allows(raw_line, name):
     if not match:
         return True
     listed = {tok.strip() for tok in match.group(1).split(",")}
-    if listed & set(PARTIAL_NAMES + ("!!",)):
+    if listed & _PARTIAL_OR_BANG:
         return name in listed
     return True
 
@@ -414,7 +429,7 @@ def _cabal_option_blocks(text):
     current = None
     for lineno, raw in enumerate(text.splitlines(), 1):
         stripped = raw.strip()
-        if re.match(r"(?i)ghc-options\s*:", stripped):
+        if _GHC_OPTIONS_RE.match(stripped):
             value = stripped.split(":", 1)[1]
             current = [lineno, [value]]
             blocks.append(current)
@@ -625,42 +640,62 @@ TRIAD_PROD_PREFIXES = ("jvm/", "native-hs/", "scripts/")
 
 _TRIAD_DOC_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
 
+# Note [B3 single-pass triad-leg scan]: ``check_triad_legs`` used to run
+# 6 + 5 + 9 = 20 regex searches over the full added-test text per commit
+# (three ``any()`` sweeps). Each leg now compiles to one alternation that
+# a single ``search`` decides: ``any(rx.search(t))`` is true exactly when
+# the ``(?:a|b|...)`` alternation matches, and every pattern here is
+# backreference-free, so the boolean outcome is byte-identical while the
+# text is scanned once per leg instead of once per pattern. The per-leg
+# tuples stay for fine-grained use; the combined forms drive the gate.
+_REGRESSION_PATTERNS = (
+    r"regression",
+    r"repro",
+    r"P\d+-\d+",
+    r"bug",
+    r"issue",
+    r"INV-QUAL-007",
+)
 _REGRESSION_RES = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"regression",
-        r"repro",
-        r"P\d+-\d+",
-        r"bug",
-        r"issue",
-        r"INV-QUAL-007",
-    )
+    re.compile(pattern, re.IGNORECASE) for pattern in _REGRESSION_PATTERNS
+)
+_REGRESSION_RE = re.compile(
+    "|".join("(?:%s)" % pattern for pattern in _REGRESSION_PATTERNS),
+    re.IGNORECASE,
 )
 # NOTE: "valid" uses a lookbehind so the negative marker "invalid" never
 # counts as positive evidence.
+_POSITIVE_PATTERNS = (
+    r"positive",
+    r"(?<!in)valid",
+    r"boundary",
+    r"corpus",
+    r"\(\+\)",
+)
 _POSITIVE_RES = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"positive",
-        r"(?<!in)valid",
-        r"boundary",
-        r"corpus",
-        r"\(\+\)",
-    )
+    re.compile(pattern, re.IGNORECASE) for pattern in _POSITIVE_PATTERNS
+)
+_POSITIVE_RE = re.compile(
+    "|".join("(?:%s)" % pattern for pattern in _POSITIVE_PATTERNS),
+    re.IGNORECASE,
+)
+_NEGATIVE_PATTERNS = (
+    r"negative",
+    r"reject",
+    r"refus",
+    r"corrupt",
+    r"invalid",
+    r"adversarial",
+    r"malformed",
+    r"race",
+    r"\(-\)",
 )
 _NEGATIVE_RES = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"negative",
-        r"reject",
-        r"refus",
-        r"corrupt",
-        r"invalid",
-        r"adversarial",
-        r"malformed",
-        r"race",
-        r"\(-\)",
-    )
+    re.compile(pattern, re.IGNORECASE) for pattern in _NEGATIVE_PATTERNS
+)
+_NEGATIVE_RE = re.compile(
+    "|".join("(?:%s)" % pattern for pattern in _NEGATIVE_PATTERNS),
+    re.IGNORECASE,
 )
 
 TRIAD_LEGS = ("regression", "positive", "negative")
@@ -727,9 +762,9 @@ def is_fix_commit(subject, files, require_triad=False):
 def check_triad_legs(added_text):
     """Map each triad leg to whether ``added_text`` shows evidence of it."""
     return {
-        "regression": any(item.search(added_text) for item in _REGRESSION_RES),
-        "positive": any(item.search(added_text) for item in _POSITIVE_RES),
-        "negative": any(item.search(added_text) for item in _NEGATIVE_RES),
+        "regression": _REGRESSION_RE.search(added_text) is not None,
+        "positive": _POSITIVE_RE.search(added_text) is not None,
+        "negative": _NEGATIVE_RE.search(added_text) is not None,
     }
 
 
@@ -927,7 +962,12 @@ def check_fix_triad(repo, rev="HEAD", staged=False, require_triad=False):
 
 def render_triad_text(results):
     """Render human-readable triad gate diagnostics."""
+    # Note [B3 single summary fold]: the checked/failed totals used to cost
+    # two extra full passes over ``results`` after the render loop. They
+    # are tallied in the same pass now; the rendered text is unchanged.
     lines = []
+    checked = 0
+    failed = 0
     for item in results:
         if not item["required"]:
             lines.append(
@@ -945,10 +985,10 @@ def render_triad_text(results):
                 "fix-triad FAIL %s %s missing leg(s): %s"
                 % (item["sha"], item["subject"], ", ".join(item["missing"]))
             )
-    checked = sum(1 for item in results if item["required"])
-    failed = sum(
-        1 for item in results if item["required"] and not item["passed"]
-    )
+        if item["required"]:
+            checked += 1
+            if not item["passed"]:
+                failed += 1
     lines.append(
         "fix-triad: %d defect-fix commit(s) checked, %d passed, %d failed"
         % (checked, checked - failed, failed)
@@ -1180,8 +1220,21 @@ def _is_vendored_oracle(rel):
     outside this repository, and INV-TEST-001 protects oracle evidence
     from implementation-slice edits, so their references can never be
     repaired in-tree.
+
+    Note [B3 component-boundary match]: ``Path(rel).parts`` rebuilt a
+    ``Path`` per scanned file just to test one path component. The
+    disjunction below matches exactly the component-equality semantics
+    (leading, middle, trailing, absolute, or trailing-slash ``oracle``)
+    with plain prefix/substring tests and no per-file ``Path`` build.
     """
-    return "oracle" in Path(str(rel)).parts
+    s = str(rel)
+    return (
+        s == "oracle"
+        or s.startswith("oracle/")
+        or s.startswith("/oracle/")
+        or "/oracle/" in s
+        or s.endswith("/oracle")
+    )
 
 
 def build_note_stats(definitions, references):

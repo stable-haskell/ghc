@@ -232,8 +232,13 @@ def build_argv(drv: str, out_link: Path, *, max_jobs: int = 1, cores: int = 4) -
 def assert_envelope(argv: list) -> None:
     """Regression guard for the envelope itself: raises if a forbidden
     flag or a flake/file evaluation argument is present."""
+    # Note [B3 envelope membership set]: each forbidden flag used to scan
+    # the whole argv list (O(3N)). One set build serves all three ordered
+    # checks with identical errors and precedence; the flake/file scan
+    # below still walks argv in order afterwards.
+    present = set(argv)
     for bad in ("--rebuild", "--check", "--store"):
-        if bad in argv:
+        if bad in present:
             raise ValueError(f"envelope violation: {bad!r} present in argv")
     for a in argv:
         if a.startswith(".#") or a.startswith("git+") or a.endswith(".nix"):

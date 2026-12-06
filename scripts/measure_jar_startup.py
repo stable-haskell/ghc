@@ -42,11 +42,16 @@ def digest(path: Path) -> str:
     return h.hexdigest()
 
 
+# Note [B3 hoisted size multipliers]: the unit table used to be rebuilt
+# as a fresh dict on every ``cap_bytes`` call. The module-level map is
+# consulted identically with no per-call allocation.
+_SIZE_MULTIPLIERS = {"k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}
+
+
 def cap_bytes(value: str) -> int:
     value = value.strip()
-    multiplier = {"k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}
     suffix = value[-1:].lower()
-    return int(value[:-1]) * multiplier[suffix] if suffix in multiplier else int(value)
+    return int(value[:-1]) * _SIZE_MULTIPLIERS[suffix] if suffix in _SIZE_MULTIPLIERS else int(value)
 
 
 def effective_cpu_limits(requested_seconds: int,

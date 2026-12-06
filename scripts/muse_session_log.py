@@ -240,7 +240,15 @@ def prettify_muse_session_jsonl(path: Path,
     blocks: list[str] = []
     events: list[dict] = []
     pending_calls: dict[str, dict] = {}
-    pending_order: list[dict] = []
+    # Note [B3 id-keyed pending queue]: ``pending_order`` used to be a list,
+    # so every tool-result paid O(N) ``pop(0)`` (memmove), O(N) ``in``, and
+    # O(N) ``remove``. It is now an insertion-ordered ``{id(ev): ev}`` map:
+    # FIFO order is preserved by dict insertion order, the head pops in
+    # O(1), and membership/removal are O(1) identity tests. Identity is
+    # exact here because every ``target`` compared below is the same object
+    # that was appended (``in`` on equal-but-distinct dicts could differ,
+    # but that case cannot arise: targets come only from this map).
+    pending_order: dict[int, dict] = {}
     model = ""
     turns = 0
     tool_calls_count = 0
@@ -348,7 +356,7 @@ def prettify_muse_session_jsonl(path: Path,
                                 events.append(ev_obj)
                                 if cid:
                                     pending_calls[cid] = ev_obj
-                                pending_order.append(ev_obj)
+                                pending_order[id(ev_obj)] = ev_obj
                         blocks.append("\n".join(lines))
                 elif ek == "tool_result_batch_committed":
                     results = ev.get("results")
@@ -361,9 +369,9 @@ def prettify_muse_session_jsonl(path: Path,
                                 cid, exit_code, out_text = _extract_tool_result_info(res)
                                 target = pending_calls.pop(cid, None) if cid else None
                                 if target is None and pending_order:
-                                    target = pending_order.pop(0)
-                                elif target is not None and target in pending_order:
-                                    pending_order.remove(target)
+                                    target = pending_order.pop(next(iter(pending_order)))
+                                elif target is not None and id(target) in pending_order:
+                                    del pending_order[id(target)]
                                 if target is not None:
                                     target["exit"] = exit_code
                                     target["out"] = out_text or "(empty output)"
@@ -419,16 +427,30 @@ def prettify_muse_session_jsonl(path: Path,
         }
 
     # Append derived telemetry summary event when there are real events.
+    # Note [B3 single telemetry fold]: the wall fallback, tool counts, and
+    # slowest-event scan used to cost three extra full passes over
+    # ``events``. One loop tallies tool pairs, failures, and the maximum
+    # ``dt`` together; ``max`` keeps the first maximal element and so does
+    # the strict ``>`` below, keeping the telemetry event byte-identical.
     if events:
         wall_s = (
             round(max(0.0, (last_us - first_us) / 1_000_000.0), 1)
             if (first_us is not None and last_us is not None)
             else round(sum(float(e.get("dt") or 0.0) for e in events), 1)
         )
-        tool_evs = [e for e in events if e.get("k") == "tool_pair"]
-        failed_tools = sum(1 for e in tool_evs if e.get("exit"))
-        slow_ev = max(events, key=lambda e: float(e.get("dt") or 0.0))
+        tool_count = 0
+        failed_tools = 0
+        slow_ev = events[0]
         slow_dt = float(slow_ev.get("dt") or 0.0)
+        for e in events:
+            if e.get("k") == "tool_pair":
+                tool_count += 1
+                if e.get("exit"):
+                    failed_tools += 1
+            dt = float(e.get("dt") or 0.0)
+            if dt > slow_dt:
+                slow_dt = dt
+                slow_ev = e
         slow_lbl = str(slow_ev.get("tool") or slow_ev.get("k") or "")
         events.append({
             "t": events[-1]["t"],
@@ -437,7 +459,7 @@ def prettify_muse_session_jsonl(path: Path,
             "kv": [
                 ["Wall", f"{wall_s:.1f}s"],
                 ["Turns", str(turns)],
-                ["Tools", str(len(tool_evs))],
+                ["Tools", str(tool_count)],
                 ["Failed", str(failed_tools)],
                 ["Slowest", f"+{slow_dt:.1f}s {slow_lbl}".strip()],
             ],

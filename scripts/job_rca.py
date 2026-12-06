@@ -96,23 +96,36 @@ def valid_job_id(job_id: str) -> bool:
     return bool(job_id) and bool(_JOB_ID_RE.match(str(job_id)))
 
 
-def _signature_lines(log_text: str) -> list[str]:
-    """Log lines matching any masked-failure signature (order kept)."""
+# Note [B3 single-pass signature/head scan]: ``analyze_log_text`` used to
+# split the log twice -- once in ``_signature_lines`` for masked-failure
+# hits and once more for the ``head`` fallback summary line. The scan below
+# records both in one pass (the head is the first stripped non-empty line,
+# truncated exactly as before). ``_example_checks`` keeps its ordered,
+# duplicate-free output but tests membership against a ``seen`` set
+# instead of scanning the (limit-capped) ``names`` list per candidate.
+def _signature_lines(log_text: str) -> tuple[list[str], str]:
+    """Signature hits (order kept) plus the first non-empty line (head)."""
     hits: list[str] = []
+    head = ""
     for line in str(log_text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if head == "":
+            head = stripped[:200]
         if any(sig in line for sig in MASKED_SIGNATURES):
-            stripped = line.strip()
-            if stripped:
-                hits.append(stripped[:500])
-    return hits
+            hits.append(stripped[:500])
+    return hits, head
 
 
 def _example_checks(signatures: list[str], limit: int = 3) -> list[str]:
     """Pluck ``*Check``/``*Test`` names out of signature lines."""
     names: list[str] = []
+    seen: set[str] = set()
     for line in signatures:
         for name in _CHECK_NAME_RE.findall(line):
-            if name not in names:
+            if name not in seen:
+                seen.add(name)
                 names.append(name)
             if len(names) >= limit:
                 return names
@@ -131,7 +144,7 @@ def analyze_log_text(job_id: str, rc: int | None, log_text: str,
     ``build-compile`` / ``infra-env`` / ``test-failure`` / ``unknown``.
     """
     text = str(log_text or "")
-    sigs = _signature_lines(text)
+    sigs, head = _signature_lines(text)
     fail_count = len(sigs)
     try:
         rc_val: int | None = None if rc is None else int(rc)
@@ -187,8 +200,6 @@ def analyze_log_text(job_id: str, rc: int | None, log_text: str,
     else:
         category = "unknown"
     first = (sigs[0] if sigs else "")
-    head = next((ln.strip()[:200] for ln in text.splitlines()
-                 if ln.strip()), "")
     summary_sig = first or head or f"rc={rc_val}"
     return {
         **base,

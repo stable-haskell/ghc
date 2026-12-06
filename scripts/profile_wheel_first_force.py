@@ -152,8 +152,17 @@ def parse_trace(trace_path: Path) -> tuple[dict, dict]:
     from protocol import parse_startup_trace
 
     records = parse_startup_trace(trace_path)
-    phase_records = [r for r in records if "phases" in r]
-    counter_records = [r for r in records if r.get("boundary") == "rts_counters"]
+    # Note [B3 single trace partition]: the phase and counter records used
+    # to be selected by two full comprehensions over ``records``. One pass
+    # classifies each record into both buckets with the same predicates
+    # and order, so the downstream ``[-1]`` selections are unchanged.
+    phase_records = []
+    counter_records = []
+    for r in records:
+        if "phases" in r:
+            phase_records.append(r)
+        if r.get("boundary") == "rts_counters":
+            counter_records.append(r)
     if not phase_records:
         raise ValueError(f"{trace_path}: no phase record (trace missing?)")
     if not counter_records:
