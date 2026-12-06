@@ -142,7 +142,11 @@
 -- semantics (See Note [TVar Cells]); 'dataToTagSmall#' and
 -- 'dataToTagLarge#' read the 0-based constructor tag (See Note
 -- [Data-Tag Small\/Large Lowering]); 'yield#' is an inline
--- sequencing point (See Note [Scheduler Yield]);
+-- sequencing point (See Note [Scheduler Yield]); full-word
+-- address atomics ('atomicReadWordAddr#', 'atomicWriteWordAddr#',
+-- 'atomicCasWordAddr#', 'atomicExchangeWordAddr#' and the
+-- 'fetch*WordAddr#' family) are sequentially consistent machine-word
+-- operations at a raw 'Addr#' (See Note [Atomic Address Words]);
 -- 'noDuplicate#' on an erased state token is identity.
 -- State tokens are operationally null: every effect is plain memory
 -- sequencing, which is exactly what the LLVM optimizer observes.
@@ -1145,6 +1149,16 @@ effectfulPrimops =
   , "fetchNandIntArray#"
   , "atomicReadIntArray#"
   , "atomicWriteIntArray#"
+  , "atomicReadWordAddr#"
+  , "atomicWriteWordAddr#"
+  , "atomicCasWordAddr#"
+  , "atomicExchangeWordAddr#"
+  , "fetchAddWordAddr#"
+  , "fetchSubWordAddr#"
+  , "fetchAndWordAddr#"
+  , "fetchNandWordAddr#"
+  , "fetchOrWordAddr#"
+  , "fetchXorWordAddr#"
   , "newPinnedByteArray#"
   , "tagToEnum#"
   , "raise#"
@@ -4259,6 +4273,17 @@ lowerPrimop ctx name args rets tycon = case name of
   "fetchNandIntArray#" -> fetchNandIntArray
   "atomicReadIntArray#" -> atomicReadIntArray
   "atomicWriteIntArray#" -> atomicWriteIntArray
+  -- Full-word address atomics (See Note [Atomic Address Words]).
+  "atomicReadWordAddr#" -> atomicReadWordAddr
+  "atomicWriteWordAddr#" -> atomicWriteWordAddr
+  "atomicCasWordAddr#" -> atomicCasWordAddr
+  "atomicExchangeWordAddr#" -> atomicExchangeWordAddr
+  "fetchAddWordAddr#" -> fetchAddWordAddr
+  "fetchSubWordAddr#" -> fetchSubWordAddr
+  "fetchAndWordAddr#" -> fetchAndWordAddr
+  "fetchNandWordAddr#" -> fetchNandWordAddr
+  "fetchOrWordAddr#" -> fetchOrWordAddr
+  "fetchXorWordAddr#" -> fetchXorWordAddr
   -- Pinned buffers and their payload base (see Note [Pinned Byte
   -- Arrays]).
   "newPinnedByteArray#" -> newPinnedByteArray
@@ -5559,6 +5584,101 @@ lowerPrimop ctx name args rets tycon = case name of
         _ -> lowerFail
           "MstgToLlvmBitcode: atomicWriteIntArray# needs no result rep"
       _ -> lowerFail "MstgToLlvmBitcode: atomicWriteIntArray# needs 4 args"
+    -- Note [Atomic Address Words]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'atomicReadWordAddr#', 'atomicWriteWordAddr#',
+    -- 'atomicCasWordAddr#', 'atomicExchangeWordAddr#' and the
+    -- 'fetch*WordAddr#' family ('fetchAddWordAddr#',
+    -- 'fetchSubWordAddr#', 'fetchAndWordAddr#', 'fetchNandWordAddr#',
+    -- 'fetchOrWordAddr#' and 'fetchXorWordAddr#') are the full-word
+    -- atomic lanes over a raw 'Addr#'. Unlike 'casIntArray#'
+    -- (See Note [Atomic Array Words]) there is no byte-array header
+    -- and no index: the address is the slot. GHC 9.14 types every
+    -- value lane as 'Word#' (one machine word), so a result rep
+    -- other than 'i64', or an address that is not a pointer, refuses
+    -- loudly. Ordering is sequentially consistent with system scope
+    -- on every operation, matching the array family: the fragment
+    -- has no weaker-ordering primitive. The read is one
+    -- 'ILoadAtomic' (a pure atomic load). The write is one
+    -- 'IStoreAtomic'. Compare-exchange is strong (never spuriously
+    -- fails) and returns the predecessor word via 'ICmpXchg'.
+    -- Exchange is 'RMWXchg'. Each fetch lane maps to the matching
+    -- 'atomicrmw' opcode and returns the predecessor word. All of
+    -- these instruction kinds are already verified by the bitcode
+    -- writer, so no new encoding is introduced. A misaligned address
+    -- is out of contract (the primops are can_fail): this lowering
+    -- does not invent a fallback, and the sub-word address family
+    -- ('atomicCasWord8Addr#' and friends) keeps refusing at
+    -- 'lowerPrimop'. The frontend binds the address with a
+    -- default-only 'PrimAlt' (See Note [Non-Integer PrimAlt]).
+    -- See Note [Atomic Address Words] at 'atomicReadWordAddr',
+    -- 'atomicWriteWordAddr', 'atomicCasWordAddr',
+    -- 'atomicExchangeWordAddr' and 'fetchAddrRMW'.
+    addrWordPtr _pname (p, TyPtr) = pure p
+    addrWordPtr pname (_, _) =
+      lowerFail
+        ("MstgToLlvmBitcode: " ++ pname ++ " needs an address")
+    wordResult pname act = case rets of
+      [t]
+        | t == i64 -> act
+        | otherwise ->
+            lowerFail
+              ("MstgToLlvmBitcode: " ++ pname
+                ++ " needs a word result rep")
+      _ ->
+        lowerFail
+          ("MstgToLlvmBitcode: " ++ pname ++ " needs one result rep")
+    atomicReadWordAddr = case args of
+      [a, _s] -> wordResult "atomicReadWordAddr#" $ do
+        slot <- addrWordPtr "atomicReadWordAddr#" a
+        prev <- emitV (ILoadAtomic i64 slot 8 AOSeqCst SyncSystem)
+        buildStruct rets [(prev, i64)]
+      _ -> lowerFail "MstgToLlvmBitcode: atomicReadWordAddr# needs 2 args"
+    atomicWriteWordAddr = case args of
+      [a, v, _s] -> case rets of
+        [] -> do
+          slot <- addrWordPtr "atomicWriteWordAddr#" a
+          val <- coerceI64 v
+          _ <- emit (IStoreAtomic val slot 8 AOSeqCst SyncSystem)
+          buildStruct rets []
+        _ ->
+          lowerFail
+            "MstgToLlvmBitcode: atomicWriteWordAddr# needs no result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: atomicWriteWordAddr# needs 3 args"
+    atomicCasWordAddr = case args of
+      [a, old, new, _s] -> wordResult "atomicCasWordAddr#" $ do
+        slot <- addrWordPtr "atomicCasWordAddr#" a
+        expect <- coerceI64 old
+        replacement <- coerceI64 new
+        won <- emitV
+          (ICmpXchg False slot expect replacement
+            AOSeqCst AOSeqCst SyncSystem (Just 8))
+        prev <- emitV (IExtractValue won [0])
+        buildStruct rets [(prev, i64)]
+      _ -> lowerFail "MstgToLlvmBitcode: atomicCasWordAddr# needs 4 args"
+    atomicExchangeWordAddr =
+      fetchAddrRMW RMWXchg "atomicExchangeWordAddr#"
+    fetchAddWordAddr = fetchAddrRMW RMWAdd "fetchAddWordAddr#"
+    fetchSubWordAddr = fetchAddrRMW RMWSub "fetchSubWordAddr#"
+    fetchAndWordAddr = fetchAddrRMW RMWAnd "fetchAndWordAddr#"
+    fetchNandWordAddr = fetchAddrRMW RMWNand "fetchNandWordAddr#"
+    fetchOrWordAddr = fetchAddrRMW RMWOr "fetchOrWordAddr#"
+    fetchXorWordAddr = fetchAddrRMW RMWXor "fetchXorWordAddr#"
+    -- Shared address fetch/exchange core (See Note [Atomic Address Words]):
+    -- one sequentially consistent system-scope 'atomicrmw'
+    -- of the given opcode at the address, returning the predecessor
+    -- word.
+    fetchAddrRMW op pname = case args of
+      [a, incr, _s] -> wordResult pname $ do
+        slot <- addrWordPtr pname a
+        delta <- coerceI64 incr
+        prev <- emitV
+          (IAtomicRMW op slot delta
+            AOSeqCst SyncSystem False Nothing)
+        buildStruct rets [(prev, i64)]
+      _ ->
+        lowerFail
+          ("MstgToLlvmBitcode: " ++ pname ++ " needs 3 args")
     -- Note [Pinned Byte Arrays]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~
     -- 'newPinnedByteArray#' allocates exactly like 'newByteArray#'
@@ -5776,10 +5896,9 @@ litConstAs rt lit = case lit of
       ("MstgToLlvmBitcode: unsupported case literal: " ++ show lit)
 
 -- | Whether a case-dispatch type needs float lowering (See Note
--- [Float Case Dispatch]): only 'TyFloat'/'TyDouble' do; every
--- other 'PrimAlt' representation rides the integer 'ISwitch'. The
--- match is total (no wildcard), so a future lane fails loudly at
--- compile time instead of silently taking the integer switch.
+-- [Float Case Dispatch]). Integer reps use 'ISwitch'. Every other
+-- rep is See Note [Non-Integer PrimAlt]. The match is total (no
+-- wildcard), so a future lane fails loudly at compile time.
 isFloatDispatchTy :: LlvmType -> Bool
 isFloatDispatchTy TyFloat = True
 isFloatDispatchTy TyDouble = True
@@ -5793,6 +5912,47 @@ isFloatDispatchTy (TyStruct _ _) = False
 isFloatDispatchTy (TyFun _ _ _) = False
 isFloatDispatchTy TyLabel = False
 isFloatDispatchTy TyMetadata = False
+
+-- Note [Non-Integer PrimAlt]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- LLVM 'switch' accepts only integer selectors
+-- (See Note [Float Case Dispatch] for the float lane). A 'PrimAlt'
+-- whose rep is neither an integer nor a float (the pinned
+-- frontend's 'case' on 'Addr#' from 'mutableByteArrayContents#'
+-- is one) cannot be an 'ISwitch'. Real GHC output for that case
+-- is a binder plus
+-- one 'DefaultAlt' and no literal arm: the lowering is one 'IBr'
+-- to the default block, and the case binder already holds the
+-- scrutinee. A literal arm on such a rep has no honest encoding
+-- and refuses. Integer reps keep 'ISwitch', including a
+-- default-only integer case.
+-- See Note [Non-Integer PrimAlt] at 'emitPrimAltDispatch'.
+emitPrimAltDispatch
+  :: LlvmValue -> LlvmType -> [(LlvmConst, String)] -> String -> M ()
+emitPrimAltDispatch key rt caseTargets defBlock = case rt of
+  TyFloat -> emitFloatDispatch key rt caseTargets defBlock
+  TyDouble -> emitFloatDispatch key rt caseTargets defBlock
+  TyInt _ -> do
+    _ <- emit (ISwitch rt key defBlock caseTargets)
+    pure ()
+  TyVoid -> nonInteger
+  TyPtr -> nonInteger
+  TyPtrAddr _ -> nonInteger
+  TyArray _ _ -> nonInteger
+  TyVector _ _ -> nonInteger
+  TyStruct _ _ -> nonInteger
+  TyFun _ _ _ -> nonInteger
+  TyLabel -> nonInteger
+  TyMetadata -> nonInteger
+  where
+    nonInteger
+      | null caseTargets = do
+          _ <- emit (IBr defBlock)
+          pure ()
+      | otherwise =
+          lowerFail
+            ("MstgToLlvmBitcode: non-integer PrimAlt cannot switch: "
+              ++ show rt)
 
 -- | Float case dispatch (See Note [Float Case Dispatch]): an ordered
 -- @fcmp oeq@ + @condbr@ chain over the literal arms in source
@@ -6080,11 +6240,8 @@ lowerCaseVal ctx scrut binder alttype alts = do
       caseVals <- mapM (litConstAs rt . fst) litCases
       let caseTargets = zip caseVals (map snd litCases)
       -- See Note [Float Case Dispatch].
-      if isFloatDispatchTy rt
-        then emitFloatDispatch key rt caseTargets defBlock
-        else do
-          _ <- emit (ISwitch rt key defBlock caseTargets)
-          pure ()
+      -- See Note [Non-Integer PrimAlt].
+      emitPrimAltDispatch key rt caseTargets defBlock
       if needsTrap
         then trapBlock defBlock
         else pure ()
@@ -7905,11 +8062,8 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
       caseVals <- mapM (litConstAs rt . fst) litCases
       let caseTargets = zip caseVals (map snd litCases)
       -- See Note [Float Case Dispatch].
-      if isFloatDispatchTy rt
-        then emitFloatDispatch key rt caseTargets defBlock
-        else do
-          _ <- emit (ISwitch rt key defBlock caseTargets)
-          pure ()
+      -- See Note [Non-Integer PrimAlt].
+      emitPrimAltDispatch key rt caseTargets defBlock
       if needsTrap
         then trapBlock defBlock
         else pure ()
