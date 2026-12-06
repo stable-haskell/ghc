@@ -74,6 +74,7 @@ _PROCESS_JARGON_RE = re.compile(
 # every previously inline ``re.sub``/``re.match`` pattern compiles once
 # here. Patterns and replacements are unchanged.
 _CLEAN_INV_RE = re.compile(r"\bINV-[A-Z]+-\d+(?:\.\.\d+)?\s*")
+_CLEAN_GOAL_RE = re.compile(r"\bGoal\s+\d{4}(?:\s*[:\-]\s*|\s+)?")
 _CLEAN_WS2_RE = re.compile(r"\s{2,}")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _INLINE_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
@@ -1141,8 +1142,9 @@ def _render_live_flag_sprawl_md(flag_data: dict[str, Any]) -> str:
 
 
 def _clean_track_title(title: Any) -> str:
-    """Strip internal governance codes (e.g. INV-QUAL-001..007) from live track titles."""
+    """Strip internal governance codes (e.g. INV-QUAL-001..007, Goal 0037) from live track titles."""
     cleaned = _CLEAN_INV_RE.sub("", str(title or ""))
+    cleaned = _CLEAN_GOAL_RE.sub("", cleaned)
     return _CLEAN_WS2_RE.sub(" ", cleaned).strip()
 
 
