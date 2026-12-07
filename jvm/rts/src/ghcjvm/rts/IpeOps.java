@@ -296,15 +296,22 @@ public final class IpeOps {
   /**
    * THUNK/PAP IPE publication (Goal 0024 contract §6). THUNK entries use
    * descriptor identity ({@code tableName}/{@code label} are the
-   * descriptor name); PAP entries use the FIXED generic {@code PAP/PAP}
-   * pair (one immutable entry per shared image owner — per-value
-   * descriptor names would conflict, so no per-PAP provenance is
-   * claimed). Type/unit/module/source stay explicitly empty (unknown,
-   * never invented); {@code closureDescU32} is the native type.
+   * descriptor name, null refused; empty stays legal as the explicit
+   * unknown marker, like the five always-empty fields); PAP entries use the
+   * FIXED generic {@code PAP/PAP} pair (one immutable entry per shared image
+   * owner — per-value descriptor names would conflict, so no per-PAP
+   * provenance is claimed and a non-null PAP name refuses loudly instead of
+   * being silently dropped). Type/unit/module/source stay explicitly empty
+   * (unknown, never invented); {@code closureDescU32} is the native type.
    */
   private static IllegalArgumentException refuseKind(int kind) {
     return new IllegalArgumentException(
         "publishThunkPapIpe needs THUNK or PAP, have kind " + kind);
+  }
+
+  private static IllegalArgumentException refusePapName() {
+    return new IllegalArgumentException(
+        "publishThunkPapIpe takes no PAP name (entries are generic PAP/PAP); pass null");
   }
 
   static void publishThunkPapIpe(Addr keyAddr, int kind, String name, int closureDescU32) {
@@ -312,6 +319,10 @@ public final class IpeOps {
       Objects.requireNonNull(name, "null THUNK descriptor name");
       IpeRegistry.publish(keyAddr, name, "", name, "", "", "", "", closureDescU32);
     } else if (kind == Abi.PAP) {
+      if (name != null) {
+        // See Note [IPE Lookup Cold-Refusal Outlining].
+        throw refusePapName();
+      }
       IpeRegistry.publish(keyAddr, "PAP", "", "PAP", "", "", "", "", closureDescU32);
     } else {
       // See Note [IPE Lookup Cold-Refusal Outlining].

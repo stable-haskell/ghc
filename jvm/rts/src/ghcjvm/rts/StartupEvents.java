@@ -92,6 +92,26 @@ public final class StartupEvents {
   }
 
   /**
+   * Deterministic startup init for the user-event log (native {@code
+   * initEventLogging} analogue).
+   *
+   * <p>Sets the shared {@link TraceSink} gate to {@code enable} before any
+   * fiber runs: the same input always yields the same gate state (enabling
+   * twice, or disabling twice, is a no-op the second time), and while the
+   * gate is off no event is recorded, dropped, or counted. Production still
+   * starts disabled until flag plumbing passes the equivalent of native
+   * {@code -l}; the launcher calls this exactly once with the parsed flag.
+   * This class is outside the guest {@link Loader} allowlist, so the entry
+   * stays host-only.
+   *
+   * @param enable true to record {@code traceEvent#} / {@code
+   *     traceBinaryEvent#} / {@code traceMarker#} posts, false to discard them
+   */
+  public static void initEventLogging(boolean enable) {
+    TraceSink.setEnabled(enable);
+  }
+
+  /**
    * Attach real event services to {@code scheduler}.
    *
    * @param scheduler production scheduler, non-null
