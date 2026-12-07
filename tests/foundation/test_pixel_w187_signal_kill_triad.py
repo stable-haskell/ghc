@@ -912,6 +912,26 @@ class SignalKillPositive(unittest.TestCase):
         self.assertIn("21 passed, 0 failed", install)
         b3 = _run_check("ghcjvm.rts.PerfRtsSignalsConcB3Check")
         self.assertIn("PASS PerfRtsSignalsConcB3Check", b3)
+        # Helper-carrier fix (48915921b contract): helper-side legs run on
+        # a distinct non-bound carrier, and self-bind on the bound carrier
+        # stays pinned closed. All four previously failing legs plus the
+        # new refusal pins must be green.
+        for leg in ("ok b3-pos-session-bind",
+                    "ok b3-pos-session-release",
+                    "ok b3-pos-transfer-revoke-idle",
+                    "ok b3-pos-search-found",
+                    "ok b3-pos-elig-helper-carrier",
+                    "ok b3-neg-elig-helper-self-refuses",
+                    "ok b3-neg-transfer-self-bind",
+                    "ok b3-neg-transfer-self-bind-live",
+                    "ok b3-neg-session-self-bind-acquire",
+                    "ok b3-neg-session-self-bind",
+                    "ok b3-neg-session-self-release",
+                    "ok b3-neg-transfer-self-bind-still-live",
+                    "ok b3-neg-search-helper-self-refuses"):
+            self.assertIn(leg, b3,
+                          "b3 helper-carrier leg missing: " + leg)
+        self.assertNotIn("FAIL", b3)
 
 
 class SignalKillNegative(unittest.TestCase):

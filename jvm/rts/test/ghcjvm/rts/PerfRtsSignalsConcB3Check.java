@@ -606,11 +606,15 @@ public final class PerfRtsSignalsConcB3Check {
     SignalHandlerStore.record(5, saved);
 
     // Bound-task transfer lifecycle: offer -> bind -> ACK, exactly once.
+    // The helper side runs on a distinct non-bound carrier: the attached
+    // bound carrier never binds its own offer as a helper (self-bind
+    // refuses; see neg-transfer-self-bind / neg-session-self-bind).
     BoundTask t = attached();
     long gen = t.offer();
     check("pos-transfer-offer-live", t.isLive(gen) && t.phase() == BoundTask.Phase.OFFERED, "phase");
+    Thread helperCarrier = new Thread("b3-helper");
     BoundTaskHelper.Session sess =
-        new BoundTaskHelper.Session(t, Thread.currentThread());
+        new BoundTaskHelper.Session(t, helperCarrier);
     check("pos-session-acquire", sess.acquire() && sess.generation() == gen, "gen");
     check("pos-session-bind", sess.bind() && t.phase() == BoundTask.Phase.HELD, "phase");
     check("pos-session-release", sess.release() && t.phase() == BoundTask.Phase.RELEASED, "phase");
@@ -630,13 +634,21 @@ public final class PerfRtsSignalsConcB3Check {
             == BoundTaskEligibility.Verdict.BOUND_FIBER_OFF_TASK, "verdict");
     check("pos-elig-helper", BoundTaskEligibility.helperVerdict(plain, t2)
         == BoundTaskEligibility.Verdict.ELIGIBLE, "verdict");
+    // Carrier-aware helper verdict: the same unbound fiber is ELIGIBLE for
+    // a distinct helper carrier, but refused when the asking carrier is the
+    // attached bound carrier (never release helper work onto it).
+    Thread helperSelf = new Thread("b3-helper-search");
+    check("pos-elig-helper-carrier", BoundTaskEligibility.helperVerdict(plain, t2, helperSelf)
+        == BoundTaskEligibility.Verdict.ELIGIBLE, "verdict");
+    check("neg-elig-helper-self-refuses", BoundTaskEligibility.helperVerdict(plain, t2, self)
+        == BoundTaskEligibility.Verdict.UNBOUND_FIBER_ON_BOUND_TASK, "verdict");
     ArrayDeque<Fiber> runq = new ArrayDeque<>();
     runq.add(plain);
     runq.add(bound);
     int sizeBefore = runq.size();
     Object firstBefore = runq.peekFirst();
     BoundTaskEligibility.SearchResult found = BoundTaskEligibility.search(
-        runq, BoundTaskEligibility.Site.HELPER, t2, self);
+        runq, BoundTaskEligibility.Site.HELPER, t2, helperSelf);
     check("pos-search-found",
         found.outcome() == BoundTaskEligibility.Outcome.FOUND && found.fiber() == plain
             && found.index() == 0 && found.scanned() == 1, "search");
@@ -883,6 +895,29 @@ public final class PerfRtsSignalsConcB3Check {
     }
     check("neg-transfer-bind-stale", !td.bind(999L, Thread.currentThread()), "bind");
     check("neg-transfer-ack-stale", !td.ack(999L), "ack");
+    // Self-bind refusal (48915921b contract): the bound carrier never binds
+    // its own offer as a helper — direct bind, session bind, and a HELPER
+    // search from the attached carrier all fail closed without mutation.
+    BoundTask tSelf = attached();
+    long gSelf = tSelf.offer();
+    check("neg-transfer-self-bind", !tSelf.bind(gSelf, Thread.currentThread()), "self-bind");
+    check("neg-transfer-self-bind-live",
+        tSelf.phase() == BoundTask.Phase.OFFERED && tSelf.isLive(gSelf), "mutated");
+    BoundTaskHelper.Session selfSess =
+        new BoundTaskHelper.Session(tSelf, Thread.currentThread());
+    check("neg-session-self-bind-acquire",
+        selfSess.acquire() && selfSess.generation() == gSelf, "gen");
+    check("neg-session-self-bind", !selfSess.bind(), "self-bind");
+    check("neg-session-self-release", !selfSess.release(), "release");
+    check("neg-transfer-self-bind-still-live",
+        tSelf.phase() == BoundTask.Phase.OFFERED && tSelf.isLive(gSelf), "mutated");
+    Fiber selfPlain = bareFiber();
+    selfPlain.state = FiberState.READY;
+    ArrayDeque<Fiber> selfRunq = new ArrayDeque<>();
+    selfRunq.add(selfPlain);
+    check("neg-search-helper-self-refuses", BoundTaskEligibility.search(
+        selfRunq, BoundTaskEligibility.Site.HELPER, tSelf, Thread.currentThread()).outcome()
+        == BoundTaskEligibility.Outcome.ALL_INELIGIBLE, "outcome");
     BoundTaskHelper.Session dead = new BoundTaskHelper.Session(td, Thread.currentThread());
     check("neg-session-bind-idle", !dead.bind(), "bind");
     check("neg-session-release-idle", !dead.release(), "release");
