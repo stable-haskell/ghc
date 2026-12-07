@@ -159,6 +159,9 @@ if [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; t
   if [[ -d "/nix/var/nix/profiles/default/bin" ]]; then
     export PATH="${PATH}:/nix/var/nix/profiles/default/bin"
   fi
+  if [[ -S "/nix/var/nix/daemon-socket/socket" && -z "${NIX_REMOTE:-}" ]]; then
+    export NIX_REMOTE="daemon"
+  fi
 fi
 GHC_PKG_EXPLICIT=0
 if [[ -n "${GHC_PKG:-}" ]]; then
