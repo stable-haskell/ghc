@@ -243,12 +243,16 @@ main = do
   args <- getArgs
   case parseArgs args of
     Left err -> hPutStrLn stderr ("wasmgc-bench-runner: " ++ err) >> exitFailure
-    Right opts -> do
-      when (optList opts) (mapM_ (putStrLn . bkName) benchCorpus)
-      let rows = [runRow kern passes | kern <- benchCorpus, passes <- [0, 6]]
-      mapM_ printRow rows
-      when (optComparison opts) (printComparison rows)
-      case optJsonOut opts of
-        Nothing -> return ()
-        Just path -> writeFile path (rowsJsonB3 rows)
-      when (any (not . rowOk) rows) exitFailure
+    -- @--list-kernels@ is a pure listing contract: print the kernel
+    -- names and exit 0 without preparing any kernel, so listing stays
+    -- green (and tool-free) even if a kernel fails preparation.
+    Right opts
+      | optList opts -> mapM_ (putStrLn . bkName) benchCorpus
+      | otherwise -> do
+          let rows = [runRow kern passes | kern <- benchCorpus, passes <- [0, 6]]
+          mapM_ printRow rows
+          when (optComparison opts) (printComparison rows)
+          case optJsonOut opts of
+            Nothing -> return ()
+            Just path -> writeFile path (rowsJsonB3 rows)
+          when (any (not . rowOk) rows) exitFailure

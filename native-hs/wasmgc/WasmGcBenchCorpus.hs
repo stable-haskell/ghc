@@ -646,12 +646,14 @@ kernRbTreeInsert = single "rbTreeInsert" [modul] (gV modName "main") [] [15120 +
     -- 'kernAdtTreeSum').
     --
     -- The right-side (@checkRAt@) and left-right (@checkLRAt@) decision
-    -- subtrees are shared across several alternative positions. The
-    -- backend requires every local binder within one function to carry
-    -- a distinct (name, ordinal), so each shared subtree is a Haskell
-    -- function over an ordinal base: every binder it introduces is
-    -- base-relative, while parameters and enclosing pattern variables
-    -- keep their literal ordinals. Use sites pick disjoint bases.
+    -- subtrees are shared across several alternative positions.
+    -- 'MstgLint' requires every local binder within one module to
+    -- carry a distinct (name, ordinal) with one representation, so
+    -- each shared subtree is a Haskell function over an ordinal base:
+    -- every binder it introduces is base-relative, while parameters
+    -- and enclosing pattern variables keep their literal ordinals.
+    -- Use sites pick disjoint bases that also avoid every other
+    -- function in this module (e.g. base 100 reaches @(\"w\", 106)).
     balanceBind =
       gFn modName "balance" [lI "c" 1, lR "RbTy" "l" 2, lI "y" 3, lR "RbTy" "r" 4] $
         caseInt (iop "==#" [var (localIdent "c" 1), num 1]) (lI "w" 5) $
@@ -801,13 +803,20 @@ kernRbTreeInsert = single "rbTreeInsert" [modul] (gV modName "main") [] [15120 +
                     iop "+#" [num 1, var (localIdent "ss" 123)]
           , defAlt [] (MLit (NumberLit "int" "0"))
           ]
+    -- NOTE: the colour-scrutinee binder below must not reuse any
+    -- (name, ordinal) already taken elsewhere in this module:
+    -- 'MstgLint' keys representation consistency on the bare local
+    -- identity module-wide, so @(\"w\", 106)@ drifted against the
+    -- @ref:RbTy@ case binder the @balance@ decision subtrees derive
+    -- from base 100. Ordinals at 5000+ are free of every 'balance'
+    -- base (100-2280) and every other kernel ordinal (<= 131).
     blackHeightBind =
       gFn modName "blackHeight" [lR "RbTy" "t" 99] $
         caseAlg rbTy (MVar (localIdent "t" 99)) (lI "w" 100) $
           [ dataAlt modName "E" [] (MLit (NumberLit "int" "0"))
           , dataAlt modName "T" (tBinders 101 102 103 104) $
               mlet (lI "h" 105) (thunkOf (MApp blackHeight [var (localIdent "a" 102)])) $
-                caseInt (iop "==#" [var (localIdent "c" 101), num 1]) (lI "w" 106) $
+                caseInt (iop "==#" [var (localIdent "c" 101), num 1]) (lI "w" 5006) $
                   [ litAlt 1 (iop "+#" [num 1, var (localIdent "h" 105)])
                   , defAlt [] (MVar (localIdent "h" 105))
                   ]
