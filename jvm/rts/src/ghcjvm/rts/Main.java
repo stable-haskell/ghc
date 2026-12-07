@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.locks.LockSupport;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -82,7 +83,7 @@ public final class Main {
     if (argv.length == 1 && "--train-boot-core".equals(argv[0])) {
       System.exit(trainBootCore());
     }
-    int status = run(argv);
+    int status = guardTopLevel(() -> run(argv));
     if (status == SIGNAL_TERMINAL_PENDING) {
       // SOLE host-smashing delivery site (with the packaged JarMain
       // boundary): cleanup done and carrier unbound inside runIo; die
@@ -692,6 +693,34 @@ public final class Main {
     DeviceWrite.flushStdout();
     flushLauncherOutput();
     return status;
+  }
+
+  /**
+   * Top-level host-fault guard for the two CLI boundaries ({@link #main}
+   * and the packaged {@code JarMain.main}): runs {@code action} (the
+   * {@link #run} turn) and maps any escaping host {@link Throwable} to
+   * the typed {@code ghc-jvm: fault:} diagnostic plus {@link
+   * Abi#EXIT_FAULT}, after best-effort draining everything the program
+   * already emitted (C stdio, then coalesced fd-1 stdout) ahead of the
+   * fault line (WT-W6 order). A success value passes through unchanged,
+   * and the in-process {@link #SIGNAL_TERMINAL_PENDING} sentinel is
+   * untouched (still claimed by the outer boundary). Without this guard
+   * a host fault that no inner seam maps -- heap exhaustion under the
+   * fixed test caps, linkage/initialization errors, a JIT host fault on
+   * a GraalVM run, or the in-process SIGNAL-routing tripwire -- escapes
+   * to the JVM default handler: the coalesced stdout is lost and the
+   * process dies with an unmapped status instead of a flushed,
+   * diagnosed fault.
+   */
+  static int guardTopLevel(Callable<Integer> action) {
+    try {
+      return action.call();
+    } catch (Throwable t) {
+      MallocOps.flushCStdioIfNeeded();
+      DeviceWrite.flushStdout();
+      System.err.println("ghc-jvm: fault: " + t);
+      return Abi.EXIT_FAULT;
+    }
   }
 
   static int run(String[] argv) {

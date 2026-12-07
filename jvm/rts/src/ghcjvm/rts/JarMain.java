@@ -167,7 +167,12 @@ public final class JarMain {
     long innerTimerStartNs = INNER_TIMER ? System.nanoTime() : -1L;
     try {
       StartupTimings.startImage();
-      int status = run(argv);
+      // Top-level host-fault guard (see Main.guardTopLevel): a host
+      // fault escaping run() (heap exhaustion, linkage/initialization
+      // or JIT errors, the SIGNAL-routing tripwire) still drains the
+      // coalesced stdout and exits with the typed fault status instead
+      // of losing output to the JVM default handler.
+      int status = Main.guardTopLevel(() -> run(argv));
       // True process-exit boundary (packaged twin of Main.main): run() has
       // returned, so any signal delivery attempt already ran inside it; a
       // real signal died first and never reaches here, while a surviving
