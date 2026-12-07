@@ -616,25 +616,29 @@ final class Codegen {
   static final MethodTypeDesc MT_FILL_CAF = MethodTypeDesc.of(CD_void, CD_OBJECT_ARR);
   /**
    * Wave 33E packed descriptor fill: ONE static RTS helper decodes every
-   * descriptor-table chunk. Generated {@code <init>} code calls only this
-   * allowlisted {@code Info} entry (plus its own private reps decoder), so
-   * {@code Info} stays the sole RTS owner referenced by new {@code <init>}
-   * code and the Loader allowlist is unwidened.
+   * block-descriptor chunk. Generated {@code <init>} code calls only this
+   * allowlisted {@code Info} entry, so {@code Info} stays the sole RTS
+   * owner referenced by new {@code <init>} code and the Loader allowlist
+   * is unwidened. PAP tables fill through sharded same-module helpers
+   * below (Loader-clean: only the allowlisted {@code Pap.descriptor}
+   * entry, called from helpers rather than {@code <init>}).
    */
   static final MethodTypeDesc MT_INIT_PACKED_INFOS =
       MethodTypeDesc.of(CD_void, CD_CODE, CD_INFO_ARR, CD_String, CD_String, CD_int);
   static final ClassDesc CD_BYTE_ARR =
       java.lang.constant.ConstantDescs.CD_byte.arrayType();
   static final ClassDesc CD_BYTE_ARR_ARR = CD_BYTE_ARR.arrayType();
+  static final MethodTypeDesc MT_INIT_PAP_DESCS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
+  static final MethodTypeDesc MT_INIT_PAP_REPS = MethodTypeDesc.of(CD_void, CD_BYTE_ARR_ARR);
   /**
-   * Wave 33E packed {@code argReps} fill: the generated class decodes its
-   * own rep-template chunks (same-module private call, Loader-clean) into
-   * {@code papRepTemplates}. The wire format is one {@code char} of entry
-   * count, then per entry one length {@code char} plus {@code (byte + 1)}
-   * chars per lane ({@code +1} keeps the chunk NUL-free).
+   * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
+   * helper is bounded by the cumulative worst-case byte budget below (well
+   * under {@link ClassLimits#SHARD_CODE_MAX}), with the legacy 256-entry cap
+   * retained as a secondary bound so small-entry sharding is unchanged.
    */
-  static final MethodTypeDesc MT_INIT_PACKED_REPS =
-      MethodTypeDesc.of(CD_void, CD_BYTE_ARR_ARR, CD_String, CD_int);
+  static final int PAP_SHARD_BYTES = 32768;
+  /** Entries per PAP init helper: secondary cap behind {@link #PAP_SHARD_BYTES}. */
+  static final int PAP_SHARD_ENTRIES = 256;
   /**
    * Wave 10-4 PAP hoisting: per-module deduplicated PAP descriptors and
    * {@code argReps} templates live in instance fields, initialized once in
@@ -642,7 +646,7 @@ final class Codegen {
    * bodies load them from {@code this} instead of calling {@code
    * Pap.descriptor(String)} and filling a fresh {@code byte[]} per call.
    *
-   * <p>Wave 33E packed chunks: every {@code packed}/{@code names} literal
+   * <p>Wave 33E packed block chunks: every {@code packed}/{@code names} literal
    * stays at or under this many chars, well under the 65,535-byte JVM
    * {@code CONSTANT_Utf8} limit even at maximum UTF-8 expansion. Chunk
    * boundaries always fall on entry boundaries.
@@ -4450,7 +4454,7 @@ final class Codegen {
    * D-074: route to the sharded {@code <init>} whenever the combined
    * {@code <init>} estimate (packed chunks plus inlined CAF registrations)
    * exceeds the method cap, even at or under {@link ClassLimits#SHARD_BLOCKS}
-   * blocks. Wave 33E packs every table into {@code ldc}+{@code invokestatic}
+   * blocks. Wave 33E packs the block table into {@code ldc}+{@code invokestatic}
    * chunk calls (about 32 B worst case each), so the block count only
    * matters through the chunk count: the 1401-block/700-CAF module that
    * {@code CompilerAbiCheck} pins to the single shape still fits.
@@ -4488,9 +4492,9 @@ final class Codegen {
             + emitting * ClassLimits.CAF_BYTES_PER_ENTRY_MAX
             + primLanes * PRIM_LANE_INIT_BYTES_MAX
             + 64;
-    // Wave 33E: PAP tables init through packed chunks, so <init> only pays
-    // the array setups plus a few ldc/call sequences per chunk.
-    estimate += 64L + 32L * (packedPapRanges().size() + packedRepRanges().size());
+    // Wave 10-4: PAP tables init through helpers, so <init> only pays the
+    // array setups plus one call per helper.
+    estimate += 64L + 16L * (papDescShards() + papRepShards());
     return estimate > ClassLimits.METHOD_CODE_MAX;
   }
 
@@ -4617,28 +4621,21 @@ final class Codegen {
   }
 
   /**
-   * Wave 33E: allocate and fill the PAP site tables from packed chunks,
-   * assigning the final fields exactly once. No-op when the module has no
-   * table of that kind (the field is not even declared then). Array
-   * temporaries live in raw locals starting at {@code base}.
-   *
-   * <p>Descriptors decode through the shared {@link Info#initPackedInfos}
-   * PAP mode ({@code code == null}); rep templates decode through this
-   * class's own private {@code initPackedReps} (same-module call). Neither
-   * path adds an RTS owner to {@code <init>}'s references.
+   * Wave 10-4: allocate and fill the PAP site tables from the shard
+   * helpers, assigning the final fields exactly once. No-op when the
+   * module has no table of that kind (the field is not even declared
+   * then). Array temporaries live in raw locals starting at {@code base}.
    */
   private void initPapSites(CodeBuilder cb, int base) {
     if (!papDescNames.isEmpty()) {
       ldcInt(cb, papDescNames.size());
       cb.anewarray(CD_INFO);
       cb.astore(base);
-      for (int[] range : packedPapRanges()) {
-        cb.aconst_null();
+      int shards = papDescShards();
+      for (int k = 0; k < shards; k++) {
+        cb.aload(0);
         cb.aload(base);
-        cb.ldc("");
-        cb.ldc(packedPapNames(range[0], range[1]));
-        ldcInt(cb, range[0]);
-        cb.invokestatic(CD_INFO, "initPackedInfos", MT_INIT_PACKED_INFOS);
+        cb.invokevirtual(thisClass, "initPapDescs$" + k, MT_INIT_PAP_DESCS);
       }
       cb.aload(0);
       cb.aload(base);
@@ -4649,11 +4646,11 @@ final class Codegen {
       ldcInt(cb, papRepLayouts.size());
       cb.anewarray(CD_BYTE_ARR);
       cb.astore(repBase);
-      for (int[] range : packedRepRanges()) {
+      int shards = papRepShards();
+      for (int k = 0; k < shards; k++) {
+        cb.aload(0);
         cb.aload(repBase);
-        cb.ldc(packedRepChunk(range[0], range[1]));
-        ldcInt(cb, range[0]);
-        cb.invokestatic(thisClass, "initPackedReps", MT_INIT_PACKED_REPS);
+        cb.invokevirtual(thisClass, "initPapReps$" + k, MT_INIT_PAP_REPS);
       }
       cb.aload(0);
       cb.aload(repBase);
@@ -4856,162 +4853,116 @@ final class Codegen {
    */
   private static final int PRIM_LANE_INIT_BYTES_MAX = 32;
 
-  /** Wave 33E: NUL-joined PAP descriptor names for {@code [lo, hi)}. */
-  private String packedPapNames(int lo, int hi) {
-    StringBuilder sb = new StringBuilder();
-    for (int i = lo; i < hi; i++) {
-      sb.append(papDescNames.get(i)).append('\0');
-    }
-    return sb.toString();
+  /**
+   * Fill one {@code papDescriptors[i]} entry (the canonical {@link
+   * ghcjvm.rts.Pap} descriptor for that name) from the array on the stack.
+   */
+  private void emitPapDescriptorAt(CodeBuilder cb, int i) {
+    cb.ldc(i);
+    cb.ldc(papDescNames.get(i));
+    cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+    cb.aastore();
   }
 
-  /**
-   * Wave 33E: packed rep-templates literal for {@code [lo, hi)}: one entry-
-   * count {@code char}, then per entry one length {@code char} plus {@code
-   * (byte + 1)} chars per lane. All lane values are non-negative {@link
-   * Abi} reps, so {@code +1} keeps the chunk NUL-free.
-   */
-  private String packedRepChunk(int lo, int hi) {
-    StringBuilder sb = new StringBuilder();
-    sb.append((char) (hi - lo));
-    for (int i = lo; i < hi; i++) {
-      byte[] layout = papRepLayouts.get(i);
-      sb.append((char) layout.length);
-      for (byte v : layout) {
-        sb.append((char) (v + 1));
+  /** Fill one {@code papRepTemplates[i]} entry from the array on the stack. */
+  private void emitPapRepAt(CodeBuilder cb, int i) {
+    byte[] layout = papRepLayouts.get(i);
+    cb.ldc(i);
+    cb.ldc(layout.length);
+    cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    for (int j = 0; j < layout.length; j++) {
+      cb.dup();
+      cb.ldc(j);
+      cb.ldc((int) layout[j]);
+      cb.bastore();
+    }
+    cb.aastore();
+  }
+
+  /** Fills {@code papDescriptors} entries for {@code [lo, hi)} (shard helper). */
+  private void initPapDescsShard(ClassBuilder clb, int shard, int lo, int hi) {
+    clb.withMethodBody("initPapDescs$" + shard, MT_INIT_PAP_DESCS, ClassFile.ACC_PRIVATE, cb -> {
+      for (int i = lo; i < hi; i++) {
+        cb.aload(1); // papDescriptors array parameter
+        emitPapDescriptorAt(cb, i);
       }
-    }
-    return sb.toString();
+      cb.return_();
+    });
+  }
+
+  /** Fills {@code papRepTemplates} entries for {@code [lo, hi)} (shard helper). */
+  private void initPapRepsShard(ClassBuilder clb, int shard, int lo, int hi) {
+    clb.withMethodBody("initPapReps$" + shard, MT_INIT_PAP_REPS, ClassFile.ACC_PRIVATE, cb -> {
+      for (int i = lo; i < hi; i++) {
+        cb.aload(1); // papRepTemplates array parameter
+        emitPapRepAt(cb, i);
+      }
+      cb.return_();
+    });
+  }
+
+  /** PAP helper shard counts (0 when the table is empty: no field, no helper). */
+  private int papDescShards() {
+    return papDescRanges().size();
+  }
+
+  private int papRepShards() {
+    return papRepRanges().size();
   }
 
   /**
-   * Wave 33E: private per-class decoder for packed rep-template chunks
-   * (emitted only when the module has PAP sites). A fixed-size integer
-   * loop over locals; no RTS reference beyond {@code java/lang/String}.
+   * Wave 10-4 P2: dynamic shard ranges {@code [lo, hi)} over PAP table
+   * entries, bounded by the cumulative worst-case byte budget ({@link
+   * #PAP_SHARD_BYTES}) and the legacy entry cap ({@link #PAP_SHARD_ENTRIES}),
+   * whichever binds first. A fixed 256-entry chunk overestimates small
+   * entries and underestimates wide ones: 256 distinct 32-argument rep
+   * layouts cost {@code 256 * (16 + 8*32) = 69,632} worst-case bytes in one
+   * shard, over the method cap. The per-entry models match {@link
+   * #checkShardPlan}: 16 bytes per descriptor entry, {@code 16 + 8 * len}
+   * per rep entry, plus the 64-byte method estimate headroom that {@link
+   * ClassLimits#requireShardEstimate} adds. A single over-budget entry still
+   * emits alone (the exact post-build backstop measures it).
    */
-  private void emitPackedRepsDecoder(ClassBuilder clb) {
-    if (papRepLayouts.isEmpty()) {
-      return;
-    }
-    clb.withMethodBody("initPackedReps", MT_INIT_PACKED_REPS,
-        ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, cb -> {
-          Label loopK = cb.newLabel();
-          Label endK = cb.newLabel();
-          Label loopJ = cb.newLabel();
-          Label endJ = cb.newLabel();
-          MethodTypeDesc charAt = MethodTypeDesc.of(CD_char, CD_int);
-          cb.aload(1);
-          ldcInt(cb, 0);
-          cb.invokevirtual(CD_String, "charAt", charAt);
-          cb.istore(3);
-          ldcInt(cb, 1);
-          cb.istore(4);
-          ldcInt(cb, 0);
-          cb.istore(5);
-          cb.labelBinding(loopK);
-          cb.iload(5);
-          cb.iload(3);
-          cb.if_icmpge(endK);
-          cb.aload(1);
-          cb.iload(4);
-          cb.invokevirtual(CD_String, "charAt", charAt);
-          cb.istore(6);
-          cb.iload(4);
-          ldcInt(cb, 1);
-          cb.iadd();
-          cb.istore(4);
-          cb.iload(6);
-          cb.newarray(java.lang.classfile.TypeKind.BYTE);
-          cb.astore(8);
-          ldcInt(cb, 0);
-          cb.istore(7);
-          cb.labelBinding(loopJ);
-          cb.iload(7);
-          cb.iload(6);
-          cb.if_icmpge(endJ);
-          cb.aload(8);
-          cb.iload(7);
-          cb.aload(1);
-          cb.iload(4);
-          cb.invokevirtual(CD_String, "charAt", charAt);
-          ldcInt(cb, 1);
-          cb.isub();
-          cb.i2b();
-          cb.bastore();
-          cb.iload(4);
-          ldcInt(cb, 1);
-          cb.iadd();
-          cb.istore(4);
-          cb.iload(7);
-          ldcInt(cb, 1);
-          cb.iadd();
-          cb.istore(7);
-          cb.goto_(loopJ);
-          cb.labelBinding(endJ);
-          cb.aload(0);
-          cb.iload(2);
-          cb.iload(5);
-          cb.iadd();
-          cb.aload(8);
-          cb.aastore();
-          cb.iload(5);
-          ldcInt(cb, 1);
-          cb.iadd();
-          cb.istore(5);
-          cb.goto_(loopK);
-          cb.labelBinding(endK);
-          cb.return_();
-        });
-  }
-
-  /**
-   * Wave 33E chunk ranges over {@link #papDescNames} such that the
-   * NUL-joined names literal of every chunk stays at or under {@link
-   * #PACKED_CHUNK_CHARS} chars (the ignored {@code packed} literal is a
-   * single empty string). Empty when the module has no PAP descriptors.
-   */
-  private List<int[]> packedPapRanges() {
+  private List<int[]> papDescRanges() {
     List<int[]> out = new ArrayList<>();
     int n = papDescNames.size();
     int lo = 0;
-    int len = 0;
-    for (int i = 0; i < n; i++) {
-      int nameLen = papDescNames.get(i).length() + 1;
-      if (i > lo && len + nameLen > PACKED_CHUNK_CHARS) {
-        out.add(new int[] {lo, i});
-        len = 0;
-        lo = i;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES && acc + 16 <= PAP_SHARD_BYTES) {
+        acc += 16;
+        hi++;
       }
-      len += nameLen;
-    }
-    if (lo < n) {
-      out.add(new int[] {lo, n});
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
     }
     return out;
   }
 
-  /**
-   * Wave 33E chunk ranges over {@link #papRepLayouts} such that every
-   * packed rep-template literal (one count char plus per entry one length
-   * char plus one char per lane) stays at or under {@link
-   * #PACKED_CHUNK_CHARS} chars. Empty when the module has no PAP sites.
-   */
-  private List<int[]> packedRepRanges() {
+  private List<int[]> papRepRanges() {
     List<int[]> out = new ArrayList<>();
     int n = papRepLayouts.size();
     int lo = 0;
-    int len = 1;
-    for (int i = 0; i < n; i++) {
-      int entryLen = 1 + papRepLayouts.get(i).length;
-      if (i > lo && len + entryLen > PACKED_CHUNK_CHARS) {
-        out.add(new int[] {lo, i});
-        len = 1;
-        lo = i;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES) {
+        long entry = 16L + 8L * papRepLayouts.get(hi).length;
+        if (hi > lo && acc + entry > PAP_SHARD_BYTES) {
+          break;
+        }
+        acc += entry;
+        hi++;
       }
-      len += entryLen;
-    }
-    if (lo < n) {
-      out.add(new int[] {lo, n});
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
     }
     return out;
   }
@@ -5402,7 +5353,7 @@ final class Codegen {
     });
   }
 
-  /** Emits the shard helpers for the final block list (no-shard fast path: none). */
+  /** Emits the shard helpers for the final block list (PAP helpers always shard, even one). */
   private void emitShardHelpers(ClassBuilder clb) {
     int n = blocks.size();
     if (needsShardedInit()) {
@@ -5414,9 +5365,16 @@ final class Codegen {
         }
       }
     }
-    // Wave 33E: infos and PAP descriptors decode from packed chunks called
-    // inline from <init>; only the private reps decoder is a helper now.
-    emitPackedRepsDecoder(clb);
+    // Wave 10-4: PAP site helpers always run through shards (even one), so
+    // <init> stays a small dispatcher no matter how many PAP sites exist.
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      initPapDescsShard(clb, k, descRanges.get(k)[0], descRanges.get(k)[1]);
+    }
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      initPapRepsShard(clb, k, repRanges.get(k)[0], repRanges.get(k)[1]);
+    }
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
       for (int k = 0; k < runShards; k++) {
@@ -5450,12 +5408,31 @@ final class Codegen {
         helpers += 1;
       }
     }
-    // Wave 33E: infos and PAP tables decode from packed chunks called inline
-    // from <init> (a few dozen bytes per chunk, measured exactly by the
-    // post-build backstop). Only the private reps decoder adds a method.
-    if (!papRepLayouts.isEmpty()) {
-      helpers += 1;
+    // Wave 10-4 P2: PAP helpers (always sharded, even one shard) follow the
+    // same dynamic ranges the emitter uses. The per-shard estimate is the
+    // exact cumulative worst-case bytes (rounded up to a per-entry rate so
+    // the estimate shape stays (entries, bytesPerEntry)): descriptor entries
+    // cost 16 bytes each, rep entries cost 16 + 8 * len. The post-build size
+    // backstop still measures every helper exactly.
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      int entries = descRanges.get(k)[1] - descRanges.get(k)[0];
+      ClassLimits.requireShardEstimate(null, "initPapDescs$" + k, entries, 16);
     }
+    helpers += descRanges.size();
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      int lo = repRanges.get(k)[0];
+      int hi = repRanges.get(k)[1];
+      long total = 0;
+      for (int i = lo; i < hi; i++) {
+        total += 16L + 8L * papRepLayouts.get(i).length;
+      }
+      int count = hi - lo;
+      int perEntry = (int) ((total + count - 1) / count);
+      ClassLimits.requireShardEstimate(null, "initPapReps$" + k, count, perEntry);
+    }
+    helpers += repRanges.size();
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
       for (int k = 0; k < runShards; k++) {
@@ -5496,7 +5473,8 @@ final class Codegen {
   /**
    * Post-build assertion (fail-closed, not a refusal): measures every emitted
    * method's {@code code_length} and applies the JVMS cap, the 60 KiB shard
-   * backstop for {@code fillCafs$k} helpers, and the Stage-2 footprint
+   * backstop for {@code fillCafs$k} and {@code initPapDescs$k}/
+   * {@code initPapReps$k} helpers, and the Stage-2 footprint
    * trigger. Emission drift fails here with an attributed diagnostic instead
    * of a bare JDK throw.
    */
@@ -5515,7 +5493,8 @@ final class Codegen {
         }
         int length = attr.codeLength();
         try {
-          if (name.startsWith("fillCafs$")) {
+          if (name.startsWith("fillCafs$")
+              || name.startsWith("initPapDescs$") || name.startsWith("initPapReps$")) {
             ClassLimits.requireShardCode(null, name, length);
           } else {
             ClassLimits.requireMethodCode(null, length);
@@ -14937,21 +14916,19 @@ final class Codegen {
           System.err.println("W24CGENERIC mod=" + className + " call=" + f.key() + " tail=" + (k instanceof Tail)
               + " inFns=" + (m.fns.get(f.key()) != null));
         }
-        // W24c: the callee may be an admitted lifted worker whose binder
-        // is not registered in this block method's function scope (the
-        // worker lives in a sibling block). Speculate through it when
-        // the frees and lanes line up; otherwise keep genericApply.
-        if (tryJvmDirectLocalCall(f, args, k, m,
-            () -> genericApply(new Val(m.local(f), null), args, k, m))) {
-          return;
-        }
+        // A saturated self tail call of a local LetRec function value (Pap)
+        // takes the intra-method backedge BEFORE any jvmDirect speculation:
+        // the speculation's abort fallback is genericApply on the Pap slot,
+        // which is not in scope in a fun-value body (only free variables and
+        // formals are bound there), so emitting it fails the build. The
+        // backedge is the designed path for exactly this call (see
+        // selfTailCallFunValue); anything else keeps the speculation below.
         if (k instanceof Tail
             && m.loopIsFunValue
             && m.loopFunction != null
             && m.loopFunction.key().equals(f.key())
             && m.loopArity == args.size()) {
-          // Saturated self tail call of a local LetRec function value (Pap):
-          // shuffle the formals and GOTO the loop header instead of bouncing
+          // Shuffle the formals and GOTO the loop header instead of bouncing
           // through Apply. Void formals occupy no lane (loopParams holds null
           // there) and consume their actual positionally, exactly like the
           // known-function paths. Anything else (undersaturated, oversaturated,
@@ -14964,6 +14941,14 @@ final class Codegen {
             selfVals.add(argVal(args.get(i), m));
           }
           selfTailCallFunValue(selfVals, m);
+          return;
+        }
+        // W24c: the callee may be an admitted lifted worker whose binder
+        // is not registered in this block method's function scope (the
+        // worker lives in a sibling block). Speculate through it when
+        // the frees and lanes line up; otherwise keep genericApply.
+        if (tryJvmDirectLocalCall(f, args, k, m,
+            () -> genericApply(new Val(m.local(f), null), args, k, m))) {
           return;
         }
         genericApply(new Val(m.local(f), null), args, k, m);

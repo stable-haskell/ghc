@@ -114,6 +114,11 @@ public final class Wave10PapEmissionCheck {
       check("w10p: wide layouts runs", false, String.valueOf(t));
     }
     try {
+      papShardSplitTriad();
+    } catch (Throwable t) {
+      check("w10p: triad runs", false, String.valueOf(t));
+    }
+    try {
       weakPassAdmitsHoistedPapMetadata();
     } catch (Throwable t) {
       check("w10p: weak pass hoisted PAP runs", false, String.valueOf(t));
@@ -679,6 +684,131 @@ public final class Wave10PapEmissionCheck {
           "reps=" + java.util.Arrays.toString(p.argReps()));
       check("w10p: wide layouts site arityLeft is 1", p.arityLeft == 1, "left=" + p.arityLeft);
     }
+  }
+
+  // ---------------------------------------------------------- sharding triad
+
+  /**
+   * INV-QUAL-007 triad for the Wave 33E packed-PAP regression (sharded
+   * helpers missing, rep helpers wrong, {@code aastore=0}): PAP descriptor
+   * sharding and rep-template {@code aastore} deduplication are exact and
+   * deterministic across repeated builds, exact at the 256-entry shard
+   * boundary, and fail closed (absent, never degenerate) when the module
+   * has no PAP sites or when layouts differ by a single lane.
+   */
+  private static void papShardSplitTriad() throws Exception {
+    // Regression: 257 distinct descriptors cross the 256-entry cap into
+    // exactly two desc shards, while the 257 identical [INT, INT] templates
+    // deduplicate to one rep entry. The packed regression emitted no
+    // initPapDescs$ helper at all, so the shape legs fail first there;
+    // identical shapes across two builds prove deterministic emission order.
+    List<Compiled> rounds = new ArrayList<>();
+    for (int round = 0; round < 2; round++) {
+      List<Bind> binds = new ArrayList<>();
+      for (int i = 0; i < 257; i++) {
+        Ident fi = gid(MODULE, "t" + i);
+        binds.add(fun(fi,
+            List.of(localBinder(lid("a" + i), INT), localBinder(lid("b" + i), INT),
+                localBinder(lid("c" + i), INT)),
+            List.of(Rep.INT), new LitE(intLit("0"))));
+        binds.add(fun(gid(MODULE, "u" + i), List.of(localBinder(lid("e" + i), INT)),
+            List.of(Rep.LIFTED),
+            new App(fi, List.of(new LitArg(intLit("1")), new LitArg(intLit("2"))))));
+      }
+      rounds.add(compileDoc(doc(false, binds, Map.of())));
+    }
+    verifyBytes(rounds.get(0), "w10p: triad 257");
+    ClassModel cmA = ClassFile.of().parse(rounds.get(0).bytes());
+    ClassModel cmB = ClassFile.of().parse(rounds.get(1).bytes());
+    check("w10p: triad 257 descs split into two helpers",
+        hasMethod(cmA, "initPapDescs$0") && hasMethod(cmA, "initPapDescs$1")
+            && !hasMethod(cmA, "initPapDescs$2"),
+        "helpers wrong");
+    check("w10p: triad split is deterministic across builds",
+        hasMethod(cmB, "initPapDescs$0") && hasMethod(cmB, "initPapDescs$1")
+            && !hasMethod(cmB, "initPapDescs$2")
+            && countAastore(cmB, "initPapReps$0") == countAastore(cmA, "initPapReps$0"),
+        "builds differ");
+    check("w10p: triad dedup holds across the desc boundary",
+        hasMethod(cmA, "initPapReps$0") && !hasMethod(cmA, "initPapReps$1")
+            && countAastore(cmA, "initPapReps$0") == 1,
+        "aastore=" + countAastore(cmA, "initPapReps$0"));
+    Info entry257 = linkEntry(rounds.get(0), "u0", 1, List.of("int"), List.of("lifted"));
+    RunOutcome out257 = runToDone(entry257, new Object[] {}, new long[] {0L}, 1_000_000L);
+    check("w10p: triad 257 runs to DONE", out257.status() == Abi.DONE
+        && out257.fiber().r[0] instanceof Pap,
+        "status=" + out257.status() + " r0=" + out257.fiber().r[0]);
+
+    // Positive (+): exactly 256 descriptors fit the entry cap in ONE shard,
+    // and two layouts differing in one lane stay two entries end to end.
+    List<Bind> edge = new ArrayList<>();
+    for (int i = 0; i < 256; i++) {
+      Ident fi = gid(MODULE, "q" + i);
+      edge.add(fun(fi,
+          List.of(localBinder(lid("p" + i), INT), localBinder(lid("r" + i), INT),
+              localBinder(lid("s" + i), INT)),
+          List.of(Rep.INT), new LitE(intLit("0"))));
+      edge.add(fun(gid(MODULE, "v" + i), List.of(localBinder(lid("w" + i), INT)),
+          List.of(Rep.LIFTED),
+          new App(fi, List.of(new LitArg(intLit("1")), new LitArg(intLit("2"))))));
+    }
+    Compiled ce = compileDoc(doc(false, edge, Map.of()));
+    verifyBytes(ce, "w10p: triad 256");
+    ClassModel cmE = ClassFile.of().parse(ce.bytes());
+    check("w10p: triad 256 descs fit one helper",
+        hasMethod(cmE, "initPapDescs$0") && !hasMethod(cmE, "initPapDescs$1"),
+        "helpers wrong");
+
+    Bind fa = fun(gid(MODULE, "fa"),
+        List.of(localBinder(lid("a1"), INT), localBinder(lid("b1"), INT),
+            localBinder(lid("c1"), INT)),
+        List.of(Rep.INT), new LitE(intLit("0")));
+    Bind fb = fun(gid(MODULE, "fb"),
+        List.of(localBinder(lid("p1"), LIFTED), localBinder(lid("q1"), INT),
+            localBinder(lid("r1"), INT)),
+        List.of(Rep.INT), new LitE(intLit("0")));
+    Bind ga = fun(gid(MODULE, "ga"), List.of(localBinder(lid("d1"), INT)), List.of(Rep.LIFTED),
+        new App(gid(MODULE, "fa"), List.of(new LitArg(intLit("1")), new LitArg(intLit("2")))));
+    Bind gb = fun(gid(MODULE, "gb"), List.of(localBinder(lid("d2"), LIFTED)), List.of(Rep.LIFTED),
+        new App(gid(MODULE, "fb"),
+            List.of(new VarArg(lid("d2")), new LitArg(intLit("3")))));
+    Compiled cm2 = compileDoc(doc(false, List.of(fa, fb, ga, gb), Map.of()));
+    verifyBytes(cm2, "w10p: triad mixed");
+    ClassModel cmM = ClassFile.of().parse(cm2.bytes());
+    check("w10p: triad distinct layouts stay two entries",
+        countAastore(cmM, "initPapReps$0") == 2,
+        "aastore=" + countAastore(cmM, "initPapReps$0"));
+    Info ea = linkEntry(cm2, "ga", 1, List.of("int"), List.of("lifted"));
+    RunOutcome oa = runToDone(ea, new Object[] {}, new long[] {0L}, 1_000_000L);
+    check("w10p: triad [INT, INT] site runs to DONE", oa.status() == Abi.DONE
+        && oa.fiber().r[0] instanceof Pap p && p.wordAt(0) == 1L && p.wordAt(1) == 2L
+        && p.arityLeft == 1 && p.argReps().length == 2,
+        "status=" + oa.status() + " r0=" + oa.fiber().r[0]);
+    Info eb = linkEntry(cm2, "gb", 1, List.of("lifted"), List.of("lifted"));
+    RunOutcome ob = runToDone(eb, new Object[] {new Object()}, new long[] {}, 1_000_000L);
+    check("w10p: triad [REF, INT] site runs to DONE", ob.status() == Abi.DONE
+        && ob.fiber().r[0] instanceof Pap q && q.wordAt(0) == 3L && q.arityLeft == 1
+        && q.argReps().length == 2 && q.argReps()[0] == Abi.REP_REF
+        && q.argReps()[1] == Abi.REP_INT,
+        "status=" + ob.status() + " r0=" + ob.fiber().r[0]);
+
+    // Negative (-): a PAP-free module declares no PAP fields and emits no
+    // PAP helpers (deterministic absence, never a degenerate shard).
+    Bind plain = fun(gid(MODULE, "plain"), List.of(localBinder(lid("z"), INT)),
+        List.of(Rep.INT), new LitE(intLit("42")));
+    Compiled cp = compileDoc(doc(false, List.of(plain), Map.of()));
+    verifyBytes(cp, "w10p: triad plain");
+    ClassModel cmP = ClassFile.of().parse(cp.bytes());
+    check("w10p: triad PAP-free module declares no PAP fields",
+        !declaresField(cmP, "papDescriptors") && !declaresField(cmP, "papRepTemplates"),
+        "fields present");
+    check("w10p: triad PAP-free module emits no PAP helpers",
+        !hasMethod(cmP, "initPapDescs$0") && !hasMethod(cmP, "initPapReps$0"),
+        "helpers present");
+    Info ep = linkEntry(cp, "plain", 1, List.of("int"), List.of("int"));
+    RunOutcome op = runToDone(ep, new Object[] {}, new long[] {5L}, 1_000_000L);
+    check("w10p: triad PAP-free module runs to DONE", op.status() == Abi.DONE && op.fiber().w[0] == 42L,
+        "status=" + op.status() + " w0=" + op.fiber().w[0]);
   }
 
   // ---------------------------------------------------------- WeakTrace R3-R3
