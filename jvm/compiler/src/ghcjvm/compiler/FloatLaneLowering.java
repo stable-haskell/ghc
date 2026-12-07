@@ -380,11 +380,13 @@ public final class FloatLaneLowering {
 
   /**
    * Stack FP fused multiply-add by primop name (three native values to one).
-   * The FNM rows match the bit-lane families bit-for-bit: negating a factor
-   * before a single-rounding {@code fma} flips exactly the product sign
-   * (exact, cannot round), so {@code fnmadd(x,y,z) = -(x*y-z)} is emitted as
-   * negate-after-{@code fmsub}, and {@code fnmsub} as negate-after-
-   * {@code fmadd}. The rounded real is identical either way, hence the bits.
+   * The FNM rows match the bit-lane families bit-for-bit by negating a
+   * factor <em>before</em> the single-rounding {@code fma} (exact, cannot
+   * round): {@code fnmadd(x,y,z)} is {@code fma(x,-y,z)} and {@code fnmsub}
+   * is {@code fma(x,-y,-z)}, with adjacent swaps reaching under the stack
+   * top. A trailing negation instead would flip an exact-zero {@code +0}
+   * to {@code -0} (negation does not commute with the exact-zero sign
+   * rule), disagreeing with both lanes on every exact cancellation.
    */
   public static void emitFpFma(String name, CodeBuilder cb) {
     switch (name) {
@@ -394,13 +396,17 @@ public final class FloatLaneLowering {
         cb.invokestatic(CD_MATH, "fma", DDD_D);
       }
       case "fnmaddDouble#" -> {
+        EmitterSupport.swapTopLongs(cb);
         cb.dneg();
+        EmitterSupport.swapTopLongs(cb);
         cb.invokestatic(CD_MATH, "fma", DDD_D);
-        cb.dneg();
       }
       case "fnmsubDouble#" -> {
-        cb.invokestatic(CD_MATH, "fma", DDD_D);
         cb.dneg();
+        EmitterSupport.swapTopLongs(cb);
+        cb.dneg();
+        EmitterSupport.swapTopLongs(cb);
+        cb.invokestatic(CD_MATH, "fma", DDD_D);
       }
       case "fmaddFloat#" -> cb.invokestatic(CD_MATH, "fma", FFF_F);
       case "fmsubFloat#" -> {
@@ -408,13 +414,18 @@ public final class FloatLaneLowering {
         cb.invokestatic(CD_MATH, "fma", FFF_F);
       }
       case "fnmaddFloat#" -> {
+        // Single-slot float lane: plain swap reaches under the top.
+        cb.swap();
         cb.fneg();
+        cb.swap();
         cb.invokestatic(CD_MATH, "fma", FFF_F);
-        cb.fneg();
       }
       case "fnmsubFloat#" -> {
-        cb.invokestatic(CD_MATH, "fma", FFF_F);
         cb.fneg();
+        cb.swap();
+        cb.fneg();
+        cb.swap();
+        cb.invokestatic(CD_MATH, "fma", FFF_F);
       }
       default -> throw refuseFpFma(name);
     }
