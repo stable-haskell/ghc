@@ -83,6 +83,37 @@ public final class ArrayFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 cold arity-refusal builder shared by all array lanes. The {@code
+   * checked} guard keeps only the length tests plus the throw on the hot
+   * path; the message assembly and the {@code IllegalArgumentException}
+   * construction live here so every hot entry stays well under the C2
+   * {@code FreqInlineSize} budget. Previously a short slot array surfaced
+   * as the JVM's own bounds refusal; valid arities emit byte-identical
+   * code. Twins share one body instance per entry shape; each row keeps
+   * its own name in the refusal.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "array ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     Primops.Emitter newArr = (cb, a, r) -> {
@@ -187,27 +218,27 @@ public final class ArrayFamily implements PrimopFamilySpi {
     };
 
     // newArray#: Int# -> a -> State# s -> (# State# s, MutableArray# s a #)
-    out.put("newArray#", newArr);
+    out.put("newArray#", checked("newArray#", 2, 1, newArr));
     // writeArray#: MutableArray# -> Int# -> a -> State# s -> State# s
-    out.put("writeArray#", writeArr);
+    out.put("writeArray#", checked("writeArray#", 3, 0, writeArr));
     // readArray#: MutableArray# -> Int# -> State# s -> (# State# s, a #)
-    out.put("readArray#", readArr);
+    out.put("readArray#", checked("readArray#", 2, 1, readArr));
 
-    out.put("newSmallArray#", newArr);
-    out.put("writeSmallArray#", writeArr);
-    out.put("readSmallArray#", readArr);
+    out.put("newSmallArray#", checked("newSmallArray#", 2, 1, newArr));
+    out.put("writeSmallArray#", checked("writeSmallArray#", 3, 0, writeArr));
+    out.put("readSmallArray#", checked("readSmallArray#", 2, 1, readArr));
 
     // unsafeFreezeArray#: MutableArray# -> State# -> (# State#, Array# #)
-    out.put("unsafeFreezeArray#", unsafeFreeze);
-    out.put("unsafeFreezeSmallArray#", unsafeFreeze);
+    out.put("unsafeFreezeArray#", checked("unsafeFreezeArray#", 1, 1, unsafeFreeze));
+    out.put("unsafeFreezeSmallArray#", checked("unsafeFreezeSmallArray#", 1, 1, unsafeFreeze));
 
     // freezeArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, Array# #)
-    out.put("freezeArray#", freezeSlice);
-    out.put("freezeSmallArray#", freezeSlice);
+    out.put("freezeArray#", checked("freezeArray#", 3, 1, freezeSlice));
+    out.put("freezeSmallArray#", checked("freezeSmallArray#", 3, 1, freezeSlice));
 
     // copyMutableArray#: src -> soff -> dest -> doff -> n -> State# -> State#
-    out.put("copyMutableArray#", copyMutable);
-    out.put("copySmallMutableArray#", copyMutable);
+    out.put("copyMutableArray#", checked("copyMutableArray#", 5, 0, copyMutable));
+    out.put("copySmallMutableArray#", checked("copySmallMutableArray#", 5, 0, copyMutable));
 
     // copyArray# / copySmallArray# (W2-R2 continuation): Array# -> Int# ->
     // MutableArray# -> Int# -> Int# -> State# -> State# (6|1, state-only).
@@ -215,29 +246,29 @@ public final class ArrayFamily implements PrimopFamilySpi {
     // carrier; both carriers are HsArray, so the existing copyMutable
     // emitter body (HsArray.copyTo, which already documents copyArray#)
     // serves both rows with no new helper, SPI, lanes, or ordering.
-    out.put("copyArray#", copyMutable);
-    out.put("copySmallArray#", copyMutable);
+    out.put("copyArray#", checked("copyArray#", 5, 0, copyMutable));
+    out.put("copySmallArray#", checked("copySmallArray#", 5, 0, copyMutable));
 
     // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
-    out.put("cloneMutableArray#", cloneSlice);
-    out.put("cloneSmallMutableArray#", cloneSlice);
+    out.put("cloneMutableArray#", checked("cloneMutableArray#", 3, 1, cloneSlice));
+    out.put("cloneSmallMutableArray#", checked("cloneSmallMutableArray#", 3, 1, cloneSlice));
 
     // cloneArray# copies a frozen slice; thawArray# copies the same slice
     // into mutable storage. State# and the tuple's state result are VOID and
     // absent from the emitter's physical slot arrays, so each result is r[0].
-    out.put("cloneArray#", freezeSlice);
-    out.put("cloneSmallArray#", freezeSlice);
-    out.put("thawArray#", thawSlice);
-    out.put("thawSmallArray#", thawSlice);
+    out.put("cloneArray#", checked("cloneArray#", 3, 1, freezeSlice));
+    out.put("cloneSmallArray#", checked("cloneSmallArray#", 3, 1, freezeSlice));
+    out.put("thawArray#", checked("thawArray#", 3, 1, thawSlice));
+    out.put("thawSmallArray#", checked("thawSmallArray#", 3, 1, thawSlice));
 
     // unsafeThawArray# / unsafeThawSmallArray#: same closure, with the
     // informational frozen flag cleared (matching unsafeFreeze's carrier).
-    out.put("unsafeThawArray#", unsafeThaw);
-    out.put("unsafeThawSmallArray#", unsafeThaw);
+    out.put("unsafeThawArray#", checked("unsafeThawArray#", 1, 1, unsafeThaw));
+    out.put("unsafeThawSmallArray#", checked("unsafeThawSmallArray#", 1, 1, unsafeThaw));
 
     // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
-    out.put("casArray#", casArr);
-    out.put("casSmallArray#", casArr);
+    out.put("casArray#", checked("casArray#", 4, 2, casArr));
+    out.put("casSmallArray#", checked("casSmallArray#", 4, 2, casArr));
 
     // indexArray#: Array# -> Int# -> (# a #)  (no State#)
     // B3 aliasing: byte-identical body to readArr above (checkcast carrier +
@@ -246,8 +277,8 @@ public final class ArrayFamily implements PrimopFamilySpi {
     // closure: one fewer lambda body in the compiler class, zero behavior
     // delta, bounds/null checks unchanged (HsArray.read owns them).
     Primops.Emitter indexArr = readArr;
-    out.put("indexArray#", indexArr);
-    out.put("indexSmallArray#", indexArr);
+    out.put("indexArray#", checked("indexArray#", 2, 1, indexArr));
+    out.put("indexSmallArray#", checked("indexSmallArray#", 2, 1, indexArr));
 
     // sizeofArray# / sizeofMutableArray# / sizeofSmallArray# /
     // sizeofSmallMutableArray# / getSizeofSmallMutableArray# (W2-R2): logical
@@ -264,11 +295,11 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.i2l();
       cb.lstore(r[0]);
     };
-    out.put("sizeofArray#", sizeofArr);
-    out.put("sizeofMutableArray#", sizeofArr);
-    out.put("sizeofSmallArray#", sizeofArr);
-    out.put("sizeofSmallMutableArray#", sizeofArr);
-    out.put("getSizeofSmallMutableArray#", sizeofArr);
+    out.put("sizeofArray#", checked("sizeofArray#", 1, 1, sizeofArr));
+    out.put("sizeofMutableArray#", checked("sizeofMutableArray#", 1, 1, sizeofArr));
+    out.put("sizeofSmallArray#", checked("sizeofSmallArray#", 1, 1, sizeofArr));
+    out.put("sizeofSmallMutableArray#", checked("sizeofSmallMutableArray#", 1, 1, sizeofArr));
+    out.put("getSizeofSmallMutableArray#", checked("getSizeofSmallMutableArray#", 1, 1, sizeofArr));
 
     // shrinkSmallMutableArray# (W2-SHRINK): SmallMutableArray# -> Int# ->
     // State# -> State# (3|1, state-only). Direct HsArray.shrink reuse:
@@ -283,7 +314,7 @@ public final class ArrayFamily implements PrimopFamilySpi {
       EmitterSupport.emitExactInt(cb, a[1]);
       cb.invokevirtual(CD_HS_ARRAY, "shrink", MT_ARRAY_SHRINK);
     };
-    out.put("shrinkSmallMutableArray#", shrinkSmall);
+    out.put("shrinkSmallMutableArray#", checked("shrinkSmallMutableArray#", 2, 0, shrinkSmall));
     return Map.copyOf(out);
   }
 
