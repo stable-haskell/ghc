@@ -119,35 +119,40 @@ parseOpts = go defaultOpts
     -- the member count instead of paying a quadratic @++@ snoc per
     -- flag. The completed list keeps command-line order.
     go opts [] = Right opts { optMods = reverse (optMods opts) }
-    go opts ("--from-jstg" : input : rest) =
-      go opts { optInput = Just input } rest
+    go opts ("--from-jstg" : input : rest)
+      | Just _ <- optInput opts = Left "--from-jstg given twice"
+      | otherwise = go opts { optInput = Just input } rest
     go opts ("--from-jstg-mod" : spec : rest) =
       case break (== '=') spec of
         (name, '=' : path)
           | not (null name) && not (null path) ->
               go opts { optMods = (name, path) : optMods opts } rest
         _ -> Left "--from-jstg-mod needs NAME=PATH"
-    go opts ("--entry-module" : name : rest) =
-      go opts { optEntry = name } rest
+    go opts ("--entry-module" : name : rest)
+      | null name = Left "--entry-module needs a non-empty MODULE"
+      | otherwise = go opts { optEntry = name } rest
     go opts ("--thinlto" : rest) =
       go opts { optThinLTO = True } rest
     go opts ("--out-dir" : dir : rest) =
       go opts { optOutDir = Just dir } rest
     go opts ("--obj-dir" : dir : rest) =
       go opts { optObjDir = Just dir } rest
-    go opts ("--target" : triple : rest) =
-      go opts { optTarget = Just triple } rest
+    go opts ("--target" : triple : rest)
+      | null triple = Left "--target needs a non-empty TRIPLE"
+      | otherwise = go opts { optTarget = Just triple } rest
     go opts (flag : rest)
       | "--target=" `isPrefixOf` flag =
           -- See Note [B3 LLVM Core Perf]: 'stripPrefix' matches in
           -- a single pass; the guard guarantees the prefix, so the
           -- fallback never fires.
-          go opts { optTarget =
-            Just (fromMaybe flag (stripPrefix "--target=" flag)) } rest
+          case fromMaybe flag (stripPrefix "--target=" flag) of
+            "" -> Left "--target needs a non-empty TRIPLE"
+            triple -> go opts { optTarget = Just triple } rest
     go opts ("-o" : out : rest) =
       go opts { optOutput = Just out } rest
-    go opts ("--main" : name : rest) =
-      go opts { optMain = Just name } rest
+    go opts ("--main" : name : rest)
+      | null name = Left "--main needs a non-empty NAME"
+      | otherwise = go opts { optMain = Just name } rest
     go opts ("--compile-obj" : out : rest) =
       go opts { optCompileObj = Just out } rest
     go opts ("--link-exe" : out : rest) =

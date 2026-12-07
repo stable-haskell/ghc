@@ -10,8 +10,9 @@
 -- turns a batch of freshly lowered modules into one sealed link unit
 -- that @clang -O2 -flto=thin -Wl,-dead_strip@ accepts directly:
 --
--- * exactly one @main@ definition across the unit (a missing or
---   duplicated entry symbol is a loud refusal);
+-- * exactly one @main@ definition across the unit, owned by the
+--   entry module (a missing or duplicated entry symbol, or one owned
+--   by a non-entry member, is a loud refusal);
 -- * one shared @mstg.hp@\/@mstg.hp_lim@ nursery owner (the entry
 --   module) with @external@ declarations in every other member;
 -- * one unified @__ghc_entry_got@ + @__ghc_info_table@ table pair
@@ -329,20 +330,25 @@ findGlobal = Map.lookup
 
 -- | Seal a batch of lowered modules into one link unit owned by the
 -- named entry module. Fails closed ('Left') on an empty unit,
--- duplicate member names, a missing entry module, a missing or
--- duplicated @main@ definition, duplicate externally-visible
--- definitions, nursery or split-table shape drift, references without
--- an owning definition, cross-module arity\/calling-convention drift,
--- post-pass prototype conflicts, or any 'auditModuleQuality'
--- violation.
+-- duplicate member names, corrupt per-member definitions (empty symbol
+-- names or two definitions sharing one name: See Note [Link-Unit
+-- Member Definitions]), a missing entry module, a missing or
+-- duplicated @main@ definition, a @main@ owned by a non-entry member,
+-- duplicate externally-visible definitions, nursery or split-table
+-- shape drift, references without an owning definition, cross-module
+-- arity\/calling-convention drift, post-pass prototype conflicts, or
+-- any 'auditModuleQuality' violation.
 sealLinkUnit :: String -> [LinkMember] -> Either String [LinkMember]
 sealLinkUnit entry members = do
   checkMemberNames members
+  -- Fail closed on corrupt members before any name indexing runs
+  -- (See Note [Link-Unit Member Definitions]).
+  checkMemberDefs members
   entryIx <- case findMember entry members of
     Just ix -> Right ix
     Nothing ->
       Left ("MstgLlvmMultiLink: missing entry module: " ++ entry)
-  checkMain members
+  checkMain entry members
   nurseryOwned <- ownNursery entryIx members
   withTables <- unifyGot entryIx nurseryOwned
   checkDupExports withTables
@@ -383,11 +389,20 @@ checkMemberNames members = do
     dupNames =
       [ name | (name, n) <- Map.toList counts, n > 1 ]
 
--- | Exactly one @main@ definition across the whole unit.
-checkMain :: [LinkMember] -> Either String ()
-checkMain members = case owners of
+-- | Exactly one @main@ definition across the whole unit, owned by
+-- the entry module: the entry owns the shared nursery and the unified
+-- GOT tables, so a @main@ living in any other member would start from
+-- another member's slab and tables. A missing or duplicated entry
+-- symbol, or one owned by a non-entry member, is a loud refusal.
+checkMain :: String -> [LinkMember] -> Either String ()
+checkMain entry members = case owners of
+  [owner]
+    | owner == entry -> Right ()
+    | otherwise ->
+        Left ("MstgLlvmMultiLink: entry module " ++ entry
+          ++ " must define the entry symbol: main is defined in "
+          ++ owner)
   [] -> Left "MstgLlvmMultiLink: missing entry symbol: main"
-  [_] -> Right ()
   _ ->
     Left ("MstgLlvmMultiLink: duplicate entry symbol: main in "
       ++ show owners)
@@ -397,6 +412,62 @@ checkMain members = case owners of
       | member <- members
       , Map.member "main" (definedFuncs (lmModule member))
       ]
+
+-- Note [Link-Unit Member Definitions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'sealLinkUnit' indexes every member's functions, globals and aliases
+-- by name ('definedFuncs', 'definedGlobals', 'definedAliases',
+-- 'globalByName', 'unitDefProtos'): each index keeps one definition
+-- per name, silently dropping the others. Two definitions sharing one
+-- name in a single member would therefore seal into bitcode LLVM
+-- rejects outright (a redefinition) or silently keep an arbitrary one,
+-- so 'checkMemberDefs' refuses them before any indexing runs.
+-- Declaration-plus-definition pairs stay legal (a declaration carries
+-- no body or initializer, exactly what 'addMissingDecls' appends), as
+-- do same-named module-local copies across members (each resolves
+-- locally in its own member). Empty symbol names are likewise corrupt
+-- input: the writer would emit an unnamed definition no reader
+-- accepts, so they refuse too.
+--
+-- See Note [Link-Unit Member Definitions] at 'sealLinkUnit' and
+-- 'checkMemberDefs'.
+
+-- | Every member must be corruption-free on its own: no empty symbol
+-- names and no two definitions sharing one name, even across symbol
+-- kinds (functions and globals share LLVM's one symbol namespace).
+-- Declaration-plus-definition pairs stay legal (See Note [Link-Unit
+-- Member Definitions]).
+checkMemberDefs :: [LinkMember] -> Either String ()
+checkMemberDefs members = mapM_ checkOne members
+  where
+    checkOne member = do
+      let m = lmModule member
+          user = lmName member
+      mapM_ (checkName user "function") (map funName (modFuncs m))
+      mapM_ (checkName user "global") (map globName (modGlobals m))
+      mapM_ (checkName user "alias") (map aliasName (modAliases m))
+      checkDupDefs user
+        ([(funName f, "function") | f <- modFuncs m, Just _ <- [funBody f]]
+          ++ [(globName g, "global") | g <- modGlobals m, Just _ <- [globInit g]]
+          ++ [(aliasName a, "alias") | a <- modAliases m])
+    checkName user kind name
+      | null name =
+          Left ("MstgLlvmMultiLink: empty " ++ kind
+            ++ " name in " ++ user)
+      | otherwise = Right ()
+    checkDupDefs user defs = case dupes of
+      [] -> Right ()
+      ((name, kinds) : _) ->
+        Left ("MstgLlvmMultiLink: duplicate definition: " ++ name
+          ++ " (" ++ unwords kinds ++ ") in " ++ user)
+      where
+        byName = Map.fromListWith (++)
+          [(name, [kind]) | (name, kind) <- defs]
+        dupes =
+          [ (name, kinds)
+          | (name, kinds) <- Map.toList byName
+          , length kinds > 1
+          ]
 
 -- | The authoritative cross-module function table: every defined
 -- function across the unit. Linkage promotion never changes a
