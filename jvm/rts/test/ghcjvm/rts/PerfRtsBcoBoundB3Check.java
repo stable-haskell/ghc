@@ -347,9 +347,13 @@ public final class PerfRtsBcoBoundB3Check {
     checkQuiet("b3-code-noconcat-bcoops-ap0run", ap0Run == 0,
         "Ap0.run still carries " + ap0Run + " hot string-concat sites");
     concatSweep(BoundThread.class, "thread", "runBound", "lambda$runBound$0");
+    // boundTid renders via String.concat (one plain invoke, zero
+    // StringConcatFactory indy sites), so the hot-path budget counts zero
+    // indy sites here; the verbatim "bound-tid <id>" rendering is pinned
+    // functionally by b3-boundthread-run, not by an indy count.
     int tidConcat = countConcat(BoundThread.class, "boundTid");
-    checkQuiet("b3-code-noconcat-thread-boundTid", tidConcat == 1,
-        "boundTid must carry the single outlined trace rendering");
+    checkQuiet("b3-code-noconcat-thread-boundTid", tidConcat == 0,
+        "boundTid carries " + tidConcat + " hot string-concat sites");
     concatSweep(BoundTask.class, "task",
         "attach", "offer", "bind", "revokeOnNativeReturn", "ack", "installSlot",
         "tryArbitrate", "clearSlotOnOwnerWake", "isLive", "isReleased", "isSettled",
@@ -614,14 +618,20 @@ public final class PerfRtsBcoBoundB3Check {
         && BoundTaskEligibility.helperVerdict(bound, t)
             == BoundTaskEligibility.Verdict.BOUND_FIBER_OFF_TASK;
     checkQuiet("b3-elig-verdicts", verdicts, "dispatch verdicts moved");
+    // HELPER search is carrier-aware: from the attached carrier nothing is
+    // released (every unbound fiber reports UNBOUND_FIBER_ON_BOUND_TASK), so
+    // the FOUND pin searches from a helper carrier while the release gate is
+    // pinned explicitly from the attached carrier. Both searches are
+    // read-only over the queue.
+    Thread helperSelf = new Thread("b3-helper-search");
     java.util.ArrayDeque<Fiber> runq = new java.util.ArrayDeque<>();
     BoundTaskEligibility.SearchResult empty =
-        BoundTaskEligibility.search(runq, BoundTaskEligibility.Site.HELPER, t, carrier);
+        BoundTaskEligibility.search(runq, BoundTaskEligibility.Site.HELPER, t, helperSelf);
     runq.add(unbound);
     runq.add(bound);
     int sizeBefore = runq.size();
     BoundTaskEligibility.SearchResult found =
-        BoundTaskEligibility.search(runq, BoundTaskEligibility.Site.HELPER, t, carrier);
+        BoundTaskEligibility.search(runq, BoundTaskEligibility.Site.HELPER, t, helperSelf);
     boolean helperFound = empty.outcome() == BoundTaskEligibility.Outcome.EMPTY
         && found.outcome() == BoundTaskEligibility.Outcome.FOUND
         && found.fiber() == unbound && found.index() == 0 && found.scanned() == 1
@@ -629,10 +639,13 @@ public final class PerfRtsBcoBoundB3Check {
     java.util.ArrayDeque<Fiber> boundQ = new java.util.ArrayDeque<>();
     boundQ.add(bound);
     BoundTaskEligibility.SearchResult allInel =
-        BoundTaskEligibility.search(boundQ, BoundTaskEligibility.Site.HELPER, t, carrier);
+        BoundTaskEligibility.search(boundQ, BoundTaskEligibility.Site.HELPER, t, helperSelf);
+    BoundTaskEligibility.SearchResult attachedRelease =
+        BoundTaskEligibility.search(runq, BoundTaskEligibility.Site.HELPER, t, carrier);
     checkQuiet("b3-elig-search",
-        helperFound && allInel.outcome() == BoundTaskEligibility.Outcome.ALL_INELIGIBLE,
-        "queue search moved or mutated the queue");
+        helperFound && allInel.outcome() == BoundTaskEligibility.Outcome.ALL_INELIGIBLE
+            && attachedRelease.outcome() == BoundTaskEligibility.Outcome.ALL_INELIGIBLE,
+        "queue search moved, admitted from the attached carrier, or mutated the queue");
     BoundTask laneTask = attached();
     BoundTask.BoundTaskLane lane = new BoundTask.BoundTaskLane(laneTask);
     Fiber wf = osFiber(FiberState.READY);
@@ -1106,6 +1119,15 @@ public final class PerfRtsBcoBoundB3Check {
     negativeBcoLegs();
     negativeBoundLegs();
     System.out.println("ok perf-rts-bco-bound-b3-triad (" + checks + " checks)");
+    if (!FAILURES.isEmpty()) {
+      // Fail closed: a non-empty FAILURES list must never exit 0 (job-1601
+      // recorded 152 checks with an exit 0 because a failing check skips the
+      // checks++ tally while main still reported success). Duplicate the
+      // failure list to stderr so stderr-only harnesses still see the cause.
+      System.out.println("failed: " + FAILURES);
+      System.err.println("failed: " + FAILURES);
+      System.exit(1);
+    }
   }
 }
 

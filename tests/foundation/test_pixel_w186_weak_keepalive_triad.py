@@ -397,8 +397,12 @@ def _run_java(cls: str) -> str:
         cwd=str(ROOT), env=_env(), stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, timeout=600, check=False)
     if proc.returncode != 0:
-        raise AssertionError("%s rc=%d stderr=%s"
-                             % (cls, proc.returncode, proc.stderr[-2000:]))
+        # Surface both streams: the check prints failing legs to stdout,
+        # so a stderr-only error (job-1601 rc=1 with empty stderr) hides
+        # the cause.
+        raise AssertionError("%s rc=%d stdout=%s stderr=%s"
+                             % (cls, proc.returncode, proc.stdout[-4000:],
+                                proc.stderr[-2000:]))
     _CHECK_OUT[cls] = proc.stdout
     return proc.stdout
 

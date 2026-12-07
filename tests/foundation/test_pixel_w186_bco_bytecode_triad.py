@@ -678,12 +678,14 @@ def _check_count(cls: str) -> tuple[str, int]:
          "-cp", cp, cls],
         cwd=ROOT, env=_env(), stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, timeout=300, check=False)
-    if proc.returncode != 0:
-        raise AssertionError(
-            "%s rc=%d stderr=%s"
-            % (cls, proc.returncode,
-               proc.stderr.decode("utf-8", "replace")[-2000:]))
     out = proc.stdout.decode("utf-8", "replace")
+    err = proc.stderr.decode("utf-8", "replace")
+    if proc.returncode != 0:
+        # Surface both streams: the failing legs print to stdout, so a
+        # stderr-only error (job-1601) hides the cause.
+        raise AssertionError(
+            "%s rc=%d stdout=%s stderr=%s"
+            % (cls, proc.returncode, out[-4000:], err[-2000:]))
     needle, _floor = CHECK_FLOORS[cls]
     count = -1
     for line in out.splitlines():
@@ -759,9 +761,11 @@ class BcoPositive(unittest.TestCase):
         # The maintained BCO checks for the touched rows stay green.
         for cls, (needle, floor) in CHECK_FLOORS.items():
             _out, count = _check_count(cls)
+            fails = [line for line in _out.splitlines() if "FAIL" in line]
             self.assertGreaterEqual(
                 count, floor,
-                "%s floor missed: %s%d" % (cls, needle, floor))
+                "%s floor missed: %s%d; failures=%r"
+                % (cls, needle, floor, fails))
 
 
 class BcoNegative(unittest.TestCase):

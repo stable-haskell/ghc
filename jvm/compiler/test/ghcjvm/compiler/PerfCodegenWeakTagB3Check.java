@@ -158,7 +158,11 @@ public final class PerfCodegenWeakTagB3Check {
   public static void main(String[] args) {
     int n = run();
     if (n != 0) {
+      // Duplicate the failure list to stderr: harnesses that only retain
+      // stderr (job-1601 reported rc=1 with empty stderr) must still show
+      // the failing legs instead of a bare exit code.
       System.out.println("failed: " + FAILURES);
+      System.err.println("failed: " + FAILURES);
       System.exit(1);
     }
     System.out.println("perf-codegen-weak-tag-b3-cases " + cases);
