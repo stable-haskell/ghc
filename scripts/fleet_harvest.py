@@ -60,6 +60,14 @@ import sys
 import time
 from pathlib import Path
 
+try:
+    from scripts import remote_preflight as _preflight
+except ImportError:  # direct-script execution: scripts/ is sys.path[0]
+    try:
+        import remote_preflight as _preflight  # type: ignore[no-redef]
+    except ImportError:
+        _preflight = None  # type: ignore[assignment]
+
 REPO = Path(__file__).resolve().parents[1]
 
 COMPLETED_STATUSES = frozenset({"completed", "complete", "done", "success"})
@@ -293,6 +301,160 @@ def head_sha(repo: Path) -> str:
     """Current HEAD sha, or empty string when unreadable."""
     code, out, _ = git(repo, "rev-parse", "HEAD")
     return out.strip() if code == 0 else ""
+
+
+# Note [Layer 3 pre-land gate + INV-COMP-008 epoch (Speed S4)]: before a slot
+# lands, --preland-gate trial-applies the branch onto master with
+# ``git cherry-pick --no-commit``, runs the diff-scoped fast checks from
+# scripts/remote_preflight.py (py_compile / bash -n / the two fast compiler
+# make targets + the fast CompilerAbiCheck legs) against the trial tree,
+# then restores master byte-identical (reset --hard to pre_sha, sequencer
+# quit, scoped clean of trial-added files). Trial-applying is required:
+# running the checks in the unmodified master tree could neither see
+# branch-new files (false preland_gate_failed) nor test branch edits
+# (theater for compiler changes). A gate failure leaves the branch intact
+# for the retained author (status preland_gate_failed) and master
+# untouched. After the batch, whenever the landed files touch
+# compiler/RTS/CAS/ghcd/driver/bootstrap paths, invalidate_golden_epoch
+# removes the stale .build/fleet/golden-build snapshot and stamps the new
+# epoch so workers never inherit stale artifacts (warm_clone_build falls
+# back to a cold start when the snapshot is absent).
+
+
+def slot_changed_files(repo: Path, branch: str,
+                       base: str = "HEAD") -> list[str]:
+    """Files the branch changes relative to *base*; [] fail-closed."""
+    if not branch or branch.startswith("-") or ".." in str(branch):
+        return []
+    code, out, _ = git(repo, "diff", "--name-only", str(base) + "..." + branch)
+    if code != 0:
+        return []
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def landed_files_since(repo: Path, base_sha: str) -> list[str]:
+    """Files changed on master since *base_sha*; [] fail-closed."""
+    if not base_sha:
+        return []
+    code, out, _ = git(repo, "diff", "--name-only", base_sha, "HEAD")
+    if code != 0:
+        return []
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def run_preland_gate(repo: Path, branch: str, changed_files: list[str],
+                     timeout: float = GATE_TIMEOUT_S) -> dict:
+    """Trial-apply *branch*, run the diff-scoped checks, restore master.
+
+    Returns ``{"passed": bool, "checks": [...], "failures": [...]}`` where
+    each failure carries ``check``/``rc``/``detail``. Master is restored
+    byte-identical however the gate ends; a failed restore itself fails the
+    gate. Never raises.
+    """
+    if _preflight is None:
+        return {"passed": False, "checks": [],
+                "failures": [{"check": "<preflight unavailable>", "rc": 127,
+                              "detail": "remote_preflight module missing"}]}
+    try:
+        checks = _preflight.select_preland_checks(changed_files)
+    except Exception as exc:
+        return {"passed": False, "checks": [],
+                "failures": [{"check": "<select checks>", "rc": 127,
+                              "detail": str(exc)[:300]}]}
+    if not checks:
+        return {"passed": True, "checks": [], "failures": []}
+    pre_sha = head_sha(repo)
+    if not pre_sha:
+        return {"passed": False, "checks": checks,
+                "failures": [{"check": "<read HEAD>", "rc": 127,
+                              "detail": "cannot read master HEAD"}]}
+    trial_code, _, trial_err = git(repo, "cherry-pick", "--no-commit",
+                                   branch)
+    if trial_code != 0:
+        git(repo, "cherry-pick", "--quit")
+        git(repo, "reset", "--hard", pre_sha)
+        return {"passed": False, "checks": checks,
+                "failures": [{"check": "<trial apply " + branch + ">",
+                              "rc": trial_code,
+                              "detail": "branch does not apply cleanly: "
+                              + tail_lines(trial_err, 5)[:500]}]}
+    failures: list[dict] = []
+    for check in checks:
+        code, out, err, timed_out = run_cmd(["bash", "-lc", check], repo,
+                                            timeout)
+        if timed_out:
+            failures.append({"check": check, "rc": None,
+                             "detail": "timed out after "
+                             + str(timeout) + "s"})
+        elif code != 0:
+            failures.append({"check": check, "rc": code,
+                             "detail": tail_lines(err or out or "",
+                                                  10)[:2000]})
+    git(repo, "cherry-pick", "--quit")
+    reset_code, _, _ = git(repo, "reset", "--hard", pre_sha)
+    # Scoped residue sweep: trial-added files plus check-generated
+    # __pycache__ (py_compile always writes). Tracked paths in the list
+    # are skipped by clean automatically; the return code is ignored.
+    residue = list(changed_files)
+    for entry in changed_files:
+        if entry.endswith(".py"):
+            parent = entry.rpartition("/")[0]
+            residue.append((parent + "/" if parent else "")
+                           + "__pycache__")
+    if residue:
+        git(repo, "clean", "-fdq", "--", *residue)
+    if reset_code != 0:
+        failures.append({"check": "<restore master>", "rc": reset_code,
+                         "detail": "trial restore failed; master may be "
+                         "dirty at " + pre_sha})
+    else:
+        diff_code, _, _ = git(repo, "diff", "--quiet")
+        staged_code, _, _ = git(repo, "diff", "--cached", "--quiet")
+        if diff_code != 0 or staged_code != 0:
+            failures.append({"check": "<restore master>", "rc": 1,
+                             "detail": "tracked tree not clean after "
+                             "trial restore"})
+    return {"passed": not failures, "checks": checks, "failures": failures}
+
+
+def invalidate_golden_epoch(repo: Path,
+                            changed_files: list[str] | None = None,
+                            epoch_sha: str | None = None) -> dict:
+    """INV-COMP-008: drop the stale golden snapshot, stamp the new epoch.
+
+    Removes ``.build/fleet/golden-build`` (the stale marker snapshot) and
+    writes ``.build/fleet/golden-build/.epoch.json`` with the current HEAD
+    sha. When *changed_files* is given and touches nothing epoch-relevant,
+    the snapshot is left alone. Never raises.
+    """
+    repo = Path(repo)
+    golden = repo / ".build" / "fleet" / "golden-build"
+    epoch_file = golden / ".epoch.json"
+    sha = epoch_sha or head_sha(repo)
+    if _preflight is not None and changed_files is not None \
+            and not _preflight.needs_epoch_invalidation(changed_files):
+        return {"invalidated": False, "epoch": sha,
+                "detail": "no epoch-relevant changes; snapshot kept",
+                "path": str(epoch_file)}
+    try:
+        if golden.is_dir() and not golden.is_symlink():
+            shutil.rmtree(golden)
+        elif golden.is_symlink() or golden.is_file():
+            golden.unlink()
+        golden.mkdir(parents=True, exist_ok=True)
+        epoch_file.write_text(json.dumps(
+            {"epoch": sha, "invalidated_at": time.time(),
+             "tool": "fleet_harvest",
+             "reason": "INV-COMP-008: compiler/RTS/CAS/ghcd/driver/"
+             "bootstrap sources changed"},
+            sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        return {"invalidated": False, "epoch": sha,
+                "detail": "epoch stamp failed: " + str(exc),
+                "path": str(epoch_file)}
+    return {"invalidated": True, "epoch": sha,
+            "detail": "stale golden-build removed; epoch stamped",
+            "path": str(epoch_file)}
 
 
 def harvest_branch(repo: Path, branch: str,
@@ -697,6 +859,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="target repository root (default: cwd)")
     parser.add_argument("--verify-timeout-s", type=float, default=300,
                         help="per-slot verify command timeout (default 300)")
+    parser.add_argument("--preland-gate", action="store_true", default=False,
+                        help="run the diff-scoped Layer 3 pre-land checks "
+                        "before harvesting each slot (default off)")
     parser.add_argument("--skip-dashboards", action="store_true",
                         help="skip the once-per-batch dashboard refresh")
     parser.add_argument("--update-golden-build", default=None,
@@ -753,6 +918,9 @@ def main(argv: list[str] | None = None, run_fn=None,
             return 1
 
     results: list[dict] = []
+    pre_batch_sha = ""
+    if not args.dry_run:
+        pre_batch_sha = head_sha(repo)
     for slot in slots:
         branch = slot.get("branch") if isinstance(slot, dict) else None
         if not branch or not isinstance(branch, str):
@@ -785,11 +953,34 @@ def main(argv: list[str] | None = None, run_fn=None,
                                 "rejected_commit_msg",
                                 "detail": "placeholder subject (dry-run)"})
             else:
-                results.append({"branch": branch, "status": "would_harvest",
-                                "detail": "dry-run",
-                                "commits": count,
-                                "verify_cmd": verify_cmd})
+                entry: dict = {"branch": branch, "status": "would_harvest",
+                               "detail": "dry-run",
+                               "commits": count,
+                               "verify_cmd": verify_cmd}
+                if args.preland_gate and _preflight is not None:
+                    entry["preland_checks"] = \
+                        _preflight.select_preland_checks(
+                            slot_changed_files(repo, branch))
+                results.append(entry)
             continue
+        if args.preland_gate:
+            # Branches with nothing ahead (or unreadable) skip the trial:
+            # harvest_branch below reports noop/error accurately.
+            ahead, _ = commits_ahead(repo, branch)
+            if ahead > 0:
+                slot_files = slot_changed_files(repo, branch)
+                gate = run_preland_gate(repo, branch, slot_files,
+                                        args.verify_timeout_s)
+                if not gate.get("passed"):
+                    failed = "; ".join(str(f.get("check"))
+                                       for f in gate.get("failures", []))
+                    results.append({"branch": branch,
+                                    "status": "preland_gate_failed",
+                                    "detail": "pre-land checks failed: "
+                                    + failed,
+                                    "checks": gate.get("checks", []),
+                                    "failures": gate.get("failures", [])})
+                    continue
         results.append(harvest_branch(repo, branch, verify_cmd,
                                       args.verify_timeout_s))
 
@@ -805,6 +996,18 @@ def main(argv: list[str] | None = None, run_fn=None,
     golden: dict | None = None
     if args.update_golden_build and not args.dry_run:
         golden = update_golden_build(repo, Path(args.update_golden_build))
+
+    # Note [INV-COMP-008 epoch (Speed S4)]: whenever the batch landed files
+    # under compiler/RTS/CAS/ghcd/driver/bootstrap paths, drop the stale
+    # golden-build snapshot and stamp the new epoch -- even when
+    # --update-golden-build is unset -- so workers never inherit stale
+    # artifacts.
+    epoch_invalidation: dict | None = None
+    if harvested and not args.dry_run and _preflight is not None:
+        landed = landed_files_since(repo, pre_batch_sha)
+        if landed and _preflight.needs_epoch_invalidation(landed):
+            log("epoch-relevant files landed; invalidating golden-build")
+            epoch_invalidation = invalidate_golden_epoch(repo, landed)
 
     requeue: dict | None = None
     if args.requeue_failures and not args.dry_run:
@@ -851,12 +1054,13 @@ def main(argv: list[str] | None = None, run_fn=None,
               "harvested": sorted(r["branch"] for r in harvested),
               "dashboards": dashboards, "golden_build": golden,
               "requeue": requeue, "remote_enqueue": remote_enqueue,
+              "epoch_invalidation": epoch_invalidation,
               "summary": summary}
     print(json.dumps(report, indent=2, sort_keys=True))
     log(summary)
     needs_attention = any(r.get("status") in
-                          ("conflict", "verify_failed",
-                           "rejected_commit_msg", "error")
+                          ("conflict", "verify_failed", "rejected_commit_msg",
+                           "preland_gate_failed", "error")
                           for r in results)
     dashboards_failed = dashboards is not None and dashboards.get(
         "status") == "failed"

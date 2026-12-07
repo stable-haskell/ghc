@@ -297,6 +297,48 @@ log "staging boot-archive + bound native receipt under ${PREFIX}"
 ensure_frontend_link
 stage_receipt
 
+# ---- INV-COMP-008 ghcd/.pkg-cas epoch (Speed S4) ----
+# Fingerprint the freshly staged compiler/RTS jars; a ghcd serving a previous
+# epoch must never survive a compiler/RTS edit, and .pkg-cas entries keyed to
+# the old epoch must never be reused. The epoch travels as GHC_JVM_EPOCH_SHA;
+# only a mismatching previous .ghcd-epoch stops the stale daemon (once),
+# then the new epoch is recorded.
+if [[ "${DAEMON_MODE}" == "on" && "${DRY_RUN}" != "1" ]]; then
+  _epoch_hex=""
+  for _jar in "${PREFIX}/jvm/ghc-jvm-compiler.jar" "${PREFIX}/jvm/ghc-jvm-rts.jar"; do
+    if [[ -f "${_jar}" ]]; then
+      if command -v shasum >/dev/null 2>&1; then
+        _epoch_hex+="$(shasum -a 256 "${_jar}" | awk '{print $1}')"
+      elif command -v sha256sum >/dev/null 2>&1; then
+        _epoch_hex+="$(sha256sum "${_jar}" | awk '{print $1}')"
+      fi
+    fi
+  done
+  if [[ -n "${_epoch_hex}" ]]; then
+    if command -v shasum >/dev/null 2>&1; then
+      GHC_JVM_EPOCH_SHA="$(printf '%s' "${_epoch_hex}" | shasum -a 256 | cut -c1-16)"
+    else
+      GHC_JVM_EPOCH_SHA="$(printf '%s' "${_epoch_hex}" | sha256sum | cut -c1-16)"
+    fi
+    export GHC_JVM_EPOCH_SHA
+    log "ghcd epoch ${GHC_JVM_EPOCH_SHA}"
+    _epoch_file="${PREFIX}/.ghcd-epoch"
+    _prev_epoch=""
+    if [[ -f "${_epoch_file}" ]]; then
+      _prev_epoch="$(cat "${_epoch_file}" 2>/dev/null || true)"
+    fi
+    if [[ -n "${_prev_epoch}" && "${_prev_epoch}" != "${GHC_JVM_EPOCH_SHA}" ]]; then
+      log "stale ghcd epoch ${_prev_epoch} != ${GHC_JVM_EPOCH_SHA}; stopping stale ghcd"
+      if command -v pkill >/dev/null 2>&1; then
+        pkill -f "ghcd.*--daemon" 2>/dev/null || true
+        sleep 2
+      fi
+    fi
+    printf '%s' "${GHC_JVM_EPOCH_SHA}" > "${_epoch_file}" 2>/dev/null || true
+  fi
+  unset _epoch_hex _epoch_file _prev_epoch _jar
+fi
+
 export GHC_SRC="${GHC_SRC_DIR}"
 export GHC_PKG
 export TEST_HC="${TEST_HC:-${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc}"

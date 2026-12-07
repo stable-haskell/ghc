@@ -24,7 +24,7 @@ Schema (``schema_version: 1``)::
 Subcommands::
 
     enqueue --label <name> --cmd <shell_cmd> [--host any|...]
-        [--priority P0|P1|P2] [--timeout-s 3600]
+        [--priority P0|P1|P2] [--timeout-s 3600] [--skip-preflight]
     cancel --id <job_id>
     list [--json]
     status [--json]
@@ -58,6 +58,14 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+try:
+    from scripts import remote_preflight as _preflight
+except ImportError:  # direct-script execution: scripts/ is sys.path[0]
+    try:
+        import remote_preflight as _preflight  # type: ignore[no-redef]
+    except ImportError:
+        _preflight = None  # type: ignore[assignment]
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -354,6 +362,17 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
                                 args.priority, timeout_s)
     if problem is not None:
         return _fail(problem)
+    # Note [Layer 1 preflight (Speed S4)]: every enqueue lints the shell
+    # command via scripts/remote_preflight.py (bash -n + the job-anchored
+    # refusal rules) and fails closed with exit 2 unless --skip-preflight.
+    if not getattr(args, "skip_preflight", False):
+        if _preflight is None:
+            return _fail("preflight module unavailable; refusing enqueue "
+                         "(use --skip-preflight to override)")
+        violations = _preflight.lint_remote_command(args.cmd, args.label)
+        if violations:
+            return _fail("preflight refused --cmd ("
+                         + "; ".join(violations) + ")")
     path = resolve_state_file(args.state_file)
     try:
         with _locked_state(path, exclusive=True) as guard:
@@ -659,7 +678,9 @@ def _coerce_avail_gb(value: object) -> float | None:
 def select_pool_host(state: dict,
                      candidates: list[str] | tuple[str, ...] | None = None,
                      disk_probe_fn=None,
-                     min_free_gb: float | None = None) -> tuple[str | None, str]:
+                     min_free_gb: float | None = None,
+                     job: dict | None = None,
+                     caps_probe_fn=None) -> tuple[str | None, str]:
     """Choose an idle, disk-healthy pool host (never raises, never dispatches).
 
     Returns ``(host, reason)``: *host* is the chosen concrete hostname, or
@@ -673,6 +694,11 @@ def select_pool_host(state: dict,
     - Disk health requires ``disk_probe_fn(candidate)`` to coerce to
       ``>= min_free_gb`` (default ``DEFAULT_MIN_FREE_DISK_GB``); unknown or
       invalid probe values skip that candidate fail-closed.
+    - When ``job`` and ``caps_probe_fn`` are both given (Layer 2, Speed S4),
+      candidates whose probed capabilities fail
+      ``remote_preflight.host_satisfies_job`` are skipped fail-closed
+      before the disk ranking, so a pixel job never lands on a host
+      without the pinned toolchain, frontend, or boot snapshot.
     - Preference is most free disk; ties break deterministically by
       hostname so repeated calls agree.
     """
@@ -705,6 +731,34 @@ def select_pool_host(state: dict,
     if not idle:
         return None, ("all pool hosts busy; job remains queued under "
                       "\"mac-pool\" until a pool host frees")
+    if job is not None and caps_probe_fn is not None \
+            and _preflight is not None:
+        capable: list[str] = []
+        cap_notes: list[str] = []
+        for cand in idle:
+            try:
+                caps = caps_probe_fn(cand)
+            except Exception as exc:
+                cap_notes.append(str(cand) + ": capability probe error ("
+                                 + str(exc) + ")")
+                continue
+            try:
+                ok, missing = _preflight.host_satisfies_job(
+                    caps, job if isinstance(job, dict) else {})
+            except Exception:
+                ok, missing = False, ["capability check error"]
+            if ok:
+                capable.append(cand)
+            else:
+                cap_notes.append(str(cand) + ": missing capabilities ("
+                                 + ", ".join(missing) + ")")
+        idle = capable
+        if not idle:
+            detail = ("; ".join(cap_notes) if cap_notes
+                      else "no capable candidate")
+            return None, ("mac-pool dispatch refused fail-closed: no idle "
+                          "pool host satisfies the job capabilities "
+                          "(" + detail + ")")
     ranked: list[tuple[float, str]] = []
     low_notes: list[str] = []
     for cand in idle:
@@ -1267,7 +1321,8 @@ def detect_pixel_junit_completion(job: dict, rc: int,
 
 
 def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
-            min_free_disk_gb: float | None = None) -> bool:
+            min_free_disk_gb: float | None = None,
+            caps_probe_fn=None, lock_ssh_fn=None) -> bool:
     """Launch one job detached; spawn the local supervisor wait thread."""
     min_gb = _resolve_min_free_disk_gb(min_free_disk_gb)
     disk_ok, avail_gb = _check_remote_disk_gb(host, min_gb, repo=repo)
@@ -1277,6 +1332,51 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
             f"remote_queue: refusing dispatch of {job.get('id')} to {host}: "
             f"low disk ({avail_s} free < {min_gb:.1f} GiB min)\n")
         return False
+    # Note [Layer 2 preflight (Speed S4)]: capability check plus the stale
+    # .git/index.lock guard (job-1460) via scripts/remote_preflight.py. A
+    # host that cannot serve this job stays eligible for other jobs; the
+    # dispatch loop reverts this one to queued. Injectable
+    # ``caps_probe_fn``/``lock_ssh_fn`` keep unit tests hermetic.
+    if _preflight is not None:
+        try:
+            probe = caps_probe_fn or _preflight.probe_host_capabilities
+            caps = probe(host)
+        except Exception as exc:
+            sys.stderr.write(
+                f"remote_queue: refusing dispatch of {job.get('id')} to "
+                f"{host}: capability probe failed ({exc})\n")
+            return False
+        try:
+            capable, missing = _preflight.host_satisfies_job(caps, job)
+        except Exception:
+            capable, missing = False, ["capability check error"]
+        if not capable:
+            sys.stderr.write(
+                f"remote_queue: refusing dispatch of {job.get('id')} to "
+                f"{host}: host lacks job capabilities "
+                f"({', '.join(missing)})\n")
+            return False
+        try:
+            needs_lock_guard = bool(isinstance(caps, dict)
+                                    and caps.get("stale_index_lock")
+                                    and caps.get("repo_dir"))
+        except Exception:
+            needs_lock_guard = False
+        if needs_lock_guard:
+            try:
+                cleared = _preflight.clear_stale_index_lock(
+                    host, caps.get("repo_dir"), ssh_fn=lock_ssh_fn)
+            except Exception as exc:
+                sys.stderr.write(
+                    f"remote_queue: refusing dispatch of {job.get('id')} "
+                    f"to {host}: index.lock guard failed ({exc})\n")
+                return False
+            if not cleared:
+                sys.stderr.write(
+                    f"remote_queue: refusing dispatch of {job.get('id')} "
+                    f"to {host}: live git holds .git/index.lock; "
+                    f"leaving queued\n")
+                return False
     script = repo / "scripts" / "remote_ssh.sh"
     remote_log = str(job.get("remote_log") or "")
     wrapped = _wrap_remote_cmd(job, state_file)
@@ -1310,7 +1410,8 @@ def dispatch_once(hosts: list[dict] | None = None,
                   state_file: str | Path | None = None,
                   dry_run: bool = False,
                   launcher=None,
-                  min_free_disk_gb: float | None = None) -> list[dict]:
+                  min_free_disk_gb: float | None = None,
+                  caps_probe_fn=None) -> list[dict]:
     """Assign queued jobs to idle hosts (library entry point, never raises).
 
     Returns the planned/final assignments
@@ -1343,7 +1444,8 @@ def dispatch_once(hosts: list[dict] | None = None,
     if not idle_hosts:
         return []
     launch = launcher or (lambda sf, job, host: _launch(
-        sf, job, host, min_free_disk_gb=min_gb))
+        sf, job, host, min_free_disk_gb=min_gb,
+        caps_probe_fn=caps_probe_fn))
     assignments: list[dict] = []
     try:
         with _locked_state(path, exclusive=True) as guard:
@@ -1540,6 +1642,9 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--priority", default="P1", help="P0|P1|P2")
     e.add_argument("--timeout-s", default=3600,
                    help="positive seconds, <= 21600")
+    e.add_argument("--skip-preflight", action="store_true",
+                   help="skip the Layer 1 static command lint "
+                        "(default: lint and fail closed with exit 2)")
     e.add_argument("--quiet-on-success", action="store_true",
                    help="wrap the remote command in scripts/quiet_runner.py: "
                         "silent on success, high-context packet on failure")
