@@ -14,6 +14,7 @@ module Main (main) where
 import Control.Concurrent (forkIO)
 import Control.Exception (SomeException, try)
 import Data.List (isSuffixOf, partition)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
@@ -98,8 +99,8 @@ initStore seeds = do
       (hsTexts, wsTexts) = partition (\(f, _t) -> ".hs" `isSuffixOf` f) texts
       step :: Map SymId DeclRecord -> (FilePath, String) -> Map SymId DeclRecord
       step m (p, t) =
-        foldl (\acc (k, v) -> Map.insert k v acc) m (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
-      mWs = foldl step Map.empty wsTexts
+        Data.List.foldl' (\acc (k, v) -> Map.insert k v acc) m (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
+      mWs = Data.List.foldl' step Map.empty wsTexts
   eHs <- loadHsWorkspace Nothing hsTexts
   mHs <- case eHs of
     Left err -> putStrLn ("seed " ++ renderHsLoadError err) >> exitFailure

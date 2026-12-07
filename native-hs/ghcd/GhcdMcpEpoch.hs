@@ -59,6 +59,7 @@ module GhcdMcpEpoch
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
 import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
@@ -269,7 +270,7 @@ data TextEdit = TextEdit
 -- loading]).
 applyEditsToFile :: WorkspaceFile -> [TextEdit] -> WorkspaceFile
 applyEditsToFile wf edits =
-  wf { wfLines = foldl apply (wfLines wf) relevant }
+  wf { wfLines = Data.List.foldl' apply (wfLines wf) relevant }
   where
     relevant = [e | e <- edits, editFile e == wfPath wf]
     apply ls e =
@@ -311,9 +312,9 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
       case mapM_ (\e -> gate (unlines (editReplacement e)) (editStartLine e)) edits of
         Left rej -> pure (st1, Left (ImpureEdit rej))
         Right () ->
-          let files1 = foldl applyEdit (epFiles parent) edits
+          let files1 = Data.List.foldl' applyEdit (epFiles parent) edits
               damaged = [f | e <- edits, let f = editFile e]
-              decls1 = foldl (refreshFile files1) (epDecls parent) damaged
+              decls1 = Data.List.foldl' (refreshFile files1) (epDecls parent) damaged
               eid = stNext st1
               ep = WorkspaceEpoch
                 { epId = eid
@@ -336,7 +337,7 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
       Just wf ->
         let without = Map.filter (\d -> declFile d /= path) decls
             fresh = reparse wf decls
-        in foldl (\m (k, v) -> Map.insert k v m) without fresh
+        in Data.List.foldl' (\m (k, v) -> Map.insert k v m) without fresh
 
 -- Note [Total ghcd sources]
 -- Every @native-hs/ghcd/*.hs@ production module is free of the partial
@@ -363,7 +364,7 @@ evict now brs =
            oldestFirst = map fst (sortOnAccess byAge)
            dropN = Map.size live - maxLiveBranches
            dropSet = take dropN oldestFirst
-       in foldl (flip Map.delete) ttlDropped dropSet
+       in Data.List.foldl' (flip Map.delete) ttlDropped dropSet
   where
     sortOnAccess = foldr insertAge []
     insertAge (eid, br) acc =

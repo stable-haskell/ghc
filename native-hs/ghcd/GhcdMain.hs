@@ -22,6 +22,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
+import qualified Data.List (foldl')
 
 import Data.Word (Word8)
 import System.Environment (getArgs)
@@ -826,7 +827,7 @@ answerDap sess req = case dapMethod req of
           in case dispatch sess (ReqSetBreakpoints file ls) of
             (sess2, RespError msg) -> (sess2, RespError msg)
             (sess2, resp) ->
-              let sess3 = foldl (applyCondBp file) sess2 conds
+              let sess3 = Data.List.foldl' (applyCondBp file) sess2 conds
               in (if null ls then sess3 else parkLiveThread sess3, resp)
   Just "setCondBp" ->
     let args = reqArgs req
@@ -1074,9 +1075,9 @@ initStore seeds = do
       (hsTexts, wsTexts) =
         partition (\p -> ".hs" `isSuffixOf` fst p) texts
       step m (p, t) =
-        foldl (\acc (k, v) -> Map.insert k v acc) m
+        Data.List.foldl' (\acc (k, v) -> Map.insert k v acc) m
           (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
-      mWs = foldl step Map.empty wsTexts
+      mWs = Data.List.foldl' step Map.empty wsTexts
   eHs <- loadHsWorkspace Nothing hsTexts
   mHs <- case eHs of
     Left err -> do
