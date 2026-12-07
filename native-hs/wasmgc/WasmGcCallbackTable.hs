@@ -525,15 +525,36 @@ checkTokenSealed (TokRawClosure tid) =
 checkTokenSealed (TokRawI31 tid) =
   cbErr ("raw payload leaks as i31ref callback token: " ++ show tid)
 
+-- Note [Signature vector capacity bound]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The signature vector materializes verbatim in the module type
+-- section, so an unbounded vector is an unbounded section: every
+-- signature must be dispatchable through the committed table, whose
+-- size never exceeds the capability budget ('maxCallbackBudget').
+-- 'checkCallbackTable' therefore refuses a signature vector longer
+-- than the maximum table bound, closing the one capacity dimension
+-- the budget\/committed\/entry checks below do not cover.  Decode
+-- framing ('decodeCallbackTable') stays total and linear in its
+-- input: each decoded signature consumes at least two input bytes,
+-- so no input can force work beyond its own length before this
+-- admission check runs.
+-- See Note [Signature vector capacity bound].
+--
 -- | Admit one callback table: the budget stays within the maximum
--- table bound, the committed size stays within the budget and covers
--- every entry, indices are dense @0..n-1@ in order, every type index
--- names a canonical signature, and every token is sealed.
+-- table bound, the signature vector fits the maximum table bound
+-- (See Note [Signature vector capacity bound]), the committed size
+-- stays within the budget and covers every entry, indices are dense
+-- @0..n-1@ in order, every type index names a canonical signature,
+-- and every token is sealed.
 checkCallbackTable :: CallbackTable -> Either String ()
 checkCallbackTable table = do
   if ctBudget table > maxCallbackBudget
     then cbErr ("capability budget exceeds maximum table bound: "
       ++ show (ctBudget table))
+    else Right ()
+  if length (ctSigs table) > fromIntegral maxCallbackBudget
+    then cbErr ("callback signature vector above maximum table bound: "
+      ++ show (length (ctSigs table)))
     else Right ()
   if toInteger (ctCommitted table) > toInteger (ctBudget table)
     then cbErr ("committed table size above capability budget: "

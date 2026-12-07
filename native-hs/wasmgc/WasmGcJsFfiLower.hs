@@ -58,6 +58,7 @@ import qualified Data.Set as Set
 import Data.Word (Word32)
 
 import WasmGcAst
+import WasmGcCallbackTable (maxCallbackBudget)
 import WasmGcJsFfiAst
 import WasmGcJsStringBuiltins
 
@@ -317,6 +318,21 @@ collectRefFuncs = nub . concatMap go
     go (I_If _ t e) = collectRefFuncs t ++ collectRefFuncs e
     go _ = []
 
+-- Note [Lowering capacity bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A lowered job feeds two bounded index spaces.  The @ref.func@
+-- element segment declares the sealed @funcref@ table contents, so
+-- its length can never exceed the callback capability budget
+-- ('maxCallbackBudget' in 'WasmGcCallbackTable', refused as
+-- @elemBound@); every lowered table must still admit
+-- 'checkCallbackTable'.  Total function indices (imports, builtins
+-- and defined functions) are guarded on 'Integer' (@indexBound@) so
+-- 32-bit wraparound in the @fromIntegral (nImp + i)@ conversions can
+-- never slip an over-large job past the bound -- the same
+-- 'Integer'-arithmetic discipline 'growCallbackTable' uses for
+-- @table.grow@.
+-- See Note [Lowering capacity bounds].
+--
 -- | Lower a full job into the default @"jsffi"@ host module (see
 -- 'lowerModuleWith').
 lowerModule :: LowerConfig -> [JsImportDecl] -> [(JsExportDecl, HsFunc)]
@@ -371,6 +387,17 @@ lowerModuleWith hostModule cfg imports defExports reExports = do
       refTargets =
         collectRefFuncs (concatMap (hfBody . snd) defExports)
       elems = [WasmElem refTargets | not (null refTargets)]
+      elemBound =
+        if length refTargets > fromIntegral maxCallbackBudget
+          then Left ("jsffi: element segment above callback capability budget: "
+            ++ show (length refTargets))
+          else Right ()
+      indexBound =
+        let nFunc = toInteger (length wasmImports + length builtinWasmImports)
+              + toInteger (length wasmFuncs)
+        in if nFunc > toInteger (maxBound :: Word32)
+          then Left "jsffi: function index space above Word32 range"
+          else Right ()
       mod_ = WasmModule
         { wmTypes = tlGroups layout
         , wmImports = wasmImports ++ builtinWasmImports
@@ -389,6 +416,14 @@ lowerModuleWith hostModule cfg imports defExports reExports = do
         [ JsExportBinding (jeJsName e) (fromIntegral idx) sig
         | ((e, sig), idx) <- reResolved
         ]
+  -- Capacity bounds (See Note [Lowering capacity bounds]): the
+  -- element segment feeds the sealed funcref table, so it can never
+  -- exceed the callback capability budget; total function indices
+  -- are guarded on 'Integer' so 32-bit wraparound in the
+  -- 'fromIntegral (nImp + i)' index conversions can never slip an
+  -- over-large job past the bound (the 'growCallbackTable' discipline).
+  elemBound
+  indexBound
   Right (LowerResult mod_ bindings (exports ++ reBindings) layout)
   where
     checkDupes what xs =
