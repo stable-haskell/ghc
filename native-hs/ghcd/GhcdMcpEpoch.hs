@@ -332,13 +332,22 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
             fresh = reparse wf decls
         in foldl (\m (k, v) -> Map.insert k v m) without fresh
 
+-- Note [Total ghcd sources]
+-- Every @native-hs/ghcd/*.hs@ production module is free of the partial
+-- Prelude/Data.List/Data.Map functions (@head@, @tail@, @init@, @last@,
+-- @fromJust@, @!!@, @read@, @maximum@, @minimum@, @foldr1@, @foldl1@,
+-- @Map.!@), so a malformed request can never crash the daemon with a
+-- bare exception. 'evict' reads the epoch from the branch it is already
+-- visiting instead of re-indexing the map. Enforced by
+-- tests/foundation/test_unified_w179_ghcd_strict_triad.py.
+
 -- | LRU/TTL eviction: drop uncommitted branches past the live cap
 -- (oldest access first) or idle beyond the TTL. Epoch 0 is pinned.
 evict :: Word64 -> Map EpochId EBranch -> Map EpochId EBranch
 evict now brs =
-  let isEvictable eid (EBranch _ committed) =
+  let isEvictable eid (EBranch ep committed) =
         eid /= 0 && not committed
-        && (now - epLastAccess (brEpoch (brs Map.! eid)) > branchTtlTicks)
+        && (now - epLastAccess ep > branchTtlTicks)
       ttlDropped = Map.filterWithKey (\eid br -> not (isEvictable eid br)) brs
       live = Map.filter (not . brCommitted) ttlDropped
   in if Map.size live <= maxLiveBranches

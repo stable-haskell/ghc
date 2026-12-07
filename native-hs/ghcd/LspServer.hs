@@ -1306,7 +1306,7 @@ workspaceDocumentSymbols ws f = case Map.lookup f (wsFiles ws) of
           spans@((_, s0) : _) ->
             let ends = [(spanEndLine s, spanEndCol s)
                        | (_, s) <- spans]
-                (el, ec) = maximum ends
+                (el, ec) = foldr max (spanEndLine s0, spanEndCol s0) ends
             in Just (b, symKindOf srv b
                     , spanStartLine s0, spanStartCol s0, el, ec)
         rows = [r | b <- Map.keys (wDecls (srvWorld srv))
@@ -1506,7 +1506,7 @@ singleDocumentSymbols srv =
         [] -> Nothing
         spans@((_, s0) : _) ->
           let ends = [(spanEndLine s, spanEndCol s) | (_, s) <- spans]
-              (el, ec) = maximum ends
+              (el, ec) = foldr max (spanEndLine s0, spanEndCol s0) ends
           in Just (b, symKindOf srv b
                   , spanStartLine s0, spanStartCol s0, el, ec)
       rows = [r | b <- Map.keys (wDecls (srvWorld srv))
@@ -4233,7 +4233,7 @@ workspaceResolveQualified ws f spelling = case Map.lookup f (wsFiles ws) of
 workspaceEpoch :: Workspace -> Int
 workspaceEpoch ws = case [wEpoch (srvWorld s) | s <- Map.elems (wsFiles ws)] of
   [] -> 0
-  eps -> maximum eps
+  eps -> foldr max 0 eps
 
 -- | Generation-guarded exact definition: a stale client generation
 -- refuses with @stale generation K (current G)@ and mutates nothing.
