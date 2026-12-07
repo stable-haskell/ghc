@@ -23,13 +23,16 @@
 --   (V3.2\/V3.3\/V3.4 binder ownership\/uniqueness\/ordinals),
 --   'ScopeValidate.validateScope' (V4.1 lexical\/global reference
 --   resolution), and 'FreeValidate.validateFree' (V4.2
---   captured-free-list legality). A slice 'Fail' refuses; a slice
---   'Uncovered' stays uncovered. The slices' schema\/header
---   precondition is NOT discharged by this bare composition: the
---   actual barrier is 'FullValidation', and bare 'Composer' callers
---   must establish the schema\/header prereqs themselves; a document
---   the envelope admits but a slice rejects is refused (or left
---   uncovered), never passed on the deep legs alone.
+--   captured-free-list legality), plus the seam arity walk
+--   ('checkConAritySeam': use-site PrimRep arity balance with depth
+--   fuel, see Note [W189 seam composer arity walk]). A slice 'Fail'
+--   refuses; a slice 'Uncovered' stays uncovered. The slices'
+--   schema\/header precondition is NOT discharged by this bare
+--   composition: the actual barrier is 'FullValidation', and bare
+--   'Composer' callers must establish the schema\/header prereqs
+--   themselves; a document the envelope admits but a slice rejects
+--   is refused (or left uncovered), never passed on the deep legs
+--   alone.
 -- * NOT wired here (still 'Uncovered' or deferred, never a pass):
 --   V4.3 external-table exactness, V9.1\/V9.2\/V9.3
 --   constructor\/tycon tables, feature flags, and every deeper shape
@@ -70,6 +73,7 @@ module Composer
 
 import qualified BinderValidate
 import qualified CaseValidate
+import Data.List (sortOn)
 import qualified ExprValidate
 import qualified FreeValidate
 import Jstg.Json (JVal (..), parseJson)
@@ -103,6 +107,7 @@ validateComposed v@(JObj top) =
             , BinderValidate.validateBinders v
             , ScopeValidate.validateScope v
             , FreeValidate.validateFree v
+            , checkConAritySeam top
             ]
         _ -> Fail "R-TOP: bindings is not an array"
     other -> other
@@ -276,6 +281,96 @@ combine (Uncovered found : rest) =
     Fail err -> Fail err
     Pass -> Uncovered found
     Uncovered _later -> Uncovered found
+
+-- Note [W189 seam composer arity walk]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Whole-document PrimRep arity balance plus depth fuel over the
+-- envelope-admitted tree (the envelope half of the seam is
+-- Note [W189 seam envelope gates] in Validate; see Note [W189 seam
+-- envelope gates] in Validate):
+--
+-- * Every @con@ rhs and every @con@ expression must apply its
+--   @constructors@-table @rep_arity@ many @args@, or the document is
+--   refused ('R-CON: ...', the same needle the envelope gate reports
+--   for top-level uses). A constructor missing from the table is
+--   skipped (V9.1 owns table absence); a use missing a @con@ object
+--   or @args@ array is skipped (the dispatched slices own malformed
+--   shapes). Counts compare as canonical digit strings, so no
+--   unbounded conversion runs and no new import is needed for the
+--   comparison itself.
+-- * The walk carries explicit depth fuel ('maxSeamDepth'): the
+--   canonical text gate admits at most 2048 simultaneously-open
+--   containers and 'Jstg.Json' parses at most 4096 nested containers,
+--   so no text-admitted document can trip the fuel; a deeper
+--   in-memory tree is refused fail-closed ('Uncovered', never a pass
+--   -- mirroring the canonical preflight's bound exceedance) instead
+--   of recursed blindly. JSON has no back-references, so a cycle
+--   cannot be expressed -- unbounded self-nesting is the
+--   cycle-shaped blow-up this fuel guards.
+maxSeamDepth :: Int
+maxSeamDepth = 4096
+
+-- | Whole-document constructor-arity balance with depth fuel. Runs on
+-- the envelope-admitted top level, last in the slice conjunction so
+-- no existing refusal is masked.
+checkConAritySeam :: [(String, JVal)] -> Verdict
+checkConAritySeam top =
+  case lookup "bindings" top of
+    Just (JArr items) -> checkEach (walkVal table maxSeamDepth) items
+    _ -> Fail "R-TOP: bindings is not an array"
+  where
+    table =
+      case lookup "constructors" top of
+        Just (JArr cons) -> concatMap tableRow cons
+        _ -> []
+    tableRow (JObj e) =
+      case (lookup "id" e, lookup "rep_arity" e) of
+        (Just (JObj ident), Just (JNum raw)) -> [(identKey ident, raw)]
+        _ -> []
+    tableRow _ = []
+
+-- | One generic step: refuse an unbalanced @con@ use, refuse past the
+-- depth fuel, else descend into every child value.
+walkVal :: [(String, String)] -> Int -> JVal -> Verdict
+walkVal _ fuel _ | fuel < 0 = Uncovered "seam container depth bound exceeded"
+walkVal _ _ (JNum _) = Pass
+walkVal _ _ (JStr _) = Pass
+walkVal _ _ (JBool _) = Pass
+walkVal _ _ JNull = Pass
+walkVal table fuel (JArr xs) = checkEach (walkVal table (fuel - 1)) xs
+walkVal table fuel (JObj kvs) =
+  case conUseArity table kvs of
+    Just verdict -> verdict
+    Nothing -> checkEach (walkVal table (fuel - 1)) (map snd kvs)
+
+-- | Balance one @con@-shaped object: a @con@ rhs (@kind@) or a @con@
+-- expression (@e@) whose @args@ count disagrees with the table
+-- @rep_arity@ for its @con@ identity. Anything else (or a
+-- table-absent constructor) is 'Nothing': other slices own shapes,
+-- V9.1 owns absence.
+conUseArity :: [(String, String)] -> [(String, JVal)] -> Maybe Verdict
+conUseArity table kvs =
+  case (lookup "e" kvs, lookup "kind" kvs) of
+    (Just (JStr "con"), _) -> useSite "expression"
+    (_, Just (JStr "con")) -> useSite "rhs"
+    _ -> Nothing
+  where
+    useSite what =
+      case (lookup "con" kvs, lookup "args" kvs) of
+        (Just (JObj con), Just (JArr args)) ->
+          case lookup (identKey con) table of
+            Just raw
+              | show (length args) /= raw ->
+                  Just (Fail ("R-CON: con " ++ what ++ " has " ++ show (length args) ++ " args but table rep_arity is " ++ raw))
+            _ -> Nothing
+        _ -> Nothing
+
+-- | Canonical identity key: the same total rendering
+-- ('Validate' uses its own 'canonicalIdent' for the same purpose)
+-- applied to both table entries and use sites, so key order never
+-- decides equality.
+identKey :: [(String, JVal)] -> String
+identKey kvs = show (sortOn fst kvs)
 
 -- | Closed-object key discipline (schema @additionalProperties: false@
 -- plus @required@): every required key present, no other key admitted.

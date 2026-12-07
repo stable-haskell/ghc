@@ -25,12 +25,17 @@
 --   vocabulary member, including the @vec:N:T@ family.
 -- * R-IFACE (schema @properties.interface@: @required@, hash @pattern@,
 --   imports items): closed object with a 32-hex @hash@ and @imports@
---   entries carrying a 32-hex @hash@ plus a non-empty @module@.
+--   entries carrying a 32-hex @hash@ plus a non-empty @module@; the
+--   seam gate additionally refuses a length-1 import cycle (the
+--   enclosing @module.name@ listed in @imports@, see Note [W189 seam
+--   envelope gates]).
 -- * R-PROD (schema @properties.producer@: @required@, string types):
 --   closed object with string @frontend@ and @ghc@.
 -- * R-PROF (schema @properties.profile@: @required@, @enum@\/@const@):
 --   closed object; @jstg_abi@ enum, @machine_model@ @"jvm64"@, string
---   @profile_id@\/@source_profile@, @word_bits@ 64.
+--   @profile_id@\/@source_profile@, @word_bits@ 64; the seam gate
+--   additionally refuses version drift (@jstg_abi@ must be @"jstg-"@
+--   plus @version@, see Note [W189 seam envelope gates]).
 -- * R-OPT (schema @properties.opt@ + @properties.opt_flags@ with
 --   @uniqueItems: true@): @opt@ is a string; @opt_flags@ holds strings
 --   only and duplicates fail (the REAL @uniqueItems@ rule).
@@ -48,7 +53,11 @@
 --   @$defs\/constructorEntry@ with @oneOf@): closed entries with
 --   constructor @id@, @rep_arity@ (@$defs\/nat@), @tag@, tycon
 --   identity, and exactly one of @field_reps@ (@$defs\/reps@) or
---   @unboxed@ (@tuple@\/@sum@).
+--   @unboxed@ (@tuple@\/@sum@); the seam gate additionally balances
+--   top-level @con@ rhs @args@ against the table @rep_arity@ (see
+--   Note [W189 seam envelope gates]; the composer walk extends the
+--   balance to nested @con@ expressions, see Note [W189 seam composer
+--   arity walk] in Composer).
 -- * R-CLOSURE (schema @$defs\/closure@: closed envelope with required
 --   @args@\/@body@\/@ccs@\/@free@\/@kind@\/@update@, the @update@ enum,
 --   the @ccs@ enum, optional @type_reps@ via R-REPS and optional
@@ -79,6 +88,7 @@ module Validate
   ) where
 
 import Data.List (sort, sortOn)
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..), parseJson)
 
 data Verdict
@@ -117,8 +127,10 @@ doTop top =
                         (require "R-TOP" top "tycons" isArr
                           (require "R-TOP" top "version" isStr
                             (checkConst top "format" "jstg"
-                              (checkVersion top (checkEnvelope top (checkBindings top))))))))))))))))
+                              (checkVersion top (checkEnvelope top (checkSeam top (checkBindings top)))))))))))))))))
   where
+    checkSeam t Pass = checkDrift t (checkCycle t (checkArity t Pass))
+    checkSeam _ verdict = verdict
     checkBindings t =
       case lookup "bindings" t of
         Just (JArr items) ->
@@ -142,6 +154,115 @@ isObj (JObj _) = True
 isObj _ = False
 isStr (JStr _) = True
 isStr _ = False
+
+-- Note [W189 seam envelope gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three fail-closed envelope gates over the admitted top level. Each
+-- refuses a malformed class the section rules check only half of, so
+-- each stayed a 'Pass' through the bare seam ('Composer' propagates
+-- every envelope verdict unchanged, and the deep composer walk extends
+-- the arity balance past the top level
+-- (see Note [W189 seam composer arity walk] in Composer):
+--
+-- * Version drift: the section rules check @version@ and
+--   @profile.jstg_abi@ against their own vocabularies but never their
+--   agreement (the agreement lives only in 'HeaderValidate' V2.6,
+--   which the bare seam never runs). 'checkDrift' refuses
+--   @jstg_abi /= "jstg-" ++ version@.
+-- * Import cycle: 'checkInterface' checks each import entry but never
+--   compares @imports@ against the enclosing @module.name@.
+--   'checkCycle' refuses the enclosing module naming itself (the only
+--   import cycle observable in one document).
+-- * Unbalanced PrimRep arity: 'checkConstructorEntry' range-checks
+--   @rep_arity@ and vocabulary-checks @field_reps@ but never balances
+--   them against use sites. 'checkArity' refuses a top-level @con@
+--   rhs whose @args@ count disagrees with the table @rep_arity@ for
+--   its constructor (compared as canonical digit strings, so no
+--   unbounded conversion; a constructor missing from the table is
+--   skipped -- absent-table uses belong to V9.1, never to this gate).
+--
+-- 'checkSeam' runs only on a would-be 'Pass', so no existing refusal
+-- (or its needle) is masked; every gate skips -- defers to the
+-- section rule that owns the shape -- unless the compared fields are
+-- positively observed with the expected JSON types. The text barrier
+-- below this gate is documented under
+-- See Note [W189 canonical seam text gate] in CanonicalValidate.
+checkDrift :: [(String, JVal)] -> Verdict -> Verdict
+checkDrift top next =
+  case (lookup "version" top, lookup "profile" top) of
+    (Just (JStr version), Just (JObj profile)) ->
+      case lookup "jstg_abi" profile of
+        Just (JStr abi)
+          | abi == "jstg-" ++ version -> next
+          | otherwise -> Fail ("R-PROF: jstg_abi drifts from version: " ++ abi ++ " vs " ++ version)
+        _ -> next
+    _ -> next
+
+checkCycle :: [(String, JVal)] -> Verdict -> Verdict
+checkCycle top next =
+  case (ownModule top, importModules top) of
+    (Just own, Just imports)
+      | own `elem` imports -> Fail ("R-IFACE: interface imports own module (import cycle): " ++ own)
+      | otherwise -> next
+    _ -> next
+  where
+    ownModule t =
+      case lookup "module" t of
+        Just (JObj m) ->
+          case lookup "name" m of
+            Just (JStr n) -> Just n
+            _ -> Nothing
+        _ -> Nothing
+    importModules t =
+      case lookup "interface" t of
+        Just (JObj iface) ->
+          case lookup "imports" iface of
+            Just (JArr items) -> mapM importModule items
+            _ -> Nothing
+        _ -> Nothing
+    importModule (JObj e) =
+      case lookup "module" e of
+        Just (JStr m) -> Just m
+        _ -> Nothing
+    importModule _ = Nothing
+
+checkArity :: [(String, JVal)] -> Verdict -> Verdict
+checkArity top next =
+  case (lookup "constructors" top, lookup "bindings" top) of
+    (Just (JArr cons), Just (JArr items)) ->
+      let table = concatMap tableRow cons
+      in case [err | item <- items, err <- topArity table item] of
+           [] -> next
+           (err : _) -> Fail err
+    _ -> next
+  where
+    tableRow (JObj e) =
+      case (lookup "id" e, lookup "rep_arity" e) of
+        (Just (JObj ident), Just (JNum raw)) -> [(canonicalIdent ident, raw)]
+        _ -> []
+    tableRow _ = []
+    topArity table (JObj kvs) =
+      case lookup "kind" kvs of
+        Just (JStr "bind") ->
+          case lookup "binds" kvs of
+            Just (JArr binds) -> concatMap (bindArity table) binds
+            _ -> []
+        _ -> []
+    topArity _ _ = []
+    bindArity table (JObj e) =
+      case lookup "rhs" e of
+        Just (JObj rhs) -> rhsArity table rhs
+        _ -> []
+    bindArity _ _ = []
+    rhsArity table rhs =
+      case (lookup "kind" rhs, lookup "con" rhs, lookup "args" rhs) of
+        (Just (JStr "con"), Just (JObj con), Just (JArr args)) ->
+          case lookup (canonicalIdent con) table of
+            Just raw
+              | show (length args) /= raw ->
+                  ["R-CON: con rhs has " ++ show (length args) ++ " args but table rep_arity is " ++ raw]
+            _ -> []
+        _ -> []
 
 checkConst :: [(String, JVal)] -> String -> String -> Verdict -> Verdict
 checkConst top name want next =
@@ -328,7 +449,7 @@ isNatText (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 isNatText _ = False
 
 natValue :: String -> Integer
-natValue = foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+natValue = Data.List.foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
 
 -- | Schema @$defs\/ns@.
 checkNs :: JVal -> Either String ()

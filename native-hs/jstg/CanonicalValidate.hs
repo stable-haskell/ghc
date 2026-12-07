@@ -89,6 +89,17 @@ validateCanonicalDoc source = case preflight source of
 -- token and comma-count bounds still apply before parsing; the
 -- width bound is documented under
 -- See Note [Canonical validation bounds].
+-- Note [W189 canonical seam text gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The canonical text gate is the seam's first barrier: the preflight
+-- bounds above refuse with 'Uncovered' before the recursive parser
+-- sees input, and only text identical to its canonical rendering is
+-- admitted (single parse shared with later stages through
+-- 'validateCanonicalDoc'). Later seam stages never evaluate on
+-- non-canonical text (see Note [W189 seam envelope gates] in Validate).
+-- The composer depth fuel relies on the 2048 open-container ceiling
+-- holding here -- raise it only with that fuel
+-- (see Note [W189 seam composer arity walk] in Composer).
 preflight :: String -> Either Verdict ()
 preflight source
   | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
