@@ -215,8 +215,10 @@ defaultPipeOptions = PipeOptions
   , poOptSel = Nothing
   }
 
--- | Parse pipe flags plus input paths. Unknown @-@ flags are refused; the
--- first @--@ ends flag parsing. @--opt-mstg[=passes]@ reuses the shared
+-- | Parse pipe flags plus input paths. Unknown @-@ flags are refused;
+-- an empty option operand (@--mstg-out=@, @-o ""@, @-x ""@, ...) is a
+-- corrupt phase option and fails closed; the first @--@ ends flag
+-- parsing. @--opt-mstg[=passes]@ reuses the shared
 -- @MstgDriverPipeline@ spelling.
 parsePipeArgs :: [String] -> Either String (PipeOptions, [FilePath])
 parsePipeArgs = go defaultPipeOptions []
@@ -227,17 +229,23 @@ parsePipeArgs = go defaultPipeOptions []
       | arg == "-E" = go (opts {poStopPreprocess = True}) paths rest
       | arg == "-c" = go (opts {poStopObjects = True}) paths rest
       | arg == "-ddump-mstg-core" = go (opts {poDumpMstgCore = True}) paths rest
-      | arg == "--mstg-out" = need1 "--mstg-out" rest $ \val more ->
+      | arg == "--mstg-out" = need1NonEmpty "--mstg-out" rest $ \val more ->
           go (opts {poMstgOut = Just val}) paths more
       | "--mstg-out=" `isPrefixOf` arg =
-          go (opts {poMstgOut = Just (drop (length "--mstg-out=") arg)}) paths rest
-      | arg == "--jstg-out" = need1 "--jstg-out" rest $ \val more ->
+          let val = drop (length "--mstg-out=") arg
+          in if null val
+            then Left "empty argument to flag --mstg-out"
+            else go (opts {poMstgOut = Just val}) paths rest
+      | arg == "--jstg-out" = need1NonEmpty "--jstg-out" rest $ \val more ->
           go (opts {poMstgOut = Just val}) paths more
       | "--jstg-out=" `isPrefixOf` arg =
-          go (opts {poMstgOut = Just (drop (length "--jstg-out=") arg)}) paths rest
-      | arg == "-o" = need1 "-o" rest $ \val more ->
+          let val = drop (length "--jstg-out=") arg
+          in if null val
+            then Left "empty argument to flag --jstg-out"
+            else go (opts {poMstgOut = Just val}) paths rest
+      | arg == "-o" = need1NonEmpty "-o" rest $ \val more ->
           go (opts {poOut = Just val}) paths more
-      | arg == "-x" = need1 "-x" rest $ \val more ->
+      | arg == "-x" = need1NonEmpty "-x" rest $ \val more ->
           go (opts {poLangOverride = Just val}) paths more
       | "-x" `isPrefixOf` arg && length arg > 2 =
           go (opts {poLangOverride = Just (drop 2 arg)}) paths rest
@@ -249,6 +257,13 @@ parsePipeArgs = go defaultPipeOptions []
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
+    -- | Like 'need1' but an empty operand is a corrupt phase option:
+    -- fail closed instead of recording an empty output directory,
+    -- object path, or language override.
+    need1NonEmpty flag rest k = need1 flag rest $ \val more ->
+      if null val
+        then Left ("empty argument to flag " ++ flag)
+        else k val more
 
 -- | Planned actions for one compilation, in execution order.
 data StopRequest

@@ -75,6 +75,7 @@ import CliHelpAndCompletions
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
+import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath, getProgName)
@@ -774,29 +775,37 @@ runPureThMode cwd flags mode = case flagInputs flags of
             PureThExpand -> runPureThExpand flags unit
   _ -> return (failShot 1 "error: --pure-th requires exactly one input file\n")
 
--- | Expand one splice unit: pure expansion (or the file-backed
+-- | Expand one splice unit: the fail-closed impurity gate runs first
+-- (an effectful splice is refused before any cache is consulted, so a
+-- poisoned @--pure-th-cas-dir@ entry can never launder an ungated
+-- expansion), then pure expansion (or the file-backed
 -- content-addressed splice cache under @--pure-th-cas-dir@), plus the
 -- cross-target proof table on stderr for splice units.
 runPureThExpand :: CliFlags -> SpliceUnit -> IO OneShot
-runPureThExpand flags unit = do
-  let cfg = defaultEvalConfig
-        { ecTarget = fromMaybe "jvm-unknown-java25-ghc" (flagPureThTarget flags) }
-  expanded <- case (flagPureThCasDir flags, unit) of
-    (Just dir, UnitSplice _ e) -> expandCached dir cfg e
-    _ -> return (expandUnit cfg unit)
-  case expanded of
-    Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-    Right out -> case unit of
-      UnitSplice _ e ->
-        let proofs = proveCrossTarget cfg e emptyReifyEnv
-            table = unlines (map renderXProof proofs)
-        in return (OneShot 0 (strBytes (out ++ "\n")) (strBytes table))
-      _ -> return (OneShot 0 (strBytes (out ++ "\n")) BS.empty)
+runPureThExpand flags unit = case checkSpliceUnit (1, 1) unit of
+  GateRefused ds ->
+    return (failShot 1 (unlines (map renderDiagnosis ds)))
+  GateClean -> do
+    let cfg = defaultEvalConfig
+          { ecTarget = fromMaybe "jvm-unknown-java25-ghc" (flagPureThTarget flags) }
+    expanded <- case (flagPureThCasDir flags, unit) of
+      (Just dir, UnitSplice _ e) -> expandCached dir cfg e
+      _ -> return (expandUnit cfg unit)
+    case expanded of
+      Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+      Right out -> case unit of
+        UnitSplice _ e ->
+          let proofs = proveCrossTarget cfg e emptyReifyEnv
+              table = unlines (map renderXProof proofs)
+          in return (OneShot 0 (strBytes (out ++ "\n")) (strBytes table))
+        _ -> return (OneShot 0 (strBytes (out ++ "\n")) BS.empty)
 
 -- | Expand an untyped splice with a file-backed content-addressed
 -- cache: on a hit the cached value is reused with zero re-evaluation;
 -- on a miss the splice runs through BCOv2 once and the result is
--- stored under its content address.
+-- stored under its content address. Precondition: the caller
+-- ('runPureThExpand') already passed the impurity gate, so a
+-- cache hit can never admit an effectful splice.
 expandCached :: FilePath -> EvalConfig -> Exp -> IO (Either String String)
 expandCached dir cfg e = do
   let key = spliceKey e emptyReifyEnv
@@ -871,7 +880,7 @@ writeMstgOut reuse cwd dir namedMods = do
       results <- mapM writeOne namedMods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        [] -> Right (foldl' addRep emptyReuseReport [rep | Right rep <- results]))
+        [] -> Right (Data.List.foldl' addRep emptyReuseReport [rep | Right rep <- results]))
   where
     addRep (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne (name, mm) = writeCounted reuse (fullOut name) (freezeText mm)
@@ -913,7 +922,7 @@ emitObjects reuse regen cwd objDirOpt outOpt namedMods = case (outOpt, namedMods
         results <- mapM (writeCwd outBase) mods
         case [err | Left err <- results] of
           (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
-          [] -> return (OneShot 0 BS.empty (reportBytes (foldl' addRep emptyReuseReport [rep | Right rep <- results])))
+          [] -> return (OneShot 0 BS.empty (reportBytes (Data.List.foldl' addRep emptyReuseReport [rep | Right rep <- results])))
   where
     writeCwd outBase (name, mm) = writeCounted (outBase </> objectName name) (freezeText mm)
     writeCounted path bytes = do

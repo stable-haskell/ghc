@@ -50,6 +50,7 @@ module StgToMstgThHook
   , ThHookError (..)
   , renderThHookError
   , EvaluatedSplice (..)
+  , cacheLookupValid
   , ThHookModule (..)
   , runThHookOnSource
   , runThHookOnSources
@@ -454,9 +455,23 @@ runThHookOnSource pol st modName src =
           Left err -> (Left (ThEval (UnsupportedExp err)), stAcc)
           Right text -> go ds env stAcc splices decls ((line, text) : expanded) mstgs
 
+-- | Validated cache lookup: a stored entry is reusable only when it
+-- was evaluated for the caller's target triple. An entry cached under
+-- another target is a stale TH stub and deterministically misses, so
+-- the caller re-evaluates hermetically under the current target
+-- instead of silently reusing a foreign-target value.
+cacheLookupValid :: EvalConfig -> CasKey -> SpliceCache -> Maybe CasEntry
+cacheLookupValid cfg key cache = case cacheLookup key cache of
+  Just entry
+    | ceTarget entry == ecTarget cfg -> Just entry
+    | otherwise -> Nothing
+  Nothing -> Nothing
+
 -- | Evaluate one splice expression through the @(splice_H_sem,
 -- env_H_sem)@ cache: hits reuse the stored value with zero
 -- re-evaluation, misses run BCOv2 in-process and populate the cache.
+-- The lookup is target-validated ('cacheLookupValid'): a stale
+-- cross-target stub misses and is refreshed by re-evaluation.
 cachedEval
   :: EvalConfig
   -> ReifyEnv
@@ -465,7 +480,7 @@ cachedEval
   -> (Either SpliceError (Integer, CasKey, Bool), ThHookState)
 cachedEval cfg env st e =
   let key = spliceKey e env
-  in case cacheLookup key (thsCache st) of
+  in case cacheLookupValid cfg key (thsCache st) of
     Just entry ->
       (Right (ceValue entry, key, True), st { thsHits = thsHits st + 1 })
     Nothing -> case evalSplice cfg e of
