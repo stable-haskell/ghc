@@ -447,5 +447,65 @@ class TestPixelCompletionTriad(unittest.TestCase):
         self.assertTrue(res_plain["should_escalate"])
 
 
+class TestCockpitWatchdogLivenessWiringTriad(unittest.TestCase):
+    """INV-QUAL-007 triad: cockpit_server._watchdog_check_running_jobs wires probe_job_liveness."""
+
+    def _make_state(self, elapsed_s: float = 9000.0):
+        import threading
+        import types
+        from scripts import cockpit_server as cs
+        st = types.SimpleNamespace(
+            lock=threading.Lock(),
+            remotes=[{"host": POOL3, "state": "busy"}],
+            queue={"running": [{
+                "id": "job-9901",
+                "host": POOL3,
+                "label": "d3-p0-pixel-temurin-opt",
+                "elapsed_s": elapsed_s,
+                "timeout_s": 7200,
+            }]},
+            watchdog_idle_ticks={},
+            watchdog_alerted=set(),
+            dispatch_queue=True,
+            no_tmux_feedback=False,
+            feedback_pane="jvm-ghc-neon-supervisor",
+        )
+        return cs, st
+
+    def test_regression_alive_long_pixel_job_suppresses_watchdog_alert(self) -> None:
+        cs, st = self._make_state()
+        sent: list = []
+        with mock.patch.object(rq, "probe_job_liveness",
+                               return_value={"should_alert": False, "reason": "remote_ps_active"}), \
+                mock.patch.object(cs, "send_feedback_to_tmux",
+                                  side_effect=lambda m, p: sent.append((m, p))):
+            cs._watchdog_check_running_jobs(st)
+        self.assertEqual(sent, [])
+        self.assertNotIn("job-9901", st.watchdog_alerted)
+
+    def test_positive_stalled_job_alerts_once_with_liveness_reason(self) -> None:
+        cs, st = self._make_state()
+        sent: list = []
+        with mock.patch.object(rq, "probe_job_liveness",
+                               return_value={"should_alert": True, "reason": "log_stale_and_remote_idle"}), \
+                mock.patch.object(cs, "send_feedback_to_tmux",
+                                  side_effect=lambda m, p: sent.append((m, p))):
+            cs._watchdog_check_running_jobs(st)
+            cs._watchdog_check_running_jobs(st)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("[STUCK JOB WATCHDOG | job-9901 |", sent[0][0])
+        self.assertIn("liveness=log_stale_and_remote_idle", sent[0][0])
+
+    def test_negative_liveness_probe_exception_fails_closed_to_alert(self) -> None:
+        cs, st = self._make_state()
+        sent: list = []
+        with mock.patch.object(rq, "probe_job_liveness", side_effect=RuntimeError("ssh boom")), \
+                mock.patch.object(cs, "send_feedback_to_tmux",
+                                  side_effect=lambda m, p: sent.append((m, p))):
+            cs._watchdog_check_running_jobs(st)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("job-9901", st.watchdog_alerted)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -735,10 +735,25 @@ def _watchdog_check_running_jobs(state: CockpitState) -> None:
                 job_to_s = 0.0
             limit_s = max(7200.0, job_to_s * 0.90)
             if elapsed > limit_s and jid not in state.watchdog_alerted:
+                liveness = None
+                try:
+                    try:
+                        from scripts import remote_queue as _rq
+                    except ImportError:
+                        import remote_queue as _rq  # type: ignore[no-redef]
+                    liveness = _rq.probe_job_liveness(
+                        job, log_path=job.get("log_path"))
+                except Exception:
+                    liveness = None
+                if liveness is not None and not liveness.get("should_alert", True):
+                    continue
                 state.watchdog_alerted.add(jid)
+                reason_tag = ""
+                if isinstance(liveness, dict) and liveness.get("reason"):
+                    reason_tag = f" [liveness={liveness['reason']}]"
                 msg = (f"[STUCK JOB WATCHDOG | {jid} | {host}] "
                        f"Running for {int(elapsed // 60)}m (>{int(limit_s // 60)}m) — "
-                       f"label={job.get('label', '')}. Check if stalled.")
+                       f"label={job.get('label', '')}{reason_tag}. Check if stalled.")
                 if not getattr(state, "no_tmux_feedback", False):
                     send_feedback_to_tmux(
                         msg, getattr(state, "feedback_pane",
