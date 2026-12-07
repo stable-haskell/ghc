@@ -18,6 +18,9 @@ public final class AsyncResume extends Code {
 
   @Override
   public int run(int label, Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("async resume without a fiber");
+    }
     if (f.rsp < Abi.REGISTER_CAPACITY + 2
         || f.stackDepthWords() < Abi.REGISTER_CAPACITY) {
       return faultTruncatedImage(f);
@@ -77,8 +80,18 @@ public final class AsyncResume extends Code {
 
   @Override
   public int unwind(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("async resume without a fiber");
+    }
     if (f.rsp < 1 || f.rs[f.rsp - 1] != FRAME) {
       return faultNotTop(f);
+    }
+    // Mirror run's full-image gate: a truncated image with FRAME on top
+    // faults with attribution instead of escaping popFrameSlots' own
+    // underflow throw partway through the discard.
+    if (f.rsp < Abi.REGISTER_CAPACITY + 2
+        || f.stackDepthWords() < Abi.REGISTER_CAPACITY) {
+      return faultTruncatedImage(f);
     }
     f.popFrameSlots(FRAME);
     return Abi.RAISE;

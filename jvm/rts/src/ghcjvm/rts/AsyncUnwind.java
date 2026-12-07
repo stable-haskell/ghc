@@ -378,6 +378,15 @@ public final class AsyncUnwind {
    * INV-RTS-002).
    */
   public static int run(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("async unwind without a fiber");
+    }
+    if (f.raised == null) {
+      // Fail closed before touching the stack: walking unarmed would pop
+      // frames and cancel transactions, then die with a vague "uncaught
+      // none" instead of naming the missing delivery.
+      return f.fault("async unwind: no armed raise");
+    }
     if (!needsApStackCapture(f)) {
       return unwindWithoutCapture(f);
     }
@@ -397,14 +406,24 @@ public final class AsyncUnwind {
    * previously inline sequence exactly, capture bookkeeping included
    * (INV-STACK-002, INV-RTS-002).
    */
-  private static void captureMaskArm(Fiber f, Info top, List<ApStack.FrameSnap> accum) {
-    // Copy the restore frame into the suspended computation, then apply it
-    // to the exceptional continuation still on the stack below (pinned
-    // rts/RaiseAsync.c mask arms; same copy-then-apply shape as
-    // StmCatchOps.restartOuter).
+  /*
+   * Copy the restore frame into the suspended computation, then apply it
+   * to the exceptional continuation still on the stack below (pinned
+   * rts/RaiseAsync.c mask arms; same copy-then-apply shape as
+   * StmCatchOps.restartOuter). Fail-closed like restoreMaskNoCapture: a
+   * mask frame without its word slot faults instead of surfacing the
+   * bank's own underflow throw. Returns true when the mask was restored,
+   * false after recording the fault.
+   */
+  private static boolean captureMaskArm(Fiber f, Info top, List<ApStack.FrameSnap> accum) {
+    if (f.stackDepthWords() < 1) {
+      f.fault("async unwind: mask frame without its saved word");
+      return false;
+    }
     ApStack.FrameSnap snap = f.snapAndPop(top);
     accum.add(snap);
     f.mask = (int) snap.words[0];
+    return true;
   }
 
   private static void captureThunkArm(Fiber f, List<ApStack.FrameSnap> accum) {
@@ -558,7 +577,9 @@ public final class AsyncUnwind {
         return top.code.unwind(f);
       }
       if (top == maskFrame) {
-        captureMaskArm(f, top, accum);
+        if (!captureMaskArm(f, top, accum)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       // Slice 6 (INV-STACK-002): restore the enclosing CCS on the live

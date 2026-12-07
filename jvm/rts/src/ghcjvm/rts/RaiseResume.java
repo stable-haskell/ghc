@@ -43,8 +43,18 @@ public final class RaiseResume extends Code implements ResumePoint {
   public int run(int label, Fiber f) {
     // f.raised is armed; RAISE unwinds synchronously (Dispatcher RAISE
     // arm with deliveringAsync false). Unraised resume here is a bug.
+    if (f == null) {
+      throw new NullPointerException("raise-resume without a fiber");
+    }
     if (f.raised == null) {
       return failUnarmed(f);
+    }
+    if (f.deliveringAsync) {
+      // Fail closed: the scheduler arms skipAsyncPoll precisely so a
+      // committed sync raise never resumes mid-async-delivery. Routing
+      // here would hand the sync raise to AsyncUnwind (delivery
+      // accounting corrupted, sync raise consumed as async).
+      return failAsyncDelivery(f);
     }
     return Abi.RAISE;
   }
@@ -55,6 +65,14 @@ public final class RaiseResume extends Code implements ResumePoint {
    */
   private static int failUnarmed(Fiber f) {
     return f.fault("raise-resume without an armed raise");
+  }
+
+  /**
+   * Cold async-delivery refusal (byte-identical diagnostic). Outlined so
+   * the hot {@link #run} entry carries no error-string materialization.
+   */
+  private static int failAsyncDelivery(Fiber f) {
+    return f.fault("raise-resume entered during async delivery");
   }
 
   @Override

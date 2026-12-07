@@ -16,8 +16,9 @@ package ghcjvm.rts;
  * (INV-HEAP-002). The existing dispatcher and unwind path consume that
  * state; this internal bridge adds no new exception carrier or instruction.
  *
- * <p>Returns the {@code f.raise} int status ({@link Abi#RAISE}, never
- * throws); does not force the payload, throw Java exceptions, clear
+ * <p>Returns the {@code f.raise} int status ({@link Abi#RAISE} on a
+ * valid raise, {@link Abi#FAULT} on a null payload; throws {@link
+ * NullPointerException} on a null fiber); does not force the payload, clear
  * registers, or touch mask/fiber ownership/stack/CAF/shutdown/JMM; the
  * payload stays rooted via the existing {@link Fiber#raised} slot; the
  * original {@code f.raise} behavior is unchanged (including
@@ -29,6 +30,15 @@ public final class RaiseOps {
   private RaiseOps() {}
 
   public static int raise(Fiber f, Object payload) {
+    if (f == null) {
+      throw new NullPointerException("raise without a fiber");
+    }
+    if (payload == null) {
+      // Fail closed: a null payload is not a Haskell value. Fault with
+      // zero mutation (no wrapper allocated, no cache/raised/mask/delivery
+      // touched) instead of arming a meaningless USER carrier.
+      return f.fault("raise without an exception payload");
+    }
     return f.raiseUser(payload);
   }
 }
