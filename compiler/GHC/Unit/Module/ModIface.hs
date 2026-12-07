@@ -172,6 +172,13 @@ We can build a full interface file two ways:
   Then we store the provided information and fingerprint both.
 -}
 
+-- Declared before the synonyms below. MicroHs promotes 'ModIfaceCore
+-- only after it has checked this data declaration.
+data ModIfacePhase
+  = ModIfaceCore
+  -- ^ Partial interface built based on output of core pipeline.
+  | ModIfaceFinal
+
 type PartialModIface = ModIface_ 'ModIfaceCore
 type ModIface = ModIface_ 'ModIfaceFinal
 
@@ -216,11 +223,6 @@ data IfaceCache = IfaceCache
     -- up to date wrt. the old interface. The 'OccName' is the parent of the
     -- name, if it has one.
   }
-
-data ModIfacePhase
-  = ModIfaceCore
-  -- ^ Partial interface built based on output of core pipeline.
-  | ModIfaceFinal
 
 -- | Selects a IfaceDecl representation.
 -- For fully instantiated interfaces we also maintain
