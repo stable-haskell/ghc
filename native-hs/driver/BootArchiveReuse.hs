@@ -762,7 +762,10 @@ parseToolchain manifestPath value = do
       Right (ghc, jdk)
 
 -- | Parse the profile tuple: a non-empty string-valued object with
--- unique keys (duplicate rejection rides in 'asObject').
+-- unique keys (duplicate rejection rides in 'asObject') and non-empty
+-- values. The caller-bound expectation never carries an empty value,
+-- so an empty-valued claim could never bind: it refuses here at parse
+-- with the precise shape verdict instead of a downstream stale.
 parseProfile :: FilePath -> JVal -> Either BootArchiveRefusal [(String, String)]
 parseProfile manifestPath value = do
   pairs <- asObject manifestPath "profile" value
@@ -774,7 +777,9 @@ parseProfile manifestPath value = do
       text <- asString manifestPath ("profile." ++ key) entry
       if null key || '\0' `elem` key
         then badManifest manifestPath "profile key is empty or contains NUL"
-        else Right (key, text)
+        else if null text
+          then badManifest manifestPath ("profile value is empty: " ++ key)
+          else Right (key, text)
 
 -- | Pure manifest parser. Refuses the two executable-entry spellings
 -- with 'ArchiveExecutableEntry'; every other shape violation is
@@ -920,12 +925,18 @@ producerInputBindings manifestPath layout inputs = mapM bind inputs
 -- fresh-module list alone never declines. Only a fresh path that
 -- collides with a bound boot document declines explicitly (the driver
 -- then owns the ordinary compile route for the colliding module).
--- Archive-cached user content itself refuses later through manifest
--- bindings ('ArchiveCachedUser'), never through this gate.
+-- Both sides are compared in 'normalise'd form: user-facing fresh
+-- spellings (such as @a/./b@, @a//b@, or a trailing separator) resolve
+-- to the same bound document as their canonical spelling, so a
+-- spelling-equivalent collision declines here instead of slipping into
+-- the reuse route and dying later as an assembler duplicate. The
+-- reported path keeps the caller's original spelling. Archive-cached
+-- user content itself refuses later through manifest bindings
+-- ('ArchiveCachedUser'), never through this gate.
 declineForFresh :: [FilePath] -> [FilePath] -> Maybe String
 declineForFresh bound fresh =
-  let boundPaths = Set.fromList bound
-  in case [path | path <- fresh, path `Set.member` boundPaths] of
+  let boundPaths = Set.fromList (map normalise bound)
+  in case [path | path <- fresh, normalise path `Set.member` boundPaths] of
   [] -> Nothing
   (dup : _) -> Just
     ("fresh user module collides with a bound boot document (" ++ dup

@@ -1488,11 +1488,17 @@ publishBootCopy provider programJar archiveSha copy = do
         Left err ->
           return (Left ("boot program copy refused: " ++ show err))
         Right () -> do
-          sha <- provider programJar
+          -- The provider is caller-supplied IO: a throw here (the copy
+          -- vanished, the digest helper died) must stay a precise
+          -- boot-program refusal, never an escaping exception that the
+          -- entry would flatten into a generic pipeline failure.
+          sha <- try (provider programJar) :: IO (Either IOException (Either String String))
           case sha of
-            Left why ->
+            Left err ->
+              return (Left ("boot program digest refused: " ++ show err))
+            Right (Left why) ->
               return (Left ("boot program digest refused: " ++ why))
-            Right actual
+            Right (Right actual)
               | actual == archiveSha -> return (Right ())
               | otherwise -> do
                   _ <- try (removeFile programJar) :: IO (Either IOException ())

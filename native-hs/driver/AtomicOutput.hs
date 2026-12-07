@@ -18,8 +18,8 @@ module AtomicOutput
   ( withAtomicOutput
   ) where
 
-import Control.Exception (SomeException, bracketOnError, catch)
-import System.Directory (removeFile, renameFile)
+import Control.Exception (IOException, SomeException, bracketOnError, catch, throwIO, try)
+import System.Directory (getFileSize, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 
@@ -40,8 +40,35 @@ import System.IO (hClose, openTempFile)
 --   holds the complete new bytes. There is deliberately NO async
 --   post-publication rollback: an asynchronous exception arriving
 --   after the commit leaves the published @final@ in place.
+-- * Durability admission: after @action@ returns, the staging file
+--   must still exist (a callback that removed it, or never wrote it,
+--   refuses with a precise staging error instead of a bare rename
+--   failure); after the rename, the published @final@ must exist
+--   carrying exactly the admitted staged byte count, else publication
+--   refuses loudly. A post-commit admission failure reports but cannot
+--   unpublish: the commit point is the rename, so the published bytes
+--   stay while the error propagates.
 -- * Paths containing spaces need no special handling: no shell is
 --   involved.
+--
+-- Note [B20 Crash-Durability Boundary]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This module enforces atomicity (observers see old bytes or the
+-- complete new bytes, never a partial write) plus byte-count
+-- admission of the published artifact. It does NOT fence an OS
+-- crash: per-file synchronisation would need an @fsync@ binding, and
+-- the pinned @unix-2.8.8.0@ package exposes none (verified against
+-- the installed @.hi@ export lists: no @fsync@\/@fdatasync@ in
+-- @System.Posix.IO@, @System.Posix.Files@, @System.Posix.Fcntl@, or
+-- @System.Posix.Directory@), while handwritten FFI is prohibited
+-- without an ADR (INV-FFI-001). Opening with @O_SYNC@ cannot cover
+-- the callback either: synchronisation is a property of each open
+-- file description, and the callback writes through its own handle
+-- opened from the staging path, never through ours. Changing the
+-- callback to take a handle instead of a path would break the frozen
+-- check contract, so OS-crash fencing stays an explicit non-goal
+-- until a synchronising primitive is provisioned; what is enforced
+-- here is everything observable without one.
 --
 -- Note [B3 Native Driver Boot Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -83,5 +110,37 @@ withAtomicOutput final action = bracketOnError acquire release run
 
     run staging = do
       r <- action staging
+      stagedBytes <- admitStaging staging
       renameFile staging final
+      admitPublished stagedBytes
       pure r
+
+    -- | Pre-commit admission: the callback must have left a readable
+    -- staging file behind. A callback that removed the staging file
+    -- itself (or never wrote it) refuses here with a precise staging
+    -- error instead of a bare rename failure downstream.
+    admitStaging :: FilePath -> IO Integer
+    admitStaging staging = do
+      sized <- try (getFileSize staging) :: IO (Either IOException Integer)
+      case sized of
+        Left _ -> throwIO (userError
+          ("atomic output staging missing or unreadable before rename: " ++ staging))
+        Right n -> pure n
+
+    -- | Post-commit admission: the published artifact must exist
+    -- carrying exactly the admitted staged byte count. A torn publish
+    -- refuses loudly; the commit point is the rename, so a failure
+    -- here reports but cannot unpublish the bytes already renamed
+    -- into place.
+    admitPublished :: Integer -> IO ()
+    admitPublished stagedBytes = do
+      published <- try (getFileSize final) :: IO (Either IOException Integer)
+      case published of
+        Left err -> throwIO (userError
+          ("atomic output published artifact unreadable after rename: "
+            ++ final ++ ": " ++ show err))
+        Right n
+          | n == stagedBytes -> pure ()
+          | otherwise -> throwIO (userError
+              ("atomic output published byte count differs from the staged bytes ("
+                ++ show n ++ " /= " ++ show stagedBytes ++ "): " ++ final))
