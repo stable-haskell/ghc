@@ -1510,7 +1510,8 @@ def collect_worktrees(repo: Path) -> list[dict]:
             continue
         if rp == root_str:
             continue
-        if rp.startswith(root_str + "/.worktrees/"):
+        if (rp.startswith(root_str + "/.worktrees/")
+                or rp.startswith(root_str + "/.build/fleet/")):
             kept.append(e)
     # Detect live muse/build CWDs via lsof + ps (bounded, best-effort).
     ps_full = _run(["ps", "-ax", "-o", "pid=,command="], timeout=10) or ""

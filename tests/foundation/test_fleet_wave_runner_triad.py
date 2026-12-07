@@ -783,6 +783,38 @@ class S2RegressionTests(unittest.TestCase):
             self.assertIn("good", r.active)
             self.assertEqual([t["id"] for t in r.pending], ["bad"])
 
+    def test_regression_dashboard_includes_build_fleet_pool_worktrees(self) -> None:
+        import render_project_dashboard as rpd
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            wt_legacy = root / ".worktrees" / "wt-old"
+            wt_pool = root / ".build" / "fleet" / "pool_w184" / "slot-01"
+            wt_muse = root / ".muse" / "worktrees" / "sub-1"
+            for d in (wt_legacy, wt_pool, wt_muse):
+                d.mkdir(parents=True)
+            porcelain = (
+                f"worktree {root}\nHEAD 111111111\nbranch refs/heads/master\n\n"
+                f"worktree {wt_legacy}\nHEAD 222222222\nbranch refs/heads/feat/old\n\n"
+                f"worktree {wt_pool}\nHEAD 333333333\nbranch refs/heads/feat/w184\n\n"
+                f"worktree {wt_muse}\nHEAD 444444444\nbranch refs/heads/feat/sub\n\n"
+                "worktree /tmp/scratch-wt\nHEAD 555555555\nbranch refs/heads/feat/tmp\n\n"
+            )
+            def fake_run(cmd, **kw):
+                if cmd[:3] == ["git", "worktree", "list"]:
+                    return porcelain
+                if cmd[:3] == ["git", "rev-parse", "--git-common-dir"]:
+                    return str(root / ".git")
+                if cmd[:3] == ["git", "rev-parse", "--short=9"]:
+                    return "111111111"
+                return ""
+            with mock.patch.object(rpd, "_run", side_effect=fake_run):
+                kept = rpd.collect_worktrees(root)
+            paths = {str(Path(e["path"]).resolve()) for e in kept}
+            self.assertIn(str(wt_pool), paths)
+            self.assertIn(str(wt_legacy), paths)
+            self.assertNotIn(str(wt_muse), paths)
+            self.assertFalse(any(p.startswith("/tmp/") for p in paths))
+
 
 if __name__ == "__main__":
     unittest.main()
