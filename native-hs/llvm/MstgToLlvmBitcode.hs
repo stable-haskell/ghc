@@ -452,6 +452,16 @@ data ClosureSite = ClosureSite
 -- (which draw from 'stFresh') can never shift an outlined label
 -- (See Note [Closure Registry Pre-Pass]).
 --
+-- Note [Float Inequality Is Unordered]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC lowers @/=##@, @neDouble#@ and @neFloat#@ to C's @!=@, which is
+-- true when either operand is NaN (@NaN /= NaN@ is 'True'). LLVM's
+-- ordered @fcmp one@ is false on NaN, so the three primops use the
+-- unordered @fcmp une@ ('FCmpUne'). The other comparisons stay
+-- ordered: @==@, @<@, @<=@, @>@ and @>=@ are all false on NaN in GHC
+-- too. Found by the sqrt(-1) / NaN probe in
+-- tests/foundation/test_mb_w179_llvm_bitcast_triad.py.
+--
 -- Note [IEEE Decode Lowering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- @decodeDouble_Int64#@ and @decodeFloat_Int#@ return GHC's
@@ -3344,8 +3354,10 @@ allocTagCon ctx tc tag = do
 -- GHC 9.14 ('GHC.Exts' rejects them); they lower here for legacy
 -- MSTG documents only and real STG never emits them. Arithmetic maps
 -- to ordered IEEE-754 LLVM float instructions ('BFAdd'/'BFSub'/
--- 'BFMul'/'BFDiv', 'IFNeg'), comparisons to ordered 'FCmp'
--- predicates (false on NaN, matching GHC), and conversions to the
+-- 'BFMul'/'BFDiv', 'IFNeg'), comparisons to 'FCmp' predicates
+-- (ordered, hence false on NaN, for @==@ \/ @<@ \/ @<=@ \/ @>@ \/
+-- @>=@; unordered for @\/=@, see Note [Float Inequality Is
+-- Unordered]), and conversions to the
 -- matching 'SIToFP'/'UIToFP'/'FPToSI'/'FPExt'/'FPTrunc' casts.
 -- Transcendentals lower exactly, never approximately (see
 -- 'floatIntrinsic', 'floatPowIntrinsic' and 'libmCall' at
@@ -4064,7 +4076,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "divideFloat#" -> floatBinop BFDiv
   "negateFloat#" -> floatNegate
   "eqFloat#" -> floatCmp FCmpOeq
-  "neFloat#" -> floatCmp FCmpOne
+  "neFloat#" -> floatCmp FCmpUne
   "gtFloat#" -> floatCmp FCmpOgt
   "geFloat#" -> floatCmp FCmpOge
   "ltFloat#" -> floatCmp FCmpOlt
@@ -4089,7 +4101,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "divideDouble#" -> floatBinop BFDiv
   "negateDouble#" -> floatNegate
   "eqDouble#" -> floatCmp FCmpOeq
-  "neDouble#" -> floatCmp FCmpOne
+  "neDouble#" -> floatCmp FCmpUne
   "gtDouble#" -> floatCmp FCmpOgt
   "geDouble#" -> floatCmp FCmpOge
   "ltDouble#" -> floatCmp FCmpOlt
@@ -4126,7 +4138,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "*##" -> floatBinop BFMul
   "/##" -> floatBinop BFDiv
   "==##" -> floatCmp FCmpOeq
-  "/=##" -> floatCmp FCmpOne
+  "/=##" -> floatCmp FCmpUne
   "<##" -> floatCmp FCmpOlt
   "<=##" -> floatCmp FCmpOle
   ">##" -> floatCmp FCmpOgt
