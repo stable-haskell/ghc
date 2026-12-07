@@ -399,46 +399,49 @@ parsePat = parseConsPat
           as <- manyAtomPat
           return (a : as)
         _ -> return []
-    parseAtomPat = do
+
+-- | One atomic pattern (also the argument form of a @\cases@ alternative).
+parseAtomPat :: P Pat
+parseAtomPat = do
+  skipNewlines
+  t <- next
+  case t of
+    TIdent "_" -> return PWild
+    TIdent "True" -> return (PBool True)
+    TIdent "False" -> return (PBool False)
+    TSym "[" -> do
       skipNewlines
-      t <- next
-      case t of
-        TIdent "_" -> return PWild
-        TIdent "True" -> return (PBool True)
-        TIdent "False" -> return (PBool False)
-        TSym "[" -> do
-          skipNewlines
-          m <- peek
-          case m of
-            Just (TSym "]") -> next >> return (PCon "[]" [])
-            _ -> pfail "list patterns other than `[]` are outside the supported subset"
-        -- Qualified names are not binders: @M.x@ in pattern position
-        -- is refused loudly instead of binding a dotted name.
-        -- An unqualified constructor name is a nullary pattern.
-        -- Nested arguments stay in parentheses ('(ConsF r NilF)').
-        -- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
-        -- @x\@p@ binds @x@ to the whole scrutinee and matches @p@; the
-        -- @\@@ must follow the name on the same line.
-        -- See Note [As-Pattern Desugaring] in 'DeclSccToMstg'.
-        TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> do
-          at <- peek
-          case at of
-            Just (TSym "@") -> next >> (PAs v <$> parseAtomPat)
-            _ -> return (PVar v)
-        TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
-          return (PCon (snd (splitQual v)) [])
-        TInt n -> return (PLit n)
-        -- @(f -> p)@ is a view pattern: try an expression followed by
-        -- @->@ first, else a plain parenthesised pattern.
-        -- See Note [View Pattern Desugaring] in 'SurfaceSyntax'.
-        TSym "(" -> do
-          v <- tryP (parseExpr <* expectSym "->")
-          p <- case v of
-            Just f -> PView f <$> parsePat
-            Nothing -> parsePat
-          expectSym ")"
-          return p
-        _ -> pfail ("expected pattern but found " ++ show t)
+      m <- peek
+      case m of
+        Just (TSym "]") -> next >> return (PCon "[]" [])
+        _ -> pfail "list patterns other than `[]` are outside the supported subset"
+    -- Qualified names are not binders: @M.x@ in pattern position
+    -- is refused loudly instead of binding a dotted name.
+    -- An unqualified constructor name is a nullary pattern.
+    -- Nested arguments stay in parentheses ('(ConsF r NilF)').
+    -- See Note [Nested Constructor Pattern Desugaring] in 'DeclSccToMstg'.
+    -- @x\@p@ binds @x@ to the whole scrutinee and matches @p@; the
+    -- @\@@ must follow the name on the same line.
+    -- See Note [As-Pattern Desugaring] in 'DeclSccToMstg'.
+    TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> do
+      at <- peek
+      case at of
+        Just (TSym "@") -> next >> (PAs v <$> parseAtomPat)
+        _ -> return (PVar v)
+    TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
+      return (PCon (snd (splitQual v)) [])
+    TInt n -> return (PLit n)
+    -- @(f -> p)@ is a view pattern: try an expression followed by
+    -- @->@ first, else a plain parenthesised pattern.
+    -- See Note [View Pattern Desugaring] in 'SurfaceSyntax'.
+    TSym "(" -> do
+      v <- tryP (parseExpr <* expectSym "->")
+      p <- case v of
+        Just f -> PView f <$> parsePat
+        Nothing -> parsePat
+      expectSym ")"
+      return p
+    _ -> pfail ("expected pattern but found " ++ show t)
 
 -- ------------------------------------------------------------ expressions
 
@@ -566,10 +569,16 @@ parseAtom = do
           expectSym ")"
           return e
     TSym "[" -> parseListLit
+    -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
     TSym "\\" -> do
-      vs <- many1Lam
-      expectSym "->"
-      ELam vs <$> parseExpr
+      m <- peek
+      case m of
+        Just (TIdent "case") -> next >> parseLamCase ((: []) <$> parsePat)
+        Just (TIdent "cases") -> next >> parseLamCase (many1Pat [])
+        _ -> do
+          vs <- many1Lam
+          expectSym "->"
+          ELam vs <$> parseExpr
     TIdent v | v == "let" -> parseLet
     TIdent v | v == "case" -> parseCase
     TIdent v | v == "if" -> parseIf
@@ -671,6 +680,55 @@ parseListLit = do
           case g of
             Just p -> QGen p <$> parseExpr
             Nothing -> QGuard <$> parseExpr
+
+-- | The alternatives of @\case@ (one pattern each) or @\cases@ (one or
+-- more atomic patterns each), separated like @case@ alternatives and
+-- lowered by 'lowerLamCase'.
+-- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
+parseLamCase :: P [Pat] -> P Expr
+parseLamCase pats = do
+  skipSep
+  a <- parseAlt
+  as <- manyAlt
+  either pfail return (lowerLamCase (a : as))
+  where
+    parseAlt = do
+      ps <- pats
+      expectSym "->"
+      e <- parseExpr
+      return (ps, e)
+    manyAlt = do
+      m <- peekSep
+      case m of
+        True -> do
+          _ <- next
+          r <- tryP parseAlt
+          case r of
+            Just a -> (a :) <$> manyAlt
+            Nothing -> return []
+        False -> return []
+    skipSep = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ";") -> next >> skipNewlines
+        _ -> return ()
+    peekSep = do
+      m <- peek
+      case m of
+        Just (TSym ";") -> return True
+        Just TNewline -> return True
+        _ -> return False
+
+-- | Atomic patterns up to (not including) the @->@ of a @\cases@
+-- alternative; at least one is required.
+many1Pat :: [Pat] -> P [Pat]
+many1Pat acc = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "->") | not (null acc) -> return (reverse acc)
+    _ -> parseAtomPat >>= \p -> many1Pat (p : acc)
 
 parseLet :: P Expr
 parseLet = do

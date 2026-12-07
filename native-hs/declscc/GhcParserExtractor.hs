@@ -64,7 +64,8 @@ import qualified Data.List.NonEmpty as NE
 
 import qualified GHC
 import GHC.Driver.Config.Parser (initParserOpts)
-import GHC.Driver.Session (DynFlags)
+import GHC.Driver.Session (DynFlags, xopt_set)
+import GHC.LanguageExtensions (Extension (LambdaCase))
 import GHC.Parser (parseModule)
 import GHC.Parser.Lexer (ParseResult (..), initParserState, unP)
 import GHC.Data.FastString (mkFastString, unpackFS)
@@ -166,7 +167,10 @@ parseHsModuleText :: DynFlags
                   -> String
                   -> Either String (Located (H.HsModule H.GhcPs))
 parseHsModuleText df fname src =
-  let opts = initParserOpts df
+  -- LambdaCase is always on so the lexer reads @\cases@ as a keyword
+  -- (otherwise it is an ordinary variable).
+  -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
+  let opts = initParserOpts (xopt_set df LambdaCase)
       buf = stringToStringBuffer src
       loc = mkRealSrcLoc (mkFastString fname) 1 1
   in case unP parseModule (initParserState opts buf loc) of
@@ -723,9 +727,9 @@ cvtExpr e = case e of
   H.HsLit _ l -> ELit <$> cvtLit l
   H.HsOverLit _ lit -> ELit <$> cvtOverLit (H.ol_val lit)
   H.HsLam _ H.LamSingle mg -> lamToExpr mg
-  H.HsLam _ H.LamCase mg -> lamCaseToExpr mg
-  H.HsLam _ H.LamCases _ ->
-    Left "multi-scrutinee lambdas are outside the DeclSCC subset"
+  -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
+  H.HsLam _ H.LamCase mg -> matchClauses mg >>= lowerLamCase
+  H.HsLam _ H.LamCases mg -> matchClauses mg >>= lowerLamCase
   H.HsLet _ binds body -> case binds of
     H.HsValBinds _ (H.ValBinds _ bnds _) -> do
       prs <- concat <$> mapM (localBind . unLoc) bnds
@@ -865,21 +869,6 @@ freshLamBinder body =
   in case filter (`Set.notMember` usedSet) cands of
     (v : _) -> Right v
     [] -> Left "exhausted lambda binder names"
-
--- | @case@-lambda to surface: alternatives share the fresh scrutinee.
-lamCaseToExpr :: H.MatchGroup H.GhcPs (H.LHsExpr H.GhcPs)
-              -> Either String Expr
-lamCaseToExpr mg = do
-  cls <- matchClauses mg
-  case cls of
-    [] -> Left "empty case-lambda"
-    (_, body0) : _ -> do
-      v <- freshLamBinder body0
-      alts <- mapM toAlt cls
-      ELam [v] <$> lowerViewCase (EVar Nothing v) alts
-  where
-    toAlt ([p], body) = Right (p, body)
-    toAlt _ = Left "case-lambda alternatives take exactly one pattern"
 
 -- | Alternatives of a @case@: exactly one pattern per alternative.
 caseAlts :: H.MatchGroup H.GhcPs (H.LHsExpr H.GhcPs)

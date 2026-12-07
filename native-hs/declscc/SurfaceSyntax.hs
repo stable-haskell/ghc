@@ -43,6 +43,7 @@ module SurfaceSyntax
   , exprFreeVars
   , lowerClauses
   , lowerViewCase
+  , lowerLamCase
   , Qual (..)
   , lowerListComp
   , lowerEnumFromTo
@@ -228,8 +229,15 @@ tyFreeVars t = go t []
 lowerClauses :: [([Pat], Expr)] -> Either String Expr
 lowerClauses [] = Left "lowerClauses: no clauses"
 lowerClauses (c0@(firstPats, _) : cs0) =
-  ELam args <$> runGen used (chain c0 cs0)
+  wrap <$> runGen used (chain c0 cs0)
   where
+    -- A zero-pattern binding (@f = \\x -> e@, @f = \\case ...@) lowers
+    -- to its lambda directly: an empty @ELam []@ around it would read
+    -- as a nested lambda and disagree with the checked arity.
+    -- See Note [LambdaCase Desugaring].
+    wrap b = case (arity, b) of
+      (0, ELam _ _) -> b
+      _ -> ELam args b
     -- See Note [B3 Surface Traversal Perf]: the used-name set is
     -- built once, so each fresh-binder candidate costs O(log U).
     arity = length firstPats
@@ -285,6 +293,30 @@ lowerViewCase s alts
         restE <- if null rest then pure Nothing else Just <$> go sv rest
         viewE <- matchTop sv p b restE
         pure (if null pre then viewE else ECase sv (pre ++ [(PWild, viewE)]))
+
+-- | @\case@ and @\cases@ alternatives, lowered to one lambda.
+-- Single-pattern alternatives become @\v -> case v of ...@ through
+-- 'lowerViewCase'; multi-pattern alternatives lower through
+-- 'lowerClauses'. Both front ends build every case-lambda here.
+-- See Note [LambdaCase Desugaring].
+lowerLamCase :: [([Pat], Expr)] -> Either String Expr
+lowerLamCase cls = case cls of
+  [] -> Left "empty case-lambda"
+  (ps0, _) : _ -> case length ps0 of
+    0 -> Left "case-lambda alternatives need at least one pattern"
+    n | any ((/= n) . length . fst) cls ->
+          Left "case-lambda alternatives must all take the same number of patterns"
+    1 -> do
+      alts <- mapM single cls
+      v <- runGen (usedNames cls) (freshNamed "lamArg")
+      ELam [v] <$> lowerViewCase (EVar Nothing v) alts
+    _ -> lowerClauses cls
+  where
+    single ([p], b) = Right (p, b)
+    single _ = Left "case-lambda alternatives take exactly one pattern"
+    usedNames cs = Set.fromList
+      (concat [ concatMap patNames ps ++ [ n | (_, n) <- exprFreeVars b ]
+              | (ps, b) <- cs ])
 
 -- | Fresh-name supply with fail-closed errors: reads the names in use
 -- and threads the next candidate index.
@@ -601,6 +633,19 @@ isTrivialGuard g = case g of
 -- sequences (@[a ..]@) and parallel or monadic comprehensions are
 -- refused loudly. Both front ends build everything here, so they
 -- cannot disagree.
+
+-- Note [LambdaCase Desugaring]
+-- @\case { p1 -> e1; p2 -> e2 }@ is @\v -> case v of { p1 -> e1; p2 -> e2 }@
+-- and @\cases { p q -> e; ... }@ is a function with several equations,
+-- so it lowers through 'lowerClauses' exactly like a top-level binding.
+-- The fresh scrutinee binder is chosen apart from every name in
+-- /every/ alternative (the first body alone is not enough: a free
+-- @lamArg1@ in a later alternative would be captured by the lambda).
+-- A zero-pattern binding whose body is such a lambda (@f = \case ...@)
+-- keeps it as the binding's own lambda ('lowerClauses' adds no empty
+-- @ELam []@). Alternatives must share one arity of at least one; guards follow
+-- See Note [Boolean Guard Desugaring] and so end in @otherwise@. Both
+-- front ends build the lambda here, so they cannot disagree.
 
 -- | Free (unqualified or qualified) term variables of an expression.
 --
