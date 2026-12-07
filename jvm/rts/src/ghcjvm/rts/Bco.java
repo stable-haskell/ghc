@@ -123,12 +123,19 @@ public final class Bco {
     if (instrs.length() != DIALECT_INSTR_BYTES) {
       return refuseInstrsLength(instrs.length());
     }
-    for (int i = 0; i < DIALECT_INSTR_BYTES; i++) {
-      int want = DIALECT_INSTR_BYTE[i] & 0xff;
-      int got = instrs.readInt8(i) & 0xff;
-      if (got != want) {
-        return refuseInstrByte(i, got);
+    // The aliased array may shrink between the length check and the reads;
+    // that race fails closed with the naming length refusal, never a raw
+    // IndexOutOfBoundsException.
+    try {
+      for (int i = 0; i < DIALECT_INSTR_BYTES; i++) {
+        int want = DIALECT_INSTR_BYTE[i] & 0xff;
+        int got = instrs.readInt8(i) & 0xff;
+        if (got != want) {
+          return refuseInstrByte(i, got);
+        }
       }
+    } catch (IndexOutOfBoundsException shrunk) {
+      return refuseInstrsLength(instrs.length());
     }
     if (literals == null) {
       return refuseNullLiterals();
@@ -142,7 +149,15 @@ public final class Bco {
     if (ptrs.length() != DIALECT_PTR_COUNT) {
       return refusePtrsLength(ptrs.length());
     }
-    if (ptrs.read(0) == null) {
+    // Same aliasing race as above: a shrink between the length check and
+    // the read fails closed with the naming length refusal.
+    final Object ptr0;
+    try {
+      ptr0 = ptrs.read(0);
+    } catch (IndexOutOfBoundsException shrunk) {
+      return refusePtrsLength(ptrs.length());
+    }
+    if (ptr0 == null) {
       return refuseNullPtr0();
     }
     if (arity != DIALECT_ARITY) {
@@ -255,6 +270,11 @@ public final class Bco {
   /**
    * The bounded entry selection: {@code ptrs[0]} after a live shape recheck.
    *
+   * <p>A shrink or nulling between the recheck and the read fails closed
+   * with a naming {@code IllegalStateException} (entry paths convert this
+   * to a naming FAULT instead), never a raw {@code
+   * IndexOutOfBoundsException} or a null link.
+   *
    * @throws IllegalStateException when the live shapes drifted out of the
    *     dialect (entry paths convert this to a naming FAULT instead)
    */
@@ -263,6 +283,15 @@ public final class Bco {
     if (refusal != null) {
       throw new IllegalStateException(refusal);
     }
-    return ptrs.read(0);
+    final Object selected;
+    try {
+      selected = ptrs.read(0);
+    } catch (IndexOutOfBoundsException shrunk) {
+      throw new IllegalStateException(refusePtrsLength(ptrs.length()));
+    }
+    if (selected == null) {
+      throw new IllegalStateException(refuseNullPtr0());
+    }
+    return selected;
   }
 }

@@ -49,6 +49,9 @@ import java.util.Set;
  *
  * <p>Codegen-owned handlers (never plain emitters): both RTS entries can
  * refuse with {@link Abi#FAULT}, so the calls need status dispatch.
+ * Null operands (a null {@code OpE}, arg list, arg element, or lane
+ * value) fail closed with a naming {@code Codegen.Failure} instead of
+ * escaping as a raw {@code NullPointerException}.
  * Straight-line like {@code deRefWeak#}: no bounce, no resume frame, no
  * parking — the RTS entries never enter, force, or park. The handlers push
  * the return frame when non-tail, dispatch {@code FAULT} immediately, and
@@ -142,10 +145,27 @@ public final class BcoFamily implements PrimopFamilySpi {
     return new Codegen.Failure(what + " has no value");
   }
 
+  /**
+   * B3-CODEGEN-STACK cold arm: null-operand refusal construction lives off
+   * the hot path. A null {@code OpE}, a null arg list, a null arg element,
+   * or a null lane value fails closed here naming the primop instead of
+   * escaping as a raw {@code NullPointerException}.
+   */
+  private static Codegen.Failure failBcoNull(String what) {
+    return new Codegen.Failure(what + " has a null operand");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
-    Codegen.Val v = ctx.argVal(args.get(i), m);
+    Arg a = args.get(i);
+    if (a == null) {
+      throw failBcoNull(what);
+    }
+    Codegen.Val v = ctx.argVal(a, m);
+    if (v == null) {
+      throw failBcoNull(what);
+    }
     if (!v.ref() || v.local() == null) {
       throw failBcoRef(what);
     }
@@ -155,7 +175,14 @@ public final class BcoFamily implements PrimopFamilySpi {
   /** Resolve a word-lane argument to a slot, materializing constants (the delay# pattern). */
   private static int wordArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
-    Codegen.Val v = ctx.argVal(args.get(i), m);
+    Arg a = args.get(i);
+    if (a == null) {
+      throw failBcoNull(what);
+    }
+    Codegen.Val v = ctx.argVal(a, m);
+    if (v == null) {
+      throw failBcoNull(what);
+    }
     if (v.ref()) {
       throw failBcoWord(what);
     }
@@ -203,6 +230,9 @@ public final class BcoFamily implements PrimopFamilySpi {
   private static void emitNewBco(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "newBCO#";
+    if (op == null || op.args() == null) {
+      throw failBcoNull(name);
+    }
     List<Arg> args = op.args();
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
@@ -243,6 +273,9 @@ public final class BcoFamily implements PrimopFamilySpi {
   private static void emitMkApUpd0(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "mkApUpd0#";
+    if (op == null || op.args() == null) {
+      throw failBcoNull(name);
+    }
     List<Arg> args = op.args();
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.

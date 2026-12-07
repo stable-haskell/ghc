@@ -72,9 +72,16 @@ public final class BcoOps {
     if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
       return refuseBitmapLength(f, bitmapArr.length());
     }
+    // The aliased bitmap may shrink between the length check and the reads;
+    // that race fails closed with the naming bitmap FAULT, never a raw
+    // IndexOutOfBoundsException.
     long word = 0L;
-    for (int i = 0; i < Bco.DIALECT_BITMAP_BYTES; i++) {
-      word |= ((long) (bitmapArr.readInt8(i) & 0xff)) << (8 * i);
+    try {
+      for (int i = 0; i < Bco.DIALECT_BITMAP_BYTES; i++) {
+        word |= ((long) (bitmapArr.readInt8(i) & 0xff)) << (8 * i);
+      }
+    } catch (IndexOutOfBoundsException shrunk) {
+      return refuseBitmapLength(f, bitmapArr.length());
     }
     if (word != Bco.DIALECT_BITMAP_WORD) {
       return refuseBitmapWord(f, word);
@@ -172,6 +179,18 @@ public final class BcoOps {
     return f.fault("bco AP_UPD entry refused: " + drift);
   }
 
+  /**
+   * Cold re-observation for the interpreter link above (See Note [B3 BCO
+   * Bound Hot-Path Budget] in {@link Bco}): after a shrink/null race the
+   * live shapes are re-read so the FAULT names the drift; the literal is
+   * only a backstop for a shape that heals between the two reads.
+   */
+  private static String relinkDrift(Bco dialect) {
+    String relink = dialect.recheck();
+    return relink != null ? relink
+        : "bco ptr table drifted at entry (partial dialect: one ptr-table entry)";
+  }
+
   /** The result carries one ref: stale reference lanes above {@code r[0]} are cleared. */
   private static void clearStaleRefsAbove0(Fiber f) {
     for (int i = 1; i < f.r.length; i++) {
@@ -226,7 +245,20 @@ public final class BcoOps {
       if (drift != null) {
         return refuseApDrift(f, drift);
       }
-      f.r[0] = dialect.ptrs().read(0);
+      // Interpreter link: the aliased ptr table may shrink or null between
+      // the recheck and the read; either race fails closed with the naming
+      // drift FAULT (re-observed live, never a raw exception or a null
+      // ENTER link for the dispatcher).
+      final Object selected;
+      try {
+        selected = dialect.ptrs().read(0);
+      } catch (IndexOutOfBoundsException shrunk) {
+        return refuseApDrift(f, relinkDrift(dialect));
+      }
+      if (selected == null) {
+        return refuseApDrift(f, relinkDrift(dialect));
+      }
+      f.r[0] = selected;
       return Abi.ENTER;
     }
 
