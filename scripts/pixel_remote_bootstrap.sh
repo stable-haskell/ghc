@@ -160,21 +160,34 @@ if [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; t
     export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
   fi
 fi
+GHC_PKG_EXPLICIT=0
+if [[ -n "${GHC_PKG:-}" ]]; then
+  GHC_PKG_EXPLICIT=1
+fi
 GHC_PKG_CANDIDATE="${GHC_PKG:-}"
 if [[ -z "${GHC_PKG_CANDIDATE}" ]]; then
   GHC_PKG_CANDIDATE="$(command -v ghc-pkg 2>/dev/null || true)"
 fi
-if [[ -z "${GHC_PKG_CANDIDATE}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
-  pkg_glob="${PIXEL_GHC_PKG_STORE_GLOB:-/nix/store/*-ghc-9.14*/bin/ghc-pkg}"
-  # shellcheck disable=SC2086
-  for cand in ${pkg_glob}; do
-    case "${cand}" in *wasm*) continue ;; esac
-    if [[ -x "${cand}" ]]; then
-      GHC_PKG_CANDIDATE="${cand}"
-      log "auto-detected GHC_PKG='${GHC_PKG_CANDIDATE}' from store"
-      break
-    fi
-  done
+if [[ "${GHC_PKG_EXPLICIT}" == "0" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
+  cand_ver=""
+  if [[ -n "${GHC_PKG_CANDIDATE}" && -x "${GHC_PKG_CANDIDATE}" ]]; then
+    cand_ver="$("${GHC_PKG_CANDIDATE}" --version 2>/dev/null || true)"
+  fi
+  case "${cand_ver}" in
+    *9.14*) ;;
+    *)
+      pkg_glob="${PIXEL_GHC_PKG_STORE_GLOB:-/nix/store/*-ghc-9.14*/bin/ghc-pkg}"
+      # shellcheck disable=SC2086
+      for cand in ${pkg_glob}; do
+        case "${cand}" in *wasm*) continue ;; esac
+        if [[ -x "${cand}" ]]; then
+          GHC_PKG_CANDIDATE="${cand}"
+          log "auto-detected GHC_PKG='${GHC_PKG_CANDIDATE}' from store (overriding non-9.14 PATH)"
+          break
+        fi
+      done
+      ;;
+  esac
 fi
 [[ -n "${GHC_PKG_CANDIDATE}" ]] || fail "no ghc-pkg: set GHC_PKG to the pinned 9.14 ghc-pkg"
 [[ -x "${GHC_PKG_CANDIDATE}" ]] || fail "GHC_PKG='${GHC_PKG_CANDIDATE}' is missing or not executable"
