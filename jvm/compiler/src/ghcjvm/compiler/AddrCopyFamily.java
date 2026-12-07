@@ -58,26 +58,61 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [B3 AddrCopy Emitter Slot Arity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitter indexes the physical slot arrays directly (a[0..2] for
+   * src, dst, len), so a short array used to surface as the JVM's own
+   * bounds refusal with no op attribution, while a long array was
+   * silently admitted. Every row is therefore wrapped in checked(op,
+   * wantArgs, wantResults) (the ArrayFamily precedent): an off-arity
+   * array refuses closed with an IllegalArgumentException naming the op
+   * and the saw/want shapes, and an exact-arity call delegates
+   * unchanged. Valid arities emit byte-identical bodies.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "addrcopy ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // copyAddrToAddr#: Addr# -> Addr# -> Int# -> State# RealWorld -> State# RealWorld
-    out.put("copyAddrToAddr#", copyEmitter("copy"));
+    out.put("copyAddrToAddr#", copyEmitter("copyAddrToAddr#", "copy"));
     // copyAddrToAddrNonOverlapping#: same shape, disjoint-spans promise (unchecked).
-    out.put("copyAddrToAddrNonOverlapping#", copyEmitter("copyNonOverlapping"));
+    out.put("copyAddrToAddrNonOverlapping#",
+        copyEmitter("copyAddrToAddrNonOverlapping#", "copyNonOverlapping"));
     return Map.copyOf(out);
   }
 
   /**
    * Shared (ADDR, ADDR, INT) copy lowering over the frozen copy-profile
-   * entries. B3 table-driven shape; exact RTS targets kept.
+   * entries. B3 table-driven shape; exact RTS targets kept. Each row
+   * keeps its own name in the arity refusal.
    */
-  private static Primops.Emitter copyEmitter(String method) {
-    return (cb, a, r) -> {
+  private static Primops.Emitter copyEmitter(String op, String method) {
+    return checked(op, 3, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.lload(a[2]);
       cb.invokestatic(CD_OPS, method, MT_COPY);
-    };
+    });
   }
 
   @Override

@@ -71,7 +71,9 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
   /**
    * B3 cold arity-refusal builder shared by all three copy lanes (no
    * per-name duplication). The {@code checked} guard keeps only the length
-   * tests plus the throw on the hot path; the message concat and the {@code
+   * tests plus the throw on the hot path; the message assembly ({@code
+   * .concat} chains, never {@code +}: zero {@code invokedynamic}
+   * string-concat in checked helpers) and the {@code
    * IllegalArgumentException} construction live here so every hot entry
    * stays well under the 325 B C2 inline budget. Previously a short slot
    * array surfaced as the JVM's own bounds refusal; valid arities emit
@@ -80,8 +82,11 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
     return new IllegalArgumentException(
-        "bytearrayaddrcopy " + op + " emitter physical slot arity: saw ("
-            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+        "bytearrayaddrcopy ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
   }
 
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */

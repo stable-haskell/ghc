@@ -67,14 +67,50 @@ public final class BulkFamily implements PrimopFamilySpi {
   /**
    * B3 spec table: the bulk rows (today one) differ only in op name, RTS
    * entry, and descriptor, so one shared shape lowers every row (dst is
-   * the Addr receiver, len and byte ride the long lanes).
+   * the Addr receiver, len and byte ride the long lanes). Each row also
+   * declares its physical slot arity (State# is zero-width and elided),
+   * so the {@code checked} guard below fails malformed slots closed.
    */
-  private record BulkSpec(String op, String method, MethodTypeDesc desc) {}
+  private record BulkSpec(String op, String method, MethodTypeDesc desc,
+      int wantArgs, int wantResults) {}
 
   private static final List<BulkSpec> BULK_SPECS = List.of(
-      new BulkSpec("setAddrRange#", "setRange", MT_SET_RANGE));
+      new BulkSpec("setAddrRange#", "setRange", MT_SET_RANGE, 3, 0));
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  /*
+   * Note [B3 Bulk Emitter Slot Arity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitter indexes the physical slot arrays directly (a[0..2] for
+   * dst, len, byte), so a short array used to surface as the JVM's own
+   * bounds refusal with no op attribution, while a long array was
+   * silently admitted. Every row is therefore wrapped in checked(op,
+   * wantArgs, wantResults) (the ArrayFamily precedent): an off-arity
+   * array refuses closed with an IllegalArgumentException naming the op
+   * and the saw/want shapes, and an exact-arity call delegates
+   * unchanged. Valid arities emit byte-identical bodies.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bulk ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
@@ -82,18 +118,21 @@ public final class BulkFamily implements PrimopFamilySpi {
     // (4, 1); dst is the Addr receiver, len and byte ride the long lanes.
     // B3 per-emission hoist: the entry name and descriptor are row facts
     // bound once here (captured finals), so the hot path below carries no
-    // per-emission record dereference — only slot loads and the call.
+    // per-emission record dereference — only the guard plus slot loads
+    // and the call.
     for (BulkSpec spec : BULK_SPECS) {
       String op = spec.op();
       String method = spec.method();
       MethodTypeDesc desc = spec.desc();
-      out.put(op, (cb, a, r) -> {
+      int wantArgs = spec.wantArgs();
+      int wantResults = spec.wantResults();
+      out.put(op, checked(op, wantArgs, wantResults, (cb, a, r) -> {
         cb.aload(a[0]);
         cb.checkcast(CD_ADDR);
         cb.lload(a[1]);
         cb.lload(a[2]);
         cb.invokevirtual(CD_ADDR, method, desc);
-      });
+      }));
     }
     return Map.copyOf(out);
   }
