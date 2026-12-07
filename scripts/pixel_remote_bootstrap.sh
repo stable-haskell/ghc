@@ -13,7 +13,12 @@
 # Usage:
 #   pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR]
 #     [--prefix DIR] [--install-prefix DIR] [--snapshot-from DIR]
+#     [--repo-sync-bundle FILE] [--allow-raw-src-symlink]
 #     [--no-daemon] [--dry-run] [--timeout-s SECS]
+#
+# Host-agnostic (Speed S1): with no d3/d4/d5 paths baked in, one
+# `--host mac-pool` submission runs on any darwin-3/4/5 host by auto-detecting
+# the clean checkout, the boot snapshot, and the frontend store path.
 #
 # Seams (env overrides, used by hermetic tests):
 #   PIXEL_SH   path to the pixel.sh wrapper (default: <script-dir>/pixel.sh)
@@ -29,16 +34,19 @@ MAKE_BIN="${MAKE_BIN:-make}"
 
 VARIANT="" WAY="" OUT_DIR="" PREFIX=".build" INSTALL_PREFIX="" SNAPSHOT_FROM=""
 DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600
+REPO_SYNC_BUNDLE="${REPO_SYNC_BUNDLE:-}" ALLOW_RAW_SRC_SYMLINK=0
 
 PIXEL_VARIANTS="temurin-jar graal-jar stock stock-stable-ghc ghc-ng-ncg ghc-ng-llvm"
 PIXEL_WAYS="normal opt optasm optllvm O1 O2 prof profasm profthreaded threaded1 threaded2 threaded2_O2 ghci ghci-opt -O -O1"
 
 usage() {
   cat >&2 <<'EOF'
-usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--prefix DIR] [--install-prefix DIR] [--snapshot-from DIR] [--no-daemon] [--dry-run] [--timeout-s SECS]
+usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--prefix DIR] [--install-prefix DIR] [--snapshot-from DIR] [--repo-sync-bundle FILE] [--allow-raw-src-symlink] [--no-daemon] [--dry-run] [--timeout-s SECS]
   variant: temurin-jar | graal-jar | stock | stock-stable-ghc | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | opt | optasm | optllvm | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
   defaults: --prefix .build, --install-prefix /tmp/ghc-jvm-install-<variant>-<way>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
+  host-agnostic: --snapshot-from defaults to the first /private/tmp/d{3,4,5}-boot-snap carrying validation-receipt.json + bootlib.index.json;
+    the checkout defaults to the first live /private/tmp/jvm-ghc-d{3,4,5}-clean (or /tmp/...) repo; ${PREFIX}/frontend auto-links to the newest /nix/store/*-ghc-jvm-frontend-0.1
 EOF
   exit 2
 }
@@ -60,6 +68,8 @@ while [[ $# -gt 0 ]]; do
     --prefix) PREFIX="${2:-}"; shift 2 ;;
     --install-prefix) INSTALL_PREFIX="${2:-}"; shift 2 ;;
     --snapshot-from) SNAPSHOT_FROM="${2:-}"; shift 2 ;;
+    --repo-sync-bundle) REPO_SYNC_BUNDLE="${2:-}"; shift 2 ;;
+    --allow-raw-src-symlink) ALLOW_RAW_SRC_SYMLINK=1; shift ;;
     --no-daemon) DAEMON_MODE="off"; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --timeout-s) TIMEOUT_S="${2:-}"; shift 2 ;;
@@ -99,6 +109,23 @@ if [[ -z "${IN_NIX_SHELL:-}" ]]; then
   unset PYTHONPATH || true
 fi
 
+# ---- Host-agnostic checkout (S1): never hardcode a d3/d4/d5 path ----
+# Any `--host mac-pool` submission runs this script on whichever darwin-3/4/5
+# host picks it up, so when a bundle sync is requested (or there is no usable
+# checkout here at all) probe the per-host clean checkouts and cd into the
+# first live repo. Seam: PIXEL_CLEAN_REPO_CANDIDATES (colon-separated).
+if [[ -n "${REPO_SYNC_BUNDLE}" ]] || ! git rev-parse --git-dir >/dev/null 2>&1; then
+  CLEAN_CANDIDATES="${PIXEL_CLEAN_REPO_CANDIDATES:-/private/tmp/jvm-ghc-d3-clean:/private/tmp/jvm-ghc-d4-clean:/private/tmp/jvm-ghc-d5-clean:/tmp/jvm-ghc-d3-clean:/tmp/jvm-ghc-d4-clean:/tmp/jvm-ghc-d5-clean}"
+  IFS=':' read -ra CLEAN_DIRS <<< "${CLEAN_CANDIDATES}"
+  for cand in "${CLEAN_DIRS[@]}"; do
+    [[ -n "${cand}" ]] || continue
+    if [[ -d "${cand}" ]] && git -C "${cand}" rev-parse --git-dir >/dev/null 2>&1; then
+      cd "${cand}" || fail "cannot cd into clean repo '${cand}'"
+      log "using clean repo '${cand}'"
+      break
+    fi
+  done
+fi
 # ---- git identity: upstream runtests.py `git notes` warns otherwise ----
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
   fail "no .git in '$(pwd)': run from the remote checkout (rsynced host? re-clone first)"
@@ -110,6 +137,18 @@ fi
 if ! git config user.email >/dev/null 2>&1; then
   git config user.email "pixel-bootstrap@localhost"
   log "set local git user.email=pixel-bootstrap@localhost"
+fi
+
+# ---- Repo bundle sync (S1): pin the checkout to the submitted master ----
+# Real mutation only; a dry run merely reports the bundle. `.build`/`.cache`
+# survive the clean so prewarmed remotes keep their edge.
+if [[ -n "${REPO_SYNC_BUNDLE}" && "${DRY_RUN}" != "1" ]]; then
+  [[ -f "${REPO_SYNC_BUNDLE}" ]] || fail "--repo-sync-bundle '${REPO_SYNC_BUNDLE}' is not a file"
+  git fetch "${REPO_SYNC_BUNDLE}" refs/heads/master \
+    || fail "git fetch refs/heads/master from '${REPO_SYNC_BUNDLE}' failed"
+  git reset --hard FETCH_HEAD || fail "git reset --hard FETCH_HEAD failed"
+  git clean -fdx -e .build -e .cache || fail "git clean -fdx failed"
+  log "synced checkout to bundle '${REPO_SYNC_BUNDLE}' (refs/heads/master)"
 fi
 
 # ---- Pinned GHC 9.14 ghc-pkg (refuses 9.8.4 and other skewed majors) ----
@@ -128,11 +167,31 @@ esac
 GHC_PKG="${GHC_PKG_CANDIDATE}"
 
 # ---- Real extracted GHC_SRC (refuses *-raw-src tarballs) ----
+# Explicit `GHC_SRC=*raw-src` is always refused at preflight unless the
+# caller passes --allow-raw-src-symlink. The host-provisioned
+# /tmp/ghc-9.14.1-src symlink is accepted as-is when no pinned
+# *-ghc-9.14.1-source store path exists (its literal path never matches
+# *-raw-src, and the target is never re-examined).
 GHC_SRC_DIR="${GHC_SRC:-}"
 [[ -n "${GHC_SRC_DIR}" ]] || fail "no GHC source tree: set GHC_SRC to the extracted pinned 9.14 tree"
-case "${GHC_SRC_DIR}" in
-  *-raw-src | *-raw-src/) fail "GHC_SRC='${GHC_SRC_DIR}' is a raw tarball checkout (*-raw-src); use the extracted tree" ;;
-esac
+PROVISIONED_SRC_SYMLINK=0
+if [[ "${GHC_SRC_DIR}" == "/tmp/ghc-9.14.1-src" && -L "${GHC_SRC_DIR}" ]]; then
+  if ! compgen -G "/nix/store/*-ghc-9.14.1-source*" >/dev/null 2>&1; then
+    PROVISIONED_SRC_SYMLINK=1
+    log "accepting provisioned GHC_SRC symlink '${GHC_SRC_DIR}' (no store source present)"
+  fi
+fi
+if [[ "${PROVISIONED_SRC_SYMLINK}" != "1" ]]; then
+  case "${GHC_SRC_DIR}" in
+    *-raw-src | *-raw-src/)
+      if [[ "${ALLOW_RAW_SRC_SYMLINK}" == "1" ]]; then
+        log "accepting raw-src GHC_SRC='${GHC_SRC_DIR}' via --allow-raw-src-symlink"
+      else
+        fail "GHC_SRC='${GHC_SRC_DIR}' is a raw tarball checkout (*-raw-src); use the extracted tree"
+      fi
+      ;;
+  esac
+fi
 [[ -d "${GHC_SRC_DIR}" ]] || fail "GHC_SRC='${GHC_SRC_DIR}' is not a directory"
 if [[ ! -f "${GHC_SRC_DIR}/configure.ac" && ! -f "${GHC_SRC_DIR}/VERSION" ]]; then
   fail "GHC_SRC='${GHC_SRC_DIR}' has no configure.ac or VERSION (not a GHC source tree)"
@@ -144,6 +203,50 @@ if command -v python3 >/dev/null 2>&1; then
 else
   fail "no python3 on PATH"
 fi
+
+# ---- Host-agnostic snapshot auto-detect (S1): never hardcode d3/d4/d5 ----
+# When --snapshot-from is omitted, probe the per-host boot snapshots and take
+# the first carrying BOTH validation-receipt.json AND bootlib.index.json.
+# Candidates lacking the receipt are skipped, never selected; when none
+# qualifies, SNAPSHOT_FROM stays empty and `make prepare-demo-stage` falls
+# back to DEMO_BOOTLIB_SEED_LIST. Seam: PIXEL_SNAPSHOT_CANDIDATES.
+if [[ -z "${SNAPSHOT_FROM}" ]]; then
+  SNAPSHOT_CANDIDATES="${PIXEL_SNAPSHOT_CANDIDATES:-/private/tmp/d3-boot-snap:/private/tmp/d4-boot-snap:/private/tmp/d5-boot-snap}"
+  IFS=':' read -ra SNAPSHOT_DIRS <<< "${SNAPSHOT_CANDIDATES}"
+  for snap in "${SNAPSHOT_DIRS[@]}"; do
+    [[ -n "${snap}" ]] || continue
+    [[ -e "${snap}" ]] || continue
+    if [[ -f "${snap}/validation-receipt.json" && -f "${snap}/bootlib.index.json" ]]; then
+      SNAPSHOT_FROM="${snap}"
+      log "auto-detected --snapshot-from '${SNAPSHOT_FROM}'"
+      break
+    else
+      log "snapshot auto-probe skipping '${snap}' (needs validation-receipt.json + bootlib.index.json)"
+    fi
+  done
+fi
+
+# ---- Host-agnostic .build/frontend auto-link (S1) ----
+# Never fails: a present frontend is kept, a missing store glob is a no-op.
+# Seam: PIXEL_FRONTEND_STORE_GLOB.
+ensure_frontend_link() {
+  if [[ -f "${PREFIX}/frontend/bin/ghc-jvm-frontend" ]]; then
+    return 0
+  fi
+  local store_glob="${PIXEL_FRONTEND_STORE_GLOB:-/nix/store/*-ghc-jvm-frontend-0.1}"
+  local newest="" cand
+  # shellcheck disable=SC2086
+  for cand in ${store_glob}; do
+    [[ -e "${cand}" ]] || continue
+    newest="${cand}"
+  done
+  if [[ -n "${newest}" ]]; then
+    mkdir -p "${PREFIX}" || true
+    ln -sfn "${newest}" "${PREFIX}/frontend" 2>/dev/null || true
+    log "auto-linked ${PREFIX}/frontend -> ${newest}"
+  fi
+  return 0
+}
 
 # ---- Idempotent boot-archive + bound native receipt staging ----
 # Read-only receipt prefixes fail cleanup with `Permission denied`, so grant
@@ -174,13 +277,15 @@ stage_receipt() {
 GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
 PIXEL_ARGS=("${PIXEL_SH}" "${VARIANT}@${GITREV}" "${WAY}" --out-dir "${OUT_DIR}")
-PIXEL_CMD="env -u PYTHONPATH nix develop --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
 
 if [[ "${DRY_RUN}" == "1" ]]; then
   cat <<EOF
 PYTHON=${PYTHON}
 GHC_PKG=${GHC_PKG}
 GHC_SRC=${GHC_SRC_DIR}
+SNAPSHOT_FROM=${SNAPSHOT_FROM:-<seed>}
+REPO_SYNC_BUNDLE=${REPO_SYNC_BUNDLE:-<none>}
 DAEMON_MODE=${DAEMON_MODE}
 TIMEOUT_S=${TIMEOUT_S}
 CMD: timeout ${TIMEOUT_S} ${PIXEL_CMD}
@@ -189,6 +294,7 @@ EOF
 fi
 
 log "staging boot-archive + bound native receipt under ${PREFIX}"
+ensure_frontend_link
 stage_receipt
 
 export GHC_SRC="${GHC_SRC_DIR}"
@@ -203,4 +309,4 @@ if [[ -n "${IN_NIX_SHELL:-}" ]]; then
   exec timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
 fi
 unset PYTHONPATH || true
-exec timeout "${TIMEOUT_S}" nix develop --command "${PIXEL_ARGS[@]}"
+exec timeout "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"

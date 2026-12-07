@@ -28,6 +28,10 @@ Owned scope: ``scripts/pixel_remote_bootstrap.sh``,
 Zero live SSH: remote pulls go through a mocked ``subprocess.run`` that
 asserts the ``remote_ssh --rsync`` argv shape; the bootstrap script runs
 for real against stub ``ghc-pkg``/``make``/``nix`` shims on ``PATH``.
+
+Speed S1 (``BootstrapHostAgnosticTest``): the same script submits from any
+``--host mac-pool`` darwin-3/4/5 host with zero hardcoded ``d3``/``d4``/``d5``
+paths -- clean-checkout probing, snapshot auto-detect, frontend auto-link.
 """
 
 from __future__ import annotations
@@ -390,6 +394,237 @@ class BootstrapStagingTest(BootstrapBase):
             "--snapshot-from", str(self.tmp), env=env)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("bootlib.index.json", proc.stderr)
+
+
+class BootstrapHostAgnosticTest(BootstrapBase):
+    """S1 host-agnostic triad: no hardcoded d3/d4/d5 paths.
+
+    * positive (+): the auto-probe selects the first snapshot dir carrying
+      BOTH ``validation-receipt.json`` and ``bootlib.index.json``; a missing
+      ``${PREFIX}/frontend`` is symlinked to the newest store frontend;
+      ``--allow-raw-src-symlink`` opts out of the raw-src refusal; a
+      ``--repo-sync-bundle`` pins the probed checkout to bundled master.
+    * negative (-): a snapshot dir lacking ``validation-receipt.json`` is
+      never auto-selected (seed fallback instead); a missing store glob
+      never fails the run.
+    * regression: auto-detect is deterministic across runs, the frontend
+      symlink is idempotent, and explicit ``GHC_SRC=*raw-src`` stays
+      refused without the explicit opt-out flag.
+    """
+
+    def _snap(self, name: str, *, receipt: bool = True,
+              index: bool = True) -> Path:
+        snap = self.tmp / name
+        snap.mkdir(exist_ok=True)
+        if receipt:
+            (snap / "validation-receipt.json").write_text(
+                "{}\n", encoding="utf-8")
+        if index:
+            (snap / "bootlib.index.json").write_text(
+                "{}\n", encoding="utf-8")
+        return snap
+
+    def _snapshot_from_line(self, proc: subprocess.CompletedProcess) -> str:
+        lines = [line for line in proc.stdout.splitlines()
+                 if line.startswith("SNAPSHOT_FROM=")]
+        self.assertEqual(len(lines), 1, proc.stdout)
+        return lines[0]
+
+    def _stub_toolchain(self, prefix: Path) -> dict:
+        env = self.base_env()
+        stubbin = self.tmp / "s1-stubbin"
+        stubbin.mkdir(exist_ok=True)
+        make_log = self.tmp / "s1-make.log"
+        write_exe(stubbin / "make",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\nexit 0\n" % make_log)
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        write_exe(self.tmp / "s1-stub-pixel.sh",
+                  "#!/bin/sh\necho OK args=$@\nexit 0\n")
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "s1-stub-pixel.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        # Hermetic: never pick up a real host snapshot in staging runs.
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "s1-no-snap")
+        self.make_log = make_log
+        return env
+
+    def _git(self, *args: str, env: dict | None = None) -> str:
+        proc = subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            env=env or self.base_env(),
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout.strip()
+
+    # -- positive (+) ----------------------------------------------------
+
+    def test_positive_snapshot_autodetect_selects_first_complete_dir(
+            self) -> None:
+        bad = self._snap("d3-boot-snap", receipt=False, index=True)
+        good_d4 = self._snap("d4-boot-snap")
+        self._snap("d5-boot-snap")
+        env = self.base_env()
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = "%s:%s" % (bad, good_d4)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._snapshot_from_line(proc),
+                         "SNAPSHOT_FROM=%s" % good_d4)
+
+    def test_positive_frontend_autosymlink_created(self) -> None:
+        store = self.tmp / "s1-store" / "zz9-ghc-jvm-frontend-0.1"
+        (store / "bin").mkdir(parents=True)
+        (store / "bin" / "ghc-jvm-frontend").write_text(
+            "#!/bin/sh\n", encoding="utf-8")
+        prefix = self.tmp / "s1-prefix"
+        env = self._stub_toolchain(prefix)
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "s1-store" / "*-ghc-jvm-frontend-0.1")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--out-dir", "pixel-out/s1", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        link = prefix / "frontend"
+        self.assertTrue(link.is_symlink(),
+                        "frontend must be symlinked, got %s" % link)
+        self.assertEqual(os.readlink(link), str(store))
+
+    def test_positive_allow_raw_src_symlink_flag(self) -> None:
+        raw = self.tmp / "ghc-9.14-raw-src"
+        raw.mkdir()
+        (raw / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        env = self.base_env()
+        env["GHC_SRC"] = str(raw)
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "s1-no-snap")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run",
+                                  "--allow-raw-src-symlink", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("accepting raw-src", proc.stderr)
+
+    def test_positive_repo_sync_bundle_pins_master(self) -> None:
+        ident = self.base_env()
+        (self.repo / "feature.txt").write_text("v2\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(self.repo), "-c", "user.name=t",
+             "-c", "user.email=t@t", "add", "feature.txt"],
+            check=True, capture_output=True, env=ident, timeout=60)
+        subprocess.run(
+            ["git", "-C", str(self.repo), "-c", "user.name=t",
+             "-c", "user.email=t@t", "commit", "-q", "-m", "v2"],
+            check=True, capture_output=True, env=ident, timeout=60)
+        head2 = self._git("rev-parse", "HEAD")
+        bundle = self.tmp / "master.bundle"
+        subprocess.run(
+            ["git", "-C", str(self.repo), "bundle", "create",
+             str(bundle), "master"],
+            check=True, capture_output=True, env=ident, timeout=60)
+        (self.repo / "feature.txt").write_text("v3\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(self.repo), "-c", "user.name=t",
+             "-c", "user.email=t@t", "commit", "-q", "-a", "-m", "v3"],
+            check=True, capture_output=True, env=ident, timeout=60)
+        (self.repo / "junk.txt").write_text("junk\n", encoding="utf-8")
+        keep = self.repo / ".build" / "keep"
+        keep.parent.mkdir(exist_ok=True)
+        keep.write_text("warm\n", encoding="utf-8")
+        prefix = self.tmp / "s1-prefix-bundle"
+        env = self._stub_toolchain(prefix)
+        env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "s1-nothing" / "*-ghc-jvm-frontend-0.1")
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--out-dir", "pixel-out/s1b",
+            "--repo-sync-bundle", str(bundle), env=env, cwd=plain)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("using clean repo", proc.stderr)
+        self.assertIn("synced checkout", proc.stderr)
+        self.assertEqual(self._git("rev-parse", "HEAD"), head2)
+        self.assertFalse((self.repo / "junk.txt").exists())
+        self.assertTrue(keep.is_file())
+
+    # -- negative (-) ----------------------------------------------------
+
+    def test_negative_autoprobe_skips_dir_without_receipt(self) -> None:
+        bad = self._snap("d3-boot-snap", receipt=False, index=True)
+        env = self.base_env()
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(bad)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._snapshot_from_line(proc),
+                         "SNAPSHOT_FROM=<seed>")
+        self.assertIn("skipping", proc.stderr)
+
+    def test_negative_frontend_missing_store_never_fails(self) -> None:
+        prefix = self.tmp / "s1-prefix-missing"
+        env = self._stub_toolchain(prefix)
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "s1-nothing" / "*-ghc-jvm-frontend-0.1")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--out-dir", "pixel-out/s1m", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.lexists(prefix / "frontend"))
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_snapshot_autodetect_deterministic(self) -> None:
+        good = self._snap("d5-boot-snap")
+        env = self.base_env()
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(good)
+        first = self.run_bootstrap("--variant", "temurin-jar",
+                                   "--way", "normal", "--dry-run", env=env)
+        second = self.run_bootstrap("--variant", "temurin-jar",
+                                    "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertEqual(self._snapshot_from_line(first),
+                         "SNAPSHOT_FROM=%s" % good)
+
+    def test_regression_frontend_symlink_idempotent(self) -> None:
+        store = self.tmp / "s1-store-idem" / "aaa-ghc-jvm-frontend-0.1"
+        (store / "bin").mkdir(parents=True)
+        (store / "bin" / "ghc-jvm-frontend").write_text(
+            "#!/bin/sh\n", encoding="utf-8")
+        prefix = self.tmp / "s1-prefix-idem"
+        prefix.mkdir()
+        os.symlink(str(store), prefix / "frontend")
+        env = self._stub_toolchain(prefix)
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "s1-store-idem" / "*-ghc-jvm-frontend-0.1")
+        for _ in range(2):
+            proc = self.run_bootstrap(
+                "--variant", "temurin-jar", "--way", "normal",
+                "--prefix", str(prefix),
+                "--out-dir", "pixel-out/s1i", env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        link = prefix / "frontend"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(store))
+
+    def test_regression_raw_src_still_refused_without_flag(self) -> None:
+        raw = self.tmp / "ghc-9.14-raw-src"
+        raw.mkdir()
+        (raw / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        env = self.base_env()
+        env["GHC_SRC"] = str(raw)
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "s1-no-snap")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("raw-src", proc.stderr)
 
 
 class IngestBase(unittest.TestCase):
