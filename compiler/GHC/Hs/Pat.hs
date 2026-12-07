@@ -416,6 +416,32 @@ pprParendPat p pat = sdocOption sdocPrintTypecheckerElaboration $ \ print_tc_ela
       -- But otherwise the CoPat is discarded, so it
       -- is the pattern inside that matters.  Sigh.
 
+-- Pattern signatures and embedded types are stored at NoGhcTc.
+-- MicroHs drops IsPass (NoGhcTcPass p), so print the concrete pass
+-- NoGhcTc produces. Same document as ppr (the body type only).
+pprNoGhcTcPatSig :: forall p. OutputableBndrId p
+                 => HsPatSigType (NoGhcTc (GhcPass p)) -> SDoc
+pprNoGhcTcPatSig ty = case ghcPass @p of
+  GhcPs -> ppr (unsafeCoerce ty :: HsPatSigType GhcPs)
+  GhcRn -> ppr (unsafeCoerce ty :: HsPatSigType GhcRn)
+  GhcTc -> ppr (unsafeCoerce ty :: HsPatSigType GhcRn)
+
+pprNoGhcTcTyPat :: forall p. OutputableBndrId p
+                => HsTyPat (NoGhcTc (GhcPass p)) -> SDoc
+pprNoGhcTcTyPat tp = case ghcPass @p of
+  GhcPs -> ppr (unsafeCoerce tp :: HsTyPat GhcPs)
+  GhcRn -> ppr (unsafeCoerce tp :: HsTyPat GhcRn)
+  GhcTc -> ppr (unsafeCoerce tp :: HsTyPat GhcRn)
+
+-- | Whether an invisible pattern's type needs parentheses.
+-- Same pass mapping as 'pprNoGhcTcTyPat'.
+tyPatNeedsAppParens :: forall p. IsPass p
+                    => HsTyPat (NoGhcTc (GhcPass p)) -> Bool
+tyPatNeedsAppParens tp = case ghcPass @p of
+  GhcPs -> hsTypeNeedsParens appPrec (unLoc (hstp_body (unsafeCoerce tp :: HsTyPat GhcPs)))
+  GhcRn -> hsTypeNeedsParens appPrec (unLoc (hstp_body (unsafeCoerce tp :: HsTyPat GhcRn)))
+  GhcTc -> hsTypeNeedsParens appPrec (unLoc (hstp_body (unsafeCoerce tp :: HsTyPat GhcRn)))
+
 pprPat :: forall p. (OutputableBndrId p) => Pat (GhcPass p) -> SDoc
 pprPat (VarPat _ lvar)          = pprPatBndr (unLoc lvar)
 pprPat (WildPat _)              = char '_'
@@ -441,7 +467,7 @@ pprPat (SplicePat ext splice)   =
         HsUntypedSpliceNested n -> pprUntypedSplice True (Just n) splice
         HsUntypedSpliceTop _ p  -> ppr p
       GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
-pprPat (SigPat _ pat ty)        = ppr pat <+> dcolon <+> ppr ty
+pprPat (SigPat _ pat ty)        = ppr pat <+> dcolon <+> pprNoGhcTcPatSig ty
 pprPat (ListPat _ pats)         = brackets (interpp'SP pats)
 pprPat (OrPat _ pats)           = pprWithSemis ppr (NE.toList pats)
 pprPat (TuplePat _ pats bx)
@@ -474,8 +500,8 @@ pprPat (ConPat { pat_con = con
                        , cpt_dicts = dicts
                        , cpt_binds = binds
                        } = unsafeCoerce ext :: ConPatTc
-pprPat (EmbTyPat _ tp) = text "type" <+> ppr tp
-pprPat (InvisPat x tp) = char '@' <> delimit (ppr tp)
+pprPat (EmbTyPat _ tp) = text "type" <+> pprNoGhcTcTyPat tp
+pprPat (InvisPat x tp) = char '@' <> delimit (pprNoGhcTcTyPat tp)
   where
     delimit
       | inferred     = braces
@@ -485,7 +511,7 @@ pprPat (InvisPat x tp) = char '@' <> delimit (ppr tp)
       GhcPs -> snd (unsafeCoerce x :: (EpToken "@", Specificity)) == InferredSpec
       GhcRn -> (unsafeCoerce x :: Specificity) == InferredSpec
       GhcTc -> False
-    needs_parens = hsTypeNeedsParens appPrec $ unLoc $ hstp_body tp
+    needs_parens = tyPatNeedsAppParens tp
 
 pprPat (XPat ext) = case ghcPass @p of
   -- XXPat (GhcPass p) does not reduce under MicroHs. Coerce to the
