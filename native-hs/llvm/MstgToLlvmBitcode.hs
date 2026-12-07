@@ -478,6 +478,42 @@ data ClosureSite = ClosureSite
 -- See 'lowerPrimop' @decodeIeee@ and
 -- tests/foundation/test_mb_w179_llvm_bitcast_triad.py.
 --
+-- Note [IEEE Encode Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @encodeDouble#@\/@encodeDouble_Int64#@ (@Int#@\/@Int64#@ mantissa,
+-- @Int#@ exponent, @Double#@ result) and @encodeFloat#@ (@Int#@,
+-- @Int#@, @Float#@) compute @mantissa * 2^exponent@ with the exact
+-- pinned semantics of the RTS helpers @__int_encodeDouble@ and
+-- @__int_encodeFloat@ (@rts\/StgPrimFloat.c@, GHC 9.14): the absolute
+-- value of the mantissa (a wrapping @0 - m@ select, the same wrap the
+-- C @__abs@ exhibits in practice), one correctly-rounded @SIToFP@
+-- conversion, scaling by @llvm.ldexp.f64@\/@llvm.ldexp.f32@, and a
+-- final exact negation when the mantissa is negative. The exponent
+-- is clamped to @i32@ range exactly like @truncExponent@ (saturating,
+-- never wrapping), so huge exponents overflow to @+/-Inf@ and huge
+-- negative exponents underflow to @+/-0@ instead of wrapping to a
+-- small exponent. @ldexp@ scaling itself is exact: normals stay
+-- exact, zeros stay @+0@, subnormal results round correctly to the
+-- nearest denormal (ties to even), and overflow gives @+/-Inf@ with
+-- the mantissa sign; negative mantissas are sign-symmetric with the
+-- positive lane. The lowering is FFM-clean (one intrinsic call, no
+-- libm dependency) and branch-free (icmp\/select only).
+--
+-- Two pinned-9.14 facts bound the differential scope (see
+-- tests/foundation/test_mb_w182_llvm_encode_ieee_triad.py). First,
+-- none of these spellings exists in pinned @GHC.Prim@: the 9.14
+-- frontend never emits them (the lanes are compat spellings, kept
+-- like the legacy @plusDouble#@ family), and the @.hs@ oracle goes
+-- through @GHC.Float.encodeFloat@. That wrapper bypasses the RTS
+-- helper only for a zero exponent (@int2Double#@ directly), which
+-- differs from @__int_encodeDouble@ at exactly one point,
+-- @(minBound, 0)@ (wrapper: @-2^63@; helper: @+2^63@ through the
+-- abs wrap); every other @(mantissa, exponent)@ agrees. Second, the
+-- @Float@ wrapper double-rounds (@double2Float#@ of the @Double@
+-- result) while @__int_encodeFloat@ rounds once; the two agree for
+-- every @|mantissa| <= 2^53@, which covers all our @Float#@ vectors.
+-- See 'lowerPrimop' @encodeIeee@.
+--
 -- Note [B3 LLVM Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The lowering state accumulates blocks, functions, globals,
@@ -4128,6 +4164,11 @@ lowerPrimop ctx name args rets tycon = case name of
   -- Lowering]).
   "decodeDouble_Int64#" -> decodeIeee TyDouble 64 52 1075
   "decodeFloat_Int#" -> decodeIeee TyFloat 32 23 150
+  -- Exact mantissa/exponent encoding (See Note [IEEE Encode
+  -- Lowering]).
+  "encodeDouble#" -> encodeIeee TyDouble "llvm.ldexp.f64"
+  "encodeDouble_Int64#" -> encodeIeee TyDouble "llvm.ldexp.f64"
+  "encodeFloat#" -> encodeIeee TyFloat "llvm.ldexp.f32"
   -- Pinned GHC 9.14 'Double#' symbolic spellings (See Note
   -- [Canonical Float Symbolic Primops]): IEEE-754 arithmetic,
   -- ordered comparisons and conversions. The wordish 'plusDouble#'
@@ -4694,6 +4735,29 @@ lowerPrimop ctx name args rets tycon = case name of
         out <- coerceTo (f, floatTy) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [IEEE Encode Lowering].
+    encodeIeee floatTy intrin = case (args, rets) of
+      ([m, e], _) -> do
+        ret <- oneRet rets name
+        mm <- coerceTo m i64
+        ee <- coerceTo e i64
+        isNeg <- emitV (ICmp ICmpSlt i64 mm (intConst i64 0))
+        negM <- emitV (IBinop BSub [] i64 (intConst i64 0) mm)
+        ab <- emitV (ISelect i64 isNeg negM mm)
+        d <- emitV (ICast CSIToFP ab floatTy)
+        eTr <- emitV (ICast CTrunc ee i32)
+        hi <- emitV (ICmp ICmpSgt i64 ee (intConst i64 2147483647))
+        lo <- emitV (ICmp ICmpSlt i64 ee (intConst i64 (-2147483648)))
+        eHi <- emitV (ISelect i32 hi (intConst i32 2147483647) eTr)
+        e32 <- emitV (ISelect i32 lo (intConst i32 (-2147483648)) eHi)
+        noteBitIntrin intrin
+        scaled <- emitV (ICall TailNone CCC (TyFun floatTy [floatTy, i32] False)
+          (ValGlobal intrin) [d, e32] [])
+        neg <- emitV (IFNeg floatTy scaled)
+        res <- emitV (ISelect floatTy isNeg neg scaled)
+        out <- coerceTo (res, floatTy) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args and 1 result")
     -- See Note [IEEE Decode Lowering].
     decodeIeee floatTy w fracBits bias = case (args, rets) of
       ([a], [tm, te]) -> do
@@ -18230,7 +18294,9 @@ bswapDecl w =
 -- @llvm.[us][usub/add].with.overflow.iN@ take two @iN@ and return
 -- the @(result, overflow)@ pair; the float transcendental family
 -- (@llvm.sqrt\/sin\/cos\/exp\/log\/fabs.f64\/f32@ take one float,
--- @llvm.pow.f64\/f32@ takes two, @llvm.fma.f64\/f32@ takes three) matches the exact libm prototype.
+-- @llvm.pow.f64\/f32@ takes two, @llvm.fma.f64\/f32@ takes three)
+-- matches the exact libm prototype, as does @llvm.ldexp.f64\/f32@
+-- (float, @i32@ exponent; see Note [IEEE Encode Lowering]).
 -- Anything else is a loud internal error, never a guessed prototype.
 bitIntrinDecl :: String -> LlvmFunc
 bitIntrinDecl name = case splitDots name of
@@ -18268,6 +18334,11 @@ bitIntrinDecl name = case splitDots name of
     , n == (32 :: Int) || n == 64 ->
       let t = if n == 64 then TyDouble else TyFloat
        in mkDecl name LExternal CCC t [(t, []), (t, []), (t, [])] [] []
+  ["llvm", "ldexp", 'f' : w]
+    | [(n, "")] <- reads w
+    , n == (32 :: Int) || n == 64 ->
+      let t = if n == 64 then TyDouble else TyFloat
+       in mkDecl name LExternal CCC t [(t, []), (i32, [])] [] []
   _ -> error ("MstgToLlvmBitcode: unknown bit intrinsic: " ++ name)
   where
     splitDots s = case break (== '.') s of
