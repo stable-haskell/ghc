@@ -45,20 +45,46 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
     return NO_HANDLERS;
   }
 
+  /**
+   * B3 cold arity-refusal builder (see Note [B3 Arithmetic Families Inline &
+   * Alloc] in {@code WordFamily}): the message concat and the {@code
+   * IllegalArgumentException} construction live here so the hot entries carry
+   * only the length tests plus the throw. Previously a short slot array
+   * surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "wordarithmetic " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // addWordC#: (# low sum, carry #).
-    out.put("addWordC#", carryOp(false, 0, 1));
+    out.put("addWordC#", checked("addWordC#", 2, 2, carryOp(false, 0, 1)));
     // subWordC#: (# low difference, borrow #).
-    out.put("subWordC#", carryOp(true, 0, 1));
+    out.put("subWordC#", checked("subWordC#", 2, 2, carryOp(true, 0, 1)));
     // plusWord2#: (# high carry, low sum #); the wide add reverses result order.
-    out.put("plusWord2#", carryOp(false, 1, 0));
+    out.put("plusWord2#", checked("plusWord2#", 2, 2, carryOp(false, 1, 0)));
     // timesWord2#: (# high, low #); unsigned 64x64->128 multiply. The low
     // word is the truncated product (identical for signed/unsigned); only
     // the high word needs the unsigned intrinsic. Order matches plusWord2#.
-    out.put("timesWord2#", (cb, a, r) -> {
+    out.put("timesWord2#", checked("timesWord2#", 2, 2, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(EmitterSupport.CD_MATH, "unsignedMultiplyHigh", EmitterSupport.JJ_J);
@@ -67,7 +93,7 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
       cb.lload(a[1]);
       cb.lmul();
       cb.lstore(r[1]);
-    });
+    }));
     return Map.copyOf(out);
   }
 

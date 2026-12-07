@@ -51,6 +51,37 @@ public final class WordFamily implements PrimopFamilySpi {
     return NO_HANDLERS;
   }
 
+  /**
+   * B3 cold arity-refusal builder (see Note [B3 Arithmetic Families Inline &
+   * Alloc] above): the message concat and the {@code IllegalArgumentException}
+   * construction live here so the hot entries carry only the length tests
+   * plus the throw. Previously a short slot array surfaced as the JVM's own
+   * bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "word " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /** Register one lane with its physical slot arity behind the shared guard. */
+  private static void put(Map<String, Primops.Emitter> out, String name,
+      int wantArgs, int wantResults, Primops.Emitter body) {
+    out.put(name, checked(name, wantArgs, wantResults, body));
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
   // B3 shared Long descriptors: the private J_I/J_J duplicates now live in
   // EmitterSupport (see Note [B3 Arith Descriptor and Constant Sharing]).
@@ -59,27 +90,27 @@ public final class WordFamily implements PrimopFamilySpi {
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Word#
-    out.put("plusWord#", EmitterSupport.binary(CodeBuilder::ladd));
-    out.put("minusWord#", EmitterSupport.binary(CodeBuilder::lsub));
-    out.put("timesWord#", EmitterSupport.binary(CodeBuilder::lmul));
-    out.put("quotWord#", EmitterSupport.binary(
+    put(out, "plusWord#", 2, 1, EmitterSupport.binary(CodeBuilder::ladd));
+    put(out, "minusWord#", 2, 1, EmitterSupport.binary(CodeBuilder::lsub));
+    put(out, "timesWord#", 2, 1, EmitterSupport.binary(CodeBuilder::lmul));
+    put(out, "quotWord#", 2, 1, EmitterSupport.binary(
         cb -> cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J)));
-    out.put("remWord#", EmitterSupport.binary(
+    put(out, "remWord#", 2, 1, EmitterSupport.binary(
         cb -> cb.invokestatic(CD_Long, "remainderUnsigned", EmitterSupport.JJ_J)));
-    out.put("and#", EmitterSupport.binary(CodeBuilder::land));
-    out.put("or#", EmitterSupport.binary(CodeBuilder::lor));
-    out.put("xor#", EmitterSupport.binary(CodeBuilder::lxor));
+    put(out, "and#", 2, 1, EmitterSupport.binary(CodeBuilder::land));
+    put(out, "or#", 2, 1, EmitterSupport.binary(CodeBuilder::lor));
+    put(out, "xor#", 2, 1, EmitterSupport.binary(CodeBuilder::lxor));
     // B3 pool-free bitwise-not shared with IntFamily.notI# (byte-identical;
     // see Note [B3 Arith Descriptor and Constant Sharing] in EmitterSupport).
-    out.put("not#", EmitterSupport.unary(EmitterSupport::bitwiseNot));
-    out.put("uncheckedShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
-    out.put("uncheckedShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
-    out.put("eqWord#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
-    out.put("neWord#", EmitterSupport.signedCompare(CodeBuilder::ifne));
-    out.put("ltWord#", EmitterSupport.unsignedCompare(CodeBuilder::iflt));
-    out.put("leWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifle));
-    out.put("gtWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifgt));
-    out.put("geWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifge));
+    put(out, "not#", 1, 1, EmitterSupport.unary(EmitterSupport::bitwiseNot));
+    put(out, "uncheckedShiftL#", 2, 1, EmitterSupport.shift(CodeBuilder::lshl));
+    put(out, "uncheckedShiftRL#", 2, 1, EmitterSupport.shift(CodeBuilder::lushr));
+    put(out, "eqWord#", 2, 1, EmitterSupport.signedCompare(CodeBuilder::ifeq));
+    put(out, "neWord#", 2, 1, EmitterSupport.signedCompare(CodeBuilder::ifne));
+    put(out, "ltWord#", 2, 1, EmitterSupport.unsignedCompare(CodeBuilder::iflt));
+    put(out, "leWord#", 2, 1, EmitterSupport.unsignedCompare(CodeBuilder::ifle));
+    put(out, "gtWord#", 2, 1, EmitterSupport.unsignedCompare(CodeBuilder::ifgt));
+    put(out, "geWord#", 2, 1, EmitterSupport.unsignedCompare(CodeBuilder::ifge));
     // Simultaneous unsigned divmod in one division: q = divideUnsigned(n, d)
     // first (a zero divisor raises here, before any result store, exactly
     // like the two-division shape), then r = n - q*d via lmul/lsub. Java
@@ -89,7 +120,7 @@ public final class WordFamily implements PrimopFamilySpi {
     // EmitterSupport.emitQuotRemIntConst and BigNatOps.quotRemMagSmall:
     // callers needing both halves halve the division work, while the
     // single-need quotWord#/remWord# legs keep their lone call.
-    out.put("quotRemWord#", (cb, a, r) -> {
+    put(out, "quotRemWord#", 2, 2, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J);
@@ -103,28 +134,28 @@ public final class WordFamily implements PrimopFamilySpi {
     });
     // The pinned machine model gives Word# exactly 64 bits. GHC's narrow
     // population counts ignore higher input bits but still return Word#.
-    out.put("popCnt8#", bitCount("bitCount", 8));
-    out.put("popCnt16#", bitCount("bitCount", 16));
-    out.put("popCnt32#", bitCount("bitCount", 32));
-    out.put("popCnt#", bitCount("bitCount", 64));
-    out.put("clz#", bitCount("numberOfLeadingZeros", 64));
-    out.put("ctz#", bitCount("numberOfTrailingZeros", 64));
-    out.put("byteSwap16#", byteSwap(16));
-    out.put("byteSwap32#", byteSwap(32));
-    out.put("byteSwap#", byteSwap(64));
-    out.put("bitReverse#", EmitterSupport.unary(
+    put(out, "popCnt8#", 1, 1, bitCount("bitCount", 8));
+    put(out, "popCnt16#", 1, 1, bitCount("bitCount", 16));
+    put(out, "popCnt32#", 1, 1, bitCount("bitCount", 32));
+    put(out, "popCnt#", 1, 1, bitCount("bitCount", 64));
+    put(out, "clz#", 1, 1, bitCount("numberOfLeadingZeros", 64));
+    put(out, "ctz#", 1, 1, bitCount("numberOfTrailingZeros", 64));
+    put(out, "byteSwap16#", 1, 1, byteSwap(16));
+    put(out, "byteSwap32#", 1, 1, byteSwap(32));
+    put(out, "byteSwap#", 1, 1, byteSwap(64));
+    put(out, "bitReverse#", 1, 1, EmitterSupport.unary(
         cb -> cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J)));
-    out.put("bitReverse8#", bitReverse(8));
-    out.put("bitReverse16#", bitReverse(16));
-    out.put("bitReverse32#", bitReverse(32));
-    out.put("clz8#", narrowZeroCount(true, 8));
-    out.put("clz16#", narrowZeroCount(true, 16));
-    out.put("clz32#", narrowZeroCount(true, 32));
-    out.put("ctz8#", narrowZeroCount(false, 8));
-    out.put("ctz16#", narrowZeroCount(false, 16));
-    out.put("ctz32#", narrowZeroCount(false, 32));
+    put(out, "bitReverse8#", 1, 1, bitReverse(8));
+    put(out, "bitReverse16#", 1, 1, bitReverse(16));
+    put(out, "bitReverse32#", 1, 1, bitReverse(32));
+    put(out, "clz8#", 1, 1, narrowZeroCount(true, 8));
+    put(out, "clz16#", 1, 1, narrowZeroCount(true, 16));
+    put(out, "clz32#", 1, 1, narrowZeroCount(true, 32));
+    put(out, "ctz8#", 1, 1, narrowZeroCount(false, 8));
+    put(out, "ctz16#", 1, 1, narrowZeroCount(false, 16));
+    put(out, "ctz32#", 1, 1, narrowZeroCount(false, 32));
     // Conversions claimed by this family (old conversions section).
-    out.put("word2Int#", EmitterSupport.unary(cb -> {}));
+    put(out, "word2Int#", 1, 1, EmitterSupport.unary(cb -> {}));
     // Parallel deposit/extract (Goal 0024): JDK 25 java.lang.Long.expand and
     // Long.compress exist (both @IntrinsicCandidate). B3: the 64-bit forms
     // are the width-64 instances of the narrow loops below (identical
@@ -132,8 +163,8 @@ public final class WordFamily implements PrimopFamilySpi {
     // locals, so production Codegen slot allocation is unaffected).
     // Unifying them removes two ~60-line duplicate methods with
     // byte-identical emission.
-    out.put("pdep#", narrowPdep(64));
-    out.put("pext#", narrowPext(64));
+    put(out, "pdep#", 2, 1, narrowPdep(64));
+    put(out, "pext#", 2, 1, narrowPext(64));
     // Narrow parallel deposit/extract (Goal 0024): the pinned GHC contract
     // deposits to (or extracts from) the low 8/16/32 bits only. These are
     // exact unrolled width-step bit-loops with the same stack discipline
@@ -141,14 +172,24 @@ public final class WordFamily implements PrimopFamilySpi {
     // locals, so production Codegen slot allocation is unaffected. Mask and
     // source bits at or above the width are never visited, and the upper
     // result bits stay zero.
-    out.put("pdep8#", narrowPdep(8));
-    out.put("pdep16#", narrowPdep(16));
-    out.put("pdep32#", narrowPdep(32));
-    out.put("pext8#", narrowPext(8));
-    out.put("pext16#", narrowPext(16));
-    out.put("pext32#", narrowPext(32));
+    put(out, "pdep8#", 2, 1, narrowPdep(8));
+    put(out, "pdep16#", 2, 1, narrowPdep(16));
+    put(out, "pdep32#", 2, 1, narrowPdep(32));
+    put(out, "pext8#", 2, 1, narrowPext(8));
+    put(out, "pext16#", 2, 1, narrowPext(16));
+    put(out, "pext32#", 2, 1, narrowPext(32));
     // Goal 0024 Word64 lanes: merge the Word64Ops emitter shard (7 rows).
-    out.putAll(new Word64Ops().emitters());
+    // Each shard row is re-registered behind this family's arity guard so
+    // the whole word lane refuses malformed slots with the op-attributed
+    // message; the bodies are the shard instances unchanged.
+    Map<String, Primops.Emitter> shard = new Word64Ops().emitters();
+    put(out, "popCnt64#", 1, 1, shard.get("popCnt64#"));
+    put(out, "clz64#", 1, 1, shard.get("clz64#"));
+    put(out, "ctz64#", 1, 1, shard.get("ctz64#"));
+    put(out, "byteSwap64#", 1, 1, shard.get("byteSwap64#"));
+    put(out, "bitReverse64#", 1, 1, shard.get("bitReverse64#"));
+    put(out, "pdep64#", 2, 1, shard.get("pdep64#"));
+    put(out, "pext64#", 2, 1, shard.get("pext64#"));
     return Map.copyOf(out);
   }
 
