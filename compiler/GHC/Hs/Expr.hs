@@ -2768,6 +2768,10 @@ type instance Anno (StmtLR (GhcPass pl) (GhcPass pr) (LocatedA (body (GhcPass pr
 -- only guide inference and change no accepted program's meaning.
 type instance Anno (StmtLR (GhcPass pl) (GhcPass pr) (LocatedA (HsExpr (GhcPass pr)))) = SrcSpanAnnA
 type instance Anno (StmtLR (GhcPass pl) (GhcPass pr) (LocatedA (HsCmd (GhcPass pr)))) = SrcSpanAnnA
+-- LocatedA is GenLocated SrcSpanAnnA, and SrcSpanAnnA is EpAnn AnnListItem.
+-- MicroHs matches these instances against the expanded body, not the synonym.
+type instance Anno (StmtLR (GhcPass pl) (GhcPass pr) (GenLocated (EpAnn AnnListItem) (HsExpr (GhcPass pr)))) = SrcSpanAnnA
+type instance Anno (StmtLR (GhcPass pl) (GhcPass pr) (GenLocated (EpAnn AnnListItem) (HsCmd (GhcPass pr)))) = SrcSpanAnnA
 #endif
 
 type instance Anno (HsUntypedSplice (GhcPass p)) = SrcSpanAnnA
