@@ -162,8 +162,9 @@ code machinery that GHC uses.
 type DiagnosticCodeNameSpace :: Type -> Constraint
 class DiagnosticCodeNameSpace namespace where
   type NameSpaceTag namespace :: Type
-  type DiagnosticCodeFor namespace (c :: k) :: Type
-  type ConRecursIntoFor namespace (c :: k) :: Maybe Type
+  -- MicroHs does not bind the kind variable in (c :: k).
+  type DiagnosticCodeFor namespace c :: Type
+  type ConRecursIntoFor namespace c :: Maybe Type
 
 type Outdated a = a
 
@@ -176,8 +177,8 @@ constructorCodes = Map.empty
 data GHC
 instance DiagnosticCodeNameSpace GHC
 
-type family GhcDiagnosticCode (c :: k) :: Type
-type family ConRecursInto (c :: k) :: Maybe Type
+type family GhcDiagnosticCode c :: Type
+type family ConRecursInto c :: Maybe Type
 #else
 -- | A constraint for a namespace which has its own diagnostic codes.
 --
