@@ -29,11 +29,12 @@
 -- otherwise; they are informational and never counted.
 module Main (main) where
 
+import Control.Monad (when)
 import Data.Int (Int32)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf)
 import Data.Word (Word8, Word32)
-import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
+import System.Directory (doesFileExist, findExecutable, getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure, exitSuccess)
 import System.FilePath ((</>))
 import System.Process (readProcessWithExitCode)
@@ -431,10 +432,8 @@ probeExternal goldenImport goldenExport = do
   probeTool "wasm-tools" ["validate", modPath]
   probeTool "wasmtime" ["compile", modPath, "-o", outPath]
   removeFile modPath
-  hasWasmtime <- findExecutable "wasmtime"
-  case hasWasmtime of
-    Nothing -> return ()
-    Just _ -> removeFile outPath
+  exists <- doesFileExist outPath
+  when exists (removeFile outPath)
 
 -- | Run one external validator, reporting @PASS@\/@FAIL@\/@SKIP@ as
 -- an informational @INFO@ line that never affects the triad tally.

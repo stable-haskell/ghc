@@ -46,7 +46,7 @@ module UnifiedCliFlags
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
-import Data.List (sort)
+import Data.List (foldl', sort)
 import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)

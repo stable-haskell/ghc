@@ -25,6 +25,7 @@ module PkgCasHash
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
+import Data.List (foldl')
 import Data.Word (Word8, Word64)
 import PkgCasFormat (NsTag, nsTagCode)
 #ifdef darwin_HOST_OS

@@ -55,7 +55,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
+import Data.List (foldl', isPrefixOf, isSuffixOf, nub, sort, sortBy)
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>), takeBaseName, takeFileName)

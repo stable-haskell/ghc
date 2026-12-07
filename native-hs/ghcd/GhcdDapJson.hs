@@ -20,7 +20,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (chr, ord)
-import Data.List (intersperse)
+import Data.List (foldl', intersperse)
 import Data.Word (Word8)
 
 -- Note [DAP JSON codec]
