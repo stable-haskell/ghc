@@ -1045,23 +1045,23 @@ instance forall p. (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) wh
    ppr (RuleBndrs { rb_tyvs = tyvs, rb_tmvs = tmvs })
      = pp_forall_ty tyvs <+> pp_forall_tm tyvs
      where
-       -- Binders are NoGhcTc. MicroHs drops IsPass (NoGhcTcPass p)
-       -- and does not reduce Anno, so the located Outputable instance
-       -- does not match. Print each payload at a concrete pass. Same
-       -- text as ppr of the located binder without -dppr-debug.
+       -- Binders are NoGhcTc. MicroHs does not reduce that family
+       -- inside a ghcPass branch, and it drops IsPass (NoGhcTcPass p),
+       -- so ppr of the polymorphic payload has no instance. Coerce to
+       -- the pass NoGhcTc actually produces and print that. Same text
+       -- as ppr of the located binder without -dppr-debug.
        pp_forall_ty Nothing     = empty
        pp_forall_ty (Just qtvs) =
          forAllLit <+> fsep (case ghcPass @p of
-           GhcPs -> map (\(L _ b) -> ppr b) qtvs
-           GhcRn -> map (\(L _ b) -> ppr b) qtvs
-           -- NoGhcTc of GhcTc is GhcRn. MicroHs does not reduce that,
-           -- and IsPass 'Typechecked no longer implies IsPass 'Renamed.
+           GhcPs -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcPs)) qtvs
+           GhcRn -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcRn)) qtvs
+           -- NoGhcTc of GhcTc is GhcRn.
            GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcRn)) qtvs) <> dot
        pp_forall_tm Nothing | null tmvs = empty
        pp_forall_tm _ =
          forAllLit <+> fsep (case ghcPass @p of
-           GhcPs -> map (\(L _ b) -> ppr b) tmvs
-           GhcRn -> map (\(L _ b) -> ppr b) tmvs
+           GhcPs -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcPs)) tmvs
+           GhcRn -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcRn)) tmvs
            GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcRn)) tmvs) <> dot
 
 instance (OutputableBndrId p) => Outputable (RuleBndr (GhcPass p)) where
