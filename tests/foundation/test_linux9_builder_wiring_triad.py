@@ -630,6 +630,12 @@ class CockpitSupervisorLinux9Triad(unittest.TestCase):
                             and LINUX in w for w in warns2),
                         f"expected DISK_PROBE_FAILED, got {warns2}")
 
+    def test_regression_remote_probe_cmd_excludes_nixos_system_daemons(self) -> None:
+        cmd = cs._REMOTE_PROBE_CMD
+        self.assertNotIn("|[n]ix|", cmd)
+        self.assertIn("[n]ix (develop|build)", cmd)
+        self.assertIn("systemd|nix-daemon", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
