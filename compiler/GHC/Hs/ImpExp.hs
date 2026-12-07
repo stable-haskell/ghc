@@ -415,7 +415,12 @@ instance OutputableBndrId p => Outputable (IE (GhcPass p)) where
     ppr (IEDoc _ doc)             = ppr doc
     ppr (IEDocNamed _ string)     = text ("<IEDocNamed: " ++ string ++ ">")
 
+#if defined(__MHS__)
+-- HasOccName (IdP (GhcPass p)) does not reduce to HasOccName (IdGhcP p).
+instance (HasOccName (IdGhcP p), OutputableBndrId p) => HasOccName (IEWrappedName (GhcPass p)) where
+#else
 instance (HasOccName (IdP (GhcPass p)), OutputableBndrId p) => HasOccName (IEWrappedName (GhcPass p)) where
+#endif
   occName w = occName (ieWrappedName w)
 
 instance OutputableBndrId p => OutputableBndr (IEWrappedName (GhcPass p)) where
