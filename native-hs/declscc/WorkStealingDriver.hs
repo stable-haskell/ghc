@@ -38,6 +38,7 @@ import Control.Concurrent
   , putMVar
   , takeMVar
   )
+import Control.Exception (SomeException, evaluate, try)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -167,7 +168,9 @@ runLevels nWorkers ru tcenv solved (sccs : rest) = do
 -- multi-task wave provably runs (a shared lazy queue would let the
 -- first worker drain microsecond tasks before the others wake).
 -- Every task records the index of the worker that ran it; results
--- return in task order, so scheduling is deterministic.
+-- return in task order, so scheduling is deterministic. A lane that
+-- dies deposits a deterministic 'Left' ('workerDeath') into its own
+-- slot, so collection never hangs on a dead lane.
 runParallel :: Int -> TcEnv -> Map QName Scheme
             -> [[(QName, Maybe Ty, RExpr)]]
             -> IO [(Either TcError (Map QName Scheme), Int)]
@@ -195,9 +198,28 @@ runParallel nWorkers tcenv solved tasks
     slotAt m i = case Map.lookup i m of
       Just s -> s
       Nothing -> error "runParallel: slot index out of range"
+    -- A lane that dies (an asynchronous kill, or a synchronous fault
+    -- escaping pure checking) deposits a deterministic 'Left' into
+    -- its own slot instead of leaving the driver hung in 'takeMVar'
+    -- forever: every slot is filled exactly once, by exactly its own
+    -- lane, so collection order stays deterministic and lane death is
+    -- fail-closed, never a silent hang.
     worker taskMap slotMap wid = mapM_ $ \i ->
-      putMVar (slotAt slotMap i)
-        (tcValueScc tcenv (taskAt taskMap i) solved, wid)
+      deposit (slotAt slotMap i) (taskAt taskMap i)
+      where
+        deposit slot task = do
+          outcome <- try (evaluate (tcValueScc tcenv task solved))
+          case outcome of
+            Left ex -> putMVar slot (Left (workerDeath wid ex), wid)
+            Right val -> putMVar slot (val, wid)
+
+-- | Deterministic failure marker for a dead worker lane: names the
+-- lane and the escaped exception, so a kill can never surface as a
+-- hang or an anonymous crash.
+workerDeath :: Int -> SomeException -> TcError
+workerDeath wid ex =
+  TcError ("*worker*", "lane-" ++ show wid)
+    ("work-stealing lane failed: " ++ show ex)
 
 -- ------------------------------------------------------------ canonical H_sem
 

@@ -43,11 +43,12 @@
 -- forward-reachability oracle kept in this module, so the recompile
 -- set is a strict equality, never a bound; zero unsound misses means
 -- zero false hits. Third, every seal is integrity-checked before it
--- is trusted: stale @.dyn_hi@ digests, swapped SCC edges breaking
--- topological cutoff order, tampered worker-wrapper arity tags,
--- truncated or corrupt delta receipts, and orphaned @.hs-boot@ cycle
--- digests all fail closed loudly; no suspect wave is pruned and no
--- suspect chunk is reused.
+-- is trusted: cyclic declaration graphs, orphan descriptors, drifted
+-- descriptor labels, stale @.dyn_hi@ digests, swapped SCC edges
+-- breaking topological cutoff order, tampered worker-wrapper arity
+-- tags, truncated or corrupt delta receipts, and orphaned
+-- @.hs-boot@ cycle digests all fail closed loudly; no suspect wave
+-- is pruned and no suspect chunk is reused.
 module DeclSccIfaceDelta
   ( IfaceDeltaDesc (..)
   , IfaceDeltaEdit (..)
@@ -76,6 +77,7 @@ module DeclSccIfaceDelta
 
 import Data.Char (isDigit, isHexDigit)
 import Data.List (intercalate, sort, stripPrefix)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -326,13 +328,69 @@ checkDeltaCoverage graph descs =
       Left ("iface delta: missing interface delta descriptor for "
         ++ show missing)
 
+-- | Require every descriptor snapshot to cover exactly the graph
+-- labels: a descriptor for a label outside the graph is an orphan
+-- that names a declaration no wave scheduled, so it fails closed
+-- loudly instead of silently shifting the snapshot ABI digest.
+-- See Note [Interface Delta Cutoff].
+checkNoOrphanDescs ::
+  Map String [String] -> Map String IfaceDeltaDesc -> Either String ()
+checkNoOrphanDescs graph descs =
+  case sort [u | u <- Map.keys descs, Map.notMember u graph] of
+    [] -> Right ()
+    (orphan : _rest) ->
+      Left ("iface delta: orphan interface delta descriptor for "
+        ++ show orphan)
+
+-- | Require the label graph to be acyclic: cutoff invalidation walks
+-- the reverse-dependency cone, which is only a sound minimal cone
+-- over a DAG. A cyclic declaration graph fails closed loudly with
+-- the exact offending remainder, never pruning a suspect wave.
+-- The layering is iterative (no lazy knot), so it cannot blackhole.
+-- See Note [Interface Delta Cutoff].
+checkAcyclicCutoff :: Map String [String] -> Either String ()
+checkAcyclicCutoff graph = go initialReady (Map.keysSet graph) indeg
+  where
+    depSet u = Set.fromList
+      [d | d <- Map.findWithDefault [] u graph, Map.member d graph]
+    indeg =
+      Map.fromList [(u, Set.size (depSet u)) | u <- Map.keys graph]
+    dependents = Map.fromListWith Set.union
+      [(d, Set.singleton u)
+      | u <- Map.keys graph, d <- Set.toList (depSet u)]
+    initialReady =
+      Set.fromList [u | (u, n) <- Map.toList indeg, n == 0]
+    go ready leftovers counts
+      | Set.null ready =
+          case Set.null leftovers of
+            True -> Right ()
+            False -> Left ("iface delta: cyclic declaration graph breaks "
+              ++ "topological cutoff order: "
+              ++ intercalate "," (sort (Set.toList leftovers)))
+      | otherwise =
+          let level = Set.toAscList ready
+              leftovers' =
+                Data.List.foldl' (flip Set.delete) leftovers level
+              (newReady, counts') =
+                Data.List.foldl' release (Set.empty, counts) level
+              release st u = Data.List.foldl' releaseOne st
+                (Set.toList (Map.findWithDefault Set.empty u dependents))
+              releaseOne (rq, im) m =
+                let c = Map.findWithDefault 0 m im - 1
+                    im' = Map.insert m c im
+                in case c == 0 of
+                  True -> (Set.insert m rq, im')
+                  False -> (rq, im')
+          in go newReady leftovers' counts'
+
 -- | Exact minimal reuse plan between two snapshots: doc-only
 -- declarations reuse unconditionally, body-only SCCs recompile
 -- alone, and ABI-touched SCCs (signature, worker-wrapper arity,
 -- unfolding, strictness, add, remove) invalidate exactly their
 -- minimal transitive cone ('Planner.transitiveCone' over the
 -- reversed label graph). Duplicate exports, missing descriptors,
--- and tampered digests fail closed loudly.
+-- orphan descriptors, cyclic graphs, and tampered digests fail
+-- closed loudly.
 -- See Note [Interface Delta Cutoff].
 planIfaceCutoff ::
   Map String [String]
@@ -343,6 +401,9 @@ planIfaceCutoff ::
 planIfaceCutoff graph exports oldDescs newDescs = do
   checkDeltaCoverage graph oldDescs
   checkDeltaCoverage graph newDescs
+  checkNoOrphanDescs graph oldDescs
+  checkNoOrphanDescs graph newDescs
+  checkAcyclicCutoff graph
   mapM_ verifyIfaceDeltaDesc (Map.elems oldDescs)
   mapM_ verifyIfaceDeltaDesc (Map.elems newDescs)
   case sort [owners | (_sym, owners) <- Map.toList grouped, length owners > 1] of
@@ -423,17 +484,21 @@ witnessAbiInvariant oldDescs newDescs =
 -- ------------------------------------------------------------ receipts
 
 -- | Canonical ABI digest of one snapshot: the sorted @label=abi@
--- lines hashed once through 'MstgCasHasher' (OS crypto).
+-- lines hashed once through 'MstgCasHasher' (OS crypto). A
+-- descriptor whose label disagrees with its map key is a drifted
+-- orphan entry, so it fails closed loudly instead of hashing a
+-- silent @LABEL-DRIFT@ marker into a trustworthy-looking digest.
 -- See Note [Interface Delta Cutoff].
 abiDigestOf :: Map String IfaceDeltaDesc -> Either String String
 abiDigestOf descs = do
   mapM_ verifyIfaceDeltaDesc (Map.elems descs)
-  let rendered = "iface-abi:v1\n" ++ concatMap renderOne (Map.toList descs)
-  Right (hashHex rendered)
+  parts <- mapM renderOne (Map.toList descs)
+  Right (hashHex ("iface-abi:v1\n" ++ concat parts))
   where
     renderOne (label, desc) = case iddLabel desc == label of
-      False -> label ++ "=LABEL-DRIFT\n"
-      True -> label ++ "=" ++ iddAbi desc ++ "\n"
+      False ->
+        Left ("iface delta: descriptor label drift for " ++ show label)
+      True -> Right (label ++ "=" ++ iddAbi desc ++ "\n")
 
 -- | Seal input of one receipt: the version tag plus the ABI digest,
 -- the reuse and recompile counts, and the sorted recompile set.

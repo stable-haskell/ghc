@@ -34,10 +34,11 @@
 -- sealed earlier outputs, never a racing sibling. Third, re-exports are
 -- signature-transparent: the sealed interface hash is preserved along
 -- the whole re-export chain, so matching the head hash seals the entire
--- chain without fetching any transitive body. A cyclic label graph, a
--- corrupt receipt, a missing dependency, or a digest that drifts under
--- permutation each fail closed loudly: no wave is scheduled and no
--- suspect byte is addressed.
+-- chain without fetching any transitive body. A cyclic label graph,
+-- an orphan ABI entry for an unscheduled label, a corrupt receipt, a
+-- missing dependency, or a digest that drifts under permutation each
+-- fail closed loudly: no wave is scheduled and no suspect byte is
+-- addressed.
 module DeclSccWaveScheduler
   ( WavePlan (..)
   , CrossUnitReceipt (..)
@@ -58,6 +59,7 @@ module DeclSccWaveScheduler
 
 import Data.Char (isHexDigit)
 import Data.List (intercalate, sort)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -127,9 +129,10 @@ kahn norm remaining
                 ++ intercalate "," (sort (Set.toList left)))
       | otherwise =
           let level = Set.toAscList ready
-              left' = foldl' (flip Set.delete) left level
-              (newReady, indeg') = foldl' release (Set.empty, indeg) level
-              release st u = foldl' releaseOne st
+              left' = Data.List.foldl' (flip Set.delete) left level
+              (newReady, indeg') =
+                Data.List.foldl' release (Set.empty, indeg) level
+              release st u = Data.List.foldl' releaseOne st
                 (Set.toList (Map.findWithDefault Set.empty u dependents))
               releaseOne (rq, im) m =
                 let c = Map.findWithDefault 0 m im - 1
@@ -211,13 +214,27 @@ verifyReceiptHex hex
   | otherwise =
       Left ("wave scheduler: ABI receipt hash is not hex: " ++ show hex)
 
+-- | Refuse ABI hashes for labels the plan never scheduled: an orphan
+-- entry names a declaration outside every wave, so digesting it would
+-- silently pin bytes no worker produced. Fails closed loudly with the
+-- exact offending label. See Note [Parallel Decl-SCC Wave Scheduler].
+requireNoOrphanAbi :: WavePlan -> Map String String -> Either String ()
+requireNoOrphanAbi plan abi =
+  case sort [u | u <- Map.keys abi, Set.notMember u (waveMembers plan)] of
+    [] -> Right ()
+    (orphan : _rest) ->
+      Left ("wave scheduler: orphan ABI hash for unscheduled label: "
+        ++ show orphan)
+
 -- | Canonical ABI digest of one wave plan: per-wave frames of sorted
 -- @label=hash@ lines hashed once through 'MstgCasHasher' (OS crypto).
 -- Sorting is defensive (plans are canonical by construction), so every
 -- schedule permutation of the same grouping digests identically.
--- Fails closed on missing ABI hashes and corrupt receipts.
+-- Fails closed on missing ABI hashes, orphan ABI entries, and
+-- corrupt receipts.
 waveDigestOf :: WavePlan -> Map String String -> Either String String
 waveDigestOf plan abi = do
+  requireNoOrphanAbi plan abi
   frames <- mapM frameWave (zip [0 :: Int ..] (waveLevels plan))
   Right (Cas.hashToHex (Cas.hashRaw (BSC.concat frames)))
   where
