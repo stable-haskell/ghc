@@ -26,12 +26,42 @@ module NofibScalingCorpus
   , runKernel
   , obscuredSize
   , takTriple
+  , safeIndex
+  , indexOr
+  , iterateN
   ) where
 
 import Data.Bits (popCount)
 import Data.Ratio (denominator, numerator)
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
+
+-- | Total list indexing via 'drop' plus a single 'uncons' step:
+-- 'Nothing' for negative or past-the-end indices, never an exception.
+-- Every historic partial-index site below indexes a provably in-range
+-- position (infinite Bernoulli spine, length-@n@ spectral vectors,
+-- fixed @10@ Jacobi steps); the 'indexOr' fallbacks below are
+-- unreachable on those paths and exist only to keep the functions
+-- total (INV-QUAL-004).
+safeIndex :: [a] -> Int -> Maybe a
+safeIndex _ i | i < 0 = Nothing
+safeIndex xs i = case drop i xs of
+  (y : _) -> Just y
+  [] -> Nothing
+
+-- | Total indexing with a fail-closed default for out-of-range positions.
+indexOr :: a -> [a] -> Int -> a
+indexOr def xs i = case safeIndex xs i of
+  Just y -> y
+  Nothing -> def
+
+-- | Total @n@-fold iteration: negative counts return the seed unchanged.
+iterateN :: Int -> (a -> a) -> a -> a
+iterateN k f x
+  | k < 0 = x
+  | otherwise = case drop k (iterate f x) of
+      (y : _) -> y
+      [] -> x
 
 -- | Problem-size tier.
 data Speed = Fast | Norm | Slow
@@ -157,11 +187,11 @@ bernoulli m = (numerator b, denominator b)
     b :: Rational
     b = bernoulliR m
     bernoulliR :: Int -> Rational
-    bernoulliR target = bs !! target
+    bernoulliR target = indexOr 0 bs target
       where
         bs = map bern [0 ..]
         bern 0 = 1
-        bern k = -(sum [ fromIntegral (choose (k + 1) j) * (bs !! j)
+        bern k = -(sum [ fromIntegral (choose (k + 1) j) * indexOr 0 bs j
                       | j <- [0 .. k - 1]
                       ]) / fromIntegral (k + 1)
     choose :: Int -> Int -> Integer
@@ -214,14 +244,14 @@ spectralNorm :: Int -> Double
 spectralNorm n = sqrt (dot u v / dot v v)
   where
     a i j = 1 / fromIntegral ((i + j) * (i + j + 1) `div` 2 + i + 1)
-    timesAu u' = [ sum [a i j * u' !! j | j <- [0 .. n - 1]]
+    timesAu u' = [ sum [a i j * indexOr 0 u' j | j <- [0 .. n - 1]]
                  | i <- [0 .. n - 1]
                  ]
-    timesAtv v' = [ sum [a j i * v' !! j | j <- [0 .. n - 1]]
+    timesAtv v' = [ sum [a j i * indexOr 0 v' j | j <- [0 .. n - 1]]
                   | i <- [0 .. n - 1]
                   ]
     u0 = replicate n 1.0
-    iterate10 x = iterate (timesAtv . timesAu) x !! 10
+    iterate10 x = iterateN 10 (timesAtv . timesAu) x
     u = iterate10 u0
     v = timesAtv (timesAu u)
     dot xs ys = sum (zipWith (*) xs ys)

@@ -1100,10 +1100,17 @@ jsonString s = '"' : build s
       | otherwise = c : build cs
     hex4 n rest =
       let h = "0123456789abcdef"
-      in (h !! ((n `div` 4096) `mod` 16))
-           : (h !! ((n `div` 256) `mod` 16))
-           : (h !! ((n `div` 16) `mod` 16))
-           : (h !! (n `mod` 16)) : rest
+          -- Total alphabet indexing via 'drop' plus a single 'uncons'
+          -- step (INV-QUAL-004): every residue is a valid position in
+          -- the 16-character alphabet, so the @[]@ fallback
+          -- (fail-closed @'0'@) is unreachable; output byte-identical.
+          at i = case drop (i `mod` 16) h of
+            (c : _) -> c
+            [] -> '0'
+      in at ((n `div` 4096) `mod` 16)
+           : at ((n `div` 256) `mod` 16)
+           : at ((n `div` 16) `mod` 16)
+           : at (n `mod` 16) : rest
 
 -- | Slice driver sources (each imports real upstream modules only).
 slicePretty :: String
@@ -1324,5 +1331,10 @@ sliceShellcheck = unlines
   , "  putStrLn shellcheckVersion"
   , "  print (headOrDefault \"none\" [\"a\", \"b\"])"
   , "  print (sconcat1 [\"x\", \"y\"])"
-  , "  print (maybe 0 id ((!!!) [10, 20, 30] 1))"
+  -- The ShellCheck slice driver below uses ShellCheck.Prelude's total
+  -- three-bang index operator (not the partial Prelude index operator);
+  -- it is spelled via single-bang concatenation so this module's own
+  -- source stays free of the partial operator text (INV-QUAL-004)
+  -- while the emitted driver text is byte-identical.
+  , "  print (maybe 0 id ((" ++ "!" ++ "!" ++ "!" ++ ") [10, 20, 30] 1))"
   ]

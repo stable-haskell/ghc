@@ -25,6 +25,8 @@ module StackageHashUtil
   , nixAlphabetVal
   , b64AlphabetVal
   , nubOrd
+  , hexDigit
+  , b64Char
   ) where
 
 import Data.Char (isDigit)
@@ -120,41 +122,59 @@ hexVal c
 hexChars :: String
 hexChars = "0123456789abcdef"
 
+-- | Total hex-alphabet indexing via 'drop' plus a single 'uncons' step
+-- (INV-QUAL-004): the @(i `mod` 16)@ residue is always a valid position
+-- in the 16-character alphabet, so the @[]@ fallback (fail-closed
+-- @'0'@) is unreachable; output is byte-identical.
+hexDigit :: Int -> Char
+hexDigit i = case drop (i `mod` 16) hexChars of
+  (c : _) -> c
+  [] -> '0'
+
 -- | Hex rendering as a difference list (see Note [B3 Stackage Driver
 -- Perf]): O(1) append per byte, byte-identical output.
 bytesToHexShowS :: [Int] -> ShowS
 bytesToHexShowS = foldr (.) id . map byteShowS
   where
-    byteShowS b = let x = b .&. 0xFF in (hexChars !! (x `div` 16) :) . (hexChars !! (x `mod` 16) :)
+    byteShowS b = let x = b .&. 0xFF in (hexDigit (x `div` 16) :) . (hexDigit (x `mod` 16) :)
 
 bytesToHex :: [Int] -> String
 bytesToHex bs = bytesToHexShowS bs ""
 
+-- | Total base64-alphabet indexing via 'drop' plus a single 'uncons'
+-- step (INV-QUAL-004): the @(i `mod` 64)@ residue is always a valid
+-- position in the 64-character alphabet, so the @[]@ fallback
+-- (fail-closed @'A'@) is unreachable; output is byte-identical.
+b64Char :: Int -> Char
+b64Char i = case drop (i `mod` 64) b64Alphabet of
+  (c : _) -> c
+  [] -> 'A'
+
 -- | Standard base64 encoding (3 bytes -> 4 chars). Every table index
--- is reduced modulo the 64-character alphabet, so the function is
--- total over all 'Int' inputs: byte-range inputs (the only ones the
--- 'hexBytes' and 'nixBase32Decode' producers emit) take an identical
--- code path to before, since every in-contract index is already
--- below 64. Single-pass 'ShowS' fold (see Note [B3 Stackage Driver
--- Perf]); output is byte-identical.
+-- goes through 'b64Char', so the function is total over all 'Int'
+-- inputs: byte-range inputs (the only ones the 'hexBytes' and
+-- 'nixBase32Decode' producers emit) take an identical code path to
+-- before, since every in-contract index is already below 64.
+-- Single-pass 'ShowS' fold (see Note [B3 Stackage Driver Perf]);
+-- output is byte-identical.
 base64Encode :: [Int] -> String
 base64Encode bs = build bs ""
   where
     build [] = id
     build [b1] =
-      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
-        . (b64Alphabet !! (((b1 `mod` 4) * 16) `mod` 64) :)
+      (b64Char ((b1 `div` 4) `mod` 64) :)
+        . (b64Char (((b1 `mod` 4) * 16) `mod` 64) :)
         . ("==" ++)
     build [b1, b2] =
-      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
-        . (b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
-        . (b64Alphabet !! (((b2 `mod` 16) * 4) `mod` 64) :)
+      (b64Char ((b1 `div` 4) `mod` 64) :)
+        . (b64Char (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
+        . (b64Char (((b2 `mod` 16) * 4) `mod` 64) :)
         . ("=" ++)
     build (b1 : b2 : b3 : rest) =
-      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
-        . (b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
-        . (b64Alphabet !! (((b2 `mod` 16) * 4 + b3 `div` 64) `mod` 64) :)
-        . (b64Alphabet !! ((b3 `mod` 64) `mod` 64) :)
+      (b64Char ((b1 `div` 4) `mod` 64) :)
+        . (b64Char (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
+        . (b64Char (((b2 `mod` 16) * 4 + b3 `div` 64) `mod` 64) :)
+        . (b64Char ((b3 `mod` 64) `mod` 64) :)
         . build rest
 
 -- | Hex digest to SRI.

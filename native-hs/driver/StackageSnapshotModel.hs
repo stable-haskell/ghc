@@ -23,6 +23,8 @@ module StackageSnapshotModel
   , parseSnapshotJson
   , entryKey
   , nubOrd
+  , hexDigits
+  , hexDigitAt
   ) where
 
 import Data.Char (isDigit)
@@ -108,6 +110,19 @@ emptySnapshot = Snapshot
   , snapPackages = []
   }
 
+-- | Hex alphabet shared by 'jsonEscapeShowS'.
+hexDigits :: String
+hexDigits = "0123456789abcdef"
+
+-- | Total hex-alphabet indexing via 'drop' plus a single 'uncons' step
+-- (INV-QUAL-004): the @(i `mod` 16)@ residue is always a valid position
+-- in the 16-character alphabet, so the @[]@ fallback (fail-closed
+-- @'0'@) is unreachable; output is byte-identical.
+hexDigitAt :: Int -> Char
+hexDigitAt i = case drop (i `mod` 16) hexDigits of
+  (c : _) -> c
+  [] -> '0'
+
 -- | JSON string escaping (RFC 8259) as a difference list (see Note
 -- [B3 Stackage Driver Perf]): O(1) append per character.
 jsonEscapeShowS :: String -> ShowS
@@ -122,8 +137,7 @@ jsonEscapeShowS = foldr (.) id . map esc
       | c < ' ' = ("\\u" ++) . hex4 (fromEnum c)
       | otherwise = (c :)
     hex4 n =
-      let h = "0123456789abcdef"
-          d i = (h !! ((n `div` (16 ^ i)) `mod` 16) :)
+      let d i = (hexDigitAt ((n `div` (16 ^ i)) `mod` 16) :)
        in foldr (.) id (map d ([3, 2, 1, 0] :: [Int]))
 
 -- | JSON string escaping (RFC 8259).

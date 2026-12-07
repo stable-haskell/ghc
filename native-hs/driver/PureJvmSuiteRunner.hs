@@ -155,8 +155,15 @@ jsonStrShowS s = ('"' :) . foldr (.) id (map esc s) . ('"' :)
     esc c
       | c < ' ' = ("\\u00" ++) . hex (fromEnum c)
       | otherwise = (c :)
-    hex n = (digits !! (n `div` 16) :) . (digits !! (n `mod` 16) :)
+    hex n = (hexDigit (n `div` 16) :) . (hexDigit (n `mod` 16) :)
     digits = "0123456789abcdef"
+    -- Total hex-alphabet indexing via 'drop' plus a single 'uncons'
+    -- step (INV-QUAL-004): @n@ is @fromEnum c@ for @c < ' '@, so both
+    -- residues are valid positions in the 16-character alphabet and the
+    -- @[]@ fallback (fail-closed @'0'@) is unreachable.
+    hexDigit i = case drop (i `mod` 16) digits of
+      (c : _) -> c
+      [] -> '0'
 
 -- | Render telemetry deterministically with a single 'ShowS' fold
 -- (see Note [B3 Stackage Driver Perf]); output is byte-identical.
