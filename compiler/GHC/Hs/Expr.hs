@@ -2100,7 +2100,14 @@ type instance XXApplicativeArg    (GhcPass _) = DataConCantHappen
 instance (Outputable (StmtLR (GhcPass idL) (GhcPass idL) (LHsExpr (GhcPass idL))),
           Outputable (XXParStmtBlock (GhcPass idL) (GhcPass idR)))
         => Outputable (ParStmtBlock (GhcPass idL) (GhcPass idR)) where
+#if defined(__MHS__)
+  -- interpp'SP needs Outputable of the located statement. MicroHs
+  -- then asks for OutputableBndr (IdGhcP idL) instead of using the
+  -- StmtLR constraint above. Print the payload.
+  ppr (ParStmtBlock _ stmts _ _) = interpp'SP' (\ (L _ s) -> ppr s) stmts
+#else
   ppr (ParStmtBlock _ stmts _ _) = interpp'SP stmts
+#endif
 
 instance (OutputableBndrId pl, OutputableBndrId pr,
                  Anno (StmtLR (GhcPass pl) (GhcPass pr) body) ~ SrcSpanAnnA,
