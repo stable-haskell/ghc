@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -197,7 +198,7 @@ class RemoteSshWrapperTests(unittest.TestCase):
                 f"printf '\\033]0;\\007'"
             )
             script = remote_ssh.build_remote_bg_script([inner], str(log))
-            self.assertIn(f": >{log} && nohup bash -lc", script)
+            self.assertIn(f": >{log} && {{ nohup bash -lc", script)
             self.assertIn(f">>{log} 2>&1 </dev/null &", script)
             subprocess.run(["sh", "-c", script], check=True)
             content = ""
@@ -241,6 +242,85 @@ class RemoteSshWrapperTests(unittest.TestCase):
         nohup_part = script.split("nohup bash -lc", 1)[1]
         self.assertIn(">>/tmp/neg.log 2>&1 </dev/null &", nohup_part)
         self.assertNotIn(" >/tmp/neg.log ", nohup_part)
+
+    def test_bg_detaches_immediately_without_holding_caller_pipes_regression(self) -> None:
+        """Regression (job-1625/job-1626): `&&` binds tighter than `&`, so
+        without `{ nohup ... & echo REMOTE_PID=$!; }` grouping, bash
+        backgrounds the entire `&&` list in a subshell that holds caller
+        stdout/stderr pipes open until the remote job finishes."""
+        with tempfile.TemporaryDirectory() as td:
+            log_path = os.path.join(td, "sub", "detach.log")
+            script = remote_ssh.build_remote_bg_script(["sleep 5"], log_path)
+            t0 = time.monotonic()
+            proc = subprocess.run(
+                ["bash", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("REMOTE_PID=", proc.stdout)
+            self.assertLess(
+                elapsed,
+                2.5,
+                msg=f"caller pipes stayed open for {elapsed:.2f}s (subshell leak)",
+            )
+            for line in proc.stdout.splitlines():
+                if line.startswith("REMOTE_PID="):
+                    try:
+                        os.kill(int(line.split("=", 1)[1].strip()), signal.SIGTERM)
+                    except (ValueError, ProcessLookupError, PermissionError):
+                        pass
+
+    def test_bg_foreground_setup_groups_nohup_and_prints_pid_positive(self) -> None:
+        """Positive (+): foreground `mkdir` + `: >log` precedes `{ nohup ... & echo REMOTE_PID=$!; }`."""
+        with tempfile.TemporaryDirectory() as td:
+            log_path = os.path.join(td, "nested", "ok.log")
+            script = remote_ssh.build_remote_bg_script(
+                ["echo DETACHED_OK"], log_path
+            )
+            self.assertIn("&& { nohup bash -lc", script)
+            self.assertIn("echo REMOTE_PID=$!; }", script)
+            proc = subprocess.run(
+                ["bash", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("REMOTE_PID=", proc.stdout)
+            deadline = time.monotonic() + 3.0
+            content = ""
+            while time.monotonic() < deadline:
+                if os.path.exists(log_path):
+                    with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+                        content = fh.read()
+                    if "DETACHED_OK" in content:
+                        break
+                time.sleep(0.05)
+            self.assertIn("DETACHED_OK", content)
+
+    def test_bg_fails_closed_when_log_truncation_fails_negative(self) -> None:
+        """Negative (-): if `: >log` fails (e.g., log path is a directory),
+        `&&` short-circuits with non-zero rc without spawning the payload."""
+        with tempfile.TemporaryDirectory() as td:
+            marker = os.path.join(td, "should_not_exist")
+            script = remote_ssh.build_remote_bg_script(
+                [f"touch {marker}"], td
+            )
+            proc = subprocess.run(
+                ["bash", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("REMOTE_PID=", proc.stdout)
+            self.assertFalse(os.path.exists(marker))
 
 
 if __name__ == "__main__":

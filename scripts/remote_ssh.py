@@ -142,15 +142,21 @@ def build_remote_bg_script(remote_cmd: Sequence[str], remote_log: str) -> str:
     quoted_log = shlex.quote(remote_log)
     log_dir = posixpath.dirname(remote_log)
     mkdir_prefix = f"mkdir -p {shlex.quote(log_dir)} && " if log_dir else ""
-    # Note [O_APPEND for detached --bg logs]: truncate first (`: >log`) and
-    # open stdout/stderr with `>>` (`O_APPEND`) so late writes on fd 1/2
-    # (e.g., NixOS `/etc/profile` xterm title `\033]0;\a` emitted on shell
-    # exit) never seek-overwrite a `REMOTE_QUEUE_DONE` trailer appended via
-    # `>>log` (job-1594 RCA).
+    # Note [O_APPEND & foreground-setup grouping for detached --bg logs]:
+    # 1. Truncate first (`: >log`) and open stdout/stderr with `>>`
+    #    (`O_APPEND`) so late writes on fd 1/2 (e.g., NixOS `/etc/profile`
+    #    xterm title `\033]0;\a` emitted on shell exit) never seek-overwrite
+    #    a `REMOTE_QUEUE_DONE` trailer appended via `>>log` (job-1594 RCA).
+    # 2. Group `{ nohup ... & echo REMOTE_PID=$!; }` inside braces so `&&`
+    #    binds tighter than `&` only inside the group; without braces,
+    #    `mkdir && : >log && nohup ... &` backgrounds the entire `&&` list in
+    #    a subshell that inherits sshd's stdout/stderr pipes and blocks `ssh`
+    #    until the background job exits (job-1625/job-1626 120s launch
+    #    timeout RCA).
     return (
         f"{mkdir_prefix}: >{quoted_log} && "
-        f"nohup bash -lc {quoted_cmd} >>{quoted_log} 2>&1 </dev/null & "
-        "echo REMOTE_PID=$!"
+        f"{{ nohup bash -lc {quoted_cmd} >>{quoted_log} 2>&1 </dev/null & "
+        "echo REMOTE_PID=$!; }"
     )
 
 
