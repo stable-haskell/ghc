@@ -197,8 +197,9 @@ instance Outputable GrdDag where
 -- | Format a LYG sequence (e.g. 'Match'es of a 'MatchGroup' or 'GRHSs') as
 -- @{ <first alt>; ...; <last alt> }@
 pprLygSequence :: Outputable a => NonEmpty a -> SDoc
-pprLygSequence (NE.toList -> as) =
-  braces (space <> fsep (punctuate semi (map ppr as)) <> space)
+pprLygSequence nas =
+  -- MicroHs does not parse view patterns.
+  braces (space <> fsep (punctuate semi (map ppr (NE.toList nas))) <> space)
 
 instance Outputable p => Outputable (PmMatchGroup p) where
   ppr (PmMatchGroup matches) = pprLygSequence matches
