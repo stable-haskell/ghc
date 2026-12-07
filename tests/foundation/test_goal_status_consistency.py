@@ -138,6 +138,46 @@ def _dep_freeze_problems_for(goal: dict, by_id: dict[str, dict]) -> list[str]:
     return problems
 
 
+HEADER_DEPS = re.compile(r"^- \*\*Depends on:\*\*\s*(.+?)\s*$", re.M)
+#: 0031's own contract: its listed relationships are ownership and evidence
+#: links, not completion gates. 0035's completion record cites this clause
+#: as the reason a `complete` 0035 may still name the `active` 0031.
+NON_BLANKET_CLAUSE = re.compile(
+    r"not blanket dependencies on\s+completion", re.I)
+
+
+def _header_dep_ids(text: str) -> set[str] | None:
+    """Goal-file 'Depends on' ids as a set; None when the line is prose.
+
+    Only a line holding bare `NNNN` ids (comma/`and` separated) counts as a
+    list. Prose lines ("the pinned matching GHC sources, ...") carry no
+    machine-checkable edge and are not this checker's business.
+    """
+    m = HEADER_DEPS.search(text)
+    if not m:
+        return None
+    line = m.group(1)
+    if not re.fullmatch(r"[\d,\s]+(?:and\s+[\d,\s]+)?", line):
+        return None
+    return set(re.findall(r"\b\d{4}\b", line))
+
+
+def _dep_list_problems(
+    gid: str, header_ids: set[str] | None, state_ids: list[str] | None
+) -> list[str]:
+    """Depends-on drift between one goal file header and state. Pure so
+    synthetic fixtures exercise the same logic as live state.
+    """
+    if header_ids is None:
+        return [f"{gid}: no parseable Depends on list"]
+    if header_ids != set(state_ids or []):
+        return [
+            f"{gid}: header Depends on {sorted(header_ids)!r} "
+            f"!= state depends_on {sorted(state_ids or [])!r}"
+        ]
+    return []
+
+
 def _agreement_problems(
     goals: list[dict],
     header_of: dict[str, str | None],
@@ -404,6 +444,26 @@ class Goal0035ConsistencyTriadTests(unittest.TestCase):
         # no ADR 0014 findings whatever its deps' phases.
         self.assertEqual(_dep_freeze_problems_for(g, self.by_id), [])
 
+    def test_0035_header_deps_match_state_and_0031_clause(self) -> None:
+        """0035's doc edge and state edge name the same set, and 0031's own
+        contract still carries the clause that lets a complete goal name an
+        active owner (d5 incident: doc said 0031/0032/0034 while state was
+        read as active-gated, reddening status, INDEX, and freeze checks).
+        0031's status itself is deliberately NOT pinned: it may legitimately
+        complete later without breaking this gate.
+        """
+        g35 = self.by_id["0035"]
+        text35 = (ROOT / g35["goal_file"]).read_text(encoding="utf-8")
+        self.assertEqual(
+            _dep_list_problems(
+                "0035", _header_dep_ids(text35), g35.get("depends_on")), [])
+        text31 = (ROOT / self.by_id["0031"]["goal_file"]).read_text(
+            encoding="utf-8")
+        self.assertIsNotNone(
+            NON_BLANKET_CLAUSE.search(text31),
+            "0031 lost its not-blanket-dependencies clause",
+        )
+
     def test_positive_settled_shapes_pass(self) -> None:
         """Valid boundary shapes over the repaired path stay green."""
         goals = [
@@ -444,6 +504,37 @@ class Goal0035ConsistencyTriadTests(unittest.TestCase):
         # Half cover (parallel_with present, freeze missing) still fires once.
         half = dict(by["0200"], parallel_with=["0201"])
         self.assertEqual(len(_dep_freeze_problems_for(half, by)), 1)
+
+    def test_negative_header_state_dep_drift_flagged(self) -> None:
+        """A doc/state edge drift on the repaired path is caught."""
+        # Dropped edge: header omits 0034 that state still names.
+        self.assertEqual(
+            _dep_list_problems("0035", {"0031", "0032"},
+                               ["0031", "0032", "0034"]),
+            ["0035: header Depends on ['0031', '0032'] "
+             "!= state depends_on ['0031', '0032', '0034']"],
+        )
+        # Added edge: header names 0036 that state does not.
+        self.assertEqual(
+            len(_dep_list_problems("0035", {"0031", "0032", "0034", "0036"},
+                                   ["0031", "0032", "0034"])),
+            1,
+        )
+        # Prose Depends on lines (0029/0031 style) are out of scope, but a
+        # list-shaped goal going prose is itself drift.
+        self.assertIsNone(_header_dep_ids(
+            "- **Depends on:** the pinned matching GHC sources\n"))
+        self.assertEqual(
+            _dep_list_problems("0035", None, ["0031", "0032", "0034"]),
+            ["0035: no parseable Depends on list"])
+        # Matching edges stay green, whatever the separator style.
+        self.assertEqual(
+            _dep_list_problems("0035",
+                               _header_dep_ids(
+                                   "- **Depends on:** 0031, 0032 and 0034\n"),
+                               ["0031", "0032", "0034"]),
+            [],
+        )
 
     def test_negative_malformed_inputs_fail_closed(self) -> None:
         """Corrupt entries are reported, never raised on."""
