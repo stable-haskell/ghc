@@ -185,10 +185,20 @@ gateAutomaticBootFiles hashBytes ctx entries
 
 -- | Reuse check: a validated receipt covers exactly its recorded context
 -- and bindings in index order. A refused receipt never reuses, and any
--- context or binding drift revalidates.
+-- context or binding drift revalidates. A partial stamp never reuses
+-- either: an empty dependency snapshot list or an empty binding list on
+-- either side refuses even when both sides agree, because a stamp that
+-- binds zero snapshots or zero documents proves nothing about the
+-- current install tree. The parser and the minter already refuse such
+-- stamps at rest; this closes the same hole for in-memory receipts.
 checkBootReuse :: BootNativeReceipt -> BootNativeContext -> [(FilePath, String)] -> Bool
 checkBootReuse (BootNativeValidated context bindings) current currentBindings =
-  context == current && bindings == currentBindings
+  not (null (nativeContextDependencies context))
+    && not (null (nativeContextDependencies current))
+    && not (null bindings)
+    && not (null currentBindings)
+    && context == current
+    && bindings == currentBindings
 checkBootReuse (BootNativeRefused _) _ _ = False
 
 -- | Threading shape for the driver gate: validated bindings out, or the

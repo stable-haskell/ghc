@@ -16,13 +16,24 @@
 -- skips validation silently and never asserts provenance: a receipt only
 -- proceeds when the current bytes still match.
 --
--- Strict bindings carried by the receipt: the versioned schema tag, the
--- owner cap, the validator identity, the install-bound tool (java),
--- the source profile string (ghc\/jdk\/ABI\/machine tuple), the pinned
--- schema hash, the index and frontend hashes, the ordered dependency
--- snapshot hashes, and the ordered @(relpath, digest)@ document bindings
--- (paths relative to the index directory, never absolute, never escaping).
--- Document bytes are bound by hash, never trusted by path.
+-- Strict bindings carried by the receipt: the framing versioned schema
+-- tag and bound schema text plus exactly nine stamp bindings -- (1) the
+-- owner cap, (2) the validator identity, (3) the install-bound tool
+-- (java), (4) the source profile string (ghc\/jdk\/ABI\/machine tuple),
+-- (5) the pinned schema hash, (6) the index hash, (7) the frontend hash,
+-- (8) the ordered dependency snapshot hashes, and (9) the ordered
+-- @(relpath, digest)@ document bindings (paths relative to the index
+-- directory, never absolute, never escaping; see
+-- 'bootNativeReceiptStampKeys'). Document bytes are bound by hash, never
+-- trusted by path. Every boundary -- receipt parse, receipt mint and gate
+-- reuse -- enforces all nine strictly: a partial stamp (any binding
+-- missing, empty, malformed or duplicated) or a stale stamp (any binding
+-- drifted against the freshly derived context) refuses, and the gate
+-- falls back to full validation. A base-only implementation backs these
+-- checks: the strict recipe closure exposes no @containers@ package, so
+-- membership and duplicate probes run over plain lists with strict
+-- 'Data.List.foldl'' folds (qualified spelling, so GHC 9.8.4 and 9.14
+-- both compile @-Wall -Werror@ clean).
 --
 -- Reuse decision rule (see 'SourceToJar.tryBootNativeReuse'): the stored
 -- context must equal the freshly derived context field-for-field and the
@@ -38,6 +49,7 @@ module BootNativeReceipt
   , bootNativeReceiptFileName
   , bootNativeReceiptShaFileName
   , bootNativeReceiptCap
+  , bootNativeReceiptStampKeys
   , PersistedBootNativeReceipt (..)
   , renderBootNativeReceiptJson
   , parseBootNativeReceipt
@@ -53,7 +65,7 @@ import BootNativeGate
   , bootNativeValidatorId
   )
 import Data.Char (isDigit, ord)
-import qualified Data.Set as Set
+import qualified Data.List (foldl')
 import InstalledResources (schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Numeric (showHex)
@@ -120,11 +132,32 @@ isHexSha256 = go (0 :: Int)
       | isHexLower c = go (n + 1) rest
       | otherwise = False
 
--- | Duplicate probe over an unordered binding list: exactly the old
--- duplicate-list verdict, decided by one set-insertion pass.
+-- | Duplicate probe over an unordered binding list: one strict seen-list
+-- pass over the paths with early exit. Verdicts are identical to the old
+-- set-size spelling; the list shape keeps the strict recipe closure
+-- base-only (no @containers@ package exposed). Quadratic worst case,
+-- negligible beside JSON parsing for boot-scale binding lists.
 hasDuplicateBindings :: [(String, String)] -> Bool
 hasDuplicateBindings rows =
-  Set.size (Set.fromList (map fst rows)) /= length rows
+  fst (Data.List.foldl' step (False, []) (map fst rows))
+  where
+    step (True, _) _ = (True, [])
+    step (False, seen) path
+      | path `elem` seen = (True, [])
+      | otherwise = (False, path : seen)
+
+-- | Duplicate probe over the ordered dependency snapshot list: a
+-- duplicated snapshot hash proves a partial or stale stamp (the minter
+-- never emits one entry twice), so the stamp refuses. Same strict
+-- seen-list shape as 'hasDuplicateBindings'.
+hasDuplicateDependencies :: [String] -> Bool
+hasDuplicateDependencies digests =
+  fst (Data.List.foldl' step (False, []) digests)
+  where
+    step (True, _) _ = (True, [])
+    step (False, seen) digest
+      | digest `elem` seen = (True, [])
+      | otherwise = (False, digest : seen)
 
 -- | Exact receipt top-level keys in render order. The parser requires
 -- exactly this set: no missing, no unexpected field.
@@ -135,10 +168,17 @@ receiptKeys =
   , "schema_text", "dependencies", "docs"
   ]
 
--- | Exact receipt key set as a set, hoisted out of the per-key
--- membership checks in 'parseBootNativeReceipt'.
-receiptKeySet :: Set.Set String
-receiptKeySet = Set.fromList receiptKeys
+-- | The nine strict stamp bindings every receipt carries (see the module
+-- header): the framing @manifest@ tag and @schema_text@ payload are
+-- checked separately, while these nine must each be present, well-formed
+-- and unstale at parse, mint and reuse. Partial (missing, empty,
+-- malformed, duplicated) or stale (drifted) bindings refuse.
+bootNativeReceiptStampKeys :: [String]
+bootNativeReceiptStampKeys =
+  [ "cap", "validator", "tool", "profile"
+  , "schema_sha256", "index_sha256", "frontend_sha256"
+  , "dependencies", "docs"
+  ]
 
 -- | Deterministic JSON string escaping (double-quote, backslash and
 -- C0 controls escaped; nothing else touched; output stays UTF-8 like
@@ -228,7 +268,8 @@ checkRelPath path rel
 -- pinned validator identity, in-range cap, bound tool\/profile strings,
 -- pinned schema hash, valid index\/frontend\/dependency hashes, non-empty
 -- ordered relative document bindings with valid hashes and no duplicate
--- paths, and a schema text that parses. Any drift refuses.
+-- paths, no duplicate dependency snapshots, and a schema text that
+-- parses. Any drift refuses.
 parseBootNativeReceipt :: FilePath -> String -> Either String PersistedBootNativeReceipt
 parseBootNativeReceipt path raw = do
   top <- case parseJson raw of
@@ -238,10 +279,9 @@ parseBootNativeReceipt path raw = do
     JObj fields -> Right fields
     _ -> parseRefusal path "top level must be an object"
   let keys = map fst pairs
-      keySet = Set.fromList keys
-  case [key | key <- keys, key `Set.notMember` receiptKeySet] of
+  case [key | key <- keys, not (key `elem` receiptKeys)] of
     (bad : _) -> parseRefusal path ("unexpected field: " ++ bad)
-    [] -> case [key | key <- receiptKeys, key `Set.notMember` keySet] of
+    [] -> case [key | key <- receiptKeys, not (key `elem` keys)] of
       (missing : _) -> parseRefusal path ("missing field: " ++ missing)
       [] -> do
         tag <- requireString path pairs "manifest"
@@ -276,13 +316,15 @@ parseBootNativeReceipt path raw = do
                                   deps <- requireShaArray path pairs "dependencies"
                                   if null deps
                                     then parseRefusal path "dependency list is empty; refusing"
-                                    else do
-                                      docs <- requireDocRows path pairs
-                                      if null docs
-                                        then parseRefusal path "document list is empty; refusing"
-                                        else if hasDuplicateBindings docs
-                                          then parseRefusal path "duplicate document binding; refusing"
-                                          else Right (PersistedBootNativeReceipt cap validator tool profile schemaSha indexSha frontendSha schemaText deps docs)
+                                    else if hasDuplicateDependencies deps
+                                      then parseRefusal path "duplicate dependency snapshot; refusing"
+                                      else do
+                                        docs <- requireDocRows path pairs
+                                        if null docs
+                                          then parseRefusal path "document list is empty; refusing"
+                                          else if hasDuplicateBindings docs
+                                            then parseRefusal path "duplicate document binding; refusing"
+                                            else Right (PersistedBootNativeReceipt cap validator tool profile schemaSha indexSha frontendSha schemaText deps docs)
 
 requireField :: FilePath -> [(String, JVal)] -> String -> Either String JVal
 requireField path pairs key = case lookup key pairs of
@@ -310,7 +352,7 @@ requireCap path pairs = do
 parseDecimal :: String -> Maybe Integer
 parseDecimal [] = Nothing
 parseDecimal text
-  | all isDigit text = Just (foldl' step 0 text)
+  | all isDigit text = Just (Data.List.foldl' step 0 text)
   | otherwise = Nothing
   where
     step acc c = acc * 10 + toInteger (ord c - ord '0')
@@ -400,40 +442,65 @@ persistedContextAndBindings receipt indexDir = do
 -- auxiliary hashes name the pinned schema, the bound index and the
 -- verified frontend, and every absolute binding must relativize under
 -- the minting index directory without escaping. A refused receipt never
--- mints.
+-- mints. The nine stamp bindings are re-validated from the live
+-- validated context before anything persists, exactly as the parser
+-- enforces them: a partial stamp (out-of-range cap, foreign validator,
+-- empty or control-carrying tool, empty profile, empty, malformed or
+-- duplicated dependency snapshots, malformed or duplicated binding
+-- digests) refuses here, so a partial receipt is never written only to
+-- fail at re-read.
 mintPersistedReceipt
   :: FilePath -> BootNativeReceipt -> String -> String -> String
   -> Either String PersistedBootNativeReceipt
-mintPersistedReceipt indexDir receipt schemaText indexSha frontendSha =
-  case receipt of
-    BootNativeRefused reasons ->
-      Left ("boot native receipt mint refused: the fresh pass did not validate: " ++ show reasons)
-    BootNativeValidated context bindings
-      | null schemaText ->
-          Left "boot native receipt mint refused: schema text is empty"
-      | not (isHexSha256 indexSha) ->
-          Left "boot native receipt mint refused: index hash malformed"
-      | not (isHexSha256 frontendSha) ->
-          Left "boot native receipt mint refused: frontend hash malformed"
-      | null bindings ->
-          Left "boot native receipt mint refused: no document bindings"
-      | hasDuplicateBindings bindings ->
-          Left "boot native receipt mint refused: duplicate document bindings"
-      | otherwise -> do
-          rels <- mapM (relativize indexDir) bindings
-          Right (PersistedBootNativeReceipt
-            { persistedCap = nativeContextCap context
-            , persistedValidator = nativeContextValidator context
-            , persistedTool = nativeContextTool context
-            , persistedProfile = nativeContextProfile context
-            , persistedSchemaSha256 = schemaSha256
-            , persistedIndexSha256 = indexSha
-            , persistedFrontendSha256 = frontendSha
-            , persistedSchemaText = schemaText
-            , persistedDependencies = nativeContextDependencies context
-            , persistedDocs = rels
-            })
+mintPersistedReceipt _ (BootNativeRefused reasons) _ _ _ =
+  Left ("boot native receipt mint refused: the fresh pass did not validate: " ++ show reasons)
+mintPersistedReceipt indexDir (BootNativeValidated context bindings) schemaText indexSha frontendSha
+  | null schemaText =
+      Left "boot native receipt mint refused: schema text is empty"
+  | not (isHexSha256 indexSha) =
+      Left "boot native receipt mint refused: index hash malformed"
+  | not (isHexSha256 frontendSha) =
+      Left "boot native receipt mint refused: frontend hash malformed"
+  | cap < 0 || cap > bootNativeCapMax =
+      Left "boot native receipt mint refused: cap is outside 0..16777216"
+  | validator /= bootNativeValidatorId =
+      Left "boot native receipt mint refused: validator is not the bound native pipeline"
+  | null tool || any (`elem` ("\0\r\n" :: String)) tool =
+      Left "boot native receipt mint refused: tool binding is empty or carries control bytes"
+  | null profile =
+      Left "boot native receipt mint refused: profile binding is empty"
+  | null dependencies =
+      Left "boot native receipt mint refused: no dependency snapshots"
+  | any (not . isHexSha256) dependencies =
+      Left "boot native receipt mint refused: dependency snapshot malformed"
+  | hasDuplicateDependencies dependencies =
+      Left "boot native receipt mint refused: duplicate dependency snapshot"
+  | null bindings =
+      Left "boot native receipt mint refused: no document bindings"
+  | hasDuplicateBindings bindings =
+      Left "boot native receipt mint refused: duplicate document bindings"
+  | any (not . isHexSha256 . snd) bindings =
+      Left "boot native receipt mint refused: document binding digest malformed"
+  | otherwise = do
+      rels <- mapM (relativize indexDir) bindings
+      Right (PersistedBootNativeReceipt
+        { persistedCap = cap
+        , persistedValidator = validator
+        , persistedTool = tool
+        , persistedProfile = profile
+        , persistedSchemaSha256 = schemaSha256
+        , persistedIndexSha256 = indexSha
+        , persistedFrontendSha256 = frontendSha
+        , persistedSchemaText = schemaText
+        , persistedDependencies = dependencies
+        , persistedDocs = rels
+        })
   where
+    cap = nativeContextCap context
+    validator = nativeContextValidator context
+    tool = nativeContextTool context
+    profile = nativeContextProfile context
+    dependencies = nativeContextDependencies context
     relativize dir (absolute, sha) = do
       let rel = makeRelative dir absolute
       checked <- checkRelPath ("boot native receipt mint binding: " ++ absolute) rel

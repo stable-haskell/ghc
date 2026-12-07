@@ -72,10 +72,19 @@ validateBootDocuments schema cap paths
 
 -- | Pure core over already-read document text. The first (path, text) pair
 -- whose boot pipeline stages are not all 'Pass' determines the failure.
--- The pure text caller owns the strict-UTF8 and 16 MiB byte-cap
--- prerequisites; this establishes no full207 semantic qualification.
+-- A document path occurring twice in one batch refuses outright with a
+-- 'BootSemantic' @"duplicate"@ refusal naming the path: a doubled binding
+-- proves a malformed index view, and double-validating it would bind the
+-- same bytes twice. The receipt layer already refuses duplicate
+-- bindings; this closes the same hole at the validation core, before any
+-- pipeline stage runs. The pure text caller owns the strict-UTF8 and
+-- 16 MiB byte-cap prerequisites; this establishes no full207 semantic
+-- qualification.
 validateBootTexts :: JVal -> [(FilePath, String)] -> Either BootFailure ()
-validateBootTexts schema = go
+validateBootTexts schema pairs = case firstDuplicatePath pairs of
+  Just path ->
+    Left (BootSemantic path "duplicate" "boot document path duplicated in one validation batch; refusing")
+  Nothing -> go pairs
   where
     go [] = Right ()
     go ((path, raw) : rest) =
@@ -87,6 +96,16 @@ firstRefusal :: [(String, Verdict)] -> Maybe (String, Verdict)
 firstRefusal [] = Nothing
 firstRefusal ((_, Pass) : rest) = firstRefusal rest
 firstRefusal ((stage, verdict) : _) = Just (stage, verdict)
+
+-- | First document path occurring twice in one batch, if any. Single
+-- seen-list pass over the paths: order-preserving, total, base-only.
+firstDuplicatePath :: [(FilePath, String)] -> Maybe FilePath
+firstDuplicatePath = go []
+  where
+    go _seen [] = Nothing
+    go seen ((path, _) : rest)
+      | path `elem` seen = Just path
+      | otherwise = go (path : seen) rest
 
 verdictReason :: Verdict -> String
 verdictReason Pass = "pass"
