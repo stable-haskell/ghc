@@ -21,6 +21,11 @@ module UnifiedMultiTargetLink
   , sortLinkTargets
   , parseLinkTargetsStrict
   , validateLinkInputs
+  , checkUniformModuleTarget
+  , checkDuplicateEntryUnits
+  , requiredLinkScript
+  , allRequiredLinkScripts
+  , requireLinkScripts
   , linkTargetName
   , linkTargetExtension
   , linkTargetProfile
@@ -33,6 +38,8 @@ module UnifiedMultiTargetLink
   , resolveWasmEntry
   , prepareForLink
   , emitLinkTarget
+  , checkArtifactForTarget
+  , checkArtifactsForTargets
   , linkModules
   , linkManifest
   , digestBytes
@@ -40,7 +47,7 @@ module UnifiedMultiTargetLink
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
-import Data.List (nub, sort)
+import Data.List (intercalate, nub, sort)
 import Data.Word (Word8)
 import CilDllWriter (writeRuntimeConfig)
 import CodeAtom (ArchABI (..), linkReachable)
@@ -159,6 +166,92 @@ validateLinkInputs [] =
   Left "link: missing link inputs (need at least one MSTG module)"
 validateLinkInputs mms = Right mms
 
+-- | Refuse input modules that disagree on their MSTG target: one module
+-- produced under @jvm25@ and another under @clr10@ are objects for
+-- different ABI profiles, and merging them would emit one target's
+-- object from another target's bytes. Modules with an empty target
+-- (unspecified) agree with everything; two distinct non-empty targets
+-- fail closed. See Note [W184 Multi-Target Link Hardening].
+checkUniformModuleTarget :: [MstgModule] -> Either String ()
+checkUniformModuleTarget mms = case distinctTargets of
+  (_ : _ : _) ->
+    Left
+      ("link: cross-target object mismatch: input modules disagree on MSTG target "
+        ++ intercalate " vs " distinctTargets
+        ++ " (refusing rather than mixing objects across ABI profiles)")
+  _ -> Right ()
+  where
+    distinctTargets =
+      nub (sort [target | mm <- mms, let target = mstgTarget mm, not (null target)])
+
+-- | Refuse the same compilation unit entering the link twice: two
+-- inputs sharing one @(unit, name)@ pair are one unit linked twice,
+-- and merging the unit with itself duplicates (rather than shares)
+-- its top-level bindings downstream. Distinct units pass through
+-- unchanged. See Note [W184 Multi-Target Link Hardening].
+checkDuplicateEntryUnits :: [MstgModule] -> Either String ()
+checkDuplicateEntryUnits mms = case firstDup sortedKeys of
+  Just (unit, name) ->
+    Left
+      ("link: duplicate entry unit: " ++ unit ++ ":" ++ name
+        ++ " enters the link twice (refusing rather than merging one unit twice)")
+  Nothing -> Right ()
+  where
+    sortedKeys = sort [(mstgUnit mm, mstgName mm) | mm <- mms]
+    firstDup (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDup (b : rest)
+    firstDup _ = Nothing
+
+-- | Linker script required to link one target leg, if any. The
+-- self-describing image legs (@jar@, @dll@) assemble their container
+-- in linked-in Haskell and need no script; the native-image legs
+-- lower through an external link step pinned by a checked-in script.
+-- See Note [W184 Multi-Target Link Hardening].
+requiredLinkScript :: LinkTarget -> Maybe FilePath
+requiredLinkScript LinkJvmJar = Nothing
+requiredLinkScript LinkCilDll = Nothing
+requiredLinkScript LinkWasmGc = Just "wasmgc-link.ld"
+requiredLinkScript LinkDarwinMachO = Just "darwin-arm64-link.ld"
+
+-- | Every linker script any leg can require, in stable target order.
+-- The default link options carry exactly this set, so default links
+-- keep passing while an operator-supplied script set is checked
+-- against it. See Note [W184 Multi-Target Link Hardening].
+allRequiredLinkScripts :: [FilePath]
+allRequiredLinkScripts =
+  [script | target <- allLinkTargets, Just script <- [requiredLinkScript target]]
+
+-- | Basename of a script path using only @base@: @takeFileName@
+-- would drag in @filepath@ and falsify the module header. Local
+-- helper, total on any string.
+-- See Note [W184 Multi-Target Link Hardening].
+scriptBaseName :: FilePath -> FilePath
+scriptBaseName = reverse . takeWhile (/= '/') . reverse
+
+-- | Refuse a link whose required linker scripts are absent from the
+-- supplied script set: a native-image leg without its link script
+-- has no pinned link step and must not emit an unlinked object.
+-- Comparison is by basename, so operator-supplied absolute paths
+-- match the required script names. Legs needing no script always
+-- pass. See Note [W184 Multi-Target Link Hardening].
+requireLinkScripts :: [LinkTarget] -> [FilePath] -> Either String ()
+requireLinkScripts targets have = case missing of
+  [] -> Right ()
+  ((target, need) : _) ->
+    Left
+      ("link: missing linker script: "
+        ++ linkTargetName target ++ " requires " ++ show need
+        ++ " (refusing rather than emitting an unlinked object)")
+  where
+    haveBase = map scriptBaseName have
+    missing =
+      [ (target, need)
+      | target <- sortLinkTargets targets
+      , Just need <- [requiredLinkScript target]
+      , scriptBaseName need `notElem` haveBase
+      ]
+
 -- Note [W185 Strict Multi-Target Link]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The unified @ghc@ links one pruned MSTG module to every requested
@@ -172,29 +265,60 @@ validateLinkInputs mms = Right mms
 -- legs (the @linkLeg@ contract pins exactly four): LLVM @.bc@
 -- emits through 'InTreeMstgPipeline' (@emitBcBytes@), not this table.
 -- See Note [W185 Strict Multi-Target Link].
+--
+-- Note [W184 Multi-Target Link Hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Beyond the request layer, the link itself is fail-closed on three
+-- defect classes the merge used to tolerate silently:
+--
+-- * Cross-target objects: 'checkUniformModuleTarget' refuses input
+--   modules that disagree on their MSTG target (one leg's object
+--   must never be emitted from another leg's bytes), and
+--   'checkArtifactForTarget' re-verifies every emitted artifact
+--   against its leg's container magic ('expectedMagic'), so a
+--   swapped or misrouted object fails the link rather than
+--   shipping under the wrong extension.
+-- * Missing linker scripts: 'requiredLinkScript' pins which legs
+--   need a link script, and 'requireLinkScripts' refuses a link
+--   whose script set lacks one (compared by basename, so absolute
+--   operator paths match). The image legs need none; the
+--   native-image legs must not emit without theirs.
+-- * Duplicate entry units: 'checkDuplicateEntryUnits' refuses the
+--   same @(unit, name)@ pair entering the link twice, which merge
+--   would otherwise duplicate instead of share.
+--
+-- 'linkModules' runs all three before and after emission; the
+-- validators are also exported so drivers and tests pin each
+-- refusal directly.
+-- See Note [W184 Multi-Target Link Hardening].
 
 -- ---------------------------------------------------------------------------
 -- Options and artifacts
 -- ---------------------------------------------------------------------------
 
 -- | Link options: uniform entry binder, the per-target 'MstgOpt' switch,
--- the JVM runtime ABI, and the output stem used for artifact and
--- sidecar file names.
+-- the JVM runtime ABI, the output stem used for artifact and
+-- sidecar file names, and the linker scripts available to the
+-- native-image legs (checked by 'requireLinkScripts';
+-- see Note [W184 Multi-Target Link Hardening]).
 data LinkOptions = LinkOptions
   { loEntry :: String
   , loOptMstg :: Bool
   , loOutStem :: String
   , loRtsAbi :: RtsAbi
+  , loLinkScripts :: [FilePath]
   } deriving (Eq, Show)
 
--- | Defaults: @main@ entry, 6-pass 'MstgOpt' on, @a@ stem, and the
--- legacy bridge JVM ABI (production via @--rts-abi=production@).
+-- | Defaults: @main@ entry, 6-pass 'MstgOpt' on, @a@ stem, the
+-- legacy bridge JVM ABI (production via @--rts-abi=production@),
+-- and every required linker script present.
 defaultLinkOptions :: LinkOptions
 defaultLinkOptions = LinkOptions
   { loEntry = "main"
   , loOptMstg = True
   , loOutStem = "a"
   , loRtsAbi = defaultRtsAbi
+  , loLinkScripts = allRequiredLinkScripts
   }
 
 -- | One emitted target object plus its sidecars. The CIL leg carries the
@@ -302,6 +426,33 @@ checkMagic target want bytes
   | otherwise =
       Left (target ++ ": bad magic bytes: " ++ show (BS.unpack (BS.take 4 bytes)))
 
+-- | Expected container magic per link leg, in one table so emission
+-- and post-link verification cannot drift: @PK\x03\x04@ (ZIP),
+-- @MZ@ (PE), @\0asm@ (Wasm), and @0xFEEDFACF@ (64-bit Mach-O).
+-- See Note [W184 Multi-Target Link Hardening].
+expectedMagic :: LinkTarget -> [Word8]
+expectedMagic LinkJvmJar = [0x50, 0x4B, 0x03, 0x04]
+expectedMagic LinkCilDll = [0x4D, 0x5A]
+expectedMagic LinkWasmGc = [0x00, 0x61, 0x73, 0x6D]
+expectedMagic LinkDarwinMachO = [0xCF, 0xFA, 0xED, 0xFE]
+
+-- | Re-verify one emitted artifact against its own leg's container
+-- magic: a swapped or misrouted object (one leg's bytes filed
+-- under another leg's target) fails closed here rather than
+-- shipping under the wrong extension.
+-- See Note [W184 Multi-Target Link Hardening].
+checkArtifactForTarget :: LinkArtifact -> Either String LinkArtifact
+checkArtifactForTarget artifact =
+  case checkMagic (linkTargetName (laTarget artifact)) (expectedMagic (laTarget artifact)) (laBytes artifact) of
+    Left err -> Left ("link: cross-target object mismatch: " ++ err)
+    Right _ -> Right artifact
+
+-- | Re-verify every emitted artifact against its leg. Fails closed
+-- on the first swapped or misrouted object.
+-- See Note [W184 Multi-Target Link Hardening].
+checkArtifactsForTargets :: [LinkArtifact] -> Either String [LinkArtifact]
+checkArtifactsForTargets = mapM checkArtifactForTarget
+
 -- | Run the per-target 'MstgOpt' pipeline when 'loOptMstg' holds (the
 -- 6-pass default pipeline under the target profile, lint boundary on);
 -- otherwise emit the prepared module unchanged.
@@ -327,7 +478,7 @@ emitLinkTarget opts target mm = do
       RtsAbiBridge -> do
         prog <- mstgToJvmProgram optimized bound []
         jar <- jvmAssembleJar prog
-        bytes <- checkMagic "jvm-jar" [0x50, 0x4B, 0x03, 0x04] jar
+        bytes <- checkMagic (linkTargetName target) (expectedMagic target) jar
         Right (LinkArtifact target fileName bytes [])
       RtsAbiProduction -> do
         prog <- lowerProductionModule optimized bound
@@ -335,11 +486,11 @@ emitLinkTarget opts target mm = do
           Left why -> Left ("jvm-jar: " ++ why)
           Right () -> Right ()
         jar <- productionJar prog
-        bytes <- checkMagic "jvm-jar" [0x50, 0x4B, 0x03, 0x04] jar
+        bytes <- checkMagic (linkTargetName target) (expectedMagic target) jar
         Right (LinkArtifact target fileName bytes [])
     LinkCilDll -> do
       dll <- mstgToDll (cilModule optimized)
-      bytes <- checkMagic "cil-dll" [0x4D, 0x5A] dll
+      bytes <- checkMagic (linkTargetName target) (expectedMagic target) dll
       let rcName = loOutStem opts ++ ".runtimeconfig.json"
           rcBytes = BSC.pack (writeRuntimeConfig (loOutStem opts))
       Right (LinkArtifact target fileName bytes [(rcName, rcBytes)])
@@ -347,7 +498,7 @@ emitLinkTarget opts target mm = do
       let adapted = wasmGcModule optimized
       entry <- resolveWasmEntry bound adapted
       wmod <- compileModule (linkTargetProfile target) adapted entry
-      bytes <- checkMagic "wasm-gc" [0x00, 0x61, 0x73, 0x6D] (writeWasm wmod)
+      bytes <- checkMagic (linkTargetName target) (expectedMagic target) (writeWasm wmod)
       Right (LinkArtifact target fileName bytes [])
     LinkDarwinMachO -> do
       compiled <- compileMstgModuleWithEntry DarwinArm64 bound optimized
@@ -359,19 +510,26 @@ emitLinkTarget opts target mm = do
           (mstgName optimized)
           (cnColdBytes compiled)
           (cnGotSyms compiled)
-      bytes <- checkMagic "darwin-arm64" [0xCF, 0xFA, 0xED, 0xFE] macho
+      bytes <- checkMagic (linkTargetName target) (expectedMagic target) macho
       Right (LinkArtifact target fileName bytes [])
 
 -- | Link modules and emit every requested target: refuse missing
--- inputs, merge, normalize, unbox, prune, uniqueness, then
--- per-target optimize and emit in canonical target order
--- (See Note [W185 Strict Multi-Target Link]).
+-- inputs, mixed-target inputs, duplicate entry units, and missing
+-- linker scripts; merge, normalize, unbox, prune, uniqueness; then
+-- per-target optimize and emit in canonical target order; finally
+-- re-verify every artifact against its leg's container magic
+-- (see Notes [W185 Strict Multi-Target Link] and
+-- [W184 Multi-Target Link Hardening]).
 linkModules
   :: LinkOptions -> [LinkTarget] -> [MstgModule] -> Either String [LinkArtifact]
 linkModules opts targets mms = do
   validated <- validateLinkInputs mms
+  _ <- checkUniformModuleTarget validated
+  _ <- checkDuplicateEntryUnits validated
+  _ <- requireLinkScripts targets (loLinkScripts opts)
   prepared <- prepareForLink opts validated
-  mapM (\target -> emitLinkTarget opts target prepared) (sortLinkTargets targets)
+  emitted <- mapM (\target -> emitLinkTarget opts target prepared) (sortLinkTargets targets)
+  checkArtifactsForTargets emitted
 
 -- ---------------------------------------------------------------------------
 -- Manifest

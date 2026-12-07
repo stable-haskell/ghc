@@ -48,6 +48,11 @@ module UnifiedBackendPipeline
   ( backendTargetSpelling
   , targetSpellingBackend
   , backendEmitArtifact
+  , checkBackendTargetAgreement
+  , requiredBackendScript
+  , requireBackendScripts
+  , checkDuplicateBackends
+  , validateBackendLink
   , strictVerifyFlags
   , forbiddenVerifyFlags
   , checkVerifyArgv
@@ -96,6 +101,91 @@ backendEmitArtifact BackendWasmGC = Right "wasm"
 backendEmitArtifact BackendLLVM = Right "bc"
 backendEmitArtifact BackendNCG =
   Left "ncg: the native leg lowers through upstream GHC NCG directly and has no in-tree MSTG emission artifact (refusing rather than misrouting to jvm25/jar)"
+
+-- | Agree one backend leg with one target spelling: the spelling
+-- must resolve (through the registry, the single source of truth)
+-- to exactly the leg it is paired with. A @jvm@ leg paired with a
+-- @clr10@ spelling (or any other cross-leg pairing) fails closed,
+-- so one leg's object is never emitted under another leg's ABI.
+-- An unknown spelling fails with the registry diagnostic.
+-- See Note [W184 Backend Link Binding].
+checkBackendTargetAgreement :: UnifiedBackend -> String -> Either String ()
+checkBackendTargetAgreement leg spelling = case targetSpellingBackend spelling of
+  Left err -> Left ("link: " ++ err)
+  Right leg'
+    | leg' == leg -> Right ()
+    | otherwise ->
+        Left
+          ("link: cross-target mismatch: backend " ++ backendName leg
+            ++ " does not serve target spelling " ++ show spelling
+            ++ " (it resolves to " ++ backendName leg'
+            ++ "; refusing rather than emitting one leg's object under another leg's ABI)")
+
+-- | Linker script required to link one backend leg, if any. The four
+-- managed legs assemble their image in linked-in Haskell and need no
+-- script; the native leg links through the platform linker pinned by
+-- a checked-in script.
+-- See Note [W184 Backend Link Binding].
+requiredBackendScript :: UnifiedBackend -> Maybe FilePath
+requiredBackendScript BackendCLR = Nothing
+requiredBackendScript BackendJVM = Nothing
+requiredBackendScript BackendLLVM = Nothing
+requiredBackendScript BackendWasmGC = Nothing
+requiredBackendScript BackendNCG = Just "aarch64-apple-darwin.ld"
+
+-- | Basename of a script path using only @base@. Local helper,
+-- total on any string.
+-- See Note [W184 Backend Link Binding].
+backendScriptBaseName :: FilePath -> FilePath
+backendScriptBaseName = reverse . takeWhile (/= '/') . reverse
+
+-- | Refuse a dispatch whose required linker scripts are absent from
+-- the supplied script set: the native leg without its link script
+-- has no pinned link step and must not emit. Comparison is by
+-- basename, so absolute operator paths match. Managed legs always
+-- pass. See Note [W184 Backend Link Binding].
+requireBackendScripts :: [UnifiedBackend] -> [FilePath] -> Either String ()
+requireBackendScripts legs have = case missing of
+  [] -> Right ()
+  ((leg, need) : _) ->
+    Left
+      ("link: missing linker script: "
+        ++ backendName leg ++ " requires " ++ show need
+        ++ " (refusing rather than emitting an unlinked object)")
+  where
+    haveBase = map backendScriptBaseName have
+    missing =
+      [ (leg, need)
+      | leg <- sortUnifiedBackends legs
+      , Just need <- [requiredBackendScript leg]
+      , backendScriptBaseName need `notElem` haveBase
+      ]
+
+-- | Refuse the same backend leg entering a dispatch twice: a
+-- duplicated leg would emit (and manifest) one leg's object twice
+-- under one name. 'parseBackendTargetsStrict' already refuses
+-- duplicates at the request layer; this pins the invariant for
+-- dispatch lists assembled any other way.
+-- See Note [W184 Backend Link Binding].
+checkDuplicateBackends :: [UnifiedBackend] -> Either String ()
+checkDuplicateBackends legs = goDups (sort legs) []
+  where
+    goDups [] _ = Right ()
+    goDups (leg : more) seen
+      | leg `elem` seen =
+          Left ("dispatch: duplicate backend: " ++ backendName leg)
+      | otherwise = goDups more (seen ++ [leg])
+
+-- | Validate one backend link dispatch end to end: refuse a missing
+-- request, a leg entered twice, and a missing linker script, in
+-- that order, before any emission runs.
+-- See Note [W184 Backend Link Binding].
+validateBackendLink :: [UnifiedBackend] -> [FilePath] -> Either String ()
+validateBackendLink [] _ =
+  Left "dispatch: missing backends (need at least one backend leg)"
+validateBackendLink legs scripts = do
+  _ <- checkDuplicateBackends legs
+  requireBackendScripts legs scripts
 
 -- | Verifier flags every boot-@.jar@ acceptance must carry on the
 -- @java@ argv. HotSpot verifies every loaded class exactly like the
@@ -232,3 +322,25 @@ renderBackendDispatch legs =
 -- order and 'renderBackendDispatch' bytes are identical with or
 -- without @-f@ inputs.
 -- See Note [W190 Unified Backend Dispatch Cutover].
+--
+-- Note [W184 Backend Link Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Dispatch validation is fail-closed on three defect classes that
+-- selection alone cannot catch:
+--
+-- * Cross-target pairs: 'checkBackendTargetAgreement' refuses a
+--   backend leg paired with a target spelling that resolves to a
+--   different leg, so one leg's object is never emitted under
+--   another leg's ABI.
+-- * Missing linker scripts: 'requiredBackendScript' pins which legs
+--   need a link script (the native leg only; the managed legs
+--   assemble their image in-process), and 'requireBackendScripts'
+--   refuses a dispatch whose script set lacks one.
+-- * Duplicate entry legs: 'checkDuplicateBackends' refuses the same
+--   leg entered twice, pinning for hand-assembled dispatch lists
+--   the invariant 'parseBackendTargetsStrict' already enforces at
+--   the request layer.
+--
+-- 'validateBackendLink' runs all three (missing request first,
+-- then duplicates, then scripts) before any emission runs.
+-- See Note [W184 Backend Link Binding].
