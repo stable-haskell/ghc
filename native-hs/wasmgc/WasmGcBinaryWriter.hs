@@ -87,6 +87,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.List (sortBy)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
@@ -469,7 +470,7 @@ remapFuncTypeIdx remap idx =
 dedupeFuncTypesB11 :: [FuncType] -> ([FuncType], [Word32])
 dedupeFuncTypesB11 sigs = (reverse uniqRev, reverse remapRev)
   where
-    (_, _, uniqRev, remapRev) = foldl step (Map.empty, 0, [], []) sigs
+    (_, _, uniqRev, remapRev) = Data.List.foldl' step (Map.empty, 0, [], []) sigs
     step
       :: (Map.Map [Word8] Word32, Word32, [FuncType], [Word32])
       -> FuncType
@@ -517,7 +518,7 @@ assignImportTypesB11 flat imps = (reverse extraRev, reverse idxRev)
       CT_Struct _ -> []
       CT_Array _ -> []
     (_, _, extraRev, idxRev) =
-      foldl step (seed, flatLen, [], []) (map wiType imps)
+      Data.List.foldl' step (seed, flatLen, [], []) (map wiType imps)
     step
       :: (Map.Map [Word8] Word32, Int, [SubType], [Word32])
       -> FuncType

@@ -27,6 +27,7 @@ module WasmGcAst
   , WasmModuleSummary (..)
   , flattenTypes
   , flattenTypesB3
+  , indexList
   , indexSubTypesB3
   , lookupSubType
   , lookupSubTypeB3
@@ -284,7 +285,7 @@ flattenTypes groups = concat [subs | RecGroup subs <- groups]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'flattenTypes' rebuilds the indexed subtype list on every call
 -- and 'lookupSubType'\/'funcTypeOf' then re-walk it with a linear
--- @(!!)@ probe per index: resolving @N@ indices re-scans the table
+-- total 'indexList' probe per index: resolving @N@ indices re-scans the table
 -- @N@ times. The B3 twins thread one difference list through the
 -- groups ('flattenTypesB3', identical output in one fused pass)
 -- and index it once into a strict 'Map' ('indexSubTypesB3') so
@@ -312,11 +313,21 @@ indexSubTypesB3 flat = Map.fromList (zip [0 ..] flat)
 lookupSubTypeB3 :: Map.Map Word32 SubType -> Word32 -> Maybe SubType
 lookupSubTypeB3 table idx = Map.lookup idx table
 
+-- | Total positional probe: the element at a non-negative index, or
+-- 'Nothing' past the end. Replaces the partial '(!!)' landmine
+-- (INV-QUAL-004): every caller below stays fail-closed on
+-- out-of-range indices with identical results.
+indexList :: [a] -> Int -> Maybe a
+indexList xs i
+  | i < 0 = Nothing
+  | otherwise =
+      case drop i xs of
+        (got : _) -> Just got
+        [] -> Nothing
+
 -- | Look up a flattened type index.
 lookupSubType :: WasmModule -> Word32 -> Maybe SubType
-lookupSubType mod_ idx =
-  let flat = flattenTypes (wmTypes mod_)
-   in if fromIntegral idx < length flat then Just (flat !! fromIntegral idx) else Nothing
+lookupSubType mod_ idx = indexList (flattenTypes (wmTypes mod_)) (fromIntegral idx)
 
 -- | Resolve a function index (past imports) to its signature.
 funcTypeOf :: WasmModule -> Word32 -> Maybe FuncType
@@ -324,7 +335,7 @@ funcTypeOf mod_ fidx = do
   let nImp = length (wmImports mod_)
       i = fromIntegral fidx - nImp
   guard (i >= 0 && i < length (wmFuncs mod_))
-  let func = wmFuncs mod_ !! i
+  func <- indexList (wmFuncs mod_) i
   sub <- lookupSubType mod_ (wfTypeIdx func)
   case stComp sub of
     CT_Func sig -> Just sig
