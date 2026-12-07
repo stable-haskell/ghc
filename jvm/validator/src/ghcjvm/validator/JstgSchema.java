@@ -50,11 +50,31 @@ final class JstgSchema {
     return m();
   }
 
+  // Note [Stripped opt-fact values]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The oracle validates a binds[] entry against the schema with every
+  // reference to a non-leaf definition replaced by the empty schema
+  // (validate._strip; only name, nat, tag, hex, ns, parentRule, ccs,
+  // tickKind, conv and safety are leaves). The 2.3-draft optimization
+  // facts (tag_sig, one_shot, strictness, cpr) are nodes by that rule,
+  // so their values pass the structure walk unchecked and are validated
+  // strictly by the semantic walk instead (Semantics V-opt, mirroring
+  // validate.opt_facts: per-key version gate, enum membership, the
+  // boolean / S-L-A element checks, closure-only placement, and the
+  // closure-arity lengths). Resolving the optTagSig / optOneShot /
+  // optStrictness / optCpr references here would refuse a mistyped fact
+  // one phase early under V5.1 (top level) or V6.1 (let level) and hide
+  // the V-opt version gate behind it, disagreeing with the oracle's rule
+  // and path on the exact same bytes. The optTagSig / optOneShot /
+  // optStrictness / optCpr definitions stay bound below (as in the
+  // schema's own $defs) but unreferenced, so resolve() keeps refusing
+  // only genuinely unknown references.
   /**
    * W17-1 (Revision 4): one binds[] entry ({@code {binder, rhs}} plus the optional
    * 2.3-draft optimization facts). Shared by top-level {@code bindItem}
    * binds and {@code letExpr} binds so both levels accept the same
-   * normalized attributes.
+   * normalized attributes. See Note [Stripped opt-fact values]: the fact
+   * values are {@code any()} here and checked by Semantics V-opt.
    */
   private static Map<String, Object> optBindsItem() {
     return m(
@@ -65,10 +85,10 @@ final class JstgSchema {
             m(
                 "binder", any(),
                 "rhs", any(),
-                "tag_sig", ref("optTagSig"),
-                "one_shot", ref("optOneShot"),
-                "strictness", ref("optStrictness"),
-                "cpr", ref("optCpr")));
+                "tag_sig", any(),
+                "one_shot", any(),
+                "strictness", any(),
+                "cpr", any()));
   }
 
   private static Map<String, Object> str() {

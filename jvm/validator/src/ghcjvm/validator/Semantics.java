@@ -1205,13 +1205,8 @@ final class Semantics {
    * closure argument count on closure RHS only).
    */
   // See Note [B3 Validator Perf].
-  private void coldOptVersion(String path, String version) {
-    add(
-        "V-opt",
-        path,
-        "optimization facts (tag_sig/one_shot/strictness/cpr) are present on version "
-            + version
-            + "; the keys need 2.3-draft");
+  private void coldOptVersion(String path, String key, String version) {
+    add("V-opt", path, key + " is present on version " + version + "; the key needs 2.3-draft");
   }
 
   private void coldTagSig(String path) {
@@ -1280,7 +1275,16 @@ final class Semantics {
       coldOneShotShape(path.concat("/one_shot"));
       return;
     }
-    List<Value> flags = Value.items(bind, "one_shot");
+    // See Note [Stripped opt-fact values] in JstgSchema: the structure walk
+    // no longer proves an array here, so a non-array refuses with the type
+    // finding instead of crashing or slipping through (the oracle reports
+    // the same finding for strings and cannot even iterate numbers, so
+    // fail closed and never throw).
+    if (!(Value.field(bind, "one_shot") instanceof Value.Arr a)) {
+      coldOneShotBools(path.concat("/one_shot"));
+      return;
+    }
+    List<Value> flags = a.items();
     boolean bools = true;
     for (Value f : flags) {
       if (!(f instanceof Value.Bool)) {
@@ -1290,6 +1294,7 @@ final class Semantics {
     }
     if (!bools) {
       coldOneShotBools(path.concat("/one_shot"));
+      return;
     }
     if (flags.size() != args) {
       coldOneShotArity(path.concat("/one_shot"), flags.size(), args);
@@ -1304,7 +1309,15 @@ final class Semantics {
       coldStrictnessShape(path.concat("/strictness"));
       return;
     }
-    List<Value> toks = Value.items(bind, "strictness");
+    // See Note [Stripped opt-fact values] in JstgSchema: as for one_shot,
+    // a non-array refuses with the token finding. The spec fixes arrays
+    // of S/L/A, so a bare string is refused even though the oracle would
+    // duck-type its characters.
+    if (!(Value.field(bind, "strictness") instanceof Value.Arr a)) {
+      coldStrictnessToks(path.concat("/strictness"));
+      return;
+    }
+    List<Value> toks = a.items();
     boolean known = true;
     for (Value t : toks) {
       if (!(t instanceof Value.Str s
@@ -1315,25 +1328,36 @@ final class Semantics {
     }
     if (!known) {
       coldStrictnessToks(path.concat("/strictness"));
+      return;
     }
     if (toks.size() != args) {
       coldStrictnessArity(path.concat("/strictness"), toks.size(), args);
     }
   }
 
+  /** The fact keys in oracle order (validate.OPT_FACT_KEYS). */
+  private static final List<String> OPT_FACT_KEYS = List.of("tag_sig", "one_shot", "strictness", "cpr");
+
   private void optFacts(Value.Obj bind, String path) {
-    boolean hasOpt =
-        Value.has(bind, "tag_sig")
-            || Value.has(bind, "one_shot")
-            || Value.has(bind, "strictness")
-            || Value.has(bind, "cpr");
-    if (!hasOpt) {
+    // See Note [Stripped opt-fact values] in JstgSchema: the structure walk
+    // leaves every present fact unchecked, so each shape below refuses
+    // fail-closed under V-opt, exactly one finding per violated check.
+    ArrayList<String> present = new ArrayList<>(OPT_FACT_KEYS.size());
+    for (String key : OPT_FACT_KEYS) {
+      if (Value.has(bind, key)) {
+        present.add(key);
+      }
+    }
+    if (present.isEmpty()) {
       return;
     }
     Value version = Value.field(doc, "version");
     String v = version instanceof Value.Str s ? s.text() : "";
     if (!"2.3-draft".equals(v)) {
-      coldOptVersion(path, v);
+      for (String key : present) {
+        coldOptVersion(path.concat("/").concat(key), key, v);
+      }
+      return;
     }
     Value.Obj rhs = (Value.Obj) Value.field(bind, "rhs");
     boolean closure = "closure".equals(Value.text(rhs, "kind"));
