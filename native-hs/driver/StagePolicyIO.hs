@@ -32,6 +32,8 @@ module StagePolicyIO
   , resolveExecTarget
   , stagePolicyEnv
   , toolPathVar
+  , validPolicyEnvelope
+  , validStagePathShape
   , validateWritableRoots
   , withFreshPolicyRoot
   , withStagedFrontendPolicy
@@ -47,7 +49,8 @@ import CompilerPolicy
   )
 import Control.Exception (IOException, finally, mask, mask_, onException, throwIO, try)
 import Data.Bits ((.&.))
-import Data.List (intercalate, isPrefixOf, sort, sortOn)
+import Data.Char (isAscii, isControl)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort, sortOn)
 import InstalledResources
   ( BootDoc (..)
   , DiscoveredResources (..)
@@ -64,7 +67,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath (isAbsolute, normalise, takeDirectory, takeFileName, (</>), searchPathSeparator)
+import System.FilePath (isAbsolute, normalise, splitDirectories, takeDirectory, takeFileName, (</>), searchPathSeparator)
 import System.IO
   ( SeekMode (AbsoluteSeek)
   , hClose
@@ -102,6 +105,83 @@ import System.Posix.User (getEffectiveUserID)
 
 maxPathChars :: Int
 maxPathChars = 4096
+
+maxPolicyChars :: Int
+maxPolicyChars = 4194304
+
+-- Note [W194-10 Stage Policy MHU Hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Fail-closed MHU (minimal hardening unit) envelope for per-stage
+-- sandbox staging, folding w182-08-stage-policy-mhu:
+--
+-- * Empty/traversal sandbox paths refuse: every path admitted through
+--   'canonicalStagePaths' (writable roots, policy directories, staged
+--   environment reads) must satisfy 'validStagePathShape' — non-empty,
+--   NUL/control-free, printable ASCII, within the path bound,
+--   absolute, normalized, never the filesystem root itself (a root
+--   read grant widens over the whole tree through the subpath rule),
+--   with no trailing separator and no '..' component. Existence and
+--   symlink-alias binding stay with the per-role validators; this
+--   gate fails fast before any filesystem probe. 'resolveReadPaths'
+--   keeps its alias-tolerant spelling rule but refuses the same
+--   traversal/root shapes, so only resolved canonical targets ever
+--   enter the allowlist.
+-- * Missing allowlist roots refuse: 'withStagedPolicyWith' stages
+--   nothing when any of readablePaths, writableRoots, or allowedExecs
+--   is empty, and 'validateWritableRoots' refuses the empty set, so a
+--   miswired caller can never launch under a vacuous allowlist.
+-- * Corrupt policy envelopes refuse: the rendered bytes must satisfy
+--   'validPolicyEnvelope' (ASCII-only, bounded, newline-terminated,
+--   led by the deny-default header every 'CompilerPolicy' renderer
+--   emits) before the O_EXCL create; anything else refuses instead
+--   of materializing a policy file.
+--
+-- The deny-only fallback of the pure renderer remains the last
+-- resort for malformed-but-nonempty inputs; these guards sit in
+-- front of it so emptiness, traversal, and corruption never reach a
+-- staged callback.
+
+-- | A '..' component or the filesystem root itself never enters an
+-- allowlist spelling: the former smuggles traversal past lexical
+-- checks, the latter widens a read grant over the whole tree.
+-- See Note [W194-10 Stage Policy MHU Hardening].
+refusedAllowlistShape :: FilePath -> Bool
+refusedAllowlistShape path = path == "/" || ".." `elem` splitDirectories path
+
+-- | Lexical shape shared by every staged sandbox path: non-empty,
+-- NUL/control-free, printable ASCII (the staged policy interpolates
+-- paths into quoted SBPL, so only the pure renderer's conservative
+-- subset stages), within the path bound, absolute, normalized, never
+-- the filesystem root, with no trailing separator and no '..'
+-- component. See Note [W194-10 Stage Policy MHU Hardening].
+validStagePathShape :: FilePath -> Bool
+validStagePathShape path =
+  not (null path)
+    && not (any (== '\0') path)
+    && not (any isControl path)
+    && all isAscii path
+    && length path <= maxPathChars
+    && isAbsolute path
+    && normalise path == path
+    && not (refusedAllowlistShape path)
+    && not ("/" `isSuffixOf` path)
+
+-- | Rendered policy envelope: ASCII-only, bounded, newline-terminated,
+-- and led by the deny-default header every 'CompilerPolicy' renderer
+-- emits (the deny-only fallback satisfies this too, so malformed
+-- inputs stay confined rather than unobservable). Anything else is
+-- corruption and refuses before the O_EXCL create.
+-- See Note [W194-10 Stage Policy MHU Hardening].
+policyEnvelopeHeader :: [String]
+policyEnvelopeHeader = ["(version 1)", "(deny default)"]
+
+validPolicyEnvelope :: String -> Bool
+validPolicyEnvelope rendered =
+  not (null rendered)
+    && length rendered <= maxPolicyChars
+    && all isAscii rendered
+    && "\n" `isSuffixOf` rendered
+    && take (length policyEnvelopeHeader) (lines rendered) == policyEnvelopeHeader
 
 -- B3: order-preserving dedupe in O(n log n) over 'Data.List' sorts
 -- (base only: the pinned Makefile check closure exposes no
@@ -241,25 +321,23 @@ resolveExecTarget exec
                         Right False -> pure (Left ("bound executable is not executable: " ++ resolved))
                         Right True -> pure (Right resolved)
 
--- | Canonicalize every path once. Lexical checks first (empty, NUL,
--- overlong, relative, non-normal), then an explicit existence
+-- | Canonicalize every path once. The shape gate first
+-- ('validStagePathShape'), then an explicit existence
 -- stat ('canonicalizePath' alone does not require existence: the
 -- directory docs explicitly allow nonexistent tails), then
 -- canonicalization, refusing when the resolved path differs: a
 -- symlink component anywhere in a data path must never survive
 -- into a policy allowlist. (Bound executables go through
 -- 'resolveExecTarget' instead, which keeps the alias/target
--- binding.)
+-- binding.) See Note [W194-10 Stage Policy MHU Hardening].
 canonicalStagePaths :: [FilePath] -> IO (Either String [FilePath])
 canonicalStagePaths paths = do
   results <- mapM canonicalOne paths
   pure (sequence results)
   where
     canonicalOne path
-      | null path || any (== '\0') path = pure (Left "stage path is empty or contains NUL")
-      | length path > maxPathChars = pure (Left "stage path exceeds 4096 characters")
-      | not (isAbsolute path) || normalise path /= path =
-          pure (Left ("stage path must be canonical and absolute: " ++ path))
+      | not (validStagePathShape path) =
+          pure (Left ("stage path has a refused shape (empty, overlong, relative, root, trailing-separator, traversal, non-normal, or NUL/control/non-ASCII): " ++ path))
       | otherwise = do
           seen <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
           case seen of
@@ -277,8 +355,12 @@ canonicalStagePaths paths = do
 -- required here: output roots accumulate build products; the policy
 -- file itself is kept out of them by 'withStagedPolicy'. The
 -- canonicalized paths are what get inspected: the lexical
--- spelling never bypasses the check.
+-- spelling never bypasses the check. An empty allowlist refuses: a
+-- missing writable set must never stage as a vacuous grant.
+-- See Note [W194-10 Stage Policy MHU Hardening].
 validateWritableRoots :: [FilePath] -> IO (Either String ())
+validateWritableRoots [] =
+  pure (Left "writable roots allowlist is empty; refusing to stage with missing roots")
 validateWritableRoots roots = do
   canonical <- canonicalStagePaths roots
   case canonical of
@@ -498,7 +580,9 @@ makePolicyDirPinned dir = mask_ $ do
 -- grants, so listing both covers literal and resolved matching
 -- without widening anything (writable roots stay strict below).
 -- A missing or unresolvable read path refuses: no child reads
--- through an unbound alias.
+-- through an unbound alias. Traversal ('..') and root ('/') spellings
+-- refuse as well, while alias tolerance for the original spelling is
+-- preserved. See Note [W194-10 Stage Policy MHU Hardening].
 resolveReadPaths :: [FilePath] -> IO (Either String [FilePath])
 resolveReadPaths paths = do
   results <- mapM resolveOne paths
@@ -508,6 +592,8 @@ resolveReadPaths paths = do
       | null path || any (== '\0') path = pure (Left "stage read path is empty or contains NUL")
       | length path > maxPathChars = pure (Left "stage read path exceeds 4096 characters")
       | not (isAbsolute path) = pure (Left ("stage read path must be absolute: " ++ path))
+      | refusedAllowlistShape path =
+          pure (Left ("stage read path has a refused traversal/root shape: " ++ path))
       | otherwise = do
           seen <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
           case seen of
@@ -616,55 +702,72 @@ withStagedFrontendPolicy = withStagedPolicyWith compilerPolicyWithDarwinFrontend
 
 -- | Private shared parameterized renderer behind both staging
 -- siblings. Body semantics are exactly the old 'withStagedPolicy'
--- body; the renderer argument is the ONLY parameter.
+-- body, plus the MHU fail-closed front: empty allowlists refuse
+-- before any staging, and the rendered envelope is verified before
+-- the O_EXCL create. The renderer argument is the ONLY parameter.
+-- See Note [W194-10 Stage Policy MHU Hardening].
 withStagedPolicyWith :: (StageInputs -> String) -> FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a) -> IO (Either String a)
-withStagedPolicyWith render dir inputs callback = do
-  canonicalWrites <- canonicalStagePaths (writableRoots inputs)
-  case canonicalWrites of
-    Left why -> pure (Left why)
-    Right writes -> do
-      valid <- checkPolicyDir writes dir
-      case valid of
+withStagedPolicyWith render dir inputs callback
+  | null (readablePaths inputs) =
+      pure (Left "stage inputs grant no readable paths; refusing to stage with missing allowlist roots")
+  | null (writableRoots inputs) =
+      pure (Left "stage inputs grant no writable roots; refusing to stage with missing allowlist roots")
+  | null (allowedExecs inputs) =
+      pure (Left "stage inputs grant no executables; refusing to stage with missing allowlist roots")
+  | otherwise = do
+      canonicalWrites <- canonicalStagePaths (writableRoots inputs)
+      case canonicalWrites of
         Left why -> pure (Left why)
-        Right () -> do
-          readPaths <- resolveReadPaths (readablePaths inputs)
-          case readPaths of
+        Right writes -> do
+          valid <- checkPolicyDir writes dir
+          case valid of
             Left why -> pure (Left why)
-            Right resolvedReads -> do
-              execs <- resolveExecPaths writes (allowedExecs inputs)
-              case execs of
+            Right () -> do
+              readPaths <- resolveReadPaths (readablePaths inputs)
+              case readPaths of
                 Left why -> pure (Left why)
-                Right execBindings -> do
-                  writable <- validateWritableRoots writes
-                  case writable of
+                Right resolvedReads -> do
+                  execs <- resolveExecPaths writes (allowedExecs inputs)
+                  case execs of
                     Left why -> pure (Left why)
-                    Right () -> mask $ \restore -> do
-                      let effectiveExecs = ordNub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
-                          effective = inputs
-                            { readablePaths = ordNub (resolvedReads ++ effectiveExecs)
-                            , allowedExecs = effectiveExecs
-                            }
-                      -- The pure renderer is the sibling's parameter:
-                      -- 'withStagedPolicy' passes the Darwin runtime
-                      -- renderer, 'withStagedFrontendPolicy' the
-                      -- frontend renderer. The generic pure renderer
-                      -- stays untouched for the strict seam.
-                      staged <- stagePolicyBytes dir (render effective)
-                      case staged of
+                    Right execBindings -> do
+                      writable <- validateWritableRoots writes
+                      case writable of
                         Left why -> pure (Left why)
-                        Right pinned -> do
-                          result <- (do
-                            before <- verifyExecBindings execBindings
-                            case before of
-                              Left why -> pure (Left why)
-                              Right () -> do
-                                value <- restore (callback (effective, firstOf pinned))
-                                after <- verifyExecBindings execBindings
-                                pure $ case after of
-                                  Left why -> Left why
-                                  Right () -> Right value
-                            ) `finally` removeStagedPolicy pinned
-                          pure result
+                        Right () -> mask $ \restore -> do
+                          let effectiveExecs = ordNub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
+                              effective = inputs
+                                { readablePaths = ordNub (resolvedReads ++ effectiveExecs)
+                                , allowedExecs = effectiveExecs
+                                }
+                              rendered = render effective
+                          -- The pure renderer is the sibling's parameter:
+                          -- 'withStagedPolicy' passes the Darwin runtime
+                          -- renderer, 'withStagedFrontendPolicy' the
+                          -- frontend renderer. The generic pure renderer
+                          -- stays untouched for the strict seam.
+                          -- A corrupt envelope never reaches the O_EXCL
+                          -- create: it refuses here, before any file
+                          -- materializes.
+                          if not (validPolicyEnvelope rendered)
+                            then pure (Left "rendered stage policy envelope is corrupt; refusing to stage")
+                            else do
+                              staged <- stagePolicyBytes dir rendered
+                              case staged of
+                                Left why -> pure (Left why)
+                                Right pinned -> do
+                                  result <- (do
+                                    before <- verifyExecBindings execBindings
+                                    case before of
+                                      Left why -> pure (Left why)
+                                      Right () -> do
+                                        value <- restore (callback (effective, firstOf pinned))
+                                        after <- verifyExecBindings execBindings
+                                        pure $ case after of
+                                          Left why -> Left why
+                                          Right () -> Right value
+                                    ) `finally` removeStagedPolicy pinned
+                                  pure result
   where
     firstOf (path, _, _) = path
 
