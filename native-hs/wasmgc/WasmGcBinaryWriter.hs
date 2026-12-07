@@ -93,6 +93,7 @@ import Data.Word (Word8, Word32)
 
 import WasmGcAst
 import qualified WasmGcLeb128 as L
+import WasmGcVerifier (verifyWasmModule)
 
 -- Note [Const varint bounds in the WasmGC writer]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -276,11 +277,37 @@ i64ConstMin, i64ConstMax :: Integer
 i64ConstMin = -(2 ^ (63 :: Int))
 i64ConstMax = 2 ^ (63 :: Int) - 1
 
+-- Note [W194-07 checked emission verifies first]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkConstBounds' alone cannot see the shape defects that make an
+-- engine reject a module: a dangling type, function, global, local,
+-- or label index, an ill-formed memory bound, a duplicate export
+-- name, or a 'ref.func' without declarative element cover all encode
+-- fine as LEB128 yet are refused by 'verifyWasmModule' (and by
+-- 'wasmtime compile').  The checked entry points below therefore run
+-- 'checkConstBounds' first -- keeping the historic 'writer:' const
+-- diagnostics byte-identical -- and then the verifier, re-prefixed
+-- to the 'writer:' family so the existing refusal needles keep
+-- matching.  Anything the verifier refuses is refused here before a
+-- single section is framed; 'writeWasm' keeps the historic total
+-- behaviour (wrapping consts, emitting anything) for
+-- byte-compatibility.
+
+-- | Checked-emission gate: out-of-range integer literals first, then
+-- every structural refusal the verifier reports
+-- (See Note [W194-07 checked emission verifies first]).
+checkEmitBounds :: WasmModule -> Either String ()
+checkEmitBounds mod_ = case checkConstBounds mod_ of
+  Left err -> Left err
+  Right () -> case verifyWasmModule mod_ of
+    Left verr -> Left ("writer: " ++ verr)
+    Right _ -> Right ()
+
 -- | Checked emission: refuse out-of-range integer literals before
 -- serialising (See Note [Const varint bounds in the WasmGC writer]).
 -- Valid modules encode byte-identically to 'writeWasm'.
 writeWasmEither :: WasmModule -> Either String ByteString
-writeWasmEither mod_ = case checkConstBounds mod_ of
+writeWasmEither mod_ = case checkEmitBounds mod_ of
   Left err -> Left err
   Right () -> Right (writeWasm mod_)
 
@@ -530,7 +557,7 @@ encodeBodyAppend = encodeBodyAppendB9
 -- (See Note [B3 buffered section emission and duplicate compaction]).
 -- Valid modules encode byte-identically to 'writeWasm'.
 writeWasmCompact :: WasmModule -> Either String ByteString
-writeWasmCompact mod_ = case checkConstBounds mod_ of
+writeWasmCompact mod_ = case checkEmitBounds mod_ of
   Left err -> Left err
   Right () -> Right (writeWasm mod_)
 
@@ -757,7 +784,7 @@ encodeBodyAppendB9 (instr : rest) tail_ =
 -- (See Note [B9 fused difference-list emission in the WasmGC writer]).
 -- Valid modules encode byte-identically to 'writeWasm'.
 writeWasmCompactB9 :: WasmModule -> Either String ByteString
-writeWasmCompactB9 mod_ = case checkConstBounds mod_ of
+writeWasmCompactB9 mod_ = case checkEmitBounds mod_ of
   Left err -> Left err
   Right () -> Right (writeWasm mod_)
 
@@ -1447,7 +1474,7 @@ putCodeB3 f = L.putVecB3 (BL.unpack bodyBytes) where
 -- 'writeWasm' through the fused Builder driver
 -- (See Note [B3 WasmGC Emit Perf]).
 writeWasmBuilderB3 :: WasmModule -> Either String ByteString
-writeWasmBuilderB3 mod_ = case checkConstBounds mod_ of
+writeWasmBuilderB3 mod_ = case checkEmitBounds mod_ of
   Left err -> Left err
   Right () -> Right (B.concat (BL.toChunks (BB.toLazyByteString out)))
   where

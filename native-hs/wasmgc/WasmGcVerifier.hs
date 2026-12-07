@@ -1085,10 +1085,15 @@ sigAt cx f
   | fromIntegral f < length (cxSigs cx) = Right ((cxSigs cx) !! fromIntegral f)
   | otherwise = Left "function index out of range"
 
--- | Resolve a block type to @(parameters, results)@.
+-- | Resolve a block type to @(parameters, results)@.  A 'BT_Val'
+-- annotation carries its heap references inline, so they are
+-- scope-checked here exactly like declared types
+-- (See Note [W194-07 declaration-site heap scopes]).
 resolveBT :: Ctx -> BlockType -> Either String ([ValType], [ValType])
 resolveBT _ BT_Empty = Right ([], [])
-resolveBT _ (BT_Val v) = Right ([], [v])
+resolveBT cx (BT_Val v) = do
+  mapM_ (checkHeapValid cx) (valHeaps v)
+  Right ([], [v])
 resolveBT cx (BT_Type i) = case lookupSub cx i of
   Just s -> case stComp s of
     CT_Func (FuncType ps rs) -> Right (ps, rs)
@@ -1639,11 +1644,63 @@ arrayRef cx r = case rtHeap r of
 -- Module checking (shared by both entry points)
 -- ---------------------------------------------------------------------------
 
+-- Note [W194-07 declaration-site heap scopes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkSub' fails closed on cyclic supertype edges (every supertype
+-- must strictly precede its subtype, so no cycle survives parsing)
+-- and 'checkHeapValid' fails closed on dangling heap immediates that
+-- occur inside instruction bodies, but neither sees heap references
+-- that occur only in *declared* positions: a struct field, a function
+-- signature slot, a global type, or an import signature can name a
+-- type index that is never defined, and no body ever forces
+-- 'heapSub' to look at it.  Real engines reject such modules at
+-- validation ("unknown type"), so 'checkScopes' walks every declared
+-- composite, import signature, and global type -- plus the 'BT_Val'
+-- annotations threaded through 'resolveBT' -- refusing the first
+-- dangling heap index fail-closed with the same diagnostic as
+-- 'checkHeapValid'.  Cyclic edges keep the existing 'checkSub'
+-- refusal; this Note covers the declaration-site dangling half.
+
+-- | Every heap type mentioned by a value type.
+valHeaps :: ValType -> [HeapType]
+valHeaps (VT_Ref r) = [rtHeap r]
+valHeaps _ = []
+
+-- | Every heap type mentioned by a storage type.
+storageHeaps :: StorageType -> [HeapType]
+storageHeaps (ST_Val v) = valHeaps v
+storageHeaps _ = []
+
+-- | Every heap type mentioned by one composite definition.
+compositeHeaps :: CompositeType -> [HeapType]
+compositeHeaps (CT_Struct fs) = concatMap (storageHeaps . ftStorage) fs
+compositeHeaps (CT_Array f) = storageHeaps (ftStorage f)
+compositeHeaps (CT_Func (FuncType ps rs)) = concatMap valHeaps (ps ++ rs)
+
+-- | Refuse dangling heap indices in every declared position: each
+-- type-section composite, each import signature, and each global
+-- type (See Note [W194-07 declaration-site heap scopes]).
+checkScopes :: [SubType] -> [WasmImport] -> [WasmGlobal] -> Either String ()
+checkScopes flat imps gs = mapM_ checkHeap allHeaps
+  where
+    allHeaps =
+      concatMap (compositeHeaps . stComp) flat
+        ++ concatMap importHeaps imps
+        ++ concatMap (valHeaps . wgType) gs
+    importHeaps w =
+      let FuncType ps rs = wiType w
+       in concatMap valHeaps (ps ++ rs)
+    checkHeap (HT_Var t)
+      | fromIntegral t < length flat = Right ()
+      | otherwise = Left "heap type index out of range"
+    checkHeap _ = Right ()
+
 -- | Check a whole module and produce its summary.
 checkModule :: WasmModule -> Either String WasmModuleSummary
 checkModule mod_ = do
   let flat = flattenTypes (wmTypes mod_)
   mapM_ (\i -> checkSub flat i (flat !! i)) [0 .. length flat - 1]
+  checkScopes flat (wmImports mod_) (wmGlobals mod_)
   if length (wmMems mod_) > 1
     then Left "at most one linear memory is modeled"
     else Right ()

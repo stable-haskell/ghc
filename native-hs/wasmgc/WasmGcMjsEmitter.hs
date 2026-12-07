@@ -18,6 +18,9 @@ module WasmGcMjsEmitter
   , defaultMjsOptions
   , BuiltinMode (..)
   , emitMjs
+  , emitMjsEither
+  , isJsIdentifierName
+  , checkMjsNames
   , emitManifest
   , renderSnippetFn
   , mjsManifestPlaceholder
@@ -71,6 +74,91 @@ renderSnippetFn snippet arity =
         | otherwise -> 'a' : ds ++ rename rest'
     rename (c : rest) = c : rename rest
     params = intercalate ", " ["a" ++ show i | i <- [1 .. arity]]
+
+-- Note [W194-07 JS identifier validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitMjs' interpolates import names, host-module names, and the
+-- file stem straight into the companion: import names render as
+-- object-literal keys, module names as @const@ bindings plus member
+-- accesses, and the stem inside a single-quoted string literal.  A
+-- hostile name (@foo-bar@, a quote, a newline) sails through
+-- emission and dies later in @node --check@ -- or worse, silently
+-- changes meaning -- so the checked 'emitMjsEither' twin refuses
+-- such jobs fail-closed before framing a single line, with an @mjs:@
+-- diagnostic.  'isJsIdentifierName' is the ASCII IdentifierName
+-- shape (letters\/@$@\/@_@ start, alphanumerics\/@$@\/@_@ continue;
+-- non-ASCII is refused because the lowerer only mints ASCII out of
+-- Haskell names).  Import names need only that shape -- reserved
+-- words are legal as literal keys -- while host-module names must
+-- additionally avoid 'jsReservedWords' because they also render as
+-- @const@ bindings.  'emitMjs' keeps the historic total behaviour;
+-- every job 'emitMjsEither' accepts emits byte-identically through
+-- both entry points.
+
+-- | ASCII @IdentifierName@ shape: non-empty, starting with a letter,
+-- @$@, or @_@, continuing with those plus ASCII digits
+-- (See Note [W194-07 JS identifier validation]).
+isJsIdentifierName :: String -> Bool
+isJsIdentifierName [] = False
+isJsIdentifierName (c : cs) = isIdStart c && all isIdCont cs
+  where
+    isIdStart x =
+      x == '$' || x == '_'
+        || (x >= 'A' && x <= 'Z')
+        || (x >= 'a' && x <= 'z')
+    isIdCont x = isIdStart x || (x >= '0' && x <= '9')
+
+-- | ECMAScript reserved words: illegal as @const@ bindings, hence
+-- illegal as host-module names
+-- (See Note [W194-07 JS identifier validation]).
+jsReservedWords :: Set.Set String
+jsReservedWords = Set.fromList
+  [ "await", "break", "case", "catch", "class", "const", "continue"
+  , "debugger", "default", "delete", "do", "else", "enum", "export"
+  , "extends", "false", "finally", "for", "function", "if", "implements"
+  , "import", "in", "instanceof", "interface", "let", "new", "null"
+  , "package", "private", "protected", "public", "return", "static"
+  , "super", "switch", "this", "throw", "true", "try", "typeof", "var"
+  , "void", "while", "with", "yield"
+  ]
+
+-- | Refuse jobs whose interpolated names cannot render as written:
+-- an unsafe file stem, a host-module name that is not a bindable JS
+-- identifier, or an import name that is not a JS property key
+-- (See Note [W194-07 JS identifier validation]).
+checkMjsNames :: String -> LowerResult -> Either String ()
+checkMjsNames wasmBase lr = do
+  checkStem wasmBase
+  mapM_ checkModuleVar (modNamesB3 (lrImports lr))
+  mapM_ checkBinding (lrImports lr)
+  where
+    checkStem s
+      | null s = Left "mjs: empty wasm file stem"
+      | all isStemChar s = Right ()
+      | otherwise = Left ("mjs: wasm file stem is not a safe path stem: " ++ show s)
+    isStemChar c =
+      (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_' || c == '-' || c == '.' || c == '/' || c == '$'
+    checkModuleVar m
+      | not (isJsIdentifierName m) =
+          Left ("mjs: host module is not a JS identifier: " ++ show m)
+      | Set.member m jsReservedWords =
+          Left ("mjs: host module is a reserved word: " ++ show m)
+      | otherwise = Right ()
+    checkBinding b
+      | isJsIdentifierName (jibHsName b) = Right ()
+      | otherwise =
+          Left ("mjs: import name is not a JS identifier: " ++ show (jibHsName b))
+
+-- | Checked companion emission: refuse unrenderable names fail-closed,
+-- then emit byte-identically to 'emitMjs' on every accepted job
+-- (See Note [W194-07 JS identifier validation]).
+emitMjsEither :: String -> MjsOptions -> LowerResult -> Either String String
+emitMjsEither wasmBase opts lr = case checkMjsNames wasmBase lr of
+  Left err -> Left err
+  Right () -> Right (emitMjs wasmBase opts lr)
 
 -- | Emit the @<wasmBase>.mjs@ companion for a lowered job.  The
 -- output is a pure function of @(wasmBase, options, job)@:
