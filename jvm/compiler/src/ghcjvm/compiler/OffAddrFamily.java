@@ -123,6 +123,50 @@ public final class OffAddrFamily implements PrimopFamilySpi {
             + wantArgs + "," + wantResults + ")");
   }
 
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder (W193-02): a negative or past-limit slot
+   * value names no allocated method local, so it refuses with the lane
+   * label shared by its rows, the lane kind, and the saw value instead of
+   * emitting a corrupt classfile far from the offending primop site. The
+   * upper method-frame bound stays the verifier's domain (plain emitters
+   * carry no frame). Negative/overflowing offsets and misaligned or
+   * out-of-span element indexes stay refused at runtime inside {@code
+   * Addr} (overflow-checked index scaling plus FFM span faults); the
+   * emitter pins the exact read/write entry targets so that audit stays
+   * bound. Shares the cold-builder discipline of the arity refusals above
+   * (see Note [B3 Mem Families Perf]).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "offaddr ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate (W193-02): every physical slot must name a
+   * plausible method local. Runs after the null/arity gates, so refused
+   * shapes keep their existing diagnostics and only exact-arity calls
+   * reach the value scan; valid arities emit byte-identical code.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
@@ -136,6 +180,7 @@ public final class OffAddrFamily implements PrimopFamilySpi {
       if (cb == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
