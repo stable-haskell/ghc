@@ -28629,6 +28629,8 @@ final class Codegen {
       emitReportStackOverflow(op, k, m);
     } else if (Admission.ERROR_BELCH_LABEL.equals(label)) {
       emitErrorBelch(op, k, m);
+    } else if (Admission.DEBUG_BELCH_LABEL.equals(label)) {
+      emitDebugBelch(op, k, m);
     } else if (Admission.GET_PROG_ARGV_LABEL.equals(label)
         || Admission.GET_FULL_PROG_ARGV_LABEL.equals(label)) {
       emitProgArgv(op, k, m);
@@ -30110,6 +30112,42 @@ final class Codegen {
     load(fmt, cb);
     load(msg, cb);
     cb.invokestatic(CD_ERRORBELCHOPS, "errorBelch2", MT_ERRORBELCHOPS_BELCH2);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * HELLO-FFI debug row: the exact {@code debugBelch2(fmt, msg, void#)
+   * -> []} shape into the synchronous {@code ErrorBelchOps.debugBelch2}
+   * leg (stderr message line, no exit: the
+   * {@code GHC.Internal.Debug.Trace} trace-message hook). Same lanes as
+   * {@link #emitErrorBelch} (two ADDR reference lanes plus the void
+   * token; the running fiber supplies the scheduler program-name
+   * metadata). Admission has already refused every other shape; the
+   * guards below stay as backstops (fail-closed per INV-FFI-001..003).
+   */
+  private void emitDebugBelch(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.DEBUG_BELCH_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !op.resultReps().isEmpty()) {
+      throw refuseForeignReached(label);
+    }
+    Val fmt = argVal(op.args().get(0), m);
+    Val msg = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!fmt.ref() || !msg.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(fmt, cb);
+    load(msg, cb);
+    cb.invokestatic(CD_ERRORBELCHOPS, "debugBelch2", MT_ERRORBELCHOPS_BELCH2);
     deliver(List.of(), k, m);
   }
 

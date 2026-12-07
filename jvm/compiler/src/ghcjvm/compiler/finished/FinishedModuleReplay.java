@@ -1130,6 +1130,11 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.FdWrite", "write",
           "(JLjava/lang/Object;J)J"},
       new String[] {"ghcjvm.rts.ErrorBelchOps", "errorBelch2",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"},
+      // Additive debug-trace slice: the exact trace-message leg the
+      // debugBelch2 lowering emits (same descriptor as errorBelch2).
+      // No other ErrorBelchOps entry admits.
+      new String[] {"ghcjvm.rts.ErrorBelchOps", "debugBelch2",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"});
 
   /**

@@ -886,6 +886,74 @@ public final class FFIAdmissionCheck {
         "error-belch int result");
   }
 
+  static void refuseMutatedDebugBelch(String mutated, String needle, String label)
+      throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "DebugBelchOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("DebugBelchOk", "entry", 2, List.of("addr", "addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  /**
+   * INV-QUAL-007 triad for the {@code debugBelch2} trace leg (the
+   * {@code OrPatStrictness} / {@code putTraceMsg} blocker): the exact
+   * observed shape admits, lowers to {@code ErrorBelchOps.debugBelch2},
+   * and links (regression + positive); every mutated conv, safety,
+   * function-flag, label, and rep refuses at admission and at link
+   * (negative, fail-closed per INV-FFI-001..003).
+   */
+  static void debugBelch() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("DebugBelchOk.jstg.json"), "ffi-dbg-ok-");
+    String manifest = manifestOf(jar, "DebugBelchOk");
+    check(
+        "debug-belch ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/DebugBelchOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "debug-belch ok lowers to ErrorBelchOps.debugBelch2",
+        blob.contains("ghcjvm/rts/ErrorBelchOps")
+            && blob.contains("debugBelch2")
+            && blob.contains("(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("DebugBelchOk", "entry", 2, List.of("addr", "addr"), List.of("int"));
+    check("debug-belch ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("DebugBelchOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "debugBelch2";
+    refuseMutatedDebugBelch(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "debug-belch safe safety");
+    refuseMutatedDebugBelch(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "debug-belch capi conv");
+    refuseMutatedDebugBelch(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "debug-belch non-function");
+    refuseMutatedDebugBelch(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "debug-belch bogus label");
+    refuseMutatedDebugBelch(
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "debug-belch int result");
+  }
+
   static void refuseMutatedHeapOverflow(String mutated, String needle, String label)
       throws Exception {
     Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
@@ -2598,6 +2666,11 @@ public final class FFIAdmissionCheck {
       errorBelch();
     } catch (Exception e) {
       check("error-belch section runs", false, String.valueOf(e));
+    }
+    try {
+      debugBelch();
+    } catch (Exception e) {
+      check("debug-belch section runs", false, String.valueOf(e));
     }
     try {
       heapOverflow();

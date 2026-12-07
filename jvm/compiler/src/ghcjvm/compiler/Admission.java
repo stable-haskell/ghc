@@ -495,6 +495,18 @@ public final class Admission {
   static final String ERROR_BELCH_LABEL = "errorBelch2";
 
   /**
+   * HELLO-FFI debug row: exact label for pinned {@code debugBelch2}
+   * ({@code PrelIOUtils.c}, unsafe ccall static, the
+   * {@code GHC.Internal.Debug.Trace.putTraceMsg} leg). Same contract as
+   * {@link #ERROR_BELCH_LABEL}: lowers to the synchronous {@code
+   * ErrorBelchOps.debugBelch2} leg (stderr message line, no exit). Only
+   * the exact {@code (ADDR, ADDR, VOID) -> []} shape admits; every other
+   * conv, safety, target, label, arity, or rep stays refused (fail-closed
+   * per INV-FFI-001..003: a trace hook never widens the FFI surface).
+   */
+  static final String DEBUG_BELCH_LABEL = "debugBelch2";
+
+  /**
    * HELLO-FFI heap row: exact label for pinned {@code reportHeapOverflow}
    * ({@code rts/RtsUtils.c:204}, unsafe ccall static). Lowers to the
    * synchronous {@code HeapOverflowReportOps.reportOverflow} leg (stderr
@@ -1244,6 +1256,38 @@ public final class Admission {
   static boolean isThunkShape(Closure c) {
     return c.args().isEmpty()
         && (c.update().equals("updatable") || c.update().equals("single-entry"));
+  }
+
+  /*
+   * Note [Pure constructor knots]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A recursive {@code let} whose every right-hand side is a {@code ConRhs}
+   * is a pure Haskell knot (infinite lists, cyclic data: {@code repeat x =
+   * let xs = x : xs in xs}): constructor arguments are only literals and
+   * variables, and every argument is still vetted member-by-member below
+   * ({@code arg} rejects unbound locals, unknown program bindings, and
+   * non-scheduler static labels; {@code lit} rejects labels outright
+   * unless user FFI is enabled). The flag contributes no further
+   * information about such a group, so the group admits without it.
+   *
+   * A recursive group that MIXES constructors with closures, thunks, or
+   * function values keeps the legacy gate: those shapes can smuggle
+   * arbitrary user-FFI payloads through captured environments, so they
+   * still require {@code ghcjvm.allowUserFfi} (see the preserved refusal
+   * below). Codegen lowers an admitted pure knot with a link-holder plus
+   * a release-store publish (see {@code emitLetInline} in Codegen and
+   * {@code Thunk.publish}), so publication is JMM-safe (INV-RTS-004) and
+   * the Java stack never carries unique live Haskell state (INV-STACK):
+   * readers observe the knot only through acquire reads.
+   */
+  /** True when every binding of the group is a constructor allocation. */
+  static boolean pureConKnot(LetE let) {
+    for (Bind b : let.binds()) {
+      if (!(b.rhs() instanceof ConRhs)) {
+        return false;
+      }
+    }
+    return !let.binds().isEmpty();
   }
 
   /**
@@ -2354,7 +2398,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op)) {
                 for (Arg a : op.args()) {
@@ -2615,12 +2659,19 @@ public final class Admission {
             putLocalReps(repLog, b.binder().id().key(), b.binder().reps());
           }
           List<Local> kinds = new ArrayList<>(let.binds().size());
+          // See Note [Pure constructor knots]: one scan per group, not one
+          // per constructor binding.
+          boolean pureKnot = pureConKnot(let);
           for (Bind b : let.binds()) {
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
               kinds.add(Local.JOIN);
               putJoinArity(repLog, b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
-              if (let.rec() && !allowUserFfi) {
+              // See Note [Pure constructor knots]: an all-constructor
+              // recursive group is a pure Haskell knot whose members are
+              // each vetted below, so it admits without user FFI. Mixed
+              // recursive groups keep the legacy gate.
+              if (let.rec() && !allowUserFfi && !pureKnot) {
                 refuse("recursive let-bound constructors");
               }
               kinds.add(Local.CON_VALUE);
@@ -4222,6 +4273,35 @@ public final class Admission {
     boolean errorBelch(OpE op) {
       Op o = op.op();
       if (!ERROR_BELCH_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI debug row: the exact {@code foreign ccall unsafe static}
+     * function {@code debugBelch2(fmt, msg, void#) -> []} (the
+     * {@code GHC.Internal.Debug.Trace} trace-message leg: same C
+     * signature as {@link #errorBelch}). Both string args are {@code
+     * ADDR} (CString carriers, domain-gated at runtime by the leg); the
+     * empty result list is the observed report-only shape. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused, exactly like {@link #errorBelch}.
+     */
+    boolean debugBelch(OpE op) {
+      Op o = op.op();
+      if (!DEBUG_BELCH_LABEL.equals(o.name())
           || !"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())

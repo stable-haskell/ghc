@@ -85,6 +85,9 @@ public final class Wave8ContinuationCheck {
       deepRecursionStackGrowth();
       recLetConThunkCapture();
       recLetConPapCapture();
+      pureRepeatKnot();
+      pureMutualKnot();
+      mixedRecConStillRefused();
       wideNestedSwitchMethodSize();
       wideNestedPrimSwitchMethodSize();
       wideNestedUnliftedPolyPrimSwitchMethodSize();
@@ -1045,6 +1048,167 @@ public final class Wave8ContinuationCheck {
       check("w8i: default refusal is never a CCE", !msg.contains("ClassCastException"), msg);
     } catch (Throwable th) {
       check("w8i: default refusal is never a CCE",
+          !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
+    }
+  }
+
+  // --------------------------------- P1+: pure constructor knots (w182)
+
+  /** Two-field cons cell {@code Cons(head#, tail)} for knot tests. */
+  private static Constructor consConstructor(String module) {
+    return new Constructor(conId(module, "Cons"), null, 1, 2,
+        List.of(Rep.INT, Rep.LIFTED), null);
+  }
+
+  /** {@code case v of { Cons h t -> rhs }}, field order head then tail. */
+  private static CaseE caseCons(String module, Ident scrut, Ident binder,
+      Ident head, Ident tail, Expr rhs) {
+    return new CaseE(new App(scrut, List.of()), localBinder(binder, LIFTED),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conId(module, "Cons"), null,
+            List.of(localBinder(head, INT), localBinder(tail, LIFTED)), rhs)));
+  }
+
+  private static Map<String, Constructor> consCtors(String module) {
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(wConstructor(module).id().key(), wConstructor(module));
+    ctors.put(consConstructor(module).id().key(), consConstructor(module));
+    return ctors;
+  }
+
+  /**
+   * Regression ({@code arr010}/{@code arr017} {@code repeat} blocker):
+   * {@code entry() = let xs = Cons(5, xs) in case xs of Cons h t ->
+   * case t of Cons h2 _ -> W(h2 +# 1)}. The single-constructor recursive
+   * group is a pure Haskell knot: it must admit with NO user-FFI flag and
+   * chase the published cycle to {@code W(6)}. Before the fix this exact
+   * shape refused with {@code recursive let-bound constructors}.
+   */
+  private static void pureRepeatKnot() throws Exception {
+    String module = "W8L";
+    Ident xs = lid("xs");
+    Ident h = lid("h");
+    Ident t = lid("t");
+    Ident h2 = lid("h2");
+    Ident s = lid("s");
+    Expr tail = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(h2), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        s, conW(module, new VarArg(s)));
+    Expr inner = caseCons(module, t, lid("wild2"), h2, lid("tt"), tail);
+    Expr outer = caseCons(module, xs, lid("wild"), h, t, inner);
+    Bind bindXs = new Bind(localBinder(xs, LIFTED),
+        new ConRhs("dont-care", conId(module, "Cons"),
+            List.of(new LitArg(intLit("5")), new VarArg(xs)), List.of()));
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindXs), outer));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, true, List.of(entry), consCtors(module)));
+    } catch (IllegalStateException refused) {
+      check("w8l: pure repeat knot admits without user FFI", false, String.valueOf(refused.getMessage()));
+      return;
+    }
+    check("w8l: pure repeat knot admits without user FFI", true, "");
+    Info entryInfo;
+    try {
+      entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8l: repeat knot links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo, new Object[0], null, 1000, true);
+    } catch (ClassCastException cce) {
+      check("w8l: repeat knot never CCEs", false, String.valueOf(cce));
+      return;
+    }
+    check("w8l: repeat knot never CCEs", true, "");
+    check("w8l: repeat knot chases the cycle exactly",
+        out.status == Abi.DONE && isW(out.value, 6L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
+  /**
+   * Positive: a mutual pure knot {@code xs = Cons(5, ys); ys = Cons(6, xs)}
+   * admits with no user-FFI flag and both heads project exactly
+   * ({@code W((5 +# 6) +# 1) = W(12)}). Boundary of the new gate: every
+   * member is a constructor, so no captured environment can smuggle FFI.
+   */
+  private static void pureMutualKnot() throws Exception {
+    String module = "W8M";
+    Ident xs = lid("xs");
+    Ident ys = lid("ys");
+    Ident h = lid("h");
+    Ident h2 = lid("h2");
+    Ident s1 = lid("s1");
+    Ident s2 = lid("s2");
+    Expr done = conW(module, new VarArg(s2));
+    Expr step2 = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(s1), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        s2, done);
+    Expr step1 = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(h), new VarArg(h2)),
+            List.of(Rep.INT), null),
+        s1, step2);
+    Expr inner = caseCons(module, ys, lid("wild2"), h2, lid("tt2"), step1);
+    Expr outer = caseCons(module, xs, lid("wild"), h, lid("tt"), inner);
+    Bind bindXs = new Bind(localBinder(xs, LIFTED),
+        new ConRhs("dont-care", conId(module, "Cons"),
+            List.of(new LitArg(intLit("5")), new VarArg(ys)), List.of()));
+    Bind bindYs = new Bind(localBinder(ys, LIFTED),
+        new ConRhs("dont-care", conId(module, "Cons"),
+            List.of(new LitArg(intLit("6")), new VarArg(xs)), List.of()));
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindXs, bindYs), outer));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, true, List.of(entry), consCtors(module)));
+    } catch (IllegalStateException refused) {
+      check("w8m: mutual pure knot admits without user FFI", false, String.valueOf(refused.getMessage()));
+      return;
+    }
+    check("w8m: mutual pure knot admits without user FFI", true, "");
+    Info entryInfo;
+    try {
+      entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8m: mutual knot links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo, new Object[0], null, 1000, true);
+    } catch (ClassCastException cce) {
+      check("w8m: mutual knot never CCEs", false, String.valueOf(cce));
+      return;
+    }
+    check("w8m: mutual knot never CCEs", true, "");
+    check("w8m: mutual knot projects both heads exactly",
+        out.status == Abi.DONE && isW(out.value, 12L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
+  /**
+   * Negative: a MIXED recursive group (constructor plus thunk, the
+   * {@code recThunkModule} shape) still refuses by default with {@code
+   * recursive let-bound constructors} and never CCEs. Fail-closed per
+   * INV-FFI-001..003: captured thunk environments may smuggle arbitrary
+   * user FFI, so the flag gate stays for exactly these groups.
+   */
+  private static void mixedRecConStillRefused() throws Exception {
+    try {
+      recThunkModule("W8Ln");
+      check("w8ln: mixed rec group still refuses by default", false, "compiled without ffi flag");
+    } catch (IllegalStateException refused) {
+      String msg = String.valueOf(refused.getMessage());
+      check("w8ln: mixed rec group still refuses by default",
+          msg.contains("recursive let-bound constructors"), msg);
+      check("w8ln: mixed refusal is never a CCE", !msg.contains("ClassCastException"), msg);
+    } catch (Throwable th) {
+      check("w8ln: mixed refusal is never a CCE",
           !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
     }
   }
