@@ -40,11 +40,11 @@ import java.util.Set;
  * refuses precisely ({@code REFUSED}) while a {@code checkcast} would throw
  * an uncaught Java exception.
  *
- * <p>Pre-registration: the {@code Primops}, {@code Admission}, and {@code
- * Loader} rows plus table implemented-flags are coordinator-owned and land at
- * integration. The exact Spec row for the integrator is {@code new Spec(2, 2,
- * List.of(Rep.LIFTED, Rep.INT), List.of(Rep.INT, Rep.LIFTED), need(e,
- * "getApStackVal#"))} (see {@code ApStackValFamilyCheck}).
+ * <p>Arity contract: the live row is {@code Primops.registerApStackValFamily}
+ * ({@code new Spec(2, 2, List.of(Rep.LIFTED, Rep.INT), List.of(Rep.INT,
+ * Rep.LIFTED), ...)}), and the handler below re-checks the exact arity first:
+ * any other argument count — or a null argument in either lane — fails closed
+ * with {@link Codegen.Failure}, never a raw index or lane exception.
  */
 public final class ApStackValFamily implements PrimopFamilySpi {
   @Override
@@ -193,7 +193,7 @@ public final class ApStackValFamily implements PrimopFamilySpi {
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 256);
-    if (args.size() != 2) {
+    if (args == null || args.size() != 2 || args.get(0) == null || args.get(1) == null) {
       throw failApStackArity(name);
     }
     int closure = refArg(ctx, args, 0, m, name + " closure");

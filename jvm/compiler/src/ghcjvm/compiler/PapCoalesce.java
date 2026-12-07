@@ -53,6 +53,16 @@ public final class PapCoalesce {
    * that require exact-arity calls and must never be fused across.
    */
   public static Expr coalesceLets(LetE let, Predicate<String> isKnownFun) {
+    if (let == null) {
+      throw new IllegalArgumentException("coalesceLets requires a let");
+    }
+    if (isKnownFun == null) {
+      // The exact-arity exclusion is load-bearing for soundness (fusing
+      // across a local function, join, or loop binder would mis-lower the
+      // saturated call): a missing predicate refuses loudly instead of
+      // fusing unguarded.
+      throw new IllegalArgumentException("coalesceLets requires an exact-arity callee predicate");
+    }
     // B3: pre-sized to the fuse cap (no regrow on deep spines).
     List<LetE> spine = new ArrayList<>(MAX_SPINE_FUSE);
     Expr cur = let;
@@ -84,6 +94,12 @@ public final class PapCoalesce {
    * the shape or the single-use/side-effect conditions do not hold.
    */
   static Expr tryFuseSingle(Bind b, Expr body, Predicate<String> isKnownFun) {
+    if (b == null) {
+      throw new IllegalArgumentException("tryFuseSingle requires a binding");
+    }
+    if (isKnownFun == null) {
+      throw new IllegalArgumentException("tryFuseSingle requires an exact-arity callee predicate");
+    }
     if (!(body instanceof App outer)) {
       return null;
     }

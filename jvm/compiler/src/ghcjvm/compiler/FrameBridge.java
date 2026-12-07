@@ -91,6 +91,9 @@ public final class FrameBridge {
 
   /** Sidecar path for an input document path. */
   public static Path sidecarFor(Path doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("frame sidecar requires a document path");
+    }
     String file = String.valueOf(doc.getFileName());
     String side;
     if (file.endsWith(JSTG_SUFFIX)) {
@@ -108,6 +111,9 @@ public final class FrameBridge {
    * Codegen.Failure} when a sidecar exists but is invalid.
    */
   public static Selected select(Path docPath, byte[] docBytes) throws Codegen.Failure {
+    if (docPath == null || docBytes == null) {
+      throw new Codegen.Failure("frame selection requires a document path and bytes");
+    }
     Path side = sidecarFor(docPath);
     // Presence is explicit: only a confirmed ENOENT takes the
     // ordinary reference route. A present directory, a symlink
@@ -158,7 +164,10 @@ public final class FrameBridge {
       byte[] buf = new byte[8192];
       int total = 0;
       while (true) {
-        int n = in.read(buf, 0, (int) Math.min(buf.length, (long) (maxBytes + 1) - total));
+        // Long arithmetic before the increment: (long)(maxBytes + 1) would
+        // overflow the int addition for limits near 2^31 - 1 and turn the
+        // read length negative (fail-open IndexOutOfBoundsException).
+        int n = in.read(buf, 0, (int) Math.min(buf.length, (long) maxBytes + 1 - total));
         if (n < 0) {
           break;
         }
@@ -174,6 +183,10 @@ public final class FrameBridge {
 
   /** The same single-module validation, also used by boundary checks. */
   static Selected validateBytes(Path side, byte[] raw, byte[] docBytes) throws Codegen.Failure {
+    if (side == null || raw == null || docBytes == null) {
+      throw new Codegen.Failure(
+          "frame validation requires a sidecar path, bytes, and document bytes");
+    }
     PlanFrame111.FramePair pair;
     try {
       pair = PlanFrame111.decode(decodeStrict(side, raw));
@@ -214,6 +227,9 @@ public final class FrameBridge {
 
   /** Strict UTF-8 decode: malformed bytes refuse, never replaced. */
   static String decodeStrict(Path side, byte[] raw) throws Codegen.Failure {
+    if (side == null || raw == null) {
+      throw new Codegen.Failure("frame decode requires a sidecar path and bytes");
+    }
     try {
       return StandardCharsets.UTF_8
           .newDecoder()
@@ -229,6 +245,8 @@ public final class FrameBridge {
   /** True when the frame selects this binding identity (all four caller fields). */
   public static boolean matches(Selected sel, Jstg.Ident id) {
     return sel != null
+        && sel.caller() != null
+        && id != null
         && sel.caller().unit().equals(id.unit())
         && sel.caller().module().equals(id.module())
         && sel.caller().name().equals(id.name())
