@@ -331,6 +331,101 @@ def check_way_for_target(way, target):
     return way
 
 
+# Note [Pixel P0 w183 multimod: shared always-flags must not carry per-invocation isolation flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``multimod_compile`` compiles several modules in one driver
+# invocation under its own ``-i`` search paths, ``multiunit_compile``
+# schedules several home units under its own unit-identity flags, and
+# each test's artifacts land in that test's directory (``-outputdir`` /
+# ``-odir`` / ``-hidir`` chosen per test by the testlib).  The runner's
+# shared ``ghc_compiler_always_flags`` channel (``--always-flags`` plus
+# ``$EXTRA_HC_OPTS`` plus the repo-level opt flag) is prepended to EVERY
+# test compile, so a per-invocation token there corrupts the whole lane:
+# a global ``-i`` rewrites module resolution for every multimod test, a
+# global ``-j`` oversubscribes (and reorders) the unit schedule the
+# driver already parallelises via ``--threads``, a global unit-identity
+# token re-identifies every multiunit build, and a global output-dir
+# token funnels every parallel test's artifacts into one shared
+# directory.  The corruption surfaces as the ``multimod_compile`` /
+# ``multiunit_compile`` failure shape on the ``jvm`` / ``temurin-jar`` /
+# ``graal-jar`` lanes, where the adapter cannot recover a misdirected
+# artifact or a re-identified unit.
+# :func:`validate_always_flags_for_multimod` therefore refuses those
+# families fail-closed with the lane named; everything else rides
+# verbatim (never silently rewritten or dropped).  ``-I`` (C includes)
+# stays out of scope: it never selects Haskell modules or units.
+_MULTIMOD_OUTPUT_DIR_FLAGS = (
+    "-odir", "-hidir", "-outputdir", "-stubdir", "-dumpdir",
+    "-dynodir", "-dynohi", "-ohi", "-o",
+)
+_MULTIMOD_UNIT_FLAGS = (
+    "-unit-id", "-this-unit-id", "-unit", "-instantiated-with",
+    "--unit", "--unit-id",
+)
+
+
+def validate_always_flags_for_multimod(always_flags):
+    """Fail closed when shared always-flags corrupt multimod/multiunit isolation.
+
+    Refuses (``SystemExit`` naming the ``multimod_compile`` /
+    ``multiunit_compile`` lane) any ``-i`` search-path spelling
+    (bare ``-i``, ``-i<dir>``, ``-i <dir>``), any ``-j`` parallelism
+    spelling (bare ``-j``, ``-j<N>``), any unit-identity token
+    (:data:`_MULTIMOD_UNIT_FLAGS`, bare or ``flag=value``), and any
+    output-dir token (:data:`_MULTIMOD_OUTPUT_DIR_FLAGS`, bare,
+    ``flag=value``, or glued ``-o<file>`` outside the ``-opt*``
+    phase-option family).  Unparseable quoting fails closed too.
+    Returns the input unchanged otherwise.
+    """
+    if always_flags is None:
+        # Unset (``parse_args`` default; :func:`main` composes the real
+        # channel later): nothing to validate, preserved verbatim.
+        return always_flags
+    if not isinstance(always_flags, str):
+        raise SystemExit(
+            "bad ghc_compiler_always_flags %r: want a flag string "
+            "(multimod_compile/multiunit_compile isolation)" % (always_flags,))
+    try:
+        tokens = shlex.split(always_flags)
+    except ValueError as exc:
+        raise SystemExit(
+            "bad ghc_compiler_always_flags %r: cannot tokenize (%s); "
+            "multimod_compile/multiunit_compile need one flag per token"
+            % (always_flags, exc))
+    for token in tokens:
+        # Case-sensitive: ``-I`` (C includes) never matches ``-i``.
+        if token.startswith("-i"):
+            raise SystemExit(
+                "refusing shared search path %r in "
+                "ghc_compiler_always_flags: multimod_compile chooses its "
+                "own -i paths per test" % (token,))
+        if token == "-j" or (token.startswith("-j") and len(token) > 2
+                             and token[2:].isdigit()):
+            raise SystemExit(
+                "refusing shared parallelism %r in "
+                "ghc_compiler_always_flags: the driver already schedules "
+                "multiunit_compile via --threads" % (token,))
+        for flag in _MULTIMOD_UNIT_FLAGS:
+            if token == flag or token.startswith(flag + "="):
+                raise SystemExit(
+                    "refusing shared unit identity %r in "
+                    "ghc_compiler_always_flags: multiunit_compile assigns "
+                    "unit flags per test" % (token,))
+        for flag in _MULTIMOD_OUTPUT_DIR_FLAGS:
+            if token == flag or token.startswith(flag + "="):
+                raise SystemExit(
+                    "refusing shared output dir %r in "
+                    "ghc_compiler_always_flags: multimod_compile directs "
+                    "artifacts per test (-outputdir/-odir/-hidir)" % (token,))
+        if (token.startswith("-o") and len(token) > 2
+                and not token.startswith("-opt")):
+            raise SystemExit(
+                "refusing shared output %r in ghc_compiler_always_flags: "
+                "multimod_compile directs artifacts per test "
+                "(-outputdir/-odir/-hidir)" % (token,))
+    return always_flags
+
+
 def validate_variant_target(target):
     """Fail closed on legacy/unknown ``--target`` keys.
 
@@ -3217,7 +3312,8 @@ def build_argv(args, facts, tools):
              "-e", "config.unregisterised=%s" % facts["unregisterised"],
              "-e", "config.tables_next_to_code=%s"
              % facts["tables_next_to_code"],
-             "-e", "ghc_compiler_always_flags=%s" % repr(args.always_flags),
+             "-e", "ghc_compiler_always_flags=%s"
+             % repr(validate_always_flags_for_multimod(args.always_flags)),
              "-e", "ghc_with_dynamic_rts=%s" % facts["dynamic_rts"],
              # Note [Dual-style SMP/threaded facts]
              # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
