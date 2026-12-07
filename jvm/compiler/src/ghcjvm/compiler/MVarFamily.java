@@ -86,17 +86,47 @@ public final class MVarFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_MVAR_FIBER_I =
       MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER);
 
+  /**
+   * B3 cold arity-refusal builder shared by all MVar lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the length tests
+   * plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "mvar ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // newMVar#: State# → (# State#, MVar# #) — creates EMPTY
-    out.put("newMVar#", (cb, a, r) -> {
+    out.put("newMVar#", checked("newMVar#", 0, 1, (cb, a, r) -> {
       cb.new_(CD_MVAR);
       cb.dup();
       cb.invokespecial(CD_MVAR, "<init>", MT_MVAR_INIT);
       cb.astore(r[0]);
-    });
+    }));
 
     Primops.Emitter mvarBlockingOwned = (cb, a, r) -> {
       throw new IllegalStateException("blocking MVar primop must be emitted by Codegen");
@@ -112,40 +142,40 @@ public final class MVarFamily implements PrimopFamilySpi {
     out.put("readMVar#", mvarBlockingOwned);
 
     // tryTakeMVar#: MVar# → State# → (# State#, Int#, a #)
-    out.put("tryTakeMVar#", (cb, a, r) -> {
+    out.put("tryTakeMVar#", checked("tryTakeMVar#", 1, 2, (cb, a, r) -> {
       emitMVarTry(cb, a[0], "tryTake", r[0], r[1], /*hasValue*/ true);
-    });
+    }));
 
     // tryPutMVar#: MVar# → a → State# → (# State#, Int# #)
     // Wave 29E: direct un-staged MVar.tryPutDirect(Fiber, Object)J — the
     // value arrives from the caller's local and the 1/0 flag returns on the
     // operand stack. Zero clearResultBank and zero f.r[]/f.w[] touches on
     // the uncontended fast path; contention delegates inside the RTS call.
-    out.put("tryPutMVar#", (cb, a, r) -> {
+    out.put("tryPutMVar#", checked("tryPutMVar#", 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_MVAR);
       cb.aload(1);
       cb.aload(a[1]);
       cb.invokevirtual(CD_MVAR, "tryPutDirect", MT_TRY_PUT_DIRECT);
       cb.lstore(r[0]);
-    });
+    }));
 
     // tryReadMVar#: MVar# → State# → (# State#, Int#, a #)  (MR-9)
-    out.put("tryReadMVar#", (cb, a, r) -> {
+    out.put("tryReadMVar#", checked("tryReadMVar#", 1, 2, (cb, a, r) -> {
       emitMVarTry(cb, a[0], "tryRead", r[0], r[1], true);
-    });
+    }));
 
     // isEmptyMVar#: MVar# → State# → (# State#, Int# #) — 1# empty, 0# full.
     // B3: MVar.isEmpty is already 1-for-empty/0-for-full on the stack, so
     // the branchy select collapses to a widening store: two labels, two
     // branches, and the per-call ofDescriptor parse leave the bytecode.
-    out.put("isEmptyMVar#", (cb, a, r) -> {
+    out.put("isEmptyMVar#", checked("isEmptyMVar#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_MVAR);
       cb.invokevirtual(CD_MVAR, "isEmpty", MT_IS_EMPTY);
       cb.i2l();
       cb.lstore(r[0]);
-    });
+    }));
     return Map.copyOf(out);
   }
 

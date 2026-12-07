@@ -36,7 +36,7 @@ public final class StmFamily implements PrimopFamilySpi {
   private static Map<String, Handler> buildHandlers() {
     Map<String, Handler> out = new LinkedHashMap<>();
     out.put("atomically#", StmFamily::emitAtomically);
-    out.put("retry#", (op, k, m, ctx) -> emitRetry(m, ctx));
+    out.put("retry#", StmFamily::emitRetry);
     out.put("catchRetry#", StmFamily::emitCatchRetry);
     return Map.copyOf(out);
   }
@@ -79,6 +79,36 @@ public final class StmFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_PUSH_BINARY =
       MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object, CD_Object);
 
+  /**
+   * B3 cold arity-refusal builder shared by all STM lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the length tests
+   * plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "stm ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -90,34 +120,34 @@ public final class StmFamily implements PrimopFamilySpi {
     out.put("retry#", stmOwned);
     out.put("catchRetry#", stmOwned);
 
-    out.put("newTVar#", (cb, a, r) -> {
+    out.put("newTVar#", checked("newTVar#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.invokestatic(CD_STM, "newTVar", MT_STM_NEW_TVAR);
       cb.astore(r[0]);
-    });
+    }));
 
-    out.put("readTVar#", (cb, a, r) -> {
+    out.put("readTVar#", checked("readTVar#", 1, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.aload(a[0]);
       cb.checkcast(CD_TVAR);
       cb.invokestatic(CD_STM, "readTVar", MT_STM_READ_TVAR);
       cb.astore(r[0]);
-    });
+    }));
 
-    out.put("writeTVar#", (cb, a, r) -> {
+    out.put("writeTVar#", checked("writeTVar#", 2, 0, (cb, a, r) -> {
       cb.aload(1);
       cb.aload(a[0]);
       cb.checkcast(CD_TVAR);
       cb.aload(a[1]);
       cb.invokestatic(CD_STM, "writeTVar", MT_STM_WRITE_TVAR);
-    });
+    }));
 
-    out.put("readTVarIO#", (cb, a, r) -> {
+    out.put("readTVarIO#", checked("readTVarIO#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_TVAR);
       cb.invokestatic(CD_STM, "readTVarIO", MT_STM_READ_TVAR_IO);
       cb.astore(r[0]);
-    });
+    }));
     return Map.copyOf(out);
   }
 
@@ -327,7 +357,11 @@ public final class StmFamily implements PrimopFamilySpi {
   }
 
   /** {@code retry# s}: mark txn + raise {@link ghcjvm.rts.HsException#STM_RETRY}. */
-  private static void emitRetry(Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+  private static void emitRetry(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 1) {
+      throw new Codegen.Failure("retry# expects a State# argument");
+    }
     // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
     // {@code ExceptionFamily}): the deferred budget check keeps the exact
     // refusal while the hot path skips the eagerly rendered owner string.
