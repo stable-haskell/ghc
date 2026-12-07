@@ -1186,7 +1186,13 @@ collectHsBindListBinders :: forall p idR. CollectPass p
                          -> [LHsBindLR p idR]
                          -> [IdP p]
 -- ^ Same as 'collectHsBindsBinders', but works over a list of bindings
-collectHsBindListBinders flag = foldr (collect_bind False flag . unXRec @p) []
+collectHsBindListBinders flag =
+#if defined(__MHS__)
+  -- unXRec @p does not instantiate the HsBindLR idR parameter.
+  foldr (collect_bind False flag . (unXRec @p :: XRec p (HsBindLR p idR) -> HsBindLR p idR)) []
+#else
+  foldr (collect_bind False flag . unXRec @p) []
+#endif
 
 collect_hs_val_binders :: CollectPass (GhcPass idL)
                        => Bool
@@ -1211,7 +1217,12 @@ collect_binds :: forall p idR. CollectPass p
               -> [IdP p]
               -> [IdP p]
 -- ^ Collect 'Id's, or 'Id's + pattern synonyms, depending on boolean flag
-collect_binds ps flag binds acc = foldr (collect_bind ps flag . unXRec @p) acc binds
+collect_binds ps flag binds acc =
+#if defined(__MHS__)
+  foldr (collect_bind ps flag . (unXRec @p :: XRec p (HsBindLR p idR) -> HsBindLR p idR)) acc binds
+#else
+  foldr (collect_bind ps flag . unXRec @p) acc binds
+#endif
 
 collect_bind :: forall p idR. CollectPass p
              => Bool
@@ -1232,7 +1243,12 @@ collect_bind _ _ (XHsBindsLR b) acc = collectXXHsBindsLR @p @idR b acc
 collectMethodBinders :: forall idL idR. UnXRec idL => LHsBindsLR idL idR -> [LIdP idL]
 -- ^ Used exclusively for the bindings of an instance decl which are all
 -- 'FunBinds'
-collectMethodBinders binds = foldr (get . unXRec @idL) [] binds
+collectMethodBinders binds =
+#if defined(__MHS__)
+  foldr (get . (unXRec @idL :: XRec idL (HsBindLR idL idR) -> HsBindLR idL idR)) [] binds
+#else
+  foldr (get . unXRec @idL) [] binds
+#endif
   where
     get (FunBind { fun_id = f }) fs = f : fs
     get _                        fs = fs
@@ -1661,7 +1677,12 @@ hsPatSynSelectors (XValBindsLR (NValBinds binds _))
 
 addPatSynSelector :: forall p. UnXRec p => LHsBind p -> [FieldOcc p] -> [FieldOcc p]
 addPatSynSelector bind sels
-  | PatSynBind _ (PSB { psb_args = RecCon as }) <- unXRec @p bind
+  | PatSynBind _ (PSB { psb_args = RecCon as }) <-
+#if defined(__MHS__)
+      (unXRec @p :: XRec p (HsBindLR p p) -> HsBindLR p p) bind
+#else
+      unXRec @p bind
+#endif
   = map recordPatSynField as ++ sels
   | otherwise = sels
 
@@ -1669,7 +1690,13 @@ getPatSynBinds :: forall id. UnXRec id
                => [(RecFlag, LHsBinds id)] -> [PatSynBind id id]
 getPatSynBinds binds
   = [ psb | (_, lbinds) <- binds
-          , (unXRec @id -> (PatSynBind _ psb)) <- lbinds ]
+          , (
+#if defined(__MHS__)
+              (unXRec @id :: XRec id (HsBindLR id id) -> HsBindLR id id)
+#else
+              unXRec @id
+#endif
+              -> (PatSynBind _ psb)) <- lbinds ]
 
 -------------------
 hsLInstDeclBinders :: (IsPass p, OutputableBndrId p)
