@@ -184,6 +184,64 @@ class RemoteSshWrapperTests(unittest.TestCase):
         self.assertIn("mkdir -p /tmp/nested/sub", wrapped)
         self.assertIn("REMOTE_QUEUE_DONE", wrapped)
 
+    def test_bg_o_append_prevents_fd1_clobber_of_remote_queue_done_regression(self) -> None:
+        """Regression (job-1594): late fd-1 writes (e.g. NixOS xterm title)
+        must never seek-overwrite a REMOTE_QUEUE_DONE trailer appended via >>."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job-1594.log"
+            # Reproduce exact job-1594 sequence: write body to fd 1, append
+            # REMOTE_QUEUE_DONE via >>log, then write 5-byte OSC title to fd 1.
+            inner = (
+                f"printf 'fatal: refusing to fetch\\n'; "
+                f"printf '\\nREMOTE_QUEUE_DONE id=job-1594 rc=128\\n' >> {log}; "
+                f"printf '\\033]0;\\007'"
+            )
+            script = remote_ssh.build_remote_bg_script([inner], str(log))
+            self.assertIn(f": >{log} && nohup bash -lc", script)
+            self.assertIn(f">>{log} 2>&1 </dev/null &", script)
+            subprocess.run(["sh", "-c", script], check=True)
+            content = ""
+            for _ in range(40):
+                if log.is_file():
+                    content = log.read_text(encoding="utf-8", errors="replace")
+                    if "REMOTE_QUEUE_DONE id=job-1594 rc=128" in content and "\x1b]0;\x07" in content:
+                        break
+                time.sleep(0.05)
+            self.assertIn("REMOTE_QUEUE_DONE id=job-1594 rc=128", content)
+            self.assertNotIn("\x1b]0;\x07E_QUEUE_DONE", content)
+
+    def test_bg_truncates_stale_log_and_appends_stdout_stderr_positive(self) -> None:
+        """Positive (+): fresh --bg launch truncates stale prior log and keeps
+        both stdout and stderr plus the REMOTE_QUEUE_DONE trailer intact."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "reuse.log"
+            log.write_text("STALE_PREVIOUS_RUN_MARKER\n", encoding="utf-8")
+            inner = (
+                f"echo stdout-line; echo stderr-line >&2; "
+                f"printf '\\nREMOTE_QUEUE_DONE id=job-9999 rc=0\\n' >> {log}"
+            )
+            script = remote_ssh.build_remote_bg_script([inner], str(log))
+            subprocess.run(["sh", "-c", script], check=True)
+            content = ""
+            for _ in range(40):
+                if log.is_file():
+                    content = log.read_text(encoding="utf-8", errors="replace")
+                    if "REMOTE_QUEUE_DONE id=job-9999 rc=0" in content:
+                        break
+                time.sleep(0.05)
+            self.assertNotIn("STALE_PREVIOUS_RUN_MARKER", content)
+            self.assertIn("stdout-line", content)
+            self.assertIn("stderr-line", content)
+            self.assertIn("REMOTE_QUEUE_DONE id=job-9999 rc=0", content)
+
+    def test_bg_never_emits_non_append_nohup_redirection_negative(self) -> None:
+        """Negative (-): build_remote_bg_script must never emit a non-append
+        `>log` on the nohup command itself."""
+        script = remote_ssh.build_remote_bg_script(["echo", "x"], "/tmp/neg.log")
+        nohup_part = script.split("nohup bash -lc", 1)[1]
+        self.assertIn(">>/tmp/neg.log 2>&1 </dev/null &", nohup_part)
+        self.assertNotIn(" >/tmp/neg.log ", nohup_part)
+
 
 if __name__ == "__main__":
     unittest.main()

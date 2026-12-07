@@ -992,8 +992,8 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
         f'else _WRAP="bash -lc"; fi; '
         f'else _WRAP="bash -lc"; fi; '
         f"{timeout_exec}; "
-        f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(str(job.get('id')))} "
-        f"rc=$rc >>{shlex.quote(log)}; exit $rc"
+        f"rc=$?; printf '\\nREMOTE_QUEUE_DONE id=%s rc=%s\\n' "
+        f"{shlex.quote(str(job.get('id')))} \"$rc\" >>{shlex.quote(log)}; exit $rc"
     )
 
 

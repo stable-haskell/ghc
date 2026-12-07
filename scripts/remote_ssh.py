@@ -142,8 +142,14 @@ def build_remote_bg_script(remote_cmd: Sequence[str], remote_log: str) -> str:
     quoted_log = shlex.quote(remote_log)
     log_dir = posixpath.dirname(remote_log)
     mkdir_prefix = f"mkdir -p {shlex.quote(log_dir)} && " if log_dir else ""
+    # Note [O_APPEND for detached --bg logs]: truncate first (`: >log`) and
+    # open stdout/stderr with `>>` (`O_APPEND`) so late writes on fd 1/2
+    # (e.g., NixOS `/etc/profile` xterm title `\033]0;\a` emitted on shell
+    # exit) never seek-overwrite a `REMOTE_QUEUE_DONE` trailer appended via
+    # `>>log` (job-1594 RCA).
     return (
-        f"{mkdir_prefix}nohup bash -lc {quoted_cmd} >{quoted_log} 2>&1 </dev/null & "
+        f"{mkdir_prefix}: >{quoted_log} && "
+        f"nohup bash -lc {quoted_cmd} >>{quoted_log} 2>&1 </dev/null & "
         "echo REMOTE_PID=$!"
     )
 
