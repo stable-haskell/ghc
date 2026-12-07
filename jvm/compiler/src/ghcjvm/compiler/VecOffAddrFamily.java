@@ -85,15 +85,45 @@ public final class VecOffAddrFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W194-12 VecOffAddr Emitter Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below index the physical slot arrays directly
+   * (index/read: a[0..1]/r[0]; write: a[0..2]/no results), so a short
+   * array used to surface as the JVM's own bounds refusal with no op
+   * attribution, a null array as a raw NullPointerException, and a
+   * negative slot value was silently emitted into the classfile far from
+   * the offending primop site. The off-arity refusal is retained
+   * byte-identical (pinned by PerfCodegenSimdVecB3Check arity legs, which
+   * match the {@code vector OffAddr emitter physical slot arity}
+   * fragment, and VecOffAddrEmitCheck arity legs, which require the
+   * IllegalArgumentException type). Every row is additionally wrapped in
+   * checked(op, wantArgs, wantResults) (the ArrayFamily precedent) with
+   * the null gate ahead of the arity gate and the slot gate behind it
+   * (precedence: null, arity, slots, emit): a null carrier/slots refuses
+   * with the attributed null diagnostic (keeping the pinned fragment),
+   * and a negative or past-limit (> 0xFFFF, JVMS max_locals is u2) slot
+   * value with the op-attributed slot diagnostic. An exact-arity,
+   * in-bounds call delegates unchanged; valid arities emit byte-identical
+   * bodies. Each Shape fixes one pinned ALL_VECTOR_TYPES lane width;
+   * checkLanes refuses a non-positive or past-64 width at map build, so
+   * no unlisted width can reach emission. Runtime lane VALUE checks stay
+   * in the RTS (VecOffAddrOps span/kind edges); each emitter pins its
+   * exact entry target so the audit stays bound.
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (Shape shape : SHAPES) {
       String vector = shape.element() + "X" + shape.lanes();
+      checkLanes(vector, shape.lanes());
       for (String verb : VERBS) {
         boolean write = verb.equals("write");
-        out.put(verb + vector + "OffAddr#", emitter(verb + "OffAddr", shape.kind(), write));
-        out.put(verb + shape.element() + "OffAddrAs" + vector + "#",
-            emitter(verb + "OffAddrAs", shape.kind(), write));
+        String op = verb + vector + "OffAddr#";
+        out.put(op, checked(op, write ? 3 : 2, write ? 0 : 1,
+            emitter(verb + "OffAddr", shape.kind(), write)));
+        String opAs = verb + shape.element() + "OffAddrAs" + vector + "#";
+        out.put(opAs, checked(opAs, write ? 3 : 2, write ? 0 : 1,
+            emitter(verb + "OffAddrAs", shape.kind(), write)));
       }
     }
     return Map.copyOf(out);
@@ -104,17 +134,114 @@ public final class VecOffAddrFamily implements PrimopFamilySpi {
    * length tests plus the throw; the {@code IllegalArgumentException}
    * construction lives here so every hot entry stays well under the 325 B
    * C2 inline budget. The message is byte-identical to the pre-slice
-   * inline throw.
+   * inline throw (pinned by the retained SIMD checks, which match the
+   * fragment).
    */
   private static IllegalArgumentException refuseArity() {
     return new IllegalArgumentException("vector OffAddr emitter physical slot arity");
   }
 
-  private static Primops.Emitter emitter(String helper, String kind, boolean write) {
-    return (cb, args, results) -> {
-      if (args.length != (write ? 3 : 2) || results.length != (write ? 0 : 1)) {
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the pinned {@code vector OffAddr
+   * emitter physical slot arity} fragment so the arity-refusal pins keep
+   * matching.
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "vector OffAddr emitter physical slot arity (".concat(op).concat(
+            "): saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "vector OffAddr emitter slot index out of bounds (".concat(op).concat("): ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /** Largest pinned vector width (ALL_VECTOR_TYPES tops out at 64 lanes). */
+  private static final int MAX_LANES = 64;
+
+  /**
+   * B3 cold lane-width refusal builder: a non-positive or past-maximum
+   * lane count names no pinned vector shape, so it refuses with the shape
+   * and the saw value instead of emitting for an unlisted width.
+   */
+  private static IllegalArgumentException refuseLanes(String op, int lanes) {
+    return new IllegalArgumentException(
+        "vector OffAddr emitter lane width out of bounds (".concat(op).concat(
+            "): saw ").concat(Integer.toString(lanes)).concat(", want [1, 64]"));
+  }
+
+  /**
+   * Lane-width gate: every shape must name a pinned positive vector
+   * width. Runs at map build, so a corrupt shape table fails closed at
+   * class-load instead of reaching emission. Package-visible for the
+   * edge-case triad probe.
+   */
+  static void checkLanes(String op, int lanes) {
+    if (lanes < 1 || lanes > MAX_LANES) {
+      throw refuseLanes(op, lanes);
+    }
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "vector OffAddr emitter body must not be null (".concat(op).concat(")"));
+    }
+    return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity();
       }
+      checkSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
+  private static Primops.Emitter emitter(String helper, String kind, boolean write) {
+    return (cb, args, results) -> {
       cb.aload(args[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(args[1]);

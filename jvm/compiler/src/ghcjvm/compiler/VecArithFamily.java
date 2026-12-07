@@ -122,10 +122,12 @@ public final class VecArithFamily implements PrimopFamilySpi {
    * created per concrete name, each capturing its own fixed kind/method
    * strings, so per-emit compilation performs no table lookup and no
    * allocation: the hot path stays {@code getstatic}/{@code aload}/
-   * {@code invokestatic}/{@code astore} with no guard and no narrowing
-   * (the helper takes {@code (Kind, Object, Object)}). Short slot arrays
-   * keep the JVM's own bounds refusal (pinned by
-   * {@code PerfVecSimdB3Check#arityLegs}); valid arities are unchanged.
+   * {@code invokestatic}/{@code astore} with no narrowing (the helper
+   * takes {@code (Kind, Object, Object)}). Every row is wrapped in the
+   * fail-closed guard (see Note [W194-12 VecArith Emitter Guards]):
+   * short slot arrays keep the JVM's own bounds refusal (pinned by
+   * {@code PerfVecSimdB3Check#arityLegs}); valid arities emit
+   * byte-identical bodies.
    */
   private static final int[] ALL_KINDS = buildAllKinds();
 
@@ -135,6 +137,149 @@ public final class VecArithFamily implements PrimopFamilySpi {
       kinds[i] = i;
     }
     return kinds;
+  }
+
+  /*
+   * Note [W194-12 VecArith Emitter Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below index the physical slot arrays directly
+   * (binary: a[0..1]/r[0]; unary: a[0]/r[0]), so a short array used
+   * to surface as the JVM's own bounds refusal with no op attribution,
+   * a null array as a raw NullPointerException, a long array was
+   * silently admitted, and a negative slot value was silently emitted
+   * into the classfile far from the offending primop site. Every row is
+   * therefore wrapped in checkedLong(op, wantArgs, wantResults) (the
+   * ArrayFamily precedent): a null carrier/slots refuses with the
+   * attributed null diagnostic, a LONG array with an
+   * IllegalArgumentException naming the op and the saw/want shapes, and
+   * a negative or past-limit (> 0xFFFF, JVMS max_locals is u2) slot
+   * value with the op-attributed slot diagnostic. A SHORT array keeps
+   * the JVM's own bounds refusal, pinned by
+   * PerfVecSimdB3Check#arityLegs, PerfCompilerVecFloatB3Check (all 114
+   * concrete names refuse short shapes synchronously at build time as
+   * ArrayIndexOutOfBoundsException, and the valid-shape control build
+   * stays under 325 B), and PerfCodegenSimdVecB3Check#refuse-arith-arity:
+   * both off-arity shapes refuse at build time, never a bad class, so
+   * the family is fail-closed while the retained pins stay green. An
+   * exact-arity, in-bounds call delegates unchanged; valid arities emit
+   * byte-identical bodies. Each kind index fixes one pinned lane width
+   * (the XN suffix); checkKind refuses an out-of-range index (negative
+   * or past the table) with the op-attributed kind diagnostic instead
+   * of the raw table refusal, so no unlisted width can reach emission.
+   * Runtime lane VALUE checks stay in the RTS (VecArithOps divisor/NaN
+   * edges, pinned by arith-mismatch-refuses); each emitter pins its
+   * exact entry target so the audit stays bound.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "vecarith ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "vecarith ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "vecarith ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * B3 cold kind-refusal builder: a kind index outside the pinned table
+   * names no vector width, so it refuses with the op and the saw value
+   * instead of the raw table bounds refusal.
+   */
+  private static IllegalArgumentException refuseKind(String op, int kind) {
+    return new IllegalArgumentException(
+        "vecarith ".concat(op).concat(" emitter unknown vector kind: saw ")
+            .concat(Integer.toString(kind))
+            .concat(", want [0, ")
+            .concat(Integer.toString(KIND_SUFFIXES.length)).concat(")"));
+  }
+
+  /**
+   * Lane-width gate: every kind index must name a pinned vector width.
+   * Runs at map build, so a corrupt kind table fails closed at
+   * class-load instead of reaching emission. Package-visible for the
+   * edge-case triad probe.
+   */
+  static void checkKind(String op, int kind) {
+    if (kind < 0 || kind >= KIND_SUFFIXES.length) {
+      throw refuseKind(op, kind);
+    }
+  }
+
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged
+   * otherwise. Only LONG arrays refuse here; SHORT arrays keep the JVM's
+   * own bounds refusal pinned by the retained SIMD checks (see the Note
+   * above).
+   */
+  private static Primops.Emitter checkedLong(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "vecarith ".concat(op).concat(" emitter body must not be null"));
+    }
+    return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
+      if (a.length > wantArgs || r.length > wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      checkSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
   }
 
   private static Primops.Emitter binary(String method, String kindEnum) {
@@ -159,10 +304,12 @@ public final class VecArithFamily implements PrimopFamilySpi {
   private static void putAll(Map<String, Primops.Emitter> out, String base,
       String method, int[] kinds, boolean isBinary) {
     for (int kind : kinds) {
-      Primops.Emitter emitter = isBinary
+      checkKind(base, kind);
+      String op = base + KIND_SUFFIXES[kind] + "#";
+      Primops.Emitter body = isBinary
           ? binary(method, KIND_ENUMS[kind])
           : unary(method, KIND_ENUMS[kind]);
-      out.put(base + KIND_SUFFIXES[kind] + "#", emitter);
+      out.put(op, checkedLong(op, isBinary ? 2 : 1, 1, body));
     }
   }
 
