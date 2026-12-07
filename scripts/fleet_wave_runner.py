@@ -439,10 +439,14 @@ def recycle_pool_slot(
         ["git", "-C", str(p), "checkout", "-f", "-B", branch.strip(), "HEAD"],
         ["git", "-C", str(p), "clean", "-fdx", "-e", ".build"],
     ]
-    if [d for d in sparse_dirs if str(d or "").strip()]:
+    cone_dirs = [
+        str(d).strip()
+        for d in sparse_dirs
+        if str(d or "").strip() and not (Path(repo_root) / str(d).strip()).is_file()
+    ]
+    if cone_dirs:
         cmds.append(
-            ["git", "-C", str(p), "sparse-checkout", "set", "--cone"]
-            + [str(d) for d in sparse_dirs if str(d or "").strip()]
+            ["git", "-C", str(p), "sparse-checkout", "set", "--cone"] + cone_dirs
         )
     try:
         for cmd in cmds:
@@ -943,16 +947,20 @@ class FleetWaveRunner:
     ) -> int:
         """Launch launchable tasks until slots are full; return launch count."""
         launched = 0
+        failed_this_pass: List[tuple[int, Dict[str, Any]]] = []
         while len(self.active) < self.max_slots:
             idx = find_launchable_index(self.pending, self.active_tasks())
             if idx is None:
                 break
             task = self.pending.pop(idx)
             if not self.launch_task(task, provider, _spawn=_spawn):
-                # Requeue a task that failed to launch so it is not lost.
-                self.pending.insert(idx, task)
-                break
+                # Requeue failed launches after checking remaining slots so
+                # one broken slot/task never starves the other 11 lanes.
+                failed_this_pass.append((idx, task))
+                continue
             launched += 1
+        for orig_idx, task in reversed(failed_this_pass):
+            self.pending.insert(min(orig_idx, len(self.pending)), task)
         return launched
 
     def _collect_output(self, slot: ActiveSlot) -> str:

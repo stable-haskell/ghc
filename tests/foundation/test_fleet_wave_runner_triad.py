@@ -740,6 +740,49 @@ class S2RegressionTests(unittest.TestCase):
                     r2.reap_finished()
                     rm2.assert_not_called()
 
+    def test_cone_sparse_dirs_skips_files_and_failed_launch_does_not_starve(self):
+        # Regression: top-level files like "Makefile" in sparse_dirs made
+        # `git sparse-checkout set --cone` fail, and try_refill aborted the
+        # entire refill loop, starving idle pool slots.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "Makefile").write_text("all:\n", encoding="utf-8")
+            (repo / "scripts").mkdir()
+            slot = Path(tmp) / "slot"
+            slot.mkdir()
+            seen_cmds = []
+
+            def fake_run(cmd, **kw):
+                seen_cmds.append(list(cmd))
+                proc = mock.Mock()
+                proc.returncode = 0
+                return proc
+
+            self.assertTrue(
+                fwr.recycle_pool_slot(repo, slot, "feat/x", ["scripts", "Makefile"], _run=fake_run)
+            )
+            sparse_cmds = [c for c in seen_cmds if "sparse-checkout" in c]
+            self.assertEqual(len(sparse_cmds), 1)
+            self.assertIn("scripts", sparse_cmds[0])
+            self.assertNotIn("Makefile", sparse_cmds[0])
+
+            r = make_runner(tmp, max_slots=2)
+            r.pending = [make_task("bad", ["src/a"]), make_task("good", ["src/b"])]
+            with mock.patch.object(
+                r,
+                "launch_task",
+                side_effect=lambda task, provider, _spawn=None: (
+                    False if task["id"] == "bad" else bool(r.active.setdefault(
+                        task["id"], fwr.ActiveSlot(task, provider, Path(tmp), None)
+                    ))
+                ),
+            ):
+                launched = r.try_refill("muse")
+            self.assertEqual(launched, 1)
+            self.assertIn("good", r.active)
+            self.assertEqual([t["id"] for t in r.pending], ["bad"])
+
 
 if __name__ == "__main__":
     unittest.main()
