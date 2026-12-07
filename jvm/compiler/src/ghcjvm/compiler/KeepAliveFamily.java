@@ -4,8 +4,10 @@ package ghcjvm.compiler;
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_int;
 
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
@@ -63,6 +65,29 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     return CONTROL_EFFECTS;
   }
 
+  /** B3 cold arm: State# refusal construction lives off the hot path. */
+  private static Codegen.Failure failKeepAliveState() {
+    return new Codegen.Failure("keepAlive# expects a zero-width State# argument");
+  }
+
+  /**
+   * Zero-width {@code State#} pin at logical position 1 (the
+   * ContinuationFamily/PromptTagFamily precedent): the position is erased,
+   * so only the absence of a runtime local proves it. A live word or
+   * reference value threaded into the position previously sailed past
+   * every Codegen gate (the kept/action lane checks never resolve it), so
+   * the reachability barrier emitted as if well-formed; now it refuses
+   * fail-closed. Runs after the lane gates so a word-lane kept still
+   * reports its lane witness first.
+   */
+  private static void requireState(OpE op, Codegen.Method m) throws Codegen.Failure {
+    Arg s = op.args().get(1);
+    if (!(s instanceof VarArg va) || m.locals.containsKey(va.id().key())
+        || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
+      throw failKeepAliveState();
+    }
+  }
+
   private static void emitKeepAlive(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     if (op.args().size() != 3 || !op.resultReps().equals(List.of(Rep.LIFTED))) {
@@ -75,6 +100,7 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     if (!kept.ref() || kept.local() == null || !action.ref() || action.local() == null) {
       throw new Codegen.Failure("keepAlive# expects reference-lane kept and action locals");
     }
+    requireState(op, m);
     // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
     // {@code ExceptionFamily}): the deferred budget check keeps the exact
     // refusal while the hot path skips the eagerly rendered owner string.

@@ -72,6 +72,19 @@ public final class TouchFamily implements PrimopFamilySpi {
             + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
   }
 
+  /**
+   * B3 cold slot-refusal builder. A right-sized array can still carry a
+   * corrupt (negative) local index, which the classfile {@code aload}
+   * would refuse without op attribution; the attributed refusal lives
+   * here so the hot entry keeps its inline budget. Valid slots emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseSlot(String op, int slot) {
+    return new IllegalArgumentException(
+        "touch " + op + " emitter physical slot: saw index "
+            + slot + ", want a non-negative arg slot");
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
@@ -90,8 +103,15 @@ public final class TouchFamily implements PrimopFamilySpi {
     // touch#: a -> State# -> State# — the State# positions are zero-width,
     // so the slot arrays carry only the object reference. The fence-helper
     // call is the keep-alive sequence point; it returns void, so there is
-    // no value to deliver.
+    // no value to deliver. The index pin below fails a corrupt (negative)
+    // local closed with op attribution instead of the classfile API's own
+    // un-attributed refusal; unboxed/State# lane mismatches stay owned by
+    // Admission plus the generic primop lane check (representative LIFTED
+    // is a reference lane, VOID positions are skipped).
     out.put("touch#", checked("touch#", 1, 0, (cb, a, r) -> {
+      if (a[0] < 0) {
+        throw refuseSlot("touch#", a[0]);
+      }
       cb.aload(a[0]);
       cb.invokestatic(CD_THUNK, "touch", MT_TOUCH);
     }));

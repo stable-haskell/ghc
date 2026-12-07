@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -140,6 +141,30 @@ public final class WeakFamily implements PrimopFamilySpi {
     return new Codegen.Failure(what + " expects a reference local");
   }
 
+  /** B3 cold arm: State# refusal construction lives off the hot path. */
+  private static Codegen.Failure failWeakState(String name) {
+    return new Codegen.Failure(name + " expects a zero-width State# argument");
+  }
+
+  /**
+   * Zero-width {@code State#} pin at logical position {@code i} (the
+   * ContinuationFamily/PromptTagFamily precedent): the position is erased,
+   * so only the absence of a runtime local proves it. A live word or
+   * reference value threaded into the position previously sailed past
+   * every Codegen gate (the lane checks above never resolve it) and
+   * emitted as if well-formed; now it refuses fail-closed. Runs after
+   * the lane gates so exact-arity all-word probes still report their
+   * lane witness first (CompilerFamiliesAuditCheck pass-through legs).
+   */
+  private static void requireState(OpE op, int i, Codegen.Method m, String name)
+      throws Codegen.Failure {
+    Arg s = op.args().get(i);
+    if (!(s instanceof VarArg va) || m.locals.containsKey(va.id().key())
+        || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
+      throw failWeakState(name);
+    }
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
@@ -233,6 +258,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
     int fin = refArg(ctx, args, 2, m, name + " finalizer");
+    requireState(op, 3, m, name);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -268,6 +294,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     ctx.requireMethodCode(name, 256);
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
+    requireState(op, 2, m, name);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -308,6 +335,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     }
     int env = refArg(ctx, args, 3, m, name + " env pointer");
     int weak = refArg(ctx, args, 4, m, name + " weak");
+    requireState(op, 5, m, name);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -367,6 +395,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     // refusal while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 192);
     int weak = refArg(ctx, args, 0, m, name + " weak");
+    requireState(op, 1, m, name);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
