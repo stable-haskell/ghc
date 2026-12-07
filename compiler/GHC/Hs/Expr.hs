@@ -1035,9 +1035,11 @@ ppr_expr (HsTypedSplice ext e)   =
 ppr_expr (HsUntypedSplice ext s) =
     case ghcPass @p of
       GhcPs -> pprUntypedSplice True Nothing s
-      GhcRn | HsUntypedSpliceNested n <- ext -> pprUntypedSplice True (Just n) s
-      GhcRn | HsUntypedSpliceTop _ e  <- ext -> ppr e
-      GhcTc -> dataConCantHappen ext
+      -- XUntypedSplice (GhcPass p) does not reduce under MicroHs.
+      GhcRn -> case unsafeCoerce ext :: HsUntypedSpliceResult (HsExpr GhcRn) of
+        HsUntypedSpliceNested n -> pprUntypedSplice True (Just n) s
+        HsUntypedSpliceTop _ e  -> ppr e
+      GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
 
 ppr_expr (HsTypedBracket b e)
   = case ghcPass @p of
