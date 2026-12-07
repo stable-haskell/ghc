@@ -340,9 +340,12 @@ renderBackendManifest rows =
 -- | Strictly validate one @-jN@ parallelism token. @"-j"@ selects the
 -- default worker count; @"-j\<N\>"@ and @"--jobs=\<N\>"@ select
 -- exactly @N@ workers with @N >= 1@. Anything else (empty counts,
--- non-digits, zero, or an unrelated flag spelling) fails closed. The
--- count only sizes the worker pool: accepted values never change
--- output bytes (see 'sortBackendLegs' and 'renderBackendManifest').
+-- non-digits, zero, an unrelated flag spelling, or a count past
+-- @maxBound :: Int@) fails closed. Digits fold in unbounded
+-- 'Integer' so a huge count is refused rather than wrapping around a
+-- fixed-width accumulator into a small accepted value. The count only
+-- sizes the worker pool: accepted values never change output bytes
+-- (see 'sortBackendLegs' and 'renderBackendManifest').
 -- See Note [W183 Deterministic Multi-Backend Dispatch].
 parseJobsFlag :: String -> Either String (Maybe Int)
 parseJobsFlag flag
@@ -359,12 +362,14 @@ parseJobsFlag flag
       | all isDecDigit digits = jobsResult (toJobsNumber digits)
       | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
     jobsResult n
-      | n >= 1 = Right (Just n)
+      | n >= 1 && n <= toInteger (maxBound :: Int) = Right (Just (fromInteger n))
       | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
     isDecDigit c = c >= '0' && c <= '9'
+    toJobsNumber :: String -> Integer
     toJobsNumber digits = goJobs 0 digits
+    goJobs :: Integer -> String -> Integer
     goJobs acc [] = acc
-    goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest
+    goJobs acc (c : rest) = goJobs (acc * 10 + toInteger (fromEnum c - fromEnum '0')) rest
 
 -- | Refuse an incompatible leg\/triple pairing: each managed leg
 -- pairs only with its own triple, NCG pairs only with the native
@@ -398,7 +403,9 @@ validateTargetProfile leg triple =
 -- before emitting and manifests sort rows by leg name, so @-j1@ and
 -- @-j8@ render byte-identical bytes. 'parseBackendLeg',
 -- 'resolveBackendTarget', 'parseJobsFlag', and 'validateTargetProfile'
--- are total and fail closed on unknown inputs, never silent defaults.
+-- are total and fail closed on unknown inputs, never silent defaults;
+-- 'parseJobsFlag' additionally refuses counts past @maxBound :: Int@
+-- rather than accepting a wrapped value.
 -- See Note [W183 Deterministic Multi-Backend Dispatch].
 
 -- | A compiler-epoch fingerprint for the single binary (INV-COMP-008):

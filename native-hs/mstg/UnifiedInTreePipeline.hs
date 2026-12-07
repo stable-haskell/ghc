@@ -107,7 +107,7 @@ import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
-import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg)
+import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg, parseJobsFlag)
 import StgToMstg (StgInput (..), exportMstgModule)
 import UnifiedMstgPhasePipe
   ( InputLang (..)
@@ -600,34 +600,15 @@ renderInTreeManifest :: [(FilePath, String)] -> String
 renderInTreeManifest rows =
   unlines [name ++ "  " ++ digest | (name, digest) <- sort rows]
 
--- | Strictly validate one @-jN@ parallelism token: @"-j"@ selects the
--- default worker count, @"-j\<N\>"@ and @"--jobs=\<N\>"@ select
--- exactly @N@ workers with @N >= 1@. Anything else fails closed. The
--- spelling matches 'parseJobsFlag' in "UnifiedTargetSettings" so
--- both stages accept the same tokens; the count only sizes the
--- worker pool and never changes output bytes.
+-- | Strictly validate one @-jN@ parallelism token: this is
+-- 'parseJobsFlag' in "UnifiedTargetSettings" under the link-stage
+-- name, so both stages share one implementation (including the
+-- @maxBound :: Int@ overflow refusal) and accept identical
+-- @(want -j[-N]|--jobs=N)@ tokens by construction; the count only
+-- sizes the worker pool and never changes output bytes.
 -- See Note [W183 Deterministic In-Tree Link].
 validateInTreeJobs :: String -> Either String (Maybe Int)
-validateInTreeJobs flag
-  | flag == "-j" = Right Nothing
-  | isJobsPrefix "-j" flag = parseCount (drop 2 flag)
-  | isJobsPrefix "--jobs=" flag = parseCount (drop (length "--jobs=") flag)
-  | otherwise = Left ("unknown jobs flag: " ++ flag ++ " (want -j[-N]|--jobs=N)")
-  where
-    isJobsPrefix [] _ = True
-    isJobsPrefix _ [] = False
-    isJobsPrefix (p : ps) (x : xs) = p == x && isJobsPrefix ps xs
-    parseCount [] = Left ("missing job count in: " ++ flag ++ " (want -j[-N]|--jobs=N)")
-    parseCount digits
-      | all isJobsDigit digits = jobsResult (toJobsNumber digits)
-      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
-    jobsResult n
-      | n >= 1 = Right (Just n)
-      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
-    isJobsDigit c = c >= '0' && c <= '9'
-    toJobsNumber digits = goJobs 0 digits
-    goJobs acc [] = acc
-    goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest
+validateInTreeJobs = parseJobsFlag
 
 -- | The canonical single-binary pipeline stages in execution order:
 -- capture (@.hs@ through the in-tree STG hook), lint, optimize, merge,
@@ -736,8 +717,9 @@ refuseLegacyShims langOverride paths = do
 --   order-dependent to canonical).
 -- * 'parseLinkTargetsStrict' validates the target request fail-closed
 --   (unknown names, empty requests, and duplicates are 'Left'), and
---   'validateInTreeJobs' validates @-jN@ tokens with the same spelling
---   as 'parseJobsFlag' in "UnifiedTargetSettings".
+--   'validateInTreeJobs' delegates to 'parseJobsFlag' in
+--   "UnifiedTargetSettings", so both stages share one @-jN@
+--   implementation (including the overflow refusal) by construction.
 -- * 'renderInTreeManifest' sorts @(file, digest)@ rows by file name so
 --   output hashing is order-independent; it carries no crypto itself
 --   (hash the rendering with 'MstgCasHasher' for a digest).

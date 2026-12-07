@@ -34,9 +34,12 @@ Negative (-): unknown, empty, uppercased, and suffixed backend names
 fail closed; unknown target spellings fail closed; the ``LLVM`` leg
 has no ``<triple>-ghc`` bindist; incompatible leg/triple pairs fail
 closed; malformed job counts (``-j0``, ``-jabc``, ``--jobs=0``,
-bare ``--jobs``) fail closed; empty and duplicated link-target
-requests fail closed; benign tokens (``-j`` default, ``ncg``) still
-pass so the refusal rules cannot over-refuse.
+bare ``--jobs``) fail closed, including counts that overflow the
+worker-count bound (``-j99999999999999999999``,
+``--jobs=18446744073709551617``) which previously wrapped around the
+fixed-width accumulator and were wrongly accepted; empty and
+duplicated link-target requests fail closed; benign tokens (``-j``
+default, ``ncg``) still pass so the refusal rules cannot over-refuse.
 
 The gate compiles with bare ``ghc --make`` plus the strict flag set on
 ``PATH`` (no ``nix develop``) and takes no arguments (default-on);
@@ -239,6 +242,10 @@ main = do
         all
           (refuses . parseJobsFlag)
           ["-j0", "-j00", "-jabc", "-j4x", "--jobs=0", "--jobs=", "--jobs=abc", "--jobs", "-J4", ""]
+    , check "refuse-huge-jobs-counts" $
+        all
+          (refuses . parseJobsFlag)
+          ["-j99999999999999999999", "--jobs=18446744073709551617", "--jobs=99999999999999999999999999"]
     , check "benign-jobs-default" $
         parseJobsFlag "-j" == Right Nothing
           && parseBackendLeg "ncg" == Right LegNCG
@@ -374,6 +381,43 @@ class SettingsDispatchShape(unittest.TestCase):
         self.assertIn("LegNCG ->\n    Left", text)
 
 
+class JobsCountBounds(unittest.TestCase):
+    """Regression triad for the -jN worker-count overflow refusal.
+
+    Regression: the pre-fix accumulator folded decimal digits into a
+    fixed-width ``Int``, so ``--jobs=18446744073709551617`` wrapped to
+    ``1`` and was accepted as ``Just 1`` (likewise
+    ``-j99999999999999999999``). The fixed parser folds into
+    ``Integer`` and refuses anything outside ``1 .. maxBound :: Int``.
+    Positive: small valid counts keep their exact meaning and both
+    pipeline stages share one implementation, so valid tokens cannot
+    be over-refused. Negative: the unbounded fold is gone and huge
+    counts fail closed.
+    """
+
+    def test_regression_bounded_accumulation(self) -> None:
+        text = SETTINGS.read_text(encoding="utf-8")
+        self.assertIn("toInteger (maxBound :: Int)", text,
+                      "jobs parser must bound counts by maxBound")
+        self.assertIn("String -> Integer", text,
+                      "jobs digits must fold in unbounded Integer")
+
+    def test_positive_valid_counts_keep_exact_meaning(self) -> None:
+        settings = SETTINGS.read_text(encoding="utf-8")
+        self.assertIn("n >= 1 && n <= toInteger (maxBound :: Int)", settings)
+        self.assertIn("Right (Just (fromInteger n))", settings)
+        pipeline = PIPELINE.read_text(encoding="utf-8")
+        self.assertRegex(pipeline, r"validateInTreeJobs\s*=\s*parseJobsFlag",
+                         "pipeline must share the settings parser by construction")
+
+    def test_negative_unbounded_fold_is_gone(self) -> None:
+        text = strip_noise(SETTINGS.read_text(encoding="utf-8"))
+        self.assertNotIn(
+            "goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest",
+            text,
+            "unbounded Int fold must not remain in the jobs parser")
+
+
 REQUIRED_LEGS = (
     "regression-five-leg-type",
     "regression-jobs-validation",
@@ -394,6 +438,7 @@ REQUIRED_LEGS = (
     "refuse-llvm-bindist",
     "refuse-incompatible-pairs",
     "refuse-jobs-tokens",
+    "refuse-huge-jobs-counts",
     "benign-jobs-default",
 )
 
