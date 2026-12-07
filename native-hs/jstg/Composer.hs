@@ -323,9 +323,16 @@ checkConAritySeam top =
       case lookup "constructors" top of
         Just (JArr cons) -> concatMap tableRow cons
         _ -> []
+    -- See Note [Post-unarisation field_reps arity] in Validate.hs.
     tableRow (JObj e) =
-      case (lookup "id" e, lookup "rep_arity" e) of
-        (Just (JObj ident), Just (JNum raw)) -> [(identKey ident, raw)]
+      case lookup "id" e of
+        Just (JObj ident) ->
+          case lookup "field_reps" e of
+            Just (JArr reps) -> [(identKey ident, show (length reps))]
+            _ ->
+              case lookup "rep_arity" e of
+                Just (JNum raw) -> [(identKey ident, raw)]
+                _ -> []
         _ -> []
     tableRow _ = []
 

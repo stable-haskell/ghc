@@ -577,6 +577,52 @@ class W189CanonTriad(unittest.TestCase):
                         verdicts)
         self.assertIn("depth", verdicts["canon"])
 
+    def test_regression_zero_width_coercion_con_job1606(self) -> None:
+        """Regression (job-1606): GHC.Internal.Types.MkCoercible has
+        rep_arity=1 (zero-width coercion arg dropped by unarisation) and
+        field_reps=[]. 0-arg con rhs and nested con expr must pass."""
+        mk_coercible = dict(CON0, rep_arity=1, field_reps=[])
+        mk_coercible["id"] = {
+            "entity": "constructor", "module": "GHC.Internal.Types",
+            "name": "MkCoercible", "ns": "d", "unit": "ghc-internal",
+        }
+        top_con = {
+            "args": [], "ccs": "current",
+            "con": mk_coercible["id"], "kind": "con",
+        }
+        nested_con = {
+            "arg_reps": [], "args": [],
+            "con": mk_coercible["id"], "e": "con",
+        }
+        d_top = doc([_bind("c", top_con)], cons=[mk_coercible])
+        v_top = seam(d_top)
+        self.assertEqual(v_top["envelope"], "pass", v_top)
+        self.assertEqual(v_top["composed"], "pass", v_top)
+
+        d_nested = doc([_bind("f", _closure(nested_con))],
+                       cons=[mk_coercible])
+        v_nested = seam(d_nested)
+        self.assertEqual(v_nested["envelope"], "pass", v_nested)
+        self.assertEqual(v_nested["composed"], "pass", v_nested)
+
+    def test_positive_mixed_zero_width_field_reps_arity(self) -> None:
+        """Positive (+): boxed constructor with rep_arity=2 and 1 dropped
+        zero-width field (field_reps=['int']) accepts 1 runtime arg."""
+        mixed = dict(CON0, rep_arity=2, field_reps=["int"])
+        d = doc([_bind("x", _conrhs(1))], cons=[mixed])
+        v = seam(d)
+        self.assertEqual(v["envelope"], "pass", v)
+        self.assertEqual(v["composed"], "pass", v)
+
+    def test_negative_zero_width_con_rejects_extra_args(self) -> None:
+        """Negative (-): passing rep_arity (1) args to MkCoercible when
+        field_reps=[] must still fail closed with R-CON."""
+        mk_coercible = dict(CON0, rep_arity=1, field_reps=[])
+        bad = doc([_bind("x", _conrhs(1))], cons=[mk_coercible])
+        v = seam(bad)
+        self.assertTrue(v["envelope"].startswith("fail:R-CON: "), v)
+        self.assertTrue(v["composed"].startswith("fail:R-CON: "), v)
+
     def test_negative_source_hygiene(self) -> None:
         validate = (JSTG / "Validate.hs").read_text(encoding="utf-8")
         composer = (JSTG / "Composer.hs").read_text(encoding="utf-8")

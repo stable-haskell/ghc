@@ -236,9 +236,20 @@ checkArity top next =
            (err : _) -> Fail err
     _ -> next
   where
+    -- Note [Post-unarisation field_reps arity]: boxed constructors with
+    -- zero-width/coercion fields (e.g. GHC.Internal.Types.MkCoercible:
+    -- rep_arity=1, field_reps=[]) drop those fields during unarisation so
+    -- runtime StgConApp args match length(field_reps), not rep_arity.
+    -- Unboxed constructors (no field_reps) fall back to rep_arity.
     tableRow (JObj e) =
-      case (lookup "id" e, lookup "rep_arity" e) of
-        (Just (JObj ident), Just (JNum raw)) -> [(canonicalIdent ident, raw)]
+      case lookup "id" e of
+        Just (JObj ident) ->
+          case lookup "field_reps" e of
+            Just (JArr reps) -> [(canonicalIdent ident, show (length reps))]
+            _ ->
+              case lookup "rep_arity" e of
+                Just (JNum raw) -> [(canonicalIdent ident, raw)]
+                _ -> []
         _ -> []
     tableRow _ = []
     topArity table (JObj kvs) =
