@@ -74,7 +74,7 @@ QUOTA_SIGNATURES: Tuple[str, ...] = (
 FAILBACK_PROBE_SECONDS = 3600.0
 DEFAULT_SLOT_TIMEOUT_S = 3600
 DEFAULT_POLL_INTERVAL_S = 5.0
-SUBPROCESS_TIMEOUT_S = 60.0
+SUBPROCESS_TIMEOUT_S = 240.0
 
 
 class BacklogError(ValueError):
@@ -335,8 +335,9 @@ def create_worktree(
     )
     cmds = [add_cmd]
     if sparse_dirs:
+        cmds.append(["git", "-C", wt, "sparse-checkout", "init", "--cone"])
         cmds.append(["git", "-C", wt, "sparse-checkout", "set"] + list(sparse_dirs))
-    cmds.append(["git", "-C", wt, "checkout", branch])
+    cmds.append(["git", "-C", wt, "checkout", "--quiet", branch])
     try:
         for cmd in cmds:
             proc = subprocess.run(
