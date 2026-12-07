@@ -39,6 +39,11 @@ module UnifiedTargetSettings
   , renderBackendManifest
   , parseJobsFlag
   , validateTargetProfile
+  , CompilerEpoch (..)
+  , parseCompilerEpoch
+  , checkEpochAgreement
+  , resolveInTreeTargetLeg
+  , linkTargetLeg
   ) where
 
 import Data.List (isSuffixOf, nub, sort)
@@ -395,6 +400,109 @@ validateTargetProfile leg triple =
 -- 'resolveBackendTarget', 'parseJobsFlag', and 'validateTargetProfile'
 -- are total and fail closed on unknown inputs, never silent defaults.
 -- See Note [W183 Deterministic Multi-Backend Dispatch].
+
+-- | A compiler-epoch fingerprint for the single binary (INV-COMP-008):
+-- the content digest of the active compiler + RTS + codegen +
+-- CAS-schema bundle. Short stamps are 16 lowercase hex chars (mirroring
+-- the daemon epoch SHA discipline); full stamps are 64 lowercase hex
+-- chars (SHA-256). Anything else is not an epoch and fails closed in
+-- 'parseCompilerEpoch', so a truncated, padded, or uppercased stamp can
+-- never agree with a live epoch by accident.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+newtype CompilerEpoch = CompilerEpoch
+  { compilerEpochStamp :: String
+  } deriving (Eq, Show)
+
+-- | True only for lowercase hex digits (the epoch alphabet: no @0x@
+-- prefix, no uppercase, no whitespace).
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+isEpochHex :: Char -> Bool
+isEpochHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Parse one epoch stamp fail-closed: empty, whitespace-bearing,
+-- non-hex, and wrong-length stamps are 'Left', never a silent epoch
+-- zero. Both the 16-char short form and the 64-char SHA-256 form are
+-- accepted; the width is preserved in the stamp itself.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+parseCompilerEpoch :: String -> Either String CompilerEpoch
+parseCompilerEpoch stamp
+  | null stamp =
+      Left "invalid compiler epoch stamp: empty (want 16 or 64 lowercase hex chars)"
+  | any isBlank stamp =
+      Left ("invalid compiler epoch stamp: whitespace is not an epoch: " ++ show stamp)
+  | not (all isEpochHex stamp) =
+      Left ("invalid compiler epoch stamp: not lowercase hex: " ++ show stamp)
+  | length stamp == 16 || length stamp == 64 = Right (CompilerEpoch stamp)
+  | otherwise =
+      Left ("invalid compiler epoch stamp: want 16 or 64 hex chars, got "
+        ++ show (length stamp))
+  where
+    isBlank :: Char -> Bool
+    isBlank c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+-- | Epoch agreement for the single binary (INV-COMP-008): the live
+-- toolchain epoch must equal the pinned epoch (daemon id, @.pkg-cas@
+-- key, boot-archive receipt). A mismatch fails closed so a stale
+-- daemon, cache entry, or artifact can never serve a new epoch, and an
+-- unparseable stamp fails on parse, never as a vacuous agreement.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+checkEpochAgreement :: CompilerEpoch -> CompilerEpoch -> Either String ()
+checkEpochAgreement live pinned
+  | live == pinned = Right ()
+  | otherwise =
+      Left ("compiler epoch mismatch: live " ++ compilerEpochStamp live
+        ++ " differs from pinned " ++ compilerEpochStamp pinned
+        ++ " (refusing stale daemon/cache/artifact; restart or rebuild at the new epoch)")
+
+-- | Resolve one in-tree @--target@ spelling to its backend leg for the
+-- single binary. Only legs that lower through the in-tree MSTG pipeline
+-- are accepted: the native leg lowers through upstream GHC NCG directly
+-- (outside MSTG, with no in-tree emission artifact) and fails closed
+-- here rather than misrouting to @jvm25@\/@jar@. Unknown spellings fail
+-- closed, never a silent default leg.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+resolveInTreeTargetLeg :: String -> Either String BackendLeg
+resolveInTreeTargetLeg target = case target of
+  "jvm25" -> Right LegJVM
+  "jvm" -> Right LegJVM
+  "clr10" -> Right LegCLR
+  "clr" -> Right LegCLR
+  "wasmgc" -> Right LegWasmGC
+  "llvm-phaseB" -> Right LegLLVM
+  "llvm" -> Right LegLLVM
+  "ncg" ->
+    Left "ncg: the native leg lowers through upstream GHC NCG directly and has no in-tree MSTG pipeline leg (refusing rather than misrouting to jvm25/jar)"
+  "aarch64-apple-darwin" ->
+    Left "aarch64-apple-darwin: the native leg lowers through upstream GHC NCG directly and has no in-tree MSTG pipeline leg (refusing rather than misrouting to jvm25/jar)"
+  other -> Left ("unknown in-tree target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB)")
+
+-- | Resolve one link-target name to its backend leg so the link stage
+-- can prove the requested artifacts match the bound backend. Every
+-- documented link-target name maps to exactly one leg; unknown names
+-- fail closed, never a silent default artifact.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
+linkTargetLeg :: String -> Either String BackendLeg
+linkTargetLeg name = case name of
+  "jvm-jar" -> Right LegJVM
+  "cil-dll" -> Right LegCLR
+  "wasm-gc" -> Right LegWasmGC
+  "darwin-arm64" -> Right LegNCG
+  other -> Left ("unknown link target: " ++ other ++ " (want jvm-jar|cil-dll|wasm-gc|darwin-arm64)")
+
+-- Note [W192 Single-Binary Epoch and Leg Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 runs the whole pipeline in one process, so the single
+-- binary must prove three facts up front instead of discovering them
+-- mid-emission: the compiler epoch is well-formed and current
+-- ('parseCompilerEpoch' plus 'checkEpochAgreement', the INV-COMP-008
+-- stale-daemon\/stale-cache refusal), the @--target@ spelling names a
+-- leg that actually lowers through the in-tree MSTG pipeline
+-- ('resolveInTreeTargetLeg' refuses the native leg, mirroring
+-- 'backendLegArtifact'), and every requested link artifact belongs to
+-- the bound leg ('linkTargetLeg' gives the link stage one name-to-leg
+-- table). All three are total and fail closed on unknown, malformed,
+-- or mismatched inputs, never silent defaults or vacuous agreements.
+-- See Note [W192 Single-Binary Epoch and Leg Binding].
 
 {-
 Note [B3 Mstg Omni Perf]

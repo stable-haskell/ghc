@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE PackageImports #-}
 -- | In-tree unified MSTG 3.0 pipeline (@native-hs/mstg@).
 --
 -- The complete pure-Haskell @GHC -> StgToMstg -> MstgOpt -> Multi-Backend@
@@ -60,6 +61,11 @@ module InTreeMstgPipeline
   , addIfaceHash
   , resolveEntryName
   , defaultLinkEntry
+  , inTreeTargetLeg
+  , validateInTreeBackend
+  , resolveEntryStrict
+  , refuseLegacyIrInput
+  , checkCompilerEpoch
   ) where
 
 import Control.Exception (SomeException, try)
@@ -71,12 +77,18 @@ import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.ByteString as BS
+import UnifiedTargetSettings (BackendLeg (..), checkEpochAgreement, parseCompilerEpoch)
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
-import GHC.Driver.Backend (backendName)
+-- Package-qualified: @native-hs/mstg/GHC/Driver/Backend.hs@ is the
+-- unified-@ghc@ leg registry and shadows the real
+-- @GHC.Driver.Backend@ on the @-i@ path; the effective-backend
+-- boundary below needs the real @backendName :: Backend ->
+-- BackendName@ over @DynFlags@, never the registry one.
+import "ghc" GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Env (hsc_HUG, hsc_logger)
 import GHC.Driver.Monad (getSession)
@@ -198,6 +210,43 @@ targetProfileOf TargetJvm25 = jvm25Profile
 targetProfileOf TargetClr10 = clr10Profile
 targetProfileOf TargetWasmGc = wasmGcProfile
 targetProfileOf TargetLlvmPhaseB = llvmPhaseBProfile
+
+-- | Backend leg per in-tree target: the leg the single binary must be
+-- bound to before it lowers this target in process.
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
+inTreeTargetLeg :: InTreeTarget -> BackendLeg
+inTreeTargetLeg TargetJvm25 = LegJVM
+inTreeTargetLeg TargetClr10 = LegCLR
+inTreeTargetLeg TargetWasmGc = LegWasmGC
+inTreeTargetLeg TargetLlvmPhaseB = LegLLVM
+
+-- | Fail closed when the configured target and the bound backend leg
+-- disagree (for example @--target wasmgc@ on a @jvm@-bound binary):
+-- emitting under the wrong leg would silently produce the wrong
+-- artifact kind, so the mismatch is refused up front.
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
+validateInTreeBackend :: InTreeTarget -> BackendLeg -> Either String ()
+validateInTreeBackend target leg
+  | inTreeTargetLeg target == leg = Right ()
+  | otherwise =
+      Left ("in-tree pipeline: target " ++ show target
+        ++ " needs leg " ++ show (inTreeTargetLeg target)
+        ++ " but the binary is bound to leg " ++ show leg)
+
+-- Note [W192 Strict Single-Binary In-Tree Pipeline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 compiles, links, and emits in one process, so the in-tree
+-- driver must refuse four shapes that the split pipeline used to absorb
+-- downstream: a target bound to the wrong backend leg
+-- ('validateInTreeBackend' over 'inTreeTargetLeg'), a misspelled entry
+-- silently rebound to another top-level binder ('resolveEntryStrict'
+-- refuses where 'resolveEntryName' falls back), a legacy @.jstg@
+-- resume input ('refuseLegacyIrInput' refuses what 'loadIrModule'
+-- still decodes for backwards compatibility), and a stale or malformed
+-- compiler epoch ('checkCompilerEpoch' pins INV-COMP-008 before any
+-- cached artifact is trusted). The lenient spellings stay exported for
+-- compatibility; the single binary wires only the strict checks.
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
 
 -- | In-tree pipeline configuration.
 data InTreeConfig = InTreeConfig
@@ -570,6 +619,38 @@ applyOptPasses cfg mm = do
     Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
     Right mm2 -> Right mm2
 
+-- | Refuse legacy JSTG resume inputs for the single binary: a @.jstg@
+-- (or @.jstg.json@) path or a @-x jstg@ language override is a legacy
+-- shim input that 'loadIrModule' still decodes for backwards
+-- compatibility, but the in-process pipeline must never silently honor
+-- it (a stale-versioned document would enter the link unit). Fails
+-- closed on the legacy spelling; canonical @.mstg@\/@.bmstg@ inputs
+-- pass through.
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
+refuseLegacyIrInput :: Maybe String -> FilePath -> Either String ()
+refuseLegacyIrInput langOverride path
+  | Just lang <- langOverride, lang == "jstg" =
+      Left ("in-tree pipeline: refusing legacy -x jstg override for " ++ path ++ " (resume from .mstg or .bmstg)")
+  | ".jstg.json" `isSuffixOf` path || ".jstg" `isSuffixOf` path =
+      Left ("in-tree pipeline: refusing legacy .jstg input " ++ path ++ " (resume from .mstg or .bmstg)")
+  | otherwise = Right ()
+
+-- | Pin the compiler epoch before trusting any cached artifact
+-- (INV-COMP-008): both stamps must parse ('parseCompilerEpoch' fails
+-- closed on malformed stamps, never a vacuous epoch zero) and the live
+-- toolchain epoch must equal the pinned epoch ('checkEpochAgreement'
+-- refuses stale daemons, caches, and boot-archive receipts).
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
+checkCompilerEpoch :: String -> String -> Either String ()
+checkCompilerEpoch liveStamp pinnedStamp = do
+  live <- case parseCompilerEpoch liveStamp of
+    Left err -> Left ("in-tree pipeline: live epoch: " ++ err)
+    Right epoch -> Right epoch
+  pinned <- case parseCompilerEpoch pinnedStamp of
+    Left err -> Left ("in-tree pipeline: pinned epoch: " ++ err)
+    Right epoch -> Right epoch
+  checkEpochAgreement live pinned
+
 -- | Resume one module from @.mstg@ \/ @-x mstg@, @.bmstg@ \/ @-x bmstg@,
 -- or backwards-compatible @.jstg@ \/ @-x jstg@ bytes.
 loadIrModule :: TargetProfile -> Maybe String -> FilePath -> IO (Either String MstgModule)
@@ -834,6 +915,19 @@ resolveEntryName want mm = case filter (== want) (topOccNames mm) of
   [] -> case lastUserTop (topOccNames mm) of
     Just fallback -> Right fallback
     Nothing -> Left "link: module has no top-level bindings"
+
+-- | Strict entry resolution for the single binary: the requested name
+-- must name a bound top-level binder, else the link is refused. Unlike
+-- 'resolveEntryName' there is no fallback to the last user-written
+-- binder: silently entering another binder would run a program the
+-- caller never named, so a misspelled @--entry@ fails closed here.
+-- See Note [W192 Strict Single-Binary In-Tree Pipeline].
+resolveEntryStrict :: String -> MstgModule -> Either String String
+resolveEntryStrict want mm
+  | want `elem` topOccNames mm = Right want
+  | null (topOccNames mm) = Left "link: module has no top-level bindings"
+  | otherwise =
+      Left ("link: entry " ++ show want ++ " is not bound (refusing silent fallback to another binder)")
 
 -- | Default link entry across modules: @main@ when any module binds
 -- it, else the last user-written top-level binder across the modules in

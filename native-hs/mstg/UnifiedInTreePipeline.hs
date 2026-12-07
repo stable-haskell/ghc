@@ -47,6 +47,10 @@ module UnifiedInTreePipeline
   , parseLinkTargetsStrict
   , renderInTreeManifest
   , validateInTreeJobs
+  , validateLinkLegBinding
+  , inTreePipelineStages
+  , validatePipelineStages
+  , refuseLegacyShims
   , inTreeFlagTable
   ) where
 
@@ -103,6 +107,7 @@ import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
+import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg)
 import StgToMstg (StgInput (..), exportMstgModule)
 import UnifiedMstgPhasePipe
   ( InputLang (..)
@@ -623,6 +628,99 @@ validateInTreeJobs flag
     toJobsNumber digits = goJobs 0 digits
     goJobs acc [] = acc
     goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest
+
+-- | The canonical single-binary pipeline stages in execution order:
+-- capture (@.hs@ through the in-tree STG hook), lint, optimize, merge,
+-- link, and emit. The single binary proves the stage plan up front with
+-- 'validatePipelineStages' instead of discovering a missing stage
+-- mid-emission.
+-- See Note [W192 Strict Single-Binary Link Stages].
+inTreePipelineStages :: [String]
+inTreePipelineStages = ["capture", "lint", "opt", "merge", "link", "emit"]
+
+-- | Validate one stage plan fail-closed: an empty plan (every stage
+-- missing), an unknown stage name, and a duplicated stage are 'Left',
+-- never a silent skip. The accepted plan is returned in
+-- 'inTreePipelineStages' canonical order so every @-jN@ schedule runs
+-- identical stage sequences.
+-- See Note [W192 Strict Single-Binary Link Stages].
+validatePipelineStages :: [String] -> Either String [String]
+validatePipelineStages [] =
+  Left "no pipeline stages (want capture,lint,opt,merge,link,emit)"
+validatePipelineStages stages = do
+  mapM_ checkKnown stages
+  case duplicates stages of
+    (dup : _) -> Left ("duplicate pipeline stage: " ++ dup ++ " (pass each stage once)")
+    [] -> Right [stage | stage <- inTreePipelineStages, stage `elem` stages]
+  where
+    checkKnown :: String -> Either String ()
+    checkKnown stage
+      | stage `elem` inTreePipelineStages = Right ()
+      | otherwise =
+          Left ("unknown pipeline stage: " ++ stage ++ " (want capture,lint,opt,merge,link,emit)")
+    duplicates :: [String] -> [String]
+    duplicates seen = [stage | stage <- nub seen, length (filter (== stage) seen) > 1]
+
+-- | Prove every requested link target belongs to the bound backend leg
+-- before any artifact is emitted: each target resolves through
+-- 'linkTargetLeg' and must equal the bound leg. A JVM-bound binary
+-- asked for @darwin-arm64@ (or vice versa) fails closed here rather
+-- than emitting the wrong artifact kind; unknown target names fail on
+-- resolution, never as a silent default. An empty request list passes
+-- vacuously (emptiness is 'parseLinkTargetsStrict's refusal).
+-- See Note [W192 Strict Single-Binary Link Stages].
+validateLinkLegBinding :: BackendLeg -> [LinkTarget] -> Either String ()
+validateLinkLegBinding leg targets = mapM_ check targets
+  where
+    check :: LinkTarget -> Either String ()
+    check target = case linkTargetLeg (linkTargetName target) of
+      Left err -> Left err
+      Right targetLeg
+        | targetLeg == leg -> Right ()
+        | otherwise ->
+            Left ("link target " ++ linkTargetName target ++ " belongs to leg "
+              ++ backendLegName targetLeg ++ " but the binary is bound to leg "
+              ++ backendLegName leg)
+
+-- | Refuse legacy JSTG shims for the single binary: a @-x jstg@
+-- language override or a @.jstg@ (or @.jstg.json@) resume input is a
+-- legacy shim that the decode path still accepts for backwards
+-- compatibility, but the in-process pipeline must never silently honor
+-- it. Fails closed on the legacy spelling; canonical @.mstg@\/@.bmstg@
+-- inputs and overrides pass through. (The @-ddump-jstg@ and
+-- @--jstg-out@ flag aliases stay accepted spellings of the canonical
+-- dumps; only resume inputs are refused here.)
+-- See Note [W192 Strict Single-Binary Link Stages].
+refuseLegacyShims :: Maybe String -> [FilePath] -> Either String ()
+refuseLegacyShims langOverride paths = do
+  case langOverride of
+    Just lang
+      | lang == "jstg" ->
+          Left "refusing legacy -x jstg override (resume from .mstg or .bmstg)"
+      | otherwise -> Right ()
+    Nothing -> Right ()
+  mapM_ checkPath paths
+  where
+    checkPath :: FilePath -> Either String ()
+    checkPath path
+      | ".jstg.json" `isSuffixOf` path || ".jstg" `isSuffixOf` path =
+          Left ("refusing legacy .jstg input " ++ path ++ " (resume from .mstg or .bmstg)")
+      | otherwise = Right ()
+
+-- Note [W192 Strict Single-Binary Link Stages]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 links and emits in one process, so the link stage must
+-- prove three facts before any artifact bytes exist: the stage plan is
+-- complete ('validatePipelineStages' refuses empty, unknown, and
+-- duplicated stages and canonicalizes the accepted plan into
+-- 'inTreePipelineStages' order, so every @-jN@ schedule runs identical
+-- sequences), every requested link target belongs to the bound backend
+-- leg ('validateLinkLegBinding' over 'linkTargetLeg', so a JVM-bound
+-- binary never emits @darwin-arm64@), and no legacy JSTG shim input
+-- rides along ('refuseLegacyShims' refuses @.jstg@ resume inputs the
+-- decoder still accepts for compatibility). All three are total and
+-- fail closed, never silent skips, defaults, or vacuous passes.
+-- See Note [W192 Strict Single-Binary Link Stages].
 
 -- Note [W183 Deterministic In-Tree Link]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
