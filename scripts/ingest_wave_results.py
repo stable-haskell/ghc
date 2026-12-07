@@ -37,6 +37,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import platform as _platform
 import re
 import sys
 from pathlib import Path
@@ -70,6 +71,57 @@ KNOWN_STATUSES = frozenset({
 })
 
 _SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+
+# Note [Platform stratification]: perf comparison history is stratified
+# by canonical platform so ``x86_64-linux`` and ``aarch64-darwin``
+# snapshots never mix in trendlines, deltas, or headline summaries.
+# Supported canonical platforms are ``aarch64-darwin`` and
+# ``x86_64-linux``. An omitted ``platform`` is inferred cleanly from the
+# runner ``host`` (``aarch64-darwin*`` / ``darwin-*`` and
+# ``x86_64-linux*`` / ``linux-*``); anything unrecognizable falls back
+# to ``"unknown"``. An EXPLICIT malformed/unknown platform is refused
+# fail-closed (``ValueError`` here, non-zero exit in ``main``).
+_CANONICAL_PLATFORMS = ("aarch64-darwin", "x86_64-linux")
+
+
+def normalize_platform(platform: object, host: object) -> str:
+    """Canonical platform derivation (see Note [Platform stratification]).
+
+    Returns ``"aarch64-darwin"``, ``"x86_64-linux"``, or ``"unknown"``.
+    Raises ``ValueError`` only for an explicit malformed/unknown
+    *platform*; a missing/foreign *host* with no explicit platform
+    falls back to ``"unknown"`` and never raises.
+    """
+    if platform is not None:
+        text = platform.strip().lower() if isinstance(platform, str) else ""
+        if text in _CANONICAL_PLATFORMS:
+            return text
+        raise ValueError(
+            f"unknown platform {platform!r}: expected one of "
+            f"{list(_CANONICAL_PLATFORMS)}")
+    text = host.strip().lower() if isinstance(host, str) else ""
+    if (text.startswith("aarch64-darwin") or text.startswith("darwin-")
+            or text == "darwin"):
+        return "aarch64-darwin"
+    if (text.startswith("x86_64-linux") or text.startswith("linux-")
+            or text == "linux"):
+        return "x86_64-linux"
+    return "unknown"
+
+
+def _local_platform_hint() -> str:
+    """Best-effort local host hint from ``platform``/``sys`` (never raises)."""
+    try:
+        machine = _platform.machine().strip().lower()
+    except Exception:  # noqa: BLE001 -- hint only, never fail-closed
+        machine = ""
+    system = sys.platform.strip().lower()
+    if system == "darwin" and machine in ("arm64", "aarch64"):
+        return "aarch64-darwin-local"
+    if system.startswith("linux") and machine == "x86_64":
+        return "x86_64-linux-local"
+    return ""
+
 
 PROTECTED_EXACT = frozenset({"perf-history.json", "PERF-DASHBOARD.md"})
 
@@ -360,7 +412,24 @@ def main(argv: list[str] | None = None) -> int:
                     help="canonical suite root for hash verification")
     ap.add_argument("--manifest", default="benchmarks/suite/manifest.json",
                     help="suite manifest for hash verification")
+    ap.add_argument("--platform", default=None,
+                    help="canonical platform stamp for the verdict "
+                         "('aarch64-darwin' or 'x86_64-linux'; default: "
+                         "inferred from --host or the local machine; "
+                         "anything else is refused fail-closed)")
+    ap.add_argument("--host", default=None,
+                    help="runner host used to infer --platform when it is "
+                         "omitted (e.g. 'aarch64-darwin-3', "
+                         "'x86_64-linux-9')")
     args = ap.parse_args(argv)
+
+    try:
+        stamped_platform = normalize_platform(
+            args.platform, args.host or _local_platform_hint())
+    except ValueError as exc:
+        print(f"ingest_wave_results: {exc}; refusing ingest",
+              file=sys.stderr)
+        return 2
 
     out_path = Path(args.out)
     if is_protected_output(out_path):
@@ -378,6 +447,11 @@ def main(argv: list[str] | None = None) -> int:
     if doc is None:
         print(f"ingest_wave_results: {reason}", file=sys.stderr)
         return 2
+    # Platform stratification stamp (INV-TEST-004 gates above are
+    # untouched): every newly ingested verdict carries its canonical
+    # platform so downstream history/dashboard grouping never mixes
+    # ``x86_64-linux`` and ``aarch64-darwin`` measurements.
+    doc["platform"] = stamped_platform
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     print(f"ingest_wave_results: {reason} -> {out_path}")
