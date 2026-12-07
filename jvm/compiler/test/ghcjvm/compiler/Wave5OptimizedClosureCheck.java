@@ -29,6 +29,29 @@
 // Full-program execution proof (dom-lt `7` bytes, fasta byte-identical
 // output) lives in the batch-driver/nofib runs, not here: these legs run
 // hermetically on fixtures through `Main.compile`.
+//
+// Root-cause note (Dec 2026): the generalized `small-wrapper-inline`
+// pass beta-reduces tiny callees into `:Main.main` at the default `-O1`
+// spec, which erased the direct call edges above and surfaced as three
+// prune-layer symptoms at once (reachable `fLitE`/`fLetCon` dropped,
+// ghost on `fWorkerCall` never visited). The fixtures keep every
+// exercised form byte-identical in place; each exercised callee only
+// routes its result tail through one small *used* local identity
+// closure. A nested closure disqualifies the callee from wrapper
+// registration (`hasClosure`, independent of the node budget), so the
+// `-O1` call graph survives however the inline budget moves -- the way
+// real dom-lt/fasta callees (large, carrying locals) always did. The
+// `call edges survive -O1` leg pins that mechanism directly, so a
+// future optimizer change that re-eats the edges fails loudly here
+// instead of as a prune-drop symptom.
+//
+// INV-QUAL-007 triad for this defect: `call edges survive -O1` is the
+// exact failing-first regression reproducer (direct edges absent before
+// the fixture repair, present after); `pruned execution` is the
+// positive end-to-end proof (the pruned program still links and runs
+// with identical results); `unreachable ghost silent` is the negative
+// boundary (a ghost edge on an unreachable row is dropped silently,
+// proving refusal follows reachability and is never blanket).
 
 package ghcjvm.compiler;
 
@@ -81,6 +104,9 @@ public final class Wave5OptimizedClosureCheck {
     failures += leg("pruner ghost refuses", Wave5OptimizedClosureCheck::prunerGhostRefuses);
     failures += leg("refused true cause", Wave5OptimizedClosureCheck::refusedTrueCause);
     failures += leg("let-op literals", Wave5OptimizedClosureCheck::letOpLiterals);
+    failures += leg("call edges survive -O1", Wave5OptimizedClosureCheck::callEdgesSurviveOpt);
+    failures += leg("pruned execution", Wave5OptimizedClosureCheck::prunedExecution);
+    failures += leg("unreachable ghost silent", Wave5OptimizedClosureCheck::unreachableGhostSilent);
     failures += leg("concurrent init", Wave5OptimizedClosureCheck::concurrentInit);
     return failures;
   }
@@ -598,6 +624,179 @@ public final class Wave5OptimizedClosureCheck {
     }
     if (g.stackDepthRefs() != 0 || g.stackDepthWords() != 0) {
       throw new AssertionError("fOpLit leaves explicit stack behind");
+    }
+  }
+
+  // INV-QUAL-007 regression: the exact failing-first reproducer for the
+  // Dec 2026 `small-wrapper-inline` generalization. At the default `-O1`
+  // spec `:Main.main` must keep a direct manifest call edge to every
+  // exercised callee; when the inliner beta-reduces a callee into the
+  // entry, its edge vanishes here first (before any prune symptom).
+  private static void callEdgesSurviveOpt() throws Exception {
+    Map<String, byte[]> entries = compileStaged("W5Lib.jstg.json", "W5Main.jstg.json");
+    Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+    for (byte[] bytes : linkManifests(entries).values()) {
+      byId.putAll(bindingsById(parseManifest(bytes)));
+    }
+    Map<String, Object> main = byId.get(key(":Main", "main"));
+    if (main == null) {
+      throw new AssertionError("entry :Main.main missing from manifest");
+    }
+    List<String> refs = refKeys(main);
+    for (String k : List.of(
+        key("W5Main", "fLitE"),
+        key("W5Main", "fAppArg"),
+        key("W5Main", "fTopUse"),
+        key("W5Main", "fWorkerCall"),
+        key("W5Main", "fConE"),
+        key("W5Main", "fStaticUse"))) {
+      if (!refs.contains(k)) {
+        throw new AssertionError(
+            "default -O1 entry lost its call edge to " + k
+                + " (callee beta-reduced into :Main.main?)");
+      }
+    }
+    Map<String, byte[]> lopEntries = compileStaged("W5LetOp.jstg.json");
+    Map<String, Map<String, Object>> lopById = new LinkedHashMap<>();
+    for (byte[] bytes : linkManifests(lopEntries).values()) {
+      lopById.putAll(bindingsById(parseManifest(bytes)));
+    }
+    Map<String, Object> lopMain = lopById.get(key(":Main", "main"));
+    if (lopMain == null) {
+      throw new AssertionError("entry :Main.main missing from W5LetOp manifest");
+    }
+    List<String> lopRefs = refKeys(lopMain);
+    for (String k : List.of(key("W5LetOp", "fLetCon"), key("W5LetOp", "fOpLit"))) {
+      if (!lopRefs.contains(k)) {
+        throw new AssertionError(
+            "default -O1 entry lost its call edge to " + k
+                + " (callee beta-reduced into :Main.main?)");
+      }
+    }
+  }
+
+  // INV-QUAL-007 positive: the pruned program still links and runs with
+  // results identical to the unpruned program (`fLetCon` threads 41,
+  // `fOpLit` returns 0 for distinct literals), proving pruning kept
+  // behavior, not just rows.
+  private static void prunedExecution() throws Exception {
+    Map<String, byte[]> entries = compileStaged("W5LetOp.jstg.json");
+    Path tmp = Files.createTempDirectory("w5prunedexec-jar");
+    Path source = tmp.resolve("program.jar");
+    Main.writeJar(source, entries);
+    Path pruned = tmp.resolve("program-pruned.jar");
+    Pruner.pruneProgramJar(source, pruned, sha256Hex(Files.readAllBytes(source)));
+    Map<String, byte[]> prunedFiles = new LinkedHashMap<>();
+    try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(pruned.toFile())) {
+      var items = archive.entries();
+      while (items.hasMoreElements()) {
+        var info = items.nextElement();
+        if (!info.isDirectory()) {
+          prunedFiles.put(info.getName(), archive.getInputStream(info).readAllBytes());
+        }
+      }
+    }
+    Info letEntry =
+        new Linker(prunedFiles).link("W5LetOp", "fLetCon", 1, List.of("int"), List.of("int"));
+    Fiber f = new Fiber(1000, 1 << 20, true);
+    f.pushInfo(Stop.frame(0, 1));
+    f.w[0] = 41;
+    f.next = letEntry;
+    int status = Dispatcher.run(f);
+    if (status != Abi.DONE || f.faultMessage() != null) {
+      throw new AssertionError(
+          "pruned fLetCon faults: status=" + status + " fault=" + f.faultMessage());
+    }
+    if (f.w[0] != 41) {
+      throw new AssertionError("pruned fLetCon(41) returned " + f.w[0] + ", want 41");
+    }
+    if (f.stackDepthRefs() != 0 || f.stackDepthWords() != 0) {
+      throw new AssertionError("pruned fLetCon leaves explicit stack behind");
+    }
+    Info opEntry =
+        new Linker(prunedFiles).link("W5LetOp", "fOpLit", 1, List.of("int"), List.of("int"));
+    Fiber g = new Fiber(1000, 1 << 20, true);
+    g.pushInfo(Stop.frame(0, 1));
+    g.w[0] = 7;
+    g.next = opEntry;
+    int opStatus = Dispatcher.run(g);
+    if (opStatus != Abi.DONE || g.faultMessage() != null) {
+      throw new AssertionError(
+          "pruned fOpLit faults: status=" + opStatus + " fault=" + g.faultMessage());
+    }
+    if (g.w[0] != 0) {
+      throw new AssertionError("pruned fOpLit returned " + g.w[0] + ", want 0 (distinct literals)");
+    }
+    if (g.stackDepthRefs() != 0 || g.stackDepthWords() != 0) {
+      throw new AssertionError("pruned fOpLit leaves explicit stack behind");
+    }
+  }
+
+  // INV-QUAL-007 negative: a worker-disguised ghost edge on an
+  // UNREACHABLE row (`dead`, dropped by construction) prunes silently:
+  // the production pruner still succeeds and the dead row stays dropped.
+  // Refusal follows reachability (see `prunerGhostRefuses` for the
+  // reachable side); it is never blanket.
+  private static void unreachableGhostSilent() throws Exception {
+    Map<String, byte[]> entries = compileStaged("W5Lib.jstg.json", "W5Main.jstg.json");
+    Map<String, Object> ghost = new LinkedHashMap<>();
+    ghost.put("entity", "binding");
+    ghost.put("module", "W5Lib");
+    ghost.put("name", "packChars_$sghostChunks");
+    ghost.put("ns", "v");
+    ghost.put("unit", "main");
+    Map<String, byte[]> tampered = new LinkedHashMap<>(entries);
+    boolean tamperedRow = false;
+    for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+      if (!e.getKey().endsWith("W5Main.link.json")) {
+        continue;
+      }
+      Map<String, Object> manifest = parseManifest(e.getValue());
+      // `Json.parse` maps are unmodifiable: rebuild the row and the
+      // manifest instead of mutating them in place.
+      List<Object> bindings = new ArrayList<>();
+      for (Object b : (List<Object>) manifest.get("bindings")) {
+        Map<String, Object> body = (Map<String, Object>) b;
+        if (key("W5Main", "dead").equals(Json.render(body.get("id")))) {
+          Map<String, Object> copy = new LinkedHashMap<>(body);
+          List<Object> refs = new ArrayList<>((List<Object>) body.get("refs"));
+          refs.add(ghost);
+          copy.put("refs", refs);
+          body = copy;
+          tamperedRow = true;
+        }
+        bindings.add(body);
+      }
+      Map<String, Object> rebuilt = new LinkedHashMap<>(manifest);
+      rebuilt.put("bindings", bindings);
+      tampered.put(e.getKey(), Json.render(rebuilt).getBytes(StandardCharsets.UTF_8));
+    }
+    if (!tamperedRow) {
+      throw new AssertionError("dead row not found for tampering");
+    }
+    Path tmp = Files.createTempDirectory("w5deadghost-jar");
+    Path source = tmp.resolve("program.jar");
+    Main.writeJar(source, tampered);
+    Path pruned = tmp.resolve("program-pruned.jar");
+    // Must succeed, not refuse: the ghost rides an unreachable row.
+    Pruner.pruneProgramJar(source, pruned, sha256Hex(Files.readAllBytes(source)));
+    Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+    try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(pruned.toFile())) {
+      var items = archive.entries();
+      while (items.hasMoreElements()) {
+        var info = items.nextElement();
+        if (!info.isDirectory() && info.getName().endsWith(".link.json")) {
+          byId.putAll(bindingsById(parseManifest(archive.getInputStream(info).readAllBytes())));
+        }
+      }
+    }
+    for (String k : byId.keySet()) {
+      if (k.contains("\"name\":\"dead\"") || k.contains("ghostChunks")) {
+        throw new AssertionError("pruned manifest kept unreachable " + k);
+      }
+    }
+    if (!byId.containsKey(key(":Main", "main"))) {
+      throw new AssertionError("entry :Main.main missing after silent drop");
     }
   }
 
