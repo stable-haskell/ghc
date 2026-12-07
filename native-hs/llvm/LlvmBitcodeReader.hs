@@ -26,8 +26,10 @@
 --   (10), @PARAMATTR_BLOCK@ (9), @TYPE_BLOCK_NEW@ (17),
 --   @CONSTANTS_BLOCK@ (11), @FUNCTION_BLOCK@ (12), an optional
 --   @GLOBALVAL_SUMMARY_BLOCK@ (20, sets 'modThinLtoSummary'), and the
---   top-level @STRTAB_BLOCK@ (23). Any other subblock (including
---   metadata) is structurally parsed and cleanly skipped.
+--   top-level @STRTAB_BLOCK@ (23). A nested @BLOCKINFO@ (0) or
+--   identification (13) husk is structurally parsed and skipped; any
+--   other unknown nested block id is corrupt input and refused loudly
+--   (see Note [W187 nested block ids]).
 -- * value ids are relative (@InstID - ValID@, unsigned wrap); @PHI@
 --   operands and forward references use the sign-rotated form.
 -- * forward references carry an explicit type word; the reader maps
@@ -36,7 +38,8 @@
 -- Error policy: unknown record codes in known blocks are 'Left'
 -- errors naming the block and the code; truncated input, dangling
 -- forward references, and out-of-range ids are 'Left' errors too.
--- There are no partial functions.
+-- Unknown nested block ids are 'Left' errors naming the id. There
+-- are no partial functions.
 --
 -- Remote build (artifacts stay outside the worktree):
 --
@@ -735,6 +738,16 @@ emptyRaw = RawMod
 -- arrival order (no snoc appends: the old @xs ++ [x]@ made the walk
 -- quadratic in the global\/function count) and 'orientRaw' reverses
 -- each list back exactly once in 'decodeModule'.
+--
+-- Note [W187 nested block ids]: the writer emits exactly the block
+-- ids handled below (plus @BLOCKINFO@\/identification husks, which
+-- carry no module content and skip). Any other nested id -- a
+-- bit-flipped constants\/function id, a foreign metadata block, or
+-- trailing garbage -- refuses loudly instead of silently dropping a
+-- constants block or a function body: the pre-W187 walker skipped
+-- every unknown sub-block, so corrupt input decoded to a wrong
+-- module instead of failing closed. 'partitionConsts' below
+-- applies the same closed set inside function bodies.
 walkMod :: ByteString -> RawMod -> [Item] -> Either String RawMod
 walkMod _ rm [] = Right rm
 walkMod stab rm (ItRec r : rest) = case recCode r of
@@ -803,10 +816,13 @@ walkMod stab rm (ItBlk b : rest)
   | blkId b == blkSummary =
       walkMod stab (rm { rmSummary = True }) rest
   | blkId b == 0 || blkId b == blkIdent =
+      -- A nested @BLOCKINFO@\/identification husk carries no module
+      -- content; it is structurally parsed already and skipped.
       walkMod stab rm rest
   | otherwise =
-      -- Unknown sub-blocks (including metadata) are cleanly skipped.
-      walkMod stab rm rest
+      -- See Note [W187 nested block ids]: fail closed on corrupt ids.
+      Left ("bitcode module block: unknown nested block "
+            ++ show (blkId b))
 
 -- | The name of a global\/function\/alias record (strtab offset+length).
 globalName :: ByteString -> [Word64] -> Either String String
@@ -1371,8 +1387,11 @@ attrFunIndex = 4294967295
 splitAttrSets :: GEnv -> [Int] -> Int -> Either String ([LlvmAttr], [[LlvmAttr]], [LlvmAttr])
 splitAttrSets ge gids nParams = do
   pairs <- mapM (groupAttrs ge) gids
+  -- Qualified-only: GHC 9.8 needs the import while GHC 9.14 also
+  -- re-exports 'foldl'' from the Prelude, so the qualified use is
+  -- the spelling that compiles -Werror-clean on both.
   let filed :: Map Int [LlvmAttr]
-      filed = foldl' file Map.empty pairs
+      filed = Data.List.foldl' file Map.empty pairs
       file m (j, as) = Map.insertWith (++) j (reverse as) m
       atIdx i = reverse (Map.findWithDefault [] i filed)
       params = [ atIdx i | i <- [1 .. nParams] ]
@@ -2264,7 +2283,7 @@ decFunction
 decFunction ge rf params blk = case blkItems blk of
   (ItRec d : rest) | recCode d == 1 -> do
     n <- declareCount d
-    let (citems, others) = partitionConsts rest
+    (citems, others) <- partitionConsts rest
     fconsts <- decFuncConsts ge (length params) citems
     let nMod = Map.size (geNames ge) + Map.size (geConsts ge)
         fe = FEnv ge fconsts (indexMap (map fst params)) nMod n Map.empty 0
@@ -2285,16 +2304,25 @@ decFunction ge rf params blk = case blkItems blk of
     -- constants block), stacking a frame per function-block item on
     -- hostile inputs; the tail-recursive walk keeps both outputs in
     -- reverse and flips them once, in the same order.
-    partitionConsts :: [Item] -> ([Item], [Item])
-    partitionConsts items0 = case go [] [] items0 of
-      (cRev, oRev) -> (reverse cRev, reverse oRev)
+    -- See Note [W187 nested block ids]: a nested constants block
+    -- files here; @BLOCKINFO@\/identification husks skip; any other
+    -- nested id fails closed (a corrupt id must not silently drop a
+    -- constants block the way the pre-W187 filter did).
+    partitionConsts :: [Item] -> Either String ([Item], [Item])
+    partitionConsts items0 = do
+      (cRev, oRev) <- go [] [] items0
+      Right (reverse cRev, reverse oRev)
       where
-        go :: [Item] -> [Item] -> [Item] -> ([Item], [Item])
-        go cRev oRev [] = (cRev, oRev)
+        go :: [Item] -> [Item] -> [Item]
+           -> Either String ([Item], [Item])
+        go cRev oRev [] = Right (cRev, oRev)
         go cRev oRev (ItBlk b : rest)
           | blkId b == blkConstants =
               go (reverse (blkItems b) ++ cRev) oRev rest
-          | otherwise = go cRev (ItBlk b : oRev) rest
+          | blkId b == 0 || blkId b == blkIdent = go cRev oRev rest
+          | otherwise =
+              Left ("bitcode function block: unknown nested block "
+                    ++ show (blkId b))
         go cRev oRev (ItRec r : rest) = go cRev (ItRec r : oRev) rest
 
 -- | Decode function-local constants over the module constants. The

@@ -55,6 +55,10 @@ import LlvmProtoTable
   )
 import MstgToLlvmBitcode (rtsInterface)
 
+-- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
+-- also re-exports it from the Prelude, so the qualified use is the
+-- spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -101,7 +105,7 @@ enableThinLTO m = m { modThinLtoSummary = True }
 -- so a conflict is a link failure, never a quiet pick.
 unionAgreeing :: (Eq value, Show value)
               => String -> [Map String value] -> Either String (Map String value)
-unionAgreeing what = foldl' step (Right Map.empty)
+unionAgreeing what = Data.List.foldl' step (Right Map.empty)
   where
     step acc member = do
       union <- acc

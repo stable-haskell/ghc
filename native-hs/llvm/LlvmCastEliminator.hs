@@ -58,6 +58,10 @@ module LlvmCastEliminator
 
 import LlvmBitcodeAst
 
+-- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
+-- also re-exports it from the Prelude, so the qualified use is the
+-- spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -478,7 +482,7 @@ phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
           -- instruction, so a long body cannot stack (insert, insert,
           -- ...) suspensions behind a lazy 'foldl'.
           (fm', rw', changed) =
-            foldl' step (fm, rw, False) (zip [0 ..] flat)
+            Data.List.foldl' step (fm, rw, False) (zip [0 ..] flat)
       in if changed then go (fuel - 1) fm' rw' else (fm', rw')
 
 -- | Follow a same-typed @bitcast@ chain to its target: from @v0@,
@@ -739,7 +743,18 @@ normStructIdxs :: LlvmType -> [LlvmValue] -> [LlvmValue]
 normStructIdxs _ [] = []
 normStructIdxs st (i0 : rest) = i0 : goWalk st rest
   where
+    -- An ascribed null-like struct-step index narrows to i32 exactly
+    -- like a plain constant: the writer's GEP struct-index rule
+    -- blesses only the i32-ascribed null-like spellings (plus plain
+    -- i32 constants), so leaving an i64-ascribed null in place would
+    -- trip the writer's loud refusal after an otherwise successful
+    -- elimination. Non-integer ascriptions and every other shape pass
+    -- through untouched to that same refusal.
     toI32 (ValConst (ConstInt _ k)) = ValConst (ConstInt (TyInt 32) k)
+    toI32 (ValConstTy (TyInt _) ConstNull) =
+      ValConstTy (TyInt 32) ConstNull
+    toI32 (ValConstTy (TyInt _) ConstZeroInit) =
+      ValConstTy (TyInt 32) ConstZeroInit
     toI32 v = v
     goWalk _ [] = []
     goWalk (TyStruct _ ets) (v : vs) = toI32 v : case v of
@@ -956,7 +971,7 @@ narrowFunc funcNames f = case funBody f of
           im = linearInstMap flat ridOf
           -- Strict left fold so the map pair cannot stack suspensions
           -- over a long body.
-          stepped = foldl' (narrowStep ctx tys im ridOf)
+          stepped = Data.List.foldl' (narrowStep ctx tys im ridOf)
                             (Map.empty, Map.empty) (zip [0 ..] flat)
           (fm, rw) = stepped
       in if Map.null fm && Map.null rw
