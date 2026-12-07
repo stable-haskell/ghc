@@ -400,10 +400,11 @@ docIdentities expected doc = do
 -- rows whose base is a top-level document worker), compiler-derived
 -- lambda-lifted workers (see Note [Derived $lifted worker provenance]:
 -- 'base$liftedN' rows with a top-level or nested base, chained suffixes
--- included), and GHC worker/wrapper, SpecConstr, and instance-method
--- clones (see Note [Derived GHC worker provenance] and
--- 'isDerivedGhcWorkerRow': '$w<base>', '<caller>_$s<callee>', and
--- '<dfun>_$c<method>' rows anchored at a verified top-level base) scope
+-- included), and GHC worker/wrapper, SpecConstr, instance-method, and
+-- liberate-case clones (see Note [Derived GHC worker provenance] and
+-- 'isDerivedGhcWorkerRow': '$w<base>', '<caller>_$s<callee>',
+-- '<dfun>_$c<method>', '$l<base>', and two-level '<loop>_<owner>_sat'
+-- rows anchored at verified document bases) scope
 -- out exactly like unrecorded document workers; selectable or routing
 -- lanes for a non-document worker still refuse GhostRow fail-closed.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
@@ -680,6 +681,13 @@ isDerivedLiftedRow identities nested full = case nativeIdentity full of
 --   prefix when no caller infix applies. The base must be a top-level
 --   document worker, like every non-'$lifted' layer.
 --
+-- * liberate-case: '$l<base>' (the literal '$l' prefix followed by the
+--   non-empty liberated name, e.g. '$l$wfoo' for worker '$wfoo', '$lfoo'
+--   for loop 'foo'): GHC's liberate-case transformation floats the case
+--   on a free variable out of a loop. Liberation fires on nested loops
+--   routinely, so — like every '$lifted' layer — the base may be a nested
+--   binder spelling (see 'liberateBase').
+--
 -- Chained derivations in any order ('$wgo$hofspec0',
 -- 'go$lifted0_$sfoo') resolve recursively through the same rule, bounded
 -- by a small fuel depth; document names are short and each pass emits at
@@ -691,6 +699,19 @@ isDerivedLiftedRow identities nested full = case nativeIdentity full of
 -- worker scopes out ONLY while its lane is inert (see 'derivedInert'): a
 -- selectable ('UniqueAdmitted') or routing ('AmbiguousLanes') lane for a
 -- non-document worker still refuses GhostRow fail-closed.
+--
+-- Peel order is outermost-first. Late suffix layers sit OUTSIDE GHC's
+-- prefixes ('$wgo' + '$cslet': ConstructorSpecializePass cloning a GHC
+-- worker), so '$hofspecN', '$liftedN', '_hot_licmN' and '_sat' strip before
+-- any prefix or infix layer: peeling '$w' first would strand the anchor
+-- ('go$cslet' can only resolve at 'go', never at the bound '$wgo').
+-- '$l' strips before the anchor: liberation sits outside the whole
+-- method name ('$l$fShowT_$cshowsPrec'), so an anchor-first peel would
+-- strand '$l$fShowT'. The '[_$s|_$c]' anchor strips next, before '$cs':
+-- GHC '$cshow*'-family methods ('$fShowT_$cshowsPrec') carry the literal
+-- substring '$cs', so a '$cs'-first peel would misread the method rest
+-- as a specialization reason. '$cs', '$w' and '$s' strip last; their
+-- relative order is immaterial (recursion recovers either nesting).
 --
 -- Join points ('$j', '$j1', ...) need no new rule: GHC binds them as
 -- nested 'let-no-escape' binders, so the exact-spelling nested pool
@@ -717,6 +738,17 @@ specPrefixBase :: String -> Maybe String
 specPrefixBase ('$' : 's' : base)
   | not (null base) = Just base
 specPrefixBase _ = Nothing
+
+-- | Strip the GHC liberate-case '$l' prefix (see
+-- Note [Derived GHC worker provenance]). Only the position-zero prefix
+-- strips ('a$lb' keeps no provenance). Total: names without the prefix,
+-- or with an empty base, yield Nothing. Byte-string literals ('$lit<hex>')
+-- share the prefix spelling but never resolve: their remainder is never
+-- a bound worker, so they keep the historical GhostRow refusal.
+liberateBase :: String -> Maybe String
+liberateBase ('$' : 'l' : base)
+  | not (null base) = Just base
+liberateBase _ = Nothing
 
 -- | Strip one compiler-synthesized '<anchor>_$s<rest>' (SpecConstr) or
 -- '<anchor>_$c<rest>' (instance-method) infix layer (see
@@ -751,6 +783,20 @@ specCloneAnchor name = case splits of
 --   ('$cslet'), anchored like any other layer.
 -- * Static-argument transformation ('ModuleEnvelopeMain'):
 --   '<owner>_sat', anchored at the owner.
+-- * Liberate-case (GHC): '$l<base>' (see 'liberateBase'), e.g. '$l$wfoo'
+--   for worker '$wfoo'. Liberation fires on nested loops, so the base
+--   may be a nested binder spelling, like every other optimizer layer.
+--   Byte-string literals ('$lit<hex>') share the prefix spelling but
+--   never resolve: their remainder is never a bound worker.
+-- * Two-level static-argument workers: '<loop>_<owner>_sat' (see
+--   'satLoopSplits'), e.g. 'foo_ds_sat' for nested loop 'foo' under owner
+--   'ds', or '$winner_$wtop_sat' for a liberated worker loop under a
+--   worker owner. GHC names the '_sat' worker after the saturated binder
+--   AND its owner, so the direct remainder is never bound as one
+--   spelling: every non-empty '_' split is tried with the owner
+--   document-bound and the loop document-bound or itself derived. A
+--   digit-suffixed remainder ('foo_ds_sat0') is not a worker and keeps
+--   the GhostRow refusal.
 -- * Anchorless synthetic workers ('CharBuilderSinkPass.freshTop',
 --   'StreamFoldFusionPass.topIdent'): '<family>_<N>' for the closed
 --   'cbs_' families and '<family>[_<N>]' for the closed 'sff_' families
@@ -762,6 +808,16 @@ specCloneAnchor name = case splits of
 -- ('derivedInert'); a forged name outside these shapes, a malformed
 -- suffix (leading zeroes, non-digits, empty base or reason), an
 -- unlisted family, or a cross-unit row keeps the GhostRow refusal.
+--
+-- Deliberately NOT admitted: bare '$c<base>' prefixes (GHC mints no
+-- '$c<base>' workers; '$cshow*'-family spellings are instance-method
+-- rests, never layers), '$csh...' reasons (ConstructorSpecializePass.mint
+-- reasons are exactly 'let' and 'b'; anything else keeps the refusal),
+-- digit-suffixed '_sat<N>' (no pass appends digits to '_sat'), and the
+-- anchorless 'sff_jmid'/'sff_jtop' tier drivers, '<owner>$tmc<N>' TMC
+-- workers, 'tmc_flip_rev' and 'cbs_strictEitherSpan_*' (minted today but
+-- with no live inert-row evidence: they stay refused until a live wave
+-- names them).
 
 -- | Split the rightmost occurrence of @tag@, returning (before, after).
 splitLast :: String -> String -> Maybe (String, String)
@@ -795,6 +851,16 @@ satBase :: String -> Maybe String
 satBase name = case splitLast "_sat" name of
   Just (base, "") | not (null base) -> Just base
   _ -> Nothing
+
+-- | All non-empty ('loop', 'owner') splits of a two-level remainder at
+-- '_'. Total: remainders without an interior '_' yield no splits.
+satLoopSplits :: String -> [(String, String)]
+satLoopSplits remainder =
+  [(take i remainder, drop (i + 1) remainder)
+  | i <- [0 .. length remainder - 1]
+  , remainder !! i == '_'
+  , i > 0
+  , i < length remainder - 1]
 
 -- | Closed anchorless synthetic worker families.
 syntheticTopWorker :: String -> Bool
@@ -848,31 +914,60 @@ isDerivedGhcWorkerRow identities nested full = case nativeIdentity full of
       | otherwise = case stripDerivedLayer name of
           Nothing -> False
           Just (isLifted, inner) ->
-            baseBound isLifted unit modul inner || derivedFrom unit modul inner (fuel - 1)
-    -- Suffix tags keep their historical priority: '$hofspec' strips before
-    -- '$lifted', exactly as before; the prefix and infix layers apply only
-    -- where neither suffix matches. At most one suffix tag matches: the
-    -- other tag's remainder then carries the first tag's text and fails
-    -- 'canonicalNat' (e.g. "a$lifted0$hofspec1" strips only '$hofspec',
-    -- "a$hofspec0$lifted1" only '$lifted').
+            baseBound isLifted unit modul inner
+              || derivedFrom unit modul inner (fuel - 1)
+              || satLoopProvenance name inner
+      where
+        -- Two-level GHC SAT workers '<loop>_<owner>_sat': the direct
+        -- remainder after one '_sat' strip is never bound as one spelling,
+        -- so every non-empty '_' split is tried with the owner
+        -- document-bound and the loop document-bound or itself derived.
+        -- The '_sat' origin is re-checked (only a sat strip enables the
+        -- split): a '<loop>_<owner>' remainder from any other layer keeps
+        -- the historical refusal.
+        satLoopProvenance outer direct = case satBase outer of
+          Just remainder | remainder == direct -> any splitOk (satLoopSplits direct)
+          _ -> False
+        splitOk (loop, owner) =
+          ownerBound owner && (loopBound loop || derivedFrom unit modul loop (fuel - 1))
+        ownerBound owner = topBound unit modul owner || (owner, "v") `elem` nested
+        loopBound loop = topBound unit modul loop || (loop, "v") `elem` nested
+    -- Suffix tags keep their historical relative order ('$hofspec' before
+    -- '$lifted', then '_hot_licm' and '_sat'), and every suffix strips
+    -- before any prefix layer: late suffixes sit OUTSIDE GHC's prefixes
+    -- (see Note [Derived GHC worker provenance]). '$l' strips next,
+    -- before the '[_$s|_$c]' anchor (liberation sits outside the whole
+    -- method name); the anchor strips before '$cs' (GHC '$cshow*'-family
+    -- methods carry the literal substring '$cs'); '$cs', '$w' and '$s'
+    -- strip last in an order recursion recovers either way. At most one
+    -- suffix tag matches: the other tag's remainder then carries the
+    -- first tag's text and fails 'canonicalNat' (e.g.
+    -- "a$lifted0$hofspec1" strips only '$hofspec', "a$hofspec0$lifted1"
+    -- only '$lifted').
     stripDerivedLayer n = case hofSpecBase n of
       Just base -> Just (True, base)
       Nothing -> case liftedBase n of
         Just base -> Just (True, base)
-        Nothing -> case workerBase n of
-          Just base -> Just (False, base)
-          Nothing -> case specPrefixBase n of
-            Just base -> Just (False, base)
-            Nothing -> case specCloneAnchor n of
-              Just (anchor, _) -> Just (False, anchor)
-              Nothing -> stripOptimizerLayer n
-    -- See Note [Compiler-derived inert worker rows]: optimizer-minted
-    -- suffixes, anchored at a top-level or nested spelling.
-    stripOptimizerLayer n = case hotLicmBase n of
-      Just base -> Just (True, base)
-      Nothing -> case csLetBase n of
-        Just base -> Just (True, base)
-        Nothing -> fmap (\base -> (True, base)) (satBase n)
+        Nothing -> case hotLicmBase n of
+          Just base -> Just (True, base)
+          Nothing -> case satBase n of
+            Just base -> Just (True, base)
+            -- '$l' strips before the anchor: liberation sits outside the
+            -- whole method name ('$l$fShowT_$cshowsPrec'), so an
+            -- anchor-first peel would strand '$l$fShowT'. The anchor
+            -- strips before '$cs' (see Note [Derived GHC worker
+            -- provenance]): GHC '$cshow*'-family methods carry the
+            -- literal substring '$cs'. '$cs', '$w' and '$s' strip after
+            -- the anchor (recursion recovers either prefix nesting).
+            Nothing -> case liberateBase n of
+              Just base -> Just (True, base)
+              Nothing -> case specCloneAnchor n of
+                Just (anchor, _) -> Just (False, anchor)
+                Nothing -> case csLetBase n of
+                  Just base -> Just (True, base)
+                  Nothing -> case workerBase n of
+                    Just base -> Just (False, base)
+                    Nothing -> fmap (\base -> (False, base)) (specPrefixBase n)
     -- A '$hofspec', '$w', '_$s', or '_$c' layer keeps the historical
     -- top-level-only contract: the inner name must be a top-level document
     -- worker (or itself derived). Only a '$lifted' layer may anchor at a
@@ -956,9 +1051,10 @@ decideFromIdentities expected identitiesResult nested (TargetRecord recorded bud
     -- with a top-level document base), a compiler-derived lambda-lifted
     -- worker ('base$liftedN' with a top-level or nested base, chained
     -- suffixes included: see Note [Derived $lifted worker provenance]),
-    -- or a GHC worker/wrapper, SpecConstr, or instance-method clone
-    -- ('$w<base>', '<caller>_$s<callee>', '<dfun>_$c<method>' anchored
-    -- at a verified top-level base: see Note [Derived GHC worker
+    -- or a GHC worker/wrapper, SpecConstr, instance-method, or
+    -- liberate-case clone ('$w<base>', '<caller>_$s<callee>',
+    -- '<dfun>_$c<method>', '$l<base>', two-level '<loop>_<owner>_sat'
+    -- anchored at verified document bases: see Note [Derived GHC worker
     -- provenance] and 'isDerivedGhcWorkerRow') only while its lane is
     -- inert: it can neither select nor route, so it scopes out exactly
     -- like an unrecorded document worker.
@@ -1066,9 +1162,10 @@ decideFrameDoc expected ast record classified =
         -- 'isDerivedHofSpecRow'), compiler-derived '$liftedN' workers
         -- (see Note [Derived $lifted worker provenance] and
         -- 'isDerivedLiftedRow'), and GHC worker/wrapper, SpecConstr,
-        -- and instance-method clones (see Note [Derived GHC worker
-        -- provenance] and 'isDerivedGhcWorkerRow') count as document
-        -- workers here, in the same inert spirit as the main decider.
+        -- instance-method, and liberate-case clones (see Note [Derived
+        -- GHC worker provenance] and 'isDerivedGhcWorkerRow') count as
+        -- document workers here, in the same inert spirit as the main
+        -- decider.
         -- An unprovable membership (the identities themselves refused)
         -- keeps the legacy behavior; the main decider already refuses
         -- that input.

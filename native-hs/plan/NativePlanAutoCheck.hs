@@ -1333,6 +1333,184 @@ workerSpecChecks =
         (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
         _ -> RefuseAuto (BadRecord UnparseableRecord)
 
+-- W182 GhostRow wave (d4 NewSmallArray + 8aec ds$l/$cshowsPrec/apply
+-- clusters): late JSTG suffixes sit OUTSIDE GHC's '$w'/'$s' prefixes (live
+-- d4 '$wgo$cslet' with only '$wgo' bound), GHC liberate-case mints
+-- '$l<base>' outside workers ('$l$wfoo', '$lfoo'), and GHC SAT mints
+-- two-level '<loop>_<owner>_sat' workers ('foo_ds_sat',
+-- '$fShowT_$cshowsPrec_sat'). Each shape admits only while its lane is
+-- inert and every anchor is document-bound; forged bases, digit-suffixed
+-- '_sat', cross-unit rows, and active-lane non-document workers still
+-- refuse GhostRow fail-closed. See Note [Compiler-derived inert worker
+-- rows] and Note [Derived GHC worker provenance] in 'NativePlanAuto'.
+wgoTop, wgoCslet, wgoSat, wgoLicm :: JVal
+wgoTop = identity "$wgo" Nothing
+wgoCslet = identity "$wgo$cslet" Nothing
+wgoSat = identity "$wgo_sat" Nothing
+wgoLicm = identity "$wgo_hot_licm57" Nothing
+
+-- The d4 shape: the entry document binds ONLY the GHC worker '$wgo'
+-- (the wrapper 'go' never reaches the document); the record carries the
+-- ConstructorSpecialize clone '$wgo$cslet'.
+wgoOnlyDoc :: JVal
+wgoOnlyDoc = document [wgoTop]
+
+wgoOnlyTuples :: JVal -> [(Ident, MethodSpec, LaneVerdict)]
+wgoOnlyTuples ghost =
+  [tuple wgoTop 7 OutsideNativeIR, tuple ghost 8 OutsideNativeIR]
+
+-- Nested-only '$wgo' (the float-pool shape): top-level 'main' with a
+-- nested '$wgo' let binder.
+nestedWgoBind :: JVal
+nestedWgoBind = JObj [("binder", JObj [("id", localId "$wgo")]), ("rhs", JObj [])]
+
+nestedWgoDoc :: JVal
+nestedWgoDoc = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", mainTop)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [nestedWgoBind]), ("body", JObj [])])])]])]
+
+-- Liberate-case rows: '$l<base>' over a top-level or nested anchor.
+liberGo, liberWgo, liberApply, liberMeth, liberEvil, bareLiber :: JVal
+liberGo = identity "$lgo" Nothing
+liberWgo = identity "$l$wgo" Nothing
+liberApply = identity "$lapply" Nothing
+liberMeth = identity "$l$fShowT_$cshowsPrec" Nothing
+liberEvil = identity "$levil" Nothing
+bareLiber = identity "$l" Nothing
+
+foreignLiber :: JVal
+foreignLiber = JObj [("entity",JStr "binding"),("unit",JStr "other"),
+  ("module",JStr "Other"),("name",JStr "$lgo"),("ns",JStr "v")]
+
+methTop, methSat :: JVal
+methTop = identity "$fShowT_$cshowsPrec" Nothing
+methSat = identity "$fShowT_$cshowsPrec_sat" Nothing
+
+-- Two-level GHC SAT workers: '<loop>_<owner>_sat' with a top-level
+-- owner and a nested loop.
+fooDsSat, evilDsSat, fooEvilSat, fooDsSat0, applyGoSat, forgedWgoCslet :: JVal
+fooDsSat = identity "foo_ds_sat" Nothing
+evilDsSat = identity "evil_ds_sat" Nothing
+fooEvilSat = identity "foo_evil_sat" Nothing
+fooDsSat0 = identity "foo_ds_sat0" Nothing
+applyGoSat = identity "apply_go_sat" Nothing
+forgedWgoCslet = identity "$wevil$cslet" Nothing
+
+foreignWgoCslet :: JVal
+foreignWgoCslet = JObj [("entity",JStr "binding"),("unit",JStr "other"),
+  ("module",JStr "Other"),("name",JStr "$wgo$cslet"),("ns",JStr "v")]
+
+-- Top-level owner with a nested loop (the '<loop>_<owner>' pool shape).
+nestedLoopDoc :: JVal -> String -> JVal
+nestedLoopDoc top loop = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", top)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [JObj [("binder", JObj [("id", localId loop)]), ("rhs", JObj [])]]),
+      ("body", JObj [])])])]])]
+
+ghostRow182Checks :: [(String,Bool)]
+ghostRow182Checks =
+  [("d4 suffix-outside-worker scopes out on a lone top-level anchor",
+      run expected wgoOnlyDoc (record [row wgoTop 7, row wgoCslet 8])
+        (wgoOnlyTuples wgoCslet) == KeepOrdinary NoEligible)
+  ,("d4 sat-outside-worker scopes out on a lone top-level anchor",
+      run expected wgoOnlyDoc (record [row wgoTop 7, row wgoSat 8])
+        (wgoOnlyTuples wgoSat) == KeepOrdinary NoEligible)
+  ,("d4 licm-outside-worker scopes out on a lone top-level anchor",
+      run expected wgoOnlyDoc (record [row wgoTop 7, row wgoLicm 8])
+        (wgoOnlyTuples wgoLicm) == KeepOrdinary NoEligible)
+  ,("d4 suffix-outside-worker scopes out on a nested-only anchor",
+      run expected nestedWgoDoc (record [row mainTop 7, row wgoCslet 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple wgoCslet 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("liberate prefix scopes out on a top-level anchor",
+      run expected (document [goTop]) (record [row goTop 7, row liberGo 8])
+        [tuple goTop 7 OutsideNativeIR, tuple liberGo 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("liberate outside worker scopes out through the wrapper anchor",
+      run expected (document [goTop]) (record [row goTop 7, row liberWgo 8])
+        [tuple goTop 7 OutsideNativeIR, tuple liberWgo 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("liberate prefix scopes out on a nested anchor",
+      run expected nestedGoDoc (record [row mainTop 7, row liberGo 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple liberGo 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("liberate method worker scopes out on its top-level method",
+      run expected (document [methTop]) (record [row methTop 7, row liberMeth 8])
+        [tuple methTop 7 OutsideNativeIR, tuple liberMeth 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("sat of instance method scopes out on its top-level method",
+      run expected (document [methTop]) (record [row methTop 7, row methSat 8])
+        [tuple methTop 7 OutsideNativeIR, tuple methSat 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("two-level sat scopes out on a top owner plus nested loop",
+      run expected (nestedLoopDoc dsTop "foo")
+        (record [row dsTop 7, row fooDsSat 8])
+        [tuple dsTop 7 OutsideNativeIR, tuple fooDsSat 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("two-level sat scopes out for an apply loop under its owner",
+      run expected (nestedLoopDoc goTop "apply")
+        (record [row goTop 7, row applyGoSat 8])
+        [tuple goTop 7 OutsideNativeIR, tuple applyGoSat 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("liberate apply scopes out on a nested anchor",
+      run expected (nestedLoopDoc mainTop "apply")
+        (record [row mainTop 7, row liberApply 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple liberApply 8 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("forged lone-worker suffix still ghost-refuses",
+      run expected (document [mapBase]) (record [row forgedWgoCslet 8])
+        [tuple forgedWgoCslet 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker forgedWgoCslet))))
+  ,("cross-unit suffix-outside-worker still ghost-refuses",
+      run expected wgoOnlyDoc (record [row wgoTop 7, row foreignWgoCslet 8])
+        [tuple wgoTop 7 OutsideNativeIR, tuple foreignWgoCslet 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker foreignWgoCslet))))
+  ,("bare liberate prefix still ghost-refuses",
+      run expected (document [goTop]) (record [row goTop 7, row bareLiber 8])
+        [tuple goTop 7 OutsideNativeIR, tuple bareLiber 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker bareLiber))))
+  ,("forged liberate base still ghost-refuses",
+      run expected (document [goTop]) (record [row goTop 7, row liberEvil 8])
+        [tuple goTop 7 OutsideNativeIR, tuple liberEvil 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker liberEvil))))
+  ,("cross-unit liberate forgery still ghost-refuses",
+      run expected (document [goTop]) (record [row goTop 7, row foreignLiber 8])
+        [tuple goTop 7 OutsideNativeIR, tuple foreignLiber 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker foreignLiber))))
+  ,("selectable liberate worker still ghost-refuses",
+      run expected (document [goTop]) (record [row goTop 7, row liberGo 8])
+        [tuple goTop 7 OutsideNativeIR
+        ,tuple liberGo 8 (UniqueAdmitted (plan liberGo 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker liberGo))))
+  ,("ambiguous liberate worker still ghost-refuses",
+      run expected (document [goTop]) (record [row goTop 7, row liberGo 8])
+        [tuple goTop 7 OutsideNativeIR, tuple liberGo 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker liberGo))))
+  ,("two-level sat with forged loop still ghost-refuses",
+      run expected (nestedLoopDoc dsTop "foo")
+        (record [row dsTop 7, row evilDsSat 8])
+        [tuple dsTop 7 OutsideNativeIR, tuple evilDsSat 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker evilDsSat))))
+  ,("two-level sat with forged owner still ghost-refuses",
+      run expected (nestedLoopDoc dsTop "foo")
+        (record [row dsTop 7, row fooEvilSat 8])
+        [tuple dsTop 7 OutsideNativeIR, tuple fooEvilSat 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker fooEvilSat))))
+  ,("digit-suffixed two-level sat still ghost-refuses",
+      run expected (nestedLoopDoc dsTop "foo")
+        (record [row dsTop 7, row fooDsSat0 8])
+        [tuple dsTop 7 OutsideNativeIR, tuple fooDsSat0 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker fooDsSat0))))
+  ,("selectable two-level sat still ghost-refuses",
+      run expected (nestedLoopDoc dsTop "foo")
+        (record [row dsTop 7, row fooDsSat 8])
+        [tuple dsTop 7 OutsideNativeIR
+        ,tuple fooDsSat 8 (UniqueAdmitted (plan fooDsSat 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker fooDsSat))))
+  ]
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -1347,7 +1525,7 @@ main = do
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
       ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks ++ liftedChecks ++ optimizerChecks
-      ++ workerSpecChecks)
+      ++ workerSpecChecks ++ ghostRow182Checks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of
