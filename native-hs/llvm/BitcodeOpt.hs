@@ -55,7 +55,11 @@
 -- Every pass preserves lint-cleanliness ('BitcodeLinter'): substitutions
 -- only replace uses by constants or retarget calls at matching
 -- prototypes, terminator rewrites keep existing labels, and every
--- removal is followed by dense 'ValTmp' renumbering.
+-- removal is followed by dense 'ValTmp' renumbering. Tail markers,
+-- calling conventions, call attributes and alignments travel
+-- unchanged through every rewrite (the trampoline bypass keeps the
+-- call-site convention and refuses on drift); no pass invents,
+-- drops, or renames an attribute.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -839,10 +843,16 @@ bypassFunc gots fns tramps f = case funBody f of
             , Just target <- resolveGotSlot gots fns (trampGot t) k
                                 (trampCC t) (trampFunTy t)
             , Just targetF <- Map.lookup target fns
+            -- Fail closed on convention drift: the retarget must keep
+            -- the call-site convention (tail kind and call attributes
+            -- travel unchanged below), never silently switch it to the
+            -- target's. Reachable inputs always agree here (both match
+            -- the trampoline), so this only refuses future shapes.
+            , funCallConv targetF == cc
             , let kept =
                     [v | (j, v) <- zip [0 ..] cargs, j /= trampIdxArg t]
             , length kept == length (funParams targetF) ->
-                ( ICall tk (funCallConv targetF)
+                ( ICall tk cc
                     (TyFun (funRetType targetF)
                            (map fst (funParams targetF)) False)
                     (ValGlobal target) kept cattrs

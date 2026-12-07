@@ -577,7 +577,12 @@ exCC e@(SList _) = do
   case h of
     "cc" -> do
       n <- exArity1 "callconv" args
-      CCOther <$> exAsInt "callconv" n
+      i <- exAsInt "callconv" n
+      -- Numeric conventions are target-assigned and non-negative; a
+      -- negative code is malformed input, never a real convention.
+      if i < 0
+        then Left "sexpr: callconv out of range"
+        else Right (CCOther i)
     _ -> Left ("sexpr: unknown callconv: " ++ h)
 exCC _ = Left "sexpr: expected callconv"
 
@@ -621,7 +626,12 @@ exAttr e = do
     "writeonly" -> exArity "attr" 0 args >> Right AWriteOnly
     "align" -> do
       v <- exArity1 "attr" args
-      AAlign <$> exAsInt "attr" v
+      a <- exAsInt "attr" v
+      -- Attribute alignments are byte counts: non-positive values are
+      -- malformed (the writer rejects them at emission).
+      if a <= 0
+        then Left "sexpr: attr align out of range"
+        else Right (AAlign a)
     "immarg" -> exArity "attr" 0 args >> Right AImmarg
     "captures-none" -> exArity "attr" 0 args >> Right ACapturesNone
     "nofree" -> exArity "attr" 0 args >> Right ANoFree
@@ -899,10 +909,18 @@ exVal e = do
   case h of
     "arg" -> do
       i <- exArity1 "value" args
-      ValArg <$> exAsInt "arg" i
+      n <- exAsInt "arg" i
+      -- Positional indices are definition numbers: negatives name no
+      -- definition and are malformed, never out-of-range-but-valid.
+      if n < 0
+        then Left "sexpr: arg out of range"
+        else Right (ValArg n)
     "tmp" -> do
       k <- exArity1 "value" args
-      ValTmp <$> exAsInt "tmp" k
+      n <- exAsInt "tmp" k
+      if n < 0
+        then Left "sexpr: tmp out of range"
+        else Right (ValTmp n)
     "global" -> do
       n <- exArity1 "value" args
       ValGlobal <$> exStr "global" n
@@ -1425,7 +1443,9 @@ exSwitchCase e = do
     [cE, bE] -> (,) <$> exConstVal cE <*> exStr "block" bE
     _ -> Left "sexpr: bad arity for switch case"
 
--- | An optional alignment.
+-- | An optional alignment. Non-positive byte counts are malformed
+-- (the writer rejects them at emission), so they fail closed here
+-- instead of round-tripping into the pipeline.
 exAlign :: SExp -> Either String (Maybe Int)
 exAlign e = do
   ~(h, args) <- exHead "align" e
@@ -1433,7 +1453,10 @@ exAlign e = do
     "no-align" -> exArity "align" 0 args >> Right Nothing
     "align" -> do
       n <- exArity1 "align" args
-      Just <$> exAsInt "align" n
+      a <- exAsInt "align" n
+      if a <= 0
+        then Left "sexpr: align out of range"
+        else Right (Just a)
     _ -> Left ("sexpr: expected align: " ++ h)
 
 -- ---------------------------------------------------------------------------
@@ -1577,8 +1600,11 @@ exBlock e = do
   ~(h, args) <- exHead "block" e
   case h of
     "block" -> case args of
-      (nE : isE) -> LlvmBlock <$> exStr "block" nE <*> mapM exInst isE
-      [] -> Left "sexpr: bad arity for block"
+      -- The grammar requires @inst+@: an instruction-less block has
+      -- no terminator and is malformed, never an empty body.
+      (nE : isE@(_ : _)) ->
+        LlvmBlock <$> exStr "block" nE <*> mapM exInst isE
+      _ -> Left "sexpr: bad arity for block"
     _ -> Left ("sexpr: expected block: " ++ h)
 
 bodyExp :: Maybe [LlvmBlock] -> SExp
@@ -1590,7 +1616,11 @@ exBody e = do
   ~(h, args) <- exHead "body" e
   case h of
     "decl" -> exArity "body" 0 args >> Right Nothing
-    "body" -> Just <$> mapM exBlock args
+    -- The grammar requires @body+@: a definition with no blocks has
+    -- no entry and is malformed, never an empty function.
+    "body" -> case args of
+      (_ : _) -> Just <$> mapM exBlock args
+      [] -> Left "sexpr: bad arity for body"
     _ -> Left ("sexpr: expected body: " ++ h)
 
 funcExp :: LlvmFunc -> SExp

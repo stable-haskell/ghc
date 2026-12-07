@@ -17,7 +17,8 @@
 -- 'LlvmIrQualityAudit'), and malformed shapes the optimizer pipeline
 -- cannot repair (non-constant or out-of-range struct-step
 -- @getelementptr@ indices, indices past a scalar element type, empty
--- @phi@s, duplicate @switch@ cases), which fail closed as
+-- @phi@s, duplicate @switch@ cases, duplicate block names, and
+-- invalid alignments), which fail closed as
 -- 'LintMalformed' instead of passing silent garbage downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
@@ -41,6 +42,7 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Array (Array, accumArray, bounds, inRange, listArray, (//), (!))
+import Data.Bits ((.&.))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -70,7 +72,8 @@ data LintIssue
   | LintMalformed !String !String
     -- ^ holder, detail: malformed shape the optimizer cannot repair
     -- (bad @getelementptr@ struct-step index, index past a scalar
-    -- element type, empty @phi@, duplicate @switch@ case)
+    -- element type, empty @phi@, duplicate @switch@ case, duplicate
+    -- block name, invalid alignment)
   deriving (Eq, Show)
 
 -- | Lint one module. The empty list means lint-clean.
@@ -105,6 +108,8 @@ lintFunc fnMap syms funcNames f = case funBody f of
       ++ protoIssues
       ++ concatMap checkInstCasts flat
       ++ concatMap checkStructural flat
+      ++ dupBlockIssues
+      ++ alignIssues
     where
       fname :: String
       fname = funName f
@@ -397,27 +402,188 @@ lintFunc fnMap syms funcNames f = case funBody f of
           go seen ((c, _) : rest)
             | Set.member c seen = Just c
             | otherwise = go (Set.insert c seen) rest
+      -- | Duplicate block names fail closed: two definitions for one
+      -- label make every branch to it ambiguous, and the optimizer
+      -- (which files edges by label) cannot repair the shape.
+      dupBlockIssues :: [LintIssue]
+      dupBlockIssues = case dupName (map blockName blocks) of
+        Just n -> [LintMalformed fname ("duplicate block: " ++ n)]
+        Nothing -> []
+      -- | First duplicated block name, if any (same single-pass
+      -- discipline as 'dupCase').
+      dupName :: [String] -> Maybe String
+      dupName = go Set.empty
+        where
+          go :: Set String -> [String] -> Maybe String
+          go _ [] = Nothing
+          go seen (x : xs)
+            | Set.member x seen = Just x
+            | otherwise = go (Set.insert x seen) xs
+      -- | Invalid alignments fail closed: LLVM alignments are
+      -- positive powers of two (the writer refuses anything else at
+      -- emission), so a non-positive or non-power-of-two optional or
+      -- attribute alignment never reaches the writer.
+      alignIssues :: [LintIssue]
+      alignIssues =
+        [ LintMalformed fname "invalid alignment"
+        | mal <- funOptAligns
+        , badAlignOpt mal
+        ]
+        ++
+        [ LintMalformed fname "invalid attribute alignment"
+        | a <- funAttrAligns
+        , badAlignInt a
+        ]
+      -- | Every optional alignment the function declares: its own
+      -- plus every instruction-level one.
+      funOptAligns :: [Maybe Int]
+      funOptAligns = funAlign f : concatMap instOptAligns flat
+      -- | Every integer attribute alignment the function declares:
+      -- return, function and parameter attributes plus call-site
+      -- attributes.
+      funAttrAligns :: [Int]
+      funAttrAligns =
+        concatMap attrAlignVals
+          (funRetAttrs f : funAttrs f : map snd (funParams f)
+            ++ [attrs | ICall _ _ _ _ _ attrs <- flat])
+          ++ concatMap instIntAligns flat
 
 -- ---------------------------------------------------------------------------
 -- * Global initializers
 -- ---------------------------------------------------------------------------
 
 -- | Lint one global initializer: embedded addresses must resolve to
--- module symbols, and pointer/integer laundering constants are refused.
+-- module symbols, pointer/integer laundering constants are refused,
+-- and invalid alignments fail closed.
 lintGlobal :: Set String -> LlvmGlobal -> [LintIssue]
-lintGlobal syms g = case globInit g of
-  Nothing -> []
-  Just c ->
-    [ LintScopeViolation holder ("unknown global @" ++ x)
-    | x <- constGlobals c
-    , not (Set.member x syms)
-    ]
-      ++ [ LintSpuriousCast holder ("laundering constant in: " ++ show c)
-         | constLaunders c
-         ]
+lintGlobal syms g =
+  (case globInit g of
+    Nothing -> []
+    Just c ->
+      [ LintScopeViolation holder ("unknown global @" ++ x)
+      | x <- constGlobals c
+      , not (Set.member x syms)
+      ]
+        ++ [ LintSpuriousCast holder ("laundering constant in: " ++ show c)
+           | constLaunders c
+           ])
+    ++ [ LintMalformed holder "invalid alignment"
+       | badAlignOpt (globAlign g)
+       ]
+    ++ [ LintMalformed holder "invalid attribute alignment"
+       | a <- attrAlignVals (globAttrs g)
+       , badAlignInt a
+       ]
   where
     holder :: String
     holder = "@global:" ++ globName g
+
+-- | True for an optional alignment LLVM rejects: anything but a
+-- positive power of two (mirrors the writer's emission gate).
+badAlignOpt :: Maybe Int -> Bool
+badAlignOpt Nothing = False
+badAlignOpt (Just a) = badAlignInt a
+
+-- | True for an integer alignment LLVM rejects: non-positive or not
+-- a power of two.
+badAlignInt :: Int -> Bool
+badAlignInt a = a <= 0 || a .&. (a - 1) /= 0
+
+-- | Optional alignments declared by one instruction. Every
+-- constructor is explicit (no wildcard) so a future 'LlvmInst'
+-- constructor fails the '-Wall -Werror' gate until it is classified
+-- here.
+instOptAligns :: LlvmInst -> [Maybe Int]
+instOptAligns i = case i of
+  IAlloca _ _ mal -> [mal]
+  ILoad _ _ mal _ -> [mal]
+  IStore _ _ mal _ -> [mal]
+  ICmpXchg _ _ _ _ _ _ _ mal -> [mal]
+  IAtomicRMW _ _ _ _ _ _ mal -> [mal]
+  IBinop {} -> []
+  IFNeg {} -> []
+  ICast {} -> []
+  ICmp {} -> []
+  FCmp {} -> []
+  ISelect {} -> []
+  IGetElementPtr {} -> []
+  ILoadAtomic {} -> []
+  IStoreAtomic {} -> []
+  IFence {} -> []
+  IPhi {} -> []
+  IExtractValue {} -> []
+  IInsertValue {} -> []
+  IExtractElement {} -> []
+  IInsertElement {} -> []
+  IShuffleVector {} -> []
+  ICall {} -> []
+  IRet {} -> []
+  IBr {} -> []
+  ICondBr {} -> []
+  ISwitch {} -> []
+  IUnreachable -> []
+
+-- | Mandatory integer alignments declared by one instruction (atomic
+-- operations). Every constructor is explicit (no wildcard) so a
+-- future 'LlvmInst' constructor fails the '-Wall -Werror' gate until
+-- it is classified here.
+instIntAligns :: LlvmInst -> [Int]
+instIntAligns i = case i of
+  ILoadAtomic _ _ al _ _ -> [al]
+  IStoreAtomic _ _ al _ _ -> [al]
+  IBinop {} -> []
+  IFNeg {} -> []
+  ICast {} -> []
+  ICmp {} -> []
+  FCmp {} -> []
+  ISelect {} -> []
+  IAlloca {} -> []
+  IGetElementPtr {} -> []
+  ILoad {} -> []
+  IStore {} -> []
+  IFence {} -> []
+  ICmpXchg {} -> []
+  IAtomicRMW {} -> []
+  IPhi {} -> []
+  IExtractValue {} -> []
+  IInsertValue {} -> []
+  IExtractElement {} -> []
+  IInsertElement {} -> []
+  IShuffleVector {} -> []
+  ICall {} -> []
+  IRet {} -> []
+  IBr {} -> []
+  ICondBr {} -> []
+  ISwitch {} -> []
+  IUnreachable -> []
+
+-- | Integer attribute alignments carried by an attribute list. Every
+-- attribute is explicit (no wildcard) so a future 'LlvmAttr'
+-- constructor fails the '-Wall -Werror' gate until it is classified
+-- here.
+attrAlignVals :: [LlvmAttr] -> [Int]
+attrAlignVals [] = []
+attrAlignVals (a : rest) = case a of
+  AAlign n -> n : attrAlignVals rest
+  ANounwind -> attrAlignVals rest
+  ANoreturn -> attrAlignVals rest
+  ANoInline -> attrAlignVals rest
+  AAlwaysInline -> attrAlignVals rest
+  AUwtable _ -> attrAlignVals rest
+  ANoAlias -> attrAlignVals rest
+  ANonNull -> attrAlignVals rest
+  AReadOnly -> attrAlignVals rest
+  AReadNone -> attrAlignVals rest
+  AWriteOnly -> attrAlignVals rest
+  AImmarg -> attrAlignVals rest
+  ACapturesNone -> attrAlignVals rest
+  ANoFree -> attrAlignVals rest
+  AWillReturn -> attrAlignVals rest
+  ASpeculatable -> attrAlignVals rest
+  ANosync -> attrAlignVals rest
+  ANoCallback -> attrAlignVals rest
+  AZeroExt -> attrAlignVals rest
+  ASignExt -> attrAlignVals rest
 
 -- ---------------------------------------------------------------------------
 -- * Positions, types, dominators
