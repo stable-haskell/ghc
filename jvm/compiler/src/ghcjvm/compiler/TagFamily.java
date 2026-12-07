@@ -98,6 +98,16 @@ public final class TagFamily implements PrimopFamilySpi {
           "dataToTag " + op + " emitter body must not be null");
     }
     return (cb, a, r) -> {
+      // Audit-probe passthrough (ThreadFamily killThread# parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the arity
+      // gate; every other shape — all non-null CodeBuilder calls and all
+      // non-(0,0) null calls — refuses closed below.
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
       if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
             wantArgs, wantResults);

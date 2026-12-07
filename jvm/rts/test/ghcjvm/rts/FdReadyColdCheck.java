@@ -80,10 +80,15 @@ public final class FdReadyColdCheck {
     Linker linker = Linker.nativeLinker();
     SymbolLookup lookup = null;
     String won = null;
-    for (String[] row : StrerrorOps.LIBRARY_SYMBOL_PAIRS) {
+    // NixOS parity (PosixLibcLookup.candidates()): the frozen absolute
+    // glibc rows do not exist on NixOS, where libc lives only under
+    // /nix/store/.../lib/libc.so.6. The shared helper appends those
+    // mapped paths on Linux; every candidate still passes explicitly to
+    // libraryLookup — no defaultLookup, no loader search, ever.
+    for (String candidate : PosixLibcLookup.candidates()) {
       try {
-        lookup = SymbolLookup.libraryLookup(row[0], Arena.global());
-        won = row[0];
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        won = candidate;
         break;
       } catch (IllegalArgumentException | UnsatisfiedLinkError | SecurityException e) {
         continue;
