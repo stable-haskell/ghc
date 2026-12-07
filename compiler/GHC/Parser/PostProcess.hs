@@ -1019,7 +1019,9 @@ mkRuleBndrs :: HsRuleBndrsAnn -> Maybe [LRuleTyTmVar] -> [LRuleTyTmVar] -> RuleB
 mkRuleBndrs ann tvbs tmbs
   = RuleBndrs { rb_ext = ann
               , rb_tyvs = fmap (fmap (setLHsTyVarBndrNameSpace tvName . cvt_tv)) tvbs
-              , rb_tmvs = fmap (fmap cvt_tm) tmbs }
+              -- MicroHs does not solve Functor (XRec (GhcPass 'Parsed)).
+              -- GenLocated's fmap is L l (f x); spell that out.
+              , rb_tmvs = map (\ (L l t) -> L l (cvt_tm t)) tmbs }
   where
     -- cvt_tm turns RuleTyTmVars into RuleBnrs - this is straightforward
     cvt_tm (RuleTyTmVar ann v Nothing)    = RuleBndr ann v
@@ -2064,7 +2066,7 @@ instance DisambECP (HsExpr GhcPs) where
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (ExplicitList anns xs)
   mkHsSplicePV (L l a) = do
     !cs <- getCommentsFor l
-    return $ fmap (HsUntypedSplice NoExtField) (L (EpAnn (spanAsAnchor l) noAnn cs) a)
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsUntypedSplice NoExtField a)
   mkHsRecordPV opts l lrec a (fbinds, ddLoc) anns = do
     !cs <- getCommentsFor l
     r <- mkRecConstrOrUpdate opts a lrec (fbinds, ddLoc) anns
@@ -2143,7 +2145,7 @@ instance DisambECP (PatBuilder GhcPs) where
     p' <- checkLPat p
     let sig = mkHsPatSigType noAnn t
     sig_pat <- addSigPatP l p' sig anns
-    return $ fmap PatBuilderPat sig_pat
+    return $ case sig_pat of L l p -> L l (PatBuilderPat p)
   mkHsExplicitListPV l xs anns = do
     ps <- traverse checkLPat xs
     !cs <- getCommentsFor l
@@ -2999,7 +3001,8 @@ mkRdrRecordUpd overloaded_on exp@(L loc _) fbinds anns = do
   -- of the RecordUpd value we calculate.
   let (fs, ps) = partitionEithers fbinds
       fs' :: [LHsRecUpdField GhcPs GhcPs]
-      fs' = map (fmap mk_rec_upd_field) fs
+      -- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
+      fs' = map (mapXRec mk_rec_upd_field) fs
   case overloaded_on of
     False | not $ null ps ->
       -- A '.' was found in an update and OverloadedRecordUpdate isn't on.
@@ -3108,7 +3111,7 @@ checkNewOrData span name is_type_data = curry $ \ case
     -- namespace rather than the data constructor namespace.
     -- See Note [Type data declarations] in GHC.Rename.Module.
     handle_type_data
-      | is_type_data = map (fmap promote_constructor)
+      | is_type_data = map (mapXRec promote_constructor)
       | otherwise = id
 
 #if defined(__MHS__)
@@ -3329,7 +3332,7 @@ mkModuleImpExp warning (top, tcp) (L l specname) subs = do
         Just (ExplicitDataNamespace tok) -> IEData tok name
     ieNameFromSpec ImpExpQcWildcard{} = panic "ieNameFromSpec got wildcard"
 
-    wrapped = map (fmap ieNameFromSpec)
+    wrapped = map (\ (L l spec) -> L l (ieNameFromSpec spec))
 
 mkPlainImpExp :: LocatedN RdrName -> ImpExpQcSpec
 mkPlainImpExp name = ImpExpQcName Nothing name
