@@ -65,8 +65,11 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
     return new IllegalArgumentException(
-        "bytearrayatomic " + op + " emitter physical slot arity: saw ("
-            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+        "bytearrayatomic ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
   }
 
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
