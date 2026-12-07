@@ -20,6 +20,14 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
  * {@link ThrowToWaitIndex}; See Note [B3 BCO Bound Hot-Path Budget] in
  * {@link Bco}).
+ *
+ * <p>Ownership (isCurrentThreadBound#): the fiber {@code osBound} flag (read
+ * by {@link ThreadLabelOps#isCurrentThreadBound}) is the static binding
+ * attribute; this class owns the dynamic carrier proof. {@link
+ * #isCurrentThreadBound} holds exactly while this scope is entered on the
+ * calling carrier thread; the carrier record is dropped at scope exit, so a
+ * flagged fiber evaluated off its carrier — and any foreign thread — answers
+ * false.
  */
 public final class BoundThread {
   private final List<String> trace;
@@ -70,6 +78,11 @@ public final class BoundThread {
               } finally {
                 park.tryCancel();
                 trace.add("bound-exit");
+                // Ownership ends at scope exit: drop the carrier record so the
+                // ownership queries stop answering true for the dead scope.
+                // The tid diagnostic and the entered latch stay for post-hoc
+                // identity checks.
+                carrier.set(null);
                 done.countDown();
               }
             },
@@ -80,9 +93,11 @@ public final class BoundThread {
       return boundStartTimeout();
     }
     if (!done.await(30, TimeUnit.SECONDS)) {
-      // Do not use Java thread interruption (Goal 0008). Detach as daemon so
-      // tests can end without treating host interruption as Haskell delivery.
-      t.setDaemon(true);
+      // Do not use Java thread interruption (Goal 0008). A live carrier's
+      // daemon status is fixed at start (Thread.setDaemon throws
+      // IllegalThreadStateException on alive threads), so a hung carrier
+      // cannot be detached: report the documented ownership-timeout refusal
+      // and leave it running.
       return boundJoinTimeout();
     }
     t.join(5_000);
@@ -117,7 +132,9 @@ public final class BoundThread {
 
   /**
    * Cold join-timeout refusal, outlined off the hot entry. Never returns.
-   * The caller detaches the carrier as a daemon before this throw.
+   * The hung carrier keeps running (undetachable: daemon status is fixed at
+   * start); the caller observes exactly this refusal, never a JVM thread-state
+   * exception.
    */
   private static <T> T boundJoinTimeout() {
     throw new IllegalStateException("bound thread timed out");
@@ -150,6 +167,33 @@ public final class BoundThread {
   /** JVM carrier thread id for the bound scope (not an OS gettid). */
   public long carrierJvmThreadId() {
     return carrierJvmTid.get();
+  }
+
+  /**
+   * Ownership ground truth for {@code isCurrentThreadBound#}: true exactly
+   * while this scope is entered on the calling thread. Hot entry: one
+   * volatile read plus identity compares, zero allocation (See Note [B3 BCO
+   * Bound Hot-Path Budget] in {@link Bco}).
+   */
+  public boolean isCurrentThreadBound() {
+    return entered && Thread.currentThread() == carrier.get();
+  }
+
+  /**
+   * True exactly while {@code thread} is this scope's recorded carrier
+   * (ownership ends at scope exit; the tid diagnostic does not). A null
+   * thread refuses loudly: callers always name a thread.
+   */
+  public boolean isBoundCarrier(Thread thread) {
+    if (thread == null) {
+      throw rejectNullCarrier();
+    }
+    return thread == carrier.get();
+  }
+
+  /** Cold null-carrier refusal, outlined off the hot ownership entries. */
+  private static NullPointerException rejectNullCarrier() {
+    return new NullPointerException("BoundThread carrier");
   }
 
   /** @deprecated Use {@link #carrierJvmThreadId()}; kept for StmCheck rename. */

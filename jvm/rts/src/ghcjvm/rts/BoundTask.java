@@ -414,6 +414,21 @@ public final class BoundTask {
     }
   }
 
+  /**
+   * True exactly when {@code thread} is the attached bound carrier. The
+   * affinity ground truth for safe-FFI reentry: only this carrier may take
+   * the owner path ({@link #reenterOnBoundCarrier}); every other thread is a
+   * helper candidate ({@link #bind}) or a stranger. Null refuses loudly.
+   */
+  public boolean isBoundCarrier(Thread thread) {
+    if (thread == null) {
+      throw failNull("BoundTask.isBoundCarrier thread");
+    }
+    synchronized (monitor) {
+      return thread == boundCarrier;
+    }
+  }
+
   /** Current phase. */
   public Phase phase() {
     synchronized (monitor) {
@@ -469,13 +484,19 @@ public final class BoundTask {
    * Bind one helper to a live OFFERED generation (HELD). Refuses without
    * mutation when the generation is not live (revoked, ACKed, or foreign),
    * when the phase is not OFFERED (no stealing from a live owner in IDLE or
-   * from another helper in HELD), or when {@code helper} is null.
+   * from another helper in HELD), when {@code helper} is the bound carrier
+   * itself (self-bind would alias owner and helper; reentry returns through
+   * the owner path), or when {@code helper} is null.
    */
   public boolean bind(long generation, Thread helper) {
     if (helper == null) {
       throw failNull("BoundTask.bind helper");
     }
     synchronized (monitor) {
+      // Affinity: the bound carrier never binds its own offer as a helper.
+      if (helper == boundCarrier) {
+        return false;
+      }
       if (generation != epoch || phase != Phase.OFFERED) {
         return false;
       }
@@ -515,6 +536,37 @@ public final class BoundTask {
    */
   public boolean revokeOnNativeReturn() {
     synchronized (monitor) {
+      if (phase == Phase.OFFERED) {
+        phase = Phase.IDLE;
+        return true;
+      }
+      if (phase == Phase.HELD) {
+        returnPending = true;
+        return false;
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Safe-FFI reentry gate: a safe foreign call that calls back into Haskell
+   * lands on the bound carrier while an offer may be outstanding. Only the
+   * attached bound carrier may take this path (foreign callers refuse without
+   * mutation); the generation accounting mirrors {@link #revokeOnNativeReturn}
+   * exactly: OFFERED is absorbed back to IDLE (returns true; the offer is dead
+   * for late bind/ACK), HELD arms return-pending (returns false; the helper's
+   * ACK is still required), IDLE and RELEASED are no-ops (false). Never clears
+   * the slot: a revoked-but-unsettled request stays installed for post-revoke
+   * arbitration until explicit owner clear.
+   */
+  public boolean reenterOnBoundCarrier(Thread caller) {
+    if (caller == null) {
+      throw failNull("BoundTask.reenterOnBoundCarrier caller");
+    }
+    synchronized (monitor) {
+      if (caller != boundCarrier) {
+        return false;
+      }
       if (phase == Phase.OFFERED) {
         phase = Phase.IDLE;
         return true;
