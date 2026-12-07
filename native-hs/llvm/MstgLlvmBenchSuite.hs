@@ -60,6 +60,7 @@ module Main
 
 import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import LlvmBitcodeAst
@@ -564,7 +565,7 @@ kernels =
 -- repeated 'length' traversals by tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 kernelCountB3 :: Int
-kernelCountB3 = foldl' (\(!n) _ -> n + 1) 0 kernels
+kernelCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 kernels
 
 -- | Strict single-pass index from file stem to kernel: O(log N)
 -- probes instead of repeated linear scans. It does NOT replace
@@ -574,7 +575,7 @@ kernelCountB3 = foldl' (\(!n) _ -> n + 1) 0 kernels
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 kernelIndexB3 :: Map.Map String Kernel
 kernelIndexB3 =
-  foldl' (\m k -> Map.insert (kStem k) k m) Map.empty kernels
+  Data.List.foldl' (\m k -> Map.insert (kStem k) k m) Map.empty kernels
 
 -- | O(log N) kernel probe. 'Nothing' on unknown stems.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -587,7 +588,7 @@ lookupKernelB3 stem = Map.lookup stem kernelIndexB3
 -- (including @0/0@ on @[]@), with one traversal instead of two.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 meanOf :: [Double] -> Double
-meanOf xs = case foldl' step (0, 0 :: Int) xs of
+meanOf xs = case Data.List.foldl' step (0, 0 :: Int) xs of
   (s, n) -> s / fromIntegral n
   where
     step (!s, !n) x = (s + x, n + 1)
@@ -649,7 +650,7 @@ timeBinary label app blocks = do
 -- counters instead of three 'filter' traversals). Byte-identical.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 castCounts :: String -> (Int, Int, Int)
-castCounts ll = foldl' step (0, 0, 0) (lines ll)
+castCounts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
   where
     step (!p, !i, !b) l =
       ( p + fromEnum ("ptrtoint" `isInfixOf` l)

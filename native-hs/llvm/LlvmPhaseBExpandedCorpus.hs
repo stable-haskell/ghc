@@ -17,6 +17,7 @@ module LlvmPhaseBExpandedCorpus
   , memberBenchB3
   ) where
 
+import qualified Data.List (foldl')
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -1469,7 +1470,7 @@ c12Module = mkGhcModule "c12-word-bitops-wrap"
 -- 'foldl'' instead of repeated 'length' traversals by tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 benchCellCountB3 :: [BenchCell] -> Int
-benchCellCountB3 = foldl' (\(!n) _ -> n + 1) 0
+benchCellCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0
 
 -- | Strict single-pass @(benchmark, variant)@ name set over any
 -- corpus slice: O(log N) membership probes instead of repeated
@@ -1477,7 +1478,7 @@ benchCellCountB3 = foldl' (\(!n) _ -> n + 1) 0
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 benchCellNameSetB3 :: [BenchCell] -> Set (String, String)
 benchCellNameSetB3 =
-  foldl' (\s c -> Set.insert (bcBench c, bcVariant c) s) Set.empty
+  Data.List.foldl' (\s c -> Set.insert (bcBench c, bcVariant c) s) Set.empty
 
 -- | O(log N) membership probe over a prebuilt 'benchCellNameSetB3'
 -- set (the set is built once by the caller, never per probe).

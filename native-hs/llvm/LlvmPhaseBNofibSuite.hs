@@ -18,6 +18,7 @@ module LlvmPhaseBNofibSuite
   , memberNofibB3
   ) where
 
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -1007,6 +1008,14 @@ bernOracle = unlines
   [ "module Main (main) where"
   , "import GHC.Clock (getMonotonicTimeNSec)"
   , "import System.Environment (getArgs)"
+  , "safeIdxB :: [(Integer, Integer)] -> Int -> (Integer, Integer)"
+  , "safeIdxB xs i"
+  , "  | i < 0 = error \"bernoulli: negative index\""
+  , "  | otherwise = goB xs i"
+  , "  where"
+  , "    goB (y : _) 0 = y"
+  , "    goB (_ : ys) n = goB ys (n - 1)"
+  , "    goB [] _ = error \"bernoulli: index out of bounds\""
   , "choose :: Integer -> Integer -> Integer"
   , "choose n k"
   , "  | k < 0 || k > n = 0"
@@ -1023,11 +1032,11 @@ bernOracle = unlines
   , "      | odd m = (0, 1)"
   , "      | otherwise ="
   , "          let ks = [0 .. m - 1] :: [Int]"
-  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bns !! k), snd (bns !! k)) | k <- ks ]"
+  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (safeIdxB bns k), snd (safeIdxB bns k)) | k <- ks ]"
   , "          in norm (-fst s, snd s * (fromIntegral m + 1))"
   , "printOracle :: IO ()"
   , "printOracle = do"
-  , "  let (n, d) = bns !! 10"
+  , "  let (n, d) = safeIdxB bns 10"
   , "  print n"
   , "  print d"
   , "  print n"
@@ -1037,14 +1046,14 @@ bernOracle = unlines
   , "runTimed salt = return $! sum"
   , "  [ fromIntegral n + fromIntegral d"
   , "  | j <- [1 .. 200 :: Int]"
-  , "  , let (n, d) = bnsU (salt + j) !! (10 + ((salt + j) `mod` 2)) ]"
+  , "  , let (n, d) = safeIdxB (bnsU (salt + j)) (10 + ((salt + j) `mod` 2)) ]"
   , "  where"
   , "    bnsU _ = (1, 1) : (-1, 2) : map bmT [2 ..]"
   , "    bmT m"
   , "      | odd m = (0, 1)"
   , "      | otherwise ="
   , "          let ks = [0 .. m - 1] :: [Int]"
-  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bnsU 0 !! k), snd (bnsU 0 !! k)) | k <- ks ]"
+  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (safeIdxB (bnsU 0) k), snd (safeIdxB (bnsU 0) k)) | k <- ks ]"
   , "          in norm (-fst s, snd s * (fromIntegral m + 1))"
   ]
   ++ timedOracleFooter
@@ -1642,14 +1651,14 @@ nofibProgs =
 -- repeated 'length' traversals by campaign tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgCountB3 :: Int
-nofibProgCountB3 = foldl' (\(!n) _ -> n + 1) 0 nofibProgs
+nofibProgCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 nofibProgs
 
 -- | Strict single-pass name set: O(log N) membership probes for
 -- campaign tooling instead of repeated list 'elem' scans.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgNameSetB3 :: Set String
 nofibProgNameSetB3 =
-  foldl' (\s p -> Set.insert (npName p) s) Set.empty nofibProgs
+  Data.List.foldl' (\s p -> Set.insert (npName p) s) Set.empty nofibProgs
 
 -- | O(log N) membership probe over 'nofibProgNameSetB3'.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -1663,7 +1672,7 @@ memberNofibB3 name = Set.member name nofibProgNameSetB3
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgIndexB3 :: Map.Map String NofibProg
 nofibProgIndexB3 =
-  foldl' (\m p -> Map.insert (npName p) p m) Map.empty nofibProgs
+  Data.List.foldl' (\m p -> Map.insert (npName p) p m) Map.empty nofibProgs
 
 -- | O(log N) program probe. 'Nothing' on unknown names.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.

@@ -70,6 +70,7 @@ import Control.Concurrent (threadDelay)
 import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -248,7 +249,7 @@ isColdOnly wi = wiKind wi == "bench"
 -- once instead of once per preceding @(++)@.
 -- See Note [B3 LLVM Corpus Perf].
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- | All 39 benchmark cells plus all 12 NoFib programs.
 allWorkItems :: [WorkItem]
@@ -266,7 +267,7 @@ allWorkItems = appendB3
 -- 'length' traversals by tooling).
 -- See Note [B3 LLVM Corpus Perf].
 workItemCountB3 :: Int
-workItemCountB3 = foldl' (\(!n) _ -> n + 1) 0 allWorkItems
+workItemCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 allWorkItems
 
 -- | Strict single-pass index from @(kind, key, variant)@ to the
 -- work item: O(log N) probes for campaign tooling instead of
@@ -276,7 +277,7 @@ workItemCountB3 = foldl' (\(!n) _ -> n + 1) 0 allWorkItems
 -- See Note [B3 LLVM Corpus Perf].
 workItemIndexB3 :: Map.Map (String, String, String) WorkItem
 workItemIndexB3 =
-  foldl' (\m wi -> Map.insert (wiKind wi, wiKey wi, wiVariant wi) wi m)
+  Data.List.foldl' (\m wi -> Map.insert (wiKind wi, wiKey wi, wiVariant wi) wi m)
     Map.empty allWorkItems
 
 -- | O(log N) work-item probe. 'Nothing' on unknown triples.
@@ -336,7 +337,7 @@ resetDir dir = do
 -- all three counters, instead of three 'filter' traversals.
 -- See Note [B3 LLVM Corpus Perf].
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = foldl' step (0, 0, 0) (lines ll)
+countCasts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
   where
     step (!p, !i, !b) l =
       ( p + fromEnum ("ptrtoint" `isInfixOf` l)

@@ -71,6 +71,7 @@ module Main
 
 import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -293,7 +294,7 @@ walkEntry dir entry = do
 -- Byte-identical counts. See Note [B3 LLVM Corpus Perf] in
 -- 'LlvmPhaseBExpandedRunner'.
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = foldl' step (0, 0, 0) (lines ll)
+countCasts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
   where
     step (!p, !i, !b) l =
       ( p + fromEnum ("ptrtoint" `isInfixOf` l)
@@ -754,14 +755,14 @@ allPrograms =
 -- repeated 'length' traversals by tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progCountB3 :: Int
-progCountB3 = foldl' (\(!n) _ -> n + 1) 0 allPrograms
+progCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 allPrograms
 
 -- | Strict single-pass program-name set: O(log N) membership
 -- probes instead of repeated list 'elem' scans.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progNameSetB3 :: Set String
 progNameSetB3 =
-  foldl' (\s p -> Set.insert (pBench p) s) Set.empty allPrograms
+  Data.List.foldl' (\s p -> Set.insert (pBench p) s) Set.empty allPrograms
 
 -- | O(log N) membership probe over 'progNameSetB3'.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -776,7 +777,7 @@ memberProgB3 name = Set.member name progNameSetB3
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progIndexB3 :: Map.Map String Program
 progIndexB3 =
-  foldl' (\m p -> Map.insert (pBench p) p m) Map.empty allPrograms
+  Data.List.foldl' (\m p -> Map.insert (pBench p) p m) Map.empty allPrograms
 
 -- | O(log N) program probe. 'Nothing' on unknown names.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -788,7 +789,7 @@ lookupProgB3 name = Map.lookup name progIndexB3
 -- once instead of once per preceding @(++)@.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- ---------------------------------------------------------------------------
 -- * Per-program pipeline
@@ -820,7 +821,7 @@ timeRun app = do
 -- @[]@), with one traversal instead of two.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 meanB3 :: [Double] -> Double
-meanB3 xs = case foldl' step (0, 0 :: Int) xs of
+meanB3 xs = case Data.List.foldl' step (0, 0 :: Int) xs of
   (s, n) -> s / fromIntegral n
   where
     step (!s, !n) x = (s + x, n + 1)
@@ -833,7 +834,7 @@ meanB3 xs = case foldl' step (0, 0 :: Int) xs of
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 geoMeanB3 :: [Double] -> Double
 geoMeanB3 [] = 0
-geoMeanB3 rs = case foldl' step (0, 0 :: Int) rs of
+geoMeanB3 rs = case Data.List.foldl' step (0, 0 :: Int) rs of
   (s, n) -> exp (s / fromIntegral n)
   where
     step (!s, !n) r = (s + log r, n + 1)
@@ -924,7 +925,7 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
             texts <- mapM (readFile . snd) lls
             let counts = map countCasts texts
                 addTotal (!a, !b, !c) (x, y, z) = (a + x, b + y, c + z)
-                (nPtr, nInt, nBit) = foldl' addTotal (0, 0, 0) counts
+                (nPtr, nInt, nBit) = Data.List.foldl' addTotal (0, 0, 0) counts
             printf "  %s casts: ptrtoint=%d inttoptr=%d ptr-bitcast=%d\n"
               name nPtr nInt nBit
             entryText <- readFile (dir </> "Main.16.ll")

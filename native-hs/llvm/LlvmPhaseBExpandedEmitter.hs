@@ -138,6 +138,7 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (producesResult)
 
 import qualified Data.ByteString as BS
+import qualified Data.List (foldl')
 import Data.Word (Word64)
 
 -- ---------------------------------------------------------------------------
@@ -947,7 +948,7 @@ mkGhcModule source entries extraFuncs extraGlobals decls =
       -- the entries (each reversed back once) instead of three
       -- separate traversals spelling the same three lists.
       (revFuncs, revGot, revInfo) =
-        foldl' fileEntry ([], [], []) entries
+        Data.List.foldl' fileEntry ([], [], []) entries
       fileEntry (fs, gs, is) e =
         (geFunc e : fs, ConstGlobalAddr (geName e) : gs, infoRow (geInfo e) : is)
       funcs = reverse revFuncs
