@@ -96,8 +96,7 @@ class MVarEnterReplayTriad(unittest.TestCase):
         for main in ("ghcjvm.compiler.finished.MultiSaveResumeCheck",
                      "ghcjvm.compiler.finished.FinishedModuleSpineCheck",
                      "ghcjvm.compiler.finished.FinishedModuleArrayCheck",
-                     "ghcjvm.compiler.finished"
-                     ".FinishedModuleThreadIdStatusCheck"):
+                     "ghcjvm.compiler.finished.FinishedModuleThreadIdStatusCheck"):
             with self.subTest(suite=main):
                 proc = run_java(main)
                 self.assertEqual(

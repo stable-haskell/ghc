@@ -7366,8 +7366,8 @@ check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedS
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-aot-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/clr-aot-check" +RTS -N2 -M512m -RTS
 
-check-flag-sprawl: ## Verify the 371-toggle Flag Sprawl Audit registry & unit suite (30 tests + live repo --check)
-	@timeout -k 5 90 python3 -m unittest discover -s tests/foundation -p "test_flag_sprawl_audit.py"
+check-flag-sprawl: ## Verify the 397-toggle Flag Sprawl Audit registry & unit suite (41 tests + live repo --check)
+	@timeout -k 5 240 python3 -m unittest discover -s tests/foundation -p "test_flag_sprawl_audit.py"
 	@timeout -k 5 60 python3 scripts/audit_flag_sprawl.py --check
 
 check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite (HARD/SOFTFP/SOFT, 64-bit, LDREX/STREX, PIC, Thumb-2, 419 assertions)
