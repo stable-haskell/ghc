@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_int;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -129,6 +130,57 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
     return new Codegen.Failure(name + " " + role + " expects a reference local");
   }
 
+  /** B3 cold arm: result-rep refusal construction lives off the hot path. */
+  private static Codegen.Failure failHeapAddrResult(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** The single non-void result lane, or null when the count differs. */
+  private static Rep singleNonVoidResult(OpE op) {
+    List<Rep> reps = op.resultReps();
+    Rep found = null;
+    int count = 0;
+    for (int i = 0, len = reps.size(); i < len; i++) {
+      Rep r = reps.get(i);
+      if (r == null || r.isVoid()) {
+        continue;
+      }
+      found = r;
+      count++;
+    }
+    return count == 1 ? found : null;
+  }
+
+  /**
+   * Fail-closed result-rep gate for {@code anyToAddr#}: exactly one non-void
+   * result lane of kind {@code ADDR} (the managed address; the zero-width
+   * {@code State#} lane is elided from document reps). A site declaring a
+   * word/reference result would otherwise deliver {@code r[0]} under the
+   * wrong lane (CCallConv Addr# confusion at the foreign boundary).
+   */
+  private static void checkAnyToAddrResults(OpE op) throws Codegen.Failure {
+    Rep lane = singleNonVoidResult(op);
+    if (lane == null || lane.kind() != Rep.Kind.ADDR) {
+      throw failHeapAddrResult("anyToAddr#", "one Addr# result");
+    }
+  }
+
+  /**
+   * Fail-closed result-rep gate for {@code addrToAny#}: exactly one
+   * boxed-levity result ({@code LIFTED}/{@code UNLIFTED}/{@code BOXED},
+   * mirroring the Admission narrowing). Any other lane would reinterpret the
+   * restored reference bits (CgStaticPointers static-key confusion).
+   */
+  private static void checkAddrToAnyResult(OpE op) throws Codegen.Failure {
+    Rep lane = singleNonVoidResult(op);
+    if (lane == null
+        || (lane.kind() != Rep.Kind.LIFTED
+            && lane.kind() != Rep.Kind.UNLIFTED
+            && lane.kind() != Rep.Kind.BOXED)) {
+      throw failHeapAddrResult("addrToAny#", "one boxed (LIFTED/UNLIFTED/BOXED) result");
+    }
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name,
       String role) throws Codegen.Failure {
@@ -169,6 +221,7 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAnyToAddr(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    checkAnyToAddrResults(op);
     emitRoundTrip(op, k, m, ctx, "anyToAddr#", "anyToAddr", "value", 2,
         "two arguments (value and State#)");
   }
@@ -180,6 +233,7 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAddrToAny(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    checkAddrToAnyResult(op);
     emitRoundTrip(op, k, m, ctx, "addrToAny#", "addrToAny", "address", 1, "one argument");
   }
 

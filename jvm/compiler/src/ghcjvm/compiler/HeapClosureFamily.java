@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -117,6 +118,34 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
     return new Codegen.Failure(what + " expects a reference local");
   }
 
+  /** B3 cold arm: result-rep refusal construction lives off the hot path. */
+  private static Codegen.Failure failClosureResult(String expectation) {
+    return new Codegen.Failure("closureSize# expects " + expectation);
+  }
+
+  /**
+   * Fail-closed result-rep gate: exactly one non-void result lane of kind
+   * {@code INT} (the {@code Int#} size in machine words). A site declaring a
+   * reference, address, or second lane would otherwise reinterpret the
+   * {@code w[0]} size bits under the wrong representation.
+   */
+  private static void checkClosureSizeResults(OpE op) throws Codegen.Failure {
+    List<Rep> reps = op.resultReps();
+    Rep found = null;
+    int count = 0;
+    for (int i = 0, len = reps.size(); i < len; i++) {
+      Rep r = reps.get(i);
+      if (r == null || r.isVoid()) {
+        continue;
+      }
+      found = r;
+      count++;
+    }
+    if (count != 1 || found.kind() != Rep.Kind.INT) {
+      throw failClosureResult("one Int# result");
+    }
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
@@ -161,6 +190,7 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
     if (args.size() != 1) {
       throw failClosureArity(name);
     }
+    checkClosureSizeResults(op);
     int closure = refArg(ctx, args, 0, m, name + " closure");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);

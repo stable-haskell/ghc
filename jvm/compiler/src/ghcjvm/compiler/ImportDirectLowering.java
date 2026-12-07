@@ -509,11 +509,36 @@ public final class ImportDirectLowering {
     if (callee.isLocal() || invokeType == null) {
       return null;
     }
-    if (callee.unit() == null || callee.module() == null || callee.name() == null) {
+    if (callee.unit() == null || callee.unit().isEmpty()
+        || callee.module() == null || callee.module().isEmpty()
+        || callee.name() == null || callee.name().isEmpty()) {
       return null;
     }
     if (arity < 0) {
       return null;
+    }
+    // Haskell $direct calling convention (codeGen CCallConv): the site type
+    // is the scalar lane signature the caller already computed:
+    // a leading Fiber plus only word (long) and reference (Object) lanes.
+    // Anything else (empty params, a non-Fiber first lane, or scalar lanes a
+    // foreign ccall would carry such as int/float/double) stays on the
+    // legacy path instead of minting a mismatched bootstrap: fail closed to
+    // legacy, never mislink. Note: arity is deliberately NOT tied to
+    // params.size() - 1 here (probe shapes pin wider arities); only the lane
+    // convention is gated. Static-linkage coordinates must be non-empty for
+    // the same reason (CgStaticPointers): an empty unit/module/symbol would
+    // otherwise mint an unresolvable per-callsite bootstrap.
+    List<ClassDesc> params = invokeType.parameterList();
+    if (params.isEmpty() || !params.get(0).equals(BsmHolder.CD_FIBER)) {
+      return null;
+    }
+    for (int i = 1; i < params.size(); i++) {
+      ClassDesc p = params.get(i);
+      // B3: word lanes are the primitive long descriptor, not the class
+      // named "long" (same canonical comparison as the unboxed sibling).
+      if (!p.equals(ConstantDescs.CD_long) && !p.equals(ConstantDescs.CD_Object)) {
+        return null;
+      }
     }
     return DynamicCallSiteDesc.of(BsmHolder.BSM, "runDirect", invokeType, callee.unit(),
         callee.module(), callee.name(), arity);
