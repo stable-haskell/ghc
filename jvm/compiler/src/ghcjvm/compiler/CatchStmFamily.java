@@ -24,6 +24,29 @@ import java.util.Set;
  *
  * <p>Registration ({@code Spec}, {@code Primops}, admission, dispatch) stays
  * integrator-owned: this class is driven directly until then.
+ *
+ * <p>Note [W190-07 catchSTM# emitter arity gate]: the {@code catchSTM#}
+ * emitter below is a Codegen-owned refusal (the handler owns {@link
+ * ghcjvm.rts.CatchStmFrame} emission), but direct emitter misuse must
+ * still fail closed with the op and the physical slot shape instead of
+ * the bare Codegen-owned refusal. The refusing emitter is therefore
+ * wrapped in {@code checked(op, wantArgs, wantResults)} (the {@code
+ * ArrayFamily} precedent): off-arity arrays refuse with an {@code
+ * IllegalArgumentException} naming the op and the saw/want shapes, while
+ * the exact physical shape still refuses with the {@code
+ * IllegalStateException} naming the Codegen owner. Pin (live {@code
+ * Primops} Spec slot counts, VOID omitted; the control-effect branch
+ * always passes an empty result array): {@code catchSTM#} (2,0). Valid
+ * flows never reach this emitter (Codegen-owned dispatch goes to the
+ * handler), so valid emission is byte-identical.
+ *
+ * <p>Note [W190-07 catchSTM# masking]: {@code catchSTM#} performs no mask
+ * transition by design (mirrors the documented handler contract): the
+ * child transaction runs under the ambient mask, and asynchronous
+ * delivery plus {@code retry#} bypass the handler in {@link
+ * ghcjvm.rts.CatchStmFrame#shouldBypass} while abort/read-retention still
+ * apply. The handler therefore installs no {@code MaskFrame} and stores
+ * no {@code f.mask}; the test pins that absence.
  */
 public final class CatchStmFamily implements PrimopFamilySpi {
   @Override
@@ -58,12 +81,43 @@ public final class CatchStmFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 cold arity-refusal builder for the catchSTM lane (DelayFamily
+   * parity). The handler already guards the logical token arity
+   * ({@code args.size() != 3}); this attributes direct emitter misuse
+   * with the op and the physical slot shape instead of the bare
+   * Codegen-owned refusal. The exact shape still refuses with the owner
+   * message unchanged.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "catchstm ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Slots (live Primops Spec): catchSTM# [LIFTED, LIFTED, VOID] -> 2 arg
+    // slots; control-effect results unused.
     Primops.Emitter codegenOwned = (cb, a, r) -> {
       throw new IllegalStateException("catchSTM# must be emitted by Codegen");
     };
-    out.put("catchSTM#", codegenOwned);
+    out.put("catchSTM#", checked("catchSTM#", 2, 0, codegenOwned));
     return Map.copyOf(out);
   }
 

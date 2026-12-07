@@ -27,6 +27,15 @@ import java.util.Set;
  * (the MVar precedent): the emitter path always falls through to
  * {@code deliver()}, so the blocking lowering lives in the handler and
  * the Spec emitter refuses (MF17-4).
+ *
+ * <p>Note [W190-07 delay# interruptibility]: {@code delay#} is an
+ * interruptible sleep (the {@code threadDelay} precedent): the handler
+ * performs no mask transition by design. It stores no {@code f.mask} and
+ * installs no {@code MaskFrame}; the BLOCK park leaves the ambient mask
+ * untouched so a pending asynchronous exception stays deliverable on the
+ * resume paths, and the FAULT leg propagates without swallowing. The
+ * test pins that absence alongside the existing {@code checked("delay#",
+ * 1, 0)} emitter gate.
  */
 public final class DelayFamily implements PrimopFamilySpi {
   @Override

@@ -26,6 +26,21 @@ import java.util.Set;
  * {@code emitMask}) plus the raise/getMaskingState emitters (moved from
  * {@code Primops}). {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/exception.json}.
+ *
+ * <p>Note [W190-07 Codegen-owned emitter arity gates]: the {@code catch#}
+ * and {@code mask*} emitters below are Codegen-owned refusals (the
+ * handlers own frame emission), but direct emitter misuse must still fail
+ * closed with the op and the physical slot shape instead of the bare
+ * Codegen-owned refusal. Every refusing emitter is therefore wrapped in
+ * {@code checked(op, wantArgs, wantResults)} (the {@code ArrayFamily}
+ * precedent): off-arity arrays refuse with an {@code
+ * IllegalArgumentException} naming the op and the saw/want shapes, while
+ * the exact physical shape still refuses with the {@code
+ * IllegalStateException} naming the Codegen owner. Pins (live {@code
+ * Primops} Spec slot counts, VOID omitted; the control-effect branch
+ * always passes an empty result array): {@code catch#} (2,0), each {@code
+ * mask*} (1,0). Valid flows never reach these emitters (Codegen-owned
+ * dispatch goes to the handlers), so valid emission is byte-identical.
  */
 public final class ExceptionFamily implements PrimopFamilySpi {
   @Override
@@ -244,19 +259,23 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     out.put("raiseDivZero#", checked("raiseDivZero#", 0, 0, raisePlaceholder("divZero")));
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
+    // Slots (live Primops Spec): catch# [LIFTED, LIFTED, VOID] -> 2 arg
+    // slots; control-effect results unused.
     Primops.Emitter codegenOwned = (cb, a, r) -> {
       throw new IllegalStateException("catch# must be emitted by Codegen");
     };
-    out.put("catch#", codegenOwned);
+    out.put("catch#", checked("catch#", 2, 0, codegenOwned));
 
     // mask*: STG-saturated shape from primops TABLE type_sig + GHC dump
     // (action + State# → (# State#, a #)). Codegen owns MaskFrame install.
+    // Slots (live Primops Spec): each mask* [LIFTED, VOID] -> 1 arg slot;
+    // control-effect results unused.
     Primops.Emitter maskOwned = (cb, a, r) -> {
       throw new IllegalStateException("mask primop must be emitted by Codegen");
     };
-    out.put("maskAsyncExceptions#", maskOwned);
-    out.put("maskUninterruptible#", maskOwned);
-    out.put("unmaskAsyncExceptions#", maskOwned);
+    out.put("maskAsyncExceptions#", checked("maskAsyncExceptions#", 1, 0, maskOwned));
+    out.put("maskUninterruptible#", checked("maskUninterruptible#", 1, 0, maskOwned));
+    out.put("unmaskAsyncExceptions#", checked("unmaskAsyncExceptions#", 1, 0, maskOwned));
 
     // Slots (live Primops Spec): getMaskingState# [VOID] -> 0 arg slots,
     // [VOID, INT] -> 1 result slot. Ordinary (non-control-effect) path.
