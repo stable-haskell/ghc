@@ -96,16 +96,36 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
     {"writeWord8ArrayAsAddr#", "writeWord8ArrayAsAddr"},
   };
 
-  /**
-   * B3 cold arity-refusal builder shared by all pointer lanes (no per-name
-   * duplication). The {@code checked} guard keeps only the length tests
-   * plus the throw on the hot path; the message concat and the {@code
+  /*
+   * Note [W194-03 ByteArrayPointer Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below index the physical slot arrays directly (a[0..2],
+   * r[0]), so a short array used to surface as the JVM's own bounds
+   * refusal with no op attribution, a null array as a raw
+   * NullPointerException, a negative slot value was silently emitted into
+   * the classfile far from the offending primop site, and a long array
+   * was silently admitted. Every row is therefore wrapped in
+   * checked(op, wantArgs, wantResults) (the ArrayFamily precedent) with
+   * precedence null, arity, slot values, emit: a null builder or slot
+   * array refuses with the attributed null diagnostic, an off-arity array
+   * with an IllegalArgumentException naming the op and the saw/want
+   * shapes, and a negative or past-limit (> 0xFFFF, JVMS max_locals is
+   * u2) slot value with the op-attributed slot diagnostic; an
+   * exact-arity, in-bounds call delegates unchanged. Valid arities with
+   * in-bounds slots emit byte-identical bodies. The F-A2-BA
+   * source-scoped trusted-cell contract (frozen vs mutable carrier
+   * resolution), the 8-byte offset alignment of the AsAddr views, and the
+   * stale-cell ownership refusals stay inside the {@code
+   * ByteArrayPointerOps} entries (each row pins its exact entry target
+   * so the audit stays bound).
+   *
+   * B3 cold builders shared by all pointer lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the tests plus the
+   * throws on the hot path; the message concat and the {@code
    * IllegalArgumentException} construction live here so every hot entry
    * stays well under the 325 B C2 inline budget. The assembly uses {@code
    * .concat} chains, never {@code +}: zero {@code invokedynamic} in the
-   * checked helpers (ArrayFamily precedent). Previously a short slot
-   * array surfaced as the JVM's own bounds refusal; valid arities emit
-   * byte-identical code.
+   * checked helpers (ArrayFamily precedent).
    */
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
@@ -117,13 +137,74 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /**
+   * B3 cold null-slot refusal: a null builder or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bytearraypointer ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "bytearraypointer ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "bytearraypointer ".concat(op).concat(" emitter body must not be null"));
+    }
     return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
