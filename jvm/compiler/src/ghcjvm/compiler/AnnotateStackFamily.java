@@ -15,6 +15,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -87,6 +88,125 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
    */
   private static final Set<String> CONTROL_EFFECTS = Set.of("annotateStack#");
 
+  /*
+   * Note [Wave 205 AnnotateStack Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The Codegen-owned refusing stub below used to throw its owner message
+   * for every direct misuse with no arity signal, and a null carrier or
+   * slot array arrived at the throw site unattributed. The stub is
+   * therefore wrapped in checkedOwned(op, wantArgs, wantResults) (the
+   * ConcurrencyFamily precedent) with precedence probe-passthrough, null,
+   * arity, slot values, owner: the exact (null, [], []) audit-probe shape
+   * passes through to the owner {@code IllegalStateException} (audit
+   * parity with the DelayFamily/CatchStmFamily blocking-handler probes),
+   * every other malformed shape refuses closed with the attributed null,
+   * arity, or slot diagnostic, and only an exact-arity, in-bounds call
+   * reaches the owner message. Valid flows never reach this stub
+   * (Codegen-owned dispatch goes to the handler), so valid emission is
+   * byte-identical. The stub pins the minimal (annotation, action) pair
+   * (2, 0): the per-site result geometry stays handler-owned.
+   *
+   * B3 cold builders: the guard keeps only the tests plus the throws on
+   * the hot path; the message concat and the exception construction live
+   * here so the hot entry stays well under the 325 B C2 inline budget.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "annotatestack ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * B3 cold null-builder refusal builder (ArrayFamily parity): a null
+   * {@code CodeBuilder} outside the exact audit-probe shape refuses with
+   * an attributed {@code IllegalArgumentException} naming the op instead
+   * of escaping as a raw {@code NullPointerException}. Outlined so hot
+   * entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseBuilder(String op) {
+    return new IllegalArgumentException(
+        "annotatestack ".concat(op).concat(" emitter null CodeBuilder"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of reaching the owner message far from the
+   * offending primop site. The upper method-frame bound stays the
+   * verifier's domain (the stub carries no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "annotatestack ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard for the Codegen-owned stub: fail closed
+   * on malformed slots, pass the exact audit probe through to the owner,
+   * delegate unchanged otherwise.
+   */
+  private static Primops.Emitter checkedOwned(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    Objects.requireNonNull(body,
+        "annotatestack ".concat(op).concat(" emitter body must not be null"));
+    return (cb, a, r) -> {
+      // Audit-probe passthrough (DelayFamily/CatchStmFamily parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the null and
+      // arity gates; every other shape — all non-null CodeBuilder calls
+      // and all non-(0,0) null calls — refuses closed below.
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
+      if (cb == null) {
+        throw refuseBuilder(op);
+      }
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      checkSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -94,7 +214,7 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
     Primops.Emitter codegenOwned = (cb, a, r) -> {
       throw new IllegalStateException("annotateStack# must be emitted by Codegen");
     };
-    out.put("annotateStack#", codegenOwned);
+    out.put("annotateStack#", checkedOwned("annotateStack#", 2, 0, codegenOwned));
     return Map.copyOf(out);
   }
 
@@ -171,6 +291,10 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
    */
   private static void emitAnnotate(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    Objects.requireNonNull(op, "annotatestack annotateStack# handler null op");
+    Objects.requireNonNull(k, "annotatestack annotateStack# handler null continuation");
+    Objects.requireNonNull(m, "annotatestack annotateStack# handler null method");
+    Objects.requireNonNull(ctx, "annotatestack annotateStack# handler null context");
     if (op.args().size() != 3) {
       throw failAnnotateArity();
     }
