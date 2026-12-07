@@ -46,6 +46,46 @@ public final class IntFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_STRING_VOID =
       MethodTypeDesc.of(CD_void, CD_String);
 
+  /**
+   * Cold arity-refusal builder: the message concat and the {@code
+   * IllegalArgumentException} construction live here so the hot entries carry
+   * only the length tests plus the throw. Previously a short slot array
+   * surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "int " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Cold null-slot refusal: fail closed before any emission, with the op named. */
+  private static IllegalArgumentException refuseNull(String op) {
+    return new IllegalArgumentException(
+        "int " + op + " emitter null slot: refusing null builder or slot array");
+  }
+
+  /** Arity and null guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNull(op);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /** Register one lane with its physical slot arity behind the shared guard. */
+  private static void put(Map<String, Primops.Emitter> out, String name,
+      int wantArgs, int wantResults, Primops.Emitter body) {
+    out.put(name, checked(name, wantArgs, wantResults, body));
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -53,12 +93,12 @@ public final class IntFamily implements PrimopFamilySpi {
     // re-exports); the default capacity would rehash mid-build.
     Map<String, Primops.Emitter> out = new LinkedHashMap<>(64);
     // Int#
-    out.put("+#", EmitterSupport.binary(CodeBuilder::ladd));
-    out.put("-#", EmitterSupport.binary(CodeBuilder::lsub));
-    out.put("*#", EmitterSupport.binary(CodeBuilder::lmul));
-    out.put("addIntC#", signedOverflow(false));
-    out.put("subIntC#", signedOverflow(true));
-    out.put("timesInt2#", (cb, a, r) -> {
+    put(out, "+#", 2, 1, EmitterSupport.binary(CodeBuilder::ladd));
+    put(out, "-#", 2, 1, EmitterSupport.binary(CodeBuilder::lsub));
+    put(out, "*#", 2, 1, EmitterSupport.binary(CodeBuilder::lmul));
+    put(out, "addIntC#", 2, 2, signedOverflow(false));
+    put(out, "subIntC#", 2, 2, signedOverflow(true));
+    put(out, "timesInt2#", 2, 3, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(EmitterSupport.CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
@@ -83,7 +123,7 @@ public final class IntFamily implements PrimopFamilySpi {
     // exact sign-extension test (high == low >> 63, as in timesInt2# above)
     // satisfies the vendor conservative contract: zero only on certain
     // no-overflow, with the correct answer for small args.
-    out.put("mulIntMayOflo#", (cb, a, r) -> {
+    put(out, "mulIntMayOflo#", 2, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.lmul();
@@ -108,23 +148,28 @@ public final class IntFamily implements PrimopFamilySpi {
     // overflow there. remInt# needs no guard: the native oracle stays 0
     // on (MIN_VALUE, -1) and the raw lrem already yields exactly that, so
     // guarding rem would over-refuse a defined result.
-    out.put("quotInt#", IntFamily::truncQuot);
-    out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
-    out.put("andI#", EmitterSupport.binary(CodeBuilder::land));
-    out.put("orI#", EmitterSupport.binary(CodeBuilder::lor));
-    out.put("xorI#", EmitterSupport.binary(CodeBuilder::lxor));
-    out.put("negateInt#", EmitterSupport.unary(CodeBuilder::lneg));
+    put(out, "quotInt#", 2, 1, IntFamily::truncQuot);
+    put(out, "remInt#", 2, 1, EmitterSupport.binary(CodeBuilder::lrem));
+    put(out, "andI#", 2, 1, EmitterSupport.binary(CodeBuilder::land));
+    put(out, "orI#", 2, 1, EmitterSupport.binary(CodeBuilder::lor));
+    put(out, "xorI#", 2, 1, EmitterSupport.binary(CodeBuilder::lxor));
+    put(out, "negateInt#", 1, 1, EmitterSupport.unary(CodeBuilder::lneg));
     // B3 pool-free bitwise-not: iconst_m1/i2l carries no ldc2_w entry,
     // bit-exact with the old ldc(-1L) (see Note [B3 Arith Descriptor and
     // Constant Sharing] in EmitterSupport).
-    out.put("notI#", EmitterSupport.unary(EmitterSupport::bitwiseNot));
-    out.put("uncheckedIShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
-    out.put("uncheckedIShiftRA#", EmitterSupport.shift(CodeBuilder::lshr));
-    out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
+    put(out, "notI#", 1, 1, EmitterSupport.unary(EmitterSupport::bitwiseNot));
+    put(out, "uncheckedIShiftL#", 2, 1, EmitterSupport.shift(CodeBuilder::lshl));
+    put(out, "uncheckedIShiftRA#", 2, 1, EmitterSupport.shift(CodeBuilder::lshr));
+    put(out, "uncheckedIShiftRL#", 2, 1, EmitterSupport.shift(CodeBuilder::lushr));
     // Int# comparisons live in CompareFamily (single owning map, same lcmp shape).
     // B3: shared instance (see Note [B3 Indexed Compare Rows]); no
-    // throwaway family allocation per IntFamily class-init.
-    out.putAll(CompareFamily.compareEmitters());
+    // throwaway family allocation per IntFamily class-init. Each re-export is
+    // registered behind this family's guard so the whole int lane refuses
+    // malformed slots with the op-attributed message; valid arities emit the
+    // shared shape unchanged.
+    for (Map.Entry<String, Primops.Emitter> cmp : CompareFamily.compareEmitters().entrySet()) {
+      put(out, cmp.getKey(), 2, 1, cmp.getValue());
+    }
     // B3 single-division quotRemInt#: the MIN/-1 guard in truncQuotRem
     // raises before any result store (exactly like the zero divisor, which
     // raises in the leading ldiv), then q = n `quot` d and r = n - q*d via
@@ -135,29 +180,29 @@ public final class IntFamily implements PrimopFamilySpi {
     // WordFamily.quotRemWord#: callers needing both halves halve the
     // division work, while the single-need quotInt#/remInt# legs keep
     // their lone division.
-    out.put("quotRemInt#", IntFamily::truncQuotRem);
+    put(out, "quotRemInt#", 2, 2, IntFamily::truncQuotRem);
     // Conversions claimed by this family (old conversions section).
-    out.put("int2Word#", EmitterSupport.unary(cb -> {}));
-    out.put("chr#", EmitterSupport.unary(cb -> {}));
+    put(out, "int2Word#", 1, 1, EmitterSupport.unary(cb -> {}));
+    put(out, "chr#", 1, 1, EmitterSupport.unary(cb -> {}));
     // Conversions claimed by this family (old double section).
-    out.put("int2Double#", (cb, a, r) -> {
+    put(out, "int2Double#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.l2d();
       cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
       cb.lstore(r[0]);
     });
-    out.put("word2Double#", (cb, a, r) -> {
+    put(out, "word2Double#", 1, 1, (cb, a, r) -> {
       EmitterSupport.unsignedToFloating(cb, a[0], true);
       cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
       cb.lstore(r[0]);
     });
     // Conversions claimed by this family (old float section).
-    out.put("int2Float#", (cb, a, r) -> {
+    put(out, "int2Float#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.l2f();
       EmitterSupport.storeFloat(cb, r[0]);
     });
-    out.put("word2Float#", (cb, a, r) -> {
+    put(out, "word2Float#", 1, 1, (cb, a, r) -> {
       EmitterSupport.unsignedToFloating(cb, a[0], false);
       EmitterSupport.storeFloat(cb, r[0]);
     });

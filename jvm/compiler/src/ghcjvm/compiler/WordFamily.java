@@ -65,10 +65,19 @@ public final class WordFamily implements PrimopFamilySpi {
             + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /** Cold null-slot refusal: fail closed before any emission, with the op named. */
+  private static IllegalArgumentException refuseNull(String op) {
+    return new IllegalArgumentException(
+        "word " + op + " emitter null slot: refusing null builder or slot array");
+  }
+
+  /** Arity and null guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNull(op);
+      }
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
