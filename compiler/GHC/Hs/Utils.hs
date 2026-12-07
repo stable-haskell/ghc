@@ -654,12 +654,18 @@ nlHsTyVar p x = noLocA (HsTyVar noAnn p (noLocA $ noUserRdrP @p x))
 nlHsFunTy a b = noLocA (HsFunTy noExtField (HsUnannotated x) a b)
   where
 #if defined(__MHS__)
-    x :: XUnannotated (LHsType (NoGhcTc (GhcPass p))) (GhcPass p)
-#endif
+    -- XUnannotated is not exported here, and (GhcPass p) does not reduce
+    -- inside the case. Coerce each concrete payload into that field.
+    x = case ghcPass @p of
+      GhcPs -> unsafeCoerce (EpArrow noAnn)
+      GhcRn -> unsafeCoerce noExtField
+      GhcTc -> unsafeCoerce manyDataConTy
+#else
     x = case ghcPass @p of
       GhcPs -> EpArrow noAnn
       GhcRn -> noExtField
       GhcTc -> manyDataConTy
+#endif
 nlHsParTy t   = noLocA (HsParTy noAnn t)
 
 nlHsTyConApp :: forall p a. IsSrcSpanAnn p a
@@ -683,30 +689,51 @@ nlHsTyConApp prom fixity tycon tys
 -- | Turn an 'IdP' into an 'IdOccP', with no user-written 'RdrName' information.
 noUserRdrP :: forall p. IsPass p => IdP (GhcPass p) -> IdOccP (GhcPass p)
 noUserRdrP =
+#if defined(__MHS__)
+  -- IdP/IdOccP (GhcPass p) do not reduce in the case, so the branches
+  -- (RdrName, WithUserRdr Name, Id) do not unify. Coerce each one.
+  case ghcPass @p of
+    GhcPs -> unsafeCoerce (id :: RdrName -> RdrName)
+    GhcRn -> unsafeCoerce (noUserRdr :: Name -> WithUserRdr Name)
+    GhcTc -> unsafeCoerce (id :: Id -> Id)
+#else
   case ghcPass @p of
     GhcPs -> id
     GhcRn -> noUserRdr
     GhcTc -> id
+#endif
 
 -- | Turn an 'IdOccP' into an 'IdP', discarding the user-written 'RdrName'.
 forgetUserRdr :: forall p. IsPass p => IdOccP (GhcPass p) -> IdP (GhcPass p)
 forgetUserRdr =
+#if defined(__MHS__)
+  case ghcPass @p of
+    GhcPs -> unsafeCoerce (id :: RdrName -> RdrName)
+    GhcRn -> unsafeCoerce ((\ (WithUserRdr _rdr n) -> n) :: WithUserRdr Name -> Name)
+    GhcTc -> unsafeCoerce (id :: Id -> Id)
+#else
   case ghcPass @p of
     GhcPs -> id
     GhcRn -> \ (WithUserRdr _rdr n) -> n
     GhcTc -> id
+#endif
 
 nlHsAppKindTy :: forall p. IsPass p =>
   LHsType (GhcPass p) -> LHsKind (GhcPass p) -> LHsType (GhcPass p)
 nlHsAppKindTy f k = noLocA (HsAppKindTy x f k)
   where
 #if defined(__MHS__)
-    x :: XAppKindTy (GhcPass p)
-#endif
+    -- As in nlHsFunTy: XAppKindTy (GhcPass p) does not reduce in the case.
+    x = case ghcPass @p of
+      GhcPs -> unsafeCoerce (noAnn :: EpToken "@")
+      GhcRn -> unsafeCoerce noExtField
+      GhcTc -> unsafeCoerce noExtField
+#else
     x = case ghcPass @p of
       GhcPs -> noAnn
       GhcRn -> noExtField
       GhcTc -> noExtField
+#endif
 
 {-
 Tuples.  All these functions are *pre-typechecker* because they lack
