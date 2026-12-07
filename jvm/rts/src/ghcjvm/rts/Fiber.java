@@ -884,7 +884,9 @@ public final class Fiber implements Stack {
       throw new IllegalStateException("continuation owner changed stack after prepare");
     }
     if (dropRefs > 0) {
-      Arrays.fill(rs, rsp - dropRefs, rsp, null);
+      // W182: same canonical eager-null helper as every other rsp-lowering
+      // path (INV-HEAP-002); identical post-state to the fill.
+      clearRefs(rs, rsp - dropRefs, rsp);
     }
     wsp -= dropWords;
     rsp -= dropRefs;
@@ -1068,7 +1070,11 @@ public final class Fiber implements Stack {
     int newRsp = d.rsp;
     int newRhw = Math.max(rhw, newRsp);
     if (newRsp < newRhw) {
-      Arrays.fill(rs, newRsp, Math.min(newRhw, rs.length), null);
+      // W182: every truncated refStack slot is nulled eagerly (INV-HEAP-002),
+      // through the same canonical helper as every other rsp-lowering path
+      // (popR, popFrame, detachTopSlice, unwind bulk-skips), so HotSpot's
+      // OopMap never retains dead Haskell thunks/CAFs after a shrink.
+      clearRefs(rs, newRsp, Math.min(newRhw, rs.length));
     }
     wsp = d.wsp;
     rsp = newRsp;
