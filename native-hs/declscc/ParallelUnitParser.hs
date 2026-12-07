@@ -12,15 +12,25 @@
 -- 'parseUnitParallel' parses every file of a unit on its own lightweight
 -- thread ('Control.Concurrent.forkIO') and returns results in input
 -- order, so a 400-file unit saturates all capabilities during @Parse@.
+-- 'parseUnitParallelN' is the same driver over an explicit worker
+-- count: @1@ (or below) is the sequential reference, @N > 1@ shards
+-- tasks round-robin over canonical task position and merges back in
+-- input order. Canonical digests must consume 'sortModulesCanonical'
+-- (or 'renderUnitCanonical'), never worker-completion order.
+-- See Note [Deterministic -jN Parallel Parses].
 module ParallelUnitParser
   ( ParseError (..)
   , parseModuleText
   , parseBootText
   , parseUnitParallel
+  , parseUnitParallelN
+  , sortModulesCanonical
+  , renderUnitCanonical
   ) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import Data.List (sortOn)
 
 import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
@@ -1643,14 +1653,76 @@ parseBootText fname src =
         Just t -> pfail ("unexpected boot input: " ++ show t)
         Nothing -> pfail "empty boot block"
 
+-- Note [Deterministic -jN Parallel Parses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audit (2026-12-07, @-j1@ vs @-j4@ vs @-j8@): the parse stage holds
+-- no nondeterminism source of its own. Parsing is a pure function of
+-- one file's text ('parseModuleText'); there is no 'HashMap' or
+-- hash-ordered serialization in this module, no temp-file path, and
+-- no timestamp in any parsed value. Within a file, 'splitBlocks'
+-- splits on column-0 layout and 'mergeDecls' merges consecutive
+-- same-name 'DVal' clauses left to right, so block and clause order
+-- are fixed by the source text. Across files, every schedule below
+-- returns results through per-task slots in input order, so worker
+-- arrival order is unobservable; worker sharding is a pure function
+-- of canonical task position (@i `mod` n@), exactly like
+-- 'DeclSccReproWaves.runWaveTasks'. Merging in worker-completion
+-- order would drift under scheduling (the committed triad pins
+-- this); the canonical merge cannot. Each worker forces its parse to
+-- weak-head normal form before 'putMVar', so parse work happens on
+-- the worker and per-task failures surface deterministically in
+-- input order. Downstream digests and manifests must consume
+-- 'sortModulesCanonical' (or 'renderUnitCanonical'): input-file
+-- order and worker order never feed a digest. Duplicate module or
+-- constructor inputs stay 'Left'/'ResError' failures downstream;
+-- 'sortOn' is stable, so equal keys keep input order and refusal is
+-- deterministic for identical inputs on every worker count.
+-- See Note [Reproducible -jN Waves] in 'DeclSccReproWaves'.
+--
 -- | Parse every file of a unit concurrently (one lightweight thread
 -- per file) and return results in input order.
+-- See Note [Deterministic -jN Parallel Parses].
 parseUnitParallel :: [(String, String)] -> IO [Either ParseError Module]
-parseUnitParallel files = do
-  mvars <- mapM spawn files
-  mapM takeMVar mvars
+parseUnitParallel files = parseUnitParallelN (length files) files
+
+-- | Parse every file of a unit over @N@ workers and return results
+-- in input order. @N <= 1@ (or a one-file unit) is the sequential
+-- reference: a pure map with zero threads. @N > 1@ shards tasks
+-- round-robin over canonical task position, so @-j1@, @-j4@, and
+-- @-j8@ return bit-for-bit identical result lists for identical
+-- inputs regardless of thread scheduling order.
+-- See Note [Deterministic -jN Parallel Parses].
+parseUnitParallelN :: Int -> [(String, String)] -> IO [Either ParseError Module]
+parseUnitParallelN jobs files
+  | max 1 jobs <= 1 || length files <= 1 =
+      return (map (uncurry parseModuleText) files)
+  | otherwise = do
+      slots <- mapM (const newEmptyMVar) files
+      let pairs = zip files slots
+          n = min (max 1 jobs) (length pairs)
+          indexed = zip [0 :: Int ..] pairs
+          byWorker wid =
+            [(task, slot) | (i, (task, slot)) <- indexed, i `mod` n == wid]
+      mapM_ (\wid -> forkIO (mapM_ runTask (byWorker wid))) [0 .. n - 1]
+      mapM takeMVar slots
   where
-    spawn (fname, src) = do
-      mv <- newEmptyMVar
-      _ <- forkIO (putMVar mv (parseModuleText fname src))
-      return mv
+    runTask ((fname, src), slot) =
+      let r = parseModuleText fname src in r `seq` putMVar slot r
+
+-- | Canonical module order: ascending 'modName'. 'Data.List.sortOn'
+-- is stable, so duplicate names keep input order and downstream
+-- duplicate refusal is deterministic for identical inputs.
+-- See Note [Deterministic -jN Parallel Parses].
+sortModulesCanonical :: [Module] -> [Module]
+sortModulesCanonical = sortOn modName
+
+-- | Canonical whole-unit rendering: modules in 'sortModulesCanonical'
+-- order, each rendered as its name, imports, and declarations in
+-- stored (source) order. Byte equality of this rendering across
+-- @-j1@\/@-j4@\/@-j8@ is the reproducibility contract; it never
+-- observes worker-completion order, temp paths, or timestamps.
+-- See Note [Deterministic -jN Parallel Parses].
+renderUnitCanonical :: [Module] -> String
+renderUnitCanonical mods =
+  unlines [modName m ++ "\n" ++ show (modImports m) ++ "\n" ++ show (modDecls m)
+          | m <- sortModulesCanonical mods]
