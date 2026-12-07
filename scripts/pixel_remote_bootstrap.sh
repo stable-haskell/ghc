@@ -152,9 +152,29 @@ if [[ -n "${REPO_SYNC_BUNDLE}" && "${DRY_RUN}" != "1" ]]; then
 fi
 
 # ---- Pinned GHC 9.14 ghc-pkg (refuses 9.8.4 and other skewed majors) ----
+# In remote bare-SSH mode (--repo-sync-bundle or PIXEL_AUTO_STORE_DISCOVER=1),
+# bare PATH lacks /nix/store/* and /nix/var/nix/profiles/default/bin; discover
+# the provisioned 9.14 ghc-pkg and GHC_SRC from /nix/store automatically.
+if [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
+  if [[ -d "/nix/var/nix/profiles/default/bin" ]]; then
+    export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+  fi
+fi
 GHC_PKG_CANDIDATE="${GHC_PKG:-}"
 if [[ -z "${GHC_PKG_CANDIDATE}" ]]; then
   GHC_PKG_CANDIDATE="$(command -v ghc-pkg 2>/dev/null || true)"
+fi
+if [[ -z "${GHC_PKG_CANDIDATE}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
+  pkg_glob="${PIXEL_GHC_PKG_STORE_GLOB:-/nix/store/*-ghc-9.14*/bin/ghc-pkg}"
+  # shellcheck disable=SC2086
+  for cand in ${pkg_glob}; do
+    case "${cand}" in *wasm*) continue ;; esac
+    if [[ -x "${cand}" ]]; then
+      GHC_PKG_CANDIDATE="${cand}"
+      log "auto-detected GHC_PKG='${GHC_PKG_CANDIDATE}' from store"
+      break
+    fi
+  done
 fi
 [[ -n "${GHC_PKG_CANDIDATE}" ]] || fail "no ghc-pkg: set GHC_PKG to the pinned 9.14 ghc-pkg"
 [[ -x "${GHC_PKG_CANDIDATE}" ]] || fail "GHC_PKG='${GHC_PKG_CANDIDATE}' is missing or not executable"
@@ -173,6 +193,31 @@ GHC_PKG="${GHC_PKG_CANDIDATE}"
 # *-ghc-9.14.1-source store path exists (its literal path never matches
 # *-raw-src, and the target is never re-examined).
 GHC_SRC_DIR="${GHC_SRC:-}"
+if [[ -z "${GHC_SRC_DIR}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
+  src_glob="${PIXEL_GHC_SRC_STORE_GLOB:-/nix/store/*-ghc-9.14*-source}"
+  # shellcheck disable=SC2086
+  for cand in ${src_glob}; do
+    if [[ -d "${cand}" ]]; then
+      GHC_SRC_DIR="${cand}"
+      log "auto-detected GHC_SRC='${GHC_SRC_DIR}' from store"
+      break
+    fi
+  done
+  if [[ -z "${GHC_SRC_DIR}" ]]; then
+    raw_glob="${PIXEL_GHC_RAW_SRC_STORE_GLOB:-/nix/store/*-ghc-9.14*-raw-src}"
+    # shellcheck disable=SC2086
+    for cand in ${raw_glob}; do
+      if [[ -d "${cand}" ]]; then
+        ln -sfn "${cand}" /tmp/ghc-9.14.1-src 2>/dev/null || true
+        if [[ -d "/tmp/ghc-9.14.1-src" ]]; then
+          GHC_SRC_DIR="/tmp/ghc-9.14.1-src"
+          log "auto-linked GHC_SRC='${GHC_SRC_DIR}' -> '${cand}'"
+          break
+        fi
+      fi
+    done
+  fi
+fi
 [[ -n "${GHC_SRC_DIR}" ]] || fail "no GHC source tree: set GHC_SRC to the extracted pinned 9.14 tree"
 PROVISIONED_SRC_SYMLINK=0
 if [[ "${GHC_SRC_DIR}" == "/tmp/ghc-9.14.1-src" && -L "${GHC_SRC_DIR}" ]]; then

@@ -1032,6 +1032,38 @@ class BootstrapRegressionTest(BootstrapBase):
             f"TEST_HC={install_prefix}/bin/jvm-unknown-java25-ghc",
             proc.stdout)
 
+    def test_regression_bare_ssh_repo_sync_discovers_ghc_pkg_and_src_from_store(self) -> None:
+        store = self.tmp / "fake-nix-store"
+        wasm_bin = store / "aaa-wasm-ghc-9.14.1" / "bin"
+        wasm_bin.mkdir(parents=True)
+        write_exe(wasm_bin / "ghc-pkg",
+                  "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
+        real_bin = store / "bbb-ghc-9.14.1" / "bin"
+        real_bin.mkdir(parents=True)
+        write_exe(real_bin / "ghc-pkg",
+                  "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
+        real_src = store / "ccc-ghc-9.14.1-source"
+        real_src.mkdir(parents=True)
+        (real_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        bundle = self.tmp / "sync.bundle"
+        bundle.write_text("stub\n", encoding="utf-8")
+        env = self.base_env()
+        # Strip fakebin containing ghc-pkg so PATH mimics bare SSH
+        env["PATH"] = "/usr/bin:/bin"
+        env.pop("GHC_PKG", None)
+        env.pop("GHC_SRC", None)
+        env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
+        env["PIXEL_GHC_PKG_STORE_GLOB"] = str(store / "*-ghc-9.14*/bin/ghc-pkg")
+        env["PIXEL_GHC_SRC_STORE_GLOB"] = str(store / "*-ghc-9.14*-source")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal",
+                                  "--repo-sync-bundle", str(bundle),
+                                  "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"GHC_PKG={real_bin / 'ghc-pkg'}", proc.stdout)
+        self.assertIn(f"GHC_SRC={real_src}", proc.stdout)
+        self.assertNotIn("wasm", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
