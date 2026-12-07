@@ -1684,7 +1684,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
     non-warning ``-optc`` payloads -- safe C warning controls ride
     via ``_is_optc_warning`` / the ``-optc`` value flag instead),
     ``--backpack`` (no Backpack elaboration on this
-    lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown
+    lane; the unit-identity companions ``-unit-id`` /
+    ``-instantiated-with``, space and ``=`` spellings, refuse on the
+    same lane signal instead of riding or rewriting -- see Note
+    [Adapter Backpack unit-flag lane refusal]), JVM-style ``-Xss`` /
+    ``-Xmx``, unpinned/unknown
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
     warning-group categories) and the remaining ``-W``
     ``=``-payload spellings (custom-category payloads such as
@@ -1989,6 +1993,33 @@ def compile_arguments(argv: list[str]) -> list[str]:
                     '-with-rtsopts= needs a nonempty payload '
                     '(no NUL/newline smuggling)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg == "-instantiated-with":
+            # See Note [Adapter Backpack unit-flag lane refusal]:
+            # this Backpack flag would otherwise match the joined
+            # ``-i<dir>`` grammar below (``nstituted-with`` is
+            # grammar-valid) and ride as a search path the pinned
+            # frontend then parses as its own Backpack flag -- a
+            # silent rewrite, never a refusal. It fails closed here
+            # by name on the ``--backpack`` lane signal instead.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or argv[index].startswith('-') \
+                    or any(c in argv[index] for c in '\0\r\n \t'):
+                raise AdapterError('-instantiated-with needs one nonempty instantiation, '
+                                   'not a flag, blank, or whitespace/NUL input')
+            raise AdapterError('unsupported --backpack lane: -instantiated-with has no '
+                               'JVM target lane (fail closed)')
+        elif arg.startswith("-instantiated-with="):
+            # See Note [Adapter Backpack unit-flag lane refusal]:
+            # exact ``-instantiated-with=`` prefix only, no generic
+            # ``=`` escape; kept ahead of the joined ``-i<dir>``
+            # grammar for the same rewrite reason as the space form.
+            payload = arg[len("-instantiated-with="):]
+            if not payload or any(c in payload for c in '\0\r\n \t'):
+                raise AdapterError('-instantiated-with= needs a nonempty instantiation payload '
+                                   '(no blank/whitespace/NUL/newline input)')
+            raise AdapterError('unsupported --backpack lane: -instantiated-with has no '
+                               'JVM target lane (fail closed)')
         elif arg == "-ignore-dot-ghci":
             # Note [Adapter no GHCi lane]: the interactive flag would
             # otherwise match the joined ``-i<dir>`` grammar below
@@ -2070,6 +2101,47 @@ def compile_arguments(argv: list[str]) -> list[str]:
                     '-this-unit-id= needs a nonempty unit-id payload '
                     '(no blank/whitespace/NUL/newline input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg == "-unit-id":
+            # Note [Adapter Backpack unit-flag lane refusal]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # GHC's Backpack unit-identity flags (``Session.hs``
+            # ``hasArg`` ``"unit-id"`` / ``"instantiated-with"``) name
+            # the unit under elaboration and how its signatures
+            # instantiate. That elaboration is the ``--backpack`` lane
+            # (upstream ``testlib.simple_build`` emits ``ghc [--backpack
+            # <name>.bkp ...]``; indefinite-unit ``ghc -c`` rows carry
+            # these flags beside ``.hsig`` companions), which has no
+            # JVM target lane (see Note [Adapter Backpack lane
+            # refusal]). Both spellings (the space form consuming the
+            # next token literally, the ``=``-joined form riding whole)
+            # therefore refuse naming the ``--backpack`` lane (exit 2
+            # at :func:`main`), exactly like the ``--backpack`` token
+            # itself, so the harness lane classifier keeps firing on
+            # one signal instead of a generic flag message and no
+            # half-elaboration ever proceeds. The space form mirrors
+            # the ``-unit`` / ``-this-unit-id`` pair-lane hygiene
+            # (missing, flag-led, blank, or whitespace/NUL-carrying
+            # values refuse as malformed here); the ``=``-joined form
+            # mirrors the ``-this-unit-id=`` payload hygiene. Exact
+            # prefixes only: no generic ``=`` or namespace escape.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or argv[index].startswith('-') \
+                    or any(c in argv[index] for c in '\0\r\n \t'):
+                raise AdapterError('-unit-id needs one nonempty value, '
+                                   'not a flag, blank, or whitespace/NUL input')
+            raise AdapterError('unsupported --backpack lane: -unit-id has no '
+                               'JVM target lane (fail closed)')
+        elif arg.startswith("-unit-id="):
+            # See Note [Adapter Backpack unit-flag lane refusal]:
+            # exact ``-unit-id=`` prefix only, no generic ``=`` escape.
+            payload = arg[len("-unit-id="):]
+            if not payload or any(c in payload for c in '\0\r\n \t'):
+                raise AdapterError(
+                    '-unit-id= needs a nonempty unit-id payload '
+                    '(no blank/whitespace/NUL/newline input)')
+            raise AdapterError('unsupported --backpack lane: -unit-id has no '
+                               'JVM target lane (fail closed)')
         elif arg == "-dppr-cols" or arg.startswith("-dppr-cols=") \
                 or _DPPR_COLS_JOINED_RE.fullmatch(arg) is not None:
             # Note [Adapter pretty-printing width value flag]
