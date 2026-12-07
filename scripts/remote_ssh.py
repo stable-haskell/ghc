@@ -41,6 +41,79 @@ SSH_KEEPALIVE_OPTS: tuple[str, ...] = (
     "-o", "TCPKeepAlive=yes",
 )
 
+# Note [x86_64-linux-9 builder wiring]: the canonical alias
+# ``x86_64-linux-9`` (short form ``linux-9``) maps to the Hetzner NixOS
+# builder at ``angerman@88.198.57.139``. Callers always pass the alias --
+# never the raw IPv4 (which ``find_raw_ip_violation`` still refuses) --
+# and the rewrite below substitutes the SSH target while pinning the
+# builder key (``~/.ssh/id_rsa``, ``~`` expanded via
+# ``os.path.expanduser``) plus non-interactive ``accept-new`` host-key
+# policy. ``aarch64-darwin-{3,4,5}.lan`` handling is byte-identical to
+# before: no rewrite, no ``-i``, no extra ``-o``.
+LINUX_BUILDER_ALIAS = "x86_64-linux-9"
+LINUX_BUILDER_SHORT_ALIAS = "linux-9"
+LINUX_BUILDER_SSH_TARGET = "angerman@88.198.57.139"
+LINUX_BUILDER_KEY_SRC = "~/.ssh/id_rsa"
+LINUX_BUILDER_STRICT_HOST_KEY = "accept-new"
+
+_LINUX_BUILDER_ALIASES = frozenset(
+    {LINUX_BUILDER_ALIAS, LINUX_BUILDER_SHORT_ALIAS})
+
+
+def linux_builder_key_path() -> str:
+    """Builder SSH key path with ``~`` expanded (never raises on odd HOME)."""
+    try:
+        return os.path.expanduser(LINUX_BUILDER_KEY_SRC)
+    except Exception:
+        return LINUX_BUILDER_KEY_SRC
+
+
+def normalize_host_alias(host: str) -> str:
+    """Map ``linux-9`` to the canonical ``x86_64-linux-9`` (else identity)."""
+    if host == LINUX_BUILDER_SHORT_ALIAS:
+        return LINUX_BUILDER_ALIAS
+    return host
+
+
+def is_linux_builder_host(host: str) -> bool:
+    """True for the linux-9 alias family (after short-alias normalization)."""
+    try:
+        return normalize_host_alias(host) == LINUX_BUILDER_ALIAS
+    except Exception:
+        return False
+
+
+def resolve_ssh_host(host: str) -> tuple[str, tuple[str, ...]]:
+    """Map a caller-facing host to ``(ssh_target, extra_opts)``.
+
+    Linux-9 aliases resolve to the builder SSH target with ``-i <key>``
+    plus ``StrictHostKeyChecking=accept-new``; every other host (in
+    particular the ``aarch64-darwin-*.lan`` Macs) resolves to itself with
+    no extra options, preserving existing behavior exactly.
+    """
+    if is_linux_builder_host(host):
+        return (LINUX_BUILDER_SSH_TARGET,
+                ("-i", linux_builder_key_path(),
+                 "-o", "StrictHostKeyChecking="
+                 + LINUX_BUILDER_STRICT_HOST_KEY))
+    return (host, ())
+
+
+def rewrite_rsync_host_token(token: str) -> tuple[str, bool]:
+    """Rewrite a leading ``linux-9:``/``x86_64-linux-9:`` rsync host token.
+
+    Returns ``(rewritten, changed)``; non-linux tokens (including every
+    ``aarch64-darwin-*.lan`` form) are returned byte-identical.
+    """
+    if not isinstance(token, str):
+        return (token, False)
+    for alias in (LINUX_BUILDER_SHORT_ALIAS, LINUX_BUILDER_ALIAS):
+        prefix = alias + ":"
+        if token.startswith(prefix):
+            return (LINUX_BUILDER_SSH_TARGET + ":"
+                    + token[len(prefix):], True)
+    return (token, False)
+
 _RAW_IPV4_RE = re.compile(
     r"(?:^|@|HostName=)(\d{1,3}(?:\.\d{1,3}){3})(?:$|:|\s)",
     re.IGNORECASE,
@@ -182,8 +255,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        ssh_transport = "ssh " + " ".join(shlex.quote(x) for x in SSH_KEEPALIVE_OPTS)
-        cmd = ["rsync", "-e", ssh_transport, *rest]
+        # Rewrite linux-9 aliases AFTER the raw-IP refusal so the builder's
+        # own mapped IPv4 is never mistaken for a hardcoded caller IPv4.
+        rewritten: list[str] = []
+        linux_involved = False
+        for tok in rest:
+            new_tok, changed = rewrite_rsync_host_token(tok)
+            rewritten.append(new_tok)
+            linux_involved = linux_involved or changed
+        extra_opts: tuple[str, ...] = ()
+        if linux_involved:
+            _target, extra_opts = resolve_ssh_host(LINUX_BUILDER_ALIAS)
+        ssh_transport = "ssh " + " ".join(
+            shlex.quote(x) for x in (*SSH_KEEPALIVE_OPTS, *extra_opts))
+        cmd = ["rsync", "-e", ssh_transport, *rewritten]
         return run_bounded_process_group(cmd, timeout_secs)
 
     host = rest[0]
@@ -203,12 +288,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
 
+    # Alias rewrite AFTER the raw-IP refusal (see rsync path above).
+    ssh_target, extra_opts = resolve_ssh_host(host)
+
     if bg_log is not None:
         payload = [build_remote_bg_script(remote_cmd, bg_log)]
     else:
         payload = remote_cmd
 
-    cmd = ["ssh", "-n", *SSH_KEEPALIVE_OPTS, host, *payload]
+    cmd = ["ssh", "-n", *SSH_KEEPALIVE_OPTS, *extra_opts,
+           ssh_target, *payload]
     return run_bounded_process_group(cmd, timeout_secs)
 
 

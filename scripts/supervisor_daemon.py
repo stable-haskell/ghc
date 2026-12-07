@@ -72,6 +72,16 @@ REMOTE_MACS = (
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
 )
+# Note [x86_64-linux-9 builder wiring]: the Hetzner NixOS builder joins
+# disk monitoring alongside the Macs. ``REMOTE_MACS`` stays strictly
+# Darwin (``IDLE_MAC`` queue analysis); ``REMOTE_LINUX_HOSTS`` carries
+# the Linux builders. ``probe_remote_disks`` covers both fleets against
+# the same ``DISK_FLOOR_GIB`` floor, probing ``/build`` on Linux (where
+# ``/tmp`` is a small tmpfs over the 1.9 TiB XFS NVMe volume) and ``/``
+# on the Macs.
+REMOTE_LINUX_HOSTS = (
+    "x86_64-linux-9",
+)
 DISK_FLOOR_GIB = 30.0
 
 CHECK_CMDS: tuple[tuple[str, tuple[str, ...], int], ...] = (
@@ -319,12 +329,18 @@ def parse_df_available_gib(df_out: str) -> float | None:
 
 def probe_remote_disks(scripts_dir: Path,
                        timeout_s: int = 30) -> list[str]:
-    """Warn for remote Macs with ``< 30 GiB`` free (fail-closed)."""
+    """Warn for remote builders with ``< 30 GiB`` free (fail-closed).
+
+    Covers the Darwin Macs (``df -k /``) and the Linux builders
+    (``df -k /build``); every target shares ``DISK_FLOOR_GIB``.
+    """
     warns: list[str] = []
-    for host in REMOTE_MACS:
+    targets = ([(host, "/") for host in REMOTE_MACS]
+               + [(host, "/build") for host in REMOTE_LINUX_HOSTS])
+    for host, mount in targets:
         rc, out = run_check(
             [str(scripts_dir / "remote_ssh.sh"), "--timeout",
-             str(timeout_s), host, "df", "-k", "/"],
+             str(timeout_s), host, "df", "-k", mount],
             timeout_s + 10,
         )
         if rc != 0:

@@ -76,12 +76,14 @@ REMOTE_REPO_CANDIDATES = (
     "/tmp/jvm-ghc-d3-clean",
     "/tmp/jvm-ghc-d4-clean",
     "/tmp/jvm-ghc-d5-clean",
+    "/build/jvm-ghc-linux9-clean",
 )
 
 BOOT_SNAP_CANDIDATES = (
     "/private/tmp/d3-boot-snap",
     "/private/tmp/d4-boot-snap",
     "/private/tmp/d5-boot-snap",
+    "/build/linux9-boot-snap",
 )
 
 # Paths whose modification can change compiler/RTS/CAS/ghcd artifacts, hence
@@ -198,7 +200,13 @@ def _probe_script() -> str:
         " if [ -f \"$s/validation-receipt.json\" ];"
         " then S=\"$s\"; break; fi; done;"
         " echo \"boot_snap=${S}\";"
-        " df -k /private/tmp 2>/dev/null"
+        # Note [x86_64-linux-9 builder wiring]: the Linux builder's scratch
+        # lives on the 1.9 TiB XFS NVMe volume at ``/build`` (``/tmp`` is a
+        # small tmpfs there), so probe ``/build`` first and fall back to
+        # ``/private/tmp`` for the Darwin Macs. Braces group the fallback
+        # so ``awk`` reads exactly one ``df`` output either way.
+        " { df -k /build 2>/dev/null"
+        " || df -k /private/tmp 2>/dev/null; }"
         " | awk 'NR==2{print \"disk_kb=\"$4}';"
         " { ghc-pkg --version 2>/dev/null | grep -q '9\\.14'"
         " || ls -d /nix/store/*-ghc-9.14*/bin/ghc-pkg >/dev/null 2>&1; }"
@@ -217,7 +225,11 @@ def _probe_script() -> str:
         " || ls -d /nix/store/*-graalvm* >/dev/null 2>&1; }"
         " && echo has_graal=1 || echo has_graal=0;"
         " if [ -n \"$R\" ] && [ -e \"$R/.git/index.lock\" ];"
-        " then echo stale_index_lock=1; else echo stale_index_lock=0; fi"
+        " then echo stale_index_lock=1; else echo stale_index_lock=0; fi;"
+        # ``os_arch`` is ``<uname -m>-<lowercased uname -s>``, e.g.
+        # ``x86_64-linux`` on the Linux builder or ``arm64-darwin`` on the
+        # Macs; ``host_satisfies_job`` uses it for OS-family routing.
+        " echo \"os_arch=$(uname -m)-$(uname -s | tr A-Z a-z)\";"
     )
     return "sh -c " + shlex.quote(inner)
 
@@ -242,6 +254,7 @@ def _unreachable_caps() -> dict:
         "disk_avail_gb": None,
         "repo_dir": None,
         "boot_snap": None,
+        "os_arch": None,
         "has_ghc_914": False,
         "has_frontend": False,
         "has_native_oracle": False,
@@ -277,6 +290,7 @@ def _parse_probe_output(out: str) -> dict:
         "disk_avail_gb": disk_gb,
         "repo_dir": repo,
         "boot_snap": snap,
+        "os_arch": vals.get("os_arch") or None,
         "has_ghc_914": vals.get("has_ghc_914") == "1",
         "has_frontend": vals.get("has_frontend") == "1",
         "has_native_oracle": vals.get("has_native_oracle") == "1",
@@ -338,12 +352,31 @@ def probe_host_capabilities(host: str, ssh_fn=None,
     return caps
 
 
+# Note [x86_64-linux-9 OS-family routing]: the probe reports ``os_arch``
+# as ``<uname -m>-<lowercased uname -s>`` (``x86_64-linux`` on the Linux
+# builder, ``arm64-darwin`` on the Macs). When both the host family and
+# the job family are known, a cross-family placement refuses with a clear
+# ``os_arch_mismatch`` tag instead of failing obscurely mid-build. Only
+# the job *label* and the explicit *host affinity* declare the job family:
+# command text routinely names other fleet hosts (sync/fan-out commands
+# via ``scripts/remote_ssh.sh``), so it must not count as a family claim.
+# JVM / Hadrian / multibackend jobs carry no extra toolchain requirements
+# beyond the pixel/native rules below, so with healthy caps they pass on
+# either family -- the affinity/pool layer picks the concrete host.
+_LINUX_JOB_MARKERS = ("linux", "x86_64-linux", "nixos", "linux-pool",
+                      "any-linux", "x86_64-linux-9")
+_DARWIN_JOB_MARKERS = ("darwin", "aarch64-darwin", "macos", "mac-pool",
+                       "any-mac")
+
+
 def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
     """Check probed capabilities against a job's inferred requirements.
 
     ``pixel`` jobs require the pinned GHC 9.14, the frontend, and a validated
     boot snapshot (plus Graal when ``graal`` appears); jobs mentioning
     ``native`` require the native oracle; ``temurin`` jobs require Temurin.
+    A job naming an OS family (label or host affinity) refuses a host of
+    the other family (See Note [x86_64-linux-9 OS-family routing]).
     Returns ``(ok, missing)`` where ``missing`` names the unmet keys.
     """
     if not isinstance(caps, dict) or not caps.get("reachable"):
@@ -366,6 +399,23 @@ def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
             missing.append("has_temurin")
     if "native" in text and not caps.get("has_native_oracle"):
         missing.append("has_native_oracle")
+    os_arch = str(caps.get("os_arch") or "").lower()
+    if os_arch:
+        try:
+            family_text = (str(job.get("label", "")) + "\n"
+                           + str(job.get("host_affinity", ""))).lower()
+        except Exception:
+            family_text = ""
+        wants_linux = any(m in family_text for m in _LINUX_JOB_MARKERS)
+        wants_darwin = any(m in family_text for m in _DARWIN_JOB_MARKERS)
+        is_linux_host = "linux" in os_arch
+        is_darwin_host = ("darwin" in os_arch or "mac" in os_arch)
+        if wants_linux and not wants_darwin \
+                and is_darwin_host and not is_linux_host:
+            missing.append("os_arch_mismatch: linux job on " + os_arch)
+        elif wants_darwin and not wants_linux \
+                and is_linux_host and not is_darwin_host:
+            missing.append("os_arch_mismatch: darwin job on " + os_arch)
     return (len(missing) == 0), missing
 
 
@@ -489,8 +539,9 @@ def _cmd_probe(args: argparse.Namespace) -> int:
                          sort_keys=True, default=str))
     else:
         for key in ("reachable", "disk_avail_gb", "repo_dir", "boot_snap",
-                    "has_ghc_914", "has_frontend", "has_native_oracle",
-                    "has_temurin", "has_graal", "stale_index_lock"):
+                    "os_arch", "has_ghc_914", "has_frontend",
+                    "has_native_oracle", "has_temurin", "has_graal",
+                    "stale_index_lock"):
             print(key + ": " + str(caps.get(key)))
     return 0 if caps.get("reachable") else 1
 

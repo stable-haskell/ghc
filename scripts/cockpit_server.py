@@ -77,6 +77,7 @@ MCP_MAX_BYTES = 64 * 1024
 # log-path helpers never recompile a pattern per row (O(N) compiles for N
 # rows). Outputs are byte-identical to the inline ``re.sub`` forms.
 _SHORT_HOST_RE = re.compile(r"^aarch64-darwin-(\d+)\.lan$")
+_SHORT_LINUX_HOST_RE = re.compile(r"^x86_64-linux-(\d+)$")
 _SAFE_JOB_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
@@ -111,16 +112,37 @@ DASHBOARD_HTML = (
     "docs/reports/ghc-ng-architecture.html",
 )
 
+# Note [x86_64-linux-9 builder wiring]: the Hetzner NixOS builder is a
+# first-class live remote: it is polled, displayed, and auto-dispatched
+# like the Darwin Macs. Hosts absent from the dashboard ``--probe-remotes``
+# JSON (which only knows the Darwin fleet) are probed directly via
+# ``_REMOTE_PROBE_CMD`` below and merged into ``state.remotes``.
 REMOTE_HOSTS = (
     "aarch64-darwin-1.lan",
     "aarch64-darwin-3.lan",
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
+    "x86_64-linux-9",
 )
 
+# Note [Portable direct probe (Linux + macOS)]: this command must run
+# cleanly on both families -- no macOS-only ``sysctl`` and no Linux-only
+# tools. ``/build`` is probed first with a ``/tmp`` fallback (the Linux
+# builder's scratch lives on the XFS NVMe volume at ``/build``); CPU
+# count tries ``nproc`` (Linux) then ``sysctl -n hw.ncpu`` (macOS) then
+# POSIX ``getconf``; ``ps auxww`` exists on both.
 _REMOTE_PROBE_CMD = (
     "/bin/sh -c '"
     "echo HOST_UP; "
+    "{ df -Pk /build 2>/dev/null || df -Pk /tmp 2>/dev/null; } | "
+    "awk \"NR==2{printf \\\"DISK_KB:%s:%s:%s:%s\\\\n\\\",\\$2,\\$3,\\$4,\\$5}\"; "
+    "uptime; "
+    "{ command -v nproc >/dev/null 2>&1 && nproc || "
+    "sysctl -n hw.ncpu 2>/dev/null || "
+    "getconf _NPROCESSORS_ONLN 2>/dev/null; } | "
+    "sed \"s/^/NCPU:/\"; "
+    "ps auxww 2>/dev/null | "
+    "grep -iE \"[r]untests|[g]hc|[j]ava|[m]ake|[n]ix|[h]adrian\" | head -n 3; "
     "true'"
 )
 
@@ -603,6 +625,97 @@ def _merge_buildqueue_snapshot(snap: dict, repo: Path) -> None:
         _bump("done")
 
 
+def _offline_remote_entry(host: str, detail: str) -> dict:
+    """Offline-shaped remote entry for *host* (never raises)."""
+    return {"host": host, "state": "offline", "detail": detail,
+            "progress_pct": None, "eta": "",
+            "disk_used_pct": None, "disk_avail_gb": None,
+            "disk_total_gb": None, "disk_used_gb": None}
+
+
+def _parse_direct_probe(host: str, out: str) -> dict:
+    """Parse ``_REMOTE_PROBE_CMD`` output into a remote entry (never raises).
+
+    Portable across Linux and macOS: ``HOST_UP`` gates reachability,
+    ``DISK_KB`` carries ``df -Pk`` numbers, ``NCPU`` is informational,
+    and any other non-empty line is a worker-job line (``active``).
+    """
+    if not out or "HOST_UP" not in out:
+        return _offline_remote_entry(
+            host, "SSH unreachable (direct probe timeout)")
+    entry = _offline_remote_entry(host, "reachable, queue idle")
+    entry["state"] = "idle"
+    ncpu = ""
+    jobs: list[str] = []
+    try:
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln or ln == "HOST_UP":
+                continue
+            if ln.startswith("DISK_KB:"):
+                parts = ln.split(":")
+                try:
+                    total_kb = int(parts[1].strip())
+                    used_kb = int(parts[2].strip())
+                    avail_kb = int(parts[3].strip())
+                except (ValueError, IndexError):
+                    continue
+                if total_kb <= 0 or used_kb < 0 or avail_kb < 0:
+                    continue
+                kib_per_gib = 1024.0 * 1024.0
+                entry["disk_total_gb"] = round(total_kb / kib_per_gib, 1)
+                entry["disk_used_gb"] = round(used_kb / kib_per_gib, 1)
+                entry["disk_avail_gb"] = round(avail_kb / kib_per_gib, 1)
+                try:
+                    cap_raw = parts[4].strip().rstrip("%")
+                    entry["disk_used_pct"] = max(
+                        0, min(100, int(round(float(cap_raw)))))
+                except (ValueError, IndexError):
+                    pass
+                continue
+            if ln.startswith("NCPU:"):
+                ncpu = ln[5:].strip()
+                continue
+            if "load average" in ln:
+                continue
+            jobs.append(ln[:120])
+    except Exception:
+        pass
+    if jobs:
+        entry["state"] = "active"
+        entry["detail"] = jobs[0]
+    elif ncpu:
+        entry["detail"] = "reachable, queue idle (ncpu=" + ncpu + ")"
+    return entry
+
+
+def _probe_remote_direct(repo: Path, host: str,
+                         timeout_s: int = 15) -> dict | None:
+    """Direct bounded SSH probe of one builder (never raises).
+
+    Uses ``scripts/remote_ssh.sh`` (which rewrites the ``x86_64-linux-9``
+    alias) with the portable ``_REMOTE_PROBE_CMD``; returns ``None``
+    when the script is missing, SSH fails, or output is unusable.
+    """
+    try:
+        script = repo / "scripts" / "remote_ssh.sh"
+        if not script.exists():
+            return None
+        proc = subprocess.run(
+            ["timeout", str(timeout_s), str(script), host,
+             _REMOTE_PROBE_CMD],
+            cwd=str(repo), capture_output=True, text=True,
+            timeout=timeout_s + 5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        return _parse_direct_probe(host, proc.stdout or "")
+    except Exception:
+        return None
+
+
 def probe_remotes(state: CockpitState) -> None:
     """Refresh cached remote status (background thread; never blocks HTTP).
 
@@ -633,6 +746,38 @@ def probe_remotes(state: CockpitState) -> None:
         with state.lock:
             state.remotes = fresh
             state.last_remote_probe = time.time()
+        # Note [x86_64-linux-9 direct-probe merge]: the dashboard probe
+        # only knows the Darwin fleet, so any ``REMOTE_HOSTS`` entry it
+        # did not report (today: ``x86_64-linux-9``) is probed directly
+        # here -- one bounded SSH call per missing host -- and merged in.
+        # This keeps the cockpit display complete and lets
+        # ``dispatch_once`` below feed idle linux-9 automatically. Only
+        # missing hosts are probed, so the Darwin tick cost is unchanged.
+        try:
+            with state.lock:
+                known = {str(r.get("host", ""))
+                         for r in state.remotes if isinstance(r, dict)}
+            missing = [h for h in REMOTE_HOSTS if h not in known]
+        except Exception:
+            missing = []
+        extra: list[dict] = []
+        for host in missing:
+            try:
+                entry = _probe_remote_direct(state.repo, host)
+            except Exception:
+                entry = None
+            extra.append(entry if isinstance(entry, dict)
+                         else _offline_remote_entry(
+                             host, "direct probe unavailable"))
+        if extra:
+            try:
+                with state.lock:
+                    have = {str(r.get("host", ""))
+                            for r in state.remotes if isinstance(r, dict)}
+                    state.remotes.extend(
+                        e for e in extra if e.get("host") not in have)
+            except Exception:
+                pass
     else:
         with state.lock:
             state.last_remote_probe = time.time()
@@ -1135,7 +1280,8 @@ def queue_partial_html(queue: dict) -> str:
         return f"{int(s // 3600)}h {int((s % 3600) // 60)}m"
 
     def _short_host(host: object) -> str:
-        return _SHORT_HOST_RE.sub(r"mac-\1", str(host or ""))
+        short = _SHORT_HOST_RE.sub(r"mac-\1", str(host or ""))
+        return _SHORT_LINUX_HOST_RE.sub(r"linux-\1", short)
 
     wrows: list[str] = []
     for row in waiting:

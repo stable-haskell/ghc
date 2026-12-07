@@ -270,9 +270,12 @@ class DaemonTickCase(unittest.TestCase):
                                    return_value=(0, "total garbage\n")):
                 warns = _REAL_PROBE_REMOTE_DISKS(
                     Path(tmp) / "scripts")
-        self.assertEqual(len(warns), 3)
+        # Fleet-wide probe: 3 Darwin Macs + x86_64-linux-9 (linux-9
+        # wiring); every host fails closed with its own warning.
+        self.assertEqual(len(warns), 3 + len(sd.REMOTE_LINUX_HOSTS))
         self.assertTrue(all(w.startswith("DISK_PROBE_UNPARSEABLE")
                             for w in warns))
+        self.assertTrue(any("x86_64-linux-9" in w for w in warns))
 
 
 class PureFunctionCase(unittest.TestCase):

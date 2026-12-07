@@ -74,6 +74,23 @@ REMOTE_HOSTS = (
     "aarch64-darwin-3.lan",
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
+    "x86_64-linux-9",
+)
+
+# Note [x86_64-linux-9 builder wiring]: the Hetzner NixOS builder joins
+# the remote fleet as a directly addressable host (``--host
+# x86_64-linux-9``) and as its own single-host dynamic pool
+# (``--host linux-pool`` / ``--host any-linux``). ``MAC_POOL_HOSTS`` stays
+# strictly the three Darwin builders so a ``mac-pool``/``any-mac`` job can
+# never land on Linux (and ``linux-pool``/``any-linux`` never on a Mac):
+# pool eligibility is resolved per affinity family, never shared.
+MAC_POOL_HOSTS = (
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+)
+LINUX_POOL_HOSTS = (
+    "x86_64-linux-9",
 )
 
 PRIORITIES = ("P0", "P1", "P2")
@@ -88,13 +105,13 @@ TERMINAL = ("done", "failed", "cancelled")
 # (comma-separated) overrides it. Dispatch never double-books a host that
 # already runs a job, and every candidate must pass the
 # ``DEFAULT_MIN_FREE_DISK_GB`` free-disk floor.
-MAC_POOL_DEFAULT = (
-    "aarch64-darwin-3.lan",
-    "aarch64-darwin-4.lan",
-    "aarch64-darwin-5.lan",
-)
-POOL_ALIASES = ("mac-pool", "any-mac")
+MAC_POOL_DEFAULT = MAC_POOL_HOSTS
+MAC_POOL_ALIASES = ("mac-pool", "any-mac")
+LINUX_POOL_ALIASES = ("linux-pool", "any-linux")
+POOL_ALIASES = MAC_POOL_ALIASES + LINUX_POOL_ALIASES
 _POOL_ALIASES_SET = frozenset(POOL_ALIASES)
+_MAC_POOL_ALIASES_SET = frozenset(MAC_POOL_ALIASES)
+_LINUX_POOL_ALIASES_SET = frozenset(LINUX_POOL_ALIASES)
 
 # Note [Smart watchdog liveness (Slice A1)]: a running job older than
 # ``STUCK_JOB_THRESHOLD_S`` (120m) is only a ``[STUCK JOB WATCHDOG]``
@@ -641,14 +658,41 @@ def mac_pool_candidates() -> list[str]:
     return cands or list(MAC_POOL_DEFAULT)
 
 
+def linux_pool_candidates() -> list[str]:
+    """Pool hosts for ``linux-pool``/``any-linux`` affinity (never raises).
+
+    ``REMOTE_LINUX_POOL`` (comma-separated hostnames) overrides
+    ``LINUX_POOL_HOSTS``; blank entries are dropped and an empty override
+    falls back to the default so dispatch always has a deterministic pool.
+    """
+    try:
+        raw = os.environ.get("REMOTE_LINUX_POOL", "")
+    except Exception:
+        return list(LINUX_POOL_HOSTS)
+    if raw is None or not str(raw).strip():
+        return list(LINUX_POOL_HOSTS)
+    cands = [c.strip() for c in str(raw).split(",") if c.strip()]
+    return cands or list(LINUX_POOL_HOSTS)
+
+
 def _pool_eligible(job_affinity: object, host: str,
                    pool: list[str] | tuple[str, ...] | None = None) -> bool:
-    """True when a pool-affinity job may run on *host*."""
+    """True when a pool-affinity job may run on *host*.
+
+    Eligibility resolves per affinity family: ``mac-pool``/``any-mac``
+    jobs only match ``mac_pool_candidates()`` (strictly Darwin) and
+    ``linux-pool``/``any-linux`` jobs only match
+    ``linux_pool_candidates()``. An explicit *pool* overrides the family
+    default for that call only.
+    """
     if not isinstance(job_affinity, str):
         return False
-    if job_affinity not in _POOL_ALIASES_SET:
+    if job_affinity in _MAC_POOL_ALIASES_SET:
+        members = pool if pool is not None else mac_pool_candidates()
+    elif job_affinity in _LINUX_POOL_ALIASES_SET:
+        members = pool if pool is not None else linux_pool_candidates()
+    else:
         return False
-    members = pool if pool is not None else mac_pool_candidates()
     try:
         return host in set(members)
     except TypeError:
@@ -680,7 +724,8 @@ def select_pool_host(state: dict,
                      disk_probe_fn=None,
                      min_free_gb: float | None = None,
                      job: dict | None = None,
-                     caps_probe_fn=None) -> tuple[str | None, str]:
+                     caps_probe_fn=None,
+                     pool_label: str = "mac") -> tuple[str | None, str]:
     """Choose an idle, disk-healthy pool host (never raises, never dispatches).
 
     Returns ``(host, reason)``: *host* is the chosen concrete hostname, or
@@ -709,7 +754,7 @@ def select_pool_host(state: dict,
         return None, "invalid pool candidates; refusing dispatch"
     pool = [c for c in pool if isinstance(c, str) and c]
     if not pool:
-        return None, "empty mac pool; refusing dispatch"
+        return None, f"empty {pool_label} pool; refusing dispatch"
     try:
         floor = _resolve_min_free_disk_gb(min_free_gb)
     except Exception:
@@ -729,8 +774,8 @@ def select_pool_host(state: dict,
         pass
     idle = [c for c in pool if c not in busy]
     if not idle:
-        return None, ("all pool hosts busy; job remains queued under "
-                      "\"mac-pool\" until a pool host frees")
+        return None, (f"all {pool_label} pool hosts busy; job remains "
+                      "queued until a pool host frees")
     if job is not None and caps_probe_fn is not None \
             and _preflight is not None:
         capable: list[str] = []
@@ -756,9 +801,9 @@ def select_pool_host(state: dict,
         if not idle:
             detail = ("; ".join(cap_notes) if cap_notes
                       else "no capable candidate")
-            return None, ("mac-pool dispatch refused fail-closed: no idle "
-                          "pool host satisfies the job capabilities "
-                          "(" + detail + ")")
+            return None, (f"{pool_label}-pool dispatch refused "
+                          "fail-closed: no idle pool host satisfies the job "
+                          "capabilities (" + detail + ")")
     ranked: list[tuple[float, str]] = []
     low_notes: list[str] = []
     for cand in idle:
@@ -782,23 +827,28 @@ def select_pool_host(state: dict,
     if not ranked:
         detail = "; ".join(low_notes) if low_notes else "no healthy candidate"
         floor_s = "{:.1f}".format(floor)
-        return None, ("mac-pool dispatch refused fail-closed: no idle pool "
-                      "host passes the " + floor_s + " GiB disk floor "
-                      "(" + detail + ")")
+        return None, (f"{pool_label}-pool dispatch refused fail-closed: "
+                      "no idle pool host passes the " + floor_s +
+                      " GiB disk floor (" + detail + ")")
     ranked.sort(key=lambda pair: (-pair[0], pair[1]))
     return ranked[0][1], ""
 
 
 def _pick_job(queued: list[dict], host: str,
               pool: list[str] | tuple[str, ...] | None = None) -> dict | None:
-    """Highest-priority (P0 < P1 < P2, FIFO tie-break) queued job for host."""
+    """Highest-priority (P0 < P1 < P2, FIFO tie-break) queued job for host.
+
+    With ``pool=None`` (the dispatch path) pool eligibility resolves per
+    affinity family inside ``_pool_eligible``: a ``linux-pool`` job only
+    matches Linux pool hosts and a ``mac-pool`` job only Darwin hosts.
+    """
     if pool is None:
+        pool_members = None
+    else:
         try:
-            pool_members: list[str] | None = mac_pool_candidates()
+            pool_members: list[str] | None = list(pool)
         except Exception:
             pool_members = None
-    else:
-        pool_members = list(pool)
     cands = [j for j in queued
              if isinstance(j, dict) and (
                  j.get("host_affinity") in ("any", host)
@@ -884,7 +934,8 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     # python3 fallback mirrors the probe via ``_nix_ok()`` (20s).
     return (
         f"export PYTHONUNBUFFERED=1; "
-        f'for _d in /private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
+        f'for _d in /build/jvm-ghc-linux9-clean '
+        f'/private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
         f'"$HOME/Projects/zw3rk/jvm-ghc"; do '
         f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
         f'export PATH="/nix/var/nix/profiles/default/bin:'
@@ -952,20 +1003,39 @@ def _host_disk_ok(host_entry: dict, min_free_gb: float) -> tuple[bool, str]:
     return True, ""
 
 
+# Note [x86_64-linux-9 builder wiring]: the Linux builder's scratch lives
+# on the 1.9 TiB XFS NVMe volume mounted at ``/build`` (``/tmp`` there is a
+# small tmpfs), so the live disk pre-flight probes ``/build`` on
+# ``x86_64-linux-9`` and ``/tmp`` on the Darwin Macs unchanged.
+LINUX_BUILDER_DISK_MOUNT = "/build"
+
+
+def _disk_mount_for_host(host: str) -> str:
+    """Mount probed for free disk: ``/build`` on linux-9, ``/tmp`` on Macs."""
+    try:
+        if str(host or "").strip() == "x86_64-linux-9":
+            return LINUX_BUILDER_DISK_MOUNT
+    except Exception:
+        pass
+    return "/tmp"
+
+
 def _check_remote_disk_gb(host: str, min_free_gb: float,
                           repo: Path = REPO) -> tuple[bool, float | None]:
-    """Live SSH pre-flight ``df -Pk /tmp`` check before launching a job.
+    """Live SSH pre-flight ``df -Pk <mount>`` check before launching a job.
 
     Fails closed (returns ``(False, avail_gb)``) on SSH error, unparseable
     output, or ``avail_gb < min_free_gb``.
     """
     if min_free_gb <= 0.0:
         return True, None
+    mount = _disk_mount_for_host(host)
     script = repo / "scripts" / "remote_ssh.sh"
     try:
         proc = subprocess.run(
             [str(script), host,
-             "/bin/sh -c \"df -Pk /tmp 2>/dev/null | awk 'NR==2{print \\$4}'\""],
+             "/bin/sh -c \"df -Pk " + mount
+             + " 2>/dev/null | awk 'NR==2{print \\$4}'\""],
             cwd=str(repo), capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return False, None
@@ -1637,8 +1707,9 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--label", required=True)
     e.add_argument("--cmd", required=True)
     e.add_argument("--host", default="any",
-                   help="'any', 'mac-pool'/'any-mac', or one of "
-                        "aarch64-darwin-{1,3,4,5}.lan")
+                   help="'any', 'mac-pool'/'any-mac', "
+                        "'linux-pool'/'any-linux', or one of "
+                        "aarch64-darwin-{1,3,4,5}.lan, x86_64-linux-9")
     e.add_argument("--priority", default="P1", help="P0|P1|P2")
     e.add_argument("--timeout-s", default=3600,
                    help="positive seconds, <= 21600")
