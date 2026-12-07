@@ -273,12 +273,72 @@ utf8ToString :: BS.ByteString -> Either String String
 utf8ToString = utf8Decode . BS.unpack
 
 -- Binary decoding (explicit cursor, bounds-checked).
+--
+-- Note [W180 bounded BMSTG decode]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The thaw path must decide every input fail-closed: corrupt frames are
+-- 'Left', never a crash, a hang, or a silent wrap. Three bounds close
+-- the gaps a bounds-checked cursor alone leaves open:
+--
+-- * canonical ULEB128 ('getU64'): the old decoder recursed once per
+--   continuation byte with no length cap, so an 11-byte (or longer)
+--   length prefix decoded to a silently wrapped 'Word64' and was
+--   accepted. 'BMSTG' lengths are frozen by 'putU64', which always
+--   emits the minimal encoding, so the thaw side now enforces it:
+--   at most 10 bytes (all a 'Word64' ever needs), minimal encoding
+--   (a multi-byte form must carry a value that needs it), and
+--   'Word64' range. Overlong or out-of-range prefixes are corrupt
+--   frames and refuse with a ULEB128 needle. 'getLen' and
+--   'getInteger' ride on 'getU64', so every length in the frame is
+--   canonical.
+-- * nesting budget ('withDepth', 'maxFrameDepth'): expression, RHS,
+--   alternative and JSON-header nesting ('getExpr', 'getRhs',
+--   'getAlt', 'getJVal') is the only decoder recursion that is not
+--   a tail-called list loop, so crafted self-nested frames (the
+--   binary analogue of a cycle: 'BMSTG' has no back-references, so a
+--   cycle cannot be expressed, only deep nesting) grew the stack
+--   without bound. Each of the four node-group getters runs under
+--   'withDepth', which refuses past 'maxFrameDepth' (4096, mirroring
+--   'Jstg.Json.maxDepth' on the JSON front door; corpus census peaks
+--   at depth 52 over the 130 committed corpus documents, leaving ~79x
+--   headroom, and the w180 triad pins admission at depth 100 and
+--   refusal at depth 5000)
+--   and restores the entry depth on exit, so sequential siblings
+--   share no budget. List iterations ('getList', 'takeBytes') stay
+--   tail-recursive loops and need no budget.
+-- * tail-recursive UTF-8 ('utf8Decode'): the old decoder built each
+--   string with one stack frame per character, so a single hostile
+--   multi-megabyte string exhausted the stack. The rewrite carries
+--   an accumulator and restores order with one 'reverse', deciding
+--   the same verdicts byte-for-byte (pinned by corpus round-trips
+--   and the w180 triad's astral/overlong/truncated vectors).
+--
+-- Reachable behaviour is unchanged: 'freezeBinary' emits minimal
+-- ULEB128 and corpus nesting stays orders of magnitude below the
+-- cap, so 'thawBinary (freezeBinary m) == Right m' still holds for
+-- every module the bridge produces (pinned by the round-trip
+-- suites). See Note [W180 unified JSTG/MSTG binary contract gate]
+-- in 'JstgTypecheck' for the front-door gate built on this decoder.
+data Cursor = Cursor BS.ByteString Int Int
 
-data Cursor = Cursor BS.ByteString Int
+-- | Maximum node-group nesting admitted by the binary thaw path
+-- (see Note [W180 bounded BMSTG decode]).
+maxFrameDepth :: Int
+maxFrameDepth = 4096
+
+-- | Run one node-group decode under the nesting budget. The budget
+-- counts depth along a single root-to-leaf path: the entry depth is
+-- restored on exit, so sequential siblings never accumulate it.
+withDepth :: (Cursor -> Either String (a, Cursor)) -> Cursor -> Either String (a, Cursor)
+withDepth decode (Cursor bytes pos depth)
+  | depth >= maxFrameDepth = Left "BMSTG frame nesting too deep"
+  | otherwise = case decode (Cursor bytes pos (depth + 1)) of
+      Left err -> Left err
+      Right (val, Cursor bytes2 pos2 _) -> Right (val, Cursor bytes2 pos2 depth)
 
 takeByte :: Cursor -> Either String (Word8, Cursor)
-takeByte (Cursor bytes pos)
-  | pos < BS.length bytes = Right (BS.index bytes pos, Cursor bytes (pos + 1))
+takeByte (Cursor bytes pos depth)
+  | pos < BS.length bytes = Right (BS.index bytes pos, Cursor bytes (pos + 1) depth)
   | otherwise = Left "truncated .bmstg input"
 
 takeBytes :: Int -> Cursor -> Either String ([Word8], Cursor)
@@ -292,14 +352,28 @@ takeBytes n cursor
       go (k - 1) cur2 (byte : acc)
 
 getU64 :: Cursor -> Either String (Word64, Cursor)
-getU64 cursor = do
-  (byte, cursor2) <- takeByte cursor
-  if byte < 128
-    then Right (fromIntegral byte, cursor2)
-    else do
-      (rest, cursor3) <- getU64 cursor2
-      let value = (rest `shiftL` 7) .|. fromIntegral (byte .&. 0x7F)
-      Right (value, cursor3)
+getU64 cursor = go 0 0 cursor
+  where
+    -- Little-endian 7-bit groups accumulated in 'Integer' (no silent
+    -- 'Word64' wrap); 'count' is the number of groups read so far.
+    -- See Note [W180 bounded BMSTG decode].
+    go :: Integer -> Int -> Cursor -> Either String (Word64, Cursor)
+    go acc count cur = do
+      (byte, cur2) <- takeByte cur
+      if byte < 128
+        then finish acc count byte cur2
+        else
+          if count + 1 >= 10
+            then Left "non-canonical ULEB128 length in .bmstg"
+            else go (acc .|. (toInteger (byte .&. 0x7F) `shiftL` (7 * count))) (count + 1) cur2
+    finish :: Integer -> Int -> Word8 -> Cursor -> Either String (Word64, Cursor)
+    finish acc count byte cur2
+      | width > 1 && value < 2 ^ (7 * (width - 1)) = Left "non-canonical ULEB128 length in .bmstg"
+      | value > toInteger (maxBound :: Word64) = Left ".bmstg ULEB128 length exceeds Word64"
+      | otherwise = Right (fromIntegral value, cur2)
+      where
+        value = acc .|. (toInteger byte `shiftL` (7 * count))
+        width = count + 1
 
 getLen :: Cursor -> Either String (Int, Cursor)
 getLen cursor = do
@@ -335,38 +409,46 @@ getStr cursor = do
     Right text -> Right (text, cursor3)
 
 utf8Decode :: [Word8] -> Either String String
-utf8Decode [] = Right []
-utf8Decode (byte : rest)
-  | byte < 0x80 = fmap (chr (fromIntegral byte) :) (utf8Decode rest)
-  | byte .&. 0xE0 == 0xC0 = two byte rest
-  | byte .&. 0xF0 == 0xE0 = three byte rest
-  | byte .&. 0xF8 == 0xF0 = four byte rest
-  | otherwise = Left "invalid UTF-8 lead byte in .bmstg"
+utf8Decode input = fmap reverse (go input [])
   where
-    cont want input = case input of
+    -- Tail-recursive accumulator walk (constant stack): the decoded
+    -- prefix grows in reverse and is restored once at the end, so a
+    -- hostile multi-megabyte string cannot exhaust the stack.
+    -- Verdicts and needles are byte-for-byte the old ones.
+    -- See Note [W180 bounded BMSTG decode].
+    go :: [Word8] -> [Char] -> Either String [Char]
+    go [] acc = Right acc
+    go (byte : rest) acc
+      | byte < 0x80 = go rest (chr (fromIntegral byte) : acc)
+      | byte .&. 0xE0 == 0xC0 = two byte rest acc
+      | byte .&. 0xF0 == 0xE0 = three byte rest acc
+      | byte .&. 0xF8 == 0xF0 = four byte rest acc
+      | otherwise = Left "invalid UTF-8 lead byte in .bmstg"
+    cont :: String -> [Word8] -> Either String (Int, [Word8])
+    cont want contInput = case contInput of
       (c : more) | c .&. 0xC0 == 0x80 -> Right (fromIntegral (c .&. 0x3F), more)
       _ -> Left ("invalid UTF-8 continuation in .bmstg, want: " ++ want)
-    two byte0 input = do
-      (c1, more) <- cont "2-byte" input
+    two byte0 twoInput acc = do
+      (c1, more) <- cont "2-byte" twoInput
       let n = (fromIntegral (byte0 .&. 0x1F) `shiftL` 6) .|. c1 :: Int
       if n < 0x80
         then Left "overlong UTF-8 sequence in .bmstg"
-        else fmap (chr n :) (utf8Decode more)
-    three byte0 input = do
-      (c1, more1) <- cont "3-byte-1" input
+        else go more (chr n : acc)
+    three byte0 threeInput acc = do
+      (c1, more1) <- cont "3-byte-1" threeInput
       (c2, more2) <- cont "3-byte-2" more1
       let n = (fromIntegral (byte0 .&. 0x0F) `shiftL` 12) .|. (c1 `shiftL` 6) .|. c2 :: Int
       if n < 0x800 || (n >= 0xD800 && n <= 0xDFFF)
         then Left "invalid UTF-8 3-byte sequence in .bmstg"
-        else fmap (chr n :) (utf8Decode more2)
-    four byte0 input = do
-      (c1, more1) <- cont "4-byte-1" input
+        else go more2 (chr n : acc)
+    four byte0 fourInput acc = do
+      (c1, more1) <- cont "4-byte-1" fourInput
       (c2, more2) <- cont "4-byte-2" more1
       (c3, more3) <- cont "4-byte-3" more2
       let n = (fromIntegral (byte0 .&. 0x07) `shiftL` 18) .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3 :: Int
       if n < 0x10000 || n > 0x10FFFF
         then Left "invalid UTF-8 4-byte sequence in .bmstg"
-        else fmap (chr n :) (utf8Decode more3)
+        else go more3 (chr n : acc)
 
 getBool :: Cursor -> Either String (Bool, Cursor)
 getBool cursor = do
@@ -521,7 +603,10 @@ getAltCon cursor = do
     _ -> Left ("unknown .bmstg alt-con tag: " ++ show tag)
 
 getAlt :: Cursor -> Either String (MstgAlt, Cursor)
-getAlt cursor = do
+getAlt cursor = withDepth getAltBody cursor
+
+getAltBody :: Cursor -> Either String (MstgAlt, Cursor)
+getAltBody cursor = do
   (con, c1) <- getAltCon cursor
   (binders, c2) <- getList getBinder c1
   (rhs, c3) <- getExpr c2
@@ -537,7 +622,10 @@ getPubMode cursor = do
     _ -> Left ("unknown .bmstg publication tag: " ++ show tag)
 
 getExpr :: Cursor -> Either String (MstgExpr, Cursor)
-getExpr cursor = do
+getExpr cursor = withDepth getExprBody cursor
+
+getExprBody :: Cursor -> Either String (MstgExpr, Cursor)
+getExprBody cursor = do
   (tag, c1) <- takeByte cursor
   case tag of
     0 -> do
@@ -645,7 +733,10 @@ getExpr cursor = do
     _ -> Left ("unknown .bmstg expression tag: " ++ show tag)
 
 getRhs :: Cursor -> Either String (MstgRhs, Cursor)
-getRhs cursor = do
+getRhs cursor = withDepth getRhsBody cursor
+
+getRhsBody :: Cursor -> Either String (MstgRhs, Cursor)
+getRhsBody cursor = do
   (tag, c1) <- takeByte cursor
   case tag of
     0 -> do
@@ -734,7 +825,10 @@ getExternal cursor = do
   Right (MstgExternal ident arity lf details reps deadEnd, c6)
 
 getJVal :: Cursor -> Either String (JVal, Cursor)
-getJVal cursor = do
+getJVal cursor = withDepth getJValBody cursor
+
+getJValBody :: Cursor -> Either String (JVal, Cursor)
+getJValBody cursor = do
   (tag, c1) <- takeByte cursor
   case tag of
     0 -> Right (JNull, c1)
@@ -778,7 +872,7 @@ thawBinary :: BS.ByteString -> Either String MstgModule
 thawBinary bytes
   | BS.take (BS.length binaryMagic) bytes /= binaryMagic = Left "bad .bmstg magic"
   | otherwise = do
-      (mm, Cursor _ pos) <- getModule (Cursor bytes (BS.length binaryMagic))
+      (mm, Cursor _ pos _) <- getModule (Cursor bytes (BS.length binaryMagic) 0)
       if pos == BS.length bytes
         then Right mm
         else Left "trailing bytes after .bmstg module"
