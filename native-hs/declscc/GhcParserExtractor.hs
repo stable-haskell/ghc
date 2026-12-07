@@ -58,14 +58,14 @@ module GhcParserExtractor
 
 import Control.Monad (join)
 import Data.Char (isUpper)
-import Data.Maybe (maybeToList)
+import Data.Maybe (isJust, maybeToList)
 import qualified Data.Set as Set
 import qualified Data.List.NonEmpty as NE
 
 import qualified GHC
 import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.Session (DynFlags, xopt_set)
-import GHC.LanguageExtensions (Extension (LambdaCase))
+import GHC.LanguageExtensions (Extension (LambdaCase, NamedFieldPuns, RecordWildCards))
 import GHC.Parser (parseModule)
 import GHC.Parser.Lexer (ParseResult (..), initParserState, unP)
 import GHC.Data.FastString (mkFastString, unpackFS)
@@ -77,6 +77,7 @@ import GHC.Types.SrcLoc (GenLocated (..), Located, mkRealSrcLoc, unLoc)
 import qualified GHC.Hs as H
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
 
+import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
 
 -- | A parse\/extraction failure naming the file and the complaint.
@@ -170,7 +171,11 @@ parseHsModuleText df fname src =
   -- LambdaCase is always on so the lexer reads @\cases@ as a keyword
   -- (otherwise it is an ordinary variable).
   -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
-  let opts = initParserOpts (xopt_set df LambdaCase)
+  -- RecordWildCards and NamedFieldPuns are always on so @C {..}@ and
+  -- @C {f}@ parse; both lower through 'SurfaceRecords'.
+  -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+  let opts = initParserOpts
+        (xopt_set (xopt_set (xopt_set df LambdaCase) RecordWildCards) NamedFieldPuns)
       buf = stringToStringBuffer src
       loc = mkRealSrcLoc (mkFastString fname) 1 1
   in case unP parseModule (initParserState opts buf loc) of
@@ -197,7 +202,8 @@ extractGhcModule fallback lmod = do
       return (Just (concatMap maybeToList mes))
   imports <- mapM (extractImport . unLoc) (H.hsmodImports m)
   declss <- mapM (extractDecl . unLoc) (H.hsmodDecls m)
-  return Module
+  -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+  lowerRecords Module
     { modName = modName
     , modExports = exports
     , modImports = imports
@@ -405,18 +411,23 @@ extractData name params dd = case dd of
     -- resolution like any other unbound name.
     case H.dd_cons dd of
       H.NewTypeCon lc -> do
-        c <- cvtCon (unLoc lc)
+        (c, fields) <- cvtCon (unLoc lc)
         case conArgs c of
-          [_] -> return [DNewtype name params c]
+          [_] -> return (DNewtype name params c
+            : [ recordFieldsDecl name (conName c) fields | not (null fields) ])
           _ -> Left ("newtype `" ++ name
             ++ "`: exactly one constructor argument is required")
       H.DataTypeCons _ lcs -> do
         cons <- mapM (cvtCon . unLoc) lcs
-        return [DData name params cons]
+        return (DData name params (map fst cons)
+          : [ recordFieldsDecl name (conName c) fs
+            | (c, fs@(_ : _)) <- cons ])
 
 -- | Extract one data constructor. Explicit foralls, existentials,
--- constructor contexts, GADTs, and record syntax are refused loudly.
-cvtCon :: H.ConDecl H.GhcPs -> Either String ConDecl
+-- constructor contexts, and GADTs are refused loudly. A record
+-- constructor also returns its field names, one per argument.
+-- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+cvtCon :: H.ConDecl H.GhcPs -> Either String (ConDecl, [Name])
 cvtCon cd = case cd of
   H.ConDeclH98{ H.con_name = n, H.con_forall = hasForall
                , H.con_ex_tvs = exs, H.con_mb_cxt = mbCtx
@@ -434,14 +445,58 @@ cvtCon cd = case cd of
       Nothing -> Right ()
       Just _ -> Left ("constructor `" ++ name
         ++ "`: constructor contexts are outside the DeclSCC subset")
-    argTys <- case args of
-      H.PrefixCon fs -> mapM (cvtType . unLoc . H.cdf_type) fs
-      H.InfixCon f1 f2 -> mapM (cvtType . unLoc . H.cdf_type) [f1, f2]
-      H.RecCon _ -> Left ("constructor `" ++ name
-        ++ "`: record syntax is outside the DeclSCC subset")
-    return ConDecl { conName = name, conArgs = argTys }
+    (argTys, fieldNames) <- case args of
+      H.PrefixCon fs -> do
+        tys <- mapM (cvtType . unLoc . H.cdf_type) fs
+        return (tys, [])
+      H.InfixCon f1 f2 -> do
+        tys <- mapM (cvtType . unLoc . H.cdf_type) [f1, f2]
+        return (tys, [])
+      H.RecCon lfs -> do
+        groups <- mapM (recDeclField . unLoc) (unLoc lfs)
+        let flat = concat groups
+        return (map snd flat, map fst flat)
+    return (ConDecl { conName = name, conArgs = argTys }, fieldNames)
   H.ConDeclGADT{} ->
     Left "GADT syntax is outside the DeclSCC subset"
+
+-- | One @f, g :: T@ group of a record constructor: a (name, type) pair
+-- per field name.
+recDeclField :: H.HsConDeclRecField H.GhcPs -> Either String [(Name, Ty)]
+recDeclField fld = case fld of
+  H.HsConDeclRecField{ H.cdrf_names = ns, H.cdrf_spec = spec } -> do
+    ty <- cvtType (unLoc (H.cdf_type spec))
+    mapM (\n -> (\f -> (f, ty)) <$> fieldName n) ns
+
+-- | A record field label; qualified labels are outside the subset.
+fieldName :: H.LFieldOcc H.GhcPs -> Either String Name
+fieldName l = do
+  (q, f) <- rdrVar (H.foLabel (unLoc l))
+  case q of
+    Nothing -> Right f
+    Just _ -> Left "qualified record field names are outside the DeclSCC subset"
+
+-- | One @f = v@ binding of a record update (a pun reads @f = f@).
+updBind :: H.HsFieldBind (H.LFieldOcc H.GhcPs) (H.LHsExpr H.GhcPs)
+        -> Either String (Name, Expr)
+updBind b = do
+  f <- fieldName (H.hfbLHS b)
+  v <- if H.hfbPun b then Right (EVar Nothing f) else cvtExpr (unLoc (H.hfbRHS b))
+  return (f, v)
+
+-- | The bindings of a record construction or pattern, with the
+-- trailing-@..@ flag. The parser fills a pun's value with a placeholder
+-- name, so a pun is rebuilt from its field name (@f@ reads as @f = f@).
+recordBinds :: (a -> Either String b) -> (Name -> b) -> H.HsRecFields H.GhcPs a
+            -> Either String ([(Name, b)], Bool)
+recordBinds conv pun rf = do
+  bs <- mapM (one . unLoc) (H.rec_flds rf)
+  return (bs, isJust (H.rec_dotdot rf))
+  where
+    one b = do
+      f <- fieldName (H.hfbLHS b)
+      v <- if H.hfbPun b then Right (pun f) else conv (H.hfbRHS b)
+      return (f, v)
 
 -- | Binder names of a quantified-type-variable telescope. Kind
 -- annotations vanish (the surface pipeline is kind-agnostic),
@@ -766,10 +821,24 @@ cvtExpr e = case e of
     Left "Template Haskell brackets are outside the DeclSCC subset"
   H.HsUntypedBracket _ _ ->
     Left "Template Haskell brackets are outside the DeclSCC subset"
-  H.RecordCon{} ->
-    Left "record construction is outside the DeclSCC subset"
-  H.RecordUpd{} ->
-    Left "record update is outside the DeclSCC subset"
+  -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+  H.RecordCon{ H.rcon_con = c, H.rcon_flds = flds } -> do
+    (q, occ) <- rdrNameVar (unLoc c)
+    case q of
+      Nothing -> Right ()
+      Just _ -> Left "qualified record constructors are outside the DeclSCC subset"
+    (binds, wild) <- recordBinds (cvtExpr . unLoc) (EVar Nothing) flds
+    return (recordConExpr occ binds wild)
+  H.RecordUpd{ H.rupd_expr = r, H.rupd_flds = upd } -> case upd of
+    H.RegularRecUpdFields{ H.recUpdFields = fs } -> do
+      r' <- cvtExpr (unLoc r)
+      binds <- mapM (updBind . unLoc) fs
+      case binds of
+        [] -> Left "empty record update"
+        _ -> return (recordUpdExpr r' binds)
+    H.OverloadedRecUpdFields{} ->
+      Left "OverloadedRecordUpdate field paths are outside the DeclSCC subset"
+
   H.HsGetField{} ->
     Left "field selectors are outside the DeclSCC subset"
   H.HsProjection{} ->
@@ -890,7 +959,7 @@ exprSplice u = ESplice <$> spliceTarget u
 -- | Extract a surface pattern. Constructor, literal, boolean, and
 -- list patterns are supported (lists desugar through the wired-in
 -- @(:)@\/@[]@ constructors); lazy, strict, or-, n+k,
--- tuple, sum, record, and type patterns are refused loudly. A view
+-- tuple, sum, and type patterns are refused loudly. A view
 -- pattern @(f -> p)@ keeps its function ('PView'). An as-pattern @x\@p@ keeps its binder ('PAs').
 cvtPat :: H.Pat H.GhcPs -> Either String Pat
 cvtPat p = case p of
@@ -901,11 +970,13 @@ cvtPat p = case p of
   H.ParPat _ p' -> cvtPat (unLoc p')
   H.ConPat{ H.pat_con = c, H.pat_args = details } -> do
     (_, occ) <- rdrNameVar (unLoc c)
-    args <- case details of
-      H.PrefixCon ps -> mapM (cvtPat . unLoc) ps
-      H.InfixCon l r -> mapM (cvtPat . unLoc) [l, r]
-      H.RecCon _ -> Left "record patterns are outside the DeclSCC subset"
-    return (PCon occ args)
+    case details of
+      H.PrefixCon ps -> PCon occ <$> mapM (cvtPat . unLoc) ps
+      H.InfixCon l r -> PCon occ <$> mapM (cvtPat . unLoc) [l, r]
+      -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+      H.RecCon rf -> do
+        (binds, wild) <- recordBinds (cvtPat . unLoc) PVar rf
+        return (recordPat occ binds wild)
   H.ListPat _ ps -> do
     qs <- mapM (cvtPat . unLoc) ps
     return (foldr (\h t -> PCon ":" [h, t]) (PCon "[]" []) qs)

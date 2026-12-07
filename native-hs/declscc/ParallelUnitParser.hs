@@ -22,6 +22,7 @@ module ParallelUnitParser
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 
+import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
 
 -- | A parse failure naming the file and the complaint.
@@ -378,8 +379,12 @@ parsePat = parseConsPat
       case m of
         Just (TIdent v) | isConName (snd (splitQual v)) -> do
           _ <- next
-          args <- manyAtomPat
-          return (PCon (snd (splitQual v)) args)
+          r <- peek
+          case r of
+            Just (TSym "{") -> parseRecordPat v
+            _ -> do
+              args <- manyAtomPat
+              return (PCon (snd (splitQual v)) args)
         _ -> parseAtomPat
     -- Constructor pattern arguments stay on the constructor's line:
     -- crossing a newline would eat the next alternative as an argument.
@@ -428,8 +433,11 @@ parseAtomPat = do
       case at of
         Just (TSym "@") -> next >> (PAs v <$> parseAtomPat)
         _ -> return (PVar v)
-    TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v ->
-      return (PCon (snd (splitQual v)) [])
+    TIdent v | isConName (snd (splitQual v)) && '.' `notElem` v -> do
+      r <- peek
+      case r of
+        Just (TSym "{") -> parseRecordPat v
+        _ -> return (PCon (snd (splitQual v)) [])
     TInt n -> return (PLit n)
     -- @(f -> p)@ is a view pattern: try an expression followed by
     -- @->@ first, else a plain parenthesised pattern.
@@ -442,6 +450,52 @@ parseAtomPat = do
       expectSym ")"
       return p
     _ -> pfail ("expected pattern but found " ++ show t)
+
+-- | @C { f = p, g, .. }@ after the constructor name: the record pattern
+-- is lowered by 'lowerRecords'.
+-- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+parseRecordPat :: Name -> P Pat
+parseRecordPat c
+  | '.' `elem` c = pfail "qualified record constructors are outside the supported subset"
+  | otherwise = do
+      (binds, wild) <- parseRecBinds parsePat PVar
+      return (recordPat c binds wild)
+
+-- | The braces of a record construction, update or pattern: @f = x@
+-- bindings, @f@ puns (read as @f = f@) and a trailing @..@. The first
+-- argument parses a field's value, the second reads a pun.
+parseRecBinds :: P a -> (Name -> a) -> P ([(Name, a)], Bool)
+parseRecBinds value pun = do
+  expectSym "{"
+  go
+  where
+    go = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym "}") -> next >> return ([], False)
+        Just (TSym "..") -> do
+          _ <- next
+          expectSym "}"
+          return ([], True)
+        _ -> do
+          f <- anyIdent
+          if '.' `elem` f || isConName f
+            then pfail ("`" ++ f ++ "` is not a plain record field name")
+            else return ()
+          skipNewlines
+          e <- peek
+          v <- case e of
+            Just (TSym "=") -> next >> value
+            _ -> return (pun f)
+          skipNewlines
+          sep <- next
+          case sep of
+            TSym "," -> do
+              (rest, wild) <- go
+              return ((f, v) : rest, wild)
+            TSym "}" -> return ([(f, v)], False)
+            _ -> pfail ("expected `,' or `}' in record syntax but found " ++ show sep)
 
 -- ------------------------------------------------------------ expressions
 
@@ -551,8 +605,29 @@ parseApp = do
       , "qualified", "as", "do"
       ]
 
+-- | An atom with any record braces that follow it: @C { .. }@ builds a
+-- record, @e { .. }@ updates one.
+-- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
 parseAtom :: P Expr
-parseAtom = do
+parseAtom = parseBareAtom >>= recordSuffix
+  where
+    recordSuffix e = do
+      m <- peek
+      case m of
+        Just (TSym "{") -> do
+          (binds, wild) <- parseRecBinds parseExpr (EVar Nothing)
+          e' <- case e of
+            EVar Nothing c | isConName c -> return (recordConExpr c binds wild)
+            EVar (Just _) c | isConName c ->
+              pfail "qualified record constructors are outside the supported subset"
+            _ | wild -> pfail "`..` is not allowed in a record update"
+              | null binds -> pfail "empty record update"
+              | otherwise -> return (recordUpdExpr e binds)
+          recordSuffix e'
+        _ -> return e
+
+parseBareAtom :: P Expr
+parseBareAtom = do
   skipNewlines
   t <- next
   case t of
@@ -1022,8 +1097,8 @@ parseBlock = do
   m <- peek
   case m of
     Nothing -> return []
-    Just (TIdent "data") -> (: []) <$> parseData
-    Just (TIdent "newtype") -> (: []) <$> parseNewtype
+    Just (TIdent "data") -> parseData
+    Just (TIdent "newtype") -> parseNewtype
     Just (TIdent "type") -> (: []) <$> parseTypeSyn
     Just (TIdent "class") -> (: []) <$> parseClass
     Just (TIdent "instance") -> (: []) <$> parseInstance
@@ -1104,7 +1179,7 @@ parseGuard = do
     Just p -> GPat p <$> parseExpr
     Nothing -> GBool <$> parseExpr
 
-parseData :: P Decl
+parseData :: P [Decl]
 parseData = do
   expectIdent "data"
   n <- anyIdent
@@ -1116,7 +1191,8 @@ parseData = do
       _ <- next
       ctors <- parseCtors
       skipDeriving
-      return (DData n params ctors)
+      return (DData n params (map fst ctors)
+        : [ recordFieldsDecl n c fs | (ConDecl c _, fs@(_ : _)) <- ctors ])
     _ -> pfail "abstract `data` without `=` is only allowed in .hs-boot files"
   where
     manyTyParams = do
@@ -1138,8 +1214,14 @@ parseData = do
     parseCtor = do
       skipNewlines
       c <- anyIdent
-      args <- manyCtorArgs
-      return (ConDecl c args)
+      r <- peek
+      case r of
+        Just (TSym "{") -> do
+          fields <- parseRecordFields
+          return (ConDecl c (map snd fields), map fst fields)
+        _ -> do
+          args <- manyCtorArgs
+          return (ConDecl c args, [])
     -- Each constructor argument is one atomic type; parenthesize
     -- applications such as @(Wrap a)@. (Bare @Wrap a@ would read as two
     -- arguments; Haskell would need kind information to decide.)
@@ -1167,7 +1249,34 @@ parseData = do
         Just (TIdent "deriving") -> next >> skipDerivingBody
         _ -> return ()
 
-parseNewtype :: P Decl
+-- | The @{ f, g :: T, h :: U }@ field list of a record constructor, one
+-- entry per field name. Record syntax is lowered by 'lowerRecords'.
+-- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
+parseRecordFields :: P [(Name, Ty)]
+parseRecordFields = do
+  expectSym "{"
+  go
+  where
+    go = do
+      names <- fieldNames
+      expectSym "::"
+      t <- parseTy
+      skipNewlines
+      sep <- next
+      let here = [ (n, t) | n <- names ]
+      case sep of
+        TSym "," -> (here ++) <$> go
+        TSym "}" -> return here
+        _ -> pfail ("expected `,' or `}' in a record declaration but found " ++ show sep)
+    fieldNames = do
+      n <- anyIdent
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ",") -> next >> (n :) <$> fieldNames
+        _ -> return [n]
+
+parseNewtype :: P [Decl]
 parseNewtype = do
   expectIdent "newtype"
   n <- anyIdent
@@ -1175,10 +1284,18 @@ parseNewtype = do
   expectSym "="
   skipNewlines
   c <- anyIdent
-  args <- manyCtorArgs
+  r <- peek
+  (args, fields) <- case r of
+    Just (TSym "{") -> do
+      fs <- parseRecordFields
+      return (map snd fs, map fst fs)
+    _ -> do
+      as <- manyCtorArgs
+      return (as, [])
   skipDeriving
   case args of
-    [a] -> return (DNewtype n params (ConDecl c [a]))
+    [a] -> return (DNewtype n params (ConDecl c [a])
+      : [ recordFieldsDecl n c fields | not (null fields) ])
     _ -> pfail "newtype constructor must take exactly one argument"
   where
     manyTyParams = do
@@ -1440,12 +1557,13 @@ parseModuleText fname src =
         Right ((mname, exps), _) ->
           case parseRest blocks [] [] of
             Left e -> Left (ParseError fname e)
-            Right (imps, decls) -> Right Module
-              { modName = mname
-              , modExports = exps
-              , modImports = reverse imps
-              , modDecls = mergeDecls decls
-              }
+            Right (imps, decls) -> either (Left . ParseError fname) Right
+              (lowerRecords Module
+                { modName = mname
+                , modExports = exps
+                , modImports = reverse imps
+                , modDecls = mergeDecls decls
+                })
   where
     parseRest [] imps decls = Right (imps, concat (reverse decls))
     parseRest (b : bs) imps decls
