@@ -106,12 +106,35 @@ public final class OffAddrFamily implements PrimopFamilySpi {
             + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
   }
 
+  /**
+   * B3 cold null-slot refusal shared by all offaddr lanes (see Note [B3 Mem
+   * Families Perf] above for the hot-path budget): a null carrier or slot
+   * array is a malformed emitter invocation, so it refuses with the
+   * attributed family text instead of surfacing the JVM's own {@code
+   * NullPointerException} with no op attribution. The message keeps the
+   * family id and the {@code physical slot arity} marker so the
+   * arity-refusal pins keep matching; valid arities emit byte-identical
+   * code (the check lives in the host-side guard, never in the stub).
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "offaddr " + op + " emitter physical slot arity: saw null carrier or slots, want ("
+            + wantArgs + "," + wantResults + ")");
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
+      if (a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      if (cb == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
       }
       body.emit(cb, a, r);
     };
