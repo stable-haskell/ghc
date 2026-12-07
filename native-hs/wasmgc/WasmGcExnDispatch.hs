@@ -821,18 +821,28 @@ encodeCastDispatch disp =
     ++ [0x0C]
     ++ L.encodeU32 (cdFallthrough disp)
 
--- | Validate a 'CastDispatch' against ambient bounds: the scrutinee
--- and every arm type land in the type table, every arm label and the
--- fallthrough land in the label bound, and every arm agrees on the
--- scrutinee shape the encoding assumes.
+-- | Validate a 'CastDispatch' against ambient bounds: the dispatch
+-- carries at least one arm (See Note [Unbalanced catch tables]), the
+-- scrutinee and every arm type land in the type table, every arm
+-- label and the fallthrough land in the label bound, and every arm
+-- agrees on the scrutinee shape the encoding assumes.
 checkCastDispatch :: Word32 -> Word32 -> CastDispatch -> Either String ()
 checkCastDispatch typeCount labelBound disp = do
+  requireLive disp
   if cdScrutinee disp >= typeCount
     then exnErr "dispatch scrutinee out of range"
     else if cdFallthrough disp >= labelBound
       then exnErr "dispatch fallthrough out of range"
       else mapM_ checkArm (cdArms disp)
   where
+    -- | Refuse an arm-less dispatch: a dispatch with no arms tests
+    -- nothing, so the lowering that emitted it installed no live arm
+    -- to fire (See Note [Unbalanced catch tables]).
+    requireLive :: CastDispatch -> Either String ()
+    requireLive dispatch =
+      if null (cdArms dispatch)
+        then exnErr "unbalanced cast dispatch: no arms"
+        else Right ()
     checkArm arm = do
       if armType arm >= typeCount
         then exnErr "dispatch arm type out of range"

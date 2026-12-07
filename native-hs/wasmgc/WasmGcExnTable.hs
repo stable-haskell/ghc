@@ -114,14 +114,16 @@ readU32At bs off = case L.decodeU32 bs off of
   Right pair -> Right pair
   Left err -> exnTableErr ("bad u32 (" ++ err ++ ")")
 
--- | Read one flag byte, refusing anything outside @0x00@-@0x01@.
+-- | Read one named flag byte, refusing anything outside
+-- @0x00@-@0x01@: the name (mask-restore, spill, registered) pins
+-- which discipline the corrupt byte violated.
 readFlagAt :: String -> ByteString -> Int -> Either String (Bool, Int)
-readFlagAt _ bs off = do
+readFlagAt name bs off = do
   byte <- atOff bs off
   case byte of
     0x00 -> Right (False, off + 1)
     0x01 -> Right (True, off + 1)
-    _ -> exnTableErr ("bad flag byte " ++ show byte)
+    _ -> exnTableErr ("bad " ++ name ++ " flag byte " ++ show byte)
 
 -- ---------------------------------------------------------------------------
 -- Handler and clause sorts

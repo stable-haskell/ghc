@@ -656,20 +656,35 @@ checkStackFrame frame = do
 -- closed with the @rts-safepoint:@ prefix
 -- (See Note [Explicit spill before yield]).
 
--- | Admit one yield boundary's liveness: the boundary names a
--- spilled frame for every live reference, every frame descriptor
--- admits, every live slot is an in-range unique slot, and every
--- live slot resolves to a registered weak or stable root.  Any
--- missing frame, unspilled frame, or unregistered live slot fails
--- closed with the @rts-safepoint:@ prefix
+-- | Admit one yield boundary's liveness: every frame id is unique
+-- (two frames claiming one explicit-stack identity leave spill-slot
+-- ownership ambiguous, so the collector cannot determine the live
+-- set for that frame), the boundary names a spilled frame for every
+-- live reference, every frame descriptor admits, every live slot is
+-- an in-range unique slot, and every live slot resolves to a
+-- registered weak or stable root.  Any duplicate frame id, missing
+-- frame, unspilled frame, or unregistered live slot fails closed
+-- with the @rts-safepoint:@ prefix
 -- (See Note [Safepoint liveness over registered roots]).
 checkSafepointLiveness :: [StackFrame] -> [RootDesc] -> Either String ()
 checkSafepointLiveness frames roots = do
+  checkDistinctFrames frames
   checkYieldSpill frames liveTotal
   mapM_ checkOne frames
   where
     liveTotal :: Word32
     liveTotal = sum (map (fromIntegral . length . sfLive) frames)
+    -- | Refuse duplicate frame ids: the verdict matches the
+    -- 'canonSafepointTable' admission refusal on the same shape.
+    checkDistinctFrames :: [StackFrame] -> Either String ()
+    checkDistinctFrames = go Set.empty
+      where
+        go :: Set.Set Word32 -> [StackFrame] -> Either String ()
+        go _ [] = Right ()
+        go seen (frame : rest)
+          | Set.member (sfId frame) seen =
+              safepointErr ("duplicate frame id: " ++ show (sfId frame))
+          | otherwise = go (Set.insert (sfId frame) seen) rest
     checkOne :: StackFrame -> Either String ()
     checkOne frame = do
       checkStackFrame frame
@@ -679,12 +694,27 @@ checkSafepointLiveness frames roots = do
 -- | Require every loop backedge to carry a safepoint poll with a
 -- positive counter bound: a polling backedge can always bounce for
 -- asynchronous delivery, while a poll-free backedge can spin past a
--- pending @throwTo@ forever.
+-- pending @throwTo@ forever.  Poll loop ids are unique: two polls
+-- naming one loop leave the counter bound guarding that backedge
+-- ambiguous, so the lowering that emitted them is refused
+-- fail-closed (the verdict matches the 'canonSafepointTable'
+-- admission refusal on the same shape).
 checkLoopPolls :: [PollPoint] -> [LoopEdge] -> Either String ()
 checkLoopPolls polls edges = do
+  checkDistinctPolls polls
   mapM_ checkBound polls
   mapM_ checkEdge edges
   where
+    -- | Refuse duplicate poll loop ids.
+    checkDistinctPolls :: [PollPoint] -> Either String ()
+    checkDistinctPolls = go Set.empty
+      where
+        go :: Set.Set Word32 -> [PollPoint] -> Either String ()
+        go _ [] = Right ()
+        go seen (poll : rest)
+          | Set.member (ppLoopId poll) seen =
+              safepointErr ("duplicate poll loop id: " ++ show (ppLoopId poll))
+          | otherwise = go (Set.insert (ppLoopId poll) seen) rest
     checkBound :: PollPoint -> Either String ()
     checkBound poll =
       if ppBound poll == 0
@@ -895,11 +925,23 @@ canonSafepointTableB11 table = do
 -- (See Note [B11 linear safepoint canonicalization]).
 checkLoopPollsB11 :: [PollPoint] -> [LoopEdge] -> Either String ()
 checkLoopPollsB11 polls edges = do
+  checkDistinctPolls polls
   mapM_ checkBound polls
   mapM_ checkEdge edges
   where
     polled :: Set.Set Word32
     polled = Set.fromList (map ppLoopId polls)
+    -- | Refuse duplicate poll loop ids: identical verdict to the
+    -- 'checkLoopPolls' refusal above.
+    checkDistinctPolls :: [PollPoint] -> Either String ()
+    checkDistinctPolls = go Set.empty
+      where
+        go :: Set.Set Word32 -> [PollPoint] -> Either String ()
+        go _ [] = Right ()
+        go seen (poll : rest)
+          | Set.member (ppLoopId poll) seen =
+              safepointErr ("duplicate poll loop id: " ++ show (ppLoopId poll))
+          | otherwise = go (Set.insert (ppLoopId poll) seen) rest
     checkBound :: PollPoint -> Either String ()
     checkBound poll =
       if ppBound poll == 0
