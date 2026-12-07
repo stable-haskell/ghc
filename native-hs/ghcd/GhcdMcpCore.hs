@@ -36,6 +36,11 @@ module GhcdMcpCore
   , shrinkInput
   , fixityTable
   , sigVarSpan
+    -- * W185 fail-closed tool-parameter shapes
+  , maxToolTextBytes
+  , checkToolText
+  , checkSliceDepth
+  , checkEquivCount
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
@@ -574,6 +579,56 @@ fixityTable =
 -- reports). The bridge relies on both orders being stable; do not
 -- reorder traversal without updating the bridge's index mapping.
 --
+-- Note [W185 fail-closed tool parameters]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @ghcd --mcp@ JSON-RPC dispatcher must fail closed on
+-- unknown/malformed tool params before touching an epoch
+-- (INV-COMP-008): empty symbols, negative slice depths and unbounded
+-- test counts refuse here, so every tool validates the same shapes.
+-- 'checkToolText' bounds one text param at 'maxToolTextBytes';
+-- 'checkSliceDepth' pins the @get_decl_slice@ depth to @0..32@;
+-- 'checkEquivCount' pins the @check_equiv@ sample count to a
+-- terminating range. 'GhcdMcpTools' composes these per method.
+-- See Note [W185 fail-closed tool parameters] at 'checkToolText',
+-- 'checkSliceDepth', 'checkEquivCount' and
+-- 'GhcdMcpTools.validateSpeculateArgs'.
+--
+-- | Largest accepted tool text parameter: 1 MiB. Request frames as a
+-- whole are bounded by 'GhcdMcpEpoch.maxMcpFrameBytes'. See Note
+-- [W185 fail-closed tool parameters].
+maxToolTextBytes :: Int
+maxToolTextBytes = 1024 * 1024
+
+-- | A text tool parameter must be non-empty and within budget. See
+-- Note [W185 fail-closed tool parameters].
+checkToolText :: String -> String -> Either String String
+checkToolText field value
+  | null value = Left (field ++ ": missing or empty parameter")
+  | length value > maxToolTextBytes =
+      Left (field ++ ": oversized parameter (" ++ show (length value)
+        ++ " chars, limit " ++ show maxToolTextBytes ++ ")")
+  | otherwise = Right value
+
+-- | A @get_decl_slice@ depth must lie in @0..32@: negative depths and
+-- runaway fan-out refuse fail-closed. See Note [W185 fail-closed tool
+-- parameters].
+checkSliceDepth :: Int -> Either String Int
+checkSliceDepth depth
+  | depth < 0 = Left ("bad depth " ++ show depth ++ ": depth must be 0..32")
+  | depth > 32 = Left ("bad depth " ++ show depth ++ ": depth must be 0..32")
+  | otherwise = Right depth
+
+-- | A @check_equiv@ sample count must lie in @1..100000@: zero or
+-- negative counts answer nothing, and unbounded counts never
+-- terminate. See Note [W185 fail-closed tool parameters].
+checkEquivCount :: Int -> Either String Int
+checkEquivCount count
+  | count < 1 =
+      Left ("bad num_tests " ++ show count ++ ": num_tests must be 1..100000")
+  | count > 100000 =
+      Left ("bad num_tests " ++ show count ++ ": num_tests must be 1..100000")
+  | otherwise = Right count
+
 -- | Origin span of a rigid type variable: where it was introduced in a
 -- signature text (mirrors @inspect_holes@ skolem provenance). Shared by
 -- the @.ws@ tools and the @.hs@ bridge so skolem spans agree.

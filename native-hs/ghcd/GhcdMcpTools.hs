@@ -74,9 +74,16 @@ module GhcdMcpTools
     -- * Slice 21 typed-hole candidates
   , mcpHoleCandidates
   , renderHoleCandidates
+    -- * W185 fail-closed protocol and epoch enforcement
+  , requireEpochForTool
+  , checkFrameText
+  , validateSliceArgs
+  , validateFillArgs
+  , validateEquivArgs
+  , validateSpeculateArgs
   ) where
 
-import Control.Concurrent.MVar (MVar)
+import Control.Concurrent.MVar (MVar, readMVar)
 import Data.Char (isAlphaNum)
 import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
@@ -2136,3 +2143,103 @@ renderHoleCandidates (name, cands) = jObj
   [ ("symbol", jStr name)
   , ("candidates", jArr (map jStr cands))
   ]
+
+-- ---------------------------------------------------------------------------
+-- W185 fail-closed protocol and epoch enforcement
+-- ---------------------------------------------------------------------------
+--
+-- Note [W185 MCP protocol and epoch enforcement]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 folds @ghcd --mcp@ into the unified @ghcd@ single binary:
+-- every tool call must resolve its epoch token against the resident
+-- store (INV-COMP-008) and validate its params before touching any
+-- snapshot, failing closed on stale tokens, unknown/malformed params
+-- and oversized frames. 'requireEpochForTool' resolves one token to
+-- its snapshot ('GhcdMcpEpoch.validateEpochToken', rendered with
+-- 'GhcdMcpEpoch.renderEpochTokenError'); 'checkFrameText' bounds one
+-- request line at 'GhcdMcpEpoch.maxMcpFrameBytes'; the
+-- @validate*Args@ family pins each tool's params to the shapes
+-- 'GhcdMcpCore.checkToolText', 'GhcdMcpCore.checkSliceDepth' and
+-- 'GhcdMcpCore.checkEquivCount' accept. A refusal mutates nothing.
+-- The JSON-RPC dispatcher wires these 'Left' messages to @-32602@
+-- (params) and @-32000@ (epoch) without touching existing tools.
+--
+-- See Note [W185 MCP protocol and epoch enforcement] at
+-- 'requireEpochForTool', 'checkFrameText', 'validateSliceArgs',
+-- 'validateFillArgs', 'validateEquivArgs' and 'validateSpeculateArgs'.
+
+-- | Resolve one tool call's epoch token to its snapshot (INV-COMP-008).
+-- Stale (evicted), unknown (never issued) and bad tokens refuse
+-- fail-closed with dispatcher-style messages. See Note [W185 MCP
+-- protocol and epoch enforcement].
+requireEpochForTool :: MVar EpochStore -> EpochId -> IO (Either String WorkspaceEpoch)
+requireEpochForTool mv eid = do
+  st <- readMVar mv
+  case validateEpochToken st eid of
+    Right ep -> pure (Right ep)
+    Left tokErr -> pure (Left (renderEpochTokenError tokErr))
+
+-- | A request frame must fit 'GhcdMcpEpoch.maxMcpFrameBytes'. See Note
+-- [W185 MCP protocol and epoch enforcement].
+checkFrameText :: String -> Either String ()
+checkFrameText frame = case checkFrameBytes (length frame) of
+  Right () -> Right ()
+  Left tokErr -> Left (renderEpochTokenError tokErr)
+
+-- | A @get_decl_slice@ call needs a non-empty symbol and a @0..32@
+-- depth. See Note [W185 MCP protocol and epoch enforcement].
+validateSliceArgs :: String -> Int -> Either String (String, Int)
+validateSliceArgs sym depth = do
+  sym2 <- checkToolText "symbol" sym
+  depth2 <- checkSliceDepth depth
+  pure (sym2, depth2)
+
+-- | A @fill_hole@ call needs non-empty decl/hole names and a bounded
+-- candidate. See Note [W185 MCP protocol and epoch enforcement].
+validateFillArgs :: String -> String -> String
+                 -> Either String (String, String, String)
+validateFillArgs decl hole candidate = do
+  decl2 <- checkToolText "decl" decl
+  hole2 <- checkToolText "hole" hole
+  cand2 <- checkToolText "candidate" candidate
+  pure (decl2, hole2, cand2)
+
+-- | A @check_equiv@ call needs a non-empty symbol and a terminating
+-- sample count. See Note [W185 MCP protocol and epoch enforcement].
+validateEquivArgs :: String -> Int -> Either String (String, Int)
+validateEquivArgs sym numTests = do
+  sym2 <- checkToolText "symbol" sym
+  n2 <- checkEquivCount numTests
+  pure (sym2, n2)
+
+-- | A @speculate_patch@ edit list needs well-formed edits: a non-empty
+-- file, @startLine >= 1@, @endLine >= startLine - 1@ (a pure insertion
+-- uses @startLine == endLine + 1@), and bounded replacement text. At
+-- most 1024 edits per call. See Note [W185 MCP protocol and epoch
+-- enforcement].
+validateSpeculateArgs :: [TextEdit] -> Either String [TextEdit]
+validateSpeculateArgs edits
+  | length edits > 1024 =
+      Left "edits: too many edits (limit 1024)"
+  | otherwise = mapM checkOne edits
+  where
+    checkOne e = do
+      _file <- checkToolText "file" (editFile e)
+      _start <- checkStart (editStartLine e)
+      _end <- checkEnd (editStartLine e) (editEndLine e)
+      _rep <- checkRep (editReplacement e)
+      pure e
+    checkStart s
+      | s < 1 = Left ("start_line: bad start_line " ++ show s)
+      | otherwise = Right s
+    checkEnd s e2
+      | e2 < s - 1 =
+          Left ("end_line: bad end_line " ++ show e2
+            ++ " for start_line " ++ show s)
+      | otherwise = Right e2
+    checkRep rep =
+      let total = sum (map length rep) + length rep
+      in if total > maxToolTextBytes
+         then Left ("replacement: oversized replacement (limit "
+           ++ show maxToolTextBytes ++ " chars)")
+         else Right rep

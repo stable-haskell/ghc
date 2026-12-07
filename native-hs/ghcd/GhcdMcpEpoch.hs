@@ -49,6 +49,12 @@ module GhcdMcpEpoch
   , cafWrite
   , maxLiveBranches
   , branchTtlTicks
+    -- * W185 fail-closed epoch-token and frame enforcement
+  , maxMcpFrameBytes
+  , EpochTokenError (..)
+  , renderEpochTokenError
+  , checkFrameBytes
+  , validateEpochToken
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
@@ -376,6 +382,66 @@ commitOverlay mv eid = do
       modifyMVar_ mv $ \st -> pure st
         { stBranches = Map.adjust (\br -> br { brCommitted = True }) eid (stBranches st) }
       pure True
+
+-- Note [W185 fail-closed epoch tokens and frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Goal 0037 runs @ghcd --mcp@ against one resident 'EpochStore'
+-- (INV-COMP-008): every tool call carries an epoch token minted by
+-- 'speculatePatch' (or epoch 0, installed by 'baseEpoch'), and the
+-- daemon must fail closed on anything else. 'validateEpochToken'
+-- resolves a token against a store snapshot: a resident branch passes
+-- with its epoch; a token below 'stNext' that no longer resolves was
+-- evicted by 'evict' (a stale pre-reload token); a token at or above
+-- 'stNext' was never issued. 'checkFrameBytes' bounds a request frame
+-- at 'maxMcpFrameBytes' (the same 64 MiB as the unified @ghcd --mcp@
+-- entry), so a hostile oversized line refuses before any parse.
+-- 'GhcdMcpTools.requireEpochForTool' wires these to dispatcher-style
+-- messages. See Note [W185 fail-closed epoch tokens and frames] at
+-- 'validateEpochToken', 'checkFrameBytes' and
+-- 'GhcdMcpTools.requireEpochForTool'.
+--
+-- | Largest accepted request frame: 64 MiB, matching the unified
+-- @ghcd --mcp@ entry. See Note [W185 fail-closed epoch tokens and
+-- frames].
+maxMcpFrameBytes :: Int
+maxMcpFrameBytes = 64 * 1024 * 1024
+
+-- | Fail-closed epoch-token refusal. See Note [W185 fail-closed epoch
+-- tokens and frames].
+data EpochTokenError
+  = EpochTokenBad !String
+  | EpochTokenUnknown !EpochId
+  | EpochTokenStale !EpochId
+  deriving (Eq, Show)
+
+-- | Dispatcher-style render of an 'EpochTokenError'. See Note [W185
+-- fail-closed epoch tokens and frames].
+renderEpochTokenError :: EpochTokenError -> String
+renderEpochTokenError e = case e of
+  EpochTokenBad why -> "bad epoch token: " ++ why
+  EpochTokenUnknown eid -> "unknown epoch " ++ show eid
+  EpochTokenStale eid -> "stale epoch " ++ show eid
+
+-- | Refuse a negative or oversized request frame. See Note [W185
+-- fail-closed epoch tokens and frames].
+checkFrameBytes :: Int -> Either EpochTokenError ()
+checkFrameBytes n
+  | n < 0 = Left (EpochTokenBad ("negative frame size " ++ show n))
+  | n > maxMcpFrameBytes =
+      Left (EpochTokenBad ("oversized frame " ++ show n
+        ++ " bytes (limit " ++ show maxMcpFrameBytes ++ ")"))
+  | otherwise = Right ()
+
+-- | Resolve an epoch token against a store snapshot (INV-COMP-008).
+-- Resident branches pass with their epoch; issued-but-evicted tokens
+-- are stale; never-issued tokens are unknown. Total. See Note [W185
+-- fail-closed epoch tokens and frames].
+validateEpochToken :: EpochStore -> EpochId -> Either EpochTokenError WorkspaceEpoch
+validateEpochToken st eid = case Map.lookup eid (stBranches st) of
+  Just (EBranch ep _committed) -> Right ep
+  Nothing
+    | eid < stNext st -> Left (EpochTokenStale eid)
+    | otherwise -> Left (EpochTokenUnknown eid)
 
 -- | Explicit, auditable persistence: the single place that performs disk
 -- writes. Counts bytes written so tests can assert S10 (0 B pre-commit).
