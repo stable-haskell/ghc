@@ -1473,7 +1473,10 @@ type instance XCRoleAnnotDecl GhcTc = NoExtField
 
 type instance XXRoleAnnotDecl (GhcPass _) = DataConCantHappen
 
-instance OutputableBndr (IdP (GhcPass p))
+-- OutputableBndr (IdP (GhcPass p)) does not reduce to
+-- OutputableBndr (IdGhcP p) under MicroHs. OutputableBndrId carries
+-- the reduced constraint.
+instance OutputableBndrId p
        => Outputable (RoleAnnotDecl (GhcPass p)) where
   ppr (RoleAnnotDecl _ ltycon roles)
     = text "type role" <+> pprPrefixOcc (unLoc ltycon) <+>
