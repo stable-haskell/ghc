@@ -496,9 +496,11 @@ parseArgs argv = go argv emptyOpts
     -- otherwise). -v2 stays refused: no live row carries it.
     go ("-v3" : rest) opts = go rest (opts {coQuiet = False, coGhcArgs = coGhcArgs opts ++ ["-v3"]})
     go ("-c" : rest) opts = go rest (opts {coCompileOnly = True})
-    go ("--make" : rest) opts
-      | coMake opts = Left "duplicate --make"
-      | otherwise = go rest (opts {coMake = True})
+    -- Build modes are idempotent flags, not singletons (see Note
+    -- [Unified native-CLI deterministic build flags]): repeats in
+    -- any order parse to the same options as one occurrence, matching
+    -- the pinned GHC 9.14 oracle.
+    go ("--make" : rest) opts = go rest (opts {coMake = True})
     go ("-dcore-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CoreLint]})
     go ("-dstg-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [StgLint]})
     go ("-dcmm-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CmmLint]})
@@ -1721,6 +1723,43 @@ runJar opts job = do
 -- wiring adds no interpreter or spawn dependency (INV-COMP-006);
 -- selection, validation, and rendering stay pure and total in the
 -- shared modules.
+--
+-- Note [Unified native-CLI deterministic build flags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B19 pins deterministic build-mode and value-flag parsing so
+-- repeated and reordered spellings plan identically and every misuse
+-- refuses fail-closed (exit 2) before install discovery:
+--
+-- * Build modes are idempotent flags, not singletons: @-c@ and
+--   @--make@ each set their lane bit, so repeats in any order
+--   (@--make --make@, @-c -c@, @-c --make@) parse to the same
+--   'JarCliOpts' as one occurrence. This matches the pinned GHC 9.14
+--   oracle, which exits 0 on every repeated mode spelling with
+--   @-fno-code@; mode order never changes the diagnostic.
+-- * Single-value flags keep last-wins: repeated @-o@, @-outputdir@,
+--   @-hidir@, @-odir@, @-hiedir@, @-stubdir@ and @-dumpdir@ record the
+--   normalized last value ('normalizeDir'); @-hisuf@\/@-osuf@ ride
+--   verbatim in CLI order. @-package-db@ stacks verbatim;
+--   @-package-env@ admits the @-@ no-environment spelling and 'finish'
+--   refuses two distinct values (as it refuses @-user-package-db@
+--   beside @-no-user-package-db@).
+-- * @-Werror@ rides as an exact token; @-Werror=\<name\>@ and
+--   @-Wno-error=\<name\>@ ride only for @name@ in 'warningNames' --
+--   empty payloads, group names and bogus names refuse as unknown
+--   flags, like @-Wwarn=@.
+-- * @--frontend@ takes exactly one dotted module-name word
+--   ('isModuleName'): a flag in value position, a missing value, the
+--   @--frontend=@ shape and non-module values refuse, so no daemon
+--   token can smuggle into the forwarded words in value position.
+--   Repeated backend spellings stay idempotent through the shared
+--   fold ('selectBackend'); two distinct legs, or @-fno-code@ beside
+--   a selected leg, refuse with the canonical diagnostics before any
+--   install discovery. @--backend=@ shapes are unknown flags.
+-- * Compile-only collisions refuse in 'finish': several sources with
+--   @-o@, and a missing source file, answer exit 2 with no install
+--   discovery. Probes keep precedence (see Note [Unified native-CLI
+--   opts]): identical argv re-runs render byte-identical bytes.
+--   No subprocess is spawned (INV-COMP-006).
 --
 -- Note [Unified native-CLI info]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
