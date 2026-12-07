@@ -1043,16 +1043,20 @@ ppr_expr (HsTypedBracket b e)
   = case ghcPass @p of
     GhcPs -> thTyBrackets (ppr e)
     GhcRn -> thTyBrackets (ppr e)
-    GhcTc | HsBracketTc _  _ty _wrap ps <- b ->
-      thTyBrackets (ppr e) `ppr_with_pending_tc_splices` ps
+    -- XTypedBracket (GhcPass p) does not reduce to HsBracketTc.
+    GhcTc ->
+      let HsBracketTc _ _ty _wrap ps = unsafeCoerce b :: HsBracketTc
+      in thTyBrackets (ppr e) `ppr_with_pending_tc_splices` ps
 ppr_expr (HsUntypedBracket b q)
   = case ghcPass @p of
     GhcPs -> ppr q
     GhcRn -> case b of
       [] -> ppr q
       ps -> ppr q $$ whenPprDebug (text "pending(rn)" <+> ppr (map ppr_nested_splice ps))
-    GhcTc | HsBracketTc rnq  _ty _wrap ps <- b ->
-      ppr rnq `ppr_with_pending_tc_splices` ps
+    -- XUntypedBracket (GhcPass p) does not reduce to HsBracketTc.
+    GhcTc ->
+      let HsBracketTc rnq _ty _wrap ps = unsafeCoerce b :: HsBracketTc
+      in ppr rnq `ppr_with_pending_tc_splices` ps
   where
     ppr_nested_splice (PendingRnSplice splice_name expr) = pprUntypedSplice False (Just splice_name) expr
 
