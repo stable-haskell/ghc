@@ -53,6 +53,7 @@ module PruneCore
   ) where
 
 import Data.List (sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32)
@@ -150,7 +151,7 @@ renderRefusal (RefusalTooLarge n) =
 -- documented last-match-wins meaning while each lookup below pays
 -- one map probe instead of one file-order scan.
 refTableOf :: [(String, [String])] -> Map.Map String [String]
-refTableOf = foldl' (\ !table (key, value) -> Map.insert key value table) Map.empty
+refTableOf = Data.List.foldl' (\ !table (key, value) -> Map.insert key value table) Map.empty
 
 -- | B3: order-preserving set dedupe instead of the quadratic 'nub'
 -- scan. The first occurrence wins and order is unchanged, so root
@@ -209,7 +210,7 @@ canonicalPath aliases path = Set.findMin (closure (Set.singleton path) [path])
     closure !seen [] = seen
     closure !seen (p : rest) =
       let fresh = filter (`Set.notMember` seen) (neighbours p)
-          !seen' = foldl' (flip Set.insert) seen fresh
+          !seen' = Data.List.foldl' (flip Set.insert) seen fresh
       in closure seen' (rest ++ fresh)
 
 -- | Refuse when source and destination name one file after alias

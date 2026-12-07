@@ -18,6 +18,7 @@ module StackageDagPlanner
 
 import qualified Data.ByteString.Char8 as BC
 import Data.List (intercalate, sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgCasHasher (hashRaw, hashToHex)
@@ -102,7 +103,7 @@ tarjanSCC graph = reverse (finishAll nodes initState)
       let idx1 = Map.insert v next idx
           low1 = Map.insert v next low
           st0 = (idx1, low1, v:stk, Set.insert v onStk, comps, next + 1)
-          st1 = foldl' (visitEdge v) st0 (Map.findWithDefault [] v graph)
+          st1 = Data.List.foldl' (visitEdge v) st0 (Map.findWithDefault [] v graph)
           lowV = getLow st1 v
        in if lowV == getIdx st1 v
             then popComp v st1
@@ -277,11 +278,11 @@ kahnLevels edges skipSet = layer 0 indeg0 Map.empty
       | otherwise = layer (w + 1) dg2 levels2
       where
         zero = sort [v | (v, k) <- Map.toList dg, k == 0, not (Map.member v levels)]
-        levels2 = foldl' (\m v -> Map.insert v w m) levels zero
+        levels2 = Data.List.foldl' (\m v -> Map.insert v w m) levels zero
         dg2 =
-          foldl'
+          Data.List.foldl'
             (\m v ->
-               foldl'
+               Data.List.foldl'
                  (\m2 u -> Map.adjust (subtract 1) u m2)
                  m
                  (Map.findWithDefault [] v dependents))

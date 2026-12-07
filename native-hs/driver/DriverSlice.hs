@@ -53,6 +53,7 @@ module DriverSlice
 
 import Control.Exception (SomeException, try)
 import Data.List (isSuffixOf)
+import qualified Data.List (foldl')
 import System.Environment (lookupEnv)
 import System.Posix.Files (fileAccess)
 
@@ -270,7 +271,7 @@ parseTimeout raw = case reads raw of
 -- See Note [B3 Driver Sub-B3 Slice Perf].
 hasHsSuffix :: FilePath -> Bool
 hasHsSuffix src =
-  let (n, last3) = foldl' step (0 :: Int, []) src
+  let (n, last3) = Data.List.foldl' step (0 :: Int, []) src
   in n > 3 && last3 == ".hs"
   where
     step (n, kept) c =
@@ -581,7 +582,7 @@ dirNameOf p = case breakLastSlash (dropTrailingSlash p) of
 -- separator index instead of the double-'reverse' split.
 -- See Note [B3 Driver Sub-B3 Slice Perf].
 breakLastSlash :: FilePath -> Maybe (FilePath, FilePath)
-breakLastSlash s = case foldl' step (Nothing, 0 :: Int) s of
+breakLastSlash s = case Data.List.foldl' step (Nothing, 0 :: Int) s of
   (Nothing, _) -> Nothing
   (Just i, _) -> Just (take i s, drop (i + 1) s)
   where
@@ -598,7 +599,7 @@ dropTrailingSlash p =
   let stripped = take kept p
   in if null stripped && not (null p) then "/" else stripped
   where
-    (kept, _) = foldl' step (0 :: Int, 0 :: Int) p
+    (kept, _) = Data.List.foldl' step (0 :: Int, 0 :: Int) p
     step (lastKeep, i) c =
       let i' = i + 1
       in i' `seq` if c == '/' then (lastKeep, i') else (i', i')

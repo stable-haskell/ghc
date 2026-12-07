@@ -26,6 +26,7 @@ module CompilerPolicy
 import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (isControl, isAscii)
 import Data.List (isPrefixOf)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.FilePath (isAbsolute, normalise, splitDirectories)
@@ -132,7 +133,7 @@ validProfilePath path =
 -- set-insertion probe below, so the whole verdict costs three
 -- traversals instead of six. See Note [B3 Driver Sub-B3 Policy Perf].
 scanPaths :: [FilePath] -> (Int, Int, Bool)
-scanPaths = foldl' step (0, 0, True)
+scanPaths = Data.List.foldl' step (0, 0, True)
   where
     step (count, total, ok) path =
       let count' = count + 1
@@ -210,7 +211,7 @@ validTmpEnv inputs envMap = case Map.lookup "TMPDIR" envMap of
 -- the old conjunction, including refusal on the empty environment.
 -- See Note [B3 Driver Sub-B3 Policy Perf].
 scanEnv :: [(String, String)] -> (Int, Int, Bool, Bool, Bool, Set.Set String)
-scanEnv = foldl' step (0, 0, True, True, False, Set.empty)
+scanEnv = Data.List.foldl' step (0, 0, True, True, False, Set.empty)
   where
     step (count, total, namesOk, valuesOk, hasLang, nameSet) (name, value) =
       let count' = count + 1

@@ -19,6 +19,7 @@ module StackageTestRunner
 
 import Data.Char (isDigit, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
+import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (..))
@@ -151,7 +152,7 @@ normalizeOutput = intercalate "\n" . map normLine . lines
 -- exit code).
 parseFrameworkSummary :: Int -> String -> FrameworkSummary
 parseFrameworkSummary code out =
-  case foldl' collect (Nothing, Nothing, Nothing, Nothing) (lines out) of
+  case Data.List.foldl' collect (Nothing, Nothing, Nothing, Nothing) (lines out) of
     (Just n, _, _, _) -> SumQuickCheck n
     (_, Just n, _, _) -> SumTasty n
     (_, _, Just (Just (a, b)), _) -> SumHspec a b
@@ -203,7 +204,7 @@ allInts s = [digitsToInt ds | w <- words s, Just ds <- [tokInt w]]
       _ -> Nothing
     -- Total, saturating-free decimal fold (no partial 'read'); tokInt
     -- guarantees ds is non-empty digits. See Note [B20 Partial Function Elimination].
-    digitsToInt = foldl (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0
+    digitsToInt = Data.List.foldl' (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0
     stripPunct w = reverse (dropWhile isCloser (reverse (dropWhile (== '(') w)))
     isCloser c = c `elem` closeChars
     closeChars = ",.):;"
