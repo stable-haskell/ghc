@@ -18,6 +18,9 @@
 module UnifiedMultiTargetLink
   ( LinkTarget (..)
   , allLinkTargets
+  , sortLinkTargets
+  , parseLinkTargetsStrict
+  , validateLinkInputs
   , linkTargetName
   , linkTargetExtension
   , linkTargetProfile
@@ -37,7 +40,7 @@ module UnifiedMultiTargetLink
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.Word (Word8)
 import CilDllWriter (writeRuntimeConfig)
 import CodeAtom (ArchABI (..), linkReachable)
@@ -111,6 +114,64 @@ parseLinkTarget name =
       Left
         ("unknown link target: " ++ name
           ++ " (want jvm-jar|cil-dll|wasm-gc|darwin-arm64|all)")
+
+-- | Canonicalize a link-target request for @-jN@ execution:
+-- deduplicate and sort into stable emission order so every worker
+-- order produces identical artifact sequences and manifests.
+-- See Note [W185 Strict Multi-Target Link].
+sortLinkTargets :: [LinkTarget] -> [LinkTarget]
+sortLinkTargets = sort . nub
+
+-- | Strictly validate a multi-target link request. Fails closed on a
+-- missing request (no targets at all), an empty spelling, an unknown
+-- spelling, and a duplicated leg (@all@ counts once per leg, so
+-- @["all", "jvm-jar"]@ is a duplicate). Expands @all@ and returns
+-- the legs in canonical emission order ('sortLinkTargets') so @-j1@
+-- and @-j8@ link byte-identical bytes.
+-- See Note [W185 Strict Multi-Target Link].
+parseLinkTargetsStrict :: [String] -> Either String [LinkTarget]
+parseLinkTargetsStrict [] =
+  Left
+    "link: missing link targets (want one of jvm-jar|cil-dll|wasm-gc|darwin-arm64|all)"
+parseLinkTargetsStrict spellings = do
+  expanded <- concat <$> mapM expandOne spellings
+  checkDuplicates expanded
+  Right (sortLinkTargets expanded)
+  where
+    expandOne "" =
+      Left
+        "link: empty link target spelling (want jvm-jar|cil-dll|wasm-gc|darwin-arm64|all)"
+    expandOne spelling = parseLinkTarget spelling
+    checkDuplicates legs = goDups legs []
+      where
+        goDups [] _ = Right ()
+        goDups (leg : more) seen
+          | leg `elem` seen =
+              Left ("link: duplicate link target: " ++ linkTargetName leg)
+          | otherwise = goDups more (leg : seen)
+
+-- | Refuse a link with no input modules before merge, normalize,
+-- unbox, prune, or uniqueness runs: an empty link has no entry to
+-- resolve and no bytes to emit. Passes the modules through unchanged
+-- otherwise. See Note [W185 Strict Multi-Target Link].
+validateLinkInputs :: [MstgModule] -> Either String [MstgModule]
+validateLinkInputs [] =
+  Left "link: missing link inputs (need at least one MSTG module)"
+validateLinkInputs mms = Right mms
+
+-- Note [W185 Strict Multi-Target Link]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified @ghc@ links one pruned MSTG module to every requested
+-- target object, possibly across @-jN@ workers. The request layer is
+-- fail-closed: 'parseLinkTargetsStrict' refuses a missing request,
+-- empty or unknown spellings, and duplicated legs, and returns
+-- canonical emission order; 'validateLinkInputs' refuses an
+-- input-less link before merge runs; and 'linkModules' canonicalizes
+-- its target order ('sortLinkTargets') so @-j1@ and @-j8@ emit
+-- byte-identical artifact sequences. The table itself stays at four
+-- legs (the @linkLeg@ contract pins exactly four): LLVM @.bc@
+-- emits through 'InTreeMstgPipeline' (@emitBcBytes@), not this table.
+-- See Note [W185 Strict Multi-Target Link].
 
 -- ---------------------------------------------------------------------------
 -- Options and artifacts
@@ -301,13 +362,16 @@ emitLinkTarget opts target mm = do
       bytes <- checkMagic "darwin-arm64" [0xCF, 0xFA, 0xED, 0xFE] macho
       Right (LinkArtifact target fileName bytes [])
 
--- | Link modules and emit every requested target: merge, normalize,
--- unbox, prune, uniqueness, then per-target optimize and emit.
+-- | Link modules and emit every requested target: refuse missing
+-- inputs, merge, normalize, unbox, prune, uniqueness, then
+-- per-target optimize and emit in canonical target order
+-- (See Note [W185 Strict Multi-Target Link]).
 linkModules
   :: LinkOptions -> [LinkTarget] -> [MstgModule] -> Either String [LinkArtifact]
 linkModules opts targets mms = do
-  prepared <- prepareForLink opts mms
-  mapM (\target -> emitLinkTarget opts target prepared) targets
+  validated <- validateLinkInputs mms
+  prepared <- prepareForLink opts validated
+  mapM (\target -> emitLinkTarget opts target prepared) (sortLinkTargets targets)
 
 -- ---------------------------------------------------------------------------
 -- Manifest

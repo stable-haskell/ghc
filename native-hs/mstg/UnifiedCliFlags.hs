@@ -12,7 +12,10 @@
 -- default-closed host-VM FFI capabilities
 -- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
--- @-fallow-js-ffi@/@-fno-allow-js-ffi@). Parsing is pure:
+-- @-fallow-js-ffi@/@-fno-allow-js-ffi@), and the unified single-binary
+-- backend selection (@--backend@, @--target@; at most one backend and
+-- at most one spelling per leg, fail-closed on conflict; see Note
+-- [W185 Unified Backend CLI]). Parsing is pure:
 -- 'parseCliFlags' never touches the environment or the filesystem.
 -- Response-file expansion ('expandResponseArgs') is the one 'IO'
 -- entry point: it reads @-files before parsing. Optimization levels
@@ -34,11 +37,16 @@ module UnifiedCliFlags
   , expandResponseArgs
   , maxResponseDepth
   , protocolModeCount
+  , knownBackendNames
+  , parseBackendName
+  , resolveTargetBackend
+  , validateBackendTargets
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
+import Data.List (sort)
 import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)
@@ -136,6 +144,12 @@ data CliFlags = CliFlags
   , flagShowIface :: Maybe FilePath
   , flagAbiHash :: Bool
   , flagNumericVersion :: Bool
+  , flagBackend :: Maybe String
+  -- ^ Canonical @--backend@ leg name (@clr|jvm|llvm|ncg|wasmgc@).
+  -- 'Nothing' selects the driver's default leg.
+  , flagTargets :: [String]
+  -- ^ Accepted @--target@ spellings in canonical sorted order
+  -- (see 'validateBackendTargets'); '[]' keeps the default target.
   }
   deriving (Eq, Show)
 
@@ -182,12 +196,17 @@ defaultCliFlags =
     , flagShowIface = Nothing
     , flagAbiHash = False
     , flagNumericVersion = False
+    , flagBackend = Nothing
+    , flagTargets = []
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
 -- callers exit non-zero on it. @--reuse-abi@ and @--regen-codegen@
 -- are mutually exclusive (fail-closed when combined), as are the
 -- interactive protocol modes (@--lsp@, @--dap@, @--mcp@: at most one).
+-- Backend selection (@--backend@, @--target@) is validated the same
+-- way: at most one backend, at most one spelling per leg, and no
+-- backend/target mismatch (See Note [W185 Unified Backend CLI]).
 --
 -- @-dynamic-too@ and @-dynload@ are stripped up front via
 -- 'WayErasure.acceptDynamicToo': the unified pipeline is single-pass
@@ -269,6 +288,11 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("--emit-legacy-hi" : rest) = go acc {flagEmitLegacyHi = True} rest
     go acc ("--native-cpp" : rest) = go acc {flagNativeCpp = True} rest
     go acc ("--pkg-cas" : fp : rest) = go acc {flagPkgCas = Just fp} rest
+    go acc ("--backend" : val : rest) = case noteBackend acc val of
+      Left why -> Left why
+      Right acc' -> go acc' rest
+    go acc ("--target" : val : rest) =
+      go acc {flagTargets = val : flagTargets acc} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
     go _ ("--jstg-out" : []) = Left "--jstg-out requires a directory argument"
     go _ ("-outputdir" : []) = Left "-outputdir requires a directory argument"
@@ -287,6 +311,10 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go _ ("--pure-th-target" : []) = Left "--pure-th-target requires a triple argument"
     go _ ("--pure-th-cas-dir" : []) = Left "--pure-th-cas-dir requires a directory argument"
     go _ ("--pkg-cas" : []) = Left "--pkg-cas requires a path argument"
+    go _ ("--backend" : []) =
+      Left "--backend requires a backend name (want clr|jvm|llvm|ncg|wasmgc)"
+    go _ ("--target" : []) =
+      Left "--target requires a target spelling (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
     go acc ("--rts-abi" : val : rest) = case parseRtsAbi val of
       Left why -> Left why
       Right abi -> go acc {flagRtsAbi = abi} rest
@@ -308,6 +336,12 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           go acc {flagPureThCasDir = Just (drop (length "--pure-th-cas-dir=") arg)} rest
       | "--pkg-cas=" `isPrefixOf` arg =
           go acc {flagPkgCas = Just (drop (length "--pkg-cas=") arg)} rest
+      | "--backend=" `isPrefixOf` arg =
+          case noteBackend acc (drop (length "--backend=") arg) of
+            Left why -> Left why
+            Right acc' -> go acc' rest
+      | "--target=" `isPrefixOf` arg =
+          go acc {flagTargets = drop (length "--target=") arg : flagTargets acc} rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
@@ -364,7 +398,12 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       -- See Note [B3 Mstg Omni Perf]: inputs accumulate newest-first
       -- during the parse (was @flagInputs acc ++ [arg]@ per input) and
       -- are reversed once here, so @-o@\/positional collection is O(N).
-      | otherwise = Right acc {flagInputs = reverse (flagInputs acc)}
+      -- Backend targets are validated (and canonically sorted) here
+      -- (See Note [W185 Unified Backend CLI] below).
+      | otherwise = case validateBackendTargets (flagBackend acc) (flagTargets acc) of
+          Left why -> Left why
+          Right targets ->
+            Right acc {flagInputs = reverse (flagInputs acc), flagTargets = targets}
 
 -- | How many interactive protocol modes (@--lsp@, @--dap@, @--mcp@)
 -- are selected. At most one may be active; 'parseCliFlags' enforces
@@ -372,6 +411,120 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
 protocolModeCount :: CliFlags -> Int
 protocolModeCount flags =
   length (filter id [flagLsp flags, flagDap flags, flagMcp flags])
+
+-- | Canonical lowercase backend names accepted by @--backend@
+-- (mirrors 'GHC.Driver.Backend.parseBackend'; kept literal here so
+-- this parser stays free of the GHC API dependency).
+-- See Note [W185 Unified Backend CLI].
+knownBackendNames :: [String]
+knownBackendNames = ["clr", "jvm", "llvm", "ncg", "wasmgc"]
+
+-- | Parse one @--backend@ name. Fails closed on empty, uppercase,
+-- suffixed, and unknown spellings, never a silent default.
+-- See Note [W185 Unified Backend CLI].
+parseBackendName :: String -> Either String String
+parseBackendName name
+  | null name =
+      Left "empty --backend name (want clr|jvm|llvm|ncg|wasmgc)"
+  | name `elem` knownBackendNames = Right name
+  | otherwise =
+      Left ("unknown backend: " ++ name ++ " (want clr|jvm|llvm|ncg|wasmgc)")
+
+-- | Resolve one @--target@ spelling to its canonical backend name.
+-- Mirrors 'GHC.Driver.Backend.resolveBackendForTarget' (same nine
+-- spellings, same refusal); kept literal for the same reason as
+-- 'knownBackendNames'. Fails closed on empty and unknown spellings.
+-- See Note [W185 Unified Backend CLI].
+resolveTargetBackend :: String -> Either String String
+resolveTargetBackend target = case target of
+  "jvm25" -> Right "jvm"
+  "jvm" -> Right "jvm"
+  "clr10" -> Right "clr"
+  "clr" -> Right "clr"
+  "wasmgc" -> Right "wasmgc"
+  "llvm-phaseB" -> Right "llvm"
+  "llvm" -> Right "llvm"
+  "aarch64-apple-darwin" -> Right "ncg"
+  "ncg" -> Right "ncg"
+  "" ->
+    Left
+      "empty --target spelling (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+  other ->
+    Left
+      ( "unknown target: " ++ other
+          ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+      )
+
+-- | Record one @--backend@ occurrence: unknown names fail closed and
+-- a second selection naming a *different* leg is a conflict (an
+-- identical repeat is benign). Used by both the space and @=@
+-- spellings. See Note [W185 Unified Backend CLI].
+noteBackend :: CliFlags -> String -> Either String CliFlags
+noteBackend acc val = case parseBackendName val of
+  Left why -> Left why
+  Right name -> case flagBackend acc of
+    Nothing -> Right acc {flagBackend = Just name}
+    Just prev
+      | prev == name -> Right acc
+      | otherwise ->
+          Left
+            ( "conflicting --backend switches: '" ++ prev ++ "' vs '" ++ name
+                ++ "' (at most one backend)"
+            )
+
+-- | Validate the accumulated @--target@ spellings against the
+-- @--backend@ selection: every spelling must resolve, at most one
+-- spelling may name each leg (an alias pair such as @jvm@\/@jvm25@
+-- counts as a duplicate), and every leg must agree with @--backend@
+-- when one is given. Returns the spellings in canonical sorted
+-- order so downstream @-jN@ workers dispatch deterministically.
+-- See Note [W185 Unified Backend CLI].
+validateBackendTargets :: Maybe String -> [String] -> Either String [String]
+validateBackendTargets backend targets = do
+  resolved <- mapM resolveTargetBackend targets
+  checkDuplicates (zip targets resolved)
+  checkAgreement backend (zip targets resolved)
+  Right (sort targets)
+  where
+    checkDuplicates pairs = goPairs pairs []
+      where
+        goPairs [] _ = Right ()
+        goPairs ((spelling, leg) : more) seen
+          | leg `elem` seen =
+              Left
+                ( "duplicate --target for backend '" ++ leg ++ "': '" ++ spelling
+                    ++ "' (at most one spelling per leg)"
+                )
+          | otherwise = goPairs more (leg : seen)
+    checkAgreement Nothing _ = Right ()
+    checkAgreement (Just want) pairs = goAgree pairs
+      where
+        goAgree [] = Right ()
+        goAgree ((spelling, leg) : more)
+          | leg == want = goAgree more
+          | otherwise =
+              Left
+                ( "conflicting --backend '" ++ want ++ "' with --target '"
+                    ++ spelling ++ "' (resolves to '" ++ leg ++ "')"
+                )
+
+-- Note [W185 Unified Backend CLI]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified single binary (Goal 0037, INV-COMP-007) selects its
+-- codegen leg through @--backend@ (one of the five canonical leg
+-- names) and @--target@ (one of the nine documented target
+-- spellings). 'knownBackendNames' and 'resolveTargetBackend' mirror
+-- 'GHC.Driver.Backend.parseBackend' and
+-- 'GHC.Driver.Backend.resolveBackendForTarget' spelling-for-spelling
+-- (pinned by the w185 triad drift guard) but stay literal so this
+-- parser keeps its zero-GHC-API dependency footprint. Selection is
+-- fail-closed: unknown or empty names never default, a second
+-- @--backend@ naming another leg conflicts (an identical repeat is
+-- benign), each leg takes at most one @--target@ spelling (alias
+-- pairs count as duplicates), and a @--target@ resolving outside
+-- @--backend@ conflicts. 'validateBackendTargets' sorts the accepted
+-- spellings so every @-jN@ worker dispatches in the same order.
+-- See Note [W185 Unified Backend CLI].
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage

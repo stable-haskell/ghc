@@ -51,9 +51,19 @@ module UnifiedBackendPipeline
   , strictVerifyFlags
   , forbiddenVerifyFlags
   , checkVerifyArgv
+  , sortUnifiedBackends
+  , parseBackendTargetsStrict
+  , renderBackendDispatch
   ) where
 
-import GHC.Driver.Backend (UnifiedBackend (..), resolveBackendForTarget)
+import Data.List (nub, sort)
+import GHC.Driver.Backend
+  ( UnifiedBackend (..)
+  , backendName
+  , backendTriple
+  , parseBackend
+  , resolveBackendForTarget
+  )
 
 -- | Canonical in-tree @--target@ spelling for a backend leg. Total:
 -- every leg has exactly one spelling. The native leg maps to @"ncg"@
@@ -111,3 +121,72 @@ checkVerifyArgv argv
   | all (`elem` argv) strictVerifyFlags = Right ()
   | otherwise =
       Left "boot-verify: argv lacks -Xverify:all (every loaded class must be strictly verified)"
+
+-- | Canonicalize a backend request for @-jN@ execution: deduplicate
+-- and sort into stable registry order so every worker order
+-- dispatches identically.
+-- See Note [W185 Unified Backend Dispatch].
+sortUnifiedBackends :: [UnifiedBackend] -> [UnifiedBackend]
+sortUnifiedBackends = sort . nub
+
+-- | Strictly validate a multi-backend dispatch request. Each item is
+-- a @--backend@ name or a @--target@ spelling (both resolve through
+-- the registry, so aliases of one leg count as duplicates). Fails
+-- closed on a missing request, an empty or unknown item, and a
+-- duplicated leg, and returns canonical registry order
+-- ('sortUnifiedBackends') so @-j1@ and @-j8@ dispatch identically.
+-- See Note [W185 Unified Backend Dispatch].
+parseBackendTargetsStrict :: [String] -> Either String [UnifiedBackend]
+parseBackendTargetsStrict [] =
+  Left
+    "dispatch: missing backends (want one of clr|jvm|llvm|ncg|wasmgc or a --target spelling)"
+parseBackendTargetsStrict items = do
+  legs <- mapM resolveOne items
+  checkDuplicates legs
+  Right (sortUnifiedBackends legs)
+  where
+    resolveOne "" =
+      Left
+        "dispatch: empty backend spelling (want clr|jvm|llvm|ncg|wasmgc or a --target spelling)"
+    resolveOne item = case parseBackend item of
+      Right leg -> Right leg
+      Left _err -> resolveBackendForTarget item
+    checkDuplicates legs = goDups legs []
+      where
+        goDups [] _ = Right ()
+        goDups (leg : more) seen
+          | leg `elem` seen =
+              Left ("dispatch: duplicate backend: " ++ backendName leg)
+          | otherwise = goDups more (leg : seen)
+
+-- | Deterministic one-row-per-leg dispatch rendering: @\<name\>
+-- \<triple\> \<artifact\>@ lines sorted by leg name, so the rendered
+-- bytes are identical regardless of the @-jN@ completion order that
+-- produced the request. The native leg has no in-tree emission
+-- artifact and renders @native@ (it lowers through upstream NCG).
+-- See Note [W185 Unified Backend Dispatch].
+renderBackendDispatch :: [UnifiedBackend] -> String
+renderBackendDispatch legs =
+  unlines
+    [ backendName leg ++ "  " ++ backendTriple leg ++ "  " ++ artifactOf leg
+    | leg <- sortUnifiedBackends legs
+    ]
+  where
+    artifactOf leg = case backendEmitArtifact leg of
+      Right ext -> ext
+      Left _err -> "native"
+
+-- Note [W185 Unified Backend Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This binding owns the multi-backend dispatch the single binary
+-- needs beyond one-leg spelling and artifact lookups: strict
+-- request validation ('parseBackendTargetsStrict'), canonical
+-- request order ('sortUnifiedBackends'), and order-independent
+-- dispatch rendering ('renderBackendDispatch'). Every one of the
+-- five legs participates: 'parseBackendTargetsStrict' accepts each
+-- @--backend@ name and each @--target@ spelling through the
+-- registry, and 'renderBackendDispatch' renders all five rows (the
+-- native leg renders @native@: it has no in-tree artifact by
+-- 'backendEmitArtifact'). Refusals name the offending item; nothing
+-- here defaults, aliases silently, or reorders silently.
+-- See Note [W185 Unified Backend Dispatch].
