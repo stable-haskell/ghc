@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure-Haskell deterministic LLVM @.bc@ bitcode serializer (zero FFI).
 --
@@ -33,17 +32,11 @@ import LlvmBitcodeAst
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-#if __GLASGOW_HASKELL__ >= 914
--- GHC >= 9.14 already re-exports 'foldl'' from 'Prelude', so importing
--- it from 'Data.List' is redundant (a '-Werror=unused-imports' failure).
--- GHC 9.8 still needs the explicit import.
+-- 'foldl'' goes through 'Data.List.foldl'' (qualified) so both GHC 9.8.4
+-- (whose 'Prelude' lacks it) and GHC 9.14 (whose 'Prelude' re-exports
+-- it, which would make a bare import redundant) compile '-Werror' clean.
 import Data.List (partition, sortBy)
-#else
-import Data.List (partition, sortBy)
-#if !MIN_VERSION_base(4,20,0)
-import Data.List (foldl')
-#endif
-#endif
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -242,7 +235,8 @@ encAlign :: Maybe Int -> Word64
 encAlign Nothing = 0
 encAlign (Just a)
   | a <= 0         = werr ("invalid alignment: " ++ show a)
-  | a .&. (a - 1) /= 0 = werr ("alignment is not a power of two: " ++ show a)
+  | a .&. (a - 1) /= 0 =
+      werr ("invalid alignment (not a power of two): " ++ show a)
   | otherwise      = fromIntegral (go a 0 + 1)
   where
     go :: Int -> Int -> Int
@@ -313,7 +307,13 @@ attrKindCode ASignExt      = 24
 -- integer attributes as @[1, kind, value]@ (matches @writeAttributeGroupTable@).
 encAttr :: LlvmAttr -> [Word64]
 encAttr a@(AUwtable v)  = [1, attrKindCode a, fromIntegral v]
-encAttr a@(AAlign v)    = [1, attrKindCode a, fromIntegral v]
+-- An attribute alignment outside LLVM's rule (positive power of two)
+-- would sail through as a bare word and die in a downstream verifier;
+-- refuse it at emission instead.
+encAttr a@(AAlign v)
+  | v <= 0 || v .&. (v - 1) /= 0 =
+      werr ("invalid attribute alignment: " ++ show v)
+  | otherwise = [1, attrKindCode a, fromIntegral v]
 encAttr a               = [0, attrKindCode a]
 
 -- | Float\/double bits.
@@ -542,16 +542,16 @@ collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.em
       where
         funParts (TyFun r p _) = (r, p)
         funParts t = werr ("call with non-function type: " ++ show t)
-    goGlobals s = foldl' (\acc g ->
+    goGlobals s = Data.List.foldl' (\acc g ->
         addConstMaybe (globInit g) (addDeep (globType g) acc)) s (modGlobals m)
-    goAliases s = foldl' (\acc a -> addDeep (aliasType a) acc) s (modAliases m)
-    goFuncs s = foldl' goFunc s (modFuncs m)
+    goAliases s = Data.List.foldl' (\acc a -> addDeep (aliasType a) acc) s (modAliases m)
+    goFuncs s = Data.List.foldl' goFunc s (modFuncs m)
     goFunc acc f =
       let acc1 = addDeep (funRetType f) acc
-          acc2 = foldl' (\a (t, _) -> addDeep t a) acc1 (funParams f)
+          acc2 = Data.List.foldl' (\a (t, _) -> addDeep t a) acc1 (funParams f)
           -- The function type itself is referenced by declarations.
           acc3 = addDeep (funcType f) acc2
-          acc4 = foldl' (\a blk -> foldl' (\b i -> addInstTypes i b) a (blockInsts blk))
+          acc4 = Data.List.foldl' (\a blk -> Data.List.foldl' (\b i -> addInstTypes i b) a (blockInsts blk))
                         acc3 (fromMaybe [] (funBody f))
           pts = map fst (funParams f)
           insts = concatMap blockInsts (fromMaybe [] (funBody f))
@@ -559,7 +559,7 @@ collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.em
           -- first: loop back-edges name values defined in later
           -- blocks, which the single top-down walk below cannot see.
           tmPre = funcTmpTypes pts insts
-          acc5 = foldl' (goBody pts tmPre) acc4 insts
+          acc5 = Data.List.foldl' (goBody pts tmPre) acc4 insts
       in case funPrefixData f of
            Nothing -> acc5
            Just (t, c) -> addDeep t (addConst c acc5)
@@ -569,7 +569,7 @@ collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.em
     -- 'ValTmp' references resolve against the pre-populated whole-body
     -- map, so forward references need no expected-type fallback here.
     goBody pts tmPre s i =
-      let s1 = foldl' (\a (mt, v) -> addOpType tmPre pts mt v a) s (typedOperands i)
+      let s1 = Data.List.foldl' (\a (mt, v) -> addOpType tmPre pts mt v a) s (typedOperands i)
           s2 = case instResultType (resT tmPre pts) i of
             Nothing -> s1
             Just t  -> addDeep t s1
@@ -649,7 +649,7 @@ collectAttrs m = (reverse gs1, reverse ls1)
                  in (gids : ls, Map.insert gids lid lm)
     encOf = concatMap encAttr . sortAttrs
     addSets sets (gs, gm) =
-      foldl' (\(a, b) (idx, as) -> fst (addGroup idx as (a, b))) (gs, gm) sets
+      Data.List.foldl' (\(a, b) (idx, as) -> fst (addGroup idx as (a, b))) (gs, gm) sets
     -- Walk: globals, then functions (ret, params, fn), then calls.
     go (gs, gm, ls, lm) g
       | null (globAttrs g) = (gs, gm, ls, lm)
@@ -667,7 +667,7 @@ collectAttrs m = (reverse gs1, reverse ls1)
           gids = [ gmA Map.! (idx, encOf as) | (idx, as) <- nonEmpty ]
           (ls', lm') = if null gids then (ls, lm) else addList gids (ls, lm)
           -- Calls inside the body.
-          (gs2, gm2, ls2, lm2) = foldl' goCall (gsA, gmA, ls', lm')
+          (gs2, gm2, ls2, lm2) = Data.List.foldl' goCall (gsA, gmA, ls', lm')
             [ as | blk <- fromMaybe [] (funBody f), ICall _ _ _ _ _ as <- blockInsts blk ]
       in (gs2, gm2, ls2, lm2)
     goCall (gs, gm, ls, lm) as
@@ -678,8 +678,8 @@ collectAttrs m = (reverse gs1, reverse ls1)
               gids = [ gm' Map.! (idx, encOf xs) | (idx, xs) <- sets ]
               (ls', lm') = addList gids (ls, lm)
           in (gs', gm', ls', lm')
-    (gs0, gm0, ls0, lm0) = foldl' go ([], Map.empty, [], Map.empty) (modGlobals m)
-    (gs1, _gm1, ls1, _lm1) = foldl' goFunc (gs0, gm0, ls0, lm0) (modFuncs m)
+    (gs0, gm0, ls0, lm0) = Data.List.foldl' go ([], Map.empty, [], Map.empty) (modGlobals m)
+    (gs1, _gm1, ls1, _lm1) = Data.List.foldl' goFunc (gs0, gm0, ls0, lm0) (modFuncs m)
 
 -- | Look up an attribute-list id (0 when the group list is empty or all
 -- attribute sets are empty).
@@ -711,7 +711,7 @@ buildStrtab m = (tab, size, bytes)
     names = concatMap (\g -> [globName g, ""]) (modGlobals m)
          ++ concatMap (\f -> [funName f, ""]) (modFuncs m)
          ++ concatMap (\a -> [aliasName a, ""]) (modAliases m)
-    (tab, size, revBss) = foldl' add (Map.empty, 0, []) names
+    (tab, size, revBss) = Data.List.foldl' add (Map.empty, 0, []) names
     add (t, off, racc) s = case Map.lookup s t of
       Just _  -> (t, off, racc)
       Nothing ->
@@ -794,7 +794,7 @@ numberModConsts
   :: LlvmModule -> Map String Int
   -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
 numberModConsts m names =
-  let (tab, revOrder) = foldl' goRoot (Map.empty, []) roots
+  let (tab, revOrder) = Data.List.foldl' goRoot (Map.empty, []) roots
   in (tab, reverse revOrder)
   where
     roots = [ (globType g, c) | g <- modGlobals m, Just c <- [globInit g] ]
@@ -1045,16 +1045,16 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     -- order per new constant (quadratic in the function-constant
     -- count) and the old @length l'@ id walked it again.
     (_, _, ids0, tys, ctab0, revClist) =
-      foldl' goBlock (0, 0, Map.empty, Map.empty,
+      Data.List.foldl' goBlock (0, 0, Map.empty, Map.empty,
                       Map.empty, []) blocks
     clist = reverse revClist
     baseArgs = base + length argTys
     ctab = Map.map (baseArgs +) ctab0
     ids = Map.map (baseArgs + length clist +) ids0
     goBlock (tmp, next, im, tm, cm, cl) blk =
-      foldl' goInst (tmp, next, im, tm, cm, cl) (blockInsts blk)
+      Data.List.foldl' goInst (tmp, next, im, tm, cm, cl) (blockInsts blk)
     goInst (tmp, next, im, tm, cm, cl) inst =
-      let (cm', cl') = foldl' goV (cm, cl) (valConstOperands inst)
+      let (cm', cl') = Data.List.foldl' goV (cm, cl) (valConstOperands inst)
           (im', tm', tmp', next') =
             case instResultType (resType tmFull) inst of
               Nothing -> (im, tm, tmp, next)
@@ -1081,7 +1081,7 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
                         -- Note [B7 linear function constants]: @l@ is
                         -- reverse-numbering order, @m@ assigns the
                         -- dense ids, so @Map.size m'@ is the next id).
-                        let (m', l') = foldl' (\(a, b) (t, x) ->
+                        let (m', l') = Data.List.foldl' (\(a, b) (t, x) ->
                                                  let (a', b') = goC2 t x (a, b)
                                                  in (a', b'))
                                               (m, l) (funcChildren actual c)
@@ -1471,7 +1471,7 @@ encOverflowFlags fs =
   let bit NoUnsignedWrap = 0
       bit NoSignedWrap   = 1
       bit Exact          = 0
-      w = foldl' (\a f -> a .|. (1 `shiftL` bit f)) (0 :: Word64) fs
+      w = Data.List.foldl' (\a f -> a .|. (1 `shiftL` bit f)) (0 :: Word64) fs
   in if null fs then Nothing else Just w
 
 -- | CALL record @CCInfo@ word.
@@ -1648,12 +1648,24 @@ isTerminator _           = False
 -- Returns @()@ on success, fails loudly otherwise. The @()@ result must
 -- be forced by the caller (e.g. via @case ... of () ->@).
 validateFunc :: LlvmFunc -> ()
-validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
+validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
   where
     blocks = fromMaybe (werr ("function without body: " ++ funName f))
                        (funBody f)
+    -- Duplicate block names make every branch to the label ambiguous
+    -- (the label map collapses onto one entry), so they are refused
+    -- before any per-block pass runs.
+    dupCheck = case dupNames (map blockName blocks) of
+      Nothing -> ()
+      Just n  -> werr ("duplicate block: " ++ n)
+    dupNames = go Set.empty
+      where
+        go _ [] = Nothing
+        go seen (x : xs)
+          | Set.member x seen = Just x
+          | otherwise = go (Set.insert x seen) xs
     -- Pass 1: shape of every block (so 'succs' below is total).
-    pass1 = foldl' (\() b -> validateShape b) () blocks
+    pass1 = Data.List.foldl' (\() b -> validateShape b) () blocks
     validateShape blk = case snocView (blockInsts blk) of
       Nothing -> werr ("empty block: " ++ blockName blk)
       Just (mid, t)
@@ -1672,16 +1684,16 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
     -- quadratic in the block count; the map holds the same
     -- predecessor sets (order is irrelevant: only lengths and
     -- membership are checked).
-    pass2 = foldl' (\() b -> validatePhis b) () blocks
-    predMap = foldl' filePred Map.empty blocks
+    pass2 = Data.List.foldl' (\() b -> validatePhis b) () blocks
+    predMap = Data.List.foldl' filePred Map.empty blocks
     filePred m b =
-      foldl' (\m' s -> Map.insertWith (++) s [blockName b] m') m (succs b)
+      Data.List.foldl' (\m' s -> Map.insertWith (++) s [blockName b] m') m (succs b)
     validatePhis blk =
       let is = blockInsts blk
           (phis, rest) = span isPhi is
       in if any isPhi rest
          then werr ("phi not grouped at top of block: " ++ blockName blk)
-         else foldl' (\() i -> checkPhi blk i) () phis
+         else Data.List.foldl' (\() i -> checkPhi blk i) () phis
     isPhi (IPhi _ _) = True
     isPhi _          = False
     checkPhi blk (IPhi _ pairs) =
@@ -1721,14 +1733,14 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
           -- not see ('resTy' reported a forward reference).
           tm = funcTmpTypes params insts
           prod = funcTmpDefs insts
-      in foldl' (\() inst -> checkInst tm prod inst) () insts
+      in Data.List.foldl' (\() inst -> checkInst tm prod inst) () insts
       where
         params = map fst (funParams f)
         checkInst tm prod inst = case inst of
           ICast op a dt ->
             let at = resTy tm a
             in if castOk op at dt
-               then foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+               then Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
                else werr ("invalid cast in function " ++ funName f
                           ++ ": " ++ show op ++ " of " ++ show at
                           ++ " (operand " ++ show a ++ ") to " ++ show dt)
@@ -1736,9 +1748,9 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
           -- checked before the generic operand walk below.
           IGetElementPtr _ st _ idxs ->
             case checkGepIdxs params tm st idxs of
-              () -> foldl' (\() opnd -> checkOp tm prod inst opnd) ()
+              () -> Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) ()
                       (typedOperands inst)
-          _ -> foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+          _ -> Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
         checkOp tm prod inst (mt, v) = case mt of
           Just t -> case v of
             ValConst c -> case constTypeOf c of
@@ -2228,11 +2240,14 @@ emitAlias env a = do
       Nothing -> werr ("name missing from string table: " ++ show n)
     strLen n = fromIntegral (BS.length (strBytes n))
 
--- | Empty names would collide with the interned partition marker.
+-- | Empty names would collide with the interned partition marker, and
+-- NUL bytes would corrupt the NUL-free string-table blob the reader
+-- indexes by byte offset.
 checkName :: String -> BW ()
 checkName n
-  | null n    = werr "empty global/function/alias names are not supported"
-  | otherwise = pure ()
+  | null n         = werr "empty global/function/alias names are not supported"
+  | '\0' `elem` n  = werr ("null byte in symbol name: " ++ show n)
+  | otherwise      = pure ()
 
 -- | Emit the ThinLTO per-module summary (@GLOBALVAL_SUMMARY_BLOCK@).
 -- Entries reference module value ids (globals, then functions, then

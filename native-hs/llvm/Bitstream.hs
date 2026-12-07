@@ -330,6 +330,15 @@ exitBlock = BW $ \s -> case bwStack s of
 enterBlockInfo :: BW ()
 enterBlockInfo = enterBlock 0 2
 
+-- | Refuse abbreviation/record emission with no open block. Abbreviations
+-- and records are only meaningful inside a block: the top level holds
+-- the magic and block headers alone, so a top-level record would produce
+-- a stream no reader accepts.
+requireBlock :: String -> BW ()
+requireBlock who = BW $ \s -> case bwStack s of
+  [] -> error ("Bitstream." ++ who ++ ": no open block")
+  _  -> ((), s)
+
 -- | Emit a @SETBID@ record (code 1) inside a @BLOCKINFO_BLOCK@,
 -- selecting the block id that following @DEFINE_ABBREV@s apply to.
 setBid :: Word32 -> BW ()
@@ -359,6 +368,7 @@ data AbbrevOp
 -- final. Anything else is rejected loudly.
 defineAbbrev :: [AbbrevOp] -> BW Int
 defineAbbrev ops = do
+  requireBlock "defineAbbrev"
   checkOps ops
   aid <- BW $ \s -> (bwNext s, s { bwNext = bwNext s + 1
                                  , bwAbbrevs =
@@ -385,9 +395,12 @@ defineAbbrev ops = do
       | x < 0 || x > 64 =
           error "Bitstream.defineAbbrev: bad abbrev field width"
       | otherwise = go rest
+    -- VBR widths below 2 loop forever in 'emitVBR' and are rejected by
+    -- the reader, so they are refused at definition time with the
+    -- offending shape instead of failing later at first use.
     go (OpVBR x : rest)
-      | x < 0 || x > 64 =
-          error "Bitstream.defineAbbrev: bad abbrev field width"
+      | x < 2 || x > 64 =
+          error "Bitstream.defineAbbrev: bad VBR abbrev field width"
       | otherwise = go rest
     go (OpLit _ : rest) = go rest
     go (OpChar6 : rest) = go rest
@@ -416,6 +429,7 @@ defineAbbrev ops = do
 -- this fails loudly.
 emitAbbrev :: Int -> [AbbrevVal] -> BW ()
 emitAbbrev aid vals = do
+  requireBlock "emitAbbrev"
   abbrevs <- BW $ \s -> (bwAbbrevs s, s)
   ops <- case Map.lookup aid abbrevs of
     Just o | aid >= 4 -> pure o
@@ -424,14 +438,30 @@ emitAbbrev aid vals = do
   emitBits (fromIntegral aid) w
   emitOperands ops vals
   where
+    -- Fixed-width and Char6 values that do not fit their declared
+    -- width are refused loudly: 'putBits' would silently truncate
+    -- them, emitting a record the reader decodes differently.
+    checkFits :: Int -> Word64 -> BW ()
+    checkFits n v
+      | n >= 64 = pure ()
+      | v < ((1 :: Word64) `shiftL` n) = pure ()
+      | otherwise =
+          error ("Bitstream.emitAbbrev: fixed value does not fit "
+                 ++ show n ++ " bits: " ++ show v)
+    checkChar6 :: Word64 -> BW ()
+    checkChar6 v
+      | v < 64 = pure ()
+      | otherwise =
+          error ("Bitstream.emitAbbrev: char6 value does not fit "
+                 ++ "6 bits: " ++ show v)
     emitOperands [] [] = pure ()
     emitOperands (OpLit _ : ops) vs = emitOperands ops vs
     emitOperands (OpFixed n : ops) (AVWord v : vs) =
-      emitBits v n >> emitOperands ops vs
+      checkFits n v >> emitBits v n >> emitOperands ops vs
     emitOperands (OpVBR n : ops) (AVWord v : vs) =
       emitVBR v n >> emitOperands ops vs
     emitOperands (OpChar6 : ops) (AVWord v : vs) =
-      emitBits v 6 >> emitOperands ops vs
+      checkChar6 v >> emitBits v 6 >> emitOperands ops vs
     emitOperands (OpArray e : ops) (AVArray vs : rest) =
       emitVBR (fromIntegral (length vs)) 6
         >> mapM_ (emitElem e) vs
@@ -441,9 +471,9 @@ emitAbbrev aid vals = do
     emitOperands _ _ =
       error ("Bitstream.emitAbbrev: operand/value mismatch for aid "
              ++ show aid)
-    emitElem (OpFixed n) v = emitBits v n
+    emitElem (OpFixed n) v = checkFits n v >> emitBits v n
     emitElem (OpVBR n) v   = emitVBR v n
-    emitElem OpChar6 v     = emitBits v 6
+    emitElem OpChar6 v     = checkChar6 v >> emitBits v 6
     emitElem (OpLit lit) v
       | v == lit  = pure ()
       | otherwise = error "Bitstream.emitAbbrev: array element literal mismatch"
@@ -463,6 +493,7 @@ data AbbrevVal
 -- @[UNABBREV_RECORD = 3, code:vbr6, numops:vbr6, ops:vbr6...]@.
 emitUnabbrev :: Word64 -> [Word64] -> BW ()
 emitUnabbrev code ops = do
+  requireBlock "emitUnabbrev"
   w <- curAbbrevWidth
   emitBits 3 w
   emitVBR code 6

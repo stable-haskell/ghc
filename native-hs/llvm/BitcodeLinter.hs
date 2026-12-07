@@ -17,9 +17,9 @@
 -- 'LlvmIrQualityAudit'), and malformed shapes the optimizer pipeline
 -- cannot repair (non-constant or out-of-range struct-step
 -- @getelementptr@ indices, indices past a scalar element type, empty
--- @phi@s, duplicate @switch@ cases, duplicate block names, and
--- invalid alignments), which fail closed as
--- 'LintMalformed' instead of passing silent garbage downstream.
+-- @phi@s, duplicate @switch@ cases, duplicate block names, empty or
+-- NUL-bearing symbol names, and invalid alignments), which fail closed
+-- as 'LintMalformed' instead of passing silent garbage downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -43,6 +43,7 @@ import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Array (Array, accumArray, bounds, inRange, listArray, (//), (!))
 import Data.Bits ((.&.))
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -73,7 +74,7 @@ data LintIssue
     -- ^ holder, detail: malformed shape the optimizer cannot repair
     -- (bad @getelementptr@ struct-step index, index past a scalar
     -- element type, empty @phi@, duplicate @switch@ case, duplicate
-    -- block name, invalid alignment)
+    -- block name, empty or NUL-bearing symbol name, invalid alignment)
   deriving (Eq, Show)
 
 -- | Lint one module. The empty list means lint-clean.
@@ -81,6 +82,7 @@ lintModule :: LlvmModule -> [LintIssue]
 lintModule m =
   concatMap (lintFunc fnMap syms funcNames) (modFuncs m)
     ++ concatMap (lintGlobal syms) (modGlobals m)
+    ++ nameIssues
   where
     fnMap :: Map String LlvmFunc
     fnMap = Map.fromList [(funName f, f) | f <- modFuncs m]
@@ -91,6 +93,26 @@ lintModule m =
       (map funName (modFuncs m)
         ++ map globName (modGlobals m)
         ++ map aliasName (modAliases m))
+    -- Empty or NUL-bearing symbol names fail closed: empty names
+    -- collide with the writer's interned partition marker and NUL
+    -- bytes corrupt its NUL-free string-table blob, so neither may
+    -- reach emission. Alias holders use the same '@'-qualified shape
+    -- as globals.
+    nameIssues :: [LintIssue]
+    nameIssues =
+      [ LintMalformed holder detail
+      | (holder, n) <- [("@global:" ++ globName g, globName g)
+                       | g <- modGlobals m]
+          ++ [(funName f, funName f) | f <- modFuncs m]
+          ++ [("@alias:" ++ aliasName a, aliasName a)
+             | a <- modAliases m]
+      , detail <- nameDetail n
+      ]
+    nameDetail :: String -> [String]
+    nameDetail n
+      | null n        = ["empty symbol name"]
+      | '\0' `elem` n = ["null byte in symbol name: " ++ show n]
+      | otherwise     = []
 
 -- ---------------------------------------------------------------------------
 -- * Per-function lint
@@ -758,7 +780,7 @@ dominators n preds
       [if i == 0 then Set.singleton 0 else allNodes | i <- [0 .. n - 1]]
     fixpoint :: Array Int (Set Int) -> Array Int (Set Int)
     fixpoint ds =
-      let (dsNext, changed) = foldl' apply (ds, False) order
+      let (dsNext, changed) = Data.List.foldl' apply (ds, False) order
       in if changed then fixpoint dsNext else dsNext
       where
         apply :: (Array Int (Set Int), Bool) -> Int
@@ -772,7 +794,7 @@ dominators n preds
           (p : ps) ->
             -- Strict left fold so long predecessor lists cannot
             -- stack intersection suspensions.
-            Set.insert i (foldl' Set.intersection (arr ! p)
+            Set.insert i (Data.List.foldl' Set.intersection (arr ! p)
                             [arr ! q | q <- ps])
           _ -> Set.singleton i
 
