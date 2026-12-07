@@ -69,6 +69,7 @@ module DeclSccPkgClosure
   , verifyPrivateReshuffleInvariant
   , instantiateSigClosure
   , verifyReexportOrphans
+  , verifyUnitReexports
   , scheduleSccParallel
   , hiDepSetOf
   , buildGraphDigestOf
@@ -358,6 +359,54 @@ verifyReexportOrphans origin reexporter = do
         (dropped : _more) ->
           Left ("pkg closure: missing orphan-instance hash propagation for "
             ++ show dropped)
+
+-- | Require a driver\/multiunit reexport map to be sound: every
+-- reexporting unit and every reexport target must be a closure
+-- member, no unit may reexport itself, no duplicate reexport entry
+-- may seal, and the reexport graph must wave-plan, so a cyclic unit
+-- reexport never seals a suspect closure.
+-- See Note [Package Closure Fingerprint].
+verifyUnitReexports ::
+  PkgClosure -> Map String [String] -> Either String ()
+verifyUnitReexports closure reexports = do
+  mapM_ checkEntries (Map.toList reexports)
+  case planWaves full of
+    Left msg ->
+      Left ("pkg closure: cyclic unit reexport: " ++ msg)
+    Right _plan -> Right ()
+  where
+    -- Targets without their own entry reexport nothing; widening
+    -- them with empty lists keeps 'planWaves' to cycle duty only
+    -- (unknown targets already fail closed above).
+    full = Map.union reexports
+      (Map.fromList [(target, []) | target <- concat (Map.elems reexports)])
+    member name = Map.member name (unPkgClosure closure)
+    checkEntries (name, targets) = do
+      case member name of
+        False ->
+          Left ("pkg closure: reexport names an unknown unit: "
+            ++ show name)
+        True -> Right ()
+      mapM_ (requireTarget name) targets
+      case [target | target <- targets, target == name] of
+        [] -> Right ()
+        _self ->
+          Left ("pkg closure: unit reexports itself: " ++ show name)
+      case dupTargets targets of
+        [] -> Right ()
+        (dup : _more) ->
+          Left ("pkg closure: duplicate unit reexport: "
+            ++ show (name, dup))
+    requireTarget name target = case member target of
+      False ->
+        Left ("pkg closure: reexport of unknown unit: "
+          ++ show (name, target))
+      True -> Right ()
+    dupTargets targets =
+      [target | (target, count) <- Map.toList counts, count > (1 :: Int)]
+      where
+        counts =
+          Map.fromListWith (+) [(target, 1 :: Int) | target <- targets]
 
 -- ------------------------------------------------------------ parallel schedule
 

@@ -38,6 +38,12 @@ module UnitSymbolResolver
   , qnameOcc
   , splitQualLocal
   , instMethodName
+  , IndefUnitDesc (..)
+  , mkIndefUnit
+  , instKeyOf
+  , parseInstKey
+  , verifyInstKey
+  , verifyInstKeys
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -1119,3 +1125,201 @@ resolvePat mo cons p = case p of
         Just _ -> do
           (rps, bs) <- unzip <$> mapM (resolvePat mo cons) ps
           return (RPCon c rps, concat bs)
+
+-- ------------------------------------------------------------ Backpack indefinite units
+--
+-- An indefinite Backpack unit carries signature holes; instantiating
+-- it assigns every hole an implementation identity. The canonical
+-- instantiation key (@unit[hole:=impl,...]@ with holes in ascending
+-- order) seals one assignment into the driver\/multiunit packaging
+-- layer: unknown holes, missing assignments, duplicate assignments,
+-- and empty names fail closed loudly instead of sealing a suspect
+-- key, and a rendered key re-verifies byte-identically.
+
+-- | One indefinite Backpack unit: its unit name plus its required
+-- signature holes @(hole name, required signature identity)@.
+data IndefUnitDesc = IndefUnitDesc
+  { iudName :: String
+  , iudHoles :: Map String String
+  } deriving (Eq, Show)
+
+-- | Seal one indefinite-unit description: the unit name, every hole
+-- name, and every required signature identity must be non-empty, and
+-- hole names must be unique. A doubled hole fails closed loudly,
+-- never sealing either claimant.
+mkIndefUnit :: String -> [(String, String)] -> Either [ResError] IndefUnitDesc
+mkIndefUnit name holes = do
+  case name of
+    [] -> Left [ResError "" "backpack unit has an empty unit name"]
+    _named -> Right ()
+  sealed <- go holes Map.empty
+  Right (IndefUnitDesc name sealed)
+  where
+    go remaining acc = case remaining of
+      [] -> Right acc
+      ((hole, sig) : rest) -> do
+        case hole of
+          [] -> Left [ResError name "backpack unit holds an empty hole name"]
+          _named -> Right ()
+        case sig of
+          [] -> Left [ResError name
+            ("backpack unit hole `" ++ hole ++ "` holds an empty signature identity")]
+          _named -> Right ()
+        case Map.lookup hole acc of
+          Just _dup ->
+            Left [ResError name
+              ("backpack unit holds a duplicate hole: " ++ show hole)]
+          Nothing -> go rest (Map.insert hole sig acc)
+
+-- | Canonical instantiation key of one indefinite unit under a full
+-- hole assignment: @unit[hole:=impl,...]@ with holes in ascending
+-- order, so the key is insertion-order invariant. Unknown holes,
+-- missing assignments, and empty implementation identities fail
+-- closed loudly.
+instKeyOf :: IndefUnitDesc -> Map String String -> Either [ResError] String
+instKeyOf desc assigns = do
+  mapM_ checkUnknown (Map.keys assigns)
+  parts <- mapM bindOne (Map.toList (iudHoles desc))
+  Right (iudName desc ++ "[" ++ intercalate "," parts ++ "]")
+  where
+    checkUnknown hole = case Map.member hole (iudHoles desc) of
+      True -> Right ()
+      False -> Left [ResError (iudName desc)
+        ("backpack unit instantiation names an unknown hole: " ++ show hole)]
+    bindOne (hole, _sig) = case Map.lookup hole assigns of
+      Nothing -> Left [ResError (iudName desc)
+        ("backpack unit instantiation misses a hole assignment for " ++ show hole)]
+      Just impl -> case impl of
+        [] -> Left [ResError (iudName desc)
+          ("backpack unit instantiation holds an empty implementation for "
+            ++ show hole)]
+        _named -> Right (hole ++ ":=" ++ impl)
+
+-- | Split a comma-separated instantiation body, keeping empty
+-- segments so corrupt keys fail closed instead of vanishing.
+splitKeyBody :: String -> [String]
+splitKeyBody input = case break (== ',') input of
+  (chunk, []) -> [chunk]
+  (chunk, _sep : rest) -> chunk : splitKeyBody rest
+
+-- | Split one @hole:=impl@ segment. A segment without @:=@ is
+-- corrupt and fails closed.
+splitKeyAssign :: String -> Maybe (String, String)
+splitKeyAssign text = go text []
+  where
+    go remaining acc = case remaining of
+      (':' : '=' : rest) -> Just (reverse acc, rest)
+      (c : rest) -> go rest (c : acc)
+      [] -> Nothing
+
+-- | Parse one canonical instantiation key back into its unit name
+-- and hole assignment, failing closed on truncation, bad brackets,
+-- empty names, corrupt segments, and duplicate holes.
+parseInstKey :: String -> Either [ResError] (String, Map String String)
+parseInstKey input = case break (== '[') input of
+  (name, '[' : rest) -> do
+    case name of
+      [] -> Left [ResError ""
+        "backpack unit instantiation key holds an empty unit name"]
+      _named -> Right ()
+    body <- case rest of
+      [] -> Left [ResError name
+        "backpack unit instantiation key is truncated: missing ']'"]
+      _some -> case reverse rest of
+        (']' : revBody) -> Right (reverse revBody)
+        _otherwise -> Left [ResError name
+          "backpack unit instantiation key is truncated: missing ']'"]
+    pairs <- case body of
+      [] -> Right []
+      _some -> mapM (parsePair name) (splitKeyBody body)
+    uniq <- foldPairs name pairs Map.empty
+    Right (name, uniq)
+  _otherwise -> Left [ResError ""
+    "backpack unit instantiation key is truncated: missing '['"]
+  where
+    parsePair uname segment = case splitKeyAssign segment of
+      Nothing -> Left [ResError uname
+        "backpack unit instantiation key holds a corrupt segment"]
+      Just (hole, impl) -> do
+        case hole of
+          [] -> Left [ResError uname
+            "backpack unit instantiation key holds an empty hole name"]
+          _named -> Right ()
+        case impl of
+          [] -> Left [ResError uname
+            ("backpack unit instantiation key holds an empty implementation for "
+              ++ show hole)]
+          _named -> Right ()
+        Right (hole, impl)
+    foldPairs uname remaining acc = case remaining of
+      [] -> Right acc
+      ((hole, impl) : rest) -> case Map.lookup hole acc of
+        Just _dup -> Left [ResError uname
+          ("backpack unit instantiation key holds a duplicate hole: "
+            ++ show hole)]
+        Nothing -> foldPairs uname rest (Map.insert hole impl acc)
+
+-- | Verify a rendered instantiation key against its indefinite unit:
+-- the key must parse, name this unit, and re-render byte-identically
+-- through 'instKeyOf'. A reordered or tampered key fails closed
+-- loudly instead of sealing.
+verifyInstKey :: IndefUnitDesc -> String -> Either [ResError] ()
+verifyInstKey desc key = do
+  (name, assigns) <- parseInstKey key
+  case name == iudName desc of
+    False -> Left [ResError (iudName desc)
+      ("backpack unit instantiation key names another unit: " ++ show name)]
+    True -> Right ()
+  sealed <- instKeyOf desc assigns
+  case sealed == key of
+    True -> Right ()
+    False -> Left [ResError (iudName desc)
+      "backpack unit instantiation key is not canonical"]
+
+-- | Seal every indefinite unit of a driver\/multiunit session from
+-- one assignment list @(unit, hole, implementation)@: unknown units,
+-- unknown holes, duplicate assignments, missing assignments, and
+-- empty implementations fail closed loudly. Returns the canonical
+-- instantiation key per unit, in ascending unit order.
+verifyInstKeys ::
+  [IndefUnitDesc] -> [(String, String, String)] -> Either [ResError] (Map String String)
+verifyInstKeys descs triples = do
+  table <- goDescs descs Map.empty
+  assigns <- goTriples table triples Map.empty
+  sealed <- mapM (sealOne assigns) (Map.toList table)
+  Right (Map.fromList sealed)
+  where
+    goDescs remaining acc = case remaining of
+      [] -> Right acc
+      (desc : rest) -> case Map.lookup (iudName desc) acc of
+        Just _dup -> Left [ResError (iudName desc)
+          "backpack unit session holds a duplicate unit name"]
+        Nothing -> goDescs rest (Map.insert (iudName desc) desc acc)
+    goTriples table remaining acc = case remaining of
+      [] -> Right acc
+      ((unit, hole, impl) : rest) -> do
+        desc <- case Map.lookup unit table of
+          Nothing -> Left [ResError unit
+            "backpack unit instantiation names an unknown unit"]
+          Just known -> Right known
+        case Map.member hole (iudHoles desc) of
+          False -> Left [ResError unit
+            ("backpack unit instantiation names an unknown hole: "
+              ++ show hole)]
+          True -> Right ()
+        case impl of
+          [] -> Left [ResError unit
+            ("backpack unit instantiation holds an empty implementation for "
+              ++ show hole)]
+          _named -> Right ()
+        case Map.lookup (unit, hole) acc of
+          Just _dup -> Left [ResError unit
+            ("backpack unit instantiation holds a duplicate assignment for "
+              ++ show (unit, hole))]
+          Nothing ->
+            goTriples table rest (Map.insert (unit, hole) impl acc)
+    sealOne assigns (name, desc) = do
+      let scoped = Map.fromList
+            [(hole, impl) | ((unit, hole), impl) <- Map.toList assigns, unit == name]
+      key <- instKeyOf desc scoped
+      Right (name, key)
