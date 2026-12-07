@@ -271,6 +271,22 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- primops stay refused (documented next gaps). 'WasmGcSimOracle'
 -- executes the loops ('progByteArrayCopyReal' in 'WasmGcPrograms').
 --
+-- Note [Bulk byte-array operations in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @copyMutableByteArray#@ and @setByteArray#@ join @copyByteArray#@ on
+-- the counted-loop lane (See Note [Heap byte arrays in WasmGC]); the
+-- state token erases first, so arities are 5 and 4. Both share the
+-- single per-frame 'layLoopTmp' scratch local. GHC documents
+-- @copyMutableByteArray#@ as allowing overlapping regions of one
+-- array, unlike @copyByteArray#@, so it is a @memmove@: when
+-- @soff < doff@ it runs a descending loop, otherwise the ascending
+-- 'byteCopyLoop' (for distinct arrays either direction is correct).
+-- @setByteArray# arr off n v@ stores the low byte of @v@ (the packed
+-- @i8@ @array.set@ truncates) into @n@ cells. A negative length traps
+-- before any write, and out-of-range spans trap in @array.get_u@ \/
+-- @array.set@ (fail closed; bytes written before the trap are not
+-- rolled back, as for the other loop lanes). Both yield @i64@ 0.
+--
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Real @.hs@ buffer code reads back what it wrote and asks how long
@@ -1415,6 +1431,8 @@ intrinsicArgCounts =
   , ("newByteArray#", 1), ("writeWord8Array#", 3)
   , ("indexWord8Array#", 2), ("copyByteArray#", 5)
   , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
+  -- See Note [Bulk byte-array operations in WasmGC].
+  , ("copyMutableByteArray#", 5), ("setByteArray#", 4)
   -- See Note [Mutable byte reads and sizes in WasmGC]: value-only
   -- counts after 'stripVoidStateArgs' like every other state primop
   -- row; the state-paired size query carries the single @int@ lane.
@@ -2201,6 +2219,9 @@ rawValueSorts te callee env expr = case expr of
           | name == "indexWord8Array#" -> Right [RInt]
           | name == "copyByteArray#" -> Right [RInt]
           | name == "compareByteArrays#" -> Right [RInt]
+          -- See Note [Bulk byte-array operations in WasmGC].
+          | name == "copyMutableByteArray#" -> Right [RInt]
+          | name == "setByteArray#" -> Right [RInt]
           | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
@@ -3320,7 +3341,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       | isHPutStr2Ident fun = foldArgs (st {lsPutStrTmpUsed = True}) args
       | otherwise = foldArgs st args
     markLoop st (MPrimOp name)
-      | name == "copyByteArray#" || name == "compareByteArrays#" =
+      | name `elem` [ "copyByteArray#", "compareByteArrays#"
+                    , "copyMutableByteArray#", "setByteArray#" ] =
           st {lsLoopTmpUsed = True}
       -- See Note [Masking state in WasmGC]: mask implementations
       -- spill the old state to a per-frame slot.
@@ -4241,6 +4263,64 @@ byteCopyLoop ctx env ti tmp src soff dst doff n = do
          ]
     )
 
+-- | See Note [Bulk byte-array operations in WasmGC]: overlap-safe
+-- move (@memmove@ semantics) yielding @i64@ 0. A negative length
+-- traps up front; @soff < doff@ copies backwards so a same-array
+-- overlap reads each source byte before it is overwritten.
+byteMoveLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+byteMoveLoop ctx env ti tmp src soff dst doff n = do
+  let byteRef = VT_Ref (RefType True (HT_Var ti))
+  fwd <- byteCopyLoop ctx env ti tmp src soff dst doff n
+  nCode <- cmpIntArg ctx env n
+  srcCode <- cmpRefArg ctx env byteRef src
+  soffCode <- cmpIntArg ctx env soff
+  dstCode <- cmpRefArg ctx env byteRef dst
+  doffCode <- cmpIntArg ctx env doff
+  let idx off = off ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+      back =
+        nCode ++ [I_LocalSet tmp]
+          ++ [ I_Block BT_Empty
+                 [ I_Loop BT_Empty
+                   ( [I_LocalGet tmp, I_I64Const 0, I_I64Eq, I_BrIf 1]
+                     ++ [I_LocalGet tmp, I_I64Const 1, I_I64Sub, I_LocalSet tmp]
+                     ++ dstCode ++ idx doffCode
+                     ++ srcCode ++ idx soffCode
+                     ++ [I_ArrayGetU ti, I_ArraySet ti, I_Br 0]
+                   )
+                 ]
+             , I_I64Const 0
+             ]
+  return
+    ( nCode ++ [I_I64Const 0, I_I64LtS, I_If BT_Empty [I_Unreachable] []]
+      ++ soffCode ++ doffCode ++ [I_I64LtS]
+      ++ [I_If (BT_Val VT_I64) back fwd]
+    )
+
+-- | See Note [Bulk byte-array operations in WasmGC]: counted fill
+-- yielding @i64@ 0; @array.set@ on the packed @i8@ array keeps the
+-- low byte of the fill value. A negative length traps up front.
+byteSetLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+byteSetLoop ctx env ti tmp arr off n val = do
+  let byteRef = VT_Ref (RefType True (HT_Var ti))
+  nCode <- cmpIntArg ctx env n
+  arrCode <- cmpRefArg ctx env byteRef arr
+  offCode <- cmpIntArg ctx env off
+  valCode <- cmpIntArg ctx env val
+  return
+    ( nCode ++ [I_I64Const 0, I_I64LtS, I_If BT_Empty [I_Unreachable] []]
+      ++ [I_I64Const 0, I_LocalSet tmp]
+      ++ [ I_Block BT_Empty
+             [ I_Loop BT_Empty
+               ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU, I_BrIf 1]
+                 ++ arrCode ++ offCode ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+                 ++ valCode ++ [I_I32WrapI64, I_ArraySet ti]
+                 ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+               )
+             ]
+         , I_I64Const 0
+         ]
+    )
+
 -- | See Note [Heap byte arrays in WasmGC]: first-difference compare
 -- loop exiting through the result-typed block with @0@ (equal) or the
 -- first differing @a - b@.
@@ -4379,6 +4459,19 @@ cmpIntrinsic ctx env name args tail = do
       [src, soff, dst, doff, n] -> do
         tmp <- loopTmpOf ctx env
         code <- byteCompareLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Bulk byte-array operations in WasmGC].
+    "copyMutableByteArray#" -> case args of
+      [src, soff, dst, doff, n] -> do
+        tmp <- loopTmpOf ctx env
+        code <- byteMoveLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "setByteArray#" -> case args of
+      [arr, off, n, val] -> do
+        tmp <- loopTmpOf ctx env
+        code <- byteSetLoop ctx env (teByteArrIdx te) tmp arr off n val
         return (code, [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "mutVarNew#" -> case args of
@@ -8325,6 +8418,9 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "indexWord8Array#" -> Right [VT_I64]
         | name == "copyByteArray#" -> Right [VT_I64]
         | name == "compareByteArrays#" -> Right [VT_I64]
+        -- See Note [Bulk byte-array operations in WasmGC].
+        | name == "copyMutableByteArray#" -> Right [VT_I64]
+        | name == "setByteArray#" -> Right [VT_I64]
         | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
         -- See Note [Mutable byte reads and sizes in WasmGC].
         | name == "readWord8Array#" -> Right [VT_I64]
