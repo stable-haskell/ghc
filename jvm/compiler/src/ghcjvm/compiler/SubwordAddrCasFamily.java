@@ -30,11 +30,19 @@ public final class SubwordAddrCasFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_CAS =
       MethodTypeDesc.of(CD_long, CD_ADDR, CD_long, CD_long);
 
-  private record CasRow(String primop, String method) {}
+  /**
+   * One row per width: the logical WORD8/WORD16 lanes ride 64-bit long
+   * slots, so the mask is the width contract (low 8/16 bits). The
+   * emitter truncates both CAS inputs to the mask before the call and
+   * zero-extends the returned prior word with the same mask, so the
+   * witness is the WORD8/WORD16-canonical old value however the RTS
+   * entry widens its lane (return-old, never sign-extended).
+   */
+  private record CasRow(String primop, String method, long mask) {}
 
   private static final List<CasRow> CAS_ROWS = List.of(
-      new CasRow("atomicCasWord8Addr#", "casWord8"),
-      new CasRow("atomicCasWord16Addr#", "casWord16"));
+      new CasRow("atomicCasWord8Addr#", "casWord8", 0xFFL),
+      new CasRow("atomicCasWord16Addr#", "casWord16", 0xFFFFL));
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -57,8 +65,11 @@ public final class SubwordAddrCasFamily implements PrimopFamilySpi {
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
     return new IllegalArgumentException(
-        "subwordaddrcas " + op + " emitter physical slot arity: saw ("
-            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+        "subwordaddrcas ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
   }
 
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
@@ -75,18 +86,33 @@ public final class SubwordAddrCasFamily implements PrimopFamilySpi {
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (CasRow row : CAS_ROWS) {
-      out.put(row.primop(), checked(row.primop(), 3, 1, emitter(row.method())));
+      out.put(row.primop(), checked(row.primop(), 3, 1, emitter(row.method(), row.mask())));
     }
     return Map.copyOf(out);
   }
 
-  private static Primops.Emitter emitter(String method) {
+  /**
+   * Width-guarded CAS lowering: both long-lane inputs are truncated to
+   * the row mask before the call (low 8/16 bits, the WORD8/WORD16
+   * contract), and the returned prior word is masked again so the
+   * witness slot carries the zero-extended old value (return-old,
+   * never sign-extended). Well-formed lanes (already in range) emit
+   * identical behavior; stray high bits can no longer leak into the
+   * comparison, the store, or the witness.
+   */
+  private static Primops.Emitter emitter(String method, long mask) {
     return (cb, args, results) -> {
       cb.aload(args[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(args[1]);
+      cb.ldc(mask);
+      cb.land();
       cb.lload(args[2]);
+      cb.ldc(mask);
+      cb.land();
       cb.invokestatic(CD_OPS, method, MT_CAS);
+      cb.ldc(mask);
+      cb.land();
       cb.lstore(results[0]);
     };
   }

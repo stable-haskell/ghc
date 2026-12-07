@@ -44,6 +44,35 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
   private static final Map<String, Handler> NO_HANDLERS = Map.of();
   private static final Set<String> NO_NAMES = Set.of();
 
+  /**
+   * B3 cold arity-refusal builder: the {@code checked} guard keeps only
+   * the length tests plus the throw on the hot path; the message concat
+   * and the {@code IllegalArgumentException} construction live here so
+   * every hot entry stays well under the C2 {@code FreqInlineSize}
+   * (325 B) budget. Previously a short slot array surfaced as the JVM's
+   * own bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "addrpointeratomic ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   @Override
   public Map<String, Handler> handlers() {
     return NO_HANDLERS;
@@ -66,13 +95,15 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
   private static final String[] METHODS = {"exchangeAddr", "casAddr"};
   private static final MethodTypeDesc[] TYPES = {MT_XCHG, MT_CAS};
   private static final int[] OPERANDS = {2, 3};
+  private static final int[] RESULTS = {1, 1};
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (int i = 0; i < PRIMOPS.length; i++) {
-      out.put(PRIMOPS[i], atomicEmitter(METHODS[i], TYPES[i], OPERANDS[i]));
+      out.put(PRIMOPS[i], checked(PRIMOPS[i], OPERANDS[i], RESULTS[i],
+          atomicEmitter(METHODS[i], TYPES[i], OPERANDS[i])));
     }
     return Map.copyOf(out);
   }
