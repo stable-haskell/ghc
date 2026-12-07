@@ -2409,7 +2409,7 @@ final class Codegen {
    * plus-bound local (the walk refuses wider shapes, so emission never
    * bails back to the transient).
    */
-  private static final Map<String, int[]> SCALAR_PLUS_ADDR = Map.ofEntries(
+  static final Map<String, int[]> SCALAR_PLUS_ADDR = Map.ofEntries(
       Map.entry("readInt8OffAddr#", new int[] {0}),
       Map.entry("readWord8OffAddr#", new int[] {0}),
       Map.entry("readCharOffAddr#", new int[] {0}),

@@ -373,6 +373,7 @@ stage_receipt() {
   run_stage_make install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
   run_stage_make install-native-envelope "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
   run_stage_make native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"
+  run_stage_make install-native-command-mint-receipt "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
 }
 
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----

@@ -1208,10 +1208,12 @@ class BootstrapRegressionTest(BootstrapBase):
         idx_demo = next(i for i, l in enumerate(lines) if "install-demo " in l)
         idx_env = next(i for i, l in enumerate(lines) if "install-native-envelope " in l)
         idx_cli = next(i for i, l in enumerate(lines) if "install-native-cli " in l)
+        idx_mint = next(i for i, l in enumerate(lines) if "install-native-command-mint-receipt " in l)
         self.assertLess(idx_demo, idx_env)
         self.assertLess(idx_env, idx_cli)
+        self.assertLess(idx_cli, idx_mint)
 
-        # Negative (-): install-native-envelope failure aborts before install-native-cli.
+        # Negative (-): install-native-envelope failure aborts before install-native-cli and mint-receipt.
         make_log.write_text("", encoding="utf-8")
         bad_env = dict(env, FAIL_ENVELOPE="1")
         bad_proc = self.run_bootstrap("--variant", "temurin-jar",
@@ -1220,7 +1222,24 @@ class BootstrapRegressionTest(BootstrapBase):
                                       "--install-prefix", str(install_prefix),
                                       "--out-dir", "pixel-out/env-bad", env=bad_env)
         self.assertNotEqual(bad_proc.returncode, 0)
-        self.assertNotIn("install-native-cli", make_log.read_text(encoding="utf-8"))
+        bad_log = make_log.read_text(encoding="utf-8")
+        self.assertNotIn("install-native-cli", bad_log)
+        self.assertNotIn("install-native-command-mint-receipt", bad_log)
+
+        # Negative (-): install-native-command-mint-receipt failure fails closed before pixel.sh.
+        make_log.write_text("", encoding="utf-8")
+        write_exe(stubbin / "make",
+                  f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
+                  "if [ \"$1\" = \"install-native-command-mint-receipt\" ]; then exit 3; fi\n"
+                  "exit 0\n")
+        bad_mint = self.run_bootstrap("--variant", "temurin-jar",
+                                      "--way", "opt",
+                                      "--prefix", str(prefix),
+                                      "--install-prefix", str(install_prefix),
+                                      "--out-dir", "pixel-out/mint-bad", env=env)
+        self.assertNotEqual(bad_mint.returncode, 0)
+        self.assertIn("install-native-command-mint-receipt",
+                      make_log.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

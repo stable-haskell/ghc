@@ -6006,6 +6006,12 @@ final class JvmDirectWorkerLowering {
         }
         return true;
       }
+      if (isFusibleScalarPlusCase(c, scope)) {
+        // Codegen's scalar/lane plusAddr# fusion eliminates the boxed Addr
+        // transient on this shape; $jvmDirect emits unfused Addr.plus, so
+        // decline here and let Codegen keep the loop allocation-free.
+        return deny("CASE_FUSIBLE_PLUS_ADDR");
+      }
       Rep scrutRep = altRep(c);
       if (scrutRep == null || scrutRep.isVoid()) {
         return deny("CASE_SCRUT_REP");
@@ -6140,6 +6146,200 @@ final class JvmDirectWorkerLowering {
         }
       }
       return true;
+    }
+
+    private boolean isFusibleScalarPlusCase(CaseE c, Map<String, Rep> scope) {
+      if (!(c.scrut() instanceof OpE sop)
+          || !"primop".equals(sop.op().k())
+          || !"plusAddr#".equals(sop.op().name())
+          || sop.args().size() != 2
+          || c.alts().size() != 1) {
+        return false;
+      }
+      Alt alt = c.alts().get(0);
+      if (!"default".equals(alt.c()) || (alt.binders() != null && !alt.binders().isEmpty())) {
+        return false;
+      }
+      if (c.binder() == null || c.binder().reps() == null
+          || c.binder().reps().size() != 1 || c.binder().reps().get(0) != Rep.ADDR) {
+        return false;
+      }
+      if (!(sop.args().get(0) instanceof VarArg base)) {
+        return false;
+      }
+      Rep baseRep = scope.get(base.id().key());
+      if (baseRep != Rep.ADDR) {
+        return false;
+      }
+      Arg delta = sop.args().get(1);
+      if (delta instanceof VarArg dv) {
+        Rep dRep = scope.get(dv.id().key());
+        if (dRep == null || dRep.isRef() || dRep.isVoid()) {
+          return false;
+        }
+      } else if (!(delta instanceof LitArg)) {
+        return false;
+      }
+      String rKey = c.binder().id().key();
+      if (scope.containsKey(rKey)) {
+        return false;
+      }
+      Set<String> fused = new HashSet<>();
+      fused.add(rKey);
+      boolean[] sawUse = {false};
+      return plusScalarUsesOnly(alt.rhs(), fused, sawUse) && sawUse[0];
+    }
+
+    private static boolean argsMentionAny(List<Arg> args, Set<String> keys) {
+      if (args == null) {
+        return false;
+      }
+      for (Arg a : args) {
+        if (a instanceof VarArg va && keys.contains(va.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean opArgsCleanScalarPlus(
+        OpE op, Set<String> fused, boolean[] sawUse) {
+      int[] positions = Codegen.SCALAR_PLUS_ADDR.get(op.op().name());
+      if (positions == null) {
+        return !argsMentionAny(op.args(), fused);
+      }
+      Set<Integer> allowed = new HashSet<>();
+      for (int p : positions) {
+        allowed.add(p);
+      }
+      int used = 0;
+      for (int i = 0; i < op.args().size(); i++) {
+        Arg a = op.args().get(i);
+        if (a instanceof VarArg va && fused.contains(va.id().key())) {
+          if (!allowed.contains(i)) {
+            return false;
+          }
+          used++;
+        }
+      }
+      if (used > 1) {
+        return false;
+      }
+      if (used == 1) {
+        sawUse[0] = true;
+      }
+      return true;
+    }
+
+    private static boolean plusScalarUsesOnly(
+        Expr e, Set<String> fused, boolean[] sawUse) {
+      return switch (e) {
+        case LitE ignored -> true;
+        case App a -> !fused.contains(a.fun().key()) && !argsMentionAny(a.args(), fused);
+        case ConE c -> !argsMentionAny(c.args(), fused);
+        case TickE t -> plusScalarUsesOnly(t.body(), fused, sawUse);
+        case OpE op -> "primop".equals(op.op().k())
+            && opArgsCleanScalarPlus(op, fused, sawUse);
+        case CaseE inner -> {
+          String bKey = inner.binder() != null ? inner.binder().id().key() : null;
+          if (bKey != null && fused.contains(bKey)) {
+            yield false;
+          }
+          if (inner.scrut() instanceof OpE sop
+              && "primop".equals(sop.op().k())
+              && "plusAddr#".equals(sop.op().name())
+              && sop.args().size() == 2
+              && sop.args().get(0) instanceof VarArg vb
+              && fused.contains(vb.id().key())) {
+            if (inner.alts().size() != 1
+                || !"default".equals(inner.alts().get(0).c())
+                || (inner.alts().get(0).binders() != null
+                    && !inner.alts().get(0).binders().isEmpty())
+                || bKey == null) {
+              yield false;
+            }
+            if (sop.args().get(1) instanceof VarArg dv && fused.contains(dv.id().key())) {
+              yield false;
+            }
+            Set<String> next = new HashSet<>(fused);
+            next.add(bKey);
+            yield plusScalarUsesOnly(inner.alts().get(0).rhs(), next, sawUse);
+          }
+          if (inner.scrut() instanceof OpE sop2) {
+            if (!"primop".equals(sop2.op().k())
+                || !opArgsCleanScalarPlus(sop2, fused, sawUse)) {
+              yield false;
+            }
+          } else if (!(inner.scrut() instanceof LitE) && !(inner.scrut() instanceof ConE)) {
+            yield false;
+          }
+          if (argsMentionAny(null, fused) || inner.alts().size() != 1
+              || !"default".equals(inner.alts().get(0).c())) {
+            // Multi-arm dispatch with fused locals inside arms stays safe if scrut doesn't outline,
+            // but restricting to single default mirrors Codegen.plusUsesFusible.
+            for (Alt a : inner.alts()) {
+              if (!plusScalarUsesOnly(a.rhs(), fused, sawUse)) {
+                yield false;
+              }
+            }
+            yield !fusedInExpr(inner.scrut(), fused);
+          }
+          yield plusScalarUsesOnly(inner.alts().get(0).rhs(), fused, sawUse);
+        }
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            if (fused.contains(b.binder().id().key())) {
+              yield false;
+            }
+            if (b.rhs() instanceof ConRhs con && argsMentionAny(con.args(), fused)) {
+              yield false;
+            }
+            if (b.rhs() instanceof Closure cl) {
+              for (Ident f : cl.free()) {
+                if (fused.contains(f.key())) {
+                  yield false;
+                }
+              }
+              if (fusedInExpr(cl.body(), fused)) {
+                yield false;
+              }
+            }
+          }
+          yield plusScalarUsesOnly(l.body(), fused, sawUse);
+        }
+      };
+    }
+
+    private static boolean fusedInExpr(Expr e, Set<String> fused) {
+      return switch (e) {
+        case LitE ignored -> false;
+        case TickE t -> fusedInExpr(t.body(), fused);
+        case App a -> fused.contains(a.fun().key()) || argsMentionAny(a.args(), fused);
+        case ConE c -> argsMentionAny(c.args(), fused);
+        case OpE op -> argsMentionAny(op.args(), fused);
+        case CaseE c -> {
+          if (fusedInExpr(c.scrut(), fused)) {
+            yield true;
+          }
+          for (Alt a : c.alts()) {
+            if (fusedInExpr(a.rhs(), fused)) {
+              yield true;
+            }
+          }
+          yield false;
+        }
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof ConRhs con && argsMentionAny(con.args(), fused)) {
+              yield true;
+            }
+            if (b.rhs() instanceof Closure cl && fusedInExpr(cl.body(), fused)) {
+              yield true;
+            }
+          }
+          yield fusedInExpr(l.body(), fused);
+        }
+      };
     }
   }
 

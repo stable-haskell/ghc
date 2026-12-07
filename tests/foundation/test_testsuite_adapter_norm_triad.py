@@ -307,6 +307,35 @@ class NormNegativeTest(unittest.TestCase):
                     runner.resolve_ghc_pkg(str(hc), bad, "temurin-jar", "")
                 self.assertIn(bad, str(ctx.exception))
 
+    def test_sigkill_returncode_forwards_without_einval(self):
+        # Regression: SIGKILL (-9) cannot be passed to signal.signal(SIG_DFL),
+        # which raised OSError(EINVAL) when runtests.py timed out a child.
+        fake_proc = mock.Mock(returncode=-9, stdout=b"ok", stderr=b"")
+        with mock.patch.object(adapter.subprocess, "run", return_value=fake_proc):
+            rc = adapter.run_compiler_and_forward(["fake-hc"], {})
+        self.assertEqual(rc, 137)
+
+        # Negative (-): SIGSTOP also avoids signal.signal(EINVAL) and returns 128 + sig.
+        stop_proc = mock.Mock(returncode=-int(adapter.signal.SIGSTOP),
+                              stdout=b"", stderr=b"")
+        with mock.patch.object(adapter.subprocess, "run", return_value=stop_proc):
+            rc_stop = adapter.run_compiler_and_forward(["fake-hc"], {})
+        self.assertEqual(rc_stop, 128 + int(adapter.signal.SIGSTOP))
+
+        # Positive (+): normal exit code passes through and catchable SIGTERM resets handler.
+        ok_proc = mock.Mock(returncode=7, stdout=b"", stderr=b"")
+        with mock.patch.object(adapter.subprocess, "run", return_value=ok_proc):
+            self.assertEqual(adapter.run_compiler_and_forward(["fake-hc"], {}), 7)
+        term_proc = mock.Mock(returncode=-int(adapter.signal.SIGTERM),
+                              stdout=b"", stderr=b"")
+        with mock.patch.object(adapter.subprocess, "run", return_value=term_proc), \
+             mock.patch.object(adapter.signal, "signal") as sig_mock, \
+             mock.patch.object(adapter.os, "kill") as kill_mock:
+            adapter.run_compiler_and_forward(["fake-hc"], {})
+            sig_mock.assert_called_once_with(
+                int(adapter.signal.SIGTERM), adapter.signal.SIG_DFL)
+            kill_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

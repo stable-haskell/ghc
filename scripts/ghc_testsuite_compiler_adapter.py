@@ -2587,9 +2587,12 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     sys.stderr.buffer.flush()
     if proc.returncode < 0:
         signum = -proc.returncode
-        signal.signal(signum, signal.SIG_DFL)
-        os.kill(os.getpid(), signum)
-        return 128 + signum  # unreachable; satisfies the return type
+        # SIGKILL/SIGSTOP cannot be caught or reset via signal.signal (EINVAL).
+        if signum not in (getattr(signal, "SIGKILL", -1),
+                          getattr(signal, "SIGSTOP", -1)):
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+        return 128 + signum
     return proc.returncode
 
 
