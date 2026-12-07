@@ -506,6 +506,13 @@ class TestCockpitWatchdogLivenessWiringTriad(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertIn("job-9901", st.watchdog_alerted)
 
+    def test_regression_default_remote_ps_probe_reads_cockpit_host_key(self) -> None:
+        fake_proc = mock.Mock(returncode=0, stdout="1234 10.0 01:10 python3 runtests.py\n")
+        with mock.patch.object(rq.subprocess, "run", return_value=fake_proc) as mrun:
+            out = rq._default_remote_ps_probe({"id": "job-9902", "host": POOL3})
+        self.assertIn("runtests.py", out or "")
+        self.assertEqual(mrun.call_args[0][0][3], POOL3)
+
 
 if __name__ == "__main__":
     unittest.main()

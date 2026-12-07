@@ -939,6 +939,7 @@ def _default_remote_ps_probe(job: dict, timeout_s: int = 10) -> str | None:
     """
     try:
         host = str((job or {}).get("assigned_host") or
+                   (job or {}).get("host") or
                    (job or {}).get("host_affinity") or "")
     except Exception:
         return None
@@ -952,7 +953,7 @@ def _default_remote_ps_probe(job: dict, timeout_s: int = 10) -> str | None:
     try:
         proc = subprocess.run(
             ["timeout", str(bound), str(script), host,
-             "ps aux 2>/dev/null | head -n 60"],
+             "ps -eo pid,pcpu,etime,command 2>/dev/null | grep -E 'runtests|jvm-unknown|ghc|java|make|nix' | grep -v grep | head -n 20"],
             cwd=str(REPO), capture_output=True, text=True,
             timeout=bound + 20)
     except (OSError, subprocess.SubprocessError, ValueError):
