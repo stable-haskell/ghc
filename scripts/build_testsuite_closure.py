@@ -183,6 +183,29 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     "containers-0.8": [
         ("containers-0.8_Data.IntMap.Strict.Internal.jstg.json", "fromList1"),
     ],
+    # Link-critical binding canaries (live `arr014` / `ado001` gaps): a
+    # stale-but-present document is invisible to the `missing` check, so
+    # without a content marker it lingers forever and the reachable Main
+    # binding keeps refusing as "not in the program". Each marker names
+    # the exact refused binding, so any document predating the current
+    # full-batch recipe (older batch composition, older flags, or a
+    # truncated emission) trips a whole-unit rebuild that re-emits it.
+    # `array-0.5.8.0`: `arr014` needs the `MArray (STArray s) e (ST s)`
+    # instance DFun `Data.Array.Base.$fMArraySTArrayeST0`; a stale
+    # `Data.Array.Base` document without it refuses `Main.main_sat#1`.
+    "array-0.5.8.0": [
+        ("Data.Array.Base.jstg.json", "$fMArraySTArrayeST0"),
+    ],
+    # `pretty-1.1.3.6`: `ado001`/`ado-optimal` need the `Eq Doc`
+    # instance DFun `Text.PrettyPrint.HughesPJ.$fEqDoc1` (suffixed: the
+    # sibling `Annotated.HughesPJ` `Eq` DFun already claims `$fEqDoc`);
+    # a stale HughesPJ document without it refuses `Main.main96`.
+    "pretty-1.1.3.6": [
+        (
+            "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json",
+            "$fEqDoc1",
+        ),
+    ],
 }
 
 # Extra frontend flags per out-of-tree unit, mirroring the package's own
@@ -224,8 +247,33 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
 
 
 def _is_batch_unit(unit_id: str) -> bool:
-    """Units compiled as one frontend batch (out-of-tree or in-tree batch)."""
-    return unit_id in OOT_SOURCES or unit_id in IN_TREE_BATCH_UNITS
+    """Units compiled as one frontend batch (out-of-tree or in-tree batch).
+
+    Every out-of-tree unit rides the tarball-backed batch recipe, whether
+    or not the ambient nix closure also provisions its fixed-output
+    `*-src` store path: `pretty-1.1.3.6` has no `OOT_SOURCES` entry (no
+    nix `*-src` output exists for it) and used to fall through here, so a
+    partially-missing pretty unit rebuilt one module at a time instead of
+    as the single self-consistent batch its comment in `CLOSURE_SPECS`
+    promises (live `ado001` gap: `HughesPJ.$fEqDoc1 not in the program`).
+    """
+    return unit_id in OOT_TARBALLS or unit_id in IN_TREE_BATCH_UNITS
+
+
+def _batch_rebuild_units(
+    missing: list[tuple[str, str, str, str]], stale: set[str]
+) -> set[str]:
+    """Batch units needing a whole-unit rebuild.
+
+    A stale unit rebuilds whole (its documents are only self-consistent
+    as one batch), and so does any batch unit with a missing document: a
+    partial batch would record same-unit interface hashes against the
+    installed `.hi` files, disagreeing with the sibling documents already
+    on disk (refused by `Main.agree` at driver startup).
+    """
+    return set(stale) | {
+        spec[1] for spec in missing if _is_batch_unit(spec[1])
+    }
 
 
 def _stale_batch_units(closure_dir: Path) -> set[str]:
@@ -830,9 +878,9 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     # disagreeing with the sibling documents already on disk (refused by
     # Main.agree at driver startup). Non-batch units still build per
     # module, exactly as before.
-    rebuild_units = _stale_batch_units(closure_dir) | {
-        spec[1] for spec in missing if _is_batch_unit(spec[1])
-    }
+    rebuild_units = _batch_rebuild_units(
+        missing, _stale_batch_units(closure_dir)
+    )
     rebuild_specs = [
         spec for spec in CLOSURE_SPECS
         if spec[1] in rebuild_units and spec[0] not in boot_doc_names
