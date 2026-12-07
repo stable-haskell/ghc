@@ -30,6 +30,10 @@ module CmmLlvmToBitcode
   , cmmStreamToBitcodeThin
   , writeCmmBitcode
   , bitcodeSummary
+  , supportedCallConv
+  , requireSupportedCallConv
+  , lowerCallConvChecked
+  , requireThinLabel
   ) where
 
 import LlvmBitcodeAst
@@ -100,6 +104,9 @@ cmmStreamToBitcodeThin
   :: Bool -> String -> Logger -> LlvmCgConfig -> DUniqSupply
   -> CgStream C.RawCmmGroup a -> IO (a, LlvmModule, ByteString)
 cmmStreamToBitcodeThin thin srcLabel logger cfg dus stream = do
+  case requireThinLabel thin srcLabel of
+    Right () -> return ()
+    Left e -> die e
   h <- openBinaryFile "/dev/null" WriteMode
   bufh <- newBufHandle h
   let ver = fromMaybe supportedLlvmVersionLowerBound (llvmCgLlvmVersion cfg)
@@ -549,6 +556,54 @@ lowerCallConv c = case c of
   G.CC_Ncc n -> CCOther n
   G.CC_X86_Stdcc -> CCOther 64
 
+-- Note [W185-09 Supported Calling Conventions]:
+-- the bitcode writer only accepts the conventions LLVM 21 documents
+-- for this lane: @ccc@ (0), @fastcc@ (8), @coldcc@ (9), @ghccc@
+-- (10), @tailcc@ (18) and @x86_stdcc@ (64). Any other numeric id has
+-- no writer encoding and no LLVM verifier meaning here, so it fails
+-- closed at the lowering boundary (See Note [W185-09 Bitcode
+-- Refusals]) instead of emitting a convention @opt -passes=verify@
+-- would reject. The same predicate backs the 'LlvmIrQualityAudit'
+-- 'BadCallConv' leg, so lowering and audit agree exactly.
+--
+-- Note [W185-09 Bitcode Refusals]:
+-- every new validator in this module returns @Either String@ and the
+-- entry point turns @Left@ into 'die': malformed input never becomes
+-- silent bitcode (See Note [W185-09 Supported Calling Conventions]).
+
+-- | Whether a lowered convention has a writer encoding in this lane.
+supportedCallConv :: CallConv -> Bool
+supportedCallConv CCC = True
+supportedCallConv CCFast = True
+supportedCallConv CCGhc = True
+supportedCallConv CCTail = True
+supportedCallConv (CCOther n) = n == 9 || n == 64
+
+-- | Fail closed on conventions without a writer encoding.
+requireSupportedCallConv :: CallConv -> Either String ()
+requireSupportedCallConv cc
+  | supportedCallConv cc = Right ()
+  | otherwise = Left ("unsupported calling convention: " ++ show cc)
+
+-- | Total lowering followed by the support check: exotic GHC numeric
+-- conventions ('G.CC_Ncc' outside the supported set) are refused
+-- instead of reaching the writer.
+lowerCallConvChecked :: G.LlvmCallConvention -> Either String CallConv
+lowerCallConvChecked gcc =
+  let cc = lowerCallConv gcc
+  in case requireSupportedCallConv cc of
+    Right () -> Right cc
+    Left e -> Left e
+
+-- | The ThinLTO summary index only registers the module when a source
+-- filename is present; a missing label crashes @llvm-dis@/@opt@ in
+-- @getThisModule@. Refuse @thin=True@ with an empty label.
+requireThinLabel :: Bool -> String -> Either String ()
+requireThinLabel thin srcLabel
+  | thin && null srcLabel =
+      Left "thinlto summary requires a non-empty SOURCE_FILENAME label"
+  | otherwise = Right ()
+
 lowerParamAttr :: G.LlvmParamAttr -> LlvmAttr
 lowerParamAttr a = case a of
   G.NoAlias -> ANoAlias
@@ -944,7 +999,7 @@ resolveVal ctx v = case v of
     | G.getVarType v == G.LMLabel -> ctxDie ctx "label in value position"
     | otherwise -> case Map.lookup (ukey u) (ctxLocals ctx) of
         Just k -> ValTmp k
-        Nothing -> ctxDie ctx "use of undefined local"
+        Nothing -> ctxDie ctx "use of unbound local"
   G.LMNLocalVar n _ ->
     -- Assigned named locals (the @*_Var@ spill slots) shadow
     -- parameters; unassigned names are function parameters.

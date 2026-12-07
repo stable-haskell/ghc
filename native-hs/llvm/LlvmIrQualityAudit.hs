@@ -18,6 +18,19 @@
 -- 3. __Pointer-arithmetic provenance__: @inttoptr (add (...))@
 --    patterns that must be @getelementptr@ are refused.
 --
+-- 4. __Calling-convention support__: every function convention must
+--    have a writer encoding (See Note [W185-09 Audit Refusals]).
+-- 5. __Alignment validity__: every global\/function alignment must
+--    be a power of two in the writer's range.
+-- 6. __Field-offset validity__: every @getelementptr@ struct step
+--    must address a field of its element type.
+-- 7. __Tag\/payload validity__: every constructor-shaped global must
+--    carry an unsigned 64-bit tag and a matching payload arity.
+--
+-- Legs 4-7 fail closed on malformed shapes the old gate passed
+-- through silently; the external proof stays in 'LlvmProtoCheck'
+-- plus @llvm-bcanalyzer@ \/ @opt -passes=verify@ over emitted @.bc@.
+--
 -- 'auditModuleQuality' is the no-exemptions gate used by
 -- 'canonicalizeModule'\/'eliminateCastSoup' output.
 module LlvmIrQualityAudit
@@ -31,11 +44,16 @@ module LlvmIrQualityAudit
   , spuriousCastCount
   , ModuleQualityMetrics (..)
   , moduleQualityMetrics
+  , auditSupportedCallConv
+  , validAlignBytes
+  , gepStepsOk
+  , conTagPayloadOk
   ) where
 
 import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
+import Data.Bits ((.&.))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -55,13 +73,26 @@ data QualityIssue
     -- ^ function (or "@global:name") holding it, detail
   | PtrProvenanceBreak !String !String
     -- ^ function holding it, detail (@inttoptr (add ...)@)
+  | BadCallConv !String !String
+    -- ^ function, detail: convention without a writer encoding
+    -- (See Note [W185-09 Audit Refusals])
+  | BadAlign !String !String
+    -- ^ holder (function or "@global:name"), detail: alignment that
+    -- is not a power of two in the writer's range
+  | BadFieldOffset !String !String
+    -- ^ function holding it, detail: @getelementptr@ struct step
+    -- outside the element type
+  | BadTagPayload !String !String
+    -- ^ "@global:name", detail: constructor tag outside the
+    -- unsigned 64-bit range or payload arity mismatch
   deriving (Eq, Show)
 
 -- | Exemption set: function names whose bodies may legitimately
 -- launder pointers (named user FFI\/raw-address primops such as
 -- @addr2Int#@\/@int2Addr#@ lowering helpers). Nothing else is
--- exempt: duplicate symbols, prototype mismatches and provenance
--- breaks are always reported.
+-- exempt: duplicate symbols, prototype mismatches, provenance
+-- breaks, bad calling conventions, bad alignments, bad field
+-- offsets and bad tag payloads are always reported.
 newtype AuditExemptions = AuditExemptions { exemptSet :: Set String }
   deriving (Eq, Show)
 
@@ -72,6 +103,92 @@ noExemptions = AuditExemptions Set.empty
 -- | Exempt exactly the named functions.
 exemptNames :: [String] -> AuditExemptions
 exemptNames = AuditExemptions . Set.fromList
+
+-- ---------------------------------------------------------------------------
+-- * Layout predicates (legs 4-7)
+-- ---------------------------------------------------------------------------
+
+-- Note [W185-09 Audit Refusals]:
+-- legs 4-7 refuse malformed shapes the old gate passed through
+-- silently. The calling-convention allowlist mirrors
+-- 'CmmLlvmToBitcode.supportedCallConv' clause for clause so
+-- lowering and audit agree exactly; the alignment bound mirrors
+-- 'LlvmTypedClosureBuilder.checkAlignBytes'; the field-offset walk
+-- mirrors 'LlvmTypedClosureBuilder.checkFieldIndex' lifted to whole
+-- @getelementptr@ index lists (struct steps must be constant and in
+-- range; array steps stay unrestricted, as in the builder). The
+-- tag\/payload check recognizes constructor-shaped globals (a
+-- @TyStruct@ headed by @TyInt 64@ with a @ConstStruct@ initializer)
+-- and refuses out-of-range tags and arity mismatches; every other
+-- global shape is out of scope and passes.
+--
+-- All four legs are unconditionally reported: like duplicate
+-- symbols, prototype mismatches and provenance breaks, they never
+-- consult the exemption set (See Note [W185-09 Refusal Wiring]).
+
+-- | Whether a convention has a writer encoding in this lane: @ccc@,
+-- @fastcc@, @ghccc@, @tailcc@, @coldcc@ (9) and @x86_stdcc@ (64).
+-- Mirrors 'CmmLlvmToBitcode.supportedCallConv'.
+auditSupportedCallConv :: CallConv -> Bool
+auditSupportedCallConv CCC = True
+auditSupportedCallConv CCFast = True
+auditSupportedCallConv CCGhc = True
+auditSupportedCallConv CCTail = True
+auditSupportedCallConv (CCOther n) = n == 9 || n == 64
+
+-- | Whether an alignment is admissible: unspecified is fine,
+-- otherwise a power of two within the writer's range.
+validAlignBytes :: Maybe Int -> Bool
+validAlignBytes Nothing = True
+validAlignBytes (Just a) = a >= 1 && a <= 4096 && (a .&. (a - 1)) == 0
+
+-- | Whether @getelementptr@ index steps stay inside their element
+-- type. The pointer step must be an integer value; each subsequent
+-- step walks one level: a struct step must be a constant integer
+-- addressing a field (any width; the value selects the field), an
+-- array\/vector step must be an integer value (any index is
+-- addressible), and stepping past a scalar is refused. An empty
+-- index list is the identity and passes.
+gepStepsOk :: LlvmType -> [LlvmValue] -> Bool
+gepStepsOk _ [] = True
+gepStepsOk sty (ptrStep : steps)
+  | isIntValue ptrStep = walk sty steps
+  | otherwise = False
+  where
+    walk _ [] = True
+    walk (TyStruct _ fields) (s : rest) = case structStep s of
+      Just k -> case indexList fields k of
+        Just field -> walk field rest
+        Nothing -> False
+      Nothing -> False
+    walk (TyArray _ elTy) (s : rest)
+      | isIntValue s = walk elTy rest
+      | otherwise = False
+    walk (TyVector _ elTy) (s : rest)
+      | isIntValue s = walk elTy rest
+      | otherwise = False
+    walk _ (_ : _) = False
+    structStep (ValConst (ConstInt (TyInt _) k)) = Just (fromIntegral k)
+    structStep _ = Nothing
+    isIntValue (ValConst (ConstInt (TyInt _) _)) = True
+    isIntValue (ValConstTy (TyInt _) _) = True
+    isIntValue (ValArg _) = True
+    isIntValue (ValTmp _) = True
+    isIntValue _ = False
+
+-- | Whether a global passes the constructor tag\/payload check:
+-- 'True' for every non-constructor-shaped global, and for
+-- constructor-shaped ones exactly when the tag is an unsigned
+-- 64-bit value and the payload arity matches the struct.
+conTagPayloadOk :: LlvmGlobal -> Bool
+conTagPayloadOk g = case (globType g, globInit g) of
+  (TyStruct _ (TyInt 64 : fields), Just (ConstStruct (tagC : payload)))
+    | ConstInt (TyInt 64) tag <- tagC ->
+        tag >= 0 && tag < 2 ^ (64 :: Int)
+          && length payload == length fields
+  (TyStruct _ (TyInt 64 : _), Nothing) -> True
+  (TyStruct _ (TyInt 64 : _), _) -> False
+  _ -> True
 
 -- ---------------------------------------------------------------------------
 -- * Queries
@@ -315,6 +432,13 @@ countConst c = case c of
 -- * The gate
 -- ---------------------------------------------------------------------------
 
+-- Note [W185-09 Refusal Wiring]:
+-- legs 4-7 below report unconditionally (never consulting @ex@),
+-- exactly like duplicate symbols, prototype mismatches and
+-- provenance breaks (See Note [W185-09 Audit Refusals]): a malformed
+-- convention, alignment, field step or tag payload is never a
+-- legitimate FFI shape.
+
 -- | Run the hard gate with explicit exemptions.
 auditModuleQualityWith :: AuditExemptions -> LlvmModule
                        -> Either [QualityIssue] ()
@@ -323,6 +447,7 @@ auditModuleQualityWith ex m
   | otherwise = Left issues
   where
     issues = dupIssues ++ protoIssues ++ castIssues ++ provIssues
+      ++ ccIssues ++ alignIssues ++ gepIssues ++ tagIssues
     fns = modFuncs m
     fnMap = Map.fromList [(funName f, f) | f <- fns]
     names = map funName fns
@@ -373,6 +498,40 @@ auditModuleQualityWith ex m
       , Just c <- [globInit g]
       , countConst c > 0
       ]
+    ccIssues =
+      [ BadCallConv (funName f)
+          ("unsupported convention: " ++ show (funCallConv f))
+      | f <- fns, not (auditSupportedCallConv (funCallConv f)) ]
+    alignIssues =
+      [ BadAlign (funName f)
+          ("bad function alignment: " ++ show (funAlign f))
+      | f <- fns, not (validAlignBytes (funAlign f)) ]
+      ++ [ BadAlign ("@global:" ++ globName g)
+               ("bad global alignment: " ++ show (globAlign g))
+           | g <- modGlobals m, not (validAlignBytes (globAlign g)) ]
+      ++ concatMap checkAccessAlign fns
+    checkAccessAlign f = case funBody f of
+      Just blocks ->
+        [ BadAlign (funName f) ("bad access alignment in: " ++ show i)
+        | blk <- blocks, i <- blockInsts blk
+        , not (accessAlignOk i) ]
+      Nothing -> []
+    accessAlignOk (ILoad _ _ al _) = validAlignBytes al
+    accessAlignOk (IStore _ _ al _) = validAlignBytes al
+    accessAlignOk (ILoadAtomic _ _ al _ _) = validAlignBytes (Just al)
+    accessAlignOk (IStoreAtomic _ _ al _ _) = validAlignBytes (Just al)
+    accessAlignOk _ = True
+    gepIssues = concatMap checkGep fns
+    checkGep f = case funBody f of
+      Just blocks ->
+        [ BadFieldOffset (funName f) ("bad getelementptr in: " ++ show i)
+        | blk <- blocks, i@(IGetElementPtr _ sty _ idxs) <- blockInsts blk
+        , not (gepStepsOk sty idxs) ]
+      Nothing -> []
+    tagIssues =
+      [ BadTagPayload ("@global:" ++ globName g)
+          "bad constructor tag or payload arity"
+      | g <- modGlobals m, not (conTagPayloadOk g) ]
     provIssues = concatMap checkProv fns
     checkProv f
       | Set.member (funName f) (exemptSet ex) = []

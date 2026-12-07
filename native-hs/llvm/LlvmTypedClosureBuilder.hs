@@ -28,9 +28,22 @@ module LlvmTypedClosureBuilder
   , gepField
   , loadField
   , storeField
+  , maxClosurePayloadWords
+  , checkConPayload
+  , checkThunkPayload
+  , checkPapArity
+  , checkFieldIndex
+  , checkAlignBytes
+  , mkConGlobalChecked
+  , mkThunkGlobalChecked
+  , gepFieldChecked
+  , loadFieldChecked
+  , storeFieldChecked
   ) where
 
 import LlvmBitcodeAst
+
+import Data.Bits ((.&.))
 
 -- ---------------------------------------------------------------------------
 -- * Indexing monad
@@ -218,3 +231,129 @@ storeField :: LlvmValue -> LlvmType -> Int -> LlvmValue -> Cb ()
 storeField base sty k val = do
   addr <- gepField base sty k
   emit_ (IStore val addr (Just 8) False)
+
+-- ---------------------------------------------------------------------------
+-- * Layout validation (fail-closed boundary)
+-- ---------------------------------------------------------------------------
+
+-- Note [W185-09 Closure Layout Checks]:
+-- constructor tags, payload counts, field indices and alignments
+-- are untrusted at this boundary: a negative tag, an out-of-range
+-- field step or a non-power-of-two alignment would lower to IR that
+-- @opt -passes=verify@ rejects (or, worse, miscompiles). The
+-- validators below refuse such shapes as @Left@ and the checked
+-- smart constructors thread them instead of the raw builders
+-- (See Note [W185-09 Checked Constructors]).
+--
+-- Note [W185-09 Checked Constructors]:
+-- 'mkConGlobalChecked', 'mkThunkGlobalChecked', 'gepFieldChecked',
+-- 'loadFieldChecked' and 'storeFieldChecked' run the
+-- (See Note [W185-09 Closure Layout Checks]) validators before
+-- building anything, so callers that need refusal use them; the raw
+-- builders stay total for existing callers with already-validated
+-- inputs.
+
+-- | Maximum closure payload words accepted in one static closure.
+-- Bounds one static initializer, keeping global emission linear.
+maxClosurePayloadWords :: Int
+maxClosurePayloadWords = 1024
+
+-- | Refuse tags outside the unsigned 64-bit info-table tag range and
+-- payload counts that are negative or unbounded.
+checkConPayload :: Integer -> Int -> Int -> Either String ()
+checkConPayload tag nPtr nInt
+  | tag < 0 =
+      Left ("constructor tag out of range: " ++ show tag)
+  | tag >= 2 ^ (64 :: Int) =
+      Left ("constructor tag out of range: " ++ show tag)
+  | nPtr < 0 || nInt < 0 =
+      Left ("negative closure payload count: "
+        ++ show nPtr ++ " ptr, " ++ show nInt ++ " int")
+  | nPtr + nInt > maxClosurePayloadWords =
+      Left ("closure payload too large: "
+        ++ show (nPtr + nInt) ++ " words")
+  | otherwise = Right ()
+
+-- | Refuse negative or unbounded thunk payload counts.
+checkThunkPayload :: Int -> Either String ()
+checkThunkPayload n
+  | n < 0 =
+      Left ("negative thunk payload count: " ++ show n)
+  | n > maxClosurePayloadWords =
+      Left ("thunk payload too large: " ++ show n ++ " words")
+  | otherwise = Right ()
+
+-- | Refuse negative or unbounded PAP arities.
+checkPapArity :: Int -> Either String ()
+checkPapArity n
+  | n < 0 =
+      Left ("negative PAP arity: " ++ show n)
+  | n > maxClosurePayloadWords =
+      Left ("PAP arity too large: " ++ show n)
+  | otherwise = Right ()
+
+-- | Refuse field steps that address no struct field: negative steps,
+-- steps past the last field, and steps on non-struct element types.
+-- Only struct element types have numbered fields here; array steps
+-- stay with the untyped lowering path.
+checkFieldIndex :: LlvmType -> Int -> Either String ()
+checkFieldIndex (TyStruct _ fields) k
+  | k < 0 =
+      Left ("field index out of range: " ++ show k)
+  | k < length fields = Right ()
+  | otherwise =
+      Left ("field index out of range: " ++ show k
+        ++ " of " ++ show (length fields))
+checkFieldIndex sty _ =
+  Left ("field access on non-struct type: " ++ show sty)
+
+-- | Refuse alignments LLVM rejects: @Nothing@ (unspecified) is fine,
+-- otherwise the byte count must be a power of two within the
+-- writer's range.
+checkAlignBytes :: Maybe Int -> Either String ()
+checkAlignBytes Nothing = Right ()
+checkAlignBytes (Just a)
+  | a >= 1 && a <= 4096 && (a .&. (a - 1)) == 0 = Right ()
+  | otherwise = Left ("alignment out of range: " ++ show a)
+
+-- | 'mkConGlobal' guarded by the layout checks.
+mkConGlobalChecked :: String -> Integer -> [String] -> [Integer]
+                   -> Either String LlvmGlobal
+mkConGlobalChecked name tag ptrs ints
+  | null name = Left "constructor global with empty name"
+  | otherwise =
+      case checkConPayload tag (length ptrs) (length ints) of
+        Left e -> Left e
+        Right () -> Right (mkConGlobal name tag ptrs ints)
+
+-- | 'mkThunkGlobal' guarded by the layout checks.
+mkThunkGlobalChecked :: String -> String -> [String]
+                     -> Either String LlvmGlobal
+mkThunkGlobalChecked name code payload
+  | null name = Left "thunk global with empty name"
+  | null code = Left "thunk code symbol with empty name"
+  | otherwise =
+      case checkThunkPayload (length payload) of
+        Left e -> Left e
+        Right () -> Right (mkThunkGlobal name code payload)
+
+-- | 'gepField' guarded by the field-index check.
+gepFieldChecked :: LlvmValue -> LlvmType -> Int
+                -> Either String (Cb LlvmValue)
+gepFieldChecked base sty k = case checkFieldIndex sty k of
+  Left e -> Left e
+  Right () -> Right (gepField base sty k)
+
+-- | 'loadField' guarded by the field-index check.
+loadFieldChecked :: LlvmValue -> LlvmType -> Int -> LlvmType
+                 -> Either String (Cb LlvmValue)
+loadFieldChecked base sty k ft = case checkFieldIndex sty k of
+  Left e -> Left e
+  Right () -> Right (loadField base sty k ft)
+
+-- | 'storeField' guarded by the field-index check.
+storeFieldChecked :: LlvmValue -> LlvmType -> Int -> LlvmValue
+                  -> Either String (Cb ())
+storeFieldChecked base sty k val = case checkFieldIndex sty k of
+  Left e -> Left e
+  Right () -> Right (storeField base sty k val)
