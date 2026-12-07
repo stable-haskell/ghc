@@ -203,6 +203,46 @@ def _empty_state() -> dict:
             "jobs": []}
 
 
+# Note [Instant cockpit wake push]: ``enqueue``/``complete`` POST a wake
+# reason to the cockpit (``POST /api/wake``) so ``remote_daemon``
+# dispatches in <2s instead of waiting out its 45s poll fallback. This
+# is strictly best-effort: any failure (cockpit down, bad URL, unknown
+# scheme) returns ``False`` and never raises, so queue commands never
+# slow down or fail because the cockpit is unreachable. Disabled with
+# ``GHC_JVM_NO_COCKPIT_WAKE=1``; the target URL override is
+# ``GHC_JVM_COCKPIT_WAKE_URL`` (default ``http://127.0.0.1:8787/api/wake``).
+def _notify_cockpit_wake(reason: str, url: str | None = None,
+                         timeout_s: float = 0.5) -> bool:
+    """POST ``{"reason": reason}`` to the cockpit wake endpoint.
+
+    Returns True only when the cockpit answers 2xx; False when wake
+    pushes are disabled, the cockpit is down, or anything at all goes
+    wrong. Never raises.
+    """
+    try:
+        if os.environ.get("GHC_JVM_NO_COCKPIT_WAKE") == "1":
+            return False
+        target = (url or os.environ.get("GHC_JVM_COCKPIT_WAKE_URL")
+                  or "http://127.0.0.1:8787/api/wake")
+        try:
+            timeout = float(timeout_s)
+        except (TypeError, ValueError):
+            timeout = 0.5
+        import urllib.request
+        data = json.dumps({"reason": str(reason)}).encode("utf-8")
+        req = urllib.request.Request(
+            target, data=data,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            try:
+                status = int(getattr(resp, "status", 200))
+            except (TypeError, ValueError):
+                return False
+            return 200 <= status < 300
+    except Exception:
+        return False
+
+
 class _CorruptState(ValueError):
     """Internal: the state file holds corrupt JSON or an unknown schema.
 
@@ -421,6 +461,7 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
                       "label": job["label"],
                       "host_affinity": job["host_affinity"],
                       "priority": job["priority"]}, sort_keys=True))
+    _notify_cockpit_wake("enqueue")
     return 0
 
 
@@ -526,6 +567,7 @@ def cmd_complete(args: argparse.Namespace) -> int:
         return _fail(f"cannot write state file {path}: {exc}")
     print(json.dumps({"id": args.id, "status": status, "rc": rc},
                      sort_keys=True))
+    _notify_cockpit_wake("complete")
     return 0
 
 

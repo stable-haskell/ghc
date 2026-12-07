@@ -25,8 +25,10 @@ Background threads: a remote-status refresher (every 45s via
 an agent-quota refresher (every 180s via ``scripts/agent_quotas.py``,
 disabled by ``--no-quota-probe``) and
 --watch mode (default ON) polling ``.git/refs/heads/master`` plus
-``docs/reports/*.json`` every 5s, auto-running the refresh driver (debounced
-5s) and pushing a ``reload`` SSE event on change.
+``docs/reports/*.json`` plus ``.build/fleet/status.json`` and the active
+``remote-queue.json`` every 2s, auto-running the refresh driver (debounced
+3s) and pushing a ``reload`` SSE event on change. Queue-file changes also
+set ``remote_wake`` at once so ``remote_daemon`` dispatches in <2s.
 
 Usage::
 
@@ -176,6 +178,12 @@ class CockpitState:
         self.feedback_pane = feedback_pane
         self.no_tmux_feedback = no_tmux_feedback
         self.gen = 0  # bumped on every reload-worthy change
+        # Note [Event-driven remote wake]: ``remote_wake`` lets enqueue /
+        # HTTP ``POST /api/wake`` / ``watch_daemon`` file-change events wake
+        # ``remote_daemon`` in <2s instead of waiting out the 45s poll
+        # fallback (kept for external host events: MDM reboots, live
+        # CPU/disk telemetry).
+        self.remote_wake = threading.Event()
         self.refreshing = False
         self.refresh_thread: threading.Thread | None = None
         self.remotes = [
@@ -913,14 +921,48 @@ def _watchdog_check_running_jobs(state: CockpitState) -> None:
 def remote_daemon(state: CockpitState,
                   stop: threading.Event | None = None,
                   interval: float = 45.0) -> None:
+    # Note [Event-driven remote wake with poll fallback]: the 45s ``interval``
+    # is strictly a poll fallback for external host events (MDM reboots,
+    # live CPU/disk telemetry). ``state.remote_wake`` wakes the tick
+    # immediately on enqueue / ``POST /api/wake`` / queue-file changes.
     while True:
         if stop is not None and stop.is_set():
             return
+        wake = getattr(state, "remote_wake", None)
+        # Clear before the tick (never after): a wake set during
+        # ``probe_remotes`` stays set so the wait below returns at once;
+        # clearing after the probe could wipe such a wake and stall the
+        # tick for a full ``interval``.
+        if wake is not None:
+            try:
+                wake.clear()
+            except Exception:
+                pass
         probe_remotes(state)
+        if wake is None:
+            if stop is None:
+                time.sleep(interval)
+            elif stop.wait(interval):
+                return
+            continue
         if stop is None:
-            time.sleep(interval)
-        elif stop.wait(interval):
-            return
+            wake.wait(timeout=interval)
+            continue
+        deadline = time.monotonic() + interval
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            # ``wake.wait`` returns immediately when set; the short
+            # slice bounds ``stop`` latency to ~50ms either way.
+            try:
+                if wake.wait(timeout=min(remaining, 0.05)):
+                    break
+            except Exception:
+                if wake.is_set():
+                    break
+            if stop.is_set():
+                return
 
 
 def probe_quotas(state: CockpitState) -> None:
@@ -1812,11 +1854,54 @@ def _receipt_mtimes(repo: Path) -> dict[str, float | None]:
     return stamps
 
 
+def _fleet_and_queue_mtimes(repo: Path,
+                            queue_state_file: object = None
+                            ) -> tuple[float | None, float | None]:
+    """Mtimes of the fleet status + queue state files (never raises).
+
+    Returns ``(fleet_status_mtime, queue_json_mtime)`` where the fleet
+    stamp comes from ``<repo>/.build/fleet/status.json`` and the queue
+    stamp from the active ``remote-queue.json``
+    (``remote_queue.resolve_state_file(None)``). Missing/unreadable
+    files read as ``None`` so absent backends never break the watch loop.
+    """
+    fleet_mtime: float | None = None
+    try:
+        fleet_mtime = (Path(repo) / ".build" / "fleet"
+                       / "status.json").stat().st_mtime
+    except (OSError, ValueError):
+        fleet_mtime = None
+    queue_mtime: float | None = None
+    try:
+        try:
+            from scripts import remote_queue as _rq
+        except ImportError:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        qpath = _rq.resolve_state_file(
+            str(queue_state_file)
+            if queue_state_file is not None else None)
+        queue_mtime = Path(qpath).stat().st_mtime
+    except Exception:
+        queue_mtime = None
+    return fleet_mtime, queue_mtime
+
+
 def watch_daemon(state: CockpitState, stop: threading.Event | None = None,
-                 poll: float = 5.0, debounce: float = 5.0) -> None:
-    """--watch: poll master + receipts; auto-refresh + reload SSE on change."""
+                 poll: float = 2.0, debounce: float = 3.0) -> None:
+    """--watch: poll master + receipts + fleet/queue; refresh + reload SSE.
+
+    ``poll``/``debounce`` default to 2s/3s so UI updates feel snappy
+    without thrashing. Fleet (``.build/fleet/status.json``) and queue
+    (``remote-queue.json``) changes also trigger ``request_refresh`` +
+    a ``gen`` bump so SSE clients reload Wave Runner slots and queue
+    state at once; queue changes additionally set ``state.remote_wake``
+    immediately (even when the full refresh is debounced) so
+    ``remote_daemon`` dispatches newly queued jobs in <2s even when
+    HTTP ``POST /api/wake`` was bypassed.
+    """
     last_master = _master_ref_mtime(state.repo)
     last_receipts = _receipt_mtimes(state.repo)
+    last_fleet, last_queue = _fleet_and_queue_mtimes(state.repo)
     last_change = 0.0
     while True:
         if stop is not None and stop.is_set():
@@ -1824,10 +1909,22 @@ def watch_daemon(state: CockpitState, stop: threading.Event | None = None,
         time.sleep(poll)
         cur_master = _master_ref_mtime(state.repo)
         cur_receipts = _receipt_mtimes(state.repo)
+        cur_fleet, cur_queue = _fleet_and_queue_mtimes(state.repo)
         changed = (cur_master != last_master
                    or cur_receipts != last_receipts)
+        fleet_changed = (cur_fleet != last_fleet)
+        queue_changed = (cur_queue != last_queue)
         last_master, last_receipts = cur_master, cur_receipts
-        if not changed:
+        last_fleet, last_queue = cur_fleet, cur_queue
+        if queue_changed:
+            # Immediate dispatch wake: never debounced, never raises.
+            try:
+                wake = getattr(state, "remote_wake", None)
+                if wake is not None:
+                    wake.set()
+            except Exception:
+                pass
+        if not (changed or fleet_changed or queue_changed):
             continue
         now = time.time()
         if now - last_change < debounce:
@@ -2034,6 +2131,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
             request_refresh(self.state)
             self._send_json({"status": "accepted"}, status=202)
             return
+        if path == "/api/wake":
+            self._handle_wake()
+            return
         if path == "/api/todo/milestone":
             self._handle_todo_milestone()
             return
@@ -2050,6 +2150,54 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._handle_feedback()
             return
         self.send_error(404, "Not found")
+
+    def _handle_wake(self) -> None:
+        """Wake ``remote_daemon`` at once (event-driven enqueue/complete).
+
+        Parses an optional JSON body (``{"reason": "..."}``; missing or
+        corrupt bodies wake with ``reason == ""``). Sets
+        ``state.remote_wake`` so the next dispatch tick runs immediately
+        instead of waiting out the 45s poll fallback, bumps ``state.gen``
+        so SSE ``/events`` clients reload Wave Runner slots and queue
+        state at once, and runs ``request_refresh`` for queue-lifecycle
+        reasons (``fleet``/``refresh``/``enqueue``/``complete``).
+        Always ``200 {"ok": true, "reason": reason}`` (never raises).
+        """
+        reason = ""
+        try:
+            raw = self._read_body()
+        except Exception:
+            raw = b""
+        if raw:
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except (ValueError, UnicodeDecodeError):
+                payload = {}
+            if isinstance(payload, dict):
+                try:
+                    reason = str(payload.get("reason") or "")
+                except Exception:
+                    reason = ""
+        try:
+            wake = getattr(self.state, "remote_wake", None)
+            if wake is not None:
+                wake.set()
+        except Exception:
+            pass
+        try:
+            with self.state.lock:
+                self.state.gen += 1
+        except Exception:
+            pass
+        if reason in ("fleet", "refresh", "enqueue", "complete"):
+            try:
+                request_refresh(self.state)
+            except Exception:
+                pass
+        try:
+            self._send_json({"ok": True, "reason": reason})
+        except Exception:
+            pass
 
     def _read_body_capped(self, cap: int) -> bytes | None:
         """Read the request body; None when it exceeds *cap* bytes."""
