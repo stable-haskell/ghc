@@ -71,11 +71,17 @@ ghcd = _load("ghcd")
 adapter = _load("ghc_testsuite_compiler_adapter")
 lifecycle = _load("ghc_daemon_lifecycle")
 
-STUB_COMPILER_A = "#!/usr/bin/env python3\nimport sys\nsys.stdout.write('mock-a\\n')\n"
-STUB_COMPILER_B = "#!/usr/bin/env python3\nimport sys\nsys.stdout.write('mock-b\\n')\n"
+# Absolute-interpreter stubs: on NixOS/Linux ``python3`` lives in
+# ``/nix/store``, never in ``/usr/bin`` or ``/bin``, so an
+# ``#!/usr/bin/env python3`` stub exec'd under a restricted daemon-side
+# ``PATH`` (``/usr/bin:/bin``) dies with exit 127 (``python3: not found``).
+# Pinning ``sys.executable`` keeps the stubs runnable under any PATH while
+# the daemon-side PATH restriction coverage stays intact.
+_STUB_SHEBANG = "#!%s\n" % sys.executable
+STUB_COMPILER_A = _STUB_SHEBANG + "import sys\nsys.stdout.write('mock-a\\n')\n"
+STUB_COMPILER_B = _STUB_SHEBANG + "import sys\nsys.stdout.write('mock-b\\n')\n"
 
-FD_DUMP_COMPILER = """\
-#!/usr/bin/env python3
+FD_DUMP_COMPILER = _STUB_SHEBANG + """\
 import json, os, stat
 out = []
 try:
@@ -98,8 +104,7 @@ with open(os.environ["FD_DUMP"], "w") as fh:
     json.dump(out, fh)
 """
 
-PROBE_STUB = """\
-#!/usr/bin/env python3
+PROBE_STUB = _STUB_SHEBANG + """\
 import sys
 if "--daemon-status" in sys.argv[1:]:
     sys.exit(0)
@@ -345,6 +350,12 @@ class PositiveTest(unittest.TestCase):
     """Valid inputs keep working: daemon routes, reuse, epoch, isolation."""
 
     def test_healthy_daemon_routes_unchanged_under_ghcd_opt_in(self):
+        # job-1615 (x86_64-linux): the readiness probe execs the stub with
+        # the caller env (PATH=/bin:/usr/bin). An env-python3 stub dies
+        # there with 127 on NixOS, the probe reports False, and the adapter
+        # falls back to a stripped *copy* -- breaking the assertIs below.
+        # The absolute-interpreter stubs above keep the probe green, so a
+        # healthy daemon still routes the identical env object through.
         with tempfile.TemporaryDirectory() as tmpd:
             tmp = Path(tmpd)
             stub = _write_exe(tmp / "stub", PROBE_STUB)

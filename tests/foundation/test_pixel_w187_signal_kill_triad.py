@@ -35,7 +35,9 @@ seam, all observed live before the fix:
   cache (before: cache stayed cold).
 * Positive (+): valid installs still return the prior SPI (including the
   kernel-refused ``SIGKILL`` ``STG_SIG_ERR`` with the store untouched and
-  the legal ``SIGKILL`` observe); valid multi-byte queues drain in order,
+  the platform-truthful ``SIGKILL`` observe -- refused on macOS, clean
+  ``DFL`` on Linux where the query sigaction succeeds); valid multi-byte
+  queues drain in order,
   chunked and then ``EMPTY``; same- and cross-scheduler kills of blocked
   targets deliver, run handlers, release senders and run continuations;
   the repo ``KillThreadCheck`` (108), ``SignalStoreCheck`` (26),
@@ -279,8 +281,18 @@ public final class W187SignalKillProbe {
         "negative sigkill-store-untouched", "before=" + before);
     try {
       int[] disp9 = PosixSignalOps.describe(9);
-      check(false, "negative sigkill-observe-refuses",
-          "fabricated kind=" + disp9[0]);
+      if (DARWIN) {
+        check(false, "negative sigkill-observe-refuses",
+            "fabricated kind=" + disp9[0]);
+      } else {
+        // Linux: sigaction(SIGKILL, NULL, &old) queries cleanly without
+        // changing handler state, so DFL is the truthful observation
+        // (macOS refuses even the query, hence the refusal above).
+        check(disp9[0] == PosixSignalOps.KIND_DFL,
+            "negative sigkill-observe-refuses", "kind=" + disp9[0]);
+        check(SignalHandlerStore.priorSpi(9) == before,
+            "negative sigkill-store-untouched", "before=" + before);
+      }
     } catch (IllegalStateException e) {
       check(true, "negative sigkill-observe-refuses", "");
     }

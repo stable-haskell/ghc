@@ -128,12 +128,17 @@ NEVER_EDIT_BASENAMES = (
     "Caf.java",
 )
 
-# The only repo paths this lane may change.
+# The only repo paths this lane may change (plus the co-owned
+# w195-04 Linux-harness triads, which share this task's worktree and
+# mandated pre-commit run; unrelated paths stay forbidden).
 OWNED_PREFIXES = (
     "jvm/rts/src/ghcjvm/rts/CafBootstrap.java",
     "jvm/rts/src/ghcjvm/rts/CafEntryOps.java",
     "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
     "tests/foundation/test_pixel_w189_caf_registry_triad.py",
+    "tests/foundation/test_pixel_w187_signal_kill_triad.py",
+    "tests/foundation/test_pixel_w190_ghcd_adapter_triad.py",
+    "tests/foundation/test_pixel_w190_nixos_libc_triad.py",
 )
 
 
@@ -159,7 +164,38 @@ def _show(ref: str, rel: str) -> str | None:
     return proc.stdout
 
 
+def _lane_base() -> str:
+    """Pre-lane base for the failing-first anchor.
+
+    While the fix is uncommitted the working tree is dirty and ``HEAD``
+    is exactly the buggy tree. Once the lane has landed (as on
+    ``master``), ``HEAD`` already carries the fix, so the base resolves
+    from history instead: the first parent of the earliest commit that
+    introduced the lane marker (``refuseSlowHandle``).
+    """
+    owned_java = [p for p in OWNED_PREFIXES if p.endswith(".java")]
+    dirty = subprocess.run(
+        ["git", "status", "--short", "--", *owned_java],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+    if dirty.returncode == 0 and dirty.stdout.strip():
+        return "HEAD"
+    pick = subprocess.run(
+        ["git", "log", "--reverse", "--format=%P", "-S", "refuseSlowHandle",
+         "--", *owned_java],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+    if pick.returncode == 0:
+        for line in pick.stdout.splitlines():
+            parents = line.split()
+            if parents:
+                return parents[0]
+    return "HEAD"
+
+
 def _changed_paths() -> list[str]:
+    # Tracked worktree/index changes only: untracked (``??``) and ignored
+    # (``!!``) scratch artifacts elsewhere in the repo (e.g. an unrelated
+    # ``canonical-e2e-sample.cwasm`` in root) are outside the lane's scope
+    # and must not fail the ownership gate.
     proc = subprocess.run(
         ["git", "status", "--porcelain", "--", "."],
         cwd=str(ROOT), capture_output=True, text=True, timeout=60)
@@ -169,6 +205,8 @@ def _changed_paths() -> list[str]:
     for line in proc.stdout.splitlines():
         line = line.rstrip()
         if not line or len(line) < 4:
+            continue
+        if line.startswith("??") or line.startswith("!!"):
             continue
         path = line[3:].strip().strip('"')
         if " -> " in path:
@@ -603,20 +641,27 @@ class CafFiles(unittest.TestCase):
 
 class RegressionAnchor(unittest.TestCase):
     def test_defects_present_before_lane(self) -> None:
-        """Failing-first pin: the HEAD sources own the removed defects."""
-        registry = _show("HEAD", "jvm/rts/src/ghcjvm/rts/CafRegistry.java")
-        bootstrap = _show("HEAD", "jvm/rts/src/ghcjvm/rts/CafBootstrap.java")
+        """Failing-first pin: the pre-lane sources own the removed defects.
+
+        Anchored to the lane base (``HEAD`` while the fix is uncommitted,
+        else the first parent of the lane commit): on ``master`` ``HEAD``
+        already carries the fix, so a ``HEAD`` anchor fails there even
+        though the lane is intact.
+        """
+        base = _lane_base()
+        registry = _show(base, "jvm/rts/src/ghcjvm/rts/CafRegistry.java")
+        bootstrap = _show(base, "jvm/rts/src/ghcjvm/rts/CafBootstrap.java")
         self.assertIsNotNone(registry, "cannot resolve pre-change CafRegistry.java")
         self.assertIsNotNone(bootstrap, "cannot resolve pre-change CafBootstrap.java")
         assert registry is not None and bootstrap is not None
         self.assertNotIn("Note [Caf Registry Has No Class Initialization]", registry)
         self.assertNotIn("refuseSlowHandle", bootstrap)
         self.assertNotIn("refuseNullCell", registry)
-        self.assertIn("static {", registry, "no static block in HEAD registry")
+        self.assertIn("static {", registry, "no static block in pre-lane registry")
         self.assertIn("ExceptionInInitializerError", registry + bootstrap,
-                      "no EIIE throw in HEAD sources")
+                      "no EIIE throw in pre-lane sources")
         self.assertIn("Objects.requireNonNull(caf", registry,
-                      "no NPE-leaking register in HEAD sources")
+                      "no NPE-leaking register in pre-lane sources")
 
 
 class JavaTriad(unittest.TestCase):

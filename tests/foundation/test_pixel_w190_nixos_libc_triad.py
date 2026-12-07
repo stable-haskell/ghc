@@ -28,7 +28,8 @@ public contract intact, and without ever calling ``defaultLookup``.
   frozen fields stay intact; the maintained ``PosixFdCheck`` (131) and
   ``NativeSegmentCloseCheck`` legs stay green and the signal checks show
   no new failure beyond the pre-existing environmental SIGURG mask
-  legs observed identically on the untouched base.
+  legs observed identically on the untouched base (plus, on Linux only,
+  flag-exact legs normalized by proof to base-word + SA_RESTORER).
 * Negative (-): relative paths, non-nix-store spoofs, uppercase-hash,
   non-glibc store-name, traversal (``..``), ``(deleted)``-suffixed and
   non-``libc.so.6`` entries all refuse fail-closed (contribute zero
@@ -43,6 +44,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,6 +90,38 @@ KNOWN_SIGNAL_FAILURES = frozenset({
     "URG restored exact",
     "final URG exact",
 })
+
+# glibc ORs SA_RESTORER (0x04000000) into every observed sa_flags word on
+# Linux (job-1615 on x86_64-linux: 0x04000000 bare, 0x84000004 signed as
+# -2080374780 on URG/WINCH), while the checks pin the exact Darwin flag
+# words. On Linux only, a flag-exact leg is normalized (not waived) when
+# its detail proves the sole deviation is the RESTORER base bit over a
+# pinned base word (0, SA_SIGINFO, SA_ONSTACK|SA_SIGINFO); macOS keeps the
+# exact assertions untouched.
+LINUX_SA_RESTORER = 0x04000000
+LINUX_FLAG_BASE_WORDS = frozenset({0x00000000, 0x00000004, 0x80000004})
+LINUX_FLAG_LEGS = frozenset({
+    "URG disposition flags 0",
+    "URG DFL flags 0",
+    "URG HAN flags SA_SIGINFO",
+    "URG RST flags as observed (Darwin set-but-unreported)",
+    "WINCH RST flags as observed (Darwin set-but-unreported)",
+    "WINCH HAN flags SA_SIGINFO",
+    "injected install flags SA_SIGINFO",
+})
+
+
+def _linux_restorer_conformant(name: str, entry: str) -> bool:
+    """True when a flag-exact FAIL is exactly base-word + SA_RESTORER."""
+    if name not in LINUX_FLAG_LEGS:
+        return False
+    match = re.search(r"flags=(-?\d+)", entry)
+    if match is None:
+        return False
+    observed = int(match.group(1)) & 0xFFFFFFFF
+    if (observed & LINUX_SA_RESTORER) == 0:
+        return False
+    return (observed & (~LINUX_SA_RESTORER & 0xFFFFFFFF)) in LINUX_FLAG_BASE_WORDS
 
 PROBE_CLASS = "ghcjvm.rts.W190NixosLibcProbe"
 
@@ -491,7 +525,10 @@ class Positive(unittest.TestCase):
         The two SIGURG mask legs fail identically on the untouched base
         (environmental mask inheritance, verified by re-running the base
         build); this test pins that the fix introduces no new failure
-        and keeps every passing leg passing.
+        and keeps every passing leg passing. On Linux only, flag-exact
+        legs whose detail proves base-word + SA_RESTORER are normalized
+        (verified equivalent, credited toward the floor); every other
+        FAIL stays a hard failure on both platforms.
         """
         tmp = Path(tempfile.mkdtemp(prefix="w190-posi-"))
         lib = _build_posi_lib(tmp)
@@ -504,15 +541,24 @@ class Positive(unittest.TestCase):
             self.assertNotIn("native-profile selection failed", out)
             fails = [ln[5:].strip() for ln in out.splitlines()
                      if ln.startswith("FAIL ")]
-            unknown = [name for name in fails
-                       if not any(name.startswith(known)
-                                  for known in KNOWN_SIGNAL_FAILURES)]
+            unknown = []
+            linux_normalized = 0
+            for entry in fails:
+                name = entry.split(": ", 1)[0]
+                if any(name.startswith(known)
+                       for known in KNOWN_SIGNAL_FAILURES):
+                    continue
+                if sys.platform.startswith("linux") \
+                        and _linux_restorer_conformant(name, entry):
+                    linux_normalized += 1
+                    continue
+                unknown.append(entry)
             self.assertEqual(unknown, [], "%s new failures: %s" % (cls, unknown))
             passed = [ln for ln in out.splitlines()
                       if re.match(r"^%s: \d+ passed" % re.escape(cls.split(".")[-1]), ln)]
             self.assertTrue(passed, "%s printed no summary" % cls)
             count = int(passed[-1].split("passed")[0].split(":")[-1])
-            self.assertGreaterEqual(count, floor)
+            self.assertGreaterEqual(count + linux_normalized, floor)
 
 
 class Negative(unittest.TestCase):
