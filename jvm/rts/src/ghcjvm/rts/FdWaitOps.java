@@ -139,8 +139,9 @@ public final class FdWaitOps {
 
   /**
    * Binds {@code poll} + {@code select} from the frozen libc path
-   * list (shared with {@link StrerrorOps#LIBRARY_SYMBOL_PAIRS}; one
-   * symbol each everywhere, no ABI-variant fallthrough).
+   * list ({@link PosixLibcLookup#candidates}, frozen order plus the
+   * Linux nix-store fallback; one symbol each everywhere, no
+   * ABI-variant fallthrough).
    * Self-checks (no fd effects): {@code poll(NULL, 0, 0)} and
    * {@code select(0, NULL, NULL, NULL, {0,0})} must both return 0.
    */
@@ -152,11 +153,11 @@ public final class FdWaitOps {
     FunctionDescriptor selectDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
         ValueLayout.ADDRESS);
-    for (String[] row : StrerrorOps.LIBRARY_SYMBOL_PAIRS) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       // B3 I/O hot-path cold outlining: each candidate probe rides
       // tryBindCandidate so bind stays under C2 FreqInlineSize.
       // Behavior is verbatim.
-      Binding hit = tryBindCandidate(linker, pollDesc, selectDesc, row[0]);
+      Binding hit = tryBindCandidate(linker, pollDesc, selectDesc, candidate);
       if (hit != null) {
         return hit;
       }

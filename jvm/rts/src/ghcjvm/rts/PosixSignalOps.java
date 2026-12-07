@@ -202,13 +202,12 @@ public final class PosixSignalOps {
   static final int INSTALLED_RESTORE_FAILED = -6;
 
   /**
-   * Frozen libc candidates, absolute paths only, tried in order. Same frozen
-   * list as {@link PosixFdOps} (duplicated, not shared, so this facility
-   * compiles and selects with no lane dependency; the two lists must be kept
-   * in step by inspection). First entry is Darwin libSystem; the rest are
-   * glibc locations (Linux, predicted, unverified on this host). The first
-   * library providing every frozen symbol wins; none means selection fails
-   * closed.
+   * Frozen libc candidates, absolute paths only, kept as the frozen record
+   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
+   * the Linux nix-store fallback applies here too). First entry is Darwin
+   * libSystem; the rest are glibc locations (Linux, predicted, unverified
+   * on this host). The first library providing every frozen symbol wins;
+   * none means selection fails closed.
    */
   static final String[] LIBRARY_CANDIDATES = {
     "/usr/lib/libSystem.B.dylib",
@@ -538,7 +537,7 @@ public final class PosixSignalOps {
   @SuppressWarnings("restricted")
   private static LibcHit scanLibc() {
     RuntimeException last = null;
-    for (String candidate : LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

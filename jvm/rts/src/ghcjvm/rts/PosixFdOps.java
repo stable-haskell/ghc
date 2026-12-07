@@ -282,7 +282,7 @@ public final class PosixFdOps {
   @SuppressWarnings("restricted")
   private static Binding bind() {
     RuntimeException last = null;
-    for (String candidate : LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

@@ -296,7 +296,7 @@ public final class IconvOps {
   @SuppressWarnings("restricted")
   private static Binding bind() {
     RuntimeException last = null;
-    for (String candidate : LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.extended(LIBRARY_CANDIDATES)) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

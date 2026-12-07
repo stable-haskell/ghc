@@ -268,12 +268,11 @@ public final class Reexec {
    */
 
   /**
-   * Frozen libc candidates, absolute paths only, tried in order — the same
-   * frozen list as {@link PosixSignalOps} (duplicated, not shared, so this
-   * facility links with no lane dependency; the lists must be kept in step
-   * by inspection). First entry is Darwin libSystem; the rest are glibc
-   * locations (Linux, predicted, unqualified). The first library providing
-   * {@code execv} wins.
+   * Frozen libc candidates, absolute paths only, kept as the frozen record
+   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
+   * the Linux nix-store fallback applies here too). First entry is Darwin
+   * libSystem; the rest are glibc locations (Linux, predicted,
+   * unqualified). The first library providing {@code execv} wins.
    */
   static final String[] LIBRARY_CANDIDATES = {
     "/usr/lib/libSystem.B.dylib",
@@ -1157,7 +1156,7 @@ public final class Reexec {
     Linker linker = Linker.nativeLinker();
     MemorySegment execvAddr = null;
     RuntimeException lastLookupFailure = null;
-    for (String candidate : LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

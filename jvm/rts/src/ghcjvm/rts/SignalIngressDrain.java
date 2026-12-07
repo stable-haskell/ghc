@@ -58,10 +58,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * (host cell) and with a scratch fiber bound.
  *
  * <p>FFM discipline mirrors {@link PosixSignalOps}: explicit {@code
- * libraryLookup} against frozen absolute libc paths only (duplicated, not
- * shared, so this helper compiles and selects with no dependency on
- * facility internals beyond the frozen public {@code pipeReadFd}; the
- * lists are kept in step by inspection), a fail-closed native-access
+ * libraryLookup} against {@link PosixLibcLookup#candidates} (frozen
+ * absolute libc paths plus the Linux nix-store fallback), a fail-closed
+ * native-access
  * gate, one-way idempotent {@link #selectNativeProfile}, and downcalls
  * with errno capture. The pure profile (before selection) refuses
  * loudly. Only {@code poll} and {@code read} are bound; the {@code
@@ -188,11 +187,11 @@ public final class SignalIngressDrain {
   private static final long POLLFD_OFF_EVENTS = 4;
 
   /**
-   * Frozen libc candidates, absolute paths only, tried in order. Duplicated
-   * from {@link PosixSignalOps} (not shared) so this helper compiles and
-   * selects with no facility-internal dependency; the lists must be kept in
-   * step by inspection. First entry is Darwin libSystem; the rest are glibc
-   * locations (Linux, predicted, unverified on this host).
+   * Frozen libc candidates, absolute paths only, kept as the frozen record
+   * (selection itself goes through {@link PosixLibcLookup#candidates}, so
+   * the Linux nix-store fallback applies here too). First entry is Darwin
+   * libSystem; the rest are glibc locations (Linux, predicted, unverified
+   * on this host).
    */
   private static final String[] LIBRARY_CANDIDATES = {
     "/usr/lib/libSystem.B.dylib",
@@ -335,7 +334,7 @@ public final class SignalIngressDrain {
     String winLibc = null;
     MemorySegment pollAddr = null;
     MemorySegment readAddr = null;
-    for (String candidate : LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

@@ -134,7 +134,7 @@ public final class PosixSignalOpsCheck {
     Linker linker = Linker.nativeLinker();
     errnoLayout = Linker.Option.captureStateLayout();
     RuntimeException last = null;
-    for (String candidate : PosixSignalOps.LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {
         lookup = SymbolLookup.libraryLookup(candidate, Arena.global());

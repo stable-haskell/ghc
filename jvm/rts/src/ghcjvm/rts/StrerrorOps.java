@@ -150,7 +150,7 @@ public final class StrerrorOps {
     FunctionDescriptor desc =
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG);
-    for (String[] row : LIBRARY_SYMBOL_PAIRS) {
+    for (String[] row : PosixLibcLookup.extendedPairs(LIBRARY_SYMBOL_PAIRS)) {
       String candidate = row[0];
       SymbolLookup lookup;
       try {

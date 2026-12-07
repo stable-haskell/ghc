@@ -805,7 +805,7 @@ public final class PosixTermOps {
     if (os.startsWith("Mac")) {
       candidates = DARWIN_LIBS.clone();
     } else if (os.startsWith("Linux")) {
-      candidates = LINUX_LIBS.clone();
+      candidates = PosixLibcLookup.extended(LINUX_LIBS).toArray(new String[0]);
     } else {
       throw new IllegalStateException(
           "REFUSED: PosixTermOps has no pinned libc provider for os.name=" + os);

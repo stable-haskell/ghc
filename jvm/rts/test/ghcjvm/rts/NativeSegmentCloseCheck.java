@@ -159,7 +159,7 @@ public final class NativeSegmentCloseCheck {
   @SuppressWarnings("restricted")
   private static MethodHandle bindQsort(Linker linker) {
     RuntimeException last = null;
-    for (String candidate : PosixFdOps.LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       try {
         SymbolLookup lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
         var symbol = lookup.find("qsort");

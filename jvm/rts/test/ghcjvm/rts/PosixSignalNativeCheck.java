@@ -149,7 +149,7 @@ public final class PosixSignalNativeCheck {
     }
     SymbolLookup libc = null;
     RuntimeException last = null;
-    for (String candidate : PosixSignalOps.LIBRARY_CANDIDATES) {
+    for (String candidate : PosixLibcLookup.candidates()) {
       try {
         SymbolLookup lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
         if (lookup.find("pipe").isPresent() && lookup.find("fcntl").isPresent()) {
