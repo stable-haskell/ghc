@@ -1264,10 +1264,11 @@ collectMethodBinders :: forall idL idR. UnXRec idL => LHsBindsLR idL idR -> [LId
 -- 'FunBinds'
 collectMethodBinders binds =
 #if defined(__MHS__)
-  -- LHsBindsLR idL idR shows up as XRec idL (HsBindLR a b). Coerce to the
-  -- scoped payload so unXRec and the fold agree.
-  foldr (\x ys -> get (unXRec @idL x) ys) []
-    (unsafeCoerce binds :: [XRec idL (HsBindLR idL idR)])
+  -- LHsBindsLR idL idR shows up as XRec idL (HsBindLR a b). A stuck XRec
+  -- does not decompose, so coercing the list cannot change the element.
+  -- Pin unXRec's payload, as in addPatSynSelector.
+  foldr (\x ys -> get ((unXRec @idL :: XRec idL (HsBindLR idL idR) -> HsBindLR idL idR) x) ys) []
+    binds
 #else
   foldr (get . unXRec @idL) [] binds
 #endif
