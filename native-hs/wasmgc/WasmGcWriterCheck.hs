@@ -1232,7 +1232,15 @@ jsNodePin :: FilePath
 jsNodePin = "/nix/store/7cvylnf8wf3r89hb983binvjb142sgkd-nodejs-24.19.0/bin/node"
 
 getJsNode :: IO FilePath
-getJsNode = maybe jsNodePin id <$> lookupEnv "JSFFI_NODE"
+getJsNode = do
+  mEnv <- lookupEnv "JSFFI_NODE"
+  case mEnv of
+    Just p -> return p
+    Nothing -> do
+      hasPin <- doesFileExist jsNodePin
+      if hasPin
+        then return jsNodePin
+        else maybe jsNodePin id <$> findExecutable "node"
 
 runJsNode :: IORef Tally -> String -> FilePath -> [String] -> [String] -> IO ()
 runJsNode ref name node args wantLines = do

@@ -78,9 +78,20 @@ nodePin, wasmtimePin :: FilePath
 nodePin = "/nix/store/7cvylnf8wf3r89hb983binvjb142sgkd-nodejs-24.19.0/bin/node"
 wasmtimePin = "/nix/store/95mmkpjf1qzscqlvf47jhq97sb43jhl8-wasmtime-47.0.3/bin/wasmtime"
 
+resolveTool :: String -> FilePath -> String -> IO FilePath
+resolveTool envKey pin exeName = do
+  mEnv <- lookupEnv envKey
+  case mEnv of
+    Just p -> return p
+    Nothing -> do
+      hasPin <- doesFileExist pin
+      if hasPin
+        then return pin
+        else maybe pin id <$> findExecutable exeName
+
 getNode, getWasmtime :: IO FilePath
-getNode = maybe nodePin id <$> lookupEnv "JSFFI_NODE"
-getWasmtime = maybe wasmtimePin id <$> lookupEnv "JSFFI_WASMTIME"
+getNode = resolveTool "JSFFI_NODE" nodePin "node"
+getWasmtime = resolveTool "JSFFI_WASMTIME" wasmtimePin "wasmtime"
 
 getCliBin :: IO FilePath
 getCliBin = do
