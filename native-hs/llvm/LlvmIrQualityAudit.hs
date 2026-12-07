@@ -54,6 +54,10 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Bits ((.&.))
+-- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
+-- also re-exports it from the Prelude, so the qualified use is the
+-- spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -213,7 +217,7 @@ callAgrees fnMap cc ty name = case Map.lookup name fnMap of
 -- Note [B3 single pass]: the fold counts agreeing and total sites in
 -- one traversal instead of filtering the site list twice.
 prototypeAgreement :: LlvmModule -> (Int, Int)
-prototypeAgreement m = foldl' count (0, 0) sites
+prototypeAgreement m = Data.List.foldl' count (0, 0) sites
   where
     fns = Map.fromList [(funName f, f) | f <- modFuncs m]
     sites =
@@ -234,7 +238,7 @@ funcSpuriousCasts exempt fnNames f
   | Set.member (funName f) exempt = 0
   | Just blocks <- funBody f =
       let (atys, itys) = funcTypeEnv fnNames f
-      in foldl' (\n blk -> foldl' (\m i -> m + countInst atys itys i)
+      in Data.List.foldl' (\n blk -> Data.List.foldl' (\m i -> m + countInst atys itys i)
                                   n (blockInsts blk)) 0 blocks
   | otherwise = 0
 
@@ -247,9 +251,9 @@ funcSpuriousCasts exempt fnNames f
 -- plus one per module; the counts are unchanged.
 spuriousCastCount :: AuditExemptions -> LlvmModule -> Int
 spuriousCastCount ex m =
-  foldl' (\n f -> n + funcSpuriousCasts (exemptSet ex) fnNames f)
+  Data.List.foldl' (\n f -> n + funcSpuriousCasts (exemptSet ex) fnNames f)
     0 (modFuncs m)
-    + foldl' countOneConst 0 (modGlobals m)
+    + Data.List.foldl' countOneConst 0 (modGlobals m)
   where
     fnNames = Map.fromList [(funName g, ()) | g <- modFuncs m]
     countOneConst n g = case globInit g of
@@ -291,7 +295,7 @@ data ModuleQualityMetrics = ModuleQualityMetrics
 -- 'callAgrees'), so values agree exactly.
 moduleQualityMetrics :: AuditExemptions -> LlvmModule
                      -> ModuleQualityMetrics
-moduleQualityMetrics ex m = finalize (foldl' step (0, 0, 0, 0, 0, 0, 0) fns)
+moduleQualityMetrics ex m = finalize (Data.List.foldl' step (0, 0, 0, 0, 0, 0, 0) fns)
   where
     fns = modFuncs m
     fnMap = Map.fromList [(funName f, f) | f <- fns]
@@ -312,9 +316,9 @@ moduleQualityMetrics ex m = finalize (foldl' step (0, 0, 0, 0, 0, 0, 0) fns)
           Just bs -> bs
           Nothing -> []
         nBlocks = length blocks
-        nInsts = foldl' (\n blk -> n + length (blockInsts blk)) 0 blocks
-        (sAgree, sTotal) = foldl' overBlock (0, 0) blocks
-        overBlock (!a, !t) blk = foldl' overInst (a, t) (blockInsts blk)
+        nInsts = Data.List.foldl' (\n blk -> n + length (blockInsts blk)) 0 blocks
+        (sAgree, sTotal) = Data.List.foldl' overBlock (0, 0) blocks
+        overBlock (!a, !t) blk = Data.List.foldl' overInst (a, t) (blockInsts blk)
         overInst (!a, !t) inst = case inst of
           ICall _ cc ty (ValGlobal name) _ _ ->
             (if callAgrees fnMap cc ty name then a + 1 else a, t + 1)
