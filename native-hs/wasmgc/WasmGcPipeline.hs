@@ -64,7 +64,7 @@ module WasmGcPipeline
   ) where
 
 import Data.List (find)
-import qualified Data.List as List (foldl')
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 
@@ -400,7 +400,7 @@ selectE2eProgramsB3 = mapM findOne canonicalE2eNames
 -- 'censusTailCalls' (See Note [B3 WasmGC Host FFI Perf]).
 censusTailCallsB3 :: WasmModule -> (Int, Int)
 censusTailCallsB3 wmod =
-  List.foldl' combine (0, 0) (map censusInstrs (map wfBody (wmFuncs wmod)))
+  Data.List.foldl' combine (0, 0) (map censusInstrs (map wfBody (wmFuncs wmod)))
   where
     combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
     combine (a1, b1) (a2, b2) = (a1 + a2, b1 + b2)
@@ -420,9 +420,23 @@ requireMainExport wmod =
 -- Section framing
 -- ---------------------------------------------------------------------------
 
+-- Note [Truncated section framing fails closed]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'splitE2eSections' frames untrusted bytes for 'linkUnitOf' as well
+-- as for the pipeline's own checked emission, so every truncation
+-- shape fails closed with an @e2e-pipeline:@ refusal instead of
+-- leaking a partial frame: a section id with no length byte refuses
+-- with @truncated section length@ (rather than the bare codec
+-- error), a truncated length LEB propagates the wrapped @leb128:@
+-- refusal, and a declared length running past the input refuses with
+-- @section payload overrun@. Content-level truncation (a short code
+-- body, a short custom subsection) is the byte verifier's job and is
+-- re-checked by 'verifyLinkedBinary'.
+--
 -- | Split raw @.wasm@ bytes into @(section id, payload)@ pairs,
 -- checking the magic, the version, and exact length consumption.
--- Refusals carry the @e2e-pipeline:@ prefix.
+-- Refusals carry the @e2e-pipeline:@ prefix
+-- (See Note [Truncated section framing fails closed]).
 splitE2eSections :: ByteString -> Either String [(Word8, ByteString)]
 splitE2eSections bs = do
   let magicLen = length wasmMagic
@@ -434,13 +448,17 @@ splitE2eSections bs = do
         | otherwise -> e2ePipelineErr "bad version"
       _ -> e2ePipelineErr "truncated version"
   where
+    -- See Note [Truncated section framing fails closed].
     go :: Int -> Either String [(Word8, ByteString)]
     go off
       | off == BS.length bs = Right []
       | off > BS.length bs = e2ePipelineErr "section offset past end"
       | otherwise = do
           sid <- atE2e bs off
-          (len, afterLen) <- wrapLeb (L.decodeU32 bs (off + 1))
+          (len, afterLen) <-
+            if off + 1 == BS.length bs
+              then e2ePipelineErr "truncated section length"
+              else wrapLeb (L.decodeU32 bs (off + 1))
           let end = afterLen + fromIntegral len
           if end > BS.length bs
             then e2ePipelineErr "section payload overrun"

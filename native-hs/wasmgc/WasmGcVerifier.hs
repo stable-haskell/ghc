@@ -37,8 +37,12 @@
 --   field; @return_call@ requires the callee signature to equal the
 --   current function signature exactly;
 -- * @br_on_cast@ requires its label to have result arity 1 (of any
---   single type); the branch delivers @(ref null1-heap)@ and the
---   fallthrough pushes @(ref null rt2-heap)@;
+--   single type); both heap immediates must be in scope, the target
+--   must narrow the source (@rt2 <: rt1@, mirroring
+--   'checkBrOnCastEdge'), and the popped operand must fit the source
+--   bound; the branch delivers @(ref null1-heap)@ and the
+--   fallthrough pushes @(ref null rt2-heap)@
+--   (See Note [Br_on_cast narrows its source bound]);
 -- * every function index appearing in any 'I_RefFunc' (in code or in
 --   global initialisers) must be listed in some 'WasmElem' segment;
 -- * code in statically unreachable positions is still arity-checked,
@@ -1443,6 +1447,24 @@ checkInstr cx _ st (I_RefCast rt) = do
   checkHeapValid cx (rtHeap rt)
   (_, st1) <- popRefOp cx "ref.cast" (const True) st
   Right (sPush (VT_Ref rt) st1)
+-- Note [Br_on_cast narrows its source bound]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'I_BrOnCast' carries @(label, source rt1, target rt2)@ following
+-- the tag-dispatch convention of 'probeHeapModule' (@stgDispatch@
+-- narrows @any@ to @$ConStruct@): the operand is tested against the
+-- narrow target while typed at the wide source bound. The checker
+-- enforces three static rules beyond the label arity and heap-scope
+-- checks. First, the target must narrow the source
+-- (@refSub cx rt2 rt1@, the reference-type analogue of
+-- 'checkBrOnCastEdge' admitting an edge only when the target equals
+-- the source or lists it among its transitive supertypes): a test
+-- for an unrelated or wider type can never succeed and is ill-typed.
+-- Second, the popped operand must fit the source bound
+-- (@refSub cx r rt1@, exactly like every other instruction's operand
+-- check): an operand outside the bound -- an extern reference, an
+-- @i31@, or a heap value from a disjoint hierarchy -- is ill-typed.
+-- The label itself keeps the documented arity-1 contract (of any
+-- single type) and the fallthrough pushes @(ref null rt2-heap)@.
 checkInstr cx _ st (I_BrOnCast l rt1 rt2) = do
   fr <- labelAt st l
   if length (targetTypes fr) == 1
@@ -1450,7 +1472,10 @@ checkInstr cx _ st (I_BrOnCast l rt1 rt2) = do
     else Left "br_on_cast label must have arity 1"
   checkHeapValid cx (rtHeap rt1)
   checkHeapValid cx (rtHeap rt2)
-  (_, st1) <- popRefOp cx "br_on_cast" (const True) st
+  if refSub cx rt2 rt1
+    then Right ()
+    else Left "br_on_cast target is not a subtype of source"
+  (_, st1) <- popRefOp cx "br_on_cast" (\r -> refSub cx r rt1) st
   Right (sPush (VT_Ref (RefType True (rtHeap rt2))) st1)
 checkInstr cx _ st I_I32Add = alu2 cx st VT_I32
 checkInstr cx _ st I_I32Sub = alu2 cx st VT_I32
