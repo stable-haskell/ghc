@@ -1267,6 +1267,66 @@ def merge_slice_into_existing(
     }
 
 
+def check_matrix_selection(
+    smoke: list[dict],
+    selected: list[dict],
+    variants: list[str],
+    layer: str | None,
+) -> list[str]:
+    """Fail-closed preflight for the L0/L1 differential smoke gate.
+
+    Validates everything ``--check`` can decide without executing a
+    cell: the smoke set is non-empty with canonical layer tags, the
+    toolchain/backend registries cover exactly the canonical variant
+    keys, and every selected package's probe kernel round-trips its
+    seeded checksum (``INV-TEST-004``: the exact bytes whose stdout
+    hash the differential comparison consumes). Returns a list of
+    problem strings; ``[]`` means the gate passes. Toolchain presence
+    is reported by the caller, never a failure (host-dependent).
+    """
+    problems: list[str] = []
+    if not smoke:
+        problems.append("smoke set is empty")
+    for pkg in smoke:
+        if layer_of(pkg) not in STACKAGE_LAYERS:
+            problems.append(
+                f"package {pkg.get('name')!r} has non-canonical layer "
+                f"{pkg.get('layer')!r}"
+            )
+    if set(VARIANT_TOOLCHAIN) - set(VARIANT_ORDER):
+        problems.append(
+            "VARIANT_TOOLCHAIN keys outside VARIANT_ORDER: "
+            f"{sorted(set(VARIANT_TOOLCHAIN) - set(VARIANT_ORDER))}"
+        )
+    if set(VARIANT_BACKEND) != set(VARIANT_TOOLCHAIN):
+        problems.append(
+            "VARIANT_BACKEND must cover exactly VARIANT_TOOLCHAIN keys: "
+            f"{sorted(set(VARIANT_TOOLCHAIN) ^ set(VARIANT_BACKEND))}"
+        )
+    if not set(JAR_VARIANTS) <= set(VARIANT_TOOLCHAIN):
+        problems.append(
+            "JAR_VARIANTS outside VARIANT_TOOLCHAIN: "
+            f"{sorted(set(JAR_VARIANTS) - set(VARIANT_TOOLCHAIN))}"
+        )
+    for key in variants:
+        if key not in _VARIANT_ORDER_SET:
+            problems.append(f"selected variant {key!r} is not canonical")
+    for pkg in selected:
+        name, version = pkg["name"], pkg["version"]
+        src, expected = probe_kernel_source(name, version)
+        seed = int(
+            hashlib.sha256(f"{name}-{version}".encode()).hexdigest()[:8], 16
+        )
+        want = f"probe:{(seed * 1103515245 + 12345) % 2147483648}\n"
+        if expected != want or str(seed) not in src:
+            problems.append(
+                f"probe-kernel digest fidelity drift for {name}-{version}"
+            )
+    if layer is not None and layer not in STACKAGE_LAYERS:
+        problems.append(f"layer {layer!r} is not canonical")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Stackage 9.14 matrix runner (variants from VARIANT_ORDER)"
@@ -1286,6 +1346,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--merge-shards", nargs="+", default=None,
                     help="glob(s) or paths of shard JSONs to merge")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--check", action="store_true",
+                    help="preflight gate: validate the smoke set, variant "
+                    "registry, layer tags, and probe-kernel digest fidelity "
+                    "without executing any cell")
     ap.add_argument("--list-packages", action="store_true")
     ap.add_argument("--layer", default="all",
                     help="layer filter: L0, L1, L2, L3, or all (default: all)")
@@ -1303,6 +1367,47 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     layer = parse_layer(args.layer)
+
+    if args.check:
+        # Preflight gate: no cell executes here. With no selector flags
+        # the whole smoke set is checked; otherwise the selected slice.
+        smoke = load_smoke_set(repo)
+        waves = parse_waves(args.wave or None)
+        shard = parse_shard(args.shard)
+        selected = select_packages(smoke, packages=args.packages,
+                                   waves=waves, shard=shard, layer=layer)
+        problems = check_matrix_selection(smoke, selected, variants, layer)
+        present = []
+        missing = []
+        for key in variants:
+            prog = VARIANT_TOOLCHAIN.get(key)
+            eff = resolve_toolchain_prog(
+                key, prog if prog is not None else "ghc") if prog else None
+            if eff is not None and shutil.which(eff) is not None:
+                present.append(f"{key}={eff}")
+            else:
+                missing.append(key)
+        shard_label = f"shard {args.shard}" if args.shard else "unsharded"
+        layer_label = f"layer {layer}" if layer else "all layers"
+        print(f"check: {len(selected)} packages x {len(variants)} variants "
+              f"= {len(selected) * len(variants)} cells "
+              f"({shard_label}, {layer_label})")
+        print(f"check: probe-kernel digest fidelity over "
+              f"{len(selected)} kernels: "
+              f"{'OK' if not any('fidelity drift' in p for p in problems) else 'FAILED'}")
+        print(f"check: toolchain present ({len(present)}): "
+              f"{', '.join(present) if present else 'none'}")
+        print(f"check: toolchain missing, cells stay PENDING here "
+              f"({len(missing)}): "
+              f"{', '.join(missing) if missing else 'none'}")
+        if problems:
+            print("stackage-matrix --check FAILED:")
+            for problem in problems:
+                print(f"  - {problem}")
+            return 2
+        print(f"stackage-matrix --check OK "
+              f"({len(smoke)} smoke packages, {len(variants)} variants)")
+        return 0
 
     if args.merge_shards:
         paths: list[str] = []
