@@ -664,6 +664,36 @@ byteArrayPinned = FieldRefSite byteArrayRef "pinned" TInt32
 byteArrayCtor :: CallSite
 byteArrayCtor = CallSite byteArrayRef ".ctor" True [] TVoid [TInt32]
 
+-- | Managed pointer to word slot @i@ of the 'GhcByteArray' in
+-- argument @a@: the @ref object@ the 'Interlocked' and 'Volatile'
+-- sites take.
+wordSlotAddr :: Word32 -> Word32 -> [CilInstr]
+wordSlotAddr a i =
+  [ ILdArg a, ILdFld byteArrayBuf, ILdArg i, IConv ConvI4, ILdElemA TObject ]
+
+-- | @Interlocked.Exchange<object>@: the sequentially consistent
+-- word store of @atomicWriteIntArray#@.
+byteArrayExchangeSite :: CallSite
+byteArrayExchangeSite = CallSite sysInterlocked "Exchange" False
+  [TObject] (TMVar 0) [TByRef (TMVar 0), TMVar 0]
+
+-- Note [Interlocked Word-Lane Atomics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A 'GhcByteArray' word is a boxed @int64@ in an @object[]@ slot, and
+-- every store allocates a fresh box, so the slot's /reference/ is a
+-- version stamp: the lock-free read-modify-write is the classic
+-- compare-and-swap loop on the reference, with no ABA hazard (a box
+-- is never reused while a loop holds it). 'AtomicCas' and
+-- 'AtomicFetch' read the box with @Volatile.Read@, derive the new
+-- word, and publish a fresh box with @Interlocked.CompareExchange@;
+-- a lost race re-reads and retries, so the returned previous word is
+-- the one the winning exchange actually replaced (@casIntArray#@ and
+-- @fetch*IntArray#@ semantics). 'AtomicRead' is an acquire load and
+-- 'AtomicWrite' an @Interlocked.Exchange@ (the full fence GHC gives
+-- @atomicWriteIntArray#@). Plain 'GetWord'/'SetWord' keep their
+-- non-atomic lanes. The sub-word lanes pack several bytes into one
+-- box and keep their existing non-atomic read-modify-write.
+
 -- | Build a static helper method with explicit locals.
 mkStaticLocals :: String -> CilType -> [(String, CilType)] -> [CilLocal]
   -> [CilInstr] -> CilMethod
@@ -779,6 +809,59 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       [ ILdArg 0, ILdFld byteArrayBuf
       , ILdArg 1, IConv ConvI4, ILdArg 2, IBox TInt64
       , IStElem ElemRef, IRet
+      ]
+  -- See Note [Interlocked Word-Lane Atomics].
+  , mkMethod "AtomicRead" TInt64
+      [("arr", TClass byteArrayRef), ("i", TInt64)] True
+      (wordSlotAddr 0 1 ++
+        [ ICall thunkReadSite, IUnboxAny TInt64, IRet ])
+  , mkMethod "AtomicWrite" TVoid
+      [("arr", TClass byteArrayRef), ("i", TInt64), ("v", TInt64)] True
+      (wordSlotAddr 0 1 ++
+        [ ILdArg 2, IBox TInt64, ICall byteArrayExchangeSite, IPop, IRet ])
+  , mkStaticLocals "AtomicCas" TInt64
+      [ ("arr", TClass byteArrayRef), ("i", TInt64)
+      , ("expected", TInt64), ("new", TInt64) ]
+      [CilLocal TObject False, CilLocal TInt64 False]
+      ([ ILabel (Label "acas$loop") ] ++ wordSlotAddr 0 1 ++
+        [ ICall thunkReadSite, IStLoc 0
+        , ILdLoc 0, IUnboxAny TInt64, IStLoc 1
+        , ILdLoc 1, ILdArg 2, ICeq, IBrFalse (Label "acas$done") ] ++
+        wordSlotAddr 0 1 ++
+        [ ILdArg 3, IBox TInt64, ILdLoc 0
+        , ICall thunkCasSite, ILdLoc 0, IBeq (Label "acas$done")
+        , IBr (Label "acas$loop")
+        , ILabel (Label "acas$done"), ILdLoc 1, IRet ])
+  , mkStaticLocals "AtomicFetch" TInt64
+      [ ("arr", TClass byteArrayRef), ("i", TInt64)
+      , ("op", TInt32), ("v", TInt64) ]
+      [CilLocal TObject False, CilLocal TInt64 False]
+      ([ ILabel (Label "afetch$loop") ] ++ wordSlotAddr 0 1 ++
+        [ ICall thunkReadSite, IStLoc 0
+        , ILdLoc 0, IUnboxAny TInt64, IStLoc 1 ] ++
+        wordSlotAddr 0 1 ++
+        [ ILdLoc 1, ILdArg 2, ILdArg 3
+        , ICall (CallSite byteArrayRef "AtomicOp" False []
+            TInt64 [TInt64, TInt32, TInt64])
+        , IBox TInt64, ILdLoc 0
+        , ICall thunkCasSite, ILdLoc 0, IBeq (Label "afetch$done")
+        , IBr (Label "afetch$loop")
+        , ILabel (Label "afetch$done"), ILdLoc 1, IRet ])
+  -- Operator table for 'AtomicFetch': 0 add, 1 sub, 2 and, 3 or,
+  -- 4 xor, 5 nand (the order of the @fetch*IntArray#@ primops).
+  , mkMethod "AtomicOp" TInt64
+      [("old", TInt64), ("op", TInt32), ("v", TInt64)] True
+      [ ILdArg 1, ILdcI4 0, IBeq (Label "aop$add")
+      , ILdArg 1, ILdcI4 1, IBeq (Label "aop$sub")
+      , ILdArg 1, ILdcI4 2, IBeq (Label "aop$and")
+      , ILdArg 1, ILdcI4 3, IBeq (Label "aop$or")
+      , ILdArg 1, ILdcI4 4, IBeq (Label "aop$xor")
+      , ILdArg 0, ILdArg 2, IAnd, INot, IRet
+      , ILabel (Label "aop$add"), ILdArg 0, ILdArg 2, IAdd, IRet
+      , ILabel (Label "aop$sub"), ILdArg 0, ILdArg 2, ISub, IRet
+      , ILabel (Label "aop$and"), ILdArg 0, ILdArg 2, IAnd, IRet
+      , ILabel (Label "aop$or"), ILdArg 0, ILdArg 2, IOr, IRet
+      , ILabel (Label "aop$xor"), ILdArg 0, ILdArg 2, IXor, IRet
       ]
   , mkStaticLocals "GetByte" TInt64
       [("arr", TClass byteArrayRef), ("i", TInt64)]

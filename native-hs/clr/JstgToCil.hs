@@ -1346,6 +1346,20 @@ byteArraySetWord :: CallSite
 byteArraySetWord = CallSite byteArrayRef "SetWord" False [] TVoid
   [TClass byteArrayRef, TInt64, TInt64]
 
+-- | Interlocked word-lane sites (see Note [Atomic IntArray
+-- Read-Modify-Write] and Note [Interlocked Word-Lane Atomics] in
+-- "GhcClrRtsGen").
+byteArrayAtomicRead, byteArrayAtomicWrite, byteArrayAtomicCas,
+  byteArrayAtomicFetch :: CallSite
+byteArrayAtomicRead = CallSite byteArrayRef "AtomicRead" False []
+  TInt64 [TClass byteArrayRef, TInt64]
+byteArrayAtomicWrite = CallSite byteArrayRef "AtomicWrite" False [] TVoid
+  [TClass byteArrayRef, TInt64, TInt64]
+byteArrayAtomicCas = CallSite byteArrayRef "AtomicCas" False []
+  TInt64 [TClass byteArrayRef, TInt64, TInt64, TInt64]
+byteArrayAtomicFetch = CallSite byteArrayRef "AtomicFetch" False []
+  TInt64 [TClass byteArrayRef, TInt64, TInt32, TInt64]
+
 byteArrayGetByte :: CallSite
 byteArrayGetByte = CallSite byteArrayRef "GetByte" False []
   TInt64 [TClass byteArrayRef, TInt64]
@@ -4545,32 +4559,27 @@ statefulCode primop vals = case (primop, vals) of
   -- 'writeWordOp'); each read-modify-write boxes the observed word
   -- and rewrites the cell through a re-read plus the ALU operator
   -- ('fetchNandIntArray#' stores @~(old .&. operand)@, verified
-  -- against the pinned native run). Like 'lowerCasIntArray' and the
-  -- atomic read, the sequence is single-capability exact: this tier
-  -- has no preemptive scheduler ('HsThread.Spawn' verifies the child
-  -- action but never schedules it), so no preemptive writer can
-  -- interleave the read-modify-write; true multi-threaded atomicity
-  -- (a locked or interlocked word lane) arrives with the scheduler
-  -- and its memory model, at which point this lowering is the caller
-  -- of that lane rather than its reimplementation.
-  ("fetchAddIntArray#", [a, i, v]) -> fetchAlu [IAdd] a i v
-  ("fetchSubIntArray#", [a, i, v]) -> fetchAlu [ISub] a i v
-  ("fetchAndIntArray#", [a, i, v]) -> fetchAlu [IAnd] a i v
-  ("fetchOrIntArray#", [a, i, v]) -> fetchAlu [IOr] a i v
-  ("fetchXorIntArray#", [a, i, v]) -> fetchAlu [IXor] a i v
-  ("fetchNandIntArray#", [a, i, v]) -> fetchAlu [IAnd, INot] a i v
-  -- | The atomic store observes the same word lane as the plain write
-  -- (See Note [Atomic IntArray Read-Modify-Write]): an aligned word
-  -- store is already single-copy atomic on every registered target,
-  -- and atomicity against preemptive writers arrives with the
-  -- scheduler (see the CAS note at 'lowerCasIntArray').
+  -- against the pinned native run). Every member rides
+  -- @System.Threading.Interlocked@ through 'GhcByteArray' (see Note
+  -- [Interlocked Word-Lane Atomics] in "GhcClrRtsGen"): 'casIntArray#'
+  -- and 'fetch*IntArray#' are compare-exchange loops on the slot's
+  -- box, 'atomicReadIntArray#' is a @Volatile.Read@, and
+  -- 'atomicWriteIntArray#' an @Interlocked.Exchange@, so they are
+  -- atomic against any preemptive writer. The address-relative twins
+  -- ('fetch*WordAddr#') keep their single-capability lanes.
+  ("fetchAddIntArray#", [a, i, v]) -> fetchAtomic 0 a i v
+  ("fetchSubIntArray#", [a, i, v]) -> fetchAtomic 1 a i v
+  ("fetchAndIntArray#", [a, i, v]) -> fetchAtomic 2 a i v
+  ("fetchOrIntArray#", [a, i, v]) -> fetchAtomic 3 a i v
+  ("fetchXorIntArray#", [a, i, v]) -> fetchAtomic 4 a i v
+  ("fetchNandIntArray#", [a, i, v]) -> fetchAtomic 5 a i v
+  -- | The atomic store is a sequentially consistent exchange of the
+  -- word lane (See Note [Atomic IntArray Read-Modify-Write]).
   ("atomicWriteIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
-    directUnit <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
-  -- | The atomic read observes the same word lane as the plain read;
-  -- atomicity against preemptive writers arrives with the scheduler
-  -- (see the CAS note at 'lowerCasIntArray').
+    directUnit <$> writeWordOp byteArrayAtomicWrite aty acode ity icode vty vcode
+  -- | The atomic read is an acquire load of the word lane.
   ("atomicReadIntArray#", [(aty, acode), (ity, icode)]) ->
-    directBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
+    directBoxed <$> readWordOp byteArrayAtomicRead aty acode ity icode
   ("copyByteArray#", [(saty, sacode), (soty, socode)
       , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
     src <- coerceTo (TClass byteArrayRef) (saty, sacode)
@@ -5202,6 +5211,23 @@ fetchAlu ops (aty, acode) (ity, icode) (vty, vcode) = do
   let upd = arr ++ i ++ arr ++ i ++ [ICall byteArrayGetWord]
         ++ v ++ ops ++ [ICall byteArraySetWord]
   Right (PairIt, TObject, old ++ upd)
+
+-- | Interlocked read-modify-write over the word lane (See Note
+-- [Atomic IntArray Read-Modify-Write]): one @AtomicFetch@ call whose
+-- operator code is 0 add, 1 sub, 2 and, 3 or, 4 xor, 5 nand, and
+-- whose result is the previously stored word, boxed for the pair.
+fetchAtomic :: Int
+  -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+  -> (CilType, [CilInstr])
+  -> Either String (PairMode, CilType, [CilInstr])
+fetchAtomic opc (aty, acode) (ity, icode) (vty, vcode) = do
+  arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+  i <- coerceTo TInt64 (ity, icode)
+  v <- coerceTo TInt64 (vty, vcode)
+  old <- boxToObject (TInt64,
+    arr ++ i ++ [ILdcI4 (fromIntegral opc)] ++ v
+      ++ [ICall byteArrayAtomicFetch])
+  Right (PairIt, TObject, old)
 
 -- | Call a static RTS method, coercing each argument to its declared
 -- parameter type.
@@ -6194,9 +6220,10 @@ lowerQuotRemWord2 args = case args of
 -- values may differ from libm in the last ulp, like every managed
 -- backend. 'Float#' arguments narrow to @float32@ around each
 -- operation, so every step rounds at single precision. The inverse
--- hyperbolics ('asinh', 'acosh', 'atanh') and 'expm1'/'log1p' have
--- no BCL entry and lower to exact-arithmetic compositions
--- (@log(x+sqrt(x*x+1))@ and friends); 'fabs' clears the sign bit,
+-- hyperbolics ('asinh', 'acosh', 'atanh') have no BCL entry and
+-- lower to exact-arithmetic compositions (@log(x+sqrt(x*x+1))@ and
+-- friends); 'expm1'/'log1p' lower to the compensated forms of
+-- Note [Compensated expm1 and log1p]; 'fabs' clears the sign bit,
 -- which is exact. The 'fma' family composes without hardware
 -- fusion, matching this backend's existing 'fmaddDouble#' lane (two
 -- roundings, never one).
@@ -6214,6 +6241,31 @@ lowerQuotRemWord2 args = case args of
 -- sign bit instead. Results ride the right-nested 'ValueTuple2'
 -- carrier, so 'MultiAlt' projection works unchanged
 -- (see Note [Scalar Bit Operations] for the carrier shape).
+
+-- Note [Compensated expm1 and log1p]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The BCL has no @expm1@\/@log1p@ (@Double.ExpM1@ and @Double.LogP1@ are
+-- the naive @exp(x)-1@ and @log(x+1)@), and the naive forms cancel
+-- catastrophically for small @x@: @exp(1e-10)-1@ keeps seven correct
+-- digits against @expm1@'s sixteen. The lowering uses the standard
+-- compensated forms (Kahan; Higham, /Accuracy and Stability of
+-- Numerical Algorithms/, 2nd ed., Alg. 1.1 and sec. 1.14.1):
+--
+-- > expm1 x = let u = exp x in
+-- >   if u == 1 then x
+-- >   else if u - 1 == -1 then -1          -- saturated (x << 0)
+-- >   else if u - 1 == u then u            -- inf or too large to correct
+-- >   else (u - 1) * x / log u
+-- > log1p x = let u = 1 + x in
+-- >   if u == 1 then x
+-- >   else if u - 1 == u then log u        -- inf or too large to correct
+-- >   else log u * x / (u - 1)
+--
+-- Both are a few ulp accurate for every finite @x@ and reproduce the
+-- signed-zero, infinity and NaN behavior of libm (@expm1 (-0) = -0@,
+-- @log1p (-1) = -inf@, @log1p x = NaN@ for @x < -1@). The 'Float#'
+-- lane runs the same kernel in double precision and narrows once, so
+-- it is correctly rounded to single precision for practical inputs.
 
 -- | Admit the scalar-float transcendental, fused-family, power, and
 -- absolute-value spellings (see Note [Unboxed Float Transcendentals
@@ -6277,11 +6329,11 @@ lowerFloatTrans :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerFloatTrans name args = do
   let isDouble = name == "**##" || "Double#" `isSuffixOf` name
   case (isDouble, args) of
-    (True, [a]) -> do
+    (True, [a]) | isUnary name -> do
       (ty, code) <- lowerArg a
       c <- either throwL return (coerceTo TFloat64 (ty, code))
       singleDouble name c
-    (False, [a]) -> do
+    (False, [a]) | isUnary name -> do
       (ty, code) <- lowerArg a
       c <- either throwL return (coerceTo TFloat64 (ty, code))
       singleFloat name c
@@ -6318,6 +6370,10 @@ lowerFloatTrans name args = do
     isFma n = n `elem`
       [ "fmsubDouble#", "fnmaddDouble#", "fnmsubDouble#"
       , "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#" ]
+    -- | One-operand spellings; a binary or ternary spelling applied
+    -- to one argument falls through to the arity refusal.
+    isUnary :: String -> Bool
+    isUnary n = n /= "**##" && n /= "powerFloat#" && not (isFma n)
     -- | Single-argument double lane.
     singleDouble :: String -> [CilInstr] -> Lower (CilType, [CilInstr])
     singleDouble n c = case n of
@@ -6327,16 +6383,8 @@ lowerFloatTrans name args = do
           c ++ [ ICall bitConverterD2L, IStLoc t
                , ILdLoc t, ILdcI8 0x7FFFFFFFFFFFFFFF, IAnd
                , ICall bitConverterL2D ])
-      "expm1Double#" -> do
-        t <- freshSlot TFloat64
-        return (TFloat64,
-          c ++ [ IStLoc t, ILdLoc t, ICall (mathSite "Exp")
-               , ILdcR8 1, ISub ])
-      "log1pDouble#" -> do
-        t <- freshSlot TFloat64
-        return (TFloat64,
-          c ++ [ IStLoc t, ILdcR8 1, ILdLoc t, IAdd
-               , ICall (mathSite "Log") ])
+      "expm1Double#" -> compensated True True c
+      "log1pDouble#" -> compensated False True c
       "asinhDouble#" -> asinhBody True c
       "acoshDouble#" -> acoshBody True c
       "atanhDouble#" -> atanhBody True c
@@ -6352,18 +6400,8 @@ lowerFloatTrans name args = do
           c ++ [ IConv ConvR4, ICall bitConverterF2I, IStLoc t
                , ILdLoc t, ILdcI4 0x7FFFFFFF, IAnd
                , ICall bitConverterI2F, IConv ConvR8 ])
-      "expm1Float#" -> do
-        t <- freshSlot TFloat64
-        return (TFloat64,
-          c ++ [ IConv ConvR4, IConv ConvR8, IStLoc t
-               , ILdLoc t, ICall (mathSite "Exp")
-               , ILdcR8 1, ISub, IConv ConvR4, IConv ConvR8 ])
-      "log1pFloat#" -> do
-        t <- freshSlot TFloat64
-        return (TFloat64,
-          c ++ [ IConv ConvR4, IConv ConvR8, IStLoc t
-               , ILdcR8 1, ILdLoc t, IAdd
-               , ICall (mathSite "Log"), IConv ConvR4, IConv ConvR8 ])
+      "expm1Float#" -> compensated True False (c ++ rnd False)
+      "log1pFloat#" -> compensated False False (c ++ rnd False)
       "asinhFloat#" -> asinhBody False c
       "acoshFloat#" -> acoshBody False c
       "atanhFloat#" -> atanhBody False c
@@ -6382,6 +6420,42 @@ lowerFloatTrans name args = do
     sqrtC :: Bool -> [CilInstr]
     sqrtC True = [ICall (mathSite "Sqrt")]
     sqrtC False = [IConv ConvR4, ICall (mathSiteF "Sqrt"), IConv ConvR8]
+    -- | Cancellation-free @expm1@ (first argument 'True') and
+    -- @log1p@ ('False'); see Note [Compensated expm1 and log1p].
+    -- The kernel always runs in double precision; the 'Float#' lane
+    -- narrows the finished result once.
+    compensated :: Bool -> Bool -> [CilInstr] -> Lower (CilType, [CilInstr])
+    compensated isExp isD c = do
+      tx <- freshSlot TFloat64
+      tu <- freshSlot TFloat64
+      tm <- freshSlot TFloat64
+      tr <- freshSlot TFloat64
+      lX <- freshLabel "cmp$x"
+      lN <- freshLabel "cmp$neg1"
+      lU <- freshLabel "cmp$u"
+      lD <- freshLabel "cmp$done"
+      let setR = [IStLoc tr, IBr lD]
+          pre | isExp = [ILdLoc tx, ICall (mathSite "Exp"), IStLoc tu]
+              | otherwise = [ILdcR8 1, ILdLoc tx, IAdd, IStLoc tu]
+          -- u == 1: the correction term vanishes, the result is x.
+          unit = [ILdLoc tu, ILdcR8 1, IBeq lX, ILdLoc tu, ILdcR8 1, ISub, IStLoc tm]
+          -- expm1 only: exp(x) - 1 == -1 means the result saturated.
+          sat | isExp = [ILdLoc tm, ILdcR8 (-1), IBeq lN]
+              | otherwise = []
+          -- u - 1 == u: u is infinite or too large to correct.
+          huge = [ILdLoc tm, ILdLoc tu, IBeq lU]
+          core | isExp = [ ILdLoc tm, ILdLoc tx, IMul
+                         , ILdLoc tu, ICall (mathSite "Log"), IDiv ]
+               | otherwise = [ ILdLoc tu, ICall (mathSite "Log")
+                             , ILdLoc tx, IMul, ILdLoc tm, IDiv ]
+          atU | isExp = [ILdLoc tu]
+              | otherwise = [ILdLoc tu, ICall (mathSite "Log")]
+      return (TFloat64,
+        c ++ [IStLoc tx] ++ pre ++ unit ++ sat ++ huge ++ core ++ setR
+          ++ [ILabel lX, ILdLoc tx] ++ setR
+          ++ [ILabel lN, ILdcR8 (-1)] ++ setR
+          ++ [ILabel lU] ++ atU ++ setR
+          ++ [ILabel lD, ILdLoc tr] ++ rnd isD)
     -- | 'asinh(x) = log(x + sqrt(x*x + 1))'.
     asinhBody :: Bool -> [CilInstr] -> Lower (CilType, [CilInstr])
     asinhBody isD c = do
@@ -7262,14 +7336,9 @@ lowerAtomicModify name args = case args of
 -- | Lower @casIntArray# arr i old new@: compare the word lane against
 -- the expected value, replacing it only on equality, and return the
 -- previously stored value (so the winner test is @prev == old@, exactly
--- as the native primop specifies). The sequence is single-capability
--- exact: this tier has no preemptive scheduler (@HsThread.Spawn@
--- verifies the child action but never schedules it, see
--- 'hsThreadDef'), so no preemptive writer can interleave the
--- read-compare-write; true multi-threaded atomicity (a locked or
--- interlocked word lane) arrives with the scheduler and its memory
--- model, at which point this lowering is the caller of that lane
--- rather than its reimplementation.
+-- as the native primop specifies). The compare-exchange runs through
+-- @GhcByteArray.AtomicCas@, an @Interlocked@ loop (see Note
+-- [Interlocked Word-Lane Atomics] in "GhcClrRtsGen").
 lowerCasIntArray :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerCasIntArray args = case args of
   [arrA, idxA, oldA, newA] -> do
@@ -7289,16 +7358,11 @@ lowerCasIntArray args = case args of
     new <- case coerceTo TInt64 (nty, ncode) of
       Left err -> throwL err
       Right c -> return c
-    skipL <- freshLabel "cas$skip"
-    -- Both the taken and the skipped path leave exactly the observed
-    -- word on the stack; the trailing box consumes it once, and the
-    -- duplicating carrier keeps the payload in both lanes for the
-    -- one- and two-binder multi-case shapes (see Note [Erased-State
-    -- Result Carrier]).
-    let body = arr ++ i ++ [ICall byteArrayGetWord]
-          ++ [IDup] ++ old ++ [ICeq, IBrFalse skipL]
-          ++ arr ++ i ++ new ++ [ICall byteArraySetWord]
-          ++ [ILabel skipL]
+    -- One interlocked compare-exchange loop returns the observed
+    -- word; the duplicating carrier keeps the payload in both lanes
+    -- for the one- and two-binder multi-case shapes (see Note
+    -- [Erased-State Result Carrier]).
+    let body = arr ++ i ++ old ++ new ++ [ICall byteArrayAtomicCas]
     case boxToObject (TInt64, body) of
       Left err -> throwL err
       Right boxed -> return (TObject, repairDupState boxed)

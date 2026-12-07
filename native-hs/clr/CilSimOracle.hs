@@ -593,7 +593,98 @@ nativeRtsCall parent mname params heap store pc = case parent of
   "CatchFrame" -> Just <$> nativeCatch mname params heap store pc
   "MaskFrame" -> Just <$> nativeMask mname params heap store pc
   "UpdateFrame" -> Just <$> nativeUpdate mname params heap store pc
+  "GhcByteArray" | mname `elem` byteArrayAtomics ->
+    Just <$> nativeByteArrayAtomic mname params heap store pc
   _ -> Right Nothing
+
+-- | The 'GhcByteArray' word-lane atomics. Their real bodies use
+-- @ldelema@ plus @Interlocked@\/@Volatile@, which are outside the
+-- decoded subset (managed pointers), so the single-threaded oracle
+-- models each as the sequential read-modify-write it is observably
+-- equivalent to. See Note [Atomic IntArray Read-Modify-Write] in
+-- "JstgToCil".
+byteArrayAtomics :: [String]
+byteArrayAtomics = ["AtomicRead", "AtomicWrite", "AtomicCas", "AtomicFetch"]
+
+-- | Sequential model of @GhcByteArray.Atomic*@: @AtomicRead arr i@,
+-- @AtomicWrite arr i v@, @AtomicCas arr i expected new@ (returns the
+-- previously stored word, storing @new@ only on a match), and
+-- @AtomicFetch arr i op v@ (returns the previous word; @op@ is
+-- 0 add, 1 sub, 2 and, 3 or, 4 xor, 5 nand, wrapping at 64 bits).
+-- The word lane is the @buf@ array, the first field of the object.
+nativeByteArrayAtomic :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeByteArrayAtomic meth params heap store pc = case (meth, params) of
+  ("AtomicRead", [a, i]) -> do
+    (_, _, _, old) <- slot a i
+    Right (retVal heap store (VInt old))
+  ("AtomicWrite", [a, i, v]) -> do
+    (bufRef, idx, _, _) <- slot a i
+    new <- wordOf v
+    heap2 <- store64 bufRef idx new
+    Right (retVoid heap2 store)
+  ("AtomicCas", [a, i, e, n]) -> do
+    (bufRef, idx, _, old) <- slot a i
+    expected <- wordOf e
+    new <- wordOf n
+    heap2 <- if old == expected then store64 bufRef idx new else Right heap
+    Right (retVal heap2 store (VInt old))
+  ("AtomicFetch", [a, i, o, v]) -> do
+    (bufRef, idx, _, old) <- slot a i
+    opc <- wordOf o
+    operand <- wordOf v
+    new <- case opc of
+      0 -> Right (old + operand)
+      1 -> Right (old - operand)
+      2 -> Right (old .&. operand)
+      3 -> Right (old .|. operand)
+      4 -> Right (old `xorI` operand)
+      5 -> Right (complement (old .&. operand))
+      _ -> Left ("CilSimOracle: GhcByteArray.AtomicFetch with unknown "
+        ++ "operator " ++ show opc ++ " (offset " ++ show pc ++ ")")
+    heap2 <- store64 bufRef idx new
+    Right (retVal heap2 store (VInt old))
+  _ -> Left ("CilSimOracle: GhcByteArray." ++ meth ++ " needs a different "
+    ++ "argument shape, found " ++ show (length params) ++ " argument(s)"
+    ++ " (offset " ++ show pc ++ ")")
+  where
+    wordOf :: OracleValue -> Either String Integer
+    wordOf (VInt n) = Right n
+    wordOf v = Left ("CilSimOracle: GhcByteArray." ++ meth
+      ++ " needs an integer, found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    wrap64 :: Integer -> Integer
+    wrap64 n = ((n + 2 ^ (63 :: Int)) `mod` 2 ^ (64 :: Int)) - 2 ^ (63 :: Int)
+    -- | Resolve @(buf reference, slot index, array, stored word)@.
+    slot :: OracleValue -> OracleValue -> Either String (Int, Int, SimArray, Integer)
+    slot a i = do
+      r <- asRef a pc ("GhcByteArray." ++ meth)
+      obj <- heapLookup heap r pc ("GhcByteArray." ++ meth)
+      bufRef <- case IntMap.elems (soFields obj) of
+        (VRef b : _) -> Right b
+        _ -> Left ("CilSimOracle: GhcByteArray." ++ meth
+          ++ " on an object without a word buffer (offset " ++ show pc ++ ")")
+      bufObj <- heapLookup heap bufRef pc ("GhcByteArray." ++ meth)
+      arr <- maybe (Left ("CilSimOracle: GhcByteArray." ++ meth
+        ++ " buffer is not an array (offset " ++ show pc ++ ")")) Right
+        (soArray bufObj)
+      n <- wordOf i
+      if n < 0 || n >= fromIntegral (saLen arr)
+        then Left ("CilSimOracle: array index out of range at GhcByteArray."
+          ++ meth ++ " (offset " ++ show pc ++ ")")
+        else case IntMap.findWithDefault (VInt 0) (fromIntegral n) (saElems arr) of
+          VInt w -> Right (bufRef, fromIntegral n, arr, w)
+          VNull -> Right (bufRef, fromIntegral n, arr, 0)
+          other -> Left ("CilSimOracle: GhcByteArray." ++ meth
+            ++ " found a non-integer word " ++ show other
+            ++ " (offset " ++ show pc ++ ")")
+    store64 :: Int -> Int -> Integer -> Either String Heap
+    store64 bufRef idx w = do
+      bufObj <- heapLookup heap bufRef pc ("GhcByteArray." ++ meth)
+      arr <- maybe (Left "CilSimOracle: GhcByteArray buffer is not an array")
+        Right (soArray bufObj)
+      let arr2 = arr { saElems = IntMap.insert idx (VInt (wrap64 w)) (saElems arr) }
+      Right heap { hpObjs = IntMap.insert bufRef bufObj { soArray = Just arr2 }
+        (hpObjs heap) }
 
 -- | Void native result.
 retVoid :: Heap -> FieldStore -> (Heap, FieldStore, Maybe OracleValue)
@@ -1809,7 +1900,7 @@ stepOne env ds store heap fr rest fuel = do
             rid = fromIntegral (callee .&. 0x00FFFFFF) :: Int
         case table of
           0x06 -> case IntMap.lookup rid env of
-            Nothing -> doThunkNative rid
+            Nothing -> doByteArrayAtomic rid
             Just calleeCode -> do
               let sig = mcSig calleeCode
                   pops = sigParamCount sig + (if sigHasThis sig then 1 else 0)
@@ -1848,6 +1939,26 @@ stepOne env ds store heap fr rest fuel = do
           _ -> Left ("CilSimOracle: external call to token 0x"
             ++ showHex32 callee
             ++ " is unsupported (Day-1 kernels call only same-DLL methods)")
+      -- | The 'GhcByteArray' word-lane atomics have bodies outside the
+      -- decoded subset (managed pointers), so they are absent from
+      -- the method environment; model them natively here, falling
+      -- through to 'doThunkNative' for every other body-less callee.
+      doByteArrayAtomic :: Int -> Either String OracleValue
+      doByteArrayAtomic rid = do
+        mname <- methodDefName ds rid
+        let parent = shortParent (lookupParent ds rid)
+            arity = case mname of
+              "AtomicRead" -> 2
+              "AtomicWrite" -> 3
+              _ -> 4 :: Int
+        if parent /= "GhcByteArray" || mname `notElem` byteArrayAtomics
+          then doThunkNative rid
+          else do
+            (revArgs, stack2) <- popN arity (frStack fr) (frPc fr) "call"
+            (heap2, _, mret) <- nativeByteArrayAtomic mname (reverse revArgs)
+              heap store (frPc fr)
+            nextHeap heap2 (fr { frPc = frPc fr + isize
+              , frStack = maybe stack2 (: stack2) mret }) rest
       doThunkNative :: Int -> Either String OracleValue
       doThunkNative rid = do
         mname <- methodDefName ds rid
