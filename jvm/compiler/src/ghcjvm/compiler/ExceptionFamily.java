@@ -172,6 +172,42 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.ireturn();
   }
 
+  /*
+   * Note [B3 Exception Emitter Slot Arity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The control-effect branch of Codegen.primop always passes
+   * exactly {@code spec.argSlots()} argument slots and an empty result
+   * array, and the ordinary branch always passes {@code spec.argSlots()}
+   * and {@code spec.resultSlots()}; the hot path therefore never observes
+   * a short array. Direct emitter invocation (family checks, future call
+   * sites) is not so constrained, so every indexing emitter guards first:
+   * a short or long slot array refuses closed with an
+   * {@link IllegalArgumentException} (the {@code ArrayFamily} `checked`
+   * precedent) instead of surfacing the JVM's own bounds refusal, and an
+   * exact-arity call delegates unchanged. Twins share one body instance
+   * per entry shape; each row keeps its own name in the refusal.
+   */
+  private static IllegalArgumentException refuseEmitterArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "exception ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseEmitterArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -179,14 +215,16 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // Wave 29A: raise#/raiseIO# go through the per-fiber reuse cell
     // (Fiber.raiseUser): re-raising the identical payload object reuses the
     // cached USER wrapper instead of allocating one HsException per frame.
+    // Slots (live Primops Spec): raise# [LIFTED] -> 1 arg slot;
+    // raiseIO# [LIFTED, VOID] -> 1 arg slot; control-effect results unused.
     Primops.Emitter raiseEmit = (cb, a, r) -> {
       cb.aload(1);
       cb.aload(a[0]);
       cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
       cb.ireturn();
     };
-    out.put("raise#", raiseEmit);
-    out.put("raiseIO#", raiseEmit);
+    out.put("raise#", checked("raise#", 1, 0, raiseEmit));
+    out.put("raiseIO#", checked("raiseIO#", 1, 0, raiseEmit));
 
     // Raise trio (Goal 0024 P4, C4 §4): fixed-placeholder payload via
     // Fiber.raiseUser -> Abi.RAISE, ireturn, no delivery. Mirrors raise#
@@ -201,9 +239,9 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // reuse identity] in HsException).
     // `a` is empty (the single void arg takes no slot), `r` unused (the
     // control-effect branch passes new int[0]).
-    out.put("raiseUnderflow#", raisePlaceholder("underflow"));
-    out.put("raiseOverflow#", raisePlaceholder("overflow"));
-    out.put("raiseDivZero#", raisePlaceholder("divZero"));
+    out.put("raiseUnderflow#", checked("raiseUnderflow#", 0, 0, raisePlaceholder("underflow")));
+    out.put("raiseOverflow#", checked("raiseOverflow#", 0, 0, raisePlaceholder("overflow")));
+    out.put("raiseDivZero#", checked("raiseDivZero#", 0, 0, raisePlaceholder("divZero")));
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
     Primops.Emitter codegenOwned = (cb, a, r) -> {
@@ -220,12 +258,14 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     out.put("maskUninterruptible#", maskOwned);
     out.put("unmaskAsyncExceptions#", maskOwned);
 
-    out.put("getMaskingState#", (cb, a, r) -> {
+    // Slots (live Primops Spec): getMaskingState# [VOID] -> 0 arg slots,
+    // [VOID, INT] -> 1 result slot. Ordinary (non-control-effect) path.
+    out.put("getMaskingState#", checked("getMaskingState#", 0, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.getfield(EmitterSupport.CD_FIBER, "mask", CD_int);
       cb.i2l();
       cb.lstore(r[0]);
-    });
+    }));
     return Map.copyOf(out);
   }
 
@@ -251,6 +291,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   @Override
   public Set<String> controlEffects() {
     return CONTROL_EFFECTS;
+  }
+
+  /** B3 cold arm: null capture-local refusal construction lives off the hot path. */
+  private static Codegen.Failure failNullCapture() {
+    return new Codegen.Failure("catch# elided handler has a null capture local");
   }
 
   /**
@@ -387,14 +432,22 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       }
       // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): pre-sized
       // to the frozen lane capacities (4 refs, 2 words); no regrow garbage.
+      // Fail-closed on a null capture local (the admission re-check above
+      // rejects them, so this guards a stale registration, never the hot path).
       List<Codegen.Local> refLocals = new ArrayList<>(4);
       List<Codegen.Local> wordLocals = new ArrayList<>(2);
       for (Codegen.Local fl : ldc.freeLocals()) {
+        if (fl == null) {
+          throw failNullCapture();
+        }
         (fl.ref() ? refLocals : wordLocals).add(fl);
       }
       int laneMask = 0;
       List<Codegen.Local> frees = ldc.freeLocals();
       for (int i = 0; i < frees.size(); i++) {
+        if (frees.get(i) == null) {
+          throw failNullCapture();
+        }
         if (frees.get(i).ref()) {
           laneMask |= 1 << i;
         }
@@ -437,15 +490,22 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         throw new Codegen.Failure("catch# elided handler vanished before push");
       }
       int freeCount = ldc.freeLocals().size();
+      // Fail-closed on a null capture local (same stale-registration guard
+      // as the wide push below).
+      Codegen.Local cap0 = freeCount > 0 ? ldc.freeLocals().get(0) : null;
+      Codegen.Local cap1 = freeCount > 1 ? ldc.freeLocals().get(1) : null;
+      if ((freeCount > 0 && cap0 == null) || (freeCount > 1 && cap1 == null)) {
+        throw failNullCapture();
+      }
       cb.aload(1);
       ctx.infoLoad(ldc.label()).accept(cb);
-      if (freeCount > 0) {
-        cb.aload(ldc.freeLocals().get(0).slot());
+      if (cap0 != null) {
+        cb.aload(cap0.slot());
       } else {
         cb.aconst_null();
       }
-      if (freeCount > 1) {
-        cb.aload(ldc.freeLocals().get(1).slot());
+      if (cap1 != null) {
+        cb.aload(cap1.slot());
       } else {
         cb.aconst_null();
       }
