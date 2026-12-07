@@ -26,15 +26,31 @@
 -- a tool, consults ambient PATH, or guesses a layout.
 --
 -- See Note [B3 Frontend Tools Perf] in FrontendProducer.
+-- Note [W185 Unit relative-path normalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @-unit @@<file>@ unit's module targets and @-i@ dirs are relative
+-- paths resolved against the unit's @-working-dir@ offset (or the
+-- invocation directory when the unit names none), the way GHC offsets
+-- relative paths (@augmentByWorkingDirectory@). The helpers below do
+-- the pure lexical layer of that resolution: collapse duplicate
+-- separators, drop single dots, resolve interior double dots, and
+-- refuse fail-closed what cannot name a file below its anchor --
+-- absolute paths, empty spellings, NUL\/CR\/LF bytes, and @..@
+-- escapes above the anchor. Existence stays the caller's IO (first-hit
+-- probe across the recorded tools dirs, mirroring the assembler
+-- chain); nothing here touches the filesystem or invents a tool.
 module FrontendExecBinding
   ( assemblerName
   , linkerMergeName
   , maxChainDepth
   , ChainStep (..)
   , chainStep
+  , normalizeUnitRelPath
+  , anchorUnitPath
   ) where
 
 import Data.Char (isSpace)
+import Data.List (intercalate)
 import System.FilePath (takeFileName)
 
 -- | Declared GHC assembler driver spawned by the accepted frontend
@@ -100,6 +116,60 @@ chainStep bytes
     isBang _ = False
     isAbsolute ('/' : _) = True
     isAbsolute _ = False
+
+-- | Lexically normalize a unit-relative path: collapse duplicate
+-- separators, drop single dots, resolve interior double dots against
+-- the components already seen. Refuses fail-closed on empty spellings,
+-- absolute paths, NUL\/CR\/LF bytes, and @..@ escapes above the anchor;
+-- a spelling that names nothing below its anchor (such as @.@ alone)
+-- refuses as well. The result never starts with @.\/@ and never
+-- contains @\/\/@, @\/.\/@, or @\/..\/@.
+--
+-- See Note [W185 Unit relative-path normalization].
+normalizeUnitRelPath :: String -> Either String String
+normalizeUnitRelPath [] = Left "unit path is empty"
+normalizeUnitRelPath path@('/' : _)
+  = Left ("unit path must be relative, got absolute: " ++ show path)
+normalizeUnitRelPath path
+  | any isBadByte path =
+      Left ("unit path carries a forbidden byte: " ++ show path)
+  | otherwise = case push [] (splitRel path) of
+      Left why -> Left why
+      Right [] -> Left ("unit path names no file below its anchor: " ++ show path)
+      Right comps -> Right (intercalate "/" comps)
+  where
+    isBadByte c = c == '\0' || c == '\r' || c == '\n'
+    push acc [] = Right (reverse acc)
+    push acc (c : cs)
+      | null c || c == "." = push acc cs
+      | c == ".." = case acc of
+          [] -> Left ("unit path escapes its anchor: " ++ show path)
+          _ : bs -> push bs cs
+      | otherwise = push (c : acc) cs
+
+-- | Split a relative path on @/@ keeping empty and dot components for
+-- 'normalizeUnitRelPath' to judge (collapsing happens there, refusing
+-- instead of guessing when the spelling escapes its anchor).
+splitRel :: String -> [String]
+splitRel "" = [""]
+splitRel s = case break (== '/') s of
+  (comp, []) -> [comp]
+  (comp, _ : rest) -> comp : splitRel rest
+
+-- | Anchor a normalized unit-relative spelling under a base offset:
+-- the empty base is the invocation directory, any other base is a
+-- unit @-working-dir@ offset that must itself normalize cleanly. The
+-- joined spelling is normalized once more, so a base plus a relative
+-- spelling can never smuggle an escape past the anchor.
+--
+-- See Note [W185 Unit relative-path normalization].
+anchorUnitPath :: String -> String -> Either String String
+anchorUnitPath base rel = do
+  cleanBase <- if null base then Right "" else normalizeUnitRelPath base
+  cleanRel <- normalizeUnitRelPath rel
+  case cleanBase of
+    "" -> Right cleanRel
+    _ -> normalizeUnitRelPath (cleanBase ++ "/" ++ cleanRel)
 
 -- | B3: single-pass first-line field splitter. Consumes characters
 -- until the newline (or end of input); fields are maximal non-'isSpace'

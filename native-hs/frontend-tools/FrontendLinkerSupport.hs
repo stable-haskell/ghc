@@ -30,9 +30,35 @@
 -- AND resolved executable must remain in the recorded runtime read roots.
 --
 -- See Note [B3 Frontend Tools Perf] in FrontendProducer.
+-- Note [W185 Multimod unit words]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each @-unit @@<file>@ response file holds one home unit's flags plus
+-- its module targets, split the GHC response-file way (blank separation
+-- with single\/double-quote and backslash handling, owned by the
+-- response reader). The helpers below mirror the driver's
+-- @_partition_unit_words@ contract (@scripts\/ghc_jvm.py@): value-taking
+-- flags (GHC @SepArg@\/@HasArg@ shapes plus the unit-only
+-- @-this-package-name@, @-working-dir@, and @-o@ spellings) consume the
+-- next word -- even dash-led -- so @-this-unit-id b@ never leaks its
+-- @b@ into the targets; the @=@-joined spelling and every other
+-- dash-led word rides whole as one flag; a lone @-@ stays a target
+-- word (GHC's stdin marker, reported loudly downstream). The flag
+-- tables mirror @_FRONTEND_VALUE_FLAGS@, @_UNIT_VALUE_FLAGS@, and
+-- @_OPT_BARE_FLAGS@ exactly; drift between the two languages is
+-- policed by the w185 triad's differential corpus.
+--
+-- A unit graph with two home units claiming the same @-this-unit-id@
+-- is never compiled: 'checkDuplicateUnitIds' refuses it fail-closed
+-- before any session starts, so no unit silently shadows another.
 module FrontendLinkerSupport
   ( linkerSupportFiles
   , linkerSupportExecutables
+  , partitionUnitWords
+  , unitIdsOf
+  , checkDuplicateUnitIds
+  , frontendValueFlags
+  , unitValueFlags
+  , optBareFlags
   ) where
 
 import Data.Char (isAscii, isAlphaNum)
@@ -277,3 +303,92 @@ orderedMember (x : xs) target = case compare target x of
   EQ -> True
   GT -> orderedMember xs target
   LT -> False
+
+-- | GHC value-taking flags mirrored from @_FRONTEND_VALUE_FLAGS@
+-- (@scripts\/ghc_jvm.py@, which mirrors @compiler\/GHC\/Driver\/Session.hs@).
+--
+-- See Note [W185 Multimod unit words].
+frontendValueFlags :: [String]
+frontendValueFlags =
+  [ "-package", "-package-id", "-package-db", "-package-env"
+  , "-hide-package", "-trust", "-distrust", "-ignore-package"
+  , "-main-is", "-this-unit-id", "-with-rtsopts"
+  , "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir"
+  , "-hiedir", "-hpcdir", "-tmpdir"
+  , "-ohi", "-osuf", "-odsuf"
+  , "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt"
+  , "-dinline-check", "-drule-check"
+  , "-pgmL"
+  ]
+
+-- | Unit-only value-taking flags mirrored from @_UNIT_VALUE_FLAGS@: the
+-- unit's package name, its relative-path offset (space form; the
+-- @=@-joined form rides whole), and its own link\/output name (a
+-- frontend detail, never the driver's @-o@).
+--
+-- See Note [W185 Multimod unit words].
+unitValueFlags :: [String]
+unitValueFlags = ["-this-package-name", "-working-dir", "-o"]
+
+-- | Bare @-opt<phase>@ flags mirrored from @_OPT_BARE_FLAGS@ (GHC
+-- @HasArg@: @-optc arg@ or glued @-optcarg@, plus the @=@-joined
+-- spelling). Only the exact bare spelling takes a separate value.
+--
+-- See Note [W185 Multimod unit words].
+optBareFlags :: [String]
+optBareFlags =
+  [ "-optlm", "-optlo", "-optlc", "-optlas", "-opti", "-optL"
+  , "-optP", "-optJSP", "-optCmmP", "-optF", "-optc", "-optcxx"
+  , "-opta", "-optl", "-optwindres"
+  ]
+
+-- | Split expanded unit words into @(flags, targets)@. Value-taking
+-- flags consume the next word exactly like GHC's @SepArg@\/@HasArg@ --
+-- even dash-led -- so @-this-unit-id b@ never leaks its @b@ into the
+-- targets. The @=@-joined spelling and every other dash-led word rides
+-- whole as one flag; a lone @-@ counts as a target word.
+--
+-- See Note [W185 Multimod unit words].
+partitionUnitWords :: [String] -> ([String], [String])
+partitionUnitWords = go [] []
+  where
+    go flags targets [] = (reverse flags, reverse targets)
+    go flags targets (word : rest)
+      | isValueFlag word, (val : rest') <- rest =
+          go (val : word : flags) targets rest'
+      | isDash word = go (word : flags) targets rest
+      | otherwise = go flags (word : targets) rest
+    isValueFlag w =
+      w `elem` frontendValueFlags || w `elem` unitValueFlags || w `elem` optBareFlags
+    isDash w = case w of
+      '-' : _ : _ -> True
+      _ -> False
+
+-- | Collect @-this-unit-id@ values across one unit's flag words, in
+-- order. The space form consumes the next word (even dash-led, exactly
+-- like GHC's @SepArg@); the @=@-joined form contributes its suffix. A
+-- trailing lone flag names no id here -- the frontend reports GHC's
+-- own missing-argument error downstream.
+--
+-- See Note [W185 Multimod unit words].
+unitIdsOf :: [String] -> [String]
+unitIdsOf [] = []
+unitIdsOf ("-this-unit-id" : val : rest) = val : unitIdsOf rest
+unitIdsOf ("-this-unit-id" : []) = []
+unitIdsOf (word : rest)
+  | "-this-unit-id=" `isPrefixOf` word =
+      drop (length "-this-unit-id=") word : unitIdsOf rest
+  | otherwise = unitIdsOf rest
+
+-- | Refuse a unit graph that claims one @-this-unit-id@ twice: the
+-- second claim names the offender. Order is preserved on success.
+--
+-- See Note [W185 Multimod unit words].
+checkDuplicateUnitIds :: [String] -> Either String [String]
+checkDuplicateUnitIds ids = go ids []
+  where
+    go [] _ = Right ids
+    go (x : xs) seen
+      | x `elem` seen =
+          Left ("duplicate -this-unit-id across home units: " ++ show x)
+      | otherwise = go xs (x : seen)

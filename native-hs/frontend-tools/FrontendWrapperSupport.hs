@@ -15,11 +15,27 @@
 -- AND resolved executable must remain in the recorded runtime read roots.
 --
 -- See Note [B3 Frontend Tools Perf] in FrontendProducer.
+-- Note [W185 Multiunit frontend forwarding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream @testlib.simple_build@'s units branch emits @--make@ with one
+-- @-unit @@<file>@ pair per home unit (for example @-unit @@unitB@ or
+-- @-unit @@t25139/u1@). The helpers below mirror the driver's
+-- @_split_unit_pairs@\/@_is_unit_file_value@ contract
+-- (@scripts\/ghc_jvm.py@): strict @@@file@ grammar validation plus
+-- adjacent pair splitting, fail-closed. A bare unit id without @@@@
+-- names no expandable file, and dash-led, absolute, traversing, empty,
+-- or control-byte-carrying values never reach the filesystem: they
+-- refuse with a reason instead. Anything that is not an exact @-unit@
+-- pair (including the @=@-joined spelling, which has no GHC @SepArg@
+-- precedent) rides into the leftovers for the caller's usage-error
+-- path, exactly like the driver lane.
 module FrontendWrapperSupport
   ( wrapperSupportFiles
   , wrapperSupportExecutables
   , supportPathBound
   , maxWrapperBytes
+  , isUnitFileValue
+  , splitUnitPairs
   ) where
 
 import Data.Char (isAscii, isAlphaNum)
@@ -80,6 +96,84 @@ orderedMember (x : xs) target = case compare target x of
   EQ -> True
   GT -> orderedMember xs target
   LT -> False
+
+-- | Whether @value@ is a @-unit @@<file>@ response-file reference:
+-- exactly @@@@ followed by a relative path whose components share the
+-- single directory-component grammar @[A-Za-z0-9_][A-Za-z0-9_.\-]*@.
+-- No NUL\/CR\/LF, no whitespace, never dash-led (a flag is never eaten
+-- as the file), never absolute, and no @.@ \/ @..@ \/ empty components
+-- (no traversal out of the invocation directory).
+--
+-- See Note [W185 Multiunit frontend forwarding].
+isUnitFileValue :: String -> Bool
+isUnitFileValue ('@' : rest) = validUnitRelPath rest
+isUnitFileValue _ = False
+
+-- | The relative path behind a @-unit @@<file>@ reference: nonempty,
+-- never dash-led or absolute, free of whitespace and control bytes,
+-- with every @/@-separated component in the unit grammar.
+validUnitRelPath :: String -> Bool
+validUnitRelPath [] = False
+validUnitRelPath path@(c : _)
+  = c /= '-'
+    && c /= '/'
+    && all validUnitByte path
+    && all validUnitComp (splitComps path)
+
+-- | Bytes admitted anywhere in a unit file reference: anything but
+-- whitespace and control bytes (@/@ rides as the separator; structure
+-- is checked per component).
+validUnitByte :: Char -> Bool
+validUnitByte c
+  = c /= '\0' && c /= '\r' && c /= '\n' && c /= ' ' && c /= '\t'
+
+-- | One @/@-separated component: @[A-Za-z0-9_][A-Za-z0-9_.\-]*@. The
+-- head class excludes @.@ and @-@, so @.@, @..@, and empty components
+-- (from @\/\/@, a leading @/@, or a trailing @/@) all refuse.
+validUnitComp :: String -> Bool
+validUnitComp [] = False
+validUnitComp (c : cs) = validUnitHead c && all validUnitTail cs
+
+validUnitHead :: Char -> Bool
+validUnitHead c = isAscii c && (isAlphaNum c || c == '_')
+
+validUnitTail :: Char -> Bool
+validUnitTail c = validUnitHead c || c == '.' || c == '-'
+
+-- | Split a relative path on @/@ keeping empty components (so @a\/\/b@
+-- refuses in 'validUnitComp' instead of silently collapsing).
+splitComps :: String -> [String]
+splitComps "" = [""]
+splitComps s = case break (== '/') s of
+  (comp, []) -> [comp]
+  (comp, _ : rest) -> comp : splitComps rest
+
+-- | Pull adjacent @-unit <value>@ pairs out of frontend extras.
+-- Returns the unit values in order plus the remaining flags untouched.
+-- A trailing lone @-unit@ or an empty value refuses with the missing
+-- wording; a value that is not a @@@<file>@ reference refuses with
+-- guidance. Anything else rides into the leftovers, fail-open
+-- nowhere: the caller owns the usage-error path.
+--
+-- See Note [W185 Multiunit frontend forwarding].
+splitUnitPairs :: [String] -> Either String ([String], [String])
+splitUnitPairs = go [] []
+  where
+    go units rest [] = Right (reverse units, reverse rest)
+    go units rest ("-unit" : value : toks)
+      | null value = Left missingUnitValue
+      | not (isUnitFileValue value) = Left (badUnitValue value)
+      | otherwise = go (value : units) rest toks
+    go _ _ ["-unit"] = Left missingUnitValue
+    go units rest (tok : toks) = go units (tok : rest) toks
+
+missingUnitValue :: String
+missingUnitValue =
+  "-unit needs one nonempty value, got a trailing -unit with nothing after it"
+
+badUnitValue :: String -> String
+badUnitValue value =
+  "-unit needs a @file response-file value like @unitB, got: " ++ show value
 
 supportPathBound :: [FilePath] -> FilePath -> Bool
 supportPathBound roots path = case storeRoot path of
