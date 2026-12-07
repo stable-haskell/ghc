@@ -1130,13 +1130,29 @@ checkTyClHdr :: Bool               -- True  <=> class header
 checkTyClHdr is_cls ty
   = goL emptyComments ty [] [] [] Prefix
   where
+    -- Pin the pass. Without a signature MicroHs generalises `go` and
+    -- leaves XParTy / XAppKindTy stuck on a type variable.
+    goL :: EpAnnComments -> LHsType GhcPs -> [LHsTypeArg GhcPs]
+        -> [EpToken "("] -> [EpToken ")"] -> LexicalFixity
+        -> P (LocatedN RdrName, [LHsTypeArg GhcPs], LexicalFixity,
+              [EpToken "("], [EpToken ")"], EpAnnComments)
     goL cs (L l ty) acc ops cps fix = go cs l ty acc ops cps fix
+
+    go :: EpAnnComments -> SrcSpanAnnA -> HsType GhcPs -> [LHsTypeArg GhcPs]
+       -> [EpToken "("] -> [EpToken ")"] -> LexicalFixity
+       -> P (LocatedN RdrName, [LHsTypeArg GhcPs], LexicalFixity,
+             [EpToken "("], [EpToken ")"], EpAnnComments)
 
     -- workaround to define '*' despite StarIsType
     go cs ll (HsParTy an (L l (HsStarTy _ isUni))) acc ops' cps' fix
       = do { addPsMessage (locA l) PsWarnStarBinder
            ; let name = mkOccNameFS tcClsName (starSym isUni)
+#if defined(__MHS__)
+           -- XParTy does not reduce to the paren-token pair in this match.
+           ; let a' = newAnns ll l (unsafeCoerce an)
+#else
            ; let a' = newAnns ll l an
+#endif
            ; return (L a' (Unqual name), acc, fix
                     , (reverse ops'), cps', cs) }
 
@@ -1146,7 +1162,13 @@ checkTyClHdr is_cls ty
       | isRdrTc tc               = return (ltc, lhs:rhs:acc, Infix, (reverse ops), cps, cs Semi.<> comments l)
       where lhs = HsValArg noExtField t1
             rhs = HsValArg noExtField t2
+#if defined(__MHS__)
+    go cs l (HsParTy anns ty) acc ops cps fix =
+      let (o, c) = unsafeCoerce anns :: (EpToken "(", EpToken ")")
+      in goL (cs Semi.<> comments l) ty acc (o:ops) (c:cps) fix
+#else
     go cs l (HsParTy (o,c) ty)    acc ops cps fix = goL (cs Semi.<> comments l) ty acc (o:ops) (c:cps) fix
+#endif
     go cs l (HsAppTy _ t1 t2) acc ops cps fix = goL (cs Semi.<> comments l) t1 (HsValArg noExtField t2:acc) ops cps fix
 #if defined(__MHS__)
     -- XAppKindTy does not reduce to EpToken "@" in this match. HsTypeArg's
