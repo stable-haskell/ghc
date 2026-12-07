@@ -59,6 +59,9 @@ module PkgCasFormat
   , wayCodeDyn
   , wayCodeProf
   , wayAbiVersion
+  , pkgCasSchemaVersion
+  , pkgCasSchemaTag
+  , pkgCasKnownFlags
   , maxReexportDepth
   , maxTypesynDepth
     -- * Name-space / kind / arch codes
@@ -300,6 +303,55 @@ wayCodeProf = 3
 -- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
 wayAbiVersion :: Word32
 wayAbiVersion = 1
+
+-- Note [PkgCas INV-COMP-008 Fingerprint Inclusion]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'INV-COMP-008' requires every @.pkg-cas@ cache key to bind the
+-- compiler, RTS, codegen, and CAS-schema fingerprints, so any
+-- compiler\/RTS\/codegen\/CAS change deterministically misses stale
+-- entries instead of reusing an incompatible artifact. The 128 B
+-- header already carries the three content digests (@wire@ at @0x0C@,
+-- @call@ at @0x2C@, @rts@ at @0x4C@) plus the backend\/bits\/purity
+-- codes at @0x6C@: those six tags are the compiler\/RTS\/codegen
+-- half of the key and 'PkgCasUnitLoader.UnitAbi' compares all of
+-- them across a resolution closure. The remaining half is the
+-- CAS-schema identity below: 'pkgCasSchemaVersion' mirrors the
+-- pack format version as a 'Word32' key component, and
+-- 'pkgCasSchemaTag' is the canonical schema descriptor (magic,
+-- format version, @WAY@ ABI version, header\/auth\/TOC\/record
+-- geometry). 'PkgCasUnitLoader' stamps the tag into every opened
+-- pack's 'UnitAbi', so a future schema revision changes the key
+-- and fails closed instead of aliasing old bytes. Unknown header
+-- flag bits ('pkgCasKnownFlags' mask) and the reserved target byte
+-- at @0x6F@ are refused at open: silently accepting them would let
+-- a corrupt header smuggle a key change past the fingerprint check.
+--
+-- | CAS-schema version component of the INV-COMP-008 cache key.
+-- Mirrors 'pkgCasVersion' (@1@) as a 'Word32' so resolution keys
+-- carry the schema identity alongside the content digests.
+pkgCasSchemaVersion :: Word32
+pkgCasSchemaVersion = 1
+
+-- | Canonical CAS-schema descriptor for the INV-COMP-008 cache key:
+-- @magic : format version : WAY ABI : header : auth : TOC : record@.
+-- Opened packs stamp this tag into 'PkgCasUnitLoader.UnitAbi'.
+-- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion].
+pkgCasSchemaTag :: B.ByteString
+pkgCasSchemaTag = B.pack
+  [ 0x70, 0x6B, 0x67, 0x2D, 0x63, 0x61, 0x73, 0x2D, 0x73, 0x63, 0x68
+  , 0x65, 0x6D, 0x61, 0x2D, 0x76, 0x31, 0x3A, 0x47, 0x48, 0x43, 0x50
+  , 0x4B, 0x47, 0x43, 0x31, 0x3A, 0x76, 0x31, 0x3A, 0x77, 0x61, 0x79
+  , 0x31, 0x3A, 0x31, 0x32, 0x38, 0x3A, 0x36, 0x34, 0x3A, 0x36, 0x34
+  , 0x3A, 0x31, 0x32, 0x38
+  ]
+
+-- | Mask of known header flag bits at offset @0x0A@. Any other bit
+-- is reserved and refused at open (corrupt-header fail-closed).
+-- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion].
+pkgCasKnownFlags :: Word16
+pkgCasKnownFlags =
+  flagHasCode .|. flagPureProfile .|. flagHasDocs .|. flagHasHdrs
+    .|. flagHasLink .|. flagHasBkpk .|. flagIndefinite
 
 -- ------------------------------------------------------------ errors
 

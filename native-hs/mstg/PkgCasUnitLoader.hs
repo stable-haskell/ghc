@@ -81,7 +81,7 @@ module PkgCasUnitLoader
   ) where
 
 import qualified Data.ByteString as B
-import Data.Bits ((.&.))
+import Data.Bits (complement, (.&.))
 import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -91,9 +91,12 @@ import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
 
 -- | ABI\/version tags stamped in the 128 B header: the three content
--- digests plus the backend\/bits\/purity codes. A resolution closure must
--- agree on all six.
--- See Note [PkgCas Multi-Unit Resolution Order].
+-- digests plus the backend\/bits\/purity codes, plus the CAS-schema
+-- tag. A resolution closure must agree on all seven, so any
+-- compiler\/RTS\/codegen\/CAS change deterministically misses stale
+-- entries instead of reusing an incompatible artifact.
+-- See Note [PkgCas Multi-Unit Resolution Order] and
+-- Note [PkgCas INV-COMP-008 Fingerprint Inclusion] in PkgCasFormat.
 data UnitAbi = UnitAbi
   { abiWire :: !B.ByteString
   , abiCall :: !B.ByteString
@@ -101,6 +104,7 @@ data UnitAbi = UnitAbi
   , abiBackend :: !Word8
   , abiBits :: !Word8
   , abiPurity :: !Word8
+  , abiCasSchema :: !B.ByteString
   } deriving (Eq, Show)
 
 -- | A verified in-memory unit pack: the resident bytes plus the parsed
@@ -267,12 +271,19 @@ openUnitPack bytes = do
   if ver /= pkgCasVersion
     then Left (pkgCasCorrupt "mem-header" 0x08 2 "unsupported version")
     else Right ()
+  flags <- getU16le bytes 0x0A
+  if flags .&. complement pkgCasKnownFlags /= 0
+    then Left (pkgCasCorrupt "mem-header" 0x0A 2 "unknown header flag bits")
+    else Right ()
   wire <- memSlice bytes 0x0C 32
   callH <- memSlice bytes 0x2C 32
   rtsH <- memSlice bytes 0x4C 32
   target <- memSlice bytes 0x6C 4
+  if B.index target 3 /= 0
+    then Left (pkgCasCorrupt "mem-header" 0x6F 1 "non-zero target reserved byte")
+    else Right ()
   let abi =
-        UnitAbi wire callH rtsH (B.index target 0) (B.index target 1) (B.index target 2)
+        UnitAbi wire callH rtsH (B.index target 0) (B.index target 1) (B.index target 2) pkgCasSchemaTag
   totalClaimed <- getU64le bytes 0x70
   if totalClaimed /= total
     then Left (pkgCasCorrupt "mem-header" 0x70 8 "totalByteSize mismatch")
