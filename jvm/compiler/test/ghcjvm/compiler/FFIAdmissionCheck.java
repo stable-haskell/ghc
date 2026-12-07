@@ -2713,6 +2713,12 @@ public final class FFIAdmissionCheck {
     } catch (Exception e) {
       check("primfloat-emit section runs", false, String.valueOf(e));
     }
+    try {
+      int w182 = W182LibmMemcpyGetenvCheck.run();
+      check("w182-libm-memcpy-getenv section", w182 == 0, "W182LibmMemcpyGetenvCheck failed: " + w182);
+    } catch (Exception e) {
+      check("w182-libm-memcpy-getenv section runs", false, String.valueOf(e));
+    }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));
     return (int) failed;

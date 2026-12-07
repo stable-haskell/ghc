@@ -718,6 +718,110 @@ public final class Admission {
   static final String MEMMOVE_LABEL = "memmove";
 
   /**
+   * EVENT-ARRAY memcpy row: the exact {@code foreign ccall unsafe
+   * static} function {@code memcpy} with shape {@code (addr, addr,
+   * word64|int64, void#) -> addr} observed in the pinned boot-archive
+   * closure JSTG ({@code GHC.Internal.Event.Array.$wunsafeCopyFromBuffer},
+   * {@code $wensureCapacity'}, {@code $wcopy'}, {@code duplicate}, and
+   * {@code GHC.Internal.IO.Handle.Text.memcpy} / {@code $wbufReadNBNonEmpty}
+   * / {@code $wbufReadNonEmpty} / {@code hPutBuf2} share the one C {@code
+   * memcpy(dst, src, n)} declaration, destination first). Lowers to the
+   * synchronous {@code ghcjvm.rts.MemMoveOps.move} leg (leased spans,
+   * oversized refusal, overlap-safe copy, original-dst identity, no park,
+   * no errno): {@code memmove} semantics are a sound superset of the
+   * non-overlapping {@code memcpy} precondition, so the same bounds and
+   * lifetime checks apply unchanged. The length lane accepts either
+   * {@code word64} or {@code int64} (both ride the long lane; negative
+   * {@code int64} lengths refuse at runtime). Every other conv, safety,
+   * target, label, function flag, arity, or rep stays refused.
+   */
+  static final String MEMCPY_LABEL = "memcpy";
+
+  /**
+   * ENVIRONMENT getenv row: the exact {@code foreign ccall unsafe
+   * static} function {@code getenv} with shape {@code (addr, void#) ->
+   * addr} observed in the pinned boot-archive closure JSTG ({@code
+   * GHC.Internal.System.Environment.$wlvl}, called by {@code getEnv14}).
+   * Lowers to the synchronous {@code ghcjvm.rts.EnvOps.getenv} leg
+   * (strict-UTF-8 NUL-terminated name; {@code nullAddr#} when unset or
+   * the name is empty; fresh owned NUL-terminated read-only C string
+   * when present; no park, no errno, no native profile needed). Every
+   * other conv, safety, target, label, function flag, arity, or rep
+   * stays refused; in particular {@code setenv}, {@code putenv},
+   * {@code unsetenv}, and {@code system} are not admitted by this row
+   * and stay refused.
+   */
+  static final String GETENV_LABEL = "getenv";
+
+  /**
+   * LIBM foreign rows: the exact {@code foreign ccall unsafe static}
+   * functions for the 34 frozen {@code ghcjvm.rts.NativeMath} C symbols
+   * ({@code exp}, {@code expf}, {@code expm1}, {@code expm1f}, {@code
+   * log}, {@code logf}, {@code log1p}, {@code log1pf}, {@code pow},
+   * {@code powf}, {@code sin}, {@code sinf}, {@code cos}, {@code cosf},
+   * {@code tan}, {@code tanf}, {@code asin}, {@code asinf}, {@code acos},
+   * {@code acosf}, {@code atan}, {@code atanf}, {@code sinh}, {@code
+   * sinhf}, {@code cosh}, {@code coshf}, {@code tanh}, {@code tanhf},
+   * {@code asinh}, {@code asinhf}, {@code acosh}, {@code acoshf}, {@code
+   * atanh}, {@code atanhf}), as observed live in {@code testsuite-pixel}
+   * ({@code cgrun035: foreign operation cos}). Unary shapes are {@code
+   * (double, void#) -> double} / {@code (float, void#) -> float};
+   * {@code pow}/{@code powf} are {@code (double, double, void#) ->
+   * double} / {@code (float, float, void#) -> float} (state token last,
+   * threaded by STG though the helpers are pure at the Haskell level).
+   * Lowers to the synchronous {@code ghcjvm.rts.NativeMath} lane
+   * adapters (raw bit-transparent {@code (long) -> long} /
+   * {@code (long, long) -> long} edges, no conversion): the pure
+   * profile refuses loudly in the RTS (no {@code Math}/{@code
+   * StrictMath} fallback) while the native profile executes real
+   * {@code libm}. Every other conv, safety, target, label, function
+   * flag, arity, or rep stays refused. These are FOREIGN calls, not
+   * primops: no {@code Primops.spec} registration.
+   */
+  static final Set<String> LIBM_DOUBLE_LABELS = Set.of(
+      "exp", "expm1", "log", "log1p", "pow",
+      "sin", "cos", "tan", "asin", "acos", "atan",
+      "sinh", "cosh", "tanh", "asinh", "acosh", "atanh");
+  static final Set<String> LIBM_FLOAT_LABELS = Set.of(
+      "expf", "expm1f", "logf", "log1pf", "powf",
+      "sinf", "cosf", "tanf", "asinf", "acosf", "atanf",
+      "sinhf", "coshf", "tanhf", "asinhf", "acoshf", "atanhf");
+  static final String LIBM_POW_LABEL = "pow";
+  static final String LIBM_POWF_LABEL = "powf";
+
+  /**
+   * Whether {@code label} names one of the frozen libm C symbols (either
+   * carrier). Package-visible for the Codegen dispatcher and the
+   * {@code $jvmDirect} dedicated-label gate.
+   */
+  static boolean isLibmLabel(String label) {
+    return LIBM_DOUBLE_LABELS.contains(label) || LIBM_FLOAT_LABELS.contains(label);
+  }
+
+  /**
+   * The {@code NativeMath} lane method for one frozen libm C symbol, or
+   * {@code null} for any other label. The double lane binds {@code
+   * <stem>Double} ({@code pow} binds the {@code powerDouble} facade);
+   * the float lane binds {@code <stem>Float} ({@code powf} binds {@code
+   * powerFloat}). Package-visible for the Codegen emitter.
+   */
+  static String libmMethod(String label) {
+    if (LIBM_POW_LABEL.equals(label)) {
+      return "powerDouble";
+    }
+    if (LIBM_POWF_LABEL.equals(label)) {
+      return "powerFloat";
+    }
+    if (LIBM_DOUBLE_LABELS.contains(label)) {
+      return label + "Double";
+    }
+    if (LIBM_FLOAT_LABELS.contains(label)) {
+      return label.substring(0, label.length() - 1) + "Float";
+    }
+    return null;
+  }
+
+  /**
    * CSTRING strlen row: the exact {@code foreign ccall unsafe static}
    * function {@code strlen} with shape {@code (addr, void#) -> int}
    * observed in the pinned O1 export of the cstring-length fixture
@@ -2400,7 +2504,7 @@ public final class Admission {
               // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -3694,6 +3798,110 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(3));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * EVENT-ARRAY memcpy row: exact {@code foreign ccall unsafe
+     * static} function {@code (addr, addr, word64|int64, void#) ->
+     * addr} under the pinned label. The bases stay reference-lane and
+     * the length accepts either word64 or int64 (both ride the long
+     * lane; negative int64 lengths refuse at runtime in the leg). Any
+     * other label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean memcpyCopy(OpE op) {
+      Op o = op.op();
+      if (!MEMCPY_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> len = argReps(op.args().get(2));
+      if (!(ONE_WORD64.equals(len) || ONE_INT64.equals(len))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(3)));
+    }
+
+    /**
+     * ENVIRONMENT getenv row: exact {@code foreign ccall unsafe
+     * static} function {@code (addr, void#) -> addr} under the pinned
+     * label. The name stays reference-lane; the result is an
+     * {@code Addr#} (null when unset). Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean getenvForeign(OpE op) {
+      Op o = op.op();
+      if (!GETENV_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(1)));
+    }
+
+    /**
+     * LIBM rows (see {@link #LIBM_DOUBLE_LABELS} / {@link
+     * #LIBM_FLOAT_LABELS}): exact {@code foreign ccall unsafe static}
+     * function shapes {@code (double[, double], void#) -> double} /
+     * {@code (float[, float], void#) -> float} under the pinned labels.
+     * Unary labels take one value lane plus the state token; {@code
+     * pow}/{@code powf} take two value lanes plus the token. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean libmForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      String label = o.name();
+      boolean binary;
+      List<Rep> wantLane;
+      if (LIBM_POW_LABEL.equals(label)) {
+        wantLane = ONE_DOUBLE;
+        binary = true;
+      } else if (LIBM_POWF_LABEL.equals(label)) {
+        wantLane = ONE_FLOAT;
+        binary = true;
+      } else if (LIBM_DOUBLE_LABELS.contains(label)) {
+        wantLane = ONE_DOUBLE;
+        binary = false;
+      } else if (LIBM_FLOAT_LABELS.contains(label)) {
+        wantLane = ONE_FLOAT;
+        binary = false;
+      } else {
+        return false;
+      }
+      int argc = binary ? 3 : 2;
+      if (op.args().size() != argc || !wantLane.equals(op.resultReps())) {
+        return false;
+      }
+      if (!wantLane.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      if (binary && !wantLane.equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(argc - 1)));
     }
 
     /**

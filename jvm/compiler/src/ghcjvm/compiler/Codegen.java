@@ -463,6 +463,12 @@ final class Codegen {
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
+  static final ClassDesc CD_NATIVEMATH = ClassDesc.of("ghcjvm.rts.NativeMath");
+  static final MethodTypeDesc MT_NATIVEMATH_UNARY = MethodTypeDesc.of(CD_long, CD_long);
+  static final MethodTypeDesc MT_NATIVEMATH_BINARY =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
+  static final ClassDesc CD_ENVOPS = ClassDesc.of("ghcjvm.rts.EnvOps");
+  static final MethodTypeDesc MT_ENVOPS_GETENV = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
   static final ClassDesc CD_CSTRINGOPS = ClassDesc.of("ghcjvm.rts.CStringOps");
   static final MethodTypeDesc MT_CSTRINGOPS_STRLEN =
       MethodTypeDesc.of(CD_long, CD_ADDR);
@@ -28688,6 +28694,12 @@ final class Codegen {
       emitMallocFree(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
+    } else if (Admission.MEMCPY_LABEL.equals(label)) {
+      emitMemcpyCopy(op, k, m);
+    } else if (Admission.GETENV_LABEL.equals(label)) {
+      emitGetenvForeign(op, k, m);
+    } else if (Admission.isLibmLabel(label)) {
+      emitLibmForeign(op, k, m);
     } else if (Admission.STRLEN_LABEL.equals(label)) {
       emitStrlenCString(op, k, m);
     } else if (Admission.FLOAT_NAN_LABEL.equals(label)
@@ -30793,6 +30805,133 @@ final class Codegen {
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * EVENT-ARRAY memcpy row: the exact {@code (addr dst, addr src,
+   * word64|int64 len, void#) -> addr} shape into the synchronous {@code
+   * MemMoveOps.move} leg (leased native spans, oversized-unsigned
+   * refusal, overlap-safe copy, no park, no errno). {@code memmove}
+   * semantics are a sound superset of the non-overlapping {@code
+   * memcpy} precondition, so the leg, the C-order lanes, and the
+   * original-dst identity match {@link #emitMemmoveCopy} exactly; only
+   * the admitted label and the length rep (word64 or int64, both
+   * riding the long lane) differ. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitMemcpyCopy(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.MEMCPY_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val dst = argVal(op.args().get(0), m);
+    Val src = argVal(op.args().get(1), m);
+    Val len = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (!dst.ref() || !src.ref() || len.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(dst, cb);
+    cb.checkcast(CD_ADDR);
+    load(src, cb);
+    cb.checkcast(CD_ADDR);
+    load(len, cb);
+    cb.invokestatic(CD_MEMMOVEOPS, "move", MT_MEMMOVEOPS_MOVE);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * ENVIRONMENT getenv row: the exact {@code (addr name, void#) -> addr}
+   * shape into the synchronous {@code EnvOps.getenv} leg (strict-UTF-8
+   * NUL-terminated name, {@code nullAddr#} when unset or empty, fresh
+   * owned NUL-terminated read-only C string when present, no park, no
+   * errno, pure-JDK so no native profile needed). The name lane rides
+   * a reference (checked to {@code Addr}); the result is an
+   * {@code Addr#} reference. Admission has already refused every other
+   * shape; the guards below stay as backstops.
+   */
+  private void emitGetenvForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.GETENV_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val name = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!name.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(name, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_ENVOPS, "getenv", MT_ENVOPS_GETENV);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * LIBM foreign rows: the exact {@code (double[, double], void#) ->
+   * double} / {@code (float[, float], void#) -> float} shapes into the
+   * synchronous {@code NativeMath} lane adapters (raw bit-transparent
+   * {@code (long) -> long} / {@code (long, long) -> long} edges, no
+   * conversion). Value lanes already ride raw bits as longs (the float
+   * legs read only the low 32 bits); the result lane carries the raw
+   * result bits back. The pure profile refuses loudly in the RTS (no
+   * {@code Math}/{@code StrictMath} fallback); the native profile
+   * executes real {@code libm}. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitLibmForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method = Admission.libmMethod(label);
+    boolean binary =
+        Admission.LIBM_POW_LABEL.equals(label) || Admission.LIBM_POWF_LABEL.equals(label);
+    boolean wantDouble =
+        Admission.LIBM_DOUBLE_LABELS.contains(label) || Admission.LIBM_POW_LABEL.equals(label);
+    if (method == null
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (binary ? 3 : 2)
+        || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val x = argVal(op.args().get(0), m);
+    Val y = binary ? argVal(op.args().get(1), m) : null;
+    Arg token = op.args().get(binary ? 2 : 1);
+    if (x.ref() || (binary && y.ref()) || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(x, cb);
+    if (binary) {
+      load(y, cb);
+      cb.invokestatic(CD_NATIVEMATH, method, MT_NATIVEMATH_BINARY);
+    } else {
+      cb.invokestatic(CD_NATIVEMATH, method, MT_NATIVEMATH_UNARY);
+    }
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**

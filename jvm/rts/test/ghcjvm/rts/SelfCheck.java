@@ -86,6 +86,9 @@ public final class SelfCheck {
     if (MallocProvenanceCheck.run() != 0) {
       FAILURES.add("MallocProvenanceCheck");
     }
+    if (EnvOpsCheck.run() != 0) {
+      FAILURES.add("EnvOpsCheck");
+    }
     if (RtsTier1PerfCheck.run() != 0) {
       FAILURES.add("RtsTier1PerfCheck");
     }

@@ -3719,6 +3719,7 @@ final class JvmDirectWorkerLowering {
       Admission.SIGPROCMASK_WRAPPER_LABEL, Admission.TCSETATTR_WRAPPER_LABEL,
       Admission.SAVED_TERMIOS_GET_LABEL, Admission.SAVED_TERMIOS_SET_LABEL,
       Admission.MALLOC_LABEL, Admission.FREE_LABEL, Admission.MEMMOVE_LABEL,
+      Admission.MEMCPY_LABEL, Admission.GETENV_LABEL,
       Admission.STRLEN_LABEL,
       Admission.FLOAT_NAN_LABEL, Admission.FLOAT_INFINITE_LABEL,
       Admission.FLOAT_DENORMAL_LABEL, Admission.FLOAT_NEGZERO_LABEL,
@@ -3812,7 +3813,8 @@ final class JvmDirectWorkerLowering {
    * the {@code indy} gate in {@code Codegen.emitUserForeign} exactly
    * (label checks, arities, {@code isIndyWordRep} lanes); dedicated
    * boot-archive RTS labels keep their dedicated emitters via {@link
-   * #DEDICATED_FOREIGN_LABELS}. Argument-lane resolution needs scope and
+   * #DEDICATED_FOREIGN_LABELS} (plus the libm C symbols via {@code
+   * Admission.isLibmLabel}). Argument-lane resolution needs scope and
    * runs in {@code Scan.userUnsafeForeignOp}; the trailing token and
    * result shapes are scope-free and checked here so the emitter can
    * reuse the same predicate.
@@ -3832,7 +3834,7 @@ final class JvmDirectWorkerLowering {
         || label.startsWith("&") || label.startsWith("<")) {
       return false;
     }
-    if (DEDICATED_FOREIGN_LABELS.contains(label)) {
+    if (DEDICATED_FOREIGN_LABELS.contains(label) || Admission.isLibmLabel(label)) {
       return false;
     }
     if (op.args() == null || op.args().size() < 1 || op.args().size() > 7) {
