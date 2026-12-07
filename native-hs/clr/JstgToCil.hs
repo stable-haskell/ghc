@@ -137,7 +137,7 @@ import Data.Char (ord)
 import Data.Int (Int32, Int64)
 import Data.List (isPrefixOf, isSuffixOf, partition, sortOn)
 import Data.Word (Word32)
-import GHC.Float (castWord32ToFloat, castWord64ToDouble)
+import GHC.Float (castWord32ToFloat, castWord64ToDouble, float2Double)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified GhcClrRtsGen as Rts
@@ -1864,7 +1864,7 @@ lowerLiteral lit = case lit of
     bytes <- maybe (Left "bad float literal bits") Right (hexBytes bits)
     when (length bytes /= 4) (Left "bad float literal width")
     let w = foldl (\acc b -> acc * 256 + toInteger b) 0 bytes
-    Right (TFloat64, [ILdcR8 (realToFrac (castWord32ToFloat (fromInteger w)))])
+    Right (TFloat64, [ILdcR8 (float2Double (castWord32ToFloat (fromInteger w)))])
   Ast.DoubleBits bits -> do
     bytes <- maybe (Left "bad double literal bits") Right (hexBytes bits)
     when (length bytes /= 8) (Left "bad double literal width")
@@ -6434,8 +6434,30 @@ lowerFloatTrans name args = do
           | otherwise ->
               return (TFloat64, pre ++ prod ++ [INeg, ILdLoc t3, ISub] ++ rnd isD)
 
+-- Note [IEEE Bit Casts and Decoders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'castDoubleToWord64#' and 'castWord64ToDouble#' are the identity on
+-- the IEEE-754 bits ('BitConverter.DoubleToInt64Bits' and its
+-- inverse), so NaN payloads, signaling NaNs and signed zeros survive
+-- a round trip. 'decodeDouble_Int64#' and 'decodeFloat_Int#' follow
+-- @rts/StgPrimFloat.c@: split the bits, return (0, 0) for either
+-- zero, add the hidden bit (bit 52 for doubles, bit 23 for floats)
+-- for normals, and left-normalize denormals so the mantissa always
+-- has its hidden bit set, with the exponent decremented per shift.
+-- Infinities and NaNs take the normal path with biased exponent
+-- 0x7FF / 0xFF, exactly as the C routine does. A 'Float#' operand
+-- rides the widened 'TFloat64' carrier and narrows with @conv.r4@
+-- before its bits are read. Before this note's fix the float decoder
+-- skipped the hidden bit for normals, returning mantissas below
+-- 2^23, and the 'FloatBits' literal widened through @realToFrac@
+-- (a 'Rational' round trip that mangles NaN); it now uses the exact
+-- 'float2Double'. Wrong-arity applications of the
+-- cast primops refuse closed (strict mode reports @unknown-primop@
+-- with the argument count; no stub is emitted).
+
 -- | Lower one mantissa/exponent decoder (see Note [Unboxed Float
--- Transcendentals and Decoding]). The bit flow mirrors
+-- Transcendentals and Decoding] and Note [IEEE Bit Casts and
+-- Decoders]). The bit flow mirrors
 -- @rts/StgPrimFloat.c@: split the raw bits, take the zero fast
 -- path, add the hidden bit for normals, and normalize denormals by
 -- left-shifting with exponent carry. Zero signs are deterministic
@@ -6539,6 +6561,7 @@ lowerFloatDecode name args = case args of
       tMan <- freshSlot TInt32
       tExp <- freshSlot TInt32
       zeroL <- freshLabel "canon$decFZero"
+      denormL <- freshLabel "canon$decFDenorm"
       normL <- freshLabel "canon$decFNorm"
       joinL <- freshLabel "canon$decFJoin"
       tMan64 <- freshSlot TInt64
@@ -6557,7 +6580,11 @@ lowerFloatDecode name args = case args of
              -- Drop sign and exponent, keep the fraction.
              , ILdLoc tBits, ILdcI4 0x7FFFFF, IAnd, IStLoc tMan
              -- Normals gain the hidden bit; denormals normalize.
-             , ILdLoc tExp, ILdcI4 (-150), ICeq, IBrFalse joinL
+             , ILdLoc tExp, ILdcI4 (-150), ICeq, IBrTrue denormL
+             -- Normals gain the hidden bit (bit 23).
+             , ILdLoc tMan, ILdcI4 0x800000, IOr, IStLoc tMan
+             , IBr joinL
+             , ILabel denormL
              , ILdcI4 (-149), IStLoc tExp
              , ILabel normL
              , ILdLoc tMan, ILdcI4 0x800000, IAnd
