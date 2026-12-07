@@ -2011,6 +2011,9 @@ data XBindStmtTc = XBindStmtTc
   , xbstc_failOp :: FailOperator GhcTc
   }
 
+-- MicroHs kind-checks in source order. An open 'type family' clears the
+-- equation list, so these instances must follow the family declaration.
+type family XApplicativeStmt x x'
 type instance XApplicativeStmt (GhcPass _) GhcPs = NoExtField
 type instance XApplicativeStmt (GhcPass _) GhcRn = NoExtField
 type instance XApplicativeStmt (GhcPass _) GhcTc = Type
@@ -2094,8 +2097,6 @@ data ApplicativeArg idL
       -- ^ context of the do expression, used in pprArg
     }
   | XApplicativeArg !(XXApplicativeArg idL)
-
-type family XApplicativeStmt x x'
 
 -- ApplicativeArg type families
 type family XApplicativeArgOne   x
