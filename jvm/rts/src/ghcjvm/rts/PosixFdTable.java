@@ -168,12 +168,17 @@ public final class PosixFdTable {
     }
   }
 
-  /** Test-only reset of one fd entry. Same-package checks only. */
+  /**
+   * Test-only reset of one fd entry. Same-package checks only. W185-06:
+   * also drops the fd's lock hold, so a forgotten fd never retains a
+   * stale lock that a later close/dup2 would have released.
+   */
   static void forgetForTest(int fd) {
     synchronized (LIFECYCLE) {
       OPEN.remove(Integer.valueOf(fd));
       SEEN.remove(Integer.valueOf(fd));
       EPOCH.remove(Integer.valueOf(fd));
+      FD_TO_LOCK.remove(Integer.valueOf(fd));
     }
   }
 
@@ -271,13 +276,28 @@ public final class PosixFdTable {
    * D-129: legacy single-arg spelling (fd only). Uses the fd as its own
    * {@code (dev, ino)} so single-arg locks never falsely conflict across
    * fds, while still gating through the same registry as the 4-arg form.
+   *
+   * <p>W185-06: an id outside the int32 fd lane cannot name a registry
+   * key (every key is an {@code int} fd), so it fails closed with -1
+   * instead of recording under a truncated alias of a live fd.
    */
   public static int lockFile(long id) {
+    if (id != (long) (int) id) {
+      return -1;
+    }
     int fd = (int) id;
     return lockFile(fd, (long) fd, (long) fd, 0);
   }
 
+  /**
+   * W185-06: an id outside the int32 fd lane can match no registry key,
+   * so it reports not-locked (1) instead of truncating and releasing a
+   * live fd's hold.
+   */
   public static int unlockFile(long id) {
+    if (id != (long) (int) id) {
+      return 1;
+    }
     synchronized (LIFECYCLE) {
       FileLock removed = FD_TO_LOCK.remove(Integer.valueOf((int) id));
       return removed != null ? 0 : 1;

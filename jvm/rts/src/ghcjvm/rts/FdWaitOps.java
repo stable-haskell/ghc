@@ -719,6 +719,17 @@ public final class FdWaitOps {
     }
     // Negative fds ride poll(2) itself, which ignores them
     // (C-identical: never ready, never an error here).
+    // W185-06: a zero-timeout probe on a negative fd is a synchronous
+    // timeout (C-identical), answered inline with errno preserved and no
+    // park — binding-independent, so a cold binding (no published poll
+    // handle yet) matches the warm inline answer instead of parking for
+    // a worker round-trip that can only observe the same timeout.
+    // Positive timeouts keep the park-to-deadline path (native sleeps
+    // to the deadline); negative timeouts keep the unbounded park.
+    if (fdLong < 0L && msecs == 0L) {
+      f.w[0] = 0L;
+      return Abi.CONTINUE;
+    }
     int fd = (int) fdLong;
     long deadline = msecs > 0L ? deadlineAfter(msecs) : 0L;
     // Never perform the first native bind on a capability. The shared

@@ -133,6 +133,19 @@ public final class FdReadySafe {
   }
 
   /**
+   * W185-06: true only for a stdio fd (the only numbers this row answers)
+   * with a recorded close. Two unboxed comparisons, then one shared table
+   * probe (cached box for 0/1/2, no transient allocation); non-stdio fds
+   * never consult the table and keep their loud worker fault.
+   */
+  private static boolean isKnownClosedStd(long fd) {
+    if (fd != 0L && fd != 1L && fd != 2L) {
+      return false;
+    }
+    return PosixFdTable.isKnownClosed((int) fd);
+  }
+
+  /**
    * Enqueue one scalar poll without waiting.
    *
    * <p>Non-blocking: never parks. The returned handle completes when the lane
@@ -222,6 +235,14 @@ public final class FdReadySafe {
    *     message when the cell is not this row
    */
   public static Outcome call(long fd, long write, long msecs, long isSock) {
+    // W185-06: a recorded close of a stdio fd fails closed here, like C's
+    // POLLNVAL on a closed descriptor, without touching the caller's
+    // errno cell (explicit-Outcome contract) and without a lane hop.
+    // Unknown and non-stdio fds still fault loudly in the worker, and
+    // unrecorded reuse stays a kernel question (see PosixFdTable).
+    if (isKnownClosedStd(fd)) {
+      return new Outcome(-1L, DeviceErrno.EBADF);
+    }
     return awaitPermit(submitPoll(fd, write, msecs, isSock));
   }
 
@@ -245,6 +266,12 @@ public final class FdReadySafe {
     // wait, same fault rethrow, same -1-only errno rule as
     // call()/outcomeOf() above.
     // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link PosixFdOps}).
+    // W185-06: recorded-closed stdio fails closed with EBADF before the
+    // lane submit (C-identical POLLNVAL shape for this stdio-only row).
+    if (isKnownClosedStd(fd)) {
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return -1L;
+    }
     PollTask t = new PollTask(fd, write, msecs, isSock);
     POLL_LANE.submitTask(t);
     t.gate.acquireUninterruptibly();

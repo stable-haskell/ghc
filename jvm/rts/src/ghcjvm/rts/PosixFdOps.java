@@ -570,6 +570,17 @@ public final class PosixFdOps {
       // W19-2: stdout coalescing — validation above already ran with the
       // exact legacy refusals (null/non-NATIVE/overrun); the buffered
       // copy keeps the same return contract.
+      // W185-06: the buffered path bypasses the kernel, so a recorded
+      // close of fd 1 must fail closed here (like C's EBADF on a closed
+      // stdout) instead of buffering bytes for a later flush against a
+      // closed channel. A later recorded dup2 onto 1 re-admits the number
+      // via noteAlias, matching the kernel, which reopens it. The table
+      // is authoritative for recorded paths only (see its discipline
+      // note); unrecorded reuse stays a kernel question, as before.
+      if (PosixFdTable.isKnownClosed(1)) {
+        DeviceErrno.set(DeviceErrno.EBADF);
+        return -1L;
+      }
       return DeviceWrite.writeStdoutNative(src, count);
     }
     // W21-4: carrier-ThreadLocal capture-state segment (no per-call
