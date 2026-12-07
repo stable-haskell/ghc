@@ -43,9 +43,38 @@ public final class PromptTagFamily implements PrimopFamilySpi {
   private static final Map<String, Handler> HANDLERS =
       Map.of("prompt#", PromptTagFamily::emitPrompt);
 
+  /*
+   * Note [W194-05 PromptTag Handler Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The newPromptTag# emitter indexes the physical slot arrays directly
+   * and the prompt# handler resolves JVM locals, so a null carrier
+   * used to surface as the JVM's own NullPointerException with no op
+   * attribution, and a negative or past-limit slot value was silently
+   * emitted into the classfile far from the offending primop site. The
+   * emitter therefore pins the carrier first (a null builder or slot
+   * array refuses with the attributed text), then the exact (0, 1)
+   * shape and the u2 result bound; the handler pins the carrier, then
+   * the exact (3, [LIFTED]) shape, then the zero-width State# pin, then
+   * the tag/action lane check, and only then the u2 slot bounds. The
+   * State#-before-lanes order is deliberate and pinned: prompt#'s
+   * state token is operand-final, so the token check reads before the
+   * lane resolution. The PromptTagOps.prompt call is the delimiter
+   * sequence point; the return-frame push precedes the call and the
+   * call dominates the token return.
+   */
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
   private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
       "newPromptTag#", (cb, args, results) -> {
-        if (args == null || args.length != 0 || results == null || results.length != 1
+        // The carrier gate keeps the pinned refusal text: a null builder
+        // or slot array is the same malformed invocation as a bad shape.
+        if (cb == null || args == null || results == null) {
+          throw new IllegalArgumentException(
+              "newPromptTag#: need zero normalized args and one reference result local");
+        }
+        if (args.length != 0 || results.length != 1
             || results[0] < 0 || results[0] > 65534) {
           throw new IllegalArgumentException(
               "newPromptTag#: need zero normalized args and one reference result local");
@@ -92,24 +121,68 @@ public final class PromptTagFamily implements PrimopFamilySpi {
     return new Codegen.Failure("prompt# expects reference-lane tag and action locals");
   }
 
-  private static void emitPrompt(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
-      throws Codegen.Failure {
-    // Normalized OpE resultReps excludes the logical State# result. PromptOp
-    // has exactly one LIFTED result, unlike control0#'s held result bundle.
-    if (!op.op().name().equals("prompt#") || op.args().size() != 3
-        || !op.resultReps().equals(LIFTED_RESULTS)) {
-      throw failPromptArity();
-    }
+  /** B3 cold arm: slot-bound refusal construction lives off the hot path. */
+  private static Codegen.Failure failPromptSlot(String lane, int slot) {
+    return new Codegen.Failure("prompt# slot index out of bounds: " + lane
+        + " saw " + slot + ", want [0, 65535]");
+  }
+
+  /**
+   * B3 cold carrier gate: a null carrier (op, continuation, method, or
+   * context) is a malformed lowering. Outlined so the hot entry keeps
+   * its C2 {@code FreqInlineSize} (325 B) budget.
+   */
+  private static boolean isPromptMalformed(OpE op, Codegen.Cont k, Codegen.Method m,
+      CodegenCtx ctx) {
+    return op == null || k == null || m == null || ctx == null
+        || op.op() == null || op.args() == null || op.resultReps() == null;
+  }
+
+  /**
+   * B3 cold State# gate: the operand-final token check, outlined so the
+   * hot entry keeps its inline budget. Gate order is unchanged
+   * (State#-before-lanes).
+   */
+  private static void requirePromptState(OpE op, Codegen.Method m) throws Codegen.Failure {
     Arg state = op.args().get(2);
     if (!(state instanceof VarArg va) || m.locals.containsKey(va.id().key())
         || (va.id().isLocal() && !m.zeroWidth.contains(va.id().key()))) {
       throw failPromptState();
     }
+  }
+
+  /**
+   * B3 cold u2 slot gate: the tag/action bounds check, outlined so the
+   * hot entry keeps its inline budget. Runs after the lane check, so
+   * refused lanes keep their lane diagnostic.
+   */
+  private static void requirePromptSlots(int tagSlot, int actionSlot) throws Codegen.Failure {
+    if (tagSlot < 0 || tagSlot > MAX_LOCAL) {
+      throw failPromptSlot("tag", tagSlot);
+    }
+    if (actionSlot < 0 || actionSlot > MAX_LOCAL) {
+      throw failPromptSlot("action", actionSlot);
+    }
+  }
+
+  private static void emitPrompt(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    // Normalized OpE resultReps excludes the logical State# result. PromptOp
+    // has exactly one LIFTED result, unlike control0#'s held result bundle.
+    if (isPromptMalformed(op, k, m, ctx)) {
+      throw failPromptArity();
+    }
+    if (!op.op().name().equals("prompt#") || op.args().size() != 3
+        || !op.resultReps().equals(LIFTED_RESULTS)) {
+      throw failPromptArity();
+    }
+    requirePromptState(op, m);
     Codegen.Val tag = ctx.argVal(op.args().get(0), m);
     Codegen.Val action = ctx.argVal(op.args().get(1), m);
     if (!tag.ref() || tag.local() == null || !action.ref() || action.local() == null) {
       throw failPromptLane();
     }
+    requirePromptSlots(tag.local().slot(), action.local().slot());
     // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
     // {@code ExceptionFamily}): the deferred budget check keeps the exact
     // refusal while the hot path skips the eagerly rendered owner string.

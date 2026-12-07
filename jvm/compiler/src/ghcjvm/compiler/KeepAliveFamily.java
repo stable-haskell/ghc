@@ -65,9 +65,45 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     return CONTROL_EFFECTS;
   }
 
+  /*
+   * Note [W194-05 KeepAlive Handler Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The handler below resolves JVM locals for its operands, so a null
+   * carrier (op, continuation, method, or context) used to surface as
+   * the JVM's own NullPointerException with no op attribution, and a
+   * negative or past-limit (> 0xFFFF, JVMS max_locals is u2) slot value
+   * was silently emitted into the classfile far from the offending
+   * primop site. The entry therefore pins the carrier first (a null
+   * carrier refuses with the attributed shape text), then the exact
+   * arity, then the kept/action lane check, then the u2 slot bounds,
+   * and only then the zero-width State# pin. The kept/action lane
+   * check stays before the State# pin so exact-arity all-word probes
+   * keep reporting their lane witness first
+   * (CompilerFamiliesAuditCheck pass-through legs). The RTS
+   * KeepAlive.apply call is the keep-alive sequence point (the helper
+   * runs the action first and the reachability fence after, in program
+   * order); the return-frame push precedes the call and the call
+   * dominates the token return, so no reordering can strand the kept
+   * object past the action.
+   */
+
+  /** B3 cold arm: shape refusal construction lives off the hot path. */
+  private static Codegen.Failure failKeepAliveArity() {
+    return new Codegen.Failure("keepAlive# expects three arguments and one lifted result");
+  }
+
   /** B3 cold arm: State# refusal construction lives off the hot path. */
   private static Codegen.Failure failKeepAliveState() {
     return new Codegen.Failure("keepAlive# expects a zero-width State# argument");
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /** B3 cold arm: slot-bound refusal construction lives off the hot path. */
+  private static Codegen.Failure failKeepAliveSlot(String lane, int slot) {
+    return new Codegen.Failure("keepAlive# slot index out of bounds: " + lane
+        + " saw " + slot + ", want [0, 65535]");
   }
 
   /**
@@ -90,8 +126,12 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
 
   private static void emitKeepAlive(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    if (op == null || k == null || m == null || ctx == null
+        || op.args() == null || op.resultReps() == null) {
+      throw failKeepAliveArity();
+    }
     if (op.args().size() != 3 || !op.resultReps().equals(List.of(Rep.LIFTED))) {
-      throw new Codegen.Failure("keepAlive# expects three arguments and one lifted result");
+      throw failKeepAliveArity();
     }
     // State# is a formal zero-width argument. It must never become a JVM value.
     // Exact kept/action/State# representations are checked by Admission.
@@ -100,6 +140,14 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     if (!kept.ref() || kept.local() == null || !action.ref() || action.local() == null) {
       throw new Codegen.Failure("keepAlive# expects reference-lane kept and action locals");
     }
+    int keptSlot = kept.local().slot();
+    int actionSlot = action.local().slot();
+    if (keptSlot < 0 || keptSlot > MAX_LOCAL) {
+      throw failKeepAliveSlot("kept", keptSlot);
+    }
+    if (actionSlot < 0 || actionSlot > MAX_LOCAL) {
+      throw failKeepAliveSlot("action", actionSlot);
+    }
     requireState(op, m);
     // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
     // {@code ExceptionFamily}): the deferred budget check keeps the exact
@@ -107,8 +155,8 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     ctx.requireMethodCode("keepAlive#", 256);
     ctx.pushReturnFrameIfNeeded(k, m);
     m.cb.aload(1);
-    m.cb.aload(kept.local().slot());
-    m.cb.aload(action.local().slot());
+    m.cb.aload(keptSlot);
+    m.cb.aload(actionSlot);
     m.cb.invokestatic(CD_KEEP_ALIVE, "apply", MT_APPLY);
     m.cb.ireturn();
   }

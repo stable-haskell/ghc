@@ -146,6 +146,49 @@ public final class WeakFamily implements PrimopFamilySpi {
     return new Codegen.Failure(name + " expects a zero-width State# argument");
   }
 
+  /*
+   * Note [W194-05 Weak Handler Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The handlers below resolve JVM locals for their operands, so a null
+   * carrier (op, continuation, method, or context) used to surface as
+   * the JVM's own NullPointerException with no op attribution, and a
+   * negative or past-limit (> 0xFFFF, JVMS max_locals is u2) slot value
+   * was silently emitted into the classfile far from the offending
+   * primop site. Every entry therefore pins the carrier first via
+   * requireLower (a null carrier refuses with the attributed shape
+   * text), then the exact arity, then the reference-lane checks, then
+   * the u2 slot bounds in refArg, and only then the zero-width State#
+   * pin. The lane checks stay before the State# pin so exact-arity
+   * all-word probes keep reporting their lane witness first
+   * (CompilerFamiliesAuditCheck pass-through legs). The M1 resume
+   * install precedes the bouncing RTS call and the status dispatch
+   * dominates delivery, so the creation/attach handshake can neither
+   * strand the pending pass nor drop the fiber registers.
+   */
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /** B3 cold arm: slot-bound refusal construction lives off the hot path. */
+  private static Codegen.Failure failWeakSlot(String what, int slot) {
+    return new Codegen.Failure(what + " slot index out of bounds: saw "
+        + slot + ", want [0, 65535]");
+  }
+
+  /**
+   * Carrier gate: a null handler carrier (op, continuation, method, or
+   * context) is a malformed lowering, so it refuses with the op's own
+   * attributed shape text instead of surfacing the JVM's own
+   * NullPointerException. Returns the live argument list otherwise.
+   */
+  private static List<Arg> requireLower(String name, String expectation, OpE op,
+      Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op == null || k == null || m == null || ctx == null || op.args() == null) {
+      throw failWeakArity(name, expectation);
+    }
+    return op.args();
+  }
+
   /**
    * Zero-width {@code State#} pin at logical position {@code i} (the
    * ContinuationFamily/PromptTagFamily precedent): the position is erased,
@@ -172,7 +215,11 @@ public final class WeakFamily implements PrimopFamilySpi {
     if (!v.ref() || v.local() == null) {
       throw failWeakRef(what);
     }
-    return v.local().slot();
+    int slot = v.local().slot();
+    if (slot < 0 || slot > MAX_LOCAL) {
+      throw failWeakSlot(what, slot);
+    }
+    return slot;
   }
 
   /**
@@ -247,7 +294,8 @@ public final class WeakFamily implements PrimopFamilySpi {
   private static void emitMk(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "mkWeak#";
-    List<Arg> args = op.args();
+    List<Arg> args = requireLower(name, "key, value, finalizer, and State# arguments",
+        op, k, m, ctx);
     if (args.size() != 4) {
       throw failWeakArity(name, "key, value, finalizer, and State# arguments");
     }
@@ -284,7 +332,7 @@ public final class WeakFamily implements PrimopFamilySpi {
   private static void emitMkNoFinalizer(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "mkWeakNoFinalizer#";
-    List<Arg> args = op.args();
+    List<Arg> args = requireLower(name, "key, value, and State# arguments", op, k, m, ctx);
     if (args.size() != 3) {
       throw failWeakArity(name, "key, value, and State# arguments");
     }
@@ -319,7 +367,8 @@ public final class WeakFamily implements PrimopFamilySpi {
   private static void emitAddC(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "addCFinalizerToWeak#";
-    List<Arg> args = op.args();
+    List<Arg> args = requireLower(name, "function, data, flag, env, weak, and State# arguments",
+        op, k, m, ctx);
     if (args.size() != 6) {
       throw failWeakArity(name, "function, data, flag, env, weak, and State# arguments");
     }
@@ -332,6 +381,13 @@ public final class WeakFamily implements PrimopFamilySpi {
     Codegen.Val flag = ctx.argVal(args.get(2), m);
     if (flag.ref()) {
       throw failWeakArity(name, "an Int# flag");
+    }
+    // The flag word slot is a u2 bound like every other resolved local:
+    // it reads before the State# pin so corrupt flag slots report here,
+    // never as the token witness.
+    if (flag.local() != null
+        && (flag.local().slot() < 0 || flag.local().slot() > MAX_LOCAL)) {
+      throw failWeakSlot(name + " flag", flag.local().slot());
     }
     int env = refArg(ctx, args, 3, m, name + " env pointer");
     int weak = refArg(ctx, args, 4, m, name + " weak");
@@ -386,7 +442,7 @@ public final class WeakFamily implements PrimopFamilySpi {
    */
   private static void emitWeakRead(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry) throws Codegen.Failure {
-    List<Arg> args = op.args();
+    List<Arg> args = requireLower(name, "a Weak# and State# arguments", op, k, m, ctx);
     if (args.size() != 2) {
       throw failWeakArity(name, "a Weak# and State# arguments");
     }
