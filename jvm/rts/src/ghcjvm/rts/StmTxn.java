@@ -1536,6 +1536,17 @@ public final class StmTxn {
   }
 
   public void mergeChild(StmTxn child) {
+    if (child.retryRequested()) {
+      // Fail closed on a success-path merge of a retry-flagged child: a
+      // retry aborts the branch (reads retained, writes discarded), so
+      // merging its writes as committed would silently lose the retry.
+      // Condemn instead — the outer aborts and re-runs — exactly like an
+      // inconsistent nested observation. Production run paths never merge
+      // a retry-flagged child (retry always raises before the merge); only
+      // direct-API misuse reaches here.
+      condemned = true;
+      return;
+    }
     if (child.hasCondemnedAncestor()) {
       condemned = true;
       return;
@@ -2362,6 +2373,31 @@ public final class StmTxn {
     return Outcome.COMMITTED;
   }
 
+  /**
+   * True when this transaction is the given transaction or one of its
+   * ancestors (the only kinship under which aborting the given transaction
+   * into this one is sound). Cold paths only (abort, nested commit); the
+   * chain is short and fiber-private, so no lock is needed.
+   */
+  boolean isAncestorOfOrSelf(StmTxn descendant) {
+    for (StmTxn t = descendant; t != null; t = t.parent) {
+      if (t == this) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Condemn this transaction without merging anything: the next finish
+   * aborts (or conflicts on a retry finish) and the owner re-runs. Used to
+   * fail closed when an abort arrives for a stale or foreign child whose
+   * reads must never poison this log.
+   */
+  void markCondemned() {
+    condemned = true;
+  }
+
   private boolean mergeReadsInternal(StmTxn child) {
     if (child.hasCondemnedAncestor()) {
       condemned = true;
@@ -2479,6 +2515,25 @@ public final class StmTxn {
     return out;
   }
 
+  /*
+   * Note [Nested Retry Never Parks]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A nested transaction (an {@code orElse} / {@code catchStm} child, whose
+   * {@code parent} is non-null) that is asked to finish as-retry — or that
+   * carries {@code retryRequested} — never registers retry watches, never
+   * pins {@code blockedOn}, and never returns {@code RETRY}. Parking a
+   * child would strand the park: the enclosing frame re-raises
+   * {@code STM_RETRY} and the merged root parks again, so the child's group
+   * stays OPEN with TVar-side watches and fiber tokens behind the root's
+   * park. The root's wake then carries the root's canonical token while the
+   * fiber still waits on it, but the child's earlier claim already ran the
+   * fiber-wide cleanup and cancelled the root's group — a lost wakeup with
+   * the fiber stranded BLOCKED and no watches left to fire. Returning
+   * {@code CONFLICT} instead propagates the retry to the enclosing
+   * {@code orElse} / {@code catchStm} / {@code atomically} arm, which owns
+   * the single root park over the fully merged read set. Roots are
+   * unaffected: every production as-retry finish runs on a parentless root.
+   */
   private Outcome finishInner(Fiber fiber, boolean asRetry) {
     // Wave 29Y: parentless roots (the whole production commit shape) check
     // only their own flag. The ancestor walk is exactly one iteration then
@@ -2489,6 +2544,12 @@ public final class StmTxn {
     if (parent == null ? condemned : hasCondemnedAncestor()) {
       note("stm-abort");
       return asRetry || retryRequested ? Outcome.CONFLICT : Outcome.ABORTED;
+    }
+    if (parent != null && (asRetry || retryRequested)) {
+      // See Note [Nested Retry Never Parks]: refuse the child park so the
+      // retry propagates to the enclosing arm's single root park.
+      note("stm-abort");
+      return Outcome.CONFLICT;
     }
     if (asRetry || retryRequested) {
       return parkRetry(fiber);

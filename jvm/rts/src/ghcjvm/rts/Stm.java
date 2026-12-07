@@ -103,9 +103,15 @@ public final class Stm {
    */
   public static int retry(Fiber fiber) {
     StmTxn txn = fiber.currentTxn;
-    if (txn != null) {
-      txn.requestRetry();
+    if (txn == null) {
+      // Fail closed: retry# outside atomically# faults here instead of
+      // raising STM_RETRY into a stack with no transaction to park (mirrors
+      // the readTVar# / writeTVar# / catchRetry# / catchSTM# faults). A live
+      // nested transaction (orElse / catchStm child) still marks and raises:
+      // the enclosing frame owns the retry alternative / bypass arm.
+      return fiber.fault("retry# outside atomically#");
     }
+    txn.requestRetry();
     return fiber.raise(HsException.STM_RETRY_SHARED);
   }
 
@@ -184,8 +190,17 @@ public final class Stm {
     synchronized (RtsLock.LOCK) {
       operation = fiber.stmResumeBody;
       trace = fiber.stmResumeTrace;
-      if (operation == null || trace == null || fiber.blockedOn != null) {
-        return null; // unarmed or still parked
+      if (operation == null || trace == null) {
+        // Fail closed on a half-armed resume (body without trace or vice
+        // versa): drop the orphan instead of leaving the fiber
+        // armed-but-never-resumable. Production arm/clear always pair both.
+        if (operation != null || trace != null) {
+          clearResume(fiber);
+        }
+        return null; // unarmed
+      }
+      if (fiber.blockedOn != null) {
+        return null; // still parked
       }
       // Scheduler invokes this arm before Dispatcher performs its ordinary
       // owner-entry transition. TVar.link can re-park only a RUNNING fiber.
@@ -273,6 +288,9 @@ public final class Stm {
     }
     outer.mergeReads(rTxn);
     outer.requestRetry();
+    // See Note [Nested Retry Never Parks] in StmTxn: this outer is a
+    // parentless root, so the finish below owns the single park; a nested
+    // retry never parks and instead propagates as CONFLICT.
     StmTxn.Outcome out = outer.finish(fiber, true);
     if (out == StmTxn.Outcome.RETRY) {
       armResume(fiber, trace, () -> orElse(fiber, trace, left, right));

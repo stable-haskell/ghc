@@ -73,11 +73,23 @@ public final class StmCatchOps {
    * in the parent ({@link StmTxn#mergeReads}, the {@code stmAbortTransaction}
    * nested case in {@code rts/STM.c}) and discard the child's writes by
    * dropping the child. Null-safe on both sides for the async-bypass walk.
+   *
+   * <p>Fail closed on a non-nested abort: when the child is neither the
+   * parent nor its descendant (a stale or foreign transaction, e.g. an
+   * async delivery that already restored past the frame's transaction),
+   * merging its reads would poison the parent with snapshots it never
+   * observed. Condemn the parent instead — it aborts and re-runs — and
+   * merge nothing.
    */
   public static void abortChild(StmTxn parent, StmTxn child) {
-    if (parent != null && child != null) {
-      parent.mergeReads(child);
+    if (parent == null || child == null) {
+      return;
     }
+    if (!parent.isAncestorOfOrSelf(child)) {
+      parent.markCondemned();
+      return;
+    }
+    parent.mergeReads(child);
   }
 
   /**
