@@ -1179,6 +1179,49 @@ class BootstrapRegressionTest(BootstrapBase):
         linked = (prefix / "frontend").resolve()
         self.assertEqual(linked, fe_match.resolve())
 
+    def test_regression_stage_receipt_installs_native_envelope_before_cli(self) -> None:
+        prefix = self.tmp / "prefix-env"
+        install_prefix = self.tmp / "inst-env"
+        stubbin = self.tmp / "stubbin-env"
+        stubbin.mkdir()
+        make_log = self.tmp / "make-env.log"
+        write_exe(stubbin / "make",
+                  f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
+                  "if [ \"${FAIL_ENVELOPE:-0}\" = \"1\" ] && [ \"$1\" = \"install-native-envelope\" ]; then exit 2; fi\n"
+                  "exit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        write_exe(self.tmp / "stub-pixel-env.sh", "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-env.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "opt",
+                                  "--prefix", str(prefix),
+                                  "--install-prefix", str(install_prefix),
+                                  "--out-dir", "pixel-out/env", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = make_log.read_text(encoding="utf-8").splitlines()
+        idx_demo = next(i for i, l in enumerate(lines) if "install-demo " in l)
+        idx_env = next(i for i, l in enumerate(lines) if "install-native-envelope " in l)
+        idx_cli = next(i for i, l in enumerate(lines) if "install-native-cli " in l)
+        self.assertLess(idx_demo, idx_env)
+        self.assertLess(idx_env, idx_cli)
+
+        # Negative (-): install-native-envelope failure aborts before install-native-cli.
+        make_log.write_text("", encoding="utf-8")
+        bad_env = dict(env, FAIL_ENVELOPE="1")
+        bad_proc = self.run_bootstrap("--variant", "temurin-jar",
+                                      "--way", "opt",
+                                      "--prefix", str(prefix),
+                                      "--install-prefix", str(install_prefix),
+                                      "--out-dir", "pixel-out/env-bad", env=bad_env)
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertNotIn("install-native-cli", make_log.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
