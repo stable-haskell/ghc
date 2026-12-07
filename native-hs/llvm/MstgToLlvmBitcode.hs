@@ -452,6 +452,22 @@ data ClosureSite = ClosureSite
 -- (which draw from 'stFresh') can never shift an outlined label
 -- (See Note [Closure Registry Pre-Pass]).
 --
+-- Note [IEEE Decode Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @decodeDouble_Int64#@ and @decodeFloat_Int#@ return GHC's
+-- @(mantissa, exponent)@ with @x = mantissa * 2^exponent@ and a
+-- 53-bit (24-bit) normalised mantissa carrying the sign. They are
+-- lowered branch-free from the bit pattern, mirroring the RTS
+-- @__decodeDouble_Int64@: a normal number sets the hidden bit and has
+-- exponent @e - bias@ (1075 / 150); a denormal is shifted left by
+-- @ctlz(frac) - (w - fracBits - 1)@ so its top bit lands on the hidden
+-- bit, with exponent @1 - bias - shift@; a zero (either sign) gives
+-- @(0, 0)@; the sign negates the mantissa. NaN and infinity follow the
+-- same formula (exponent field 2047 / 255), exactly like GHC's C
+-- helper. The 32-bit float results are sign-extended to 'Int#'.
+-- See 'lowerPrimop' @decodeIeee@ and
+-- tests/foundation/test_mb_w179_llvm_bitcast_triad.py.
+--
 -- Note [B3 LLVM Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The lowering state accumulates blocks, functions, globals,
@@ -4096,6 +4112,10 @@ lowerPrimop ctx name args rets tycon = case name of
   "castWord32ToFloat#" -> wordBitsToFloat TyFloat 32
   "castDoubleToWord64#" -> floatBitsToWord TyDouble 64
   "castWord64ToDouble#" -> wordBitsToFloat TyDouble 64
+  -- Exact mantissa/exponent decomposition (See Note [IEEE Decode
+  -- Lowering]).
+  "decodeDouble_Int64#" -> decodeIeee TyDouble 64 52 1075
+  "decodeFloat_Int#" -> decodeIeee TyFloat 32 23 150
   -- Pinned GHC 9.14 'Double#' symbolic spellings (See Note
   -- [Canonical Float Symbolic Primops]): IEEE-754 arithmetic,
   -- ordered comparisons and conversions. The wordish 'plusDouble#'
@@ -4662,6 +4682,44 @@ lowerPrimop ctx name args rets tycon = case name of
         out <- coerceTo (f, floatTy) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [IEEE Decode Lowering].
+    decodeIeee floatTy w fracBits bias = case (args, rets) of
+      ([a], [tm, te]) -> do
+        let t = TyInt w
+            c = intConst t
+        x <- coerceTo a floatTy
+        bits <- emitV (ICast CBitCast x t)
+        frac <- emitV (IBinop BAnd [] t bits (c (2 ^ fracBits - 1)))
+        sh <- emitV (IBinop BLShr [] t bits (c fracBits))
+        e <- emitV (IBinop BAnd [] t sh (c (2 ^ (toInteger w - 1 - fracBits) - 1)))
+        isNeg <- emitV (ICmp ICmpSlt t bits (c 0))
+        isDen <- emitV (ICmp ICmpEq t e (c 0))
+        let narrow = TyFun t [t, i1] False
+            intrin = "llvm.ctlz.i" ++ show w
+        noteBitIntrin intrin
+        lz <- emitV (ICall TailNone CCC narrow (ValGlobal intrin) [frac, intConst i1 0] [])
+        shift <- emitV (IBinop BSub [] t lz (c (toInteger w - fracBits - 1)))
+        fracN <- emitV (IBinop BShl [] t frac shift)
+        expDen <- emitV (IBinop BSub [] t (c (1 - bias)) shift)
+        hidden <- emitV (IBinop BOr [] t frac (c (2 ^ fracBits)))
+        expNorm <- emitV (IBinop BSub [] t e (c bias))
+        mant0 <- emitV (ISelect t isDen fracN hidden)
+        exp0 <- emitV (ISelect t isDen expDen expNorm)
+        shl1 <- emitV (IBinop BShl [] t bits (c 1))
+        isZero <- emitV (ICmp ICmpEq t shl1 (c 0))
+        expo <- emitV (ISelect t isZero (c 0) exp0)
+        negM <- emitV (IBinop BSub [] t (c 0) mant0)
+        mant <- emitV (ISelect t isNeg negM mant0)
+        m64 <- widen mant t
+        e64 <- widen expo t
+        m' <- coerceTo (m64, i64) tm
+        e' <- coerceTo (e64, i64) te
+        buildStruct rets [(m', tm), (e', te)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg and 2 results")
+    -- Sign-extend a narrow lane to 'i64' (identity when already 64).
+    widen v t
+      | t == i64 = pure v
+      | otherwise = emitV (ICast CSExt v i64)
     -- Shared exact float cores (see Note [Canonical Float Symbolic
     -- Primops]): thin wrappers over the top-level
     -- 'floatIntrinsicCore', 'floatPowCore' and 'libmCore' shared
