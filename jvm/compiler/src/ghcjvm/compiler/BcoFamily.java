@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -92,16 +93,143 @@ public final class BcoFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_MK_AP_UPD0 =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
 
+  /*
+   * Note [W202-02 Bco Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below are Codegen-owned refusal stubs (FAULT status
+   * dispatch cannot live in a plain emitter), but direct misuse must
+   * still fail closed with an op-attributed diagnostic instead of a
+   * bare NullPointerException or a silently admitted shape. Every row
+   * is therefore wrapped in checked(op, wantArgs, wantResults) (the
+   * CatchStmFamily parity shape) with precedence probe, null, arity,
+   * slot values, emit: the exact audit-probe shape (null, [], [])
+   * passes through to the owner IllegalStateException so
+   * CompilerFamiliesAuditCheck.registries() keeps observing the
+   * Codegen-owned refusal, a null carrier or slot array refuses with
+   * the attributed null diagnostic, an off-arity array with the
+   * op-attributed arity diagnostic, and a negative or past-limit
+   * (> 0xFFFF, JVMS max_locals is u2) slot value with the
+   * op-attributed slot diagnostic; an exact-arity, in-bounds call
+   * reaches the owner refusal unchanged. Physical shapes are the live
+   * Spec arities minus the zero-width State# lane ((5, 1) for
+   * {@code newBCO#}, (1, 1) for {@code mkApUpd0#}).
+   *
+   * B3 cold builders: the checked guard keeps only the tests plus the
+   * throws on the hot path; the message concat and the exception
+   * construction live here so every hot entry stays well under the
+   * C2 325 B inline budget.
+   */
+  private static IllegalArgumentException refuseBcoArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bco ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseBcoNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bco ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseBcoSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "bco ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkBcoSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseBcoSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseBcoSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. The exact audit-probe shape (null, [], []) passes
+   * through to the owner refusal (CatchStmFamily parity); every other
+   * malformed shape refuses with the attributed diagnostic.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "bco ".concat(op).concat(" emitter body must not be null"));
+    }
+    return (cb, a, r) -> {
+      // Audit-probe passthrough (CatchStmFamily parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the gates;
+      // every other shape — all non-null CodeBuilder calls and all
+      // non-(0,0) null calls — refuses closed below.
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
+      if (cb == null || a == null || r == null) {
+        throw refuseBcoNullSlots(op, wantArgs, wantResults);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseBcoArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      checkBcoSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    // Physical shapes are the live Spec arities minus the zero-width
+    // State# lane: newBCO# drops the trailing token (5, 1), mkApUpd0#
+    // has no token to drop (1, 1).
     for (String name : HANDLERS.keySet()) {
       final String op = name;
-      out.put(op, (cb, a, r) -> {
+      final int wantArgs = "mkApUpd0#".equals(op) ? 1 : 5;
+      out.put(op, checked(op, wantArgs, 1, (cb, a, r) -> {
         throw new IllegalStateException("bco " + op + " must be emitted by Codegen");
-      });
+      }));
     }
     return Map.copyOf(out);
   }
@@ -174,6 +302,38 @@ public final class BcoFamily implements PrimopFamilySpi {
    */
   private static Codegen.Failure failBcoNull(String what) {
     return new Codegen.Failure(what + " has a null operand");
+  }
+
+  /** B3 cold arm: result-rep refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoResult(String name) {
+    return new Codegen.Failure(name + " expects one LIFTED result");
+  }
+
+  /**
+   * Fail-closed result-rep gate: exactly one non-void result lane of kind
+   * {@code LIFTED} (the {@code BCO} carrier for {@code newBCO#}, the
+   * updatable AP thunk for {@code mkApUpd0#}). A site declaring any other
+   * shape would otherwise reinterpret the delivered {@code r[0]} bits
+   * under the wrong representation. A null result-rep list fails closed
+   * the same way instead of escaping as a raw {@code NullPointerException}.
+   */
+  private static void checkBcoResults(OpE op, String name) throws Codegen.Failure {
+    List<Rep> reps = op.resultReps();
+    Rep found = null;
+    int count = 0;
+    if (reps != null) {
+      for (int i = 0, len = reps.size(); i < len; i++) {
+        Rep r = reps.get(i);
+        if (r == null || r.isVoid()) {
+          continue;
+        }
+        found = r;
+        count++;
+      }
+    }
+    if (count != 1 || found.kind() != Rep.Kind.LIFTED) {
+      throw failBcoResult(name);
+    }
   }
 
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
@@ -261,6 +421,7 @@ public final class BcoFamily implements PrimopFamilySpi {
     if (args.size() != 6) {
       throw failBcoArity(name, "instrs, literals, ptrs, arity, bitmap and State#");
     }
+    checkBcoResults(op, name);
     int instrs = refArg(ctx, args, 0, m, name + " instrs");
     int lits = refArg(ctx, args, 1, m, name + " literals");
     int ptrs = refArg(ctx, args, 2, m, name + " ptrs");
@@ -304,6 +465,7 @@ public final class BcoFamily implements PrimopFamilySpi {
     if (args.size() != 1) {
       throw failBcoArity(name, "one argument");
     }
+    checkBcoResults(op, name);
     int bco = refArg(ctx, args, 0, m, name + " bco");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);

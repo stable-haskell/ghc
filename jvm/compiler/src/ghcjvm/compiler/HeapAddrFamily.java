@@ -81,15 +81,138 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static final Set<String> OWNED = Set.copyOf(HANDLERS.keySet());
 
+  /*
+   * Note [W202-02 HeapAddr Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below are Codegen-owned refusal stubs (FAULT status
+   * dispatch cannot live in a plain emitter), but direct misuse must
+   * still fail closed with an op-attributed diagnostic instead of a
+   * bare NullPointerException or a silently admitted shape. Every row
+   * is therefore wrapped in checked(op, wantArgs, wantResults) (the
+   * CatchStmFamily parity shape) with precedence probe, null, arity,
+   * slot values, emit: the exact audit-probe shape (null, [], [])
+   * passes through to the owner IllegalStateException so
+   * CompilerFamiliesAuditCheck.registries() keeps observing the
+   * Codegen-owned refusal, a null carrier or slot array refuses with
+   * the attributed null diagnostic, an off-arity array with the
+   * op-attributed arity diagnostic, and a negative or past-limit
+   * (> 0xFFFF, JVMS max_locals is u2) slot value with the
+   * op-attributed slot diagnostic; an exact-arity, in-bounds call
+   * reaches the owner refusal unchanged. Physical shapes are the live
+   * Spec arities minus the zero-width State# lane ((1, 1) both rows).
+   *
+   * B3 cold builders: the checked guard keeps only the tests plus the
+   * throws on the hot path; the message concat and the exception
+   * construction live here so every hot entry stays well under the
+   * C2 325 B inline budget.
+   */
+  private static IllegalArgumentException refuseHeapAddrArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "heapaddr ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseHeapAddrNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "heapaddr ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseHeapAddrSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "heapaddr ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkHeapAddrSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseHeapAddrSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseHeapAddrSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. The exact audit-probe shape (null, [], []) passes
+   * through to the owner refusal (CatchStmFamily parity); every other
+   * malformed shape refuses with the attributed diagnostic.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "heapaddr ".concat(op).concat(" emitter body must not be null"));
+    }
+    return (cb, a, r) -> {
+      // Audit-probe passthrough (CatchStmFamily parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the gates;
+      // every other shape — all non-null CodeBuilder calls and all
+      // non-(0,0) null calls — refuses closed below.
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
+      if (cb == null || a == null || r == null) {
+        throw refuseHeapAddrNullSlots(op, wantArgs, wantResults);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseHeapAddrArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      checkHeapAddrSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
     // The refusal (exception construction plus message concat) is outlined
     // to {@link #refuseHeapAddrCodegen} so the hot lambda stays one static
-    // call under the C2 325 B inline budget.
+    // call under the C2 325 B inline budget. Both rows take one physical
+    // slot per side (Spec minus the zero-width State# lane).
     for (String name : HANDLERS.keySet()) {
       final String op = name;
-      out.put(op, (cb, a, r) -> refuseHeapAddrCodegen(op));
+      out.put(op, checked(op, 1, 1, (cb, a, r) -> refuseHeapAddrCodegen(op)));
     }
     return Map.copyOf(out);
   }
@@ -135,9 +258,41 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
     return new Codegen.Failure(name + " expects " + expectation);
   }
 
+  /**
+   * B3 cold arm: null-operand refusal construction lives off the hot
+   * path. A null {@code OpE}, a null arg list, a null arg element, or a
+   * null lane value fails closed here naming the primop instead of
+   * escaping as a raw {@code NullPointerException}.
+   */
+  private static Codegen.Failure failHeapAddrNull(String what) {
+    return new Codegen.Failure(what + " has a null operand");
+  }
+
+  /** B3 cold arm: negative-slot refusal construction lives off the hot path. */
+  private static Codegen.Failure failHeapAddrSlot(String what) {
+    return new Codegen.Failure(what + " has a negative local slot");
+  }
+
+  /**
+   * Range-check a resolved local slot. A hand-built lane can carry a
+   * negative slot past the ref lane gate; emitting {@code aload} on it
+   * would die later as a raw classfile {@code IllegalArgumentException}
+   * (or a {@code VerifyError} at load), so the lane fails closed here
+   * naming the primop instead.
+   */
+  private static int checkedSlot(int slot, String what) throws Codegen.Failure {
+    if (slot < 0) {
+      throw failHeapAddrSlot(what);
+    }
+    return slot;
+  }
+
   /** The single non-void result lane, or null when the count differs. */
   private static Rep singleNonVoidResult(OpE op) {
     List<Rep> reps = op.resultReps();
+    if (reps == null) {
+      return null;
+    }
     Rep found = null;
     int count = 0;
     for (int i = 0, len = reps.size(); i < len; i++) {
@@ -184,11 +339,18 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name,
       String role) throws Codegen.Failure {
-    Codegen.Val v = ctx.argVal(args.get(i), m);
+    Arg a = args.get(i);
+    if (a == null) {
+      throw failHeapAddrNull(name + " " + role);
+    }
+    Codegen.Val v = ctx.argVal(a, m);
+    if (v == null) {
+      throw failHeapAddrNull(name + " " + role);
+    }
     if (!v.ref() || v.local() == null) {
       throw failHeapAddrRef(name, role);
     }
-    return v.local().slot();
+    return checkedSlot(v.local().slot(), name + " " + role);
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
@@ -221,6 +383,9 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAnyToAddr(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    if (op == null) {
+      throw failHeapAddrNull("anyToAddr#");
+    }
     checkAnyToAddrResults(op);
     emitRoundTrip(op, k, m, ctx, "anyToAddr#", "anyToAddr", "value", 2,
         "two arguments (value and State#)");
@@ -233,6 +398,9 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAddrToAny(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    if (op == null) {
+      throw failHeapAddrNull("addrToAny#");
+    }
     checkAddrToAnyResult(op);
     emitRoundTrip(op, k, m, ctx, "addrToAny#", "addrToAny", "address", 1, "one argument");
   }
@@ -247,6 +415,9 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
       String name, String entry, String role, int arity, String arityExpectation)
       throws Codegen.Failure {
     List<Arg> args = op.args();
+    if (args == null) {
+      throw failHeapAddrNull(name);
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != arity) {
       throw failHeapAddrArity(name, arityExpectation);

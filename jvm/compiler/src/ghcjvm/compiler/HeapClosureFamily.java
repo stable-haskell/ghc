@@ -74,14 +74,138 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W202-02 HeapClosure Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitter below is a Codegen-owned refusal stub (FAULT status
+   * dispatch cannot live in a plain emitter), but direct misuse must
+   * still fail closed with an op-attributed diagnostic instead of a
+   * bare NullPointerException or a silently admitted shape. The row is
+   * therefore wrapped in checked(op, wantArgs, wantResults) (the
+   * CatchStmFamily parity shape) with precedence probe, null, arity,
+   * slot values, emit: the exact audit-probe shape (null, [], [])
+   * passes through to the owner IllegalStateException so
+   * CompilerFamiliesAuditCheck.registries() keeps observing the
+   * Codegen-owned refusal, a null carrier or slot array refuses with
+   * the attributed null diagnostic, an off-arity array with the
+   * op-attributed arity diagnostic, and a negative or past-limit
+   * (> 0xFFFF, JVMS max_locals is u2) slot value with the
+   * op-attributed slot diagnostic; an exact-arity, in-bounds call
+   * reaches the owner refusal unchanged. The physical shape is the
+   * live Spec arity minus the zero-width State# lane ((1, 1)).
+   *
+   * B3 cold builders: the checked guard keeps only the tests plus the
+   * throws on the hot path; the message concat and the exception
+   * construction live here so every hot entry stays well under the
+   * C2 325 B inline budget.
+   */
+  private static IllegalArgumentException refuseHeapClosureArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "heapclosure ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseHeapClosureNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "heapclosure ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseHeapClosureSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "heapclosure ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkHeapClosureSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseHeapClosureSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseHeapClosureSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. The exact audit-probe shape (null, [], []) passes
+   * through to the owner refusal (CatchStmFamily parity); every other
+   * malformed shape refuses with the attributed diagnostic.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "heapclosure ".concat(op).concat(" emitter body must not be null"));
+    }
+    return (cb, a, r) -> {
+      // Audit-probe passthrough (CatchStmFamily parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the gates;
+      // every other shape — all non-null CodeBuilder calls and all
+      // non-(0,0) null calls — refuses closed below.
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
+      if (cb == null || a == null || r == null) {
+        throw refuseHeapClosureNullSlots(op, wantArgs, wantResults);
+      }
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseHeapClosureArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      checkHeapClosureSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    // The single row takes one physical slot per side (Spec minus the
+    // zero-width State# lane).
     for (String name : HANDLERS.keySet()) {
       final String op = name;
-      out.put(op, (cb, a, r) -> {
+      out.put(op, checked(op, 1, 1, (cb, a, r) -> {
         throw new IllegalStateException("heapclosure " + op + " must be emitted by Codegen");
-      });
+      }));
     }
     return Map.copyOf(out);
   }
@@ -124,22 +248,55 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   }
 
   /**
+   * B3 cold arm: null-operand refusal construction lives off the hot
+   * path. A null {@code OpE}, a null arg list, a null arg element, a
+   * null result-rep list, or a null lane value fails closed here naming
+   * the primop instead of escaping as a raw {@code NullPointerException}.
+   */
+  private static Codegen.Failure failClosureNull(String what) {
+    return new Codegen.Failure(what + " has a null operand");
+  }
+
+  /** B3 cold arm: negative-slot refusal construction lives off the hot path. */
+  private static Codegen.Failure failClosureSlot(String what) {
+    return new Codegen.Failure(what + " has a negative local slot");
+  }
+
+  /**
+   * Range-check a resolved local slot. A hand-built lane can carry a
+   * negative slot past the ref lane gate; emitting {@code aload} on it
+   * would die later as a raw classfile {@code IllegalArgumentException}
+   * (or a {@code VerifyError} at load), so the lane fails closed here
+   * naming the primop instead.
+   */
+  private static int checkedSlot(int slot, String what) throws Codegen.Failure {
+    if (slot < 0) {
+      throw failClosureSlot(what);
+    }
+    return slot;
+  }
+
+  /**
    * Fail-closed result-rep gate: exactly one non-void result lane of kind
    * {@code INT} (the {@code Int#} size in machine words). A site declaring a
    * reference, address, or second lane would otherwise reinterpret the
-   * {@code w[0]} size bits under the wrong representation.
+   * {@code w[0]} size bits under the wrong representation. A null
+   * result-rep list fails closed the same way instead of escaping as a
+   * raw {@code NullPointerException}.
    */
   private static void checkClosureSizeResults(OpE op) throws Codegen.Failure {
     List<Rep> reps = op.resultReps();
     Rep found = null;
     int count = 0;
-    for (int i = 0, len = reps.size(); i < len; i++) {
-      Rep r = reps.get(i);
-      if (r == null || r.isVoid()) {
-        continue;
+    if (reps != null) {
+      for (int i = 0, len = reps.size(); i < len; i++) {
+        Rep r = reps.get(i);
+        if (r == null || r.isVoid()) {
+          continue;
+        }
+        found = r;
+        count++;
       }
-      found = r;
-      count++;
     }
     if (count != 1 || found.kind() != Rep.Kind.INT) {
       throw failClosureResult("one Int# result");
@@ -149,11 +306,18 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
-    Codegen.Val v = ctx.argVal(args.get(i), m);
+    Arg a = args.get(i);
+    if (a == null) {
+      throw failClosureNull(what);
+    }
+    Codegen.Val v = ctx.argVal(a, m);
+    if (v == null) {
+      throw failClosureNull(what);
+    }
     if (!v.ref() || v.local() == null) {
       throw failClosureRef(what);
     }
-    return v.local().slot();
+    return checkedSlot(v.local().slot(), what);
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
@@ -185,6 +349,9 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   private static void emitClosureSize(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "closureSize#";
+    if (op == null || op.args() == null) {
+      throw failClosureNull(name);
+    }
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != 1) {
