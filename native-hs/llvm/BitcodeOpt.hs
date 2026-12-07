@@ -240,7 +240,10 @@ foldOne rid i env = case i of
     case foldIntCast op w a w2 of
       Just r -> record dt r
       Nothing -> (i, env, False)
-  ISelect _ (ValConst (ConstInt _ n)) t e ->
+  -- B3-W183: only an @i1@ condition folds here. A wider constant
+  -- condition is malformed input (LLVM @select@ conditions are @i1@
+  -- or a vector of @i1@); folding it would hide the malformed shape.
+  ISelect _ (ValConst (ConstInt (TyInt 1) n)) t e ->
     case (if n /= 0 then t else e) of
       ValConst (ConstInt ty k) -> record ty k
       _ -> (i, env, False)
@@ -1456,7 +1459,9 @@ foldTier5 doms blocks flat ridOf = go Map.empty (zip [0 ..] flat)
 tier5Rule :: Map String (Set String) -> Map Int String -> Int -> LlvmInst
           -> Maybe LlvmValue
 tier5Rule doms rblock rid inst = case inst of
-  ISelect _ (ValConst (ConstInt _ n)) t e ->
+  -- B3-W183: only an @i1@ constant condition folds (see 'foldOne'):
+  -- any other constant condition is malformed and survives.
+  ISelect _ (ValConst (ConstInt (TyInt 1) n)) t e ->
     Just (if n /= 0 then t else e)
   IPhi _ ((v0, _) : rest)
     | all (\(v, _) -> v == v0) rest -> case v0 of

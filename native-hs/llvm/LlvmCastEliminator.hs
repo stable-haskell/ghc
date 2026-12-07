@@ -12,18 +12,26 @@
 --   to @x@, including across @phi@ nodes and inter-block SSA edges
 --   (a @phi i64@ whose every incoming arm is @ptrtoint ptr_i@, or a
 --   redundant pointer-to-pointer @bitcast@ of @ptr_i@, is rewritten to
---   @phi ptr@ first, so downstream @inttoptr@s fold);
+--   @phi ptr@ first, so downstream @inttoptr@s fold). The folds are
+--   width-guarded (B3-W183): the launder must be pointer-sized
+--   (@i64@ on the 64-bit machine model, so no address bit is
+--   truncated), the destination must preserve the payload type, and
+--   the source must be a pointer reference (never an integer);
 -- * collapses multi-hop pointer-to-pointer @bitcast@ chains to their
 --   already-correctly-typed target in one sweep ('chainTarget'),
---   folds @bitcast (ptrtoint p)@ to @p@, folds width-matched
---   @ptrtoint (bitcast (inttoptr x))@ to @x@, and rewrites
---   @ptrtoint (bitcast p)@ to @ptrtoint p@;
+--   folds @bitcast (ptrtoint p)@ to @p@ (pointer-sized launder only),
+--   folds width-matched @ptrtoint (bitcast (inttoptr x))@ to @x@, and
+--   rewrites @ptrtoint (bitcast p)@ to @ptrtoint p@ (same-typed
+--   no-op hops only);
 -- * rewrites @inttoptr (add (ptrtoint p, off))@ pointer arithmetic to
---   @getelementptr i8, ptr p, off@;
--- * drops @inttoptr@ applied to an already-@ptr@-typed value,
---   identity @T -> T@ and opaque @TyPtr -> TyPtr@ 'CBitCast's;
+--   @getelementptr i8, ptr p, off@ (pointer-sized add and base, and an
+--   integer-typed offset, only);
+-- * drops @inttoptr@ applied to an already-@ptr@-typed value at the
+--   same destination type, identity @T -> T@ and opaque
+--   @TyPtr -> TyPtr@ 'CBitCast's;
 -- * folds constant casts ('ConstIntToPtr'\/'ConstPtrToInt' round-trips,
---   @bitcast (global -> ptr)@);
+--   @bitcast (global -> ptr)@), each guarded by the same
+--   pointer-sized-launder and result-type-preservation checks;
 -- * re-types static closure\/info-table globals (@[N x i64]@ holding
 --   'ConstPtrToInt' entries) into typed heterogenous
 --   @TyStruct [i64, TyPtr, ...]@ globals holding direct
@@ -33,6 +41,9 @@
 -- The rewrite renumbers positional 'ValTmp' references, so dropped
 -- instructions never leave dangling indices. Processing iterates to a
 -- fixpoint (bounded) so cross-block forward references resolve.
+-- Every sweep runs in emission order (or sorted map order); the pass
+-- never iterates a hash structure for an output decision, so repeated
+-- runs agree structurally (see the determinism leg of the w183 triad).
 module LlvmCastEliminator
   ( eliminateCastSoup
   , eliminateCastSoupCounted
@@ -131,14 +142,25 @@ constTypeOf _ = Nothing
 
 -- | Fold constant casts; 'TableMap' repairs 'ConstGep' source element
 -- types over retyped globals.
+--
+-- Note [B3-W183 constant round-trip guards]: a constant round-trip
+-- folds only when the launder is exact. The intermediate integer
+-- must be pointer-sized ('TyInt 64': a narrower launder truncates
+-- the address, so folding would invent bits), and the surviving
+-- payload must already carry the outer destination type (otherwise
+-- the fold would change the constant's type). Anything else falls
+-- through to the structural cases below, which keep the casts.
 constFold :: TableMap -> LlvmConst -> LlvmConst
 constFold tbl c = case c of
-  ConstIntToPtr _ (ConstPtrToInt _ inner) -> constFold tbl inner
-  ConstPtrToInt _ (ConstIntToPtr _ inner) -> constFold tbl inner
+  ConstIntToPtr t (ConstPtrToInt it inner)
+    | it == TyInt 64
+    , constTypeOf (constFold tbl inner) == Just t -> constFold tbl inner
+  ConstPtrToInt t (ConstIntToPtr _ inner)
+    | constTypeOf (constFold tbl inner) == Just t -> constFold tbl inner
   ConstBitCast t inner ->
     let inner' = constFold tbl inner
     in case inner' of
-      ConstGlobalAddr _ | isPtrTy t -> ConstGlobalAddr (globalName inner')
+      ConstGlobalAddr g | isPtrTy t -> ConstGlobalAddr g
       _ | constTypeOf inner' == Just t -> inner'
         | otherwise -> ConstBitCast t inner'
   ConstGep inb st base idxs
@@ -160,8 +182,6 @@ constFold tbl c = case c of
     isPtrTy TyPtr = True
     isPtrTy (TyPtrAddr _) = True
     isPtrTy _ = False
-    globalName (ConstGlobalAddr g) = g
-    globalName x = error ("constFold: unreachable " ++ show x)
 
 -- ---------------------------------------------------------------------------
 -- * Per-function SSA rewrite
@@ -208,6 +228,20 @@ isPtrVal argTys funcNames instTys v =
     _ -> case v of
       ValConst (ConstGlobalAddr _) -> True
       _ -> False
+
+-- | True when a value is statically a pointer reference: a known
+-- opaque pointer ('isPtrVal'), or any module-global address.
+-- 'valTypeOf' only recovers function addresses, but a global
+-- variable name is a pointer in LLVM IR just the same, so guards
+-- that must accept real emitter output over globals (basic-block
+-- address-taken tables, closure-table bases) use this instead of
+-- refusing every non-function global. Integers are never accepted.
+isPtrRef :: [LlvmType] -> Map String () -> Map Int (Maybe LlvmType)
+         -> LlvmValue -> Bool
+isPtrRef argTys funcNames instTys v =
+  isPtrVal argTys funcNames instTys v || case v of
+    ValGlobal _ -> True
+    _ -> False
 
 -- | True for opaque pointer types. Every other type is explicitly
 -- not a pointer (no wildcard) so a future 'LlvmType' constructor
@@ -487,17 +521,37 @@ chainTarget ctx im tys fm dt v0 =
 foldInst :: Ctx -> Map Int (Maybe LlvmType) -> Map Int LlvmInst
          -> Map Int LlvmValue -> LlvmInst -> Maybe LlvmValue
 foldInst ctx tys im fm inst = case inst of
-  ICast CIntToPtr v _
-    | Just (ICast CPtrToInt p _) <- instBehind im rv ->
+  ICast CIntToPtr v dt
+    -- B3-W183: the round-trip fold needs every fact below. The
+    -- launder must be pointer-sized ('TyInt 64': a narrower
+    -- intermediate truncates the address, so the round-trip is not
+    -- the identity); the destination must be a pointer (an integer
+    -- destination is malformed input, never folded away); and the
+    -- source must be a pointer reference (never an integer).
+    | Just (ICast CPtrToInt p it) <- instBehind im rv
+    , it == TyInt 64
+    , isPtrType dt
+    , isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm p) ->
         Just (resolveFold fm p)
-    | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys rv ->
+    -- B3-W183: dropping @inttoptr@ over an already-pointer value is
+    -- exact only at the same destination type (an address-space
+    -- change is a real conversion, never dropped).
+    | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys rv
+    , valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys rv == Just dt ->
         Just rv
     | otherwise -> Nothing
     where rv = resolveFold fm v
   ICast CPtrToInt v dt ->
     let rv = resolveFold fm v
     in case instBehind im rv of
-      Just (ICast CIntToPtr p _) -> Just (resolveFold fm p)
+      -- B3-W183: the reverse round-trip folds only when the outer
+      -- destination preserves the payload width exactly (a narrower
+      -- destination truncates, a wider one zero-extends: both change
+      -- the value, so the fold must refuse).
+      Just (ICast CIntToPtr p _)
+        | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm p)
+            == Just dt ->
+            Just (resolveFold fm p)
       -- B3: @ptrtoint (bitcast (inttoptr x))@ is @x@ when the outer
       -- destination matches @x@'s integer type exactly: the inner
       -- round-trip restores the address bits and the intermediate
@@ -521,12 +575,14 @@ foldInst ctx tys im fm inst = case inst of
         ValConst c
           | constTypeOf (constFold (ctxTbl ctx) c) == Just dt -> Just rv
         ValTmp j -> case instBehind im (ValTmp j) of
-          -- B3: @bitcast (ptrtoint p)@ to a pointer type is @p@: the
-          -- integer round-trips the address bits and the outer cast
-          -- reinterprets them, so forwarding @p@ is exact.
-          Just (ICast CPtrToInt p _)
+          -- B3-W183: @bitcast (ptrtoint p)@ to a pointer type is @p@
+          -- only over a pointer-sized launder: the integer
+          -- round-trips the address bits and the outer cast
+          -- reinterprets them, so forwarding @p@ is exact. A
+          -- narrower launder truncates the address and must survive.
+          Just (ICast CPtrToInt p (TyInt 64))
             | isPtrType dt
-            , isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+            , isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys
                 (resolveFold fm p) ->
                 Just (resolveFold fm p)
           -- B3: collapse a redundant pointer-to-pointer cast chain:
@@ -566,12 +622,20 @@ rewriteInst ctx im tys fm inst = case inst of
   IPhi (TyInt _) arms ->
     let armsR = [(resolveFold fm v, bb) | (v, bb) <- arms]
         unwrap (ValTmp j) = case Map.lookup j im of
-          Just (ICast CPtrToInt p _) -> Just (resolveFold fm p)
+          -- B3-W183: a @ptrtoint@ arm retypes the @phi@ only over a
+          -- pointer reference. Laundering an integer (malformed
+          -- input) must not promote the @phi@ to @ptr@.
+          Just (ICast CPtrToInt p _)
+            | isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys
+                       (resolveFold fm p) ->
+                Just (resolveFold fm p)
           -- A redundant pointer-to-pointer @bitcast@ launders the same
-          -- way: only arms that already carry an opaque pointer through
-          -- the cast qualify, so the retyped @phi ptr@ is exact.
-          Just (ICast CBitCast p _)
-            | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+          -- way: only same-typed no-op hops over a pointer reference
+          -- qualify, so the retyped @phi ptr@ is exact.
+          Just (ICast CBitCast p hdt)
+            | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
+                (resolveFold fm p) == Just hdt
+            , isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys
                        (resolveFold fm p) ->
                 Just (resolveFold fm p)
           _ -> Nothing
@@ -599,20 +663,29 @@ rewriteInst ctx im tys fm inst = case inst of
     case fieldTy (resolveFold fm p) of
       Just TyPtr -> Just (ILoad TyPtr p al vo)
       _ -> Nothing
-  ICast CIntToPtr v _ ->
+  -- B3-W183: @inttoptr (add ...)@ lowers to a @getelementptr@ only
+  -- over a pointer-sized add feeding a pointer destination, with a
+  -- pointer-sized base and an integer-typed offset. Anything else
+  -- (narrow arithmetic, a pointer-typed offset, an integer
+  -- destination) is malformed input and survives untouched.
+  ICast CIntToPtr v dt
+    | isPtrType dt ->
     let rv = resolveFold fm v
     in case instBehind im rv of
-      Just (IBinop BAdd _ _ a b) -> gepFor a b
+      Just (IBinop BAdd _ (TyInt 64) a b) -> gepFor a b
       _ -> Nothing
-  -- B3: @ptrtoint (bitcast p)@ over a same-typed pointer @bitcast@
-  -- is @ptrtoint p@: the address bits are unchanged, so the integer
-  -- result is identical. Index-preserving (one fewer cast); the next
-  -- fixpoint round folds any exposed round-trip.
+  -- B3-W183: @ptrtoint (bitcast p)@ over a same-typed no-op pointer
+  -- @bitcast@ is @ptrtoint p@: the address bits are unchanged, so
+  -- the integer result is identical. An address-space-changing hop
+  -- is a real conversion and survives. Index-preserving (one fewer
+  -- cast); the next fixpoint round folds any exposed round-trip.
   ICast CPtrToInt v dt ->
     let rv = resolveFold fm v
     in case instBehind im rv of
-      Just (ICast CBitCast p _)
-        | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+      Just (ICast CBitCast p hdt)
+        | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm p)
+            == Just hdt
+        , isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys
             (resolveFold fm p) ->
             Just (ICast CPtrToInt (resolveFold fm p) dt)
       _ -> Nothing
@@ -629,11 +702,21 @@ rewriteInst ctx im tys fm inst = case inst of
       _ -> Nothing
     fieldTy _ = Nothing
     ptrBase x = case instBehind im (resolveFold fm x) of
-      Just (ICast CPtrToInt p _) -> Just (resolveFold fm p)
+      Just (ICast CPtrToInt p (TyInt 64))
+        | isPtrRef (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm p) ->
+            Just (resolveFold fm p)
       _ -> Nothing
+    -- An offset is usable only when it is statically integer-typed;
+    -- a pointer-typed offset would build an ill-typed @getelementptr@.
+    isIntOff x = case valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
+                              (resolveFold fm x) of
+      Just (TyInt _) -> True
+      _ -> False
     gepFor a b = case (ptrBase a, ptrBase b) of
-      (Just p, _) -> Just (IGetElementPtr False (TyInt 8) p [b])
-      (_, Just p) -> Just (IGetElementPtr False (TyInt 8) p [a])
+      (Just p, _) | isIntOff b ->
+        Just (IGetElementPtr False (TyInt 8) p [b])
+      (_, Just p) | isIntOff a ->
+        Just (IGetElementPtr False (TyInt 8) p [a])
       _ -> Nothing
 
 -- Note [Nested Struct Index Normalization]
