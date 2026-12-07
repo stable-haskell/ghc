@@ -1566,7 +1566,7 @@ doInclude config baseDir ll st frames expr isImport = do
     Right expanded -> case parseIncludeName file line expanded of
       Left err -> return (Left err)
       Right (isQuoted, name) -> do
-        found <- resolveInclude config baseDir savedFile name isQuoted
+        found <- resolveInclude config baseDir savedFile line name isQuoted
         case found of
           Left err -> return (Left err)
           Right (dispPath, canon) ->
@@ -1662,10 +1662,15 @@ parseIncludeName file line expanded =
       _ -> q
 
 -- | Resolve an include name to (display path, canonical path).
+-- The missing-file refusal carries the directive coordinates (file and
+-- logical line of the @#include@), never line @0@: a past revision
+-- reported @includer:0@, sending users to a line that does not exist.
+-- Every other refusal on this path ('parseIncludeName', the 'readCanonFile'
+-- failure, the include-cycle check) already names the directive line.
 resolveInclude
-  :: CppConfig -> FilePath -> FilePath -> String -> Bool
+  :: CppConfig -> FilePath -> FilePath -> Integer -> String -> Bool
   -> IO (Either CppError (FilePath, FilePath))
-resolveInclude config baseDir includerDisp name isQuoted = do
+resolveInclude config baseDir includerDisp includerLine name isQuoted = do
   let dirs =
         if isQuoted
           then dirOf includerDisp : cppIncludeDirs config
@@ -1673,7 +1678,7 @@ resolveInclude config baseDir includerDisp name isQuoted = do
   found <- firstExisting dirs
   case found of
     Nothing ->
-      return (Left (CppError includerDisp 0 ("file not found: " ++ name)))
+      return (Left (CppError includerDisp includerLine ("file not found: " ++ name)))
     Just disp -> return (Right (disp, canonPath baseDir disp))
   where
     firstExisting ds = case ds of
