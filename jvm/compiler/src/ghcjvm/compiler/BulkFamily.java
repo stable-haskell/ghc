@@ -25,8 +25,9 @@ import java.util.Set;
  * with {@code IndexOutOfBoundsException}; token+len overflow-checked;
  * base must be in-span-or-end-exact even for len==0; fill byte is the
  * low 8 bits; FFM span faults surface as {@code IndexOutOfBoundsException};
- * no keepAlive fence). The RTS entry is coordinator-owned (lands with the
- * F-N2 batch); this slice owns the compiler side only.
+ * no keepAlive fence). The RTS entry {@code ghcjvm/rts/Addr.setRange} is
+ * live and integrated (see Note [W191-03 Bulk fill audit]); this slice
+ * owns the compiler side only.
  *
  * <p>The receiver {@code checkcast} is the verifier-required narrowing:
  * Codegen passes ADDR-lane values as {@code Object} locals (the "Ref lanes
@@ -77,6 +78,20 @@ public final class BulkFamily implements PrimopFamilySpi {
   private static final List<BulkSpec> BULK_SPECS = List.of(
       new BulkSpec("setAddrRange#", "setRange", MT_SET_RANGE, 3, 0));
 
+  /*
+   * Note [W191-03 Bulk fill audit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Zero-length fills: Addr.setRange validates every range including
+   * len == 0 (the base must be in-span-or-end-exact, so a past-end base
+   * refuses even for an empty fill); no zero-length shortcut lives in the
+   * emitter below or in the RTS entry, so the checking lane observes the
+   * same refusal a one-byte fill would. Negative/out-of-bounds: len < 0
+   * refuses, token < 0 or token > size refuses, and len > size - token
+   * refuses (overflow-safe: token <= size is established first); the fill
+   * byte is the low 8 bits of the word lane. Arity: the single
+   * setAddrRange# row pins (3, 0) with its own op name in the refusal
+   * (see the checked wrapper in buildEmitters below).
+   */
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   /*

@@ -242,6 +242,27 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W191-03 ByteArray bulk-copy audit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Zero-length copies: ByteArrayOps.copy validates every range including
+   * n == 0 (D-122: end-exact offsets pass, negatives refuse via checkSize
+   * and past-end offsets refuse via ByteArray.checkCopyRange); no
+   * zero-length shortcut lives in the emitter below or in the entries, so
+   * the checking lane observes the same refusal a one-element copy would.
+   * Overlap: copyByteArray#, copyMutableByteArray# and
+   * copyMutableByteArrayNonOverlapping# share the one memmove entry
+   * (ByteArray.copy over MemorySegment.copy, correct in both directions
+   * on same-buffer overlap), so overlapping same-buffer copies land
+   * correctly; the NonOverlapping disjoint-spans promise stays an
+   * unchecked caller-side contract (the AddrCopyFamily precedent) and
+   * routing it through the safe entry keeps a violated promise correct.
+   * Negative/out-of-bounds: checkSize refuses negative offsets/counts
+   * (IndexOutOfBoundsException) and out-of-int sizes (ArithmeticException,
+   * never silent truncation); overruns refuse from checkCopyRange. Arity:
+   * the copy triple shares one checked(..., 5, 0) instance pinned as
+   * "copy" (see the copy registrations below).
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Guest logical allocation accounting, first slice (bytearray only):
@@ -321,6 +342,7 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
     // B3: the three copy rows name the same entry with the same descriptor,
     // so they share one emitter instance (overlap semantics stay in
     // ByteArrayOps.copy, owned by the RTS side).
+    // See Note [W191-03 ByteArray bulk-copy audit].
     Primops.Emitter copy = checked("copy", 5, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);

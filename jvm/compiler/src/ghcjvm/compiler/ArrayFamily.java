@@ -114,6 +114,25 @@ public final class ArrayFamily implements PrimopFamilySpi {
     };
   }
 
+  /*
+   * Note [W191-03 Array bulk-copy audit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Zero-length copies: HsArray.copyTo validates every range including
+   * n == 0 (end-exact offsets pass, negative and past-end offsets refuse
+   * with IndexOutOfBoundsException); no zero-length shortcut lives in the
+   * emitters below or in the RTS entry, so the checking lane observes the
+   * same refusal a one-element copy would. Overlap: copyMutableArray#,
+   * copySmallMutableArray#, copyArray# and copySmallArray# all lower to
+   * HsArray.copyTo (System.arraycopy memmove), so same-array regions copy
+   * correctly in both directions, including a copyArray# whose frozen
+   * source aliases the mutable destination through unsafeFreezeArray#.
+   * Negative/out-of-bounds: negative offsets/counts and overruns refuse
+   * from HsArray.copyTo; the Int# lanes narrow via
+   * EmitterSupport.emitExactInt (Math.toIntExact: ArithmeticException on
+   * out-of-int values, never silent truncation). Arity: every copy row
+   * pins (5, 0) with its own op name in the refusal (see the checked
+   * wrappers at the copy registrations below).
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     Primops.Emitter newArr = (cb, a, r) -> {
@@ -165,7 +184,9 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_HS_ARRAY, "unsafeThaw", MT_UNSAFE_FREEZE);
       cb.astore(r[0]);
     };
-    // copyMutableArray#: src, src_off, dest, dest_off, n, State#
+    // copyMutableArray#: src, src_off, dest, dest_off, n, State#.
+    // See Note [W191-03 Array bulk-copy audit]: shared memmove body for
+    // all four copy rows; each registration below keeps its own op name.
     Primops.Emitter copyMutable = (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_HS_ARRAY);
