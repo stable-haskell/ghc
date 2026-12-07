@@ -144,8 +144,8 @@ _REMOTE_PROBE_CMD = (
     "getconf _NPROCESSORS_ONLN 2>/dev/null; } | "
     "sed \"s/^/NCPU:/\"; "
     "ps auxww 2>/dev/null | "
-    "grep -iE \"[r]untests|[g]hc|[j]ava|[m]ake|[n]ix (develop|build)|[h]adrian|pixel_remote|jvm-unknown\" | "
-    "grep -viE \"systemd|nix-daemon|sshd|mdadm|dbus-broker|node_exporter|monitor-nix\" | head -n 3; "
+    "grep -iE \"[r]untests|[g]hc|[j]ava|[m]ake|[n]ix (develop|build)|[h]adrian|[p]ixel_remote|[j]vm-unknown\" | "
+    "grep -viE \"grep -iE|systemd|nix-daemon|sshd|mdadm|dbus-broker|node_exporter|monitor-nix\" | head -n 3; "
     "true'"
 )
 
