@@ -291,6 +291,15 @@ public final class BytePackIntrinsic {
   private static boolean emitIndexFastPath(
       Codegen cg, Codegen.Method m, Jstg.Doc doc, Closure cl, ClassDesc thisClass,
       List<Binder> live) throws Codegen.Failure {
+    // w188-06: fail closed on formal-count surprise. The dispatcher admits
+    // only the dictionary-free pair and the `$dIP`-dictionary triple; the
+    // structural scan below would decline anything else, but this emitter
+    // indexes `live` positionally (`matchIndexFormals` slot resolution),
+    // so it re-checks the exact arity first instead of misreading a
+    // future 1- or 4-formal shape (extra implicits, eta variants).
+    if (live.size() < 2 || live.size() > 3) {
+      return false;
+    }
     // The pinned bytestring boxes `Word8#` with the `word8` rep (not
     // `word`); accept the legacy `word` spelling as a fallback.
     // B3-2 single-pass hits (descriptor plus table key, no second scan).

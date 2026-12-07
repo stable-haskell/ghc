@@ -207,6 +207,13 @@ final class MemchrIntrinsic {
     if (!matchesMemcmp(op)) {
       return false;
     }
+    // w188-06: fail closed on arity surprise before indexing. `matches`
+    // already gates the 4-argument shape, but this emitter reads args
+    // 0..3 positionally, so it re-checks instead of surfacing an
+    // unattributed `IndexOutOfBoundsException` on any malformed op.
+    if (op.args().size() != 4) {
+      return false;
+    }
     // Lane reads never emit: a refusal here still falls through cleanly.
     Codegen.Val base0;
     Codegen.Val base1;
@@ -219,6 +226,14 @@ final class MemchrIntrinsic {
       return false;
     }
     if (!base0.ref() || !base1.ref() || !isWordVal(len)) {
+      return false;
+    }
+    // w188-06: a statically-known negative length keeps the legacy foreign
+    // path. The emitted `memcmpCrossSpace` helper refuses negative spans
+    // loudly, while the reference C `memcmp` call reads its length as
+    // `size_t` (wrap); declining preserves the exact reference semantics
+    // for the degenerate constant instead of faulting.
+    if (len.word() != null && len.word() < 0L) {
       return false;
     }
     if (!isVoidToken(op.args().get(3), m)) {
@@ -259,6 +274,13 @@ final class MemchrIntrinsic {
     if (!matches(op)) {
       return false;
     }
+    // w188-06: fail closed on arity surprise before indexing. `matches`
+    // already gates the 4-argument shape, but this emitter reads args
+    // 0..3 positionally, so it re-checks instead of surfacing an
+    // unattributed `IndexOutOfBoundsException` on any malformed op.
+    if (op.args().size() != 4) {
+      return false;
+    }
     String label = op.op().name();
     // Lane reads never emit: a refusal here still falls through cleanly.
     Codegen.Val base;
@@ -272,6 +294,17 @@ final class MemchrIntrinsic {
       return false;
     }
     if (!base.ref() || !isWordVal(needle) || !isWordVal(len)) {
+      return false;
+    }
+    // w188-06: a statically-known negative length keeps the legacy foreign
+    // path. The emitted `memchrOffset` helper refuses negative spans
+    // loudly (and answers `-1` for `len == 0` without dereferencing, per
+    // POSIX `memchr(p, c, 0) == NULL`), while the reference C `memchr`
+    // call reads its length as `size_t` (wrap); declining preserves the
+    // exact reference semantics for the degenerate constant. A NUL needle
+    // (`needle & 0xFF == 0`) stays eligible: the helper scans NUL bytes
+    // exactly like C.
+    if (len.word() != null && len.word() < 0L) {
       return false;
     }
     if (!isVoidToken(op.args().get(3), m)) {

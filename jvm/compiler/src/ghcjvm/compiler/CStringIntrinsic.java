@@ -333,6 +333,14 @@ public final class CStringIntrinsic {
       Codegen.Cont k, Codegen.Method m, Jstg.Doc doc, ClassDesc thisClass,
       Map<String, Jstg.Constructor> ctors, String kChar, UnpackKind kind)
       throws Throwable {
+    // w188-06: fail closed on call-site arity surprise. The dispatcher
+    // above already gates `top.arity()`/`vals.size()`, but this emitter
+    // indexes `vals.get(1)`/`vals.get(2)` by kind, so it re-checks the
+    // exact arity instead of surfacing an unattributed
+    // `IndexOutOfBoundsException` on any malformed shape.
+    if (vals.size() != kind.arity()) {
+      return false;
+    }
     // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
     String kCons = K_CONS;
     String kNil = K_NIL;
@@ -354,6 +362,16 @@ public final class CStringIntrinsic {
         return false;
       }
       if (second.local() != null && second.ref()) {
+        return false;
+      }
+      // w188-06: a statically-known negative `unpackNBytes#` count keeps
+      // the reference body. The fused `tryUnpackNBytes` entry answers the
+      // shared nil for `count <= 0`, but the reference equations own the
+      // degenerate answer (nil without touching the buffer or fuel);
+      // declining routes it through the exact reference path. A negative
+      // `Int#` constant can only arrive from a buggy caller or a `Word#`
+      // bit pattern, so the fast path must not claim it.
+      if (second.word() != null && second.word() < 0L) {
         return false;
       }
     }
@@ -401,7 +419,16 @@ public final class CStringIntrinsic {
         runtimeMethod = "tryUnpackNBytes";
         runtimeMt = MT_TRY_NBYTES;
       }
-      default -> {
+      // w188-06: explicit NUL-scan routing — every `UnpackKind` names its
+      // exact runtime entry. The `UNPACK`/`APPEND`/`FOLDR` drivers are
+      // NUL-terminating (first in-span NUL or the virtual terminator ends
+      // the spine); `tryUnpackNBytes` is NUL-transparent (NUL bytes,
+      // including the virtual terminator, decode as elements). The
+      // residual `default` arm declines: a future kind keeps the
+      // reference body until its NUL semantics are routed explicitly
+      // above, instead of silently riding the foldr driver with the
+      // wrong stack shape and NUL contract.
+      case FOLDR, FOLDR_UTF8 -> {
         Codegen.Val fn = vals.get(1);
         Codegen.Val z = vals.get(2);
         cb.aload(fn.local().slot());
@@ -410,6 +437,9 @@ public final class CStringIntrinsic {
         boolean utf8 = kind == UnpackKind.FOLDR_UTF8;
         runtimeMethod = utf8 ? "tryFoldrCStringUtf8" : "tryFoldrCString";
         runtimeMt = MT_TRY_FOLDR;
+      }
+      default -> {
+        return false;
       }
     }
     cb.invokestatic(CD_CSTRINGOPS, runtimeMethod, runtimeMt);
