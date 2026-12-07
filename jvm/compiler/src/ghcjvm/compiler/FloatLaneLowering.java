@@ -384,7 +384,10 @@ public final class FloatLaneLowering {
    * factor <em>before</em> the single-rounding {@code fma} (exact, cannot
    * round): {@code fnmadd(x,y,z)} is {@code fma(x,-y,z)} and {@code fnmsub}
    * is {@code fma(x,-y,-z)}, with adjacent swaps reaching under the stack
-   * top. A trailing negation instead would flip an exact-zero {@code +0}
+   * top. The negated factor is the second one on both lanes, so the operand
+   * bits reaching {@code Math.fma} are identical and NaN payload propagation
+   * (left to the implementation by IEEE 754) agrees lane-to-lane (w190-08).
+   * A trailing negation instead would flip an exact-zero {@code +0}
    * to {@code -0} (negation does not commute with the exact-zero sign
    * rule), disagreeing with both lanes on every exact cancellation.
    */

@@ -294,14 +294,24 @@ public final class DoubleFamily implements PrimopFamilySpi {
     };
   }
 
-  /** Match GHC's scalar FNMAdd/FNMSub fallback by negating operands before fma. */
+  /**
+   * Match GHC's scalar FNMAdd/FNMSub fallback by negating an operand before
+   * the single-rounding {@code fma}. The negated operand is the second one
+   * ({@code fma(x,-y,z)} / {@code fma(x,-y,-z)}), exactly the operand bits
+   * {@link FloatLaneLowering} feeds the same {@code Math.fma} call, so the
+   * two lowerings of one primop agree bit-for-bit on every input: finite
+   * values share one real, and NaN payload propagation (left to the
+   * implementation by IEEE 754) sees identical inputs. Negating the first
+   * operand instead would flip which NaN payload survives whenever {@code x}
+   * or {@code y} is NaN (w190-08).
+   */
   private static Primops.Emitter negativeFusedMultiplyAdd(boolean subtract) {
     return (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      cb.dneg();
       cb.lload(a[1]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.dneg();
       cb.lload(a[2]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       if (subtract) {
