@@ -180,6 +180,11 @@ module SourceToJar
   , sumJstgBytes
   , assembleCommand
   , assembleCommandWithBoot
+  , extraClosureDocsDirEnv
+  , extraClosureJarEnv
+  , ResolvedExtraClosure (..)
+  , resolveExtraClosure
+  , readExtraClosureGrants
   , pipelineRequest
   , compilerStageInputs
   , entrySourceReadableRoots
@@ -1038,6 +1043,193 @@ requireBootArchiveRefusal =
     ++ "silent full-compile fallback (run make prepare-boot-archive before "
     ++ "install, or unset GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE for the legacy fallback)"
 
+-- Note [Optional testsuite library closure]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite closure (`.build/testsuite-closure`: Control.Arrow,
+-- Text.PrettyPrint.*, Data.ByteString.*, Data.Set.*, Data.Array.*,
+-- GHC.Internal.System.Mem, ...) is strictly opt-in through two
+-- environment variables (see 'extraClosureDocsDirEnv' /
+-- 'extraClosureJarEnv'): the document directory holding the closure
+-- @*.jstg.json@ library documents, and the prebuilt closure archive
+-- JAR packaging exactly those documents' classes plus link metadata
+-- (built once per compiler+RTS digest by
+-- @scripts/build_testsuite_closure_jar.py@ through
+-- @ghcjvm.compiler.Main --ref-doc <boot-docs> --jar ...@, never via
+-- @--require-entry@: a library set, exactly like 'runLibraryLink').
+--
+-- When both variables are unset or blank, resolution returns
+-- 'Nothing' and every lane below keeps its legacy behavior
+-- byte-for-byte: the same compile argv, the same assembly argv, the
+-- same tamper refusals. A half configuration (exactly one variable
+-- set) refuses fail-closed 'JarUsage': closure documents without
+-- their prebuilt archive would silently drop classes on the reuse
+-- lanes (reference documents are never compiled), and an archive
+-- without its documents cannot be admission-checked.
+--
+-- When both are set, every closure document validates exactly like a
+-- sibling document ('validateExtraDocs': bounded strict read plus
+-- full native validation), and any document whose module is also a
+-- boot module refuses fail-closed 'JarUsage' (a closure document
+-- must never silently override a bound boot unit; both the full
+-- filename stem and the post-unit-prefix remainder count as the
+-- document's module, mirroring 'StackageBuilder.docModuleOf', so a
+-- versioned @<unit>_<Module>.jstg.json@ spelling cannot smuggle a
+-- boot module past the check). The archive JAR must exist and be a
+-- regular file, otherwise resolution refuses fail-closed 'JarUsage'.
+--
+-- Consuming lanes (the standard executable lane's 'fullProgram' /
+-- thin-compile plus 'assembleWith', and 'runLibraryLink') resolve
+-- once per build and propagate the refusal: with 'Nothing' their
+-- argv is unchanged; with 'Just' closure documents ride
+-- positionally beside the boot documents on the full-program
+-- compile (their classes land in the program JAR, so no archive
+-- merges there), and as @--ref-doc@ references beside the boot
+-- references on the thin (boot/archive reuse) compiles, where the
+-- closure archive merges as a further @--program@ beside the boot
+-- programs at assembly (duplicates across jars refuse in the
+-- assembler, exactly like the bound boot archive). A class is
+-- therefore never present in two merged jars. The automatic worker-selection
+-- entries ('runStagesAutoWorker' / 'autoAfterDocs') do not consume
+-- the closure: setting the variables there leaves those lanes
+-- unchanged (a deliberate boundary, not a silent drop: those lanes
+-- never ran the testsuite link the closure exists for).
+--
+-- Sandbox grants: install-bound 'stagePolicyEnv' never reads the
+-- process environment, so the closure paths join the allowlist at
+-- the Java stage construction ('runStage' extends 'javaStageInputs'
+-- with 'readExtraClosureGrants', existence-filtered so an
+-- unset/misconfigured closure never breaks lanes that do not
+-- consume it) and at the prune planner derivation in
+-- 'finishAssembly' ('nativeEnv'). The entry-source digest
+-- ('digestSource' / 'checkSourceStable') stays entry-only by design:
+-- closure documents are library inputs validated by
+-- 'validateExtraDocs', never the compiled entry source.
+
+-- | Env var naming the optional extra library-closure document
+-- directory (see Note [Optional testsuite library closure]).
+extraClosureDocsDirEnv :: String
+extraClosureDocsDirEnv = "GHC_JVM_EXTRA_CLOSURE_DOCS_DIR"
+
+-- | Env var naming the optional prebuilt closure archive JAR (see
+-- Note [Optional testsuite library closure]).
+extraClosureJarEnv :: String
+extraClosureJarEnv = "GHC_JVM_EXTRA_CLOSURE_JAR"
+
+-- | Validated optional library closure: the admitted closure
+-- documents in deterministic order plus the prebuilt archive JAR
+-- packaging them (see Note [Optional testsuite library closure]).
+data ResolvedExtraClosure = ResolvedExtraClosure
+  { recDocs :: ![FilePath]
+  , recJar :: !(Maybe FilePath)
+  } deriving (Eq, Show)
+
+-- | Trimmed caller spelling of an optional closure env var: missing
+-- reads as blank, and blank keeps the legacy behavior (see Note
+-- [Optional testsuite library closure]).
+closureEnvPath :: Maybe String -> FilePath
+closureEnvPath = reverse . dropWhile isSpace . reverse . dropWhile isSpace . maybe "" id
+
+-- | Every module name a closure/boot document filename can denote:
+-- the full @<stem>@ plus, when a @<unit>_@ prefix is present, the
+-- remainder (mirroring 'StackageBuilder.docModuleOf', whose unit
+-- prefix a versioned archive spelling carries). Module names never
+-- drive compilation here, only the duplicate-boot-module refusal.
+closureDocModules :: FilePath -> [String]
+closureDocModules p =
+  let base = takeFileName p
+      stem =
+        if ".jstg.json" `isSuffixOf` base
+          then take (length base - length (".jstg.json" :: String)) base
+          else base
+  in case break (== '_') stem of
+    (_, _:rest) -> [stem, rest]
+    _ -> [stem]
+
+-- | Resolve the optional library closure (see Note [Optional
+-- testsuite library closure]): 'Nothing' when unconfigured (every
+-- lane keeps its legacy behavior), fail-closed 'JarUsage' on a half
+-- configuration, a boot-module conflict, an unreadable directory, a
+-- validation failure, or a missing archive JAR.
+resolveExtraClosure :: DiscoveredResources -> JarRequest -> IO (Either JarFailure (Maybe ResolvedExtraClosure))
+resolveExtraClosure resources req = do
+  rawDir <- lookupEnv extraClosureDocsDirEnv
+  rawJar <- lookupEnv extraClosureJarEnv
+  let dir = closureEnvPath rawDir
+      jar = closureEnvPath rawJar
+  if null dir && null jar
+    then return (Right Nothing)
+    else if null dir
+      then return (Left (JarUsage
+        ("optional library closure archive " ++ jar ++ " from " ++ extraClosureJarEnv
+          ++ " has no document directory; refusing (set " ++ extraClosureDocsDirEnv ++ " alongside it)")))
+      else if null jar
+        then return (Left (JarUsage
+          ("optional library closure documents " ++ dir ++ " from " ++ extraClosureDocsDirEnv
+            ++ " have no prebuilt archive; refusing (set " ++ extraClosureJarEnv ++ " alongside it)")))
+        else do
+          isDir <- doesDirectoryExist dir
+          if not isDir
+            then return (Left (JarUsage
+              ("optional library closure docs dir " ++ dir ++ " from " ++ extraClosureDocsDirEnv
+                ++ " is missing or not a directory; refusing")))
+            else do
+              listed <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+              case listed of
+                Left err -> return (Left (JarUsage
+                  ("optional library closure docs dir " ++ dir ++ " from " ++ extraClosureDocsDirEnv
+                    ++ " cannot be listed (" ++ show err ++ "); refusing")))
+                Right entries -> do
+                  let docs = sort [dir </> e | e <- entries, ".jstg.json" `isSuffixOf` e]
+                      bootMods = concatMap closureDocModules (bootPaths resources)
+                      clash = find (\d -> any (`elem` bootMods) (closureDocModules d)) docs
+                  case clash of
+                    Just dup -> return (Left (JarUsage
+                      ("optional library closure document " ++ dup
+                        ++ " duplicates a boot module; refusing to override boot units")))
+                    Nothing -> do
+                      valid <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) docs
+                      case valid of
+                        Left failure -> return (Left failure)
+                        Right () -> do
+                          jarOk <- doesFileExist jar
+                          if not jarOk
+                            then return (Left (JarUsage
+                              ("optional library closure jar " ++ jar ++ " from " ++ extraClosureJarEnv
+                                ++ " is missing or not a regular file; refusing")))
+                            else return (Right (Just (ResolvedExtraClosure docs (Just jar))))
+
+-- | Best-effort sandbox grants for the optional library closure
+-- (see Note [Optional testsuite library closure]): the configured
+-- directory, every closure document under it, and the archive JAR,
+-- each only when it exists. Existence-filtered so an
+-- unset/misconfigured closure never breaks lanes that do not
+-- consume it (those lanes refuse through 'resolveExtraClosure'
+-- when they do).
+readExtraClosureGrants :: IO [FilePath]
+readExtraClosureGrants = do
+  rawDir <- lookupEnv extraClosureDocsDirEnv
+  rawJar <- lookupEnv extraClosureJarEnv
+  let dir = closureEnvPath rawDir
+      jar = closureEnvPath rawJar
+  dirPaths <- case dir of
+    "" -> pure []
+    d -> do
+      ok <- doesDirectoryExist d
+      if not ok
+        then pure []
+        else do
+          listed <- try (listDirectory d) :: IO (Either IOException [FilePath])
+          case listed of
+            Left _ -> pure [d]
+            Right entries ->
+              pure (d : sort [d </> e | e <- entries, ".jstg.json" `isSuffixOf` e])
+  jarPaths <- case jar of
+    "" -> pure []
+    j -> do
+      ok <- doesFileExist j
+      pure [j | ok]
+  pure (dirPaths ++ jarPaths)
+
 -- | Boot-library leg for a native claim, inside the driver's
 -- already-owned outer stage. When the installed archive manifest is
 -- absent the ordinary boot-docs-only Java compile owns this leg
@@ -1706,6 +1898,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                         Right (EntryLibrary libFiles) ->
                           runLibraryLink verifier timing spec ann req resources java stage jstgDir libFiles penv bootReceipt maybePre helperPre
                         Right (EntryExecutable got effJstg) -> do
+                          eClosure <- resolveExtraClosure resources req
                           docs <- collectDocs jstgDir
                           case docs of
                             Left why ->
@@ -1807,15 +2000,21 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- (no digest provider): compile
                                               -- validated boot documents plus
                                               -- fresh documents, then assemble.
-                                              fullProgram cc = do
-                                                compiled <- withPhase timing JvmEmission $
-                                                  runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                                case compiled of
-                                                  Left why -> return (Left (JarCompile why))
-                                                  Right compileWrapped ->
-                                                    assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing [] []
+                                              fullProgram = do
+                                                case eClosure of
+                                                  Left failure -> return (Left failure)
+                                                  Right mClosure -> do
+                                                    let closureDocs = case mClosure of
+                                                                Just clo -> recDocs clo
+                                                                Nothing -> []
+                                                        cc = compileCommand java cp programJar (bootPaths resources ++ closureDocs ++ files) (requestCheckPrimBounds req)
+                                                    compiled <- withPhase timing JvmEmission $
+                                                      runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                                    case compiled of
+                                                      Left why -> return (Left (JarCompile why))
+                                                      Right compileWrapped ->
+                                                        assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing [] []
                                               javaLowering = do
-                                                let cc = compileCommand java cp programJar (bootPaths resources ++ files) (requestCheckPrimBounds req)
                                                 ann ("Linking " ++ takeFileName (jrOutput req))
                                                 -- At-use receipt check: the fresh
                                                 -- native receipt (when one was
@@ -1839,20 +2038,29 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                       attemptBootArchiveReuse verifier req resources bootJar stage files
                                                     case fallback of
                                                       Left failure -> return (Left failure)
-                                                      Right BootReuseAbsent -> fullProgram cc
+                                                      Right BootReuseAbsent -> fullProgram
                                                       Right (BootReuseDeclined why) -> do
                                                         if "-v3" `elem` jrFrontendArgs req
                                                           then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
                                                           else pure ()
-                                                        fullProgram cc
-                                                      Right (BootReuseAccepted receipt) -> do
-                                                        let ccThin = compileCommandWithRefs java cp programJar (bootPaths resources) files (requestCheckPrimBounds req)
-                                                        thinned <- withPhase timing JvmEmission $
-                                                          runStage layout jstgDir sup (scTool ccThin) (scArgs ccThin) timeout cpu caps "compiler" stage penv
-                                                        case thinned of
-                                                          Left why -> return (Left (JarCompile why))
-                                                          Right thinWrapped ->
-                                                            assembleWith ccThin thinWrapped Nothing Nothing Nothing Nothing (Just receipt) [] [bootJar]
+                                                        fullProgram
+                                                      Right (BootReuseAccepted receipt) ->
+                                                        case eClosure of
+                                                          Left failure -> return (Left failure)
+                                                          Right mClosure -> do
+                                                            let closureDocs = case mClosure of
+                                                                  Just clo -> recDocs clo
+                                                                  Nothing -> []
+                                                                closureJars = case mClosure of
+                                                                  Just clo -> maybeToList (recJar clo)
+                                                                  Nothing -> []
+                                                                ccThin = compileCommandWithRefs java cp programJar (bootPaths resources ++ closureDocs) files (requestCheckPrimBounds req)
+                                                            thinned <- withPhase timing JvmEmission $
+                                                              runStage layout jstgDir sup (scTool ccThin) (scArgs ccThin) timeout cpu caps "compiler" stage penv
+                                                            case thinned of
+                                                              Left why -> return (Left (JarCompile why))
+                                                              Right thinWrapped ->
+                                                                assembleWith ccThin thinWrapped Nothing Nothing Nothing Nothing (Just receipt) [] (bootJar : closureJars)
                                           envAttempt <- withPhase timing NativeEnvelope $
                                             attemptNativeEnvelope resources req stage effJstg files timeout cpu caps penv helperPre manifest
                                           case envAttempt of
@@ -1881,20 +2089,26 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                       jstgDir sup timeout cpu caps stage penv files
                                                   case leg of
                                                     Left failure -> return (Left failure)
-                                                    Right decided -> do
-                                                      let (bootEv, bootStageEv, bootReuse) = case decided of
-                                                            BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
-                                                              (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
-                                                            BootLibraryReused reuseReceipt ->
-                                                              (Nothing, Nothing, Just reuseReceipt)
-                                                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths) (requestCheckPrimBounds req)
-                                                      enveloped <- withPhase timing JvmEmission $
-                                                        withPhase timing NativeEnvelopeStage $
-                                                          runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
-                                                      case enveloped of
-                                                        Left why -> return (Left (JarCompile why))
-                                                        Right envelopeWrapped ->
-                                                          assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths) []
+                                                    Right decided ->
+                                                      case eClosure of
+                                                        Left failure -> return (Left failure)
+                                                        Right mClosure -> do
+                                                          let closureJars = case mClosure of
+                                                                Just clo -> maybeToList (recJar clo)
+                                                                Nothing -> []
+                                                              (bootEv, bootStageEv, bootReuse) = case decided of
+                                                                BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
+                                                                  (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
+                                                                BootLibraryReused reuseReceipt ->
+                                                                  (Nothing, Nothing, Just reuseReceipt)
+                                                              ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths) (requestCheckPrimBounds req)
+                                                          enveloped <- withPhase timing JvmEmission $
+                                                            withPhase timing NativeEnvelopeStage $
+                                                              runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                                          case enveloped of
+                                                            Left why -> return (Left (JarCompile why))
+                                                            Right envelopeWrapped ->
+                                                              assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths) closureJars
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct
@@ -1943,9 +2157,10 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre r
           case planner of
             Left refusal -> return (Left (JarDiscovery (show refusal)))
             Right bound -> do
+              grants <- readExtraClosureGrants
               let executablePath = plannerExecutable bound
                   nativeEnv = fmap (fmap (\(toolReads, pathVar) ->
-                    (dedupePaths (toolReads ++ [executablePath]), pathVar))) penv
+                    (dedupePaths (toolReads ++ executablePath : grants), pathVar))) penv
               fmap (either (Left . JarPrune . renderPrune) Right) $
                 runPruneStageWithNativePlanner executablePath nativeEnv
                   (PruneRequest
@@ -4936,53 +5151,63 @@ runLibraryLink verifier timing spec ann req resources java stage jstgDir libFile
   case stable of
     Left failure -> return (Left failure)
     Right () -> do
-      sized <- sumJstgBytes libFiles
-      case sized of
+      eClosure <- resolveExtraClosure resources req
+      case eClosure of
         Left failure -> return (Left failure)
-        Right total -> do
-          bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
-          case bootSame of
+        Right mClosure -> do
+          let closureDocs = case mClosure of
+                Just clo -> recDocs clo
+                Nothing -> []
+              closureJars = case mClosure of
+                Just clo -> maybeToList (recJar clo)
+                Nothing -> []
+          sized <- sumJstgBytes libFiles
+          case sized of
             Left failure -> return (Left failure)
-            Right () -> do
-              fallback <- withPhase timing BootArchiveEstablishment $
-                attemptBootArchiveReuse verifier req resources bootJar stage libFiles
-              case fallback of
+            Right total -> do
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
+              case bootSame of
                 Left failure -> return (Left failure)
-                Right decided -> do
-                  let (cc, bootPrograms, reuse) = case decided of
-                        BootReuseAbsent ->
-                          ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ libFiles) (requestCheckPrimBounds req)
-                          , [] :: [FilePath]
-                          , Nothing :: Maybe BootArchiveReuse
-                          )
-                        BootReuseDeclined _ ->
-                          ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ libFiles) (requestCheckPrimBounds req)
-                          , [] :: [FilePath]
-                          , Nothing :: Maybe BootArchiveReuse
-                          )
-                        BootReuseAccepted receipt ->
-                          ( libraryCompileCommand java cp programJar (bootPaths resources) libFiles (requestCheckPrimBounds req)
-                          , [bootJar]
-                          , Just receipt
-                          )
-                  case decided of
-                    BootReuseDeclined why ->
-                      if "-v3" `elem` jrFrontendArgs req
-                        then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
-                        else pure ()
-                    _ -> pure ()
-                  compiled <- withPhase timing JvmEmission $
-                    runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                  case compiled of
-                    Left why -> return (Left (JarCompile why))
-                    Right compileWrapped -> do
-                      let ac = assembleCommandWithBoot java layout programJar bootPrograms buildingJar
-                      assembled <- withPhase timing Assembly $
-                        runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                      case assembled of
-                        Left why -> return (Left (JarAssemble why))
-                        Right assembleWrapped ->
-                          finishAssembly timing resources spec maybePre helperPre req stage total cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped Nothing Nothing Nothing Nothing reuse []
+                Right () -> do
+                  fallback <- withPhase timing BootArchiveEstablishment $
+                    attemptBootArchiveReuse verifier req resources bootJar stage libFiles
+                  case fallback of
+                    Left failure -> return (Left failure)
+                    Right decided -> do
+                      let (cc, bootPrograms, reuse) = case decided of
+                            BootReuseAbsent ->
+                              ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ closureDocs ++ libFiles) (requestCheckPrimBounds req)
+                              , [] :: [FilePath]
+                              , Nothing :: Maybe BootArchiveReuse
+                              )
+                            BootReuseDeclined _ ->
+                              ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ closureDocs ++ libFiles) (requestCheckPrimBounds req)
+                              , [] :: [FilePath]
+                              , Nothing :: Maybe BootArchiveReuse
+                              )
+                            BootReuseAccepted receipt ->
+                              ( libraryCompileCommand java cp programJar (bootPaths resources ++ closureDocs) libFiles (requestCheckPrimBounds req)
+                              , bootJar : closureJars
+                              , Just receipt
+                              )
+                      case decided of
+                        BootReuseDeclined why ->
+                          if "-v3" `elem` jrFrontendArgs req
+                            then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
+                            else pure ()
+                        _ -> pure ()
+                      compiled <- withPhase timing JvmEmission $
+                        runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                      case compiled of
+                        Left why -> return (Left (JarCompile why))
+                        Right compileWrapped -> do
+                          let ac = assembleCommandWithBoot java layout programJar bootPrograms buildingJar
+                          assembled <- withPhase timing Assembly $
+                            runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                          case assembled of
+                            Left why -> return (Left (JarAssemble why))
+                            Right assembleWrapped ->
+                              finishAssembly timing resources spec maybePre helperPre req stage total cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped Nothing Nothing Nothing Nothing reuse []
 
 -- | First refusing stage name for diagnostics, mirroring
 -- 'Pipeline.refusingStage' over the same public 'FullValidation' API.
@@ -6130,7 +6355,10 @@ runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
             Left err -> pure (Left ("cannot canonicalize stage policy parent: " ++ show err))
             Right parent -> do
               fresh <- withFreshPolicyRoot parent stageName $ \policyDir -> do
-                let inputs = javaStageInputs layout sup sexec tool texe stage jstgDir env
+                grants <- readExtraClosureGrants
+                let baseInputs = javaStageInputs layout sup sexec tool texe stage jstgDir env
+                    inputs = baseInputs
+                      { readablePaths = dedupePaths (readablePaths baseInputs ++ grants) }
                 withStagedPolicy policyDir inputs $ \(eff, profile) ->
                   case wrapRequestArgv eff profile (tool : args) of
                     Left why -> pure (Left (stageName ++ " stage policy refused: " ++ why))

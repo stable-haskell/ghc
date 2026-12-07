@@ -242,6 +242,19 @@ fi
 if [[ "${VARIANT}" == *-jar ]]; then
   entry_log "closure: python3 scripts/build_testsuite_closure.py"
   python3 "${REPO}/scripts/build_testsuite_closure.py"
+  # Prebuilt library closure: compile `.build/testsuite-closure/*.jstg.json`
+  # once per compiler+RTS digest into `closure-archive.jar`, then opt the
+  # testsuite link lane into it. The helper no-ops (exit 0, no jar) when the
+  # closure is empty or the installed toolchain is absent, so clean checkouts
+  # keep the driver's legacy behaviour; a present-but-broken toolchain fails
+  # here instead of refusing reachable bindings as "not in the program".
+  # No new flags: jar lanes always take the closure, stock lanes never do.
+  entry_log "closure: python3 scripts/build_testsuite_closure_jar.py"
+  python3 "${REPO}/scripts/build_testsuite_closure_jar.py"
+  if [[ -f "${REPO}/.build/testsuite-closure/closure-archive.jar" ]]; then
+    export GHC_JVM_EXTRA_CLOSURE_DOCS_DIR="${REPO}/.build/testsuite-closure"
+    export GHC_JVM_EXTRA_CLOSURE_JAR="${REPO}/.build/testsuite-closure/closure-archive.jar"
+  fi
 fi
 
 mkdir -p "${OUT_DIR}"
