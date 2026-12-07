@@ -73,6 +73,32 @@ DASHBOARD_TIMEOUT_S = 1200
 GATE_TIMEOUT_S = 300
 TAIL_LINES = 20
 
+# Note [Zero-agent remote scheduling]: when --auto-enqueue-remote is set and
+# the batch landed >= 1 new commit on master, main() bundles master, rsyncs
+# the bundle to the mac pool, and enqueues the missing --remote-presets via
+# remote_queue.py onto --host mac-pool. Dedup is per preset@HEAD so a HEAD is
+# never enqueued twice. Every remote step warns cleanly and never rolls back
+# landed commits (See auto_enqueue_remote).
+REMOTE_SYNC_HOSTS = (
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+)
+REMOTE_BUNDLE_TIMEOUT_S = 120
+REMOTE_RSYNC_TIMEOUT_S = 300
+REMOTE_QUEUE_TIMEOUT_S = 60
+DEFAULT_REMOTE_PRESETS = ("verify,pixel-temurin-opt,pixel-graal-normal,"
+                          "pixel-temurin-normal")
+# Short preset variant names map to pixel.sh --variant values.
+PIXEL_VARIANT_BY_SHORT = {
+    "temurin": "temurin-jar",
+    "graal": "graal-jar",
+    "stock": "stock",
+    "stock-stable-ghc": "stock-stable-ghc",
+    "ghc-ng-ncg": "ghc-ng-ncg",
+    "ghc-ng-llvm": "ghc-ng-llvm",
+}
+
 DASHBOARD_STEPS = (
     ["scripts/sync_todo_tracks.py", "--sync"],
     ["scripts/refresh_all_dashboards.py"],
@@ -439,6 +465,193 @@ def append_requeue(backlog: Path, repo: Path,
     return {"written": len(tasks), "path": str(backlog)}
 
 
+def parse_remote_presets(raw: str | None) -> list[str]:
+    """Split a comma-separated preset list; fail closed on blanks."""
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def build_preset_job(preset: str, short_sha: str) -> tuple[str, str]:
+    """Return (label, cmd) for one remote preset; raise ValueError if unknown.
+
+    Pixel presets are ``pixel-<variant>-<way>`` (variant short name, way is
+    the trailing dash component). ``verify`` is the d5 foundation-triad
+    verify job. Every label embeds the short HEAD so queue dedup is exact.
+    """
+    bundle = "/tmp/jvm-master-sync-" + short_sha + ".bundle"
+    if preset == "verify":
+        label = "d5-p0-verify-" + short_sha
+        cmd = ("git fetch " + bundle + " refs/heads/master && "
+               "git reset --hard FETCH_HEAD && "
+               "python3 -m unittest "
+               "tests.foundation.test_fleet_harvest_triad "
+               "tests.foundation.test_supervisor_daemon_triad")
+        return label, cmd
+    if preset.startswith("pixel-"):
+        core = preset[len("pixel-"):]
+        if "-" not in core:
+            raise ValueError("pixel preset needs <variant>-<way>: " + preset)
+        short_variant, way = core.rsplit("-", 1)
+        variant = PIXEL_VARIANT_BY_SHORT.get(short_variant)
+        if variant is None:
+            raise ValueError("unknown pixel variant in preset: " + preset)
+        if not way:
+            raise ValueError("pixel preset needs a way: " + preset)
+        label = preset + "-" + short_sha
+        cmd = ("bash scripts/pixel_remote_bootstrap.sh --variant " + variant +
+               " --way " + way + " --repo-sync-bundle " + bundle +
+               " --out-dir /tmp/" + preset + "-" + short_sha +
+               " --timeout-s 18000")
+        return label, cmd
+    raise ValueError("unknown remote preset: " + preset)
+
+
+def preset_already_queued(state: dict, preset: str, label: str,
+                          short_sha: str) -> bool:
+    """True when queued/running already covers preset@HEAD.
+
+    Exact label match wins; otherwise the same HEAD plus the same preset
+    name in one job's label/cmd counts as a duplicate. Never raises.
+    """
+    try:
+        bands = (state.get("queued") or [], state.get("running") or [])
+    except AttributeError:
+        return False
+    for band in bands:
+        if not isinstance(band, list):
+            continue
+        for job in band:
+            if not isinstance(job, dict):
+                continue
+            job_label = str(job.get("label", ""))
+            if job_label == label:
+                return True
+            blob = job_label + "\n" + str(job.get("cmd", ""))
+            if short_sha in blob and preset in blob:
+                return True
+    return False
+
+
+def default_remote_run(argv: list[str], cwd: Path,
+                       timeout: float) -> tuple[int | None, str, str, bool]:
+    """Default remote-step runner (thin wrapper over run_cmd)."""
+    return run_cmd(argv, cwd, timeout)
+
+
+def default_queue_state(repo: Path) -> dict:
+    """Read the live remote-queue state; fail closed to an empty state."""
+    code, out, err, timed_out = run_cmd(
+        [sys.executable, str(REPO / "scripts" / "remote_queue.py"),
+         "list", "--json"], repo, REMOTE_QUEUE_TIMEOUT_S)
+    if timed_out or code != 0:
+        return {"queued": [], "running": [],
+                "_error": err.strip() or "remote_queue list failed"}
+    try:
+        state = json.loads(out)
+    except ValueError:
+        return {"queued": [], "running": [],
+                "_error": "remote_queue list is not JSON"}
+    return state if isinstance(state, dict) else {"queued": [], "running": [],
+                                                  "_error": "bad shape"}
+
+
+def auto_enqueue_remote(repo: Path, short_sha: str, presets: list[str],
+                        run_fn=None, queue_state_fn=None) -> dict:
+    """Bundle master, rsync to the mac pool, enqueue missing presets.
+
+    ``run_fn(argv, cwd, timeout)`` and ``queue_state_fn()`` are injectable
+    so unit tests run hermetically with zero live SSH. Never raises and
+    never touches landed commits: every failure becomes a warning entry.
+    """
+    report: dict = {"short_sha": short_sha, "bundle": "",
+                    "bundle_ok": False, "rsync": {}, "enqueued": [],
+                    "skipped_existing": [], "skipped": [], "warnings": []}
+    run = run_fn or default_remote_run
+    bundle = "/tmp/jvm-master-sync-" + short_sha + ".bundle"
+    report["bundle"] = bundle
+    try:
+        try:
+            if os.path.exists(bundle):
+                os.remove(bundle)
+        except OSError as exc:
+            report["warnings"].append("cannot remove stale bundle: " +
+                                      str(exc))
+        code, _, err, timed_out = run(
+            ["git", "bundle", "create", bundle, "refs/heads/master"],
+            repo, REMOTE_BUNDLE_TIMEOUT_S)
+        if timed_out or code != 0:
+            detail = err.strip() if isinstance(err, str) and err.strip() \
+                else "timeout"
+            report["warnings"].append("git bundle create failed: " + detail)
+            return report
+        report["bundle_ok"] = True
+        base = os.path.basename(bundle)
+        for host in REMOTE_SYNC_HOSTS:
+            try:
+                code, _, err, timed_out = run(
+                    [str(REPO / "scripts" / "remote_ssh.sh"),
+                     "--timeout", str(REMOTE_RSYNC_TIMEOUT_S),
+                     "--rsync", bundle, host + ":/tmp/" + base],
+                    repo, REMOTE_RSYNC_TIMEOUT_S + 60)
+            except Exception as exc:
+                report["warnings"].append("rsync to " + host + " raised: " +
+                                          str(exc))
+                report["rsync"][host] = False
+                continue
+            ok = (not timed_out) and code == 0
+            report["rsync"][host] = ok
+            if not ok:
+                report["warnings"].append(
+                    "rsync to " + host + " failed: " + (err or "timeout"))
+        if not any(report["rsync"].values()):
+            report["warnings"].append(
+                "no remote host received the bundle; skipping enqueue")
+            return report
+        try:
+            state = queue_state_fn() if queue_state_fn else \
+                default_queue_state(repo)
+        except Exception as exc:
+            state = {}
+            report["warnings"].append("queue state unreadable: " + str(exc))
+        if not isinstance(state, dict):
+            report["warnings"].append(
+                "queue state unreadable: unexpected shape")
+            state = {}
+        if isinstance(state.get("_error"), str) and state["_error"]:
+            report["warnings"].append("queue list: " + state["_error"])
+        for preset in presets:
+            try:
+                label, cmd = build_preset_job(preset, short_sha)
+            except ValueError as exc:
+                report["warnings"].append(str(exc))
+                report["skipped"].append(preset)
+                continue
+            if preset_already_queued(state, preset, label, short_sha):
+                report["skipped_existing"].append(label)
+                continue
+            try:
+                code, _, err, timed_out = run(
+                    [sys.executable,
+                     str(REPO / "scripts" / "remote_queue.py"),
+                     "enqueue", "--label", label, "--cmd", cmd,
+                     "--host", "mac-pool"],
+                    repo, REMOTE_QUEUE_TIMEOUT_S)
+            except Exception as exc:
+                report["warnings"].append("enqueue " + label + " raised: " +
+                                          str(exc))
+                continue
+            if timed_out or code != 0:
+                report["warnings"].append(
+                    "enqueue " + label + " failed: " + (err or "timeout"))
+                continue
+            report["enqueued"].append(label)
+    except Exception as exc:
+        # Never roll back landed commits for a scheduling failure.
+        report["warnings"].append("auto-enqueue aborted: " + str(exc))
+    return report
+
+
 def build_summary(results: list[dict], dashboards: dict | None,
                   golden: dict | None, requeue: dict | None,
                   dry_run: bool) -> str:
@@ -492,6 +705,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="append failed slots to this backlog JSONL")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what would happen; change nothing")
+    parser.add_argument("--auto-enqueue-remote", action="store_true",
+                        help="bundle master and enqueue remote presets "
+                        "when the batch lands >= 1 commit")
+    parser.add_argument("--remote-presets", default=DEFAULT_REMOTE_PRESETS,
+                        help="comma-separated remote presets to enqueue "
+                        "(default: " + DEFAULT_REMOTE_PRESETS + ")")
     args = parser.parse_args(argv)
     if not args.state_file and not args.branch:
         parser.error("one of --state-file or --branch is required")
@@ -500,8 +719,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Batch entrypoint: gate, harvest each slot, post-harvest once."""
+def main(argv: list[str] | None = None, run_fn=None,
+         queue_state_fn=None) -> int:
+    """Batch entrypoint: gate, harvest each slot, post-harvest once.
+
+    ``run_fn``/``queue_state_fn`` inject the remote-scheduling seams for
+    hermetic unit tests; the CLI always uses the live defaults.
+    """
     try:
         args = parse_args(argv)
     except SystemExit as exc:
@@ -592,13 +816,42 @@ def main(argv: list[str] | None = None) -> int:
         requeue = {"written": 0, "path": args.requeue_failures,
                    "dry_run_pending": len(pending)}
 
+    remote_enqueue: dict | None = None
+    if args.auto_enqueue_remote and not args.dry_run and harvested:
+        code, short_out, _ = git(repo, "rev-parse", "--short=9", "HEAD")
+        short_sha = short_out.strip() if code == 0 else ""
+        if not short_sha:
+            remote_enqueue = {"bundle": "", "bundle_ok": False,
+                              "rsync": {}, "enqueued": [],
+                              "skipped_existing": [], "skipped": [],
+                              "warnings": ["cannot read master HEAD; "
+                                           "skipping remote enqueue"]}
+            log("remote enqueue skipped: cannot read master HEAD")
+        else:
+            log("auto-enqueueing remote presets for " + short_sha)
+            remote_enqueue = auto_enqueue_remote(
+                repo, short_sha, parse_remote_presets(args.remote_presets),
+                run_fn=run_fn, queue_state_fn=queue_state_fn)
+
     summary = build_summary(results, dashboards, golden, requeue,
                             args.dry_run)
+    if remote_enqueue is not None:
+        summary += (" Remote enqueue: " +
+                    str(len(remote_enqueue.get("enqueued", []))) +
+                    " enqueued (" +
+                    ", ".join(remote_enqueue.get("enqueued", [])) + ")" +
+                    (", skipped-existing: " + ", ".join(
+                        remote_enqueue.get("skipped_existing", []))
+                     if remote_enqueue.get("skipped_existing") else "") +
+                    (", warnings: " +
+                     "; ".join(remote_enqueue.get("warnings", []))
+                     if remote_enqueue.get("warnings") else "") + ".")
     report = {"ok": True, "tool": "fleet_harvest", "repo": str(repo),
               "dry_run": bool(args.dry_run), "results": results,
               "harvested": sorted(r["branch"] for r in harvested),
               "dashboards": dashboards, "golden_build": golden,
-              "requeue": requeue, "summary": summary}
+              "requeue": requeue, "remote_enqueue": remote_enqueue,
+              "summary": summary}
     print(json.dumps(report, indent=2, sort_keys=True))
     log(summary)
     needs_attention = any(r.get("status") in

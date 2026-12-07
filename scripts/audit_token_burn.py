@@ -42,6 +42,31 @@ _PER_SLOT_RE = re.compile(r"run_slot\d+\.sh")
 _MUSE_EXEC = "muse exec"
 _KILL_TRAP = "muse-kill-trap"
 
+# Note [Repo-scoped muse count]: this Mac runs workers for several repos
+# (jvm-ghc, iohk/redeye, bean-index). Only non-foreign lines belong to the
+# jvm-ghc fleet: a foreign repo marker anywhere in the command line excludes
+# the worker even when it also mentions a jvm-ghc needle. Ambiguous lines
+# (coordinator scratch prompts with no repo marker) still count, because the
+# tier-1/tier-2 coordinators spawn jvm-ghc work without a --workspace flag.
+# macOS `ps -eo pid,command` carries no cwd column, so classification is
+# command-line based (See audit_muse_ps_lines).
+_JVM_GHC_MARKERS = ("jvm-ghc", "batch18", "w18", "fleet/worktrees",
+                    "fleet/pool", "wt-")
+_FOREIGN_REPO_MARKERS = ("redeye", "bean-index", "bean_index",
+                         "bean-agent-work", "cardano-bean")
+
+
+def classify_muse_worker(line: str) -> str:
+    """Return 'foreign', 'jvm-ghc', or 'ambiguous' for a ps command line."""
+    lowered = line.lower()
+    for marker in _FOREIGN_REPO_MARKERS:
+        if marker in lowered:
+            return "foreign"
+    for marker in _JVM_GHC_MARKERS:
+        if marker in lowered:
+            return "jvm-ghc"
+    return "ambiguous"
+
 
 def audit_transcript(path: Path, *, now: float | None = None) -> dict:
     """Summarize 2h/6h planner turns and invoke_subagent count."""
@@ -92,8 +117,16 @@ def audit_transcript(path: Path, *, now: float | None = None) -> dict:
 
 
 def audit_muse_ps_lines(lines: list[str]) -> dict:
-    """Inspect ``ps`` command lines for live muse worker compliance."""
+    """Inspect ``ps`` command lines for live muse worker compliance.
+
+    ``live_muse_count`` is repo-scoped to the jvm-ghc fleet (explicit
+    markers plus ambiguous coordinator lines); foreign-repo workers
+    (redeye, bean-index) are excluded from it but still reported via
+    ``live_muse_total_host``/``foreign_muse_count``.
+    """
     live = 0
+    total = 0
+    foreign = 0
     wrong_model: list[str] = []
     no_log: list[str] = []
     for raw in lines:
@@ -105,6 +138,11 @@ def audit_muse_ps_lines(lines: list[str]) -> dict:
         if (_KILL_TRAP in line or "timeout -k" in line
                 or "timeout " in prefix):
             continue
+        total += 1
+        scope = classify_muse_worker(line)
+        if scope == "foreign":
+            foreign += 1
+            continue
         live += 1
         if "muse-spark-1.3" not in line:
             wrong_model.append(line[:120])
@@ -112,6 +150,8 @@ def audit_muse_ps_lines(lines: list[str]) -> dict:
             no_log.append(line[:120])
     return {
         "live_muse_count": live,
+        "live_muse_total_host": total,
+        "foreign_muse_count": foreign,
         "wrong_model": wrong_model,
         "no_session_log": no_log,
     }
@@ -179,7 +219,9 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
         warns.append(f"DRIFT muse: {len(muse['no_session_log'])} worker(s) with --no-session-log")
     if muse.get("live_muse_count", 0) < min_muse_slots:
         warns.append(
-            f"LOW_CONCURRENCY: live_muse_count={muse.get('live_muse_count', 0)} (< {min_muse_slots} floor)"
+            f"LOW_CONCURRENCY: live_muse_count={muse.get('live_muse_count', 0)} (< {min_muse_slots} floor;"
+            f" host_total={muse.get('live_muse_total_host', muse.get('live_muse_count', 0))},"
+            f" foreign={muse.get('foreign_muse_count', 0)})"
         )
     tmux = report.get("tier2_tmux", {})
     if tmux.get("task_count", 0) > 2 or tmux.get("per_slot_scripts", 0) > 0:
@@ -245,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
               f"| invoke_subagent(6h)={st['invoke_subagent_6h']}")
     m = rep["muse"]
     t = rep["tier2_tmux"]
-    print(f"muse_fleet       | live={m['live_muse_count']} wrong_model={len(m['wrong_model'])} "
+    print(f"muse_fleet       | live={m['live_muse_count']} (host_total={m.get('live_muse_total_host', m['live_muse_count'])}"
+          f" foreign={m.get('foreign_muse_count', 0)}) wrong_model={len(m['wrong_model'])} "
           f"no_session_log={len(m['no_session_log'])} | tier2_tasks={t['task_count']}")
     pf = rep.get("perf_freshness", {})
     if pf.get("latest_id"):

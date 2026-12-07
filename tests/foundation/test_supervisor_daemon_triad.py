@@ -372,5 +372,149 @@ class PureFunctionCase(unittest.TestCase):
         self.assertIn("+4 more", msg)
 
 
+class RepoScopedMuseCountTest(unittest.TestCase):
+    """INV-QUAL-007 triad: audit_token_burn counts only the jvm-ghc fleet.
+
+    Regression anchor: on 2026-12-07 live_muse_count covered every muse
+    process on the Mac (iohk/redeye, bean-index workers included), so the
+    supervisor never fired LOW_CONCURRENCY while jvm-ghc sat at 0 workers.
+    """
+
+    REDEYE_LINES = [
+        "24209 muse exec --model muse-spark-1.3 --contributor-mode on "
+        "--reasoning-effort high --trust-workspace --yolo --worktree off "
+        "--workspace /Users/angerman/Projects/iohk/redeye "
+        "--prompt-file /tmp/exploit-suite-2026-12-07/scouts/scout-73.md --json",
+        "24459 muse exec --model muse-spark-1.3 --contributor-mode on "
+        "--reasoning-effort high --trust-workspace --yolo --worktree off "
+        "--workspace /Users/angerman/Projects/iohk/redeye "
+        "--prompt-file /tmp/style-suite-2026-12-07/scouts/w60.md --json",
+    ]
+    BEAN_LINES = [
+        "99991 muse exec --model muse-spark-1.3 --yolo --worktree off "
+        "--workspace /Users/angerman/Projects/iohk/bean-index "
+        "--prompt-file /tmp/bean-suite/scouts/b7.md --json",
+    ]
+    JVM_LINES = [
+        "55555 muse exec --model muse-spark-1.3 --yolo --worktree off "
+        "--workspace /Users/angerman/Projects/jvm-ghc/fleet/worktrees/wt-foo "
+        "--prompt-file /tmp/y.md --json",
+        "55556 muse exec --model muse-spark-1.3 --yolo "
+        "--prompt-file /Users/angerman/.gemini/antigravity-cli/brain/abc/"
+        "scratch/speed_s3_harvest_and_burn.md --json",
+    ]
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts")) \
+            if str(ROOT / "scripts") not in sys.path else None
+        import audit_token_burn as atb
+        self.atb = atb
+
+    # -- positive (+) --------------------------------------------------
+
+    def test_positive_jvm_ghc_markers_counted(self) -> None:
+        """Explicit jvm-ghc markers (workspace, worktrees, wt-) all count."""
+        lines = [
+            "1 muse exec --model muse-spark-1.3 --workspace /x/jvm-ghc --json",
+            "2 muse exec --model muse-spark-1.3 --workspace /x/batch18/wt-a --json",
+            "3 muse exec --model muse-spark-1.3 --workspace /x/w18 --json",
+            "4 muse exec --model muse-spark-1.3 --workspace /x/fleet/pool/s1 --json",
+            "5 muse exec --model muse-spark-1.3 --workspace /x/fleet/worktrees/wt-b --json",
+        ]
+        ps = self.atb.audit_muse_ps_lines(lines)
+        self.assertEqual(ps["live_muse_count"], 5)
+        self.assertEqual(ps["live_muse_total_host"], 5)
+        self.assertEqual(ps["foreign_muse_count"], 0)
+
+    def test_positive_ambiguous_coordinator_lines_still_count(self) -> None:
+        """Marker-free coordinator scratch lines stay counted (no overcut)."""
+        ps = self.atb.audit_muse_ps_lines([
+            "100 muse exec --yolo --model muse-spark-1.3 --prompt-file a.md",
+        ])
+        self.assertEqual(ps["live_muse_count"], 1)
+
+    # -- negative (-) --------------------------------------------------
+
+    def test_negative_foreign_repos_excluded_zero_live(self) -> None:
+        """Only redeye/bean-index workers => live_muse_count is 0."""
+        ps = self.atb.audit_muse_ps_lines(
+            self.REDEYE_LINES + self.BEAN_LINES)
+        self.assertEqual(ps["live_muse_count"], 0)
+        self.assertEqual(ps["live_muse_total_host"], 3)
+        self.assertEqual(ps["foreign_muse_count"], 3)
+        warns = self.atb.evaluate_findings(
+            {"coordinators": {}, "muse": ps, "tier2_tmux": {}})
+        low = [w for w in warns if w.startswith("LOW_CONCURRENCY")]
+        self.assertEqual(len(low), 1)
+        self.assertIn("live_muse_count=0", low[0])
+        self.assertIn("host_total=3", low[0])
+
+    def test_negative_mixed_fleet_counts_only_jvm_ghc(self) -> None:
+        """2 jvm-ghc + 3 foreign => live 2, total 5, LOW_CONCURRENCY fires."""
+        ps = self.atb.audit_muse_ps_lines(
+            self.JVM_LINES + self.REDEYE_LINES + self.BEAN_LINES)
+        self.assertEqual(ps["live_muse_count"], 2)
+        self.assertEqual(ps["live_muse_total_host"], 5)
+        self.assertEqual(ps["foreign_muse_count"], 3)
+        warns = self.atb.evaluate_findings(
+            {"coordinators": {}, "muse": ps, "tier2_tmux": {}})
+        self.assertTrue(any(w.startswith("LOW_CONCURRENCY") for w in warns))
+
+    def test_negative_wrappers_still_ignored_with_foreign_mix(self) -> None:
+        """timeout/kill-trap wrappers never count, even beside foreign lines."""
+        ps = self.atb.audit_muse_ps_lines([
+            "101 timeout -k 30 2400 muse exec --model muse-spark-1.3 --json",
+            "102 /path/muse-kill-trap/bin/muse exec --model muse-spark-1.3",
+        ] + self.REDEYE_LINES)
+        self.assertEqual(ps["live_muse_count"], 0)
+        self.assertEqual(ps["live_muse_total_host"], 2)
+        self.assertEqual(ps["foreign_muse_count"], 2)
+
+    def test_negative_foreign_wrong_model_not_attributed(self) -> None:
+        """A foreign worker's model flag is not our fleet's DRIFT."""
+        ps = self.atb.audit_muse_ps_lines([
+            "1 muse exec --model other-model --workspace /x/redeye --json",
+        ])
+        self.assertEqual(ps["live_muse_count"], 0)
+        self.assertEqual(ps["wrong_model"], [])
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_2026_12_07_live_shape(self) -> None:
+        """Exact live shape: redeye + wrapped coords + bare coord prompts."""
+        lines = list(self.REDEYE_LINES)
+        lines += [
+            "28055 timeout 1800 muse exec --yolo --model muse-spark-1.3 "
+            "--prompt-file /x/scratch/speed_s3_harvest_and_burn.md",
+            "28057 muse exec --yolo --model muse-spark-1.3 "
+            "--prompt-file /x/scratch/speed_s3_harvest_and_burn.md",
+            "28059 muse exec --yolo --model muse-spark-1.3 "
+            "--prompt-file /x/scratch/speed_s2_wave_runner.md",
+        ]
+        ps = self.atb.audit_muse_ps_lines(lines)
+        self.assertEqual(ps["live_muse_count"], 2)
+        self.assertEqual(ps["live_muse_total_host"], 4)
+        self.assertEqual(ps["foreign_muse_count"], 2)
+        warns = self.atb.evaluate_findings(
+            {"coordinators": {}, "muse": ps, "tier2_tmux": {}})
+        self.assertTrue(any(w.startswith("LOW_CONCURRENCY") for w in warns))
+
+    def test_regression_classify_units(self) -> None:
+        """Foreign wins over jvm markers; matching is case-insensitive."""
+        self.assertEqual(
+            self.atb.classify_muse_worker("muse exec --workspace /x/REDEYE"),
+            "foreign")
+        self.assertEqual(
+            self.atb.classify_muse_worker(
+                "muse exec --workspace /x/jvm-ghc /x/redeye"),
+            "foreign")
+        self.assertEqual(
+            self.atb.classify_muse_worker("muse exec --workspace /x/wt-7"),
+            "jvm-ghc")
+        self.assertEqual(
+            self.atb.classify_muse_worker("muse exec --prompt-file a.md"),
+            "ambiguous")
+
+
 if __name__ == "__main__":
     unittest.main()
