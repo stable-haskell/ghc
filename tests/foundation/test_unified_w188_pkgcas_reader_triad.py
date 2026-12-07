@@ -285,10 +285,14 @@ class LiveGhc(unittest.TestCase):
             main_hs = Path(tmp) / "W188Probe.hs"
             main_hs.write_text(_PROBE, encoding="utf-8")
             exe = Path(tmp) / "w188probe"
+            objdir = Path(tmp) / "obj"
+            objdir.mkdir()
             build = subprocess.run(
                 [ghc, "--make", "-Wall", "-Werror",
                  "-inative-hs/mstg", "-inative-hs/declscc",
                  "-inative-hs/jstg",
+                 *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
+                 "-outputdir", str(objdir),
                  "-o", str(exe), str(main_hs)],
                 cwd=str(ROOT), capture_output=True, text=True,
                 timeout=590)

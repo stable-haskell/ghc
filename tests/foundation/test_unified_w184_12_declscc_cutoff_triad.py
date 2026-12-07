@@ -433,6 +433,7 @@ class CutoffProbeLive(unittest.TestCase):
              "-hide-all-packages",
              "-package", "base", "-package", "bytestring", "-package", "containers",
              "-inative-hs/declscc", "-inative-hs/mstg", "-inative-hs/jstg",
+             *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
              "-main-is", "Main", str(tmp / "ProbeCutoff.hs"),
              "-outputdir", str(tmp / "obj"), "-o", str(tmp / "probe")],
             cwd=str(ROOT), capture_output=True, text=True, timeout=590)

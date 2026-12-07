@@ -348,6 +348,7 @@ class BackpackUnitLive(unittest.TestCase):
              "-package", "base", "-package", "bytestring",
              "-package", "containers",
              "-inative-hs/declscc", "-inative-hs/mstg", "-inative-hs/jstg",
+             *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
              "-main-is", "Main", str(main_hs),
              "-outputdir", str(objdir), "-o", str(binary)],
             cwd=str(ROOT), capture_output=True, text=True, timeout=300)

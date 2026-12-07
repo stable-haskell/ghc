@@ -7355,6 +7355,7 @@ check-decl-scc-frontend: ## Build and run the Module-Free Declaration-SCC Fronte
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg -inative-hs/clr \
 	 -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccFrontendCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check" +RTS -N4 -M512m -RTS
@@ -8104,6 +8105,7 @@ check-declscc-iface-delta: ## Build and run the incremental .hi interface delta-
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccIfaceDeltaCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-ifacedelta-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-iface-delta-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-iface-delta-check" +RTS -N2 -M512m -RTS
