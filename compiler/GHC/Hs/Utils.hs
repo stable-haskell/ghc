@@ -346,7 +346,8 @@ mkNPlusKPat :: LocatedN RdrName -> LocatedAn NoEpAnns (HsOverLit GhcPs) -> EpTok
 
 -- NB: The following functions all use noSyntaxExpr: the generated expressions
 --     will not work with rebindable syntax if used after the renamer
-mkLastStmt :: IsPass idR => LocatedA (bodyR (GhcPass idR))
+mkLastStmt :: forall idL idR bodyR. IsPass idR
+           => LocatedA (bodyR (GhcPass idR))
            -> StmtLR (GhcPass idL) (GhcPass idR) (LocatedA (bodyR (GhcPass idR)))
 mkBodyStmt :: LocatedA (bodyR GhcPs)
            -> StmtLR (GhcPass idL) GhcPs (LocatedA (bodyR GhcPs))
@@ -404,11 +405,13 @@ mkHsIf c a b anns = HsIf anns c a b
 -- restricted to GhcPs because other phases might need a SyntaxExpr
 mkHsCmdIf :: LHsExpr GhcPs -> LHsCmd GhcPs -> LHsCmd GhcPs -> AnnsIf
        -> HsCmd GhcPs
-mkHsCmdIf c a b anns = HsCmdIf anns noSyntaxExpr c a b
+-- MicroHs instantiates noSyntaxExpr before the expected pass is known.
+-- The applications below name that pass; same value.
+mkHsCmdIf c a b anns = HsCmdIf anns (noSyntaxExpr @'Parsed) c a b
 
-mkNPat lit neg anns  = NPat anns lit neg noSyntaxExpr
+mkNPat lit neg anns  = NPat anns lit neg (noSyntaxExpr @'Parsed)
 mkNPlusKPat id lit anns
-  = NPlusKPat anns id lit (unLoc lit) noSyntaxExpr noSyntaxExpr
+  = NPlusKPat anns id lit (unLoc lit) (noSyntaxExpr @'Parsed) (noSyntaxExpr @'Parsed)
 
 mkTransformStmt    :: AnnTransStmt -> [ExprLStmt GhcPs] -> LHsExpr GhcPs
                    -> StmtLR GhcPs GhcPs (LHsExpr GhcPs)
@@ -425,19 +428,20 @@ emptyTransStmt anns = TransStmt { trS_ext = anns
                                 , trS_form = panic "emptyTransStmt: form"
                                 , trS_stmts = [], trS_bndrs = []
                                 , trS_by = Nothing, trS_using = noLocA noExpr
-                                , trS_ret = noSyntaxExpr, trS_bind = noSyntaxExpr
+                                , trS_ret = noSyntaxExpr @'Parsed
+                                , trS_bind = noSyntaxExpr @'Parsed
                                 , trS_fmap = noExpr }
 mkTransformStmt    a ss u   = (emptyTransStmt a) { trS_form = ThenForm,  trS_stmts = ss, trS_using = u }
 mkTransformByStmt  a ss u b = (emptyTransStmt a) { trS_form = ThenForm,  trS_stmts = ss, trS_using = u, trS_by = Just b }
 mkGroupUsingStmt   a ss u   = (emptyTransStmt a) { trS_form = GroupForm, trS_stmts = ss, trS_using = u }
 mkGroupByUsingStmt a ss b u = (emptyTransStmt a) { trS_form = GroupForm, trS_stmts = ss, trS_using = u, trS_by = Just b }
 
-mkLastStmt body = LastStmt noExtField body Nothing noSyntaxExpr
+mkLastStmt body = LastStmt noExtField body Nothing (noSyntaxExpr @idR)
 mkBodyStmt body
-  = BodyStmt noExtField body noSyntaxExpr noSyntaxExpr
+  = BodyStmt noExtField body (noSyntaxExpr @'Parsed) (noSyntaxExpr @'Parsed)
 mkPsBindStmt ann pat body = BindStmt ann pat body
-mkRnBindStmt pat body = BindStmt (XBindStmtRn { xbsrn_bindOp = noSyntaxExpr, xbsrn_failOp = Nothing }) pat body
-mkTcBindStmt pat body = BindStmt (XBindStmtTc { xbstc_bindOp = noSyntaxExpr,
+mkRnBindStmt pat body = BindStmt (XBindStmtRn { xbsrn_bindOp = noSyntaxExpr @'Renamed, xbsrn_failOp = Nothing }) pat body
+mkTcBindStmt pat body = BindStmt (XBindStmtTc { xbstc_bindOp = noSyntaxExpr @'Typechecked,
                                                 xbstc_boundResultType = unitTy,
                                                    -- unitTy is a dummy value
                                                    -- can't panic here: it's forced during zonking
@@ -453,9 +457,9 @@ emptyRecStmt' tyVal =
      { recS_stmts = wrapXRec @(GhcPass idR) []
      , recS_later_ids = []
      , recS_rec_ids = []
-     , recS_ret_fn = noSyntaxExpr
-     , recS_mfix_fn = noSyntaxExpr
-     , recS_bind_fn = noSyntaxExpr
+     , recS_ret_fn = noSyntaxExpr @idR
+     , recS_mfix_fn = noSyntaxExpr @idR
+     , recS_bind_fn = noSyntaxExpr @idR
      , recS_ext = tyVal }
 
 unitRecStmtTc :: RecStmtTc
