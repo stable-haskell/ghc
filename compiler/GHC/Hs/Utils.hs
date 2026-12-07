@@ -1111,8 +1111,10 @@ isUnliftedHsBind (VarBind { var_id = var })
 
 isUnliftedHsBind (PatBind { pat_lhs = pat })
 #if defined(__MHS__)
-  -- collectPatBinders yields [IdP GhcTc]. That does not reduce to [Id].
-  = any is_unlifted_id (unsafeCoerce (collectPatBinders CollNoDictBinders pat) :: [Id])
+  -- LPat GhcTc does not instantiate collectPatBinders, and [IdP GhcTc]
+  -- does not reduce to [Id]. Pin the pass, then coerce the binders.
+  = any is_unlifted_id
+      (unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat) :: [Id])
 #else
   = any is_unlifted_id (collectPatBinders CollNoDictBinders pat)
 #endif
@@ -1274,8 +1276,14 @@ collectStmtBinders flag = \case
     TransStmt { trS_stmts = stmts } -> collectLStmtsBinders flag stmts
     RecStmt { recS_stmts = L _ ss } -> collectLStmtsBinders flag ss
     XStmtLR x -> case ghcPass :: GhcPass idR of
+#if defined(__MHS__)
+        -- XXStmtLR does not reduce to ApplicativeStmt inside the case.
+        GhcRn -> collectApplicativeStmtBndrs (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcRn)
+        GhcTc -> collectApplicativeStmtBndrs (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcTc)
+#else
         GhcRn -> collectApplicativeStmtBndrs x
         GhcTc -> collectApplicativeStmtBndrs x
+#endif
   where
     collectApplicativeStmtBndrs :: ApplicativeStmt (GhcPass idL) a -> [IdP (GhcPass idL)]
     collectApplicativeStmtBndrs (ApplicativeStmt _ args _) = concatMap (collectArgBinders . snd) args
@@ -1356,7 +1364,13 @@ collect_pat flag pat bndrs = case pat of
   SigPat _ pat sig      -> case flag of
     CollNoDictBinders   -> collect_lpat flag pat bndrs
     CollWithDictBinders -> collect_lpat flag pat bndrs
-    CollVarTyVarBinders -> collect_lpat flag pat bndrs ++ collectPatSigBndrs sig
+    CollVarTyVarBinders -> collect_lpat flag pat bndrs ++
+#if defined(__MHS__)
+      -- [Name] from a GhcRn signature does not reduce to [IdP p].
+      (unsafeCoerce (collectPatSigBndrs (unsafeCoerce sig :: HsPatSigType GhcRn)) :: [IdP p])
+#else
+      collectPatSigBndrs sig
+#endif
   XPat ext              -> collectXXPat @p flag ext bndrs
   SplicePat ext _       -> collectXSplicePat @p flag ext bndrs
   EmbTyPat _ tp         -> collect_ty_pat_bndrs flag tp bndrs
@@ -1366,7 +1380,14 @@ collect_pat flag pat bndrs = case pat of
   ConPat {pat_args=ps}  -> case flag of
     CollNoDictBinders   -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
     CollWithDictBinders -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
+#if defined(__MHS__)
+                           -- XConPat does not reduce to ConPatTc, and the
+                           -- evidence binders are [Id], not [IdP p].
+                           ++ (unsafeCoerce (collectEvBinders
+                                 (cpt_binds (unsafeCoerce (pat_con_ext pat) :: ConPatTc))) :: [IdP p])
+#else
                            ++ collectEvBinders (cpt_binds (pat_con_ext pat))
+#endif
     CollVarTyVarBinders -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
 
 collectEvBinders :: TcEvBinds -> [Id]
@@ -1376,7 +1397,13 @@ collectEvBinders (TcEvBinds {}) = panic "ToDo: collectEvBinders"
 collect_ty_pat_bndrs :: CollectFlag p -> HsTyPat (NoGhcTc p) -> [IdP p] -> [IdP p]
 collect_ty_pat_bndrs CollNoDictBinders _ bndrs = bndrs
 collect_ty_pat_bndrs CollWithDictBinders _ bndrs = bndrs
-collect_ty_pat_bndrs CollVarTyVarBinders tp bndrs = collectTyPatBndrs tp ++ bndrs
+collect_ty_pat_bndrs CollVarTyVarBinders tp bndrs =
+#if defined(__MHS__)
+  -- NoGhcTc and IdP do not reduce on this GhcRn-only flag.
+  (unsafeCoerce (collectTyPatBndrs (unsafeCoerce tp :: HsTyPat GhcRn)) :: [IdP p]) ++ bndrs
+#else
+  collectTyPatBndrs tp ++ bndrs
+#endif
 
 collectTyPatBndrs :: HsTyPat GhcRn -> [Name]
 collectTyPatBndrs (HsTP (HsTPRn nwcs imp_tvs exp_tvs) _) = nwcs ++ imp_tvs ++ exp_tvs
@@ -1403,6 +1430,16 @@ class UnXRec p => CollectPass p where
 
 instance IsPass p => CollectPass (GhcPass p) where
   collectXXPat flag ext =
+#if defined(__MHS__)
+    -- XXPat (GhcPass p) does not reduce inside the case.
+    case ghcPass @p of
+      GhcPs -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
+        HsPatExpanded _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+      GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
+        CoPat _ pat _      -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+        ExpansionPat _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+#else
     case ghcPass @p of
       GhcPs -> dataConCantHappen ext
       GhcRn
@@ -1411,21 +1448,43 @@ instance IsPass p => CollectPass (GhcPass p) where
       GhcTc -> case ext of
         CoPat _ pat _      -> collect_pat flag pat
         ExpansionPat _ pat -> collect_pat flag pat
+#endif
   collectXXHsBindsLR ext =
+#if defined(__MHS__)
+    case ghcPass @p of
+      GhcPs -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcRn -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcTc -> case unsafeCoerce ext :: AbsBinds of
+        AbsBinds { abs_exports = dbinds } ->
+          -- abe_poly is Id. IdP (GhcPass p) does not reduce to Id.
+          unsafeCoerce ((map abe_poly dbinds ++) :: [Id] -> [Id])
+            :: [IdP (GhcPass p)] -> [IdP (GhcPass p)]
+#else
     case ghcPass @p of
       GhcPs -> dataConCantHappen ext
       GhcRn -> dataConCantHappen ext
       GhcTc -> case ext of
         AbsBinds { abs_exports = dbinds } -> (map abe_poly dbinds ++)
+#endif
         -- I don't think we want the binders from the abe_binds
         -- binding (hence see AbsBinds) is in zonking in GHC.Tc.Zonk.Type
 
   collectXSplicePat flag ext =
+#if defined(__MHS__)
+      -- XSplicePat (GhcPass p) does not reduce inside the case.
+      case ghcPass @p of
+        GhcPs -> id
+        GhcRn -> case unsafeCoerce ext :: HsUntypedSpliceResult (Pat GhcRn) of
+          HsUntypedSpliceTop _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+          HsUntypedSpliceNested _  -> id
+        GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+#else
       case ghcPass @p of
         GhcPs -> id
         GhcRn | (HsUntypedSpliceTop _ pat) <- ext -> collect_pat flag pat
         GhcRn | (HsUntypedSpliceNested _)  <- ext -> id
         GhcTc -> dataConCantHappen ext
+#endif
 
 
 {-
@@ -1862,8 +1921,13 @@ lStmtsImplicits = hs_lstmts
             -> [(SrcSpan, [ImplicitFieldBinders])]
     hs_stmt (BindStmt _ pat _) = lPatImplicits pat
     hs_stmt (XStmtLR x) = case ghcPass :: GhcPass idR of
+#if defined(__MHS__)
+        GhcRn -> hs_applicative_stmt (unsafeCoerce x :: ApplicativeStmt GhcRn GhcRn)
+        GhcTc -> hs_applicative_stmt (unsafeCoerce x :: ApplicativeStmt GhcRn GhcTc)
+#else
         GhcRn -> hs_applicative_stmt x
         GhcTc -> hs_applicative_stmt x
+#endif
     hs_stmt (LetStmt _ binds)     = hs_local_binds binds
     hs_stmt (BodyStmt {})         = []
     hs_stmt (LastStmt {})         = []
@@ -1875,6 +1939,8 @@ lStmtsImplicits = hs_lstmts
     hs_local_binds (HsIPBinds {})           = []
     hs_local_binds (EmptyLocalBinds _)      = []
 
+    hs_applicative_stmt :: forall a. ApplicativeStmt GhcRn a
+                        -> [(SrcSpan, [ImplicitFieldBinders])]
     hs_applicative_stmt (ApplicativeStmt _ args _) = concatMap do_arg args
       where do_arg (_, ApplicativeArgOne { app_arg_pattern = pat }) = lPatImplicits pat
             do_arg (_, ApplicativeArgMany { app_stmts = stmts }) = hs_lstmts stmts
@@ -1947,4 +2013,11 @@ rec_field_expl_impl rec_flds (RecFieldsDotDot { .. })
         implicit_field_binders (L _ (HsFieldBind { hfbLHS = L _ fld, hfbRHS = rhs }))
           = ImplicitFieldBinders
               { implFlBndr_field   = unLoc $ foLabel (fld :: FieldOcc GhcRn)
-              , implFlBndr_binders = collectPatBinders CollNoDictBinders rhs }
+              , implFlBndr_binders =
+#if defined(__MHS__)
+                  -- [IdP GhcRn] does not reduce to [Name].
+                  unsafeCoerce (collectPatBinders @GhcRn CollNoDictBinders rhs) :: [Name]
+#else
+                  collectPatBinders CollNoDictBinders rhs
+#endif
+              }
