@@ -24,6 +24,10 @@
 -- * Socket resolution is @--socket@, else @GHC_DAEMON_SOCKET@, else
 --   @GHC_JVM_DAEMON_SOCKET@, else
 --   @\/tmp\/ghc-daemon-\<uid\>/\<target\>/\<compiler-id\>/ghcd.sock@.
+--   The compiler id is the validated epoch SHA (@GHC_DAEMON_EPOCH_SHA@,
+--   else @GHC_JVM_EPOCH_SHA@) when one is configured, so a new epoch
+--   moves the daemon to a disjoint socket with a cold cache
+--   (See Note [Daemon epoch binding (INV-COMP-008)]).
 -- * @--help@ and @--version@ never contact the daemon: callers check
 --   'flagInfo' before 'daemonDispatch'.
 -- * The warm state behind the job runner is a content-addressed
@@ -59,6 +63,10 @@ module UnifiedGhcdDaemon
   , sanitizeSocketComponent
   , maxDaemonTargetLen
   , maxDaemonCompilerIdLen
+  , epochShaLen
+  , isValidEpochSha
+  , resolveEpochSha
+  , resolveDefaultCompilerId
   , defaultCompilerIdForExe
     -- * Argv handling
   , stripDaemonFlags
@@ -190,6 +198,7 @@ import UnifiedTargetSettings (TargetTriple, ghcInfoFields, targetProgramName)
 -- Multi-protocol consolidation imports: every mode dispatches to its
 -- real implementation module (no duplicate or mock ASTs).
 -- See Note [Unified Ghcd Multi-Protocol Consolidation].
+import GHC.Driver.Daemon (ghcdVersion, mcpProtocolVersion)
 import GreenCst (Assoc (..))
 import IncrementalChecker (Decl (..), SigStatus (..))
 import LspServer (ServerState (..), handleJson, newServer)
@@ -505,6 +514,56 @@ fnv1aHex16 bs =
       Just c -> c
       Nothing -> '?'
 
+-- Note [Daemon epoch binding (INV-COMP-008)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The daemon socket path and the warm @H_mstg@ cache key both flow
+-- through the compiler id, and the compiler id is epoch-bound: when a
+-- valid epoch SHA is configured ('resolveEpochSha':
+-- @GHC_DAEMON_EPOCH_SHA@, else the @GHC_JVM_EPOCH_SHA@ bootstrap
+-- receipt alias), it IS the compiler id, taking precedence even over
+-- an explicit @GHC_DAEMON_COMPILER_ID@ pin. A compiler\/RTS upgrade
+-- therefore moves the daemon to a disjoint socket path with a cold
+-- cache: a stale server can never serve a new epoch, and stale cache
+-- entries can never be reused (fail closed by construction; the
+-- orphaned server idles out via the watchdog). Without a configured
+-- epoch the legacy executable-path hash applies unchanged, so
+-- epoch-unaware setups keep their exact historical paths.
+--
+-- See Note [Daemon epoch binding (INV-COMP-008)] at 'epochShaLen',
+-- 'isValidEpochSha', 'resolveEpochSha' and 'resolveDefaultCompilerId'.
+
+-- | Length of a validated daemon epoch SHA: 16 lowercase hex chars (a
+-- truncated SHA-256 over the compiler\/RTS fingerprints, minted by the
+-- bootstrap receipt).
+-- See Note [Daemon epoch binding (INV-COMP-008)].
+epochShaLen :: Int
+epochShaLen = 16
+
+-- | True only for exact epoch SHAs: 16 lowercase hex chars and nothing
+-- else. Uppercase, @sha256:@ prefixes, truncated, over-long, and empty
+-- spellings all refuse.
+-- See Note [Daemon epoch binding (INV-COMP-008)].
+isValidEpochSha :: String -> Bool
+isValidEpochSha s = length s == epochShaLen && all isHexLower s
+  where
+    isHexLower c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | The active daemon epoch SHA, if one is configured and valid:
+-- @GHC_DAEMON_EPOCH_SHA@ wins over @GHC_JVM_EPOCH_SHA@; absent or
+-- malformed values are skipped (never crash, never a partial prefix).
+-- See Note [Daemon epoch binding (INV-COMP-008)].
+resolveEpochSha :: IO (Maybe String)
+resolveEpochSha = do
+  daemonEpoch <- lookupEnv "GHC_DAEMON_EPOCH_SHA"
+  jvmEpoch <- lookupEnv "GHC_JVM_EPOCH_SHA"
+  return (firstValid [daemonEpoch, jvmEpoch])
+  where
+    firstValid [] = Nothing
+    firstValid (Nothing : rest) = firstValid rest
+    firstValid (Just raw : rest) =
+      let cleaned = trim raw
+      in if isValidEpochSha cleaned then Just cleaned else firstValid rest
+
 -- | Default compiler id for an executable path: the 12-char FNV-1a
 -- prefix of its UTF-8 bytes, or @"default"@ when the path is empty.
 defaultCompilerIdForExe :: FilePath -> String
@@ -512,21 +571,28 @@ defaultCompilerIdForExe exePath
   | null exePath = "default"
   | otherwise = take 12 (fnv1aHex16 (encodeUtf8String exePath))
 
--- | Resolve the default compiler id: @GHC_DAEMON_COMPILER_ID@ when set,
--- otherwise the executable-path hash, otherwise @"default"@.
+-- | Resolve the default compiler id: the validated epoch SHA when one
+-- is configured (unshadowable, even by @GHC_DAEMON_COMPILER_ID@),
+-- otherwise @GHC_DAEMON_COMPILER_ID@ when set, otherwise the
+-- executable-path hash, otherwise @"default"@.
+-- See Note [Daemon epoch binding (INV-COMP-008)].
 resolveDefaultCompilerId :: IO String
 resolveDefaultCompilerId = do
-  cidEnv <- lookupEnv "GHC_DAEMON_COMPILER_ID"
-  case cidEnv of
-    Just raw | not (null (trim raw)) ->
-      return (sanitizeSocketComponent maxDaemonCompilerIdLen (trim raw))
-    _ -> do
-      exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
-      case exeResult of
-        Left _ -> return "default"
-        Right exePath ->
-          let cid = defaultCompilerIdForExe exePath
-          in return (if null cid then "default" else cid)
+  epoch <- resolveEpochSha
+  case epoch of
+    Just sha -> return sha
+    Nothing -> do
+      cidEnv <- lookupEnv "GHC_DAEMON_COMPILER_ID"
+      case cidEnv of
+        Just raw | not (null (trim raw)) ->
+          return (sanitizeSocketComponent maxDaemonCompilerIdLen (trim raw))
+        _ -> do
+          exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
+          case exeResult of
+            Left _ -> return "default"
+            Right exePath ->
+              let cid = defaultCompilerIdForExe exePath
+              in return (if null cid then "default" else cid)
 
 -- | Target- and bindist-scoped default daemon socket path, so two
 -- ordinary daemons for different targets stay apart:
@@ -2296,11 +2362,17 @@ handleMcpText :: Mcp.RpcEnv -> String -> IO (Maybe String)
 handleMcpText env text = case MJ.parseJson text of
   Left _ -> Mcp.dispatch env text
   Right val -> case mcpMethodOf val of
+    -- The handshake version and server identity are the canonical
+    -- in-tree constants ('mcpProtocolVersion', 'ghcdVersion' from the
+    -- shared 'GHC.Driver.Daemon' contract), so the live @--mcp@ loop
+    -- negotiates byte-identically with the @ghcd --mcp@ surface (Goal
+    -- 0037 single-binary parity): a divergent version here would split
+    -- clients across the two entrypoints of the same binary.
     Just "initialize" ->
       return (Just (mcpResult (mcpIdOf val) (MJ.jObj
-        [ ("protocolVersion", MJ.jStr "2024-11-05")
+        [ ("protocolVersion", MJ.jStr mcpProtocolVersion)
         , ("capabilities", MJ.jObj [("tools", MJ.jObj [])])
-        , ("serverInfo", MJ.jObj [("name", MJ.jStr "ghcd"), ("version", MJ.jStr "1.0")])
+        , ("serverInfo", MJ.jObj [("name", MJ.jStr "ghcd"), ("version", MJ.jStr ghcdVersion)])
         ])))
     Just "tools/list" ->
       return (Just (mcpResult (mcpIdOf val) (MJ.jObj

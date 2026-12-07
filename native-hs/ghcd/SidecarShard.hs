@@ -384,7 +384,8 @@ diskBytes _ = 0
 -- 'emptyShard' is the codec's identity element (all counts zero).
 --
 -- See Note [Slice 9 shard summary codec] at 'emptyShard',
--- 'encodeShardSummary', 'decodeShardSummary' and 'validateShard'.
+-- 'encodeShardSummary', 'decodeShardSummary', 'validateShard',
+-- 'maxNatDigits' and 'readNat'.
 
 -- | The empty shard: no files, no definitions, no references.
 -- See Note [Slice 9 shard summary codec].
@@ -405,16 +406,27 @@ summaryChecksum s = foldl step 7 s
   where
     step acc c = (acc * 31 + ord c) `mod` 1000000007
 
+-- | Longest accepted decimal run: 19 digits cover every 'Int' on
+-- 64-bit platforms, so anything longer refuses without scanning.
+-- See Note [Slice 9 shard summary codec].
+maxNatDigits :: Int
+maxNatDigits = 19
+
 -- | Total decimal reader: digits only, 'Nothing' otherwise (the empty
--- string reads as 'Nothing', never zero).
+-- string reads as 'Nothing', never zero). Over-long runs and values
+-- past 'maxBound' refuse with 'Nothing': a silent 'Int' wraparound
+-- would verify a corrupt summary against its checksum yet decode it
+-- to negative counts. See Note [Slice 9 shard summary codec].
 readNat :: String -> Maybe Int
 readNat s = case s of
   [] -> Nothing
   _chars
-    | all isDigit s -> Just (foldl step 0 s)
+    | length s <= maxNatDigits && all isDigit s ->
+        let n = foldl' step 0 s :: Integer
+        in if n <= fromIntegral (maxBound :: Int) then Just (fromIntegral n) else Nothing
     | otherwise -> Nothing
   where
-    step acc c = acc * 10 + digitToInt c
+    step acc c = acc * 10 + fromIntegral (digitToInt c)
 
 -- | Split on one delimiter char; never returns @[]@.
 splitPipe :: String -> [String]

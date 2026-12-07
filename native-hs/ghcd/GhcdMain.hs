@@ -1298,20 +1298,26 @@ callTool env i params = case params of
 -- | A @file@ argument must name a file loaded in the target epoch
 -- (default epoch 0); anything else is @-32602@ instead of a silently
 -- empty diagnostic list. An unknown epoch is left for the dispatcher
--- (@-32000@). See Note [Unified CLI dispatch].
+-- (@-32000@). A corrupt @epoch@ argument (non-numeric or negative;
+-- numbers are integers on this wire) is refused here with @-32602@:
+-- silently coercing it to epoch 0 would answer for files the caller
+-- never addressed (INV-COMP-008 epoch verification).
+-- See Note [Unified CLI dispatch].
 checkFileArg :: RpcEnv -> JVal -> IO (Maybe String)
 checkFileArg env (JObject kvs) = case lookup "file" kvs of
-  Just (JString f) -> do
-    let eid = case lookup "epoch" kvs of
-                Just (JNumber n) -> n
-                Just _nonNumber -> 0
-                Nothing -> 0
-    mep <- lookupEpoch (rpcStore env) (fromInteger eid)
-    case mep of
-      Nothing -> return Nothing
-      Just ep
-        | Map.member f (epFiles ep) -> return Nothing
-        | otherwise -> return (Just ("unknown file: " ++ f))
+  Just (JString f) -> case lookup "epoch" kvs of
+    Just (JNumber n) | n >= 0 -> checkAt (fromInteger n)
+    Just (JNumber _) -> return (Just "epoch must be a non-negative integer")
+    Just _nonNumber -> return (Just "epoch must be a non-negative integer")
+    Nothing -> checkAt 0
+    where
+      checkAt eid = do
+        mep <- lookupEpoch (rpcStore env) eid
+        case mep of
+          Nothing -> return Nothing
+          Just ep
+            | Map.member f (epFiles ep) -> return Nothing
+            | otherwise -> return (Just ("unknown file: " ++ f))
   Just _nonString -> return (Just "file must be a string")
   Nothing -> return Nothing
 checkFileArg _ _ = return Nothing
