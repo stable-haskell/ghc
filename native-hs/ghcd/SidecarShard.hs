@@ -49,6 +49,7 @@ import qualified Data.Sequence as Seq
 import Data.Char (digitToInt, isDigit, ord)
 import Data.Foldable (toList)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
@@ -402,7 +403,7 @@ summaryCounts sh =
 -- | Checksum over the summary body: a @31@-fold modulo a prime, seeded
 -- so the empty body still checks.
 summaryChecksum :: String -> Int
-summaryChecksum s = foldl step 7 s
+summaryChecksum s = Data.List.foldl' step 7 s
   where
     step acc c = (acc * 31 + ord c) `mod` 1000000007
 
@@ -422,7 +423,7 @@ readNat s = case s of
   [] -> Nothing
   _chars
     | length s <= maxNatDigits && all isDigit s ->
-        let n = foldl' step 0 s :: Integer
+        let n = Data.List.foldl' step 0 s :: Integer
         in if n <= fromIntegral (maxBound :: Int) then Just (fromIntegral n) else Nothing
     | otherwise -> Nothing
   where
