@@ -39,6 +39,14 @@ package ghcjvm.rts;
  * live shapes via {@link #recheck()} and refuses loudly on drift. State
  * PARTIAL DIALECT everywhere: any claim beyond the two-op program is out of
  * scope for this carrier.
+ *
+ * <p>Thread safety (INV-RTS-004): the carrier reference itself is safely
+ * published through final fields; the copied bitmap is never aliased out
+ * (cloned at construction, fresh copy per {@link #bitmap()}), so readers
+ * observe either the single {@code Word64[0]} word or a naming refusal,
+ * never a torn update. The aliased instruction/literal/pointer arrays stay
+ * mutable by GHC aliasing semantics; concurrent mutation fails closed at
+ * the next live-shape recheck rather than tearing.
  */
 public final class Bco {
   // Note [B3 BCO Bound Hot-Path Budget]
@@ -160,6 +168,9 @@ public final class Bco {
     if (ptr0 == null) {
       return refuseNullPtr0();
     }
+    if (arity < 0) {
+      return refuseNegativeArity(arity);
+    }
     if (arity != DIALECT_ARITY) {
       return refuseArity(arity);
     }
@@ -216,6 +227,15 @@ public final class Bco {
 
   private static String refuseArity(long arity) {
     return "bco partial dialect: arity " + arity + " (need arity 0)";
+  }
+
+  private static String refuseNegativeArity(long arity) {
+    // Assembled with String.concat (plain invokes, zero StringConcatFactory
+    // sites) so the class-wide cold-builder concat budget stays exactly 7
+    // (see PerfRtsBcoBoundB3Check); the hot dialectRefusal gate stays
+    // concat-free as the B3 budget requires.
+    return "bco partial dialect: negative arity ".concat(Long.toString(arity)).concat(
+        " (need arity 0; ghci/bytecode/TH must not synthesize a negative BCO arity)");
   }
 
   private static String refuseNullBitmap() {

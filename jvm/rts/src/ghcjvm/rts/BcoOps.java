@@ -32,7 +32,11 @@ package ghcjvm.rts;
  * <p>Concurrency note: shape checks read the caller's arrays, which stay
  * mutable by GHC aliasing semantics, so a concurrent mutation between check
  * and publish fails loud (at the recheck, the carrier constructor, or entry)
- * rather than silently. Single-threaded construction is exact.
+ * rather than silently. Single-threaded construction is exact. Result
+ * publication into {@code f.r} is fiber-confined (entries run mounted under
+ * the owning capability, as all status entries do); the shared
+ * {@code AP0_INFO}/{@code Ap0} code objects publish safely through class
+ * initialization.
  */
 public final class BcoOps {
   private BcoOps() {}
@@ -68,6 +72,12 @@ public final class BcoOps {
     }
     if (!(bitmap instanceof ByteArray bitmapArr)) {
       return f.fault("REFUSED: newBCO# on a non-ByteArray# bitmap (partial dialect: copied Word64[0])");
+    }
+    // A synthesized negative Int# arity (ghci/bytecode/TH) names itself here,
+    // in the same gate order as Bco.dialectRefusal (arity before bitmap), so a
+    // corrupt arity never reports as a downstream bitmap/shape refusal.
+    if (arity < 0) {
+      return refuseNegativeArity(f, arity);
     }
     if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
       return refuseBitmapLength(f, bitmapArr.length());
@@ -137,6 +147,11 @@ public final class BcoOps {
   }
 
   /** Cold naming refusals for the entry above: identical diagnostics, outlined. */
+  private static int refuseNegativeArity(Fiber f, long arity) {
+    return f.fault("REFUSED: newBCO# with negative arity " + arity
+        + " (partial dialect: ghci/bytecode/TH must not synthesize a negative BCO arity)");
+  }
+
   private static int refuseBitmapLength(Fiber f, int length) {
     return f.fault("REFUSED: newBCO# with bitmap length " + length
         + " (partial dialect: 8 zero bytes copied to Word64[0])");

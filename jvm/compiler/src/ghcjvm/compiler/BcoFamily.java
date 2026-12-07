@@ -51,7 +51,9 @@ import java.util.Set;
  * refuse with {@link Abi#FAULT}, so the calls need status dispatch.
  * Null operands (a null {@code OpE}, arg list, arg element, or lane
  * value) fail closed with a naming {@code Codegen.Failure} instead of
- * escaping as a raw {@code NullPointerException}.
+ * escaping as a raw {@code NullPointerException}. A resolved negative
+ * local slot fails closed the same way instead of escaping as a raw
+ * classfile error or a {@code VerifyError} at load.
  * Straight-line like {@code deRefWeak#}: no bounce, no resume frame, no
  * parking — the RTS entries never enter, force, or park. The handlers push
  * the return frame when non-tail, dispatch {@code FAULT} immediately, and
@@ -140,6 +142,25 @@ public final class BcoFamily implements PrimopFamilySpi {
     return new Codegen.Failure(what + " expects a word local");
   }
 
+  /** B3-CODEGEN-STACK cold arm: negative-slot refusal construction lives off the hot path. */
+  private static Codegen.Failure failBcoSlot(String what) {
+    return new Codegen.Failure(what + " has a negative local slot");
+  }
+
+  /**
+   * Range-check a resolved local slot. A hand-built lane can carry a
+   * negative slot past the ref/word lane gates; emitting {@code aload} /
+   * {@code lload} on it would die later as a raw classfile
+   * {@code IllegalArgumentException} (or a {@code VerifyError} at load), so
+   * the lane fails closed here naming the primop instead.
+   */
+  private static int checkedSlot(int slot, String what) throws Codegen.Failure {
+    if (slot < 0) {
+      throw failBcoSlot(what);
+    }
+    return slot;
+  }
+
   /** B3-CODEGEN-STACK cold arm: missing-value refusal construction lives off the hot path. */
   private static Codegen.Failure failBcoValue(String what) {
     return new Codegen.Failure(what + " has no value");
@@ -169,7 +190,7 @@ public final class BcoFamily implements PrimopFamilySpi {
     if (!v.ref() || v.local() == null) {
       throw failBcoRef(what);
     }
-    return v.local().slot();
+    return checkedSlot(v.local().slot(), what);
   }
 
   /** Resolve a word-lane argument to a slot, materializing constants (the delay# pattern). */
@@ -187,7 +208,7 @@ public final class BcoFamily implements PrimopFamilySpi {
       throw failBcoWord(what);
     }
     if (v.local() != null) {
-      return v.local().slot();
+      return checkedSlot(v.local().slot(), what);
     }
     if (v.word() != null) {
       Codegen.Local t = m.alloc(false);
