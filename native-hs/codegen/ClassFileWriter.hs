@@ -485,10 +485,12 @@ validateMethod cls m = do
     (Left (ctx ++ ": max_locals exceeds 65535"))
   unless (length (fmInfos m) == 1)
     (Left (ctx ++ ": FinishedMethod must have exactly 1 MethodInfo"))
-  unless (not (null (fmCode m)))
-    (Left (ctx ++ ": method without code"))
-  unless (isTerminal (last (fmCode m)))
-    (Left (ctx ++ ": code without a terminal return or goto"))
+  -- See Note [Total last-wins resolution]
+  case reverse (fmCode m) of
+    [] -> Left (ctx ++ ": method without code")
+    (final : _) ->
+      unless (isTerminal final)
+        (Left (ctx ++ ": code without a terminal return or goto"))
   case parseMethodDesc (fmDescriptor m) of
     Left why -> Left (ctx ++ ": " ++ why)
     Right (args, _) ->
@@ -1093,8 +1095,25 @@ storeOp = loadOp
 -- each used @ApplyBootstrap@ method ('collectIndyBootstraps') and
 -- each used @ImportBootstrap@ coordinate entry
 -- ('collectImportBootstraps').
-emitOp :: BsmTables -> CP -> FinishedOp -> (CP, [Word8])
+emitOp :: BsmTables -> CP -> FinishedOp -> Either String (CP, [Word8])
 emitOp tables cp op = case op of
+  -- See Note [Total BootstrapMethods slot resolution]
+  FInvokeDynamic bsm name desc -> do
+    slot <- maybe (Left ("classfile writer: missing BootstrapMethods slot for apply bootstrap " ++ bsm)) Right
+      (Map.lookup bsm (applySlots tables))
+    let (cp1, ref) = cpInvokeDynamic slot name desc cp
+    Right (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
+  FImportDynamic unit module_ symbol arity desc -> do
+    slot <- maybe (Left ("classfile writer: missing BootstrapMethods slot for import " ++ unit ++ ":" ++ module_ ++ "." ++ symbol)) Right
+      (Map.lookup (unit, module_, symbol, arity) (importSlots tables))
+    let (cp1, ref) = cpInvokeDynamic slot importSiteName desc cp
+    Right (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
+  _ -> Right (emitPlainOp cp op)
+
+-- | Every op that needs no 'BsmTables' slot. The two dynamic-call
+-- constructors are listed explicitly and resolved in 'emitOp'.
+emitPlainOp :: CP -> FinishedOp -> (CP, [Word8])
+emitPlainOp cp op = case op of
   FLoadWord slot -> (cp, loadOp 0x1e 0x16 slot)
   FLoadRef slot -> (cp, loadOp 0x2a 0x19 slot)
   FLoadInt slot -> (cp, loadOp 0x1a 0x15 slot)
@@ -1145,18 +1164,8 @@ emitOp tables cp op = case op of
   FInvokeVirtual owner name desc ->
     let (cp1, ref) = cpMethod owner name desc cp
     in (cp1, [0xb6, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
-  FInvokeDynamic bsm name desc ->
-    let slot = case Map.lookup bsm (applySlots tables) of
-          Just s -> s
-          Nothing -> error "ClassFileWriter: missing BootstrapMethods slot"
-        (cp1, ref) = cpInvokeDynamic slot name desc cp
-    in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
-  FImportDynamic unit module_ symbol arity desc ->
-    let slot = case Map.lookup (unit, module_, symbol, arity) (importSlots tables) of
-          Just s -> s
-          Nothing -> error "ClassFileWriter: missing BootstrapMethods slot"
-        (cp1, ref) = cpInvokeDynamic slot importSiteName desc cp
-    in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
+  FInvokeDynamic{} -> (cp, [])
+  FImportDynamic{} -> (cp, [])
   FIAdd -> (cp, [0x60])
   FI2L -> (cp, [0x85])
   FLMul -> (cp, [0x69])
@@ -1194,14 +1203,16 @@ emitOp tables cp op = case op of
 
 -- | One worker op into items: labels and branches stay symbolic,
 -- everything else becomes fixed bytes.
-opToItem :: BsmTables -> CP -> FinishedOp -> (CP, [Item])
+opToItem :: BsmTables -> CP -> FinishedOp -> Either String (CP, [Item])
 opToItem tables cp op = case op of
-  FLabel name -> (cp, [ILab name])
-  FGoto target -> (cp, [IBr 0xa7 target])
-  FIfNe target -> (cp, [IBr 0x9a target])
-  FIfEq target -> (cp, [IBr 0x99 target])
-  FIfLt target -> (cp, [IBr 0x9b target])
-  _ -> let (cp1, bytes) = emitOp tables cp op in (cp1, [IRaw bytes])
+  FLabel name -> Right (cp, [ILab name])
+  FGoto target -> Right (cp, [IBr 0xa7 target])
+  FIfNe target -> Right (cp, [IBr 0x9a target])
+  FIfEq target -> Right (cp, [IBr 0x99 target])
+  FIfLt target -> Right (cp, [IBr 0x9b target])
+  _ -> do
+    (cp1, bytes) <- emitOp tables cp op
+    Right (cp1, [IRaw bytes])
 
 -- | Used @ApplyBootstrap@ methods in first-use order across the
 -- module: the zero-based @BootstrapMethods@ table. Empty when no
@@ -1417,8 +1428,10 @@ setLocal slot typ wide locals =
   where
     get :: Int -> FT
     get i
-      | 0 <= i && i < length locals = locals !! i
-      | otherwise = FTop
+      | i < 0 = FTop
+      | otherwise = case drop i locals of
+          (t : _) -> t
+          [] -> FTop
     isWide :: FT -> Bool
     isWide FLong = True
     isWide FDouble = True
@@ -1970,7 +1983,7 @@ emitConstructor cls pubNames lits cafs cp methods = do
       (cp6, infoArrIdx) = cpClass infoClass cp5
       slots = case [miIndex i | m <- methods, i <- fmInfos m] of
         [] -> 0
-        idxs -> maximum idxs + 1
+        (i : is) -> foldl' max i is + 1
       (cp7, slotBytes) = pushInt slots cp6
       anewBytes =
         [0xbd, fromIntegral ((infoArrIdx `shiftR` 8) .&. 0xff), fromIntegral (infoArrIdx .&. 0xff)]
@@ -2014,8 +2027,14 @@ emitRun cls cp methods vals = do
   -- Dispatch labels arrive validated pairwise-distinct, so the stable
   -- ascending @sortOn@ order matches the old quicksort exactly, in
   -- @O(m log m)@ instead of @O(m^2)@.
+  -- See Note [Bounded dispatch span]
+  (lo, hi) <- case vals of
+    [] -> Left "classfile writer: run dispatch without a base method"
+    (v : vs) -> Right (foldl' min v vs, foldl' max v vs)
+  if toInteger hi - toInteger lo < 65536
+    then Right ()
+    else Left ("classfile writer: dispatch label span exceeds tableswitch capacity: " ++ show lo ++ ".." ++ show hi)
   let pairs = sortOn fst (zip vals methods)
-      lo = minimum vals
       -- One @IntMap@ lookup per dense switch slot instead of a linear
       -- scan of the method pairs: @O(r log m)@ for @r@ slots.
       byVal = IntMap.fromList pairs
@@ -2024,7 +2043,7 @@ emitRun cls cp methods vals = do
       armFor v = case IntMap.lookup v byVal of
         Just _ -> armOf v
         Nothing -> defName
-      dense = [(v, armFor v) | v <- [lo .. maximum vals]]
+      dense = [(v, armFor v) | v <- [lo .. hi]]
       entryLocals = FlowState [FObj cls, FInt, FObj fiberClass] []
       -- Arm call bytes accumulate in reverse and flatten once, so
       -- building @m@ arms is @O(m)@ instead of @O(m^2)@.
@@ -2089,8 +2108,8 @@ emitMethodCode tables cls cp m = do
   (states, peak) <- analyzeFlow code entry
   -- Instruction items accumulate in reverse and flatten once, so
   -- replaying @n@ ops is @O(n)@ instead of @O(n^2)@.
-  let (cp1, itemsRev) = foldl' buildItem (cp, []) code
-      items = reverse itemsRev
+  (cp1, itemsRev) <- buildItems (cp, []) code
+  let items = reverse itemsRev
   (bytes, _, itemOffs) <- layoutItems items
   let newOffsets = Map.fromList
         [(i, off) | (i, op, off) <- zip3 [0 ..] code itemOffs, isNewOp op]
@@ -2132,10 +2151,13 @@ emitMethodCode tables cls cp m = do
         expand (FLong : rest) = FLong : FTop : expand rest
         expand (FDouble : rest) = FDouble : FTop : expand rest
         expand (t : rest) = t : expand rest
-    buildItem :: (CP, [Item]) -> FinishedOp -> (CP, [Item])
-    buildItem (c, rev) op =
-      let (c1, eItems) = opToItem tables c op
-      in (c1, reverse eItems ++ rev)
+    buildItems :: (CP, [Item]) -> [FinishedOp] -> Either String (CP, [Item])
+    buildItems acc [] = Right acc
+    buildItems acc (op : rest) = buildItem acc op >>= \acc' -> buildItems acc' rest
+    buildItem :: (CP, [Item]) -> FinishedOp -> Either String (CP, [Item])
+    buildItem (c, rev) op = do
+      (c1, eItems) <- opToItem tables c op
+      Right (c1, reverse eItems ++ rev)
     opTargets :: FinishedOp -> [String]
     opTargets (FGoto t) = [t]
     opTargets (FIfNe t) = [t]
@@ -2192,3 +2214,37 @@ writeCodeClassB3 = writeCodeClass
 -- 'writeModuleCodeClass' (See Note [B3 Native Image Writer Perf]).
 writeModuleCodeClassB3 :: ModuleCodeSpec -> Either String BS.ByteString
 writeModuleCodeClassB3 = writeModuleCodeClass
+
+-- Note [Total last-wins resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Applies to the final-instruction terminal check in the method validator
+-- and the StackMapTable local-slot lookup: empty code is refused with
+-- "method without code" and an out-of-range slot reads as @FTop@.
+-- Partial @last@ and @(!!)@ are banned (INV-QUAL-004) because their
+-- emptiness/bounds preconditions live in a distant guard that a later
+-- edit can silently detach. Every site is resolved by pattern matching
+-- on @reverse xs@ (last-wins: the final element decides) or @drop i xs@
+-- with an explicit empty/out-of-range arm, so the failure mode is the
+-- documented diagnostic or default, never a Prelude @errorEmptyList@.
+-- Behaviour is unchanged on every previously reachable input.
+
+-- Note [Total BootstrapMethods slot resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitOp' resolves an @invokedynamic@ site against the slot tables
+-- built from 'collectIndyBootstraps' / 'collectImportBootstraps'. Both
+-- are derived from the same method list, so a miss cannot arise from
+-- 'writeModuleCodeClass'; but 'emitOp' is reachable with caller-supplied
+-- tables, and a Prelude @error@ there aborts the whole process instead
+-- of refusing one module. A miss is now a @Left@ diagnostic naming the
+-- bootstrap. 'emitPlainOp' keeps the two dynamic constructors as
+-- explicit inert arms so a new 'FinishedOp' constructor still trips
+-- -Wincomplete-patterns.
+
+-- Note [Bounded dispatch span]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitRun' lowers the dispatch labels to one dense @tableswitch@.
+-- Labels are validated pairwise distinct, not close together, so two
+-- methods at labels 0 and 2^31-1 would materialise a two-billion-row
+-- table before the 65535-byte code limit could refuse it. The span is
+-- bounded up front (in 'Integer', so @maxBound - minBound@ cannot
+-- wrap); an empty label list is a refusal, not @minimum []@.
