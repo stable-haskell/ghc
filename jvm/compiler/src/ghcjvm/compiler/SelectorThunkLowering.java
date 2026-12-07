@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.HashSet;
@@ -92,7 +93,16 @@ final class SelectorThunkLowering {
   }
 
   /** A matched selector: the target variable and the projected ref index. */
-  record Spec(String targetKey, int fieldRefIndex, String conKey) {}
+  record Spec(String targetKey, int fieldRefIndex, String conKey) {
+    Spec {
+      // Fail closed: a null target or a negative field index can never
+      // address a reference lane (previously any int was accepted).
+      if (targetKey == null || fieldRefIndex < 0) {
+        throw new IllegalArgumentException(
+            "selector Spec needs a target and a non-negative field index");
+      }
+    }
+  }
 
   /**
    * Note [B3 fused tick peel]
@@ -112,6 +122,10 @@ final class SelectorThunkLowering {
    * loop always terminates. See Note [Tick-transparent selector admission].
    */
   private static Peeled peel(Expr e) {
+    // A null spine peels to null (the caller refuses a non-CaseE shape).
+    if (e == null) {
+      return new Peeled(null, false);
+    }
     boolean prof = false;
     while (e instanceof TickE t) {
       if ("prof".equals(t.tick())) {
@@ -136,10 +150,18 @@ final class SelectorThunkLowering {
     if (!enabled()) {
       return Optional.empty();
     }
+    // Fail closed on null inputs: a missing binding, binder, or closure
+    // is never a selector (previously a raw NullPointerException).
+    if (bind == null || bind.binder() == null || bind.rhs() == null) {
+      return Optional.empty();
+    }
     if (!(bind.rhs() instanceof Closure cl)) {
       return Optional.empty();
     }
-    if (!cl.args().isEmpty() || !"updatable".equals(cl.update())) {
+    if (cl.args() == null
+        || cl.body() == null
+        || !cl.args().isEmpty()
+        || !"updatable".equals(cl.update())) {
       return Optional.empty();
     }
     // B3: one fused peel per spine (see Note [B3 fused tick peel]).
@@ -151,15 +173,25 @@ final class SelectorThunkLowering {
     if (bodyPeeled.prof() || scrutPeeled.prof()) {
       return Optional.empty();
     }
-    if (!(scrutPeeled.expr() instanceof App scrut) || !scrut.args().isEmpty()) {
+    // A null argument list is malformed (previously a raw
+    // NullPointerException out of the scrutinee read).
+    if (!(scrutPeeled.expr() instanceof App scrut)
+        || scrut.args() == null
+        || !scrut.args().isEmpty()) {
       return Optional.empty();
     }
     Ident target = scrut.fun();
-    if (c.alts().size() != 1) {
+    // Fail closed on malformed frames: a null target, a missing
+    // alternative list, or a missing alternative is never a selector
+    // (previously raw NullPointerExceptions out of the frame reads).
+    if (target == null || target.key() == null) {
+      return Optional.empty();
+    }
+    if (c.alts() == null || c.alts().size() != 1) {
       return Optional.empty();
     }
     Alt alt = c.alts().get(0);
-    if (!"data".equals(alt.c())) {
+    if (alt == null || !"data".equals(alt.c())) {
       return Optional.empty();
     }
     // B3: one fused peel for the projection spine (see Note [B3 fused tick peel]).
@@ -167,11 +199,15 @@ final class SelectorThunkLowering {
     if (rhsPeeled.prof()) {
       return Optional.empty();
     }
-    if (!(rhsPeeled.expr() instanceof App proj) || !proj.args().isEmpty()) {
+    if (!(rhsPeeled.expr() instanceof App proj)
+        || proj.args() == null
+        || !proj.args().isEmpty()
+        || proj.fun() == null
+        || proj.fun().key() == null) {
       return Optional.empty();
     }
     List<Binder> binders = alt.binders();
-    if (binders.isEmpty()) {
+    if (binders == null || binders.isEmpty()) {
       return Optional.empty();
     }
     // B3: one fused scan replaces the separate binder-position and
@@ -183,13 +219,28 @@ final class SelectorThunkLowering {
     int refIndex = 0;
     for (int i = 0; i < binders.size(); i++) {
       Binder b = binders.get(i);
+      // A malformed binder frame is never a selector (previously a raw
+      // NullPointerException out of the id/reps reads).
+      if (b == null || b.id() == null || b.id().key() == null) {
+        return Optional.empty();
+      }
       if (b.id().key().equals(proj.fun().key())) {
         binderPos = i;
         break;
       }
-      if (b.reps().size() == 1 && b.reps().get(0).isRef()) {
+      // A null or empty reps list rides no lane (skipped like a
+      // zero-width lane); a null lane element never counts as a ref.
+      List<Rep> reps = b.reps();
+      if (reps != null
+          && reps.size() == 1
+          && reps.get(0) != null
+          && reps.get(0).isRef()) {
         refIndex++;
-      } else if (b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+      } else if (reps == null
+          || reps.isEmpty()
+          || reps.size() != 1
+          || reps.get(0) == null
+          || reps.get(0).isVoid()) {
         // Zero-width lanes carry no value; skip without failing.
       } else {
         // A word lane: not counted in the reference numbering.
@@ -200,7 +251,11 @@ final class SelectorThunkLowering {
     }
     // The projected field must ride a reference lane.
     Binder projected = binders.get(binderPos);
-    if (projected.reps().size() != 1 || !projected.reps().get(0).isRef()) {
+    List<Rep> projectedReps = projected == null ? null : projected.reps();
+    if (projectedReps == null
+        || projectedReps.size() != 1
+        || projectedReps.get(0) == null
+        || !projectedReps.get(0).isRef()) {
       return Optional.empty();
     }
     // Fail closed against the constructor descriptor when available.
@@ -215,7 +270,8 @@ final class SelectorThunkLowering {
     Set<String> free = new HashSet<>();
     collectFree(cl.body(), free);
     // Remove case-bound names (scrutinee binder + alternative binders).
-    if (c.binder() != null) {
+    // Null ids were refused above, so every removal key is non-null here.
+    if (c.binder() != null && c.binder().id() != null) {
       free.remove(c.binder().id().key());
     }
     for (Binder b : binders) {
@@ -226,63 +282,82 @@ final class SelectorThunkLowering {
     if (free.size() != 1 || !free.contains(target.key())) {
       return Optional.empty();
     }
+    // The reference count only ever increments, but pin the Spec
+    // invariant at the construction site (negative can never address a
+    // reference lane).
+    if (refIndex < 0) {
+      return Optional.empty();
+    }
     return Optional.of(new Spec(target.key(), refIndex, conKey));
   }
 
+  /**
+   * Free-variable sweep. Null identities, argument lists, and frames are
+   * skipped, never dereferenced: a malformed shape simply contributes no
+   * spurious name, and the caller's exact-{@code target} check then refuses
+   * (previously raw NullPointerExceptions out of the fun/args reads).
+   */
   private static void collectFree(Expr e, Set<String> out) {
-    if (e == null) {
+    if (e == null || out == null) {
       return;
     }
     switch (e) {
       case App app -> {
-        out.add(app.fun().key());
-        for (Arg a : app.args()) {
-          if (a instanceof VarArg va) {
-            out.add(va.id().key());
-          }
+        if (app.fun() != null && app.fun().key() != null) {
+          out.add(app.fun().key());
         }
+        collectFreeArgs(app.args(), out);
       }
       case LitE ignored -> {}
       case ConE con -> {
-        out.add(con.con().key());
-        for (Arg a : con.args()) {
-          if (a instanceof VarArg va) {
-            out.add(va.id().key());
-          }
+        if (con.con() != null && con.con().key() != null) {
+          out.add(con.con().key());
         }
+        collectFreeArgs(con.args(), out);
       }
-      case OpE op -> {
-        for (Arg a : op.args()) {
-          if (a instanceof VarArg va) {
-            out.add(va.id().key());
-          }
-        }
-      }
+      case OpE op -> collectFreeArgs(op == null ? null : op.args(), out);
       case CaseE c -> {
         collectFree(c.scrut(), out);
-        for (Alt alt : c.alts()) {
-          collectFree(alt.rhs(), out);
+        if (c.alts() != null) {
+          for (Alt alt : c.alts()) {
+            if (alt != null) {
+              collectFree(alt.rhs(), out);
+            }
+          }
         }
       }
       case LetE l -> {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            collectFree(cl.body(), out);
-          } else if (b.rhs() instanceof ConRhs cr) {
-            // Constructor cells bind their fields: a variable smuggled
-            // into a nested cell is a free variable of the body (fail
-            // closed; the selector path drops the body, so every capture
-            // must be accounted for).
-            for (Arg a : cr.args()) {
-              if (a instanceof VarArg va) {
-                out.add(va.id().key());
-              }
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b == null || b.rhs() == null) {
+              continue;
+            }
+            if (b.rhs() instanceof Closure cl) {
+              collectFree(cl.body(), out);
+            } else if (b.rhs() instanceof ConRhs cr) {
+              // Constructor cells bind their fields: a variable smuggled
+              // into a nested cell is a free variable of the body (fail
+              // closed; the selector path drops the body, so every capture
+              // must be accounted for).
+              collectFreeArgs(cr.args(), out);
             }
           }
         }
         collectFree(l.body(), out);
       }
       case TickE t -> collectFree(t.body(), out);
+    }
+  }
+
+  /** Null-safe argument-name sweep (see {@link #collectFree}). */
+  private static void collectFreeArgs(List<Arg> args, Set<String> out) {
+    if (args == null) {
+      return;
+    }
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id() != null && va.id().key() != null) {
+        out.add(va.id().key());
+      }
     }
   }
 }

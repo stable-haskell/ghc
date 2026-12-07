@@ -75,10 +75,28 @@ final class SingleEntryThunkLowering {
     if (!enabled()) {
       return false;
     }
+    // Fail closed on null inputs and malformed groups: a missing group,
+    // body, binding, binder, or closure is never eligible (previously raw
+    // NullPointerExceptions out of the group/binding reads).
+    if (let == null || let.binds() == null || let.body() == null) {
+      return false;
+    }
+    if (bind == null
+        || bind.binder() == null
+        || bind.binder().id() == null
+        || bind.binder().id().key() == null
+        || bind.rhs() == null) {
+      return false;
+    }
     if (let.rec()) {
       return false;
     }
-    if (!(bind.rhs() instanceof Closure cl) || !cl.isSingleEntryThunk()) {
+    // Closure.isSingleEntryThunk dereferences args: refuse a null argument
+    // list before consulting the marker (previously a raw
+    // NullPointerException).
+    if (!(bind.rhs() instanceof Closure cl)
+        || cl.args() == null
+        || !cl.isSingleEntryThunk()) {
       return false;
     }
     // B3: each tree below used to be walked twice (one use-count pass plus
@@ -95,10 +113,14 @@ final class SingleEntryThunkLowering {
       return false;
     }
     // Sibling bodies and constructor RHSs must not capture the binder into
-    // another heap closure or constructor cell.
+    // another heap closure or constructor cell. A malformed sibling entry
+    // vetoes the lowering: an unknown shape may capture the binder.
     for (Bind sib : let.binds()) {
       if (sib == bind) {
         continue;
+      }
+      if (sib == null || sib.rhs() == null) {
+        return false;
       }
       suspicious[0] = false;
       if (rhsUses(sib.rhs(), key, suspicious).maxCount() != 0 || suspicious[0]) {
@@ -116,7 +138,7 @@ final class SingleEntryThunkLowering {
   }
 
   private static Expr rhsExpr(Bind b) {
-    if (b.rhs() instanceof Closure cl) {
+    if (b != null && b.rhs() instanceof Closure cl) {
       return cl.body();
     }
     return null;
@@ -133,12 +155,23 @@ final class SingleEntryThunkLowering {
    * fused eligibility walk]).
    */
   private static PathUses rhsUses(Rhs rhs, String key, boolean[] suspicious) {
+    // A null right-hand side or key is malformed: veto (never eligible).
+    if (rhs == null || key == null) {
+      return new PathUses(2, false);
+    }
     if (rhs instanceof Closure cl) {
       PathUses acc = PathUses.NONE;
-      for (Ident f : cl.free()) {
-        if (f.key().equals(key)) {
-          acc = acc.then(mention(false));
+      if (cl.free() != null) {
+        for (Ident f : cl.free()) {
+          if (f != null && key.equals(f.key())) {
+            acc = acc.then(mention(false));
+          }
         }
+      }
+      if (cl.args() == null) {
+        // Malformed closure frame: veto (previously a raw
+        // NullPointerException out of the args read).
+        return new PathUses(2, false);
       }
       // B3: linear membership scan (binder lists are tiny; no per-node set).
       if (!bindersContainKey(cl.args(), key)) {
@@ -150,7 +183,13 @@ final class SingleEntryThunkLowering {
       return acc;
     }
     if (rhs instanceof ConRhs cr) {
-      PathUses acc = cr.con().key().equals(key) ? mention(false) : PathUses.NONE;
+      if (cr.args() == null) {
+        // Malformed constructor frame: veto (previously a raw
+        // NullPointerException out of the args read).
+        return new PathUses(2, false);
+      }
+      PathUses acc =
+          (cr.con() != null && key.equals(cr.con().key())) ? mention(false) : PathUses.NONE;
       for (Arg a : cr.args()) {
         acc = acc.then(argUses(a, key, true, false));
       }
@@ -181,7 +220,12 @@ final class SingleEntryThunkLowering {
   }
 
   /**
-   * Note [B3 fused eligibility walk]
+   * Per-path use summary walker. A null expression contributes no use;
+   * any other malformed frame (null callee, argument list, alternative
+   * list, or binding group) vetoes with a saturated non-forcing count
+   * (previously raw NullPointerExceptions out of the frame reads).
+   *
+   * <p>Note [B3 fused eligibility walk]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * {@code isEligible} used to walk every scope twice: one use-count pass
    * ({@code pathUses}/{@code rhsUses}) plus one continuation-capture pass
@@ -198,12 +242,15 @@ final class SingleEntryThunkLowering {
    */
   private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure,
       boolean[] suspicious) {
-    if (e == null) {
+    if (e == null || key == null) {
       return PathUses.NONE;
     }
     switch (e) {
       case App app -> {
-        PathUses acc = app.fun().key().equals(key)
+        if (app.fun() == null || app.args() == null) {
+          return new PathUses(2, false);
+        }
+        PathUses acc = key.equals(app.fun().key())
             // A bare variable in demand position is forced; applying it
             // (or naming it inside a constructor/closure) is not a plain
             // force and vetoes the lowering.
@@ -218,7 +265,11 @@ final class SingleEntryThunkLowering {
         return PathUses.NONE;
       }
       case ConE con -> {
-        PathUses acc = con.con().key().equals(key) ? mention(false) : PathUses.NONE;
+        if (con.args() == null) {
+          return new PathUses(2, false);
+        }
+        PathUses acc =
+            (con.con() != null && key.equals(con.con().key())) ? mention(false) : PathUses.NONE;
         for (Arg a : con.args()) {
           acc = acc.then(argUses(a, key, true, insideClosure));
         }
@@ -227,8 +278,11 @@ final class SingleEntryThunkLowering {
       case OpE op -> {
         // B3: the veto primop is observed in the same descent (see Note
         // [B3 fused eligibility walk]).
-        if (isSuspiciousOpName(op.op().name())) {
+        if (op.op() != null && isSuspiciousOpName(op.op().name())) {
           suspicious[0] = true;
+        }
+        if (op.args() == null) {
+          return new PathUses(2, false);
         }
         PathUses acc = PathUses.NONE;
         for (Arg a : op.args()) {
@@ -237,10 +291,15 @@ final class SingleEntryThunkLowering {
         return acc;
       }
       case CaseE c -> {
+        if (c.alts() == null) {
+          return new PathUses(2, false);
+        }
         // A scrutinee App(key, []) is the canonical forcing use.
         PathUses scrut;
         if (c.scrut() instanceof App sa
-            && sa.fun().key().equals(key)
+            && sa.fun() != null
+            && key.equals(sa.fun().key())
+            && sa.args() != null
             && sa.args().isEmpty()) {
           scrut = mention(!insideCon && !insideClosure);
         } else {
@@ -248,10 +307,12 @@ final class SingleEntryThunkLowering {
         }
         // Mutually exclusive arms: the path count is the scrutinee plus
         // the worst arm; every arm must still force in place.
-        PathUses arms = PathUses.NONE;
         int worst = 0;
         boolean forcing = true;
         for (Alt alt : c.alts()) {
+          if (alt == null || alt.rhs() == null) {
+            return new PathUses(2, false);
+          }
           PathUses arm;
           // B3: linear membership scan (binder lists are tiny; no per-node set).
           if (altShadowsKey(alt, c.binder(), key)) {
@@ -266,7 +327,7 @@ final class SingleEntryThunkLowering {
           worst = Math.max(worst, arm.maxCount());
           forcing = forcing && arm.allForcing();
         }
-        arms = new PathUses(Math.min(2, worst), forcing);
+        PathUses arms = new PathUses(Math.min(2, worst), forcing);
         return scrut.then(arms);
       }
       case LetE l -> {
@@ -274,6 +335,9 @@ final class SingleEntryThunkLowering {
         // may skip some). Nested binding RHSs are heap closures or heap
         // ConRhs cells: capture in either counts as non-forcing heap escape!
         // B3: linear membership scans (groups are tiny; no per-node set).
+        if (l.binds() == null) {
+          return new PathUses(2, false);
+        }
         if (l.rec() && bindsContainKey(l.binds(), key)) {
           // Shadowed: uses stay empty, but the capture veto still applies.
           if (containsSuspiciousOp(l)) {
@@ -283,6 +347,9 @@ final class SingleEntryThunkLowering {
         }
         PathUses acc = PathUses.NONE;
         for (Bind b : l.binds()) {
+          if (b == null) {
+            return new PathUses(2, false);
+          }
           acc = acc.then(rhsUses(b.rhs(), key, suspicious));
         }
         if (bindsContainKey(l.binds(), key)) {
@@ -292,9 +359,15 @@ final class SingleEntryThunkLowering {
           }
           return acc;
         }
+        if (l.body() == null) {
+          return new PathUses(2, false);
+        }
         return acc.then(pathUses(l.body(), key, insideCon, insideClosure, suspicious));
       }
       case TickE t -> {
+        if (t.body() == null) {
+          return new PathUses(2, false);
+        }
         return pathUses(t.body(), key, insideCon, insideClosure, suspicious);
       }
     }
@@ -303,11 +376,15 @@ final class SingleEntryThunkLowering {
   /**
    * B3: set-free membership scans (binder lists and groups are tiny; the old
    * shape allocated one {@code HashSet} per closure, alternative, and group
-   * visited). Null-unsafe inputs fail exactly like the old set fills.
+   * visited). Null lists never contain the key; null entries never match
+   * (previously raw NullPointerExceptions out of the id reads).
    */
   private static boolean bindersContainKey(List<Binder> binders, String key) {
+    if (binders == null || key == null) {
+      return false;
+    }
     for (Binder b : binders) {
-      if (b.id().key().equals(key)) {
+      if (b != null && b.id() != null && key.equals(b.id().key())) {
         return true;
       }
     }
@@ -316,8 +393,12 @@ final class SingleEntryThunkLowering {
 
   /** B3: set-free group membership scan (see {@link #bindersContainKey}). */
   private static boolean bindsContainKey(List<Bind> binds, String key) {
+    if (binds == null || key == null) {
+      return false;
+    }
     for (Bind b : binds) {
-      if (b.binder().id().key().equals(key)) {
+      if (b != null && b.binder() != null && b.binder().id() != null
+          && key.equals(b.binder().id().key())) {
         return true;
       }
     }
@@ -326,14 +407,17 @@ final class SingleEntryThunkLowering {
 
   /** B3: set-free alternative-scope membership scan (see {@link #bindersContainKey}). */
   private static boolean altShadowsKey(Alt alt, Binder caseBinder, String key) {
-    if (caseBinder != null && caseBinder.id().key().equals(key)) {
+    if (alt == null || key == null) {
+      return false;
+    }
+    if (caseBinder != null && caseBinder.id() != null && key.equals(caseBinder.id().key())) {
       return true;
     }
     return bindersContainKey(alt.binders(), key);
   }
 
   private static PathUses argUses(Arg a, String key, boolean insideCon, boolean insideClosure) {
-    if (a instanceof VarArg va && va.id().key().equals(key)) {
+    if (a instanceof VarArg va && va.id() != null && key != null && key.equals(va.id().key())) {
       // A variable carried as a call/constructor argument is captured,
       // not forced in place.
       return mention(false);
@@ -344,7 +428,9 @@ final class SingleEntryThunkLowering {
   /**
    * True when the tree captures or resumes a multi-shot continuation.
    * Fail-closed: unknown foreign/primcall shapes are not suspicious by
-   * themselves; only the true continuation-capture primops veto.
+   * themselves; only the true continuation-capture primops veto. Malformed
+   * frames (null operators, alternative lists, or binding groups) veto too:
+   * an unknown shape may capture (previously raw NullPointerExceptions).
    */
   static boolean containsSuspiciousOp(Expr e) {
     if (e == null) {
@@ -358,21 +444,27 @@ final class SingleEntryThunkLowering {
       case App ignored -> false;
       case LitE ignored -> false;
       case ConE ignored -> false;
-      case OpE op -> isSuspiciousOpName(op.op().name());
+      case OpE op -> op.op() != null && isSuspiciousOpName(op.op().name());
       case CaseE c -> {
+        if (c.alts() == null) {
+          yield true;
+        }
         if (containsSuspiciousOp(c.scrut())) {
           yield true;
         }
         for (Alt a : c.alts()) {
-          if (containsSuspiciousOp(a.rhs())) {
+          if (a == null || containsSuspiciousOp(a.rhs())) {
             yield true;
           }
         }
         yield false;
       }
       case LetE l -> {
+        if (l.binds() == null) {
+          yield true;
+        }
         for (Bind b : l.binds()) {
-          if (containsSuspiciousOp(rhsExpr(b))) {
+          if (b == null || containsSuspiciousOp(rhsExpr(b))) {
             yield true;
           }
         }

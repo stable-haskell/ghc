@@ -216,18 +216,43 @@ public final class SpeculativeIsLoopLowering {
   }
 
   private static LetE fuse(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    // Fail closed on malformed groups: every frame below assumes a
+    // well-formed single-binding group (previously raw NullPointerExceptions
+    // out of the group/binding reads, attributed only as "internal: ...").
+    if (let == null) {
+      throw refuse("null loop group");
+    }
+    if (ctors == null) {
+      throw refuse("no constructor scope");
+    }
+    if (avoid == null) {
+      throw refuse("null avoid set");
+    }
+    if (let.binds() == null) {
+      throw refuse("loop group has no bindings");
+    }
     if (!let.noEscape() || !let.rec() || let.binds().size() != 1) {
       throw refuse("not a single-binding no-escape recursive group");
     }
     Bind b = let.binds().get(0);
+    if (b == null || b.binder() == null || b.binder().id() == null
+        || b.binder().id().key() == null) {
+      throw refuse("loop member is not a closure");
+    }
     if (!(b.rhs() instanceof Closure go)) {
       throw refuse("loop member is not a closure");
     }
-    if (go.args().size() != 2) {
+    if (go.args() == null || go.args().size() != 2) {
       throw refuse("loop does not take exactly two arguments");
+    }
+    if (go.free() == null || go.body() == null) {
+      throw refuse("loop member is not a closure");
     }
     Binder accB = go.args().get(0);
     Binder idxB = go.args().get(1);
+    if (accB == null || accB.id() == null || idxB == null || idxB.id() == null) {
+      throw refuse("loop does not take exactly two arguments");
+    }
     if (!isSingleLifted(accB)) {
       throw refuse("accumulator is not a single lifted argument");
     }
@@ -249,31 +274,50 @@ public final class SpeculativeIsLoopLowering {
   }
 
   private static boolean isSingleLifted(Binder binder) {
-    return binder.reps() != null
+    return binder != null
+        && binder.reps() != null
         && binder.reps().size() == 1
         && Rep.LIFTED.equals(binder.reps().get(0));
   }
 
   private static boolean isSingleUnboxedInt(Binder binder) {
-    if (binder.reps() == null || binder.reps().size() != 1) {
+    if (binder == null || binder.reps() == null || binder.reps().size() != 1) {
       return false;
     }
     Rep r = binder.reps().get(0);
+    // A null lane element is malformed: never an unboxed int.
+    if (r == null) {
+      return false;
+    }
     return !r.isRef() && !r.isVoid()
         && (r.kind() == Rep.Kind.INT || r.kind() == Rep.Kind.WORD);
   }
 
+  /**
+   * Entry-body gate: every occurrence of the loop stays a direct two-argument
+   * tail call. Null or malformed frames fail closed with false (previously
+   * raw NullPointerExceptions out of the frame reads).
+   */
   private static boolean validEntryBody(Expr e, String goKey, int[] calls) {
+    if (e == null) {
+      return true;
+    }
+    if (goKey == null || calls == null) {
+      return false;
+    }
     if (e instanceof TickE t) {
       return validEntryBody(t.body(), goKey, calls);
     }
     if (e instanceof App a) {
+      if (a.fun() == null || a.args() == null) {
+        return false;
+      }
       for (Arg arg : a.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(goKey)) {
+        if (arg instanceof VarArg va && va.id() != null && goKey.equals(va.id().key())) {
           return false;
         }
       }
-      if (a.fun().key().equals(goKey)) {
+      if (goKey.equals(a.fun().key())) {
         if (a.args().size() != 2) {
           return false;
         }
@@ -282,13 +326,21 @@ public final class SpeculativeIsLoopLowering {
       return true;
     }
     if (e instanceof CaseE c) {
+      if (c.alts() == null) {
+        return false;
+      }
       if (mentionsKey(c.scrut(), goKey)) {
         return false;
       }
       for (Alt alt : c.alts()) {
-        for (Binder b : alt.binders()) {
-          if (b.id().key().equals(goKey)) {
-            return false;
+        if (alt == null) {
+          return false;
+        }
+        if (alt.binders() != null) {
+          for (Binder b : alt.binders()) {
+            if (b != null && b.id() != null && goKey.equals(b.id().key())) {
+              return false;
+            }
           }
         }
         if (!validEntryBody(alt.rhs(), goKey, calls)) {
@@ -298,11 +350,20 @@ public final class SpeculativeIsLoopLowering {
       return true;
     }
     if (e instanceof LetE l) {
+      if (l.binds() == null) {
+        return false;
+      }
       for (Bind b : l.binds()) {
-        if (b.binder().id().key().equals(goKey)) {
+        if (b == null || b.binder() == null || b.binder().id() == null) {
+          return false;
+        }
+        if (goKey.equals(b.binder().id().key())) {
           return false;
         }
         if (b.rhs() instanceof Closure cl) {
+          if (cl.body() == null) {
+            return false;
+          }
           if (l.noEscape() && "jumped-to".equals(cl.update())) {
             if (!validEntryBody(cl.body(), goKey, calls)) {
               return false;
@@ -311,11 +372,16 @@ public final class SpeculativeIsLoopLowering {
             return false;
           }
         } else if (b.rhs() instanceof ConRhs cr) {
+          if (cr.args() == null) {
+            return false;
+          }
           for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg va && va.id().key().equals(goKey)) {
+            if (arg instanceof VarArg va && va.id() != null && goKey.equals(va.id().key())) {
               return false;
             }
           }
+        } else if (b.rhs() == null) {
+          return false;
         }
       }
       return validEntryBody(l.body(), goKey, calls);
@@ -323,65 +389,73 @@ public final class SpeculativeIsLoopLowering {
     return !mentionsKey(e, goKey);
   }
 
+  /**
+   * Best-effort mention scan. Null identities, argument lists, and frames
+   * are skipped, never dereferenced (previously raw NullPointerExceptions);
+   * the strict shape matchers downstream still refuse anything malformed.
+   */
   private static boolean mentionsKey(Expr e, String key) {
-    if (e == null) {
+    if (e == null || key == null) {
       return false;
     }
     if (e instanceof TickE t) {
       return mentionsKey(t.body(), key);
     }
     if (e instanceof App a) {
-      if (a.fun().key().equals(key)) {
+      if (a.fun() != null && key.equals(a.fun().key())) {
         return true;
       }
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
-          return true;
-        }
-      }
-      return false;
+      return mentionsKeyArgs(a.args(), key);
     }
     if (e instanceof ConE c) {
-      for (Arg arg : c.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
-          return true;
-        }
-      }
-      return false;
+      return mentionsKeyArgs(c.args(), key);
     }
     if (e instanceof OpE o) {
-      for (Arg arg : o.args()) {
-        if (arg instanceof VarArg va && va.id().key().equals(key)) {
-          return true;
-        }
-      }
-      return false;
+      return mentionsKeyArgs(o.args(), key);
     }
     if (e instanceof CaseE c) {
       if (mentionsKey(c.scrut(), key)) {
         return true;
       }
+      if (c.alts() == null) {
+        return false;
+      }
       for (Alt alt : c.alts()) {
-        if (mentionsKey(alt.rhs(), key)) {
+        if (alt != null && mentionsKey(alt.rhs(), key)) {
           return true;
         }
       }
       return false;
     }
     if (e instanceof LetE l) {
+      if (l.binds() == null) {
+        return mentionsKey(l.body(), key);
+      }
       for (Bind b : l.binds()) {
+        if (b == null || b.rhs() == null) {
+          continue;
+        }
         if (b.rhs() instanceof Closure cl && mentionsKey(cl.body(), key)) {
           return true;
         }
-        if (b.rhs() instanceof ConRhs cr) {
-          for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg va && va.id().key().equals(key)) {
-              return true;
-            }
-          }
+        if (b.rhs() instanceof ConRhs cr && mentionsKeyArgs(cr.args(), key)) {
+          return true;
         }
       }
       return mentionsKey(l.body(), key);
+    }
+    return false;
+  }
+
+  /** Null-safe argument mention scan (see {@link #mentionsKey}). */
+  private static boolean mentionsKeyArgs(List<Arg> args, String key) {
+    if (args == null) {
+      return false;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg va && va.id() != null && key.equals(va.id().key())) {
+        return true;
+      }
     }
     return false;
   }
@@ -415,21 +489,37 @@ public final class SpeculativeIsLoopLowering {
 
   private static Match matchBody(
       String goKey, Closure go, Expr body, Map<String, Constructor> ctors) {
+    if (goKey == null || go == null) {
+      throw refuse("loop body is not a forcing case on the accumulator");
+    }
+    // Fail closed on malformed formal frames (previously raw
+    // NullPointerExceptions out of the formal reads).
+    String accKey0 = go.args().get(0).id().key();
+    String idxKey0 = go.args().get(1).id().key();
+    if (accKey0 == null || idxKey0 == null) {
+      throw refuse("loop does not take exactly two arguments");
+    }
     // The bang on the accumulator surfaces as an explicit seq-style case
     // forcing it before the exit test: `case acc of _ -> ...`.
     if (!(body instanceof CaseE seq)) {
       throw refuse("loop body is not a forcing case on the accumulator");
     }
     if (!(seq.scrut() instanceof App force)
-        || !force.fun().key().equals(go.args().get(0).id().key())
+        || force.fun() == null
+        || !accKey0.equals(force.fun().key())
+        || force.args() == null
         || !force.args().isEmpty()) {
       throw refuse("loop body does not scrutinize the accumulator");
     }
     if (seq.alts() == null || seq.alts().size() != 1
+        || seq.alts().get(0) == null
         || !"default".equals(seq.alts().get(0).c())) {
       throw refuse("accumulator forcing case needs exactly a default arm");
     }
     Alt seqAlt = seq.alts().get(0);
+    if (seqAlt.rhs() == null) {
+      throw refuse("loop core is not an exit-test case");
+    }
     // The forcing-case binder is dead under -O1, but under -O2 StgCSE
     // swaps the accumulator for the case binder (`Case (App acc []) as
     // acc1`, using `acc1` in the update and the exit jump). A live
@@ -440,7 +530,10 @@ public final class SpeculativeIsLoopLowering {
     // B3: one fused mention sweep replaces the countVarUses/countFunUses
     // pair (two full walks plus two deque allocations) with a single
     // early-exit walk; the verdict is identical (either counter nonzero).
-    if (seq.binder() != null && mentionsVarOrFun(body, seq.binder().id().key())) {
+    if (seq.binder() != null
+        && seq.binder().id() != null
+        && seq.binder().id().key() != null
+        && mentionsVarOrFun(body, seq.binder().id().key())) {
       seqBinderKey = seq.binder().id().key();
     }
     Expr loop = stripTick(seqAlt.rhs());
@@ -450,11 +543,17 @@ public final class SpeculativeIsLoopLowering {
     if (exit.alts() == null || exit.alts().size() != 2) {
       throw refuse("exit test needs exactly two alternatives");
     }
+    if (exit.scrut() == null) {
+      throw refuse("loop core is not an exit-test case");
+    }
     Alt recAlt = null;
     Alt exitAlt = null;
     boolean recFirst = false;
     for (int i = 0; i < 2; i++) {
       Alt a = exit.alts().get(i);
+      if (a == null) {
+        throw refuse("exit test needs exactly two alternatives");
+      }
       if (mentionsFun(a.rhs(), goKey)) {
         if (recAlt != null) {
           throw refuse("two recursive exit-test arms");
@@ -468,7 +567,7 @@ public final class SpeculativeIsLoopLowering {
         exitAlt = a;
       }
     }
-    if (recAlt == null || exitAlt == null) {
+    if (recAlt == null || exitAlt == null || recAlt.rhs() == null || exitAlt.rhs() == null) {
       throw refuse("exit test needs one recursive and one exit arm");
     }
     // The exit arm returns the accumulator untouched: either directly
@@ -481,17 +580,24 @@ public final class SpeculativeIsLoopLowering {
     String idxKey = go.args().get(1).id().key();
     Expr exitRhs = stripTick(exitAlt.rhs());
     Ident exitJoin = null;
-    if (exitRhs instanceof App ret && ret.args().isEmpty()
+    // Fail closed on malformed exit frames: null callees, argument lists,
+    // and identities refuse (previously raw NullPointerExceptions).
+    if (exitRhs instanceof App ret
+        && ret.args() != null
+        && ret.args().isEmpty()
         && isAccRef(ret.fun(), accKey, seqBinderKey)) {
       // Case A: direct accumulator return; exitJoin stays null.
     } else if (exitRhs instanceof App jump
+        && jump.fun() != null
+        && jump.fun().key() != null
         && jump.args() != null && jump.args().size() == 1
         && jump.args().get(0) instanceof VarArg retArg
-        && !jump.fun().key().equals(goKey)
+        && retArg.id() != null
+        && !goKey.equals(jump.fun().key())
         && isAccRef(retArg.id(), accKey, seqBinderKey)
-        && !jump.fun().key().equals(accKey)
-        && (seqBinderKey == null || !jump.fun().key().equals(seqBinderKey))
-        && !jump.fun().key().equals(idxKey)) {
+        && !accKey.equals(jump.fun().key())
+        && (seqBinderKey == null || !seqBinderKey.equals(jump.fun().key()))
+        && !idxKey.equals(jump.fun().key())) {
       exitJoin = jump.fun();
     } else {
       throw refuse("exit arm does not return the accumulator");
@@ -510,12 +616,26 @@ public final class SpeculativeIsLoopLowering {
       Map<String, Rhs> binds, Map<String, Expr> caseExprs) {}
 
   private static ResolvedTail resolveTail(Expr arm, String goKey) {
+    if (goKey == null) {
+      throw refuse("recursive arm is not a two-argument tail call");
+    }
     java.util.LinkedHashMap<String, Rhs> binds = new java.util.LinkedHashMap<>();
     java.util.LinkedHashMap<String, Expr> caseExprs = new java.util.LinkedHashMap<>();
     Expr cur = stripTick(arm);
     for (int depth = 0; depth < 64; depth++) {
       if (cur instanceof LetE l) {
+        // A null binding group is an invalid frame: refuse (previously a
+        // raw NullPointerException out of the binds read).
+        if (l.binds() == null) {
+          throw refuse("recursive arm spine binds a malformed binding");
+        }
         for (Bind lb : l.binds()) {
+          if (lb == null
+              || lb.binder() == null
+              || lb.binder().id() == null
+              || lb.binder().id().key() == null) {
+            throw refuse("recursive arm spine binds a malformed binding");
+          }
           binds.put(lb.binder().id().key(), lb.rhs());
         }
         cur = stripTick(l.body());
@@ -527,20 +647,28 @@ public final class SpeculativeIsLoopLowering {
       // record each case binder's scrutinee alongside the let bindings.
       if (cur instanceof CaseE c) {
         if (c.alts() == null || c.alts().size() != 1
+            || c.alts().get(0) == null
             || !"default".equals(c.alts().get(0).c())
             || (c.alts().get(0).binders() != null
                 && !c.alts().get(0).binders().isEmpty())) {
           throw refuse("recursive arm spine has a scrutinizing case");
         }
-        if (c.binder() == null) {
+        if (c.binder() == null || c.binder().id() == null || c.binder().id().key() == null) {
           throw refuse("recursive arm spine case has no binder");
         }
         caseExprs.put(c.binder().id().key(), stripTick(c.scrut()));
         cur = stripTick(c.alts().get(0).rhs());
         continue;
       }
-      if (cur instanceof App rec && rec.fun().key().equals(goKey)
-          && rec.args().size() == 2) {
+      // A self-loop frame with a null callee or argument list is invalid:
+      // refuse (previously a raw NullPointerException out of the call read).
+      if (cur instanceof App rec
+          && rec.fun() != null
+          && goKey.equals(rec.fun().key())
+          && rec.args() != null
+          && rec.args().size() == 2
+          && rec.args().get(0) != null
+          && rec.args().get(1) != null) {
         return new ResolvedTail(
             rec, rec.args().get(0), rec.args().get(1), binds, caseExprs);
       }
@@ -568,9 +696,30 @@ public final class SpeculativeIsLoopLowering {
       Alt recAlt, Alt exitAlt, boolean recFirst,
       App rec, Map<String, Rhs> binds, Map<String, Expr> caseExprs,
       String seqBinderKey, Ident exitJoin, Map<String, Constructor> ctors) {
-    if (!(rec.args().get(0) instanceof VarArg accTmp)
-        || !(rec.args().get(1) instanceof VarArg idxTmp)) {
+    // Fail closed on malformed call frames (previously raw
+    // NullPointerExceptions or IndexOutOfBounds out of the call reads).
+    if (rec == null || rec.args() == null || rec.args().size() != 2
+        || !(rec.args().get(0) instanceof VarArg accTmp)
+        || !(rec.args().get(1) instanceof VarArg idxTmp)
+        || accTmp.id() == null
+        || accTmp.id().key() == null
+        || idxTmp.id() == null
+        || idxTmp.id().key() == null
+        || binds == null
+        || caseExprs == null) {
       throw refuse("recursive call arguments are not variables");
+    }
+    // A null spine entry is an invalid frame: refuse before the rewrite
+    // can drop a temporary it never accounted for.
+    for (Map.Entry<String, Rhs> e : binds.entrySet()) {
+      if (e.getKey() == null || e.getValue() == null) {
+        throw refuse("update-chain binder is malformed");
+      }
+    }
+    for (Map.Entry<String, Expr> e : caseExprs.entrySet()) {
+      if (e.getKey() == null || e.getValue() == null) {
+        throw refuse("update-chain binder is malformed");
+      }
     }
     Expr accExpr = chainExpr(accTmp.id().key(), binds, caseExprs);
     Expr idxExpr = chainExpr(idxTmp.id().key(), binds, caseExprs);
@@ -596,7 +745,11 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("accumulator update is not a total IS operator: "
           + (updFun == null ? "null" : updFun.name()));
     }
-    if (!"primop".equals(idxUpdate.op().k()) || !"+#".equals(idxUpdate.op().name())
+    // A null operator frame is invalid (previously a raw
+    // NullPointerException out of the op read).
+    if (idxUpdate.op() == null
+        || !"primop".equals(idxUpdate.op().k())
+        || !"+#".equals(idxUpdate.op().name())
         || idxUpdate.args() == null || idxUpdate.args().size() != 2
         || !isIdxStep(idxUpdate.args().get(0), idxUpdate.args().get(1), idxKey)) {
       throw refuse("index update is not an unboxed successor step");
@@ -608,13 +761,15 @@ public final class SpeculativeIsLoopLowering {
         throw refuse("accumulator alias collides with the index");
       }
       for (Arg a : idxUpdate.args()) {
-        if (a instanceof VarArg v && v.id().key().equals(seqBinderKey)) {
+        if (a instanceof VarArg v && v.id() != null && seqBinderKey.equals(v.id().key())) {
           throw refuse("index update mentions the accumulator alias");
         }
       }
     }
     // The inner operand and the index conversion are spine-bound atoms.
-    if (!(accUpdate.args().get(1) instanceof VarArg xTmp)) {
+    if (!(accUpdate.args().get(1) instanceof VarArg xTmp)
+        || xTmp.id() == null
+        || xTmp.id().key() == null) {
       throw refuse("accumulator update has no inner operand");
     }
     Expr xExpr = chainExpr(xTmp.id().key(), binds, caseExprs);
@@ -622,7 +777,9 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("inner operand has an unexpected shape");
     }
     if (inner.args() == null || inner.args().size() != 2
-        || !(inner.args().get(1) instanceof VarArg mask)) {
+        || !(inner.args().get(1) instanceof VarArg mask)
+        || mask.id() == null
+        || mask.id().key() == null) {
       throw refuse("inner operand has an unexpected shape");
     }
     Ident innerFun = inner.fun();
@@ -630,7 +787,11 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("inner operand is not a total IS mask operator: "
           + (innerFun == null ? "null" : innerFun.name()));
     }
-    if (!(inner.args().get(0) instanceof VarArg fTmp)) {
+    // A null conversion identity is malformed (previously a raw
+    // NullPointerException out of the conversion read).
+    if (!(inner.args().get(0) instanceof VarArg fTmp)
+        || fTmp.id() == null
+        || fTmp.id().key() == null) {
       throw refuse("inner operand does not convert the index");
     }
     // The boxed index fed to the inner mask is either the -O1 call to
@@ -642,34 +803,47 @@ public final class SpeculativeIsLoopLowering {
     Expr fCase = caseExprs.get(fTmp.id().key());
     Expr fClosureBody = closureBody(fRhs);
     if (fClosureBody instanceof App from
+        && from.fun() != null
         && ("integerFromInt".equals(from.fun().name())
             || "integerFromInt#".equals(from.fun().name()))
         && INTEGER_MODULE.equals(from.fun().module())
         && from.args() != null && from.args().size() == 1
         && from.args().get(0) instanceof VarArg idxUse
-        && idxUse.id().key().equals(idxKey)) {
+        && idxUse.id() != null
+        && idxKey.equals(idxUse.id().key())) {
       fromFun = from.fun();
     } else if (fCase instanceof App fromCase
+        && fromCase.fun() != null
         && ("integerFromInt".equals(fromCase.fun().name())
             || "integerFromInt#".equals(fromCase.fun().name()))
         && INTEGER_MODULE.equals(fromCase.fun().module())
         && fromCase.args() != null && fromCase.args().size() == 1
         && fromCase.args().get(0) instanceof VarArg idxUseCase
-        && idxUseCase.id().key().equals(idxKey)) {
+        && idxUseCase.id() != null
+        && idxKey.equals(idxUseCase.id().key())) {
       fromFun = fromCase.fun();
     } else {
       Constructor isCon = findIsConstructor(ctors);
+      if (isCon.id() == null
+          || isCon.id().key() == null
+          || isCon.fieldReps() == null) {
+        throw refuse("index conversion does not wrap the loop index");
+      }
       if (fRhs instanceof ConRhs box
-          && box.con().key().equals(isCon.id().key())
+          && box.con() != null
+          && isCon.id().key().equals(box.con().key())
           && box.args() != null && box.args().size() == 1
           && box.args().get(0) instanceof VarArg idxBoxed
-          && idxBoxed.id().key().equals(idxKey)) {
+          && idxBoxed.id() != null
+          && idxKey.equals(idxBoxed.id().key())) {
         // fromFun stays null: rebuild boxes via the IS constructor.
       } else if (fCase instanceof ConE boxE
-          && boxE.con().key().equals(isCon.id().key())
+          && boxE.con() != null
+          && isCon.id().key().equals(boxE.con().key())
           && boxE.args() != null && boxE.args().size() == 1
           && boxE.args().get(0) instanceof VarArg idxBoxedE
-          && idxBoxedE.id().key().equals(idxKey)) {
+          && idxBoxedE.id() != null
+          && idxKey.equals(idxBoxedE.id().key())) {
         // fromFun stays null: rebuild boxes via the IS constructor.
       } else {
         throw refuse("index conversion does not wrap the loop index");
@@ -719,17 +893,57 @@ public final class SpeculativeIsLoopLowering {
   }
 
   private static boolean isIdxStep(Arg a, Arg b, String idxKey) {
-    return (a instanceof VarArg va && va.id().key().equals(idxKey) && b instanceof LitArg)
-        || (b instanceof VarArg vb && vb.id().key().equals(idxKey) && a instanceof LitArg);
+    // A null identity is never the loop index (previously a raw
+    // NullPointerException out of the id read).
+    return (isIdxVar(a, idxKey) && b instanceof LitArg)
+        || (isIdxVar(b, idxKey) && a instanceof LitArg);
+  }
+
+  private static boolean isIdxVar(Arg a, String idxKey) {
+    return a instanceof VarArg va
+        && va.id() != null
+        && idxKey != null
+        && idxKey.equals(va.id().key());
   }
 
   // ------------------------------------------------------------ rebuild
 
   private static LetE rebuild(LetE let, Bind b, Closure go, Match m,
       Constructor isCon, Set<String> taken) {
+    // Rebuild garbles nothing: a malformed frame refuses before any
+    // fresh binder is minted (previously raw NullPointerExceptions out of
+    // the frame reads, attributed only as "internal: ...").
+    if (b == null
+        || b.binder() == null
+        || b.binder().id() == null
+        || b.binder().id().key() == null
+        || go == null
+        || go.args() == null
+        || go.args().size() != 2
+        || go.free() == null
+        || m == null
+        || isCon == null
+        || isCon.id() == null
+        || isCon.fieldReps() == null
+        || isCon.fieldReps().size() != 1
+        || isCon.fieldReps().get(0) == null
+        || taken == null) {
+      throw refuse("loop frame is malformed");
+    }
     String goKey = b.binder().id().key();
     String accKey = go.args().get(0).id().key();
     String idxKey = go.args().get(1).id().key();
+    if (go.args().get(0) == null
+        || go.args().get(0).id() == null
+        || accKey == null
+        || go.args().get(1) == null
+        || go.args().get(1).id() == null
+        || idxKey == null
+        || go.args().get(1).reps() == null
+        || go.args().get(1).reps().isEmpty()
+        || go.args().get(1).reps().get(0) == null) {
+      throw refuse("loop frame is malformed");
+    }
     Rep idxRep = go.args().get(1).reps().get(0);
     Rep isRep = isCon.fieldReps().get(0);
 
@@ -1021,120 +1235,209 @@ public final class SpeculativeIsLoopLowering {
     return new Ident(name, "", null, null, "", name, "", -1);
   }
 
-  /** Every binder key in a let group (binders, formals, free vars). */
+  /**
+   * Every binder key in a let group (binders, formals, free vars). Null
+   * groups, frames, and identities contribute nothing (previously raw
+   * NullPointerExceptions out of the binder reads); the strict shape
+   * matchers still refuse anything malformed.
+   */
   private static void collectKeys(LetE let, Set<String> out) {
-    for (Bind b : let.binds()) {
-      out.add(b.binder().id().key());
+    if (let == null || out == null || let.binds() == null) {
+      return;
     }
     for (Bind b : let.binds()) {
-      if (b.rhs() instanceof Closure cl) {
+      if (b == null || b.binder() == null) {
+        continue;
+      }
+      addKey(out, b.binder().id());
+    }
+    for (Bind b : let.binds()) {
+      if (b == null || !(b.rhs() instanceof Closure cl)) {
+        continue;
+      }
+      if (cl.free() != null) {
         for (Ident v : cl.free()) {
-          out.add(v.key());
+          if (v != null) {
+            addKey(out, v);
+          }
         }
+      }
+      if (cl.args() != null) {
         for (Binder a : cl.args()) {
-          out.add(a.id().key());
+          if (a != null) {
+            addKey(out, a.id());
+          }
         }
+      }
+      if (cl.body() != null) {
         collectKeys(cl.body(), out);
       }
     }
-    collectKeys(let.body(), out);
+    if (let.body() != null) {
+      collectKeys(let.body(), out);
+    }
+  }
+
+  /** Null-safe identity-key harvest (see {@link #collectKeys}). */
+  private static void addKey(Set<String> out, Ident id) {
+    if (id != null && id.key() != null) {
+      out.add(id.key());
+    }
+  }
+
+  /** Null-safe argument-key harvest (see {@link #collectKeys}). */
+  private static void collectKeysArgs(List<Arg> args, Set<String> out) {
+    if (args == null) {
+      return;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        addKey(out, v.id());
+      }
+    }
   }
 
   private static void collectKeys(Expr e, Set<String> out) {
     Deque<Expr> work = new ArrayDeque<>();
+    if (e == null || out == null) {
+      return;
+    }
     work.push(e);
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v) {
-            out.add(v.id().key());
-          }
-        }
+        collectKeysArgs(a.args(), out);
       } else if (x instanceof ConE c) {
-        for (Arg arg : c.args()) {
-          if (arg instanceof VarArg v) {
-            out.add(v.id().key());
-          }
-        }
+        collectKeysArgs(c.args(), out);
       } else if (x instanceof OpE o) {
-        for (Arg arg : o.args()) {
-          if (arg instanceof VarArg v) {
-            out.add(v.id().key());
-          }
-        }
+        collectKeysArgs(o.args(), out);
       } else if (x instanceof CaseE c) {
         if (c.scrut() instanceof App s) {
-          for (Arg arg : s.args()) {
-            if (arg instanceof VarArg v) {
-              out.add(v.id().key());
-            }
-          }
+          collectKeysArgs(s.args(), out);
         } else if (c.scrut() != null) {
           work.push(c.scrut());
         }
         if (c.binder() != null) {
-          out.add(c.binder().id().key());
+          addKey(out, c.binder().id());
         }
-        for (Alt a : c.alts()) {
-          if (a.binders() != null) {
-            for (Binder bd : a.binders()) {
-              out.add(bd.id().key());
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a == null) {
+              continue;
+            }
+            if (a.binders() != null) {
+              for (Binder bd : a.binders()) {
+                if (bd != null) {
+                  addKey(out, bd.id());
+                }
+              }
+            }
+            if (a.rhs() != null) {
+              work.push(a.rhs());
             }
           }
-          work.push(a.rhs());
         }
       } else if (x instanceof LetE l) {
+        if (l.binds() == null) {
+          continue;
+        }
         for (Bind b : l.binds()) {
-          out.add(b.binder().id().key());
+          if (b == null || b.binder() == null) {
+            continue;
+          }
+          addKey(out, b.binder().id());
           if (b.rhs() instanceof Closure cl) {
-            for (Ident v : cl.free()) {
-              out.add(v.key());
+            if (cl.free() != null) {
+              for (Ident v : cl.free()) {
+                if (v != null) {
+                  addKey(out, v);
+                }
+              }
             }
-            for (Binder a : cl.args()) {
-              out.add(a.id().key());
+            if (cl.args() != null) {
+              for (Binder a : cl.args()) {
+                if (a != null) {
+                  addKey(out, a.id());
+                }
+              }
             }
-            collectKeys(cl.body(), out);
+            if (cl.body() != null) {
+              collectKeys(cl.body(), out);
+            }
           }
         }
-        work.push(l.body());
+        if (l.body() != null) {
+          work.push(l.body());
+        }
       } else if (x instanceof TickE t) {
-        work.push(t.body());
+        if (t.body() != null) {
+          work.push(t.body());
+        }
       }
     }
   }
 
-  /** True when a subtree applies the named function. */
+  /**
+   * True when a subtree applies the named function. Null callees, argument
+   * lists, and frames are skipped, never dereferenced (previously raw
+   * NullPointerExceptions out of the fun/args reads); the strict shape
+   * matchers downstream still refuse anything malformed.
+   */
   private static boolean mentionsFun(Expr e, String key) {
     Deque<Expr> work = new ArrayDeque<>();
-    if (e != null) {
+    if (e != null && key != null) {
       work.push(e);
     }
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        if (a.fun().key().equals(key)) {
+        if (a.fun() != null && key.equals(a.fun().key())) {
           return true;
         }
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            return true;
-          }
+        if (mentionsFunArgs(a.args(), key)) {
+          return true;
         }
       } else if (x instanceof CaseE c) {
-        work.push(c.scrut());
-        for (Alt a : c.alts()) {
-          work.push(a.rhs());
+        if (c.scrut() != null) {
+          work.push(c.scrut());
         }
-      } else if (x instanceof LetE l) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            work.push(cl.body());
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a != null && a.rhs() != null) {
+              work.push(a.rhs());
+            }
           }
         }
-        work.push(l.body());
+      } else if (x instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b != null
+                && b.rhs() instanceof Closure cl
+                && cl.body() != null) {
+              work.push(cl.body());
+            }
+          }
+        }
+        if (l.body() != null) {
+          work.push(l.body());
+        }
       } else if (x instanceof TickE t) {
-        work.push(t.body());
+        if (t.body() != null) {
+          work.push(t.body());
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Null-safe argument mention scan (see {@link #mentionsFun}). */
+  private static boolean mentionsFunArgs(List<Arg> args, String key) {
+    if (args == null) {
+      return false;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+        return true;
       }
     }
     return false;
@@ -1165,38 +1468,77 @@ public final class SpeculativeIsLoopLowering {
     }
     while (!work.isEmpty()) {
       Expr x = work.pop();
+      // This sweep gates the update-chain sharing check, so malformed
+      // frames refuse instead of undercounting (an undercount could fuse
+      // a shared temporary; previously raw NullPointerExceptions).
       if (x instanceof App a) {
+        if (a.fun() == null || a.fun().key() == null || a.args() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         fun.merge(a.fun().key(), 1, Integer::sum);
         for (Arg arg : a.args()) {
           if (arg instanceof VarArg v) {
+            if (v.id() == null || v.id().key() == null) {
+              throw refuse("update-chain binder is malformed");
+            }
             var.merge(v.id().key(), 1, Integer::sum);
           }
         }
       } else if (x instanceof ConE c) {
+        if (c.args() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         for (Arg arg : c.args()) {
           if (arg instanceof VarArg v) {
+            if (v.id() == null || v.id().key() == null) {
+              throw refuse("update-chain binder is malformed");
+            }
             var.merge(v.id().key(), 1, Integer::sum);
           }
         }
       } else if (x instanceof OpE o) {
+        if (o.args() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         for (Arg arg : o.args()) {
           if (arg instanceof VarArg v) {
+            if (v.id() == null || v.id().key() == null) {
+              throw refuse("update-chain binder is malformed");
+            }
             var.merge(v.id().key(), 1, Integer::sum);
           }
         }
       } else if (x instanceof CaseE c) {
+        if (c.scrut() == null || c.alts() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         work.push(c.scrut());
         for (Alt a : c.alts()) {
+          if (a == null || a.rhs() == null) {
+            throw refuse("update-chain binder is malformed");
+          }
           work.push(a.rhs());
         }
       } else if (x instanceof LetE l) {
+        if (l.binds() == null || l.body() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         for (Bind b : l.binds()) {
+          if (b == null) {
+            throw refuse("update-chain binder is malformed");
+          }
           if (b.rhs() instanceof Closure cl) {
+            if (cl.body() == null) {
+              throw refuse("update-chain binder is malformed");
+            }
             work.push(cl.body());
           }
         }
         work.push(l.body());
       } else if (x instanceof TickE t) {
+        if (t.body() == null) {
+          throw refuse("update-chain binder is malformed");
+        }
         work.push(t.body());
       }
     }
@@ -1215,46 +1557,54 @@ public final class SpeculativeIsLoopLowering {
    */
   private static boolean mentionsVarOrFun(Expr e, String key) {
     Deque<Expr> work = new ArrayDeque<>();
-    if (e != null) {
+    if (e != null && key != null) {
       work.push(e);
     }
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        if (a.fun().key().equals(key)) {
+        if (a.fun() != null && key.equals(a.fun().key())) {
           return true;
         }
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            return true;
-          }
+        if (mentionsFunArgs(a.args(), key)) {
+          return true;
         }
       } else if (x instanceof ConE c) {
-        for (Arg arg : c.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            return true;
-          }
+        if (mentionsFunArgs(c.args(), key)) {
+          return true;
         }
       } else if (x instanceof OpE o) {
-        for (Arg arg : o.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            return true;
-          }
+        if (mentionsFunArgs(o.args(), key)) {
+          return true;
         }
       } else if (x instanceof CaseE c) {
-        work.push(c.scrut());
-        for (Alt a : c.alts()) {
-          work.push(a.rhs());
+        if (c.scrut() != null) {
+          work.push(c.scrut());
         }
-      } else if (x instanceof LetE l) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            work.push(cl.body());
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a != null && a.rhs() != null) {
+              work.push(a.rhs());
+            }
           }
         }
-        work.push(l.body());
+      } else if (x instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b != null
+                && b.rhs() instanceof Closure cl
+                && cl.body() != null) {
+              work.push(cl.body());
+            }
+          }
+        }
+        if (l.body() != null) {
+          work.push(l.body());
+        }
       } else if (x instanceof TickE t) {
-        work.push(t.body());
+        if (t.body() != null) {
+          work.push(t.body());
+        }
       }
     }
     return false;
@@ -1263,43 +1613,59 @@ public final class SpeculativeIsLoopLowering {
   private static int countVarUses(Expr e, String key) {
     int n = 0;
     Deque<Expr> work = new ArrayDeque<>();
-    if (e != null) {
+    if (e != null && key != null) {
       work.push(e);
     }
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
-        }
+        n += countVarUsesArgs(a.args(), key);
       } else if (x instanceof ConE c) {
-        for (Arg arg : c.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
-        }
+        n += countVarUsesArgs(c.args(), key);
       } else if (x instanceof OpE o) {
-        for (Arg arg : o.args()) {
-          if (arg instanceof VarArg v && v.id().key().equals(key)) {
-            n++;
-          }
-        }
+        n += countVarUsesArgs(o.args(), key);
       } else if (x instanceof CaseE c) {
-        work.push(c.scrut());
-        for (Alt a : c.alts()) {
-          work.push(a.rhs());
+        if (c.scrut() != null) {
+          work.push(c.scrut());
+        }
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a != null && a.rhs() != null) {
+              work.push(a.rhs());
+            }
+          }
         }
       } else if (x instanceof LetE l) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            work.push(cl.body());
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b != null
+                && b.rhs() instanceof Closure cl
+                && cl.body() != null) {
+              work.push(cl.body());
+            }
           }
         }
-        work.push(l.body());
+        if (l.body() != null) {
+          work.push(l.body());
+        }
       } else if (x instanceof TickE t) {
-        work.push(t.body());
+        if (t.body() != null) {
+          work.push(t.body());
+        }
+      }
+    }
+    return n;
+  }
+
+  /** Null-safe argument use count (see {@link #countVarUses}). */
+  private static int countVarUsesArgs(List<Arg> args, String key) {
+    if (args == null) {
+      return 0;
+    }
+    int n = 0;
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+        n++;
       }
     }
     return n;
@@ -1308,29 +1674,43 @@ public final class SpeculativeIsLoopLowering {
   private static int countFunUses(Expr e, String key) {
     int n = 0;
     Deque<Expr> work = new ArrayDeque<>();
-    if (e != null) {
+    if (e != null && key != null) {
       work.push(e);
     }
     while (!work.isEmpty()) {
       Expr x = work.pop();
       if (x instanceof App a) {
-        if (a.fun().key().equals(key)) {
+        if (a.fun() != null && key.equals(a.fun().key())) {
           n++;
         }
       } else if (x instanceof CaseE c) {
-        work.push(c.scrut());
-        for (Alt a : c.alts()) {
-          work.push(a.rhs());
+        if (c.scrut() != null) {
+          work.push(c.scrut());
         }
-      } else if (x instanceof LetE l) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
-            work.push(cl.body());
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a != null && a.rhs() != null) {
+              work.push(a.rhs());
+            }
           }
         }
-        work.push(l.body());
+      } else if (x instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b != null
+                && b.rhs() instanceof Closure cl
+                && cl.body() != null) {
+              work.push(cl.body());
+            }
+          }
+        }
+        if (l.body() != null) {
+          work.push(l.body());
+        }
       } else if (x instanceof TickE t) {
-        work.push(t.body());
+        if (t.body() != null) {
+          work.push(t.body());
+        }
       }
     }
     return n;
@@ -1549,8 +1929,18 @@ public final class SpeculativeIsLoopLowering {
 
   /** The {@code IS} constructor: one unboxed payload under type {@code Integer}. */
   private static Constructor findIsConstructor(Map<String, Constructor> ctors) {
+    // A missing constructor scope is an invalid frame: refuse (previously a
+    // raw NullPointerException out of the scope read).
+    if (ctors == null) {
+      throw refuse("no IS constructor in scope");
+    }
     Constructor found = null;
     for (Constructor c : ctors.values()) {
+      // A null scope entry is malformed: refuse rather than skip past an
+      // unknown shape.
+      if (c == null) {
+        throw refuse("no IS constructor in scope");
+      }
       if (c.tycon() == null || !"Integer".equals(c.tycon().name())) {
         continue;
       }
@@ -1581,6 +1971,21 @@ public final class SpeculativeIsLoopLowering {
   public static LetE rewriteLet(
       LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
     if (!isEnabled()) {
+      return let;
+    }
+    // Fail closed on null inputs with attribution (previously a raw
+    // NullPointerException surfaced as an "internal: ..." refusal, or the
+    // null escaped back to the caller).
+    if (let == null) {
+      noteRefusal("null loop group");
+      return null;
+    }
+    if (ctors == null) {
+      noteRefusal("no constructor scope");
+      return let;
+    }
+    if (avoid == null) {
+      noteRefusal("null avoid set");
       return let;
     }
     try {
