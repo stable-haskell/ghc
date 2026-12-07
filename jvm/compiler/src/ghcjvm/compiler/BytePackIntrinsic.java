@@ -108,6 +108,9 @@ public final class BytePackIntrinsic {
    */
   private static List<Binder> liveFormals(Closure cl) {
     List<Binder> args = cl.args();
+    if (args == null) {
+      return null;
+    }
     List<Binder> live = new ArrayList<>(args.size());
     for (int i = 0, n = args.size(); i < n; i++) {
       Binder b = args.get(i);
@@ -132,6 +135,9 @@ public final class BytePackIntrinsic {
     List<Rep> out = new ArrayList<>(res.size());
     for (int i = 0, n = res.size(); i < n; i++) {
       Rep r = res.get(i);
+      if (r == null) {
+        return null;
+      }
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -167,8 +173,29 @@ public final class BytePackIntrinsic {
    *     the normal STG body right after as the fallback target);
    *     {@code false} otherwise
    */
+  /*
+   * Note [W194-01 BytePack Intrinsic Entry Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * This dispatcher is a speculation: the caller (ConcSyncIntrinsic)
+   * always emits the ordinary STG body right after, so any doubt must
+   * fail closed by declining (answering false) rather than throwing a raw
+   * NullPointerException. Precedence is null carriers, shape mismatch,
+   * emit: a null Codegen/Ident/Closure/Method or an unreachable Doc
+   * declines before the module/name dispatch, and a null formal list or
+   * a null result rep inside a candidate shape declines before any
+   * constructor-key lookup. Count/length values (the counted-pack
+   * demand, the index operand) are runtime lanes, so negative, past-cap,
+   * and non-word demands stay refused inside ByteStringPackOps
+   * (NO_PROGRESS back to the reference body); the compiler pins the
+   * exact formal arities (one spine, or length plus spine) so every
+   * demand still carries its spine, including the zero-length demand the
+   * triad pins as an oracle leg.
+   */
   public static boolean emitFastPathIfApplicable(
       Codegen cg, Ident fn, Closure cl, Codegen.Method m) throws Codegen.Failure {
+    if (cg == null || fn == null || cl == null || m == null) {
+      return false;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {
@@ -177,13 +204,19 @@ public final class BytePackIntrinsic {
     } catch (Throwable t) {
       return false;
     }
+    if (doc == null) {
+      return false;
+    }
     Kind kind = match(doc.module(), fn.name());
     if (kind == null || !cl.free().isEmpty()) {
       return false;
     }
     List<Binder> live = liveFormals(cl);
+    if (live == null) {
+      return false;
+    }
     List<Rep> liveRes = liveReps(cl.typeReps());
-    if (liveRes.size() != 1 || liveRes.get(0) != Rep.LIFTED) {
+    if (liveRes == null || liveRes.size() != 1 || liveRes.get(0) != Rep.LIFTED) {
       return false;
     }
     if (kind == Kind.PACK_SPINE) {

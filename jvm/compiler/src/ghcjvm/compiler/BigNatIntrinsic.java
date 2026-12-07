@@ -420,6 +420,28 @@ final class BigNatIntrinsic {
       Map.entry("$w$cshowsPrec2",
           new OpSpec("cshowsPrec2", new Lane[]{I, L, L}, new Lane[]{L}, SHOW_INFOS)));
 
+  /*
+   * Note [W194-01 BigNat Intrinsic Entry Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every entry point below is a speculation: callers (Codegen.entryBlock)
+   * always emit the ordinary STG body right after, so any doubt must fail
+   * closed by declining (answering false/null) rather than throwing a raw
+   * NullPointerException or emitting a corrupt preamble. Precedence is
+   * null carriers, shape mismatch, emit: a null fn/closure/method (or a
+   * null Codegen/Doc where one is dereferenced) declines before any lane
+   * or constructor-key lookup, and only fully validated shapes reach the
+   * CodeBuilder. Null lanes inside validated shapes (a null Binder rep or
+   * a null result rep) likewise decline; Codegen.isVoidFormal already
+   * treats a null binder as void, so boundArgs keeps that convention.
+   * Limb-count edges are runtime values, never structurally visible here,
+   * except the pow2 literal exponent: a negative literal exponent always
+   * binds slow (the RTS pow2 answers null for it), so tryEmitPow2 declines
+   * up front and emits no dead prelude; the legacy body is the exact
+   * reference either way. Negative runtime indexes and empty operands
+   * stay refused inside BigNatOps (bigNatIndex answers false past either
+   * end, nLimbs answers 0 for null/empty), which the triad pins as the
+   * oracle contract this file relies on.
+   */
   /**
    * Production entry point wired from {@code Codegen.entryBlock}: the
    * enclosing {@link Codegen} is passed explicitly (its inner {@code Method}
@@ -431,6 +453,9 @@ final class BigNatIntrinsic {
   static boolean emitFastPathIfApplicable(
       Codegen cg, String unit, String module, Ident fn, Closure cl, Codegen.Method m)
       throws Codegen.Failure {
+    if (fn == null || cl == null || m == null) {
+      return false;
+    }
     Doc doc = docOf(cg);
     if (doc != null) {
       return emitWith(cg, doc, unit, module, fn, cl, m);
@@ -457,6 +482,9 @@ final class BigNatIntrinsic {
   static boolean emitFastPathIfApplicable(
       String unit, String module, Ident fn, Closure cl, Codegen.Method m)
       throws Codegen.Failure {
+    if (fn == null || cl == null || m == null) {
+      return false;
+    }
     Ctx ctx;
     try {
       ctx = ctxOf(m);
@@ -482,6 +510,10 @@ final class BigNatIntrinsic {
    */
   static boolean emitWith(Codegen cg, Doc doc, String unit, String module, Ident fn, Closure cl,
       Codegen.Method m) throws Codegen.Failure {
+    if (cg == null || doc == null || fn == null || cl == null || m == null
+        || cl.free() == null || cl.args() == null) {
+      return false;
+    }
     if (!"ghc-internal".equals(unit)) {
       return false;
     }
@@ -529,26 +561,35 @@ final class BigNatIntrinsic {
    */
   private static boolean emitLegacy(Codegen.Method m, Closure cl, Ident fn)
       throws Codegen.Failure {
+    if (m == null || cl == null || fn == null) {
+      return false;
+    }
     String name = fn.name();
+    if (name == null) {
+      return false;
+    }
     while (name.endsWith("#")) {
       name = name.substring(0, name.length() - 1);
     }
     OpSpec spec = OPS.get(name);
-    if (spec == null || !cl.free().isEmpty()) {
+    if (spec == null || cl.free() == null || !cl.free().isEmpty()) {
       return false;
     }
     // Binders carry exactly one representation each on this path; void
     // (State#) formals take no lane and are skipped like the intake does.
     List<Binder> args = boundArgs(m, cl);
-    if (args.size() != spec.params().length) {
+    if (args == null || args.size() != spec.params().length) {
       return false;
     }
     for (int i = 0; i < args.size(); i++) {
       List<Rep> reps = args.get(i).reps();
-      if (reps.size() != 1) {
+      if (reps == null || reps.size() != 1) {
         return false;
       }
       Rep rep = reps.get(0);
+      if (rep == null) {
+        return false;
+      }
       if (spec.params()[i] == Lane.REF) {
         if (!rep.isRef()) {
           return false;
@@ -908,10 +949,13 @@ final class BigNatIntrinsic {
     }
     for (int i = 0; i < args.size(); i++) {
       List<Rep> reps = args.get(i).reps();
-      if (reps.size() != 1) {
+      if (reps == null || reps.size() != 1) {
         return null;
       }
       Rep rep = reps.get(0);
+      if (rep == null) {
+        return null;
+      }
       Lane lane = spec.params()[i];
       if (lane == Lane.LREF) {
         if (rep.kind() != Rep.Kind.LIFTED) {
@@ -1160,6 +1204,9 @@ final class BigNatIntrinsic {
    */
   private static boolean emitIntegerWithISSpec(Codegen cg, Doc doc, Codegen.Method m, Closure cl,
       OpSpec spec, ISSpec kind) throws Codegen.Failure {
+    if (cg == null || doc == null || cl == null || m == null) {
+      return false;
+    }
     List<Binder> args = validatedArgs(m, cl, spec, doc);
     if (args == null) {
       return false;
@@ -1199,6 +1246,9 @@ final class BigNatIntrinsic {
    */
   private static boolean emitFromWordSpec(Codegen cg, Doc doc, Codegen.Method m, Closure cl,
       OpSpec spec) throws Codegen.Failure {
+    if (cg == null || doc == null || cl == null || m == null) {
+      return false;
+    }
     List<Binder> args = validatedArgs(m, cl, spec, doc);
     if (args == null || args.size() != 1) {
       return false;
@@ -1794,6 +1844,9 @@ final class BigNatIntrinsic {
    * through {@link Codegen#isShowFusionOp}).
    */
   static boolean isShowLengthShape(Closure cl) {
+    if (cl == null) {
+      return false;
+    }
     return showLengthArg(cl) != null;
   }
 
@@ -1802,6 +1855,9 @@ final class BigNatIntrinsic {
    * statically literal {@code 2} base.
    */
   static boolean isPow2Shape(Closure cl) {
+    if (cl == null) {
+      return false;
+    }
     return pow2Exp(cl) != null;
   }
 
@@ -1812,6 +1868,9 @@ final class BigNatIntrinsic {
   private record PowExp(Arg exp, Long lit) {}
 
   private static ShowArg showLengthArg(Closure cl) {
+    if (cl == null) {
+      return null;
+    }
     Map<String, Rhs> env = new LinkedHashMap<>();
     Expr cur = cl.body();
     for (int depth = 0; depth < 8; depth++) {
@@ -1838,6 +1897,7 @@ final class BigNatIntrinsic {
         // The prelude reads the already-bound formal: it must be a lifted
         // reference local (an Integer), never void, never a word lane.
         if (nb == null || nb.reps() == null || nb.reps().size() != 1
+            || nb.reps().get(0) == null
             || nb.reps().get(0).kind() != Rep.Kind.LIFTED) {
           return null;
         }
@@ -1858,6 +1918,9 @@ final class BigNatIntrinsic {
    * this exact gate for the {@code foldl'}-over-{@code show} consumer loop.
    */
   static VarArg showProducerArg(Map<String, Rhs> env, String key) {
+    if (env == null || key == null) {
+      return null;
+    }
     Expr e = rhsExpr(env.get(key));
     if (e == null) {
       return null;
@@ -1907,6 +1970,9 @@ final class BigNatIntrinsic {
   }
 
   private static PowExp pow2Exp(Closure cl) {
+    if (cl == null || cl.args() == null) {
+      return null;
+    }
     Map<String, Rhs> env = new LinkedHashMap<>();
     Map<String, Binder> binders = new LinkedHashMap<>();
     for (Binder b : cl.args()) {
@@ -1978,6 +2044,9 @@ final class BigNatIntrinsic {
   }
 
   private static Binder formalBinder(Closure cl, String key) {
+    if (cl == null || cl.args() == null || key == null) {
+      return null;
+    }
     for (Binder b : cl.args()) {
       if (b.id().key().equals(key)) {
         return b;
@@ -1987,7 +2056,7 @@ final class BigNatIntrinsic {
   }
 
   private static boolean isUnboxedIntRep(Binder b) {
-    if (b.reps() == null || b.reps().size() != 1) {
+    if (b == null || b.reps() == null || b.reps().size() != 1) {
       return false;
     }
     Rep r = b.reps().get(0);
@@ -1997,11 +2066,13 @@ final class BigNatIntrinsic {
 
   private static boolean isSingleLiftedResult(Closure cl) {
     return cl.typeReps() != null && cl.typeReps().size() == 1
+        && cl.typeReps().get(0) != null
         && cl.typeReps().get(0).kind() == Rep.Kind.LIFTED;
   }
 
   private static boolean isSingleUnboxedIntResult(Closure cl) {
     return cl.typeReps() != null && cl.typeReps().size() == 1
+        && cl.typeReps().get(0) != null
         && cl.typeReps().get(0).kind() == Rep.Kind.INT;
   }
 
@@ -2030,8 +2101,17 @@ final class BigNatIntrinsic {
    */
   static boolean tryEmitPow2(Codegen cg, Doc doc, Ident fn, Closure cl, Codegen.Method m)
       throws Codegen.Failure {
+    if (cg == null || doc == null || fn == null || cl == null || m == null) {
+      return false;
+    }
     PowExp p = pow2Exp(cl);
     if (p == null || !isSingleLiftedResult(cl)) {
+      return false;
+    }
+    if (p.lit() != null && p.lit() < 0) {
+      // A negative literal exponent always binds slow (the RTS pow2 answers
+      // null for it), so decline up front and emit no dead prelude; the
+      // legacy body the caller emits next is the exact reference either way.
       return false;
     }
     if (!doc.constructors().containsKey(keyOf(Extr.IS))
@@ -2086,6 +2166,9 @@ final class BigNatIntrinsic {
    */
   static boolean tryEmitShowLength(Codegen cg, Doc doc, Ident fn, Closure cl, Codegen.Method m)
       throws Codegen.Failure {
+    if (cg == null || doc == null || fn == null || cl == null || m == null) {
+      return false;
+    }
     ShowArg s = showLengthArg(cl);
     if (s == null || !isSingleUnboxedIntResult(cl)) {
       return false;
