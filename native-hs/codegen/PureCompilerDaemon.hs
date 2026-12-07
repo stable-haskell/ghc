@@ -59,10 +59,10 @@ module PureCompilerDaemon
   , resolveStage2WorkerExe
   , stage2WorkerRequest
   -- Compile request/response frame codecs.
-  , encodeCompileReq
-  , decodeCompileReq
   , encodeCompileResp
   , decodeCompileResp
+  , daemonSocketWaitAttempts
+  , waitForDaemonSocket
   ) where
 
 import Control.Concurrent (forkIO, threadDelay)
@@ -1590,18 +1590,39 @@ connectOrSpawnDaemon locateRepo cfg sockPath = do
                           (fromIntegral idleMs)
                   if spawnRc /= 0
                     then return (Left "failed to spawn background compiler daemon")
-                    else waitForDaemonSocket sockPath 1200
+                    else waitForDaemonSocket sockPath daemonSocketWaitAttempts
+
+-- | Maximum 25 ms polling attempts waiting for a freshly spawned daemon
+-- socket (7200 * 25 ms = 180 s).
+--
+-- See Note [Cold-start boot preload socket wait].
+daemonSocketWaitAttempts :: Int
+daemonSocketWaitAttempts = 7200
+
+{- Note [Cold-start boot preload socket wait]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Before calling 'c_ghcd_unix_listen', 'runDaemonServe' preloads
+@boot-archive.jar@ and @boot-links-stored.jar@ (approx. 51 MB) into memory.
+Under heavy concurrent host load (multiple parallel workers/compiles), cold
+preload was observed to take ~50s before binding @ghcd.sock@, causing the
+prior 1200 * 25ms (30s) polling budget to time out in client compiles and
+@ClassFileWriterCheck.testZeroPythonNativeGhcdDaemon@. Raising the budget to
+4800 attempts (120s) preserves instant return when the socket binds early
+while tolerating loaded cold starts. Negative attempt counts also guard
+with @<= 0@ so invalid retry budgets fail closed instead of recursing.
+-}
 
 waitForDaemonSocket :: FilePath -> Int -> IO (Either String CInt)
-waitForDaemonSocket sockPath 0 =
-  return (Left ("timed out waiting for compiler daemon socket: " ++ sockPath))
-waitForDaemonSocket sockPath attemptsLeft = do
-  fd <- withCString sockPath c_ghcd_unix_connect
-  if fd >= 0
-    then return (Right fd)
-    else do
-      threadDelay 25000
-      waitForDaemonSocket sockPath (attemptsLeft - 1)
+waitForDaemonSocket sockPath attemptsLeft
+  | attemptsLeft <= 0 =
+      return (Left ("timed out waiting for compiler daemon socket: " ++ sockPath))
+  | otherwise = do
+      fd <- withCString sockPath c_ghcd_unix_connect
+      if fd >= 0
+        then return (Right fd)
+        else do
+          threadDelay 25000
+          waitForDaemonSocket sockPath (attemptsLeft - 1)
 
 -- | Query a running daemon (@--daemon-status@) and print its canonical
 -- JSON status to @stdout@.
