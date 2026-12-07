@@ -23,6 +23,12 @@
 --   when both ends are struct types and the target narrows the source
 --   (the target equals the source or lists it among its transitive
 --   supertypes);
+-- * use-site field counts: 'structFieldCount' projects the declared
+--   field count of one flattened struct index and
+--   'checkStructFieldAccess' admits each @struct.new@\/@struct.get@\/
+--   @struct.set@ only when its type index resolves to a struct and
+--   its field index lands below the declared count (run by
+--   'emitProbeBytes' before any emission);
 -- * guaranteed constant-space tail calls: 'checkReturnCallTypes'
 --   requires every @return_call@ \/ @return_call_ref@ callee signature
 --   to equal the enclosing function signature exactly, and
@@ -71,6 +77,8 @@ module WasmGcHeapLowering
   , censusNoopCastEdges
   , checkRecContractive
   , checkClosureShapes
+  , structFieldCount
+  , checkStructFieldAccess
   , checkBrOnCastEdge
   , checkReturnCallTypes
   , checkTailPositions
@@ -492,6 +500,98 @@ checkClosureShapes groups =
           Right ()
       | otherwise =
           heapErr "closure tail signature must be [i32] -> [i32] with no supertypes"
+
+-- Note [Struct field-count gate in heap lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkClosureShapes' pins the declared payload shapes of the five
+-- canonical descriptors, but it says nothing about use sites: a
+-- lowering pass could still emit @struct.get t f@, @struct.set t f@
+-- or @struct.new t@ naming an out-of-range type index, a non-struct
+-- type, or a field index past the declared field count, and the
+-- descriptor gate would stay silent. 'structFieldCount' projects
+-- the declared field count of one flattened struct index
+-- fail-closed (out-of-range indices and non-struct types are
+-- refused with the @heap-lowering:@ prefix), and
+-- 'checkStructFieldAccess' walks every defined function body and
+-- global init (including nested block\/loop\/if bodies) and admits
+-- each struct use only when its type index resolves to a struct
+-- and its field index lands strictly below the declared count.  A
+-- dangling field is a mistyped heap access, never a wider value,
+-- so every violation fails closed and 'emitProbeBytes' runs the
+-- gate before any emission
+-- (See Note [Closure payload offsets in the WasmGC heap]).
+
+-- | Project the declared field count of one flattened struct
+-- index, refusing out-of-range indices and non-struct types
+-- fail-closed (See Note [Struct field-count gate in heap
+-- lowering]).
+structFieldCount :: [SubType] -> Word32 -> Either String Int
+structFieldCount flat idx =
+  case lookupSubIdx flat idx of
+    Nothing ->
+      heapErr ("struct field type index out of range: " ++ show idx)
+    Just sub ->
+      case stComp sub of
+        CT_Struct fields -> Right (length fields)
+        CT_Array _ ->
+          heapErr ("struct field access on array type: " ++ show idx)
+        CT_Func _ ->
+          heapErr ("struct field access on function type: " ++ show idx)
+
+-- | Admit every struct use in a module: each @struct.new@ names a
+-- struct type and each @struct.get@\/@struct.set@ names a field
+-- index strictly below the declared field count.  Anything else
+-- fails closed with the @heap-lowering:@ prefix
+-- (See Note [Struct field-count gate in heap lowering]).
+checkStructFieldAccess :: [SubType] -> WasmModule -> Either String ()
+checkStructFieldAccess flat mod_ =
+  mapM_ (checkBody . wfBody) (wmFuncs mod_)
+    >> mapM_ (checkBody . wgInit) (wmGlobals mod_)
+  where
+    checkBody :: [Instr] -> Either String ()
+    checkBody [] = Right ()
+    checkBody (instr : rest) = checkInstr instr >> checkBody rest
+    checkKids :: [[Instr]] -> Either String ()
+    checkKids [] = Right ()
+    checkKids (kids : more) = checkBody kids >> checkKids more
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr =
+      case instr of
+        I_Block _ kids -> checkBody kids
+        I_Loop _ kids -> checkBody kids
+        I_If _ th el -> checkBody th >> checkBody el
+        I_StructNew t -> checkNew t
+        I_StructNewDefault t -> checkNew t
+        I_StructGet t f -> checkField t f
+        I_StructGetS t f -> checkField t f
+        I_StructGetU t f -> checkField t f
+        I_StructSet t f -> checkField t f
+        _ -> nested instr
+    nested :: Instr -> Either String ()
+    nested instr =
+      case tailSites instr of
+        (_, kids) -> checkKids kids
+    checkNew :: Word32 -> Either String ()
+    checkNew t =
+      case structFieldCount flat t of
+        Left err -> Left err
+        Right _ -> Right ()
+    checkField :: Word32 -> Word32 -> Either String ()
+    checkField t f =
+      case structFieldCount flat t of
+        Left err -> Left err
+        Right count ->
+          if fromIntegral f < count
+            then Right ()
+            else
+              heapErr
+                ( "struct field index out of range: field "
+                    ++ show f
+                    ++ " past "
+                    ++ show count
+                    ++ " declared fields of struct "
+                    ++ show t
+                )
 
 -- | Refuse any directed cycle in the flattened supertype graph.
 -- Out-of-range edges are skipped here: the structural verifier owns
@@ -1143,6 +1243,7 @@ emitProbeBytes :: WasmModule -> Either String (ByteString, WasmModuleSummary)
 emitProbeBytes wmod = do
   checkRecContractive (wmTypes wmod)
   checkClosureShapes (wmTypes wmod)
+  checkStructFieldAccess (flattenTypes (wmTypes wmod)) wmod
   checkReturnCallTypes wmod
   checkTailPositions wmod
   case verifyWasmModule wmod of

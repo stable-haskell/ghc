@@ -27,6 +27,8 @@ module WasmGcClosureLayout
   , layoutClosureModule
   , emitAndVerify
   , probeExternalValidatorNames
+  , maxClosureFields
+  , checkClosureFieldCounts
   ) where
 
 import Data.ByteString (ByteString)
@@ -247,3 +249,65 @@ emitAndVerify wmod = do
 probeExternalValidatorNames :: [(String, [String])]
 probeExternalValidatorNames =
   [("wasmtime", ["compile"]), ("wasm-tools", ["validate"])]
+
+-- Note [Closure field-packing gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'layoutClosureModule' exposes the lowered descriptor census as
+-- data, but nothing in the pipeline refuses a packed layout that
+-- drifted off its dense encoding: an empty descriptor list, a
+-- sparse or duplicated flattened index, a negative or absurd field
+-- count, or a group with no @FUN@ descriptor would all lower and
+-- verify without complaint while the field-index consumers
+-- ('WasmGcHeapLowering.checkStructFieldAccess' and the tail-call
+-- census) read the wrong slots. 'maxClosureFields' bounds one
+-- descriptor's field count (generous: the canonical descriptors
+-- carry at most three payload words, so anything past the bound is
+-- a packing bug, never a real closure), and
+-- 'checkClosureFieldCounts' pins the dense packing fail-closed:
+-- the descriptors must be non-empty, carry dense ascending indices
+-- @0..n-1@, keep every field count inside @0..maxClosureFields@,
+-- and name at least one @FUN@ descriptor.  Every violation is
+-- refused with the @refuse-wasmgc:@ prefix, so a drifted packing
+-- can never reach emission.
+
+-- | The largest field count one packed closure descriptor may
+-- carry: the canonical descriptors hold at most three payload
+-- words, so anything past this bound is a packing bug
+-- (See Note [Closure field-packing gate]).
+maxClosureFields :: Int
+maxClosureFields = 256
+
+-- | Pin the dense descriptor packing of one lowered layout:
+-- non-empty descriptors, dense ascending flattened indices,
+-- field counts inside @0..maxClosureFields@, and at least one
+-- @FUN@ descriptor.  Every violation fails closed with the
+-- @refuse-wasmgc:@ prefix
+-- (See Note [Closure field-packing gate]).
+checkClosureFieldCounts :: ClosureLayout -> Either String [Int]
+checkClosureFieldCounts lay
+  | null descs = Left "refuse-wasmgc: empty closure descriptor group"
+  | map cdIndex descs /= [0 .. fromIntegral (length descs - 1)] =
+      Left "refuse-wasmgc: sparse closure descriptor indices"
+  | otherwise = do
+      counts <- mapM checkOne descs
+      requireFun
+      Right counts
+  where
+    descs :: [ClosureDesc]
+    descs = clDescs lay
+    checkOne :: ClosureDesc -> Either String Int
+    checkOne desc
+      | cdFields desc < 0 =
+          Left
+            ("refuse-wasmgc: negative closure field count at index "
+              ++ show (cdIndex desc))
+      | cdFields desc > maxClosureFields =
+          Left
+            ("refuse-wasmgc: closure field count out of range at index "
+              ++ show (cdIndex desc))
+      | otherwise = Right (cdFields desc)
+    requireFun :: Either String ()
+    requireFun =
+      if any ((== CK_Fun) . cdKind) descs
+        then Right ()
+        else Left "refuse-wasmgc: closure layout names no FUN descriptor"

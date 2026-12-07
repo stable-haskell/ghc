@@ -23,7 +23,9 @@
 --   retained (INV-HEAP-002..003);
 -- * fail-closed negative checks with the @rts-safepoint:@ prefix:
 --   loop backedges without a safepoint poll, missing (unspilled)
---   explicit frames at a yield boundary, raw reference escape across
+--   explicit frames at a yield boundary, live slots with no
+--   registered root at a yield boundary
+--   ('checkSafepointLiveness'), raw reference escape across
 --   an unregistered @Weak@ handle (INV-HEAP-005), cyclic
 --   weak-finalizer self-revival traps, and truncated safepoint table
 --   bytes.
@@ -78,6 +80,7 @@ module WasmGcRtsSafepoint
   , canonSafepointTable
   , canonSafepointTableB11
   , checkStackFrame
+  , checkSafepointLiveness
   , checkLoopPolls
   , checkLoopPollsB11
   , checkYieldSpill
@@ -632,6 +635,46 @@ checkStackFrame frame = do
     FrUpdate -> Right ()
     FrCatch -> Right ()
     FrApply -> Right ()
+
+-- Note [Safepoint liveness over registered roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkYieldSpill' pins the spill discipline (no unique live
+-- Haskell state in host locals) and 'checkWeakRef' pins the root
+-- discipline (no raw reference escapes the registered set), but
+-- neither connects the two: a yield boundary could spill frames
+-- whose live slots name unregistered handles and both checks would
+-- still pass in isolation. 'checkSafepointLiveness' closes that
+-- gap over one frame set and one root set: the yield boundary
+-- itself must admit ('checkYieldSpill' over the total live count,
+-- so every live frame is already spilled), every frame descriptor
+-- must admit ('checkStackFrame'), every live slot must address a
+-- spilled location without duplication ('checkLiveSlots'), and
+-- every live slot must resolve to a registered 'RootWeak' or
+-- 'RootStable' handle ('checkWeakRef').  A live slot with no
+-- registered root is a dropped Haskell reference at the very
+-- point the collector must retain it, so every violation fails
+-- closed with the @rts-safepoint:@ prefix
+-- (See Note [Explicit spill before yield]).
+
+-- | Admit one yield boundary's liveness: the boundary names a
+-- spilled frame for every live reference, every frame descriptor
+-- admits, every live slot is an in-range unique slot, and every
+-- live slot resolves to a registered weak or stable root.  Any
+-- missing frame, unspilled frame, or unregistered live slot fails
+-- closed with the @rts-safepoint:@ prefix
+-- (See Note [Safepoint liveness over registered roots]).
+checkSafepointLiveness :: [StackFrame] -> [RootDesc] -> Either String ()
+checkSafepointLiveness frames roots = do
+  checkYieldSpill frames liveTotal
+  mapM_ checkOne frames
+  where
+    liveTotal :: Word32
+    liveTotal = sum (map (fromIntegral . length . sfLive) frames)
+    checkOne :: StackFrame -> Either String ()
+    checkOne frame = do
+      checkStackFrame frame
+      checkLiveSlots (sfLive frame)
+      mapM_ (checkWeakRef roots) (sfLive frame)
 
 -- | Require every loop backedge to carry a safepoint poll with a
 -- positive counter bound: a polling backedge can always bounce for
