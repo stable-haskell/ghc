@@ -157,6 +157,33 @@ public final class WeakTrace {
       };
 
   /**
+   * Note [Weak null-candidate fail-closed abort]
+   *
+   * <p>The registry snapshot handed to {@link #drive} is built under the
+   * stripe monitors from live intrusive links, so it never contains {@code
+   * null} on production paths. The seam below still defends the commit
+   * phase: a {@code null} candidate currently NPEs mid-selection or
+   * mid-activation, escaping past {@link Weak#notePass} exactly like the
+   * pre-fix invalid-finalizer throw did — skipping pass bookkeeping and
+   * stalling the coordinator idle retry behind an ever-pending pass. The
+   * drive therefore runs this allocation-free, enqueue-free pointer scan
+   * first: a {@code null} element aborts fail-closed with zero deaths
+   * (every weak stays LIVE, hard-cap bookkeeping runs), and a {@code
+   * null} list stays a programming error. Package-visible so the RTS
+   * triad exercises the arm directly as its failing-first seam.
+   */
+  static void checkNoNullCandidates(List<Weak> weaks) {
+    if (weaks == null) {
+      throw new NullPointerException("WeakTrace null candidate list");
+    }
+    for (Weak w : weaks) {
+      if (w == null) {
+        throw new UnsupportedRootException("null weak candidate in registry snapshot");
+      }
+    }
+  }
+
+  /**
    * Per-pass resource budget, frozen before the first transition. Every bound
    * is checked <em>before</em> the transition it guards: the wall deadline
    * before every root, dequeue, edge, round, key-walk hop, selection, scan
@@ -679,7 +706,17 @@ public final class WeakTrace {
     }
     TraceCtx ctx =
         new TraceCtx(snap, fiberLive, fiberRetained, fiberOwnerIndex, allowRuntimeClosures);
+    // Programming-error null (like the entry gate above): thrown before the
+    // pass region, never converted into an abort. A null *element* is a
+    // corrupt candidate list and aborts fail-closed below instead.
+    if (weaks == null) {
+      throw new NullPointerException("WeakTrace null candidate list");
+    }
     try {
+      // See Note [Weak null-candidate fail-closed abort]: refuse a corrupt
+      // candidate list before the fixed point, so the refusal still aborts
+      // with zero deaths and pass bookkeeping instead of escaping past it.
+      checkNoNullCandidates(weaks);
       traceRoots(ctx, marked, ledger);
       // Root-phase retention is visible to the mandatory first round; only
       // retention flipped DURING rounds extends the fixed point (stable

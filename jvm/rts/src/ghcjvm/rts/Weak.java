@@ -93,7 +93,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Lock order: stripe monitors, the pass-bookkeeping monitor, and instance
  * monitors are NEVER nested (always sequential), so the pass and mutators
- * cannot deadlock.
+ * cannot deadlock (See Note [Weak lock order and deadlock diagnosis]).
+ * Live reads additionally refuse the impossible null-value shape instead of
+ * publishing a bare null, and explicit finalization refuses the dead
+ * sentinel as an action before claiming (See Note [Weak live-read and
+ * delivery shape guards]).
  */
 public final class Weak {
   /** Canonical dead-slot filler: never {@code null}, never a guest value. */
@@ -450,6 +454,31 @@ public final class Weak {
   private static int faultMkAction(Fiber f, Object action) {
     return f.fault("REFUSED: mkWeak# finalizer action must be callable"
         + " (Thunk/Pap/ApStack), got " + action.getClass().getName());
+  }
+
+  /**
+   * Note [Weak live-read and delivery shape guards]
+   *
+   * <p>Two impossible-shape fail-closed arms. Construction ({@link #mk},
+   * {@link #mkProven}, {@link #mkNoFinalizer}) requires non-null heap
+   * key/value lanes and callable (never {@link #DUMMY}) actions, and the
+   * single death winner nulls the triple only under the instance monitor at
+   * its safe point while live readers hold that same monitor — so a LIVE
+   * weak always carries a non-null value and a non-sentinel action. Both
+   * arms below therefore never fire on production paths; they exist so a
+   * future holder-lifecycle bug fails closed (a fiber fault, never a bare
+   * {@code null} or a delivered dead sentinel) instead of publishing a
+   * shape the coordinator cannot distinguish from a real miss. The action
+   * arm runs before the winning claim, so a refusal leaves the weak LIVE.
+   * Package-visible (never called on the hot path) so the RTS triad
+   * exercises each arm directly as its failing-first seam.
+   */
+  static int faultLiveNullValue(Fiber f) {
+    return f.fault("REFUSED: deRefWeak# live weak with null value");
+  }
+
+  static int faultDeadAction(Fiber f) {
+    return f.fault("REFUSED: finalizeWeak# action is the dead sentinel");
   }
 
   private static int faultMkNoFinalizerNull(Fiber f) {
@@ -913,6 +942,11 @@ public final class Weak {
         f.r[0] = DUMMY;
         return Abi.RETURN;
       }
+      // See Note [Weak live-read and delivery shape guards]: a LIVE weak
+      // always carries a value; refuse instead of publishing a bare null.
+      if (w.value == null) {
+        return faultLiveNullValue(f);
+      }
       f.w[0] = 1;
       f.r[0] = w.value;
       return Abi.RETURN;
@@ -1016,6 +1050,13 @@ public final class Weak {
     synchronized (w) {
       if (w.stateAcquire() != LIVE) {
         return deadWeakResult(f);
+      }
+      // See Note [Weak live-read and delivery shape guards]: the dead
+      // sentinel is never a callable action, so a sentinel action is a
+      // corrupt holder. Refuse before the winning claim (the weak stays
+      // LIVE) instead of delivering the miss sentinel as a live action.
+      if (w.action == DUMMY) {
+        return faultDeadAction(f);
       }
       // W29AH/W29AN/W29AV: lone/empty known-good shape skips the List copy
       // and the validation scan (a lone scalar finalizer with flag 0 and an
@@ -1198,6 +1239,37 @@ public final class Weak {
 
   // ------------------------------------------------------- pass/test seams
 
+  /**
+   * Note [Weak lock order and deadlock diagnosis]
+   *
+   * <p>Stripe monitors, the pass-bookkeeping monitor ({@link #PASS_LOCK}),
+   * and instance monitors are always taken sequentially, never nested: the
+   * mutators ({@link #insert}, {@link #addC}, {@link #bounceIfTriggered})
+   * release the instance monitor before touching stripe or pass state, the
+   * pass ({@link WeakTrace}) runs with the world stopped, and the sweeps
+   * ({@link #sweepDead}) unlink after every instance monitor is released.
+   * That total order is why concurrent {@code deRefWeak#} / {@code
+   * finalizeWeak#} / {@code addCFinalizerToWeak#} calls cannot deadlock:
+   * every path holds at most one monitor at a time. The two seams below
+   * make the order observable to the RTS triad's bounded deadlock probe
+   * (concurrent hammer with a bounded join plus a same-monitor nesting
+   * assertion): the owning stripe lock of a wrapper, and whether the
+   * calling thread currently holds that wrapper's instance monitor.
+   */
+  static Object stripeLockFor(Weak w) {
+    if (w == null) {
+      throw new NullPointerException("Weak.stripeLockFor");
+    }
+    return STRIPE_LOCKS[w.stripe];
+  }
+
+  static boolean holdsInstanceLock(Weak w) {
+    if (w == null) {
+      throw new NullPointerException("Weak.holdsInstanceLock");
+    }
+    return Thread.holdsLock(w);
+  }
+
   /** Whether a pass is owed (registry trigger). */
   static boolean isPendingPass() {
     return pendingPass;
@@ -1333,10 +1405,18 @@ public final class Weak {
   /**
    * Drop every claimed death from the registry after a completed pass: one
    * $O(1)$ unlink per death under its own stripe monitor, never scanning
-   * the survivors.
+   * the survivors. Fail-closed contracts: a null list is a programming
+   * error (explicit {@link NullPointerException}), and a null element is
+   * refused deterministically instead of faulting deep inside the splice.
    */
   static void sweepDead(List<Weak> dead) {
+    if (dead == null) {
+      throw new NullPointerException("Weak.sweepDead");
+    }
     for (Weak w : dead) {
+      if (w == null) {
+        throw new IllegalArgumentException("Weak.sweepDead null element");
+      }
       unlink(w);
     }
   }

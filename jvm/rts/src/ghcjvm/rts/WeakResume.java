@@ -20,6 +20,11 @@ package ghcjvm.rts;
  * {@link #ATTACH} is 1W/0R (the flag). Pass service is explicitly
  * outstanding: resuming leaves the pending pass set for the coordinator-
  * owned service follow-up; nothing here claims the pass ran.
+ *
+ * <p>Bounded handling: the resume never re-executes, never enters, never
+ * touches the fiber registers, and never bounces — exactly one {@link
+ * Abi#RETURN} per run. A null fiber is a programming error and throws
+ * instead of returning a status the dispatcher would misread as success.
  */
 public final class WeakResume extends Code implements ResumePoint {
   private static final WeakResume CODE = new WeakResume();
@@ -51,6 +56,9 @@ public final class WeakResume extends Code implements ResumePoint {
 
   @Override
   public int run(int label, Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("WeakResume.run fiber");
+    }
     return Abi.RETURN;
   }
 
