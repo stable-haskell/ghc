@@ -54,6 +54,20 @@ non-stock ``(target, way)`` facet (see :func:`compute_facet_delta`) and
 reports exact ``FIXED`` / ``REGRESSED`` / ``UNBLOCKED`` /
 ``TIMEOUT_ELIMINATED`` counts plus the top improved/regressed suites.
 Without ``--delta`` the ``facet_deltas`` report section stays ``[]``.
+
+Cluster-delta mode: ``--cluster-delta`` ranks the same commit-over-commit
+step at cluster granularity (see :func:`compute_cluster_deltas`) --
+``new_passes`` (regression clusters that land exactly ``PASS``),
+``new_regressions`` (fresh stock-``PASS`` -> ``REGRESSED`` clusters), and
+``persistent`` clusters that regress on both runs -- each grouped by
+``(suite, runner, transition)`` like parity clusters and tagged with an
+RTS / codegen / FFI / other family (see :func:`cluster_family`) so the
+persistent RTS/codegen/FFI backlog sorts deterministically by
+``(-count, suite, runner, transition)``.  Without ``--cluster-delta``
+the ``cluster_deltas`` report section stays ``[]``.  JUnit triage input
+is parsed fail-closed (see :func:`parse_junit_tallies`): malformed XML,
+a wrong root, a nameless testcase, or a zero-testcase file raises
+:class:`StoreError` and never yields a partial tally.
 """
 
 from __future__ import annotations
@@ -883,8 +897,307 @@ def compute_facet_deltas(runs):
     return out
 
 
+# Note [Cluster deltas rank families, not just counts]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Fact: :func:`compute_facet_delta` answers "how many tests moved" per
+# facet, but triage needs "which backlog clusters moved": a facet can
+# show net zero while a 70-strong ``rts`` cluster persists and a
+# 70-strong ``rename`` cluster gets fixed.  Cluster deltas diff the
+# same latest-two-runs step at parity-cluster granularity, anchored on
+# stock-``PASS`` membership exactly like :func:`compute_clusters`:
+# ``new_passes`` are tests regressed (stock-``PASS`` -> ``REGRESSED``)
+# on the previous run yet exactly ``PASS`` on the latest run;
+# ``new_regressions`` are stock-``PASS`` tests newly ``REGRESSED`` on
+# the latest run; ``persistent`` are ``REGRESSED`` on both runs.
+# Inference: a fix that merely flips a timeout to ``SKIPPED``/``BLOCKED``
+# (or a gated landing) is no ``new_pass`` -- the same no-fabricated-fix
+# invariant the remediation deltas pin -- and tests absent from either
+# side are ignored, never invented.
+# Fact: the live store's heaviest open regression suites are ``rts``,
+# ``codeGen``/``cmm``, and ``ffi`` (73/78+17/58 stock-``PASS`` failures
+# on ``temurin-jar:normal``), so every cluster row carries a coarse
+# :func:`cluster_family` tag (``rts`` / ``codegen`` / ``ffi`` /
+# ``other``) and each facet ranks its persistent backlog by family.
+# Inference: the mapping below stays deliberately narrow -- an
+# unlisted suite maps to ``other`` -- so no cluster ever vanishes
+# from the ranking because its suite was not enumerated.
+FAMILY_RTS_SUITES = frozenset({"rts", "concurrent", "exceptions"})
+FAMILY_CODEGEN_SUITES = frozenset({"codegen", "cmm", "regalloc", "asm"})
+FAMILY_FFI_SUITES = frozenset({"ffi"})
+
+
+def cluster_family(suite_top):
+    """Map one suite-top directory to its triage family.
+
+    Returns ``"rts"``, ``"codegen"``, or ``"ffi"`` for the suites in
+    ``FAMILY_RTS_SUITES`` / ``FAMILY_CODEGEN_SUITES`` /
+    ``FAMILY_FFI_SUITES`` (matched case-insensitively, so ``codeGen``
+    lands in ``codegen``); every other suite -- including non-string
+    inputs -- maps to ``"other"`` so unlisted suites stay ranked
+    instead of dropped (see Note [Cluster deltas rank families, not
+    just counts]).
+    """
+    try:
+        name = str(suite_top).casefold()
+    except Exception:
+        return "other"
+    if name in FAMILY_RTS_SUITES:
+        return "rts"
+    if name in FAMILY_CODEGEN_SUITES:
+        return "codegen"
+    if name in FAMILY_FFI_SUITES:
+        return "ffi"
+    return "other"
+
+
+def parse_junit_tallies(path):
+    """Parse one upstream ``runtests.py`` JUnit file fail-closed.
+
+    Returns the ``pixel_auto_ingest.summarize_junit`` tally shape
+    (``testcases`` / ``passed`` / ``failed`` / ``unexpected_pass`` /
+    ``skipped`` / ``expected``) with byte-identical classification:
+    ``<skipped/>`` is skipped; a ``<failure>``/``<error>`` whose
+    ``type`` names an unexpected pass is an unexpected pass; an
+    ``unexpected failure`` type matches first (it contains
+    ``expected fail`` as a substring); then ``expected fail`` /
+    ``fragile``; any other failure is a failure; a bare testcase is a
+    pass.  Control bytes illegal in XML 1.0 are stripped before parsing
+    (exactly like the ingestor), tags compare by local name so a
+    namespaced producer validates, and a whitespace-only testcase name
+    counts as nameless.  Unreadable files, malformed XML, a wrong root,
+    a nameless testcase, or a zero-testcase file raises
+    :class:`StoreError` -- never a partial tally -- so triage ranking
+    cannot silently misread a truncated ingest artifact.
+    """
+    import re as _re
+    import xml.etree.ElementTree as _ET
+
+    def _local(tag):
+        text = tag if isinstance(tag, str) else ""
+        return text.rsplit("}", 1)[-1] if "}" in text else text
+
+    try:
+        with open(str(path), "rb") as handle:
+            raw = handle.read()
+    except OSError as exc:
+        raise StoreError("cannot read JUnit XML %s: %s" % (path, exc))
+    raw = _re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", raw)
+    try:
+        root = _ET.fromstring(raw)
+    except _ET.ParseError as exc:
+        raise StoreError("malformed JUnit XML %s: %s" % (path, exc))
+    if _local(root.tag) not in ("testsuite", "testsuites"):
+        raise StoreError("malformed JUnit XML %s: root is <%s>, want "
+                         "<testsuite> or <testsuites>"
+                         % (path, _local(root.tag)))
+    tallies = {"testcases": 0, "passed": 0, "failed": 0,
+               "unexpected_pass": 0, "skipped": 0, "expected": 0}
+    for testcase in root.iter():
+        if _local(testcase.tag) != "testcase":
+            continue
+        name = testcase.get("name")
+        if not name or not name.strip():
+            raise StoreError("malformed JUnit XML %s: testcase without "
+                             "a name" % (path,))
+        tallies["testcases"] += 1
+        outcome = "passed"
+        for child in testcase:
+            if _local(child.tag) == "skipped":
+                outcome = "skipped"
+                break
+            if _local(child.tag) in ("failure", "error"):
+                ftype = (child.get("type") or "").casefold()
+                if "unexpected pass" in ftype:
+                    outcome = "unexpected_pass"
+                    break
+                if "unexpected failure" in ftype:
+                    outcome = "failed"
+                    break
+                if "expected fail" in ftype or "fragile" in ftype:
+                    outcome = "expected"
+                    break
+                outcome = "failed"
+        tallies[outcome] += 1
+    if tallies["testcases"] == 0:
+        raise StoreError("empty JUnit XML %s: zero testcases, refusing "
+                         "triage tally" % (path,))
+    return tallies
+
+
+def _cluster_delta_rows(kind, groups, target, way, run_id, by_id,
+                       closed_globs):
+    """Build ranked cluster rows for one cluster-delta kind."""
+    rows = []
+    closed_res = _compile_closed_globs(closed_globs)
+    for (suite_top, runner, transition), members in groups.items():
+        members = sorted(members)
+        closed, open_members = _split_closed_open(members, closed_res)
+        rows.append({
+            "target": target,
+            "way": way,
+            "run_id": run_id,
+            "kind": kind,
+            "family": cluster_family(suite_top),
+            "suite_top": suite_top,
+            "runner": runner,
+            "transition": transition,
+            "count": len(members),
+            "open_count": len(open_members),
+            "closed_count": len(closed),
+            "status": "closed" if open_members == [] else "open",
+            "members": members,
+            "open_members": open_members,
+        })
+    rows.sort(key=lambda c: (-c["open_count"], -c["count"],
+                            c["suite_top"], c["runner"], c["transition"]))
+    return rows
+
+
+def _top_cluster_families(tids):
+    """Rank persistent-backlog families: ``(-count, family)``."""
+    tallies: dict = {}
+    for tid in tids:
+        family = cluster_family(_suite_top(tid))
+        tallies[family] = tallies.get(family, 0) + 1
+    return [{"family": family, "persistent": count}
+            for family, count in sorted(tallies.items(),
+                                       key=lambda kv: (-kv[1], kv[0]))]
+
+
+def compute_cluster_delta(prev, latest, stock_outcomes, by_id=None,
+                          closed_globs=()):
+    """Diff one facet's previous run against its latest at cluster detail.
+
+    *prev* and *latest* must be run records for the same ``(target,
+    way)`` facet; *stock_outcomes* is the stock-oracle outcome map that
+    anchors regression membership (exactly like
+    :func:`compute_clusters`).  Mismatched facets or malformed runs
+    raise :class:`StoreError` so callers fail closed instead of
+    attributing another facet's backlog movement here.
+
+    Returns the facet's ``new_passes`` (previously regressed, now
+    exactly ``PASS``), ``new_regressions`` (newly ``REGRESSED``), and
+    ``persistent`` (``REGRESSED`` on both runs) test lists (sorted)
+    plus the same three groupings as parity-shaped cluster rows ranked
+    by ``(-open_count, -count, suite, runner, transition)`` (see
+    :func:`_cluster_delta_rows`), each row tagged with its
+    :func:`cluster_family`.  Tests absent from either side are ignored;
+    ``SKIPPED``/``BLOCKED``/gated landings never count as passes (see
+    Note [Cluster deltas rank families, not just counts]).
+    """
+    for label, run in (("prev", prev), ("latest", latest)):
+        if not isinstance(run, dict):
+            raise StoreError("cluster delta %s run must be an object"
+                             % label)
+        for key in ("target", "way", "run_id", "commit", "outcomes"):
+            if key not in run:
+                raise StoreError("cluster delta %s run missing key %r"
+                                 % (label, key))
+        outcomes = run["outcomes"]
+        if not isinstance(outcomes, dict):
+            raise StoreError("cluster delta %s outcomes must be an object"
+                             % label)
+    if (prev.get("target"), prev.get("way")) != (latest.get("target"),
+                                                 latest.get("way")):
+        raise StoreError(
+            "cluster delta mismatch: %s/%s vs %s/%s (refusing cross-facet "
+            "diff)" % (prev.get("target"), prev.get("way"),
+                       latest.get("target"), latest.get("way")))
+    if not isinstance(stock_outcomes, dict):
+        raise StoreError("cluster delta stock outcomes must be an object")
+    by_id = by_id or {}
+    prev_out, latest_out = prev["outcomes"], latest["outcomes"]
+
+    def regressed(outcomes, tid):
+        return (stock_outcomes.get(tid) == "PASS"
+                and outcomes.get(tid) in REGRESSED)
+
+    prev_reg = {tid for tid in prev_out if regressed(prev_out, tid)}
+    new_passes, new_regressions, persistent = [], [], []
+    for tid in sorted(set(prev_out) & set(latest_out)):
+        was_reg = tid in prev_reg
+        is_reg = regressed(latest_out, tid)
+        if was_reg and latest_out[tid] == "PASS":
+            new_passes.append(tid)
+        if is_reg and not was_reg:
+            new_regressions.append(tid)
+        if was_reg and is_reg:
+            persistent.append(tid)
+
+    def groups_for(tids, outcomes):
+        groups: dict = {}
+        for tid in tids:
+            rec = by_id.get(tid, {})
+            runner = rec.get("r", "unknown") or "unknown"
+            key = (_suite_top(tid), str(runner),
+                   "PASS->" + str(outcomes[tid]))
+            groups.setdefault(key, []).append(tid)
+        return groups
+
+    new_pass_clusters = _cluster_delta_rows(
+        "new_pass", groups_for(new_passes, prev_out),
+        latest["target"], latest["way"], latest["run_id"], by_id,
+        closed_globs)
+    new_regression_clusters = _cluster_delta_rows(
+        "new_regression", groups_for(new_regressions, latest_out),
+        latest["target"], latest["way"], latest["run_id"], by_id,
+        closed_globs)
+    persistent_clusters = _cluster_delta_rows(
+        "persistent", groups_for(persistent, latest_out),
+        latest["target"], latest["way"], latest["run_id"], by_id,
+        closed_globs)
+    return {
+        "target": latest["target"],
+        "way": latest["way"],
+        "prev_run_id": prev["run_id"],
+        "prev_commit": prev["commit"],
+        "latest_run_id": latest["run_id"],
+        "latest_commit": latest["commit"],
+        "counts": {
+            "new_passes": len(new_passes),
+            "new_regressions": len(new_regressions),
+            "persistent": len(persistent),
+            "net": len(new_passes) - len(new_regressions),
+        },
+        "new_passes": new_passes,
+        "new_regressions": new_regressions,
+        "persistent": persistent,
+        "new_pass_clusters": new_pass_clusters,
+        "new_regression_clusters": new_regression_clusters,
+        "persistent_clusters": persistent_clusters,
+        "top_new_pass_suites": _top_delta_suites(new_passes, "new_passes"),
+        "top_new_regression_suites": _top_delta_suites(new_regressions,
+                                                     "new_regressions"),
+        "top_persistent_families": _top_cluster_families(persistent),
+        "top_persistent_suites": _top_delta_suites(persistent,
+                                                  "persistent"),
+    }
+
+
+def compute_cluster_deltas(runs, stock_outcomes, by_id=None,
+                           closed_globs=()):
+    """Cluster-delta ranking for every multi-run non-stock facet.
+
+    Facets with fewer than two runs contribute nothing.  Output sorts
+    by ``(target, way)``; every member list and cluster ranking inside
+    is deterministic (see :func:`compute_cluster_delta`).
+    """
+    out = []
+    series = facet_series([r for r in runs
+                           if isinstance(r, dict)
+                           and not is_stock_target(r.get("target"))])
+    for (_target, _way), facet_runs in series.items():
+        if len(facet_runs) < 2:
+            continue
+        out.append(compute_cluster_delta(facet_runs[-2], facet_runs[-1],
+                                         stock_outcomes, by_id,
+                                         closed_globs))
+    return out
+
+
 def analyze(store_path, catalog_path=None, closed_globs=(),
-            compare_facets=(), by_error_sig=False, include_delta=False):
+            compare_facets=(), by_error_sig=False, include_delta=False,
+            include_cluster_delta=False):
     """Full deterministic analysis; returns the JSON-able report dict.
 
     *compare_facets* is an iterable of ``BASE=OTHER`` facet-pair specs
@@ -895,7 +1208,9 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
     output is byte-identical to earlier releases.  *include_delta*
     (``--delta``) enables commit-over-commit remediation deltas (see
     :func:`compute_facet_delta`); without it ``facet_deltas`` stays
-    ``[]``.
+    ``[]``.  *include_cluster_delta* (``--cluster-delta``) enables
+    cluster-delta ranking (see :func:`compute_cluster_deltas`);
+    without it ``cluster_deltas`` stays ``[]``.
     """
     store = load_store(store_path)
     by_id = load_catalog(catalog_path) if catalog_path is not None else {}
@@ -904,12 +1219,14 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
         catalog_path=catalog_path, closed_globs=closed_globs,
         compare_facets=compare_facets, by_error_sig=by_error_sig,
         include_delta=include_delta,
+        include_cluster_delta=include_cluster_delta,
     )
 
 
 def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
                  closed_globs=(), compare_facets=(),
-                 by_error_sig=False, include_delta=False):
+                 by_error_sig=False, include_delta=False,
+                 include_cluster_delta=False):
     """Full analysis over already-loaded runs (no file rescan).
 
     :func:`analyze` loads the store/catalog files once, then delegates
@@ -964,6 +1281,7 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
             "compare_facets": [c["spec"] for c in cross_facets],
             "by_error_sig": bool(by_error_sig),
             "include_delta": bool(include_delta),
+            "include_cluster_delta": bool(include_cluster_delta),
         },
         "parity": parity,
         "clusters": clusters,
@@ -973,6 +1291,9 @@ def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
         # See Note [Facet loop keeps the full run store].
         "facet_deltas": (compute_facet_deltas(runs)
                          if include_delta else []),
+        "cluster_deltas": (compute_cluster_deltas(
+            runs, stock["outcomes"], by_id, closed_globs)
+            if include_cluster_delta else []),
     }
 
 
@@ -1071,6 +1392,19 @@ def summarize(report):
         "top_improved_suites": d["top_improved_suites"],
         "top_regressed_suites": d["top_regressed_suites"],
     } for d in report.get("facet_deltas", [])]
+    cluster_deltas = [{
+        "target": d["target"],
+        "way": d["way"],
+        "prev_run_id": d["prev_run_id"],
+        "latest_run_id": d["latest_run_id"],
+        "new_passes": d["counts"]["new_passes"],
+        "new_regressions": d["counts"]["new_regressions"],
+        "persistent": d["counts"]["persistent"],
+        "net": d["counts"]["net"],
+        "top_persistent_families": d["top_persistent_families"],
+        "top_new_regression_suites": d["top_new_regression_suites"],
+        "top_persistent_suites": d["top_persistent_suites"],
+    } for d in report.get("cluster_deltas", [])]
     return {
         "meta": report.get("meta", {}),
         "facets": facets,
@@ -1083,6 +1417,7 @@ def summarize(report):
         "cross_facets": cross,
         "error_sig_clusters": errsig,
         "facet_deltas": deltas,
+        "cluster_deltas": cluster_deltas,
     }
 
 
@@ -1184,6 +1519,32 @@ def render_markdown(report):
                        % (delta["target"], delta["way"], improved))
             out.append("Top regressed suites %s/%s: %s."
                        % (delta["target"], delta["way"], regressed))
+        out.append("")
+    if report.get("cluster_deltas"):
+        out.append("## Cluster deltas (commit-over-commit, per facet)")
+        out.append("")
+        out.append("| facet | prev -> latest | new passes | new regressions | "
+                   "persistent | net | top persistent families |")
+        out.append("| --- | --- | ---: | ---: | ---: | ---: | --- |")
+        for delta in report["cluster_deltas"]:
+            counts = delta["counts"]
+            families = ", ".join(
+                "%s (%d)" % (row["family"], row["persistent"])
+                for row in delta["top_persistent_families"]) or "(none)"
+            out.append("| %s/%s | %s -> %s | %d | %d | %d | %+d | %s |"
+                       % (delta["target"], delta["way"],
+                          delta["prev_run_id"], delta["latest_run_id"],
+                          counts["new_passes"], counts["new_regressions"],
+                          counts["persistent"], counts["net"], families))
+        out.append("")
+        for delta in report["cluster_deltas"]:
+            for kind in ("new_pass_clusters", "new_regression_clusters",
+                         "persistent_clusters"):
+                for cl in delta[kind]:
+                    out.append("%s %s/%s [%s] %s %s %s: %d/%d %s." % (
+                        kind, cl["target"], cl["way"], cl["family"],
+                        cl["suite_top"], cl["runner"], cl["transition"],
+                        cl["open_count"], cl["count"], cl["status"]))
         out.append("")
     for cross in report.get("cross_facets", []):
         out.append("## Cross-facet: %s" % cross["label"])
@@ -1296,6 +1657,11 @@ def build_parser():
                     "(FIXED / REGRESSED / UNBLOCKED / TIMEOUT_ELIMINATED "
                     "counts plus top improved/regressed suites) for the "
                     "latest two runs of every multi-run facet")
+    ap.add_argument("--cluster-delta", action="store_true",
+                    help="rank commit-over-commit cluster deltas "
+                    "(new passes / new regressions / persistent "
+                    "RTS/codegen/FFI clusters with family tags) for the "
+                    "latest two runs of every multi-run facet")
     ap.add_argument("--json", default=None,
                     help="write full report JSON to <path>")
     ap.add_argument("--markdown", default=None,
@@ -1329,7 +1695,8 @@ def main(argv=None):
             store["runs"], by_id, store_path=args.store,
             catalog_path=catalog_path, closed_globs=closed,
             compare_facets=requested, by_error_sig=args.by_error_sig,
-            include_delta=args.delta)
+            include_delta=args.delta,
+            include_cluster_delta=args.cluster_delta)
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
@@ -1353,7 +1720,8 @@ def main(argv=None):
                     catalog_path=catalog_path, closed_globs=closed,
                     compare_facets=tuple(auto),
                     by_error_sig=args.by_error_sig,
-                    include_delta=args.delta)
+                    include_delta=args.delta,
+                    include_cluster_delta=args.cluster_delta)
             except StoreError as exc:
                 print("pixel-clusters: error: %s" % exc, file=sys.stderr)
                 return 2
