@@ -26,7 +26,9 @@ import java.util.Deque;
  * silently un-publishing a shared value. A checkpointed {@code
  * INDIRECTION} that was re-claimed into a {@code BLACKHOLE} (the {@link
  * ApStack} suspension resume path) reverts the black hole, restoring the
- * intact suspension.
+ * intact suspension. A checkpoint taken while {@code BLACKHOLE} reverts
+ * only under the same owner's witness (W189-05 duplicate-work guard); a
+ * foreign worker's live duplicate claim is preserved fail-closed.
  *
  * <p>Per ADR 0019 the journal is an administrative non-semantic root: {@link
  * #clear()} drops every entry when the debug episode ends.
@@ -161,6 +163,18 @@ public final class ThunkRevertJournal {
       // put a BLACKHOLE over an INDIRECTION).
       e.thunk.revertBlackhole();
       out.reverted++;
+    } else if (e.prevState == Thunk.BLACKHOLE && cur == Thunk.BLACKHOLE) {
+      // W189-05: duplicate-work witness (INV-RTS-002/004). A checkpoint
+      // taken mid-claim reverts only while the same owner's claim still
+      // stands (time travel over a live claim); a different worker's live
+      // duplicate claim is preserved fail-closed instead of yanked. The
+      // owning fiber's update frame is restored by the paired stack
+      // snapshot; a foreign frame keeps running undisturbed.
+      if (e.thunk.revertBlackholeIfOwner(e.prevOwner)) {
+        out.reverted++;
+      } else {
+        out.alreadySettled++;
+      }
     } else if (cur == Thunk.INDIRECTION && e.prevState == Thunk.UNEVALUATED) {
       out.irreversibleFences++;
     } else {

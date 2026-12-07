@@ -86,6 +86,11 @@ public final class ThunkUpdate extends Code {
     if (!(raw instanceof Thunk thunk)) {
       return refuseNoThunk(f);
     }
+    // W189-05: a body result identical to its own updatee must raise
+    // <<loop>>, never self-publish (see refuseSelfUpdate).
+    if (result == thunk) {
+      return refuseSelfUpdate(f, thunk);
+    }
     // S-publish: publish first so waiters wake without waiting on JFR
     // commit, and so no Throwable inside JFR emission can ever leave a
     // popped-but-unpublished blackhole (ADR 0013 L4).
@@ -116,5 +121,22 @@ public final class ThunkUpdate extends Code {
    */
   private static int refuseNoThunk(Fiber f) {
     return f.fault("UPDATE frame without a Thunk");
+  }
+
+  /**
+   * Cold self-update refusal (W189-05; outlined to keep {@link #run} under
+   * the B3 inline budget): the body returned its own updatee (duplicate
+   * self-work: a {@code let x = x}-shaped or hand-built body). Publishing
+   * it would install a self-indirection that {@code enter} hands out as a
+   * value instead of looping. GHC raises {@code <<loop>>} on self-entry
+   * (LOW-1, BH-4): the update frame is already popped, so publish the
+   * permanent re-raise directly (what {@link #unwind} does for a body
+   * raise) and raise it, instead of a corrupt self-publish.
+   * See Note [Thunk Single-Word Claim-Publish-Revert] in Thunk.
+   */
+  private static int refuseSelfUpdate(Fiber f, Thunk thunk) {
+    HsException loop = new HsException(HsException.USER, RtsExceptions.nonTermination());
+    thunk.publishRaise(loop);
+    return f.raise(loop);
   }
 }

@@ -102,7 +102,9 @@ import java.util.List;
  * revert, link, unlink, drain) runs under {@link RtsLock#LOCK}, so a
  * publish can never orphan a concurrently linked waiter: the waiter list
  * survives until the publisher drains it under the same lock the parker
- * holds across link-plus-recheck (INV-RTS-004, no lost wakeup). The
+ * holds across link-plus-recheck (INV-RTS-004, no lost wakeup). Locked
+ * slot reads use {@code getAcquire} so they pair with lock-free release
+ * publishers on the fast path (INV-RTS-004). The
  * lock-free {@link #publish} fast path fires only while the slot holds the
  * bare claiming {@link Fiber}, which structurally means no
  * {@code ContendedBlackhole} was ever installed and zero waiters exist;
@@ -4975,7 +4977,10 @@ public sealed class Thunk implements Blocker
    * drained list, or null when no waiter can exist (uncontended slot).
    */
     List<Waiter> drainWaitersLocked() {
-    Object cur = stateOrPayload;
+    // W189-05: acquire-read under RtsLock so the drain pairs with lock-free
+    // release publishers on the fast path (INV-RTS-004), exactly like the
+    // parkWaiter and revertBlackhole reads under the same lock.
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (cur instanceof ContendedBlackhole cb && cb.waiters != null && !cb.waiters.isEmpty()) {
       List<Waiter> ws = new ArrayList<>(cb.waiters);
       cb.waiters.clear();
@@ -4997,7 +5002,8 @@ public sealed class Thunk implements Blocker
     // only target non-blackhole slots — but tolerate it anyway: the
     // parkWaiter recheck below re-resolves a published or reverted slot and
     // self-resumes, so no wakeup can be lost by dropping the link.
-    Object cur = stateOrPayload;
+    // W189-05: acquire-read under RtsLock (INV-RTS-004; see drainWaitersLocked).
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (!(cur instanceof ContendedBlackhole cb)) {
       return;
     }
@@ -5041,7 +5047,8 @@ public sealed class Thunk implements Blocker
   }
 
   private boolean unlink(Fiber fiber, Object token) {
-    Object cur = stateOrPayload;
+    // W189-05: acquire-read under RtsLock (INV-RTS-004; see drainWaitersLocked).
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (!(cur instanceof ContendedBlackhole cb) || cb.waiters == null) {
       return false;
     }
@@ -6337,12 +6344,42 @@ public sealed class Thunk implements Blocker
    * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
   public void revertBlackhole() {
+    revertBlackholeImpl(false, null);
+  }
+
+  /**
+   * W189-05: witnessed owner-death revert for duplicate-work time travel
+   * (INV-RTS-002/004). Reverts only while the current black hole is still
+   * owned by {@code owner} (reference identity); a different worker's live
+   * duplicate claim is left untouched (fail closed) instead of yanked.
+   * Non-blackhole slots never revert, whatever the witness.
+   *
+   * @return true when the witness held and the revert CAS won.
+   */
+  boolean revertBlackholeIfOwner(Fiber owner) {
+    return revertBlackholeImpl(true, owner);
+  }
+
+  /**
+   * Shared revert core (See Note [Thunk Single-Word Claim-Publish-Revert]):
+   * owner-witness check, displaced-suspension restore, witness CAS, and
+   * exactly-once waiter wake, all under {@link RtsLock#LOCK}. The single
+   * acquire plus the witness CAS keep R3-6 structural: no owner write can
+   * land after the revert CAS and erase a new claimer's owner.
+   */
+  private boolean revertBlackholeImpl(boolean witnessed, Fiber owner) {
     synchronized (RtsLock.LOCK) {
       Object cur = STATE_OR_PAYLOAD.getAcquire(this);
       ContendedBlackhole cb =
           cur instanceof ContendedBlackhole c ? c : null;
       if (cb == null && !(cur instanceof Fiber)) {
-        return;
+        return false;
+      }
+      if (witnessed) {
+        Fiber currentOwner = cb != null ? cb.owner : (Fiber) cur;
+        if (currentOwner != owner) {
+          return false;
+        }
       }
       Object restore = UNEVAL_SENTINEL;
       if (cb != null && cb.displaced instanceof ApStack ap) {
@@ -6359,7 +6396,7 @@ public sealed class Thunk implements Blocker
         restore = ap.isEntered() ? new ApStack(ap.frames()) : ap;
       }
       if (!STATE_OR_PAYLOAD.compareAndSet(this, cur, restore)) {
-        return;
+        return false;
       }
       if (cb != null && cb.waiters != null && !cb.waiters.isEmpty()) {
         List<Waiter> ws = new ArrayList<>(cb.waiters);
@@ -6368,6 +6405,7 @@ public sealed class Thunk implements Blocker
           postWake(w);
         }
       }
+      return true;
     }
   }
 
@@ -6645,7 +6683,19 @@ public sealed class Thunk implements Blocker
       // so the snapshot is stale. Restore the current payload and
       // retry; the spurious claim costs at most a spurious park.
       // R3F-4: the re-read acquires, pairing with that publish.
+      //
+      // W189-05: only a published value is re-shared. A revert (or a
+      // test-seam plant) that won the race leaves UNEVAL or a black
+      // hole: publishing that snapshot would install a corrupt
+      // indirection over a sentinel, so re-resolve instead (never
+      // publish a non-value).
       Object current = STATE_OR_PAYLOAD.getAcquire(this);
+      if (current == UNEVAL_SENTINEL
+          || current instanceof Fiber
+          || current instanceof ContendedBlackhole) {
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
       publish(current);
       f.r[0] = this;
       return Abi.ENTER;
