@@ -31,6 +31,7 @@ Backlog format (one JSON object per line)::
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -49,6 +50,9 @@ DEFAULT_BACKLOG = ".build/fleet/backlog.jsonl"
 DEFAULT_GOLDEN_BUILD = ".build/fleet/golden-build"
 DEFAULT_PROVIDER_STATE = ".build/fleet/provider_state.json"
 DEFAULT_WORKTREE_ROOT = ".build/fleet/worktrees"
+DEFAULT_POOL_ROOT = ".build/fleet/pool"
+DEFAULT_STATUS_JSON = ".build/fleet/status.json"
+DEFAULT_DAEMON_LOG = ".build/fleet/wave_runner.log"
 HARVEST_SCRIPT = "scripts/fleet_harvest.py"
 COORDINATOR_ROLE = "jvm-ghc-hydrogen-coordinator"
 
@@ -368,6 +372,155 @@ def remove_worktree(
         return False
 
 
+# Note [Warm pool slots (Speed S2)]: persistent reusable worktrees under
+# ``.build/fleet/pool/slot-NN`` eliminate the sequential ``git worktree
+# add`` + ``git checkout`` startup cost. A valid slot is recycled in
+# ``< 1s`` via ``checkout -f -B`` + ``clean -fdx -e .build`` +
+# ``sparse-checkout set``; missing slots are initialized in parallel.
+# Pool worktrees are never deleted after a task finishes.
+
+
+def pool_slot_path(pool_root: str | Path, index: int) -> Path:
+    """Return the path for pool slot *index* (0-based -> slot-NN)."""
+    return Path(pool_root) / ("slot-%02d" % (int(index) + 1))
+
+
+def is_pool_slot_valid(
+    slot_path: str | Path,
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+    _run: Callable[..., Any] | None = None,
+) -> bool:
+    """Return True when *slot_path* is a usable git worktree directory."""
+    p = Path(slot_path)
+    # Note [Corrupt slot refusal]: a non-directory at a slot path (file,
+    # symlink-to-file, broken link) is never a worktree -> refuse closed.
+    if not p.exists() or not p.is_dir():
+        return False
+    run = _run or subprocess.run
+    try:
+        proc = run(
+            ["git", "-C", str(p), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True, text=True,
+            timeout=timeout_s, check=False,
+        )
+        return bool(proc is not None and getattr(proc, "returncode", 1) == 0)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+
+def recycle_pool_slot(
+    repo_root: str | Path,
+    slot_path: str | Path,
+    branch: str,
+    sparse_dirs: List[str],
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+    _run: Callable[..., Any] | None = None,
+) -> bool:
+    """Recycle an existing pool slot for *branch*; False on any failure."""
+    if not str(branch or "").strip():
+        return False
+    p = Path(slot_path)
+    if p.exists() and not p.is_dir():
+        return False
+    if not is_pool_slot_valid(p, timeout_s=timeout_s, _run=_run):
+        return False
+    run = _run or subprocess.run
+    # Best-effort refresh from the local master ref; failure is non-fatal
+    # because the forced checkout below still pins the slot to HEAD.
+    try:
+        run(
+            ["git", "-C", str(p), "fetch", "--quiet", "origin"],
+            capture_output=True, text=True,
+            timeout=timeout_s, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    cmds: List[List[str]] = [
+        ["git", "-C", str(p), "checkout", "-f", "-B", branch.strip(), "HEAD"],
+        ["git", "-C", str(p), "clean", "-fdx", "-e", ".build"],
+    ]
+    if [d for d in sparse_dirs if str(d or "").strip()]:
+        cmds.append(
+            ["git", "-C", str(p), "sparse-checkout", "set", "--cone"]
+            + [str(d) for d in sparse_dirs if str(d or "").strip()]
+        )
+    try:
+        for cmd in cmds:
+            proc = run(
+                cmd, capture_output=True, text=True,
+                timeout=timeout_s, check=False, cwd=str(repo_root),
+            )
+            if proc is None or getattr(proc, "returncode", 1) != 0:
+                return False
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    return True
+
+
+def init_pool_slot(
+    repo_root: str | Path,
+    slot_path: str | Path,
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+    _run: Callable[..., Any] | None = None,
+) -> bool:
+    """Initialize one missing pool slot; False on any failure."""
+    run = _run or subprocess.run
+    cmds = [
+        ["git", "worktree", "add", "--no-checkout", str(slot_path), "HEAD"],
+        ["git", "-C", str(slot_path), "sparse-checkout", "init", "--cone"],
+    ]
+    try:
+        for cmd in cmds:
+            proc = run(
+                cmd, capture_output=True, text=True,
+                timeout=timeout_s, check=False, cwd=str(repo_root),
+            )
+            if proc is None or getattr(proc, "returncode", 1) != 0:
+                return False
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    return True
+
+
+def ensure_pool_slots(
+    repo_root: str | Path,
+    pool_root: str | Path,
+    slots: int,
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+    _run: Callable[..., Any] | None = None,
+    _init: Callable[..., bool] | None = None,
+) -> bool:
+    """Initialize every missing pool slot in parallel; True when all ready."""
+    total = int(slots)
+    if total < 1:
+        return False
+    init = _init or (lambda rr, wt: init_pool_slot(rr, wt, timeout_s, _run))
+    missing = [
+        i for i in range(total)
+        if not Path(pool_slot_path(pool_root, i)).is_dir()
+    ]
+    if not missing:
+        return True
+    try:
+        Path(pool_root).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    ok = True
+    workers = max(1, min(4, total))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {
+            ex.submit(init, repo_root, pool_slot_path(pool_root, i)): i
+            for i in missing
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                if not fut.result():
+                    ok = False
+            except (OSError, ValueError, RuntimeError):
+                ok = False
+    return ok
+
+
 def warm_clone_build(
     golden_dir: str | Path,
     worktree_path: str | Path,
@@ -528,6 +681,9 @@ class FleetWaveRunner:
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         dry_run: bool = False,
         repo_root: str | Path = REPO_ROOT,
+        pool_mode: bool = True,
+        pool_root: str | Path | None = None,
+        status_path: str | Path | None = None,
     ) -> None:
         if not 1 <= int(max_slots) <= 16:
             raise ValueError("--max-slots must be in 1..16")
@@ -543,13 +699,26 @@ class FleetWaveRunner:
         self.poll_interval_s = float(poll_interval_s)
         self.dry_run = bool(dry_run)
         self.repo_root = Path(repo_root)
+        self.pool_mode = bool(pool_mode)
+        if pool_root is None:
+            pool_root = self.worktree_root.parent / "pool"
+        self.pool_root = Path(pool_root)
+        if status_path is None:
+            status_path = self.worktree_root.parent / "status.json"
+        self.status_path = Path(status_path)
         self.pending: List[Dict[str, Any]] = []
         self.active: Dict[str, ActiveSlot] = {}
         self.finished_total = 0
+        self.completed_total = 0
+        self.failed_total = 0
         self.finished_since_harvest = 0
         self.finished_branches: List[str] = []
         self.low_notified = False
         self._stop = False
+        # Note [Warm pool free-list]: indices into pool/slot-NN. A slot is
+        # popped on launch and pushed back on reap; pool worktrees persist.
+        self._free_slots: List[int] = list(range(self.max_slots))
+        self._slot_by_task: Dict[str, int] = {}
         # Note [Injectable spawn]: tests pass a fake ``_spawn`` to
         # ``launch_task``; it is remembered so quota-cascade relaunches
         # inside ``reap_finished`` reuse it instead of forking a real
@@ -569,10 +738,120 @@ class FleetWaveRunner:
         """Return the task dicts of currently busy slots."""
         return [slot.task for slot in self.active.values()]
 
+    def pool_slot(self, index: int) -> Path:
+        """Return the persistent worktree path for pool slot *index*."""
+        return pool_slot_path(self.pool_root, index)
+
+    def ensure_pool(self) -> bool:
+        """Initialize missing pool slots in parallel (pool-mode only)."""
+        if not self.pool_mode:
+            return True
+        return ensure_pool_slots(
+            self.repo_root, self.pool_root, self.max_slots,
+            timeout_s=SUBPROCESS_TIMEOUT_S,
+        )
+
+    def _alloc_slot(self) -> Optional[int]:
+        """Pop a free pool slot index, or None when all busy."""
+        if not self._free_slots:
+            return None
+        return self._free_slots.pop(0)
+
+    def _release_slot(self, task_id: str) -> None:
+        """Return a task's pool slot to the free list (pool persists)."""
+        idx = self._slot_by_task.pop(task_id, None)
+        if idx is not None and idx not in self._free_slots:
+            self._free_slots.append(idx)
+            self._free_slots.sort()
+
     def worktree_for(self, task: Dict[str, Any]) -> Path:
-        """Compute the isolated worktree path for *task*."""
+        """Compute the worktree path for *task* (pool slot when assigned)."""
+        if self.pool_mode:
+            idx = self._slot_by_task.get(task.get("id", ""))
+            if idx is not None:
+                return self.pool_slot(idx)
         base = sanitize_name(task["id"]) + "--" + sanitize_name(task["branch"])
         return self.worktree_root / base
+
+    def write_status(self) -> bool:
+        """Atomically write live fleet status JSON (best effort)."""
+        try:
+            state = load_provider_state(self.provider_state)
+            provider = str(state.get("active_provider", "muse"))
+        except (OSError, ValueError, AttributeError):
+            provider = "muse"
+        pids: Dict[str, int] = {}
+        for tid, slot in self.active.items():
+            proc = slot.process
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid > 0:
+                pids[tid] = pid
+        payload = {
+            "active_slots": sorted(self.active.keys()),
+            "pids": pids,
+            "completed": int(self.completed_total),
+            "failed": int(self.failed_total),
+            "finished_total": int(self.finished_total),
+            "provider": provider,
+            "updated_at": time.time(),
+        }
+        try:
+            self.status_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = Path(str(self.status_path) + ".tmp")
+            tmp.write_text(json.dumps(payload, indent=2, sort_keys=True),
+                           encoding="utf-8")
+            os.replace(str(tmp), str(self.status_path))
+            return True
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def _prepare_worktree(self, task: Dict[str, Any]) -> Tuple[bool, Path, Optional[int]]:
+        """Prepare the worktree for *task*; (ok, path, pool_idx or None)."""
+        if not self.pool_mode:
+            try:
+                self.worktree_root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return (False, Path(""), None)
+            worktree = self.worktree_root / (
+                sanitize_name(task["id"]) + "--" + sanitize_name(task["branch"]))
+            if not create_worktree(
+                self.repo_root, task["branch"], worktree, task["sparse_dirs"]
+            ):
+                return (False, worktree, None)
+            return (True, worktree, None)
+        try:
+            self.pool_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return (False, Path(""), None)
+        idx = self._alloc_slot()
+        if idx is None:
+            return (False, Path(""), None)
+        worktree = self.pool_slot(idx)
+        if worktree.is_dir():
+            ok = recycle_pool_slot(
+                self.repo_root, worktree, task["branch"],
+                list(task.get("sparse_dirs", [])),
+            )
+        elif worktree.exists():
+            # Note [Corrupt slot refusal]: a file at the slot path is
+            # never recycled; free the index and fail closed.
+            self._free_slots.append(idx)
+            self._free_slots.sort()
+            return (False, worktree, None)
+        else:
+            ok = init_pool_slot(self.repo_root, worktree)
+            if ok and [d for d in task.get("sparse_dirs", []) if str(d or "").strip()]:
+                ok = recycle_pool_slot(
+                    self.repo_root, worktree, task["branch"],
+                    list(task.get("sparse_dirs", [])),
+                ) if is_pool_slot_valid(worktree) else ok
+        if not ok:
+            if idx not in self._free_slots:
+                self._free_slots.append(idx)
+                self._free_slots.sort()
+            return (False, worktree, None)
+        self._slot_by_task[task["id"]] = idx
+        return (True, worktree, idx)
 
     def launch_task(
         self,
@@ -581,24 +860,27 @@ class FleetWaveRunner:
         _spawn: Callable[..., Any] | None = None,
     ) -> bool:
         """Launch one worker; on dry-run record a placeholder slot."""
-        worktree = self.worktree_for(task)
-        if self.dry_run:
-            self.active[task["id"]] = ActiveSlot(task, provider, worktree, None)
-            return True
-        try:
-            self.worktree_root.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return False
         if task["id"] in self.active:
             return False
-        if not create_worktree(
-            self.repo_root, task["branch"], worktree, task["sparse_dirs"]
-        ):
+        if self.dry_run:
+            worktree = self.worktree_for(task)
+            self.active[task["id"]] = ActiveSlot(task, provider, worktree, None)
+            self.write_status()
+            return True
+        if not self.pool_mode:
+            try:
+                self.worktree_root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return False
+        ok, worktree, pool_idx = self._prepare_worktree(task)
+        if not ok:
             return False
         warm_clone_build(self.golden_build, worktree)
         try:
             cmd = build_provider_command(provider, task, self.slot_timeout_s)
         except ValueError:
+            if pool_idx is not None:
+                self._release_slot(task["id"])
             return False
         if _spawn is not None:
             self._default_spawn = _spawn
@@ -611,25 +893,49 @@ class FleetWaveRunner:
                 logs_dir.mkdir(parents=True, exist_ok=True)
                 log_path = logs_dir / f"{sanitize_name(task['id'])}.log"
                 log_fh = open(log_path, "w", encoding="utf-8")
+                # Note [SIGTERM isolation]: start_new_session detaches the
+                # worker so a parent-shell SIGTERM never kills live workers.
                 proc = spawn(
                     cmd, cwd=str(worktree),
                     stdout=log_fh, stderr=subprocess.STDOUT, text=True,
+                    start_new_session=True,
                 )
             else:
                 proc = spawn(
                     cmd, cwd=str(worktree),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    start_new_session=True,
                 )
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
+            # A fake _spawn in tests may not accept start_new_session;
+            # retry once without it so injected doubles keep working.
+            try:
+                if spawn is subprocess.Popen or _spawn is None:
+                    raise
+                proc = _spawn(
+                    cmd, cwd=str(worktree),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                )
+            except (OSError, ValueError, TypeError):
+                if log_fh is not None:
+                    try:
+                        log_fh.close()
+                    except OSError:
+                        pass
+                if pool_idx is not None:
+                    self._release_slot(task["id"])
+                return False
             if log_fh is not None:
                 try:
                     log_fh.close()
                 except OSError:
                     pass
-            return False
+                log_path = None
+                log_fh = None
         self.active[task["id"]] = ActiveSlot(
             task, provider, worktree, proc, log_path=log_path, log_fh=log_fh,
         )
+        self.write_status()
         return True
 
     def try_refill(
@@ -705,17 +1011,34 @@ class FleetWaveRunner:
             action = self.handle_finished_slot(task_id, output, int(rc))
             if action.startswith("cascade:"):
                 nxt = action.split(":", 1)[1]
+                # Free the pool slot before the immediate fallback retry
+                # so the relaunched worker can reuse it instantly.
+                worktree = slot.worktree
                 del self.active[task_id]
+                if self.pool_mode:
+                    self._release_slot(task_id)
                 # Immediate retry of the interrupted task on fallback.
                 relaunched = self.launch_task(slot.task, nxt)
                 done.append((task_id, "cascade:%s relaunched=%s" % (nxt, relaunched)))
             else:
+                worktree = slot.worktree
                 del self.active[task_id]
                 self.finished_total += 1
                 self.finished_since_harvest += 1
                 if action == "done":
+                    self.completed_total += 1
                     self.finished_branches.append(slot.task["branch"])
+                else:
+                    self.failed_total += 1
+                if self.pool_mode:
+                    # Persistent pool worktrees are never deleted; the
+                    # slot is simply marked free for instant reuse.
+                    self._release_slot(task_id)
+                else:
+                    remove_worktree(self.repo_root, worktree)
                 done.append((task_id, action))
+        if done:
+            self.write_status()
         return done
 
     def maybe_notify_or_harvest(self) -> str:
@@ -754,6 +1077,9 @@ class FleetWaveRunner:
     def run(self, max_cycles: int | None = None) -> int:
         """Run until backlog and slots drain (or stop requested)."""
         self.load()
+        if self.pool_mode:
+            self.ensure_pool()
+        self.write_status()
         provider = resolve_active_provider(self.provider_state)
         cycles = 0
         while not self._stop:
@@ -763,6 +1089,7 @@ class FleetWaveRunner:
             # Instant refill: a slot freed above is reused immediately.
             self.try_refill(provider)
             self.maybe_notify_or_harvest()
+            self.write_status()
             if not self.pending and not self.active:
                 return 0
             cycles += 1
@@ -796,6 +1123,54 @@ class FleetWaveRunner:
                     pass
 
 
+def daemonize_runner(
+    argv: List[str],
+    log_path: str | Path,
+    _popen: Callable[..., Any] | None = None,
+) -> int:
+    """Detach the runner into its own session; print daemon PID, return 0.
+
+    The child re-executes this script without ``--daemon`` in a new
+    session (``start_new_session=True``) with stdio redirected to
+    *log_path*, so a parent-shell ``SIGTERM`` or timeout never reaches
+    it or its workers. Returns the child PID via stdout.
+    """
+    popen = _popen or subprocess.Popen
+    log = Path(log_path)
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    child_argv = [a for a in argv if a != "--daemon"]
+    cmd = [sys.executable, str(Path(__file__).resolve())] + child_argv
+    try:
+        log_fh = open(str(log), "a", encoding="utf-8")
+    except OSError:
+        return 2
+    try:
+        proc = popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            start_new_session=True,
+        )
+        pid = getattr(proc, "pid", 0)
+    except (OSError, ValueError):
+        try:
+            log_fh.close()
+        except OSError:
+            pass
+        return 2
+    try:
+        log_fh.close()
+    except OSError:
+        pass
+    print("fleet-wave-runner daemon pid=%s log=%s" % (pid, log))
+    return 0
+
+
 def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     """Parse CLI flags (fail-closed on invalid values)."""
     ap = argparse.ArgumentParser(description="Sliding-window fleet wave runner.")
@@ -804,6 +1179,16 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--golden-build", default=DEFAULT_GOLDEN_BUILD)
     ap.add_argument("--provider-state", default=DEFAULT_PROVIDER_STATE)
     ap.add_argument("--worktree-root", default=DEFAULT_WORKTREE_ROOT)
+    ap.add_argument("--pool-root", default=DEFAULT_POOL_ROOT)
+    ap.add_argument("--status-file", default=DEFAULT_STATUS_JSON)
+    ap.add_argument("--daemon-log", default=DEFAULT_DAEMON_LOG)
+    ap.add_argument("--pool-mode", dest="pool_mode", action="store_true",
+                    default=True,
+                    help="Reuse persistent pool/slot-NN worktrees (default ON).")
+    ap.add_argument("--no-pool-mode", dest="pool_mode", action="store_false",
+                    help="Create one fresh worktree per task (legacy).")
+    ap.add_argument("--daemon", action="store_true",
+                    help="Detach into a new session and return immediately.")
     ap.add_argument("--low-watermark", type=int, default=6)
     ap.add_argument("--harvest-batch", type=int, default=4)
     ap.add_argument("--auto-harvest", action="store_true")
@@ -825,6 +1210,9 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
 def main(argv: List[str] | None = None) -> int:
     """CLI entry point."""
     args = parse_args(argv)
+    if args.daemon and not args.dry_run:
+        return daemonize_runner(list(argv) if argv is not None else sys.argv[1:],
+                                args.daemon_log)
     runner = FleetWaveRunner(
         backlog_path=args.backlog,
         worktree_root=args.worktree_root,
@@ -837,6 +1225,9 @@ def main(argv: List[str] | None = None) -> int:
         slot_timeout_s=args.slot_timeout,
         poll_interval_s=args.poll_interval,
         dry_run=args.dry_run,
+        pool_mode=args.pool_mode,
+        pool_root=args.pool_root,
+        status_path=args.status_file,
     )
 
     def on_signal(signum: int, frame: Any) -> None:

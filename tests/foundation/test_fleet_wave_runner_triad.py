@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -84,6 +86,17 @@ def make_runner(tmpdir, **over):
     return fwr.FleetWaveRunner(**kw)
 
 
+@contextlib.contextmanager
+def fast_launch():
+    """Patch all worktree prep + warm-clone so launches never touch git."""
+    with mock.patch.object(fwr, "create_worktree", return_value=True), \
+            mock.patch.object(fwr, "warm_clone_build", return_value=True), \
+            mock.patch.object(fwr, "recycle_pool_slot", return_value=True), \
+            mock.patch.object(fwr, "init_pool_slot", return_value=True), \
+            mock.patch.object(fwr, "is_pool_slot_valid", return_value=True):
+        yield
+
+
 class PositiveTests(unittest.TestCase):
     """+ valid inputs exercise the repaired/new behavior end to end."""
 
@@ -106,8 +119,7 @@ class PositiveTests(unittest.TestCase):
                 make_task("t2", ["src/b"]),
                 make_task("t3", ["src/c"]),
             ]
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 launched = r.try_refill("muse", _spawn=lambda *a, **k: FakeProc(0, "ok"))
             self.assertEqual(launched, 2)
             self.assertEqual(len(r.active), 2)
@@ -117,8 +129,7 @@ class PositiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             r = make_runner(tmp, max_slots=2)
             r.pending = [make_task("t3", ["src/c"])]
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 r.launch_task(make_task("t1", ["src/a"]), "muse",
                               _spawn=lambda *a, **k: FakeProc(0, "ok"))
                 r.launch_task(make_task("t2", ["src/b"]), "muse",
@@ -138,8 +149,7 @@ class PositiveTests(unittest.TestCase):
                 make_task("t2", ["src/a/sub"]),
                 make_task("t3", ["src/other"]),
             ]
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 r.launch_task(make_task("t1", ["src/a"]), "muse",
                               _spawn=lambda *a, **k: FakeProc(0, "ok"))
                 launched = r.try_refill("muse", _spawn=lambda *a, **k: FakeProc(0, "ok"))
@@ -395,8 +405,7 @@ class RegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             r = make_runner(tmp, max_slots=2)
             task = make_task("t1", ["src/a"])
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 r.launch_task(task, "muse",
                               _spawn=lambda *a, **k: FakeProc(1, "HTTP 429 quota exceeded"))
                 self.assertIn("t1", r.active)
@@ -415,8 +424,7 @@ class RegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             r = make_runner(tmp, max_slots=1)
             task = make_task("t1", ["src/a"])
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 r.launch_task(task, "muse",
                               _spawn=lambda *a, **k: FakeProc(1, "rate limit hit"))
                 r.reap_finished()
@@ -451,8 +459,7 @@ class RegressionTests(unittest.TestCase):
         # advances, harvest batch accounting sees it.
         with tempfile.TemporaryDirectory() as tmp:
             r = make_runner(tmp, max_slots=1)
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True):
+            with fast_launch():
                 r.launch_task(make_task("t1", ["src/a"]), "grok",
                               _spawn=lambda *a, **k: FakeProc(3, "compile error"))
                 done = r.reap_finished()
@@ -473,8 +480,7 @@ class RegressionTests(unittest.TestCase):
                 seen_kw.update(k)
                 return FakeProc(0, "ok")
 
-            with mock.patch.object(fwr, "create_worktree", return_value=True), \
-                    mock.patch.object(fwr, "warm_clone_build", return_value=True), \
+            with fast_launch(), \
                     mock.patch.object(fwr, "run_harvest", return_value=(True, "ok")) as rh, \
                     mock.patch.object(fwr, "REPO_ROOT", ROOT):
                 self.assertTrue(r.launch_task(make_task("t1", ["src/a"], branch="feat/w180-x"), "muse", _spawn=cap_spawn))
@@ -483,6 +489,256 @@ class RegressionTests(unittest.TestCase):
                 r.maybe_notify_or_harvest()
                 if (ROOT / "scripts" / "fleet_harvest.py").is_file():
                     self.assertIn("feat/w180-x", rh.call_args.kwargs.get("branches", []))
+
+
+class S2PositiveTests(unittest.TestCase):
+    """+ Speed S2: warm pool reuse, SIGTERM isolation, daemon, status."""
+
+    def test_pool_mode_defaults_on(self):
+        ns = fwr.parse_args([])
+        self.assertTrue(ns.pool_mode)
+        self.assertEqual(ns.pool_root, fwr.DEFAULT_POOL_ROOT)
+        self.assertEqual(ns.status_file, fwr.DEFAULT_STATUS_JSON)
+        self.assertTrue(fwr.parse_args(["--pool-mode"]).pool_mode)
+        self.assertFalse(fwr.parse_args(["--no-pool-mode"]).pool_mode)
+
+    def test_pool_slot_naming(self):
+        self.assertEqual(str(fwr.pool_slot_path("/p", 0)), "/p/slot-01")
+        self.assertEqual(str(fwr.pool_slot_path("/p", 9)), "/p/slot-10")
+
+    def test_warm_pool_reuse_without_second_worktree_add(self):
+        # A valid slot recycles via checkout -f -B + clean + sparse-set;
+        # `git worktree add` must never run for an existing slot.
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp) / "slot-01"
+            slot.mkdir()
+            seen = []
+
+            def fake_run(cmd, **kw):
+                seen.append(list(cmd))
+                proc = mock.Mock()
+                proc.returncode = 0
+                return proc
+
+            ok = fwr.recycle_pool_slot("/repo", slot, "feat/s2",
+                                       ["src", "lib"], _run=fake_run)
+            self.assertTrue(ok)
+            flat = [" ".join(c) for c in seen]
+            self.assertTrue(any("checkout" in c and "-f" in c and "-B" in c
+                                and "feat/s2" in c and "HEAD" in c for c in flat),
+                            msg=str(flat))
+            self.assertTrue(any("clean" in c and "-fdx" in c and "-e" in c
+                                and ".build" in c for c in flat), msg=str(flat))
+            self.assertTrue(any("sparse-checkout" in c and "set" in c
+                                and "--cone" in c for c in flat), msg=str(flat))
+            self.assertFalse(any("worktree" in c and "add" in c for c in flat),
+                             msg=str(flat))
+
+    def test_ensure_pool_parallel_init(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = str(Path(tmp) / "pool")
+            calls = []
+
+            def fake_init(rr, wt):
+                calls.append(str(wt))
+                Path(wt).mkdir(parents=True, exist_ok=True)
+                return True
+
+            ok = fwr.ensure_pool_slots("/repo", pool, 4, _init=fake_init)
+            self.assertTrue(ok)
+            self.assertEqual(len(calls), 4)
+            for i in range(4):
+                self.assertTrue(Path(fwr.pool_slot_path(pool, i)).is_dir())
+
+    def test_worker_popen_uses_start_new_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            seen = {}
+
+            def fake_popen(*a, **k):
+                seen.update(k)
+                proc = FakeProc(0, "ok")
+                proc.pid = 4242
+                return proc
+
+            with fast_launch(), \
+                    mock.patch.object(fwr.subprocess, "Popen",
+                                      side_effect=fake_popen) as popen:
+                # Force the production Popen branch (no injected _spawn).
+                r._default_spawn = None
+                self.assertTrue(r.launch_task(make_task("t1", ["src/a"]), "muse"))
+                popen.assert_called_once()
+            self.assertTrue(seen.get("start_new_session") is True)
+
+    def test_daemonize_detaches_with_start_new_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = str(Path(tmp) / "wave_runner.log")
+            seen = {}
+
+            def fake_popen(cmd, **kw):
+                seen["cmd"] = list(cmd)
+                seen.update(kw)
+                proc = mock.Mock()
+                proc.pid = 7777
+                return proc
+
+            rc = fwr.daemonize_runner(
+                ["--daemon", "--backlog", "b.jsonl"], log, _popen=fake_popen)
+            self.assertEqual(rc, 0)
+            self.assertTrue(seen.get("start_new_session") is True)
+            self.assertEqual(seen.get("stdin"), subprocess.DEVNULL)
+            self.assertNotIn("--daemon", seen["cmd"])
+            self.assertTrue(Path(log).exists())
+
+    def test_status_json_written_on_launch_and_reap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            with fast_launch():
+                self.assertTrue(r.launch_task(make_task("t1", ["src/a"]), "muse",
+                                              _spawn=lambda *a, **k: FakeProc(0, "ok")))
+            payload = json.loads(Path(r.status_path).read_text(encoding="utf-8"))
+            self.assertEqual(payload["active_slots"], ["t1"])
+            self.assertEqual(payload["provider"], "muse")
+            self.assertIn("updated_at", payload)
+            self.assertFalse(Path(str(r.status_path) + ".tmp").exists())
+            # Reap to completion; counters and slots update atomically.
+            done = r.reap_finished()
+            self.assertEqual(done[0][1], "done")
+            payload2 = json.loads(Path(r.status_path).read_text(encoding="utf-8"))
+            self.assertEqual(payload2["active_slots"], [])
+            self.assertEqual(payload2["completed"], 1)
+            self.assertEqual(payload2["finished_total"], 1)
+
+
+class S2NegativeTests(unittest.TestCase):
+    """- Speed S2: corrupt slots and git failures fail closed."""
+
+    def test_corrupt_slot_file_refused(self):
+        # A regular file at the slot path is never a worktree.
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp) / "slot-01"
+            slot.write_text("corrupt", encoding="utf-8")
+            self.assertFalse(fwr.is_pool_slot_valid(slot))
+            self.assertFalse(fwr.recycle_pool_slot("/repo", slot, "feat/x", ["src"]))
+
+    def test_missing_slot_dir_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp) / "slot-99"
+            self.assertFalse(fwr.is_pool_slot_valid(slot))
+
+    def test_pool_recycle_git_failure_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp) / "slot-01"
+            slot.mkdir()
+
+            def fake_run(cmd, **kw):
+                proc = mock.Mock()
+                # rev-parse passes, checkout fails.
+                if "rev-parse" in list(cmd):
+                    proc.returncode = 0
+                else:
+                    proc.returncode = 1
+                return proc
+
+            self.assertFalse(fwr.recycle_pool_slot("/repo", slot, "feat/x",
+                                                   ["src"], _run=fake_run))
+            self.assertFalse(fwr.init_pool_slot("/repo", Path(tmp) / "fresh",
+                                                _run=fake_run))
+
+    def test_launch_refuses_corrupt_pool_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            # Occupy slot-01 with a corrupt file before launch.
+            r.pool_root.mkdir(parents=True, exist_ok=True)
+            (r.pool_slot(0)).write_text("corrupt", encoding="utf-8")
+            launched_calls = []
+            with mock.patch.object(fwr, "warm_clone_build", return_value=True):
+                ok = r.launch_task(make_task("t1", ["src/a"]), "muse",
+                                   _spawn=lambda *a, **k: launched_calls.append(1)
+                                   or FakeProc(0, "ok"))
+            self.assertFalse(ok)
+            self.assertEqual(launched_calls, [])
+            self.assertNotIn("t1", r.active)
+
+    def test_status_write_never_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            # Point the status path at a directory: write must fail closed.
+            r.status_path = Path(tmp)
+            self.assertFalse(r.write_status())
+
+
+class S2RegressionTests(unittest.TestCase):
+    """Regression pins for the 43-minute startup + SIGTERM kill defects."""
+
+    def test_second_task_reuses_pool_without_worktree_add(self):
+        # The exact S2 defect: 15 sequential `worktree add` + `checkout`
+        # calls cost 43 minutes. Two back-to-back pool launches must not
+        # call `worktree add` for the already-valid slot.
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            slot = r.pool_slot(0)
+            slot.mkdir(parents=True)
+            with mock.patch.object(fwr, "warm_clone_build", return_value=True), \
+                    mock.patch.object(fwr.subprocess, "run") as run:
+                proc = mock.Mock()
+                proc.returncode = 0
+                run.return_value = proc
+                self.assertTrue(r.launch_task(make_task("t1", ["src/a"]), "muse",
+                                              _spawn=lambda *a, **k: FakeProc(0, "ok")))
+                first_cmds = [" ".join(map(str, c.args[0])) for c in run.call_args_list]
+                self.assertFalse(any("worktree" in c and "add" in c for c in first_cmds),
+                                 msg=str(first_cmds))
+                r.reap_finished()
+                # Slot directory persists after finish (never deleted).
+                self.assertTrue(slot.is_dir())
+                self.assertTrue(r.launch_task(make_task("t2", ["src/b"]), "muse",
+                                              _spawn=lambda *a, **k: FakeProc(0, "ok")))
+                all_cmds = [" ".join(map(str, c.args[0])) for c in run.call_args_list]
+                self.assertFalse(any("worktree" in c and "add" in c for c in all_cmds),
+                                 msg=str(all_cmds))
+                self.assertTrue(any("checkout" in c and "-B" in c for c in all_cmds),
+                                msg=str(all_cmds))
+
+    def test_cascade_keeps_pool_slot_and_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1)
+            with fast_launch():
+                r.launch_task(make_task("t1", ["src/a"]), "muse",
+                              _spawn=lambda *a, **k: FakeProc(1, "429 quota hit"))
+                slot_path = r.active["t1"].worktree
+                reaped = r.reap_finished()
+            self.assertIn("cascade:claude", reaped[0][1])
+            self.assertIn("t1", r.active)
+            self.assertEqual(r.active["t1"].provider, "claude")
+            self.assertEqual(Path(slot_path).name, Path(r.active["t1"].worktree).name)
+            payload = json.loads(Path(r.status_path).read_text(encoding="utf-8"))
+            self.assertEqual(payload["active_slots"], ["t1"])
+            self.assertEqual(payload["provider"], "claude")
+
+    def test_no_pool_mode_still_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, max_slots=1, pool_mode=False)
+            with mock.patch.object(fwr, "create_worktree", return_value=True), \
+                    mock.patch.object(fwr, "warm_clone_build", return_value=True), \
+                    mock.patch.object(fwr, "remove_worktree",
+                                      return_value=True) as rm:
+                r.launch_task(make_task("t1", ["src/a"]), "muse",
+                              _spawn=lambda *a, **k: FakeProc(0, "ok"))
+                wt = str(r.active["t1"].worktree)
+                r.reap_finished()
+                rm.assert_called_once()
+                self.assertIn(wt, str(rm.call_args))
+            # Pool mode never calls remove_worktree.
+            with tempfile.TemporaryDirectory() as tmp2:
+                r2 = make_runner(tmp2, max_slots=1, pool_mode=True)
+                with fast_launch(), \
+                        mock.patch.object(fwr, "remove_worktree",
+                                          return_value=True) as rm2:
+                    r2.launch_task(make_task("t1", ["src/a"]), "muse",
+                                   _spawn=lambda *a, **k: FakeProc(0, "ok"))
+                    r2.reap_finished()
+                    rm2.assert_not_called()
 
 
 if __name__ == "__main__":
