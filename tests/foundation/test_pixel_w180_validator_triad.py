@@ -30,8 +30,26 @@ are refused: the spec fixes arrays of booleans / ``S``-``L``-``A`` tokens.
 Stripping is value-only: an unknown key on a binds[] entry is still
 refused structurally as ``V5.1``.
 
+Fail-closed inputs (w194-06 hardening, Note [Fail-closed inputs] in
+``jvm/validator/src/ghcjvm/validator/Validator.java``): the validator is
+the gate every untrusted input crosses, so malformed or oversized inputs
+are refused with attributed findings and never escape as exceptions. The
+JSTG contract is a tree of JSON values, so validator-domain analogues of
+classfile hazards apply: null bytes are not a JSON object (``V1.3``),
+corrupt/truncated/non-canonical bytes refuse as ``V1.1``/``V1.3``,
+over-deep nesting exhausts the heap and refuses under the ``V1.1``
+resource gate instead of leaking ``OutOfMemoryError``. (Reference-identity
+cycles cannot occur: every reference is a by-value identity table entry,
+and 30k-iteration mutation fuzzing plus wide/deep/large shape probes found
+no other escape.) Regression legs pin the two pre-fix escapes (null
+``NullPointerException``, deep-nesting ``OutOfMemoryError``); positive
+legs keep large-but-sane documents (1500 bindings, 800-deep valid lets)
+validating clean; negative legs sweep corrupt and truncated bytes.
+
 Bounds: ``javac``/``java`` lanes only, ``/tmp`` scratch, no network, no
-fixture writes. Per-case java heap<=2g, ActiveProcessorCount=4.
+fixture writes. Per-case java heap<=2g, ActiveProcessorCount=4. The
+harness links nothing native, so no ``-optl-lcrypto``/CAS flag is needed
+on either macOS or Linux; it runs under ``nix develop --offline`` on both.
 """
 
 from __future__ import annotations
@@ -61,7 +79,9 @@ public class W180ValidatorDriver {
   }
 
   public static void main(String[] args) throws Exception {
-    byte[] data = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[0]));
+    byte[] data = "@NULL@".equals(args[0])
+        ? null
+        : java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[0]));
     try {
       Validation v = Validator.validate(data);
       System.out.println(v.isValid() ? "VALID" : "INVALID");
@@ -194,16 +214,24 @@ class W180Validator(unittest.TestCase):
             raise AssertionError("lane javac failed:\n%s" % proc.stderr)
         cls.env = env
 
-    def run_java(self, data: bytes) -> tuple[str, list[tuple[str, str]]]:
-        case = self.scratch / "case.bin"
-        case.write_bytes(data)
+    def run_java(self, data: bytes | None) -> tuple[str, list[tuple[str, str]]]:
+        # A None input exercises Validator.validate(null) via the @NULL@
+        # driver sentinel; anything else is validated from a case file.
+        # No native linking happens on either lane (pure javac/java), so no
+        # platform crypto flags are needed on macOS or Linux.
+        if data is None:
+            argv = "@NULL@"
+        else:
+            case = self.scratch / "case.bin"
+            case.write_bytes(data)
+            argv = str(case)
         proc = subprocess.run(
             [self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
-             "-cp", str(self.classes), "W180ValidatorDriver", str(case)],
+             "-cp", str(self.classes), "W180ValidatorDriver", argv],
             capture_output=True, text=True, timeout=JAVA_TIMEOUT, env=self.env)
         self.assertEqual(proc.returncode, 0, "java driver crashed:\n%s" % proc.stderr[-2000:])
         for marker in CRASH_MARKERS:
-            self.assertNotIn(marker, proc.stdout, "uncaught exception leaked for %r" % data[:80])
+            self.assertNotIn(marker, proc.stdout, "uncaught exception leaked for %r" % (data[:80] if data is not None else None,))
         self.assertNotIn("Exception", proc.stderr)
         lines = proc.stdout.split("\n")
         self.assertTrue(lines[-1] == "" and lines[0] in ("VALID", "INVALID"))
@@ -347,6 +375,117 @@ class W180Validator(unittest.TestCase):
         doc["bindings"] = [bind_group(glob_ident("f"), extra={"zzz": 1})]
         findings = self.assert_refused(render(doc), ["V5.1"])
         self.assertEqual(findings[0][1], "#/bindings/0/binds/0")
+
+    # -- fail-closed inputs: regression legs (pre-fix escapes) -----------
+
+    def test_regression_null_input_refused_fail_closed(self) -> None:
+        # Repro (INV-QUAL-007 regression leg): pre-fix, Validator.validate
+        # threw NullPointerException on a null argument and the driver
+        # printed THREW. A null input is not a JSON object, so it must now
+        # refuse as V1.3 at the document root with no exception text.
+        verdict, findings = self.run_java(None)
+        self.assertEqual(verdict, "INVALID")
+        self.assertEqual(findings, [("V1.3", "#")])
+
+    def test_regression_deep_nesting_refused_as_v11(self) -> None:
+        # Repro (INV-QUAL-007 regression leg): pre-fix, a valid-shaped
+        # document nested 40000 lets deep escaped the validator as an
+        # uncaught OutOfMemoryError (eager per-level path strings retain
+        # ~quadratic live state, past the 2g per-case heap long before
+        # Depth.MAX_DEPTH could fire). It must now refuse under the V1.1
+        # resource gate at the document root: INVALID, one finding, no
+        # THREW, zero driver exit. The verdict is heap-relative by design
+        # (as with the StackOverflowError arm); the harness pins -Xmx2g.
+        deep = deep_lets_document(40000, valid_binds=False)
+        verdict, findings = self.run_java(deep)
+        self.assertEqual(verdict, "INVALID")
+        self.assertEqual(findings, [("V1.1", "#")])
+
+    # -- fail-closed inputs: positive legs (large-but-sane stays valid) ---
+
+    def test_positive_large_binding_table_validates_clean(self) -> None:
+        # Positive (+) leg: a valid 1500-binding table (~0.5MB) validates
+        # clean well inside the per-case heap: oversized-input handling must
+        # not refuse sane documents.
+        doc = lib_doc("2.3-draft")
+        doc["bindings"] = [bind_group(glob_ident("g%d" % k)) for k in range(1500)]
+        verdict, findings = self.run_java(render(doc))
+        self.assertEqual((verdict, findings), ("VALID", []), findings)
+
+    def test_positive_deep_valid_lets_validate_clean(self) -> None:
+        # Positive (+) leg: 800-deep lets with exactly one well-formed bind
+        # each (distinct binder, trivial closure rhs) validate clean: depth
+        # alone is not a refusal below the resource gate.
+        deep = deep_lets_document(800, valid_binds=True)
+        verdict, findings = self.run_java(deep)
+        self.assertEqual((verdict, findings), ("VALID", []), findings)
+
+    # -- fail-closed inputs: negative legs (corrupt/truncated bytes) ------
+
+    def test_negative_corrupt_bytes_refused_fail_closed(self) -> None:
+        # Negative (-) leg: corrupt byte-level inputs refuse with attributed
+        # V1.1/V1.3 findings and zero uncaught exceptions. Rule pins below
+        # are the engine's deterministic verdicts (probed pre-commit).
+        mutants = [
+            (b"", "V1.3"), (b"{", "V1.3"), (b"\x00", "V1.3"),
+            (b"null", "V1.3"), (b"-1", "V1.3"), (b"1.5", "V1.3"),
+            (b"1e3", "V1.3"), (b"2147483648", "V1.3"),
+            (b"\xef\xbb\xbf{}", "V1.1"), (b"{}\n", "V1.1"),
+            (b" ", "V1.3"), (b'"\xff"', "V1.3"), (b'"\xc3', "V1.3"),
+            (b'{"a":1,"a":1}', "V1.1"), (b'{"b":1,"a":1}', "V1.1"),
+        ]
+        for data, rule in mutants:
+            with self.subTest(data=data):
+                findings = self.assert_refused(data, [rule])
+                self.assertEqual(findings[0][1], "#")
+
+    def test_negative_truncated_valid_prefix_refused(self) -> None:
+        # Negative (-) leg: every strict prefix of a valid canonical
+        # document is itself refused fail-closed (never VALID, never a
+        # throw): a cut document is either non-canonical or not an object.
+        doc = lib_doc("2.3-draft")
+        doc["bindings"] = [bind_group(glob_ident("f"))]
+        whole = render(doc)
+        cuts = {1, len(whole) // 4, len(whole) // 2, 3 * len(whole) // 4, len(whole) - 1}
+        for cut in sorted(cuts):
+            with self.subTest(cut=cut):
+                self.assert_refused(whole[:cut], None)
+
+
+def deep_lets_document(depth: int, valid_binds: bool) -> bytes:
+    """Render a ``depth``-deep let-nesting around a trivial body.
+
+    Built iteratively at the byte level (no deep Python recursion): the
+    shallow document renders once, then the rendered body value is wrapped
+    in ``depth`` let layers by splicing exact canonical fragments. With
+    ``valid_binds`` each layer carries exactly one well-formed bind
+    (distinct ``x<k>`` binder, trivial closure rhs, innermost body an app
+    of the global); otherwise each layer carries empty binds. Key order in
+    every spliced fragment is canonical (binds < body < e < rec).
+    """
+    gid = glob_ident("g")
+    inner = render(app_body(gid))
+    anchor = b'"body":' + inner
+    doc = lib_doc("2.3-draft")
+    doc["bindings"] = [bind_group(gid)]
+    base = render(doc)
+    assert base.count(anchor) == 1, "body anchor must be unique"
+    if valid_binds:
+        rhs = render(closure_rhs(app_body(gid)))
+
+        def pre(k: int) -> bytes:
+            return (b'{"binds":[{"binder":{"id":'
+                    b'{"entity":"binding","name":"x' + str(k).encode("ascii")
+                    + b'","ns":"v","ord":0},"reps":["lifted"]},"rhs":'
+                    + rhs + b'}],"body":')
+    else:
+        def pre(k: int) -> bytes:  # noqa: ARG001
+            return b'{"binds":[],"body":'
+    post = b',"e":"let","rec":false}'
+    body = inner
+    for k in range(depth):
+        body = pre(k) + body + post
+    return base.replace(anchor, b'"body":' + body, 1)
 
 
 if __name__ == "__main__":

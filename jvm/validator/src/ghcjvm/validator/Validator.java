@@ -38,6 +38,10 @@ import java.util.Map;
  * refuse past {@link Depth#MAX_DEPTH} with an attributed V1.1 finding
  * instead of crashing the driver; the Python oracle cannot produce evidence
  * past its own recursion cap either.
+ *
+ * <p>Fail-closed inputs: every untrusted input crosses {@link #validate},
+ * which never lets a malformed or oversized input escape as an exception.
+ * See Note [Fail-closed inputs].
  */
 public final class Validator {
   private Validator() {}
@@ -108,17 +112,38 @@ public final class Validator {
   /** Reused immutable schema definitions (built once, not per Validator.run). */
   private static final Map<String, Object> DEFS = JstgSchema.definitions();
 
+  // Note [Fail-closed inputs]
+  // Validator.validate is the gate every untrusted document crosses, so a
+  // malformed or oversized input is refused with an attributed finding and
+  // never escapes as an exception: a null argument is not a JSON object
+  // (V1.3), and an input that exhausts the heap while snapshotting or
+  // walking is refused under the V1.1 resource gate (the same gate that
+  // refuses over-deep documents) instead of leaking OutOfMemoryError to the
+  // driver. Resource refusals stay uncached: the verdict depends on the
+  // available heap, not only on the bytes (see Note [Validator content
+  // memo]). Corrupt bytes need no new handling: the canonical reader
+  // already converts every departure into a V1.1/V1.3 finding.
   /**
    * Validates one JSTG v2 document given as bytes.
+   *
+   * <p>A null argument is refused as V1.3, exactly like any other input that
+   * is not a JSON object; it never throws. An input that exhausts the heap
+   * is refused as V1.1. See Note [Fail-closed inputs].
    *
    * @param document the fresh source bytes; cloned on entry
    * @return the validation outcome: findings, plus evidence when valid
    */
   public static Validation validate(byte[] document) {
     if (document == null) {
-      throw new NullPointerException("validate reads bytes");
+      return new Validation(
+          List.of(new Finding("V1.3", "#", "the input is null, not a JSON object")), null);
     }
-    byte[] data = document.clone();
+    byte[] data;
+    try {
+      data = document.clone();
+    } catch (OutOfMemoryError oom) {
+      return resourceRefusal();
+    }
     // See Note [Validator content memo]: identical bytes validate once.
     String key = sha256Hex(data);
     Validation memo = memoGet(key);
@@ -165,6 +190,10 @@ public final class Validator {
           List.of(new Finding("V1.1", "#", "validation exceeded the engine stack; the document nests too deeply")),
           null);
     }
+    if (failure[0] instanceof OutOfMemoryError) {
+      // See Note [Fail-closed inputs]: fail closed, never memoized.
+      return resourceRefusal();
+    }
     if (failure[0] instanceof RuntimeException e) {
       throw e;
     }
@@ -178,6 +207,21 @@ public final class Validator {
     // is retained; resource-exhaustion refusals above stay uncached.
     memoPut(key, box[0]);
     return box[0];
+  }
+
+  /**
+   * Refuses an input that exhausted the heap. Allocates only one finding and
+   * never memoizes: the verdict depends on available memory, not only on
+   * the bytes. See Note [Fail-closed inputs].
+   */
+  private static Validation resourceRefusal() {
+    return new Validation(
+        List.of(
+            new Finding(
+                "V1.1",
+                "#",
+                "validation exceeded available memory; the document is too large or nests too deeply")),
+        null);
   }
 
   private static Validation run(byte[] data) {
