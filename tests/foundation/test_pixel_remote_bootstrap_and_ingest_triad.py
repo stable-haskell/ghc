@@ -344,6 +344,7 @@ class BootstrapStagingTest(BootstrapBase):
                   "shift\nexec \"$@\"\n")
         write_exe(self.tmp / "stub-pixel.sh",
                   "#!/bin/sh\necho \"PIXEL_SH_PYTHONPATH=${PYTHONPATH-unset}\"\n"
+                  "echo \"PIXEL_SH_TEST_HC=${TEST_HC-unset}\"\n"
                   "echo \"PIXEL_SH_ARGS=$@\"\nexit 0\n")
         env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
         env["PIXEL_SH"] = str(self.tmp / "stub-pixel.sh")
@@ -355,21 +356,28 @@ class BootstrapStagingTest(BootstrapBase):
 
     def test_stage_runs_make_targets_and_recovers_permissions(self) -> None:
         prefix = self.tmp / "prefix"
+        install_prefix = self.tmp / "install-prefix"
         receipt = prefix / "demo-bootlib"
         receipt.mkdir(parents=True)
         locked = receipt / "bootlib.index.json"
         locked.write_text("{}\n", encoding="utf-8")
         locked.chmod(0o444)
         env = self._stub_toolchain(prefix)
+        env.pop("TEST_HC", None)
         proc = self.run_bootstrap(
             "--variant", "temurin-jar", "--way", "normal",
-            "--prefix", str(prefix), "--out-dir", "pixel-out/t",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/t",
             env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         log = self.make_log.read_text(encoding="utf-8")
         self.assertIn("prepare-demo-stage", log)
         self.assertIn("prepare-boot-archive", log)
-        self.assertIn("install-demo", log)
+        self.assertIn("install-demo BUILD_ROOT=%s PREFIX=%s" % (
+            prefix, install_prefix), log)
+        self.assertIn("PIXEL_SH_TEST_HC=%s/bin/jvm-unknown-java25-ghc" % (
+            install_prefix,), proc.stdout)
         self.assertIn("PIXEL_SH_PYTHONPATH=", proc.stdout)
         self.assertNotIn("stale-garbage", proc.stdout)
 
@@ -751,6 +759,38 @@ class BootstrapRegressionTest(BootstrapBase):
             capture_output=True, text=True, env=env,
             timeout=60).stdout.strip()
         self.assertTrue(name)
+
+    def test_regression_install_demo_receives_prefix_and_sets_test_hc(self) -> None:
+        prefix = self.tmp / "prefix-install"
+        install_prefix = self.tmp / "demo-install-prefix"
+        make_log = self.tmp / "make-args.log"
+        stubbin = self.tmp / "stubbin-install"
+        stubbin.mkdir()
+        write_exe(stubbin / "make",
+                  f"#!/bin/sh\necho \"$@\" >> {make_log}\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        write_exe(self.tmp / "stub-pixel-install.sh",
+                  "#!/bin/sh\necho \"TEST_HC=${TEST_HC-unset}\"\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-install.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env.pop("TEST_HC", None)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "opt",
+                                  "--prefix", str(prefix),
+                                  "--install-prefix", str(install_prefix),
+                                  "--out-dir", "pixel-out/inst", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        logged = make_log.read_text(encoding="utf-8")
+        self.assertIn(f"install-demo BUILD_ROOT={prefix} PREFIX={install_prefix}",
+                      logged)
+        self.assertIn(
+            f"TEST_HC={install_prefix}/bin/jvm-unknown-java25-ghc",
+            proc.stdout)
 
 
 if __name__ == "__main__":
