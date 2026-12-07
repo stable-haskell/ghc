@@ -1063,7 +1063,14 @@ ppr_expr (HsStatic _ e)
   = hsep [text "static", ppr e]
 
 ppr_expr (HsEmbTy _ ty)
-  = hsep [text "type", ppr ty]
+  = hsep [text "type", ppr_wc ty]
+  where
+    -- LHsWcType is stored at NoGhcTc. MicroHs drops
+    -- IsPass (NoGhcTcPass p). Same document as ppr.
+    ppr_wc w = case ghcPass @p of
+      GhcPs -> ppr (unsafeCoerce w :: LHsWcType GhcPs)
+      GhcRn -> ppr (unsafeCoerce w :: LHsWcType GhcRn)
+      GhcTc -> ppr (unsafeCoerce w :: LHsWcType GhcRn)
 
 ppr_expr (HsQual _ ctxt ty)
   = sep [ppr_context ctxt, ppr_lexpr ty]
@@ -1081,8 +1088,8 @@ ppr_expr (HsFunArr _ arr arg res)
   = sep [ppr_lexpr arg, pprHsArrow arr <+> ppr_lexpr res]
 
 ppr_expr (XExpr x) = case ghcPass @p of
-  GhcRn -> ppr x
-  GhcTc -> ppr x
+  GhcRn -> ppr (unsafeCoerce x :: XXExprGhcRn)
+  GhcTc -> ppr (unsafeCoerce x :: XXExprGhcTc)
 
 instance Outputable HsThingRn where
   ppr thing
@@ -1135,8 +1142,8 @@ ppr_infix_expr (HsHole x) = Just $ pprInfixOcc $ case (ghcPass @p, x) of
   (GhcTc, (HoleVar (L _ v), _)) -> v
   _ -> unnamedHoleRdrName -- TODO: this is the HoleError case; this should print the source text instead of "_".
 ppr_infix_expr (XExpr x)            = case ghcPass @p of
-                                        GhcRn -> ppr_infix_expr_rn x
-                                        GhcTc -> ppr_infix_expr_tc x
+                                        GhcRn -> ppr_infix_expr_rn (unsafeCoerce x)
+                                        GhcTc -> ppr_infix_expr_tc (unsafeCoerce x)
 ppr_infix_expr _ = Nothing
 
 ppr_infix_expr_rn :: XXExprGhcRn -> Maybe SDoc
@@ -1156,7 +1163,7 @@ ppr_infix_hs_expansion :: HsThingRn -> Maybe SDoc
 ppr_infix_hs_expansion (OrigExpr e) = ppr_infix_expr e
 ppr_infix_hs_expansion _            = Nothing
 
-ppr_apps :: (OutputableBndrId p)
+ppr_apps :: forall p. (OutputableBndrId p)
          => HsExpr (GhcPass p)
          -> [Either (LHsExpr (GhcPass p)) (LHsWcType (NoGhcTc (GhcPass p)))]
          -> SDoc
@@ -1170,7 +1177,10 @@ ppr_apps fun args = hang (ppr_expr fun) 2 (fsep (map pp args))
     -- pp (Right (LHsWcTypeX (HsWC { hswc_body = L _ arg })))
     --   = char '@' <> pprHsType arg
     pp (Right arg)
-      = text "@" <> ppr arg
+      = text "@" <> case ghcPass @p of
+          GhcPs -> ppr (unsafeCoerce arg :: LHsWcType GhcPs)
+          GhcRn -> ppr (unsafeCoerce arg :: LHsWcType GhcRn)
+          GhcTc -> ppr (unsafeCoerce arg :: LHsWcType GhcRn)
 
 pprDebugParendExpr :: (OutputableBndrId p)
                    => PprPrec -> LHsExpr (GhcPass p) -> SDoc
@@ -1244,8 +1254,8 @@ hsExprNeedsParens prec = go
     go (HsQual{})                     = prec >= funPrec
     go (HsFunArr{})                   = prec >= funPrec
     go (XExpr x) = case ghcPass @p of
-                     GhcTc -> go_x_tc x
-                     GhcRn -> go_x_rn x
+                     GhcTc -> go_x_tc (unsafeCoerce x)
+                     GhcRn -> go_x_rn (unsafeCoerce x)
 
     go_x_tc :: XXExprGhcTc -> Bool
     go_x_tc (WrapExpr _ e)                   = hsExprNeedsParens prec e
@@ -1271,10 +1281,11 @@ gHsPar e = HsPar x e
 #if defined(__MHS__)
     x :: XPar (GhcPass p)
 #endif
+    -- XPar (GhcPass p) does not reduce under MicroHs.
     x = case ghcPass @p of
-      GhcPs -> noAnn
-      GhcRn -> noExtField
-      GhcTc -> noExtField
+      GhcPs -> (unsafeCoerce (noAnn :: (EpToken "(", EpToken ")")) :: XPar (GhcPass p))
+      GhcRn -> (unsafeCoerce (noExtField :: NoExtField) :: XPar (GhcPass p))
+      GhcTc -> (unsafeCoerce (noExtField :: NoExtField) :: XPar (GhcPass p))
 
 -- | @'parenthesizeHsExpr' p e@ checks if @'hsExprNeedsParens' p e@ is true,
 -- and if so, surrounds @e@ with an 'HsPar'. Otherwise, it simply returns @e@.
@@ -1300,8 +1311,8 @@ isAtomicHsExpr (HsIPVar {})      = True
 isAtomicHsExpr (HsOverLabel {})  = True
 isAtomicHsExpr (HsHole{})        = True
 isAtomicHsExpr (XExpr x)
-  | GhcTc <- ghcPass @p          = go_x_tc x
-  | GhcRn <- ghcPass @p          = go_x_rn x
+  | GhcTc <- ghcPass @p          = go_x_tc (unsafeCoerce x :: XXExprGhcTc)
+  | GhcRn <- ghcPass @p          = go_x_rn (unsafeCoerce x :: XXExprGhcRn)
   where
     go_x_tc :: XXExprGhcTc -> Bool
     go_x_tc (WrapExpr _ e)            = isAtomicHsExpr e
@@ -1681,7 +1692,8 @@ ppr_cmd (HsCmdArrForm rn_fix (L _ op) ps_fix args)
   | HsVar _ (L _ v) <- op
   = ppr_cmd_infix v
   | GhcTc <- ghcPass @p
-  , XExpr (ConLikeTc c _ _) <- op
+  , XExpr x <- op
+  , ConLikeTc c _ _ <- (unsafeCoerce x :: XXExprGhcTc)
   = ppr_cmd_infix (conLikeName c)
   | otherwise
   = fall_through
@@ -1702,7 +1714,7 @@ ppr_cmd (HsCmdArrForm rn_fix (L _ op) ps_fix args)
       = fall_through
 
 ppr_cmd (XCmd x) = case ghcPass @p of
-  GhcTc -> case x of
+  GhcTc -> case unsafeCoerce x :: HsWrap HsCmd of
     HsWrap w cmd -> pprHsWrapper w (\_ -> parens (ppr_cmd cmd))
 
 pprCmdArg :: (OutputableBndrId p) => HsCmdTop (GhcPass p) -> SDoc
@@ -2079,8 +2091,8 @@ pprStmt (RecStmt { recS_stmts = segment, recS_rec_ids = rec_ids
                             , text "later_ids=" <> ppr later_ids])]
 
 pprStmt (XStmtLR x) = case ghcPass :: GhcPass idR of
-    GhcRn -> pprApplicativeStmt x
-    GhcTc -> pprApplicativeStmt x
+    GhcRn -> pprApplicativeStmt (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcRn)
+    GhcTc -> pprApplicativeStmt (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcTc)
 
   where
     pprApplicativeStmt :: (OutputableBndrId idL, OutputableBndrId idR) => ApplicativeStmt (GhcPass idL) (GhcPass idR) -> SDoc
@@ -2100,8 +2112,10 @@ pprStmt (XStmtLR x) = case ghcPass :: GhcPass idR of
         -- type.
         flattenStmt :: ExprLStmt (GhcPass idL) -> [SDoc]
         flattenStmt (L _ (XStmtLR x)) = case ghcPass :: GhcPass idL of
-            GhcRn | (ApplicativeStmt _ args _) <- x -> concatMap flattenArg args
-            GhcTc | (ApplicativeStmt _ args _) <- x -> concatMap flattenArg args
+            GhcRn | (ApplicativeStmt _ args _) <- (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcRn)
+              -> concatMap flattenArg args
+            GhcTc | (ApplicativeStmt _ args _) <- (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcTc)
+              -> concatMap flattenArg args
         flattenStmt stmt = [ppr stmt]
 
         flattenArg :: (a, ApplicativeArg (GhcPass idL)) -> [SDoc]
@@ -2343,9 +2357,9 @@ data HsQuasiQuoteExt =
 
 pprTypedSplice :: forall p . (OutputableBndrId p) => Maybe SplicePointName -> HsTypedSplice (GhcPass p) -> SDoc
 pprTypedSplice n (HsTypedSpliceExpr _ e) = ppr_splice (text "$$") n e
-pprTypedSplice n (XTypedSplice p) =
+pprTypedSplice n (XTypedSplice ext) =
   case ghcPass @p of
-    GhcRn -> case p of
+    GhcRn -> case unsafeCoerce ext :: HsImplicitLiftSplice of
               HsImplicitLiftSplice _ _ _ lid -> ppr lid <+> whenPprDebug (maybe empty (brackets . ppr) n)
 
 pprUntypedSplice :: forall p. (OutputableBndrId p)
@@ -2358,7 +2372,7 @@ pprUntypedSplice False n (HsUntypedSpliceExpr _ e) = ppr_splice empty n e
 pprUntypedSplice _     _ (HsQuasiQuote _ q s)      = ppr_quasi (unLoc q) (unLoc s)
 pprUntypedSplice _     _ (XUntypedSplice x) =
   case ghcPass @p of
-    GhcRn -> case x of
+    GhcRn -> case unsafeCoerce x :: HsImplicitLiftSplice of
               HsImplicitLiftSplice _ _ _ lid -> ppr lid
 
 ppr_quasi :: OutputableBndr p => p -> FastString -> SDoc
@@ -2419,7 +2433,8 @@ instance OutputableBndrId p
       pprHsQuote (VarBr _ False n)
         = text "''" <> pprPrefixOcc (unLoc n)
       pprHsQuote (XQuote b)  = case ghcPass @p of
-          GhcTc -> pprPanic "pprHsQuote: `HsQuote GhcTc` shouldn't exist" (ppr b)
+          GhcTc -> pprPanic "pprHsQuote: `HsQuote GhcTc` shouldn't exist"
+                             (ppr (unsafeCoerce b :: NoExtField))
                    -- See Note [The life cycle of a TH quotation]
 
 thBrackets :: SDoc -> SDoc -> SDoc
