@@ -78,27 +78,33 @@ public final class NativeMathFamily implements PrimopFamilySpi {
             + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
   }
 
-  private static Primops.Emitter lane(String method) {
+  private static Primops.Emitter lane(String op, String method) {
     // Built once per lane name: per-emit compilation reuses this delegate
     // with zero allocation (the guard above is the only per-emit cost).
+    // The refusal names the primop (op), not the facade (method): for most
+    // lanes the two differ only by the '#' suffix, but '**##' binds the
+    // 'powerDouble' facade, so refusing with the facade name misattributes
+    // the malformed call site. Valid arities emit byte-identical code (one
+    // invokestatic edge, no conversion).
     Primops.Emitter body =
         EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.J_J));
     return (cb, a, r) -> {
       if (a.length != 1 || r.length != 1) {
-        throw refuseArity(method, a.length, r.length, 1, 1);
+        throw refuseArity(op, a.length, r.length, 1, 1);
       }
       body.emit(cb, a, r);
     };
   }
 
-  private static Primops.Emitter lane2(String method) {
+  private static Primops.Emitter lane2(String op, String method) {
     // Built once per lane name: per-emit compilation reuses this delegate
     // with zero allocation (the guard above is the only per-emit cost).
+    // See lane: the refusal names the primop (op), never the facade.
     Primops.Emitter body =
         EmitterSupport.binary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.JJ_J));
     return (cb, a, r) -> {
       if (a.length != 2 || r.length != 1) {
-        throw refuseArity(method, a.length, r.length, 2, 1);
+        throw refuseArity(op, a.length, r.length, 2, 1);
       }
       body.emit(cb, a, r);
     };
@@ -108,40 +114,40 @@ public final class NativeMathFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("expDouble#", lane("expDouble"));
-    out.put("expm1Double#", lane("expm1Double"));
-    out.put("logDouble#", lane("logDouble"));
-    out.put("log1pDouble#", lane("log1pDouble"));
-    out.put("sinDouble#", lane("sinDouble"));
-    out.put("cosDouble#", lane("cosDouble"));
-    out.put("tanDouble#", lane("tanDouble"));
-    out.put("asinDouble#", lane("asinDouble"));
-    out.put("acosDouble#", lane("acosDouble"));
-    out.put("atanDouble#", lane("atanDouble"));
-    out.put("sinhDouble#", lane("sinhDouble"));
-    out.put("coshDouble#", lane("coshDouble"));
-    out.put("tanhDouble#", lane("tanhDouble"));
-    out.put("asinhDouble#", lane("asinhDouble"));
-    out.put("acoshDouble#", lane("acoshDouble"));
-    out.put("atanhDouble#", lane("atanhDouble"));
-    out.put("**##", lane2("powerDouble"));
-    out.put("expFloat#", lane("expFloat"));
-    out.put("expm1Float#", lane("expm1Float"));
-    out.put("logFloat#", lane("logFloat"));
-    out.put("log1pFloat#", lane("log1pFloat"));
-    out.put("sinFloat#", lane("sinFloat"));
-    out.put("cosFloat#", lane("cosFloat"));
-    out.put("tanFloat#", lane("tanFloat"));
-    out.put("asinFloat#", lane("asinFloat"));
-    out.put("acosFloat#", lane("acosFloat"));
-    out.put("atanFloat#", lane("atanFloat"));
-    out.put("sinhFloat#", lane("sinhFloat"));
-    out.put("coshFloat#", lane("coshFloat"));
-    out.put("tanhFloat#", lane("tanhFloat"));
-    out.put("asinhFloat#", lane("asinhFloat"));
-    out.put("acoshFloat#", lane("acoshFloat"));
-    out.put("atanhFloat#", lane("atanhFloat"));
-    out.put("powerFloat#", lane2("powerFloat"));
+    out.put("expDouble#", lane("expDouble#", "expDouble"));
+    out.put("expm1Double#", lane("expm1Double#", "expm1Double"));
+    out.put("logDouble#", lane("logDouble#", "logDouble"));
+    out.put("log1pDouble#", lane("log1pDouble#", "log1pDouble"));
+    out.put("sinDouble#", lane("sinDouble#", "sinDouble"));
+    out.put("cosDouble#", lane("cosDouble#", "cosDouble"));
+    out.put("tanDouble#", lane("tanDouble#", "tanDouble"));
+    out.put("asinDouble#", lane("asinDouble#", "asinDouble"));
+    out.put("acosDouble#", lane("acosDouble#", "acosDouble"));
+    out.put("atanDouble#", lane("atanDouble#", "atanDouble"));
+    out.put("sinhDouble#", lane("sinhDouble#", "sinhDouble"));
+    out.put("coshDouble#", lane("coshDouble#", "coshDouble"));
+    out.put("tanhDouble#", lane("tanhDouble#", "tanhDouble"));
+    out.put("asinhDouble#", lane("asinhDouble#", "asinhDouble"));
+    out.put("acoshDouble#", lane("acoshDouble#", "acoshDouble"));
+    out.put("atanhDouble#", lane("atanhDouble#", "atanhDouble"));
+    out.put("**##", lane2("**##", "powerDouble"));
+    out.put("expFloat#", lane("expFloat#", "expFloat"));
+    out.put("expm1Float#", lane("expm1Float#", "expm1Float"));
+    out.put("logFloat#", lane("logFloat#", "logFloat"));
+    out.put("log1pFloat#", lane("log1pFloat#", "log1pFloat"));
+    out.put("sinFloat#", lane("sinFloat#", "sinFloat"));
+    out.put("cosFloat#", lane("cosFloat#", "cosFloat"));
+    out.put("tanFloat#", lane("tanFloat#", "tanFloat"));
+    out.put("asinFloat#", lane("asinFloat#", "asinFloat"));
+    out.put("acosFloat#", lane("acosFloat#", "acosFloat"));
+    out.put("atanFloat#", lane("atanFloat#", "atanFloat"));
+    out.put("sinhFloat#", lane("sinhFloat#", "sinhFloat"));
+    out.put("coshFloat#", lane("coshFloat#", "coshFloat"));
+    out.put("tanhFloat#", lane("tanhFloat#", "tanhFloat"));
+    out.put("asinhFloat#", lane("asinhFloat#", "asinhFloat"));
+    out.put("acoshFloat#", lane("acoshFloat#", "acoshFloat"));
+    out.put("atanhFloat#", lane("atanhFloat#", "atanhFloat"));
+    out.put("powerFloat#", lane2("powerFloat#", "powerFloat"));
     return Map.copyOf(out);
   }
 
