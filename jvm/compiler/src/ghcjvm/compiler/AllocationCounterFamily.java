@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
@@ -134,6 +135,24 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     return new Codegen.Failure(what + " has no value");
   }
 
+  /** B3-CODEGEN-CLOSURE cold arm: result refusal construction lives off the hot path. */
+  private static Codegen.Failure failAllocationResult(String name) {
+    return new Codegen.Failure(name + " expects a void-only result");
+  }
+
+  /**
+   * Fail-closed result gate: both setters deliver nothing ({@code VOID}-only
+   * per the pinned Spec), so a site declaring any non-void, empty, or paired
+   * result would silently drop or reinterpret it. Refuse before touching any
+   * lane.
+   */
+  private static void checkVoidResults(OpE op, String name) throws Codegen.Failure {
+    List<Rep> reps = op.resultReps();
+    if (reps.size() != 1 || reps.get(0) == null || !reps.get(0).isVoid()) {
+      throw failAllocationResult(name);
+    }
+  }
+
   /** Resolve a word-lane argument to its local, materializing constants. */
   private static int wordArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
@@ -213,7 +232,8 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    * setCurrent(Fiber;J)I}; FAULT dispatches, RETURN delivers nothing. The
    * handler accepts the value alone (direct-harness shape) or the value plus
    * the trailing state token (pinned JSTG shape); the token carries no value
-   * and is validated, never loaded.
+   * and is validated, never loaded. Any non-void, empty, or paired declared
+   * result refuses (nothing is delivered, so nothing may be declared).
    */
   private static void emitSetCurrent(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -224,6 +244,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     if (args.size() != 1 && !(args.size() == 2 && trailingStateToken(args, 1, m))) {
       throw failAllocationArity(SET_CURRENT, "one argument and the state token");
     }
+    checkVoidResults(op, SET_CURRENT);
     int value = wordArg(ctx, args, 0, m, SET_CURRENT + " value");
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -242,7 +263,8 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    * dispatches, RETURN delivers nothing. The handler accepts value plus
    * holder (direct-harness shape) or those plus the trailing state token
    * (pinned JSTG shape); the token carries no value and is validated, never
-   * loaded.
+   * loaded. Any non-void, empty, or paired declared result refuses (nothing
+   * is delivered, so nothing may be declared).
    */
   private static void emitSetOther(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -253,6 +275,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     if (args.size() != 2 && !(args.size() == 3 && trailingStateToken(args, 2, m))) {
       throw failAllocationArity(SET_OTHER, "two arguments and the state token");
     }
+    checkVoidResults(op, SET_OTHER);
     int value = wordArg(ctx, args, 0, m, SET_OTHER + " value");
     int holder = refArg(ctx, args, 1, m, SET_OTHER + " ThreadId#");
     ctx.pushReturnFrameIfNeeded(k, m);

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
@@ -63,13 +65,39 @@ public final class CcsFamily implements PrimopFamilySpi {
 
   /**
    * B3-CODEGEN-STACK: the two null-token emitters share one frozen body (the
-   * nullAddr call plus the result store), so one static instance serves both
-   * rows instead of two identical per-row lambdas.
+   * nullAddr call plus the result store), so one static body plus one frozen
+   * per-row guard serves both rows instead of two identical per-row lambdas.
    */
   private static final Primops.Emitter EMIT_NULL_ADDR = (cb, a, r) -> {
     cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
     cb.astore(r[0]);
   };
+
+  /**
+   * B3-CODEGEN-STACK cold arm: slot-arity refusal construction lives off the
+   * hot path (the word-emitter discipline). A short result array previously
+   * surfaced as the JVM's own {@code ArrayIndexOutOfBoundsException}, while a
+   * short argument array emitted silently (the dummy slot is never read).
+   */
+  private static IllegalArgumentException refuseCcsArity(String op, int args, int results) {
+    return new IllegalArgumentException(
+        "ccs " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (1,1)");
+  }
+
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged
+   * otherwise. Both null-token rows carry 1 physical arg slot (the unread
+   * dummy reference) and 1 physical result slot (the Addr token).
+   */
+  private static Primops.Emitter checked(String op, Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != 1 || r.length != 1) {
+        throw refuseCcsArity(op, a.length, r.length);
+      }
+      body.emit(cb, a, r);
+    };
+  }
 
   /**
    * B3-CODEGEN-STACK: the control-effect set is frozen, so one static
@@ -89,11 +117,11 @@ public final class CcsFamily implements PrimopFamilySpi {
     // positions are zero-width, so the slot arrays carry the dummy
     // reference (never read: nonforcing by construction) and the Addr
     // result. Nonprofiling profile: always the null token.
-    out.put("getCurrentCCS#", EMIT_NULL_ADDR);
+    out.put("getCurrentCCS#", checked("getCurrentCCS#", EMIT_NULL_ADDR));
     // getCCSOf#: a -> State# -> (# State#, Addr#) — ordinary emitter
     // mirroring getCurrentCCS# (nullAddr, unread slot, nonforcing).
     // 1 physical arg slot (unread object ref), 1 physical result slot.
-    out.put("getCCSOf#", EMIT_NULL_ADDR);
+    out.put("getCCSOf#", checked("getCCSOf#", EMIT_NULL_ADDR));
     // clearCCS#: Codegen owns transparent-apply emission.
     out.put("clearCCS#", (cb, a, r) -> {
       throw new IllegalStateException("clearCCS# must be emitted by Codegen");
@@ -126,11 +154,41 @@ public final class CcsFamily implements PrimopFamilySpi {
     return new Codegen.Failure("clearCCS# expects a reference-lane action local");
   }
 
+  /** B3-CODEGEN-STACK cold arm: state-token refusal construction lives off the hot path. */
+  private static Codegen.Failure failClearCcsState() {
+    return new Codegen.Failure("clearCCS# expects a State# token");
+  }
+
+  /**
+   * A trailing {@code State#} token the pinned JSTG threads explicitly: a
+   * zero-width local, or the unslotted {@code void#}/{@code realWorld#}
+   * globals from {@code GHC.Internal.Prim}. Anything else at the token
+   * position refuses (the state would otherwise be silently ignored by the
+   * transparent apply).
+   */
+  private static boolean trailingStateToken(Arg arg, Codegen.Method m) {
+    if (!(arg instanceof VarArg va)) {
+      return false;
+    }
+    if (va.id().isLocal()) {
+      return m.zeroWidth.contains(va.id().key());
+    }
+    if (m.locals.containsKey(va.id().key())) {
+      return false;
+    }
+    String name = va.id().name();
+    return ("void#".equals(name) || "realWorld#".equals(name))
+        && "GHC.Internal.Prim".equals(va.id().module())
+        && "ghc-internal".equals(va.id().unit());
+  }
+
   /**
    * {@code clearCCS# action s}: transparent apply. Push the continuation
    * return frame if needed, then enter the nullary-after-erasure action.
-   * Tail/non-tail, block/yield/raise propagation, and async behavior are
-   * the existing call machinery's, unchanged.
+   * The trailing {@code State#} token carries no value but is validated
+   * (anything else at the token position refuses). Tail/non-tail,
+   * block/yield/raise propagation, and async behavior are the existing
+   * call machinery's, unchanged.
    */
   private static void emitClearCCS(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -143,6 +201,9 @@ public final class CcsFamily implements PrimopFamilySpi {
     Codegen.Val action = ctx.argVal(op.args().get(0), m);
     if (!action.ref() || action.local() == null) {
       throw failClearCcsLane();
+    }
+    if (!trailingStateToken(op.args().get(1), m)) {
+      throw failClearCcsState();
     }
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.

@@ -7,6 +7,8 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -135,6 +137,67 @@ public final class WhereFromFamily implements PrimopFamilySpi {
     return v.local().slot();
   }
 
+  /** B3 prim-misc cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failWhereFromArity() {
+    return new Codegen.Failure("whereFrom# expects a value, an out buffer, and State# arguments");
+  }
+
+  /** B3 prim-misc cold arm: result refusal construction lives off the hot path. */
+  private static Codegen.Failure failWhereFromResult() {
+    return new Codegen.Failure("whereFrom# expects one Int# result");
+  }
+
+  /** B3 prim-misc cold arm: state-token refusal construction lives off the hot path. */
+  private static Codegen.Failure failWhereFromState() {
+    return new Codegen.Failure("whereFrom# expects a State# token argument");
+  }
+
+  /**
+   * Fail-closed result gate (the {@code closureSize#} precedent): exactly one
+   * non-void result lane of kind {@code INT} (the {@code Int#} hit/miss
+   * flag). A site declaring an address, a missing, or a paired result would
+   * otherwise reinterpret the {@code w[0]} flag bits under the wrong
+   * representation.
+   */
+  private static void checkWhereFromResults(OpE op) throws Codegen.Failure {
+    int count = 0;
+    for (Rep r : op.resultReps()) {
+      if (r == null || r.isVoid()) {
+        continue;
+      }
+      if (r.kind() != Rep.Kind.INT) {
+        throw failWhereFromResult();
+      }
+      count++;
+    }
+    if (count != 1) {
+      throw failWhereFromResult();
+    }
+  }
+
+  /**
+   * A trailing {@code State#} token the pinned JSTG threads explicitly: a
+   * zero-width local, or the unslotted {@code void#}/{@code realWorld#}
+   * globals from {@code GHC.Internal.Prim}. Anything else at the token
+   * position refuses (the token carries no value and would otherwise be
+   * silently ignored).
+   */
+  private static boolean trailingStateToken(List<Arg> args, int i, Codegen.Method m) {
+    if (!(args.get(i) instanceof VarArg va)) {
+      return false;
+    }
+    if (va.id().isLocal()) {
+      return m.zeroWidth.contains(va.id().key());
+    }
+    if (m.locals.containsKey(va.id().key())) {
+      return false;
+    }
+    String name = va.id().name();
+    return ("void#".equals(name) || "realWorld#".equals(name))
+        && "GHC.Internal.Prim".equals(va.id().module())
+        && "ghc-internal".equals(va.id().unit());
+  }
+
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
   private static void dispatchSimple(CodeBuilder cb) {
     Label notFault = cb.newLabel();
@@ -160,18 +223,28 @@ public final class WhereFromFamily implements PrimopFamilySpi {
   /**
    * {@code whereFrom#}: {@code a -> Addr# -> State# s -> (# State# s, Int#
    * #)}. Straight-line: the hit/miss flag arrives in {@code w[0]}; never
-   * bounces, never parks.
+   * bounces, never parks. Exactly one non-void {@code Int#} result is
+   * declared, and the trailing {@code State#} token carries no value but is
+   * validated (anything else at either position refuses).
    */
   private static void emitWhereFrom(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "whereFrom#";
     List<Arg> args = op.args();
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects a value, an out buffer, and State# arguments");
+      throw failWhereFromArity();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     int closure = refArg(ctx, args, 0, m, name + " closure");
     int out = refArg(ctx, args, 1, m, name + " out buffer");
+    if (!trailingStateToken(args, 2, m)) {
+      throw failWhereFromState();
+    }
+    // The result gate stays after the lane gates: an exact-arity call must
+    // sail past arity into the lane checks (the CompilerFamiliesAudit
+    // contract), so declared-result validation reports only once every
+    // delivered lane resolved.
+    checkWhereFromResults(op);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
