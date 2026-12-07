@@ -259,9 +259,9 @@ class UnifiedW167NativeCliIfaceTriadTests(unittest.TestCase):
         self.assertIn("usage:", proc.stderr)
 
     def test_regression_unknown_flag_still_parse_time(self) -> None:
-        proc = _run_cli(self.binary, ["-O3", "T1.hs"], self.tmp, self.env)
+        proc = _run_cli(self.binary, ["-O9", "T1.hs"], self.tmp, self.env)
         self.assertEqual(proc.returncode, 2, proc.stderr)
-        self.assertIn("unknown or incomplete flag: -O3", proc.stderr)
+        self.assertIn("unknown or incomplete flag: -O9", proc.stderr)
 
     def test_regression_missing_source(self) -> None:
         proc = _run_cli(self.binary, [], self.tmp, self.env)

@@ -113,7 +113,7 @@ class UnifiedW179DriverB19TriadTests(unittest.TestCase):
         outdir = cls.tmp / "obj"
         outdir.mkdir()
         probe = cls.tmp / "probe"
-        build = _run([cls.ghc, "--make", *STRICT_FLAGS,
+        build = _run([cls.ghc, "--make", "-j4", *STRICT_FLAGS,
                       "-hide-all-packages",
                       "-package", "base", "-package", "containers",
                       "-package", "directory", "-package", "filepath",
