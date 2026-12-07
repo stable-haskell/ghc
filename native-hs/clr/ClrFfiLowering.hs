@@ -248,17 +248,19 @@ lowerFfi mode = case mode of
         Left "refuses empty FFI entry point"
     | null lib ->
         Left "refuses empty FFI library"
+    | any isVoidPrim args ->
+        Left "refuses void FFI argument (void only in return position)"
     | isClockDowncall safety entry args ret ->
         Right (clockDowncall entry)
     | otherwise ->
         Right FfiLowered
-          { loweredHasSuppressGc = safety == FfiUnsafe
+          { loweredHasSuppressGc = safety == FfiUnsafe && not errno
           , loweredSupportsLastError = errno || safety /= FfiUnsafe
           , loweredEntryPoint = entry
           , loweredCalli = ffiCalliSig args ret
           , loweredEnterSafe = safety /= FfiUnsafe
           , loweredReversePInvoke = False
-          , loweredNotes = notesFor safety errno
+          , loweredNotes = notesFor safety errno args
           }
   FfiExport entry _args _ret
     | refusedRts entry ->
@@ -298,15 +300,28 @@ lowerFfi mode = case mode of
               ]
           }
   where
-    notesFor :: FfiSafety -> Bool -> [String]
-    notesFor FfiUnsafe useErrno =
+    isVoidPrim :: FfiPrim -> Bool
+    isVoidPrim FfiVoid = True
+    isVoidPrim _ = False
+    -- INV-FFI-002 pinning lifetimes: unsafe leaves hold the
+    -- (owner, byteOffset) GCHandle/fixed anchor for the leaf only;
+    -- safe/interruptible downcalls hold the GCHandle across the whole
+    -- enterSafeForeignCall/exitSafeForeignCall transition. The anchor
+    -- is per-call and released deterministically, so no GC hole exists
+    -- on either path. SuppressGCTransition is withheld whenever the
+    -- errno channel is observed: Marshal.GetLastPInvokeError needs the
+    -- GC transition the suppression would remove.
+    notesFor :: FfiSafety -> Bool -> [FfiPrim] -> [String]
+    notesFor FfiUnsafe useErrno _ =
       [ "leaf downcall: zero GC state transition overhead"
-      , "Addr# pinned via (owner, byteOffset) GCHandle/fixed anchor"
+      , "Addr#/ByteArray# pinned via (owner, byteOffset) GCHandle/fixed anchor (leaf-scoped; released on return, INV-FFI-002)"
       ]
       ++ [ "errno preserved via Marshal.GetLastPInvokeError per fiber" | useErrno ]
-    notesFor safety useErrno =
+      ++ [ "SuppressGCTransition withheld: errno channel needs the GC transition" | useErrno ]
+    notesFor safety useErrno _ =
       [ "safe downcall bracketed by enterSafeForeignCall/exitSafeForeignCall"
       , "MaskFrame/bound-thread eligibility checked"
+      , "Addr#/ByteArray# pinned via GCHandle held across enterSafeForeignCall/exitSafeForeignCall (released after exitSafeForeignCall, INV-FFI-002)"
       ]
       ++ [ "errno preserved via Marshal.GetLastPInvokeError per fiber" | useErrno ]
       ++ [ "safety=" ++ show safety | useErrno ]

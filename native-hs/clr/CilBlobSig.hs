@@ -21,6 +21,8 @@ module CilBlobSig
   , decodeCompressedInt
   , TypeDefOrRef (..)
   , encodeTypeDefOrRef
+  , maxSigCount
+  , encodeSigCount
   , TypeRefResolver
   , TypeRefUnresolver
   , encodeTypeSig
@@ -170,8 +172,24 @@ data TypeDefOrRef
   | TDORTypeSpec Word32
   deriving (Eq, Ord, Show)
 
+-- | Largest encodable signature count under ECMA-335 II.23.2: counts
+-- and coded indexes ride compressed UInt, whose 4-byte form tops at
+-- @0x1FFFFFFF@. Larger values would need the 5-byte writer extension
+-- that 'PeCliVerifier' refuses, so they fail closed here.
+maxSigCount :: Word32
+maxSigCount = 0x1FFFFFFF
+
+-- | Encode a signature count (parameter count, generic arity, local
+-- count, coded index, @MVAR@ number) fail-closed.
+encodeSigCount :: Word32 -> Either String [Word8]
+encodeSigCount n
+  | n > maxSigCount =
+      Left "blob: signature count exceeds 29-bit compressed range"
+  | otherwise = Right (encodeCompressedUInt n)
+
 -- | Pack a 'TypeDefOrRef' into its coded-index value
--- (@rowIndex << 2 | tag@). Row 0 refuses.
+-- (@rowIndex << 2 | tag@). Row 0 refuses, as does any coded value
+-- that would exceed the 29-bit compressed range.
 encodeTypeDefOrRef :: TypeDefOrRef -> Either String Word32
 encodeTypeDefOrRef tdor = case tdor of
   TDORTypeDef r -> pack 0 r
@@ -181,7 +199,12 @@ encodeTypeDefOrRef tdor = case tdor of
     pack :: Word32 -> Word32 -> Either String Word32
     pack tag row
       | row == 0 = Left "blob: nil TypeDefOrRef cannot be encoded"
-      | otherwise = Right ((row `shiftL` 2) .|. tag)
+      | coded > maxSigCount =
+          Left "blob: TypeDefOrRef coded index exceeds 29-bit compressed range"
+      | otherwise = Right coded
+      where
+        coded :: Word32
+        coded = (row `shiftL` 2) .|. tag
 
 -- | Maps a 'CilTypeRef' to its resolved coded index.
 type TypeRefResolver = CilTypeRef -> Either String TypeDefOrRef
@@ -211,10 +234,12 @@ encodeTypeSig resolve ty = case ty of
   TObject -> Right [0x1C]
   TClass ref -> do
     coded <- resolve ref >>= encodeTypeDefOrRef
-    Right (0x12 : encodeCompressedUInt coded)
+    countBytes <- encodeSigCount coded
+    Right (0x12 : countBytes)
   TValueType ref -> do
     coded <- resolve ref >>= encodeTypeDefOrRef
-    Right (0x11 : encodeCompressedUInt coded)
+    countBytes <- encodeSigCount coded
+    Right (0x11 : countBytes)
   TSzArray elemTy -> (0x1D :) <$> encodeTypeSig resolve elemTy
   -- ECMA-335 II.23.2.12 @ELEMENT_TYPE_BYREF@ is 0x10, followed by
   -- the pointed-to @Type@.
@@ -227,15 +252,22 @@ encodeTypeSig resolve ty = case ty of
       genericInst :: Word8 -> Either String [Word8]
       genericInst code = do
         _ <- checkArgs
+        _ <- checkCount
         headBytes <- encodeTypeSig resolve headTy
         argDiff <- encodeTypeSigListB7 resolve args
+        countBytes <- encodeSigCount (fromIntegral (length args))
         case headBytes of
           (_ : codedBytes) -> Right
-            ([0x15, code] ++ codedBytes
-              ++ encodeCompressedUInt (fromIntegral (length args))
-              ++ argDiff [])
+            ([0x15, code] ++ codedBytes ++ countBytes ++ argDiff [])
           [] -> Left "blob: empty generic head encoding"
-  TMVar idx -> Right (0x1E : encodeCompressedUInt idx)
+      checkCount :: Either String ()
+      checkCount
+        | fromIntegral (length args) > maxSigCount =
+            Left "blob: signature count exceeds 29-bit compressed range"
+        | otherwise = Right ()
+  TMVar idx -> do
+    idxBytes <- encodeSigCount idx
+    Right (0x1E : idxBytes)
   where
     checkArgs :: Either String ()
     checkArgs = case ty of
@@ -334,14 +366,22 @@ encodeMethodDefSig
   :: TypeRefResolver -> Bool -> Word32 -> CilType -> [CilType]
   -> Either String [Word8]
 encodeMethodDefSig resolve hasThis genArity ret params = do
+  _ <- checkCounts
   let convByte = (if hasThis then 0x20 else 0x00)
         .|. (if genArity > 0 then 0x10 else 0x00)
+  genBytes <- if genArity > 0 then encodeSigCount genArity else Right []
+  countBytes <- encodeSigCount (fromIntegral (length params))
   retBytes <- encodeTypeSig resolve ret
   paramDiff <- encodeTypeSigListB7 resolve params
-  Right ([convByte]
-    ++ (if genArity > 0 then encodeCompressedUInt genArity else [])
-    ++ encodeCompressedUInt (fromIntegral (length params))
-    ++ retBytes ++ paramDiff [])
+  Right ([convByte] ++ genBytes ++ countBytes ++ retBytes ++ paramDiff [])
+  where
+    checkCounts :: Either String ()
+    checkCounts
+      | genArity > maxSigCount =
+          Left "blob: signature count exceeds 29-bit compressed range"
+      | fromIntegral (length params) > maxSigCount =
+          Left "blob: signature count exceeds 29-bit compressed range"
+      | otherwise = Right ()
 
 -- | Decode a @MethodDefSig@: @(hasThis, genericArity, return, params,
 -- tail)@.
@@ -400,11 +440,18 @@ encodePropertySig
   :: TypeRefResolver -> Bool -> CilType -> [CilType]
   -> Either String [Word8]
 encodePropertySig resolve hasThis ret params = do
+  _ <- checkCounts
+  countBytes <- encodeSigCount (fromIntegral (length params))
   retBytes <- encodeTypeSig resolve ret
   paramDiff <- encodeTypeSigListB7 resolve params
   Right ([0x08 .|. (if hasThis then 0x20 else 0x00)]
-    ++ encodeCompressedUInt (fromIntegral (length params))
-    ++ retBytes ++ paramDiff [])
+    ++ countBytes ++ retBytes ++ paramDiff [])
+  where
+    checkCounts :: Either String ()
+    checkCounts
+      | fromIntegral (length params) > maxSigCount =
+          Left "blob: signature count exceeds 29-bit compressed range"
+      | otherwise = Right ()
 
 -- | Decode a @PropertySig@: @(hasThis, return, params, tail)@.
 decodePropertySig
@@ -433,11 +480,16 @@ decodePropertySig unresolve bytes = case bytes of
 encodeLocalVarSig
   :: TypeRefResolver -> [CilLocal] -> Either String [Word8]
 encodeLocalVarSig resolve locals = do
+  _ <- checkCounts
   partDiff <- concatBlobsB7 <$> mapM encodeLocal locals
-  Right ([0x07]
-    ++ encodeCompressedUInt (fromIntegral (length locals))
-    ++ partDiff [])
+  countBytes <- encodeSigCount (fromIntegral (length locals))
+  Right ([0x07] ++ countBytes ++ partDiff [])
   where
+    checkCounts :: Either String ()
+    checkCounts
+      | fromIntegral (length locals) > maxSigCount =
+          Left "blob: signature count exceeds 29-bit compressed range"
+      | otherwise = Right ()
     encodeLocal :: CilLocal -> Either String [Word8]
     encodeLocal loc = do
       tyBytes <- encodeTypeSig resolve (locType loc)
