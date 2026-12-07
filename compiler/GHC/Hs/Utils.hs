@@ -1433,7 +1433,7 @@ collectEvBinders :: TcEvBinds -> [Id]
 collectEvBinders (EvBinds bs)   = foldr add_ev_bndr [] bs
 collectEvBinders (TcEvBinds {}) = panic "ToDo: collectEvBinders"
 
-collect_ty_pat_bndrs :: CollectFlag p -> HsTyPat (NoGhcTc p) -> [IdP p] -> [IdP p]
+collect_ty_pat_bndrs :: forall p. CollectFlag p -> HsTyPat (NoGhcTc p) -> [IdP p] -> [IdP p]
 collect_ty_pat_bndrs CollNoDictBinders _ bndrs = bndrs
 collect_ty_pat_bndrs CollWithDictBinders _ bndrs = bndrs
 collect_ty_pat_bndrs CollVarTyVarBinders tp bndrs =
