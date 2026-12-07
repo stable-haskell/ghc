@@ -1228,19 +1228,23 @@ checkJsMstg ref = do
 -- 'lowerMstgJsFfi' over the same module, so every leg also proves the
 -- two pipelines agree on module, field and signature. Integer lanes
 -- cross as BigInt (@i64@), references as @(ref null extern)@ objects.
-jsNodePin :: FilePath
+jsNodePin, llvmObjdumpPin :: FilePath
 jsNodePin = "/nix/store/7cvylnf8wf3r89hb983binvjb142sgkd-nodejs-24.19.0/bin/node"
+llvmObjdumpPin = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llvm-objdump"
 
-getJsNode :: IO FilePath
-getJsNode = do
-  mEnv <- lookupEnv "JSFFI_NODE"
+resolveTool :: String -> FilePath -> String -> IO FilePath
+resolveTool envKey pin exeName = do
+  mEnv <- lookupEnv envKey
   case mEnv of
     Just p -> return p
     Nothing -> do
-      hasPin <- doesFileExist jsNodePin
+      hasPin <- doesFileExist pin
       if hasPin
-        then return jsNodePin
-        else maybe jsNodePin id <$> findExecutable "node"
+        then return pin
+        else maybe pin id <$> findExecutable exeName
+
+getJsNode :: IO FilePath
+getJsNode = resolveTool "JSFFI_NODE" jsNodePin "node"
 
 runJsNode :: IORef Tally -> String -> FilePath -> [String] -> [String] -> IO ()
 runJsNode ref name node args wantLines = do
@@ -1543,10 +1547,7 @@ checkObjdump ref = do
         let wasm = tmp </> "wasmgc-check-fib20.wasm"
             bytes = writeWasm wmod
         BS.writeFile wasm bytes
-        mObj <- lookupEnv "LLVM_OBJDUMP"
-        let objdump = case mObj of
-              Just p -> p
-              Nothing -> "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llvm-objdump"
+        objdump <- resolveTool "LLVM_OBJDUMP" llvmObjdumpPin "llvm-objdump"
         (code, out, _err) <- readProcessWithExitCode objdump ["-h", wasm] ""
         putStrLn ("--- llvm-objdump -h " ++ wasm ++ " ---")
         putStrLn out

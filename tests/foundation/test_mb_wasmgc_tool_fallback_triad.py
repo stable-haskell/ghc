@@ -39,9 +39,11 @@ class WasmGcToolFallbackTriadTests(unittest.TestCase):
         self.assertNotIn("maybe jsNodePin id <$> lookupEnv", writer_src)
         self.assertNotIn("maybe nodePin id <$> lookupEnv", jsffi_src)
         self.assertNotIn("maybe wasmtimePin id <$> lookupEnv", jsffi_src)
+        self.assertNotIn('Nothing -> "/nix/store/', writer_src)
 
-        self.assertIn("doesFileExist jsNodePin", writer_src)
-        self.assertIn('findExecutable "node"', writer_src)
+        self.assertIn("resolveTool", writer_src)
+        self.assertIn('"node"', writer_src)
+        self.assertIn('"llvm-objdump"', writer_src)
         self.assertIn("resolveTool", jsffi_src)
         self.assertIn('findExecutable exeName', jsffi_src)
 
