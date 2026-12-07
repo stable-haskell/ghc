@@ -57,6 +57,15 @@
             jdk = pkgs.temurin-bin-25;
             bcprov = bcprovJdk18on183;
           };
+          nativeGhc = pkgs.callPackage ./nix/native-ghc.nix {
+            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
+            ghcSrcRev = ghc-src.rev;
+            bootstrapGhc = pkgs.haskell.compiler.ghc984;
+            # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
+            optpHsc2hsDiagBuild = false;
+            # Rev49 host CG argv capture: 132000Z attempt consumed; restored false.
+            optpCgArgvCaptureBuild = false;
+          };
         in
         {
           ghc-src = ghc-src;
@@ -71,15 +80,7 @@
           ghc-jvm-rts-test = jvmModules.ghc-jvm-rts-test;
           ghc-jvm-compiler-test = jvmModules.ghc-jvm-compiler-test;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
-          native-ghc = pkgs.callPackage ./nix/native-ghc.nix {
-            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
-            ghcSrcRev = ghc-src.rev;
-            bootstrapGhc = pkgs.haskell.compiler.ghc984;
-            # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
-            optpHsc2hsDiagBuild = false;
-            # Rev49 host CG argv capture: 132000Z attempt consumed; restored false.
-            optpCgArgvCaptureBuild = false;
-          };
+          native-ghc = nativeGhc;
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
             ghcSrcRev = ghc-src.rev;
@@ -101,7 +102,7 @@
           flagship-native-deps-json = (pkgs.callPackage ./nix/flagship-native-deps.nix {
             iohkNix = null;
           }).manifestJson;
-        } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+        } // (if system == "aarch64-darwin" then {
           # Goal 0022 / ADR 0010. The oracle is the store path bound in
           # artifacts/native-ghc/manifest.json, NOT `native-ghc` above, which
           # no longer evaluates to that path. builtins.storePath is the one
@@ -110,7 +111,13 @@
             oracle = builtins.storePath
               (builtins.fromJSON (builtins.readFile ./artifacts/native-ghc/manifest.json)).nix_output_path;
           };
-        });
+        } else {
+          # Non-Darwin builders (e.g. x86_64-linux-9) build the frontend
+          # against their own platform's `native-ghc` oracle derivation.
+          ghc-jvm-frontend = pkgs.callPackage ./nix/ghc-jvm-frontend.nix {
+            oracle = nativeGhc;
+          };
+        }));
 
       devShells = forAllSystems (system:
         let
