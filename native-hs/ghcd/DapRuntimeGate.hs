@@ -18,6 +18,8 @@ module DapRuntimeGate
   , ShadowEval (..)
   , newGate
   , runAction
+  , runAttach
+  , runSetBpAt
   , runScript
   , gateDigest
   , sessionDigest
@@ -29,9 +31,10 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
-                      Session, ThreadId, dispatch, sessBreakpoints,
-                      sessExcFilters, sessGotTrapped, sessHeap,
-                      sessLogpoints, sessThreads, sessWatchpoints)
+                      Session, ThreadId, attachAtGeneration, dispatch,
+                      sessBreakpoints, sessExcFilters, sessGotTrapped,
+                      sessHeap, sessLogpoints, sessThreads,
+                      sessWatchpoints, setBreakpointsAtGeneration)
 import GhcdDapJson (Json (..))
 
 -- Note [Gate pause protocol]
@@ -258,6 +261,25 @@ runStep g tid req = do
   if paused
     then return (RespError ("paused thread " ++ show tid))
     else modifyMVar (gateSession g) (\s -> return (dispatch s req))
+
+-- | Attach (launch/park the live fiber) through the writer lock, only
+-- at the caller's pinned generation. Delegates to
+-- 'attachAtGeneration', so the gate agrees verbatim with the engine
+-- on every refusal. See Note [DAP epoch-pinned attach and
+-- breakpoints] in GhcdDapEngine.
+runAttach :: Gate -> Int -> IO DapResponse
+runAttach g known =
+  modifyMVar (gateSession g) (\s -> return (attachAtGeneration s known))
+
+-- | Install one breakpoint list through the writer lock, only at the
+-- caller's pinned generation. Delegates to
+-- 'setBreakpointsAtGeneration', so the gate agrees verbatim with the
+-- engine on every refusal. See Note [DAP epoch-pinned attach and
+-- breakpoints] in GhcdDapEngine.
+runSetBpAt :: Gate -> String -> [Int] -> Int -> IO DapResponse
+runSetBpAt g file ls known =
+  modifyMVar (gateSession g)
+    (\s -> return (setBreakpointsAtGeneration s file ls known))
 
 -- | Run a whole script through one gate in order.
 runScript :: Gate -> [GateAction] -> IO [DapResponse]

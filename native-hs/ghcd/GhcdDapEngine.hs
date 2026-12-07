@@ -71,6 +71,12 @@ module GhcdDapEngine
   , BpCond (..)
   , dispatch
   , maxScopedFrame
+    -- * INV-COMP-008 epoch-pinned attach and wire validation
+  , validateSeq
+  , validateThreadId
+  , validateFrameId
+  , attachAtGeneration
+  , setBreakpointsAtGeneration
     -- * DAP framing
   , encodeFrame
   , decodeFrame
@@ -992,6 +998,92 @@ breakpointsJson ls = JObj
   [ ("breakpoints"
     , JArr [ JObj [ ("verified", jbool True)
                   , ("line", jnum l) ] | l <- ls ]) ]
+
+-- Note [DAP epoch-pinned attach and breakpoints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 (strict cache and daemon epoch invalidation) requires
+-- every debug operation to fail closed on a stale epoch: the
+-- compiler, RTS and codegen fingerprint is the session generation
+-- ('sessGeneration', installed by 'ReqHotSwap'), and any caller whose
+-- generation disagrees must refuse with
+-- @stale generation K (current G)@ instead of reusing an incompatible
+-- artifact ('ReqSyncBreakpoints' and 'ReqHotSwapDiff' already do).
+-- The attach path ('launch' via 'parkLiveThread') and plain
+-- 'ReqSetBreakpoints' carried no such pin, so a stale pre-reload
+-- client could park the live fiber or rebind breakpoints at the wrong
+-- epoch. 'attachAtGeneration' parks the live fiber only at a matching
+-- generation and 'setBreakpointsAtGeneration' installs a breakpoint
+-- list only at a match; both refuse @bad generation N@ for negatives
+-- and @stale generation K (current G)@ for mismatches with the
+-- session byte-identical, reusing the Slice 16 refusal vocabulary.
+-- 'validateSeq' validates one DAP wire sequence number (negatives
+-- refuse @bad seq N@); 'validateThreadId' and 'validateFrameId' pin
+-- the 1-based id contract with the exact @unknown thread N@ /
+-- @unknown frame N@ messages 'dispatch' already emits, so wiring them
+-- into the wire layer cannot change any pinned refusal string.
+-- See Note [Slice 16 shadow-eval structured inspection and hot-swap
+-- generation] for the generation contract underneath.
+--
+-- See Note [DAP epoch-pinned attach and breakpoints] at
+-- 'validateSeq', 'validateThreadId', 'validateFrameId',
+-- 'attachAtGeneration' and 'setBreakpointsAtGeneration'.
+
+-- | Validate one DAP wire sequence number: negatives refuse
+-- fail-closed. See Note [DAP epoch-pinned attach and breakpoints].
+validateSeq :: Int -> Either String Int
+validateSeq s
+  | s < 0 = Left ("bad seq " ++ show s)
+  | otherwise = Right s
+
+-- | Validate one DAP thread id (1-based; anything else names no
+-- thread). See Note [DAP epoch-pinned attach and breakpoints].
+validateThreadId :: ThreadId -> Either String ThreadId
+validateThreadId t
+  | t < 1 = Left ("unknown thread " ++ show t)
+  | otherwise = Right t
+
+-- | Validate one DAP frame id (1-based; anything else names no
+-- frame). See Note [DAP epoch-pinned attach and breakpoints].
+validateFrameId :: Int -> Either String Int
+validateFrameId f
+  | f < 1 = Left ("unknown frame " ++ show f)
+  | otherwise = Right f
+
+-- | Attach (launch/park the live fiber) only at the caller's pinned
+-- generation: a mismatch refuses with the session untouched.
+-- See Note [DAP epoch-pinned attach and breakpoints].
+attachAtGeneration :: Session -> Int -> (Session, DapResponse)
+attachAtGeneration s known
+  | known < 0 = (s, RespError ("bad generation " ++ show known))
+  | known /= sessGeneration s =
+      (s, RespError ("stale generation " ++ show known
+                     ++ " (current " ++ show (sessGeneration s) ++ ")"))
+  | otherwise =
+      ( parkLiveThread s
+      , RespOk (JObj [ ("attached", jbool True)
+                     , ("threadId", jnum 1)
+                     , ("generation", jnum known) ]) )
+
+-- | Install one breakpoint list only at the caller's pinned
+-- generation. The epoch gate runs first (INV-COMP-008), then the
+-- source and line checks; every refusal leaves the session
+-- byte-identical. See Note [DAP epoch-pinned attach and breakpoints].
+setBreakpointsAtGeneration :: Session -> String -> [Int] -> Int
+                           -> (Session, DapResponse)
+setBreakpointsAtGeneration s file ls known
+  | known < 0 = (s, RespError ("bad generation " ++ show known))
+  | known /= sessGeneration s =
+      (s, RespError ("stale generation " ++ show known
+                     ++ " (current " ++ show (sessGeneration s) ++ ")"))
+  | null file = (s, RespError "missing source")
+  | otherwise = case badBpLine ls of
+      Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+      Nothing ->
+        ( applyBreakpoints s file ls
+        , RespOk (JObj [ ("generation", jnum known)
+                       , ("breakpoints", JArr
+                           [ JObj [ ("verified", jbool True)
+                                  , ("line", jnum l) ] | l <- ls ]) ]) )
 
 -- ------------------------------------------------- paused TSO inspection
 
