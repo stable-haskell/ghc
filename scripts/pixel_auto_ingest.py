@@ -4,17 +4,17 @@
 """Automated remote-pixel ``junit.xml`` auto-ingest (Slice A2).
 
 Pulls one upstream ``runtests.py`` JUnit file from a remote Mac pixel host
-(via ``scripts/remote_ssh.sh --rsync`` with an explicit timeout, or from a
+(via ``scripts/remote_ssh.py --rsync`` with an explicit timeout, or from a
 local path when ``--host local``), validates it fail-closed (well-formed XML
-with a non-zero testcase count), ingests it into the longitudinal pixel
-store (``scripts/testsuite_pixel_matrix.py ingest``), runs the cluster
-analyzer when a baseline exists (``scripts/analyze_pixel_clusters.py``),
-refreshes every cockpit dashboard (``scripts/refresh_all_dashboards.py``),
-and emits one compact JSON document on stdout plus a 3-line human summary
-on stderr.
+with a non-zero testcase count for the requested way), ingests it into the
+longitudinal pixel store (``scripts/testsuite_pixel_matrix.py ingest``),
+runs the cluster analyzer when a baseline exists
+(``scripts/analyze_pixel_clusters.py``), refreshes every cockpit dashboard
+(``scripts/refresh_all_dashboards.py``), and emits one compact JSON document
+on stdout plus a 3-line human summary on stderr.
 
 Every subprocess call carries an explicit timeout; remote access always
-goes through ``scripts/remote_ssh.sh`` (never bare interactive ``ssh``).
+goes through ``scripts/remote_ssh.py`` (never bare interactive ``ssh``).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,6 +60,83 @@ PIXEL_WAYS = frozenset({
     "profthreaded", "threaded1", "threaded2", "threaded2_O2",
     "ghci", "ghci-opt", "-O", "-O1",
 })
+
+# Note [W180 way normalization]: ``-O``/``-O1`` (raw GHC optimization
+# flags) and ``O1`` all name the repo-level optimized way ``opt``
+# (``-O1``); the ingestor stores the facet way verbatim, so passing a
+# raw spelling through would fork a second ``-O``/``-O1``/``O1`` facet
+# next to the ``opt`` facet measuring the same lane (deltas against the
+# previous ``opt`` run read zero and the viewer renders two columns for
+# one lane).  Mirror ``WAY_ALIASES``/``normalize_way`` in
+# ``scripts/run_upstream_runtests.py``: accept every ``PIXEL_WAYS``
+# spelling, then canonicalize before validating, tallying, ingesting,
+# and reporting, so the stored facet always carries the canonical key.
+WAY_ALIASES = {
+    "-O": "opt",
+    "-O1": "opt",
+    "O1": "opt",
+    "opt": "opt",
+}
+
+
+def normalize_way(way: str) -> str:
+    """Canonicalize a ``--way`` spelling to its stored facet key.
+
+    ``-O``/``-O1``/``O1``/``opt`` all become ``opt``; every other token
+    passes through unchanged for ``validate_args`` to accept or refuse.
+    Non-string tokens pass through untouched (validation fails them
+    closed).
+    """
+    if isinstance(way, str) and way in WAY_ALIASES:
+        return WAY_ALIASES[way]
+    return way
+
+
+def canonical_variant(variant: str) -> str:
+    """Canonical stored-matrix label for a ``--variant`` key.
+
+    Mirrors ``canonical_matrix_target`` in
+    ``scripts/testsuite_pixel_matrix.py``: the legacy
+    ``"stock-ghc-oracle"`` label canonicalizes to ``"stock"`` (the
+    ingestor stores it canonicalized), so pre/post facet lookups must
+    compare canonical labels or deltas against a ``stock`` run read
+    zero.  Every other key passes through unchanged.
+    """
+    if variant == "stock-ghc-oracle":
+        return "stock"
+    return variant
+
+
+# Upstream JUnit testcase name: ``<testname>(<way>)``; the ``classname``
+# attribute repeats the way, never the suite directory.  Mirrors
+# ``_TESTCASE_NAME_RE`` in ``scripts/testsuite_pixel_matrix.py`` so the
+# pre-ingest tally filters the same evidence population the ingestor
+# stores for one facet.
+_TESTCASE_NAME_RE = re.compile(r"^(?P<test>.+)\((?P<way>[^()]+)\)\s*$")
+
+# Exactly the XML-1.0-illegal ASCII control bytes stripped by
+# ``_read_sanitized_junit_bytes`` in
+# ``scripts/testsuite_pixel_matrix.py`` (see Note [JUnit control-byte
+# sanitization] there): upstream ``runtests.py`` embeds raw compiler
+# output (e.g. ANSI color escapes re-enabled by a per-test
+# ``-fdiagnostics-color=always``) verbatim in ``<failure>`` text, and a
+# strict parse would fail-closed a whole 65k-test run for a few dirty
+# bytes the ingestor itself accepts.  Sanitization never invents
+# structure: it only deletes bytes no well-formed XML 1.0 document may
+# contain, so truncated tags, mismatched tags, and wrong roots still
+# fail closed below exactly as before.
+_JUNIT_ILLEGAL_BYTES_RE = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _local(tag: object) -> str:
+    """Local element name with any ``{namespace}`` prefix stripped.
+
+    Upstream ``runtests.py`` emits bare tags, but a namespaced producer
+    (``<testsuites xmlns=...>``) must validate on its local names, not
+    fail closed as a wrong root or tally zero testcases.
+    """
+    text = tag if isinstance(tag, str) else ""
+    return text.rsplit("}", 1)[-1] if "}" in text else text
 
 
 def fail(message: str) -> NoReturn:
@@ -133,7 +211,7 @@ def fetch_junit(host: str, remote_junit: str, dest: Path) -> None:
         fail("rsync pull from %s failed: %s" % (host, tail_text))
 
 
-def summarize_junit(path: Path) -> Dict[str, int]:
+def summarize_junit(path: Path, way: Optional[str] = None) -> Dict[str, int]:
     """Validate *path* fail-closed and tally testcase outcomes.
 
     Mirrors the ``type``-substring classification of
@@ -141,32 +219,58 @@ def summarize_junit(path: Path) -> Dict[str, int]:
     skipped, a ``<failure>``/``<error>`` whose ``type`` names an
     unexpected pass is an unexpected pass, expected/fragile failures are
     expected, any other failure is a failure, and a bare testcase is a
-    pass. Corrupt XML, a wrong root, a nameless testcase, or a zero
-    testcase count raises ``ValueError``.
+    pass.  Control bytes illegal in XML 1.0 are stripped before parsing
+    (exactly like the ingestor), and namespaced tags compare by local
+    name, so producer encodings the ingestor accepts validate here too.
+
+    When *way* is given, only entries whose evidence way matches are
+    tallied (the evidence way comes from ``name(<way>)``, falling back
+    to ``classname`` exactly like the ingestor), so the tallies describe
+    the same population the ingestor stores for one facet.  Corrupt XML,
+    a wrong root, a nameless (or whitespace-only-named) testcase, a zero
+    testcase count, or zero entries for the requested way raises
+    ``ValueError``.
     """
     try:
-        root = ET.parse(str(path)).getroot()
-    except ET.ParseError as exc:
-        raise ValueError("malformed JUnit XML %s: %s" % (path, exc))
+        raw = Path(path).read_bytes()
     except OSError as exc:
         raise ValueError("cannot read JUnit XML %s: %s" % (path, exc))
-    if root.tag not in ("testsuite", "testsuites"):
+    try:
+        root = ET.fromstring(_JUNIT_ILLEGAL_BYTES_RE.sub(b"", raw))
+    except ET.ParseError as exc:
+        raise ValueError("malformed JUnit XML %s: %s" % (path, exc))
+    if _local(root.tag) not in ("testsuite", "testsuites"):
         raise ValueError("malformed JUnit XML %s: root is <%s>, want "
-                         "<testsuite> or <testsuites>" % (path, root.tag))
+                         "<testsuite> or <testsuites>"
+                         % (path, _local(root.tag)))
+    if way is not None:
+        way = normalize_way(way)
     tallies = {"testcases": 0, "passed": 0, "failed": 0,
                "unexpected_pass": 0, "skipped": 0, "expected": 0}
-    for testcase in root.iter("testcase"):
+    seen_ways: set = set()
+    for testcase in root.iter():
+        if _local(testcase.tag) != "testcase":
+            continue
         name = testcase.get("name")
-        if not name:
+        if not name or not name.strip():
             raise ValueError("malformed JUnit XML %s: testcase without "
                              "a name" % (path,))
+        match = _TESTCASE_NAME_RE.match(name)
+        if match:
+            entry_way = match.group("way")
+        else:
+            entry_way = testcase.get("classname") or "normal"
+        seen_ways.add(entry_way)
+        if way is not None and entry_way != way:
+            continue
         tallies["testcases"] += 1
         outcome = "passed"
         for child in testcase:
-            if child.tag == "skipped":
+            local = _local(child.tag)
+            if local == "skipped":
                 outcome = "skipped"
                 break
-            if child.tag in ("failure", "error"):
+            if local in ("failure", "error"):
                 ftype = (child.get("type") or "").casefold()
                 if "unexpected pass" in ftype:
                     outcome = "unexpected_pass"
@@ -182,6 +286,10 @@ def summarize_junit(path: Path) -> Dict[str, int]:
                 outcome = "failed"
         tallies[outcome] += 1
     if tallies["testcases"] == 0:
+        if way is not None and seen_ways:
+            raise ValueError("no runtests entries for way %r in %s "
+                             "(saw ways: %s)"
+                             % (way, path, ", ".join(sorted(seen_ways))))
         raise ValueError("empty JUnit XML %s: zero testcases, refusing "
                          "ingest" % (path,))
     return tallies
@@ -205,7 +313,14 @@ def run_checked(argv: List[str], timeout_s: int, label: str) -> str:
 
 def facet_counts(store_path: Path, variant: str,
                  way: str) -> Optional[Dict[str, int]]:
-    """Tally the latest stored run for one facet; ``None`` when absent."""
+    """Tally the latest stored run for one facet; ``None`` when absent.
+
+    Both the requested and the stored target compare canonicalized (see
+    :func:`canonical_variant`): the ingestor stores the legacy
+    ``stock-ghc-oracle`` evidence under ``stock``, so an uncanonicalized
+    comparison would miss the previous run and report zero deltas.
+    """
+    variant = canonical_variant(variant)
     try:
         raw = json.loads(store_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -217,7 +332,8 @@ def facet_counts(store_path: Path, variant: str,
     for run in runs:
         if not isinstance(run, dict):
             continue
-        if run.get("target") != variant or run.get("way") != way:
+        if canonical_variant(run.get("target") or "") != variant \
+                or run.get("way") != way:
             continue
         key = (run.get("timestamp", ""), run.get("commit", ""),
                run.get("run_id", ""))
@@ -240,6 +356,9 @@ def facet_counts(store_path: Path, variant: str,
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     validate_args(args)
+    # See Note [W180 way normalization]: the stored facet, the tally
+    # filter, and every report carry the canonical key.
+    way = normalize_way(args.way)
     local_dir = Path(args.local_dir) if args.local_dir \
         else REPO / "pixel-out" / args.variant
     dest = local_dir / "junit.xml"
@@ -250,7 +369,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ingest_argv = [sys.executable, str(MATRIX), "ingest",
                    "--catalog", str(catalog),
                    "--from-runtests", str(dest),
-                   "--target", args.variant, "--way", args.way,
+                   "--target", args.variant, "--way", way,
                    "--out", str(store)]
     if args.commit:
         ingest_argv += ["--commit", args.commit]
@@ -264,10 +383,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("HOST=%s" % args.host)
         print("REMOTE_JUNIT=%s" % args.remote_junit)
         print("VARIANT=%s" % args.variant)
-        print("WAY=%s" % args.way)
+        print("WAY=%s" % way)
         print("COMMIT=%s" % (args.commit or "(auto HEAD)"))
         print("LOCAL_DIR=%s" % local_dir)
-        fetch_argv = ["scripts/remote_ssh.sh",
+        fetch_argv = [os.path.basename(str(REMOTE_SSH)),
                       "--timeout", str(FETCH_TIMEOUT_S),
                       "--rsync", "-az",
                       args.host + ":" + args.remote_junit, str(dest)]
@@ -282,12 +401,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not catalog.is_file():
         fail("missing catalog %s" % catalog)
-    before = facet_counts(store, args.variant, args.way) \
+    before = facet_counts(store, args.variant, way) \
         if store.is_file() else None
 
     fetch_junit(args.host, args.remote_junit, dest)
     try:
-        tallies = summarize_junit(dest)
+        tallies = summarize_junit(dest, way)
     except ValueError as exc:
         fail(str(exc))
 
@@ -317,7 +436,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         run_checked(refresh_argv, REFRESH_TIMEOUT_S, "dashboard refresh")
         refreshed = True
 
-    after = facet_counts(store, args.variant, args.way)
+    after = facet_counts(store, args.variant, way)
     if before is not None and after is not None:
         deltas = {key: after[key] - before[key] for key in after}
     else:
@@ -339,14 +458,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         "testcases": tallies["testcases"],
         "unexpected_pass": tallies["unexpected_pass"],
         "variant": args.variant,
-        "way": args.way,
+        "way": way,
     }
     print(json.dumps(result, sort_keys=True))
     short_commit = result["commit"]
     if len(short_commit) > 12:
         short_commit = short_commit[:12]
     line1 = "pixel-ingest %s/%s@%s from %s:%s -> %s" % (
-        args.variant, args.way, short_commit, args.host,
+        args.variant, way, short_commit, args.host,
         args.remote_junit, dest)
     line2 = "PASS %d FAIL %d UNEXPECTED_PASS %d (%d testcases, %d skipped)" % (
         tallies["passed"], tallies["failed"],
