@@ -3,9 +3,66 @@ package ghcjvm.rts;
 
 import java.util.Objects;
 
-/** Fixed lifted-result prompt# entry; all suspension state is explicit. */
+/**
+ * Fixed lifted-result prompt# entry; all suspension state is explicit.
+ *
+ * <p>Also owns the {@code control0#} missing-prompt raise (See Note
+ * [Missing-prompt raise for control0#]): the only capture engine stays
+ * {@code ContinuationOps.control0}, which this entry delegates to before
+ * converting exactly the missing-prompt fault into the GHC raise.
+ */
 public final class PromptTagOps {
   private PromptTagOps() {}
+
+  /*
+   * Note [Missing-prompt raise for control0#]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * GHC raises when capture finds no matching prompt: `stg_control0zh_ll`
+   * jumps to `stg_raisezh(noMatchingContinuationPrompt)` (see Note [When
+   * capturing the continuation fails] in Continuation.c), so the
+   * `cont_missing_prompt_err` program dies with exit 1 and
+   * `prog: Uncaught exception
+   * ghc-internal:GHC.Internal.Control.Exception.Base.NoMatchingContinuationPrompt:`
+   * followed by
+   * `GHC.Internal.Exts.control0#: no matching prompt in the current continuation`.
+   * The lane engine instead reports every capture rejection as a fault
+   * (`ContinuationOps.control0Rejected`: exit 4, invisible to `catch#`).
+   *
+   * <p>This entry delegates to the canonical engine first and converts
+   * the capture-failure faults into the GHC raise. `prepare` is a
+   * read-only classification phase: on rejection the engine has mutated
+   * nothing (no Pap, no detach, no staging), so clearing the fault and
+   * raising unwinds the intact stack exactly like a native raise. The
+   * canonical `ContinuationCapture.prepare` stays the single
+   * stack-walking authority: identity (`==`) tag equality and
+   * segment-link/underflow traversal are classified there, never
+   * reimplemented here. Converted faults are exactly the two shapes that
+   * mean "no prompt matched": the empty-stack `"no matching prompt"`
+   * and the underflow/barrier `"capture barrier before matching prompt"`
+   * (a `STOP` bottom, a wrong tag scanned past its delimiter, or an
+   * update/STM barrier above the prompt — native
+   * `captureContinuationAndAbort` returns NULL for all three failure
+   * classes and `stg_control0zh_ll` raises the same exception). Corrupt
+   * geometry, dangling payload, and invalid tag/masking faults keep the
+   * engine classification: corruption has no defined Haskell semantics,
+   * and contract violations stay faults. The composed fault texts are
+   * pinned by the `test_pixel_w185_continuations_triad` regression leg,
+   * so any engine recomposition fails loudly instead of silently
+   * restoring the fault.
+   *
+   * <p>The payload is a raise-only `Con.C0` placeholder (same interim as
+   * the `RtsExceptions` family: catchable by `catch#`, no typed
+   * `SomeException` elimination claimed). Its info name carries the exact
+   * GHC two-line display, which the existing `TopHandler.display` `Con`
+   * fallback renders byte-identically; the info is never installed as a
+   * frame, entered, or decoded. A future exception-roots slice retires
+   * the name-carried text behind a real `TopHandler` branch without
+   * touching this raise site.
+   *
+   * <p>Cost: zero on the success path (one engine call, no extra scan,
+   * no slice-pool disturbance); the conversion runs only on the already
+   * faulted missing-prompt trajectory.
+   */
 
   /**
    * Install a tag-bearing return frame, then deliver the action's State# VOID
@@ -38,4 +95,63 @@ public final class PromptTagOps {
     f.clearResultBank();
     return Apply.applyVoid(f, action);
   }
+
+  /**
+   * The {@code control0#} entry emitted by {@code ContinuationFamily}
+   * (See Note [Missing-prompt raise for control0#]).
+   *
+   * <p>Delegates to the canonical engine, converting the two
+   * no-prompt-matched faults into the GHC raise. Every other status,
+   * including handler-applicability and corrupt-geometry faults, passes
+   * through unchanged.
+   */
+  public static int control0(Fiber f, PromptTag tag, Object handler) {
+    int status = ContinuationOps.control0(f, tag, handler);
+    if (status == Abi.FAULT && isNoPromptMatched(f.faultMessage())) {
+      // The engine rejected before any stack mutation (See Note
+      // [Missing-prompt raise for control0#]), so clearing the fault and
+      // raising unwinds the intact stack exactly like a native raise.
+      f.clearFault();
+      return raiseNoMatchingPrompt(f);
+    }
+    return status;
+  }
+
+  /** Cold GHC raise (See Note [Missing-prompt raise for control0#]). */
+  private static int raiseNoMatchingPrompt(Fiber f) {
+    return f.raiseUser(NO_MATCHING_PROMPT);
+  }
+
+  /**
+   * True for exactly the two engine fault compositions that mean "no
+   * prompt matched" (See Note [Missing-prompt raise for control0#]).
+   * Pinned by the `test_pixel_w185_continuations_triad` regression leg;
+   * any engine recomposition fails loudly there instead of silently
+   * restoring the fault on this path.
+   */
+  private static boolean isNoPromptMatched(String fault) {
+    return MISSING_PROMPT_FAULT.equals(fault) || CAPTURE_BARRIER_FAULT.equals(fault);
+  }
+
+  /** The engine's composed empty-stack missing-prompt fault. */
+  private static final String MISSING_PROMPT_FAULT =
+      "control0 capture rejected: no matching prompt";
+
+  /** The engine's composed underflow/barrier missing-prompt fault. */
+  private static final String CAPTURE_BARRIER_FAULT =
+      "control0 capture rejected: capture barrier before matching prompt";
+
+  /**
+   * Raise-only {@code NoMatchingContinuationPrompt} placeholder. The info
+   * name carries the exact GHC two-line display for the existing
+   * {@code TopHandler.display} {@code Con} fallback; the info is never
+   * installed as a frame, entered, or decoded (See Note [Missing-prompt
+   * raise for control0#]).
+   */
+  private static final Info NO_MATCH_INFO = Info.constructor(
+      "ghc-internal:GHC.Internal.Control.Exception.Base.NoMatchingContinuationPrompt:\n\n"
+          + "GHC.Internal.Exts.control0#: no matching prompt in the current continuation",
+      1, new byte[0]);
+
+  private static final Con NO_MATCHING_PROMPT = new Con.C0(NO_MATCH_INFO);
 }

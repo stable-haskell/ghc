@@ -31,7 +31,11 @@ public final class ContinuationFamily implements PrimopFamilySpi {
   // allowlist] in Loader).
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_TAG = ClassDesc.of("ghcjvm.rts.PromptTag");
-  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.ContinuationOps");
+  // The missing-prompt raise lives in PromptTagOps, not the capture
+  // engine (See Note [Missing-prompt raise for control0#] in PromptTagOps).
+  // The descriptor is unchanged: PromptTagOps.control0 takes
+  // (Fiber, PromptTag, Object).
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.PromptTagOps");
   private static final MethodTypeDesc MT_CONTROL =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_TAG, CD_Object);
   private static final Map<String, Handler> HANDLERS =
