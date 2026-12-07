@@ -7606,13 +7606,13 @@ check-wasmgc-writer: ## Build and run the pure-Haskell MSTG 3.0 -> WebAssembly 3
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
+	 $(CAS_CRYPTO_LD) -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/wasmgc/WasmGcDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-wasmgc"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
+	 $(CAS_CRYPTO_LD) -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/wasmgc/WasmGcWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check"; \

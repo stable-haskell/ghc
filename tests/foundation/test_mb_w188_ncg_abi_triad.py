@@ -50,6 +50,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -339,6 +340,7 @@ def _run_probe(ghc: str, tmp: Path) -> tuple[
          "-package", "base", "-package", "bytestring",
          "-package", "containers",
          "-inative-hs/codegen", "-inative-hs/mstg", "-inative-hs/jstg",
+         *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
          str(src), "-outputdir", str(objdir), "-o", str(binary)],
         capture_output=True, text=True, timeout=600, cwd=str(ROOT),
     )

@@ -351,18 +351,31 @@ class RegressionContractTest(unittest.TestCase):
         # Added lines only (pre-existing prose such as "'MstgLint'
         # criterion" is not benchmark special-casing): the fix diff
         # carries no benchmark-harness or symbol-name special-casing.
+        diff_args = ["git", "diff", "--unified=0", "--",
+                     "native-hs/mstg/MstgLint.hs",
+                     "native-hs/mstg/MstgOpt.hs",
+                     "native-hs/mstg/MstgOptGeneral.hs"]
         proc = subprocess.run(
-            [
-                "git", "diff", "--unified=0", "--",
-                "native-hs/mstg/MstgLint.hs",
-                "native-hs/mstg/MstgOpt.hs",
-                "native-hs/mstg/MstgOptGeneral.hs",
-            ],
+            diff_args,
             capture_output=True,
             text=True,
             cwd=str(ROOT),
             timeout=120,
         )
+        if not proc.stdout.strip():
+            # Post-commit on master: inspect the most recent commit touching MstgLint.hs.
+            rev = subprocess.run(
+                ["git", "log", "-n", "1", "--format=%H", "--", "native-hs/mstg/MstgLint.hs"],
+                capture_output=True, text=True, cwd=str(ROOT), timeout=60,
+            ).stdout.strip()
+            if rev:
+                proc = subprocess.run(
+                    ["git", "diff", "--unified=0", f"{rev}~1", rev, "--",
+                     "native-hs/mstg/MstgLint.hs",
+                     "native-hs/mstg/MstgOpt.hs",
+                     "native-hs/mstg/MstgOptGeneral.hs"],
+                    capture_output=True, text=True, cwd=str(ROOT), timeout=120,
+                )
         added = "\n".join(
             line[1:]
             for line in proc.stdout.splitlines()

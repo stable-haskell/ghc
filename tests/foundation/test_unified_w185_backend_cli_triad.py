@@ -608,7 +608,9 @@ class BuildAndRun(unittest.TestCase):
             harness.write_text(HARNESS_MAIN, encoding="utf-8")
             incs = ["-i" + str(overlay / "native-hs" / d) for d in _OVERLAY_DIRS]
             build = _run(
-                [ghc, "--make", PROBE_OPT_FLAG, *REQUIRED_GHC_FLAGS, *incs,
+                [ghc, "--make", PROBE_OPT_FLAG, *REQUIRED_GHC_FLAGS,
+                 *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
+                 *incs,
                  str(harness),
                  "-odir", str(cls._obj), "-hidir", str(cls._obj),
                  "-o", str(exe)],

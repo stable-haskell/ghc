@@ -473,7 +473,9 @@ class HostFfi3TargetTriad(unittest.TestCase):
         cls.env = env
         cls.probe_bin = tmp / "bin" / "w188-host-ffi-probe"
         cls.build_proc = run(
-            [NIX_GHC, "--make", "-j2", *STRICT_FLAGS, *INCLUDES,
+            [NIX_GHC, "--make", "-j2", *STRICT_FLAGS,
+             *(["-optl-lcrypto"] if os.uname().sysname == "Linux" else []),
+             *INCLUDES,
              "-i" + str(tmp), str(probe),
              "-outputdir", str(tmp / "obj"), "-o", str(cls.probe_bin)],
             env,

@@ -58,6 +58,7 @@ module ClrTargetInfo
   ) where
 
 import Data.Char (isDigit, toLower)
+import qualified Data.List (foldl')
 import System.FilePath (takeFileName)
 
 -- | Canonical target triple for the CoreCLR JIT bindist.
@@ -160,7 +161,7 @@ clrLeakedHostMacrosB11 defs =
   [macro | (macro, hit) <- zip hostileHostMacros hits, hit]
   where
     hits :: [Bool]
-    hits = foldl' mark [False, False, False, False, False] defs
+    hits = Data.List.foldl' mark [False, False, False, False, False] defs
     mark :: [Bool] -> String -> [Bool]
     mark [seenX86, seenAarch64, seenDarwin, seenLinux, seenMingw] def =
       [ seenX86 || def == "x86_64_HOST_ARCH"

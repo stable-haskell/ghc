@@ -663,6 +663,7 @@ def _build_probe(tmp: Path, files: dict[str, str], main: str, exe: Path) -> None
     assert _ghc() is not None
     build = subprocess.run(
         [_ghc(), "--make", "-O1", *REQUIRED_GHC_FLAGS,
+         *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
          "-i" + str(tmp), "-i" + str(MSTG), "-i" + str(JSTG),
          str(tmp / main),
          "-odir", str(tmp / "obj"), "-hidir", str(tmp / "obj"),

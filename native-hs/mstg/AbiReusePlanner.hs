@@ -42,6 +42,7 @@ module AbiReusePlanner
 
 import qualified ArtifactAbi as ABI
 import qualified Data.ByteString as B
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
@@ -108,7 +109,7 @@ reverseDependents :: DependencyGraph -> Map.Map ModuleId [ModuleId]
 reverseDependents (DependencyGraph graph) =
   Map.foldlWithKey'
     ( \acc dependent dependencies ->
-        foldl'
+        Data.List.foldl'
           ( \inner dependency ->
               Map.insertWith (++) dependency [dependent] inner
           )
@@ -135,7 +136,7 @@ transitiveCone dependents seeds = go seeds (Seq.fromList (Set.toList seeds))
       moduleId Seq.:< rest ->
         let next =
               filter (`Set.notMember` visited) (Map.findWithDefault [] moduleId dependents)
-            visitedNow = foldl' (flip Set.insert) visited next
+            visitedNow = Data.List.foldl' (flip Set.insert) visited next
        in go visitedNow (rest Seq.>< Seq.fromList next)
 
 -- | Modules whose exported interface changed between the cached receipt

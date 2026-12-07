@@ -140,13 +140,32 @@ def _javac_cp(*entries: Path) -> str:
 
 
 def _git_show_head(path: Path) -> str:
-    """Byte-exact pre-fix source of an owned file from git HEAD."""
+    """Byte-exact pre-fix source of an owned file from git history."""
     rel = path.relative_to(ROOT).as_posix()
     proc = _run(["git", "show", "HEAD:" + rel], ROOT)
     if proc.returncode != 0:
         raise AssertionError(
             "git show HEAD:%s failed:\n%s%s" % (rel, proc.stdout, proc.stderr))
-    return proc.stdout
+    head_src = proc.stdout
+    try:
+        work_src = path.read_text(encoding="utf-8")
+    except OSError:
+        work_src = None
+    if work_src is None or work_src == head_src:
+        # Already committed on HEAD: resolve pre-fix parent of the commit
+        # that introduced Note [Nested Retry Never Parks] in StmTxn.java.
+        stm_rel = STMTXN.relative_to(ROOT).as_posix()
+        rev_proc = _run([
+            "git", "log", "--reverse", "-S", "Note [Nested Retry Never Parks]",
+            "-n", "1", "--format=%H", "--", stm_rel,
+        ], ROOT)
+        rev = rev_proc.stdout.strip().splitlines()[0] if (
+            rev_proc.returncode == 0 and rev_proc.stdout.strip()) else ""
+        if rev:
+            parent_proc = _run(["git", "show", f"{rev}~1:{rel}"], ROOT)
+            if parent_proc.returncode == 0:
+                return parent_proc.stdout
+    return head_src
 
 
 def _compile_probe(sources: dict[str, str], workdir: Path) -> Path:
