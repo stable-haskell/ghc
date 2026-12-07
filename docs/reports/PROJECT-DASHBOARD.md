@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c87efa27f` - master - Generated 2026-12-06 23:42 UTC.
+HEAD `373dc09d0` - master - Generated 2026-12-07 04:59 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
-- Fleet: 227 commits / 24h; 42 worktrees tracked
+- Fleet: 238 commits / 24h; 32 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 227 commits; 7d: 1099; 14d: 2294; 28d: 3136; 56d: 6662; Since 2026-08-20: 9,279 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 238 commits; 7d: 1145; 14d: 2340; 28d: 3182; 56d: 6708; Since 2026-08-20: 9,325 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,42 +129,42 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `c87efa27f` 2026-12-07 08:17 [PERF] chore(reports): refresh dashboards after Wave 178 + d4 temurin-normal ingest
-- `b19ed1d94` 2026-12-07 06:18 [GEN] fix(ghcd): refuse duplicate and over-numerous --seed operands
-- `79264e9af` 2026-12-07 06:18 [CAS/IR] feat(declscc): lower MultiWayIf (if | g -> e | otherwise -> r) through the DeclSCC frontend
-- `fc2df7d24` 2026-12-07 06:17 [MULTIBACKEND] feat(mb-w178): lower unsigned sub-word Word8#/Word16#/Word32# primops in WasmGC backend
-- `e0e62e2c8` 2026-12-07 06:19 [MULTIBACKEND] feat(mb-w178): lower pdep/pext and mulIntMayOflo# on CLR
-- `3b430798b` 2026-12-07 06:13 [GEN] feat(native-cli): admit adapter boot units under -package/-package= (B14)
-- `93ebe732b` 2026-12-07 06:13 [GEN] feat(unified-w178-driver-b16): single bundle CLI report joining plan, manifest and verify verdict
-- `9862ea417` 2026-12-07 06:13 [PIXEL] test(pixel-w163): pin REF lane as additive-only past the pre-fix rev
-- `e7d99eb7e` 2026-12-07 06:09 [PERF] chore(reports): refresh dashboards after Wave 176 harvests
-- `ff283b5cf` 2026-12-07 05:49 [GEN] fix(ghcd): refuse control-character and over-long --seed operands
-- `71cc78f5c` 2026-12-07 05:50 [CAS/IR] feat(declscc): lower pattern guards (| p <- e = r) through the DeclSCC frontend
-- `8bfa5445b` 2026-12-07 05:50 [MULTIBACKEND] feat(mb-w176): lower signed sub-word Int8#/Int16#/Int32# primops in WasmGC backend
-- `d0e5a55a7` 2026-12-07 05:52 [MULTIBACKEND] feat(mb-w176): lower sizeofMutableByteArray# and pinned queries on CLR
-- `699fbda61` 2026-12-07 05:42 [GEN] feat(unified-w176-native-cli-b13): admit -package-name, -j[N], eager-blackholing and excess-precision in the native CLI
-- `ca9f6bef5` 2026-12-07 05:50 [GEN] feat(unified-w176-driver-b15): verify bundle manifest lines against their --and argv
-- `cd201cece` 2026-12-07 05:32 [CAS/IR] fix(unified-w175-jstg): reversed accumulators in MstgCasHasher Tarjan, WL classes and node table
-- `e6d10c524` 2026-12-07 05:38 [MULTIBACKEND] feat(mb-w175): lower fused multiply-add primops on LLVM
-- `2bf177057` 2026-12-07 05:33 [PIXEL] fix(pixel-w174): admit optimizer-minted inert worker rows in NativePlanAuto
-- `a6d88a35e` 2026-12-07 05:37 [GEN] fix(rca-w173): build sat capture Paps through Pap.ofN, refuse raw new Pap
-- `2af830f9a` 2026-12-07 05:39 [PERF] chore(reports): refresh dashboards after Wave 174/175 harvests
-- `f9a2b2722` 2026-12-07 05:25 [RTS] feat(unified-w175-native-cli-b12): admit RTS/linking and CPP option family in the native CLI
-- `2e846fe32` 2026-12-07 05:25 [GEN] fix(ghcd): refuse flag-shaped --seed operands; cover PAs in GhcdMcpHs patterns
-- `4dd309436` 2026-12-07 05:19 [CAS/IR] feat(declscc): lower boolean guards (| g = e) through the DeclSCC frontend
-- `e02b381f8` 2026-12-07 05:25 [MULTIBACKEND] feat(mb-w174): lower carry/overflow primop pairs in WasmGC backend
-- `9d8b14152` 2026-12-07 05:24 [MULTIBACKEND] feat(mb-w174): lower resizeMutableByteArray# on CLR
-- `34ee7779d` 2026-12-07 05:18 [GEN] feat(unified-w174-driver-b14): CLI path for multi-target bundles via --and legs
-- `69e80a8df` 2026-12-07 05:22 [PIXEL] fix(pixel-w174): route entry-less --make no-link rows to the CLI compile-only lane
-- `608853479` 2026-12-07 05:21 [MULTIBACKEND] chore(reports): refresh dashboards after LLVM/native-cli/jstg harvests
-- `26aa789ab` 2026-12-07 05:15 [GEN] fix(unified-w174-jstg): linear capture and key scans in FreeValidate/ScopeValidate
-- `27fe0dbf9` 2026-12-07 05:12 [GEN] feat(unified-w174-native-cli-b11): validate -X extensions and admit diagnostics colour/span flags in the native CLI
-- `d31684ebc` 2026-12-07 05:03 [CAS/IR] feat(mb-w173): lower fixed-width casInt{8,16,32,64}Array# on LLVM
-- `475fe41c0` 2026-12-07 05:06 [PERF] chore(reports): refresh dashboards after Wave 173 harvests
-- `66b098f64` 2026-12-07 04:49 [PIXEL] fix(pixel-w173): decline multi-dataToTagLarge scrutinee bodies in the REF case lane
-- `8c219fdf0` 2026-12-07 04:47 [CAS/IR] feat(declscc): lower as-patterns (x@p) through the DeclSCC frontend
-- `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
-- `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
+- `373dc09d0` 2026-12-07 13:48 [GEN] test(unified): use -O9 unknown-flag probe in w165/w167 and add -j4 to b19 triad build
+- `bcc3b0256` 2026-12-07 13:48 [GEN] fix(mb-w179): use unordered fcmp une for Haskell Float#/Double# inequality
+- `438729dad` 2026-12-07 13:47 [PERF] fix(fleet): use --cone sparse-checkout and 240s worktree timeout in fleet_wave_runner
+- `f27f38c09` 2026-12-07 13:42 [GEN] fix(fleet): create missing branches in create_worktree, pass cwd and log files to workers, alias --slots, forward --branch to fleet_harvest
+- `9145db3f1` 2026-12-07 11:53 [CAS/IR] feat(mb-w179): lower decodeDouble_Int64#/decodeFloat_Int# in LLVM and pin IEEE bitcasts
+- `bc5cc18f6` 2026-12-07 09:15 [MULTIBACKEND] test(mb-w179): pin LLVM byte-array copy/set/compare semantics
+- `aaa67c846` 2026-12-07 12:02 [MULTIBACKEND] fix(mb-w179): CLR decodeFloat_Int# hidden bit and NaN float literals
+- `3b0dc0ed6` 2026-12-07 09:03 [CAS/IR] feat(mb-w179): lower shrinkSmallMutableArray# and casArray#/casSmallArray# on CLR
+- `836ab81f6` 2026-12-07 12:16 [GEN] fix(ghcd): handle PView patterns totally in GhcdMcpHs under strict warnings
+- `9845cc95e` 2026-12-07 10:45 [GEN] fix(codegen): refuse unsupported Arm64PageOff12 opcodes, scale STR, add checked A64 offset encoders
+- `16c39f467` 2026-12-07 11:43 [GEN] fix(queue-liveness): read cockpit host key and filter worker processes in _default_remote_ps_probe + regression test
+- `d97af0f1f` 2026-12-07 11:42 [GEN] fix(cockpit-watchdog): wire remote_queue.probe_job_liveness into _watchdog_check_running_jobs + triad
+- `2ad38a171` 2026-12-07 10:12 [CAS/IR] feat(declscc): lower LambdaCase (\case, \cases) through the DeclSCC frontend
+- `25c356c24` 2026-12-07 09:08 [CAS/IR] feat(declscc): lower list comprehensions and arithmetic sequences through the DeclSCC frontend
+- `1f1d7f668` 2026-12-07 08:43 [CAS/IR] feat(declscc): lower view patterns (f -> pat) through the DeclSCC frontend
+- `94205553a` 2026-12-07 11:37 [GEN] fix(codegen): raise cold-start daemon socket wait budget to 7200 attempts (180s)
+- `fff152ed3` 2026-12-07 11:37 [PIXEL] test(queue-a1): isolate absent pixel_auto_ingest.py check via temp REPO after Slice A2 landed
+- `55a514e1b` 2026-12-07 11:31 [GEN] feat(supervisor-daemon): zero-LLM event-driven ops tick with exception-only Neon wakeup
+- `67a5d55a8` 2026-12-07 11:32 [PERF] feat(fleet): deterministic automated wave harvester with gated batch pipeline
+- `635b5ba8b` 2026-12-07 11:29 [PERF] feat(fleet-b1): continuous sliding-window wave runner with provider cascade
+- `898cf8cba` 2026-12-07 11:34 [PIXEL] feat(slice-a2): idempotent remote pixel bootstrap + junit auto-ingest
+- `6cecd9bb5` 2026-12-07 11:29 [PIXEL] feat(queue-a1): dynamic mac pool, smart watchdog liveness, pixel rc=1 auto-ingest
+- `9ca9757cd` 2026-12-07 09:37 [CONSOLIDATION] fix(unified-w179-jstg): eliminate partial functions across native-hs/jstg (INV-QUAL-004)
+- `6313f0f60` 2026-12-07 08:56 [GEN] test(unified-w179-jstg): canonical JSON <-> binary JSTG round-trip and ordering properties
+- `3437ef737` 2026-12-07 08:40 [STACKAGE] fix(unified-w179-jstg): bound JSON decoder depth, numbers, surrogates and control chars
+- `114f32349` 2026-12-07 08:33 [GEN] fix(unified-w179-jstg): linearize nub and taken-list scans in Jstg.Model and SrcLocRewrite
+- `6acf4009c` 2026-12-07 09:50 [MULTIBACKEND] feat(mb-w179): lower SmallArray# boxed-array primops in WasmGC backend
+- `69671736e` 2026-12-07 09:16 [MULTIBACKEND] feat(mb-w179): lower copyMutableByteArray# and setByteArray# in WasmGC backend
+- `26d6fa181` 2026-12-07 08:58 [MULTIBACKEND] feat(mb-w179): lower floored divModInt# pair in WasmGC backend
+- `c38772b3a` 2026-12-07 08:49 [MULTIBACKEND] feat(mb-w179): lower sqrtFloat# and f64 ceil/floor/trunc/nearest in WasmGC backend
+- `6cee1de2f` 2026-12-07 09:21 [GEN] fix(ghcd): remove remaining partial functions; strict-warning triad over all ghcd modules
+- `dad5119ae` 2026-12-07 08:54 [GEN] fix(ghcd): standalone ghcd-mcp refuses malformed --seed operands via the shared classifier
+- `a74c3c97a` 2026-12-07 08:49 [GEN] fix(ghcd): no-op DAP steps no longer journal; scopes refuse unaddressable frames
+- `07bb5a1fb` 2026-12-07 08:41 [GEN] fix(ghcd): serve LSP-shape hover/definition positions and refuse malformed ones
+- `31e8bdbfd` 2026-12-07 08:47 [GEN] feat(native-cli): oracle-exact extension/language probes and strict-warning cleanup (B18)
+- `cbe5097b4` 2026-12-07 08:31 [GEN] feat(native-cli): C/CPP/linker passthrough flags and @file response files (B17)
 
 ## Dependency Graph
 
@@ -241,39 +241,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class cas-declscc closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.8h (done ~2026-12-08 18:30 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.8h (done ~2026-12-08 23:47 UTC); total work: 103.4h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.62x median actual/est over 271 samples (MAE 25.3m); calibrated ETA ~26.6h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~75.7h (80th-pct ratio 1.10x).
+Estimate calibration: 0.62x median actual/est over 272 samples (MAE 25.4m); calibrated ETA ~26.6h; P50 (nominal) ETA ~42.8h / P80 (conservative) ETA ~75.2h (80th-pct ratio 1.09x).
 
-- testsuite-pixel/pixel:temurin-jar: -122h42m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
-- mstg-multibackend/mb-dotnet: -122h12m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-llvm: -122h12m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
-- mstg-multibackend/mb-wasmgc: -122h12m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -112h12m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -112h42m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -122h12m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -122h12m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
+- testsuite-pixel/pixel:temurin-jar: -127h59m -> +0h05m on Local-1 [P0 M 144m (raw 240m · M 0.60x)]
+- mstg-multibackend/mb-dotnet: -127h29m -> +0h05m on Local-10 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-llvm: -127h29m -> +0h05m on Local-11 [P0 M 72m (raw 120m · M 0.60x)]
+- mstg-multibackend/mb-wasmgc: -127h29m -> +0h05m on Local-12 [P0 M 72m (raw 120m · M 0.60x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -117h29m -> +0h05m on Local-2 [P2 M 90m (raw 150m · M 0.60x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -117h59m -> +0h05m on Local-3 [P2 M 144m (raw 240m · M 0.60x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -127h29m -> +0h05m on Local-4 [P2 M 24m (raw 40m · M 0.60x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -127h29m -> +0h05m on Local-5 [P2 M 21m (raw 35m · M 0.60x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h54m on Local-6 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h54m on Local-7 [P1 M 54m (raw 90m · M 0.60x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h54m on Local-8 [P1 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -116h42m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -116h42m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -129h42m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -121h59m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -121h59m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -134h59m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h21m -> +1h15m on Local-5 [P2 M 54m (raw 90m · M 0.60x)]
 - release-distribution/dist-curl-sh-installer: +0h24m -> +1h00m on Local-4 [P2 M 36m (raw 60m · M 0.60x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h54m -> +1h30m on Local-6 [P2 M 36m (raw 60m · M 0.60x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -129h42m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -134h59m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h30m -> +4h30m on Local-10 [P2 M 180m (raw 300m · M 0.60x)]
-- stackage-conformance/stackage-l0-core-71: -122h12m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -112h12m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -112h12m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -127h29m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -117h29m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -117h29m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,52 +296,55 @@ Estimate calibration: 0.62x median actual/est over 271 samples (MAE 25.3m); cali
 
 ## Recent master Landings
 
-- `c87efa27f` 2026-12-07 08:17 [PERF] chore(reports): refresh dashboards after Wave 178 + d4 temurin-normal ingest
-- `b19ed1d94` 2026-12-07 06:18 [GEN] fix(ghcd): refuse duplicate and over-numerous --seed operands
-- `79264e9af` 2026-12-07 06:18 [CAS/IR] feat(declscc): lower MultiWayIf (if | g -> e | otherwise -> r) through the DeclSCC frontend
-- `fc2df7d24` 2026-12-07 06:17 [MULTIBACKEND] feat(mb-w178): lower unsigned sub-word Word8#/Word16#/Word32# primops in WasmGC backend
-- `e0e62e2c8` 2026-12-07 06:19 [MULTIBACKEND] feat(mb-w178): lower pdep/pext and mulIntMayOflo# on CLR
-- `3b430798b` 2026-12-07 06:13 [GEN] feat(native-cli): admit adapter boot units under -package/-package= (B14)
-- `93ebe732b` 2026-12-07 06:13 [GEN] feat(unified-w178-driver-b16): single bundle CLI report joining plan, manifest and verify verdict
-- `9862ea417` 2026-12-07 06:13 [PIXEL] test(pixel-w163): pin REF lane as additive-only past the pre-fix rev
-- `e7d99eb7e` 2026-12-07 06:09 [PERF] chore(reports): refresh dashboards after Wave 176 harvests
-- `ff283b5cf` 2026-12-07 05:49 [GEN] fix(ghcd): refuse control-character and over-long --seed operands
-- `71cc78f5c` 2026-12-07 05:50 [CAS/IR] feat(declscc): lower pattern guards (| p <- e = r) through the DeclSCC frontend
-- `8bfa5445b` 2026-12-07 05:50 [MULTIBACKEND] feat(mb-w176): lower signed sub-word Int8#/Int16#/Int32# primops in WasmGC backend
-- `d0e5a55a7` 2026-12-07 05:52 [MULTIBACKEND] feat(mb-w176): lower sizeofMutableByteArray# and pinned queries on CLR
-- `699fbda61` 2026-12-07 05:42 [GEN] feat(unified-w176-native-cli-b13): admit -package-name, -j[N], eager-blackholing and excess-precision in the native CLI
-- `ca9f6bef5` 2026-12-07 05:50 [GEN] feat(unified-w176-driver-b15): verify bundle manifest lines against their --and argv
-- `cd201cece` 2026-12-07 05:32 [CAS/IR] fix(unified-w175-jstg): reversed accumulators in MstgCasHasher Tarjan, WL classes and node table
-- `e6d10c524` 2026-12-07 05:38 [MULTIBACKEND] feat(mb-w175): lower fused multiply-add primops on LLVM
-- `2bf177057` 2026-12-07 05:33 [PIXEL] fix(pixel-w174): admit optimizer-minted inert worker rows in NativePlanAuto
-- `a6d88a35e` 2026-12-07 05:37 [GEN] fix(rca-w173): build sat capture Paps through Pap.ofN, refuse raw new Pap
-- `2af830f9a` 2026-12-07 05:39 [PERF] chore(reports): refresh dashboards after Wave 174/175 harvests
-- `f9a2b2722` 2026-12-07 05:25 [RTS] feat(unified-w175-native-cli-b12): admit RTS/linking and CPP option family in the native CLI
-- `2e846fe32` 2026-12-07 05:25 [GEN] fix(ghcd): refuse flag-shaped --seed operands; cover PAs in GhcdMcpHs patterns
-- `4dd309436` 2026-12-07 05:19 [CAS/IR] feat(declscc): lower boolean guards (| g = e) through the DeclSCC frontend
-- `e02b381f8` 2026-12-07 05:25 [MULTIBACKEND] feat(mb-w174): lower carry/overflow primop pairs in WasmGC backend
-- `9d8b14152` 2026-12-07 05:24 [MULTIBACKEND] feat(mb-w174): lower resizeMutableByteArray# on CLR
-- `34ee7779d` 2026-12-07 05:18 [GEN] feat(unified-w174-driver-b14): CLI path for multi-target bundles via --and legs
-- `69e80a8df` 2026-12-07 05:22 [PIXEL] fix(pixel-w174): route entry-less --make no-link rows to the CLI compile-only lane
-- `608853479` 2026-12-07 05:21 [MULTIBACKEND] chore(reports): refresh dashboards after LLVM/native-cli/jstg harvests
-- `26aa789ab` 2026-12-07 05:15 [GEN] fix(unified-w174-jstg): linear capture and key scans in FreeValidate/ScopeValidate
-- `27fe0dbf9` 2026-12-07 05:12 [GEN] feat(unified-w174-native-cli-b11): validate -X extensions and admit diagnostics colour/span flags in the native CLI
-- `d31684ebc` 2026-12-07 05:03 [CAS/IR] feat(mb-w173): lower fixed-width casInt{8,16,32,64}Array# on LLVM
-- `475fe41c0` 2026-12-07 05:06 [PERF] chore(reports): refresh dashboards after Wave 173 harvests
-- `66b098f64` 2026-12-07 04:49 [PIXEL] fix(pixel-w173): decline multi-dataToTagLarge scrutinee bodies in the REF case lane
-- `8c219fdf0` 2026-12-07 04:47 [CAS/IR] feat(declscc): lower as-patterns (x@p) through the DeclSCC frontend
-- `4ddfc8090` 2026-12-07 04:51 [MULTIBACKEND] feat(mb-w173): lower sub-word popCnt/clz/ctz in WasmGC backend
-- `689e717c7` 2026-12-07 04:56 [CAS/IR] feat(mb-w173): lower atomicCasWord{8,16,32,64}Addr# on CLR
+- `373dc09d0` 2026-12-07 13:48 [GEN] test(unified): use -O9 unknown-flag probe in w165/w167 and add -j4 to b19 triad build
+- `bcc3b0256` 2026-12-07 13:48 [GEN] fix(mb-w179): use unordered fcmp une for Haskell Float#/Double# inequality
+- `438729dad` 2026-12-07 13:47 [PERF] fix(fleet): use --cone sparse-checkout and 240s worktree timeout in fleet_wave_runner
+- `f27f38c09` 2026-12-07 13:42 [GEN] fix(fleet): create missing branches in create_worktree, pass cwd and log files to workers, alias --slots, forward --branch to fleet_harvest
+- `9145db3f1` 2026-12-07 11:53 [CAS/IR] feat(mb-w179): lower decodeDouble_Int64#/decodeFloat_Int# in LLVM and pin IEEE bitcasts
+- `bc5cc18f6` 2026-12-07 09:15 [MULTIBACKEND] test(mb-w179): pin LLVM byte-array copy/set/compare semantics
+- `aaa67c846` 2026-12-07 12:02 [MULTIBACKEND] fix(mb-w179): CLR decodeFloat_Int# hidden bit and NaN float literals
+- `3b0dc0ed6` 2026-12-07 09:03 [CAS/IR] feat(mb-w179): lower shrinkSmallMutableArray# and casArray#/casSmallArray# on CLR
+- `836ab81f6` 2026-12-07 12:16 [GEN] fix(ghcd): handle PView patterns totally in GhcdMcpHs under strict warnings
+- `9845cc95e` 2026-12-07 10:45 [GEN] fix(codegen): refuse unsupported Arm64PageOff12 opcodes, scale STR, add checked A64 offset encoders
+- `16c39f467` 2026-12-07 11:43 [GEN] fix(queue-liveness): read cockpit host key and filter worker processes in _default_remote_ps_probe + regression test
+- `d97af0f1f` 2026-12-07 11:42 [GEN] fix(cockpit-watchdog): wire remote_queue.probe_job_liveness into _watchdog_check_running_jobs + triad
+- `2ad38a171` 2026-12-07 10:12 [CAS/IR] feat(declscc): lower LambdaCase (\case, \cases) through the DeclSCC frontend
+- `25c356c24` 2026-12-07 09:08 [CAS/IR] feat(declscc): lower list comprehensions and arithmetic sequences through the DeclSCC frontend
+- `1f1d7f668` 2026-12-07 08:43 [CAS/IR] feat(declscc): lower view patterns (f -> pat) through the DeclSCC frontend
+- `94205553a` 2026-12-07 11:37 [GEN] fix(codegen): raise cold-start daemon socket wait budget to 7200 attempts (180s)
+- `fff152ed3` 2026-12-07 11:37 [PIXEL] test(queue-a1): isolate absent pixel_auto_ingest.py check via temp REPO after Slice A2 landed
+- `55a514e1b` 2026-12-07 11:31 [GEN] feat(supervisor-daemon): zero-LLM event-driven ops tick with exception-only Neon wakeup
+- `67a5d55a8` 2026-12-07 11:32 [PERF] feat(fleet): deterministic automated wave harvester with gated batch pipeline
+- `635b5ba8b` 2026-12-07 11:29 [PERF] feat(fleet-b1): continuous sliding-window wave runner with provider cascade
+- `898cf8cba` 2026-12-07 11:34 [PIXEL] feat(slice-a2): idempotent remote pixel bootstrap + junit auto-ingest
+- `6cecd9bb5` 2026-12-07 11:29 [PIXEL] feat(queue-a1): dynamic mac pool, smart watchdog liveness, pixel rc=1 auto-ingest
+- `9ca9757cd` 2026-12-07 09:37 [CONSOLIDATION] fix(unified-w179-jstg): eliminate partial functions across native-hs/jstg (INV-QUAL-004)
+- `6313f0f60` 2026-12-07 08:56 [GEN] test(unified-w179-jstg): canonical JSON <-> binary JSTG round-trip and ordering properties
+- `3437ef737` 2026-12-07 08:40 [STACKAGE] fix(unified-w179-jstg): bound JSON decoder depth, numbers, surrogates and control chars
+- `114f32349` 2026-12-07 08:33 [GEN] fix(unified-w179-jstg): linearize nub and taken-list scans in Jstg.Model and SrcLocRewrite
+- `6acf4009c` 2026-12-07 09:50 [MULTIBACKEND] feat(mb-w179): lower SmallArray# boxed-array primops in WasmGC backend
+- `69671736e` 2026-12-07 09:16 [MULTIBACKEND] feat(mb-w179): lower copyMutableByteArray# and setByteArray# in WasmGC backend
+- `26d6fa181` 2026-12-07 08:58 [MULTIBACKEND] feat(mb-w179): lower floored divModInt# pair in WasmGC backend
+- `c38772b3a` 2026-12-07 08:49 [MULTIBACKEND] feat(mb-w179): lower sqrtFloat# and f64 ceil/floor/trunc/nearest in WasmGC backend
+- `6cee1de2f` 2026-12-07 09:21 [GEN] fix(ghcd): remove remaining partial functions; strict-warning triad over all ghcd modules
+- `dad5119ae` 2026-12-07 08:54 [GEN] fix(ghcd): standalone ghcd-mcp refuses malformed --seed operands via the shared classifier
+- `a74c3c97a` 2026-12-07 08:49 [GEN] fix(ghcd): no-op DAP steps no longer journal; scopes refuse unaddressable frames
+- `07bb5a1fb` 2026-12-07 08:41 [GEN] fix(ghcd): serve LSP-shape hover/definition positions and refuse malformed ones
+- `31e8bdbfd` 2026-12-07 08:47 [GEN] feat(native-cli): oracle-exact extension/language probes and strict-warning cleanup (B18)
+- `cbe5097b4` 2026-12-07 08:31 [GEN] feat(native-cli): C/CPP/linker passthrough flags and @file response files (B17)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 6, failed 13, cancelled 1.
-- job-1486: [P1] d4-p0-pixel-graal-normal-c87efa27f on aarch64-darwin-4.lan: running
+Running 3, queued 1, done 3, failed 12, cancelled 5.
+- job-1498: [P0] d5-p0-jvm-verify-373dc09d0 on aarch64-darwin-5.lan: running
+- job-1499: [P1] pixel-temurin-opt-373dc09d0 on aarch64-darwin-3.lan: running
+- job-1500: [P1] pixel-graal-normal-373dc09d0 on aarch64-darwin-4.lan: running
+- job-1501: [P1] pixel-temurin-normal-373dc09d0 on mac-pool: queued
 

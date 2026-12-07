@@ -3577,6 +3577,20 @@
       "started_at": "2026-12-06T23:18:16+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 7.19,
+      "completed_at": "2026-12-06T23:50:47+00:00",
+      "delta_min": -37.81,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1489 (d5-p0-deep-green-verify-85483f807)",
+      "ratio": 0.1597,
+      "resource_class": "M",
+      "slice_id": "job-1489",
+      "started_at": "2026-12-06T23:43:36+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"
