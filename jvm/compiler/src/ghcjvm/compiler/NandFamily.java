@@ -51,7 +51,7 @@ public final class NandFamily implements PrimopFamilySpi {
 
   private static Primops.Emitter refusing(String name) {
     return (cb, args, results) -> {
-      throw new IllegalStateException(name + " must be emitted by Codegen");
+      throw new IllegalStateException(name.concat(" must be emitted by Codegen"));
     };
   }
 

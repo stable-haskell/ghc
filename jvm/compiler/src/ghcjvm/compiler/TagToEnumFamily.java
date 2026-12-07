@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,17 +85,26 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
     return new Codegen.Failure("tagToEnum# expects a single Int# argument");
   }
 
+  /** B3 cold arm: result-shape refusal construction lives off the hot path. */
+  private static Codegen.Failure failTagToEnumResult() {
+    return new Codegen.Failure("tagToEnum# refuses non-lifted result (want [LIFTED])");
+  }
+
   /**
    * {@code tagToEnum# tag#} at the enumeration named by the op's {@code
    * result_tycon}: tag <i>t</i> denotes the constructor with JSTG {@code
-   * tag == t+1}. Delegates to {@code Codegen}'s lowering (bounds-checked
-   * jump-table; out-of-range raises through the {@code raise#} protocol),
-   * which owns the constructor-table resolution.
+   * tag == t+1}. The family gate pins the op name, the single-argument
+   * arity, and the lifted result lane before delegating to {@code Codegen}'s
+   * lowering (bounds-checked jump-table; out-of-range raises through the
+   * {@code raise#} protocol), which owns the constructor-table resolution.
    */
   private static void emitTagToEnum(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    if (op.args().size() != 1) {
+    if (!op.op().name().equals("tagToEnum#") || op.args().size() != 1) {
       throw failTagToEnumArity();
+    }
+    if (!op.resultReps().equals(List.of(Rep.LIFTED))) {
+      throw failTagToEnumResult();
     }
     ctx.emitTagToEnum(op, k, m);
   }
