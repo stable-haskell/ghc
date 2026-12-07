@@ -287,6 +287,28 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- @array.set@ (fail closed; bytes written before the trap are not
 -- rolled back, as for the other loop lanes). Both yield @i64@ 0.
 --
+-- Note [Boxed small arrays in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @SmallArray#@\/@SmallMutableArray#@ lower onto @$SmallArr@, a
+-- mutable @array (ref null $Closure)@ (the 'syncValField' element
+-- type, so every lifted value fits without a cast). The subtype is
+-- emitted only when 'usesSmallArrays' holds, ahead of the still-last
+-- @$SyncCell@ (See Note [Sequential synchronisation cells in WasmGC]),
+-- so modules without small arrays keep their goldens; 'teHasSmallArr'
+-- (not an index comparison) gates the reverse-index entry. Real
+-- binders declare @\"unlifted\"@, which agrees with the computed
+-- 'RSmallArr' sort exactly like byte arrays. The state token erases
+-- first, so arities are @newSmallArray#@ 2, @readSmallArray#@ 2,
+-- @writeSmallArray#@ 3, @indexSmallArray#@ 2, @sizeofSmallArray#@ 1,
+-- @unsafeFreezeSmallArray#@ 1. @newSmallArray# n x@ is @array.new@
+-- (every cell shares @x@); a negative or oversized @n@ traps. Read and
+-- index are @array.get@ yielding one lifted value (the @(# a #)@ of
+-- @indexSmallArray#@ is a single lane); write is @array.set@ yielding
+-- @i64@ 0; freeze is the identity; size is @array.len@. Out-of-range
+-- indices trap (fail closed). Elements stay unforced references:
+-- consumers force them like any lifted value. Copy\/clone\/shrink
+-- and the @Array#@ family remain refused (documented next gaps).
+--
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Real @.hs@ buffer code reads back what it wrote and asks how long
@@ -1433,6 +1455,10 @@ intrinsicArgCounts =
   , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
   -- See Note [Bulk byte-array operations in WasmGC].
   , ("copyMutableByteArray#", 5), ("setByteArray#", 4)
+  -- See Note [Boxed small arrays in WasmGC]: value-only counts.
+  , ("newSmallArray#", 2), ("readSmallArray#", 2), ("writeSmallArray#", 3)
+  , ("indexSmallArray#", 2), ("sizeofSmallArray#", 1)
+  , ("unsafeFreezeSmallArray#", 1)
   -- See Note [Mutable byte reads and sizes in WasmGC]: value-only
   -- counts after 'stripVoidStateArgs' like every other state primop
   -- row; the state-paired size query carries the single @int@ lane.
@@ -1577,6 +1603,7 @@ data RawSort
   | RRefTy MstgIdent
   | RByteArr
   | RMutVar
+  | RSmallArr
   | RSyncCell
   | RExtern
   | RRawFun
@@ -1592,6 +1619,7 @@ parseRep rep@(MstgRep spelling)
   | isHeapRep rep = Right RLifted
   | spelling == "ref:ByteArr" = Right RByteArr
   | spelling == "ref:MutVar" = Right RMutVar
+  | spelling == "ref:SmallArr" = Right RSmallArr
   | spelling == "addr" || spelling == "unlifted" = Right RExtern
   | take 4 spelling == "ref:" = Right (RRefTy (tyIdent (drop 4 spelling)))
   | otherwise = refuse ("unsupported representation spelling: " ++ spelling)
@@ -1630,6 +1658,10 @@ data TypeEnv = TypeEnv
   , teClosureIdx :: Word32
   , teByteArrIdx :: Word32
   , teMutVarIdx :: Word32
+  -- | Index of @$SmallArr@, meaningful only when 'teHasSmallArr'
+  -- holds (See Note [Boxed small arrays in WasmGC]).
+  , teSmallArrIdx :: Word32
+  , teHasSmallArr :: Bool
   -- | Index of @$SyncCell@. Meaningful only when 'usesSyncCells'
   -- holds (the subtype is then the last of 'teRecGroup'); otherwise
   -- the index dangles past the group and must never be referenced
@@ -1737,7 +1769,15 @@ buildTypeEnv mod_ = do
           ++ subs
       byteArrIdx = fromIntegral (length fullSubs)
       mutVarIdx = byteArrIdx + 1
-      syncCellIdx = mutVarIdx + 1
+      smallArrIdx = mutVarIdx + 1
+      hasSmallArr = usesSmallArrays mod_
+      syncCellIdx = smallArrIdx + (if hasSmallArr then 1 else 0)
+      -- See Note [Boxed small arrays in WasmGC]: emitted only for
+      -- modules using the boxed-array primops, ahead of the
+      -- (still last) @$SyncCell@, so other modules keep their goldens.
+      smallArrSubs
+        | hasSmallArr = [SubType True [] (CT_Array syncValField)]
+        | otherwise = []
       -- See Note [Sequential synchronisation cells in WasmGC]:
       -- modules that never touch the synchronisation lane carry no
       -- @$SyncCell@, so pure programs keep the pinned goldens.
@@ -1750,6 +1790,7 @@ buildTypeEnv mod_ = do
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
              , SubType True [] (CT_Struct [FieldType True (ST_Val (VT_Ref (RefType True HT_I31)))])
              ]
+          ++ smallArrSubs
           ++ syncSubs
   return
     TypeEnv
@@ -1764,6 +1805,8 @@ buildTypeEnv mod_ = do
       , teClosureIdx = closureIdx
       , teByteArrIdx = byteArrIdx
       , teMutVarIdx = mutVarIdx
+      , teSmallArrIdx = smallArrIdx
+      , teHasSmallArr = hasSmallArr
       , teSyncCellIdx = syncCellIdx
       }
   where
@@ -1802,6 +1845,7 @@ buildTypeEnv mod_ = do
       RExtern -> Right externField
       RByteArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RMutVar -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RSmallArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RSyncCell -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       -- Zero-width void never arises in field layouts (one spelling per
@@ -1837,6 +1881,7 @@ buildTypeEnv mod_ = do
       RExtern -> Right ()
       RByteArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RSmallArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RSyncCell -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Zero-width void never arises in field layouts (one spelling per
@@ -2223,6 +2268,12 @@ rawValueSorts te callee env expr = case expr of
           | name == "copyMutableByteArray#" -> Right [RInt]
           | name == "setByteArray#" -> Right [RInt]
           | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
+          -- See Note [Boxed small arrays in WasmGC].
+          | name == "newSmallArray#" -> Right [RSmallArr]
+          | name == "unsafeFreezeSmallArray#" -> Right [RSmallArr]
+          | name == "writeSmallArray#" -> Right [RInt]
+          | name == "sizeofSmallArray#" -> Right [RInt]
+          | name `elem` ["readSmallArray#", "indexSmallArray#"] -> cellValueSort resReps
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
           | name == "sizeofByteArray#" -> Right [RInt]
@@ -2310,6 +2361,7 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RRefTy _ -> refuse "primitive case scrutinee must produce one int or double"
         RByteArr -> refuse "primitive case scrutinee must produce one int or double"
         RMutVar -> refuse "primitive case scrutinee must produce one int or double"
+        RSmallArr -> refuse "primitive case scrutinee must produce one int or double"
         RSyncCell -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
@@ -3126,6 +3178,8 @@ checkBinderRep binder raw = do
     -- array sort. The computed sort alone gates uses, so an 'Addr#'
     -- still refuses at every byte-array gate.
     sameRaw RExtern RByteArr = True
+    -- See Note [Boxed small arrays in WasmGC]: same @"unlifted"@ rule.
+    sameRaw RExtern RSmallArr = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -3374,6 +3428,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RRefTy _ -> Right ()
               RByteArr -> Right ()
               RMutVar -> Right ()
+              RSmallArr -> Right ()
               RSyncCell -> Right ()
               RExtern -> Right ()
               -- Zero-width void never arises in field layouts (one
@@ -3503,6 +3558,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RRefTy _ -> Right ()
         RByteArr -> Right ()
         RMutVar -> Right ()
+        RSmallArr -> Right ()
         RSyncCell -> Right ()
         RExtern -> Right ()
       sort <- concreteSort te raw
@@ -3565,6 +3621,7 @@ idxToRawMap te =
           -- emitted ('usesSyncCells'); the bound is structural, so
           -- the map can never disagree with the group.
           ++ [(teSyncCellIdx te, RSyncCell) | teSyncCellIdx te < recLen te]
+          ++ [(teSmallArrIdx te, RSmallArr) | teHasSmallArr te]
       )
 
 -- ------------------------------------------------------------ codegen context
@@ -4212,6 +4269,31 @@ usesSyncCells mod_ = any itemUses (mstgItems mod_)
         | name `elem` syncCellPrimops -> True
       _ -> False
 
+-- | Primops of the boxed small-array lane (See Note [Boxed small
+-- arrays in WasmGC]).
+smallArrayPrimops :: [String]
+smallArrayPrimops =
+  [ "newSmallArray#", "readSmallArray#", "writeSmallArray#"
+  , "indexSmallArray#", "sizeofSmallArray#", "unsafeFreezeSmallArray#"
+  ]
+
+-- | Whether any top-level binding uses a small-array primop;
+-- 'buildTypeEnv' emits @$SmallArr@ exactly then.
+usesSmallArrays :: MstgModule -> Bool
+usesSmallArrays mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isSmallOp body
+      MThunk body -> exprAny isSmallOp body
+      MSingleEntry body -> exprAny isSmallOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isSmallOp expr = case expr of
+      MOp (MPrimOp name) _ _ _ -> name `elem` smallArrayPrimops
+      _ -> False
+
 -- | Whether any function body uses a mask primop (See Note [Masking
 -- state in WasmGC]).
 usesMask :: [FunDef] -> Bool
@@ -4364,6 +4446,13 @@ cmpIntrinsic ctx env name args tail = do
       cellIdx = teSyncCellIdx te
       cellRef = VT_Ref (RefType True (HT_Var cellIdx))
       valSort = closureSort te
+      smallRef = VT_Ref (RefType True (HT_Var (teSmallArrIdx te)))
+      smallGet = case args of
+        [arr, idx] -> do
+          arrCode <- cmpRefArg ctx env smallRef arr
+          idxCode <- wrap <$> cmpIntArg ctx env idx
+          return (arrCode ++ idxCode ++ [I_ArrayGet (teSmallArrIdx te)], [valSort])
+        _ -> refuse "intrinsic arity disagrees"
       syncNew val = do
         valCode <- cmpRefArg ctx env valSort val
         return (valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
@@ -4473,6 +4562,32 @@ cmpIntrinsic ctx env name args tail = do
         tmp <- loopTmpOf ctx env
         code <- byteSetLoop ctx env (teByteArrIdx te) tmp arr off n val
         return (code, [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Boxed small arrays in WasmGC].
+    "newSmallArray#" -> case args of
+      [size, val] -> do
+        sizeCode <- cmpIntArg ctx env size
+        valCode <- cmpRefArg ctx env valSort val
+        return (valCode ++ wrap sizeCode ++ [I_ArrayNew (teSmallArrIdx te)], [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "readSmallArray#" -> smallGet
+    "indexSmallArray#" -> smallGet
+    "writeSmallArray#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        valCode <- cmpRefArg ctx env valSort val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teSmallArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofSmallArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "unsafeFreezeSmallArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode, [smallRef])
       _ -> refuse "intrinsic arity disagrees"
     "mutVarNew#" -> case args of
       [val] -> do
@@ -8422,6 +8537,13 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "copyMutableByteArray#" -> Right [VT_I64]
         | name == "setByteArray#" -> Right [VT_I64]
         | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
+        -- See Note [Boxed small arrays in WasmGC].
+        | name == "newSmallArray#" -> Right [smallArrSort]
+        | name == "unsafeFreezeSmallArray#" -> Right [smallArrSort]
+        | name == "writeSmallArray#" -> Right [VT_I64]
+        | name == "sizeofSmallArray#" -> Right [VT_I64]
+        | name `elem` ["readSmallArray#", "indexSmallArray#"] ->
+            cellValueSortResolved te resReps
         -- See Note [Mutable byte reads and sizes in WasmGC].
         | name == "readWord8Array#" -> Right [VT_I64]
         | name == "sizeofByteArray#" -> Right [VT_I64]
@@ -8456,6 +8578,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
     where
       byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
       mutVarSort = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+      smallArrSort = VT_Ref (RefType True (HT_Var (teSmallArrIdx te)))
       -- See Note [Sequential synchronisation cells in WasmGC].
       syncCellSort = VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))
       cellValueSortResolved te_ reps = case reps of
@@ -8531,6 +8654,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RRefTy _ -> fmap ((,) ident) (concreteSort te raw)
       RByteArr -> fmap ((,) ident) (concreteSort te raw)
       RMutVar -> fmap ((,) ident) (concreteSort te raw)
+      RSmallArr -> fmap ((,) ident) (concreteSort te raw)
       RSyncCell -> fmap ((,) ident) (concreteSort te raw)
       RExtern -> fmap ((,) ident) (concreteSort te raw)
     conValSort con = do
@@ -8666,6 +8790,7 @@ concreteSort te raw = case raw of
     return (VT_Ref (RefType True (HT_Var idx)))
   RByteArr -> Right (VT_Ref (RefType True (HT_Var (teByteArrIdx te))))
   RMutVar -> Right (VT_Ref (RefType True (HT_Var (teMutVarIdx te))))
+  RSmallArr -> Right (VT_Ref (RefType True (HT_Var (teSmallArrIdx te))))
   RSyncCell -> Right (VT_Ref (RefType True (HT_Var (teSyncCellIdx te))))
   RExtern -> Right (VT_Ref (RefType True HT_Extern))
   RRawFun -> refuse "higher-order sorts only allowed in parameter positions"

@@ -1426,7 +1426,9 @@ checkInstr cx _ st (I_ArraySet t) = do
   fld <- arrayField cx "array.set" t
   if ftMut fld
     then do
-      st1 <- popsMatch cx [unpackStorage (ftStorage fld), VT_I32] st
+      -- Operands are @[array, i32 index, value]@, value on top;
+      -- 'popsMatch' takes the last entry as the top of the stack.
+      st1 <- popsMatch cx [VT_I32, unpackStorage (ftStorage fld)] st
       (_, st2) <- popRefOp cx "array.set" (nonNullSub cx t) st1
       Right st2
     else Left "array.set of immutable field"
