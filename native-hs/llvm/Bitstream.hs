@@ -108,11 +108,20 @@ alignBits32 b
   | bN b `mod` 32 == 0 = b
   | otherwise           = putBits 0 (32 - (bN b `mod` 32)) b
 
--- | Append whole bytes (caller must ensure byte alignment).
+-- | Append whole bytes. The bit position must be byte-aligned; an
+-- unaligned position is refused loudly instead of being silently
+-- zero-padded (which would corrupt the stream).
+--
+-- Note [B3-W184 alignment]: the pre-W184 'appendBytes' flushed
+-- pending bits with zero padding, so @emitBits 1 1 >>
+-- emitRawBytes ..@ silently shifted the appended bytes.
 appendBytes :: BS.ByteString -> Bits -> Bits
-appendBytes bs b =
-  let b' = flushBits b
-  in b' { bOut = bOut b' <> BB.byteString bs }
+appendBytes bs b
+  | bN b `mod` 8 /= 0 =
+      error "Bitstream.appendBytes: position is not byte-aligned"
+  | otherwise =
+      let b' = flushBits b
+      in b' { bOut = bOut b' <> BB.byteString bs }
 
 -- | Append raw bytes inside the writer monad. The caller must ensure
 -- byte alignment (see 'align32'). Intended for hostile-input tests
@@ -170,12 +179,21 @@ instance Monad BW where
     in unBW (k a) s1
   {-# INLINE (>>=) #-}
 
--- | Run a writer, returning the emitted bytes.
+-- | Run a writer, returning the emitted bytes. An unclosed block is a
+-- programming error and is refused loudly: silently dropping the
+-- parent bits kept in the open frame would return truncated content.
+--
+-- Note [B3-W184 unclosed blocks]: the pre-W184 'runBW' ignored
+-- 'bwStack', so @emitMagic >> enterBlock 8 2@ returned the empty
+-- inner content instead of failing.
 runBW :: BW () -> BS.ByteString
 runBW (BW m) =
   let (_, s1) = m (BWState emptyBits [] 2 4 Map.empty)
-      Bits _ _ out = flushBits (bwBits s1)
-  in BS.toStrict (BB.toLazyByteString out)
+  in case bwStack s1 of
+       (_ : _) -> error "Bitstream.runBW: unclosed block"
+       [] ->
+         let Bits _ _ out = flushBits (bwBits s1)
+         in BS.toStrict (BB.toLazyByteString out)
 
 -- ---------------------------------------------------------------------------
 -- * Primitives
@@ -187,14 +205,27 @@ emitMagic :: BW ()
 emitMagic = BW $ \s ->
   ((), s { bwBits = appendBytes (BS.pack [0x42, 0x43, 0xC0, 0xDE]) (bwBits s) })
 
--- | Emit the low @w@ bits of a value (@0 <= w <= 64@).
+-- | Emit the low @w@ bits of a value (@0 <= w <= 64@). Widths
+-- outside that range are refused loudly: the reader rejects them, so
+-- emitting them would produce a stream no reader accepts.
+--
+-- Note [B3-W184 widths]: the pre-W184 emitters accepted any width.
+-- @emitVBR v 1@ looped forever (@payload = 0@ never shrinks @v@),
+-- @emitBits v 70@ silently emitted 70 bits, and @enterBlock bid 0@
+-- emitted a block the reader's 'checkWidth' rejects.
 emitBits :: Word64 -> Int -> BW ()
-emitBits v w = BW $ \s -> ((), s { bwBits = putBits v w (bwBits s) })
+emitBits v w
+  | w < 0 || w > 64 = error "Bitstream.emitBits: bad bit width"
+  | otherwise = BW $ \s -> ((), s { bwBits = putBits v w (bwBits s) })
 {-# INLINE emitBits #-}
 
--- | Emit a variable-bit-rate integer with @w@-bit groups.
+-- | Emit a variable-bit-rate integer with @w@-bit groups (@2 <= w <=
+-- 64@, matching what the reader accepts). Smaller widths would loop
+-- forever and larger widths emit bits the reader rejects.
 emitVBR :: Word64 -> Int -> BW ()
-emitVBR v0 w = go v0
+emitVBR v0 w
+  | w < 2 || w > 64 = error "Bitstream.emitVBR: bad VBR group width"
+  | otherwise = go v0
   where
     payload = w - 1
     mask = (1 `shiftL` payload) - 1 :: Word64
@@ -247,13 +278,18 @@ align32 = BW $ \s -> ((), s { bwBits = alignBits32 (bwBits s) })
 -- * Blocks
 -- ---------------------------------------------------------------------------
 
--- | Enter a sub-block with the given id and abbreviation width.
--- Standard code: @ENTER_SUBBLOCK = 1@.
--- The caller must ensure 32-bit alignment before entering.
+-- | Enter a sub-block with the given id and abbreviation width
+-- (@1 <= newWidth <= 64@, matching what the reader accepts).
+-- Standard code: @ENTER_SUBBLOCK = 1@. Headers are deferred to
+-- 'exitBlock', so no alignment is needed here: the parent stream is
+-- frozen in the frame and the block content is built independently.
 enterBlock :: Word32 -> Int -> BW ()
-enterBlock bid newWidth = BW $ \s ->
-  let fr = Frame bid newWidth (bwBits s) (bwWidth s) (bwNext s) (bwAbbrevs s)
-  in ((), BWState emptyBits (fr : bwStack s) newWidth 4 Map.empty)
+enterBlock bid newWidth
+  | newWidth < 1 || newWidth > 64 =
+      error "Bitstream.enterBlock: bad abbrev width"
+  | otherwise = BW $ \s ->
+      let fr = Frame bid newWidth (bwBits s) (bwWidth s) (bwNext s) (bwAbbrevs s)
+      in ((), BWState emptyBits (fr : bwStack s) newWidth 4 Map.empty)
 
 -- | Exit the current sub-block (@END_BLOCK = 0@, 32-bit aligned).
 -- The block length counts 32-bit words of content, excluding END.
@@ -308,15 +344,19 @@ data AbbrevOp
   = OpLit Word64        -- ^ literal value
   | OpFixed Int         -- ^ fixed-width field
   | OpVBR Int           -- ^ VBR field
-  | OpArray AbbrevOp    -- ^ array (second-to-last; element type follows)
+  | OpArray AbbrevOp    -- ^ array (final, or directly before a final
+                        -- blob; element type follows inline)
   | OpChar6             -- ^ Char6 field
-  | OpBlob              -- ^ blob field (last)
+  | OpBlob              -- ^ blob field (final)
   deriving (Eq, Show)
 
 -- | Define an abbreviation in the current block; returns its id.
--- Standard code: @DEFINE_ABBREV = 2@, ids assigned from 4.
--- 'OpArray' must be second-to-last (immediately before the element
--- operand) and 'OpBlob' must be last; anything else is rejected loudly.
+-- Standard code: @DEFINE_ABBREV = 2@, ids assigned from 4. The first
+-- operand must be a literal (the abbreviated record code, as the
+-- reader requires); fixed\/VBR widths must fit @0..64@; 'OpArray'
+-- must be the final operand or directly before a final 'OpBlob', with
+-- a fixed, VBR, Char6 or literal element type; 'OpBlob' must be
+-- final. Anything else is rejected loudly.
 defineAbbrev :: [AbbrevOp] -> BW Int
 defineAbbrev ops = do
   checkOps ops
@@ -330,22 +370,42 @@ defineAbbrev ops = do
   pure aid
   where
     checkOps [] = error "Bitstream.defineAbbrev: empty abbreviation"
-    checkOps os = mapM_ check (zip [0..] os)
-      where
-        n = length os
-        check (i, OpBlob)
-          | i == n - 1 = pure ()
-          | otherwise =
-              error "Bitstream.defineAbbrev: OpBlob must be the last operand"
-        check (i, OpArray _)
-          | i == n - 2 = pure ()
-          | otherwise =
-              error "Bitstream.defineAbbrev: OpArray must be second-to-last"
-        check _ = pure ()
+    checkOps (OpLit _ : rest) = go rest
+    checkOps _ =
+      error "Bitstream.defineAbbrev: abbrev without leading literal code"
+    go [] = pure ()
+    go [OpBlob] = pure ()
+    go [OpArray e] = checkElem e
+    go [OpArray e, OpBlob] = checkElem e
+    go (OpBlob : _) =
+      error "Bitstream.defineAbbrev: OpBlob must be the final operand"
+    go (OpArray _ : _) =
+      error "Bitstream.defineAbbrev: OpArray must be final or before the final blob"
+    go (OpFixed x : rest)
+      | x < 0 || x > 64 =
+          error "Bitstream.defineAbbrev: bad abbrev field width"
+      | otherwise = go rest
+    go (OpVBR x : rest)
+      | x < 0 || x > 64 =
+          error "Bitstream.defineAbbrev: bad abbrev field width"
+      | otherwise = go rest
+    go (OpLit _ : rest) = go rest
+    go (OpChar6 : rest) = go rest
+    checkElem (OpArray _) =
+      error "Bitstream.defineAbbrev: nested arrays are not supported"
+    checkElem OpBlob =
+      error "Bitstream.defineAbbrev: blob inside array is not supported"
+    checkElem _ = pure ()
     emitOp (OpLit v)   = emitBits 1 1 >> emitVBR v 8
     emitOp (OpFixed x) = emitBits 0 1 >> emitBits 1 3 >> emitVBR (fromIntegral x) 5
     emitOp (OpVBR x)   = emitBits 0 1 >> emitBits 2 3 >> emitVBR (fromIntegral x) 5
-    emitOp (OpArray _) = emitBits 0 1 >> emitBits 3 3
+    -- Note [B3-W184 array elements]: the element encoding follows the
+    -- array marker inline, taking no extra count slot (exactly as the
+    -- reader's 'parseOps' and the LLVM format expect). The pre-W184
+    -- writer dropped it and instead demanded a separate trailing
+    -- operand, so the reader consumed whatever followed the marker
+    -- (normally @END_BLOCK@ bits) as the element type.
+    emitOp (OpArray e) = emitBits 0 1 >> emitBits 3 3 >> emitOp e
     emitOp OpChar6      = emitBits 0 1 >> emitBits 4 3
     emitOp OpBlob       = emitBits 0 1 >> emitBits 5 3
 
