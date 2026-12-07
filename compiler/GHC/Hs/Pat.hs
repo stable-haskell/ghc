@@ -69,6 +69,7 @@ import Language.Haskell.Syntax.Extension
 import GHC.Parser.Annotation
 import GHC.Hs.Extension
 import GHC.Hs.Type
+import Unsafe.Coerce (unsafeCoerce)
 import GHC.Tc.Types.Evidence
 import GHC.Types.Basic
 import GHC.Types.SourceText
@@ -404,7 +405,8 @@ pprParendPat p pat = sdocOption sdocPrintTypecheckerElaboration $ \ print_tc_ela
   where
     need_parens print_tc_elab pat
       | GhcTc <- ghcPass @p
-      , XPat (CoPat {}) <- pat
+      , XPat ext <- pat
+      , CoPat {} <- (unsafeCoerce ext :: XXPatGhcTc)
       = print_tc_elab
 
       | otherwise
@@ -434,9 +436,11 @@ pprPat (NPlusKPat _ n k _ _ _)  = hcat [ppr_n, char '+', ppr k]
 pprPat (SplicePat ext splice)   =
     case ghcPass @p of
       GhcPs -> pprUntypedSplice True Nothing splice
-      GhcRn | HsUntypedSpliceNested n <- ext -> pprUntypedSplice True (Just n) splice
-      GhcRn | HsUntypedSpliceTop _ p  <- ext -> ppr p
-      GhcTc -> dataConCantHappen ext
+      -- XSplicePat (GhcPass p) does not reduce under MicroHs.
+      GhcRn -> case unsafeCoerce ext :: HsUntypedSpliceResult (Pat GhcRn) of
+        HsUntypedSpliceNested n -> pprUntypedSplice True (Just n) splice
+        HsUntypedSpliceTop _ p  -> ppr p
+      GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
 pprPat (SigPat _ pat ty)        = ppr pat <+> dcolon <+> ppr ty
 pprPat (ListPat _ pats)         = brackets (interpp'SP pats)
 pprPat (OrPat _ pats)           = pprWithSemis ppr (NE.toList pats)
@@ -469,7 +473,7 @@ pprPat (ConPat { pat_con = con
         where ConPatTc { cpt_tvs = tvs
                        , cpt_dicts = dicts
                        , cpt_binds = binds
-                       } = ext
+                       } = unsafeCoerce ext :: ConPatTc
 pprPat (EmbTyPat _ tp) = text "type" <+> ppr tp
 pprPat (InvisPat x tp) = char '@' <> delimit (ppr tp)
   where
@@ -478,15 +482,17 @@ pprPat (InvisPat x tp) = char '@' <> delimit (ppr tp)
       | needs_parens = parens
       | otherwise    = id
     inferred = case ghcPass @p of
-      GhcPs -> snd x == InferredSpec
-      GhcRn -> x == InferredSpec
+      GhcPs -> snd (unsafeCoerce x :: (EpToken "@", Specificity)) == InferredSpec
+      GhcRn -> (unsafeCoerce x :: Specificity) == InferredSpec
       GhcTc -> False
     needs_parens = hsTypeNeedsParens appPrec $ unLoc $ hstp_body tp
 
 pprPat (XPat ext) = case ghcPass @p of
-  GhcRn -> case ext of
+  -- XXPat (GhcPass p) does not reduce under MicroHs. Coerce to the
+  -- concrete pass the branch already selected. Same document as before.
+  GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
     HsPatExpanded orig _ -> pprPat orig
-  GhcTc -> case ext of
+  GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
     CoPat co pat _ ->
       pprHsWrapper co $ \parens ->
         if parens
@@ -691,11 +697,11 @@ isIrrefutableHsPat is_strict irref_conLike pat = go (unLoc pat)
     go (InvisPat {})       = True
 
     go (XPat ext)          = case ghcPass @p of
-      GhcRn -> case ext of
-        HsPatExpanded _ pat -> go pat
-      GhcTc -> case ext of
-        CoPat _ pat _ -> go pat
-        ExpansionPat _ pat -> go pat
+      GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
+        HsPatExpanded _ pat -> go (unsafeCoerce pat :: Pat (GhcPass p))
+      GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
+        CoPat _ pat _ -> go (unsafeCoerce pat :: Pat (GhcPass p))
+        ExpansionPat _ pat -> go (unsafeCoerce pat :: Pat (GhcPass p))
 
 -- | Is the pattern any of combination of:
 --
@@ -760,9 +766,9 @@ isBoringHsPat = goL
       InvisPat {}   -> True
       XPat ext ->
         case ghcPass @p of
-         GhcRn -> case ext of
+         GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
            HsPatExpanded _ pat -> go pat
-         GhcTc -> case ext of
+         GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
            CoPat _ pat _      -> go pat
            ExpansionPat _ pat -> go pat
 
@@ -1069,9 +1075,9 @@ patNeedsParens p = go @p
     go (EmbTyPat {})     = True
     go (InvisPat{})      = False
     go (XPat ext)        = case ghcPass @q of
-      GhcRn -> case ext of
+      GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
         HsPatExpanded orig _ -> go orig
-      GhcTc -> case ext of
+      GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
         CoPat _ inner _ -> go inner
         ExpansionPat orig _ -> go orig
           --                   ^^^^^^^
@@ -1110,10 +1116,11 @@ gParPat pat = ParPat x pat
 #if defined(__MHS__)
     x :: XParPat (GhcPass p)
 #endif
+    -- XParPat (GhcPass p) does not reduce under MicroHs.
     x = case ghcPass @p of
-      GhcPs -> noAnn
-      GhcRn -> noExtField
-      GhcTc -> noExtField
+      GhcPs -> (unsafeCoerce (noAnn :: (EpToken "(", EpToken ")")) :: XParPat (GhcPass p))
+      GhcRn -> (unsafeCoerce (noExtField :: NoExtField) :: XParPat (GhcPass p))
+      GhcTc -> (unsafeCoerce (noExtField :: NoExtField) :: XParPat (GhcPass p))
 
 -- | @'parenthesizePat' p pat@ checks if @'patNeedsParens' p pat@ is true, and
 -- if so, surrounds @pat@ with a 'ParPat'. Otherwise, it simply returns @pat@.
