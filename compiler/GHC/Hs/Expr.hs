@@ -1020,7 +1020,15 @@ ppr_expr (HsProjection { proj_flds = flds }) = parens (hcat (dot : (punctuate do
 
 ppr_expr (ExprWithTySig _ expr sig)
   = hang (nest 2 (ppr_lexpr expr) <+> dcolon)
-         4 (ppr sig)
+         4 (ppr_sig sig)
+  where
+    -- LHsSigWcType is stored at NoGhcTc. MicroHs drops
+    -- IsPass (NoGhcTcPass p). NoGhcTc of GhcTc is GhcRn.
+    -- Same document as ppr.
+    ppr_sig w = case ghcPass @p of
+      GhcPs -> ppr (unsafeCoerce w :: LHsSigWcType GhcPs)
+      GhcRn -> ppr (unsafeCoerce w :: LHsSigWcType GhcRn)
+      GhcTc -> ppr (unsafeCoerce w :: LHsSigWcType GhcRn)
 
 ppr_expr (ArithSeq _ _ info) = brackets (ppr info)
 
