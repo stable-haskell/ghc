@@ -111,6 +111,19 @@ public final class CafBootstrap {
     return handle;
   }
 
+  /*
+   * Note [Link Failure Is Never Class-Init Poison]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A `findStatic` miss below means this image's `CafBootstrap` shape
+   * drifted, not that the class failed to initialize: the failure is
+   * therefore a per-link `BootstrapMethodError` (a `LinkageError`, which
+   * the JVM treats as a retryable link refusal), never an
+   * `ExceptionInInitializerError` (which would stickily poison
+   * `CafBootstrap` for the rest of the process and misreport a link
+   * problem as class-init failure). Both builders below chain the
+   * cause and stay cold/off the link path (INV-RTS-003).
+   */
+
   /** Synchronized fill behind {@link #slowGetKeyedHandle} (runs once per image). */
   private static synchronized MethodHandle resolveSlowGetKeyedHandle() {
     if (slowGetKeyedHandle == null) {
@@ -122,10 +135,18 @@ public final class CafBootstrap {
                     "slowGetKeyed",
                     MethodType.methodType(Object.class, CafSite.class, String.class));
       } catch (ReflectiveOperationException e) {
-        throw new ExceptionInInitializerError(e);
+        throw refuseSlowHandle("slowGetKeyed", e);
       }
     }
     return slowGetKeyedHandle;
+  }
+
+  /**
+   * Cold link refusal (See Note [Link Failure Is Never Class-Init Poison];
+   * {@link BootstrapMethodError} is `java.lang`, no import needed).
+   */
+  private static BootstrapMethodError refuseSlowHandle(String which, ReflectiveOperationException e) {
+    return new BootstrapMethodError("CafBootstrap: cannot resolve slow path " + which, e);
   }
 
   /** Synchronized fill behind {@link #slowGetHandle} (runs once per image). */
@@ -140,7 +161,7 @@ public final class CafBootstrap {
                     MethodType.methodType(
                         Object.class, CafSite.class, String.class, String.class, String.class));
       } catch (ReflectiveOperationException e) {
-        throw new ExceptionInInitializerError(e);
+        throw refuseSlowHandle("slowGet", e);
       }
     }
     return slowGetHandle;

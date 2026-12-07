@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -23,17 +20,21 @@ public final class CafRegistry {
   /** Process-wide registry used by generated module constructors. */
   public static final CafRegistry RUNTIME = new CafRegistry();
 
-  private static final VarHandle CELLS_VH;
-
-  static {
-    try {
-      CELLS_VH = MethodHandles.lookup().findVarHandle(CafRegistry.class, "cells", ConcurrentHashMap.class);
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
-    }
-  }
-
-  private ConcurrentHashMap<String, Object> cells = new ConcurrentHashMap<>();
+  /*
+   * Note [Caf Registry Has No Class Initialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * This class deliberately owns no `static {}` block, no
+   * `VarHandle`/`MethodHandles` linkage, and no throwing field
+   * initializer: `RUNTIME` construction and the `ThreadLocal`/`AtomicInteger`
+   * below cannot fail, so merely loading `CafRegistry` can never poison
+   * it with a sticky `ExceptionInInitializerError` (INV-RTS-003). The
+   * cells map itself is a plain `volatile` field: test resets publish
+   * with a volatile store and every reader observes them with a volatile
+   * load, the same ordering the old `VarHandle` set/get pair provided,
+   * minus the class-init-time `findVarHandle` that could poison the
+   * class before any CAF was ever registered.
+   */
+  private volatile ConcurrentHashMap<String, Object> cells = new ConcurrentHashMap<>();
 
   /**
    * Link-stage staging area (D-047; INV-RTS-003). While a link stage is
@@ -53,8 +54,9 @@ public final class CafRegistry {
    * thread's stage is thread-local to it and invisible here either way;
    * end paths remove the map before decrementing, so a zero count always
    * means this thread has no staged map. Staging visibility, commit
-   * conflict refusal, and the {@link VarHandle}/JMM ordering of {@link
+   * conflict refusal, and the volatile/JMM publication of {@link
    * #cells} are unchanged (INV-RTS-003, INV-RTS-004).
+   * See Note [Caf Registry Has No Class Initialization].
    */
   private static final ThreadLocal<Map<String, Object>> staged = new ThreadLocal<>();
 
@@ -144,13 +146,13 @@ public final class CafRegistry {
    * [B3 Caf Closure Inline Budget] in {@link Pap}). Every refusal below
    * (null carrier, redundant or missing link stage) lives in a cold
    * builder with a byte-identical message; the staged-link fast path,
-   * commit conflict refusal, and the `VarHandle`/JMM publication order
+   * commit conflict refusal, and the volatile/JMM publication order
    * of {@link #cells} are untouched (INV-RTS-003, INV-RTS-004).
    */
 
-  /** Cold null-carrier refusal (See Note [B3 Caf Closure Inline Budget]). */
-  private static IllegalArgumentException refuseNullKeyCell() {
-    return new IllegalArgumentException("CAF key and cell");
+  /** Cold null-cell refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalArgumentException refuseNullCell() {
+    return new IllegalArgumentException("CAF cell");
   }
 
   /** Cold null-key refusal (See Note [B3 Caf Closure Inline Budget]). */
@@ -197,8 +199,11 @@ public final class CafRegistry {
    * instance: any other instance publishes directly into its own cells.
    */
   public Object putIfAbsent(String key, Object cell) {
-    if (key == null || cell == null) {
-      throw refuseNullKeyCell();
+    if (key == null) {
+      throw refuseNullKey();
+    }
+    if (cell == null) {
+      throw refuseNullCell();
     }
     // The staged probe runs only while some thread holds a stage.
     // See Note [Staged-Link Fast Path].
@@ -220,16 +225,18 @@ public final class CafRegistry {
     if (published != null) {
       return published;
     }
-    pending.put(key, Objects.requireNonNull(cell, "caf"));
+    pending.put(key, cell);
     return cell;
   }
 
   /**
    * Register {@code caf} under {@code key} on the process-wide registry,
    * staging while a link stage is active; return the resident cell.
+   * Nulls refuse with the same {@link IllegalArgumentException} as {@link
+   * #putIfAbsent}, never a {@link NullPointerException}.
    */
   public static Object register(String key, Object caf) {
-    return RUNTIME.putIfAbsent(key, Objects.requireNonNull(caf, "caf"));
+    return RUNTIME.putIfAbsent(key, caf);
   }
 
   /**
@@ -279,13 +286,18 @@ public final class CafRegistry {
     return new ArrayList<>(cells.values());
   }
 
-  /** Replace the map (test plant for isolation). */
+  /**
+   * Replace the map (test plant for isolation). A plain volatile store:
+   * same release ordering the old {@code VarHandle} set provided, with
+   * no class-init-time linkage (See Note [Caf Registry Has No Class
+   * Initialization]).
+   */
   public static void resetForTests() {
-    CELLS_VH.set(RUNTIME, new ConcurrentHashMap<String, Object>());
+    RUNTIME.cells = new ConcurrentHashMap<String, Object>();
   }
 
-  /** Replace the map (test plant for isolation). */
+  /** Replace the map (test plant for isolation; volatile store, see above). */
   void resetForTest() {
-    CELLS_VH.set(this, new ConcurrentHashMap<String, Object>());
+    cells = new ConcurrentHashMap<String, Object>();
   }
 }
