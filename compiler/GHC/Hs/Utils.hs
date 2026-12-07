@@ -1264,7 +1264,10 @@ collectMethodBinders :: forall idL idR. UnXRec idL => LHsBindsLR idL idR -> [LId
 -- 'FunBinds'
 collectMethodBinders binds =
 #if defined(__MHS__)
-  foldr (\x ys -> get (unXRec @idL x) ys) [] binds
+  -- LHsBindsLR idL idR shows up as XRec idL (HsBindLR a b). Coerce to the
+  -- scoped payload so unXRec and the fold agree.
+  foldr (\x ys -> get (unXRec @idL x) ys) []
+    (unsafeCoerce binds :: [XRec idL (HsBindLR idL idR)])
 #else
   foldr (get . unXRec @idL) [] binds
 #endif
