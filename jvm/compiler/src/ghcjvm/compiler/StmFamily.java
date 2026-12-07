@@ -98,13 +98,74 @@ public final class StmFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "stm ".concat(op).concat(
+            " emitter physical slot arity: saw null carrier or slots, want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "stm ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "stm ".concat(op).concat(" emitter body must not be null"));
+    }
     return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }

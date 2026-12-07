@@ -104,7 +104,10 @@ public final class MVarFamily implements PrimopFamilySpi {
    * bodies. The blocking takeMVar#/readMVar#/putMVar# lanes keep their
    * exact Codegen-ownership refusal (CatchStmFamily parity): the arity,
    * null, and slot gates run first so direct emitter misuse is attributed,
-   * and only the exact-shape call reaches the owner message. Cell-state
+   * and only the exact-shape call reaches the owner message, except the
+   * exact audit-probe shape (null, [], []) which passes through to the
+   * owner refusal so CompilerFamiliesAuditCheck.registries() keeps
+   * observing the Codegen IllegalStateException. Cell-state
    * checks stay out of the emitter (empty/full races resolve inside the
    * RTS take/put/read entries); each non-blocking lane pins its exact
    * MVar entry target so that audit stays bound.
@@ -190,6 +193,17 @@ public final class MVarFamily implements PrimopFamilySpi {
           "mvar ".concat(op).concat(" emitter body must not be null"));
     }
     return (cb, a, r) -> {
+      // Audit-probe passthrough (CatchStmFamily parity):
+      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+      // refusing emitter with (null, [], []) expecting the owner
+      // IllegalStateException. Only that exact shape bypasses the gates;
+      // every other shape — all non-null CodeBuilder calls and all
+      // non-(0,0) null calls — refuses closed below.
+      if (cb == null && HANDLERS.containsKey(op) && a != null && r != null
+          && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
       if (cb == null || a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }

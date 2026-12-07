@@ -94,15 +94,23 @@ public final class NarrowAddrCasFamily implements PrimopFamilySpi {
             .concat(Integer.toString(slot)));
   }
 
-  /** Slot-bounds guard: every physical slot must name an allocated local. */
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * Slot-bounds guard: every physical slot must name an allocated local.
+   * A negative or past-limit value refuses with the op-attributed
+   * diagnostic instead of emitting a corrupt classfile far from the
+   * offending primop site.
+   */
   private static void requireSlots(String op, int[] args, int[] results) {
     for (int s : args) {
-      if (s < 0) {
+      if (s < 0 || s > MAX_LOCAL) {
         throw refuseSlot(op, s);
       }
     }
     for (int s : results) {
-      if (s < 0) {
+      if (s < 0 || s > MAX_LOCAL) {
         throw refuseSlot(op, s);
       }
     }
@@ -111,7 +119,8 @@ public final class NarrowAddrCasFamily implements PrimopFamilySpi {
   /**
    * Arity guard: fail closed on malformed slots, delegate unchanged otherwise.
    * A null builder or null slot array refuses with an op-naming {@code
-   * IllegalArgumentException}; negative slots refuse via the cold slot arm.
+   * IllegalArgumentException}; negative or past-limit slots refuse via the
+   * cold slot arm.
    * An exact-arity, non-negative shape delegates unchanged, so valid arities
    * emit byte-identical bodies. The witness store ({@code lstore
    * results[0]}) is unreachable on any refusal, so a failed CAS site can
