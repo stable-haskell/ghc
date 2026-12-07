@@ -25,8 +25,22 @@ package ghcjvm.rts;
  * ASCII-defined (total by range check); {@code isSpace} follows the GHC
  * {@code uc <= 0x377} rule then the Unicode Space-Separator category; the
  * case predicates follow the Unicode general category (Lu/Ll/Lt/Lm/Lo for
- * {@code isAlpha}, plus Nd/Nl/No for {@code isAlphaNum}). Negative inputs
- * answer {@code false} (no such character).
+ * {@code isAlpha}, plus Nd/Nl/No for {@code isAlphaNum}). Negative inputs,
+ * surrogate code units ({@code 0xD800..0xDFFF}, not scalar values), and
+ * codepoints above {@code 0x10FFFF} answer {@code false} (no such
+ * character).
+ *
+ * <p>Note [W193-04 CharPred Scalar Guards]: every category consult below
+ * short-circuits the three non-scalar inputs with explicit guards ahead
+ * of the {@code Character.getType} call: negatives via the unsigned
+ * above-maximum comparison (a negative {@code int} is huge unsigned, so
+ * one comparison covers both directions), values above {@code 0x10FFFF}
+ * the same way, and surrogates with the explicit range test (the JDK
+ * reports {@code SURROGATE}, which no predicate below accepts, but the
+ * contract must not depend on the JDK's undefined-plane handling). The
+ * guards sit behind the Latin-1 fast path, so the hot byte loop keeps
+ * one branch; all three answer {@code false} on every affected input,
+ * bit-identical to the pre-guard behavior on every scalar value.
  */
 public final class CharPredTables {
   private CharPredTables() {}
@@ -193,6 +207,9 @@ public final class CharPredTables {
     if (Integer.compareUnsigned(cp, 0x10FFFF) > 0) {
       return false;
     }
+    if (cp >= 0xD800 && cp <= 0xDFFF) {
+      return false;
+    }
     if (cp <= 0x377) {
       return false;
     }
@@ -215,6 +232,9 @@ public final class CharPredTables {
     if (Integer.compareUnsigned(cp, 0x10FFFF) > 0) {
       return false;
     }
+    if (cp >= 0xD800 && cp <= 0xDFFF) {
+      return false;
+    }
     int t = Character.getType(cp);
     return t == Character.UPPERCASE_LETTER || t == Character.TITLECASE_LETTER;
   }
@@ -229,6 +249,9 @@ public final class CharPredTables {
       return IS_LOWER[cp] != 0;
     }
     if (Integer.compareUnsigned(cp, 0x10FFFF) > 0) {
+      return false;
+    }
+    if (cp >= 0xD800 && cp <= 0xDFFF) {
       return false;
     }
     return Character.getType(cp) == Character.LOWERCASE_LETTER;
@@ -247,6 +270,9 @@ public final class CharPredTables {
       return IS_ALPHA[cp] != 0;
     }
     if (Integer.compareUnsigned(cp, 0x10FFFF) > 0) {
+      return false;
+    }
+    if (cp >= 0xD800 && cp <= 0xDFFF) {
       return false;
     }
     int t = Character.getType(cp);
@@ -268,6 +294,9 @@ public final class CharPredTables {
       return IS_ALPHANUM[cp] != 0;
     }
     if (Integer.compareUnsigned(cp, 0x10FFFF) > 0) {
+      return false;
+    }
+    if (cp >= 0xD800 && cp <= 0xDFFF) {
       return false;
     }
     int t = Character.getType(cp);

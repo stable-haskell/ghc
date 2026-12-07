@@ -58,13 +58,32 @@ public final class ReadWord8Family implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_ADDR_READ_INT8 =
       MethodTypeDesc.of(CD_byte, CD_long);
 
-  /**
-   * B3 cold arity-refusal builder. The {@code checked} guard keeps only the
-   * length tests plus the throw on the hot path; the message concat and the
-   * {@code IllegalArgumentException} construction live here so the hot
-   * entry stays well under the 325 B C2 inline budget. Previously a short
-   * slot array surfaced as the JVM's own bounds refusal; valid arities emit
-   * byte-identical code.
+  /*
+   * Note [W193-04 ReadWord8 Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The row emitter below indexes the physical slot arrays directly
+   * (a[0..1], r[0]), so a short array used to surface as the JVM's own
+   * bounds refusal with no op attribution. The pre-existing arity guard
+   * already attributed off-arity shapes but still dereferenced a null
+   * carrier/slots as a raw NullPointerException and silently emitted a
+   * negative slot value into the classfile. The row stays wrapped in the
+   * local checked(op, 2, 1) with the null gate ahead of the arity gate
+   * and the slot gate behind it (precedence: null, arity, slots,
+   * emit): a null carrier/slots refuses with the attributed null
+   * diagnostic and a negative or past-limit (> 0xFFFF, JVMS max_locals
+   * is u2) slot value with the op-attributed slot diagnostic. An
+   * exact-arity, in-bounds call delegates unchanged; valid arities emit
+   * byte-identical bodies. The emitter pins the exact RTS entry
+   * (Addr.readInt8Off), so the runtime refusal audit (negative and
+   * overflowing offsets, out-of-span element indexes, pure/managed
+   * carriers) stays bound inside Addr.
+   *
+   * <p>B3 cold refusal builders. The {@code checked} guard keeps only
+   * the null/arity/slot tests plus the throw on the hot path; the message
+   * concat and the {@code IllegalArgumentException} construction live
+   * here so the hot entry stays well under the 325 B C2 inline budget.
+   * Previously a short slot array surfaced as the JVM's own bounds
+   * refusal; valid arities emit byte-identical code.
    */
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
@@ -73,13 +92,71 @@ public final class ReadWord8Family implements PrimopFamilySpi {
             + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
   }
 
+  /**
+   * B3 cold null-slot refusal: a null carrier or slot array is a malformed
+   * emitter invocation, so it refuses with the attributed family text
+   * instead of surfacing the JVM's own NullPointerException with no op
+   * attribution. The message keeps the family id and the {@code physical
+   * slot arity} marker so the arity-refusal pins keep matching.
+   */
+  private static IllegalArgumentException refuseNullSlots(
+      String op, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "readword8 " + op
+            + " emitter physical slot arity: saw null carrier or slots, want ("
+            + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "readword8 " + op + " emitter slot index out of bounds: "
+            + lane + " " + position + " saw " + slot + ", want [0, 65535]");
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "readword8 " + op + " emitter body must not be null");
+    }
     return (cb, a, r) -> {
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op, wantArgs, wantResults);
+      }
       if (a.length != wantArgs || r.length != wantResults) {
         throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
