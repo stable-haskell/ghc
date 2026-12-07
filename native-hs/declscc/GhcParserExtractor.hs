@@ -56,6 +56,7 @@ module GhcParserExtractor
   , moduleExportNames
   ) where
 
+import Control.Monad (join)
 import Data.Char (isUpper)
 import Data.Maybe (maybeToList)
 import qualified Data.Set as Set
@@ -71,7 +72,7 @@ import GHC.Data.StringBuffer (stringToStringBuffer)
 import GHC.Types.Name.Occurrence (occNameString)
 import GHC.Types.Name.Reader (RdrName (..))
 import qualified GHC.Types.SourceText as Src
-import GHC.Types.SrcLoc (Located, mkRealSrcLoc, unLoc)
+import GHC.Types.SrcLoc (GenLocated (..), Located, mkRealSrcLoc, unLoc)
 import qualified GHC.Hs as H
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
 
@@ -686,7 +687,11 @@ localBind b = case b of
       -- Empty clause lists fail closed in 'lowerClauses'.
       _ -> do
         lowered <- lowerClauses cls
-        return [(name, lowered)]
+        -- A variable binding (no arguments) is its right-hand side, as
+        -- the toy parser builds it, not a zero-argument lambda.
+        return [(name, case lowered of
+                         ELam [] body -> body
+                         other -> other)]
   H.PatBind{} ->
     Left "pattern bindings in where/let are outside the DeclSCC subset"
   _ -> Left "only function bindings are supported in where/let"
@@ -739,10 +744,13 @@ cvtExpr e = case e of
   H.HsMultiIf _ alts -> do
     pairs <- mapM (guardAlt . unLoc) (NE.toList alts)
     guardedRhs pairs
+  -- See Note [List Comprehension and Arithmetic Sequence Desugaring]
+  -- in 'SurfaceSyntax'.
+  H.HsDo _ H.ListComp (L _ stmts) -> listCompStmts stmts
   H.HsDo{} -> Left "do-notation is outside the DeclSCC subset"
   H.ExplicitList _ xs -> do
     es <- mapM (cvtExpr . unLoc) xs
-    return (foldr (\h t -> EApp (EApp (EVar Nothing ":") h) t) (EVar Nothing "[]") es)
+    return (foldr (EInfix ":") (EVar Nothing "[]") es)
   H.ExplicitTuple{} ->
     Left "tuples are outside the DeclSCC subset"
   H.ExplicitSum{} ->
@@ -782,8 +790,33 @@ cvtExpr e = case e of
     Left "overloaded labels are outside the DeclSCC subset"
   H.SectionL{} -> Left "operator sections are outside the DeclSCC subset"
   H.SectionR{} -> Left "operator sections are outside the DeclSCC subset"
-  H.ArithSeq{} ->
-    Left "arithmetic sequences are outside the DeclSCC subset"
+  H.ArithSeq _ _ sq -> case sq of
+    H.FromTo a b -> join (lowerEnumFromTo <$> cvtExpr (unLoc a) <*> cvtExpr (unLoc b))
+    H.FromThenTo a b c -> join
+      (lowerEnumFromThenTo <$> cvtExpr (unLoc a) <*> cvtExpr (unLoc b)
+        <*> cvtExpr (unLoc c))
+    H.From{} -> Left "open-ended arithmetic sequences are outside the DeclSCC subset"
+    H.FromThen{} -> Left "open-ended arithmetic sequences are outside the DeclSCC subset"
+
+-- | A list comprehension body: qualifiers followed by the result
+-- expression (the final 'H.LastStmt'). Parallel and transform
+-- comprehensions are refused.
+listCompStmts :: [H.ExprLStmt H.GhcPs] -> Either String Expr
+listCompStmts stmts = case reverse stmts of
+  L _ (H.LastStmt _ body _ _) : revQs -> do
+    e <- cvtExpr (unLoc body)
+    qs <- mapM (qual . unLoc) (reverse revQs)
+    lowerListComp e qs
+  _ -> Left "list comprehension without a result expression"
+  where
+    qual st = case st of
+      H.BindStmt _ pat src -> QGen <$> cvtPat (unLoc pat) <*> cvtExpr (unLoc src)
+      H.BodyStmt _ cond _ _ -> QGuard <$> cvtExpr (unLoc cond)
+      H.LetStmt _ binds -> case binds of
+        H.HsValBinds _ (H.ValBinds _ bnds _) ->
+          QLet . concat <$> mapM (localBind . unLoc) bnds
+        _ -> Left "unsupported let qualifier in a list comprehension"
+      _ -> Left "parallel and transform comprehensions are outside the DeclSCC subset"
 
 -- | Lambda to surface. A single match over only variable\/wildcard
 -- patterns is a direct 'ELam' (wildcards take fresh binders, chosen

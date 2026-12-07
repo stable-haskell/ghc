@@ -43,6 +43,10 @@ module SurfaceSyntax
   , exprFreeVars
   , lowerClauses
   , lowerViewCase
+  , Qual (..)
+  , lowerListComp
+  , lowerEnumFromTo
+  , lowerEnumFromThenTo
   , Guard (..)
   , guardedRhs
   ) where
@@ -312,8 +316,12 @@ genFail e = Gen $ \_ _ -> Left e
 
 -- | A binder name apart from everything in use.
 fresh :: Gen Name
-fresh = Gen $ \u i0 ->
-  let go k = let n = "viewArg" ++ show k
+fresh = freshNamed "viewArg"
+
+-- | 'fresh' with a caller-chosen name stem.
+freshNamed :: String -> Gen Name
+freshNamed stem = Gen $ \u i0 ->
+  let go k = let n = stem ++ show k
              in if n `Set.member` u then go (k + 1) else Right (n, k + 1)
   in go i0
 
@@ -415,6 +423,85 @@ matchPat s p body mfail = do
       PWild -> True
       _ -> False
 
+-- | One qualifier of a list comprehension.
+data Qual
+  = QGen Pat Expr          -- ^ @p <- e@
+  | QGuard Expr            -- ^ a Boolean guard
+  | QLet [(Name, Expr)]    -- ^ @let ds@
+  deriving (Eq, Show)
+
+-- | @[e | quals]@ lowered to a view-free, comprehension-free 'Expr'.
+-- See Note [List Comprehension and Arithmetic Sequence Desugaring].
+lowerListComp :: Expr -> [Qual] -> Either String Expr
+lowerListComp e quals = runGen used (go quals nil)
+  where
+    used = Set.fromList
+      ([ n | (_, n) <- exprFreeVars e ] ++ concatMap qualNames quals)
+    qualNames q = case q of
+      QGen p s -> patNames p ++ [ n | (_, n) <- exprFreeVars s ]
+      QGuard b -> [ n | (_, n) <- exprFreeVars b ]
+      QLet bs -> concat [ n : [ m | (_, m) <- exprFreeVars x ] | (n, x) <- bs ]
+    -- @go qs l@ is @[e | qs] ++ l@; @l@ is always a variable
+    -- application or @[]@, so duplicating it is free.
+    go [] l = pure (EInfix ":" e l)
+    go (QGuard b : qs) l = (\t -> EIf b t l) <$> go qs l
+    go (QLet bs : qs) l = ELet bs <$> go qs l
+    go (QGen p src : qs) l = do
+      h <- freshNamed "compGo"
+      arg <- freshNamed "compList"
+      rest <- freshNamed "compRest"
+      let skip = EApp (EVar Nothing h) (EVar Nothing rest)
+      inner <- go qs skip
+      (hd, step) <- case p of
+        PVar _ -> pure (p, inner)
+        PWild -> pure (p, inner)
+        _ -> do
+          u <- freshNamed "compElem"
+          st <- either genFail pure
+                  (lowerViewCase (EVar Nothing u) [(p, inner), (PWild, skip)])
+          pure (PVar u, st)
+      let body = ECase (EVar Nothing arg)
+            [ (PCon "[]" [], l)
+            , (PCon ":" [hd, PVar rest], step) ]
+      pure (ELet [(h, ELam [arg] body)] (EApp (EVar Nothing h) src))
+    nil = EVar Nothing "[]"
+
+-- | @[a .. b]@ over 'Int'.
+-- See Note [List Comprehension and Arithmetic Sequence Desugaring].
+lowerEnumFromTo :: Expr -> Expr -> Either String Expr
+lowerEnumFromTo a b = runGen used $ do
+  lim <- freshNamed "enumLim"
+  go <- freshNamed "enumGo"
+  i <- freshNamed "enumIdx"
+  let v = EVar Nothing
+      body = EIf (EInfix ">" (v i) (v lim)) (v "[]")
+               (EInfix ":" (v i) (EApp (v go) (EInfix "+" (v i) (ELit (LInt 1)))))
+  pure (ELet [(lim, b)] (ELet [(go, ELam [i] body)] (EApp (v go) a)))
+  where used = freeNames [a, b]
+
+-- | @[a, b .. c]@ over 'Int': counts up for a non-negative step and
+-- down otherwise, so a zero step repeats @a@ while @a <= c@.
+-- See Note [List Comprehension and Arithmetic Sequence Desugaring].
+lowerEnumFromThenTo :: Expr -> Expr -> Expr -> Either String Expr
+lowerEnumFromThenTo a b c = runGen used $ do
+  lim <- freshNamed "enumLim"
+  st <- freshNamed "enumStart"
+  stp <- freshNamed "enumStep"
+  go <- freshNamed "enumGo"
+  i <- freshNamed "enumIdx"
+  let v = EVar Nothing
+      next' = EInfix ":" (v i) (EApp (v go) (EInfix "+" (v i) (v stp)))
+      body = EIf (EInfix ">=" (v stp) (ELit (LInt 0)))
+               (EIf (EInfix ">" (v i) (v lim)) (v "[]") next')
+               (EIf (EInfix "<" (v i) (v lim)) (v "[]") next')
+  pure (ELet [(lim, c)] (ELet [(st, a)]
+         (ELet [(stp, EInfix "-" b (v st))]
+           (ELet [(go, ELam [i] body)] (EApp (v go) (v st))))))
+  where used = freeNames [a, b, c]
+
+freeNames :: [Expr] -> Set.Set Name
+freeNames es = Set.fromList [ n | x <- es, (_, n) <- exprFreeVars x ]
+
 -- | One guard qualifier of a guarded alternative.
 data Guard
   = GBool Expr       -- ^ @| cond@
@@ -494,6 +581,26 @@ isTrivialGuard g = case g of
 -- expression sees the binders to its left only (as in GHC): a binder to
 -- its right that would capture a name it uses is refused loudly.
 -- Both front ends build their cases here, so they cannot disagree.
+
+-- Note [List Comprehension and Arithmetic Sequence Desugaring]
+-- @[e | quals]@ uses the foldr translation of the Haskell Report's
+-- optimal scheme, so no @(++)@ or @concatMap@ is needed (the DeclSCC
+-- subset has no Prelude): @[e | q] ++ l@ is
+--   * @e : l@                              for no qualifier,
+--   * @if b then [e | qs] ++ l else l@     for a Boolean guard,
+--   * @let ds in [e | qs] ++ l@            for a let qualifier,
+--   * @let h xs = case xs of { [] -> l; (p : r) -> [e | qs] ++ h r;
+--       _ -> h r } in h src@               for a generator @p <- src@.
+-- The tail @l@ is @[]@ or @h r@, so duplicating it into the failing
+-- branches copies nothing. A generator pattern may carry view patterns;
+-- those go through 'lowerViewCase'. Helper binders get names apart from
+-- every name in use. @[a .. b]@ and @[a, b .. c]@ lower to a local
+-- recursive counter over 'Int' (the only enumerable type of the subset,
+-- fixed by the wired-in comparison and arithmetic operators); the limit
+-- and start are let-bound so each is evaluated once. Open-ended
+-- sequences (@[a ..]@) and parallel or monadic comprehensions are
+-- refused loudly. Both front ends build everything here, so they
+-- cannot disagree.
 
 -- | Free (unqualified or qualified) term variables of an expression.
 --

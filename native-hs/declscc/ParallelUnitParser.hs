@@ -600,6 +600,9 @@ parseAtom = do
           return (v : vs)
         _ -> return []
 
+-- | List literals, comprehensions and arithmetic sequences.
+-- See Note [List Comprehension and Arithmetic Sequence Desugaring] in
+-- 'SurfaceSyntax'.
 parseListLit :: P Expr
 parseListLit = do
   skipNewlines
@@ -608,15 +611,66 @@ parseListLit = do
     Just (TSym "]") -> next >> return (EVar Nothing "[]")
     _ -> do
       e <- parseExpr
-      rest e
+      skipNewlines
+      m' <- peek
+      case m' of
+        Just (TSym "|") -> next >> parseQuals e
+        Just (TSym "..") -> next >> rangeEnd (lowerEnumFromTo e)
+        Just (TSym ",") -> do
+          _ <- next
+          b <- parseExpr
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym "..") ->
+              next >> rangeEnd (\c -> lowerEnumFromThenTo e b c)
+            _ -> rest (EInfix ":" e) b
+        _ -> rest id e
   where
-    rest acc = do
+    -- @rest k x@: the elements so far are @k [x]@ (@k@ conses the prefix).
+    rest k x = do
       skipNewlines
       m <- peek
       case m of
-        Just (TSym ",") -> next >> (parseExpr >>= rest . EInfix ":" acc)
-        Just (TSym "]") -> next >> return (EInfix ":" acc (EVar Nothing "[]"))
+        Just (TSym ",") -> next >> (parseExpr >>= rest (k . EInfix ":" x))
+        Just (TSym "]") -> next >> return (k (EInfix ":" x (EVar Nothing "[]")))
         _ -> pfail "expected `,` or `]` in list literal"
+    -- The upper bound of a range; an open-ended range is refused.
+    rangeEnd mk = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym "]") -> pfail "open-ended arithmetic sequences are outside the DeclSCC subset"
+        _ -> do
+          c <- parseExpr
+          expectSym "]"
+          either pfail return (mk c)
+    parseQuals e = do
+      q <- parseQual
+      qs <- moreQuals
+      either pfail return (lowerListComp e (q : qs))
+    moreQuals = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ",") -> next >> ((:) <$> parseQual <*> moreQuals)
+        Just (TSym "]") -> next >> return []
+        _ -> pfail "expected `,` or `]` in list comprehension"
+    -- @p <- e@, @let v = e@, or a Boolean guard.
+    parseQual = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent "let") -> do
+          _ <- next
+          v <- anyIdent
+          expectSym "="
+          QLet . (: []) . (,) v <$> parseExpr
+        _ -> do
+          g <- tryP (parsePat <* expectSym "<-")
+          case g of
+            Just p -> QGen p <$> parseExpr
+            Nothing -> QGuard <$> parseExpr
 
 parseLet :: P Expr
 parseLet = do
