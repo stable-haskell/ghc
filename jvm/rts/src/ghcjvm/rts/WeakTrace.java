@@ -103,6 +103,35 @@ import java.util.List;
  * throws (D-099 unit contract); only the drive converts the batch refusal
  * into an abort. The explicit {@code finalizeWeak#} path keeps its
  * pre-claim throw with the weak left LIVE.
+ *
+ * <p>Note [Blocked-fiber stacks stay roots for weak liveness]
+ * <p>Upstream GHC keeps a weak alive while its key is reachable from any
+ * live thread's stack, including a thread blocked in {@code takeMVar} on an
+ * MVar reachable only from its own stack (testsuite
+ * {@code concurrent/should_run/T7970}: the main thread blocks, the weak on
+ * its {@code IORef} stays alive across the {@code BlockedIndefinitely}
+ * catch, and no finalizer runs). The phase-A fixed point below cannot see
+ * that shape: a {@code CONDITIONAL} waiter is retained only once its wait
+ * resource is already marked, and a self-reachable (empty, stack-held) MVar
+ * never is, so the waiter's stack contents stay unmarked and the weak dies
+ * early (spurious Haskell finalizer plus dead {@code deRefWeak#}).
+ * <p>The pass therefore runs in two phases. Phase A is the unchanged joint
+ * wait/weak fixed point whose retention bitmap is the deadlock oracle: it
+ * alone decides {@code wakeDeadlockedFibers} / idle-walk delivery, so a
+ * self-reachable waiter stays census-unretained and still receives
+ * {@code BlockedIndefinitely}. Phase B then traces every non-{@code DONE}
+ * fiber's stack contents as additional weak-key roots (under the latched
+ * {@link TraceCtx#freezeRetention}, so retention writes are no-ops) and
+ * iterates weak activation to a fixed point. Weak-key liveness additionally
+ * sees every blocked fiber's stack; the census bitmap handed to {@link
+ * PassResult} stays exactly the phase-A fixed point.
+ * <p>INV-STACK-001: both phases walk one explicit deque per trace; the Java
+ * stack is never load-bearing. INV-RTS-001/002: scheduling, masking, and
+ * {@code throwTo} delivery are untouched; only the mark set (never the
+ * delivery decision) gains phase-B roots. INV-HEAP-002: the owner index
+ * stays administrative, never a semantic root. {@code DONE} fibers still
+ * contribute nothing in either phase, and unrooted keys still die, so the
+ * repair cannot over-retain.
  */
 public final class WeakTrace {
   /**
@@ -579,6 +608,15 @@ public final class WeakTrace {
     final IdentityHashMap<Fiber, Integer> fiberOwnerIndex;
     final boolean allowRuntimeClosures;
     boolean retainedDirty;
+    /**
+     * Phase-B latch. See Note [Blocked-fiber stacks stay roots for weak liveness]:
+     * once set, content tracing no longer flips the deadlock-oracle retention
+     * flags. The census bitmap (and every {@code wakeDeadlockedFibers} /
+     * idle-walk decision downstream) is therefore exactly the phase-A fixed
+     * point, while weak-key liveness additionally sees every blocked fiber's
+     * stack.
+     */
+    boolean freezeRetention;
 
     TraceCtx(
         RootSnapshot snap,
@@ -601,8 +639,15 @@ public final class WeakTrace {
     }
   }
 
-  /** Mark semantic TSO retention once; a fresh flip extends the fixed point. */
+  /**
+   * Mark semantic TSO retention once; a fresh flip extends the fixed point.
+   * Frozen once latched, so the census bitmap stays exactly the phase-A
+   * fixed point. See Note [Blocked-fiber stacks stay roots for weak liveness].
+   */
   private static void setRetained(TraceCtx ctx, int at) {
+    if (ctx.freezeRetention) {
+      return;
+    }
     if (!ctx.fiberRetained[at]) {
       ctx.fiberRetained[at] = true;
       ctx.retainedDirty = true;
@@ -674,6 +719,27 @@ public final class WeakTrace {
         changed |= activateWeaksAgainst(weaks, marked, ledger, ctx);
         changed |= ctx.takeRetainedDirty();
       }
+      // Phase B. See Note [Blocked-fiber stacks stay roots for weak liveness].
+      // Latch the deadlock-oracle retention flags, then trace every non-DONE
+      // fiber's stack contents as additional weak-key roots and iterate weak
+      // activation to a fixed point. Wait edges are NOT
+      // re-walked here (their retention effect is phase-A-only by the latch);
+      // transitive liveness through reached holders still flows via
+      // traceStrong's holder edge, which marks contents without flipping
+      // retention once latched. Budget guards still apply: a breach aborts
+      // with zero deaths like any other pass failure.
+      ctx.freezeRetention = true;
+      ctx.takeRetainedDirty();
+      for (int i = 0; i < snap.fibers().size(); i++) {
+        if (!ctx.fiberLive[i] && snap.fibers().get(i).state != FiberState.DONE) {
+          traceFiberContents(ctx, i, marked, ledger);
+        }
+      }
+      boolean liveChanged = true;
+      while (liveChanged) {
+        ledger.beforeRound();
+        liveChanged = activateWeaksAgainst(weaks, marked, ledger, ctx);
+      }
       ArrayList<Weak> deaths = new ArrayList<>();
       for (Weak w : weaks) {
         if (w.stateAcquire() != Weak.LIVE) {
@@ -696,7 +762,10 @@ public final class WeakTrace {
       // private per-pass TraceCtx, and never written after the
       // fixed-point/selection phases complete above (the only write site
       // is setRetained, reached solely from the root trace and the
-      // fixed-point loop; selection only reads via isKeyLive). Nothing
+      // fixed-point loop; selection only reads via isKeyLive). Phase-B
+      // content tracing above also reaches only setRetained, which the
+      // freezeRetention latch turns into a no-op, so the handoff still sees
+      // the exact phase-A bitmap. Nothing
       // below (commit reservation, claim, sweep, C finalizers, registry
       // release) writes through the old alias. OBLIGATION on future
       // edits: no write to fiberRetained/ctx.fiberRetained may be added
@@ -934,6 +1003,44 @@ public final class WeakTrace {
       traceStrong(e, marked, ledger, ctx);
     }
     // Aliased label (L1): kept exactly when the fiber is marked.
+    traceStrong(fr.label, marked, ledger, ctx);
+  }
+
+  /**
+   * Phase-B contents trace. See Note [Blocked-fiber stacks stay roots for weak liveness].
+   * The same frozen references {@link #markFiber} traces
+   * (live register prefix, live stack slots, resume copy, delivery
+   * exceptions, aliased label), without marking the fiber execution-live and
+   * without touching the latched deadlock-oracle retention flags. Skips
+   * fibers the phase-A fixed point already marked (their contents are in the
+   * mark set) and never touches {@code DONE} fibers (callers exclude them).
+   */
+  private static void traceFiberContents(
+      TraceCtx ctx,
+      int i,
+      IdentityHashMap<Object, Boolean> marked,
+      Ledger ledger) {
+    RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(i);
+    checkFiberTraceable(fr);
+    for (int r = 0; r < fr.liveRefArgs && r < fr.rRegs.length; r++) {
+      traceStrong(fr.rRegs[r], marked, ledger, ctx);
+    }
+    for (Object[] seg : fr.refSegments) {
+      for (Object slot : seg) {
+        traceStrong(slot, marked, ledger, ctx);
+      }
+    }
+    if (fr.resume != null) {
+      for (Object slot : fr.resume.refs) {
+        traceStrong(slot, marked, ledger, ctx);
+      }
+    }
+    traceStrong(fr.raised, marked, ledger, ctx);
+    traceStrong(fr.deferredAsyncException, marked, ledger, ctx);
+    for (HsException e : fr.pendingAsyncExceptions) {
+      traceStrong(e, marked, ledger, ctx);
+    }
+    // Aliased label (L1): kept exactly when the fiber's contents are traced.
     traceStrong(fr.label, marked, ledger, ctx);
   }
 
