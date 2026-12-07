@@ -1,0 +1,816 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Continuous sliding-window fleet wave runner with auto provider cascade.
+
+Reads tasks from a JSONL backlog and keeps ``--max-slots`` concurrent
+workers busy in isolated sparse worktrees: the instant any slot finishes,
+the next non-conflicting backlog task is launched (no wave barrier).
+
+Provider cascade on quota/rate-limit signatures::
+
+    muse (muse-spark-1.3) -> claude (sonnet-5.5) -> grok (grok-4.7)
+
+The active provider and failover timestamp persist in
+``.build/fleet/provider_state.json``; an hourly probe window fails back
+to ``muse-spark-1.3`` once quota resets.
+
+Usage::
+
+    python3 scripts/fleet_wave_runner.py
+    python3 scripts/fleet_wave_runner.py --max-slots 10 --dry-run
+    python3 scripts/fleet_wave_runner.py --backlog .build/fleet/backlog.jsonl
+
+Backlog format (one JSON object per line)::
+
+    {"id": "t1", "branch": "feat/x", "sparse_dirs": ["src"],
+     "prompt_file": "/tmp/p1.md", "verify_cmd": "make check",
+     "owned_paths": ["src/foo"], "priority": 5}
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+DEFAULT_BACKLOG = ".build/fleet/backlog.jsonl"
+DEFAULT_GOLDEN_BUILD = ".build/fleet/golden-build"
+DEFAULT_PROVIDER_STATE = ".build/fleet/provider_state.json"
+DEFAULT_WORKTREE_ROOT = ".build/fleet/worktrees"
+HARVEST_SCRIPT = "scripts/fleet_harvest.py"
+COORDINATOR_ROLE = "jvm-ghc-hydrogen-coordinator"
+
+PROVIDER_ORDER: Tuple[str, ...] = ("muse", "claude", "grok")
+PROVIDER_MODELS: Dict[str, str] = {
+    "muse": "muse-spark-1.3",
+    "claude": "sonnet-5.5",
+    "grok": "grok-4.7",
+}
+
+# Substrings matched case-insensitively against combined worker output.
+QUOTA_SIGNATURES: Tuple[str, ...] = (
+    "quota",
+    "429",
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "too many requests",
+    "exhausted",
+    "insufficient credits",
+)
+
+FAILBACK_PROBE_SECONDS = 3600.0
+DEFAULT_SLOT_TIMEOUT_S = 3600
+DEFAULT_POLL_INTERVAL_S = 5.0
+SUBPROCESS_TIMEOUT_S = 60.0
+
+
+class BacklogError(ValueError):
+    """Raised when the backlog file or a task entry is malformed."""
+
+
+# Note [Owned-path overlap]: owned paths conflict on equality or on
+# directory-prefix containment (``src/a`` owns ``src/a/b``), because two
+# workers in nested directories still share files. A plain equality
+# check would wrongly admit nested overlaps.
+
+
+def normalize_path(p: str) -> str:
+    """Normalize an owned path for overlap comparison (fail-closed)."""
+    raw = str(p or "").strip()
+    if not raw:
+        return ""
+    norm = os.path.normpath(raw)
+    if norm == "." or norm.startswith(".."):
+        return ""
+    return norm
+
+
+def paths_overlap(a: List[str], b: List[str]) -> bool:
+    """Return True when any path in *a* overlaps any path in *b*."""
+    na = [normalize_path(p) for p in a]
+    nb = [normalize_path(p) for p in b]
+    na = [p for p in na if p]
+    nb = [p for p in nb if p]
+    for x in na:
+        for y in nb:
+            if x == y or x.startswith(y + "/") or y.startswith(x + "/"):
+                return True
+    return False
+
+
+def validate_task(obj: Any, lineno: int) -> Dict[str, Any]:
+    """Validate one backlog entry; raise BacklogError when malformed."""
+    if not isinstance(obj, dict):
+        raise BacklogError("line %d: task must be a JSON object" % lineno)
+    task_id = obj.get("id")
+    branch = obj.get("branch")
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise BacklogError("line %d: task 'id' must be a non-empty string" % lineno)
+    if not isinstance(branch, str) or not branch.strip():
+        raise BacklogError("line %d: task 'branch' must be a non-empty string" % lineno)
+    prompt_file = obj.get("prompt_file")
+    prompt = obj.get("prompt")
+    if prompt_file is not None and (not isinstance(prompt_file, str) or not prompt_file.strip()):
+        raise BacklogError("line %d: 'prompt_file' must be a non-empty string" % lineno)
+    if prompt is not None and not isinstance(prompt, str):
+        raise BacklogError("line %d: 'prompt' must be a string" % lineno)
+    if prompt_file is None and (prompt is None or not prompt.strip()):
+        raise BacklogError("line %d: task needs 'prompt_file' or non-empty 'prompt'" % lineno)
+    sparse_dirs = obj.get("sparse_dirs", [])
+    if not isinstance(sparse_dirs, list) or not all(isinstance(d, str) for d in sparse_dirs):
+        raise BacklogError("line %d: 'sparse_dirs' must be a list of strings" % lineno)
+    owned_paths = obj.get("owned_paths", [])
+    if not isinstance(owned_paths, list) or not all(isinstance(d, str) for d in owned_paths):
+        raise BacklogError("line %d: 'owned_paths' must be a list of strings" % lineno)
+    if not [p for p in owned_paths if normalize_path(p)]:
+        raise BacklogError("line %d: 'owned_paths' must hold at least one valid path" % lineno)
+    priority = obj.get("priority", 0)
+    if isinstance(priority, bool) or not isinstance(priority, (int, float)):
+        raise BacklogError("line %d: 'priority' must be a number" % lineno)
+    verify_cmd = obj.get("verify_cmd", "")
+    if verify_cmd is not None and not isinstance(verify_cmd, str):
+        raise BacklogError("line %d: 'verify_cmd' must be a string" % lineno)
+    return {
+        "id": task_id.strip(),
+        "branch": branch.strip(),
+        "sparse_dirs": [d.strip() for d in sparse_dirs if d.strip()],
+        "prompt_file": prompt_file.strip() if isinstance(prompt_file, str) else None,
+        "prompt": prompt,
+        "verify_cmd": verify_cmd or "",
+        "owned_paths": [p.strip() for p in owned_paths if isinstance(p, str) and p.strip()],
+        "priority": priority,
+    }
+
+
+def load_backlog(path: str | Path) -> List[Dict[str, Any]]:
+    """Load and priority-sort backlog tasks; fail closed on malformed input."""
+    bp = Path(path)
+    if not bp.is_file():
+        raise BacklogError("backlog not found: %s" % path)
+    tasks: List[Dict[str, Any]] = []
+    seen: set = set()
+    with open(bp, "r", encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, start=1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError as exc:
+                raise BacklogError("line %d: invalid JSON: %s" % (lineno, exc))
+            task = validate_task(obj, lineno)
+            if task["id"] in seen:
+                raise BacklogError("line %d: duplicate task id %r" % (lineno, task["id"]))
+            seen.add(task["id"])
+            tasks.append(task)
+    tasks.sort(key=lambda t: (-float(t["priority"]), t["id"]))
+    return tasks
+
+
+def task_conflicts(task: Dict[str, Any], active: List[Dict[str, Any]]) -> bool:
+    """Return True when *task* overlaps any active task's owned paths."""
+    owned = task.get("owned_paths", [])
+    for other in active:
+        if paths_overlap(owned, other.get("owned_paths", [])):
+            return True
+    return False
+
+
+def find_launchable_index(
+    pending: List[Dict[str, Any]], active: List[Dict[str, Any]]
+) -> Optional[int]:
+    """Return the first pending index launchable under the disjoint guard."""
+    for i, task in enumerate(pending):
+        if not task_conflicts(task, active):
+            return i
+    return None
+
+
+def is_quota_failure(output: str) -> bool:
+    """Detect quota/rate-limit signatures (case-insensitive)."""
+    low = str(output or "").lower()
+    for sig in QUOTA_SIGNATURES:
+        if sig in low:
+            return True
+    return False
+
+
+def cascade_next(failed_provider: str) -> Optional[str]:
+    """Return the next fallback provider after *failed_provider*, if any."""
+    try:
+        idx = PROVIDER_ORDER.index(failed_provider)
+    except ValueError:
+        return None
+    if idx + 1 < len(PROVIDER_ORDER):
+        return PROVIDER_ORDER[idx + 1]
+    return None
+
+
+def build_provider_command(
+    provider: str, task: Dict[str, Any], slot_timeout_s: int
+) -> List[str]:
+    """Build the worker argv for *provider* (wrapped in ``timeout``)."""
+    if provider not in PROVIDER_MODELS:
+        raise ValueError("unknown provider: %r" % provider)
+    model = PROVIDER_MODELS[provider]
+    timeout_s = str(int(slot_timeout_s))
+    prompt_file = task.get("prompt_file")
+    if prompt_file:
+        prompt_args = ["--prompt-file", str(prompt_file)]
+    else:
+        prompt_args = ["--prompt", str(task.get("prompt") or "")]
+    if provider == "muse":
+        return [
+            "timeout", timeout_s, "muse", "exec", "--yolo",
+            "--parallel-tool-calls", "--model", model,
+            "--contributor-mode", "on", "--reasoning-effort", "high",
+        ] + prompt_args
+    if provider == "claude":
+        return ["timeout", timeout_s, "claude", "--model", model] + prompt_args
+    return ["timeout", timeout_s, "grok", "--model", model] + prompt_args
+
+
+def load_provider_state(path: str | Path) -> Dict[str, Any]:
+    """Load provider state; fail closed to primary ``muse`` on any error."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+        obj = json.loads(raw)
+    except (OSError, ValueError):
+        return {"active_provider": "muse", "failover_ts": 0.0}
+    if not isinstance(obj, dict):
+        return {"active_provider": "muse", "failover_ts": 0.0}
+    provider = obj.get("active_provider", "muse")
+    if provider not in PROVIDER_MODELS:
+        provider = "muse"
+    try:
+        ts = float(obj.get("failover_ts", 0.0))
+    except (TypeError, ValueError):
+        ts = 0.0
+    return {"active_provider": provider, "failover_ts": ts}
+
+
+def save_provider_state(path: str | Path, provider: str, failover_ts: float) -> None:
+    """Persist provider state (best effort; never raises)."""
+    try:
+        parent = Path(path).parent
+        parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(
+            json.dumps({"active_provider": provider, "failover_ts": float(failover_ts)}),
+            encoding="utf-8",
+        )
+        os.replace(str(tmp), str(path))
+    except OSError:
+        pass
+
+
+def resolve_active_provider(
+    state_path: str | Path, now: float | None = None
+) -> str:
+    """Return the provider to try first, failing back hourly to ``muse``."""
+    moment = time.time() if now is None else float(now)
+    state = load_provider_state(state_path)
+    active = state["active_provider"]
+    if active != "muse" and moment - float(state["failover_ts"]) >= FAILBACK_PROBE_SECONDS:
+        save_provider_state(state_path, "muse", 0.0)
+        return "muse"
+    return active
+
+
+def record_failover(state_path: str | Path, provider: str, now: float | None = None) -> None:
+    """Persist a failover event to *provider* at *now*."""
+    moment = time.time() if now is None else float(now)
+    save_provider_state(state_path, provider, moment)
+
+
+def sanitize_name(name: str) -> str:
+    """Sanitize a branch/task id into a safe worktree directory name."""
+    out: List[str] = []
+    for ch in str(name or "").strip():
+        if ch.isalnum() or ch in ("-", "_", "."):
+            out.append(ch)
+        else:
+            out.append("-")
+    text = "".join(out).strip(".-") or "task"
+    return text[:80]
+
+
+def create_worktree(
+    repo_root: str | Path,
+    branch: str,
+    worktree_path: str | Path,
+    sparse_dirs: List[str],
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+) -> bool:
+    """Create an isolated sparse worktree; return False on any failure."""
+    if not branch.strip():
+        return False
+    wt = str(worktree_path)
+    cmds = [
+        ["git", "worktree", "add", "--no-checkout", wt, branch],
+    ]
+    if sparse_dirs:
+        cmds.append(["git", "-C", wt, "sparse-checkout", "set"] + list(sparse_dirs))
+    cmds.append(["git", "-C", wt, "checkout", branch])
+    try:
+        for cmd in cmds:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True,
+                timeout=timeout_s, check=False, cwd=str(repo_root),
+            )
+            if proc.returncode != 0:
+                return False
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    return True
+
+
+def remove_worktree(
+    repo_root: str | Path,
+    worktree_path: str | Path,
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+) -> bool:
+    """Remove a worktree (best effort; never raises)."""
+    try:
+        proc = subprocess.run(
+            ["git", "worktree", "remove", "--force", str(worktree_path)],
+            capture_output=True, text=True,
+            timeout=timeout_s, check=False, cwd=str(repo_root),
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+
+def warm_clone_build(
+    golden_dir: str | Path,
+    worktree_path: str | Path,
+    timeout_s: float = SUBPROCESS_TIMEOUT_S,
+) -> bool:
+    """CoW-clone the golden ``.build`` dir into the worktree (APFS fast path).
+
+    Returns True when warm, False when skipped (golden dir absent) or when
+    the clone failed (caller falls back to a cold start).
+    """
+    golden = Path(golden_dir)
+    if not golden.is_dir():
+        return False
+    dest = Path(worktree_path) / ".build"
+    try:
+        if dest.exists():
+            return True
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        cp = Path("/bin/cp")
+        if cp.is_file() and os.access(str(cp), os.X_OK):
+            proc = subprocess.run(
+                [str(cp), "-Rc", str(golden), str(dest)],
+                capture_output=True, text=True,
+                timeout=timeout_s, check=False,
+            )
+            if proc.returncode == 0 and dest.exists():
+                return True
+            # Fall through to shutil fallback when /bin/cp is missing,
+            # unsupported, or failed.
+            try:
+                if dest.exists():
+                    shutil.rmtree(str(dest), ignore_errors=True)
+            except OSError:
+                pass
+        shutil.copytree(str(golden), str(dest), symlinks=True)
+        return dest.exists()
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+
+def resolve_coordinator_pane(timeout_s: float = 5.0) -> Optional[str]:
+    """Resolve the Hydrogen coordinator pane (None when unavailable)."""
+    try:
+        from scripts import tmux_roles as roles  # type: ignore[import]
+    except ImportError:
+        try:
+            import tmux_roles as roles  # type: ignore[no-redef,import]
+        except ImportError:
+            return None
+    try:
+        return roles.resolve_pane(COORDINATOR_ROLE, fallback=None, timeout_s=timeout_s)
+    except Exception:
+        return None
+
+
+def notify_coordinator(
+    message: str,
+    timeout_s: float = 5.0,
+    _resolve: Callable[[], Optional[str]] | None = None,
+    _run: Callable[..., Any] | None = None,
+) -> bool:
+    """Emit one wakeup event to the Hydrogen coordinator pane."""
+    text = str(message or "").strip()
+    if not text:
+        return False
+    resolve = _resolve or (lambda: resolve_coordinator_pane(timeout_s=timeout_s))
+    try:
+        pane = resolve()
+    except Exception:
+        return False
+    if not pane:
+        return False
+    run = _run or subprocess.run
+    try:
+        proc = run(
+            ["tmux", "display-message", "-t", str(pane), text],
+            capture_output=True, text=True, timeout=timeout_s, check=False,
+        )
+        return bool(proc is not None and getattr(proc, "returncode", 1) == 0)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+
+def harvest_output_needs_triage(output: str) -> bool:
+    """Return True when harvest output asks for manual triage."""
+    low = str(output or "").lower()
+    return "triage" in low or "manual" in low or "failed" in low
+
+
+def run_harvest(
+    harvest_script: str | Path = HARVEST_SCRIPT,
+    timeout_s: float = 300.0,
+    _run: Callable[..., Any] | None = None,
+) -> Tuple[bool, str]:
+    """Invoke fleet_harvest.py; (ok, combined_output). Missing script -> (False, '')."""
+    script = Path(harvest_script)
+    if not script.is_file():
+        anchor = REPO_ROOT / str(harvest_script)
+        if not anchor.is_file():
+            return (False, "")
+        script = anchor
+    run = _run or subprocess.run
+    try:
+        proc = run(
+            [sys.executable, str(script)],
+            capture_output=True, text=True, timeout=timeout_s, check=False,
+        )
+        out = str(getattr(proc, "stdout", "") or "")
+        err = str(getattr(proc, "stderr", "") or "")
+        combined = (out + "\n" + err).strip()
+        return (getattr(proc, "returncode", 1) == 0, combined)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return (False, "")
+
+
+class ActiveSlot:
+    """One busy worker slot."""
+
+    def __init__(
+        self,
+        task: Dict[str, Any],
+        provider: str,
+        worktree: Path,
+        process: Any,
+    ) -> None:
+        self.task = task
+        self.provider = provider
+        self.worktree = worktree
+        self.process = process
+
+
+class FleetWaveRunner:
+    """Sliding-window queue: refill instantly, serialize overlapping paths."""
+
+    def __init__(
+        self,
+        *,
+        backlog_path: str | Path,
+        worktree_root: str | Path,
+        golden_build: str | Path,
+        provider_state: str | Path,
+        max_slots: int = 10,
+        low_watermark: int = 6,
+        harvest_batch: int = 4,
+        auto_harvest: bool = False,
+        slot_timeout_s: int = DEFAULT_SLOT_TIMEOUT_S,
+        poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
+        dry_run: bool = False,
+        repo_root: str | Path = REPO_ROOT,
+    ) -> None:
+        if not 1 <= int(max_slots) <= 16:
+            raise ValueError("--max-slots must be in 1..16")
+        self.backlog_path = Path(backlog_path)
+        self.worktree_root = Path(worktree_root)
+        self.golden_build = Path(golden_build)
+        self.provider_state = Path(provider_state)
+        self.max_slots = int(max_slots)
+        self.low_watermark = int(low_watermark)
+        self.harvest_batch = int(harvest_batch)
+        self.auto_harvest = bool(auto_harvest)
+        self.slot_timeout_s = int(slot_timeout_s)
+        self.poll_interval_s = float(poll_interval_s)
+        self.dry_run = bool(dry_run)
+        self.repo_root = Path(repo_root)
+        self.pending: List[Dict[str, Any]] = []
+        self.active: Dict[str, ActiveSlot] = {}
+        self.finished_total = 0
+        self.finished_since_harvest = 0
+        self.low_notified = False
+        self._stop = False
+        # Note [Injectable spawn]: tests pass a fake ``_spawn`` to
+        # ``launch_task``; it is remembered so quota-cascade relaunches
+        # inside ``reap_finished`` reuse it instead of forking a real
+        # worker. Production always falls back to ``subprocess.Popen``.
+        self._default_spawn: Callable[..., Any] | None = None
+
+    def request_stop(self) -> None:
+        """Ask the run loop to shut down cleanly after this cycle."""
+        self._stop = True
+
+    def load(self) -> List[Dict[str, Any]]:
+        """Load backlog into the pending queue."""
+        self.pending = load_backlog(self.backlog_path)
+        return self.pending
+
+    def active_tasks(self) -> List[Dict[str, Any]]:
+        """Return the task dicts of currently busy slots."""
+        return [slot.task for slot in self.active.values()]
+
+    def worktree_for(self, task: Dict[str, Any]) -> Path:
+        """Compute the isolated worktree path for *task*."""
+        base = sanitize_name(task["id"]) + "--" + sanitize_name(task["branch"])
+        return self.worktree_root / base
+
+    def launch_task(
+        self,
+        task: Dict[str, Any],
+        provider: str,
+        _spawn: Callable[..., Any] | None = None,
+    ) -> bool:
+        """Launch one worker; on dry-run record a placeholder slot."""
+        worktree = self.worktree_for(task)
+        if self.dry_run:
+            self.active[task["id"]] = ActiveSlot(task, provider, worktree, None)
+            return True
+        try:
+            self.worktree_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return False
+        if task["id"] in self.active:
+            return False
+        if not create_worktree(
+            self.repo_root, task["branch"], worktree, task["sparse_dirs"]
+        ):
+            return False
+        warm_clone_build(self.golden_build, worktree)
+        try:
+            cmd = build_provider_command(provider, task, self.slot_timeout_s)
+        except ValueError:
+            return False
+        if _spawn is not None:
+            self._default_spawn = _spawn
+        spawn = _spawn or self._default_spawn or subprocess.Popen
+        try:
+            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        except (OSError, ValueError):
+            return False
+        self.active[task["id"]] = ActiveSlot(task, provider, worktree, proc)
+        return True
+
+    def try_refill(
+        self, provider: str, _spawn: Callable[..., Any] | None = None
+    ) -> int:
+        """Launch launchable tasks until slots are full; return launch count."""
+        launched = 0
+        while len(self.active) < self.max_slots:
+            idx = find_launchable_index(self.pending, self.active_tasks())
+            if idx is None:
+                break
+            task = self.pending.pop(idx)
+            if not self.launch_task(task, provider, _spawn=_spawn):
+                # Requeue a task that failed to launch so it is not lost.
+                self.pending.insert(idx, task)
+                break
+            launched += 1
+        return launched
+
+    def _collect_output(self, slot: ActiveSlot) -> str:
+        proc = slot.process
+        if proc is None:
+            return ""
+        try:
+            out, _ = proc.communicate(timeout=10)
+            return str(out or "")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return ""
+
+    def handle_finished_slot(self, task_id: str, output: str, returncode: int) -> str:
+        """Apply cascade policy to a finished slot; return the action taken."""
+        slot = self.active.get(task_id)
+        if slot is None:
+            return "unknown"
+        if is_quota_failure(output):
+            nxt = cascade_next(slot.provider)
+            if nxt is not None:
+                record_failover(self.provider_state, nxt)
+                return "cascade:%s" % nxt
+            return "exhausted"
+        if returncode == 0:
+            return "done"
+        return "failed"
+
+    def reap_finished(self) -> List[Tuple[str, str]]:
+        """Reap exited workers; cascade quota failures; return (id, action)."""
+        done: List[Tuple[str, str]] = []
+        for task_id in list(self.active.keys()):
+            slot = self.active[task_id]
+            proc = slot.process
+            if proc is None:
+                continue
+            try:
+                rc = proc.poll()
+            except (OSError, ValueError):
+                rc = 1
+            if rc is None:
+                continue
+            output = self._collect_output(slot)
+            action = self.handle_finished_slot(task_id, output, int(rc))
+            if action.startswith("cascade:"):
+                nxt = action.split(":", 1)[1]
+                del self.active[task_id]
+                # Immediate retry of the interrupted task on fallback.
+                relaunched = self.launch_task(slot.task, nxt)
+                done.append((task_id, "cascade:%s relaunched=%s" % (nxt, relaunched)))
+            else:
+                del self.active[task_id]
+                self.finished_total += 1
+                self.finished_since_harvest += 1
+                done.append((task_id, action))
+        return done
+
+    def maybe_notify_or_harvest(self) -> str:
+        """Fire low-watermark wakeups and harvest-batch triggers (debounced)."""
+        events: List[str] = []
+        if len(self.pending) < self.low_watermark and not self.low_notified:
+            self.low_notified = True
+            if notify_coordinator(
+                "fleet: backlog low (%d ready)" % len(self.pending)
+            ):
+                events.append("notify-low")
+            else:
+                events.append("notify-low-attempted")
+        if self.finished_since_harvest >= max(1, self.harvest_batch):
+            self.finished_since_harvest = 0
+            harvest_path = REPO_ROOT / HARVEST_SCRIPT
+            if self.auto_harvest and harvest_path.is_file():
+                ok, out = run_harvest(harvest_path)
+                if ok and not harvest_output_needs_triage(out):
+                    events.append("harvested")
+                else:
+                    notify_coordinator("fleet: harvest batch needs triage")
+                    events.append("notify-triage")
+            else:
+                notify_coordinator(
+                    "fleet: harvest batch ready (%d finished)" % self.harvest_batch
+                )
+                events.append("notify-batch")
+        return ",".join(events)
+
+    def run(self, max_cycles: int | None = None) -> int:
+        """Run until backlog and slots drain (or stop requested)."""
+        self.load()
+        provider = resolve_active_provider(self.provider_state)
+        cycles = 0
+        while not self._stop:
+            provider = resolve_active_provider(self.provider_state)
+            self.try_refill(provider)
+            self.reap_finished()
+            # Instant refill: a slot freed above is reused immediately.
+            self.try_refill(provider)
+            self.maybe_notify_or_harvest()
+            if not self.pending and not self.active:
+                return 0
+            cycles += 1
+            if max_cycles is not None and cycles >= max_cycles:
+                return 0
+            time.sleep(self.poll_interval_s)
+        return 0
+
+    def shutdown(self) -> None:
+        """Terminate live workers (best effort) for clean signal shutdown."""
+        for slot in list(self.active.values()):
+            proc = slot.process
+            if proc is None:
+                continue
+            try:
+                proc.terminate()
+            except (OSError, ValueError):
+                continue
+        deadline = time.time() + 10.0
+        for slot in list(self.active.values()):
+            proc = slot.process
+            if proc is None:
+                continue
+            try:
+                remaining = max(0.0, deadline - time.time())
+                proc.wait(timeout=remaining if remaining > 0 else 0)
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                try:
+                    proc.kill()
+                except (OSError, ValueError):
+                    pass
+
+
+def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
+    """Parse CLI flags (fail-closed on invalid values)."""
+    ap = argparse.ArgumentParser(description="Sliding-window fleet wave runner.")
+    ap.add_argument("--backlog", default=DEFAULT_BACKLOG)
+    ap.add_argument("--max-slots", type=int, default=10)
+    ap.add_argument("--golden-build", default=DEFAULT_GOLDEN_BUILD)
+    ap.add_argument("--provider-state", default=DEFAULT_PROVIDER_STATE)
+    ap.add_argument("--worktree-root", default=DEFAULT_WORKTREE_ROOT)
+    ap.add_argument("--low-watermark", type=int, default=6)
+    ap.add_argument("--harvest-batch", type=int, default=4)
+    ap.add_argument("--auto-harvest", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--slot-timeout", type=int, default=DEFAULT_SLOT_TIMEOUT_S)
+    ap.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL_S)
+    args = ap.parse_args(argv)
+    if not 1 <= int(args.max_slots) <= 16:
+        ap.error("--max-slots must be in 1..16")
+    if int(args.low_watermark) < 0:
+        ap.error("--low-watermark must be >= 0")
+    if int(args.harvest_batch) < 1:
+        ap.error("--harvest-batch must be >= 1")
+    if int(args.slot_timeout) < 1:
+        ap.error("--slot-timeout must be >= 1")
+    return args
+
+
+def main(argv: List[str] | None = None) -> int:
+    """CLI entry point."""
+    args = parse_args(argv)
+    runner = FleetWaveRunner(
+        backlog_path=args.backlog,
+        worktree_root=args.worktree_root,
+        golden_build=args.golden_build,
+        provider_state=args.provider_state,
+        max_slots=args.max_slots,
+        low_watermark=args.low_watermark,
+        harvest_batch=args.harvest_batch,
+        auto_harvest=args.auto_harvest,
+        slot_timeout_s=args.slot_timeout,
+        poll_interval_s=args.poll_interval,
+        dry_run=args.dry_run,
+    )
+
+    def on_signal(signum: int, frame: Any) -> None:
+        runner.request_stop()
+
+    try:
+        signal.signal(signal.SIGINT, on_signal)
+        signal.signal(signal.SIGTERM, on_signal)
+    except (OSError, ValueError):
+        pass
+
+    if args.dry_run:
+        try:
+            tasks = runner.load()
+        except BacklogError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 2
+        print("dry-run: %d tasks, max-slots=%d" % (len(tasks), runner.max_slots))
+        staged = list(tasks)
+        fake_active: List[Dict[str, Any]] = []
+        order: List[str] = []
+        while staged and len(fake_active) < runner.max_slots:
+            idx = find_launchable_index(staged, fake_active)
+            if idx is None:
+                break
+            task = staged.pop(idx)
+            fake_active.append(task)
+            order.append(task["id"])
+        print("would-launch: %s" % ", ".join(order))
+        if staged:
+            rest = ", ".join(t["id"] for t in staged)
+            print("deferred: %s" % rest)
+        return 0
+
+    try:
+        return runner.run()
+    except BacklogError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    finally:
+        runner.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
