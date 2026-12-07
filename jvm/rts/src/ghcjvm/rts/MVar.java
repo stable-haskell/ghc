@@ -819,7 +819,30 @@ public final class MVar implements Blocker {
     // once per multi-waiter episode (strict-alternation traffic always hits
     // a single slot above); it stays outlined so this hot entry keeps its
     // HotSpot C2 inline budget.
+    //
+    // w188-02: the kind check below keeps the hot take/put arms untouched
+    // (both miss on an unknown kind and fall through here with zero extra
+    // branches on the armed trajectory). parkLocked always arms the link
+    // channel (kind + episode stash) before Fiber.parkResourceLocked reaches
+    // this method, so an unknown kind means a direct Fiber.park on this MVar
+    // (or a torn park section). Release the acquired waiter first so the
+    // fiber cache keeps no live node or stale edge (INV-HEAP-002), then
+    // refuse deterministically — the spill below would otherwise NPE on its
+    // null channel with the waiter leaked live.
+    if (linkingKind != KIND_TAKE && linkingKind != KIND_PUT && linkingKind != KIND_READ) {
+      releaseWaiter(w);
+      throw linkOutsideParkCold(linkingKind);
+    }
     linkSpillCold(w);
+  }
+
+  /**
+   * Cold refusal for {@link #link} outside a take/put/read park (w188-02).
+   * Outlined so the hot link entry keeps no throw construction; the refusal
+   * class and message are exact and pinned by the w188 triad.
+   */
+  private static IllegalStateException linkOutsideParkCold(int kind) {
+    return new IllegalStateException("MVar.link outside a take/put/read park (kind=" + kind + ")");
   }
 
   /**
@@ -858,6 +881,11 @@ public final class MVar implements Blocker {
     // Slot 1 single-lock: RtsLock alone serializes every slow-path section
     // (the retired per-MVar monitor added no exclusion the global lock does
     // not already provide; lock-free fast paths never took either lock).
+    // w188-02: the unlink arms below match (fiber, token) by WaitEdge
+    // identity; a null token is the non-async wildcard (see Blocker#cancel).
+    // A waiter already polled at wake-post is gone, so a late cancel reports
+    // LOST and never undoes the applied wake; REMOVED always unlinks exactly
+    // one live waiter and releases its edge (no dead closure survives).
     synchronized (RtsLock.LOCK) {
       if (!unlinkTaker(fiber, token)
           && !unlinkPutter(fiber, token)
@@ -1814,6 +1842,18 @@ public final class MVar implements Blocker {
    * GHC put-into-empty hand-off under lock. Serve all queued readers, then at
    * most one taker. Leave EMPTY if a taker was served; otherwise publish value
    * then FULL (O2T-4).
+   *
+   * <p>w188-02 fairness order (pinned by the w188 triad — do not reorder):
+   * readers broadcast first ({@link #wakeAll} polls the read deque head-first;
+   * readers parked head-inserted, so the youngest queued reader wakes first
+   * and every queued reader observes the same value without consuming it),
+   * then at most one taker ({@link #pollTakerIn} polls the single slot head
+   * first, then the tail FIFO deque, so the longest-waiting taker wins).
+   * Waking the taker first would hand the value away and leave the broadcast
+   * observing an EMPTY cell (spurious re-parks); publishing before the taker
+   * poll would strand a queued taker behind a FULL cell it must immediately
+   * re-contend. The broadcast-then-single-taker sequence below is the only
+   * order that keeps every waiter reachable in one hand-off.
    */
   private void putIntoEmptyLocked(Object encodedV, Contended c) {
     Object raw = decode(encodedV);

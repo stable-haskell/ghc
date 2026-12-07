@@ -54,11 +54,20 @@ public final class MVarPutResume extends Code implements ResumePoint {
 
   @Override public int run(int label, Fiber f) {
     // B3: the take/read arms share the r[1] pending slot and the put arm
-    // owns r[0] (exactly as before — every other label keeps the put-arm
-    // selection); one selection keeps this resume dispatch small for the
-    // C2 inline budget. Null still completes immediately on every arm, and
-    // each arm keeps its exact fault text and retry entry (INV-RTS-002:
-    // an interrupted waiter re-parks through the same take/put/read).
+    // owns r[0] (exactly as before); one selection keeps this resume dispatch
+    // small for the C2 inline budget. Null still completes immediately on
+    // every arm, and each arm keeps its exact fault text and retry entry
+    // (INV-RTS-002: an interrupted waiter re-parks through the same
+    // take/put/read).
+    //
+    // w188-02: unknown labels refuse exactly like info(int) instead of
+    // running the put arm with a corrupt pending slot. Production frames only
+    // carry 0/1/2, and the single compare below stays off the hot path shape;
+    // a stray label would otherwise publish f.r[1] under a misread MVar, so
+    // fail closed with the identical refusal (pinned by the w188 triad).
+    if (label != 0 && label != 1 && label != 2) {
+      throw refuseLabelSlow(label);
+    }
     Object pending = (label == 1 || label == 2) ? f.r[1] : f.r[0];
     if (pending == null) {
       return Abi.RETURN;
