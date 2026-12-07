@@ -696,7 +696,10 @@ instance OutputableBndrId p
       pp_kind = case result of
                   NoSig    _         -> empty
                   KindSig  _ kind    -> dcolon <+> ppr kind
-                  TyVarSig _ tv_bndr -> text "=" <+> ppr tv_bndr
+                  -- MicroHs does not reduce Anno, so Outputable of the
+                  -- located binder does not match. The payload is what
+                  -- ppr prints without -dppr-debug.
+                  TyVarSig _ (L _ tv_bndr) -> text "=" <+> ppr tv_bndr
       pp_inj = case mb_inj of
                  Just (L _ (InjectivityAnn _ lhs rhs)) ->
                    hsep [ vbar, ppr lhs, arrow, hsep (map ppr rhs) ]
