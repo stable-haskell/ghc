@@ -51,6 +51,8 @@ module MstgToArm32Atoms
   ( AtomProg (..)
   , lowerMstg
   , patchTextGotDelta
+  , patchTextGotDeltaChecked
+  , atomDstErrors
   -- * B3 O(N log N) lowering helpers (See Note [B3 BcoV2 Arm32 Perf]).
   , topIndexB3
   , findTopB3
@@ -120,6 +122,18 @@ data AtomProg = AtomProg
 -- across link bases.
 patchTextGotDelta :: Word32 -> AtomProg -> [Word32]
 patchTextGotDelta = patchTextGotDeltaB3
+
+-- | Checked GOT-delta patch: refuses a delta smaller than the patched
+-- text (the legacy 'Word32' subtraction would wrap around and plant a
+-- bogus GOT base into every @MOVW@\/@MOVT@ site), otherwise exactly
+-- 'patchTextGotDelta'.
+patchTextGotDeltaChecked :: Word32 -> AtomProg -> Either String [Word32]
+patchTextGotDeltaChecked gotDelta prog
+  | any underflows (atomGotSites prog) =
+      Left "refuse-arm32: GOT delta underflows patched text size"
+  | otherwise = Right (patchTextGotDeltaB3 gotDelta prog)
+  where
+    underflows pos = toInteger (4 * (pos + 4)) > toInteger gotDelta
 
 -- | Lower a module, entering at the top-level binder named @entryName@.
 lowerMstg :: MstgModule -> String -> Either String AtomProg
@@ -802,8 +816,27 @@ loadField env scrut n dst = do
 -- * Expressions
 -- ---------------------------------------------------------------------------
 
+-- | Result-register ABI errors: only r0-r3 may receive expression
+-- results. The frame base (r4), the Haskell stack (r5) and the heap
+-- pointer (r6) keep live state across calls, and ip\/lr\/sp\/pc are
+-- reserved; directing a result at any of them clobbers that state.
+-- Every 'lowerExpr' root passes r0-r3, so a clean lowering reports no
+-- errors; the guard pins the invariant against future call-site edits.
+atomDstErrors :: Gpr -> [String]
+atomDstErrors dst
+  | dst == g0 || dst == g1 || dst == g2 || dst == g3 = []
+  | otherwise =
+      [ "result register r" ++ show (gprNum dst)
+        ++ " clobbers frame/ABI state (want r0-r3)"
+      ]
+
 lowerExpr :: Env -> MstgExpr -> Gpr -> Bool -> Lower ()
-lowerExpr env expr dst isTail = case expr of
+lowerExpr env expr dst isTail
+  | null (atomDstErrors dst) = lowerExprBody env expr dst isTail
+  | otherwise = refuse ("result register r" ++ show (gprNum dst) ++ " clobbers frame/ABI state (want r0-r3)")
+
+lowerExprBody :: Env -> MstgExpr -> Gpr -> Bool -> Lower ()
+lowerExprBody env expr dst isTail = case expr of
   MApp fun args -> lowerCall env fun args dst isTail
   MVar ident -> do
     off <- lookupVar env ident

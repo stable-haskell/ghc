@@ -38,11 +38,18 @@ module Arm32GraphColorRegAlloc
   , graphSpillAddr
   , graphSpillLoad
   , graphSpillStore
+  , graphConfigErrors
+  , graphSpillSlotErrors
+  , graphSpillAddrChecked
+  , graphSpillLoadChecked
+  , graphSpillStoreChecked
+  , graphPoolAbiErrors
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.List (sortBy)
+import qualified Data.List (foldl')
 import Data.Maybe (mapMaybe)
 import Data.Ord (comparing)
 
@@ -66,6 +73,10 @@ import Arm32Regs
   , freeDRegs
   , freeGprs
   , regIp
+  , regLr
+  , regPc
+  , regSpC
+  , stgDReserved
   )
 
 -- ---------------------------------------------------------------------------
@@ -309,7 +320,7 @@ data Block = Block
 splitBlocks :: [Instr] -> [Block]
 splitBlocks is = map Block (reverse final)
   where
-    (openBlk, doneBlks) = foldl' step ([], []) (zip [0 ..] is)
+    (openBlk, doneBlks) = Data.List.foldl' step ([], []) (zip [0 ..] is)
     final
       | null openBlk = doneBlks
       | otherwise = reverse openBlk : doneBlks
@@ -361,7 +372,7 @@ blockSuccs blocks = Map.fromList [(b, succOf b blk) | (b, blk) <- zip [0 ..] blo
 
 -- | Per-block uses (read before any local definition) and definitions.
 blockUseDef :: GraphConfig -> Block -> (Set.Set Temp, Set.Set Temp)
-blockUseDef cfg blk = foldl' step (Set.empty, Set.empty) (bInstrs blk)
+blockUseDef cfg blk = Data.List.foldl' step (Set.empty, Set.empty) (bInstrs blk)
   where
     step (uses, defs) (_, i) =
       let (u, d) = useDef cfg i
@@ -382,7 +393,7 @@ livenessFixpoint blocks succs ud cfg = go initIn initOut
     initIn = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     initOut = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     go liveIn liveOut =
-      let (liveIn', liveOut', changed) = foldl' step (liveIn, liveOut, False) [0 .. n - 1]
+      let (liveIn', liveOut', changed) = Data.List.foldl' step (liveIn, liveOut, False) [0 .. n - 1]
       in if changed then go liveIn' liveOut' else (liveIn', liveOut')
     step (li, lo, ch) b =
       let out = Set.unions [Map.findWithDefault Set.empty s li | s <- Map.findWithDefault [] b succs]
@@ -403,7 +414,7 @@ liveAfterSets cfg _ blocks liveOut = concatMap perBlock (zip [0 ..] blocks)
     perBlock (b, blk) = kesinss
       where
         -- Walking the block backwards while consing yields forward order.
-        (_, kesinss) = foldl' step (Map.findWithDefault Set.empty b liveOut, []) (reverse (bInstrs blk))
+        (_, kesinss) = Data.List.foldl' step (Map.findWithDefault Set.empty b liveOut, []) (reverse (bInstrs blk))
         step (live, acc) (_, i) =
           let (u, d) = useDef cfg i
               live' = (live `Set.difference` Set.fromList d) `Set.union` Set.fromList u
@@ -455,7 +466,7 @@ buildInterference cfg is env = (adjFinal, moves)
     -- Single fused annotation pass: each instruction is decoded once.
     annotated :: [(Instr, ([Temp], [Temp]), Maybe (Temp, Temp))]
     annotated = [(i, useDef cfg i, moveTemps cfg i) | i <- is]
-    moves = foldl' collectMoves [] annotated
+    moves = Data.List.foldl' collectMoves [] annotated
     collectMoves acc (_, _, mv) = case mv of
       Just p -> p : acc
       Nothing -> acc
@@ -475,10 +486,10 @@ buildInterference cfg is env = (adjFinal, moves)
       (\a t -> Set.foldl' (\a' u -> addEdge t u a') a (Set.delete t nodes0))
       adjSeed
       nodes0
-    adjFinal = foldl' addInstr adjEntry (zip annotated (leAfter env))
+    adjFinal = Data.List.foldl' addInstr adjEntry (zip annotated (leAfter env))
     addInstr adj ((_, (_, d), mv), liveAfter) =
       let live = Set.filter (isGraphTemp cfg) liveAfter
-      in foldl' (addDef live mv) adj d
+      in Data.List.foldl' (addDef live mv) adj d
     addDef live mv adj dd
       | not (isGraphTemp cfg dd) = adj
       | otherwise =
@@ -491,11 +502,11 @@ buildInterference cfg is env = (adjFinal, moves)
 
 -- | Degree-normalized spill costs: occurrence counts (uses plus defs).
 spillCosts :: GraphConfig -> [Instr] -> Map.Map Temp Int
-spillCosts cfg = foldl' step Map.empty
+spillCosts cfg = Data.List.foldl' step Map.empty
   where
     step acc i =
       let (u, d) = useDef cfg i
-      in foldl' (\m t -> Map.insertWith (+) t 1 m) acc (u ++ d)
+      in Data.List.foldl' (\m t -> Map.insertWith (+) t 1 m) acc (u ++ d)
 
 -- ---------------------------------------------------------------------------
 -- Iterated coalescing (Chaitin-Briggs simplify plus George\/Briggs).
@@ -551,7 +562,7 @@ initState cfg adj moves = st0 { gSimplify = sim, gFreeze = frz, gSpillWL = spl }
     pre = Set.difference allNodes virtNodes
     deg = Map.mapWithKey (\t ns -> if Set.member t pre then maxBound else Set.size ns) adj
     movesById = Map.fromList (zip [0 ..] moves)
-    moveList = foldl' insertMove Map.empty (Map.toList movesById)
+    moveList = Data.List.foldl' insertMove Map.empty (Map.toList movesById)
     insertMove m (mid, (a, b)) =
       Map.insertWith Set.union a (Set.singleton mid)
         (Map.insertWith Set.union b (Set.singleton mid) m)
@@ -592,7 +603,7 @@ coalesceOk cfg st a b
 -- of @b@ loses @b@, and gains @a@ only when the edge is new (net
 -- degree change of zero in that case, minus one otherwise).
 combine :: GraphConfig -> GState -> Temp -> Temp -> GState
-combine cfg st a b = fixup (foldl' addB st0 adjB)
+combine cfg st a b = fixup (Data.List.foldl' addB st0 adjB)
   where
     mlB = Map.findWithDefault Set.empty b (gMoveList st)
     mlA = Map.findWithDefault Set.empty a (gMoveList st)
@@ -656,7 +667,7 @@ simplifyStep cfg st = case gSimplify st of
   (t : rest) ->
     let st0 = st { gSimplify = rest, gStack = t : gStack st }
         removed = removedSet st0
-    in foldl' (decrementDegree cfg) st0 (Set.toList (adjacent st0 removed t))
+    in Data.List.foldl' (decrementDegree cfg) st0 (Set.toList (adjacent st0 removed t))
 
 -- | Try one active move: already-joined moves count as coalesced;
 -- two distinct precolored ends or an existing edge make it
@@ -718,7 +729,7 @@ freezeStep cfg st = case Set.minView (gFreeze st) of
     checkNeighbours s u =
       let removed = removedSet s
           ns = Set.toList (adjacent s removed u)
-      in foldl' (\s' v -> if not (moveRelated s' v)
+      in Data.List.foldl' (\s' v -> if not (moveRelated s' v)
                              && Map.findWithDefault 0 v (gDegree s') < classK cfg v
                              && Set.member v (gFreeze s')
                           then s' { gFreeze = Set.delete v (gFreeze s')
@@ -806,7 +817,7 @@ allocateGraph cfg is = GraphAllocResult
   { garGpr = sortBy (comparing fst) gprAssign
   , garFpD = sortBy (comparing fst) fpDAssign
   , garFpS = sortBy (comparing fst) fpSAssign
-  , garSpillBytes = nSlots * gcSlotBytes cfg
+  , garSpillBytes = (nSlots + extraSlots) * gcSlotBytes cfg
   , garSpillCount = Set.size spills
   , garGprSpills = length [() | t <- Set.toList spills, isGprTemp t]
   , garFpSpills = length [() | t <- Set.toList spills, not (isGprTemp t)]
@@ -862,11 +873,19 @@ allocateGraph cfg is = GraphAllocResult
       GVSgl i -> i
     spilledIds = sortBy (comparing snd)
       [ (t, i) | (t, i) <- virtIds, Set.member t spills ]
-    -- 'slotOf' is called exactly on spilled nodes, which are precisely
-    -- the keys of 'slotMap'; the default is unreachable.
+    -- 'slotMap' covers every spilled virtual by construction, so the
+    -- 'Nothing' case of 'slotOf' is unreachable. It allocates a fresh
+    -- past-the-end slot instead of aliasing slot 0 (the old
+    -- 'Map.findWithDefault 0' default silently aliased two spills onto
+    -- the same 8 bytes), and 'garSpillBytes' covers the fallback, so
+    -- even a future caller bug degrades to one wasted slot, never to
+    -- silent spill-slot aliasing.
     slotMap = Map.fromList [(u, s) | (s, (u, _)) <- zip [0 ..] spilledIds]
-    slotOf t = Map.findWithDefault 0 t slotMap
+    slotOf t = case Map.lookup t slotMap of
+      Just s -> s
+      Nothing -> nSlots
     nSlots = length spilledIds
+    extraSlots = length [t | (t, _) <- virtIds, Set.member t spills, Map.notMember t slotMap]
     gprAssign =
       [ (i, fmap gprOf (assign t)) | (t, i) <- virtIds, isGprTemp t ]
     fpDAssign =
@@ -943,3 +962,81 @@ graphSpillStore :: GraphConfig -> Gpr -> Gpr -> Int -> [Instr]
 graphSpillStore cfg base src slot =
   let (pre, addr) = graphSpillAddr cfg base slot
   in pre ++ [IStr MW_Word C_AL src addr]
+
+-- ---------------------------------------------------------------------------
+-- Fail-closed configuration, spill-slot and ABI guards.
+-- ---------------------------------------------------------------------------
+
+-- | Configuration errors: a non-positive spill stride makes every spill
+-- slot alias (stride 0 folds all slots onto offset 0) or run downhill
+-- (negative stride mirrors slots below the spill base), so no spill
+-- address built from this configuration can be trusted.
+-- 'defaultGraphConfig' always yields stride 8; only a hand-built
+-- 'GraphConfig' can trip this guard.
+graphConfigErrors :: GraphConfig -> [String]
+graphConfigErrors cfg
+  | gcSlotBytes cfg <= 0 =
+      [ "spill-slot stride (gcSlotBytes) must be positive, got "
+        ++ show (gcSlotBytes cfg)
+      ]
+  | otherwise = []
+
+-- | Spill-slot errors for one slot index: a negative slot addresses
+-- memory below the spill base (underflow into whatever the frame base
+-- points past, typically another frame's data), and a non-positive
+-- stride aliases every slot (see 'graphConfigErrors').
+graphSpillSlotErrors :: GraphConfig -> Int -> [String]
+graphSpillSlotErrors cfg slot =
+  ["spill slot underflow: negative slot " ++ show slot | slot < 0]
+    ++ graphConfigErrors cfg
+
+-- | Spill-base errors: the spill sequence materialises large offsets
+-- through ip and addresses @[base, #off]@ otherwise, so the base must
+-- be the frame base, never an ABI-reserved register. ip (r12) is the
+-- sequence's own scratch, the C stack pointer (r13) is not the Haskell
+-- frame, and pc (r15) is not addressable as a base.
+graphSpillBaseErrors :: Gpr -> [String]
+graphSpillBaseErrors base
+  | base == regIp =
+      ["spill base r12 (ip) clobbers the large-offset scratch"]
+  | base == regSpC =
+      ["spill base r13 (sp) is not the Haskell frame base"]
+  | base == regPc =
+      ["spill base r15 (pc) is not addressable as a frame base"]
+  | otherwise = []
+
+-- | Checked spill address: refuses slot underflow, degenerate strides
+-- and ABI-reserved bases, otherwise exactly 'graphSpillAddr'.
+graphSpillAddrChecked :: GraphConfig -> Gpr -> Int -> Either String ([Instr], MemAddr)
+graphSpillAddrChecked cfg base slot = case graphSpillSlotErrors cfg slot ++ graphSpillBaseErrors base of
+  [] -> Right (graphSpillAddr cfg base slot)
+  (e : _) -> Left ("refuse-arm32-graph: " ++ e)
+
+-- | Checked spill load: prefix plus @LDR dst, addr@, refused like
+-- 'graphSpillAddrChecked'.
+graphSpillLoadChecked :: GraphConfig -> Gpr -> Gpr -> Int -> Either String [Instr]
+graphSpillLoadChecked cfg base dst slot = case graphSpillSlotErrors cfg slot ++ graphSpillBaseErrors base of
+  [] -> Right (graphSpillLoad cfg base dst slot)
+  (e : _) -> Left ("refuse-arm32-graph: " ++ e)
+
+-- | Checked spill store: prefix plus @STR src, addr@, refused like
+-- 'graphSpillAddrChecked'.
+graphSpillStoreChecked :: GraphConfig -> Gpr -> Gpr -> Int -> Either String [Instr]
+graphSpillStoreChecked cfg base src slot = case graphSpillSlotErrors cfg slot ++ graphSpillBaseErrors base of
+  [] -> Right (graphSpillStore cfg base src slot)
+  (e : _) -> Left ("refuse-arm32-graph: " ++ e)
+
+-- | Allocatable-pool ABI errors: the GPR pool must never contain the
+-- large-offset scratch (r12), the C stack pointer (r13) or the program
+-- counter (r15); the link register (r14) joins only once the Phase-0
+-- audit seats it ('gcUseLr'). The FP pool must avoid the STG-reserved
+-- D-registers ('stgDReserved', d8..d11). 'gprPool'\/'fpPool' derive
+-- these sets from the configuration, so a clean configuration reports
+-- no errors; the guard pins the invariant against future pool edits.
+graphPoolAbiErrors :: GraphConfig -> [String]
+graphPoolAbiErrors cfg =
+  ["ip (r12) in GPR pool clobbers the large-offset scratch" | regIp `elem` gprPool cfg]
+    ++ ["C stack pointer (r13) in GPR pool" | regSpC `elem` gprPool cfg]
+    ++ ["pc (r15) in GPR pool" | regPc `elem` gprPool cfg]
+    ++ ["lr (r14) in GPR pool without the Phase-0 audit (gcUseLr)" | regLr `elem` gprPool cfg, not (gcUseLr cfg)]
+    ++ ["STG-reserved D-register d" ++ show n ++ " in FP pool" | n <- map dregNum (fpPool cfg), n `elem` stgDReserved]

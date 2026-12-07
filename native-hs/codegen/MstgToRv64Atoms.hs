@@ -78,6 +78,7 @@ module MstgToRv64Atoms
   , applyRegs
   , laneRegs
   , indexReg
+  , checkSelectorIndex
   , nubOrdB3
   , nubLastB3
   , sortNubB3
@@ -848,20 +849,35 @@ emitTupleArgs env ctx args b0 = do
   regs <- mapM (indexReg "tuple lane" laneRegs) [0 .. n - 1]
   Right (foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs))
 
+-- | Selector-index bound: the field load is @encLd A0,T0,#8*(n+1)@
+-- and 'encLd' keeps only the low 12 bits of its offset, so an
+-- out-of-range index would silently read the wrong word instead of
+-- failing. 'checkSelectorIndex' refuses negative indices (underflow
+-- below the object base) and indices whose byte offset leaves the
+-- signed 12-bit immediate (@n > 254@), before any word is emitted.
+checkSelectorIndex :: Int -> Either String Int
+checkSelectorIndex n
+  | toInteger n < 0 = refuse ("selector index underflow: " ++ show n)
+  | 8 * (toInteger n + 1) > 2047 =
+      refuse ("selector index out of 12-bit atom bound: " ++ show n)
+  | otherwise = Right n
+
 -- | Single-field selector: @a0 = payload[n]@ of the heap object.
 -- Applied to a thunk variable this projects the memo cell itself
 -- (never forcing), which is the sanctioned primitive for observing
 -- memo state (@done@).
 emitSelector :: Env -> Ctx -> Int -> MstgIdent -> MstgArg -> AsmR -> Either String AsmR
-emitSelector env ctx n _con scrut b = case scrut of
-  MVarArg ident -> case Map.lookup ident (envThunks env) of
-    Just (cellOff, _) ->
-      Right
-        ( emitW (encLd A0 T0 (8 * (n + 1)))
-            (emitW (encLd T0 FP cellOff) b)
-        )
-    Nothing -> strictPath
-  MLitArg _ -> refuse "selector over a literal is outside the native subset"
+emitSelector env ctx n _con scrut b = do
+  _ <- checkSelectorIndex n
+  case scrut of
+    MVarArg ident -> case Map.lookup ident (envThunks env) of
+      Just (cellOff, _) ->
+        Right
+          ( emitW (encLd A0 T0 (8 * (n + 1)))
+              (emitW (encLd T0 FP cellOff) b)
+          )
+      Nothing -> strictPath
+    MLitArg _ -> refuse "selector over a literal is outside the native subset"
   where
     strictPath = do
       b1 <- emitArgInto env ctx T0 scrut b
@@ -1259,6 +1275,13 @@ emitFunction ctx binder rhs = case rhs of
 -- entry atom never returns.
 buildEntryAtom :: String -> Int -> Either String (Rv64Atom, [Rv64Fixup])
 buildEntryAtom entryStr arity = do
+  -- The entry atom zeroes the incoming argument lanes with one @addi@
+  -- each and the lane vector is 8 wide; a wider entry would silently
+  -- drop lanes (only the later function-body check would fail). Refuse
+  -- eagerly so the diagnostic names the entry.
+  if arity < 0 || arity > 8
+    then refuse ("entry arity out of 0..8 bound: " ++ show arity ++ " for " ++ entryStr)
+    else Right ()
   let b0 = emitPrologue emptyAsmR
       b1 = buildMmapPreludeR b0
       b2 = foldl (\acc r -> emitW (encAddi r RZero 0) acc) b1 (take arity argRegs)
