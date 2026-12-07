@@ -2758,7 +2758,13 @@ FieldLabelStrings
 
 instance (UnXRec p, Outputable (XRec p FieldLabelString)) => Outputable (FieldLabelStrings p) where
   ppr (FieldLabelStrings flds) =
+#if defined(__MHS__)
+    -- MicroHs cannot decompose the 'XRec p' application to infer the
+    -- composition, so pin 'unXRec @p' explicitly; same meaning.
+    hcat (punctuate dot (toList $ NE.map (ppr . (unXRec @p :: XRec p (DotFieldOcc p) -> DotFieldOcc p)) flds))
+#else
     hcat (punctuate dot (toList $ NE.map (ppr . unXRec @p) flds))
+#endif
 
 instance (UnXRec p, Outputable (XRec p FieldLabelString)) => OutputableBndr (FieldLabelStrings p) where
   pprInfixOcc = pprFieldLabelStrings
@@ -2770,13 +2776,24 @@ instance (UnXRec p,  Outputable (XRec p FieldLabelString)) => OutputableBndr (Lo
 
 pprFieldLabelStrings :: forall p. (UnXRec p, Outputable (XRec p FieldLabelString)) => FieldLabelStrings p -> SDoc
 pprFieldLabelStrings (FieldLabelStrings flds) =
+#if defined(__MHS__)
+    -- As in the 'Outputable (FieldLabelStrings p)' instance: pin 'unXRec @p'.
+    hcat (punctuate dot (toList $ NE.map (ppr . (unXRec @p :: XRec p (DotFieldOcc p) -> DotFieldOcc p)) flds))
+#else
     hcat (punctuate dot (toList $ NE.map (ppr . unXRec @p) flds))
+#endif
 
 pprPrefixFastString :: FastString -> SDoc
 pprPrefixFastString fs = pprPrefixOcc (mkVarUnqual fs)
 
 instance UnXRec p => Outputable (DotFieldOcc p) where
+#if defined(__MHS__)
+  -- 's' is 'XRec p FieldLabelString'. Pin 'unXRec @p' so MicroHs does not
+  -- leave the payload variable ambiguous.
+  ppr (DotFieldOcc _ s) = (pprPrefixFastString . field_label . (unXRec @p :: XRec p FieldLabelString -> FieldLabelString)) s
+#else
   ppr (DotFieldOcc _ s) = (pprPrefixFastString . field_label . unXRec @p) s
+#endif
   ppr XDotFieldOcc{} = text "XDotFieldOcc"
 
 {-
