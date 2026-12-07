@@ -1625,7 +1625,7 @@ def finish_wasmgc_cell(record: dict, cell: dict,
                        args: argparse.Namespace, cell_work: Path,
                        artifact: Path, entry: str,
                        src_hash: str) -> dict:
-    """Close a wasmgc cell: live-invoke or close honestly (no pairing).
+    """Close a wasmgc cell: live invoke or close honestly (no pairing).
 
     See Note [WasmGC worker-entry live legs]. INV-TEST-004 provenance:
     the cell carries ``canonical_source_sha256`` (the exact bytes just

@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -53,6 +54,27 @@ printf "result seed=%s\\n" "$SEED"
 def _write_exe(path: Path, body: str = SEED_SCRIPT) -> None:
     path.write_text(body, encoding="utf-8")
     path.chmod(0o755)
+
+
+# WASI-faithful fake ``wasmtime`` runner for the wasmgc paired-CLI leg.
+# The real WASI driver (``native-hs/wasmgc/WasmGcWasiDriver.hs``) accepts
+# ``--metrics-out`` and skips it: target metrics travel as ``sample ...
+# wall_ns=N`` lines on stderr, parsed by ``parse_metrics_text``. A fake
+# that only writes the metrics-out file (like ``SEED_SCRIPT``) emulates
+# nothing the real module does, so the leg must fail it closed.
+WASI_SEED_SCRIPT = """#!/bin/sh
+SEED=''
+for a in "$@"; do case "$a" in --seed=*) SEED="${a#--seed=}";; esac; done
+printf 'sample 0 seed=1 result=42 wall_ns=1000000\\nsample 1 seed=2 result=43 wall_ns=2000000\\n' >&2
+printf "result seed=%s\\n" "$SEED"
+"""
+
+# Adversarial WASI stderr: unparseable sample lines (no ``wall_ns``).
+CORRUPT_WASI_SCRIPT = """#!/bin/sh
+SEED=''; for a in "$@"; do case "$a" in --seed=*) SEED="${a#--seed=}";; esac; done
+printf 'sample BROKEN no-timing-here\\n' >&2
+printf "result seed=%s\\n" "$SEED"
+"""
 
 
 def _fake_ghc(path: Path, template: Path) -> None:
@@ -99,9 +121,12 @@ def _fake_clang(path: Path, template: Path) -> None:
 
 
 def _args(work: Path, compiler: Path, target: str, seed: int = 7,
-          clang: str | None = None) -> argparse.Namespace:
+          clang: str | None = None,
+          runner_body: str | None = None) -> argparse.Namespace:
     runner = work / f"fake-{target}-runner"
-    _write_exe(runner)
+    if runner_body is None and target == "wasmgc":
+        runner_body = WASI_SEED_SCRIPT
+    _write_exe(runner, runner_body or SEED_SCRIPT)
     return argparse.Namespace(
         ghc=str(work / "fake-ghc"), dotnet=str(runner),
         wasmtime=str(runner), clang=clang or "clang",
@@ -110,7 +135,8 @@ def _args(work: Path, compiler: Path, target: str, seed: int = 7,
 
 
 def _run_real_fib(work: Path, target: str,
-                  seed: int = 7) -> dict:
+                  seed: int = 7,
+                  runner_body: str | None = None) -> dict:
     """Run one cell on the REAL committed fib source via fakes."""
     source = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
     assert source.is_file(), f"missing canonical source: {source}"
@@ -127,7 +153,8 @@ def _run_real_fib(work: Path, target: str,
     cell = {"benchmark": "fib", "variant": "default", "tier": "tier1",
             "source": str(source), "parameters": {"n": 26}}
     return cmb.run_cell(cell, target, _args(work, compiler, target,
-                                            seed=seed, clang=clang),
+                                            seed=seed, clang=clang,
+                                            runner_body=runner_body),
                         work, work, work / "cells")
 
 
@@ -211,9 +238,19 @@ class RegressionNoSyntheticFallbackTests(unittest.TestCase):
         body = source.read_text(encoding="utf-8")
         exec_region = body[body.index("def target_exec_command"):]
         exec_region = exec_region[:exec_region.index("def first_line")]
-        for token in ("live-", "live_", "mini", "kernel", "synthetic",
+        # Whole-word match: plain substrings false-positive on ordinary
+        # prose (``mini`` in ``deterministic``), while real shim tokens
+        # (``live-invoke``, ``mini-kernel``) tokenize as hyphenated
+        # words and still trip the guard.
+        words = set(re.findall(r"[a-z0-9]+(?:[-_][a-z0-9]+)*",
+                               exec_region.lower()))
+        live_like = sorted(w for w in words
+                           if w.startswith("live-") or w.startswith("live_"))
+        self.assertEqual(live_like, [],
+                         msg=f"live-fallback tokens in exec path: {live_like}")
+        for token in ("mini", "kernel", "synthetic",
                       "fallback", "standin", "stub-stdout", "canned"):
-            self.assertNotIn(token, exec_region.lower(),
+            self.assertNotIn(token, words,
                              msg=f"fallback token in exec path: {token}")
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -226,6 +263,26 @@ class RegressionNoSyntheticFallbackTests(unittest.TestCase):
             joined = " ".join(cmd).lower()
             for token in ("live-", "mini", "kernel", "synthetic"):
                 self.assertNotIn(token, joined)
+
+    def test_stale_file_only_wasi_metrics_fails_closed(self) -> None:
+        """Regression anchor for the wasmgc ``run`` metric failure: a
+        wasmtime runner that only writes the ``--metrics-out`` file
+        (silent stderr) never pairs. The real WASI driver accepts
+        ``--metrics-out`` and skips it -- target metrics travel as
+        ``sample ... wall_ns=`` lines on stderr -- so a file-only
+        runner proves no target execution: the cell closes
+        ``target-execute-failed`` with no ratio rather than pairing
+        timings across incomparable programs (INV-TEST-003/004)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cell = _run_real_fib(tmp_path, "wasmgc",
+                                 runner_body=SEED_SCRIPT)
+            self.assertEqual(cell["status"],
+                             cmb.STATUS_TARGET_EXEC_FAILED)
+            self.assertIn("empty metrics sample", cell.get("note", ""))
+            self.assertNotIn("ratio_target_over_native", cell)
+            self.assertNotIn("target_ms", cell)
+            self.assertEqual(cell["verdict"], "compile_error")
 
     def test_verdict_mapping_is_total(self) -> None:
         """Every known runner status normalizes to exactly one of the
@@ -292,14 +349,32 @@ class PositiveLiveCanonicalTests(unittest.TestCase):
             self.assertEqual(verdict["cells"][0]["verdict"], "ok")
 
     def test_live_canonical_fib_wasmgc_run_path(self) -> None:
-        """The wasmtime ``run`` leg pairs on the real fib source."""
+        """The wasmtime ``run`` leg pairs on the real fib source: the
+        WASI module emits ``sample ... wall_ns=`` lines on stderr (the
+        ``--metrics-out`` argv is accepted and skipped), both seeds run
+        with the exact same argv, and the 2-seed canary proves the
+        output is computed, not prebaked."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             cell = _run_real_fib(tmp_path, "wasmgc")
             self.assertEqual(cell["status"], cmb.STATUS_PAIRED,
                              msg=str(cell.get("note")))
+            self.assertEqual(cell["verdict"], "ok")
+            self.assertTrue(cell["same_argv"])
+            self.assertTrue(cell["stdout_byte_identical"])
+            self.assertTrue(cell["seeded_canary_passed"],
+                            msg=str(cell.get("seeded_canary_note")))
+            committed = __import__("perf_dashboard").canonical_source_hashes()
+            self.assertEqual(cell["canonical_source_sha256"],
+                             committed["fib:default"])
+            self.assertAlmostEqual(cell["ratio_target_over_native"], 1.0)
             rc = _ingest_main(tmp_path, _receipt([cell]))
             self.assertEqual(rc, 0)
+            verdict = json.loads(
+                (tmp_path / "wave.json").read_text(encoding="utf-8"))
+            self.assertEqual(verdict["cells"][0]["verdict"], "ok")
+            self.assertAlmostEqual(
+                verdict["cells"][0]["ratio_target_over_native"], 1.0)
 
     def test_all_gap_receipt_ingests_unsupported(self) -> None:
         """A receipt of honest gaps is a verified outcome: it ingests
@@ -405,6 +480,27 @@ class NegativeRefusalTests(unittest.TestCase):
             self.assertIn("byte-identical", reason)
             smuggled = copy.deepcopy(cell)
             smuggled["status"] = cmb.STATUS_MISMATCH
+            smuggled.pop("verdict", None)
+            doc, reason = ingest.ingest_receipt(
+                _receipt([smuggled]), ROOT / "benchmarks" / "suite",
+                ROOT / "benchmarks" / "suite" / "manifest.json")
+            self.assertIsNone(doc)
+            self.assertIn("ratio", reason)
+
+    def test_wasmgc_corrupt_stderr_samples_refused(self) -> None:
+        """A WASI leg whose stderr carries no parseable ``wall_ns``
+        samples never pairs, and a ratio smuggled onto that cell is
+        refused at the wave boundary."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cell = _run_real_fib(tmp_path, "wasmgc",
+                                 runner_body=CORRUPT_WASI_SCRIPT)
+            self.assertEqual(cell["status"],
+                             cmb.STATUS_TARGET_EXEC_FAILED)
+            self.assertNotIn("ratio_target_over_native", cell)
+            self.assertEqual(cell["verdict"], "compile_error")
+            smuggled = copy.deepcopy(cell)
+            smuggled["ratio_target_over_native"] = 1.0
             smuggled.pop("verdict", None)
             doc, reason = ingest.ingest_receipt(
                 _receipt([smuggled]), ROOT / "benchmarks" / "suite",
