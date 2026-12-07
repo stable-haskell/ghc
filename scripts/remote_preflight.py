@@ -181,10 +181,16 @@ def lint_remote_command(cmd: str, label: str = "") -> list[str]:
 
 
 def _probe_script() -> str:
-    """Single remote shell probe emitting KEY=value lines (one SSH call)."""
+    """Single remote shell probe emitting KEY=value lines (one SSH call).
+
+    Checks both active PATH and ``/nix/store/*`` under POSIX ``sh`` so bare
+    non-interactive SSH (without ``nix develop`` on PATH, and under zsh login
+    shells where unmatched globs error) still detects provisioned Nix store
+    toolchains accurately.
+    """
     repos = " ".join(REMOTE_REPO_CANDIDATES)
     snaps = " ".join(BOOT_SNAP_CANDIDATES)
-    return (
+    inner = (
         "R=''; for d in " + repos + "; do"
         " if [ -d \"$d\" ]; then R=\"$d\"; break; fi; done;"
         " echo \"repo_dir=${R}\";"
@@ -194,20 +200,26 @@ def _probe_script() -> str:
         " echo \"boot_snap=${S}\";"
         " df -k /private/tmp 2>/dev/null"
         " | awk 'NR==2{print \"disk_kb=\"$4}';"
-        " { ghc-pkg --version 2>/dev/null | grep -q '9\\.14'; }"
+        " { ghc-pkg --version 2>/dev/null | grep -q '9\\.14'"
+        " || ls -d /nix/store/*-ghc-9.14*/bin/ghc-pkg >/dev/null 2>&1; }"
         " && echo has_ghc_914=1 || echo has_ghc_914=0;"
         " { command -v ghc-jvm-frontend >/dev/null 2>&1"
         " || ls -d /nix/store/*-ghc-jvm-frontend-0.1 >/dev/null 2>&1; }"
         " && echo has_frontend=1 || echo has_frontend=0;"
-        " { ghc --version 2>/dev/null | grep -q '9\\.14'; }"
+        " { ghc --version 2>/dev/null | grep -q '9\\.14'"
+        " || ls -d /nix/store/*-ghc-jvm-native-oracle-9.14/bin/ghc"
+        " >/dev/null 2>&1; }"
         " && echo has_native_oracle=1 || echo has_native_oracle=0;"
-        " { java -version 2>&1 | grep -qi 'temurin'; }"
+        " { java -version 2>&1 | grep -qi 'temurin'"
+        " || ls -d /nix/store/*-temurin-bin-25* >/dev/null 2>&1; }"
         " && echo has_temurin=1 || echo has_temurin=0;"
-        " { java -version 2>&1 | grep -qi 'graal'; }"
+        " { java -version 2>&1 | grep -qi 'graal'"
+        " || ls -d /nix/store/*-graalvm* >/dev/null 2>&1; }"
         " && echo has_graal=1 || echo has_graal=0;"
         " if [ -n \"$R\" ] && [ -e \"$R/.git/index.lock\" ];"
         " then echo stale_index_lock=1; else echo stale_index_lock=0; fi"
     )
+    return "sh -c " + shlex.quote(inner)
 
 
 def _default_ssh_fn(host: str, remote_cmd: str,

@@ -618,6 +618,14 @@ class CliTest(unittest.TestCase):
         self.assertTrue(any("py_compile" in c
                             for c in payload["checks"]))
 
+    def test_regression_probe_script_checks_nix_store_under_posix_sh(self) -> None:
+        script = rp._probe_script()
+        self.assertTrue(script.startswith("sh -c "))
+        self.assertIn("/nix/store/*-ghc-9.14*/bin/ghc-pkg", script)
+        self.assertIn("/nix/store/*-ghc-jvm-native-oracle-9.14/bin/ghc", script)
+        self.assertIn("/nix/store/*-temurin-bin-25*", script)
+        self.assertIn("/nix/store/*-graalvm*", script)
+
     def test_negative_cli_no_layer_exits_2(self) -> None:
         proc = self._run()
         self.assertEqual(proc.returncode, 2)
