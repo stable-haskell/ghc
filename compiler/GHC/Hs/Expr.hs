@@ -868,16 +868,20 @@ pprBinds b = pprDeeper (ppr b)
 ppr_lexpr :: (OutputableBndrId p) => LHsExpr (GhcPass p) -> SDoc
 ppr_lexpr e = ppr_expr (unLoc e)
 
+-- XHole does not reduce under a paired ghcPass match. Coerce per pass.
+hole_rdr :: forall p. OutputableBndrId p => XHole (GhcPass p) -> RdrName
+hole_rdr x = case ghcPass @p of
+  GhcPs -> go (unsafeCoerce x :: HoleKind)
+  GhcRn -> go (unsafeCoerce x :: HoleKind)
+  GhcTc -> go (fst (unsafeCoerce x :: (HoleKind, HoleExprRef)))
+  where
+    go (HoleVar (L _ v)) = v
+    go HoleError         = unnamedHoleRdrName
+
 ppr_expr :: forall p. (OutputableBndrId p)
          => HsExpr (GhcPass p) -> SDoc
 ppr_expr (HsVar _ (L _ v))   = pprPrefixOcc v
-ppr_expr (HsHole x) = case (ghcPass @p, x) of
-  (GhcPs, HoleVar (L _ v)) -> pprPrefixOcc v
-  (GhcRn, HoleVar (L _ v)) -> pprPrefixOcc v
-  (GhcTc, (HoleVar (L _ v), _)) -> pprPrefixOcc v
-  (GhcPs, HoleError) -> pprPrefixOcc unnamedHoleRdrName
-  (GhcRn, HoleError) -> pprPrefixOcc unnamedHoleRdrName
-  (GhcTc, (HoleError, _)) -> pprPrefixOcc unnamedHoleRdrName
+ppr_expr (HsHole x) = pprPrefixOcc (hole_rdr x)
 ppr_expr (HsIPVar _ v)       = ppr v
 ppr_expr (HsOverLabel s l) = case ghcPass @p of
                GhcPs -> helper s
@@ -1162,11 +1166,7 @@ instance Outputable XXExprGhcTc where
 
 ppr_infix_expr :: forall p. (OutputableBndrId p) => HsExpr (GhcPass p) -> Maybe SDoc
 ppr_infix_expr (HsVar _ (L _ v))    = Just (pprInfixOcc v)
-ppr_infix_expr (HsHole x) = Just $ pprInfixOcc $ case (ghcPass @p, x) of
-  (GhcPs, HoleVar (L _ v)) -> v
-  (GhcRn, HoleVar (L _ v)) -> v
-  (GhcTc, (HoleVar (L _ v), _)) -> v
-  _ -> unnamedHoleRdrName -- TODO: this is the HoleError case; this should print the source text instead of "_".
+ppr_infix_expr (HsHole x) = Just (pprInfixOcc (hole_rdr x))
 ppr_infix_expr (XExpr x)            = case ghcPass @p of
                                         GhcRn -> ppr_infix_expr_rn (unsafeCoerce x)
                                         GhcTc -> ppr_infix_expr_tc (unsafeCoerce x)
