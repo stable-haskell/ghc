@@ -41,6 +41,7 @@ module PkgCasReader
   , verifyPackFull
   , packSccHashes
   , checkProjection
+  , packEpochRoot
   ) where
 
 import Control.Exception (IOException, try)
@@ -1231,7 +1232,10 @@ probe pack mi oi ns modBytes occBytes = go 0 start
           | otherwise -> do
               mb <- moduleName pack mi
               case mb of
-                Left _ -> go (steps + 1) ((slot + 1) `mod` cap)
+                -- A slot naming a nonexistent module is a corrupt table,
+                -- not a miss: skipping it would let a corrupt pack hide
+                -- behind clean misses instead of failing closed.
+                Left err -> return (Left err)
                 Right modB
                   | modB /= modBytes -> go (steps + 1) ((slot + 1) `mod` cap)
                   | otherwise -> return (Right (Just (slot, steps + 1)))
@@ -1528,10 +1532,6 @@ resolveExport pack fromMod fromOcc fromNs = go 0 fromMod fromOcc
     byFrom =
       Map.fromListWith (++)
         [((aiFromMod a, aiFromOcc a, aiFromNs a), [a]) | a <- packAvails pack]
-    byModOcc :: Map (Word32, Word32) [AvailInfo]
-    byModOcc =
-      Map.fromListWith (++)
-        [((aiFromMod a, aiFromOcc a), [a]) | a <- packAvails pack]
     go depth curMod curOcc
       | depth > maxReexportDepth =
           return (Left (pkgCasCorrupt "STR.avail" 0 0 "re-export depth exceeded"))
@@ -1541,9 +1541,17 @@ resolveExport pack fromMod fromOcc fromNs = go 0 fromMod fromOcc
             Just [a] ->
               if aiTargetHash a == selfH
                 then
-                  case Map.lookup (aiTargetMod a, aiTargetOcc a) byModOcc of
-                    Just [_] -> go (depth + 1) (aiTargetMod a) (aiTargetOcc a)
-                    _ ->
+                  -- Chase only within the queried name-space: a target that
+                  -- re-exports in this name-space resolves by chasing, a
+                  -- target with no same-name-space edge is terminal, and
+                  -- several same-name-space edges are corrupt (open pins at
+                  -- most one edge per key) and fail closed instead of
+                  -- addressing the first edge unchased.
+                  case Map.lookup (aiTargetMod a, aiTargetOcc a, fromNs) byFrom of
+                    Just [_single] -> go (depth + 1) (aiTargetMod a) (aiTargetOcc a)
+                    Just _ ->
+                      return (Left (pkgCasCorrupt "STR.avail" 0 0 "ambiguous re-export target"))
+                    Nothing ->
                       return
                         (Right (Just (aiTargetHash a, aiTargetMod a, aiTargetOcc a)))
                 else return (Right (Just (aiTargetHash a, aiTargetMod a, aiTargetOcc a)))
@@ -1592,6 +1600,31 @@ checkProjection expected actual =
         then Left (pkgCasCorrupt "projection" 0 0 "H_mstg mismatch")
         else Right ()
       go restE restA
+
+-- | Canonical code-epoch root: @sha256@ over the sorted @(H_mstg, epoch)@
+-- pairs of every Section 5 atom. The sort keeps the root identical for
+-- atom sets stored in any section order; packs without a CODE section
+-- bind the empty root (@sha256@ of no bytes), which is always 32 bytes.
+-- 'snapshotPkgCasIndex' pins this root so a substituted archive built by
+-- a different toolchain epoch fails the phase-hook epoch check even when
+-- every @(H_sem, H_mstg)@ triple still matches.
+packEpochRoot :: Pack -> IO (Either PkgCasError B.ByteString)
+packEpochRoot pack = case packCodeBase pack of
+  Nothing -> return (Right (sha256 B.empty))
+  Just _ -> go 0 []
+  where
+    n = packCodeCount pack
+    -- Tail-recursive strict-order accumulation: one frame per atom would
+    -- overflow the stack on large code sections; the pairs sort once at
+    -- the end and the digest covers exactly the sorted bytes.
+    go i acc
+      | i >= n =
+          return (Right (sha256 (mconcat [m <> e | (m, e) <- sortBy (comparing fst) acc])))
+      | otherwise = do
+          e <- readCodeEntry pack i
+          case e of
+            Left err -> return (Left err)
+            Right entry -> go (i + 1) ((ceMstg entry, ceEpoch entry) : acc)
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only
@@ -1699,15 +1732,31 @@ verifyIndexSelf pack = do
 -- | Probe a provably-absent key: the occurrence cannot name any interned
 -- string, so the probe must end at EMPTY within the capacity bound.
 verifyAbsent :: Pack -> IO (Either PkgCasError ())
-verifyAbsent pack = do
-  let probeOcc = utf8Encode (".absent-probe." ++ concat (map show [0 .. 63 :: Int]))
-  case Map.lookup probeOcc (packStrIndex pack) of
-    Just _ -> return (Right ()) -- pathologically present: skip the absent check
-    Nothing -> do
-      pr <- probe pack 0 0 NsValue (packUnitId pack) probeOcc
-      case pr of
-        Left err -> return (Left err)
-        Right _ -> return (Right ())
+verifyAbsent pack = derive 0
+  where
+    -- At most this many distinct probe candidates: each probe is itself
+    -- capacity-bounded, so the whole derivation is bounded and the
+    -- probe-bound proof always runs instead of skipping on a
+    -- pathologically present first candidate.
+    maxAbsentAttempts :: Int
+    maxAbsentAttempts = 64
+    derive n
+      | n > maxAbsentAttempts =
+          return (Left (pkgCasCorrupt "TAB" 0 0 "no absent probe within bound"))
+      | otherwise = do
+          let probeOcc =
+                utf8Encode
+                  ( ".absent-probe." ++ show n ++ "."
+                      ++ concat (map show [0 .. 63 :: Int])
+                  )
+          case Map.lookup probeOcc (packStrIndex pack) of
+            -- Pathologically present: derive a fresh candidate within bound.
+            Just _ -> derive (n + 1)
+            Nothing -> do
+              pr <- probe pack 0 0 NsValue (packUnitId pack) probeOcc
+              case pr of
+                Left err -> return (Left err)
+                Right _ -> return (Right ())
 
 -- | Verify every Section 4 record: codes, slice containment, @H_sig@,
 -- unfolding fuel, doc bounds.
@@ -1761,16 +1810,22 @@ verifyCohMembers pack = do
   let members = packMembers pack
       indexed :: Map Integer Word32
       indexed = Map.fromList (zip [0 ..] members)
-      bad =
-        [ m
-        | b <- packBuckets pack
-        , k <- [toInteger (biFirst b) .. toInteger (biFirst b) + toInteger (biCount b) - 1]
-        , Just m <- [Map.lookup k indexed]
-        , m >= packSccCount pack
-        ]
-  if null bad
-    then return (Right (length (packBuckets pack)))
-    else return (Left (pkgCasCorrupt "COH" 0 0 "member out of range"))
+      -- Every bucket run position must resolve to a live record: a missing
+      -- entry is a truncated table and an out-of-range entry is corrupt.
+      -- Either fails closed; neither is ever skipped.
+      checkBucket b =
+        mapM_ checkPos [toInteger (biFirst b) .. toInteger (biFirst b) + toInteger (biCount b) - 1]
+        where
+          checkPos k = case Map.lookup k indexed of
+            Nothing ->
+              Left (pkgCasCorrupt "COH" 0 0 "member run references missing entry")
+            Just m
+              | m >= packSccCount pack ->
+                  Left (pkgCasCorrupt "COH" 0 0 "member out of range")
+              | otherwise -> Right ()
+  case mapM_ checkBucket (packBuckets pack) of
+    Left err -> return (Left err)
+    Right () -> return (Right (length (packBuckets pack)))
 
 -- | Verify every Section 5 atom: payload containment, reloc bounds\/kinds.
 verifyAllCode :: Pack -> IO (Either PkgCasError Int)

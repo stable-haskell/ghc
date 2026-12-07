@@ -40,6 +40,11 @@
 --    @CoreSemCache@\/@DeclSccAbiCasStore@ projection check over the
 --    live pack triples, so a substituted archive fails even when
 --    single entries look plausible.
+-- 5. Epoch binding: 'snapshotPkgCasIndex' pins the pack code-epoch root
+--    ('packEpochRoot') and 'verifyPkgCasEpoch' requires the live root to
+--    agree, so a substituted archive rebuilt by a different toolchain
+--    epoch fails even when every triple still matches. Unbound indexes
+--    (empty or row-built, which never observed a pack) refuse.
 module PkgCasPhaseHook
   ( PkgCasRefusal (..)
   , PkgCasVerdict (..)
@@ -54,6 +59,8 @@ module PkgCasPhaseHook
   , verifyPkgCasProjection
   , pkgCasPackageHook
   , snapshotPkgCasIndex
+  , epochUnbound
+  , verifyPkgCasEpoch
   ) where
 
 import qualified Data.ByteString as B
@@ -74,6 +81,7 @@ import PkgCasReader
   , Pack
   , SccRecord (srHMstg, srHSem)
   , lookupSymbol
+  , packEpochRoot
   )
 
 -- | A deterministic, fail-closed hook refusal. The stage names the
@@ -108,11 +116,13 @@ data PkgCasEntry = PkgCasEntry
   deriving (Eq, Show)
 
 -- | Immutable snapshot of the verified pack projection: the archive
--- version stamp plus the @(package, module, occ, ns-code)@ map.
+-- version stamp, the pinned code-epoch root, plus the
+-- @(package, module, occ, ns-code)@ map.
 -- See Note [PkgCas PhaseHook Bridge].
 data PkgCasIndex = PkgCasIndex
   { pixVersion :: Word16
   , pixEntries :: Map (String, String, String, Word8) PkgCasEntry
+  , pixEpoch :: B.ByteString
   }
   deriving (Eq, Show)
 
@@ -120,17 +130,26 @@ data PkgCasIndex = PkgCasIndex
 pkgCasHookVersion :: Word16
 pkgCasHookVersion = pkgCasVersion
 
--- | The empty index: version-stamped, every key a clean miss.
+-- | The empty index: version-stamped, epoch-unbound, every key a clean
+-- miss. An unbound index never satisfies 'verifyPkgCasEpoch': only a
+-- snapshot taken from a live pack pins an epoch.
 emptyPkgCasIndex :: PkgCasIndex
-emptyPkgCasIndex = PkgCasIndex pkgCasVersion Map.empty
+emptyPkgCasIndex = PkgCasIndex pkgCasVersion Map.empty epochUnbound
+
+-- | The unbound epoch marker: indexes built without observing a live pack
+-- carry no epoch root. 'verifyPkgCasEpoch' refuses unbound indexes
+-- fail-closed so an epoch check can never pass vacuously.
+epochUnbound :: B.ByteString
+epochUnbound = B.empty
 
 -- | Build an index from pinned rows. The version stamp is always
 -- 'pkgCasVersion'; duplicate keys resolve last-wins so the build is
--- deterministic for any input order.
+-- deterministic for any input order. Row-built indexes carry no epoch:
+-- pin one with a live-pack snapshot before relying on epoch agreement.
 indexPkgCasEntries
   :: [(String, String, String, Word8, PkgCasEntry)] -> PkgCasIndex
 indexPkgCasEntries rows =
-  PkgCasIndex pkgCasVersion (Map.fromList (map toPair rows))
+  PkgCasIndex pkgCasVersion (Map.fromList (map toPair rows)) epochUnbound
   where
     toPair (pkg, modName, occ, ns, entry) =
       ((pkg, modName, occ, ns), entry)
@@ -206,6 +225,20 @@ verifyPkgCasProjection idx actual =
       | ehMstg /= ahMstg = Just "projection H_mstg mismatch"
       | otherwise = checkTriples restE restA
 
+-- | Epoch agreement: the live pack's code-epoch root must equal the root
+-- pinned at snapshot. An unbound index (one that never observed a live
+-- pack) or any drift — a substituted archive rebuilt by a different
+-- toolchain epoch whose @(H_sem, H_mstg)@ triples still match — fails
+-- closed. See Note [PkgCas PhaseHook Bridge].
+verifyPkgCasEpoch
+  :: PkgCasIndex -> B.ByteString -> Either PkgCasRefusal ()
+verifyPkgCasEpoch idx live
+  | B.null (pixEpoch idx) =
+      Left (PkgCasRefusal "pkgCasEpoch" "epoch unbound: index never observed a live pack")
+  | pixEpoch idx /= live =
+      Left (PkgCasRefusal "pkgCasEpoch" "epoch mismatch: live pack epoch differs from the pinned snapshot")
+  | otherwise = Right ()
+
 -- | The combined package-lookup hook: version gate, deterministic
 -- lookup, then content-addressed verification of the presented
 -- digests. Misses fall through; hits verify or refuse.
@@ -224,11 +257,13 @@ pkgCasPackageHook idx pkg modName occ ns sem mstg = do
         Right () -> Right verdict
 
 -- | Snapshot an index from a verified open pack: every key resolves
--- through 'lookupSymbol' and pins its @(recIdx, H_sem, H_mstg)@.
--- A lookup error or an absent key fails closed: the snapshot never
--- covers a key the archive cannot serve. Callers must run
--- 'verifyPackFull' first; the snapshot is only as trustworthy as
--- the verification that precedes it.
+-- through 'lookupSymbol' and pins its @(recIdx, H_sem, H_mstg)@, and the
+-- pack's code-epoch root ('packEpochRoot') is pinned so a later epoch
+-- substitution fails 'verifyPkgCasEpoch' even when every triple still
+-- matches. A lookup error, an absent key, or an unreadable code section
+-- fails closed: the snapshot never covers a key the archive cannot
+-- serve. Callers must run 'verifyPackFull' first; the snapshot is only
+-- as trustworthy as the verification that precedes it.
 snapshotPkgCasIndex
   :: Pack -> [(String, String, String, NsTag)]
   -> IO (Either PkgCasError PkgCasIndex)
@@ -236,8 +271,14 @@ snapshotPkgCasIndex pack keys = go keys Map.empty
   where
     -- Tail-recursive strict accumulation: constant stack over long key
     -- lists (the old version nested a case per key after the
-    -- recursion) with one 'Map.insert' per key, no re-traversal.
-    go [] acc = return (Right (PkgCasIndex pkgCasVersion acc))
+    -- recursion) with one 'Map.insert' per key, no re-traversal. The
+    -- epoch root pins once at the end: it covers the whole code section,
+    -- not the queried keys, so key order can never move it.
+    go [] acc = do
+      rootE <- packEpochRoot pack
+      case rootE of
+        Left err -> return (Left err)
+        Right root -> return (Right (PkgCasIndex pkgCasVersion acc root))
     go ((pkg, modName, occ, ns) : rest) acc = do
       found <- lookupSymbol pack pkg modName occ ns
       case found of

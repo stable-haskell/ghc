@@ -69,6 +69,7 @@ module DeclSccDriverApi
 
 import Data.Char (isDigit)
 import Data.List (intercalate, sort, sortOn, stripPrefix)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -460,14 +461,22 @@ parseJsonString tag input = case input of
       (c : rest) -> go rest (c : acc)
 
 -- | Parse one non-negative JSON integer at the head of the input.
+-- The fold is strict ('Data.List.foldl''): a lazy fold over a hostile
+-- digit run would pile thunks instead of failing, and the length cap
+-- below keeps the sealed 'Int' from wrapping silently.
 -- See Note [Driver Query API].
 parseJsonInt :: String -> String -> Either String (Int, String)
 parseJsonInt tag input = case span isDigit input of
   ([], _rest) ->
     Left ("driver api: truncated " ++ tag ++ " JSON: expected stamp")
-  (digits, rest) -> Right (readInt digits, rest)
+  (digits, rest)
+    | length digits > 18 ->
+        Left ("driver api: " ++ tag ++ " stamp out of range")
+    | otherwise -> Right (readInt digits, rest)
   where
-    readInt = foldl (\acc d -> acc * 10 + fromEnum d - fromEnum '0') 0
+    -- At most 18 digits: always below 'maxBound :: Int' on the 64-bit
+    -- machine model, so no accepted stamp ever wraps.
+    readInt = Data.List.foldl' (\acc d -> acc * 10 + fromEnum d - fromEnum '0') 0
 
 -- | Parse one JSON array of strings at the head of the input.
 -- See Note [Driver Query API].
