@@ -564,7 +564,8 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MstgOpt' classifies unboxed tuple and sum constructors with
 -- @UnboxedLayout "tuple"@\/@"sum"@. Declarations are accepted and
--- recorded in 'teUnboxedArity'; values only flow through the
+-- recorded in 'teUnboxedArity' (a negative declared rep arity is
+-- malformed and refused at declaration); values only flow through the
 -- multi-value paths ('MUnboxedReturn' scrutinees and results,
 -- 'MMultiAlt' cases), where lane sorts come from the use-site binders
 -- and the declaration only contributes its rep arity. Every heap use
@@ -572,7 +573,13 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- 'MAllocSelector', algebraic data alternatives) is refused, since an
 -- unboxed value has no heap descriptor. 'conKindOf' is the single
 -- discriminator; 'heapFieldsOf' gates heap paths and 'conLaneArity'
--- gates multi-value paths.
+-- gates multi-value paths. A data alternative under 'MMultiAlt'
+-- names the constructor whose lanes flow: over a syntactic
+-- 'MUnboxedReturn' scrutinee it must name that same constructor
+-- ('checkAltCon'), since a different constructor — however
+-- lane-compatible — carries a different descriptor, tag and field
+-- layout. Non-syntactic scrutinees (calls, primops) carry no static
+-- constructor, so only the lane-arity gate applies to them.
 --
 -- Note [Lifted heap references in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1893,9 +1900,16 @@ buildTypeEnv mod_ = do
           mapM_ (checkSelfField ty con) fields
           return (con, ty, tag, Just fields, Nothing)
         UnboxedLayout kind -> case kind of
-          "tuple" -> Right (con, ty, tag, Nothing, Just arity)
-          "sum" -> Right (con, ty, tag, Nothing, Just arity)
+          "tuple" -> unboxedDecl con ty tag arity
+          "sum" -> unboxedDecl con ty tag arity
           _ -> refuse ("unsupported unboxed layout: " ++ kind ++ " for constructor: " ++ show con)
+    -- A declared unboxed rep arity counts lanes, so it cannot be
+    -- negative (the 'FieldReps' shape rejects a mismatched count the
+    -- same way; unboxed constructors carry no field list to compare
+    -- against, so the bound is checked directly).
+    unboxedDecl con ty tag arity = case arity >= 0 of
+      True -> Right (con, ty, tag, Nothing, Just arity)
+      False -> refuse ("unboxed rep arity must be non-negative: " ++ show con)
     checkSelfField ty con field = case field of
       RInt -> Right ()
       RDouble -> Right ()
@@ -2506,9 +2520,10 @@ multiLaneEnv te callee env arity scrut (MstgAlt altCon binders _) = do
     MDefaultAlt -> Right ()
     MDataAlt con -> do
       laneArity <- conLaneArity te con
-      case laneArity == arity of
+      _ <- case laneArity == arity of
         True -> Right ()
         False -> refuse "multi-value data alternative arity disagrees with constructor fields"
+      checkAltCon scrut con
     _ -> refuse "multi-value case wants a single default or data alternative"
   laneRaws <- multiScrutLanes te callee env arity scrut
   case length binders == length laneRaws of
@@ -2516,6 +2531,21 @@ multiLaneEnv te callee env arity scrut (MstgAlt altCon binders _) = do
     False -> case null binders of
       True -> Right []
       False -> refuse "multi-value binders must match lane count or be empty"
+
+-- | Canonical unboxed-tuple/sum-tag agreement (See Note [Unboxed
+-- layouts in WasmGC]): a syntactic 'MUnboxedReturn' scrutinee names
+-- the constructor whose lanes flow, so a data alternative must name
+-- that same constructor. A different constructor — however
+-- lane-compatible — carries a different descriptor, tag and field
+-- layout, so binding its fields to the flowing lanes would silently
+-- miscompile. Non-syntactic scrutinees (calls, primops) carry no
+-- static constructor, so only the lane-arity gate applies to them.
+checkAltCon :: MstgExpr -> MstgIdent -> Either String ()
+checkAltCon scrut altCon = case scrut of
+  MUnboxedReturn scrutCon _ -> case scrutCon == altCon of
+    True -> Right ()
+    False -> refuse "multi-value data alternative disagrees with scrutinee constructor"
+  _ -> Right ()
 
 -- | Direct tail-unboxed lanes of a body, if any. Chases let bodies,
 -- case alternatives (which must agree), ticks, charges and the fast
@@ -8406,6 +8436,15 @@ specExport ctx (jsName, ident) = do
   fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
   params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
   results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+  -- The JavaScript boundary carries at most one result lane: the
+  -- import side ('siteKeyOf', 'cmpJsCall' and every sort mirror)
+  -- and the companion ('mstgExportSig' over 'lookupTopClosure')
+  -- refuse multi-value results with this same vocabulary, so an
+  -- export of a multi-lane closure fails closed here instead of
+  -- emitting an export the companion cannot bind.
+  _ <- case length results <= 1 of
+    True -> Right ()
+    False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
   mapM_ boundaryLane (params ++ results)
   return (ExpFunc jsName fidx)
   where

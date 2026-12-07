@@ -209,6 +209,12 @@ collectJsSites mod_ = concat <$> mapM (itemSites topEnv) (mstgItems mod_)
     argRep env arg = case arg of
       MVarArg ident -> case Map.lookup ident env of
         Just [rep] -> Right rep
+        -- STG's zero-width @void@ (no lanes) carries no value, so it
+        -- can never cross the boundary; multi-lane binders have no
+        -- single boundary lane either. The two zero/non-single arities
+        -- refuse with distinct messages so a void capture is not
+        -- misdiagnosed as a lane-count problem.
+        Just [] -> Left ("mstg-jsffi: void argument cannot cross the JavaScript boundary: " ++ show ident)
         Just _ -> Left ("mstg-jsffi: multi-lane argument unsupported: " ++ show ident)
         Nothing
           | isLocalIdent ident -> Left ("mstg-jsffi: unbound variable: " ++ show ident)
