@@ -74,8 +74,58 @@ public final class TagFamily implements PrimopFamilySpi {
    */
   private static final Set<String> NO_FX = Set.of();
 
+  /**
+   * B3 cold arity-refusal builder shared by both refusing emitters (the
+   * {@code ArrayFamily} precedent): the {@code checked} guard keeps only
+   * the length tests plus the throw on the hot path; the message concat
+   * and the {@code IllegalArgumentException} construction live here so
+   * every hot entry stays well under the C2 {@code FreqInlineSize} (325 B)
+   * budget. Previously an off-arity slot array surfaced only the bare
+   * Codegen-owned refusal below, carrying no arity signal.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "dataToTag " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "dataToTag " + op + " emitter body must not be null");
+    }
+    return (cb, a, r) -> {
+      if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
+            wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W191-02 Codegen-owned emitter arity gates]
+   *
+   * <p>The {@code dataToTagSmall#}/{@code dataToTagLarge#} emitters below
+   * are Codegen-owned refusals (the handler owns the ENTER/tag-read
+   * emission), but direct emitter misuse must still fail closed with the
+   * op and the physical slot shape instead of the bare Codegen-owned
+   * refusal. Every refusing emitter is therefore wrapped in
+   * {@code checked(op, wantArgs, wantResults)} (the {@code ArrayFamily}
+   * precedent): off-arity arrays refuse with an {@code
+   * IllegalArgumentException} naming the op and the saw/want shapes, while
+   * the exact physical shape still refuses with the {@code
+   * IllegalStateException} naming the Codegen owner. Pins (live {@code
+   * Primops} Spec slot counts, VOID omitted): both names are
+   * {@code Spec(1, 1)} with {@code [LIFTED] -> [INT]}, so one arg slot and
+   * one result slot. Valid flows never reach these emitters (Codegen-owned
+   * dispatch goes to the handlers), so valid emission is byte-identical.
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     Primops.Emitter codegenOwned = (cb, a, r) -> {
@@ -83,10 +133,10 @@ public final class TagFamily implements PrimopFamilySpi {
     };
 
     // dataToTagSmall#: a_levpoly -> Int# — Codegen-owned (ENTER + tag read).
-    out.put("dataToTagSmall#", codegenOwned);
+    out.put("dataToTagSmall#", checked("dataToTagSmall#", 1, 1, codegenOwned));
 
     // dataToTagLarge#: a_levpoly -> Int# — Codegen-owned (ENTER + tag read).
-    out.put("dataToTagLarge#", codegenOwned);
+    out.put("dataToTagLarge#", checked("dataToTagLarge#", 1, 1, codegenOwned));
     return Map.copyOf(out);
   }
 
@@ -115,6 +165,16 @@ public final class TagFamily implements PrimopFamilySpi {
     return new Codegen.Failure(name.concat(" expects a reference-lane argument local"));
   }
 
+  /** B3 cold arm: null application/context refusal construction lives off the hot path. */
+  private static Codegen.Failure failDataToTagContext() {
+    return new Codegen.Failure("dataToTag expects a primop application and a codegen context");
+  }
+
+  /** B3 cold arm: lane-count shape refusal construction lives off the hot path. */
+  private static Codegen.Failure failDataToTagLanes(String name) {
+    return new Codegen.Failure(name.concat(" expects word/ref lane counts"));
+  }
+
   /**
    * {@code dataToTagSmall#} / {@code dataToTagLarge#}: evaluate the argument
    * with ENTER (native H3: each primop evaluates it, like {@code cgIdApp}),
@@ -124,21 +184,39 @@ public final class TagFamily implements PrimopFamilySpi {
    * and the index does not fit). Already-evaluated constructors RETURN
    * through the same block: the dispatcher returns non-thunk ENTER targets
    * as-is.
+   *
+   * <p>Fail-closed contract (W191-02): the tag read observes the
+   * zero-indexed constructor tag of a genuine lifted reference, so the
+   * handler refuses anything else before emitting a frame — a null
+   * application or context, a null continuation or method, a non-singleton
+   * (or null) argument list, a null or word-lane target local, and a
+   * lane-count array that is not exactly {@code [words, refs]} (the {@code
+   * Codegen.laneCountsOfIdents} shape) all raise an attributed {@code
+   * Codegen.Failure} naming the op instead of trapping mid-emission.
    */
   private static void emitDataToTag(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    String name = op.op().name();
-    if (op.args().size() != 1) {
+    if (op == null || ctx == null) {
+      throw failDataToTagContext();
+    }
+    String name = op.op() == null || op.op().name() == null ? "dataToTag" : op.op().name();
+    if (k == null || m == null) {
+      throw new Codegen.Failure(name.concat(" expects a continuation and a method"));
+    }
+    if (op.args() == null || op.args().size() != 1) {
       throw failDataToTagArity(name);
     }
     Codegen.Val target = ctx.argVal(op.args().get(0), m);
-    if (!target.ref() || target.local() == null) {
+    if (target == null || !target.ref()) {
       throw failDataToTagLane(name);
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     List<Ident> saved = List.copyOf(ctx.freeCont(k, m));
     int returnLabel = ctx.dataToTagReturnBlock(name, k, saved, m);
     int[] savedLanes = ctx.laneCountsOfIdents(saved, m);
+    if (savedLanes == null || savedLanes.length != 2) {
+      throw failDataToTagLanes(name);
+    }
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.ldc(savedLanes[0]);

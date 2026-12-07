@@ -71,14 +71,63 @@ public final class CompareFamily implements PrimopFamilySpi {
       new CmpRow(">#", CodeBuilder::ifgt),
       new CmpRow(">=#", CodeBuilder::ifge)};
 
+  /**
+   * B3 cold arity-refusal builder shared by all six rows (the {@code
+   * ArrayFamily} precedent): the {@code checked} guard keeps only the
+   * length tests plus the throw on the hot path; the message concat and
+   * the {@code IllegalArgumentException} construction live here so every
+   * hot entry stays well under the C2 {@code FreqInlineSize} (325 B)
+   * budget. Previously a short slot array surfaced as the JVM's own
+   * bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "compare " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "compare " + op + " emitter body must not be null");
+    }
+    return (cb, a, r) -> {
+      if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
+            wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W191-02 Signed compare rows and slot gates]
+   *
+   * <p>All six rows observe signed 64-bit order via {@code lcmp} (never a
+   * subtract-then-branch: {@code Long.MIN_VALUE - 1} wraps, while {@code
+   * lcmp} cannot) and yield an {@code Int#} {@code 0#}/{@code 1#}, so every
+   * row takes two word-lane arg slots and one word-lane result slot —
+   * {@code Spec(2, 1)} with {@code [INT, INT] -> [INT]}. Unsigned order
+   * ({@code Long.compareUnsigned}) is selected only by the sized {@code
+   * Word64#} relations through {@code EmitterSupport.order}; registering
+   * an unsigned row here would silently flip the {@code MIN_VALUE} edges,
+   * so this family stays signed-only. Every row is wrapped in {@code
+   * checked(op, 2, 1)} (the {@code ArrayFamily} precedent): off-arity
+   * arrays refuse with an {@code IllegalArgumentException} naming the op
+   * and the saw/want shapes instead of the JVM's own bounds refusal, while
+   * valid arities emit byte-identical code.
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>(16);
     // Int#. NaN-free signed lane: lcmp order, 0#/1# results.
     for (int i = 0; i < CMP_ROWS.length; i++) {
       CmpRow row = CMP_ROWS[i];
-      out.put(row.name(), signed(row.branch()));
+      out.put(row.name(), checked(row.name(), 2, 1, signed(row.branch())));
     }
     return Map.copyOf(out);
   }
@@ -96,9 +145,13 @@ public final class CompareFamily implements PrimopFamilySpi {
    * A signed {@code Int#} comparison yielding {@code 1} when {@code branch}
    * jumps and {@code 0} otherwise. The load is {@code lload}/{@code lload}/
    * {@code lcmp}: overflow-free order over the full signed range, including
-   * {@code Long.MIN_VALUE} against {@code Long.MAX_VALUE}.
+   * {@code Long.MIN_VALUE} against {@code Long.MAX_VALUE}. A null branch
+   * refuses at wiring time instead of trapping at the first emission.
    */
   public static Primops.Emitter signed(BiConsumer<CodeBuilder, Label> branch) {
+    if (branch == null) {
+      throw new IllegalArgumentException("compare signed emitter branch must not be null");
+    }
     return EmitterSupport.compare((cb, a) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
@@ -115,9 +168,13 @@ public final class CompareFamily implements PrimopFamilySpi {
    * {@code 1}, and for those inputs {@code (c | -c) >>> 31} is {@code 0} iff
    * {@code c == 0} ({@code 0} stays {@code 0}; {@code 1 | -1} and
    * {@code -1 | 1} are both {@code -1}, unsigned-shifted to {@code 1}).
-   * Consumes the stack-top int, pushes the long select result.
+   * Consumes the stack-top int, pushes the long select result. A null builder
+   * refuses instead of trapping on the first stack operation.
    */
   public static void selectNonzero(CodeBuilder cb) {
+    if (cb == null) {
+      throw new IllegalArgumentException("compare selectNonzero builder must not be null");
+    }
     cb.dup();
     cb.ineg();
     cb.ior();

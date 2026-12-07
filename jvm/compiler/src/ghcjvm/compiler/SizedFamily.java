@@ -60,9 +60,14 @@ public final class SizedFamily implements PrimopFamilySpi {
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "sized " + op + " emitter body must not be null");
+    }
     return (cb, a, r) -> {
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
+            wantArgs, wantResults);
       }
       body.emit(cb, a, r);
     };
@@ -71,6 +76,9 @@ public final class SizedFamily implements PrimopFamilySpi {
   /** B3: register one lane with its physical slot arity behind the shared guard. */
   private static void put(Map<String, Primops.Emitter> out, String name,
       int wantArgs, int wantResults, Primops.Emitter body) {
+    if (name == null) {
+      throw new IllegalArgumentException("sized emitter name must not be null");
+    }
     out.put(name, checked(name, wantArgs, wantResults, body));
   }
 
@@ -191,6 +199,24 @@ public final class SizedFamily implements PrimopFamilySpi {
         cb.lxor();
       }, bits, false)));
     }
+    /*
+     * Note [W191-02 Sized order selection and narrowing]
+     *
+     * <p>Equality is order-free, so {@code eq}/{@code ne} always use the
+     * signed {@code lcmp} shape even for {@code Word64#} (bit-identical to
+     * an unsigned compare on equal/unequal words). The ordered relations
+     * go through {@code EmitterSupport.order(branch, unsigned)} with {@code
+     * unsigned} true only for 64-bit words ({@code Long.compareUnsigned});
+     * every narrower word lane is canonically zero-extended
+     * (non-negative longs), where signed {@code lcmp} order coincides with
+     * unsigned order, and every {@code IntN#} lane is canonically
+     * sign-extended. Narrowing re-establishes the canonical form ({@code
+     * EmitterSupport.narrow}: signed lanes shift left then arithmetic
+     * right by {@code 64 - bits}, unsigned lanes mask with the indexed
+     * {@code NARROW_MASKS} entry); the {@code intToIntN#}/{@code
+     * wordToWordN#} conversions narrow while the widening {@code
+     * int8ToInt#}-style conversions stay the identity on canonical input.
+     */
     // Canonical IntN# order as signed longs, and so do zero-extended WordN# below 64 bits.
     boolean unsigned = !signed && bits == 64;
     put(out, "eq" + type + "#", 2, 1, EmitterSupport.signedCompare(CodeBuilder::ifeq));
