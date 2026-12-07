@@ -98,10 +98,12 @@ module MstgOptGeneral
   ) where
 
 import Data.List (isSuffixOf)
+import qualified Data.List (foldl')
 import qualified Data.Graph as Graph
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
+import MstgLint (malformedBinderInput)
 
 -- Shared scope utilities (all keyed on binding structure, never names).
 --------------------------------------------------------------------------------
@@ -471,7 +473,9 @@ topIdents mm =
 -- which no backend can invoke. Splicing first keeps every remaining
 -- capture a plain value.
 inlineNullaryJoins :: MstgModule -> MstgModule
-inlineNullaryJoins mm = refreshFrees (mm {mstgItems = map inlineItem (mstgItems mm)})
+inlineNullaryJoins mm
+  | malformedBinderInput mm = mm
+  | otherwise = refreshFrees (mm {mstgItems = map inlineItem (mstgItems mm)})
   where
     inlineItem (MBindGroup rec binds) =
       MBindGroup rec (map inlineBind binds)
@@ -832,7 +836,9 @@ spliceJoinUses target splice isTail expr = case expr of
 -- locals as leading parameters; call sites gain the corresponding
 -- arguments. Anything else is returned unchanged.
 lambdaLift :: MstgModule -> MstgModule
-lambdaLift mm = goFix (0 :: Int) mm
+lambdaLift mm
+  | malformedBinderInput mm = mm
+  | otherwise = goFix (0 :: Int) mm
   where
     goFix k m
       | k >= 25 = m
@@ -843,7 +849,7 @@ lambdaLift mm = goFix (0 :: Int) mm
     liftOnce m =
       let taken = Set.fromList [miName ident | ident <- topIdents m]
           st0 = LlState (mstgUnit m) (mstgName m) taken
-          (items, _, helpers) = foldl liftItem ([], st0, []) (mstgItems m)
+          (items, _, helpers) = Data.List.foldl' liftItem ([], st0, []) (mstgItems m)
        in m {mstgItems = reverse items ++ [wrapHelper h | h <- reverse helpers]}
     -- Helpers are emitted one binding per group. A helper that calls
     -- itself (See Note [Recursive lambda lifting]) groups recursively;
@@ -1209,7 +1215,9 @@ repairFree fun needed scope = go scope
 -- already-converted group) is returned unchanged, so the pass is
 -- idempotent and evaluator-identical by construction.
 contify :: MstgModule -> MstgModule
-contify mm = mm {mstgItems = map contifyItem (mstgItems mm)}
+contify mm
+  | malformedBinderInput mm = mm
+  | otherwise = mm {mstgItems = map contifyItem (mstgItems mm)}
   where
     contifyItem item = case item of
       MBindGroup rec binds -> MBindGroup rec (map contifyTopBind binds)
@@ -1329,7 +1337,9 @@ tryContify rec binds body = case traverse closureBody binds of
 --   fields are dropped. See Note [Strict Constructor Field
 --   Projection].
 strictFusion :: MstgModule -> MstgModule
-strictFusion mm = goFix (0 :: Int) mm
+strictFusion mm
+  | malformedBinderInput mm = mm
+  | otherwise = goFix (0 :: Int) mm
   where
     goFix k m
       | k >= 25 = m2
@@ -2985,7 +2995,9 @@ countStrictConProjSites mm = sum (map countItem (mstgItems mm))
 -- for an isolated projection step.
 -- See Note [Strict Constructor Field Projection].
 strictConProjectionElim :: MstgModule -> MstgModule
-strictConProjectionElim mm = goFix (0 :: Int) mm
+strictConProjectionElim mm
+  | malformedBinderInput mm = mm
+  | otherwise = goFix (0 :: Int) mm
   where
     goFix k m
       | k >= 25 = m2
@@ -3060,7 +3072,9 @@ workerSccCap = 8
 -- unboxed-tuple returns contribute their field lanes. Anything
 -- ineligible is left as 'MApp' (fail closed).
 generalWorkerTier :: TargetProfile -> MstgModule -> MstgModule
-generalWorkerTier profile mm =
+generalWorkerTier profile mm
+  | malformedBinderInput mm = mm
+  | otherwise =
   let lanes = tpMaxUnboxedLanes profile
       members = workerMembers mm
       repMap = repBinders mm
@@ -3415,7 +3429,9 @@ renderW41Ident ident =
 -- See Note [Summary-Guided GRIN Eval Devirtualization].
 grinEvalDevirt :: Bool -> MstgModule -> MstgModule
 grinEvalDevirt False mm = mm
-grinEvalDevirt True mm =
+grinEvalDevirt True mm
+  | malformedBinderInput mm = mm
+  | otherwise =
   case solveGrin mm of
     Nothing -> mm
     Just facts ->
@@ -3873,7 +3889,9 @@ data NormEl
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
 demandProducerClone :: Bool -> MstgModule -> MstgModule
 demandProducerClone False mm = mm
-demandProducerClone True mm =
+demandProducerClone True mm
+  | malformedBinderInput mm = mm
+  | otherwise =
   mm {mstgItems = newItems, mstgAdvisory = addFreshAdvisory (mstgAdvisory mm) (cloneNotes stFinal)}
   where
     allTops = collectCloneFuns mm

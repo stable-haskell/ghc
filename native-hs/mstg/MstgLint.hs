@@ -21,8 +21,12 @@ module MstgLint
   ( LintError (..)
   , lintErrors
   , lintModule
+  , hasBinderShadowing
+  , hasRepDrift
+  , malformedBinderInput
   ) where
 
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
@@ -39,7 +43,18 @@ lintErrors mm =
   concatMap (lintTopItem ctx topScope) (mstgItems mm)
     ++ topDupes
     ++ tableChecks
+    ++ shadowErrs
+    ++ repDriftErrs
   where
+    -- Malformed binder inputs fail closed at the pre/post-pass
+    -- boundary: an inner binder reusing an enclosing identity would be
+    -- read under the wrong binding, and one identity carrying two
+    -- concrete representation declarations leaves every backend
+    -- without a defined lane assignment. Both are refused here so
+    -- 'runMstgPipeline' rejects the module before pass 0 and after
+    -- every pass.
+    shadowErrs = shadowErrors mm
+    repDriftErrs = repDriftErrors mm
     ctx =
       Ctx
         { ctxProfile = targetProfileFor (mstgTarget mm)
@@ -587,3 +602,173 @@ lintLetBind ctx scope path rec bound (MstgBind binder rhs) =
 isPurePrimOp :: MstgOp -> Bool
 isPurePrimOp (MPrimOp _) = True
 isPurePrimOp _ = False
+
+-- Malformed binder inputs: shadowing and representation drift.
+--
+-- A nested binder reusing an enclosing binder's exact identity
+-- (namespace, name and ordinal) is malformed: scopes are identity-keyed
+-- sets, so the inner binding would capture uses meant for the outer
+-- one and every backend keying locals by identity would refuse the
+-- duplicate. Fresh shadowing uses a fresh ordinal (a different
+-- identity) and stays legal. One identity carrying two different
+-- non-empty representation declarations is likewise malformed: the
+-- lane assignment is undefined and optimizer tables built with
+-- 'Map.fromList' would silently keep one of them. Both families fail
+-- closed: 'lintErrors' reports every site and 'runMstgPipeline'
+-- rejects the module, while the general passes return such modules
+-- unchanged.
+hasBinderShadowing :: MstgModule -> Bool
+hasBinderShadowing mm = not (null (shadowErrors mm))
+
+hasRepDrift :: MstgModule -> Bool
+hasRepDrift mm = not (null (repDriftErrors mm))
+
+malformedBinderInput :: MstgModule -> Bool
+malformedBinderInput mm = hasBinderShadowing mm || hasRepDrift mm
+
+-- | Every nested binder whose exact identity is already in scope.
+shadowErrors :: MstgModule -> [LintError]
+shadowErrors mm = concatMap (shadowItem topScope) (mstgItems mm)
+  where
+    topScope =
+      Set.fromList
+        ( [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
+            ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+        )
+    shadowItem scope item = case item of
+      MBindGroup rec binds -> shadowBinds scope rec binds
+      MStringItem _ _ -> []
+    shadowBinds scope rec binds =
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          rhsScope = if rec then scope `Set.union` Set.fromList bound else scope
+       in concatMap (shadowBind rhsScope) binds
+    shadowBind scope (MstgBind _ rhs) = shadowRhs scope rhs
+    shadowRhs scope rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        let (errs, scope2) = introduce scope "closure-arg" args
+         in errs ++ shadowExpr scope2 body
+      MThunk body -> shadowExpr scope body
+      MSingleEntry body -> shadowExpr scope body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    shadowExpr scope expr = case expr of
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase scrut binder _ alts ->
+        shadowExpr scope scrut ++ shadowAlts scope binder alts
+      MLet rec binds body -> shadowLet scope rec binds body ".let"
+      MLetNoEscape rec binds body -> shadowLet scope rec binds body ".lne"
+      MTick _ body -> shadowExpr scope body
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast fallback ->
+        shadowExpr scope fast ++ shadowExpr scope fallback
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop hole _ nil _ _ _ ->
+        shadowOne scope "tmc-hole" hole ++ shadowExpr (Set.insert (binderIdent hole) scope) nil
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ idx _ body ->
+        shadowOne scope "simd-idx" idx ++ shadowExpr (Set.insert (binderIdent idx) scope) body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> shadowExpr scope body
+    shadowAlts scope binder alts =
+      let caseErrs = shadowOne scope "case-binder" binder
+          scope2 = Set.insert (binderIdent binder) scope
+       in caseErrs ++ concatMap (shadowAlt scope2) alts
+    shadowAlt scope (MstgAlt _ binders rhs) =
+      let (errs, scope2) = introduce scope "alt-binder" binders
+       in errs ++ shadowExpr scope2 rhs
+    shadowLet scope rec binds body tag =
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          rhsScope = if rec then scope `Set.union` Set.fromList bound else scope
+          bindErrs = concatMap (shadowBind rhsScope) binds
+          (dupErrs, scope2) = introduce scope tag [binder | MstgBind binder _ <- binds]
+       in bindErrs ++ dupErrs ++ shadowExpr scope2 body
+    introduce scope tag binders =
+      Data.List.foldl' step ([], scope) binders
+      where
+        step (errs, sc) binder
+          | binderIdent binder `Set.member` sc =
+              (errs ++ [LintError tag ("binder shadows enclosing binder: " ++ showIdent (binderIdent binder))], Set.insert (binderIdent binder) sc)
+          | otherwise = (errs, Set.insert (binderIdent binder) sc)
+    shadowOne scope tag binder
+      | binderIdent binder `Set.member` scope =
+          [LintError tag ("binder shadows enclosing binder: " ++ showIdent (binderIdent binder))]
+      | otherwise = []
+
+-- | Every identity declared with two different non-empty
+-- representation lists. Empty declarations carry no lane information
+-- and never disagree; two concrete declarations must coincide.
+repDriftErrors :: MstgModule -> [LintError]
+repDriftErrors mm = case drifted of
+  [] -> []
+  bad ->
+    [ LintError "module" ("binder rep drift: " ++ showIdent ident)
+    | ident <- bad
+    ]
+  where
+    pairs = collectRepPairs mm
+    table = Data.List.foldl' insertRep Map.empty pairs
+    insertRep acc (ident, reps)
+      | null reps = acc
+      | otherwise = Map.insertWith combine ident [reps] acc
+      where
+        combine new old = new ++ old
+    drifted =
+      [ ident
+      | (ident, repLists) <- Map.toList table
+      , case repLists of
+          [] -> False
+          (first : rest) -> any (/= first) rest
+      ]
+
+-- | Every binder/reps declaration in the module: top-level, nested,
+-- closure parameters, case binders, alternative binders, TMC holes
+-- and SIMD indices.
+collectRepPairs :: MstgModule -> [(MstgIdent, [MstgRep])]
+collectRepPairs mm = concatMap itemPairs (mstgItems mm)
+  where
+    itemPairs item = case item of
+      MBindGroup _ binds -> concatMap bindPairs binds
+      MStringItem binder _ -> [(binderIdent binder, binderReps binder)]
+    bindPairs (MstgBind binder rhs) = (binderIdent binder, binderReps binder) : rhsPairs rhs
+    rhsPairs rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        [(binderIdent p, binderReps p) | p <- args] ++ exprPairs body
+      MThunk body -> exprPairs body
+      MSingleEntry body -> exprPairs body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprPairs expr = case expr of
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase _ binder _ alts ->
+        (binderIdent binder, binderReps binder) : concatMap altPairs alts
+      MLet _ binds body -> concatMap bindPairs binds ++ exprPairs body
+      MLetNoEscape _ binds body -> concatMap bindPairs binds ++ exprPairs body
+      MTick _ body -> exprPairs body
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast fallback -> exprPairs fast ++ exprPairs fallback
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop hole _ nil _ _ _ ->
+        (binderIdent hole, binderReps hole) : exprPairs nil
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ idx _ body ->
+        (binderIdent idx, binderReps idx) : exprPairs body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> exprPairs body
+    altPairs (MstgAlt _ binders rhs) =
+      [(binderIdent b, binderReps b) | b <- binders] ++ exprPairs rhs
