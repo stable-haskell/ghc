@@ -327,6 +327,7 @@ def build_main(source: Path, binary: Path, extra_packages: list[str]) -> None:
         str(objdir),
         "-o",
         str(binary),
+        *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
     ]
     proc = run(cmd, cwd=ROOT, timeout=600)
     if proc.returncode != 0:

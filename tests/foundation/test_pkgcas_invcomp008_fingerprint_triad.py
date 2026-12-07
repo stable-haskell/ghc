@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -241,6 +242,7 @@ def _compile_probe(out_dir: Path, main_hs: Path, exe: Path) -> subprocess.Comple
             "-odir", str(out_dir),
             "-hidir", str(out_dir),
             "-o", str(exe),
+            *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
         ],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,

@@ -71,6 +71,7 @@ macOS needs no such flag.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -395,8 +396,10 @@ def _ghc_link_opts() -> list[str]:
 
 
 def _nix_ghc(args: list[str], **kwargs):
+    ghc = shutil.which("ghc")
+    cmd = [ghc, *args] if ghc else ["nix", "develop", "--offline", "--command", "ghc", *args]
     return subprocess.run(
-        ["nix", "develop", "--offline", "--command", "ghc", *args],
+        cmd,
         cwd=str(ROOT),
         capture_output=True,
         text=True,

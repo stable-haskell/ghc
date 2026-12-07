@@ -337,7 +337,7 @@ class _Probe(unittest.TestCase):
         proc = subprocess.run(
             [ghc, "--make", "-j2", *STRICT_FLAGS, "-i" + str(MSTG),
              "DeepAuditProbe.hs", "-odir", str(obj), "-hidir", str(obj),
-             "-o", str(exe)],
+             "-o", str(exe), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])],
             cwd=work,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

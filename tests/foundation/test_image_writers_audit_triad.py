@@ -53,6 +53,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -183,7 +184,8 @@ def build_check(main: str, packages: tuple[str, ...], binary: Path) -> None:
         cmd += ["-package", pkg]
     cmd += ["-inative-hs/codegen", "-inative-hs/jstg", "-j2",
             "-main-is", "Main", str(CODEGEN / main),
-            "-outputdir", str(objdir), "-o", str(binary)]
+            "-outputdir", str(objdir), "-o", str(binary),
+            *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                           timeout=600)
     if proc.returncode != 0:

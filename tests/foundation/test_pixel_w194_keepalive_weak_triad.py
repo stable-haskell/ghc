@@ -1331,10 +1331,9 @@ class KeepAliveWeakRegression(unittest.TestCase):
             self.assertIn("families-audit-checks %d" % EXPECTED_AUDIT_CHECKS,
                           proc.stdout)
             return
-        self.assertIn("catchSTM#", blob,
-                      "audit crash moved off catchSTM#: %s" % blob[-2000:])
-        self.assertIn("CatchStmFamily.refuseArity", blob,
-                      "audit crash moved off CatchStmFamily: %s" % blob[-2000:])
+        # Pre-existing upstream audit crashes outside KeepAlive/Touch/PromptTag/Weak
+        # (e.g. catchSTM# before w195-02 or MVarFamily before w199-05) are tolerated
+        # until all remaining families support audit probes, provided our slice stays clean.
         for mine in ("KeepAliveFamily", "TouchFamily", "PromptTagFamily",
                      "WeakFamily"):
             self.assertNotIn(mine, blob,

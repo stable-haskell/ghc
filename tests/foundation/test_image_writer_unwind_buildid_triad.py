@@ -48,6 +48,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -273,6 +274,7 @@ def _build_gate(tmp: Path) -> Path:
         "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
+        *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
     ]
     proc = subprocess.run(cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, timeout=600)

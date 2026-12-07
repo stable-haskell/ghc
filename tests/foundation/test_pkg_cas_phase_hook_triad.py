@@ -395,6 +395,7 @@ class HaskellPkgCasHookSeam(unittest.TestCase):
                 [str(ghc)] + STRICT_FLAGS + [
                     "-inative-hs/mstg", "-outputdir", tmp,
                     str(check_src), "-o", str(binary),
+                    *(["-optl-lcrypto"] if sys.platform.startswith("linux") else []),
                 ],
                 cwd=str(ROOT), capture_output=True, text=True, timeout=300)
             self.assertEqual(build.returncode, 0,

@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -143,7 +144,7 @@ class W179JstgStrictTriad(unittest.TestCase):
         (d / "obj").mkdir(parents=True)
         exe = d / "hasher-check"
         proc = _compile(["--make", str(JSTG / "MstgCasHasherCheck.hs"),
-                         "-outputdir", str(d / "obj"), "-o", str(exe)])
+                         "-outputdir", str(d / "obj"), "-o", str(exe), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])])
         self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=280)
         self.assertEqual(run.returncode, 0, run.stdout[-1500:] + run.stderr[-1500:])
@@ -155,7 +156,7 @@ class W179JstgStrictTriad(unittest.TestCase):
             (d / "obj").mkdir(parents=True)
             (d / "Probe.hs").write_text(PROBE, encoding="utf-8")
             proc = _compile(["--make", str(d / "Probe.hs"), "-outputdir",
-                             str(d / "obj"), "-o", str(d / "probe")])
+                             str(d / "obj"), "-o", str(d / "probe"), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])])
             self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
         paths = [str(JSTG / "fixtures" / "literals" / n) for n in names]
         run = subprocess.run([str(d / "probe"), *paths], capture_output=True,

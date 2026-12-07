@@ -192,7 +192,7 @@ class _Probe(unittest.TestCase):
              "-package", "base", "-package", "bytestring", "-package", "containers",
              "-i" + str(DECLSCC), "-i" + str(MSTG),
              "AuditProbe.hs", "-odir", str(obj), "-hidir", str(obj),
-             "-o", str(exe)],
+             "-o", str(exe), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])],
             cwd=work,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

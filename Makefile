@@ -1265,6 +1265,7 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-plan-pair \
 	  -main-is NativeCliPlanPairCheck native-hs/native-cli/NativeCliPlanPairCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-plan-pair-check"
 
 native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regression build; caller-owned output parent required at execution
@@ -1402,6 +1403,7 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 	 -ifrontend/src \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-multibackend-compile \
 	  native-hs/driver/CanonicalMultibackendCompile.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile" && \
 	ln -sfn "$$("$(PINNED_GHC)" --print-libdir)" "$(BUILD_ROOT)/native-cli/lib"
 
@@ -2009,6 +2011,7 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-verbosity \
 	  -main-is NativeCliVerbosityCheck native-hs/native-cli/NativeCliVerbosityCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-verbosity-check"
 
 .PHONY: native-cli-save-jstg-check-build
@@ -2028,6 +2031,7 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
 	  -main-is NativeCliSaveJstgCheck native-hs/native-cli/NativeCliSaveJstgCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-save-jstg-check"
 
 .PHONY: native-cli-frontend-checks-check-build
@@ -2047,6 +2051,7 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-frontend-checks \
 	  -main-is NativeCliFrontendChecksCheck native-hs/native-cli/NativeCliFrontendChecksCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-frontend-checks-check"
 
 .PHONY: native-cli-opt-level-check-build
@@ -2066,6 +2071,7 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-opt-level \
 	  -main-is NativeCliOptLevelCheck native-hs/native-cli/NativeCliOptLevelCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-opt-level-check"
 
 native-jar-check-build: ## Strict single-job build of the source-to-JAR check binary (same qualified argv/closure as native-jar-build; separate owned obj/dumps; self-contained legs, no tools needed)
@@ -7178,6 +7184,7 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
 	 -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/ArtifactAbiCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/artifact-abi-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
@@ -7191,6 +7198,7 @@ check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-
 	  -package base -package bytestring -package containers -package process -package unix \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/DirectImageWriterCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check" +RTS -M384m -RTS
@@ -7203,6 +7211,7 @@ check-image-writer-codesign: ## Build and run the direct image-writer ad-hoc cod
 	  -package base -package bytestring -package containers \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterCodesignCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-codesign-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check" +RTS -M384m -RTS
@@ -7215,6 +7224,7 @@ check-image-writer-unwind: ## Build and run the image-writer Mach-O LC_FUNCTION_
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterUnwindBuildIdCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-unwind-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check" +RTS -M384m -RTS; \
@@ -7229,6 +7239,7 @@ check-image-writer-pe-chained: ## Build and run the image-writer PE32+ .pdata/.x
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterPeChainedCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-pe-chained-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check" +RTS -M384m -RTS; \
@@ -7243,6 +7254,7 @@ check-image-writer-relr: ## Build and run the image-writer ELF64 DT_RELR packed 
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterElfRelrCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-relr-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-elf-relr-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-elf-relr-check" +RTS -M384m -RTS; \
@@ -7257,6 +7269,7 @@ check-image-writer-universal: ## Build and run the image-writer Universal/Fat Ma
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterUniversalCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-universal-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check" +RTS -M384m -RTS; \
@@ -7271,6 +7284,7 @@ check-image-writer-dwarf-debug: ## Build and run the image-writer DWARFv5 .debug
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/ImageWriterDwarfDebugCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-dwarf-debug-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-debug-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-debug-check" +RTS -M384m -RTS; \
@@ -7368,6 +7382,7 @@ check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedS
 	 -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
 	 -inative-hs/jstg \
 	  -main-is Main native-hs/clr/ClrPhase4AotAndNofibCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-aot-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-aot-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/clr-aot-check" +RTS -N2 -M512m -RTS
@@ -7407,6 +7422,7 @@ check-ncg-cross-e2e-link: ## Build and run the cross-arch DWARFv5/ELF/Mach-O/PE 
 	  -package base -package bytestring -package containers -package directory -package process \
 	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/NcgCrossE2ELinkCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/ncg-cross-e2e-link-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ncg-cross-e2e-link-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/ncg-cross-e2e-link-check" +RTS -M384m -RTS; \
@@ -7443,6 +7459,7 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
 	 -inative-hs/llvm -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/GotSplitInfoTableCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/got-info-table-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/got-info-table-check" +RTS -M384m -RTS
@@ -7500,12 +7517,14 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
 	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/ghcd -inative-hs/frontend-tools \
 	  -main-is Main native-hs/mstg/UnifiedMstgDriverMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
 	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/ghcd -inative-hs/frontend-tools \
 	  -main-is Main native-hs/mstg/MstgCanonicalRtsCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
 	RTS_CLASSES="$${RTS_CLASSES:-$(BUILD_ROOT)/jvm/rts}"; \
@@ -7536,12 +7555,14 @@ check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom 
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
 	  -main-is Main native-hs/codegen/DirectNativeCompilerMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
 	  -main-is Main native-hs/codegen/MstgDirectNativeCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check"; \
 	MSTG_DIRECT_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-direct-native" \
@@ -7555,12 +7576,14 @@ check-stg-to-mstg: ## Build and run the direct in-memory GHC.StgToMstg post-unar
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath \
 	 -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/StgToMstgDriver.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
 	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg -inative-hs/llvm -ifrontend/src \
 	  -main-is Main native-hs/mstg/StgToMstgCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check" +RTS -N2 -M1024m -RTS
@@ -7572,12 +7595,14 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/X86_64DirectCompilerMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/X86_64CodegenCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check"; \
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
@@ -7780,11 +7805,13 @@ check-wasmgc-phase2: ## Build and run the Phase 2 multi-module WasmGC linker, re
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/wasmgc/WasmGcBenchMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-bench-runner"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/wasmgc/WasmGcPhase2Check.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-phase2-check"; \
 	WASMGC_BENCH_RUNNER="$(BUILD_ROOT)/native-cli/bin/wasmgc-bench-runner" \
@@ -7797,12 +7824,14 @@ check-multiarch-native: ## Build and run the unified 6-target multi-architecture
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/MultiArchNativeMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/MultiArchNativeCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/multiarch-native-check"; \
 	MSTG_MULTIARCH_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native" \
@@ -7815,12 +7844,14 @@ check-stg-multitarget: ## Build and run the unified GHC.StgToMstg -> 6-target pu
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/StgMultiTargetDriver.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-stg-multitarget"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/StgMultiTargetCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-multitarget-check"; \
 	timeout -k 5 300 "$(BUILD_ROOT)/native-cli/bin/stg-multitarget-check" \
@@ -7869,12 +7900,14 @@ check-mstg-omni: ## Build and run the pure-Haskell 8-target MSTG 3.0 omni-compil
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/MstgOmniMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-mstg-omni"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
 	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/MstgOmniCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-omni-check"; \
 	timeout -k 5 300 "$(BUILD_ROOT)/native-cli/bin/mstg-omni-check" \
@@ -7907,12 +7940,14 @@ check-pure-jvm-suite: ## Build and run the 20-workload pure-Haskell StgToMstg ->
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
 	 -inative-hs/driver -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/driver/PureJvmSuiteRunner.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-run-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-pure-jvm-suite"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
 	 -inative-hs/driver -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/driver/PureJvmSuiteCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pure-jvm-suite-check"; \
 	timeout -k 5 300 "$(BUILD_ROOT)/native-cli/bin/pure-jvm-suite-check" \
@@ -7928,12 +7963,14 @@ check-declscc-multitarget: ## Build and run the module-free DeclSCC -> ArtifactA
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc \
 	  -main-is Main native-hs/declscc/DeclSccMultiTargetMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-declscc-build"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc \
 	  -main-is Main native-hs/declscc/DeclSccMultiTargetCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check"; \
 	timeout -k 5 240 "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check" \
@@ -7947,6 +7984,7 @@ check-declscc-granular-cutoff: ## Build and run the fine-grained DeclSCC increme
 	  -package base -package bytestring -package containers -package ghc -package ghc-boot \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccGranularCutoffCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-granular-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-granular-cutoff-check"; \
 	PINNED_LIBDIR="$$(timeout -k 5 30 "$(PINNED_GHC)" --print-libdir)"; \
@@ -7961,6 +7999,7 @@ check-declscc-wave-sched: ## Build and run the parallel Decl-SCC wave scheduler 
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccWaveSchedCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-wave-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check" +RTS -N2 -M512m -RTS
@@ -7973,6 +8012,7 @@ check-declscc-boot-wave: ## Build and run the Boot-207 wave planner + parallel c
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccBootWaveBridgeCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-bootwave-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-boot-wave-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-boot-wave-check" +RTS -N2 -M512m -RTS
@@ -7985,6 +8025,7 @@ check-declscc-hsboot: ## Build and run the .hs-boot interface SCC breaker + incr
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccBootInterfaceCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-hsboot-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-hsboot-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/declscc-hsboot-check" +RTS -N2 -M512m -RTS
@@ -7997,6 +8038,7 @@ check-declscc-pkgcas-handoff: ## Build and run the Boot-207 .pkg-cas chunk/inter
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccPkgCasHandoffCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-pkgcas-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check" +RTS -N2 -M512m -RTS
@@ -8009,6 +8051,7 @@ check-pkgcas-slice15: ## Build and run the .pkg-cas Slice 15 remote batch index 
 	  -package base -package bytestring -package containers \
 	  -inative-hs/mstg \
 	  -main-is Main native-hs/mstg/PkgCasSlice15Check.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice15-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice15-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice15-check" +RTS -N2 -M512m -RTS
@@ -8021,6 +8064,7 @@ check-pkgcas-slice16: ## Build and run the .pkg-cas Slice 16 self-healing mirror
 	  -package base -package bytestring -package containers \
 	  -inative-hs/mstg \
 	  -main-is Main native-hs/mstg/PkgCasSlice16Check.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice16-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice16-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice16-check" +RTS -N2 -M512m -RTS
@@ -8033,6 +8077,7 @@ check-pkgcas-slice17: ## Build and run the .pkg-cas Slice 17 canonical dictionar
 	  -package base -package bytestring -package containers \
 	  -inative-hs/mstg \
 	  -main-is Main native-hs/mstg/PkgCasSlice17Check.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice17-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice17-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice17-check" +RTS -N2 -M512m -RTS
@@ -8045,6 +8090,7 @@ check-pkgcas-slice18: ## Build and run the .pkg-cas Slice 18 multi-sig quorum tr
 	  -package base -package bytestring -package containers \
 	  -inative-hs/mstg \
 	  -main-is Main native-hs/mstg/PkgCasSlice18Check.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice18-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice18-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice18-check" +RTS -N2 -M512m -RTS
@@ -8057,6 +8103,7 @@ check-pkgcas-v2-remote-e2e: ## Build and run the .pkg-cas v2 signed replica pull
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/PkgCasRemoteE2ECheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-remote-e2e-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-remote-e2e-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-remote-e2e-check" +RTS -N2 -M512m -RTS
@@ -8069,6 +8116,7 @@ check-declscc-boot207-oracle: ## Build and run the Boot-207 differential rebuild
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccBoot207OracleCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-boot207-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-boot207-oracle-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-boot207-oracle-check" +RTS -N2 -M512m -RTS
@@ -8081,6 +8129,7 @@ check-declscc-driver-api: ## Build and run the deterministic driver query API + 
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccDriverApiCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-driver-api-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-driver-api-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-driver-api-check" +RTS -N2 -M512m -RTS
@@ -8093,6 +8142,7 @@ check-declscc-wave-bench: ## Build and run the Boot-207 wave schedule replay + i
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccWaveBenchCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-wavebench-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-wave-bench-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-wave-bench-check" +RTS -N2 -M512m -RTS
@@ -8118,6 +8168,7 @@ check-declscc-pkg-closure: ## Build and run the package export/re-export closure
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccPkgClosureCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-pkgclosure-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkg-closure-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkg-closure-check" +RTS -N2 -M512m -RTS
@@ -8130,6 +8181,7 @@ check-declscc-hie-scale: ## Build and run the 1000-module synthetic Stackage-sca
 	  -package base -package bytestring -package containers \
 	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/declscc/DeclSccHieScaleCacheCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-hiescale-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-hie-scale-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-hie-scale-check" +RTS -N2 -M512m -RTS

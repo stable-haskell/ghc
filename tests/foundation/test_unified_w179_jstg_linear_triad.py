@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -103,7 +104,7 @@ def _session() -> dict:
     binary = d / "probe"
     proc = subprocess.run(
         [_ghc(), "--make", "-O1", *FLAGS, str(d / "src" / "W179Probe.hs"),
-         "-outputdir", str(d / "obj"), "-o", str(binary)],
+         "-outputdir", str(d / "obj"), "-o", str(binary), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])],
         capture_output=True, text=True, timeout=900, cwd=str(ROOT))
     assert proc.returncode == 0, proc.stderr[-3000:]
     _S.update(bin=str(binary), tmp=tmp)
@@ -125,7 +126,7 @@ def _check_binary(name: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(
         [_ghc(), "--make", *FLAGS, "-package", "process",
          str(ROOT / "native-hs/jstg" / (name + ".hs")),
-         "-outputdir", str(d / "obj"), "-o", str(binary)],
+         "-outputdir", str(d / "obj"), "-o", str(binary), *(["-optl-lcrypto"] if sys.platform.startswith("linux") else [])],
         capture_output=True, text=True, timeout=900, cwd=str(ROOT))
     assert proc.returncode == 0, proc.stderr[-3000:]
     return subprocess.run([str(binary)], capture_output=True, text=True,

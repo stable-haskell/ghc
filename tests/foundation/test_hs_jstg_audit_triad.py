@@ -68,6 +68,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -489,7 +490,8 @@ class HsJstgAuditTriadTests(unittest.TestCase):
                     + extra_packages
                     + ["-inative-hs/jstg"]
                     + extra_includes
-                    + [str(target), "-outputdir", objdir]
+                    + [str(target), "-outputdir", objdir, "-o", str(Path(objdir) / target.stem)]
+                    + (["-optl-lcrypto"] if sys.platform.startswith("linux") else [])
                 )
                 proc = subprocess.run(
                     cmd,
