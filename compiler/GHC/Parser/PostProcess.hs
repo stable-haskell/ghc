@@ -6,6 +6,7 @@
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE MultiWayIf #-}
+{-# LANGUAGE TypeApplications #-}
 
 --
 --  (c) The University of Glasgow 2002-2006
@@ -2105,7 +2106,9 @@ instance DisambECP (HsExpr GhcPs) where
     checkRecordSyntax (L (EpAnn (spanAsAnchor l) noAnn cs) r)
   mkHsNegAppPV l a anns = do
     !cs <- getCommentsFor l
-    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (NegApp anns a noSyntaxExpr)
+    -- MicroHs instantiates noSyntaxExpr before the expected pass is known.
+    -- Naming Parsed is the same value (noExtField).
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (NegApp anns a (noSyntaxExpr @'Parsed))
   mkHsSectionR_PV l op e = do
     !cs <- getCommentsFor l
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (SectionR noExtField op e)
@@ -2198,7 +2201,8 @@ instance DisambECP (PatBuilder GhcPs) where
       PatBuilderOverLit pos_lit -> return (L (l2l lp) pos_lit)
       _ -> patFail l $ PsErrInPat p PEIP_NegApp
     !cs <- getCommentsFor l
-    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (PatBuilderPat (mkNPat lit (Just noSyntaxExpr) anns))
+    -- Same instantiation as NegApp above.
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (PatBuilderPat (mkNPat lit (Just (noSyntaxExpr @'Parsed)) anns))
   mkHsSectionR_PV l op p = patFail l (PsErrParseRightOpSectionInPat (unLoc op) (unLoc p))
   mkHsArrowPV l ArrowIsViewPat a arr b = do
       p <- checkLPat b
