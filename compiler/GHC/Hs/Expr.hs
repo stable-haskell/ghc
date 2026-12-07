@@ -2205,8 +2205,10 @@ pprArg (ApplicativeArgOne _ pat expr isBody)
 pprArg (ApplicativeArgMany _ stmts return pat ctxt) =
      ppr pat <+>
      text "<-" <+>
+     -- MicroHs instantiates noSyntaxExpr before it sees the
+     -- expected SyntaxExpr (GhcPass idL), so pin the pass.
      pprDo ctxt (stmts ++
-                   [noLocA (LastStmt noExtField (noLocA return) Nothing noSyntaxExpr)])
+                   [noLocA (LastStmt noExtField (noLocA return) Nothing (noSyntaxExpr @idL))])
 
 pprTransformStmt :: (OutputableBndrId p)
                  => [IdP (GhcPass p)] -> LHsExpr (GhcPass p)
