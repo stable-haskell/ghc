@@ -156,6 +156,17 @@ writeWord32LE bs off w
 signedDelta :: Word64 -> Word64 -> Int64
 signedDelta place target = fromIntegral target - fromIntegral place
 
+-- Note [Arm64PageOff12 opcode dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @:lo12:@ fixups pair with exactly three instruction classes: 64-bit
+-- @LDR@\/@STR@ (unsigned offset, imm12 scaled by 8, so the low 12 bits
+-- of the target must be 8-aligned) and 64-bit @ADD Xd, Xn, #imm12@
+-- (unscaled, @sh = 0@). Any other opcode (@LDR Wt@, @LDRB@, @ADD@ with
+-- @LSL #12@, a @NOP@, ...) has a different scale or no imm12 field, so
+-- rewriting bits [21:10] would silently miscompile; the reloc fails
+-- closed instead. Previously every non-@LDR X@ word was patched as an
+-- unscaled @ADD@, which mis-scaled @STR X@ by 8x.
+--
 -- | Patch one 4-byte ARM64 instruction word in place.
 --
 -- @place@ is the absolute VMA of the patched word; @target@ the absolute
@@ -200,13 +211,18 @@ applyCodeReloc place kind target old = case kind of
              in Right ((old .&. 0x9F00001F) .|. ((imm .&. 0x3) `shiftL` 29) .|. (((imm `shiftR` 2) .&. 0x7FFFF) `shiftL` 5))
   Arm64PageOff12 ->
     let lo = fromIntegral (target .&. 0xFFF) :: Word32
-     in if (old .&. 0xFFC00000) == 0xF9400000
-          then -- 64-bit LDR (unsigned offset, scaled by 8).
-            if lo .&. 0x7 /= 0
-              then Left "Arm64PageOff12: low12 not 8-aligned for LDR"
-              else Right ((old .&. 0xFFC003FF) .|. ((lo `shiftR` 3) `shiftL` 10))
-          else -- ADD (immediate, unscaled).
-            Right ((old .&. 0xFFC003FF) .|. (lo `shiftL` 10))
+        opc = old .&. 0xFFC00000
+        scaled8 =
+          if lo .&. 0x7 /= 0
+            then Left "Arm64PageOff12: low12 not 8-aligned for LDR/STR"
+            else Right ((old .&. 0xFFC003FF) .|. ((lo `shiftR` 3) `shiftL` 10))
+     in -- See Note [Arm64PageOff12 opcode dispatch].
+        if opc == 0xF9400000 || opc == 0xF9000000
+          then scaled8 -- 64-bit LDR or STR (unsigned offset, scaled by 8).
+          else
+            if opc == 0x91000000
+              then Right ((old .&. 0xFFC003FF) .|. (lo `shiftL` 10)) -- ADD Xd, Xn, #imm12 (LSL #0).
+              else Left "Arm64PageOff12: unsupported opcode (expected 64-bit ADD, LDR or STR immediate)"
   Abs64 -> Left "Abs64 is 8 bytes wide: use patchAbs64"
 
 -- | Splice an 8-byte absolute little-endian address into a blob.

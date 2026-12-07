@@ -36,6 +36,10 @@ module Arm64MstgCodegen
   , encLdpPost64
   , encStr64
   , encLdr64
+  , encStr64Checked
+  , encLdr64Checked
+  , encStpPre64Checked
+  , encLdpPost64Checked
   , encStrb
   , encLdrb
   , encLsr64
@@ -208,6 +212,46 @@ encStr64 rt rn off = 0xF9000000 .|. (((off `div` 8) .&. 0xFFF) `shiftL` 10) .|. 
 -- | @LDR Xt, [Xn, #off]@ (unsigned offset, 64-bit, off a multiple of 8).
 encLdr64 :: Word8 -> Word8 -> Word32 -> Word32
 encLdr64 rt rn off = 0xF9400000 .|. (((off `div` 8) .&. 0xFFF) `shiftL` 10) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rt .&. 0x1F)
+
+-- Note [Checked A64 offset encoders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The plain 'encStr64'\/'encLdr64'\/'encStpPre64'\/'encLdpPost64' are
+-- total by masking: an offset that is unaligned or out of the imm12 /
+-- imm7 field silently wraps or truncates (@off = 4@ encodes @#0@;
+-- @off = 32768@ encodes @#0@). That is acceptable for the fixed program
+-- builders, but any caller deriving an offset from data (frame slot
+-- counts, field indices) must use the checked forms, which refuse
+-- misaligned or out-of-range offsets with a @refuse-a64:@ diagnostic
+-- instead. Ranges: LDR\/STR unsigned offset 0..32760 step 8; LDP\/STP
+-- imm7 scaled by 8, -512..504.
+checkA64Off :: String -> Bool -> Either String ()
+checkA64Off what ok
+  | ok = Right ()
+  | otherwise = Left ("refuse-a64: " ++ what)
+
+-- | 'encStr64' that refuses misaligned or out-of-range offsets.
+-- See Note [Checked A64 offset encoders].
+encStr64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encStr64Checked rt rn off =
+  encStr64 rt rn off <$ checkA64Off "STR offset must be 8-aligned in 0..32760" (off .&. 7 == 0 && off <= 32760)
+
+-- | 'encLdr64' that refuses misaligned or out-of-range offsets.
+-- See Note [Checked A64 offset encoders].
+encLdr64Checked :: Word8 -> Word8 -> Word32 -> Either String Word32
+encLdr64Checked rt rn off =
+  encLdr64 rt rn off <$ checkA64Off "LDR offset must be 8-aligned in 0..32760" (off .&. 7 == 0 && off <= 32760)
+
+-- | 'encStpPre64' that refuses misaligned or out-of-range immediates.
+-- See Note [Checked A64 offset encoders].
+encStpPre64Checked :: Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encStpPre64Checked rt1 rt2 rn imm =
+  encStpPre64 rt1 rt2 rn imm <$ checkA64Off "STP immediate must be 8-aligned in -512..504" (imm `mod` 8 == 0 && imm >= -512 && imm <= 504)
+
+-- | 'encLdpPost64' that refuses misaligned or out-of-range immediates.
+-- See Note [Checked A64 offset encoders].
+encLdpPost64Checked :: Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encLdpPost64Checked rt1 rt2 rn imm =
+  encLdpPost64 rt1 rt2 rn imm <$ checkA64Off "LDP immediate must be 8-aligned in -512..504" (imm `mod` 8 == 0 && imm >= -512 && imm <= 504)
 
 -- | @STRB Wt, [Xn]@ (store one byte).
 encStrb :: Word8 -> Word8 -> Word32
