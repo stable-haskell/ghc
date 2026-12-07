@@ -87,6 +87,7 @@ module DeclSccPkgClosure
 
 import Data.Char (isDigit, isHexDigit)
 import Data.List (intercalate, sort, stripPrefix)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -706,7 +707,7 @@ parseClosureReceipt input = do
     parseInt text = case span isDigit text of
       ([], _rest) ->
         Left "pkg closure: truncated closure receipt: expected waves"
-      (digits, rest) -> Right (foldl step 0 digits, rest)
+      (digits, rest) -> Right (Data.List.foldl' step 0 digits, rest)
       where
         step acc d = acc * 10 + fromEnum d - fromEnum '0'
     parseList text = case text of
