@@ -225,6 +225,15 @@ class BootstrapPositiveTest(BootstrapBase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(proc.stdout, again.stdout)
 
+    def test_in_nix_shell_preserves_pythonpath(self) -> None:
+        env = self.base_env()
+        env["IN_NIX_SHELL"] = "impure"
+        env["PYTHONPATH"] = "/nix/store/fake-jsonschema/site-packages"
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("unsetting stale PYTHONPATH", proc.stderr)
+
 
 class BootstrapNegativeTest(BootstrapBase):
     """- invalid inputs fail closed with a clear diagnostic."""

@@ -88,10 +88,14 @@ fi
 
 # ---- Environment sanitization: stale PYTHONPATH breaks nix python ----
 # (No module named 'rpds.rpds' / missing jsonschema from a leaked host env).
-if [[ -n "${PYTHONPATH:-}" ]]; then
-  log "unsetting stale PYTHONPATH before entering nix develop"
+# When already inside nix develop ($IN_NIX_SHELL), nix's own PYTHONPATH provides
+# jsonschema and friends for stage_receipt, so preserve it cleanly.
+if [[ -z "${IN_NIX_SHELL:-}" ]]; then
+  if [[ -n "${PYTHONPATH:-}" ]]; then
+    log "unsetting stale PYTHONPATH before entering nix develop"
+  fi
+  unset PYTHONPATH || true
 fi
-unset PYTHONPATH || true
 
 # ---- git identity: upstream runtests.py `git notes` warns otherwise ----
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
@@ -189,5 +193,8 @@ if [[ "${DAEMON_MODE}" == "on" ]]; then
 fi
 mkdir -p "${OUT_DIR}"
 log "handing off: timeout ${TIMEOUT_S} ${PIXEL_CMD}"
+if [[ -n "${IN_NIX_SHELL:-}" ]]; then
+  exec timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
+fi
 unset PYTHONPATH || true
 exec timeout "${TIMEOUT_S}" nix develop --command "${PIXEL_ARGS[@]}"
