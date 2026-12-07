@@ -247,12 +247,19 @@ insertEntry entry (SccCasStore entries) =
   SccCasStore (Map.insert (storeKeyDigest (sceKey entry)) entry entries)
 
 -- | Look an entry up by content key. A digest hit additionally
--- re-checks target identity, global ABI layers and the per-SCC
--- interface layer, failing closed on any mismatch.
+-- re-checks the stored digest against the entry key (refusing corrupt
+-- index rows whose digest no longer matches, per INV-COMP-008) plus
+-- target identity, global ABI layers and the per-SCC interface layer,
+-- failing closed on any mismatch. This is where the 'verifyEntryDigest'
+-- recheck is enforced on the trust path: a tampered in-memory or
+-- on-disk row becomes a miss (and therefore a recompile) instead of a
+-- silently trusted hit.
 lookupEntry :: SccStoreKey -> SccCasStore -> Maybe SccCacheEntry
 lookupEntry key (SccCasStore entries) =
   case Map.lookup (storeKeyDigest key) entries of
-    Just entry | entryMatchesKey key entry -> Just entry
+    Just entry
+      | sceDigest entry == storeKeyDigest (sceKey entry)
+      , entryMatchesKey key entry -> Just entry
     _ -> Nothing
 
 -- | Explicit key compatibility: target identity, the three global ABI
@@ -492,7 +499,9 @@ freezeEntry entry =
 
 -- | Parse 'freezeEntry' output back, thawing the cached fragment with
 -- 'MstgCodec.thawBinary'. Refuses truncated input, unknown backend
--- lanes and undecodable modules loudly.
+-- lanes, undecodable modules, and trailing bytes past the blob table
+-- loudly: a frozen entry is an exact byte image, so any suffix is a
+-- corrupt index row, never an extension.
 thawEntry :: B.ByteString -> Either String SccCacheEntry
 thawEntry input = do
   (scc, rest0) <- takeName input
@@ -501,7 +510,7 @@ thawEntry input = do
   (abi, rest3) <- ABI.decodeAbiHeader rest2
   (moduleBytes, rest4) <- takeFramed rest3
   fragment <- Codec.thawBinary moduleBytes
-  (blobs, _rest5) <- takeBlobs rest4
+  (blobs, rest5) <- takeBlobs rest4
   let key =
         SccStoreKey
           { skScc = scc
@@ -510,13 +519,16 @@ thawEntry input = do
           , skTarget = ABI.abiTarget abi
           , skAbi = abi
           }
-  Right
-    SccCacheEntry
-      { sceKey = key
-      , sceDigest = storeKeyDigest key
-      , sceModule = fragment
-      , sceBackend = blobs
-      }
+  if B.null rest5
+    then
+      Right
+        SccCacheEntry
+          { sceKey = key
+          , sceDigest = storeKeyDigest key
+          , sceModule = fragment
+          , sceBackend = blobs
+          }
+    else Left "DeclSccAbiCasStore: trailing bytes after entry blobs (refusing corrupt index)"
   where
     takeBlobs :: B.ByteString -> Either String (Map ABI.TargetBackend B.ByteString, B.ByteString)
     takeBlobs bytes = do
@@ -540,7 +552,9 @@ thawEntry input = do
 -- on-disk tampering with @H_sem@, @H_mstg@, the target identity, or a
 -- global\/per-SCC ABI layer is refused loudly instead of addressing or
 -- linking a suspect entry. The granular declaration cutoff reuses this
--- recheck before trusting a cached cone member.
+-- recheck before trusting a cached cone member, and 'lookupEntry'
+-- enforces it on the store trust path, so a digest-corrupt row is a
+-- miss (hence a recompile) rather than a trusted hit.
 -- See Note [Granular Decl-SCC Cutoff] in 'DeclSccGranularCutoff'.
 verifyEntryDigest :: SccCacheEntry -> Either String ()
 verifyEntryDigest entry

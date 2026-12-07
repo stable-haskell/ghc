@@ -24,6 +24,15 @@
 -- byte-for-byte with the SCC-level @H_sem@ they refine. No Python, no
 -- shell-outs, only @base@, @bytestring@ and @containers@.
 --
+-- The cutoff core ('planGranularCutoff', 'planGranularCutoffExports') is
+-- deliberately target-blind: it answers which SCCs the *source* edits
+-- touch. Under INV-COMP-008 an early-cutoff key is only sound when it
+-- also covers the build stamp, so 'planGranularCutoffForBuild'
+-- requalifies the cutoff against the cached and current
+-- 'ArtifactABI' stamps (target identity, global ABI layers, and the
+-- epoch policy) before any binary is trusted.
+-- See Note [Qualified Cutoff Stamp].
+--
 -- Note [Granular Decl-SCC Cutoff]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Cutoff soundness rests on the typecheck cut-point invariant
@@ -53,6 +62,8 @@ module DeclSccGranularCutoff
   , sccEditClass
   , planGranularCutoff
   , planGranularCutoffExports
+  , cutoffRequiresFullRecompile
+  , planGranularCutoffForBuild
   , exportRemovedSeeds
   , granularRecompileSet
   , granularReuseSet
@@ -62,7 +73,6 @@ module DeclSccGranularCutoff
   , verifyGranularRecord
   ) where
 
-import Data.Char (isHexDigit)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -70,6 +80,7 @@ import qualified Data.Set as Set
 import qualified Data.ByteString.Char8 as BSC
 
 import qualified AbiReusePlanner as Planner
+import qualified ArtifactAbi as ABI
 import DeclSccGraph (declSccLabelOf, sccCallGraph, sccsOf)
 import DeclSccToMstg (renderRExpr, renderTy)
 import SurfaceSyntax (ExportSpec (..), Module (..))
@@ -189,6 +200,9 @@ sccEditClass edits
 -- value SCCs: body-only SCCs recompile alone while their dependents
 -- reuse ('ReuseCutoff'); interface-touched SCCs invalidate exactly
 -- their minimal transitive cone. Every other SCC reuses.
+-- Target-blind source analysis: qualify with 'planGranularCutoffForBuild'
+-- before trusting cached binaries.
+-- See Note [Qualified Cutoff Stamp].
 planGranularCutoff ::
   Map QName [QName]
   -> Map QName DeclAbiRecord
@@ -315,6 +329,80 @@ planGranularCutoffExports graph oldAbi newAbi oldMods newMods =
       | key `Set.member` recompile = RecompileScc
       | otherwise = ReuseCutoff
 
+-- Note [Qualified Cutoff Stamp]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An early-cutoff decision ('ReuseCutoff') trusts a cached binary, so
+-- the cutoff key must cover everything the binary depends on
+-- (INV-COMP-008): the declaration hashes alone are not enough. A body
+-- edit that keeps every interface hash identical still needs a full
+-- rebuild when the build stamp moved underneath it:
+--
+-- * a different target ('ArtifactAbi.abiTarget': GHC source profile,
+--   backend lane, word width, purity) addresses a different binary
+--   family, exactly like 'DeclSccAbiCasStore.entryMatchesKey';
+-- * a different wire, calling\/closure, or RTS layer changes what the
+--   cached bytes mean ('ArtifactAbi.sameAbiLayers');
+-- * a different per-SCC exported interface changes the sealed
+--   environment the binary was checked against;
+-- * a different 'ArtifactAbi.abiBackendEpoch' under
+--   'AbiReusePlanner.ModeRegenCodegen' means the optimizer pass
+--   configuration moved: the store regenerates backends from cached
+--   IR, but 'GranularAction' cannot express regeneration, so the
+--   qualified cutoff conservatively escalates to 'RecompileScc'
+--   (sound, never a silent stale reuse). Under
+--   'AbiReusePlanner.ModeReuseAbi' an epoch-only drift keeps the
+--   cutoff plan, mirroring 'DeclSccAbiCasStore.planUnitReuse' (zero
+--   re-emits across ABI-preserving optimizer tweaks).
+--
+-- 'cutoffRequiresFullRecompile' is the predicate;
+-- 'planGranularCutoffForBuild' applies it and otherwise delegates to
+-- the export-aware cutoff. The target-blind core is kept unchanged so
+-- existing source-only analyses keep compiling.
+-- See Note [Granular Decl-SCC Cutoff].
+
+-- | INV-COMP-008 requalification predicate: 'True' when the cached
+-- stamp and the current stamp differ in anything a cached binary
+-- depends on (target identity, global ABI layers, per-SCC exported
+-- interface, or a regen-mode epoch drift), so the early cutoff must
+-- not reuse anything. 'False' keeps the declaration-level cutoff.
+-- See Note [Qualified Cutoff Stamp].
+cutoffRequiresFullRecompile
+  :: Planner.ReuseMode
+  -> ABI.TargetProfileId -> ABI.ArtifactABI
+  -> ABI.TargetProfileId -> ABI.ArtifactABI
+  -> Bool
+cutoffRequiresFullRecompile mode cachedTarget cachedAbi currentTarget currentAbi
+  | cachedTarget /= currentTarget = True
+  | not (ABI.sameAbiLayers currentAbi cachedAbi) = True
+  | ABI.abiExportedInterfaceHash cachedAbi
+      /= ABI.abiExportedInterfaceHash currentAbi = True
+  | mode == Planner.ModeRegenCodegen
+      && ABI.abiBackendEpoch cachedAbi /= ABI.abiBackendEpoch currentAbi = True
+  | otherwise = False
+
+-- | Stamp-qualified cutoff plan: a moved build stamp recompiles every
+-- SCC from source (matching the store's full-cone invalidation on an
+-- ABI mismatch); an unchanged stamp delegates to the export-aware
+-- declaration cutoff. The returned plan is keyed by the same SCC
+-- labels as 'planGranularCutoffExports'.
+-- See Note [Qualified Cutoff Stamp].
+planGranularCutoffForBuild
+  :: Planner.ReuseMode
+  -> ABI.TargetProfileId -> ABI.ArtifactABI
+  -> ABI.TargetProfileId -> ABI.ArtifactABI
+  -> Map QName [QName]
+  -> Map QName DeclAbiRecord -> Map QName DeclAbiRecord
+  -> [Module] -> [Module]
+  -> GranularPlan
+planGranularCutoffForBuild mode cachedTarget cachedAbi currentTarget currentAbi
+    graph oldAbi newAbi oldMods newMods
+  | cutoffRequiresFullRecompile mode cachedTarget cachedAbi currentTarget currentAbi =
+      GranularPlan (Map.fromList [(key, RecompileScc) | key <- Map.keys keyed])
+  | otherwise = planGranularCutoffExports graph oldAbi newAbi oldMods newMods
+  where
+    keyed :: Map String [QName]
+    keyed = Map.fromList [(declSccLabelOf members, members) | members <- sccsOf graph]
+
 -- | SCC labels the plan recompiles from source.
 granularRecompileSet :: GranularPlan -> Set String
 granularRecompileSet (GranularPlan actions) =
@@ -337,11 +425,16 @@ countGranularReuse plan = Set.size (granularReuseSet plan)
 
 -- | Require a lowercase 64-hex SHA-256 digest, refusing tampered or
 -- truncated hashes loudly. Never addresses a cache on failure.
+-- 'MstgCasHasher.hashToHex' only ever emits lowercase, so an uppercase
+-- smuggled digest is non-canonical input and fails closed here.
 checkSha256Hex :: String -> Either String ()
 checkSha256Hex hex
   | length hex /= 64 = Left ("granular ABI hash has wrong length: " ++ show hex)
-  | all isHexDigit hex = Right ()
+  | all isLowerHex hex = Right ()
   | otherwise = Left ("granular ABI hash is not lowercase hex: " ++ show hex)
+  where
+    isLowerHex :: Char -> Bool
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 -- | Require a split ABI record to be well-formed: non-empty occurrence
 -- plus two intact SHA-256 hex digests. Fails closed on any tamper.
