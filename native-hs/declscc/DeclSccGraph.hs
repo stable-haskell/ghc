@@ -40,7 +40,9 @@ module DeclSccGraph
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (foldl', intercalate, sort)
+import Data.List (intercalate, sort)
+
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -292,9 +294,9 @@ sccLayers graph = go initialReady indeg0 (Set.fromList idxs)
           else error "sccLayers: cycle in condensation (impossible)"
       | otherwise =
           let level = Set.toAscList ready
-              left' = foldl' (flip Set.delete) left level
-              (newReady, indeg') = foldl' release (Set.empty, indeg) level
-              release acc u = foldl' releaseOne acc
+              left' = Data.List.foldl' (flip Set.delete) left level
+              (newReady, indeg') = Data.List.foldl' release (Set.empty, indeg) level
+              release acc u = Data.List.foldl' releaseOne acc
                 (Set.toList (Map.findWithDefault Set.empty u dependents))
               releaseOne (rq, im) m =
                 let c = Map.findWithDefault 0 m im - 1

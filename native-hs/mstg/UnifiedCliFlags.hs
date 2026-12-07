@@ -46,7 +46,9 @@ module UnifiedCliFlags
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
-import Data.List (foldl', sort)
+import Data.List (sort)
+
+import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)
@@ -564,7 +566,7 @@ parseOptSuffix :: String -> Maybe Int
 parseOptSuffix [] = Just 1
 parseOptSuffix text
   -- See Note [B3 Mstg Omni Perf]: strict 'foldl'' (was lazy 'foldl').
-  | all isDecDigit text = Just (foldl' bump 0 text)
+  | all isDecDigit text = Just (Data.List.foldl' bump 0 text)
   | otherwise = Nothing
   where
     isDecDigit c = c >= '0' && c <= '9'
@@ -678,7 +680,7 @@ diagnostics and zero new flags (INV-QUAL-006):
 * Response-file cycle detection is 'Set.member' and the nesting
   bound is 'Set.size' (was a linear @`elem`@ scan plus 'length' per
   nesting level).
-* 'parseOptSuffix' folds strictly with 'foldl'' (was lazy 'foldl').
+* 'parseOptSuffix' folds strictly with 'Data.List.foldl'' (was lazy 'Data.List.foldl').
 * 'splitResponseArgs' was already newest-first with one reversal
   and is untouched.
 -}

@@ -64,7 +64,9 @@ module LinkMetadata
   ) where
 
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
-import Data.List (foldl', sort, sortOn)
+import Data.List (sort, sortOn)
+
+import qualified Data.List (foldl')
 
 -- ------------------------------------------------------------ constants
 
@@ -143,7 +145,7 @@ parseNumber s =
                else
                  -- B3: strict accumulation so a long digit run cannot
                  -- retain a chain of suspended additions.
-                 let n = foldl' (\a d -> a * 10 + toInteger (ord d - ord '0')) 0 digits
+                 let n = Data.List.foldl' (\a d -> a * 10 + toInteger (ord d - ord '0')) 0 digits
                  in if n >= 2 ^ (31 :: Integer)
                       then Left "V1.1: number out of range"
                       else Right (fromInteger n, rest)

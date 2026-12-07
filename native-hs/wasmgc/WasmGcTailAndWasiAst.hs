@@ -48,7 +48,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.List (foldl')
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -302,7 +302,7 @@ countInstrs = foldl add (0, 0)
 -- identical counts to 'countInstrs'
 -- (See Note [B3 WasmGC Emit Perf]).
 countInstrsB3 :: [Instr] -> (Int, Int)
-countInstrsB3 = foldl' add (0, 0)
+countInstrsB3 = Data.List.foldl' add (0, 0)
   where
     add (calls, refs) instr = case instr of
       I_ReturnCall _ -> (calls + 1, refs)

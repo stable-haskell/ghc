@@ -25,7 +25,7 @@ module PkgCasHash
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
-import Data.List (foldl')
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word64)
 import PkgCasFormat (NsTag, nsTagCode)
 #ifdef darwin_HOST_OS
@@ -323,7 +323,7 @@ scalarRound accL input io secret so lane =
 
 accumulate512 :: Acc8 -> B.ByteString -> Int -> B.ByteString -> Int -> Acc8
 accumulate512 accL input io secret so =
-  foldl' (\a lane -> scalarRound a input io secret so lane) accL [0 .. 7]
+  Data.List.foldl' (\a lane -> scalarRound a input io secret so lane) accL [0 .. 7]
 
 -- | One scalar scramble round (port of @XXH3_scalarScrambleRound@).
 scrambleRound :: Acc8 -> B.ByteString -> Int -> Int -> Acc8
@@ -333,7 +333,7 @@ scrambleRound accL secret so lane =
 
 scrambleAcc :: Acc8 -> B.ByteString -> Int -> Acc8
 scrambleAcc accL secret so =
-  foldl' (\a lane -> scrambleRound a secret so lane) accL [0 .. 7]
+  Data.List.foldl' (\a lane -> scrambleRound a secret so lane) accL [0 .. 7]
 
 initAcc :: Acc8
 initAcc =

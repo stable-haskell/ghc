@@ -33,7 +33,9 @@ module WasmGcClosureLayout
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-import Data.List (foldl', sort)
+import Data.List (sort)
+
+import qualified Data.List (foldl')
 import Data.Word (Word32)
 
 import MstgAst (MstgIdent, MstgModule, TargetProfile)
@@ -190,7 +192,7 @@ layoutCensusB3 :: ClosureLayout -> ((Int, Int, Int), [(Int, Int)])
 layoutCensusB3 lay = ((funs, cons, thunks), hist)
   where
     (funs, cons, thunks, counts) =
-      foldl' step (0, 0, 0, []) (clDescs lay)
+      Data.List.foldl' step (0, 0, 0, []) (clDescs lay)
     step (f, c, t, hs) desc =
       let (f', c', t') = case cdKind desc of
             CK_Fun -> (f + 1, c, t)

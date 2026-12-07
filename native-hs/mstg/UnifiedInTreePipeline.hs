@@ -55,7 +55,9 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (foldl', isPrefixOf, isSuffixOf, nub, sort, sortBy)
+import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
+
+import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>), takeBaseName, takeFileName)
@@ -480,7 +482,7 @@ writeInTreeOutputs opts workdir mods = do
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
         -- See Note [B3 Mstg Omni Perf]: strict fold (was lazy 'foldl').
-        [] -> Right (foldl' add emptyReuseReport [rep | Right rep <- results]))
+        [] -> Right (Data.List.foldl' add emptyReuseReport [rep | Right rep <- results]))
   where
     add (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne outDir (name, pre, post) = do
@@ -652,8 +654,8 @@ diagnostics and zero new flags (INV-QUAL-006):
 * 'finishLoad' builds one 'Set' of held module names and filters
   the wanted list once (was @w `notElem` map fst held@ per wanted
   module: O(W*H)).
-* The 'ReuseReport' accumulation is strict ('foldl'', was lazy
-  'foldl').
+* The 'ReuseReport' accumulation is strict ('Data.List.foldl'', was lazy
+  'Data.List.foldl').
 * Flag/input accumulation was already newest-first with one
   reversal at each exit and is untouched.
 -}

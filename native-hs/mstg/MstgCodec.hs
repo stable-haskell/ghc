@@ -20,7 +20,7 @@ module MstgCodec
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
-import Data.List (foldl')
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word64)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
@@ -391,7 +391,7 @@ getInteger cursor = do
     else do
       (len, cursor3) <- getU64 cursor2
       (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
-      let mag = foldl' (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+      let mag = Data.List.foldl' (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
       Right (if sign == 1 then 0 - mag else mag, cursor4)
 
 getInt :: Cursor -> Either String (Int, Cursor)
@@ -1271,7 +1271,7 @@ isHex :: Char -> Bool
 isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 hexVal :: String -> Int
-hexVal = foldl' (\acc c -> acc * 16 + hexDigit c) 0
+hexVal = Data.List.foldl' (\acc c -> acc * 16 + hexDigit c) 0
   where
     hexDigit c
       | isDigit c = ord c - ord '0'

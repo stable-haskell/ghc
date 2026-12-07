@@ -47,7 +47,9 @@ module UnitSymbolResolver
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (foldl', sortOn)
+import Data.List (sortOn)
+
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -535,7 +537,7 @@ resolveUnit mods = do
           , exClasses = Set.fromList [(modName m, c) | c <- classes]
           , exCons = Map.fromList [((modName m, t), Set.fromList cs) | (t, cs) <- cons]
           }
-        Just specs -> foldl' (applySpec valSet typeSet classSet consMap sigSet) (Right emptyExports) specs
+        Just specs -> Data.List.foldl' (applySpec valSet typeSet classSet consMap sigSet) (Right emptyExports) specs
       where
         applySpec vals types classes cons sigs acc spec = do
           e <- acc
@@ -633,15 +635,15 @@ resolveUnit mods = do
               [(cq, [m2]) | (m2, (cq, _)) <- Map.toList methods])
         buildScope exps m = do
           let own = ownScope m
-          withImports <- foldl' (applyImport exps m) (Right own) (modImports m)
+          withImports <- Data.List.foldl' (applyImport exps m) (Right own) (modImports m)
           return (modName m, withImports)
         ownScope m =
           let (vals, _, _, _) = ownNames m
               meths = ownMethodNames m
               entries = [(v, EntVal (modName m, v)) | v <- vals]
                 ++ [(mt, EntVal (modName m, mt)) | mt <- meths]
-              s0 = foldl' (\sc (v, e) -> addUnqual v e sc) emptyScope entries
-              s1 = foldl' (\sc (v, e) -> addQual (modName m) v e sc) s0 entries
+              s0 = Data.List.foldl' (\sc (v, e) -> addUnqual v e sc) emptyScope entries
+              s1 = Data.List.foldl' (\sc (v, e) -> addQual (modName m) v e sc) s0 entries
           in s1
         applyImport exps m acc imp = do
           sc <- acc
@@ -664,15 +666,15 @@ resolveUnit mods = do
               -- Hiding only removes unqualified names: qualified
               -- access always sees the full export list.
               let qualNames = if impHiding imp then teEntries else names
-                  scQ = foldl' (addQEntry qual) sc qualNames
+                  scQ = Data.List.foldl' (addQEntry qual) sc qualNames
                   scQA = if qual /= impMod imp
-                    then foldl' (addQEntry (impMod imp)) scQ qualNames
+                    then Data.List.foldl' (addQEntry (impMod imp)) scQ qualNames
                     else scQ
               -- Unqualified entries land only for non-qualified imports,
               -- minus hiding.
               in if impQualified imp
                 then Right scQA
-                else Right (foldl' addUEntry scQA names)
+                else Right (Data.List.foldl' addUEntry scQA names)
           where
             selectedNames allE teM impS =
               case impSpecs impS of
@@ -787,7 +789,7 @@ resolveUnit mods = do
               | (_, (v, chunks)) <- sortOn fst
                   [(i, (v, reverse revs)) | (v, (i, revs)) <- Map.toList idxMap] ]
               where
-                idxMap = snd (foldl' step (0 :: Int, Map.empty) pairs)
+                idxMap = snd (Data.List.foldl' step (0 :: Int, Map.empty) pairs)
                 step (next, acc) (v, cs) = case Map.lookup v acc of
                   Nothing -> (next + 1, Map.insert v (next, [cs]) acc)
                   Just (i, revs) -> (next, Map.insert v (i, cs : revs) acc)

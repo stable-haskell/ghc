@@ -12,7 +12,7 @@ module AArch64NcgMovOpt
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import Data.List (foldl')
+import qualified Data.List (foldl')
 import Data.Word (Word32, Word64, Word8)
 
 -- | @MOVZ Xd, #imm16, LSL #(16*hw)@. Same word as
@@ -116,7 +116,7 @@ decodeMovU64 :: [Word32] -> Either String Word64
 decodeMovU64 [] = Left "movopt: empty sequence"
 decodeMovU64 (w : ws) = do
   (r0, acc0) <- firstWord w
-  foldl' step (Right (r0, acc0)) ws >>= \(_, acc) -> Right acc
+  Data.List.foldl' step (Right (r0, acc0)) ws >>= \(_, acc) -> Right acc
   where
     firstWord x = do
       (opc, hw, imm, rd) <- splitMove x

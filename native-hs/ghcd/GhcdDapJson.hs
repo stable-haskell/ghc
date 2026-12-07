@@ -20,7 +20,9 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (chr, ord)
-import Data.List (foldl', intersperse)
+import Data.List (intersperse)
+
+import qualified Data.List (foldl')
 import Data.Word (Word8)
 
 -- Note [DAP JSON codec]
@@ -174,7 +176,7 @@ matchLit bs o lit v
 spanDigits :: B.ByteString -> Int -> (Integer, Int, Int)
 spanDigits bs o =
   let digs = B.unpack (B.takeWhile isDigitW (B.drop o bs))
-      val = foldl' (\a w -> a * 10 + fromIntegral (w - 0x30)) 0 digs
+      val = Data.List.foldl' (\a w -> a * 10 + fromIntegral (w - 0x30)) 0 digs
   in (val, length digs, o + length digs)
 
 parseNum :: B.ByteString -> Int -> Maybe (Json, Int)

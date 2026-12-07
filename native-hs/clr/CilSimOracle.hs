@@ -150,7 +150,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (toLower)
-import Data.List (foldl')
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.IntMap.Strict as IntMap
@@ -556,7 +556,7 @@ methodKeyB3 parent method = goParent parent
 -- Perf] in 'JstgToCil'): one 'foldl'' pass, later rows append after
 -- earlier rows, exactly the row order the linear scan tries.
 dispatchIndexB3 :: [(String, String)] -> Map.Map String [(String, String)]
-dispatchIndexB3 = foldl' step Map.empty
+dispatchIndexB3 = Data.List.foldl' step Map.empty
   where
     step :: Map.Map String [(String, String)] -> (String, String) -> Map.Map String [(String, String)]
     step m pair@(parent, method) =

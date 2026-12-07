@@ -44,7 +44,9 @@ module CliHelpAndCompletions
   ) where
 
 import Data.Char (toLower)
-import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, sortBy)
+import Data.List (intercalate, isInfixOf, isPrefixOf, sortBy)
+
+import qualified Data.List (foldl')
 import Data.Ord (comparing)
 import qualified Data.Set as Set
 import System.Environment (lookupEnv)
@@ -990,7 +992,7 @@ trimTopic :: String -> String
 trimTopic input = take kept stripped
   where
     stripped = dropWhile (== ' ') input
-    kept = fst (foldl' step (0 :: Int, 0 :: Int) stripped)
+    kept = fst (Data.List.foldl' step (0 :: Int, 0 :: Int) stripped)
     step (lastKeep, i) c =
       let i' = i + 1
       in i' `seq` if c == ' ' then (lastKeep, i') else (i', i')
@@ -1036,7 +1038,7 @@ renderAllHelp kind prog color =
 -- fold is strict ('foldl''): each row is forced before the next
 -- begins instead of piling up thunks over long inputs.
 levenshtein :: String -> String -> Int
-levenshtein xs ys = case foldl' step [0 .. length ys] xs of
+levenshtein xs ys = case Data.List.foldl' step [0 .. length ys] xs of
   row -> case reverse row of
     (dist : _) -> dist
     [] -> length xs

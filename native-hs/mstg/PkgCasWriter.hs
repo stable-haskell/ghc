@@ -17,7 +17,9 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL)
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
+
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -415,7 +417,7 @@ buildPkgCas unit = do
       [0 .. nRecs - 1]
   let grouped =
         Map.map reverse
-          ( foldl'
+          ( Data.List.foldl'
               (\m (k, rec) -> Map.alter (Just . (rec :) . fromMaybe []) k m)
               Map.empty
               recKeys
@@ -461,7 +463,7 @@ buildPkgCas unit = do
       -- section (and @firstBase@ for no sections). Total by construction.
       -- Strict left fold: no thunk chain over the section list.
       endOff _ (b, s) = alignUp64 (b + fromIntegral (B.length (secBytes s)))
-      total = foldl' endOff firstBase based
+      total = Data.List.foldl' endOff firstBase based
       -- Section bases indexed once instead of re-scanning the layout
       -- per position-dependent section.
       baseMap = Map.fromList [(secTag s, b) | (b, s) <- based]
@@ -664,7 +666,7 @@ buildTabSec unit strIdx modOrder specs = do
       -- First record per module in one pass: the old version
       -- re-scanned all specs per module with 'listAt' per element.
       firstRec =
-        foldl'
+        Data.List.foldl'
           ( \m (rec, s) ->
               Map.insertWith
                 min
@@ -1011,7 +1013,7 @@ buildCodeSec unit base
                                 <> BB.byteString bs
                             )
           (_endOff2, payloads) =
-            foldl' emit (base + tableBytes, mempty) chunks
+            Data.List.foldl' emit (base + tableBytes, mempty) chunks
           headerB =
             BL.toStrict . BB.toLazyByteString $
               putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0

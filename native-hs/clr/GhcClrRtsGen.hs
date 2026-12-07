@@ -39,7 +39,9 @@ module GhcClrRtsGen
   , countRtsInstrsB3
   ) where
 
-import Data.List (foldl', sort)
+import Data.List (sort)
+
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
 
@@ -2228,7 +2230,7 @@ countRtsInstrsB8 =
 -- 'rtsTypeDefs' (see Note [B3 CLR Live Driver Perf] in
 -- 'JstgToCil').
 rtsCensusB3 :: (Int, Int, Int)
-rtsCensusB3 = foldl' step (0, 0, 0) rtsTypeDefs
+rtsCensusB3 = Data.List.foldl' step (0, 0, 0) rtsTypeDefs
   where
     step :: (Int, Int, Int) -> CilTypeDef -> (Int, Int, Int)
     step (nt, nm, ni) td =
