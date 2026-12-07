@@ -1424,6 +1424,7 @@ public final class CompilerAbiCheck {
     syntheticShardEmission();
     shardFormalArity();
     shardDerivedBound();
+    shardBoundSeamTriad();
     shardFillCafs();
     shardInfosEquality();
   }
@@ -1762,6 +1763,136 @@ public final class CompilerAbiCheck {
       check(tag + ": derived full-shard estimate fits the JVMS cap",
           (long) ClassLimits.SHARD_BLOCKS * deltaFun + 64 <= ClassLimits.METHOD_CODE_MAX,
           "estimate=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 64));
+    } catch (Throwable t) {
+      check(tag + ": probe", false, t.toString());
+    }
+  }
+
+  /**
+   * INV-QUAL-007 triad for the CS1-2 reference seam (P0 {@code a9c9c1551}:
+   * {@code ldcInt} folding shrank the reference fills to FUNCTION 27 B /
+   * THUNK 20 B, breaking the derived 33 B / 30 B bound). {@code emitBlockInfo}
+   * / {@code emitThunkBlockInfo} must stay plain-{@code ldc} so every int
+   * operand keeps its worst-case {@code ldc_w} width under a bloated pool;
+   * production uses {@code emitPackedInfosCalls}, so the seam carries no
+   * hot-path cost either way.
+   */
+  private static void shardBoundSeamTriad() {
+    String tag = "seam: blockinfo-ldc";
+    try {
+      // Regression: all-small-int specs maximize the old fold signal (every
+      // int operand sits in -1..5 and would have become a 1-byte iconst).
+      // Measured 15 B / 14 B before the fix; the bound demands 33 B / 30 B.
+      Codegen.BlockSpec smallFun =
+          new Codegen.BlockSpec(5, Abi.FUNCTION, "seam-small-fun", top("ssf"));
+      smallFun.wordArgs = 4;
+      smallFun.refArgs = 0;
+      smallFun.formalArity = 2;
+      smallFun.wordSlots = 3;
+      smallFun.refSlots = 1;
+      Codegen.BlockSpec smallTh =
+          new Codegen.BlockSpec(6, Abi.THUNK, "seam-small-thunk", top("sst"));
+      smallTh.wordArgs = 1;
+      smallTh.refArgs = 2;
+      smallTh.wordSlots = 3;
+      smallTh.refSlots = 4;
+      byte[] bytes = ClassFile.of().build(ClassDesc.of("ghcjvm.compiler.SeamLdcProbe"), clb -> {
+        boundProbeMethod(clb, "q", null);
+        boundProbeMethod(clb, "pFun", smallFun);
+        boundProbeMethod(clb, "pThunk", smallTh);
+      });
+      Map<String, Integer> lens = shardMethods(bytes);
+      int deltaFun = lens.get("pFun") - lens.get("q");
+      int deltaThunk = lens.get("pThunk") - lens.get("q");
+      check(tag + ": regression FUNCTION fill measures 33 B", deltaFun == 33, "delta=" + deltaFun);
+      check(tag + ": regression THUNK fill measures 30 B", deltaThunk == 30, "delta=" + deltaThunk);
+      // Positive (+): the repaired encoding carries boundary values exactly,
+      // end to end through load and execution.
+      ClassDesc cd = ClassDesc.of("ghcjvm.compiler.SeamLdcValues");
+      ClassDesc cdCode = ClassDesc.of("ghcjvm.rts.Code");
+      ClassDesc cdInfo = ClassDesc.of("ghcjvm.rts.Info");
+      MethodTypeDesc mt = MethodTypeDesc.of(cdInfo, cdCode);
+      Codegen.BlockSpec con = new Codegen.BlockSpec(7, Abi.CONSTRUCTOR, "seam-con", top("sc"));
+      con.wordArgs = 1;
+      con.refArgs = 1;
+      con.wordSlots = 2;
+      con.refSlots = 3;
+      Codegen.BlockSpec proofTh =
+          new Codegen.BlockSpec(8, Abi.THUNK, "seam-proof-thunk", top("spt"));
+      proofTh.wordArgs = 1;
+      proofTh.refArgs = 0;
+      proofTh.wordSlots = 2;
+      proofTh.refSlots = 3;
+      proofTh.captureWordsFullWidth = true;
+      byte[] vbytes = ClassFile.of().build(cd, clb -> {
+        valueProbeMethod(clb, "makeSmallFun", mt, smallFun);
+        valueProbeMethod(clb, "makeCon", mt, con);
+        valueProbeMethod(clb, "makeProofThunk", mt, proofTh);
+      });
+      MethodHandles.Lookup lookup = MethodHandles.lookup()
+          .defineHiddenClass(vbytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+      java.lang.invoke.MethodType sig =
+          java.lang.invoke.MethodType.methodType(ghcjvm.rts.Info.class, ghcjvm.rts.Code.class);
+      ghcjvm.rts.Info f = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeSmallFun", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": + small FUNCTION values",
+          f.label == 5 && f.kind == Abi.FUNCTION && f.name.equals("seam-small-fun")
+              && f.wordArgs == 4 && f.refArgs == 0 && f.formalArity == 2
+              && f.wordSlots == 3 && f.refSlots == 1,
+          infoString(f));
+      ghcjvm.rts.Info c = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeCon", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      // Non-FUNCTION kinds take the lanes-sum default arity (wordArgs +
+      // refArgs), not an explicit formal: see Info.block.
+      check(tag + ": + CONSTRUCTOR values",
+          c.label == 7 && c.kind == Abi.CONSTRUCTOR && c.name.equals("seam-con")
+              && c.wordArgs == 1 && c.refArgs == 1 && c.formalArity == 2
+              && c.wordSlots == 2 && c.refSlots == 3,
+          infoString(c));
+      ghcjvm.rts.Info t = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeProofThunk", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": + proof-bit THUNK values",
+          t.label == 8 && t.kind == Abi.THUNK && t.name.equals("seam-proof-thunk")
+              && t.wordArgs == 1 && t.refArgs == 0 && t.formalArity == 1
+              && t.wordSlots == 2 && t.refSlots == 3 && t.captureWordsFullWidth,
+          infoString(t));
+      // Negative (-): the probe trips on any wider encoding (one extra
+      // ldc_w plus its pop moves the delta by exactly 4 B), so a future
+      // widening cannot pass silently; and without pool bloat the same fill
+      // measures strictly below the bound, proving the bloat is load-bearing
+      // rather than decorative.
+      ClassDesc cdCode2 = ClassDesc.of("ghcjvm.rts.Code");
+      ClassDesc cdInfoArr = ClassDesc.of("ghcjvm.rts.Info").arrayType();
+      MethodTypeDesc mt2 = MethodTypeDesc.of(ConstantDescs.CD_void, cdCode2, cdInfoArr);
+      byte[] tamper = ClassFile.of().build(ClassDesc.of("ghcjvm.compiler.SeamLdcTamper"), clb -> {
+        boundProbeMethod(clb, "q", null);
+        clb.withMethodBody("pTampered", mt2, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+          for (int i = 0; i < 300; i++) {
+            cb.ldc("shard-bound-filler-" + i);
+            cb.pop();
+          }
+          cb.aload(1);
+          Codegen.emitBlockInfo(cb, smallFun);
+          cb.ldc("seam-tamper");
+          cb.pop();
+          cb.return_();
+        });
+      });
+      Map<String, Integer> tlens = shardMethods(tamper);
+      int deltaTampered = tlens.get("pTampered") - tlens.get("q");
+      check(tag + ": - one extra ldc moves the delta by 4 B",
+          deltaTampered == deltaFun + 4, "delta=" + deltaTampered + " clean=" + deltaFun);
+      byte[] lean = ClassFile.of().build(ClassDesc.of("ghcjvm.compiler.SeamLdcLean"), clb -> {
+        clb.withMethodBody("q", mt2, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> cb.return_());
+        clb.withMethodBody("pFun", mt2, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+          cb.aload(1);
+          Codegen.emitBlockInfo(cb, smallFun);
+          cb.return_();
+        });
+      });
+      Map<String, Integer> llens = shardMethods(lean);
+      int deltaLean = llens.get("pFun") - llens.get("q");
+      check(tag + ": - unbloathed fill measures below the bound", deltaLean < 33, "delta=" + deltaLean);
     } catch (Throwable t) {
       check(tag + ": probe", false, t.toString());
     }

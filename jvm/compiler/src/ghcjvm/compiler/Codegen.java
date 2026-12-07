@@ -5034,23 +5034,28 @@ final class Codegen {
       emitThunkBlockInfo(cb, b);
       return;
     }
-    ldcInt(cb, b.label);
+    // CS1-2: every int operand stays a plain {@code cb.ldc} (worst case
+    // {@code ldc_w} under a bloated pool), never {@code ldcInt}: this seam
+    // is the byte-identical reference the {@code INIT_BYTES_PER_BLOCK_MAX}
+    // bound is derived from, not a hot path (production uses
+    // {@code emitPackedInfosCalls}).
+    cb.ldc(b.label);
     cb.aload(0);
-    ldcInt(cb, b.label);
-    ldcInt(cb, b.kind);
+    cb.ldc(b.label);
+    cb.ldc(b.kind);
     cb.ldc(b.name);
-    ldcInt(cb, b.wordArgs);
-    ldcInt(cb, b.refArgs);
+    cb.ldc(b.wordArgs);
+    cb.ldc(b.refArgs);
     if (b.kind == Abi.FUNCTION) {
       // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
       // formal arity; the lanes-sum default is test-only.
-      ldcInt(cb, b.formalArity);
-      ldcInt(cb, b.wordSlots);
-      ldcInt(cb, b.refSlots);
+      cb.ldc(b.formalArity);
+      cb.ldc(b.wordSlots);
+      cb.ldc(b.refSlots);
       cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);
     } else {
-      ldcInt(cb, b.wordSlots);
-      ldcInt(cb, b.refSlots);
+      cb.ldc(b.wordSlots);
+      cb.ldc(b.refSlots);
       cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
     }
     cb.aastore();
@@ -5063,15 +5068,17 @@ final class Codegen {
    * proof bit), so the derived per-block bound is unchanged.
    */
   private static void emitThunkBlockInfo(CodeBuilder cb, BlockSpec b) {
-    ldcInt(cb, b.label);
+    // CS1-2: same plain-ldc rule as {@link #emitBlockInfo}: the 8-constant
+    // THUNK fill must keep its worst-case {@code ldc_w} width.
+    cb.ldc(b.label);
     cb.aload(0);
-    ldcInt(cb, b.label);
+    cb.ldc(b.label);
     cb.ldc(b.name);
-    ldcInt(cb, b.wordArgs);
-    ldcInt(cb, b.refArgs);
-    ldcInt(cb, b.wordSlots);
-    ldcInt(cb, b.refSlots);
-    ldcInt(cb, b.captureWordsFullWidth ? 1 : 0);
+    cb.ldc(b.wordArgs);
+    cb.ldc(b.refArgs);
+    cb.ldc(b.wordSlots);
+    cb.ldc(b.refSlots);
+    cb.ldc(b.captureWordsFullWidth ? 1 : 0);
     cb.invokestatic(CD_INFO, "thunkBlock", MT_INFO_THUNK_BLOCK);
     cb.aastore();
   }
