@@ -44,6 +44,7 @@ import Language.Haskell.Syntax.Extension
 import Language.Haskell.Syntax.Basic (FieldLabelString(..))
 import GHC.Hs.Extension
 import GHC.Hs.Type
+import Unsafe.Coerce (unsafeCoerce)
 import GHC.Hs.Binds
 import GHC.Parser.Annotation
 
@@ -561,16 +562,26 @@ multAnnToHsExpr = expandHsMultAnnOf mkHsVar
 mkHsVar :: forall p. IsPass p => LIdP (GhcPass p) -> HsExpr (GhcPass p)
 mkHsVar n = HsVar noExtField $
   case ghcPass @p of
-    GhcPs -> n
-    GhcRn -> fmap (WithUserRdr $ nameRdrName $ unLoc n) n
-    GhcTc -> n
+    GhcPs -> unsafeCoerce n :: LIdOccP (GhcPass p)
+    -- MicroHs has no Functor (XRec (GhcPass 'Renamed)). Rebuild the
+    -- located WithUserRdr the same way multAnnToHsType does.
+    GhcRn ->
+      let L l name = unsafeCoerce n :: LIdP GhcRn
+          occ :: LIdOccP GhcRn
+          occ = L l (WithUserRdr (nameRdrName name) name)
+      in unsafeCoerce occ :: LIdOccP (GhcPass p)
+    GhcTc -> unsafeCoerce n :: LIdOccP (GhcPass p)
 
 mkHsVarWithUserRdr :: forall p. IsPass p => RdrName -> LIdP (GhcPass p) -> HsExpr (GhcPass p)
 mkHsVarWithUserRdr rdr n = HsVar noExtField $
   case ghcPass @p of
-    GhcPs -> n
-    GhcRn -> fmap (WithUserRdr rdr) n
-    GhcTc -> n
+    GhcPs -> unsafeCoerce n :: LIdOccP (GhcPass p)
+    GhcRn ->
+      let L l name = unsafeCoerce n :: LIdP GhcRn
+          occ :: LIdOccP GhcRn
+          occ = L l (WithUserRdr rdr name)
+      in unsafeCoerce occ :: LIdOccP (GhcPass p)
+    GhcTc -> unsafeCoerce n :: LIdOccP (GhcPass p)
 
 data AnnExplicitSum
   = AnnExplicitSum {
