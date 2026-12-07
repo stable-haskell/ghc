@@ -410,10 +410,11 @@ class TestPixelCompletionTriad(unittest.TestCase):
                              "/private/tmp/px/junit.xml")
 
     def test_positive_default_ingest_skips_when_script_absent(self) -> None:
-        # scripts/pixel_auto_ingest.py does not exist in-tree: must no-op.
-        self.assertFalse((REPO / "scripts" / "pixel_auto_ingest.py").exists())
-        self.assertFalse(rq._default_pixel_ingest_hook(
-            POOL3, "/private/tmp/px/junit.xml", "job-0404", "pixel-x"))
+        # When scripts/pixel_auto_ingest.py is absent under REPO_ROOT, must no-op.
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(rq, "REPO", Path(tmp)):
+            self.assertFalse(rq._default_pixel_ingest_hook(
+                POOL3, "/private/tmp/px/junit.xml", "job-0404", "pixel-x"))
 
     # --- Negative (-) ---
 
