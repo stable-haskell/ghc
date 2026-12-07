@@ -31,16 +31,33 @@ module MstgToJvmHostFfi
   , Kernel (..)
   , kernelMainClass
   , hostSupportClassNames
+  , hostTypeToJvmDesc
+  , hostSigToJvmDesc
+  , checkJvmHostImport
+  , lowerJvmHostImport
+  , checkJvmHostExport
   ) where
 
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.Char (ord)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castDoubleToWord64)
+import HostVmFfiAst
+  ( HostExportDecl (hedHsName, hedMethod, hedOwner, hedTarget)
+  , HostFfiPolicy (hfpAllowJavaFfi, hfpJavaAllowlist)
+  , HostImportDecl (hidHsName, hidMember, hidOwner, hidSig, hidTarget)
+  , HostMemberKind (..)
+  , HostSig (HostSig)
+  , HostTarget (HostJvm)
+  , HostType (..)
+  )
+import HostVmFfiVerifier (forbiddenClosureTokens, matchJavaAllowlist)
 import JarWriter (writeJar)
 
 -- Note [B3 Codegen Atoms Perf]
@@ -1689,4 +1706,196 @@ buildKernelJar k = do
     Right jar -> Right jar
   where
     dotify = map (\c -> if c == '/' then '.' else c)
+
+-- ---------------------------------------------------------------
+-- Host-signature lowering + capability gates (ADR 0032 §2/§3)
+-- ---------------------------------------------------------------
+
+-- Note [Host-VM FFI Signature Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Target-neutral 'HostSig' declarations lower to JVM method
+-- descriptors through one fail-closed front door: the capability
+-- gate (default-closed without '-fallow-java-ffi', ADR 0032 §3),
+-- the owner allowlist scope, and the unconditional 'INV-HEAP-005'
+-- closure-type refusal all run before any descriptor is produced.
+-- Allowlist matching reuses
+-- 'HostVmFfiVerifier.matchJavaAllowlist' so lowering and manifest
+-- verification ('verifyManifest') can never disagree on scope; the
+-- strict 'Data.List.foldl'' disjunction below keeps long
+-- allowlists constant-space. All three calling modes ('HostUnsafe',
+-- 'HostSafe', 'HostAsync') lower identically here: parking and
+-- capability discipline are enforced by the emitted code, not the
+-- descriptor.
+-- See Note [Host-VM FFI Signature Lowering].
+
+-- | JVM carrier of a registered Haskell callback root (ADR 0032 §1).
+jvmHsHandleClass :: String
+jvmHsHandleClass = "ghcjvm/hostffi/HsHandle"
+
+-- | JVM carrier of an 'HTAsync' payload (erased, as in Java generics).
+jvmFutureClass :: String
+jvmFutureClass = "java/util/concurrent/CompletableFuture"
+
+-- | Normalize a host class owner to JVM internal (slash) spelling,
+-- refusing empty, descriptor-hostile, or runtime-private names.
+jvmClassName :: String -> Either String String
+jvmClassName c
+  | null c = Left "jvm-host-ffi: empty host class owner"
+  | any (`elem` ";[()<>") c =
+      Left ("jvm-host-ffi: owner '" ++ c
+        ++ "' is not a JVM internal class name")
+  | otherwise = case filter (`isInfixOf` c) forbiddenClosureTokens of
+      (bad : _) -> Left ("jvm-host-ffi: owner '" ++ c
+        ++ "' mentions runtime-private type '" ++ bad
+        ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+      [] -> Right (map slash c)
+  where
+    slash '.' = '/'
+    slash x = x
+
+-- | Lower one host type to its JVM field/method descriptor fragment.
+-- 'HTAsync' erases to the future carrier (the payload is validated
+-- recursively); raw closures are refused unconditionally.
+hostTypeToJvmDesc :: HostType -> Either String String
+hostTypeToJvmDesc HTInt32 = Right "I"
+hostTypeToJvmDesc HTInt64 = Right "J"
+hostTypeToJvmDesc HTDouble = Right "D"
+hostTypeToJvmDesc HTBool = Right "Z"
+hostTypeToJvmDesc HTString = Right "Ljava/lang/String;"
+hostTypeToJvmDesc HTVoid = Right "V"
+hostTypeToJvmDesc (HTObject c) = do
+  slash <- jvmClassName c
+  Right ("L" ++ slash ++ ";")
+hostTypeToJvmDesc HTJSVal = Right "Ljava/lang/Object;"
+hostTypeToJvmDesc (HTHsHandle _) = Right ("L" ++ jvmHsHandleClass ++ ";")
+hostTypeToJvmDesc (HTAsync inner) = case inner of
+  HTAsync _ ->
+    Left "jvm-host-ffi: nested Async(Async(..)) is not shippable"
+  _ -> do
+    _ <- hostTypeToJvmDesc inner
+    Right ("L" ++ jvmFutureClass ++ ";")
+hostTypeToJvmDesc (HTRawClosureForbidden c) =
+  Left ("jvm-host-ffi: raw closure type '" ++ c
+    ++ "' can never cross into Java (INV-HEAP-005)")
+
+-- | Lower one host signature to its JVM method descriptor. 'HTVoid'
+-- is valid only in return position (JVMS §4.3.3).
+hostSigToJvmDesc :: HostSig -> Either String String
+hostSigToJvmDesc (HostSig ps r) = do
+  mapM_ rejectVoidParam ps
+  pds <- mapM hostTypeToJvmDesc ps
+  rd <- hostTypeToJvmDesc r
+  Right ("(" ++ concat pds ++ ")" ++ rd)
+  where
+    rejectVoidParam HTVoid =
+      Left "jvm-host-ffi: Void is only valid in return position (JVMS §4.3.3)"
+    rejectVoidParam _ = Right ()
+
+-- | Capability-gate scope check: an empty allowlist admits every
+-- owner the capability flag admits; otherwise one glob must match.
+checkJvmAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
+checkJvmAllowlist pol owner what = case hfpJavaAllowlist pol of
+  [] -> Right ()
+  allow
+    | Data.List.foldl' (\found e -> found || matchJavaAllowlist [e] owner)
+        False allow -> Right ()
+    | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
+        ++ owner ++ "' outside --java-allowlist")
+
+-- | Refuse runtime-private closure tokens in free-form host text.
+checkJvmText :: String -> String -> Either String ()
+checkJvmText s what = case filter (`isInfixOf` s) forbiddenClosureTokens of
+  [] -> Right ()
+  (bad : _) -> Left ("jvm-host-ffi: " ++ what
+    ++ " mentions runtime-private type '" ++ bad
+    ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+
+-- | Refuse empty or closure-private host member names.
+checkJvmMember :: HostMemberKind -> String -> Either String ()
+checkJvmMember HMKConstructor _ = Right ()
+checkJvmMember (HMKStaticMethod m) what = checkJvmMemberName m what
+checkJvmMember (HMKVirtualMethod m) what = checkJvmMemberName m what
+checkJvmMember (HMKInterfaceMethod m) what = checkJvmMemberName m what
+checkJvmMember (HMKGetField f) what = checkJvmMemberName f what
+checkJvmMember (HMKSetField f) what = checkJvmMemberName f what
+
+checkJvmMemberName :: String -> String -> Either String ()
+checkJvmMemberName m what
+  | null m = Left ("jvm-host-ffi: " ++ what ++ " names an empty host member")
+  | otherwise = checkJvmText m what
+
+-- | Member-kind rules the descriptor alone cannot express: JVM
+-- @\<init\>@ descriptors return @V@ (the reference comes from @new@),
+-- and a field load cannot produce @Void@.
+checkJvmMemberSig :: HostMemberKind -> HostSig -> Either String ()
+checkJvmMemberSig HMKConstructor (HostSig _ r) = case r of
+  HTVoid -> Right ()
+  _ -> Left "jvm-host-ffi: constructor imports must declare Void return (JVM <init> descriptors return V)"
+checkJvmMemberSig (HMKGetField f) (HostSig _ r) = case r of
+  HTVoid ->
+    Left ("jvm-host-ffi: getfield '" ++ f ++ "' cannot load Void")
+  _ -> Right ()
+checkJvmMemberSig _ _ = Right ()
+
+-- | Gate one @foreign import jvm@ declaration: JVM target, Java
+-- capability, owner allowlist, closure refusal, then a clean
+-- lowering of the full signature.
+checkJvmHostImport
+  :: HostFfiPolicy -> HostImportDecl -> Either String HostImportDecl
+checkJvmHostImport pol d = do
+  let what = "import " ++ hidHsName d
+  if hidTarget d /= HostJvm
+    then Left ("jvm-host-ffi: " ++ what
+      ++ " does not target the JVM (needs HostJvm)")
+    else Right ()
+  if hfpAllowJavaFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-java-ffi (Java host FFI is default-closed)")
+  checkJvmAllowlist pol (hidOwner d) what
+  checkJvmText (hidOwner d) what
+  checkJvmMember (hidMember d) what
+  _ <- jvmClassName (hidOwner d)
+  _ <- hostSigToJvmDesc (hidSig d)
+  checkJvmMemberSig (hidMember d) (hidSig d)
+  Right d
+
+-- | Lower one gated @foreign import jvm@ declaration to its
+-- @(owner, member, descriptor)@ triple for @new@\/@invokestatic@\/
+-- @invokevirtual@\/@invokeinterface@\/field import sites.
+lowerJvmHostImport
+  :: HostFfiPolicy -> HostImportDecl -> Either String (String, String, String)
+lowerJvmHostImport pol d = do
+  _ <- checkJvmHostImport pol d
+  owner <- jvmClassName (hidOwner d)
+  desc <- hostSigToJvmDesc (hidSig d)
+  Right (owner, jvmMemberName (hidMember d), desc)
+  where
+    jvmMemberName HMKConstructor = "<init>"
+    jvmMemberName (HMKStaticMethod m) = m
+    jvmMemberName (HMKVirtualMethod m) = m
+    jvmMemberName (HMKInterfaceMethod m) = m
+    jvmMemberName (HMKGetField f) = f
+    jvmMemberName (HMKSetField f) = f
+
+-- | Gate one @foreign export jvm@ declaration: JVM target, Java
+-- capability, owner allowlist, and closure refusal on every
+-- host-visible name (the Haskell type itself stays opaque here and
+-- crosses only behind a registered 'HsHandle').
+checkJvmHostExport
+  :: HostFfiPolicy -> HostExportDecl -> Either String HostExportDecl
+checkJvmHostExport pol e = do
+  let what = "export " ++ hedHsName e
+  if hedTarget e /= HostJvm
+    then Left ("jvm-host-ffi: " ++ what
+      ++ " does not target the JVM (needs HostJvm)")
+    else Right ()
+  if hfpAllowJavaFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-java-ffi (Java host FFI is default-closed)")
+  checkJvmAllowlist pol (hedOwner e) what
+  checkJvmText (hedOwner e) what
+  checkJvmMemberName (hedMethod e) what
+  Right e
 

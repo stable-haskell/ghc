@@ -39,13 +39,18 @@ module MstgToWasmGcHostFfi
   , emitWasmKernel
   , wasmKernelMain
   , wasmKernelNeg
+  , checkJsHostImport
+  , lowerHostImportJs
+  , checkJsHostExport
   ) where
 
 import Data.ByteString (ByteString)
-import Data.List (intercalate, isPrefixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
+import qualified Data.List (foldl')
 import Data.Word (Word32)
 import HostVmFfiAst
 import HostVmFfiSurfaceParser (parseSurface)
+import HostVmFfiVerifier (forbiddenClosureTokens, matchJsAllowlist)
 import WasmGcAst
 import WasmGcBinaryWriter (writeWasm)
 import WasmGcJsFfiAst
@@ -107,7 +112,10 @@ hostTypeToJs HTVoid = Right JT_Unit
 hostTypeToJs (HTObject _) = Right JT_JSVal
 hostTypeToJs HTJSVal = Right JT_JSVal
 hostTypeToJs (HTHsHandle _) = Right JT_JSVal
-hostTypeToJs (HTAsync inner) = hostTypeToJs inner
+hostTypeToJs (HTAsync inner) = case inner of
+  HTAsync _ ->
+    Left "wasm-host-ffi: nested Async(Async(..)) is not shippable"
+  _ -> hostTypeToJs inner
 hostTypeToJs (HTRawClosureForbidden c) =
   Left ("wasm-host-ffi: raw closure type '" ++ c
     ++ "' can never cross into JavaScript (INV-HEAP-005)")
@@ -130,6 +138,10 @@ hostImportToJs d = do
   if hidTarget d /= HostJs
     then Left "wasm-host-ffi: hostImportToJs needs a HostJs declaration"
     else Right ()
+  let what = "import " ++ hidHsName d
+  checkJsOwnerText (hidOwner d) what
+  checkJsMember (hidMember d) what
+  checkJsFieldSig (hidMember d) (hidSig d) what
   params <- mapM hostTypeToJs (hsParams (hidSig d))
   resT <- hostTypeToJs (hsReturn (hidSig d))
   let safety = hostSafetyToJs (hidSafety d)
@@ -161,10 +173,155 @@ hostImportToJs d = do
 -- the JVM\/CLR outward-trampoline kernels.
 hostExportShell
   :: HostExportDecl -> [JsType] -> JsType -> Either String JsExportDecl
-hostExportShell e args res =
+hostExportShell e args res = do
   if hedTarget e /= HostJs
     then Left "wasm-host-ffi: hostExportShell needs a HostJs declaration"
-    else Right (JsExportDecl (hedMethod e) (hedHsName e) args (JT_IO res))
+    else Right ()
+  let what = "export " ++ hedHsName e
+  checkJsOwnerText (hedOwner e) what
+  checkJsMemberName (hedMethod e) what
+  Right (JsExportDecl (hedMethod e) (hedHsName e) args (JT_IO res))
+
+-- ---------------------------------------------------------------
+-- Capability gates for declarations (ADR 0032 §3)
+-- ---------------------------------------------------------------
+
+-- Note [Host-VM FFI Signature Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'hostImportToJs' above is shared by kernel and manifest paths, so
+-- the declaration gates live here beside it: the capability gate
+-- (default-closed without '-fallow-js-ffi', ADR 0032 §3), the JS
+-- owner allowlist scope, and the unconditional 'INV-HEAP-005'
+-- closure-type refusal all run before any 'JsImportDecl' is
+-- produced. 'checkJsOwnerText' also refuses empty owners, and
+-- 'checkJsFieldSig' refuses 'Void' in parameter position, 'Void'
+-- field loads/stores, and smuggled field parameters (the receiver
+-- is the implicit @$1@, so the parser always yields empty field
+-- parameter lists). Allowlist matching reuses
+-- 'HostVmFfiVerifier.matchJsAllowlist' so lowering and manifest
+-- verification ('verifyManifest') can never disagree on scope; the
+-- strict 'Data.List.foldl'' disjunction below keeps long
+-- allowlists constant-space.
+-- See Note [Host-VM FFI Signature Lowering].
+
+-- | Refuse empty owners and runtime-private closure tokens.
+checkJsOwnerText :: String -> String -> Either String ()
+checkJsOwnerText owner what
+  | null owner =
+      Left ("wasm-host-ffi: " ++ what ++ " names an empty host owner")
+  | otherwise = case filter (`isInfixOf` owner) forbiddenClosureTokens of
+      [] -> Right ()
+      (bad : _) -> Left ("wasm-host-ffi: " ++ what
+        ++ " mentions runtime-private type '" ++ bad
+        ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+
+-- | Refuse empty or closure-private host member names.
+checkJsMemberName :: String -> String -> Either String ()
+checkJsMemberName m what
+  | null m =
+      Left ("wasm-host-ffi: " ++ what ++ " names an empty host member")
+  | otherwise = case filter (`isInfixOf` m) forbiddenClosureTokens of
+      [] -> Right ()
+      (bad : _) -> Left ("wasm-host-ffi: " ++ what
+        ++ " mentions runtime-private type '" ++ bad
+        ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+
+-- | Refuse empty or closure-private member names by kind.
+checkJsMember :: HostMemberKind -> String -> Either String ()
+checkJsMember HMKConstructor _ = Right ()
+checkJsMember (HMKStaticMethod m) what = checkJsMemberName m what
+checkJsMember (HMKVirtualMethod m) what = checkJsMemberName m what
+checkJsMember (HMKInterfaceMethod m) what = checkJsMemberName m what
+checkJsMember (HMKGetField f) what = checkJsMemberName f what
+checkJsMember (HMKSetField f) what = checkJsMemberName f what
+
+-- | Field-shape rules the snippet alone cannot express: field
+-- operations take no declared parameters (the receiver is the
+-- implicit @$1@), 'Void' never appears in parameter position, a
+-- field load cannot produce 'Void', and a field store cannot store
+-- 'Void' (the stored type rides in the return slot by surface
+-- convention).
+checkJsFieldSig :: HostMemberKind -> HostSig -> String -> Either String ()
+checkJsFieldSig member (HostSig ps r) what = do
+  case filter (== HTVoid) ps of
+    [] -> Right ()
+    _ -> Left ("wasm-host-ffi: " ++ what
+      ++ " declares Void in parameter position")
+  case member of
+    HMKGetField f
+      | not (null ps) -> Left ("wasm-host-ffi: " ++ what
+          ++ " getfield '" ++ f
+          ++ "' must declare no parameters (receiver is implicit $1)")
+      | r == HTVoid -> Left ("wasm-host-ffi: " ++ what
+          ++ " getfield '" ++ f ++ "' cannot load Void")
+      | otherwise -> Right ()
+    HMKSetField f
+      | not (null ps) -> Left ("wasm-host-ffi: " ++ what
+          ++ " setfield '" ++ f
+          ++ "' must declare no parameters (receiver is implicit $1)")
+      | r == HTVoid -> Left ("wasm-host-ffi: " ++ what
+          ++ " setfield '" ++ f ++ "' cannot store Void")
+      | otherwise -> Right ()
+    _ -> Right ()
+
+-- | Capability-gate scope check: an empty allowlist admits every
+-- owner the capability flag admits; otherwise one glob must match.
+checkJsAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
+checkJsAllowlist pol owner what = case hfpJsAllowlist pol of
+  [] -> Right ()
+  allow
+    | Data.List.foldl' (\found e -> found || matchJsAllowlist [e] owner)
+        False allow -> Right ()
+    | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
+        ++ owner ++ "' outside --js-allowlist")
+
+-- | Gate one @foreign import javascript@ declaration: JS target, JS
+-- capability, owner allowlist, then the shared 'hostImportToJs'
+-- lowering (which repeats the closure and field-shape refusals).
+checkJsHostImport
+  :: HostFfiPolicy -> HostImportDecl -> Either String HostImportDecl
+checkJsHostImport pol d = do
+  let what = "import " ++ hidHsName d
+  if hidTarget d /= HostJs
+    then Left ("wasm-host-ffi: " ++ what
+      ++ " does not target JavaScript (needs HostJs)")
+    else Right ()
+  if hfpAllowJsFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-js-ffi (JavaScript host FFI is default-closed)")
+  checkJsAllowlist pol (hidOwner d) what
+  _ <- hostImportToJs d
+  Right d
+
+-- | Lower one gated @foreign import javascript@ declaration to its
+-- host binding for the @.mjs@ companion.
+lowerHostImportJs
+  :: HostFfiPolicy -> HostImportDecl -> Either String JsImportDecl
+lowerHostImportJs pol d = do
+  _ <- checkJsHostImport pol d
+  hostImportToJs d
+
+-- | Gate one @foreign export javascript@ declaration: JS target, JS
+-- capability, owner allowlist, and closure refusal on every
+-- host-visible name (the Haskell closure itself crosses only as an
+-- opaque externref handle behind an RTS-owned root).
+checkJsHostExport
+  :: HostFfiPolicy -> HostExportDecl -> Either String HostExportDecl
+checkJsHostExport pol e = do
+  let what = "export " ++ hedHsName e
+  if hedTarget e /= HostJs
+    then Left ("wasm-host-ffi: " ++ what
+      ++ " does not target JavaScript (needs HostJs)")
+    else Right ()
+  if hfpAllowJsFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-js-ffi (JavaScript host FFI is default-closed)")
+  checkJsAllowlist pol (hedOwner e) what
+  checkJsOwnerText (hedOwner e) what
+  checkJsMemberName (hedMethod e) what
+  Right e
 
 -- ---------------------------------------------------------------
 -- Representative surface declarations (ADR 0032 §3: --check-surface

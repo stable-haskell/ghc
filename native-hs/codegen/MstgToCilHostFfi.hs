@@ -20,11 +20,28 @@ module MstgToCilHostFfi
   , clrKernelAssembly
   , kernelAssembly
   , buildClrHostFfiDll
+  , hostTypeToCil
+  , hostSigToCil
+  , checkClrHostImport
+  , lowerClrHostImport
+  , checkClrHostExport
   ) where
 
 import Data.ByteString (ByteString)
+import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import CilAst
 import CilDllWriter (writeDllAnyCpuWithExts, writeRuntimeConfig)
+import HostVmFfiAst
+  ( HostExportDecl (hedHsName, hedMethod, hedOwner, hedTarget)
+  , HostFfiPolicy (hfpAllowClrFfi, hfpClrAllowlist)
+  , HostImportDecl (hidHsName, hidMember, hidOwner, hidSig, hidTarget)
+  , HostMemberKind (..)
+  , HostSig (HostSig)
+  , HostTarget (HostClr)
+  , HostType (..)
+  )
+import HostVmFfiVerifier (forbiddenClosureTokens, matchClrAllowlist)
 
 -- Note [B3 Codegen Atoms Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -691,4 +708,201 @@ kernelAssembly k = CilAssembly
       ++ contTypes k
     contTypes CK4 = [ck4ContDef]
     contTypes _ = []
+
+-- ---------------------------------------------------------------
+-- Host-signature lowering + capability gates (ADR 0032 §2/§3)
+-- ---------------------------------------------------------------
+
+-- Note [Host-VM FFI Signature Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Target-neutral 'HostSig' declarations lower to ECMA-335 call-site
+-- types through one fail-closed front door: the capability gate
+-- (default-closed without '-fallow-clr-ffi', ADR 0032 §3), the
+-- assembly allowlist scope, and the unconditional 'INV-HEAP-005'
+-- closure-type refusal all run before any 'CilType' is produced.
+-- Allowlist matching reuses
+-- 'HostVmFfiVerifier.matchClrAllowlist' so lowering and manifest
+-- verification ('verifyManifest') can never disagree on scope; the
+-- strict 'Data.List.foldl'' disjunction below keeps long
+-- allowlists constant-space. All three calling modes ('HostUnsafe',
+-- 'HostSafe', 'HostAsync') lower identically here: parking and
+-- capability discipline are enforced by the emitted guarded-branch
+-- and delegate-bridge code, not the signature.
+-- See Note [Host-VM FFI Signature Lowering].
+
+-- | Split on the last dot (@Ns.Type@ into @(Ns, Type)@).
+breakOnLastDot :: String -> Maybe (String, String)
+breakOnLastDot s = case break (== '.') (reverse s) of
+  (_, []) -> Nothing
+  (revName, _ : revNs) -> Just (reverse revNs, reverse revName)
+
+-- | Parse a CLR owner in canonical @[Assembly]Namespace.Type@
+-- spelling to its type reference, refusing anything else
+-- fail-closed (an unqualified name would resolve against the wrong
+-- assembly at verification time).
+parseClrOwner :: String -> Either String CilTypeRef
+parseClrOwner s = do
+  (asm, dotted) <- splitAssembly s
+  (typens, typename) <- splitTypeName dotted
+  checkClrText s ("owner '" ++ s ++ "'")
+  Right (CilTypeRef (Just asm) typens typename)
+  where
+    splitAssembly ('[' : rest) = case break (== ']') rest of
+      (asm, ']' : after)
+        | not (null asm) && not (null after) -> Right (asm, after)
+      _ -> Left ("clr-host-ffi: owner '" ++ s
+        ++ "' must use '[Assembly]Namespace.Type' spelling")
+    splitAssembly _ = Left ("clr-host-ffi: owner '" ++ s
+      ++ "' must use '[Assembly]Namespace.Type' spelling")
+    splitTypeName dotted = case breakOnLastDot dotted of
+      Just (typens, typename)
+        | not (null typens) && not (null typename) -> Right (typens, typename)
+      _ -> Left ("clr-host-ffi: owner '" ++ s
+        ++ "' must use '[Assembly]Namespace.Type' spelling")
+
+-- | Lower one host type to its ECMA-335 call-site type. 'HTAsync'
+-- maps to @Task@ (void payload) or @Task`1[T]@ (the payload is
+-- validated recursively); raw closures are refused unconditionally.
+hostTypeToCil :: HostType -> Either String CilType
+hostTypeToCil HTInt32 = Right TInt32
+hostTypeToCil HTInt64 = Right TInt64
+hostTypeToCil HTDouble = Right TFloat64
+hostTypeToCil HTBool = Right TBool
+hostTypeToCil HTString = Right TString
+hostTypeToCil HTVoid = Right TVoid
+hostTypeToCil (HTObject c) = TClass <$> parseClrOwner c
+hostTypeToCil HTJSVal = Right TObject
+hostTypeToCil (HTHsHandle _) = Right (TClass (localRef "ClrHsHandle"))
+hostTypeToCil (HTAsync HTVoid) = Right (TClass taskRef)
+hostTypeToCil (HTAsync inner) = case inner of
+  HTAsync _ ->
+    Left "clr-host-ffi: nested Async(Async(..)) is not shippable"
+  _ -> do
+    innerCil <- hostTypeToCil inner
+    Right (TGenericInst (TClass task1Ref) [innerCil])
+hostTypeToCil (HTRawClosureForbidden c) =
+  Left ("clr-host-ffi: raw closure type '" ++ c
+    ++ "' can never cross into .NET (INV-HEAP-005)")
+
+-- | Lower one host signature to its ECMA-335 call-site @(params,
+-- return)@ pair. 'HTVoid' is valid only in return position.
+hostSigToCil :: HostSig -> Either String ([CilType], CilType)
+hostSigToCil (HostSig ps r) = do
+  mapM_ rejectVoidParam ps
+  pds <- mapM hostTypeToCil ps
+  rd <- hostTypeToCil r
+  Right (pds, rd)
+  where
+    rejectVoidParam HTVoid =
+      Left "clr-host-ffi: Void is only valid in return position"
+    rejectVoidParam _ = Right ()
+
+-- | Capability-gate scope check: an empty allowlist admits every
+-- owner the capability flag admits; otherwise one entry must match.
+checkClrAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
+checkClrAllowlist pol owner what = case hfpClrAllowlist pol of
+  [] -> Right ()
+  allow
+    | Data.List.foldl' (\found e -> found || matchClrAllowlist [e] owner)
+        False allow -> Right ()
+    | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
+        ++ owner ++ "' outside --clr-allowlist")
+
+-- | Refuse runtime-private closure tokens in free-form host text.
+checkClrText :: String -> String -> Either String ()
+checkClrText s what = case filter (`isInfixOf` s) forbiddenClosureTokens of
+  [] -> Right ()
+  (bad : _) -> Left ("clr-host-ffi: " ++ what
+    ++ " mentions runtime-private type '" ++ bad
+    ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+
+-- | Refuse empty or closure-private host member names.
+checkClrMember :: HostMemberKind -> String -> Either String ()
+checkClrMember HMKConstructor _ = Right ()
+checkClrMember (HMKStaticMethod m) what = checkClrMemberName m what
+checkClrMember (HMKVirtualMethod m) what = checkClrMemberName m what
+checkClrMember (HMKInterfaceMethod m) what = checkClrMemberName m what
+checkClrMember (HMKGetField f) what = checkClrMemberName f what
+checkClrMember (HMKSetField f) what = checkClrMemberName f what
+
+checkClrMemberName :: String -> String -> Either String ()
+checkClrMemberName m what
+  | null m = Left ("clr-host-ffi: " ++ what ++ " names an empty host member")
+  | otherwise = checkClrText m what
+
+-- | Member-kind rules the signature alone cannot express: CLI
+-- @.ctor@ call sites return @void@ (the reference comes from
+-- @newobj@), and a field load cannot produce @Void@.
+checkClrMemberSig :: HostMemberKind -> HostSig -> Either String ()
+checkClrMemberSig HMKConstructor (HostSig _ r) = case r of
+  HTVoid -> Right ()
+  _ -> Left "clr-host-ffi: constructor imports must declare Void return (CLI .ctor call sites return void)"
+checkClrMemberSig (HMKGetField f) (HostSig _ r) = case r of
+  HTVoid ->
+    Left ("clr-host-ffi: getfield '" ++ f ++ "' cannot load Void")
+  _ -> Right ()
+checkClrMemberSig _ _ = Right ()
+
+-- | Gate one @foreign import dotnet@ declaration: CLR target, CLR
+-- capability, assembly allowlist, closure refusal, then a clean
+-- lowering of the full signature.
+checkClrHostImport
+  :: HostFfiPolicy -> HostImportDecl -> Either String HostImportDecl
+checkClrHostImport pol d = do
+  let what = "import " ++ hidHsName d
+  if hidTarget d /= HostClr
+    then Left ("clr-host-ffi: " ++ what
+      ++ " does not target the CLR (needs HostClr)")
+    else Right ()
+  if hfpAllowClrFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-clr-ffi (CLR host FFI is default-closed)")
+  checkClrAllowlist pol (hidOwner d) what
+  checkClrText (hidOwner d) what
+  checkClrMember (hidMember d) what
+  _ <- parseClrOwner (hidOwner d)
+  _ <- hostSigToCil (hidSig d)
+  checkClrMemberSig (hidMember d) (hidSig d)
+  Right d
+
+-- | Lower one gated @foreign import dotnet@ declaration to its
+-- @(declaring type, member, params, return)@ call-site quadruple
+-- for @newobj@\/@call@\/@callvirt@\/field import sites.
+lowerClrHostImport
+  :: HostFfiPolicy -> HostImportDecl
+  -> Either String (CilTypeRef, String, [CilType], CilType)
+lowerClrHostImport pol d = do
+  _ <- checkClrHostImport pol d
+  owner <- parseClrOwner (hidOwner d)
+  (pds, rd) <- hostSigToCil (hidSig d)
+  Right (owner, clrMemberName (hidMember d), pds, rd)
+  where
+    clrMemberName HMKConstructor = ".ctor"
+    clrMemberName (HMKStaticMethod m) = m
+    clrMemberName (HMKVirtualMethod m) = m
+    clrMemberName (HMKInterfaceMethod m) = m
+    clrMemberName (HMKGetField f) = f
+    clrMemberName (HMKSetField f) = f
+
+-- | Gate one @foreign export dotnet@ declaration: CLR target, CLR
+-- capability, assembly allowlist, and closure refusal on every
+-- host-visible name (the Haskell closure itself crosses only behind
+-- a registered @ClrHsHandle@ root).
+checkClrHostExport
+  :: HostFfiPolicy -> HostExportDecl -> Either String HostExportDecl
+checkClrHostExport pol e = do
+  let what = "export " ++ hedHsName e
+  if hedTarget e /= HostClr
+    then Left ("clr-host-ffi: " ++ what
+      ++ " does not target the CLR (needs HostClr)")
+    else Right ()
+  if hfpAllowClrFfi pol
+    then Right ()
+    else Left ("host-vm-ffi: " ++ what
+      ++ " requires -fallow-clr-ffi (CLR host FFI is default-closed)")
+  checkClrAllowlist pol (hedOwner e) what
+  checkClrText (hedOwner e) what
+  checkClrMemberName (hedMethod e) what
+  Right e
 
