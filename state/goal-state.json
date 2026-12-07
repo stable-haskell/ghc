@@ -534,7 +534,7 @@
       "id": "0035",
       "slug": "stock-ghc-testsuite-failure-burndown",
       "title": "Stock GHC Testsuite Failure Burn-Down Campaign",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0031",
         "0032",
@@ -542,9 +542,9 @@
       ],
       "goal_file": "goals/0035-stock-ghc-testsuite-failure-burndown.md",
       "prompt_file": "goals/0035-stock-ghc-testsuite-failure-burndown.md",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-11-03"
+      "completion_commit": "d8cac6fb",
+      "artifact_manifest": "goals/0035-stock-ghc-testsuite-failure-burndown.md",
+      "updated_at": "2026-11-05"
     }
   ],
   "active_goals": [
@@ -553,8 +553,7 @@
     "0010",
     "0011",
     "0026",
-    "0031",
-    "0035"
+    "0031"
   ],
   "work_packages": {
     "schema_version": 1,

@@ -104,6 +104,13 @@ Execute the systematic burn-down of the stock `runtests.py` failure buckets in f
 
 - **Status:** complete
 - **Completion commit:** recorded on `master`
+- **Dependency note:** 0031 remains `active` (S0 planning) alongside this recorded
+  completion. The burn-down runs on the preserved native-compatible profile and
+  consumes only 0032 (in-memory JSTG pipeline) and 0034 (`ghcd`) outputs; the
+  0031 entry above records the FFI/buffer-domain ownership relationship that
+  0031 will later host, not a completion gate — see the "not blanket
+  dependencies on completion" clause in
+  [0031](./0031-jvm-hosted-base-profile-and-managed-services.md).
 - **Evidence manifest:**
   - `docs/reports/GHC-STOCK-RUNTESTS.md` and `docs/reports/ghc-stock-runtests.json` verified via `python3 -B scripts/run_stock_ghc_testsuite.py --run --threads 8 --write` and `python3 -B scripts/run_stock_ghc_testsuite.py --check`.
   - Expected passes increased from **274** (Phase 28 baseline) -> **390** (Slices 1 & 2) -> **448** (Slice 3) -> **475** (Slice 4 FFI adjustor/export & pipeline unification, **+201 expected passes**), while unexpected failures dropped from **244** -> **130** -> **72** -> **45** (**-81.6% unexpected failures**, **0 framework failures**), and full campaign execution time dropped from **13m 12s** to **4m 42s** (**2.8x faster**).

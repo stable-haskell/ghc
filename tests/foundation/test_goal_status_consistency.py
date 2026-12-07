@@ -113,6 +113,59 @@ def _claim_documents() -> list[Path]:
     return [ROOT / q for q in paths if not q.startswith("oracle/")]
 
 
+def _dep_freeze_problems_for(goal: dict, by_id: dict[str, dict]) -> list[str]:
+    """ADR 0014 problems for one goal: each ACTIVE dep needs parallel_with
+    membership plus an interface_freeze_ref. Non-active and unknown deps are
+    not this checker's business (unknown deps belong to validate_handoff.py).
+    Pure over plain dicts so synthetic fixtures exercise the same logic as
+    live state. Never raises on missing keys: absent fields read as absent
+    metadata, which is exactly what gets reported.
+    """
+    problems = []
+    if goal.get("status") != "active":
+        return problems
+    for dep in goal.get("depends_on") or []:
+        if by_id.get(dep, {}).get("status") != "active":
+            continue
+        if dep not in (goal.get("parallel_with") or []):
+            problems.append(
+                f"{goal.get('id')}: depends on active {dep} without parallel_with"
+            )
+        if not goal.get("interface_freeze_ref"):
+            problems.append(
+                f"{goal.get('id')}: depends on active {dep} without interface_freeze_ref"
+            )
+    return problems
+
+
+def _agreement_problems(
+    goals: list[dict],
+    header_of: dict[str, str | None],
+    index_cells_of: dict[str, list[str] | None],
+) -> list[str]:
+    """Status-agreement problems for one goal set against pre-read header
+    statuses and INDEX row cells. `None` means the header/row is absent, which
+    is reported rather than raised. A header carrying an unknown status word
+    is a mismatch, not a crash.
+    """
+    problems = []
+    for g in goals:
+        gid = g.get("id")
+        if not gid:
+            problems.append("<missing id>: goal entry without id")
+            continue
+        expected = g.get("status")
+        if expected is None:
+            problems.append(f"{gid}: no state status")
+        header = header_of.get(gid)
+        if header != expected:
+            problems.append(f"{gid}: header {header!r} != state {expected!r}")
+        cells = index_cells_of.get(gid)
+        if cells is None or expected not in cells:
+            problems.append(f"{gid}: INDEX row lacks state status {expected!r}")
+    return problems
+
+
 class GoalStatusConsistencyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -297,6 +350,119 @@ class GoalStatusConsistencyTests(unittest.TestCase):
                         f"{g['id']}: depends on active {dep} without interface_freeze_ref"
                     )
         self.assertEqual(mismatches, [], "parallel active goals lack freeze metadata")
+
+
+class Goal0035ConsistencyTriadTests(unittest.TestCase):
+    """INV-QUAL-007 triad for the d5 Goal 0035 status/graph regression.
+
+    Defect: commit d8cac6fbd recorded Goal 0035 `complete` in its goal-file
+    header, completion record, and goals/INDEX.md row while
+    state/goal-state.json kept it `active` -- so the header/state/INDEX
+    checks and the ADR 0014 active-on-active check all reddened at once.
+    The fix records the completion in state (0035's burn-down runs on the
+    preserved native-compatible profile off 0032/0034 outputs; the 0031
+    entry is an ownership relationship, not a completion gate, per 0031's
+    own "not blanket dependencies on completion" clause).
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.state = json.loads(STATE.read_text(encoding="utf-8"))
+        cls.by_id = {g["id"]: g for g in cls.state["goals"]}
+        cls.index = INDEX.read_text(encoding="utf-8")
+
+    def _live_header_of(self, gid: str) -> str | None:
+        gf = ROOT / self.by_id[gid]["goal_file"]
+        if not gf.is_file():
+            return None
+        m = HEADER.search(gf.read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+
+    def _live_index_cells_of(self, gid: str) -> list[str] | None:
+        stem = Path(self.by_id[gid]["goal_file"]).name
+        row = next(
+            (ln for ln in self.index.splitlines() if f"({stem})" in ln or f"./{stem}" in ln),
+            None,
+        )
+        if row is None:
+            return None
+        return [c.strip() for c in row.split("|")]
+
+    def test_regression_0035_recorded_complete_everywhere(self) -> None:
+        """Exact d5 reproducer: 0035 agrees across state, header, INDEX."""
+        g = self.by_id["0035"]
+        self.assertEqual(g["status"], "complete")
+        self.assertTrue(g.get("completion_commit"), "0035 lacks completion_commit")
+        self.assertTrue(g.get("artifact_manifest"), "0035 lacks artifact_manifest")
+        problems = _agreement_problems(
+            [g],
+            {"0035": self._live_header_of("0035")},
+            {"0035": self._live_index_cells_of("0035")},
+        )
+        self.assertEqual(problems, [])
+        # The parallel_with leg of the same incident: a complete goal draws
+        # no ADR 0014 findings whatever its deps' phases.
+        self.assertEqual(_dep_freeze_problems_for(g, self.by_id), [])
+
+    def test_positive_settled_shapes_pass(self) -> None:
+        """Valid boundary shapes over the repaired path stay green."""
+        goals = [
+            {"id": "0100", "status": "complete", "depends_on": ["0101"]},
+            {"id": "0101", "status": "complete", "depends_on": []},
+            {"id": "0102", "status": "active", "depends_on": ["0103"],
+             "parallel_with": ["0103"], "interface_freeze_ref": "docs/x.md"},
+            {"id": "0103", "status": "active", "depends_on": []},
+        ]
+        by = {g["id"]: g for g in goals}
+        headers = {"0100": "complete", "0101": "complete",
+                   "0102": "active", "0103": "active"}
+        cells = {gid: [st] for gid, st in headers.items()}
+        self.assertEqual(_agreement_problems(goals, headers, cells), [])
+        self.assertEqual(
+            [p for g in goals for p in _dep_freeze_problems_for(g, by)], [])
+        # Live settled instances: 0032/0034 complete off complete deps,
+        # 0010/0011 active with parallel_with + freeze metadata.
+        for gid in ("0032", "0034"):
+            live = self.by_id[gid]
+            self.assertEqual(live["status"], "complete")
+            for dep in live.get("depends_on", []):
+                self.assertEqual(self.by_id[dep]["status"], "complete")
+        for gid in ("0010", "0011"):
+            self.assertEqual(
+                _dep_freeze_problems_for(self.by_id[gid], self.by_id), [])
+
+    def test_negative_unfrozen_active_dep_flagged(self) -> None:
+        """An active goal on an active dep without freeze metadata is caught."""
+        goals = [
+            {"id": "0200", "status": "active", "depends_on": ["0201"]},
+            {"id": "0201", "status": "active", "depends_on": []},
+        ]
+        by = {g["id"]: g for g in goals}
+        problems = _dep_freeze_problems_for(by["0200"], by)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(all("0200" in p and "0201" in p for p in problems))
+        # Half cover (parallel_with present, freeze missing) still fires once.
+        half = dict(by["0200"], parallel_with=["0201"])
+        self.assertEqual(len(_dep_freeze_problems_for(half, by)), 1)
+
+    def test_negative_malformed_inputs_fail_closed(self) -> None:
+        """Corrupt entries are reported, never raised on."""
+        goals = [
+            {"id": "0300", "depends_on": ["9999"]},
+            {"id": "0301", "status": "complete", "depends_on": []},
+            {"id": "0302", "status": "active", "depends_on": []},
+        ]
+        problems = _agreement_problems(
+            goals,
+            {"0300": None, "0301": None, "0302": "bogus"},
+            {"0300": None, "0301": None, "0302": ["active"]},
+        )
+        self.assertEqual(len(problems), 5)
+        # Unknown deps are not this checker's finding (validate_handoff.py
+        # owns them); non-active goals draw no freeze findings either.
+        by = {g["id"]: g for g in goals}
+        self.assertEqual(
+            [p for g in goals for p in _dep_freeze_problems_for(g, by)], [])
 
 
 if __name__ == "__main__":
