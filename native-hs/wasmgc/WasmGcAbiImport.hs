@@ -676,10 +676,15 @@ p2Contracts =
   ]
 
 -- | Look up a function type index in the ambient signature table.
+-- Total: a single recursive descent (no partial @(!!)@); out-of-range
+-- indices are refused fail-closed.
 lookupSig :: [FuncType] -> Word32 -> Either String FuncType
-lookupSig sigs tidx
-  | fromIntegral tidx < length sigs = Right (sigs !! fromIntegral tidx)
-  | otherwise = abiErr "wasi type index out of range"
+lookupSig sigs tidx = go sigs tidx
+  where
+    go :: [FuncType] -> Word32 -> Either String FuncType
+    go [] _ = abiErr "wasi type index out of range"
+    go (sig : _) 0 = Right sig
+    go (_ : rest) idx = go rest (idx - 1)
 
 -- | Gate an import against the safe WASI envelope: the import must be
 -- a function import from the Preview 1 module with an allowlisted
@@ -725,10 +730,10 @@ checkExitCode code
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'validateExports' threads a growing @seen@ name list and tests
 -- membership with 'elem': each export re-scans every earlier name,
--- so validation is quadratic in the export count.  'lookupSig'
--- re-scans the same way ('length' plus '(!!)' is two traversals
--- per lookup), and the Preview 2 contract search builds a
--- filtered intermediate list only to inspect its head.
+-- so validation is quadratic in the export count.  'lookupSig' is
+-- total (a single recursive descent, never partial @(!!)@), and the
+-- Preview 2 contract search builds a filtered intermediate list
+-- only to inspect its head.
 -- The B11 validators below keep
 -- every refusal byte-identical while running in one linear pass:
 -- 'validateExportsB11' carries a 'Set' of already-seen names,
@@ -754,8 +759,8 @@ validateExportsB11 counts = go Set.empty
       | otherwise = go (Set.insert (aeName exp_) seen) rest
 
 -- | Resolve one function type index with a single recursive
--- descent: one traversal instead of the reference @length@ plus
--- @(!!)@ double scan.  Refusals match 'lookupSig'
+-- descent, matching the total reference 'lookupSig' exactly.
+-- Refusals match 'lookupSig'
 -- (See Note [B11 linear ABI boundary validation]).
 lookupSigB11 :: [FuncType] -> Word32 -> Either String FuncType
 lookupSigB11 sigs tidx = go sigs tidx

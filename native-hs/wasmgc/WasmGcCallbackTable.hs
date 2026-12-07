@@ -80,6 +80,7 @@ import Data.Word (Word8, Word32)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (sortOn)
+import qualified Data.List (foldl')
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -358,7 +359,7 @@ canonCallbackTable table = do
 canonSigsB11 :: [CbSig] -> [CbSig]
 canonSigsB11 sigs = reverse keptRev
   where
-    (_, keptRev) = foldl step (Set.empty, []) sigs
+    (_, keptRev) = Data.List.foldl' step (Set.empty, []) sigs
     step
       :: (Set.Set [Word8], [CbSig]) -> CbSig -> (Set.Set [Word8], [CbSig])
     step (seenAcc, keptAcc) sig
