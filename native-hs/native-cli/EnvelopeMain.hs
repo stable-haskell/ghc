@@ -19,13 +19,38 @@
 -- Exit codes: 0 admitted and written; 1 declined: the document
 -- parsed but the producer refused its shape (unsupported shape
 -- ONLY — never an invalid document or an IO fault); 2 caller usage
--- errors; 3 any invalid document (the producer found the parsed
--- document self-contradictory: bad digest carriers, tycon or
--- constructor table disagreement, assembly-integrity failure) or
--- any read/hash/parse/write IO failure (unreadable or oversize
--- input, missing digest tool, digest failure, document parse
--- failure, output write failure). @--help@ prints usage on stdout
+-- errors (including any daemon serve-surface token: @--daemon@,
+-- @--lsp@, @--dap@, @--mcp@ — this tool serves no daemon surface and
+-- never routes one; see Note [Envelope unified dispatch]); 3 any
+-- invalid document (the producer found the parsed document
+-- self-contradictory: bad digest carriers, tycon or constructor
+-- table disagreement, assembly-integrity failure), any epoch digest
+-- mismatch or half-bound epoch pair (see Note [Unified CLI epoch
+-- validation] in 'Pipeline': a stale @.pkg-cas@ or @boot-archive@
+-- epoch refuses instead of reusing a stale envelope), or any
+-- read/hash/parse/write IO failure (unreadable or oversize input,
+-- missing digest tool, digest failure, document parse failure,
+-- output write failure). @--help@ prints usage on stdout
 -- and exits 0.
+--
+-- Note [Envelope unified dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified @ghc@ binary folds the @ghcd@ daemon split in-process
+-- (INV-COMP-007); this envelope tool is one compile-lane surface and
+-- serves none of it. Any argv carrying a serve-surface token
+-- (@--daemon@, @--lsp@, @--dap@, @--mcp@ — the same four words
+-- 'daemonTokens' in 'UnifiedCli' names, scanned whole-argv exactly
+-- like 'hasDaemonToken') refuses with exit 2 before any triple is
+-- read, hashed, or published, so a daemon-shaped word in any
+-- position (including a value slot) can never select envelope
+-- production. Epoch binding (INV-COMP-008) is caller-bound like the
+-- pinned @sha256sum@ tool: each @--expect-*-epoch@\/@--*-epoch@
+-- pair, when BOTH sides are supplied, must carry equal nonempty
+-- digests or the run refuses with exit 3 having written nothing;
+-- supplying exactly one side of a pair refuses at parse time
+-- (exit 2). Absent pairs keep the legacy unchecked path and are
+-- documented as such: only callers that bind the active
+-- fingerprints get the fail-closed epoch guarantee.
 module Main (main) where
 
 import Control.Exception (IOException, try)
@@ -73,13 +98,74 @@ data Config = Config
   { cfgTriples :: [Triple]
   , cfgEntryDoc :: Maybe FilePath
   , cfgSha :: FilePath
+  , cfgExpectPkgCasEpoch :: !(Maybe String)
+  , cfgPkgCasEpoch :: !(Maybe String)
+  , cfgExpectBootEpoch :: !(Maybe String)
+  , cfgBootEpoch :: !(Maybe String)
   }
+
+-- | Serve-surface tokens that never select envelope production: the
+-- same four words 'daemonTokens' in 'UnifiedCli' names, for the
+-- entrypoint that cannot link the daemon contract.
+-- See Note [Envelope unified dispatch].
+envelopeDaemonTokens :: [String]
+envelopeDaemonTokens = ["--daemon", "--lsp", "--dap", "--mcp"]
+
+-- | True when argv carries any serve-surface token, in any position
+-- (whole-argv scan, exactly like 'hasDaemonToken' in 'UnifiedCli').
+-- Total: no shape throws. See Note [Envelope unified dispatch].
+hasEnvelopeDaemonToken :: [String] -> Bool
+hasEnvelopeDaemonToken args = any (`elem` envelopeDaemonTokens) args
+
+-- | Fail-closed gate over both bound epoch pairs: each pair that is
+-- bound on both sides must carry equal nonempty digests (see Note
+-- [Unified CLI epoch validation] in 'Pipeline'). A mismatch refuses
+-- with the differing digests as evidence; a half-bound pair (exactly
+-- one side supplied, possible only for directly constructed
+-- 'Config' values -- 'parseArgs' refuses those at parse time)
+-- refuses as well. Unbound pairs admit. Total: no shape throws.
+checkEnvelopeEpochs :: Config -> Either String ()
+checkEnvelopeEpochs cfg = do
+  checkEpochMatch "--expect-pkg-cas-epoch" "--pkg-cas-epoch" (cfgExpectPkgCasEpoch cfg) (cfgPkgCasEpoch cfg)
+  checkEpochMatch "--expect-boot-epoch" "--boot-epoch" (cfgExpectBootEpoch cfg) (cfgBootEpoch cfg)
+
+-- | Fail-closed comparison of one bound epoch pair.
+-- See Note [Unified CLI epoch validation] in 'Pipeline'.
+checkEpochMatch :: String -> String -> Maybe String -> Maybe String -> Either String ()
+checkEpochMatch _ _ Nothing Nothing = Right ()
+checkEpochMatch expectFlag observeFlag (Just expected) (Just observed)
+  | null expected =
+      Left (expectFlag ++ " is empty; refusing stale envelope")
+  | null observed =
+      Left (observeFlag ++ " is empty; refusing stale envelope")
+  | expected == observed = Right ()
+  | otherwise =
+      Left
+        ( "epoch digest mismatch ("
+            ++ expectFlag
+            ++ " "
+            ++ expected
+            ++ ", "
+            ++ observeFlag
+            ++ " "
+            ++ observed
+            ++ "); refusing stale envelope"
+        )
+checkEpochMatch expectFlag observeFlag _ _ =
+  Left
+    ( "half-bound epoch pair refuses; supply both "
+        ++ expectFlag
+        ++ " and "
+        ++ observeFlag
+        ++ ", or neither"
+    )
 
 usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
     ++ " --doc Main.jstg.json --source Main.hs --out envelope.json --sha256sum /path/to/sha256sum [--entry-doc Main.jstg.json]\n"
+    ++ " [--expect-pkg-cas-epoch E --pkg-cas-epoch O] [--expect-boot-epoch E --boot-epoch O]\n"
     ++ "  Admit the Hello document and write its finished-module envelope.\n"
     ++ "  Triple flags (--doc, --source, --out) repeat and zip in order;\n"
     ++ "  one --entry-doc names the entry triple. A lone triple without\n"
@@ -88,8 +174,16 @@ usage prog =
     ++ "  the pinned tool over stdin; inputs over 1MiB refuse.\n"
     ++ "  Diagnostics go to stderr; the output file is written\n"
     ++ "  atomically, never partially.\n"
+    ++ "  Daemon serve-surface tokens (--daemon/--lsp/--dap/--mcp) refuse\n"
+    ++ "  with exit 2: this tool serves no daemon surface (see Note\n"
+    ++ "  [Envelope unified dispatch]). Each epoch pair, when both sides\n"
+    ++ "  are supplied, must carry equal nonempty digests or the run\n"
+    ++ "  refuses with exit 3 having written nothing; one side without\n"
+    ++ "  the other refuses with exit 2.\n"
     ++ "  Exit codes: 0 admitted; 1 declined (unsupported shape only);\n"
-    ++ "  2 usage; 3 invalid document or read/hash/parse/write failure.\n"
+    ++ "  2 usage (or daemon token, or half-bound epoch pair);\n"
+    ++ "  3 invalid document, epoch digest mismatch, or\n"
+    ++ "  read/hash/parse/write failure.\n"
 
 main :: IO ()
 main = do
@@ -99,12 +193,22 @@ main = do
     then do
       hPutStr stdout (usage prog)
       exitWith ExitSuccess
-    else case parseArgs args of
-      Left why -> do
-        hPutStrLn stderr (prog ++ ": " ++ why)
-        hPutStr stderr (usage prog)
-        exitWith (ExitFailure 2)
-      Right cfg -> run prog cfg
+    else
+      if hasEnvelopeDaemonToken args
+        then do
+          hPutStrLn
+            stderr
+            ( prog
+                ++ ": daemon serve-surface tokens are served by the unified ghc driver, not by this envelope tool; refusing"
+            )
+          hPutStr stderr (usage prog)
+          exitWith (ExitFailure 2)
+        else case parseArgs args of
+          Left why -> do
+            hPutStrLn stderr (prog ++ ": " ++ why)
+            hPutStr stderr (usage prog)
+            exitWith (ExitFailure 2)
+          Right cfg -> run prog cfg
 
 -- | Dispatch one invocation: a lone triple without @--entry-doc@
 -- keeps the legacy single-producer invocation byte-identical; an
@@ -112,13 +216,17 @@ main = do
 -- output only when all admit. More than one triple without an entry
 -- designation refuses instead of guessing the entry.
 run :: String -> Config -> IO ()
-run prog cfg = case (cfgEntryDoc cfg, cfgTriples cfg) of
-  (Nothing, [triple]) -> runSingle prog (cfgSha cfg) triple
-  (Nothing, _) -> do
-    hPutStrLn stderr (prog ++ ": multiple triples need --entry-doc naming the entry triple")
-    hPutStr stderr (usage prog)
-    exitWith (ExitFailure 2)
-  (Just entryDoc, triples) -> runMulti prog cfg entryDoc triples
+run prog cfg = case checkEnvelopeEpochs cfg of
+  Left why -> do
+    hPutStrLn stderr (prog ++ ": " ++ why)
+    exitWith (ExitFailure 3)
+  Right () -> case (cfgEntryDoc cfg, cfgTriples cfg) of
+    (Nothing, [triple]) -> runSingle prog (cfgSha cfg) triple
+    (Nothing, _) -> do
+      hPutStrLn stderr (prog ++ ": multiple triples need --entry-doc naming the entry triple")
+      hPutStr stderr (usage prog)
+      exitWith (ExitFailure 2)
+    (Just entryDoc, triples) -> runMulti prog cfg entryDoc triples
 
 -- | Admit, hash, produce and write. An unsupported shape exits 1
 -- and writes no output file; an invalid document exits 3, like
@@ -248,7 +356,11 @@ writeAtomic path text = do
 -- is the legacy single-producer invocation. @--doc@ and @--out@
 -- values must not repeat: the same document staged twice must not
 -- take both the entry and helper routes, and two triples must not
--- share one output.
+-- share one output. Each epoch pair (@--expect-pkg-cas-epoch@ with
+-- @--pkg-cas-epoch@, @--expect-boot-epoch@ with @--boot-epoch@) is
+-- at most single and both-or-neither: duplicates and half-bound
+-- pairs refuse here (exit 2); bound-pair equality is enforced later
+-- by 'checkEnvelopeEpochs' (exit 3).
 --
 -- Note [B3 Native Driver Boot Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -262,9 +374,9 @@ writeAtomic path text = do
 hasDups :: [FilePath] -> Bool
 hasDups paths = Set.size (Set.fromList paths) /= length paths
 parseArgs :: [String] -> Either String Config
-parseArgs argv = go argv [] [] [] [] []
+parseArgs argv = go argv [] [] [] [] [] [] [] [] []
   where
-    go [] docs sources outs entries shas = do
+    go [] docs sources outs entries shas pkgExps pkgObss bootExps bootObss = do
       sha <- case shas of
         [tool] -> Right tool
         [] -> Left "missing required flags (need --doc, --source, --out and --sha256sum)"
@@ -273,35 +385,81 @@ parseArgs argv = go argv [] [] [] [] []
         [] -> Right Nothing
         [doc] -> Right (Just doc)
         _ -> Left "duplicate --entry-doc"
+      pkgCas <- epochPair "--expect-pkg-cas-epoch" "--pkg-cas-epoch" pkgExps pkgObss
+      boot <- epochPair "--expect-boot-epoch" "--boot-epoch" bootExps bootObss
       triples <- zipTriples (reverse docs) (reverse sources) (reverse outs)
       case entry of
         Just doc
           | not (any ((== doc) . tDoc) triples) ->
               Left ("--entry-doc does not match any --doc triple: " ++ doc)
-        _ -> Right (Config triples entry sha)
-    go ("--doc" : value : rest) docs sources outs entries shas
+        _ -> Right (Config triples entry sha (fst pkgCas) (snd pkgCas) (fst boot) (snd boot))
+    go ("--doc" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
       | null value = Left "--doc needs a nonempty path"
-      | otherwise = go rest (value : docs) sources outs entries shas
-    go ("--source" : value : rest) docs sources outs entries shas
+      | otherwise = go rest (value : docs) sources outs entries shas pkgExps pkgObss bootExps bootObss
+    go ("--source" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
       | null value = Left "--source needs a nonempty path"
-      | otherwise = go rest docs (value : sources) outs entries shas
-    go ("--out" : value : rest) docs sources outs entries shas
+      | otherwise = go rest docs (value : sources) outs entries shas pkgExps pkgObss bootExps bootObss
+    go ("--out" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
       | null value = Left "--out needs a nonempty path"
-      | otherwise = go rest docs sources (value : outs) entries shas
-    go ("--entry-doc" : value : rest) docs sources outs entries shas
+      | otherwise = go rest docs sources (value : outs) entries shas pkgExps pkgObss bootExps bootObss
+    go ("--entry-doc" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
       | null value = Left "--entry-doc needs a nonempty path"
-      | otherwise = go rest docs sources outs (value : entries) shas
-    go ("--sha256sum" : value : rest) docs sources outs entries shas
+      | otherwise = go rest docs sources outs (value : entries) shas pkgExps pkgObss bootExps bootObss
+    go ("--sha256sum" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
       | null value = Left "--sha256sum needs a nonempty path"
-      | otherwise = go rest docs sources outs entries (value : shas)
-    go ["--doc"] _ _ _ _ _ = Left "--doc needs exactly 1 value"
-    go ["--source"] _ _ _ _ _ = Left "--source needs exactly 1 value"
-    go ["--out"] _ _ _ _ _ = Left "--out needs exactly 1 value"
-    go ["--entry-doc"] _ _ _ _ _ = Left "--entry-doc needs exactly 1 value"
-    go ["--sha256sum"] _ _ _ _ _ = Left "--sha256sum needs exactly 1 value"
-    go (flag : _) _ _ _ _ _
+      | otherwise = go rest docs sources outs entries (value : shas) pkgExps pkgObss bootExps bootObss
+    go ("--expect-pkg-cas-epoch" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
+      | null value = Left "--expect-pkg-cas-epoch needs a nonempty digest"
+      | otherwise = go rest docs sources outs entries shas (value : pkgExps) pkgObss bootExps bootObss
+    go ("--pkg-cas-epoch" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
+      | null value = Left "--pkg-cas-epoch needs a nonempty digest"
+      | otherwise = go rest docs sources outs entries shas pkgExps (value : pkgObss) bootExps bootObss
+    go ("--expect-boot-epoch" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
+      | null value = Left "--expect-boot-epoch needs a nonempty digest"
+      | otherwise = go rest docs sources outs entries shas pkgExps pkgObss (value : bootExps) bootObss
+    go ("--boot-epoch" : value : rest) docs sources outs entries shas pkgExps pkgObss bootExps bootObss
+      | null value = Left "--boot-epoch needs a nonempty digest"
+      | otherwise = go rest docs sources outs entries shas pkgExps pkgObss bootExps (value : bootObss)
+    go ["--doc"] _ _ _ _ _ _ _ _ _ = Left "--doc needs exactly 1 value"
+    go ["--source"] _ _ _ _ _ _ _ _ _ = Left "--source needs exactly 1 value"
+    go ["--out"] _ _ _ _ _ _ _ _ _ = Left "--out needs exactly 1 value"
+    go ["--entry-doc"] _ _ _ _ _ _ _ _ _ = Left "--entry-doc needs exactly 1 value"
+    go ["--sha256sum"] _ _ _ _ _ _ _ _ _ = Left "--sha256sum needs exactly 1 value"
+    go ["--expect-pkg-cas-epoch"] _ _ _ _ _ _ _ _ _ = Left "--expect-pkg-cas-epoch needs exactly 1 value"
+    go ["--pkg-cas-epoch"] _ _ _ _ _ _ _ _ _ = Left "--pkg-cas-epoch needs exactly 1 value"
+    go ["--expect-boot-epoch"] _ _ _ _ _ _ _ _ _ = Left "--expect-boot-epoch needs exactly 1 value"
+    go ["--boot-epoch"] _ _ _ _ _ _ _ _ _ = Left "--boot-epoch needs exactly 1 value"
+    go (flag : _) _ _ _ _ _ _ _ _ _
       | take 2 flag == "--" = Left ("unknown or incomplete flag: " ++ flag)
       | otherwise = Left ("unexpected positional argument: " ++ flag)
+
+-- | Collect one epoch pair at parse time: each side at most once
+-- (duplicates refuse), and both sides together or neither (a
+-- half-bound pair refuses -- see 'checkEpochMatch', which enforces
+-- the same rule for directly constructed 'Config' values).
+-- See Note [Envelope unified dispatch].
+epochPair :: String -> String -> [String] -> [String] -> Either String (Maybe String, Maybe String)
+epochPair expectFlag observeFlag expects observes = do
+  expected <- singleEpoch expectFlag expects
+  observed <- singleEpoch observeFlag observes
+  case (expected, observed) of
+    (Nothing, Nothing) -> Right (Nothing, Nothing)
+    (Just expectedDigest, Just observedDigest) -> Right (Just expectedDigest, Just observedDigest)
+    _ ->
+      Left
+        ( "half-bound epoch pair refuses; supply both "
+            ++ expectFlag
+            ++ " and "
+            ++ observeFlag
+            ++ ", or neither"
+        )
+
+-- | Collect one epoch side at parse time: absent or exactly one
+-- digest (duplicates refuse). See Note [Envelope unified dispatch].
+singleEpoch :: String -> [String] -> Either String (Maybe String)
+singleEpoch _ [] = Right Nothing
+singleEpoch _ [digest] = Right (Just digest)
+singleEpoch flag _ = Left ("duplicate " ++ flag)
 
 -- | Zip collected triple values in command order. Counts must agree
 -- with at least one complete triple.

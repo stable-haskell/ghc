@@ -61,6 +61,10 @@
 -- 'PipelineFailure'; genuine async cancels propagate (a killed
 -- caller stays killed) after owned cleanup.
 --
+-- Epoch-gated entry ('runPipelineWithEpoch') enforces INV-COMP-008
+-- fail-closed epoch digests before discovery; see Note [Unified CLI
+-- epoch validation].
+--
 -- 'PipelineSuccess' records the admission evidence (layout home,
 -- digest count, carried obligations, exact invocation, byte
 -- count, published path). It covers JSTG ADMISSION AND PUBLISH
@@ -82,6 +86,10 @@ module Pipeline
   , ResourceVerifier
   , runPipelineTimedWithVerifier
   , runPipelineTimedWithVerifierIn
+  , runPipelineWithEpoch
+  , validatePipelineEpoch
+  , unifiedDaemonTokens
+  , hasUnifiedDaemonToken
   , bindTool
   -- Success-path dump forwarding (See Note [Frontend dump output on
   -- success] in 'SourceToJar'): exported so the forwarding contract
@@ -110,6 +118,7 @@ import InstalledResources
   , DigestSnapshot
   , DiscoveredResources (..)
   , InstalledLayout (..)
+  , RefusalCode (..)
   , ResourceRefusal (..)
   , discoverInstalledResources
   , installHome
@@ -468,3 +477,78 @@ tryPublish final bytes = do
 -- bounded binary read and strict UTF-8 via established boot
 -- libs). No local read reimplementation exists in this module
 -- by design.
+
+-- Note [Unified CLI epoch validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 (Strict Cache & Daemon Epoch Invalidation): whenever
+-- compiler, RTS, codegen, or CAS-schema sources drift, no cached
+-- artifact may be reused as current. The two epoch digests this
+-- module binds are the active @.pkg-cas@ content fingerprint
+-- (compiler + RTS + codegen + CAS-schema) and the active
+-- @boot-archive@ stamp (compiler + RTS bytecode and source SHAs).
+-- 'validatePipelineEpoch' compares one bound pair fail-closed: equal
+-- nonempty digests admit, anything else (mismatch, empty expected,
+-- empty observed) refuses with 'DigestMismatch' or
+-- 'DigestUnavailable' carried as 'IntegrityFailed', so a stale
+-- envelope can never be published as this run's product.
+-- 'runPipelineWithEpoch' enforces both pairs BEFORE discovery, so a
+-- stale epoch refuses before any tool runs, any file is read, or any
+-- output is published. Unbound digests (empty strings) refuse: epoch
+-- enforcement is opt-out by absence nowhere; callers that cannot bind
+-- the active fingerprints must not use this entry.
+--
+-- Daemon routing mirrors the unified dispatch single source
+-- ('daemonTokens' in 'UnifiedCli', served in-process by the linked
+-- daemon implementation): 'unifiedDaemonTokens' names the same four
+-- serve-surface tokens for pipeline-linked entrypoints that cannot
+-- link the daemon contract, and 'hasUnifiedDaemonToken' scans the
+-- whole argv exactly like 'hasDaemonToken', so a daemon-shaped word
+-- in any position (including a value slot) never selects envelope
+-- production. Every function below is pure and total: no spawn, no
+-- file reads, no partial functions.
+
+-- | Serve-surface tokens that never select envelope production. The
+-- single source is 'daemonTokens' in 'UnifiedCli'; this list mirrors
+-- it for pipeline-linked entrypoints that cannot link the daemon
+-- contract. See Note [Unified CLI epoch validation].
+unifiedDaemonTokens :: [String]
+unifiedDaemonTokens = ["--daemon", "--lsp", "--dap", "--mcp"]
+
+-- | True when argv carries any serve-surface token, in any position.
+-- Total: no shape throws. See Note [Unified CLI epoch validation].
+hasUnifiedDaemonToken :: [String] -> Bool
+hasUnifiedDaemonToken args = any (`elem` unifiedDaemonTokens) args
+
+-- | Fail-closed comparison of one bound epoch pair: the active
+-- fingerprint the caller bound against the observed @.pkg-cas@ or
+-- @boot-archive@ stamp. Equal nonempty digests admit; a mismatch
+-- refuses with 'DigestMismatch', an empty side refuses with
+-- 'DigestUnavailable' -- never an admit on stale or unbound state.
+-- Total: no shape throws. See Note [Unified CLI epoch validation].
+validatePipelineEpoch :: String -> String -> String -> Either ResourceRefusal ()
+validatePipelineEpoch label expected observed
+  | null expected = Left (ResourceRefusal DigestUnavailable label ("expected " ++ label ++ " digest is empty; refusing stale envelope"))
+  | null observed = Left (ResourceRefusal DigestUnavailable label ("observed " ++ label ++ " digest is empty; refusing stale envelope"))
+  | expected == observed = Right ()
+  | otherwise =
+      Left
+        ( ResourceRefusal
+            DigestMismatch
+            label
+            (label ++ " digest mismatch (expected " ++ expected ++ ", observed " ++ observed ++ "); refusing stale envelope")
+        )
+
+-- | Epoch-gated pipeline entry: both the @.pkg-cas@ pair and the
+-- @boot-archive@ pair must validate before discovery runs. A stale
+-- or unbound epoch answers 'Left (IntegrityFailed _)' having started
+-- nothing, read nothing, and published nothing; a current epoch
+-- pair runs the unchanged pipeline. See Note [Unified CLI epoch
+-- validation].
+runPipelineWithEpoch :: (String, String) -> (String, String) -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runPipelineWithEpoch (pkgExpected, pkgObserved) (bootExpected, bootObserved) req =
+  case validatePipelineEpoch ".pkg-cas epoch" pkgExpected pkgObserved of
+    Left refusal -> return (Left (IntegrityFailed refusal))
+    Right () ->
+      case validatePipelineEpoch "boot-archive epoch" bootExpected bootObserved of
+        Left refusal -> return (Left (IntegrityFailed refusal))
+        Right () -> runPipeline req
