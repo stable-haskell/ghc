@@ -179,6 +179,9 @@ import Data.Char
 import Data.Data       ( dataTypeOf, fromConstr, dataTypeConstrs )
 import Data.Kind       ( Type )
 import Data.List.NonEmpty ( NonEmpty (..) )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 {- **********************************************************************
 
@@ -1145,7 +1148,14 @@ checkTyClHdr is_cls ty
             rhs = HsValArg noExtField t2
     go cs l (HsParTy (o,c) ty)    acc ops cps fix = goL (cs Semi.<> comments l) ty acc (o:ops) (c:cps) fix
     go cs l (HsAppTy _ t1 t2) acc ops cps fix = goL (cs Semi.<> comments l) t1 (HsValArg noExtField t2:acc) ops cps fix
+#if defined(__MHS__)
+    -- XAppKindTy does not reduce to EpToken "@" in this match. HsTypeArg's
+    -- GhcPs instance does; both are that token.
+    go cs l (HsAppKindTy at ty ki) acc ops cps fix =
+      goL (cs Semi.<> comments l) ty (HsTypeArg (unsafeCoerce at) ki:acc) ops cps fix
+#else
     go cs l (HsAppKindTy at ty ki) acc ops cps fix = goL (cs Semi.<> comments l) ty (HsTypeArg at ki:acc) ops cps fix
+#endif
     go cs l (HsTupleTy _ HsBoxedOrConstraintTuple ts) [] ops cps fix
       = return (L (l2l l) (nameRdrName tup_name)
                , map (HsValArg noExtField) ts, fix, (reverse ops), cps, cs Semi.<> comments l)
@@ -2425,7 +2435,13 @@ class DisambTD b where
 instance DisambTD (HsType GhcPs) where
   mkHsAppTyHeadPV = return
   mkHsAppTyPV t1 t2 = return (mkHsAppTy t1 t2)
+#if defined(__MHS__)
+  -- mkHsAppKindTy wants XAppKindTy (GhcPass p), which does not reduce
+  -- to EpToken "@" (same token as the class method argument).
+  mkHsAppKindTyPV t at ki = return (mkHsAppKindTy (unsafeCoerce at) t ki)
+#else
   mkHsAppKindTyPV t at ki = return (mkHsAppKindTy at t ki)
+#endif
   mkHsOpTyPV prom t1 op t2 = do
     let (L l ty) = mkLHsOpTy prom t1 op t2
     !cs <- getCommentsFor (locA l)
