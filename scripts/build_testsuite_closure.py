@@ -807,24 +807,48 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     closure_dir = build_dir / "testsuite-closure"
     closure_dir.mkdir(parents=True, exist_ok=True)
-    boot_docs_dir = build_dir / "boot-archive" / "docs"
     # See Note [B3 Python Tooling Perf]: one directory walk collects
     # both the boot-doc file names and their declared modules, instead
     # of walking (and re-parsing) the boot-docs tree twice.
     boot_doc_names: set[str] = set()
     boot_modules: set[str] = set()
-    if boot_docs_dir.is_dir():
-        for p in boot_docs_dir.iterdir():
-            if not p.name.endswith(".jstg.json"):
+    for docs_cand in (
+        build_dir / "boot-archive" / "docs",
+        build_dir / "demo-bootlib" / "docs",
+        build_dir / "boot-receipt-prefix" / "share" / "ghc-jvm" / "docs",
+    ):
+        if docs_cand.is_dir():
+            for p in docs_cand.iterdir():
+                if not p.name.endswith(".jstg.json"):
+                    continue
+                boot_doc_names.add(p.name)
+                try:
+                    mod = json.loads(p.read_text(encoding="utf-8")).get("module")
+                except (OSError, ValueError):
+                    continue
+                name = mod.get("name") if isinstance(mod, dict) else mod
+                if isinstance(name, str) and name:
+                    boot_modules.add(name)
+    for idx_cand in (
+        build_dir / "boot-archive" / "bootlib.index.json",
+        build_dir / "demo-bootlib" / "bootlib.index.json",
+        build_dir / "boot-receipt-prefix" / "share" / "ghc-jvm" / "bootlib.index.json",
+    ):
+        if not idx_cand.is_file():
+            continue
+        try:
+            idx_data = json.loads(idx_cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for row in idx_data.get("docs", []) if isinstance(idx_data, dict) else []:
+            if not isinstance(row, dict):
                 continue
-            boot_doc_names.add(p.name)
-            try:
-                mod = json.loads(p.read_text(encoding="utf-8")).get("module")
-            except (OSError, ValueError):
+            rel = row.get("path")
+            if not isinstance(rel, str) or not rel.endswith(".jstg.json"):
                 continue
-            name = mod.get("name") if isinstance(mod, dict) else mod
-            if isinstance(name, str) and name:
-                boot_modules.add(name)
+            fname = rel.rsplit("/", 1)[-1]
+            boot_doc_names.add(fname)
+            boot_modules.add(fname[:-len(".jstg.json")])
     for dup_name in boot_doc_names:
         dup = closure_dir / dup_name
         if dup.is_file():
@@ -861,7 +885,7 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 doc = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if _doc_module_name(doc) in DRIVER_VENDORED_CLOSURE_MODULES:
+            if _doc_module_name(doc) in reserved_modules:
                 try:
                     path.unlink()
                 except OSError:

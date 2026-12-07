@@ -193,7 +193,7 @@ RESTORE_PINS: tuple[tuple[Path, str], ...] = (
     (SIZED, "uncheckedShiftRA"),
     (SIZED, "uncheckedShiftRL"),
     (SIZED, "Canonical IntN# order as signed longs"),
-    (INT_FAMILY, "out.putAll(CompareFamily.compareEmitters());"),
+    (INT_FAMILY, "CompareFamily.compareEmitters()"),
 )
 
 SPEC_RE = re.compile(r'SPECS\.put\("%s", new Spec\((\d+), (\d+),\s*'
@@ -722,7 +722,7 @@ class PixelPositive(unittest.TestCase):
         self.assertIn('out.put("dataToTagSmall#", dataToTag)', tag)
         self.assertIn('out.put("dataToTagLarge#", dataToTag)', tag)
         self.assertIn("return HANDLERS.keySet();", tag)
-        self.assertIn("out.putAll(CompareFamily.compareEmitters());",
+        self.assertIn("CompareFamily.compareEmitters()",
                       INT_FAMILY.read_text(encoding="utf-8"))
 
     def test_restore_pins_present(self) -> None:

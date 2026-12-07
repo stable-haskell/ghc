@@ -170,6 +170,11 @@ def main() -> int:
     if boot_docs is None:
         print("closure-archive: no installed boot index; leaving the closure unpackaged", file=sys.stderr)
         return 0
+    boot_names = {p.name for p in boot_docs}
+    closure_docs = [p for p in closure_docs if p.name not in boot_names]
+    if not closure_docs:
+        print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
+        return 0
     absent = [str(p) for p in (*boot_docs, *closure_docs) if not p.is_file()]
     if absent:
         print(f"closure-archive: documents absent ({', '.join(absent[:4])}"
