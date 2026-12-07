@@ -568,6 +568,16 @@ clauseParams pats = zipWith nameOf [0 :: Int ..] pats
     nameOf i (PBool _b) = "pat" ++ show i
     nameOf i (PCon _c _ps) = "pat" ++ show i
     nameOf i (PAs _v _p) = "pat" ++ show i
+    -- See Note [PView in GhcdMcpHs].
+    nameOf i (PView _view _p) = "pat" ++ show i
+
+-- Note [PView in GhcdMcpHs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @SurfaceSyntax.Pat@ carries view patterns (@PView viewExpr pat@, added by
+-- DeclSCC view-pattern lowering). Like 'PCon' and 'PAs', a view pattern binds
+-- non-trivially so 'isVarWildPat' returns 'False' (routing through
+-- 'SurfaceSyntax.lowerClauses') and 'clauseParams' synthesizes a fresh
+-- @patN@ parameter name.
 
 -- | True for plain variable/wildcard patterns.
 isVarWildPat :: Pat -> Bool
@@ -578,6 +588,8 @@ isVarWildPat p = case p of
   PBool _b -> False
   PCon _c _ps -> False
   PAs _v _p -> False
+  -- See Note [PView in GhcdMcpHs].
+  PView _view _p -> False
 
 -- Note [Empty-clause refusal]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
