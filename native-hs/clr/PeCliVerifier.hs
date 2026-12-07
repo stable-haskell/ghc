@@ -11,7 +11,10 @@
 --   pairs (@0x8664@/@0x20b@ PE32+, or @0x014c@/@0x10b@ AnyCPU PE32),
 --   @NumberOfRvaAndSizes >= 16@.
 -- * CLI header (@cb == 72@) reached through the data directory and backed
---   by a section; MetaData RVA/size inside the CLI range.
+--   by a section; MetaData RVA/size inside the CLI range. Both the
+--   72-byte CLI header and the metadata range must lie fully inside one
+--   section's raw data: a range that overruns its section is truncated
+--   and refused ('checkRangeInRaw') instead of being misparsed.
 -- * Metadata root: @BSJB@ signature, version string, 4-aligned stream
 --   headers inside bounds; required streams @#~@, @#Strings@, @#US@,
 --   @#GUID@, @#Blob@.
@@ -29,10 +32,14 @@
 --   flag rejection, @MoreSects@ exception-section validation (Tiny+EH is
 --   unrepresentable and therefore rejected by construction), locals-token
 --   resolution, full Day-1 CIL opcode decode with absolute branch targets
---   checked against method bounds and instruction boundaries.
+--   checked against method bounds and instruction boundaries, and a
+--   fail-closed @tail.@ shape gate ('checkTailCallRanges'): a @tail.@
+--   call must be immediately followed by @ret@, and no @tail.@ may sit
+--   inside a protected try\/handler range.
 module PeCliVerifier
   ( verifyDll
   , verifyDllWithExts
+  , checkTailCallRanges
   , dllAssemblyRefNames
   , coreAllowedAssemblies
   , maxStackVerify
@@ -305,6 +312,28 @@ rvaToFile secs rva what = case filter inRange secs of
       let top = secRva s + max (secVSize s) (secRawSize s)
       in rva >= secRva s && rva < top
 
+-- | An RVA range must lie fully inside one section's raw data: a
+-- header or table that overruns its section is truncated (or drifts
+-- into the next section's bytes) and is refused here instead of being
+-- misparsed. @rvaToFile@ alone only pins the first byte, and bare
+-- end-of-file checks miss in-file straddles.
+checkRangeInRaw :: [SectionInfo] -> Word32 -> Word32 -> String
+  -> Either String ()
+checkRangeInRaw secs rva len what = do
+  start <- rvaToFile secs rva what
+  let endOff = start + fromIntegral len :: Int
+  case sectionAt secs start of
+    Nothing -> Left (what ++ " RVA 0x" ++ hex8 rva
+      ++ " is not backed by any section")
+    Just s ->
+      let sStart = fromIntegral (secRawPtr s) :: Int
+          sEnd = sStart + fromIntegral (secRawSize s) :: Int
+      in if endOff <= sEnd
+        then Right ()
+        else Left (what ++ " RVA 0x" ++ hex8 rva ++ " range [+"
+          ++ show len ++ " bytes) extends past raw data of section '"
+          ++ secName s ++ "' (truncated header)")
+
 data PeHeaders = PeHeaders
   { phSections :: [SectionInfo]
   , phCliRva :: Word32
@@ -383,6 +412,7 @@ parsePeHeaders bs = do
 parseCliHeader :: ByteString -> [SectionInfo] -> Word32 -> Word32
   -> Either String (CliHeaderInfo, Int)
 parseCliHeader bs secs cliRva _cliSize = do
+  _ <- checkRangeInRaw secs cliRva 72 "CLI header"
   coff <- rvaToFile secs cliRva "CLI header"
   c <- getSlice bs coff 72
   if BS.length c /= 72
@@ -404,6 +434,7 @@ parseCliHeader bs secs cliRva _cliSize = do
     then Left ("CLI MetaData range [0x" ++ hex8 mdRva ++ ",+"
       ++ show mdSize ++ ") extends past end of file")
     else Right ()
+  _ <- checkRangeInRaw secs mdRva mdSize "CLI MetaData"
   Right (CliHeaderInfo cb majRt minRt flags entryTok mdRva mdSize, mdFile)
 
 -- ---------------------------------------------------------------------------
@@ -1913,17 +1944,61 @@ sext32 w =
   let d = fromIntegral w :: Int
   in if d < 0x80000000 then d else d - 0x100000000
 
+-- | Fail-closed @tail.@ shape gate over one decoded method body (see
+-- the module header): every @tail.@ prefix must be followed (past any
+-- further prefixes) by @call@\/@calli@\/@callvirt@, that call must be
+-- immediately followed by @ret@ (ECMA-335 I.12.4.2.8.2.3), and no
+-- @tail.@ may sit inside a protected try\/handler range (a tail call
+-- must not discard a live handler frame). Ranges are @(offset,
+-- length)@ pairs over method-body code offsets.
+checkTailCallRanges :: Word32 -> [(Int, Int)] -> [DecodedInstr]
+  -> Either String ()
+checkTailCallRanges rva protected = goTail
+  where
+    isPrefix :: DecodedInstr -> Bool
+    isPrefix i = diName i `elem` ["volatile.", "unaligned.", "tail.",
+      "constrained.", "no.", "readonly."]
+    inProtected :: Int -> Bool
+    inProtected off =
+      any (\(o, l) -> off >= o && off < o + l) protected
+    at :: Int -> String
+    at off = "tail. prefix at body RVA 0x" ++ hex8 rva
+      ++ " offset " ++ show off
+    goTail :: [DecodedInstr] -> Either String ()
+    goTail [] = Right ()
+    goTail (i : rest)
+      | diName i /= "tail." = goTail rest
+      | inProtected (diOffset i) =
+          Left (at (diOffset i)
+            ++ " is inside a protected try/handler range")
+      | otherwise = case dropWhile isPrefix rest of
+          (nxt : after)
+            | diName nxt `elem` ["call", "calli", "callvirt"] ->
+                case after of
+                  (r : _)
+                    | diName r == "ret" -> goTail rest
+                    | otherwise -> Left ("tail. call at body RVA 0x"
+                        ++ hex8 rva ++ " offset " ++ show (diOffset nxt)
+                        ++ " is followed by " ++ diName r ++ " (need ret)")
+                  [] -> Left ("tail. call at body RVA 0x" ++ hex8 rva
+                    ++ " offset " ++ show (diOffset nxt)
+                    ++ " has no following ret")
+            | otherwise ->
+                Left (at (diOffset i) ++ " is followed by "
+                  ++ diName nxt ++ " (need call/calli/callvirt)")
+          [] -> Left (at (diOffset i) ++ " has no following call")
+
 -- | Decode one full method body code range.
-decodeCode :: TablesEnv -> Word32 -> ByteString -> Int
+decodeCode :: [(Int, Int)] -> TablesEnv -> Word32 -> ByteString -> Int
   -> Either String [DecodedInstr]
-decodeCode env rva code size = go 0 []
+decodeCode protected env rva code size = go 0 []
   where
     go :: Int -> [DecodedInstr] -> Either String [DecodedInstr]
     go off acc
       | off == size = do
           let instrs = reverse acc
           checkBoundaries instrs
-          checkTailCalls instrs
+          checkTailCallRanges rva protected instrs
           Right instrs
       | off > size = Left "internal: decode offset overshoot"
       | otherwise = do
@@ -2056,27 +2131,6 @@ decodeCode env rva code size = go 0 []
               ++ show (diOffset i)
               ++ " is not an instruction boundary (code size "
               ++ show size ++ ")")
-
-    checkTailCalls :: [DecodedInstr] -> Either String ()
-    checkTailCalls = goTail
-      where
-        isPrefix :: DecodedInstr -> Bool
-        isPrefix i = diName i `elem` ["volatile.", "unaligned.", "tail.",
-          "constrained.", "no.", "readonly."]
-        goTail :: [DecodedInstr] -> Either String ()
-        goTail [] = Right ()
-        goTail (i : rest)
-          | diName i /= "tail." = goTail rest
-          | otherwise = case dropWhile isPrefix rest of
-              (nxt : _)
-                | diName nxt `elem` ["call", "calli", "callvirt"] -> goTail rest
-                | otherwise ->
-                    Left ("tail. prefix at body RVA 0x" ++ hex8 rva
-                      ++ " offset " ++ show (diOffset i) ++ " is followed by "
-                      ++ diName nxt ++ " (need call/calli/callvirt)")
-              [] -> Left ("tail. prefix at body RVA 0x" ++ hex8 rva
-                      ++ " offset " ++ show (diOffset i)
-                      ++ " has no following call")
 
 -- ---------------------------------------------------------------------------
 -- Method bodies (Tiny/Fat headers + exception sections)
@@ -2218,6 +2272,13 @@ parseBody bs secs env (saCount, saMap) rva = do
               ++ show start ++ "," ++ show end_ ++ ") overruns section '"
               ++ secName s ++ "'")
 
+    -- | Protected code ranges for the @tail.@ gate: every try region
+    -- plus every handler region of the method's EH clauses.
+    ehRanges :: [EhClauseInfo] -> [(Int, Int)]
+    ehRanges hs = concatMap
+      (\h -> [(ehcTryOff h, ehcTryLen h)
+             , (ehcHandlerOff h, ehcHandlerLen h)]) hs
+
     parseTiny :: Int -> Int -> Either String MethodBodyInfo
     parseTiny foff codeSize = do
       -- ECMA-335 II.25.4.2: Tiny format bodies are under 64 bytes.
@@ -2231,7 +2292,9 @@ parseBody bs secs env (saCount, saMap) rva = do
         else Right ()
       code <- getSlice bs (foff + 1) codeSize
       checkContained foff (foff + 1 + codeSize)
-      instrs <- decodeCode env rva code codeSize
+      -- A Tiny header has no flags field, so MoreSects/EH is
+      -- unrepresentable: no protected ranges.
+      instrs <- decodeCode [] env rva code codeSize
       -- A Tiny header has no flags field, so MoreSects/EH is
       -- unrepresentable: Tiny+EH is rejected by construction.
       Right (MethodBodyInfo rva True codeSize 8 0 instrs [])
@@ -2262,7 +2325,7 @@ parseBody bs secs env (saCount, saMap) rva = do
           then parseMethodSections bs (align4 (codeOff + codeSize)) codeSize
           else Right ([], codeOff + codeSize)
       _ <- checkLocalsToken localsTok
-      instrs <- decodeCode env rva code codeSize
+      instrs <- decodeCode (ehRanges handlers) env rva code codeSize
       Right (MethodBodyInfo rva False codeSize maxStack localsTok
         instrs handlers)
 

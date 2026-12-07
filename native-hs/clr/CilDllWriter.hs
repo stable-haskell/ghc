@@ -92,17 +92,11 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
-#if __GLASGOW_HASKELL__ >= 914
--- GHC >= 9.14 already re-exports 'foldl'' from 'Prelude', so importing
--- it from 'Data.List' is redundant (a '-Werror=unused-imports' failure).
--- GHC 9.8 still needs the explicit import.
 import Data.List (sortBy)
-#else
-import Data.List (sortBy)
-#if !MIN_VERSION_base(4,20,0)
-import Data.List (foldl')
-#endif
-#endif
+-- Qualified-only: 'Data.List.foldl'' compiles '-Werror'-clean on both
+-- GHC 9.8.4 (needs the import) and GHC 9.14 (unqualified would clash
+-- with the 'Prelude' re-export).
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -757,6 +751,7 @@ checkMethod policy localSet memberIdx parent m = do
             "runtime method must not be unmanaged-callers-only"
       | otherwise -> do
           checkLabels (metBody m)
+          checkTailTerminal (metBody m)
           mapM_ (checkInstr policy localSet memberIdx m) (metBody m)
     Just pinv -> do
       check (metStatic m) "pinvoke method must be static"
@@ -901,6 +896,7 @@ checkInstr policy localSet memberIdx m instr =
     IThrow -> Right ()
     IVolatile inner -> checkPrefix inner >> checkInstr policy localSet memberIdx m inner
     ITail inner -> checkPrefix inner >> checkInstr policy localSet memberIdx m inner
+      >> checkTailCall m inner
   where
     checkPrefix :: CilInstr -> Either String ()
     checkPrefix inner = case inner of
@@ -908,9 +904,33 @@ checkInstr policy localSet memberIdx m instr =
       IVolatile _ -> Left "CilDllWriter: nested prefix"
       ITail _ -> Left "CilDllWriter: nested prefix"
       _ -> Right ()
+    -- | A @tail.@ prefix must wrap a managed call whose return type
+    -- matches the enclosing method's: any other callee (including
+    -- @newobj@) or a crossed return boundary is unverifiable (see
+    -- Note [Tail call protected contexts] in 'JstgToCil').
+    checkTailCall :: CilMethod -> CilInstr -> Either String ()
+    checkTailCall meth inner = case inner of
+      ICall site -> matchReturn site
+      ICallVirt site -> matchReturn site
+      _ -> Left "CilDllWriter: tail prefix on non-call"
+      where
+        matchReturn :: CallSite -> Either String ()
+        matchReturn site
+          | csReturn site == metReturn meth = Right ()
+          | otherwise = Left "CilDllWriter: tail call return type mismatch"
     checkTokenType :: CilType -> Either String ()
     checkTokenType t =
       check (not (isVoidType t)) "void type in token position"
+
+-- | Every @tail.@ prefix must be immediately returned from (ECMA-335
+-- I.12.4.2.8.2.3): a prefix anywhere else encodes but never verifies,
+-- so the writer refuses it instead of emitting an unverifiable image.
+checkTailTerminal :: [CilInstr] -> Either String ()
+checkTailTerminal [] = Right ()
+checkTailTerminal (ITail _ : IRet : rest) = checkTailTerminal rest
+checkTailTerminal (ITail _ : _) =
+  Left "CilDllWriter: non-terminal or misplaced tail prefix"
+checkTailTerminal (_ : rest) = checkTailTerminal rest
 
 -- | Field-access-site validation under the policy.
 checkFieldSite
@@ -1877,7 +1897,7 @@ data Model = Model
 
 -- | FNV-1a 64-bit content hash (non-cryptographic, deterministic).
 fnv1a64 :: [Word8] -> Word64
-fnv1a64 = foldl' step 14695981039346656037
+fnv1a64 = Data.List.foldl' step 14695981039346656037
   where
     step :: Word64 -> Word8 -> Word64
     step h b = (h `xor` fromIntegral b) * 1099511628211
@@ -1960,7 +1980,7 @@ buildModel policy asm typeMap refs specTypes = do
         ++ [customAttrBlob]
         ++ [blob | (_, _, blob) <- customAttrs]
         ++ pktBlobs
-      hb = foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
+      hb = Data.List.foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
         `internBlobs` blobs
       lk = Link typedefRow methodRow fieldRow typeRefRow
         (Map.map tokMemberRef memberRow)
@@ -2011,7 +2031,7 @@ buildModel policy asm typeMap refs specTypes = do
       Left s -> snd (internStr s hb)
       Right s -> snd (internUS s hb)
     internBlobs :: HeapB -> [[Word8]] -> HeapB
-    internBlobs = foldl' (\hb bs -> snd (internBlob bs hb))
+    internBlobs = Data.List.foldl' (\hb bs -> snd (internBlob bs hb))
 
 -- | User strings in a body, traversal order (through prefixes).
 usOfBody :: [CilInstr] -> [String]
@@ -2455,7 +2475,7 @@ emitTables policy asm model rvas = do
         ]
       present = [(n, rows) | (n, rows) <- tables, not (null rows)]
   mapM_ (checkCount . length . snd) present
-  let valid = foldl' (\mask (n, _) -> mask .|. bit (fromIntegral n))
+  let valid = Data.List.foldl' (\mask (n, _) -> mask .|. bit (fromIntegral n))
         (0 :: Word64) present
       sorted = (bit (fromIntegral tCustomAttr)
         .|. (if null implRows then 0 else bit (fromIntegral tImplMap))) :: Word64

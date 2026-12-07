@@ -95,6 +95,7 @@ module JstgToCil
   , pruneDeadLocalsB7
   , tightenTailB7
   , checkTailPrefixB7
+  , checkTailContextB7
   , optBodyTier7B3
   , optMethodTier7B3
   , optAssemblyTier7B3
@@ -3695,6 +3696,13 @@ askEnv = Lower (\env st -> Right (env, st))
 -- | Run a lowering step under a modified environment.
 localEnv :: (LEnv -> LEnv) -> Lower a -> Lower a
 localEnv f (Lower g) = Lower (\env st -> g (f env) st)
+
+-- | Clear the tail-position flag while lowering a protected
+-- sub-action (see Note [Tail call protected contexts]): calls under
+-- an explicit catch frame, transaction scope, or mask frame are never
+-- method-terminal, so they must never carry the @tail.@ prefix.
+clearProtectedTail :: LEnv -> LEnv
+clearProtectedTail e = e { leTail = False }
 
 -- | Allocate a local slot of the given type.
 freshSlot :: CilType -> Lower Word32
@@ -7686,7 +7694,7 @@ lowerAtomically args = case args of
   [act, _] -> go act
   _ -> throwL "primop arity mismatch: atomically#"
   where
-    go act = do
+    go act = localEnv clearProtectedTail $ do
       call <- callStatefulFun "atomically" act []
       (push, pop) <- frameAction "atomically" act
       txn <- freshSlot (TClass stmTxnRef)
@@ -7705,7 +7713,7 @@ lowerCatch args = case args of
   [act, handler, _] -> go act handler
   _ -> throwL "primop arity mismatch: catch#"
   where
-    go act handler = do
+    go act handler = localEnv clearProtectedTail $ do
       callA <- callStatefulFun "catch" act []
       (push, pop) <- frameAction "catch" act
       r <- freshSlot TObject
@@ -7743,7 +7751,7 @@ lowerCatchRetry args = case args of
   [m1, m2, _] -> go m1 m2
   _ -> throwL "primop arity mismatch: catchRetry#"
   where
-    go m1 m2 = do
+    go m1 m2 = localEnv clearProtectedTail $ do
       call1 <- callStatefulFun "retry-handler" m1 []
       call2 <- callStatefulFun "retry-handler" m2 []
       r <- freshSlot TObject
@@ -7773,7 +7781,7 @@ lowerMask args = case args of
   [act, _] -> go act
   _ -> throwL "primop arity mismatch: maskAsyncExceptions#"
   where
-    go act = do
+    go act = localEnv clearProtectedTail $ do
       call <- callStatefulFun "mask" act []
       (push, pop) <- frameAction "mask" act
       r <- freshSlot TObject
@@ -12520,11 +12528,55 @@ checkTailCallee (ICall _) = Right ()
 checkTailCallee (ICallVirt _) = Right ()
 checkTailCallee _other = Left "tier7: tail prefix on non-call"
 
--- | Full Tier7 method optimization: body peephole plus Tail
--- tightening, then dead-local pruning. Fail-closed on corrupt local
--- indices.
+-- Note [Tail call protected contexts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @tail.@ prefix is verifiable only outside protected regions and
+-- only when the callee's return type matches the caller's (ECMA-335
+-- I.12.4.2.8.2.3 requires @ret@ to immediately follow the call, and
+-- a tail call must not discard a live handler frame or cross a
+-- return-type boundary: the early @ret@ 'endArm' emits would carry
+-- the wrong value). Lowering therefore clears 'leTail' while lowering
+-- the protected sub-actions of @catch#@, @catchRetry#@\/@catchSTM#@,
+-- @maskAsyncExceptions#@\/@maskUninterruptible#@, and @atomically#@
+-- (their results always flow into pop\/handler dispatch, never
+-- directly to @ret@), and 'checkTailContextB7' fail-closed refuses
+-- any 'ITail' that still violates the context rule in a finished
+-- method body: a non-call callee, a prefix that is not immediately
+-- returned from, or a callee whose return type differs from the
+-- enclosing method's return.
+-- | Fail-closed tail-context gate: every prefix must wrap @call@ or
+-- @callvirt@, be immediately returned from, and return exactly the
+-- enclosing method's result type.
+checkTailContextB7 :: CilType -> [CilInstr] -> Either String ()
+checkTailContextB7 ret = go
+  where
+    go :: [CilInstr] -> Either String ()
+    go [] = Right ()
+    go (ITail inner : IRet : rest) = do
+      checkTailCallee inner
+      checkTailReturn inner
+      go rest
+    go (ITail _inner : _rest) =
+      Left "tier7: non-terminal or misplaced tail prefix"
+    go (_i : rest) = go rest
+    checkTailReturn :: CilInstr -> Either String ()
+    checkTailReturn (ICall site)
+      | csReturn site == ret = Right ()
+      | otherwise = Left ("tier7: tail call return type mismatch: call returns "
+          ++ show (csReturn site) ++ " in method returning " ++ show ret)
+    checkTailReturn (ICallVirt site)
+      | csReturn site == ret = Right ()
+      | otherwise = Left ("tier7: tail call return type mismatch: call returns "
+          ++ show (csReturn site) ++ " in method returning " ++ show ret)
+    checkTailReturn _other = Right ()
+
+-- | Full Tier7 method optimization: fail-closed tail-context gate,
+-- then body peephole plus Tail tightening, then dead-local pruning.
+-- Fail-closed on corrupt local indices and on invalid tail prefixes
+-- (see Note [Tail call protected contexts]).
 optMethodTier7B3 :: CilMethod -> Either String CilMethod
-optMethodTier7B3 m =
+optMethodTier7B3 m = do
+  checkTailContextB7 (metReturn m) (metBody m)
   pruneDeadLocalsB7 (m { metBody = optBodyTier7B3 (metBody m) })
 
 -- | Full Tier7 assembly optimization. Fail-closed per method.
