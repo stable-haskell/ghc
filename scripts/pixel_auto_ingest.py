@@ -78,6 +78,16 @@ WAY_ALIASES = {
     "opt": "opt",
 }
 
+# Repo-level optimized/composite ways translated to an upstream primary
+# evidence way by ``run_upstream_runtests.py`` (``REPO_LEVEL_DRIVER_WAY_TRANSLATION``):
+# the driver passes ``-O1``/``-O2`` via ``ghc_compiler_always_flags`` while
+# upstream ``runtests.py`` writes ``normal`` (or ``threaded2``) into JUnit.
+REPO_LEVEL_EVIDENCE_WAYS = {
+    "opt": "normal",
+    "O2": "normal",
+    "threaded2_O2": "threaded2",
+}
+
 
 def normalize_way(way: str) -> str:
     """Canonicalize a ``--way`` spelling to its stored facet key.
@@ -156,6 +166,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="canonical compiler variant key")
     parser.add_argument("--way", required=True,
                         help="testsuite way label")
+    parser.add_argument("--source-way", default=None,
+                        help="JUnit/summary evidence way filter when distinct "
+                             "from --way (e.g. normal for opt/O2)")
     parser.add_argument("--commit", default=None,
                         help="implementation commit "
                              "(default: ingestor auto-resolves git HEAD)")
@@ -180,6 +193,9 @@ def validate_args(args: argparse.Namespace) -> None:
         fail("unknown --variant %r" % (args.variant,))
     if args.way not in PIXEL_WAYS:
         fail("unknown --way %r" % (args.way,))
+    if getattr(args, "source_way", None) is not None \
+            and args.source_way not in PIXEL_WAYS:
+        fail("unknown --source-way %r" % (args.source_way,))
 
 
 def fetch_junit(host: str, remote_junit: str, dest: Path) -> None:
@@ -359,6 +375,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # See Note [W180 way normalization]: the stored facet, the tally
     # filter, and every report carry the canonical key.
     way = normalize_way(args.way)
+    source_way = normalize_way(args.source_way) \
+        if getattr(args, "source_way", None) is not None else way
     local_dir = Path(args.local_dir) if args.local_dir \
         else REPO / "pixel-out" / args.variant
     dest = local_dir / "junit.xml"
@@ -371,6 +389,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                    "--from-runtests", str(dest),
                    "--target", args.variant, "--way", way,
                    "--out", str(store)]
+    if source_way != way:
+        ingest_argv += ["--source-way", source_way]
     if args.commit:
         ingest_argv += ["--commit", args.commit]
     cluster_summary = local_dir / "cluster-summary.json"
@@ -406,9 +426,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     fetch_junit(args.host, args.remote_junit, dest)
     try:
-        tallies = summarize_junit(dest, way)
+        tallies = summarize_junit(dest, source_way)
     except ValueError as exc:
-        fail(str(exc))
+        if getattr(args, "source_way", None) is None \
+                and way in REPO_LEVEL_EVIDENCE_WAYS:
+            fallback_way = REPO_LEVEL_EVIDENCE_WAYS[way]
+            try:
+                tallies = summarize_junit(dest, fallback_way)
+            except ValueError:
+                fail(str(exc))
+            source_way = fallback_way
+            ingest_argv += ["--source-way", source_way]
+        else:
+            fail(str(exc))
 
     run_checked(ingest_argv, INGEST_TIMEOUT_S, "pixel-matrix ingest")
 

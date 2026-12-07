@@ -250,6 +250,34 @@ class PositiveTests(W180Base):
         self.assertIn("--way opt", ingest_argv)
         self.assertNotIn("--way -O1", ingest_argv)
 
+    def test_opt_translates_normal_junit_with_source_way(self) -> None:
+        # Upstream runtests.py emits normal-tagged JUnit when driven with -O1.
+        junit = self.write("real_opt.xml", SAMPLE_OPT_JUNIT)
+        local_dir = self.tmp / "local-real-opt"
+        store = self.tmp / "w180-real-opt-store.json"
+
+        def fake_run(argv, **kwargs):
+            return self.ok_run()
+
+        code, out, err, seen = self.run_main(
+            ["--host", "local", "--remote-junit", str(junit),
+             "--variant", "temurin-jar", "--way", "opt",
+             "--commit", "abc123def456",
+             "--local-dir", str(local_dir)],
+            env_extra={ingest.STORE_ENV_VAR: str(store)},
+            run_side_effect=fake_run)
+        self.assertEqual(code, 0, err)
+        result = json.loads(out.strip().splitlines()[0])
+        self.assertEqual(result["way"], "opt")
+        self.assertEqual(result["passed"], 1)
+        self.assertEqual(result["failed"], 1)
+        kinds = [" ".join(a) for a in
+                 [c.args[0] for c in seen.call_args_list]]
+        ingest_argv = next(
+            k for k in kinds if "testsuite_pixel_matrix.py" in k)
+        self.assertIn("--way opt", ingest_argv)
+        self.assertIn("--source-way normal", ingest_argv)
+
     def test_unfiltered_tally_shape_unchanged(self) -> None:
         # The w179-pinned unfiltered contract still holds exactly.
         path = self.write("mixed.xml", SAMPLE_JUNIT)
@@ -269,6 +297,27 @@ class NegativeTests(W180Base):
                          "--variant", "temurin-jar", "--way", "bogus",
                          "--local-dir", str(self.tmp / "neg-unknown")])
         self.assertIn("unknown --way", str(ctx.exception))
+
+    def test_unknown_source_way_refused(self) -> None:
+        junit = self.write("opt.xml", SAMPLE_OPT_JUNIT)
+        with self.assertRaises(SystemExit) as ctx:
+            ingest.main(["--host", "local", "--remote-junit", str(junit),
+                         "--variant", "temurin-jar", "--way", "opt",
+                         "--source-way", "bogus",
+                         "--local-dir", str(self.tmp / "neg-src-way")])
+        self.assertIn("unknown --source-way", str(ctx.exception))
+
+    def test_opt_mismatched_threaded_junit_refused(self) -> None:
+        junit = self.write(
+            "threaded_only.xml",
+            '<?xml version="1.0"?><testsuite name="g">'
+            '<testcase classname="threaded1" name="t1(threaded1)"/>'
+            '</testsuite>')
+        with self.assertRaises(SystemExit) as ctx:
+            ingest.main(["--host", "local", "--remote-junit", str(junit),
+                         "--variant", "temurin-jar", "--way", "opt",
+                         "--local-dir", str(self.tmp / "neg-opt-mismatch")])
+        self.assertIn("no runtests entries for way", str(ctx.exception))
 
     def test_whitespace_only_name_refused(self) -> None:
         path = self.write(
