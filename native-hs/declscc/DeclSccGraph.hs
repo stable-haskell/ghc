@@ -40,7 +40,7 @@ module DeclSccGraph
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (intercalate, sort)
+import Data.List (foldl', intercalate, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
