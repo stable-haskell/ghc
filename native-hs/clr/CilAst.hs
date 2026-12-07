@@ -85,6 +85,7 @@ module CilAst
   , IndKind (..)
   , ElemKind (..)
   , ConvKind (..)
+  , hasVolatileDeep
   , concatInstrsB8
   , concatInstrsB3
   , spliceInstrsB8
@@ -595,3 +596,28 @@ peepholeB8 body = converge body
 -- instruction, pinned by the triad.
 peepholeSavingsB8 :: [CilInstr] -> [CilInstr] -> Int
 peepholeSavingsB8 before after = length before - length after
+
+-- Note [Volatile Strippability]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'IVolatile' wrappers are only strippable in the positions the
+-- single-cap optimizer traverses: top-level body elements, unwrapped
+-- through 'IVolatile' chains. A barrier nested inside 'ITail' (or any
+-- future wrapper constructor) escapes both stripping and the
+-- top-level barrier telemetry, so a "stripped" image could still
+-- carry the barrier the single-cap soundness argument assumed gone.
+-- 'hasVolatileDeep' is the deep scan the image verifier uses to fail
+-- closed on such survivors. Any new 'CilInstr' constructor that can
+-- nest an instruction must extend the scan below; the catch-all is
+-- deliberate (totality) but new wrappers default to unseen, so extend
+-- it when the AST grows.
+--
+-- | True when a method body carries a @volatile.@ prefix anywhere,
+-- including nested inside 'ITail' or doubly-nested 'IVolatile'
+-- wrappers.
+hasVolatileDeep :: [CilInstr] -> Bool
+hasVolatileDeep = any instrVolatile
+  where
+    instrVolatile :: CilInstr -> Bool
+    instrVolatile (IVolatile _) = True
+    instrVolatile (ITail inner) = instrVolatile inner
+    instrVolatile _ = False

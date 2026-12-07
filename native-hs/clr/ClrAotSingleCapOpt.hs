@@ -29,6 +29,7 @@ module ClrAotSingleCapOpt
   , stripAndCountB3
   , foldSavingsB8
   , countVolatileBarriers
+  , verifySingleCapImage
   , hasSingleCapGuard
   , singleCapGuardType
   , guardNamespace
@@ -46,6 +47,7 @@ import CilAst
   , CilMethod (..)
   , CilType (..)
   , CilTypeDef (..)
+  , hasVolatileDeep
   , passB8
   , sysObject
   )
@@ -230,6 +232,11 @@ singleCapSavings isAot rtsOpts asm
 -- explicit multi-capability request (@-N<k>@ with @k \/= 1@, or bare
 -- @-N@ meaning "all cores"). Plain GHC RTS default is one capability,
 -- so absence of @-N@ is accepted. Non RTS tokens are ignored.
+--
+-- Capability digits accumulate in 'Integer' (never 'Int'): a bounded
+-- fold wraps modulo @2^64@, so @-N18446744073709551617@ (which is
+-- @2^64 + 1@) would wrap to @1@ and slip through a fixed-width parse.
+-- Only the exact value @1@ (modulo leading zeros) is accepted.
 checkRuntimeSingleCap :: [String] -> Either String ()
 checkRuntimeSingleCap = mapM_ checkOne
   where
@@ -237,16 +244,49 @@ checkRuntimeSingleCap = mapM_ checkOne
     checkOne tok = case parseCap tok of
       Nothing -> Right ()
       Just 1 -> Right ()
-      Just k -> Left
+      Just _ -> Left
         ("SingleCapFrozen: image froze -N1 at link time;"
-          ++ " refusing -N" ++ show k ++ " at startup")
-    parseCap :: String -> Maybe Int
+          ++ " refusing " ++ tok ++ " at startup")
+    parseCap :: String -> Maybe Integer
     parseCap ('-' : 'N' : rest)
       | null rest = Just (-1)
-      | all isDigit rest = Just (readNum rest)
+      | all isDigit rest = Just (capValue rest)
       | otherwise = Nothing
     parseCap _ = Nothing
     isDigit :: Char -> Bool
     isDigit c = c >= '0' && c <= '9'
-    readNum :: String -> Int
-    readNum = foldl (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0
+    capValue :: String -> Integer
+    capValue =
+      foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+
+-- | Machine-checked single-cap image verdict. Fails closed unless ALL
+-- of the following hold: the link-time gate ('clrIsFixedSingleCap')
+-- froze exactly one capability, the runtime argument vector passes
+-- 'checkRuntimeSingleCap', the startup-frozen guard descriptor is
+-- present, and no @volatile.@ barrier survives anywhere in any method
+-- body. The last check is a deep scan (see Note [Volatile
+-- Strippability] in 'CilAst'): an 'ITail'-nested barrier escapes both
+-- 'countVolatileBarriers' and the strip pass, so the top-level
+-- telemetry alone cannot certify a stripped image.
+verifySingleCapImage
+  :: Bool -> [String] -> [String] -> CilAssembly -> Either String ()
+verifySingleCapImage isAot linkRtsOpts runtimeArgs asm
+  | not (clrIsFixedSingleCap isAot linkRtsOpts) =
+      Left "SingleCapFrozen: image is not a frozen single-cap AOT build"
+  | otherwise = do
+      checkRuntimeSingleCap runtimeArgs
+      _ <- checkGuard
+      checkBarriers
+  where
+    checkGuard :: Either String ()
+    checkGuard
+      | hasSingleCapGuard asm = Right ()
+      | otherwise =
+          Left "SingleCapFrozen: frozen-capability guard missing"
+    checkBarriers :: Either String ()
+    checkBarriers
+      | hasVolatileDeep (allBodies asm) =
+          Left "SingleCapFrozen: volatile barrier survives stripping"
+      | otherwise = Right ()
+    allBodies :: CilAssembly -> [CilInstr]
+    allBodies a = [i | t <- caTypes a, m <- tdMethods t, i <- metBody m]

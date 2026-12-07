@@ -187,6 +187,40 @@ encodeSigCount n
       Left "blob: signature count exceeds 29-bit compressed range"
   | otherwise = Right (encodeCompressedUInt n)
 
+-- | Fail closed on a decoded count wider than 'maxSigCount'. Every
+-- encoder routes signature counts through 'encodeSigCount', so a
+-- wider value arrived via the non-standard 5-byte
+-- 'encodeCompressedUInt' extension (which 'decodeCompressedUInt'
+-- still accepts for heap lengths) and is corrupt input in signature
+-- position.
+checkSigCount :: Word32 -> Either String ()
+checkSigCount n
+  | n > maxSigCount =
+      Left "blob: signature count exceeds 29-bit compressed range"
+  | otherwise = Right ()
+
+-- | Day-1 method calling conventions: ECMA-335 II.23.2.1 @DEFAULT@
+-- (@0x00@) with optional @HASTHIS@ (@0x20@) and @GENERIC@ (@0x10@).
+-- Anything else (@VARARG@, @EXPLICITTHIS@, @FIELD@, native calling
+-- conventions, ...) is outside the emitted shape and refuses
+-- fail-closed instead of decoding under the wrong convention.
+checkMethodCallConv :: Word8 -> Either String ()
+checkMethodCallConv conv
+  | conv == 0x00 || conv == 0x10 || conv == 0x20 || conv == 0x30 =
+      Right ()
+  | otherwise = Left "blob: unsupported method calling convention"
+
+-- | A set @GENERIC@ bit with a zero arity is corrupt: the encoder
+-- sets @GENERIC@ if and only if the arity is positive. An arity above
+-- 'maxSigCount' is likewise corrupt (see 'checkSigCount').
+checkGenericArity :: Bool -> Word32 -> Either String ()
+checkGenericArity genericBit arity
+  | genericBit && arity == 0 =
+      Left "blob: GENERIC method signature needs a positive arity"
+  | arity > maxSigCount =
+      Left "blob: signature count exceeds 29-bit compressed range"
+  | otherwise = Right ()
+
 -- | Pack a 'TypeDefOrRef' into its coded-index value
 -- (@rowIndex << 2 | tag@). Row 0 refuses, as does any coded value
 -- that would exceed the 29-bit compressed range.
@@ -307,7 +341,9 @@ decodeTypeSig unresolve bytes = case bytes of
         (count, rest4) <- decodeCompressedUInt rest3
         -- Fail closed on the degenerate instantiation: the encoder
         -- refuses empty argument lists, so a zero-count blob is
-        -- corrupt input, never an empty instantiation.
+        -- corrupt input, never an empty instantiation. Counts above
+        -- 'maxSigCount' are likewise corrupt (see 'checkSigCount').
+        _ <- checkSigCount count
         (headTy, args, rest5) <- if count == 0
           then Left "blob: GENERICINST needs at least one argument"
           else genericArgs code2 coded (fromIntegral count) rest4
@@ -315,6 +351,7 @@ decodeTypeSig unresolve bytes = case bytes of
       _ -> Left "blob: GENERICINST needs CLASS or VALUETYPE head"
     0x1E -> do
       (idx, rest1) <- decodeCompressedUInt rest
+      _ <- checkSigCount idx
       Right (TMVar idx, rest1)
     _ -> Left "blob: unsupported ELEMENT_TYPE code"
   where
@@ -391,11 +428,14 @@ decodeMethodDefSig
 decodeMethodDefSig unresolve bytes = case bytes of
   [] -> Left "blob: truncated method signature"
   (conv : rest0) -> do
+    _ <- checkMethodCallConv conv
     (genArity, rest1) <-
       if conv .&. 0x10 /= 0
         then decodeCompressedUInt rest0
         else Right (0, rest0)
+    _ <- checkGenericArity (conv .&. 0x10 /= 0) genArity
     (count, rest2) <- decodeCompressedUInt rest1
+    _ <- checkSigCount count
     (ret, rest3) <- decodeTypeSig unresolve rest2
     (params, rest4) <- decodeParams (fromIntegral count) rest3
     Right (conv .&. 0x20 /= 0, genArity, ret, params, rest4)
@@ -461,6 +501,7 @@ decodePropertySig unresolve bytes = case bytes of
   (tag : rest0)
     | tag == 0x08 || tag == 0x28 -> do
         (count, rest1) <- decodeCompressedUInt rest0
+        _ <- checkSigCount count
         (ret, rest2) <- decodeTypeSig unresolve rest1
         (params, rest3) <- decodeParams (fromIntegral count) rest2
         Right (tag .&. 0x20 /= 0, ret, params, rest3)
@@ -501,6 +542,7 @@ decodeLocalVarSig
 decodeLocalVarSig unresolve bytes = case bytes of
   (0x07 : rest0) -> do
     (count, rest1) <- decodeCompressedUInt rest0
+    _ <- checkSigCount count
     decodeLocals (fromIntegral count) rest1
   _ -> Left "blob: LocalVarSig must start with LOCAL_SIG (0x07)"
   where
