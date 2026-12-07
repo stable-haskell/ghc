@@ -256,7 +256,7 @@ digit :: Char -> Bool
 digit c = c >= '0' && c <= '9'
 natural :: JVal -> Either String Integer
 natural (JNum text)
-  | decimal text && (length text < 10 || length text == 10 && text <= "2147483647") = Right (read text)
+  | decimal text && (length text < 10 || length text == 10 && text <= "2147483647") = Right (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 text)
 natural _ = Left "expected natural below 2^31"
 tag :: JVal -> Either String Integer
 tag value = do

@@ -185,7 +185,9 @@ gen depth seed0
 
 strOf :: Int -> String
 strOf s = [pick ((s `div` (4 ^ i)) `mod` 11) | i <- [0 .. (s `mod` 5) :: Int]]
-  where pick k = "a\"\\\n\1\955\x1F600 /\x7f{" !! k
+  where pick k = case drop k "a\"\\\n\1\955\x1F600 /\x7f{" of
+          c : _ -> c
+          [] -> 'a' -- unreachable: k is `mod` 11 over an 11-char alphabet
 
 generatedProps :: [Prop]
 generatedProps =

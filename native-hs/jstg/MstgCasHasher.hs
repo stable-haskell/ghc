@@ -123,6 +123,47 @@ utf8 = B.pack . concatMap enc
                         fromIntegral (0x80 .|. (o .&. 0x3F))
                       ]
 
+-- ------------------------------------------------------------ Total access
+
+-- Note [W179 total list and map access]
+-- The hasher is index-heavy (Tarjan numbering, WL colour classes, slot
+-- permutations).  Every lookup that was a bare '!!', 'Map.!', 'last' or
+-- 'init' is routed through 'at' / 'mget' / 'unsnoc', which are built on the
+-- total '!?' / 'Map.lookup' and fail through 'panic' with a message naming
+-- the broken invariant instead of a context-free "Prelude.!!: index too
+-- large".  The helpers keep the fixity (infixl 9) of the operators they
+-- replace so no expression changes meaning.  Reaching 'panic' means an
+-- internal graph invariant is broken; it is never input-reachable on a
+-- well-formed 'Doc'.
+
+infixl 9 `at`, `mget`
+
+-- | Internal-invariant failure (GHC-style @panic@).
+panic :: String -> a
+panic msg = error ("MstgCasHasher: internal invariant violated: " ++ msg)
+
+-- | Total-by-construction list index; see Note [W179 total list and map access].
+at :: [a] -> Int -> a
+at xs i
+  | i < 0 = panic ("negative list index " ++ show i)
+  | otherwise = go xs i
+  where
+    go [] _ = panic ("list index " ++ show i ++ " out of range")
+    go (y : ys) k = if k == 0 then y else go ys (k - 1)
+
+-- | Total-by-construction map lookup; see Note [W179 total list and map access].
+mget :: Ord k => Map.Map k v -> k -> v
+mget m k = case Map.lookup k m of
+  Just v -> v
+  Nothing -> panic "map key missing"
+
+-- | Split off the last element (base's @unsnoc@ needs base >= 4.19).
+unsnoc :: [a] -> Maybe ([a], a)
+unsnoc = foldr step Nothing
+  where
+    step x Nothing = Just ([], x)
+    step x (Just (ys, l)) = Just (x : ys, l)
+
 -- | Unsigned LEB128 of a non-negative Int.
 leb128 :: Int -> BB.Builder
 leb128 n
@@ -138,7 +179,7 @@ hexLower bs = concatMap hexByte (B.unpack bs)
       let hi = fromIntegral (w `shiftR` 4) :: Int
           lo = fromIntegral (w .&. 0xF) :: Int
        in [hexDig hi, hexDig lo]
-    hexDig d = "0123456789abcdef" !! d
+    hexDig d = "0123456789abcdef" `at` d
 
 -- ------------------------------------------------------------ domain Hasher
 
@@ -424,8 +465,8 @@ keyBytes = utf8
 tarjan :: [(String, [Int])] -> ([[Int]], Map.Map Int Int)
 tarjan keyedSuccs = (comps, compOf)
   where
-    keyAt v = fst (keyedSuccs !! v)
-    succAt v = sortBy (comparing (keyBytes . keyAt)) (snd (keyedSuccs !! v))
+    keyAt v = fst (keyedSuccs `at` v)
+    succAt v = sortBy (comparing (keyBytes . keyAt)) (snd (keyedSuccs `at` v))
     order = sortBy (comparing (keyBytes . keyAt)) [0 .. length keyedSuccs - 1]
     initial :: (Map.Map Int Int, Map.Map Int Int, Set.Set Int, [Int], Int, [[Int]])
     initial = (Map.empty, Map.empty, Set.empty, [], 0, [])
@@ -451,8 +492,8 @@ tarjan keyedSuccs = (comps, compOf)
           comp = sortBy (comparing (keyBytes . keyAt)) (v : above)
        in (idx, low, foldl' (flip Set.delete) onS comp, drop 1 rest, next, comp : cs)
     getIdxMap (idx, _, _, _, _, _) = idx
-    getIdx (idx, _, _, _, _, _) v = idx Map.! v
-    getLow (_, low, _, _, _, _) v = low Map.! v
+    getIdx (idx, _, _, _, _, _) v = idx `mget` v
+    getLow (_, low, _, _, _, _) v = low `mget` v
     getOnS (_, _, onS, _, _, _) = onS
     setLow (idx, low, onS, stack, next, cs) v x = (idx, Map.insert v x low, onS, stack, next, cs)
     (_, _, _, _, _, compsRev) = go order initial
@@ -494,10 +535,10 @@ canonicalOrder pres outTargets
     refine color =
       [ hashRaw (byteStream h)
         | i <- [0 .. n - 1],
-          let tgts = outTargets !! i,
-          let tcols = sort (map (color !!) tgts),
+          let tgts = outTargets `at` i,
+          let tcols = sort (map (color `at`) tgts),
           let h0 = newHasher tagWL,
-          let h1 = mixHash h0 (color !! i),
+          let h1 = mixHash h0 (color `at` i),
           let h2 = mixInt h1 (length tgts),
           let h = foldl' mixHash h2 tcols
       ]
@@ -508,7 +549,7 @@ canonicalOrder pres outTargets
               nextCls = partitionClasses next
            in if nextCls == cls then finish next else wlLoop (r + 1) next nextCls
     finish color =
-      let perm = sortBy (comparing (\i -> (color !! i, pres !! i))) [0 .. n - 1]
+      let perm = sortBy (comparing (\i -> (color `at` i, pres `at` i))) [0 .. n - 1]
        in (perm, color)
 
 -- ------------------------------------------------------------ encoding
@@ -586,13 +627,13 @@ encodeIdentRef env scope open (Ctx mode slots sccKeys visitLog) ident h =
                     SelfEdge ->
                       (mixInt h rSelfEdge, open, if recording then [key] else [])
                     Mutual ->
-                      (mixInt (mixInt h rMutual) (slots Map.! key), open, [])
+                      (mixInt (mixInt h rMutual) (slots `mget` key), open, [])
               | otherwise ->
                   case Map.lookup key (envNodeIdx env) of
                     Just target ->
-                      let depComp = envCompOf env Map.! target
-                          depHash = envCompHash env Map.! depComp
-                          proj = (envCompSlots env Map.! depComp) Map.! key
+                      let depComp = envCompOf env `mget` target
+                          depHash = envCompHash env `mget` depComp
+                          proj = (envCompSlots env `mget` depComp) `mget` key
                        in (mixInt (mixHash (mixInt h rExt) depHash) proj, open, [])
                     Nothing
                       | hasUnit || hasModule ->
@@ -618,7 +659,7 @@ encodeIdentRef env scope open (Ctx mode slots sccKeys visitLog) ident h =
       where
         go gi
           | gi < 0 = Nothing
-          | Set.member k (fst (os !! gi)) =
+          | Set.member k (fst (os `at` gi)) =
               let (before, grp, after) = split3 gi os
                   (members, lg) = grp
                in Just (before ++ [(members, lg ++ [k])] ++ after)
@@ -750,8 +791,8 @@ encodeExpr env scope open ctx expr h =
           (h6, open2, es2) =
             foldl'
               (\(hh, o, es) i ->
-                let (Alt _ _ _ binders rhs) = alts !! i
-                    hh1 = mixInt (mixBytes hh (discs !! i)) (length binders)
+                let (Alt _ _ _ binders rhs) = alts `at` i
+                    hh1 = mixInt (mixBytes hh (discs `at` i)) (length binders)
                     (scope2, hh2) = foldl' (\(sc, hhb) b -> (pushSingle (identKey (binderId b)) sc, encodeBinder b hhb)) (scope1, hh1) binders
                     (hh3, o1, es') = encodeExpr env scope2 o ctx rhs hh2
                  in (hh3, o1, es ++ es'))
@@ -783,13 +824,13 @@ encodeExpr env scope open ctx expr h =
           d2 = maybe d1 (`encodeLit` d1) lit
        in unHash (hashRaw (byteStream d2))
     comparingAlt discs as i j =
-      let (Alt ci _ _ _ _) = as !! i
-          (Alt cj _ _ _ _) = as !! j
+      let (Alt ci _ _ _ _) = as `at` i
+          (Alt cj _ _ _ _) = as `at` j
           di = ci == "default"
           dj = cj == "default"
        in if di /= dj
             then if di then GT else LT
-            else compare (discs !! i) (discs !! j)
+            else compare (discs `at` i) (discs `at` j)
 
 encodeRecLet :: Env -> Scope -> Open -> Ctx -> [Bind] -> Expr -> Hasher -> (Hasher, Open, [String])
 encodeRecLet env scope open ctx binds body h =
@@ -815,9 +856,11 @@ encodeRecLet env scope open ctx binds body h =
                 let inner = outer ++ [(groupKeys, [])]
                     ph = encodeBinder b (newHasher tagLocalLet)
                     (ph1, inner1, _) = encodeRhs env scope inner probeCtx rhs ph
-                    groupLog = snd (last inner1)
-                    outer1 = truncOpen bases (init inner1)
-                    targets = [declIndex Map.! gk | gk <- groupLog, Map.member gk declIndex]
+                    (innerInit, groupLog) = case unsnoc inner1 of
+                      Just (initial, (_, lastLog)) -> (initial, lastLog)
+                      Nothing -> panic "probeMember: empty inner scope stack"
+                    outer1 = truncOpen bases innerInit
+                    targets = [declIndex `mget` gk | gk <- groupLog, Map.member gk declIndex]
                  in (unHash (hashRaw (byteStream ph1)), targets, outer1)
               (pres, visitLogs, outerF) =
                 foldl'
@@ -826,12 +869,12 @@ encodeRecLet env scope open ctx binds body h =
                   binds
               (perm, colors) = canonicalOrder pres visitLogs
               slotOrder = minimizeLetOrder env binds scope outerF ctx perm colors pres body
-              frame = [declKeys !! (slotOrder !! s) | s <- [0 .. k - 1]]
+              frame = [declKeys `at` (slotOrder `at` s) | s <- [0 .. k - 1]]
               scope1 = pushFrame frame scope
               (h1, open1, es1) =
                 foldl'
                   (\(hh, o, es) s ->
-                    let (Bind b rhs) = binds !! (slotOrder !! s)
+                    let (Bind b rhs) = binds `at` (slotOrder `at` s)
                         hhb = encodeBinder b hh
                         (hh1, o1, es') = encodeRhs env scope1 o ctx rhs hhb
                      in (hh1, o1, es ++ es'))
@@ -853,7 +896,7 @@ tiedBlocks :: [B.ByteString] -> [Hash256] -> [[Int]]
 tiedBlocks pres colors =
   [b | (_, b) <- byTie, length b > 1]
   where
-    tieKey i = hashToHex (colors !! i) ++ "/" ++ hexLower (pres !! i)
+    tieKey i = hashToHex (colors `at` i) ++ "/" ++ hexLower (pres `at` i)
     byTie =
       foldl'
         ( \acc i ->
@@ -870,7 +913,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
   let k = length decl
       anyTie =
         any
-          (\s -> let a = basePerm !! s; b = basePerm !! (s + 1) in colors !! a == colors !! b && pres !! a == pres !! b)
+          (\s -> let a = basePerm `at` s; b = basePerm `at` (s + 1) in colors `at` a == colors `at` b && pres `at` a == pres `at` b)
           [0 .. k - 2]
    in if not anyTie
         then basePerm
@@ -880,7 +923,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
            in if null blocks
                 then basePerm
                 else
-                  let blockSlots = [[s | s <- [0 .. k - 1], (basePerm !! s) `elem` block] | block <- blocks]
+                  let blockSlots = [[s | s <- [0 .. k - 1], (basePerm `at` s) `elem` block] | block <- blocks]
                       arrangements = [permuteInto block 0 | block <- blocks]
                       total = product (map length arrangements)
                    in if total > 1024
@@ -899,7 +942,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
                               applyCombo combo =
                                 foldl'
                                   ( \cand (j, sl, arr) ->
-                                      let chosen = arr !! (combo !! j)
+                                      let chosen = arr `at` (combo `at` j)
                                        in updateList cand (zip sl chosen)
                                   )
                                   basePerm
@@ -913,7 +956,7 @@ nextCombo combo sizes = go 0 combo
   where
     go j c
       | j >= length c = Nothing
-      | c !! j + 1 < sizes !! j = Just (take j c ++ [c !! j + 1] ++ drop (j + 1) c)
+      | c `at` j + 1 < sizes `at` j = Just (take j c ++ [c `at` j + 1] ++ drop (j + 1) c)
       | otherwise = go (j + 1) (take j c ++ [0] ++ drop (j + 1) c)
 
 permuteInto :: [Int] -> Int -> [[Int]]
@@ -921,20 +964,20 @@ permuteInto a from
   | from >= length a = [a]
   | otherwise = concat [permuteInto (swapElems a from i) (from + 1) | i <- [from .. length a - 1]]
   where
-    swapElems xs p q = [if kk == p then xs !! q else if kk == q then xs !! p else x | (kk, x) <- zip [0 ..] xs]
+    swapElems xs p q = [if kk == p then xs `at` q else if kk == q then xs `at` p else x | (kk, x) <- zip [0 ..] xs]
 
 evalLetOrder :: Env -> [Bind] -> Scope -> Open -> Ctx -> [Int] -> Expr -> B.ByteString
 evalLetOrder env decl scope open ctx slotOrder body =
   let k = length decl
       h0 = mixInt (newHasher tagLocalLetEval) k
-      frame = [identKey (binderId b) | s <- [0 .. k - 1], let (Bind b _) = decl !! (slotOrder !! s)]
+      frame = [identKey (binderId b) | s <- [0 .. k - 1], let (Bind b _) = decl `at` (slotOrder `at` s)]
       scope1 = pushFrame frame scope
       Ctx mode slots sccKeys _ = ctx
       cand = Ctx mode slots sccKeys Nothing
       (h1, open1, _) =
         foldl'
           ( \(hh, o, _) s ->
-              let (Bind b rhs) = decl !! (slotOrder !! s)
+              let (Bind b rhs) = decl `at` (slotOrder `at` s)
                   hhb = encodeBinder b hh
                in encodeRhs env scope1 o cand rhs hhb
           )
@@ -978,12 +1021,12 @@ buildJob :: Doc -> Job
 buildJob doc =
   let (nodes, nodeIdx) = collectNodes doc
       graph =
-        [ sortBy (comparing (keyBytes . nodeKey . (nodes !!))) (Set.toList refs)
+        [ sortBy (comparing (keyBytes . nodeKey . (nodes `at`))) (Set.toList refs)
           | n <- nodes,
             let refs = case nodeRhs n of
                   Nothing -> Set.empty
                   Just rhs ->
-                    Set.map (nodeIdx Map.!) (Set.filter (`Map.member` nodeIdx) (freeRefsRhs nodeIdx Map.empty rhs))
+                    Set.map (nodeIdx `mget`) (Set.filter (`Map.member` nodeIdx) (freeRefsRhs nodeIdx Map.empty rhs))
         ]
       (comps, compOf) = tarjan (zip (map nodeKey nodes) graph)
    in Job nodes nodeIdx graph comps compOf
@@ -1010,14 +1053,14 @@ hashComponent job memo comp =
   case Map.lookup comp memo of
     Just r -> (memo, r)
     Nothing ->
-      let members = jobComps job !! comp
+      let members = jobComps job `at` comp
           deps =
             Set.toAscList
               ( Set.fromList
-                  [ jobCompOf job Map.! w
+                  [ jobCompOf job `mget` w
                     | v <- members,
-                      w <- jobGraph job !! v,
-                      jobCompOf job Map.! w /= comp
+                      w <- jobGraph job `at` v,
+                      jobCompOf job `mget` w /= comp
                   ]
               )
           memo1 = foldl' (\m d -> fst (hashComponent job m d)) memo deps
@@ -1033,9 +1076,9 @@ hashComponent job memo comp =
        in (Map.insert comp (hsh, slots) memo1, (hsh, slots))
   where
     hashSingle env v =
-      let node = jobNodes job !! v
+      let node = jobNodes job `at` v
           key = nodeKey node
-          selfRec = v `elem` (jobGraph job !! v)
+          selfRec = v `elem` (jobGraph job `at` v)
           slots = Map.singleton key 0
           ctx = Ctx Mutual slots (Set.singleton key) Nothing
           (bodyBytes, _, _) = encodeNode env [] [] ctx node
@@ -1043,27 +1086,27 @@ hashComponent job memo comp =
           canonical = byteStream (mixBytes h bodyBytes)
        in (hashRaw canonical, slots)
     hashMulti env members =
-      let ordered = sortBy (comparing (\v -> keyBytes (nodeKey (jobNodes job !! v)))) members
+      let ordered = sortBy (comparing (\v -> keyBytes (nodeKey (jobNodes job `at` v)))) members
           k = length ordered
-          keys = map (\v -> nodeKey (jobNodes job !! v)) ordered
+          keys = map (\v -> nodeKey (jobNodes job `at` v)) ordered
           sccKeys = Set.fromList keys
           preIndex = Map.fromList (zip keys [0 ..])
           probeOne v =
             let ctx = Ctx SelfEdge Map.empty sccKeys (Just [])
-                (stream, _, entries) = encodeNode env [] [] ctx (jobNodes job !! v)
+                (stream, _, entries) = encodeNode env [] [] ctx (jobNodes job `at` v)
                 -- Pre-hash for canonical ordering is the 32-byte SHA-256 of
                 -- the full node stream; the final encoding mixes the stream.
                 pre = unHash (hashRaw stream)
-                targets = [preIndex Map.! e | e <- entries, Map.member e preIndex]
+                targets = [preIndex `mget` e | e <- entries, Map.member e preIndex]
              in (pre, targets)
           (pres, visitLogs) = unzip (map probeOne ordered)
           (perm, _) = canonicalOrder pres visitLogs
-          slots = Map.fromList [(keys !! (perm !! slot), slot) | slot <- [0 .. k - 1]]
-          nodeByKey key = jobNodes job !! (jobNodeIdx job Map.! key)
+          slots = Map.fromList [(keys `at` (perm `at` slot), slot) | slot <- [0 .. k - 1]]
+          nodeByKey key = jobNodes job `at` (jobNodeIdx job `mget` key)
           hF =
             foldl'
               ( \hh slot ->
-                  let key = keys !! (perm !! slot)
+                  let key = keys `at` (perm `at` slot)
                       ctx = Ctx Mutual slots sccKeys Nothing
                       (b, _, _) = encodeNode env [] [] ctx (nodeByKey key)
                    in mixBytes hh b

@@ -15,6 +15,7 @@
 -- accepted code points here: no additional Unicode scalar-value policy.
 module LiteralValidate (validateLiterals) where
 
+import Data.Char (isDigit)
 import Data.List (intercalate)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..), hasDuplicateKeys)
@@ -141,13 +142,13 @@ inspect (Lit, path, value) = do
         (lo, hi) <- maybe (uncovered (path ++ "/type: unknown number type " ++ ty)) Right (lookup ty ranges)
         -- The right operand is deliberately not evaluated on the length leg.
         let bad = length (dropWhile (== '-') val) > 20 ||
-                  let n = read val :: Integer in n < lo || n > hi
+                  maybe True (\n -> n < lo || n > hi) (readDecimal val)
         pure ([path ++ "/value: value " ++ val ++ " does not fit type " ++ ty | bad], [])
     "char" -> do
       keys path ["l", "value"] [] obj
       val <- textField path "value" obj
       ensure (decimal False val) (path ++ "/value: schema char decimal prerequisite not met")
-      let bad = length val > 7 || (read val :: Integer) > 0x10ffff
+      let bad = length val > 7 || maybe True (> 0x10ffff) (readDecimal val)
       pure ([path ++ "/value: char value " ++ val ++ " is not a code point" | bad], [])
     "string" -> plain path ["l", "bytes"] ["bytes"] obj
     "float" -> plain path ["l", "bits"] ["bits"] obj
@@ -178,6 +179,17 @@ ranges = [("int", signed 63), ("int64", signed 63), ("int8", signed 7),
 
 -- ASCII schema grammar: ^(0|-?[1-9][0-9]*)$ or ^(0|[1-9][0-9]*)$.
 -- This does not parse an unbounded Integer; bignat has no V7.2 size bound.
+-- Note [W179 total decimal reading]
+-- 'read' is partial; literal ranges are checked with 'readDecimal', which
+-- yields 'Nothing' for anything but an optionally negated digit string.
+-- 'Nothing' is treated as out of range (fail closed), although 'decimal'
+-- has already rejected such text before the range check is reached.
+readDecimal :: String -> Maybe Integer
+readDecimal ('-' : ds) = negate <$> readDecimal ds
+readDecimal ds
+  | not (null ds) && all isDigit ds = Just (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  | otherwise = Nothing
+
 decimal :: Bool -> String -> Bool
 decimal _ "0" = True
 decimal signed ('-' : xs) | signed = positive xs
