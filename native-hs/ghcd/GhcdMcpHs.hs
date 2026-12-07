@@ -40,8 +40,9 @@ import GHC.Data.Bag (bagToList)
 import GHC.Data.FastString (mkFastString, unpackFS)
 import GHC.Data.StringBuffer (stringToStringBuffer)
 import GHC.Driver.Config.Parser (initParserOpts)
-import GHC.Driver.Session (DynFlags)
+import GHC.Driver.Session (DynFlags, xopt_set)
 import GHC.Parser (parseModule)
+import GHC.LanguageExtensions (Extension (LambdaCase))
 import GHC.Parser.Annotation (getHasLoc)
 import GHC.Parser.Lexer
 import qualified GHC.Types.Error as GErr
@@ -142,9 +143,10 @@ renderEnvelopeMessage psm =
 
 -- | Parse one source text with the real GHC parser, keeping every
 -- diagnostic envelope (errors and warnings) alongside the optional AST.
+-- See Note [LamCases in GhcdMcpHs].
 parseHsText :: DynFlags -> String -> String -> ([GhcEnvelope], Maybe (Located (H.HsModule H.GhcPs)))
 parseHsText df fname src =
-  let opts = initParserOpts df
+  let opts = initParserOpts (xopt_set df LambdaCase)
       buf = stringToStringBuffer src
       loc = mkRealSrcLoc (mkFastString fname) 1 1
   in case unP parseModule (initParserState opts buf loc) of
@@ -249,19 +251,55 @@ walkMatch :: String -> Bool -> H.Match H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bo
 walkMatch fname inLet m = case m of
   H.Match{ H.m_grhss = grhss } -> walkGRHSs fname inLet grhss
 
--- | Hole spans of a guarded right-hand side group. Guards are skipped:
--- the extractor refuses guarded equations, so a module reaching the
--- lowering stage has none. @where@ bindings are walked as under-let.
+-- | Hole spans of a guarded right-hand side group. Guards lower
+-- through 'SurfaceSyntax.guardedRhs' (See Note [Lowered-form holes in
+-- GhcdMcpHs]), so guard statements are walked; @where@ bindings are
+-- walked as under-let.
 walkGRHSs :: String -> Bool -> H.GRHSs H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bool)]
 walkGRHSs fname inLet g = case g of
   H.GRHSs{ H.grhssGRHSs = grhss, H.grhssLocalBinds = lbs } ->
     concatMap (walkGRHS fname inLet . unLoc) (NE.toList grhss)
       ++ walkLocalBinds fname lbs
 
--- | Hole spans of one unguarded equation.
+-- | Hole spans of one equation: its guards plus its right-hand side.
+-- See Note [Lowered-form holes in GhcdMcpHs].
 walkGRHS :: String -> Bool -> H.GRHS H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bool)]
 walkGRHS fname inLet gr = case gr of
-  H.GRHS _ext _guards rhs -> walkLExpr fname inLet rhs
+  H.GRHS _ext guards rhs ->
+    concatMap (walkGuardStmt fname inLet . unLoc) guards
+      ++ walkLExpr fname inLet rhs
+
+-- | Hole spans of one equation-guard statement, mirroring 'guardAlt'
+-- in 'GhcParserExtractor' (which lowers 'H.BodyStmt' conditions and
+-- 'H.BindStmt' scrutinees through 'SurfaceSyntax.guardedRhs').
+-- Patterns bind no holes. Every other guard statement form is refused
+-- downstream, so its holes can never reach lowering.
+-- See Note [Lowered-form holes in GhcdMcpHs].
+walkGuardStmt :: String -> Bool -> H.Stmt H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bool)]
+walkGuardStmt fname inLet st = case st of
+  H.BindStmt _ _pat scrut -> walkLExpr fname inLet scrut
+  H.BodyStmt _ cond _ _ -> walkLExpr fname inLet cond
+  H.LastStmt{} -> []
+  H.LetStmt{} -> []
+  H.ParStmt{} -> []
+  H.TransStmt{} -> []
+  H.RecStmt{} -> []
+
+-- | Hole spans of one list-comprehension statement, mirroring
+-- 'listCompStmts' in 'GhcParserExtractor' (which lowers generators,
+-- guards, local lets, and the result expression through
+-- 'SurfaceSyntax.lowerListComp'). Other statement forms never occur
+-- in an accepted comprehension and are refused downstream.
+-- See Note [Lowered-form holes in GhcdMcpHs].
+walkLcStmt :: String -> Bool -> H.Stmt H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bool)]
+walkLcStmt fname inLet st = case st of
+  H.LastStmt _ body _ _ -> walkLExpr fname inLet body
+  H.BindStmt _ _pat scrut -> walkLExpr fname inLet scrut
+  H.BodyStmt _ cond _ _ -> walkLExpr fname inLet cond
+  H.LetStmt _ binds -> walkLocalBinds fname binds
+  H.ParStmt{} -> []
+  H.TransStmt{} -> []
+  H.RecStmt{} -> []
 
 -- | Hole spans of a @where@/@let@ group. Everything beneath is marked:
 -- inlining could duplicate or drop these holes.
@@ -281,9 +319,50 @@ walkLBind fname lb = case lb of
   H.VarBind{} -> []
   H.PatSynBind{} -> []
 
+-- Note [LamCases in GhcdMcpHs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GhcParserExtractor.parseHsModuleText' parses with @LambdaCase@ forced
+-- on so the lexer reads @\cases@ as a keyword, and lowers both @\case@
+-- and @\cases@ through 'SurfaceSyntax.lowerLamCase' (See Note
+-- [LambdaCase Desugaring] in 'SurfaceSyntax'). This module must agree on
+-- both sides: 'parseHsText' forces the same extension (otherwise @\cases@
+-- lexes as an ordinary variable and the module fails to parse), and
+-- 'walkLExpr' descends into 'H.LamCases' match groups exactly like
+-- 'H.LamCase' (otherwise holes under @\cases@ are silently dropped while
+-- the extractor lowers them, so @fill_hole@ and hole diagnostics miss
+-- them). Multi-pattern alternatives need no special casing: 'walkMatch'
+-- walks every right-hand side whatever the arity.
+--
+-- Note [Lowered-form holes in GhcdMcpHs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GhcParserExtractor' lowers boolean and pattern guards through
+-- 'SurfaceSyntax.guardedRhs', multi-way if through the same chain (See
+-- Note [Boolean Guard Desugaring], See Note [Pattern Guard
+-- Desugaring], and See Note [MultiWayIf Desugaring] in
+-- 'SurfaceSyntax'), list comprehensions through
+-- 'SurfaceSyntax.lowerListComp', and bounded arithmetic sequences
+-- through 'lowerEnumFromTo'/'lowerEnumFromThenTo' (See Note [List
+-- Comprehension and Arithmetic Sequence Desugaring]). This module must
+-- walk every expression those lowerings can carry holes through:
+-- 'walkGRHS' descends into guard statements exactly like 'guardAlt'
+-- ('H.BodyStmt' conditions and 'H.BindStmt' scrutinees; patterns bind
+-- no holes), 'walkLExpr' descends into 'H.HsMultiIf' alternatives via
+-- 'walkGRHS', into 'H.HsDo' list-comprehension statements via
+-- 'walkLcStmt', and into 'FromTo'/'FromThenTo' bounds. Anything else
+-- stays refused downstream ('H.LetStmt' guards, parallel/transform
+-- comprehensions, plain @do@-notation, tuples, records, sections,
+-- open-ended sequences, ...), so its holes can never reach lowering
+-- and are correctly left unwalked. Before this fix, a hole in a walked
+-- position was silently dropped from hole diagnostics while the
+-- extractor lowered it — worse, the unpatched hole still reached the
+-- extractor, which refuses typed holes, so the whole file failed to
+-- load while @fill_hole@ and hole spans missed exactly the positions
+-- the new lowerings added.
+--
 -- | Hole spans of one expression with their source spans. Only the
 -- subset the extractor supports is descended; anything else is refused
 -- downstream, so its holes can never reach lowering.
+-- See Note [Lowered-form holes in GhcdMcpHs].
 walkLExpr :: String -> Bool -> H.LHsExpr H.GhcPs -> [(Span, Bool)]
 walkLExpr fname inLet le = case unLoc le of
   H.HsHole _ext -> [(srcSpanToSpan fname (getHasLoc le), inLet)]
@@ -298,12 +377,18 @@ walkLExpr fname inLet le = case unLoc le of
   H.HsLam _ext variant mg -> case variant of
     H.LamSingle -> walkMatches fname inLet mg
     H.LamCase -> walkMatches fname inLet mg
-    H.LamCases -> []
+    -- See Note [LamCases in GhcdMcpHs].
+    H.LamCases -> walkMatches fname inLet mg
   H.HsLet _ext binds body -> walkLocalBinds fname binds ++ walkLExpr fname True body
   H.HsCase _ext scrut mg -> rec scrut ++ walkMatches fname inLet mg
   H.HsIf _ext c t f -> rec c ++ rec t ++ rec f
-  H.HsMultiIf _ext _alts -> []
-  H.HsDo{} -> []
+  H.HsMultiIf _ext alts ->
+    -- See Note [Lowered-form holes in GhcdMcpHs].
+    concatMap (walkGRHS fname inLet . unLoc) (NE.toList alts)
+  H.HsDo _ext flavour stmts -> case flavour of
+    -- See Note [Lowered-form holes in GhcdMcpHs].
+    H.ListComp -> concatMap (walkLcStmt fname inLet . unLoc) (unLoc stmts)
+    _notListComp -> []
   H.ExplicitList _ext xs -> concatMap rec xs
   H.ExplicitTuple{} -> []
   H.ExplicitSum{} -> []
@@ -327,7 +412,12 @@ walkLExpr fname inLet le = case unLoc le of
   H.HsOverLabel _ext _o -> []
   H.SectionL{} -> []
   H.SectionR{} -> []
-  H.ArithSeq{} -> []
+  H.ArithSeq _ _ sq -> case sq of
+    -- See Note [Lowered-form holes in GhcdMcpHs].
+    H.FromTo a b -> rec a ++ rec b
+    H.FromThenTo a b c -> rec a ++ rec b ++ rec c
+    H.From{} -> []
+    H.FromThen{} -> []
   where
     rec = walkLExpr fname inLet
 
