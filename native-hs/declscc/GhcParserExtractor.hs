@@ -1,5 +1,6 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
--- | Real GHC 9.14 'GHC.Parser' \/ 'HsModule' AST extractor for the
+-- | Real GHC 'GHC.Parser' \/ 'HsModule' AST extractor for the
 -- module-free declaration-SCC frontend.
 --
 -- The toy 'ParallelUnitParser' understands only a small documented
@@ -43,8 +44,35 @@
 --   pragmas, @SCC@ pragmas, standalone kind signatures, @MINIMAL@
 --   pragmas, and type-variable kind annotations (kinds are erased).
 --
--- Pinned toolchain: GHC 9.14
+-- Pinned toolchains: GHC 9.8.4 and GHC 9.14
 -- (@-package ghc -package ghc-boot -package containers@).
+--
+-- Note [GHC version compatibility]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The parsed AST differs between GHC 9.8 (@__GLASGOW_HASKELL__ == 908@)
+-- and GHC 9.14 (@__GLASGOW_HASKELL__ == 914@). Every difference is
+-- localised behind a CPP guard at the use site, named after the GHC
+-- release that introduced (or removed) the newer shape:
+--
+-- * @>= 910@: unified 'H.HsLam' with 'H.LamSingle'\/'H.LamCase'\/
+--   'H.LamCases' (replacing the separate 'H.HsLamCase'), embedded
+--   types ('H.HsEmbTy', 'H.EmbTyPat', 'H.InvisPat'), and the
+--   token-free 'H.HsPar', 'H.HsLet', 'H.HsAppType', 'H.HsAppKindTy',
+--   'H.AsPat', 'H.ParPat', and @IE@ shapes.
+-- * @>= 912@: the 'H.HsTyVarBndr' redesign ('H.HsTvb' with
+--   'H.HsBndrVar'\/'H.HsBndrWildCard', replacing 'H.UserTyVar'\/
+--   'H.KindedTyVar'), expression-level 'H.HsForAll'\/'H.HsQual'\/
+--   'H.HsFunArr', 'H.OrPat', 'H.IEDefault', and
+--   'H.HsMultilineString' ('H.HsRecSel' was removed).
+-- * @>= 913@: the 9.14 series (stable-haskell 9.14.0 reports 913):
+--   'H.SpecSigE', 'H.HsHole' (replacing 'H.HsUnboundVar'), 'H.IEData',
+--   'H.ideclLevelSpec', 'NonEmpty' match\/guard lists, and the
+--   'H.HsConDeclField'\/'H.cdf_type' constructor vocabulary (replacing
+--   'H.ConDeclField'\/'H.cd_fld_type' with 'H.HsScaled' wrappers and
+--   'H.HsBangTy' inside field types).
+--
+-- Behaviour on GHC 9.14 is unchanged: the @#if@ branch at every site
+-- is the exact code that compiled there before.
 module GhcParserExtractor
   ( GhcParseError (..)
   , renderGhcParseError
@@ -60,7 +88,11 @@ import Control.Monad (join)
 import Data.Char (isUpper)
 import Data.Maybe (isJust, maybeToList)
 import qualified Data.Set as Set
+#if __GLASGOW_HASKELL__ >= 913
 import qualified Data.List.NonEmpty as NE
+#else
+import GHC.Data.Bag (bagToList)
+#endif
 
 import qualified GHC
 import GHC.Driver.Config.Parser (initParserOpts)
@@ -240,10 +272,14 @@ rdrNameVar n = case n of
 wrappedOcc :: H.LIEWrappedName H.GhcPs -> Either String Name
 wrappedOcc lw = case unLoc lw of
   H.IEName _ n -> rdrOcc n
+#if __GLASGOW_HASKELL__ >= 913
   H.IEData _ n -> rdrOcc n
+#endif
   H.IEType _ n -> rdrOcc n
   H.IEPattern _ n -> rdrOcc n
+#if __GLASGOW_HASKELL__ >= 912
   H.IEDefault _ n -> rdrOcc n
+#endif
 
 -- ------------------------------------------------------------ exports
 
@@ -252,6 +288,7 @@ wrappedOcc lw = case unLoc lw of
 -- with Haddock disabled anyway).
 extractExport :: H.IE H.GhcPs -> Either String (Maybe ExportSpec)
 extractExport ie = case ie of
+#if __GLASGOW_HASKELL__ >= 910
   H.IEVar _ w _ -> fmap (Just . XVar) (wrappedOcc w)
   H.IEThingAbs _ w _ -> fmap (Just . XVar) (wrappedOcc w)
   H.IEThingAll _ w _ -> fmap (Just . (`XData` Nothing)) (wrappedOcc w)
@@ -261,6 +298,17 @@ extractExport ie = case ie of
     return (Just (XData t (Just cs)))
   H.IEThingWith _ _ (H.IEWildcard _) _ _ ->
     Left "export wildcard `T(C, ..)` is outside the DeclSCC subset"
+#else
+  H.IEVar _ w -> fmap (Just . XVar) (wrappedOcc w)
+  H.IEThingAbs _ w -> fmap (Just . XVar) (wrappedOcc w)
+  H.IEThingAll _ w -> fmap (Just . (`XData` Nothing)) (wrappedOcc w)
+  H.IEThingWith _ w H.NoIEWildcard subs -> do
+    t <- wrappedOcc w
+    cs <- mapM wrappedOcc subs
+    return (Just (XData t (Just cs)))
+  H.IEThingWith _ _ (H.IEWildcard _) _ ->
+    Left "export wildcard `T(C, ..)` is outside the DeclSCC subset"
+#endif
   H.IEModuleContents _ m -> Right (Just (XMod (moduleNameString (unLoc m))))
   H.IEGroup _ _ _ -> Right Nothing
   H.IEDoc _ _ -> Right Nothing
@@ -276,10 +324,12 @@ extractImport d = do
   src <- case H.ideclSource d of
     H.IsBoot -> Right True
     H.NotBoot -> Right False
+#if __GLASGOW_HASKELL__ >= 913
   case H.ideclLevelSpec d of
     H.NotLevelled -> Right ()
     _ -> Left ("import of `" ++ mname
       ++ "`: Template Haskell level imports are outside the DeclSCC subset")
+#endif
   let qual = case H.ideclQualified d of
         H.NotQualified -> False
         _ -> True
@@ -308,6 +358,7 @@ extractImport d = do
 -- imports every constructor; documentation items cannot occur here.
 extractImpSpec :: H.IE H.GhcPs -> Either String ImpSpec
 extractImpSpec ie = case ie of
+#if __GLASGOW_HASKELL__ >= 910
   H.IEVar _ w _ -> IVar <$> wrappedOcc w
   H.IEThingAbs _ w _ -> (`IData` Just []) <$> wrappedOcc w
   H.IEThingAll _ w _ -> (`IData` Nothing) <$> wrappedOcc w
@@ -317,6 +368,17 @@ extractImpSpec ie = case ie of
     return (IData t (Just cs))
   H.IEThingWith _ _ (H.IEWildcard _) _ _ ->
     Left "import wildcard `T(C, ..)` is outside the DeclSCC subset"
+#else
+  H.IEVar _ w -> IVar <$> wrappedOcc w
+  H.IEThingAbs _ w -> (`IData` Just []) <$> wrappedOcc w
+  H.IEThingAll _ w -> (`IData` Nothing) <$> wrappedOcc w
+  H.IEThingWith _ w H.NoIEWildcard subs -> do
+    t <- wrappedOcc w
+    cs <- mapM wrappedOcc subs
+    return (IData t (Just cs))
+  H.IEThingWith _ _ (H.IEWildcard _) _ ->
+    Left "import wildcard `T(C, ..)` is outside the DeclSCC subset"
+#endif
   H.IEModuleContents _ _ ->
     Left "module re-export is not a legal import-list item"
   H.IEGroup _ _ _ -> Left "unexpected documentation in import list"
@@ -388,10 +450,17 @@ extractTyCl tc = case tc of
       _ -> Left ("class `" ++ name
         ++ "`: associated type defaults are outside the DeclSCC subset")
     methods <- concat <$> mapM (extractClassSig . unLoc) sigs
+#if __GLASGOW_HASKELL__ >= 913
     case meths of
       [] -> return [DClass name params methods]
       _ -> Left ("class `" ++ name
         ++ "`: default method implementations are outside the DeclSCC subset")
+#else
+    case H.isEmptyLHsBinds meths of
+      True -> return [DClass name params methods]
+      False -> Left ("class `" ++ name
+        ++ "`: default method implementations are outside the DeclSCC subset")
+#endif
   H.FamDecl _ _ ->
     Left "type/data families are outside the DeclSCC subset"
 
@@ -446,12 +515,21 @@ cvtCon cd = case cd of
       Just _ -> Left ("constructor `" ++ name
         ++ "`: constructor contexts are outside the DeclSCC subset")
     (argTys, fieldNames) <- case args of
+#if __GLASGOW_HASKELL__ >= 913
       H.PrefixCon fs -> do
         tys <- mapM (cvtType . unLoc . H.cdf_type) fs
         return (tys, [])
       H.InfixCon f1 f2 -> do
         tys <- mapM (cvtType . unLoc . H.cdf_type) [f1, f2]
         return (tys, [])
+#else
+      H.PrefixCon _ fs -> do
+        tys <- mapM (cvtType . unLoc . H.hsScaledThing) fs
+        return (tys, [])
+      H.InfixCon f1 f2 -> do
+        tys <- mapM (cvtType . unLoc . H.hsScaledThing) [f1, f2]
+        return (tys, [])
+#endif
       H.RecCon lfs -> do
         groups <- mapM (recDeclField . unLoc) (unLoc lfs)
         let flat = concat groups
@@ -462,11 +540,19 @@ cvtCon cd = case cd of
 
 -- | One @f, g :: T@ group of a record constructor: a (name, type) pair
 -- per field name.
+#if __GLASGOW_HASKELL__ >= 913
 recDeclField :: H.HsConDeclRecField H.GhcPs -> Either String [(Name, Ty)]
 recDeclField fld = case fld of
   H.HsConDeclRecField{ H.cdrf_names = ns, H.cdrf_spec = spec } -> do
     ty <- cvtType (unLoc (H.cdf_type spec))
     mapM (\n -> (\f -> (f, ty)) <$> fieldName n) ns
+#else
+recDeclField :: H.ConDeclField H.GhcPs -> Either String [(Name, Ty)]
+recDeclField fld = case fld of
+  H.ConDeclField{ H.cd_fld_names = ns, H.cd_fld_type = ty } -> do
+    t <- cvtType (unLoc ty)
+    mapM (\n -> (\f -> (f, t)) <$> fieldName n) ns
+#endif
 
 -- | A record field label; qualified labels are outside the subset.
 fieldName :: H.LFieldOcc H.GhcPs -> Either String Name
@@ -477,12 +563,34 @@ fieldName l = do
     Just _ -> Left "qualified record field names are outside the DeclSCC subset"
 
 -- | One @f = v@ binding of a record update (a pun reads @f = f@).
+#if __GLASGOW_HASKELL__ >= 913
 updBind :: H.HsFieldBind (H.LFieldOcc H.GhcPs) (H.LHsExpr H.GhcPs)
         -> Either String (Name, Expr)
 updBind b = do
   f <- fieldName (H.hfbLHS b)
   v <- if H.hfbPun b then Right (EVar Nothing f) else cvtExpr (unLoc (H.hfbRHS b))
   return (f, v)
+#else
+updBind :: H.HsFieldBind (H.LAmbiguousFieldOcc H.GhcPs) (H.LHsExpr H.GhcPs)
+        -> Either String (Name, Expr)
+updBind b = do
+  f <- updFieldName (unLoc (H.hfbLHS b))
+  v <- if H.hfbPun b then Right (EVar Nothing f) else cvtExpr (unLoc (H.hfbRHS b))
+  return (f, v)
+
+-- | A record-update field label. A qualified label is outside the subset,
+-- exactly like 'fieldName'.
+updFieldName :: H.AmbiguousFieldOcc H.GhcPs -> Either String Name
+updFieldName occ = case occ of
+  H.Unambiguous _ l -> noQual (unLoc l)
+  H.Ambiguous _ l -> noQual (unLoc l)
+  where
+    noQual l = do
+      (q, f) <- rdrNameVar l
+      case q of
+        Nothing -> Right f
+        Just _ -> Left "qualified record field names are outside the DeclSCC subset"
+#endif
 
 -- | The bindings of a record construction or pattern, with the
 -- trailing-@..@ flag. The parser fills a pun's value with a placeholder
@@ -508,11 +616,17 @@ tyVarNames tvs = case tvs of
 -- | Name of one type-variable binder. Anonymous wildcards have no
 -- surface form and are refused loudly.
 tyVarBndrName :: H.HsTyVarBndr flag H.GhcPs -> Either String Name
+#if __GLASGOW_HASKELL__ >= 912
 tyVarBndrName b = case b of
   H.HsTvb _ _ var _ -> case var of
     H.HsBndrVar _ n -> rdrOcc n
     H.HsBndrWildCard _ ->
       Left "anonymous type-variable binders are outside the DeclSCC subset"
+#else
+tyVarBndrName b = case b of
+  H.UserTyVar _ _ n -> rdrOcc n
+  H.KindedTyVar _ _ n _ -> rdrOcc n
+#endif
 
 -- | Extract a top-level signature. One 'DSig' per bound name; fixity,
 -- inline, specialize, minimal, and SCC signatures carry no DeclSCC
@@ -531,7 +645,9 @@ extractSigTop s = case s of
   H.FixSig _ _ -> Right []
   H.InlineSig _ _ _ -> Right []
   H.SpecSig _ _ _ _ -> Right []
+#if __GLASGOW_HASKELL__ >= 913
   H.SpecSigE _ _ _ _ -> Right []
+#endif
   H.SpecInstSig _ _ -> Right []
   H.MinimalSig _ _ -> Right []
   H.SCCFunSig _ _ _ -> Right []
@@ -607,7 +723,11 @@ extractClsInst ci = case ci of
       [] -> Right ()
       _ -> Left ("instance of `" ++ cls
         ++ "`: data family instances are outside the DeclSCC subset")
+#if __GLASGOW_HASKELL__ >= 913
     meths <- mapM (instMethod . unLoc) binds
+#else
+    meths <- mapM (instMethod . unLoc) (bagToList binds)
+#endif
     return [DInst cls headTy meths]
 
 -- | Class name at the head of an applied type spine.
@@ -682,7 +802,11 @@ matchClause :: H.Match H.GhcPs (H.LHsExpr H.GhcPs)
             -> Either String ([Pat], Expr)
 matchClause m = case m of
   H.Match{ H.m_pats = pats, H.m_grhss = g } -> do
+#if __GLASGOW_HASKELL__ >= 912
     ps <- mapM (cvtPat . unLoc) (unLoc pats)
+#else
+    ps <- mapM (cvtPat . unLoc) pats
+#endif
     e <- grhssBody g
     return (ps, e)
 
@@ -694,7 +818,11 @@ matchClause m = case m of
 grhssBody :: H.GRHSs H.GhcPs (H.LHsExpr H.GhcPs) -> Either String Expr
 grhssBody g = case g of
   H.GRHSs{ H.grhssGRHSs = alts, H.grhssLocalBinds = lbs } ->
+#if __GLASGOW_HASKELL__ >= 913
     case NE.toList alts of
+#else
+    case alts of
+#endif
       [] -> Left "empty right-hand side"
       [lgrhs] | H.GRHS _ [] rhs <- unLoc lgrhs -> do
         body <- cvtExpr (unLoc rhs)
@@ -768,7 +896,11 @@ cvtExpr e = case e of
     (mq, name) <- rdrVar n
     return (EVar mq name)
   H.HsApp _ f x -> EApp <$> cvtExpr (unLoc f) <*> cvtExpr (unLoc x)
+#if __GLASGOW_HASKELL__ >= 910
   H.HsAppType _ f _ -> cvtExpr (unLoc f)
+#else
+  H.HsAppType _ f _ _ -> cvtExpr (unLoc f)
+#endif
   H.OpApp _ l o r -> do
     op <- case unLoc o of
       H.HsVar _ n -> do
@@ -778,14 +910,26 @@ cvtExpr e = case e of
     EInfix op <$> cvtExpr (unLoc l) <*> cvtExpr (unLoc r)
   H.NegApp _ _ _ ->
     Left "negation is outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 910
   H.HsPar _ x -> cvtExpr (unLoc x)
+#else
+  H.HsPar _ _ x _ -> cvtExpr (unLoc x)
+#endif
   H.HsLit _ l -> ELit <$> cvtLit l
   H.HsOverLit _ lit -> ELit <$> cvtOverLit (H.ol_val lit)
+#if __GLASGOW_HASKELL__ >= 910
   H.HsLam _ H.LamSingle mg -> lamToExpr mg
   -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
   H.HsLam _ H.LamCase mg -> matchClauses mg >>= lowerLamCase
   H.HsLam _ H.LamCases mg -> matchClauses mg >>= lowerLamCase
   H.HsLet _ binds body -> case binds of
+#else
+  H.HsLam _ mg -> lamToExpr mg
+  -- See Note [LambdaCase Desugaring] in 'SurfaceSyntax'.
+  H.HsLamCase _ H.LamCase mg -> matchClauses mg >>= lowerLamCase
+  H.HsLamCase _ H.LamCases mg -> matchClauses mg >>= lowerLamCase
+  H.HsLet _ _ binds _ body -> case binds of
+#endif
     H.HsValBinds _ (H.ValBinds _ bnds _) -> do
       prs <- concat <$> mapM (localBind . unLoc) bnds
       rhs <- cvtExpr (unLoc body)
@@ -801,7 +945,11 @@ cvtExpr e = case e of
     EIf <$> cvtExpr (unLoc c) <*> cvtExpr (unLoc t) <*> cvtExpr (unLoc f)
   -- See Note [MultiWayIf Desugaring] in 'SurfaceSyntax'.
   H.HsMultiIf _ alts -> do
+#if __GLASGOW_HASKELL__ >= 913
     pairs <- mapM (guardAlt . unLoc) (NE.toList alts)
+#else
+    pairs <- mapM (guardAlt . unLoc) alts
+#endif
     guardedRhs pairs
   -- See Note [List Comprehension and Arithmetic Sequence Desugaring]
   -- in 'SurfaceSyntax'.
@@ -843,24 +991,42 @@ cvtExpr e = case e of
     Left "field selectors are outside the DeclSCC subset"
   H.HsProjection{} ->
     Left "field projections are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ < 912
+  H.HsRecSel _ _ ->
+    Left "record selectors are outside the DeclSCC subset"
+#endif
   H.ExprWithTySig _ x _ -> cvtExpr (unLoc x)
   H.HsPragE _ _ x -> cvtExpr (unLoc x)
+#if __GLASGOW_HASKELL__ >= 913
   H.HsHole _ ->
     Left "typed holes are outside the DeclSCC subset"
+#else
+  H.HsUnboundVar _ _ ->
+    Left "holes and out-of-scope variables are outside the DeclSCC subset"
+#endif
   H.HsProc{} -> Left "arrows are outside the DeclSCC subset"
   H.HsStatic _ _ ->
     Left "static pointers are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 910
   H.HsEmbTy _ _ -> Left "embedded types are outside the DeclSCC subset"
+#endif
+#if __GLASGOW_HASKELL__ >= 912
   H.HsForAll _ _ _ ->
     Left "explicit foralls in expressions are outside the DeclSCC subset"
   H.HsQual _ _ _ ->
     Left "qualified constraints in expressions are outside the DeclSCC subset"
   H.HsFunArr _ _ _ _ ->
     Left "function arrows in expressions are outside the DeclSCC subset"
+#endif
   H.HsIPVar _ _ ->
     Left "implicit parameters are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 912
   H.HsOverLabel _ _ ->
     Left "overloaded labels are outside the DeclSCC subset"
+#else
+  H.HsOverLabel _ _ _ ->
+    Left "overloaded labels are outside the DeclSCC subset"
+#endif
   H.SectionL{} -> Left "operator sections are outside the DeclSCC subset"
   H.SectionR{} -> Left "operator sections are outside the DeclSCC subset"
   H.ArithSeq _ _ sq -> case sq of
@@ -967,11 +1133,21 @@ cvtPat p = case p of
   H.WildPat _ -> Right PWild
   H.LitPat _ lit -> litPat lit
   H.NPat _ ol _ _ -> nPatOver (unLoc ol)
+#if __GLASGOW_HASKELL__ >= 910
   H.ParPat _ p' -> cvtPat (unLoc p')
+#else
+  H.ParPat _ _ p' _ -> cvtPat (unLoc p')
+#endif
   H.ConPat{ H.pat_con = c, H.pat_args = details } -> do
     (_, occ) <- rdrNameVar (unLoc c)
     case details of
+#if __GLASGOW_HASKELL__ >= 913
       H.PrefixCon ps -> PCon occ <$> mapM (cvtPat . unLoc) ps
+#else
+      H.PrefixCon tyargs ps -> case tyargs of
+        [] -> PCon occ <$> mapM (cvtPat . unLoc) ps
+        _ -> Left "type applications in patterns are outside the DeclSCC subset"
+#endif
       H.InfixCon l r -> PCon occ <$> mapM (cvtPat . unLoc) [l, r]
       -- See Note [Record Syntax Desugaring] in 'SurfaceRecords'.
       H.RecCon rf -> do
@@ -982,13 +1158,19 @@ cvtPat p = case p of
     return (foldr (\h t -> PCon ":" [h, t]) (PCon "[]" []) qs)
   H.TuplePat{} -> Left "tuple patterns are outside the DeclSCC subset"
   H.SumPat{} -> Left "sum patterns are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 910
   H.AsPat _ n p' -> PAs <$> rdrOcc n <*> cvtPat (unLoc p')
+#else
+  H.AsPat _ n _ p' -> PAs <$> rdrOcc n <*> cvtPat (unLoc p')
+#endif
   H.LazyPat _ _ ->
     Left "lazy patterns are outside the DeclSCC subset"
   H.BangPat _ _ ->
     Left "strict patterns are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 912
   H.OrPat _ _ ->
     Left "or-patterns are outside the DeclSCC subset"
+#endif
   H.NPlusKPat{} ->
     Left "n+k patterns are outside the DeclSCC subset"
   -- See Note [View Pattern Desugaring] in 'SurfaceSyntax'.
@@ -996,10 +1178,12 @@ cvtPat p = case p of
   H.SigPat _ p' _ -> cvtPat (unLoc p')
   H.SplicePat _ _ ->
     Left "splice patterns are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 910
   H.EmbTyPat _ _ ->
     Left "type patterns are outside the DeclSCC subset"
   H.InvisPat _ _ ->
     Left "invisible patterns are outside the DeclSCC subset"
+#endif
 
 -- | Literal pattern: integers and characters only (@True@\/@False@
 -- arrive as constructor patterns).
@@ -1052,7 +1236,14 @@ cvtType t = case t of
     [] -> cvtType (unLoc body)
     _ -> Left "type-class contexts are outside the DeclSCC subset"
   H.HsTyLit _ _ -> Left "type-level literals are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 910
   H.HsAppKindTy _ x _ -> cvtType (unLoc x)
+#else
+  H.HsAppKindTy _ x _ _ -> cvtType (unLoc x)
+#endif
+#if __GLASGOW_HASKELL__ < 913
+  H.HsBangTy _ _ ty -> cvtType (unLoc ty)
+#endif
   H.HsWildCardTy _ ->
     Left "type wildcards are outside the DeclSCC subset"
   H.HsSpliceTy _ _ ->
@@ -1061,10 +1252,19 @@ cvtType t = case t of
     Left "kind `Type`/`Constraint` as a type is outside the DeclSCC subset"
   H.HsIParamTy _ _ _ ->
     Left "implicit parameters are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ < 913
+  H.HsRecTy _ _ ->
+    Left "record types are outside the DeclSCC subset"
+#endif
   H.HsExplicitListTy _ _ _ ->
     Left "promoted lists are outside the DeclSCC subset"
+#if __GLASGOW_HASKELL__ >= 912
   H.HsExplicitTupleTy _ _ _ ->
     Left "promoted tuples are outside the DeclSCC subset"
+#else
+  H.HsExplicitTupleTy _ _ ->
+    Left "promoted tuples are outside the DeclSCC subset"
+#endif
   H.HsDocTy _ x _ -> cvtType (unLoc x)
   H.XHsType _ -> Left "unsupported GHC type extension"
 
@@ -1090,7 +1290,9 @@ cvtLit :: H.HsLit H.GhcPs -> Either String Lit
 cvtLit lit = case lit of
   H.HsChar _ c -> Right (LChar c)
   H.HsString _ s -> Right (LString (unpackFS s))
+#if __GLASGOW_HASKELL__ >= 912
   H.HsMultilineString _ s -> Right (LString (unpackFS s))
+#endif
   H.HsInt _ il -> Right (LInt (Src.il_value il))
   _ -> Left "only char, string, and integer literals are supported"
 
