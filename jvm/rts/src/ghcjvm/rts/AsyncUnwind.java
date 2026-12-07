@@ -97,13 +97,100 @@ public final class AsyncUnwind {
     return f.fault("async unwind: non-Info stack top");
   }
 
-  /** Cold: abort the standard atomically frame (discards the action). */
-  private static void unwindAbortAtomically(Fiber f) {
+  /**
+   * Fail-closed top peek for both async walks. The explicit stack top must be
+   * an {@link Info}: a raw {@code Fiber.peekTopInfo} cast would let a
+   * non-{@code Info} slot escape as the JVM's own {@code
+   * ClassCastException}, and an empty current segment would escape as an
+   * array-bounds failure. Returns null on either shape; the caller faults
+   * through {@link #faultNonInfoTop} exactly like a null top or a null
+   * {@code code} slot.
+   */
+  private static Info peekTopOrNull(Fiber f) {
+    if (f.rsp <= 0) {
+      return null;
+    }
+    Object slot = f.rs[f.rsp - 1];
+    return slot instanceof Info info ? info : null;
+  }
+
+  /**
+   * Pop a mask frame's saved word on the zero-allocation walk and restore it
+   * opaquely (the word is a guest value: {@code ApStackVal} round-trips
+   * non-mask sentinels such as {@code 0x5a5a} through this exact assignment,
+   * so no range gate belongs here). Fail-closed: a mask frame without its
+   * word slot faults instead of surfacing the bank's own bounds failure.
+   * Genuine frames are segment-local (a {@code reserve} either fits the
+   * whole frame or spills first), so a zero total word depth proves the slot
+   * is missing rather than spilled.
+   *
+   * @return true when the mask was restored, false after recording the fault.
+   */
+  private static boolean restoreMaskNoCapture(Fiber f) {
+    if (f.stackDepthWords() < 1) {
+      f.fault("async unwind: mask frame without its saved word");
+      return false;
+    }
+    f.popR(); // Info
+    f.mask = (int) f.popW();
+    return true;
+  }
+
+  /**
+   * Gate a transaction slot before the abort arms pop it. A null occupant is
+   * legitimate (the outermost {@code atomically} has no parent transaction;
+   * the abort restores {@code currentTxn} to null exactly like the
+   * pre-existing pop sequence); a missing slot or a non-transaction occupant
+   * faults closed instead of escaping as the bank's own bounds failure or
+   * the JVM's own {@code ClassCastException} (same wrong-type refusal as
+   * {@link UnderflowFrame#unwind}). The slot stays on the stack: the caller
+   * pops it only on the valid path.
+   *
+   * @return true when the top slot is a nullable transaction slot.
+   */
+  private static boolean txnSlotOkOrFault(Fiber f) {
+    if (f.rsp < 1) {
+      f.fault("async unwind: transaction frame without its live transaction");
+      return false;
+    }
+    Object slot = f.rs[f.rsp - 1];
+    if (slot != null && !(slot instanceof StmTxn)) {
+      f.fault("async unwind: transaction frame without its live transaction");
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Cold truncated-frame refusal shared by every abort arm (See Note [B3
+   * Compact-Frame Hot-Path Budget] in {@link AnnotateStackFrame}): the
+   * diagnostic lives out of line so the walks keep one check and no message
+   * cost on the hot path. The {@code .concat} assembly carries zero
+   * {@code invokedynamic}.
+   */
+  private static int faultTruncatedFrame(Fiber f, String frame) {
+    return f.fault("async unwind: ".concat(frame).concat(" frame is truncated"));
+  }
+
+  /**
+   * Cold: abort the standard atomically frame (discards the action). Returns
+   * false after recording the fault on a truncated frame or a non-transaction
+   * parent slot; the live transaction is cancelled only on the valid path.
+   */
+  private static boolean unwindAbortAtomically(Fiber f) {
+    if (f.rsp < 3) {
+      faultTruncatedFrame(f, "atomically");
+      return false;
+    }
     f.popR(); // Info
     f.popR(); // action
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     Stm.cancel(f);
     f.currentTxn = parent;
+    return true;
   }
 
   /**
@@ -111,38 +198,74 @@ public final class AsyncUnwind {
    * the lazy geometry pops without materializing any Pap (same
    * cancel/restore as {@link #unwindAbortAtomically}).
    */
-  private static void unwindAbortAtomicallyLazy(Fiber f) {
+  private static boolean unwindAbortAtomicallyLazy(Fiber f) {
+    if (f.rsp < 5 || f.stackDepthWords() < 1) {
+      faultTruncatedFrame(f, "atomically-lazy");
+      return false;
+    }
     f.popR(); // Info
-    f.popR(); // action entry
+    Object entryRaw = f.popR(); // action entry
+    if (!(entryRaw instanceof Info)) {
+      f.fault("async unwind: lazy atomically frame without its action entry");
+      return false;
+    }
     f.popR(); // c1
     f.popR(); // c0
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     f.popW(); // packed freeCount/arityLeft
     Stm.cancel(f);
     f.currentTxn = parent;
+    return true;
   }
 
-  /** Cold: nested orElse abort over the live child (retains reads, drops writes). */
-  private static void unwindAbortCatchRetry(Fiber f) {
+  /**
+   * Cold: nested orElse abort over the live child (retains reads, drops
+   * writes). Returns false after recording the fault on a truncated frame or
+   * a non-transaction outer slot; the child is aborted only on the valid path.
+   */
+  private static boolean unwindAbortCatchRetry(Fiber f) {
+    if (f.rsp < 4 || f.stackDepthWords() < 1) {
+      faultTruncatedFrame(f, "catchRetry");
+      return false;
+    }
     f.popR(); // Info
     f.popW(); // phase
-    StmTxn outer = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn outer = (StmTxn) f.popR(); // checked above
     f.popR(); // right
     f.popR(); // leftTxn
     StmCatchOps.abortChild(outer, f.currentTxn);
     Stm.cancel(f);
     f.currentTxn = outer;
+    return true;
   }
 
-  /** Cold: CATCH_STM abort (the handler never runs for async delivery). */
-  private static void unwindAbortCatchStm(Fiber f) {
+  /**
+   * Cold: CATCH_STM abort (the handler never runs for async delivery).
+   * Returns false after recording the fault on a truncated frame or a
+   * non-transaction parent slot; the child is aborted only on the valid path.
+   */
+  private static boolean unwindAbortCatchStm(Fiber f) {
+    if (f.rsp < 4) {
+      faultTruncatedFrame(f, "catchStm");
+      return false;
+    }
     f.popR(); // Info
     f.popR(); // handler
     f.popR(); // action
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     StmCatchOps.abortChild(parent, f.currentTxn);
     Stm.cancel(f);
     f.currentTxn = parent;
+    return true;
   }
 
   /**
@@ -179,7 +302,7 @@ public final class AsyncUnwind {
           && f.skipDefaultFramesToNextSpecial()) {
         continue;
       }
-      Info top = f.peekTopInfo();
+      Info top = peekTopOrNull(f);
       if (top == null || top.code == null) {
         return faultNonInfoTop(f);
       }
@@ -187,8 +310,9 @@ public final class AsyncUnwind {
         return top.code.unwind(f);
       }
       if (top == maskFrame) {
-        f.popR();
-        f.mask = (int) f.popW();
+        if (!restoreMaskNoCapture(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       // Slice 6 (INV-STACK-002): restore the enclosing CCS instead of
@@ -201,19 +325,27 @@ public final class AsyncUnwind {
         continue;
       }
       if (top == atomicallyFrame) {
-        unwindAbortAtomically(f);
+        if (!unwindAbortAtomically(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       if (top == atomicallyLazyFrame) {
-        unwindAbortAtomicallyLazy(f);
+        if (!unwindAbortAtomicallyLazy(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       if (top == catchRetryFrame) {
-        unwindAbortCatchRetry(f);
+        if (!unwindAbortCatchRetry(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       if (top == catchStmFrame) {
-        unwindAbortCatchStm(f);
+        if (!unwindAbortCatchStm(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       if (top == underflowFrame) {
@@ -297,17 +429,27 @@ public final class AsyncUnwind {
    * Cold: D-002 resumption over the standard atomically frame. Discards ONLY
    * the residual transaction suffix; AP_STACKs already published at inner
    * UPDATEs remain intact. The seed carries the action, never the retired
-   * transaction or its parent.
+   * transaction or its parent. Returns false after recording the fault on a
+   * truncated frame or a non-transaction parent slot; the live transaction is
+   * cancelled only on the valid path.
    */
-  private static void captureAtomicallyArm(Fiber f, List<ApStack.FrameSnap> accum) {
+  private static boolean captureAtomicallyArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    if (f.rsp < 3) {
+      faultTruncatedFrame(f, "atomically");
+      return false;
+    }
     f.popR(); // Info
     Object action = f.popR();
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     Stm.cancel(f);
     f.currentTxn = parent;
     accum.clear();
     accum.add(new ApStack.FrameSnap(
         AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
+    return true;
   }
 
   /**
@@ -318,11 +460,20 @@ public final class AsyncUnwind {
    * @return {@link Abi#RAISE} to continue the walk, anything else to return it.
    */
   private static int captureAtomicallyLazyArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    if (f.rsp < 5 || f.stackDepthWords() < 1) {
+      return faultTruncatedFrame(f, "atomically-lazy");
+    }
     f.popR(); // Info
-    Info entry = (Info) f.popR();
+    Object entryRaw = f.popR(); // action entry
+    if (!(entryRaw instanceof Info entry)) {
+      return f.fault("async unwind: lazy atomically frame without its action entry");
+    }
     Object c1 = f.popR();
     Object c0 = f.popR();
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return Abi.FAULT;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     long packed = f.popW();
     Object action = AtomicallyFrame.materializeLazyPap(entry, c0, c1,
         AtomicallyFrame.lazyFreeCountOf(packed), AtomicallyFrame.lazyArityLeftOf(packed));
@@ -337,27 +488,51 @@ public final class AsyncUnwind {
     return Abi.RAISE;
   }
 
-  /** Cold: orElse abort (retains the live child's reads, discards writes). */
-  private static void captureCatchRetryArm(Fiber f) {
+  /**
+   * Cold: orElse abort (retains the live child's reads, discards writes).
+   * Returns false after recording the fault on a truncated frame or a
+   * non-transaction outer slot; the child is aborted only on the valid path.
+   */
+  private static boolean captureCatchRetryArm(Fiber f) {
+    if (f.rsp < 4 || f.stackDepthWords() < 1) {
+      faultTruncatedFrame(f, "catchRetry");
+      return false;
+    }
     f.popR(); // Info
     f.popW(); // phase
-    StmTxn outer = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn outer = (StmTxn) f.popR(); // checked above
     f.popR(); // right
     f.popR(); // leftTxn
     StmCatchOps.abortChild(outer, f.currentTxn);
     Stm.cancel(f);
     f.currentTxn = outer;
+    return true;
   }
 
-  /** Cold: CATCH_STM abort (the handler never runs for async delivery). */
-  private static void captureCatchStmArm(Fiber f) {
+  /**
+   * Cold: CATCH_STM abort (the handler never runs for async delivery).
+   * Returns false after recording the fault on a truncated frame or a
+   * non-transaction parent slot; the child is aborted only on the valid path.
+   */
+  private static boolean captureCatchStmArm(Fiber f) {
+    if (f.rsp < 4) {
+      faultTruncatedFrame(f, "catchStm");
+      return false;
+    }
     f.popR(); // Info
     f.popR(); // handler
     f.popR(); // action
-    StmTxn parent = (StmTxn) f.popR();
+    if (!txnSlotOkOrFault(f)) {
+      return false;
+    }
+    StmTxn parent = (StmTxn) f.popR(); // checked above; null is the outermost parent
     StmCatchOps.abortChild(parent, f.currentTxn);
     Stm.cancel(f);
     f.currentTxn = parent;
+    return true;
   }
 
   private static int runWithCapture(Fiber f) {
@@ -375,7 +550,7 @@ public final class AsyncUnwind {
     // Suspend f.next + live registers first (spike Machine.unwind).
     accum.add(f.resumeSnap());
     while (f.stackDepthRefs() > 0) {
-      Info top = f.peekTopInfo();
+      Info top = peekTopOrNull(f);
       if (top == null || top.code == null) {
         return faultNonInfoTop(f);
       }
@@ -412,7 +587,9 @@ public final class AsyncUnwind {
       // D-002: an enclosing UPDATE must resume atomically(action), not a
       // suffix whose transaction was aborted (pinned RaiseAsync ATOMICALLY).
       if (top == atomicallyFrame) {
-        captureAtomicallyArm(f, accum);
+        if (!captureAtomicallyArm(f, accum)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       // Slice B: same D-002 resumption over the lazy geometry.
@@ -427,13 +604,17 @@ public final class AsyncUnwind {
       // as CATCH_STM (rts/RaiseAsync.c CATCH_STM/CATCH_RETRY arm,
       // rts/STM.c stmAbortTransaction nested case).
       if (top == catchRetryFrame) {
-        captureCatchRetryArm(f);
+        if (!captureCatchRetryArm(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       // R5: CATCH_STM frames inside an atomically block: abort the child,
       // restore the parent, and continue (pinned rts/RaiseAsync.c).
       if (top == catchStmFrame) {
-        captureCatchStmArm(f);
+        if (!captureCatchStmArm(f)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       accum.add(f.snapAndPop(top));

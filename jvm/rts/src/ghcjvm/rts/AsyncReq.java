@@ -82,7 +82,12 @@ public final class AsyncReq {
 
   public AsyncReq(long seq, HsException exception, String source, Fiber sender) {
     if (exception == null) {
-      throw new IllegalArgumentException("async exception");
+      throw new IllegalArgumentException(
+          "async exception request #"
+              .concat(Long.toString(seq))
+              .concat(" from ")
+              .concat(String.valueOf(source))
+              .concat(" carries a null exception"));
     }
     this.seq = seq;
     this.exception = exception;

@@ -18,6 +18,13 @@ public final class AsyncResume extends Code {
 
   @Override
   public int run(int label, Fiber f) {
+    if (f.rsp < Abi.REGISTER_CAPACITY + 2
+        || f.stackDepthWords() < Abi.REGISTER_CAPACITY) {
+      return faultTruncatedImage(f);
+    }
+    if (f.rs[f.rsp - 1] != FRAME) {
+      return faultNotTop(f);
+    }
     f.popR();
     Object next = f.popR();
     // W3-5a: pop the saved image straight into the banks instead of
@@ -46,8 +53,33 @@ public final class AsyncResume extends Code {
     return f.fault("async resume without an Info");
   }
 
+  /**
+   * Cold truncated-image refusal (See Note [B3 Compact-Frame Hot-Path
+   * Budget] in {@link AnnotateStackFrame}): a resume image shorter than the
+   * full register file faults closed instead of surfacing the bank's own
+   * bounds failure partway through the restore. Genuine images are pushed as
+   * one contiguous {@code reserve}, so the gates never fire on a valid frame.
+   */
+  private static int faultTruncatedImage(Fiber f) {
+    return f.fault("async resume: truncated register image");
+  }
+
+  /**
+   * Cold wrong-frame refusal (See Note [B3 Compact-Frame Hot-Path Budget]
+   * in {@link AnnotateStackFrame}): unwinding or running a resume frame that
+   * is not on top would silently discard another frame's slots. The
+   * diagnostic lives out of line so {@link #run} keeps two checks and no
+   * message cost on the hot path.
+   */
+  private static int faultNotTop(Fiber f) {
+    return f.fault("async resume: resume frame is not on top");
+  }
+
   @Override
   public int unwind(Fiber f) {
+    if (f.rsp < 1 || f.rs[f.rsp - 1] != FRAME) {
+      return faultNotTop(f);
+    }
     f.popFrameSlots(FRAME);
     return Abi.RAISE;
   }
