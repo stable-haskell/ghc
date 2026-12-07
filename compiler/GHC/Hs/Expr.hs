@@ -11,6 +11,7 @@
 {-# LANGUAGE StandaloneDeriving        #-}
 #if defined(__MHS__)
 {-# LANGUAGE StandaloneKindSignatures  #-}
+{-# LANGUAGE GADTs                     #-}
 #endif
 {-# LANGUAGE TypeApplications          #-}
 {-# LANGUAGE TypeFamilyDependencies    #-}
@@ -341,6 +342,19 @@ type instance XRecordUpd     GhcTc = DataConCantHappen
 --  - the parent type constructor or pattern synonym,
 --  - the relevant con-likes,
 --  - the field labels.
+#if defined(__MHS__)
+-- A data-family application reduces to a hidden $DInst type, so a Data
+-- instance for HsRecUpdParent GhcPs cannot name that type. The GADT keeps
+-- one data type and the same constructors and selectors.
+data HsRecUpdParent x where
+  RnRecUpdParent :: { rnRecUpdLabels :: NonEmpty FieldGlobalRdrElt
+                    , rnRecUpdCons   :: UniqSet ConLikeName }
+                 -> HsRecUpdParent GhcRn
+  TcRecUpdParent :: { tcRecUpdParent :: RecSelParent
+                    , tcRecUpdLabels :: NonEmpty FieldGlobalRdrElt
+                    , tcRecUpdCons   :: UniqSet ConLike }
+                 -> HsRecUpdParent GhcTc
+#else
 data family HsRecUpdParent x
 
 data instance HsRecUpdParent GhcPs
@@ -353,6 +367,7 @@ data instance HsRecUpdParent GhcTc
   { tcRecUpdParent :: RecSelParent
   , tcRecUpdLabels :: NonEmpty FieldGlobalRdrElt
   , tcRecUpdCons   :: UniqSet ConLike }
+#endif
 
 type instance XLHsRecUpdLabels GhcPs = NoExtField
 type instance XLHsRecUpdLabels GhcRn = NonEmpty (HsRecUpdParent GhcRn)
