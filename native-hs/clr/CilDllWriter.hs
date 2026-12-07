@@ -90,7 +90,7 @@ import CilBlobSig
   , spliceBytesB7
   )
 import qualified Data.ByteString as BS
-import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
+import Data.Bits ((.&.), (.|.), bit, complement, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
 import Data.List (sortBy)
 -- Qualified-only: 'Data.List.foldl'' compiles '-Werror'-clean on both
@@ -312,6 +312,34 @@ titleAttrFor policy refs
 pinvokeFlagsCdecl :: Word32
 pinvokeFlagsCdecl = 0x0001 .|. 0x0002 .|. 0x0200
 
+-- | Every @PInvokeMap@ attribute bit ECMA-335 II.23.1.8 defines:
+-- @NoMangle@ (0x0001), @CharSet@ mask (0x0007), @BestFit@ mask
+-- (0x0030), @SupportsLastError@ (0x0040), @CallConv@ mask (0x0700),
+-- and @ThrowOnUnmappableChar@ mask (0x3000). Any other bit has no
+-- CoreCLR meaning and refuses fail-closed instead of emitting an
+-- unverifiable @ImplMap@ row.
+knownPInvokeMask :: Word32
+knownPInvokeMask = 0x3777
+
+-- | Validate @PInvokeMap@ mapping flags (ECMA-335 II.22.20, II.23.1.8)
+-- before they reach the 16-bit @ImplMap.MappingFlags@ column:
+-- unknown bits, out-of-range calling conventions (@0x0600@/@0x0700@),
+-- doubly-set best-fit (@0x0030@) or unmappable (@0x3000@) masks, and
+-- values wider than 16 bits (which 'u16' would silently truncate)
+-- all refuse. @0x0000@ (charset-not-specified, @Winapi@ convention)
+-- stays valid: it is what every existing Day-1 row encodes.
+checkPInvokeFlags :: Word32 -> Either String ()
+checkPInvokeFlags flags = do
+  check (flags <= 0xFFFF) "pinvoke flags exceed 16-bit MappingFlags"
+  check (flags .&. complement knownPInvokeMask == 0)
+    "pinvoke flags carry unknown PInvokeMap bits"
+  check ((flags .&. 0x0700) <= 0x0500)
+    "pinvoke flags carry an invalid calling convention"
+  check ((flags .&. 0x0030) /= 0x0030)
+    "pinvoke flags set both best-fit mapping bits"
+  check ((flags .&. 0x3000) /= 0x3000)
+    "pinvoke flags set both unmappable-char mapping bits"
+
 -- | @#Strings@ index 0 is the empty string (ECMA-335 II.24.2.3).
 emptyHeapStart :: Word32
 emptyHeapStart = 1
@@ -368,16 +396,23 @@ emptyHeapB :: HeapB
 emptyHeapB = HeapB Map.empty emptyHeapStart Map.empty emptyHeapStart
   Map.empty emptyHeapStart
 
--- | Intern a @#Strings@ entry (UTF-8, NUL-terminated).
-internStr :: String -> HeapB -> (Word32, HeapB)
-internStr s hb = case Map.lookup s (hbStrMap hb) of
-  Just off -> (off, hb)
-  Nothing ->
-    let off = hbStrNext hb
-        size = fromIntegral (length (encodeUtf8 s) + 1) :: Word32
-    in (off, hb { hbStrMap = Map.insert s off (hbStrMap hb)
-                , hbStrNext = off + size
-                })
+-- | Intern a @#Strings@ entry (UTF-8, NUL-terminated). Entries are
+-- NUL-terminated, so an embedded NUL would silently truncate the heap
+-- name CoreCLR resolves (type, method, module, or import name) and
+-- refuses fail-closed here: this is the single funnel every @#Strings@
+-- name passes through. (@#US@ user strings stay length-prefixed and
+-- may carry NULs, so 'internUS' is untouched.)
+internStr :: String -> HeapB -> Either String (Word32, HeapB)
+internStr s hb
+  | '\0' `elem` s = Left "CilDllWriter: NUL byte in #Strings entry"
+  | otherwise = case Map.lookup s (hbStrMap hb) of
+      Just off -> Right (off, hb)
+      Nothing ->
+        let off = hbStrNext hb
+            size = fromIntegral (length (encodeUtf8 s) + 1) :: Word32
+        in Right (off, hb { hbStrMap = Map.insert s off (hbStrMap hb)
+                          , hbStrNext = off + size
+                          })
 
 -- | Intern a @#US@ entry (compressed length of UTF-16LE bytes + 1,
 -- then the bytes, then a 0/1 trailer byte per ECMA-335 II.24.2.4).
@@ -760,6 +795,7 @@ checkMethod policy localSet memberIdx parent m = do
       check (null (metLocals m)) "pinvoke method must have no locals"
       check (not (null (piModule pinv))) "empty pinvoke module"
       check (not (null (piEntry pinv))) "empty pinvoke entry point"
+      checkPInvokeFlags (piFlags pinv)
   where
     checkSigType :: CilType -> Either String ()
     checkSigType t = do
@@ -1980,8 +2016,8 @@ buildModel policy asm typeMap refs specTypes = do
         ++ [customAttrBlob]
         ++ [blob | (_, _, blob) <- customAttrs]
         ++ pktBlobs
-      hb = Data.List.foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
-        `internBlobs` blobs
+  hbStrs <- internStrings (map Left strs ++ map Right usStrs) emptyHeapB
+  let hb = hbStrs `internBlobs` blobs
       lk = Link typedefRow methodRow fieldRow typeRefRow
         (Map.map tokMemberRef memberRow)
         (Map.map tokMethodSpec
@@ -2026,10 +2062,17 @@ buildModel policy asm typeMap refs specTypes = do
       :: TypeRefResolver -> (CilTypeDef, CilMethod) -> Either String [Word8]
     standAlone resolver (_, m) =
       encodeLocalVarSig resolver (metLocals m)
-    internOne :: HeapB -> Either String String -> HeapB
-    internOne hb item = case item of
-      Left s -> snd (internStr s hb)
-      Right s -> snd (internUS s hb)
+    -- | Intern every @#Strings@/@#US@ name, failing closed on the
+    -- first NUL-carrying @#Strings@ entry (see 'internStr').
+    internStrings :: [Either String String] -> HeapB -> Either String HeapB
+    internStrings items hb0 =
+      Data.List.foldl' internOne (Right hb0) items
+    internOne :: Either String HeapB -> Either String String
+      -> Either String HeapB
+    internOne (Left why) _ = Left why
+    internOne (Right hb) item = case item of
+      Left s -> snd <$> internStr s hb
+      Right s -> Right (snd (internUS s hb))
     internBlobs :: HeapB -> [[Word8]] -> HeapB
     internBlobs = Data.List.foldl' (\hb bs -> snd (internBlob bs hb))
 

@@ -238,71 +238,77 @@ isLeafDowncall f =
 -- | Lower one FFI mode to its CIL metadata descriptor. Empty entry
 -- points and (for downcalls) empty libraries refuse fail-closed:
 -- the writer would have to emit an empty @ImplMap@\/@ModuleRef@
--- name, which CoreCLR rejects at load.
+-- name, which CoreCLR rejects at load. Every mode first passes
+-- 'checkFfiModeB3', so @void@ in argument position refuses here for
+-- exports and wrappers exactly as it already did for downcalls; NUL
+-- bytes in library and entry names refuse because the @#Strings@
+-- heap is NUL-terminated and CoreCLR would resolve a truncated
+-- import name.
 lowerFfi :: FfiMode -> Either String FfiLowered
-lowerFfi mode = case mode of
-  FfiDowncall safety lib entry args ret errno
-    | refusedRts entry ->
-        Left ("refuses private GHC RTS symbol: " ++ entry)
-    | null entry ->
-        Left "refuses empty FFI entry point"
-    | null lib ->
-        Left "refuses empty FFI library"
-    | any isVoidPrim args ->
-        Left "refuses void FFI argument (void only in return position)"
-    | isClockDowncall safety entry args ret ->
-        Right (clockDowncall entry)
-    | otherwise ->
-        Right FfiLowered
-          { loweredHasSuppressGc = safety == FfiUnsafe && not errno
-          , loweredSupportsLastError = errno || safety /= FfiUnsafe
-          , loweredEntryPoint = entry
-          , loweredCalli = ffiCalliSig args ret
-          , loweredEnterSafe = safety /= FfiUnsafe
-          , loweredReversePInvoke = False
-          , loweredNotes = notesFor safety errno args
-          }
-  FfiExport entry _args _ret
-    | refusedRts entry ->
-        Left ("refuses private GHC RTS symbol: " ++ entry)
-    | null entry ->
-        Left "refuses empty FFI entry point"
-    | otherwise ->
-        Right FfiLowered
-          { loweredHasSuppressGc = False
-          , loweredSupportsLastError = False
-          , loweredEntryPoint = entry
-          , loweredCalli = "unmanaged [Cdecl] reverse-PInvoke stub"
-          , loweredEnterSafe = False
-          , loweredReversePInvoke = True
-          , loweredNotes =
-              [ "acquires Capability"
-              , "registers GCHandle roots; raw Closure refs never escape"
-              , "releases temporary roots on return"
-              ]
-          }
-  FfiWrapper entry _args _ret
-    | refusedRts entry ->
-        Left ("refuses private GHC RTS symbol: " ++ entry)
-    | null entry ->
-        Left "refuses empty FFI entry point"
-    | otherwise ->
-        Right FfiLowered
-          { loweredHasSuppressGc = False
-          , loweredSupportsLastError = False
-          , loweredEntryPoint = entry
-          , loweredCalli = "delegate* unmanaged[Cdecl] FunPtr stub"
-          , loweredEnterSafe = False
-          , loweredReversePInvoke = True
-          , loweredNotes =
-              [ "FunPtr callback via UnmanagedCallersOnly stub"
-              , "registers GCHandle roots; raw Closure refs never escape"
-              ]
-          }
+lowerFfi mode0 = do
+  mode <- checkFfiModeB3 mode0
+  case mode of
+    FfiDowncall safety lib entry args ret errno
+      | refusedRts entry ->
+          Left ("refuses private GHC RTS symbol: " ++ entry)
+      | null entry ->
+          Left "refuses empty FFI entry point"
+      | null lib ->
+          Left "refuses empty FFI library"
+      | '\0' `elem` entry ->
+          Left "refuses NUL byte in FFI entry point"
+      | '\0' `elem` lib ->
+          Left "refuses NUL byte in FFI library"
+      | isClockDowncall safety entry args ret ->
+          Right (clockDowncall entry)
+      | otherwise ->
+          Right FfiLowered
+            { loweredHasSuppressGc = safety == FfiUnsafe && not errno
+            , loweredSupportsLastError = errno || safety /= FfiUnsafe
+            , loweredEntryPoint = entry
+            , loweredCalli = ffiCalliSig args ret
+            , loweredEnterSafe = safety /= FfiUnsafe
+            , loweredReversePInvoke = False
+            , loweredNotes = notesFor safety errno args
+            }
+    FfiExport entry _args _ret
+      | refusedRts entry ->
+          Left ("refuses private GHC RTS symbol: " ++ entry)
+      | null entry ->
+          Left "refuses empty FFI entry point"
+      | otherwise ->
+          Right FfiLowered
+            { loweredHasSuppressGc = False
+            , loweredSupportsLastError = False
+            , loweredEntryPoint = entry
+            , loweredCalli = "unmanaged [Cdecl] reverse-PInvoke stub"
+            , loweredEnterSafe = False
+            , loweredReversePInvoke = True
+            , loweredNotes =
+                [ "acquires Capability"
+                , "registers GCHandle roots; raw Closure refs never escape"
+                , "releases temporary roots on return"
+                ]
+            }
+    FfiWrapper entry _args _ret
+      | refusedRts entry ->
+          Left ("refuses private GHC RTS symbol: " ++ entry)
+      | null entry ->
+          Left "refuses empty FFI entry point"
+      | otherwise ->
+          Right FfiLowered
+            { loweredHasSuppressGc = False
+            , loweredSupportsLastError = False
+            , loweredEntryPoint = entry
+            , loweredCalli = "delegate* unmanaged[Cdecl] FunPtr stub"
+            , loweredEnterSafe = False
+            , loweredReversePInvoke = True
+            , loweredNotes =
+                [ "FunPtr callback via UnmanagedCallersOnly stub"
+                , "registers GCHandle roots; raw Closure refs never escape"
+                ]
+            }
   where
-    isVoidPrim :: FfiPrim -> Bool
-    isVoidPrim FfiVoid = True
-    isVoidPrim _ = False
     -- INV-FFI-002 pinning lifetimes: unsafe leaves hold the
     -- (owner, byteOffset) GCHandle/fixed anchor for the leaf only;
     -- safe/interruptible downcalls hold the GCHandle across the whole

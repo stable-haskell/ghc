@@ -199,6 +199,17 @@ checkSigCount n
       Left "blob: signature count exceeds 29-bit compressed range"
   | otherwise = Right ()
 
+-- | Fail closed on a decoded @TypeDefOrRef@ coded index wider than
+-- 'maxSigCount'. Coded indexes ride the same compressed-UInt channel
+-- as counts (II.24.2.6), so a value above the 29-bit range arrived
+-- via the non-standard 5-byte extension and is corrupt in signature
+-- position even when the caller's unresolver would accept the row.
+checkCodedCount :: Word32 -> Either String ()
+checkCodedCount n
+  | n > maxSigCount =
+      Left "blob: TypeDefOrRef coded index exceeds 29-bit compressed range"
+  | otherwise = Right ()
+
 -- | Day-1 method calling conventions: ECMA-335 II.23.2.1 @DEFAULT@
 -- (@0x00@) with optional @HASTHIS@ (@0x20@) and @GENERIC@ (@0x10@).
 -- Anything else (@VARARG@, @EXPLICITTHIS@, @FIELD@, native calling
@@ -338,6 +349,7 @@ decodeTypeSig unresolve bytes = case bytes of
     0x15 -> case rest of
       (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
         (coded, rest3) <- decodeCompressedUInt rest2
+        _ <- checkCodedCount coded
         (count, rest4) <- decodeCompressedUInt rest3
         -- Fail closed on the degenerate instantiation: the encoder
         -- refuses empty argument lists, so a zero-count blob is
@@ -360,6 +372,11 @@ decodeTypeSig unresolve bytes = case bytes of
       -> Either String (CilType, [Word8])
     classOrValue con restBytes = do
       (coded, rest1) <- decodeCompressedUInt restBytes
+      -- Coded indexes ride the same compressed-UInt channel as counts:
+      -- a value above 'maxSigCount' arrived via the non-standard 5-byte
+      -- extension and is corrupt in signature position (see
+      -- 'checkSigCount').
+      _ <- checkCodedCount coded
       tdor <- splitTypeDefOrRef coded
       ref <- unresolve tdor
       Right (con ref, rest1)
