@@ -73,8 +73,14 @@ type family IndexedCO (ex :: Extensibility) (a :: Data.Kind.Type) (b :: Data.Kin
 #else
 type family IndexedCO (ex :: Extensibility) (a :: k) (b :: k) :: k
 #endif
-type instance IndexedCO C a _b = a
-type instance IndexedCO O _a b = b
+-- MicroHs matches a type-family instance head on the promoted
+-- constructor. Written with the O/C synonyms, IndexedCO 'Open and
+-- IndexedCO 'Closed do not reduce, and foldBlockNodesF3 then rejects
+-- the BCons equation (IndexedCO 'Open a b vs b). GHC treats O/'Open
+-- and C/'Closed as the same type, so both compilers use the
+-- constructors here.
+type instance IndexedCO 'Closed a _b = a
+type instance IndexedCO 'Open   _a b = b
 
 -- | Maybe type indexed by open/closed
 data MaybeO ex t where
