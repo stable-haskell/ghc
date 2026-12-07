@@ -24,6 +24,10 @@ module MstgToArm64Atoms
   , optimizeMstgModule
   , compileAstDoc
   , nativeEntryFor
+  , checkArmFrame
+  , checkArmSpill
+  , checkArmFrameLayout
+  , checkArmArgReg
   , nubOrdB3
   , nubLastB3
   , sortNubB3
@@ -74,6 +78,7 @@ import CodeAtom
   , mkAtom
   )
 import qualified Data.Map.Strict as Map
+import qualified Data.List (foldl')
 import AArch64NcgMovOpt (movU64Words)
 import AArch64NcgPeephole (encLdpOff64, fuseCmpZeroBranch, isNopMove)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
@@ -264,7 +269,7 @@ emitMovU32 r n b
 -- 'AArch64NcgMovOpt': the word-minimal sequence (dead zero-half-word
 -- @MOVK@ writes elided), so small literals cost 1 word, not 4.
 emitMovU64 :: Word8 -> Word64 -> Asm -> Asm
-emitMovU64 r v b = foldl (flip emitW) b (movU64Words r v)
+emitMovU64 r v b = Data.List.foldl' (flip emitW) b (movU64Words r v)
 
 -- ------------------------------------------------------------ extra encoders
 -- | @AND Xd, Xn, Xm@ (shifted register, no shift).
@@ -646,6 +651,60 @@ slotBase = 80
 
 maxSlots :: Int
 maxSlots = 26
+
+-- Note [w188-09 NCG frame and register gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'frameBytes', the spill windows built on it, and the argument-register
+-- spill plan used to be bare constants: a typo silently emitted a
+-- misaligned @SP@, a slot outside the frame, or an argument spilled from
+-- the wrong register. 'checkArmFrameLayout' pins the whole layout (frame
+-- total 16-aligned; staging window, prim-scratch pair, user window and
+-- 'tmpSlot' pairwise disjoint inside @[0, frameBytes)@); 'checkArmSpill'
+-- gates every allocated slot; 'checkArmArgReg' gates the spilled argument
+-- registers (@x0@--@x7@). 'emitFunction' and 'emitStub' run the layout
+-- gate first, so a bad constant fails the whole compile fail-closed
+-- instead of emitting a corrupt atom.
+-- See Note [w188-09 NCG frame and register gates] in 'AArch64NcgAbiOps'.
+
+-- | Fail unless the module frame total is a positive 16-aligned size.
+checkArmFrame :: Either String Int
+checkArmFrame
+  | frameBytes <= 0 = refuse "frame total is not positive"
+  | frameBytes `mod` 16 /= 0 = refuse "frame total is not 16-byte aligned"
+  | otherwise = Right frameBytes
+
+-- | Fail unless @off@ is an 8-byte @SP@-relative spill slot of this frame.
+checkArmSpill :: String -> Int -> Either String Int
+checkArmSpill what off
+  | off < 0 = refuse (what ++ ": spill offset is negative")
+  | off `mod` 8 /= 0 = refuse (what ++ ": spill offset is not 8-aligned")
+  | off + 8 > frameBytes = refuse (what ++ ": spill slot escapes the frame")
+  | otherwise = Right off
+
+-- | Pin the whole frame layout: staging window, prim-scratch pair, user
+-- window and 'tmpSlot' pairwise disjoint inside @[0, frameBytes)@.
+checkArmFrameLayout :: Either String ()
+checkArmFrameLayout = do
+  _ <- checkArmFrame
+  _ <- checkArmSpill "arg-staging-lo" (argScratch 0)
+  _ <- checkArmSpill "arg-staging-hi" (argScratch 7)
+  _ <- checkArmSpill "prim-scratch-lo" primScratchSlot
+  _ <- checkArmSpill "prim-scratch-hi" (primScratchSlot + 8)
+  _ <- checkArmSpill "user-lo" slotBase
+  _ <- checkArmSpill "user-hi" (slotBase + 8 * maxSlots - 8)
+  _ <- checkArmSpill "tmp" tmpSlot
+  if argScratch 7 + 8 <= primScratchSlot
+    && primScratchSlot + 16 <= slotBase
+    && slotBase + 8 * maxSlots <= tmpSlot
+    && tmpSlot + 8 <= frameBytes
+    then Right ()
+    else refuse "frame windows overlap"
+
+-- | Fail unless @r@ is an AAPCS64 argument register (@x0@--@x7@).
+checkArmArgReg :: Int -> Either String Int
+checkArmArgReg r
+  | r >= 0 && r <= 7 = Right r
+  | otherwise = refuse ("not an AAPCS64 argument register (want x0--x7): x" ++ show r)
 
 -- ------------------------------------------------------------ literals
 
@@ -1349,7 +1408,10 @@ allocSlots env n = do
   let base = nextSlot env
   if base + 8 * n > slotBase + 8 * maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
-    else Right [base + 8 * i | i <- [0 .. n - 1]]
+    else do
+      let offs = [base + 8 * i | i <- [0 .. n - 1]]
+      mapM_ (checkArmSpill "spill-slot") offs
+      Right offs
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
 -- zero-argument closures become memoized GOT-forced thunk cells.
@@ -1432,7 +1494,7 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = foldl storeLane acc pairs
+          acc1 = Data.List.foldl' storeLane acc pairs
           storeLane a (reg, off) = emitW (encStr64 reg 31 (fromIntegral off)) a
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
@@ -1516,7 +1578,7 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           emitLoad a (bd, off) =
             emitW (encStr64 11 31 (fromIntegral off))
               (emitW (encLdr64 11 9 (fromIntegral (8 * (fieldIndex bd binders + 1)))) a)
-      Right (e2, foldl emitLoad acc pairs)
+      Right (e2, Data.List.foldl' emitLoad acc pairs)
 
 -- | Position of a binder in its alternative's binder list.
 fieldIndex :: MstgBinder -> [MstgBinder] -> Int
@@ -1561,6 +1623,11 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
     if length args > 8
       then refuse ("function arity exceeds 8 registers: " ++ name)
       else Right ()
+    -- The frame layout, then the spilled argument registers, are checked
+    -- before any word is emitted (See Note [w188-09 NCG frame and register
+    -- gates]).
+    _ <- checkArmFrameLayout
+    mapM_ checkArmArgReg [0 .. length args - 1]
     -- Arguments arrive in @X0@.. but calls clobber them, so spill to frame
     -- slots first; the tail loop re-spills on every iteration.
     let env0 = emptyEnv sym (ctxFunSlots ctx)
@@ -1569,7 +1636,7 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
     offs <- allocSlots env0 (length args)
     let (lLoop, b1a) = newLabel b1
         b2 = defLabel lLoop b1a
-        b4 = foldl spillArg b2 (zip [0 ..] offs)
+        b4 = Data.List.foldl' spillArg b2 (zip [0 ..] offs)
         spillArg acc (r, off) = emitW (encStr64 (fromIntegral (r :: Int)) 31 (fromIntegral off)) acc
         env1 =
           env0
@@ -1596,6 +1663,7 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
 -- frame slots, evaluates the body, and memoizes the result.
 emitStub :: ArchABI -> Ctx -> String -> InfoId -> MstgExpr -> [Capture] -> Either String CodeAtom
 emitStub arch ctx sym _iid body caps = do
+  _ <- checkArmFrameLayout
   let env0 = emptyEnv sym (ctxFunSlots ctx)
       b0 = emitPrologue emptyAsm
       b1Cell = emitW (encOrr64 9 31 0) b0
@@ -1944,7 +2012,7 @@ emitAllocCon env ctx con args b = do
       b2 = emitMovU64 9 hdr b1
       b3 = emitW (encStr64 9 28 0) b2
       b4 =
-        foldl
+        Data.List.foldl'
           (\acc i -> emitW (encStr64 10 28 (fromIntegral (8 * (i + 1)))) (emitW (encLdr64 10 31 (fromIntegral (argScratch i))) acc))
           b3
           [0 .. length args - 1]

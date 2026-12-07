@@ -36,6 +36,14 @@ module AArch64NcgAbiOps
   , checkStackOffset
   , layoutVariadicArea
   , variadicAreaBytes
+    -- * Frame alignment, spill bounds and ABI registers
+  , frameAlignBytes
+  , checkFrameAlign
+  , checkSpSlot
+  , checkArgReg
+  , aapcsCalleeSaved
+  , isCalleeSavedReg
+  , checkScratchReg
     -- * AAPCS64 va_list save area
   , vaListBytes
   , VaField (..)
@@ -272,6 +280,75 @@ variadicAreaBytes prof sizes = do
     argSize (_, n) = n
     sumSlots [] = 0
     sumSlots (s : more) = s + sumSlots more
+
+-- ------------------------------------------------------------ frame alignment,
+-- spill bounds and ABI registers
+
+-- Note [w188-09 NCG frame and register gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The multibackend NCG atoms modules keep their frame totals, spill
+-- windows, and argument\/scratch register sets as bare constants. A typo
+-- in any of them used to emit a corrupt frame silently: a misaligned SP,
+-- a spill slot outside the frame, or an argument spilled from a register
+-- of the wrong class. The gates below pin the three invariants in one
+-- place so both atoms modules share one vocabulary:
+--
+-- * 'checkFrameAlign': every NCG frame total is positive and 16-aligned
+--   (AAPCS64 keeps @SP@ 16-aligned at all times; SysV keeps @RSP@
+--   16-aligned before a call).
+-- * 'checkSpSlot': an AArch64 @SP@-relative 8-byte spill slot satisfies
+--   @0 <= off@, @off + 8 <= frameBytes@ and 8-alignment.
+-- * 'checkArgReg': an AAPCS64 argument register is @x0@--@x7@; anything
+--   else names the wrong class.
+-- * 'checkScratchReg': NCG scratch must avoid every callee-saved register
+--   and @FP@\/@LR@\/@SP@. @x18@ stays allowed here; its Darwin use is
+--   gated separately by 'checkX18Use', since Linux toolchains leave it
+--   usable scratch.
+
+-- | Required @SP@\/@RSP@ alignment in bytes (AAPCS64 and SysV agree).
+frameAlignBytes :: Int
+frameAlignBytes = 16
+
+-- | Fail unless @n@ is a positive 16-aligned frame total.
+checkFrameAlign :: String -> Int -> Either String Int
+checkFrameAlign what n
+  | n <= 0 = Left (what ++ ": frame total is not positive")
+  | n `mod` frameAlignBytes /= 0 = Left (what ++ ": frame total is not 16-byte aligned")
+  | otherwise = Right n
+
+-- | Fail unless @off@ is an 8-byte @SP@-relative spill slot inside a
+-- @frameBytes@ frame: @0 <= off@, @off + 8 <= frameBytes@, 8-aligned.
+checkSpSlot :: String -> Int -> Int -> Either String Int
+checkSpSlot what frameBytes off
+  | off < 0 = Left (what ++ ": spill offset is negative")
+  | off `mod` 8 /= 0 = Left (what ++ ": spill offset is not 8-aligned")
+  | off + 8 > frameBytes = Left (what ++ ": spill slot escapes the frame")
+  | otherwise = Right off
+
+-- | Fail unless @r@ is an AAPCS64 argument register (@x0@--@x7@).
+checkArgReg :: String -> Word8 -> Either String Word8
+checkArgReg what r
+  | r <= 7 = Right r
+  | otherwise = Left (what ++ ": not an AAPCS64 argument register (want x0--x7)")
+
+-- | AAPCS64 callee-saved general registers (@x19@--@x28@).
+aapcsCalleeSaved :: [Word8]
+aapcsCalleeSaved = [19 .. 28]
+
+-- | True for @x19@--@x28@.
+isCalleeSavedReg :: Word8 -> Bool
+isCalleeSavedReg r = r >= 19 && r <= 28
+
+-- | Fail when @r@ cannot serve as NCG scratch: @FP@\/@LR@\/@SP@ and every
+-- callee-saved register. @x18@ stays allowed here; its Darwin use is
+-- gated separately by 'checkX18Use'.
+checkScratchReg :: String -> Word8 -> Either String Word8
+checkScratchReg what r
+  | r == 29 = Left (what ++ ": scratch aliases the frame pointer (x29)")
+  | r == 30 = Left (what ++ ": scratch aliases the link register (x30)")
+  | r == 31 = Left (what ++ ": scratch aliases SP/ZR (x31)")
+  | isCalleeSavedReg r = Left (what ++ ": scratch aliases a callee-saved register (x19--x28)")
+  | otherwise = Right r
 
 -- ------------------------------------------------------------ va_list
 

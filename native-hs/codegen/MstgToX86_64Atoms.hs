@@ -65,6 +65,12 @@ module MstgToX86_64Atoms
   , optimizeX86Module
   , compileX86AstDoc
   , x86EntryFor
+  , checkX86Frame
+  , checkX86Spill
+  , checkX86FrameLayout
+  , x86ReservedRegs
+  , checkX86Scratch
+  , checkX86RegTables
   , x86LinkReachable
   , x86ResolveAll
   , nubOrdB3
@@ -86,6 +92,7 @@ import Control.Monad (foldM)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Int (Int32)
 import Data.List (elemIndex, sortBy)
+import qualified Data.List (foldl')
 import Data.Maybe (catMaybes)
 import Data.Ord (comparing)
 import qualified Data.Map.Strict as Map
@@ -387,6 +394,72 @@ primScratchSlot = -288
 
 tmpSlot :: Int
 tmpSlot = -296
+
+-- Note [w188-09 NCG frame and register gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'frameBytes', the spill windows built on it, and the argument\/lane
+-- register tables used to be bare constants: a typo silently emitted a
+-- misaligned @RSP@, a slot outside the frame, or a scratch allocation in
+-- a callee-saved or otherwise reserved register. 'checkX86FrameLayout'
+-- pins the whole layout (frame total 16-aligned; staging window, user
+-- window, prim scratch and 'tmpSlot' pairwise disjoint inside
+-- @(-frameBytes, 0)@); 'checkX86Spill' gates every allocated slot;
+-- 'checkX86RegTables' gates the argument, lane and apply tables against
+-- 'x86ReservedRegs'. 'emitFunction' and 'emitStub' run both gates first,
+-- so a bad constant fails the whole compile fail-closed instead of
+-- emitting a corrupt atom.
+-- See Note [w188-09 NCG frame and register gates] in 'AArch64NcgAbiOps'.
+
+-- | Fail unless the module frame total keeps calls 16-aligned: positive
+-- and a multiple of 16 (@push RBP@ aligns @RSP@; the @sub@ must preserve
+-- it).
+checkX86Frame :: Either String Int
+checkX86Frame
+  | frameBytes <= 0 = refuse "frame total is not positive"
+  | frameBytes `mod` 16 /= 0 = refuse "frame total is not 16-byte aligned"
+  | otherwise = Right frameBytes
+
+-- | Fail unless @off@ is an 8-byte @RBP@-relative spill slot of this
+-- frame: @-frameBytes <= off < 0@, 8-aligned.
+checkX86Spill :: String -> Int -> Either String Int
+checkX86Spill what off
+  | off >= 0 = refuse (what ++ ": spill offset is not below RBP")
+  | off `mod` 8 /= 0 = refuse (what ++ ": spill offset is not 8-aligned")
+  | off < -frameBytes = refuse (what ++ ": spill slot escapes the frame")
+  | otherwise = Right off
+
+-- | Pin the whole frame layout: staging window, user window, prim scratch
+-- and 'tmpSlot' pairwise disjoint inside @(-frameBytes, 0)@.
+checkX86FrameLayout :: Either String ()
+checkX86FrameLayout = do
+  _ <- checkX86Frame
+  mapM_ (checkX86Spill "staging") [scratchOff i | i <- [0 .. 7]]
+  mapM_ (checkX86Spill "user") [userOff k | k <- [0 .. maxSlots - 1]]
+  _ <- checkX86Spill "prim-scratch" primScratchSlot
+  _ <- checkX86Spill "tmp" tmpSlot
+  if scratchOff 7 >= userOff 0 + 8
+    && userOff (maxSlots - 1) >= primScratchSlot + 8
+    && tmpSlot + 8 <= primScratchSlot
+    && tmpSlot >= -frameBytes
+    then Right ()
+    else refuse "frame windows overlap"
+
+-- | Registers the backend must never allocate as scratch: callee-saved
+-- (@RBX@, @R12@--@R14@), the frame\/stack pointers and the bump-arena
+-- pointer (@R15@, pinned once by the entry prelude).
+x86ReservedRegs :: [Reg]
+x86ReservedRegs = [RBX, RSP, RBP, R12, R13, R14, R15]
+
+-- | Fail when @r@ is reserved (see 'x86ReservedRegs').
+checkX86Scratch :: Reg -> Either String Reg
+checkX86Scratch r
+  | r `elem` x86ReservedRegs = refuse ("scratch aliases a reserved register: " ++ show r)
+  | otherwise = Right r
+
+-- | Pin the register tables: every argument, lane and apply register is
+-- usable scratch (caller-saved, unreserved).
+checkX86RegTables :: Either String ()
+checkX86RegTables = mapM_ checkX86Scratch (argRegs ++ laneRegs ++ applyRegs)
 
 -- | Incoming argument registers (first 6 of up to 8 arguments).
 argRegs :: [Reg]
@@ -1067,12 +1140,12 @@ emitCallArgs env ctx args b0 = do
       -- Total: 'zip' over the (statically 6-long) register table can never
       -- index out of bounds; 'stageArgs' already refused arities above 8.
       loadReg acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
-      b2 = foldl loadReg b1 (zip [0 ..] (take (min n 6) argRegs))
+      b2 = Data.List.foldl' loadReg b1 (zip [0 ..] (take (min n 6) argRegs))
       storeStack acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 6))) a1
          in emitB (encMovStore RAX RSP (8 * (i - 6))) a2
-      b3 = foldl storeStack b2 [6 .. n - 1]
+      b3 = Data.List.foldl' storeStack b2 [6 .. n - 1]
   Right b3
 
 -- | Emit a GOT-indirect call; tail self-calls become a loop jump.
@@ -1108,12 +1181,12 @@ emitApply env ctx cloIdent args b = do
       -- Total: 'zip' over the (statically 5-long) apply table can never
       -- index out of bounds; 'stageArgs' already refused arities above 7.
       loadA acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
-      b3 = foldl loadA b2 (zip [0 ..] (take (min n 5) applyRegs))
+      b3 = Data.List.foldl' loadA b2 (zip [0 ..] (take (min n 5) applyRegs))
       storeS acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 5))) a1
          in emitB (encMovStore RAX RSP (8 * (i - 5))) a2
-      b4 = foldl storeS b3 [5 .. n - 1]
+      b4 = Data.List.foldl' storeS b3 [5 .. n - 1]
       b5 = emitB (encMovLoad R10 RDI 0) b4
       b6 = emitB (encShrRI8 R10 32) b5
       b7 = emitFixupX (encLeaRip R11 0) X86Got32 ghcEntryGotX86 0 b6
@@ -1170,7 +1243,7 @@ emitTupleArgs env ctx args b0 = do
   let n = length args
   -- Total: 'zip' over the (statically 4-long) lane table can never index
   -- out of bounds; 'stageArgs' already refused arities above 4.
-  Right (foldl (\acc (i, r) -> emitB (encMovLoad r RBP (scratchOff i)) acc) b1 (zip [0 ..] (take n laneRegs)))
+  Right (Data.List.foldl' (\acc (i, r) -> emitB (encMovLoad r RBP (scratchOff i)) acc) b1 (zip [0 ..] (take n laneRegs)))
 
 -- | Single-field selector: @rax = payload[n]@ of the heap object.
 -- Applied to a thunk variable this projects the memo cell itself
@@ -1326,7 +1399,10 @@ allocSlots env n = do
   let used = Map.size (envSlots env) + Map.size (envThunks env)
   if used + n > maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
-    else Right [userOff (used + i) | i <- [0 .. n - 1]]
+    else do
+      let offs = [userOff (used + i) | i <- [0 .. n - 1]]
+      mapM_ (checkX86Spill "spill-slot") offs
+      Right offs
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
 -- zero-argument closures become memoized GOT-forced thunk cells.
@@ -1415,7 +1491,7 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = foldl storeLane acc pairs
+          acc1 = Data.List.foldl' storeLane acc pairs
           storeLane a (off, r) = emitB (encMovStore r RBP off) a
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
@@ -1506,7 +1582,7 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           emitLoad a (bd, off) =
             emitB (encMovStore R11 RBP off)
               (emitB (encMovLoad R11 R10 (8 * (fieldIndex bd binders + 1))) a)
-      Right (e2, foldl emitLoad acc pairs)
+      Right (e2, Data.List.foldl' emitLoad acc pairs)
 
 -- | Position of a binder in its alternative's binder list.
 fieldIndex :: MstgBinder -> [MstgBinder] -> Int
@@ -1546,6 +1622,10 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
     if length args > 8
       then refuse ("function arity exceeds 8 arguments: " ++ name)
       else Right ()
+    -- The frame layout and register tables are checked before any byte is
+    -- emitted (See Note [w188-09 NCG frame and register gates]).
+    _ <- checkX86FrameLayout
+    _ <- checkX86RegTables
     let env0 = emptyEnv sym (ctxFunSlots ctx)
         b0 = emitPrologue emptyAsmX
         b1 = if isEntry then buildMmapPreludeX b0 else b0
@@ -1555,7 +1635,7 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
         -- Total: the spill pairs zip offsets with the (statically 6-long)
         -- register table, so no partial list indexing can occur; arguments
         -- past the table spill via the stack slots instead.
-        b4 = foldl spillArg b2 (zip3 [0 :: Int ..] offs (argRegs ++ repeat RAX))
+        b4 = Data.List.foldl' spillArg b2 (zip3 [0 :: Int ..] offs (argRegs ++ repeat RAX))
         spillArg acc (i, off, r)
           | i < length argRegs = emitB (encMovStore r RBP off) acc
           | otherwise = emitB (encMovStore RAX RBP off) (emitB (encMovLoad RAX RBP (16 + 8 * (i - 6))) acc)
@@ -1580,6 +1660,8 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
 -- the result.
 emitStub :: ArchABI -> Ctx -> String -> InfoId -> MstgExpr -> [Capture] -> Either String (CodeAtom, [X86Fixup])
 emitStub arch ctx sym _iid body caps = do
+  _ <- checkX86FrameLayout
+  _ <- checkX86RegTables
   let env0 = emptyEnv sym (ctxFunSlots ctx)
       b0 = emitPrologue emptyAsmX
       b1 = emitB (encMovLoad R10 RDI 16) b0
@@ -1907,7 +1989,7 @@ emitAllocCon env ctx con args b = do
       b2 = emitB (encMovAbs64 R10 hdr) b1
       b3 = emitB (encMovStore R10 R15 0) b2
       b4 =
-        foldl
+        Data.List.foldl'
           (\acc i -> emitB (encMovStore R11 R15 (8 * (i + 1))) (emitB (encMovLoad R11 RBP (scratchOff i)) acc))
           b3
           [0 .. length args - 1]
