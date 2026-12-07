@@ -1212,10 +1212,11 @@ instance OutputableBndrId p
     ppr (StockStrategy    _) = text "stock"
     ppr (AnyclassStrategy _) = text "anyclass"
     ppr (NewtypeStrategy  _) = text "newtype"
+    -- MicroHs does not reduce XViaStrategy in a GhcPass branch.
     ppr (ViaStrategy ty)     = text "via" <+> case ghcPass @p of
-                                                GhcPs -> ppr ty
-                                                GhcRn -> ppr ty
-                                                GhcTc -> ppr ty
+                                                GhcPs -> ppr (unsafeCoerce ty :: XViaStrategyPs)
+                                                GhcRn -> ppr (unsafeCoerce ty :: LHsSigType GhcRn)
+                                                GhcTc -> ppr (unsafeCoerce ty :: Type)
 
 instance Outputable XViaStrategyPs where
     ppr (XViaStrategyPs _ t) = ppr t
@@ -1367,10 +1368,11 @@ instance (OutputableBndrId p) => Outputable (RuleDecls (GhcPass p)) where
                , rds_rules = rules })
     = pprWithSourceText st (text "{-# RULES")
           <+> vcat (punctuate semi (map ppr rules)) <+> text "#-}"
+              -- MicroHs does not reduce XCRuleDecls in a GhcPass branch.
               where st = case ghcPass @p of
-                           GhcPs | (_, st) <- ext -> st
-                           GhcRn -> ext
-                           GhcTc -> ext
+                           GhcPs -> snd (unsafeCoerce ext :: ((EpaLocation, EpToken "#-}"), SourceText))
+                           GhcRn -> unsafeCoerce ext :: SourceText
+                           GhcTc -> unsafeCoerce ext :: SourceText
 
 instance (OutputableBndrId p) => Outputable (RuleDecl (GhcPass p)) where
   ppr (HsRule { rd_ext  = ext
@@ -1383,10 +1385,11 @@ instance (OutputableBndrId p) => Outputable (RuleDecl (GhcPass p)) where
                nest 4 (ppr bndrs <+> pprExpr (unLoc lhs)),
                nest 6 (equals <+> pprExpr (unLoc rhs)) ]
         where
+          -- MicroHs does not reduce XHsRule in a GhcPass branch.
           st = case ghcPass @p of
-                 GhcPs | (_, st) <- ext -> st
-                 GhcRn | (_, st) <- ext -> st
-                 GhcTc | (_, st) <- ext -> st
+                 GhcPs -> snd (unsafeCoerce ext :: ((ActivationAnn, EpToken "="), SourceText))
+                 GhcRn -> snd (unsafeCoerce ext :: (HsRuleRn, SourceText))
+                 GhcTc -> snd (unsafeCoerce ext :: (HsRuleRn, SourceText))
 
 pprFullRuleName :: SourceText -> GenLocated a (RuleName) -> SDoc
 pprFullRuleName st (L _ n) = pprWithSourceText st (doubleQuotes $ ftext n)
@@ -1414,11 +1417,13 @@ instance OutputableBndrId p
         => Outputable (WarnDecls (GhcPass p)) where
     ppr (Warnings ext decls)
       = ftext src <+> vcat (punctuate semi (map ppr decls)) <+> text "#-}"
+      -- MicroHs does not reduce XWarnings in a GhcPass branch.
       where src = case ghcPass @p of
-              GhcPs | (_, SourceText src) <- ext -> src
-              GhcRn | SourceText src <- ext -> src
-              GhcTc | SourceText src <- ext -> src
-              _ -> panic "WarnDecls"
+              GhcPs -> warn_src (snd (unsafeCoerce ext :: ((EpaLocation, EpToken "#-}"), SourceText)))
+              GhcRn -> warn_src (unsafeCoerce ext :: SourceText)
+              GhcTc -> warn_src (unsafeCoerce ext :: SourceText)
+            warn_src (SourceText s) = s
+            warn_src NoSourceText   = panic "WarnDecls"
 
 instance OutputableBndrId p
        => Outputable (WarnDecl (GhcPass p)) where
