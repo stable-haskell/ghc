@@ -85,6 +85,10 @@ module IncrementalChecker
     -- * Slice 9 interface-ABI invalidation
   , abiFingerprint
   , planAbiInvalidation
+    -- * INV-COMP-008 epoch fingerprints (w183 unified ghcd)
+  , epochFingerprint
+  , diagCacheKey
+  , isDiagCacheStale
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -854,4 +858,54 @@ planAbiInvalidation g oldAbi newAbi root
           | o == n -> [root]
           | otherwise -> multiDirtyModules g root True
         _missing -> multiDirtyModules g root True
+
+-- ------------------------------------------------------------ INV-COMP-008 epoch fingerprints
+
+-- Note [INV-COMP-008 epoch fingerprints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 binds every running ghcd cache to the active toolchain:
+-- a stale daemon, '.pkg-cas' entry, or boot snapshot from an older
+-- compiler, RTS, codegen, or CAS-schema revision must never serve fresh
+-- requests. The checker epoch alone ('wEpoch', bumped per edit) cannot
+-- see an out-of-band RTS or '.pkg-cas' rebuild: the edit count is
+-- identical before and after the bump, so an epoch-only tag would
+-- re-serve the stale snapshot. 'epochFingerprint' therefore seals the
+-- triple @(epoch, rtsFingerprint, pkgCasFingerprint)@ with the same OS
+-- SHA-256 as 'HSig' (see Note [SHA-256 OS crypto]); 'diagCacheKey'
+-- binds that epoch tag to the deterministically sorted diagnostic
+-- snapshot, and 'isDiagCacheStale' rejects anything that does not
+-- recompute to the identical key. A toolchain bump always changes the
+-- key (deterministic miss, never silent reuse); equal inputs always
+-- agree byte-for-byte.
+--
+-- See Note [INV-COMP-008 epoch fingerprints] at 'epochFingerprint',
+-- 'diagCacheKey' and 'isDiagCacheStale'.
+
+-- | Cryptographic epoch tag over @(epoch, RTS fingerprint,
+-- @.pkg-cas@ fingerprint)@: the INV-COMP-008 daemon/CAS binding.
+-- Total: fingerprints are opaque strings, the epoch renders with 'show'.
+-- See Note [INV-COMP-008 epoch fingerprints].
+epochFingerprint :: Int -> String -> String -> String
+epochFingerprint epoch rts pkg = hsigHex (HSig (sha256String payload))
+  where
+    payload = "EPOCH\0" ++ show epoch ++ "\0" ++ rts ++ "\0" ++ pkg
+
+-- | Deterministic incremental-diagnostic cache key: the epoch tag plus
+-- the content hash of the sorted snapshot. A toolchain bump or a
+-- semantic edit changes the key; identical inputs agree byte-for-byte.
+-- See Note [INV-COMP-008 epoch fingerprints].
+diagCacheKey :: Int -> String -> String -> [(String, Int, String)] -> String
+diagCacheKey epoch rts pkg items =
+  "diag-" ++ epochFingerprint epoch rts pkg ++ "-" ++ contentHex
+  where
+    contentHex = hsigHex (HSig (sha256String ("DIAG\0" ++ show (sort items))))
+
+-- | Stale-cache predicate: 'True' exactly when the stored key differs
+-- from the recomputed key for the current epoch, toolchain, and
+-- snapshot (fail closed: unknown or truncated keys miss, never hit).
+-- See Note [INV-COMP-008 epoch fingerprints].
+isDiagCacheStale :: String -> Int -> String -> String
+                 -> [(String, Int, String)] -> Bool
+isDiagCacheStale stored epoch rts pkg items =
+  stored /= diagCacheKey epoch rts pkg items
 

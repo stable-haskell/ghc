@@ -144,6 +144,10 @@ module LspServer
   , workspacePullDiagnostic
   , workspacePullDiagnosticReport
   , pullDiagnosticJson
+  , pullResultIdWithToolchain
+  , diagCacheKeyOf
+  , isDiagCacheStaleFor
+  , docVersionOf
   , inlayRangeOf
   , workspaceCodeActionEdits
   , importLineOf
@@ -2024,56 +2028,67 @@ docEdges doc binders =
 -- @publishDiagnostics@, acking when the notification carries an id.
 -- See Note [Stdio session methods].
 openDoc :: ServerState -> JVal -> (ServerState, [String])
-openDoc srv msg =
-  let txt = fromMaybe "" (docTextOf msg)
-      f = srvFile srv
-      doc0 = chunkModule [] txt
-      decls0 = declsOfDoc doc0
-      world0 = buildWorld decls0
-                 (docEdges doc0 [declName d | d <- decls0]) []
-      srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
-                         (diagsOf doc0) f (symNamesOf (docName doc0) world0)
-                         (lineRangesOf doc0) Set.empty Map.empty (srvFolders srv)
-      body = "{\"uri\":\"file://1\",\"diagnostics\":["
-             ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
-      ack = case jField msg "id" of
-              Just v -> case jInt v of
-                Just i -> [respOk i "{\"opened\":true}"]
+openDoc srv msg = case docVersionOf msg of
+  Left why ->
+    (srv, [respErr (reqId msg) (-32602) ("version-bad-header: " ++ why)])
+  Right _version ->
+    let txt = fromMaybe "" (docTextOf msg)
+        f = srvFile srv
+        doc0 = chunkModule [] txt
+        decls0 = declsOfDoc doc0
+        world0 = buildWorld decls0
+                   (docEdges doc0 [declName d | d <- decls0]) []
+        srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
+                           (diagsOf doc0) f (symNamesOf (docName doc0) world0)
+                           (lineRangesOf doc0) Set.empty Map.empty (srvFolders srv)
+        body = "{\"uri\":\"file://1\",\"diagnostics\":["
+               ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
+        ack = case jField msg "id" of
+                Just v -> case jInt v of
+                  Just i -> [respOk i "{\"opened\":true}"]
+                  Nothing -> []
                 Nothing -> []
-              Nothing -> []
-  in (srv', notif "textDocument/publishDiagnostics" body : ack)
+    in (srv', notif "textDocument/publishDiagnostics" body : ack)
 
 -- | @didChange@: bounded CST repair + Wave-2 cone recheck + push
 -- @publishDiagnostics@. Nothing touches the disk.
 -- See Note [Stdio session methods].
 didChange :: ServerState -> JVal -> (ServerState, [String])
-didChange srv msg =
-  case fullChangeText msg of
-    Just txt ->
-      let old = srvDoc srv
-          n = length (docLines old)
-          (doc', _stats) = applyEdit old 1 (n + 1) (lines txt)
-          srv' = refreshWorld old (srv { srvDoc = doc' })
-      in (srv', pushAndAck srv' msg)
-    Nothing ->
-      let mSl = optInt msg "startLine"
-          mEl = optInt msg "endLine"
-          mSc = optInt msg "startCol"
-          mEc = optInt msg "endCol"
-          sl = fromMaybe 1 mSl
-          el = fromMaybe 1 mEl
-          sc = fromMaybe 0 mSc
-          ec = fromMaybe 0 mEc
-          txt = fromMaybe "" (optStr msg "text")
-          explicit = mSl /= Nothing || mEl /= Nothing
-                     || mSc /= Nothing || mEc /= Nothing
-      in if explicit && not (validRange sl sc el ec)
-         then (srv, [respErr (reqId msg) (-32602)
-                              "edit-bad-range: invalid range"])
-         else
-           let (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
-               srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
-           in (srv', pushAndAck srv' msg)
+didChange srv msg = case docVersionOf msg of
+  Left why ->
+    (srv, [respErr (reqId msg) (-32602) ("version-bad-header: " ++ why)])
+  Right _version ->
+    case fullChangeText msg of
+      Just txt ->
+        let old = srvDoc srv
+            n = length (docLines old)
+            (doc', _stats) = applyEdit old 1 (n + 1) (lines txt)
+            srv' = refreshWorld old (srv { srvDoc = doc' })
+        in (srv', pushAndAck srv' msg)
+      Nothing ->
+        let mSl = optInt msg "startLine"
+            mEl = optInt msg "endLine"
+            mSc = optInt msg "startCol"
+            mEc = optInt msg "endCol"
+            sl = fromMaybe 1 mSl
+            el = fromMaybe 1 mEl
+            sc = fromMaybe 0 mSc
+            ec = fromMaybe 0 mEc
+            txt = fromMaybe "" (optStr msg "text")
+            malformed = spanFieldBad msg "startLine"
+                     || spanFieldBad msg "endLine"
+                     || spanFieldBad msg "startCol"
+                     || spanFieldBad msg "endCol"
+            explicit = mSl /= Nothing || mEl /= Nothing
+                       || mSc /= Nothing || mEc /= Nothing
+                       || malformed
+        in if malformed || (explicit && not (validRange sl sc el ec))
+           then (srv, [respErr (reqId msg) (-32602)
+                                "edit-bad-range: invalid range"])
+           else
+             let (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
+                 srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
+             in (srv', pushAndAck srv' msg)
   where
     pushAndAck srv' m =
       let body = "{\"uri\":\"file://1\",\"diagnostics\":["
@@ -2176,6 +2191,64 @@ natField :: String -> Maybe JVal -> Either String Int
 natField k mv = case mv >>= jInt of
   Just n | n >= 0 -> Right n
   _otherwise -> Left (k ++ " must be a non-negative integer")
+
+-- Note [INV-COMP-008 epoch fingerprints and strict version headers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 binds every incremental diagnostic cache to the active
+-- toolchain: 'pullResultIdWithToolchain' seals @(epoch, RTS
+-- fingerprint, .pkg-cas fingerprint)@ through
+-- 'IncrementalChecker.epochFingerprint' (OS SHA-256, see Note
+-- [INV-COMP-008 epoch fingerprints] in IncrementalChecker) plus the
+-- sorted snapshot, so an RTS or CAS rebuild deterministically misses
+-- instead of re-serving a stale @unchanged@ answer;
+-- 'isDiagCacheStaleFor' is the fail-closed predicate. LSP framing
+-- headers are strict: 'docVersionOf' refuses a present-but-malformed
+-- @textDocument.version@ (non-integer, fractional, or negative) with a
+-- @-32602@ @version-bad-header@ instead of silently pinning a default,
+-- and 'spanFieldBad' marks present-but-malformed @didChange@ span
+-- fields so they refuse as @edit-bad-range@ rather than applying with
+-- defaults. Position bodies stay strict through 'requestPos' (see Note
+-- [Stdio request positions]).
+--
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers]
+-- at 'strictNat', 'docVersionOf', 'spanFieldBad',
+-- 'pullResultIdWithToolchain', 'diagCacheKeyOf' and
+-- 'isDiagCacheStaleFor'.
+
+-- | Strict non-negative integer lexeme: the whole input must parse as
+-- one integer with no trailing fraction, exponent, or garbage.
+-- Total. See Note [INV-COMP-008 epoch fingerprints and strict version
+-- headers].
+strictNat :: String -> Maybe Int
+strictNat s = case reads s of
+  [(n, "")] | n >= 0 -> Just n
+  _otherwise -> Nothing
+
+-- | Strict @textDocument.version@: absent carries 'Nothing' (the
+-- historical flat shape); a present version must be a non-negative
+-- integer lexeme. Anything else is malformed fail-closed.
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+docVersionOf :: JVal -> Either String (Maybe Int)
+docVersionOf v = case jField (scopeOf v) "textDocument" of
+  Just (JObj fs) -> case lookup "version" fs of
+    Nothing -> Right Nothing
+    Just (JNum s) -> case strictNat s of
+      Just n -> Right (Just n)
+      Nothing -> Left "version must be a non-negative integer"
+    Just _otherwise -> Left "version must be a non-negative integer"
+  _otherwise -> Right Nothing
+
+-- | 'True' exactly when a @didChange@ span field is present but not a
+-- strict non-negative integer (string, fractional, negative, or
+-- non-numeric): malformed headers must refuse, never apply defaults.
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+spanFieldBad :: JVal -> String -> Bool
+spanFieldBad v k = case jField (scopeOf v) k of
+  Nothing -> False
+  Just (JNum s) -> case strictNat s of
+    Just _ -> False
+    Nothing -> True
+  Just _otherwise -> True
 
 refsAt :: ServerState -> JVal -> [(Int, Int, Int, Int)]
 refsAt srv msg =
@@ -5193,6 +5266,32 @@ foldersChangeResp srv msg =
 pullResultIdOf :: Int -> [(FileId, Int, String)] -> String
 pullResultIdOf epoch items =
   "diag-" ++ show epoch ++ "-" ++ wordHex (hashStr' (show (sort items)))
+
+-- | Toolchain-bound diagnostic cache tag: the INV-COMP-008 epoch
+-- fingerprint (checker epoch plus RTS and @.pkg-cas@ fingerprints,
+-- OS SHA-256) plus the sorted snapshot. An RTS or CAS rebuild
+-- deterministically misses even when the edit epoch and the items are
+-- unchanged; equal inputs agree byte-for-byte.
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+pullResultIdWithToolchain :: String -> String -> Int
+                          -> [(FileId, Int, String)] -> String
+pullResultIdWithToolchain rts pkg epoch items =
+  diagCacheKeyOf epoch rts pkg items
+
+-- | Toolchain-bound diagnostic cache key over workspace items.
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+diagCacheKeyOf :: Int -> String -> String -> [(FileId, Int, String)] -> String
+diagCacheKeyOf epoch rts pkg items =
+  diagCacheKey epoch rts pkg [(show f, l, m) | (f, l, m) <- items]
+
+-- | Fail-closed stale-cache predicate for workspace items: 'True'
+-- exactly when the stored tag differs from the recomputed
+-- toolchain-bound key.
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+isDiagCacheStaleFor :: String -> Int -> String -> String
+                    -> [(FileId, Int, String)] -> Bool
+isDiagCacheStaleFor stored epoch rts pkg items =
+  stored /= diagCacheKeyOf epoch rts pkg items
 
 -- | Single-file pull-diagnostic snapshot: @(kind, resultId, items)@.
 -- @(unchanged, tag, [])@ on a matching @previousResultId@, @(full,
