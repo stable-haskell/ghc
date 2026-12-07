@@ -1110,7 +1110,12 @@ isUnliftedHsBind (VarBind { var_id = var })
   = is_unlifted_id var
 
 isUnliftedHsBind (PatBind { pat_lhs = pat })
+#if defined(__MHS__)
+  -- collectPatBinders yields [IdP GhcTc]. That does not reduce to [Id].
+  = any is_unlifted_id (unsafeCoerce (collectPatBinders CollNoDictBinders pat) :: [Id])
+#else
   = any is_unlifted_id (collectPatBinders CollNoDictBinders pat)
+#endif
     -- If we changed our view on (W3) you could add
     --    || isUnliftedType pat_ty
     -- to this check
