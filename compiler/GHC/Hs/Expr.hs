@@ -2098,13 +2098,16 @@ type instance XApplicativeArgMany (GhcPass _) = NoExtField
 type instance XXApplicativeArg    (GhcPass _) = DataConCantHappen
 
 instance (Outputable (StmtLR (GhcPass idL) (GhcPass idL) (LHsExpr (GhcPass idL))),
-          Outputable (XXParStmtBlock (GhcPass idL) (GhcPass idR)))
+          Outputable (XXParStmtBlock (GhcPass idL) (GhcPass idR)),
+          IsPass idL)
         => Outputable (ParStmtBlock (GhcPass idL) (GhcPass idR)) where
 #if defined(__MHS__)
-  -- interpp'SP needs Outputable of the located statement. MicroHs
-  -- then asks for OutputableBndr (IdGhcP idL) instead of using the
-  -- StmtLR constraint above. Print the payload.
-  ppr (ParStmtBlock _ stmts _ _) = interpp'SP' (\ (L _ s) -> ppr s) stmts
+  -- A pass variable does not select OutputableBndr (IdGhcP idL).
+  -- Print the statements at a concrete pass.
+  ppr (ParStmtBlock _ stmts _ _) = case ghcPass @idL of
+    GhcPs -> interpp'SP (unsafeCoerce stmts :: [ExprLStmt GhcPs])
+    GhcRn -> interpp'SP (unsafeCoerce stmts :: [ExprLStmt GhcRn])
+    GhcTc -> interpp'SP (unsafeCoerce stmts :: [ExprLStmt GhcTc])
 #else
   ppr (ParStmtBlock _ stmts _ _) = interpp'SP stmts
 #endif
