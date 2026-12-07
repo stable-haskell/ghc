@@ -167,6 +167,7 @@ stage_receipt() {
   fi
   "${MAKE_BIN}" prepare-boot-archive "BUILD_ROOT=${PREFIX}"
   "${MAKE_BIN}" install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
+  "${MAKE_BIN}" native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"
 }
 
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----

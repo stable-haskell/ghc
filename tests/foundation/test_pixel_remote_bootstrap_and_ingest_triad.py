@@ -789,6 +789,11 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertIn(f"install-demo BUILD_ROOT={prefix} PREFIX={install_prefix}",
                       logged)
         self.assertIn(
+            f"native-jar-build supervisor-build install-native-cli "
+            f"BUILD_ROOT={prefix} PREFIX={install_prefix} "
+            f"NATIVE_CMD_NAME=jvm-unknown-java25-ghc",
+            logged)
+        self.assertIn(
             f"TEST_HC={install_prefix}/bin/jvm-unknown-java25-ghc",
             proc.stdout)
 
