@@ -554,7 +554,13 @@ type instance XPragE         (GhcPass _) = NoExtField
 type instance XFunRhs  = AnnFunRhs
 
 type instance Anno [LocatedA ((StmtLR (GhcPass pl) (GhcPass pr) (LocatedA (body (GhcPass pr)))))] = SrcSpanAnnLW
+#if !defined(__MHS__)
+-- Concrete GhcRn plus a higher-kinded body matches any statement body,
+-- but the pass is stuck while it is still a variable. MicroHs then
+-- refuses every other Anno equation. The polymorphic instance below
+-- covers this case.
 type instance Anno (StmtLR GhcRn GhcRn (LocatedA (body GhcRn))) = SrcSpanAnnA
+#endif
 
 multAnnToHsExpr :: HsMultAnnOf (LocatedA (HsExpr GhcRn)) GhcRn -> Maybe (LocatedA (HsExpr GhcRn))
 multAnnToHsExpr = expandHsMultAnnOf mkHsVar
