@@ -79,6 +79,44 @@ public final class ThreadFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 cold arity-refusal builder shared by all thread lanes (ArrayFamily
+   * parity). The {@code checked} guard keeps only the length tests plus
+   * the throw on the hot path; the message assembly and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the C2 {@code FreqInlineSize} budget. Previously a
+   * short slot array surfaced as the JVM's own bounds refusal (notably a
+   * short {@code threadStatus#} result bank, which drops one of the three
+   * unboxed status lanes) and a long one was silently accepted; valid
+   * arities emit byte-identical bodies.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "thread ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // Physical slot shapes (zero-width State#/VOID positions carry no
+  // slot): myThreadId# (1, 2) -> (0, 1); threadStatus# (2, 4) -> (1, 3),
+  // the three unboxed status lanes; killThread# (3, 1) -> (2, 0), still
+  // refusing (the blocking handler owns emission); labelThread# (3, 1)
+  // -> (2, 0); threadLabel# (2, 3) -> (1, 2); isCurrentThreadBound#
+  // (1, 2) -> (0, 1).
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // myThreadId#: State# RealWorld -> (# State# RealWorld, ThreadId# #)
@@ -90,48 +128,48 @@ public final class ThreadFamily implements PrimopFamilySpi {
     // volatile memo field load (no lock/allocation after memo), preserving
     // sole-site identity. The ADR's "no RTS call" refers to post-memo RTS
     // work, not call shape. Not a measured performance claim.
-    out.put("myThreadId#", (cb, a, r) -> {
+    out.put("myThreadId#", checked("myThreadId#", 0, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.invokestatic(CD_THREADID, "forFiber", MT_FOR_FIBER);
       cb.astore(r[0]);
-    });
+    }));
     // threadStatus#: ThreadId# -> State# s -> (# State# s, Int#, Int#, Int# #)
     // (2, 4, [UNLIFTED, VOID], [VOID, INT, INT, INT]). Single ThreadOps.status
     // snapshot call; the triple unpacks to the three int lanes in order.
-    out.put("threadStatus#", (cb, a, r) -> {
+    out.put("threadStatus#", checked("threadStatus#", 1, 3, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_THREADID);
       cb.invokestatic(CD_THREADOPS, "status", MT_STATUS);
       unpack(cb, r[0], 0, true);
       unpack(cb, r[1], 1, true);
       unpack(cb, r[2], 2, false);
-    });
+    }));
     // killThread# is codegen-owned: the blocking handler above lowers it
     // (continuation install + status dispatch need Cont/Ctx). This stub
     // exists only so Primops.spec finds an emitter entry; the s2b probe
     // records its REFUSING payload like the MVar blocking stubs.
-    out.put("killThread#", (cb, a, r) -> {
+    out.put("killThread#", checked("killThread#", 2, 0, (cb, a, r) -> {
       throw new IllegalStateException("blocking killThread# must be emitted by Codegen");
-    });
+    }));
     // labelThread#: ThreadId# -> ByteArray# -> State# s -> State# s
     // (3, 1, [UNLIFTED, UNLIFTED, VOID], [VOID]). The state arg is
     // zero-width; both carriers checkcast explicitly (the threadStatus#
     // holder precedent). Plain op: no result-bank clearing (the
     // shrinkMutableByteArray# VOID precedent; clearing is only for the
     // killThread# block handshake).
-    out.put("labelThread#", (cb, a, r) -> {
+    out.put("labelThread#", checked("labelThread#", 2, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_THREADID);
       cb.aload(a[1]);
       cb.checkcast(CD_BYTEARRAY);
       cb.invokestatic(CD_THREADLABELOPS, "setLabel", MT_SET_LABEL);
-    });
+    }));
     // threadLabel#: ThreadId# -> State# s -> (# State# s, Int#, ByteArray# #)
     // (2, 3, [UNLIFTED, VOID], [VOID, INT, UNLIFTED]). One label() call is
     // the atomic snapshot; the 1#-Just/0#-Nothing tag derives from that
     // reference (never a torn two-call read). Branch shape mirrors
     // casArray#; the Nothing arm stores null (native R2 = 0).
-    out.put("threadLabel#", (cb, a, r) -> {
+    out.put("threadLabel#", checked("threadLabel#", 1, 2, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_THREADID);
       cb.invokestatic(CD_THREADLABELOPS, "label", MT_LABEL);
@@ -150,16 +188,16 @@ public final class ThreadFamily implements PrimopFamilySpi {
       cb.lconst_1();
       cb.lstore(r[0]);
       cb.labelBinding(done);
-    });
+    }));
     // isCurrentThreadBound#: State# RealWorld -> (# State# RealWorld, Int# #)
     // (1, 2, [VOID], [VOID, INT]). The state arg is zero-width; the
     // running fiber is local slot 1 (the myThreadId# precedent). The RTS
     // entry returns long (the isPinned precedent), stored directly.
-    out.put("isCurrentThreadBound#", (cb, a, r) -> {
+    out.put("isCurrentThreadBound#", checked("isCurrentThreadBound#", 0, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.invokestatic(CD_THREADLABELOPS, "isCurrentThreadBound", MT_IS_BOUND);
       cb.lstore(r[0]);
-    });
+    }));
     return Map.copyOf(out);
   }
 

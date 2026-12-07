@@ -27,9 +27,44 @@ public final class ForkFamily implements PrimopFamilySpi {
   private static final Map<String, Handler> NO_HANDLERS = Map.of();
   private static final Set<String> NO_CODEGEN_OWNED = Set.of();
   private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
+  /**
+   * B3 cold arity-refusal builder shared by both fork lanes (ArrayFamily
+   * parity). The {@code checked} guard keeps only the length tests plus
+   * the throw on the hot path; the message assembly and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the C2 {@code FreqInlineSize} budget. Previously a
+   * short slot array surfaced as the JVM's own bounds refusal and a long
+   * one was silently accepted; valid arities emit byte-identical bodies.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "fork ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  // Physical slot shapes (State# is zero-width and absent from both
+  // arrays): fork# (2, 2, [LIFTED, VOID], [VOID, UNLIFTED]) takes the
+  // action closure and returns the ThreadId# holder; forkOn#
+  // (3, 2, [INT, LIFTED, VOID], [VOID, UNLIFTED]) adds the Int# CPU lane.
   private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
-      "fork#", ForkFamily::emitFork,
-      "forkOn#", ForkFamily::emitForkOn);
+      "fork#", checked("fork#", 1, 1, ForkFamily::emitFork),
+      "forkOn#", checked("forkOn#", 2, 1, ForkFamily::emitForkOn));
 
   @Override
   public Map<String, Handler> handlers() {

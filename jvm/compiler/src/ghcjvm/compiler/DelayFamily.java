@@ -58,12 +58,42 @@ public final class DelayFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 cold arity-refusal builder for the delay lane (ArrayFamily parity).
+   * The blocking handler already guards the logical token arity
+   * ({@code args.size() != 2}); this attributes direct emitter misuse with
+   * the op and the physical slot shape instead of the bare refusing stub.
+   * Valid arities still reach the refusing stub unchanged.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "delay ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // delay#: Int# -> State# -> State# — blocking; the handler owns emission.
-    out.put("delay#", (cb, a, r) -> {
+    // Physical slots (2, 1, [INT, VOID], [VOID]) -> (1, 0): the Int#
+    // microseconds lane only; the State# token is zero-width.
+    out.put("delay#", checked("delay#", 1, 0, (cb, a, r) -> {
       throw new IllegalStateException("blocking delay primop must be emitted by Codegen");
-    });
+    }));
     return Map.copyOf(out);
   }
 
