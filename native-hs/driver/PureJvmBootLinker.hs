@@ -60,6 +60,12 @@ module PureJvmBootLinker
   , manifestHeaders
   , manifestMainClass
   , loadBootModules
+  , bootAbiMajor
+  , checkBootAbi
+  , checkBootEpoch
+  , checkDuplicateBootModules
+  , checkMstgTargets
+  , strictSum
   ) where
 
 import qualified Data.ByteString as BS
@@ -68,9 +74,10 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bits ((.|.), shiftL)
-import Data.Char (isSpace)
+import Data.Char (isHexDigit, isSpace)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, partition, sort, sortOn)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word16, Word32)
@@ -669,8 +676,8 @@ linkSlicedJar spec pruned bootMods = do
   jar <- writeJarWithManifestRaw (Just (blsMainClassOf prog)) extras raws
   let stats = BootLinkStats
         { blsClasses = length classes
-        , blsMethods = sum methods
-        , blsClassBytes = sum (map (BS.length . snd) classes)
+        , blsMethods = strictSum methods
+        , blsClassBytes = strictSum (map (BS.length . snd) classes)
         , blsJarBytes = BS.length jar
         , blsBootModulesTotal = length bootMods
         , blsBootModulesLinked = length reached
@@ -685,11 +692,14 @@ linkSlicedJar spec pruned bootMods = do
     dotMain = map (\c -> if c == '/' then '.' else c)
 
 -- | Link user modules against boot modules into an executable jar at
--- the given 'MstgOpt' pass count (@0@ is the identity): prepare the
--- entry slice first, then optimize the pruned slice, then emit.
--- 'linkWorkloadJar' is the 0-pass entry point.
+-- the given 'MstgOpt' pass count (@0@ is the identity): refuse
+-- cross-target and duplicate inputs first (see Note [W199 Pure JVM
+-- Boot Linker Hardening]), then prepare the entry slice, optimize the
+-- pruned slice, and emit. 'linkWorkloadJar' is the 0-pass entry point.
 linkWorkloadJarOpt :: Int -> BootLinkSpec -> [MstgModule] -> [MstgModule] -> Either String (BS.ByteString, BootLinkStats)
 linkWorkloadJarOpt opt spec userMods bootMods = do
+  checkMstgTargets userMods
+  checkDuplicateBootModules bootMods
   pruned <- prepareEntrySlice spec userMods
   optimized <- optimizeMstg opt pruned
   linkSlicedJar spec optimized bootMods
@@ -722,6 +732,139 @@ entryModuleFirst :: String -> [MstgModule] -> [MstgModule]
 entryModuleFirst entryMod mods =
   let (entry, rest) = partition ((== entryMod) . mstgName) mods
    in entry ++ rest
+
+-- Note [W199 Pure JVM Boot Linker Hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B1 hardens the pure-JVM link boundary fail-closed across four
+-- dimensions the pipeline previously trusted silently:
+--
+-- * ABI: 'bootAbiMajor' pins @ClassFile@ major 69 (Java 25);
+--   'checkBootAbi' refuses any other major instead of emitting an
+--   unloadable class file (emission itself is guarded by
+--   'checkClassFileV69').
+-- * Epoch: 'checkBootEpoch' refuses empty or mismatched
+--   compiler-epoch stamps (INV-COMP-008), so a stale boot archive can
+--   never link silently against fresh workload modules.
+-- * Duplicate modules: 'checkDuplicateBootModules' refuses two boot
+--   modules sharing one 'mstgName' instead of shadowing one silently;
+--   'linkWorkloadJarOpt' runs it before linking.
+-- * Invalid targets: 'checkMstgTargets' refuses empty, unknown, and
+--   mixed 'mstgTarget' spellings; unknown ids never fall back
+--   silently here (unlike 'targetProfileFor'); 'linkWorkloadJarOpt'
+--   runs it before linking.
+--
+-- Every fold below uses @Data.List.foldl'@ (qualified spelling, so
+-- GHC 9.8.4 and 9.14 agree); every validator is total and pure, and
+-- every refusal carries its reason.
+
+-- | Strict integer sum via 'Data.List.foldl'': space-tight, and the
+-- qualified spelling keeps GHC 9.8.4 and 9.14 in agreement.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+strictSum :: [Int] -> Int
+strictSum = Data.List.foldl' (+) 0
+
+-- | Pinned @ClassFile@ major version (Java 25) this linker emits.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+bootAbiMajor :: Int
+bootAbiMajor = 69
+
+-- | Refuse any class major other than 'bootAbiMajor' fail-closed.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkBootAbi :: Int -> Either String ()
+checkBootAbi major
+  | major == bootAbiMajor = Right ()
+  | otherwise =
+      Left
+        ( "link: ABI mismatch: want ClassFile major "
+            ++ show bootAbiMajor
+            ++ ", got "
+            ++ show major
+            ++ " (refusing rather than emitting an unloadable class file)"
+        )
+
+-- | Refuse empty or mismatched compiler-epoch stamps fail-closed
+-- (INV-COMP-008): a stale boot archive never links silently.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkBootEpoch :: String -> String -> Either String ()
+checkBootEpoch live pinned
+  | null live =
+      Left
+        "link: empty live compiler epoch (refusing rather than linking against an unstamped toolchain)"
+  | null pinned =
+      Left
+        "link: empty pinned compiler epoch (refusing rather than linking against an unstamped toolchain)"
+  | not (all isHexDigit live) =
+      Left
+        "link: malformed live compiler epoch (want hex digits, refusing rather than linking against an unstamped toolchain)"
+  | not (all isHexDigit pinned) =
+      Left
+        "link: malformed pinned compiler epoch (want hex digits, refusing rather than linking against an unstamped toolchain)"
+  | live == pinned = Right ()
+  | otherwise =
+      Left
+        ( "link: epoch mismatch: live "
+            ++ live
+            ++ " differs from pinned "
+            ++ pinned
+            ++ " (refusing rather than linking stale boot modules)"
+        )
+
+-- | Refuse two boot modules sharing one name fail-closed.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkDuplicateBootModules :: [MstgModule] -> Either String ()
+checkDuplicateBootModules mods = case dupes of
+  [] -> Right ()
+  (name : _) ->
+    Left
+      ( "link: duplicate boot module: "
+          ++ name
+          ++ " enters the link twice (refusing rather than shadowing one silently)"
+      )
+  where
+    dupes = Map.keys (Map.filter (> 1) counts)
+    counts :: Map.Map String Int
+    counts =
+      Data.List.foldl'
+        (\acc mm -> Map.insertWith (+) (mstgName mm) 1 acc)
+        Map.empty
+        mods
+
+-- | Valid managed-target spellings for this linker.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+validLinkTargets :: [String]
+validLinkTargets = ["jvm25", "clr10", "llvm-phaseB", "wasmgc"]
+
+-- | Refuse empty, unknown, and mixed 'mstgTarget' spellings
+-- fail-closed: unknown ids never fall back silently.
+-- See Note [W199 Pure JVM Boot Linker Hardening].
+checkMstgTargets :: [MstgModule] -> Either String ()
+checkMstgTargets [] = Left "link: no input modules"
+checkMstgTargets mods
+  | any (null . mstgTarget) mods =
+      Left
+        "link: module with empty target (refusing rather than assuming jvm25)"
+  | otherwise = case badTargets of
+      (bad : _) ->
+        Left
+          ( "link: invalid target: "
+              ++ bad
+              ++ " is not a managed profile (refusing rather than falling back silently)"
+          )
+      [] -> case distinctTargets (map mstgTarget mods) of
+        [_single] -> Right ()
+        (first : second : _) ->
+          Left
+            ( "link: cross-target object mismatch: input modules disagree on MSTG target "
+                ++ first
+                ++ " vs "
+                ++ second
+                ++ " (refusing rather than mixing objects across ABI profiles)"
+            )
+        [] -> Left "link: no input modules"
+  where
+    badTargets = [mstgTarget mm | mm <- mods, mstgTarget mm `notElem` validLinkTargets]
+    distinctTargets =
+      Data.List.foldl' (\acc t -> if t `elem` acc then acc else acc ++ [t]) []
 
 -- ---------------------------------------------------------------------------
 -- Selective reachable boot-module closure

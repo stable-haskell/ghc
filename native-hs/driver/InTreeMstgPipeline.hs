@@ -86,9 +86,14 @@ module InTreeMstgPipeline
   , assembleDriverPackage
   , renderExeReceipt
   , driverAssembleSelfCheck
+  , expectedLegAbi
+  , checkLegAbi
+  , checkDriverEpoch
   ) where
 
+import Data.Char (isHexDigit)
 import Data.Either (isLeft, isRight)
+import qualified Data.List (foldl')
 import GHC.Driver.Daemon
   ( DaemonMode (..)
   , daemonUsage
@@ -364,11 +369,16 @@ findDuplicate (x : xs)
 
 -- | Deterministic byte estimate for one multi-module unit: every
 -- module name plus every declaration name contributes its length.
--- Total.
+-- The folds are strict 'Data.List.foldl'' sums (qualified spelling,
+-- so GHC 9.8.4 and 9.14 agree). Total.
 -- See Note [Unified driver MSTG leg verification].
 mstgInputBytes :: [MstgInput] -> Int
 mstgInputBytes inputs =
-  sum [length (miModule input) + sum (map length (miDecls input)) | input <- inputs]
+  Data.List.foldl' (+) 0
+    [ length (miModule input)
+        + Data.List.foldl' (+) 0 (map length (miDecls input))
+    | input <- inputs
+    ]
 
 -- | First module carrying a within-module duplicate declaration, if
 -- any: the module name and the duplicated declaration. Total.
@@ -1171,3 +1181,70 @@ driverAssembleSelfCheck =
     nocodeJob = PlanCompileJob (CompilerJob BackendJvm ["-fno-code", "-fjvm", "Foo.hs"])
     nocodeRefusal :: String
     nocodeRefusal = "conflicting options: -fno-code requests no code generation, but -fjvm selects the jvm emission leg; drop either flag"
+
+-- Note [W199 In-Tree Pipeline Hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B1 pins the emission ABI and the compiler epoch at the
+-- driver-pipeline layer fail-closed:
+--
+-- * ABI: 'expectedLegAbi' names the object-format contract each leg
+--   emits (from the shared registry); 'checkLegAbi' refuses a leg
+--   artifact whose recorded object format disagrees with its leg, so
+--   a swapped or stale artifact can never assemble silently.
+-- * Epoch: 'checkDriverEpoch' refuses empty, malformed (non-hex), or
+--   mismatched compiler-epoch stamps (INV-COMP-008), so a stale
+--   daemon or cache can never serve a fresh pipeline silently.
+--
+-- Pure and total: no spawn and no file reads. Strict folds use
+-- @Data.List.foldl'@ (qualified spelling, so GHC 9.8.4 and 9.14
+-- agree); every refusal carries its reason.
+
+-- | The object-format contract one leg emits, from the shared
+-- registry. Total: every leg answers.
+-- See Note [W199 In-Tree Pipeline Hardening].
+expectedLegAbi :: UnifiedBackend -> String
+expectedLegAbi backend = btObjectFormat (describeBackendTarget backend)
+
+-- | Refuse a leg artifact whose recorded object format disagrees with
+-- its leg fail-closed. Total.
+-- See Note [W199 In-Tree Pipeline Hardening].
+checkLegAbi :: LegArtifact -> Either String ()
+checkLegAbi artifact
+  | laObjectFormat artifact == expectedLegAbi (laBackend artifact) = Right ()
+  | otherwise =
+      Left
+        ( "link: ABI mismatch: leg "
+            ++ backendFlag (laBackend artifact)
+            ++ " records "
+            ++ laObjectFormat artifact
+            ++ " but emits "
+            ++ expectedLegAbi (laBackend artifact)
+            ++ " (refusing rather than assembling a swapped artifact)"
+        )
+
+-- | Refuse empty, malformed, or mismatched compiler-epoch stamps
+-- fail-closed (INV-COMP-008). Total.
+-- See Note [W199 In-Tree Pipeline Hardening].
+checkDriverEpoch :: String -> String -> Either String ()
+checkDriverEpoch live pinned
+  | null live =
+      Left
+        "plan: empty live compiler epoch (refusing rather than planning against an unstamped toolchain)"
+  | null pinned =
+      Left
+        "plan: empty pinned compiler epoch (refusing rather than planning against an unstamped toolchain)"
+  | not (all isHexDigit live) =
+      Left
+        "plan: malformed live compiler epoch (want hex digits, refusing rather than planning against an unstamped toolchain)"
+  | not (all isHexDigit pinned) =
+      Left
+        "plan: malformed pinned compiler epoch (want hex digits, refusing rather than planning against an unstamped toolchain)"
+  | live == pinned = Right ()
+  | otherwise =
+      Left
+        ( "plan: epoch mismatch: live "
+            ++ live
+            ++ " differs from pinned "
+            ++ pinned
+            ++ " (refusing rather than planning against a stale cache)"
+        )

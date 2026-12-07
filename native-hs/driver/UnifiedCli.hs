@@ -26,8 +26,10 @@ module UnifiedCli
   , planUnifiedLegs
   , renderDriverPlan
   , renderServeMode
+  , validateCompileTarget
   ) where
 
+import qualified Data.List (foldl')
 import GHC.Driver.Daemon
   ( DaemonMode (..)
   , classifyDaemonArgs
@@ -133,10 +135,13 @@ daemonTokens :: [String]
 daemonTokens =
   ["--daemon", "--lsp", "--dap", "--mcp", "--version", "--health", "--self-check", "--seed"]
 
--- | True when argv carries any daemon-only token.
+-- | True when argv carries any daemon-only token. The scan is a
+-- strict 'Data.List.foldl'' (qualified spelling, so GHC 9.8.4 and
+-- 9.14 agree).
 -- See Note [Unified GHC dispatch].
 hasDaemonToken :: [String] -> Bool
-hasDaemonToken args = any (`elem` daemonTokens) args
+hasDaemonToken args =
+  Data.List.foldl' (\found token -> found || token `elem` daemonTokens) False args
 
 -- | Strict fail-closed classification for unified-@ghc@ entrypoints.
 -- Daemon-shaped argv answers 'Right (RunDaemon mode)'; clean
@@ -157,8 +162,10 @@ classifyUnifiedEither args = case classifyDaemonArgs args of
 -- | Resolve compiler argv to the selected backend plus the untouched
 -- argv for the in-process compile pipeline. Daemon-shaped argv is the
 -- caller's to route to 'RunDaemon' first; this function only resolves
--- the backend selection.
+-- the backend selection. 'validateCompileTarget' wraps this resolver
+-- with the strict classifier and the capability edge.
 -- See Note [Unified GHC dispatch].
+-- See Note [W199 Unified CLI Hardening].
 compilerJobOf :: [String] -> Either String CompilerJob
 compilerJobOf args = case selectBackend args of
   Left conflict -> Left conflict
@@ -333,6 +340,34 @@ renderDriverPlan plan = case plan of
   PlanCompileJob job ->
     "compile " ++ backendFlag (cjBackend job)
       ++ " (" ++ btObjectFormat (describeBackendTarget (cjBackend job)) ++ ")"
+
+-- Note [W199 Unified CLI Hardening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B1 gives compiler argv one fail-closed target entry point:
+-- 'validateCompileTarget' classifies argv strictly (daemon surfaces
+-- and mixed shapes refuse there), resolves the surviving compiler
+-- argv through 'compilerJobOf', and then enforces the capability
+-- edge through 'validateBackendSelection', so backend conflicts,
+-- @-fno-code@-with-explicit-leg shapes, and invalid targets all
+-- refuse with the canonical diagnostic instead of reaching a leg.
+-- Total: no shape throws and no refusal exits here; the caller
+-- renders refusals to stderr and exits nonzero.
+
+-- | Resolve compiler argv to its backend leg fail-closed: daemon
+-- surfaces refuse (they are served, never compiled), mixed shapes
+-- refuse with the classifier diagnostic, backend conflicts name
+-- both spellings, and @-fno-code@ beside an explicitly selected leg
+-- refuses on the capability edge. Total.
+-- See Note [W199 Unified CLI Hardening].
+validateCompileTarget :: [String] -> Either String UnifiedBackend
+validateCompileTarget args = case classifyUnifiedEither args of
+  Left refusal -> Left refusal
+  Right (RunDaemon _mode) ->
+    Left
+      "target: daemon surface is not a compilation target (refusing rather than lowering a surface)"
+  Right (RunCompiler argv) -> case compilerJobOf argv of
+    Left conflict -> Left conflict
+    Right job -> validateBackendSelection (cjBackend job) (cjArgv job)
 
 -- | Daemon mode token for plan rendering: the mode flag, with
 -- @--seed@ pairs preserved in order for @--mcp@. Total: every mode

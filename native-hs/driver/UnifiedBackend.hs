@@ -34,7 +34,12 @@ module UnifiedBackend
   , emissionCapabilityOf
   , backendCapabilityName
   , describeDriverSelection
+  , backendTargetSpelling
+  , checkBackendTargetAgreement
+  , checkDuplicateBackendFlags
   ) where
+
+import qualified Data.List (foldl')
 
 -- Note [Unified backend stubs]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -218,11 +223,13 @@ explicitBackendOf args = go args Nothing
 -- | True when argv carries the exact @-fno-code@ spelling: the real
 -- frontend then performs no code generation, so an explicitly
 -- selected emission leg has no emission to serve. Any other @-f@
--- token (including backend spellings) answers 'False'. Total: no
--- shape throws.
+-- token (including backend spellings) answers 'False'. The scan is a
+-- strict 'Data.List.foldl'' (qualified spelling, so GHC 9.8.4 and
+-- 9.14 agree). Total: no shape throws.
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 hasNoCodeFlag :: [String] -> Bool
-hasNoCodeFlag args = "-fno-code" `elem` args
+hasNoCodeFlag args =
+  Data.List.foldl' (\found token -> found || token == "-fno-code") False args
 
 -- | Fail-closed capability validation for a resolved backend against
 -- the raw argv it was resolved from: @-fno-code@ (no code
@@ -279,6 +286,68 @@ backendCapabilityName capability = case capability of
 -- throws.
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 describeDriverSelection :: [String] -> String
+-- Note [W199 Backend Target Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase B1 binds each backend leg to its managed-target spelling
+-- fail-closed: 'backendTargetSpelling' names the canonical MSTG
+-- target each leg lowers, 'checkBackendTargetAgreement' refuses a
+-- leg paired with a foreign target spelling (no silent fallback to
+-- another profile), and 'checkDuplicateBackendFlags' refuses argv
+-- carrying two distinct backend spellings where 'selectBackend' is
+-- not the oracle. Strict scans use @Data.List.foldl'@ (qualified
+-- spelling, so GHC 9.8.4 and 9.14 agree); every function is total.
+
+-- | Canonical managed-target spelling each leg lowers.
+-- See Note [W199 Backend Target Binding].
+backendTargetSpelling :: UnifiedBackend -> String
+backendTargetSpelling backend = case backend of
+  BackendAsm -> "native-asm"
+  BackendClr -> "clr10"
+  BackendJvm -> "jvm25"
+  BackendLlvm -> "llvm-phaseB"
+  BackendWasmGc -> "wasmgc"
+
+-- | Refuse a backend leg paired with a foreign target spelling
+-- fail-closed: unknown and mismatched spellings never lower another
+-- profile silently. Total: no shape throws.
+-- See Note [W199 Backend Target Binding].
+checkBackendTargetAgreement :: UnifiedBackend -> String -> Either String ()
+checkBackendTargetAgreement backend target
+  | target == backendTargetSpelling backend = Right ()
+  | otherwise =
+      Left
+        ( "target: leg "
+            ++ backendFlag backend
+            ++ " disagrees with target "
+            ++ target
+            ++ " (want "
+            ++ backendTargetSpelling backend
+            ++ ", refusing rather than lowering a foreign profile)"
+        )
+
+-- | Refuse argv carrying two distinct backend spellings fail-closed,
+-- naming both in first-seen order (mirrors 'selectBackend').
+-- A repeated identical spelling stays idempotent. Total.
+-- See Note [W199 Backend Target Binding].
+checkDuplicateBackendFlags :: [String] -> Either String ()
+checkDuplicateBackendFlags args = case spelled of
+  [] -> Right ()
+  [_single] -> Right ()
+  (first : second : _) ->
+    Left ("conflicting backends: " ++ first ++ " and " ++ second)
+  where
+    spelled =
+      Data.List.foldl'
+        ( \acc token -> case parseBackendFlag token of
+            Nothing -> acc
+            Just backend ->
+              if backendFlag backend `elem` acc
+                then acc
+                else acc ++ [backendFlag backend]
+        )
+        []
+        args
+
 describeDriverSelection args = case selectBackend args of
   Left conflict -> "plan: refuse: " ++ conflict
   Right backend -> case validateBackendSelection backend args of
