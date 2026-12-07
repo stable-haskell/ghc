@@ -48,6 +48,14 @@ import java.util.Objects;
  * Stm}. The two collect entries share the {@link #publishedResult}, {@link
  * #staleResult}, and {@link #snapshotFailedResult} builders below (one
  * outcome-assembly site instead of two inline copies); verdicts unchanged.
+ *
+ * <p>Bounded {@code listThreads#} snapshots (pixel w188-05): {@link
+ * #boundedThreadIds} serves the census-eligible prefix through the same
+ * epoch-cached holder array as {@code listThreads#}, truncated to the
+ * caller's limit and to {@link #MAX_CENSUS_SNAPSHOT}. The cap bounds one
+ * call's allocation even for an unbounded limit, so a hostile or careless
+ * caller cannot force a proportional-to-history array; DONE fibers read
+ * eligible while the census keeps them, exactly as in {@code listThreads#}.
  */
 public final class ThreadCensus {
   private ThreadCensus() {}
@@ -189,6 +197,70 @@ public final class ThreadCensus {
       }
       return publishedResult(pass);
     }
+  }
+
+  /**
+   * Hard bound for every {@link #boundedThreadIds} snapshot: one call never
+   * returns (and never allocates for) more than this many holders, however
+   * large the caller's limit. Large enough to serve every realistic
+   * {@code listThreads#} census; small enough that a single call cannot OOM
+   * the carrier on a pathological limit.
+   */
+  public static final int MAX_CENSUS_SNAPSHOT = 4096;
+
+  /**
+   * Bounded {@code listThreads#} snapshot: the first {@code min(limit,
+   * MAX_CENSUS_SNAPSHOT)} census-eligible holders in spawn order as a fresh
+   * array. Canonical holders ({@link ThreadId#forFiber} identity); later
+   * spawns never affect a returned array; DONE fibers appear while eligible,
+   * exactly as in {@code listThreads#}. Never returns null or null
+   * elements; an empty census yields an empty array.
+   *
+   * @throws NullPointerException when {@code sched} is null
+   * @throws IllegalArgumentException when {@code limit <= 0}
+   */
+  public static ThreadId[] boundedThreadIds(Scheduler sched, int limit) {
+    Objects.requireNonNull(sched, "ThreadCensus.boundedThreadIds scheduler");
+    if (limit <= 0) {
+      throw boundedLimit(limit);
+    }
+    int capped = limit > MAX_CENSUS_SNAPSHOT ? MAX_CENSUS_SNAPSHOT : limit;
+    Object[] full = sched.threadIdSnapshot();
+    int n = full.length > capped ? capped : full.length;
+    ThreadId[] out = new ThreadId[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = (ThreadId) full[i];
+    }
+    return out;
+  }
+
+  /**
+   * Codegen entry: bound the running fiber's scheduler census to {@code
+   * min(limit, MAX_CENSUS_SNAPSHOT)} holders in spawn order.
+   *
+   * @throws NullPointerException when {@code current} is null
+   * @throws IllegalStateException when {@code current} names no scheduler
+   * @throws IllegalArgumentException when {@code limit <= 0}
+   */
+  public static ThreadId[] boundedThreadIds(Fiber current, int limit) {
+    Objects.requireNonNull(current, "ThreadCensus.boundedThreadIds fiber");
+    Scheduler sched = current.scheduler;
+    if (sched == null) {
+      throw noScheduler(current.id);
+    }
+    return boundedThreadIds(sched, limit);
+  }
+
+  /** Cold limit refusal: see the class B3 note. Message verbatim. */
+  private static IllegalArgumentException boundedLimit(int limit) {
+    return new IllegalArgumentException(
+        "ThreadCensus.boundedThreadIds: limit " + limit + " must be positive");
+  }
+
+  /** Cold scheduler refusal: see the class B3 note. Message verbatim. */
+  private static IllegalStateException noScheduler(long fiberId) {
+    return new IllegalStateException(
+        "ThreadCensus.boundedThreadIds: fiber " + fiberId + " has no scheduler");
   }
 
   /**

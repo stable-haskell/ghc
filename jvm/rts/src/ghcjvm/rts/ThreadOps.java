@@ -48,6 +48,13 @@ package ghcjvm.rts;
  *
  * <p>Reads are plain and relaxed (pinned status is explicitly racy; torn
  * snapshots are native-faithful) and never mutate the fiber.
+ *
+ * <p>Null/dead-TSO policy (pixel w188-05): {@link #myThreadId} fails closed
+ * on a null fiber and stays DONE-tolerant (a {@code ThreadId#} names its
+ * TSO even after termination, so the canonical holder resolves on any
+ * state); {@link #isTerminated} is the dead-TSO predicate for callers that
+ * must refuse post-DONE mutation; {@link #status} maps DONE fibers to the
+ * pinned finished rows instead of reading wait state.
  */
 public final class ThreadOps {
   private ThreadOps() {}
@@ -76,6 +83,35 @@ public final class ThreadOps {
   public static final int DIED = 17;
 
   /**
+   * {@code myThreadId#}: the canonical holder for the running fiber.
+   * Fail-closed on null (generated code never passes null); DONE-tolerant:
+   * the holder names its fiber on every state, so a fiber observed DONE
+   * still resolves through the H4 sole creation site.
+   */
+  public static ThreadId myThreadId(Fiber current) {
+    if (current == null) {
+      throw refuseNullCurrent();
+    }
+    return ThreadId.forFiber(current);
+  }
+
+  /**
+   * Dead-TSO predicate: true exactly when the holder's fiber is DONE.
+   * Mutating entries consult this (or refuse DONE inline) instead of
+   * writing into a terminated TSO.
+   */
+  public static boolean isTerminated(ThreadId holder) {
+    if (holder == null) {
+      throw refuseNullHolder();
+    }
+    Fiber f = holder.fiber;
+    if (f == null) {
+      throw refuseNullFiber();
+    }
+    return f.state == FiberState.DONE;
+  }
+
+  /**
    * The {@code (status, cap, locked)} triple for the holder's fiber as a
    * fresh three-element array. Relaxed reads only; never mutates; always a
    * scalar except on protocol tripwires (see class javadoc).
@@ -85,6 +121,9 @@ public final class ThreadOps {
       throw refuseNullHolder();
     }
     Fiber f = holder.fiber;
+    if (f == null) {
+      throw refuseNullFiber();
+    }
     int cap = f.capId;
     int locked = f.capabilityLocked ? 1 : 0;
     FiberState st = f.state;
@@ -165,6 +204,14 @@ public final class ThreadOps {
   /** Cold refusal builders: the hot entries above carry zero string concats. */
   private static NullPointerException refuseNullHolder() {
     return new NullPointerException("ThreadOps.status holder");
+  }
+
+  private static NullPointerException refuseNullCurrent() {
+    return new NullPointerException("ThreadOps.myThreadId fiber");
+  }
+
+  private static NullPointerException refuseNullFiber() {
+    return new NullPointerException("ThreadOps.status fiber");
   }
 
   private static IllegalStateException noPinnedStatus(WaitEdge.Kind kind) {

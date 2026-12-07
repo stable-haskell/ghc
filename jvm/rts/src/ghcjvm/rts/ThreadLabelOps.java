@@ -51,6 +51,11 @@ package ghcjvm.rts;
  * passes null. Foreign-memo corruption surfaces from {@link ThreadId}
  * before these entries run.
  *
+ * <p>Dead-TSO policy (pixel w188-05): {@link #label} stays readable on DONE
+ * fibers (the H3 retained-DONE-label edge); {@link #setLabel} fails closed
+ * with {@link IllegalStateException} on a DONE fiber instead of writing
+ * into a terminated TSO whose label no observer can consume.
+ *
  * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
  * Stm}. Refusal allocation lives in the shared {@link #rejectNull} builder;
  * messages verbatim, verdicts unchanged.
@@ -68,9 +73,19 @@ public final class ThreadLabelOps {
   }
 
   /**
+   * Cold dead-thread refusal builder (same B3 discipline): the message
+   * lives out of line so the live set path pays zero concats. Verbatim.
+   */
+  private static IllegalStateException refuseDeadThread() {
+    return new IllegalStateException("ThreadLabelOps.setLabel: dead thread");
+  }
+
+  /**
    * {@code labelThread#}: alias the caller's carrier onto the holder's
    * fiber (volatile release store). Relabel replaces; no copy, no
-   * validation.
+   * validation. Refuses a DONE fiber: relabeling a terminated TSO is a
+   * caller bug with no live observer, so it fails closed instead of
+   * silently writing dead state.
    */
   public static void setLabel(ThreadId holder, ByteArray label) {
     if (holder == null) {
@@ -79,7 +94,14 @@ public final class ThreadLabelOps {
     if (label == null) {
       throw rejectNull("ThreadLabelOps.setLabel label");
     }
-    holder.fiber.label = label;
+    Fiber f = holder.fiber;
+    if (f == null) {
+      throw rejectNull("ThreadLabelOps.setLabel fiber");
+    }
+    if (f.state == FiberState.DONE) {
+      throw refuseDeadThread();
+    }
+    f.label = label;
   }
 
   /**
@@ -93,7 +115,11 @@ public final class ThreadLabelOps {
     if (holder == null) {
       throw rejectNull("ThreadLabelOps.label holder");
     }
-    return holder.fiber.label;
+    Fiber f = holder.fiber;
+    if (f == null) {
+      throw rejectNull("ThreadLabelOps.label fiber");
+    }
+    return f.label;
   }
 
   /**
