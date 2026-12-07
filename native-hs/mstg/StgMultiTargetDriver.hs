@@ -71,6 +71,19 @@
 -- The import is therefore package-qualified to @ghc@ (which needs
 -- @PackageImports@); the oracle @GHC.Driver.Backend.Internal@ faces
 -- no shadow and stays a plain import.
+-- Note [Total last-wins resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Applies to the @-link@/@-no-link@ and @-O<n>@ flag resolution here:
+-- the last occurrence wins, an absent @-O@ defaults to @-O0@, and an
+-- absent or trailing @-link@ is refused with the canonical diagnostic.
+-- Partial @last@ and @(!!)@ are banned (INV-QUAL-004) because their
+-- emptiness/bounds preconditions live in a distant guard that a later
+-- edit can silently detach. Every site is resolved by pattern matching
+-- on @reverse xs@ (last-wins: the final element decides) or @drop i xs@
+-- with an explicit empty/out-of-range arm, so the failure mode is the
+-- documented diagnostic or default, never a Prelude @errorEmptyList@.
+-- Behaviour is unchanged on every previously reachable input.
+
 module Main (main) where
 
 import Control.Monad (filterM, forM_, unless, when)
@@ -427,8 +440,10 @@ main = do
     (Nothing, Nothing) -> usage "one of -o FILE (single --target) or --out-dir DIR is required"
     _ -> pure ()
   let linkFlags = filter (`elem` ["-link", "-no-link"]) (optRest opts)
-  when (null linkFlags || last linkFlags /= "-no-link") $
-    usage "stg-multi-target requires explicit -no-link"
+  -- See Note [Total last-wins resolution]
+  case reverse linkFlags of
+    ("-no-link" : _) -> pure ()
+    _ -> usage "stg-multi-target requires explicit -no-link"
   when ("-fno-code" `elem` optRest opts) $
     usage "stg-multi-target is incompatible with -fno-code"
   -- Development builds carry no installed libdir shim (the old
@@ -463,7 +478,9 @@ main = do
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     dfIsolated <- liftIO (isolateArtifacts isoRoot df1)
     _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
-    let optArg = last ("-O0" : filter isOptArg (optRest opts))
+    let optArg = case reverse (filter isOptArg (optRest opts)) of
+          (o : _) -> o
+          [] -> "-O0"
     forM_ (maybeToList (optOutDir opts) ++ maybeToList (optBmstgOut opts)) $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
     missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc files)))

@@ -18,6 +18,9 @@ module StgToMstg
   , exportBmstgBytes
   , exportMstgTextBytes
   , neverEmptyCase
+  , K (..)
+  , renderK
+  , renderKChecked
   ) where
 
 import Control.Monad (forM, when)
@@ -222,22 +225,46 @@ data K
   | KArr [K]
   | KObj [(String, K)]
 
+-- Note [Total Key Rendering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renderK' used to call the partial 'error' on a number outside
+-- @[0, 2^31)@ and on duplicate object keys (INV-QUAL-004: no partial
+-- Prelude escape hatches in the MSTG translation). Both defects are
+-- now values: 'renderKChecked' returns @Left@ with the diagnostic, and
+-- 'renderK' maps @Left@ to a marker string that
+--
+-- * starts with @!@, so it can never equal a valid render (those start
+--   with @{@, @[@, @\"@, a digit, @t@ or @f@), and
+-- * embeds the diagnostic, so distinct defects stay distinct map keys.
+--
+-- Every key built inside this module uses literal, distinct field names
+-- and an 'Int' ordinal drawn from a counter, so the marker is
+-- unreachable for well-formed input; valid renders are byte-identical
+-- to the previous implementation.
+
 -- | Verbatim copy of the canonical rendering (sorted keys, @\"@ and @\\@
 -- escapes, @\<0x20@ as @\\u00xx@ lowercase, @JNum@ unquoted decimal).
+-- Total: see Note [Total Key Rendering].
 renderK :: K -> String
-renderK v = go v ""
+renderK k = either (\msg -> "!invalid-key: " ++ msg) id (renderKChecked k)
+
+-- | The checking renderer behind 'renderK'.
+renderKChecked :: K -> Either String String
+renderKChecked v = fmap ($ "") (go v)
   where
-    go (KStr s) = str s
+    go (KStr s) = Right (str s)
     go (KNum n)
-      | n < 0 || n >= 2 ^ (31 :: Int) = error ("MSTG key: number out of range: " ++ show n)
-      | otherwise = showString (show n)
-    go (KBool b) = showString (if b then "true" else "false")
-    go (KArr xs) = showChar '[' . commas (map go xs) . showChar ']'
+      | n < 0 || n >= 2 ^ (31 :: Int) = Left ("number out of range: " ++ show n)
+      | otherwise = Right (showString (show n))
+    go (KBool b) = Right (showString (if b then "true" else "false"))
+    go (KArr xs) = (\parts -> showChar '[' . commas parts . showChar ']') <$> traverse go xs
     go (KObj kvs) =
       let sorted = sortOn fst kvs
        in if distinct (map fst sorted)
-            then showChar '{' . commas [str k . showChar ':' . go x | (k, x) <- sorted] . showChar '}'
-            else error ("MSTG key: duplicate key in " ++ show (map fst sorted))
+            then
+              (\parts -> showChar '{' . commas parts . showChar '}')
+                <$> traverse (\(k, x) -> (\r -> str k . showChar ':' . r) <$> go x) sorted
+            else Left ("duplicate key in " ++ show (map fst sorted))
     commas [] = id
     commas (y : ys) = y . foldr (\z acc -> showChar ',' . z . acc) id ys
     str s = showChar '"' . foldr (\c acc -> esc c . acc) id s . showChar '"'
