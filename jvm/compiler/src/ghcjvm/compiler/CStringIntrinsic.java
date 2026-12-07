@@ -87,15 +87,22 @@ public final class CStringIntrinsic {
    *
    * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
    * on every call-site attempt.
+   *
+   * <p>W194-02: or null when any rep is null — a null rep is malformed,
+   * so the caller refuses instead of dereferencing it.
    */
   private static List<Rep> liveReps(List<Rep> typeReps) {
-    List<Rep> live = new ArrayList<>(typeReps == null ? 0 : typeReps.size());
-    if (typeReps != null) {
-      for (int i = 0, n = typeReps.size(); i < n; i++) {
-        Rep r = typeReps.get(i);
-        if (!r.isVoid()) {
-          live.add(r);
-        }
+    if (typeReps == null) {
+      return new ArrayList<>(0);
+    }
+    List<Rep> live = new ArrayList<>(typeReps.size());
+    for (int i = 0, n = typeReps.size(); i < n; i++) {
+      Rep r = typeReps.get(i);
+      if (r == null) {
+        return null;
+      }
+      if (!r.isVoid()) {
+        live.add(r);
       }
     }
     return live;
@@ -157,6 +164,27 @@ public final class CStringIntrinsic {
     }
   }
 
+  /*
+   * Note [W194-02 CString Call-Site Null Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The call-site hook below indexes shape fields directly (top arity,
+   * f unit/module/name, vals positions, callee reps, doc constructors),
+   * so a null carrier/AST node used to surface as the JVM's own
+   * NullPointerException with no intrinsic attribution, a null
+   * entry name as the switch's own NullPointerException, an empty vals
+   * list in the predicate lane as the JVM's own
+   * IndexOutOfBoundsException, and an unknown own-module side as the
+   * equals receiver's NullPointerException. Every entry therefore
+   * refuses fail-closed (returns false: the reference Haskell body
+   * runs) on any null hook/AST/binder/builder input, on a null entry
+   * name, on null vals elements, and on a vals shape the lane cannot
+   * index; the arity and negative-count gates behind keep their exact
+   * reference-body routing. Valid shapes emit byte-identical bodies.
+   * NUL-terminator semantics stay explicit per lane (UNPACK/APPEND/FOLDR
+   * terminate at the first in-span NUL; NBYTES is NUL-transparent and
+   * answers the shared nil for count <= 0 without dereferencing); the
+   * statically-known negative NBYTES count keeps the reference body.
+   */
   private enum UnpackKind {
     UNPACK,
     UNPACK_UTF8,
@@ -167,6 +195,9 @@ public final class CStringIntrinsic {
     FOLDR_UTF8;
 
     static UnpackKind match(String name) {
+      if (name == null) {
+        return null;
+      }
       return switch (name) {
         case "unpackCString#" -> UNPACK;
         case "unpackCStringUtf8#" -> UNPACK_UTF8;
@@ -270,6 +301,12 @@ public final class CStringIntrinsic {
   public static boolean emitCallSiteIfApplicable(
       Codegen cg, Ident f, Admission.Top top, Closure callee, List<Codegen.Val> vals,
       Codegen.Cont k, Codegen.Method m) throws Codegen.Failure {
+    // See Note [W194-02 CString Call-Site Null Guards]: any null
+    // hook/AST/binder/builder input keeps the reference body.
+    if (cg == null || f == null || top == null || callee == null || vals == null
+        || k == null || m == null) {
+      return false;
+    }
     if (top.kind() != Admission.TopKind.FUNCTION) {
       return false;
     }
@@ -292,9 +329,14 @@ public final class CStringIntrinsic {
     } catch (Throwable t) {
       return false;
     }
+    if (doc == null || thisClass == null || doc.constructors() == null) {
+      return false;
+    }
     // Own-module calls keep the reference body (as does any module that
-    // happens to share the callee's module name).
-    if (f.module().equals(doc.module())) {
+    // happens to share the callee's module name). An unknown side keeps
+    // the reference body too: without both names the call cannot be
+    // proven cross-module.
+    if (f.module() == null || doc.module() == null || f.module().equals(doc.module())) {
       return false;
     }
     int want = kind != null ? kind.arity() : 1;
@@ -306,7 +348,7 @@ public final class CStringIntrinsic {
     List<Rep> typeReps = callee.typeReps();
     if (typeReps != null) {
       List<Rep> live = liveReps(typeReps);
-      if (live.size() != 1 || live.get(0).kind() != Rep.Kind.LIFTED) {
+      if (live == null || live.size() != 1 || live.get(0).kind() != Rep.Kind.LIFTED) {
         return false;
       }
     }
@@ -340,6 +382,13 @@ public final class CStringIntrinsic {
     // `IndexOutOfBoundsException` on any malformed shape.
     if (vals.size() != kind.arity()) {
       return false;
+    }
+    // See Note [W194-02 CString Call-Site Null Guards]: a null vals
+    // element keeps the reference body instead of dereferencing it.
+    for (int i = 0, n = vals.size(); i < n; i++) {
+      if (vals.get(i) == null) {
+        return false;
+      }
     }
     // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
     String kCons = K_CONS;
@@ -462,6 +511,12 @@ public final class CStringIntrinsic {
       Codegen.Cont k, Codegen.Method m, Jstg.Doc doc, ClassDesc thisClass,
       Map<String, Jstg.Constructor> ctors, String kChar, PredKind pred)
       throws Throwable {
+    // See Note [W194-02 CString Call-Site Null Guards]: the predicate
+    // lane takes exactly one value; anything else (including a null
+    // element) keeps the reference body instead of indexing blindly.
+    if (vals.size() != 1 || vals.get(0) == null) {
+      return false;
+    }
     Codegen.Val arg = vals.get(0);
     if (!arg.ref() || arg.local() == null) {
       return false;

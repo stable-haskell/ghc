@@ -142,6 +142,24 @@ public final class ListIntrinsic {
    * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
    * on every recognition attempt.
    */
+  /*
+   * Note [W194-02 List Binder Builder Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitters below index hook inputs directly (fn name/module, cl
+   * free/args/body, live formal ids/reps, doc constructors/externals/
+   * bindings, method locals and the code builder), so a null
+   * hook/AST/binder/builder input used to surface as the JVM's own
+   * NullPointerException (or, for a null entry name, the switch's own
+   * NullPointerException) with no lane attribution. Every entry and
+   * recognizer therefore refuses fail-closed (returns false, or the
+   * null/-1 sentinel the caller already treats as refuse: STG runs
+   * the reference body) on any null input, null formal/rep/id, null
+   * name/arity component, or null constructor/externals table; value
+   * checks stay in the RTS (negative lengths, overflowing offsets and
+   * span checks) and each emitter pins its exact ThreadObserveOps entry
+   * target so the audit stays bound. Valid shapes emit byte-identical
+   * bodies.
+   */
   private static List<Binder> liveFormals(Closure cl) {
     List<Binder> args = cl.args();
     List<Binder> live = new ArrayList<>(args.size());
@@ -160,6 +178,10 @@ public final class ListIntrinsic {
    *
    * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
    * on every recognition attempt.
+   *
+   * <p>W194-02: or null when any rep is null — a null rep is malformed,
+   * so the callers refuse instead of dereferencing it. See Note
+   * [W194-02 List Binder Builder Guards].
    */
   private static List<Rep> liveReps(List<Rep> res) {
     if (res == null) {
@@ -168,6 +190,9 @@ public final class ListIntrinsic {
     List<Rep> out = new ArrayList<>(res.size());
     for (int i = 0, n = res.size(); i < n; i++) {
       Rep r = res.get(i);
+      if (r == null) {
+        return null;
+      }
       if (!r.isVoid()) {
         out.add(r);
       }
@@ -206,6 +231,11 @@ public final class ListIntrinsic {
   }
 
   private static Kind match(String module, String name) {
+    // See Note [W194-02 List Binder Builder Guards]: a null entry name
+    // refuses instead of tripping the switch's own NullPointerException.
+    if (name == null) {
+      return null;
+    }
     if (MODULE_LIST.equals(module)) {
       return switch (name) {
         case "elem" -> Kind.ELEM;
@@ -229,12 +259,17 @@ public final class ListIntrinsic {
 
   /** True for a single lifted reference formal. */
   private static boolean isLiftedFormal(Binder b) {
-    return b.reps().size() == 1 && b.reps().get(0).kind() == Rep.Kind.LIFTED;
+    // See Note [W194-02 List Binder Builder Guards]: a null formal, rep,
+    // or id refuses (every lane indexes formal ids behind this gate).
+    return b != null && b.id() != null && b.reps() != null && b.reps().size() == 1
+        && b.reps().get(0) != null && b.reps().get(0).kind() == Rep.Kind.LIFTED;
   }
 
   /** True for a single {@code Int#} word formal (the {@code $wlenAcc} accumulator). */
   private static boolean isIntFormal(Binder b) {
-    return b.reps().size() == 1 && b.reps().get(0).kind() == Rep.Kind.INT;
+    // See Note [W194-02 List Binder Builder Guards]: as above.
+    return b != null && b.id() != null && b.reps() != null && b.reps().size() == 1
+        && b.reps().get(0) != null && b.reps().get(0).kind() == Rep.Kind.INT;
   }
 
   /**
@@ -247,12 +282,21 @@ public final class ListIntrinsic {
    */
   public static boolean emitFastPathIfApplicable(
       Codegen cg, Ident fn, Closure cl, Codegen.Method m) throws Codegen.Failure {
+    // See Note [W194-02 List Binder Builder Guards]: any null
+    // hook/AST/binder/builder input keeps the reference body.
+    if (cg == null || fn == null || cl == null || m == null) {
+      return false;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {
       doc = (Jstg.Doc) DOC.invoke(cg);
       thisClass = (ClassDesc) THIS_CLASS.invoke(cg);
     } catch (Throwable t) {
+      return false;
+    }
+    if (doc == null || thisClass == null || cl.args() == null || cl.free() == null
+        || doc.constructors() == null || m.cb == null) {
       return false;
     }
     if (!UNIT.equals(doc.unit())) {
@@ -268,6 +312,9 @@ public final class ListIntrinsic {
     // Non-void formals only (void/State# formals take no lane, like the intake).
     List<Binder> live = liveFormals(cl);
     List<Rep> liveRes = liveReps(cl.typeReps());
+    if (liveRes == null) {
+      return false;
+    }
     if (kind == Kind.ELEM) {
       if (live.size() != 3 || liveRes.size() != 1) {
         return false;
@@ -507,12 +554,23 @@ public final class ListIntrinsic {
   private static boolean emitStructuralIfApplicable(
       Jstg.Doc doc, Codegen cg, Ident fn, Jstg.Closure cl, Codegen.Method m,
       ClassDesc thisClass) throws Codegen.Failure {
+    // See Note [W194-02 List Binder Builder Guards]: any null
+    // hook/AST/binder/builder input keeps the reference body.
+    if (doc == null || cg == null || fn == null || cl == null || m == null
+        || thisClass == null) {
+      return false;
+    }
+    if (cl.free() == null || cl.args() == null || doc.constructors() == null
+        || m.cb == null) {
+      return false;
+    }
     if (!cl.free().isEmpty()) {
       return false;
     }
     List<Binder> live = liveFormals(cl);
     List<Rep> liveRes = liveReps(cl.typeReps());
-    if (liveRes.size() != 1 || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
+    if (liveRes == null || liveRes.size() != 1
+        || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
       return false;
     }
     Map<String, Jstg.Constructor> ctors = doc.constructors();
@@ -708,7 +766,10 @@ public final class ListIntrinsic {
       return false;
     }
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.App a) || a.args().size() != 1) {
+    // See Note [W194-02 List Binder Builder Guards]: a null callee,
+    // argument list, or variable id refuses instead of dereferencing.
+    if (!(body instanceof Jstg.App a) || a.fun() == null || a.args() == null
+        || a.args().size() != 1) {
       return false;
     }
     if (!MODULE_LIST.equals(a.fun().module()) || !"reverse".equals(a.fun().name())) {
@@ -721,11 +782,12 @@ public final class ListIntrinsic {
     // external (plus its iterator) ran on each finish-helper attempt; the
     // map is already keyed by identity key, so one probe decides.
     Jstg.External knownReverse = doc.externals().get(a.fun().key());
-    if (knownReverse == null || !"reverse".equals(knownReverse.id().name())
+    if (knownReverse == null || knownReverse.id() == null
+        || !"reverse".equals(knownReverse.id().name())
         || !MODULE_LIST.equals(knownReverse.id().module()) || knownReverse.arity() != 1) {
       return false;
     }
-    return a.args().get(0) instanceof Jstg.VarArg v
+    return a.args().get(0) instanceof Jstg.VarArg v && v.id() != null
         && v.id().key().equals(live.get(0).id().key());
   }
 
@@ -746,8 +808,11 @@ public final class ListIntrinsic {
    */
   private static boolean matchFlipRev(
       Jstg.Doc doc, Ident fn, Jstg.Closure cl, List<Binder> live) {
+    // See Note [W194-02 List Binder Builder Guards]: a null entry name
+    // refuses instead of tripping the equals receiver.
     String name = fn.name();
-    if (!(name.equals("tmc_flip_rev") || name.startsWith("tmc_flip_rev_"))) {
+    if (name == null
+        || !(name.equals("tmc_flip_rev") || name.startsWith("tmc_flip_rev_"))) {
       return false;
     }
     return matchFinishRev(doc, fn, cl, live);
@@ -771,17 +836,19 @@ public final class ListIntrinsic {
     if (MODULE_LIST.equals(fn.module())) {
       return false;
     }
+    // See Note [W194-02 List Binder Builder Guards]: a null entry name,
+    // constructor, argument list, or variable id refuses.
     String name = fn.name();
-    if (!(name.equals("tmc_cons") || name.startsWith("tmc_cons_"))) {
+    if (name == null || !(name.equals("tmc_cons") || name.startsWith("tmc_cons_"))) {
       return false;
     }
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.ConE c) || !c.con().key().equals(kCons)
-        || c.args().size() != 2) {
+    if (!(body instanceof Jstg.ConE c) || c.con() == null || c.args() == null
+        || !c.con().key().equals(kCons) || c.args().size() != 2) {
       return false;
     }
-    if (!(c.args().get(0) instanceof Jstg.VarArg h)
-        || !(c.args().get(1) instanceof Jstg.VarArg t)) {
+    if (!(c.args().get(0) instanceof Jstg.VarArg h) || h.id() == null
+        || !(c.args().get(1) instanceof Jstg.VarArg t) || t.id() == null) {
       return false;
     }
     return h.id().key().equals(live.get(0).id().key())
@@ -795,8 +862,14 @@ public final class ListIntrinsic {
    * irrelevant here since the caller only needs membership.
    */
   static boolean isLiveKey(List<Binder> live, String key) {
+    // See Note [W194-02 List Binder Builder Guards]: a null table or a
+    // null formal/id never matches (STG runs the reference body).
+    if (live == null) {
+      return false;
+    }
     for (int i = 0, n = live.size(); i < n; i++) {
-      if (live.get(i).id().key().equals(key)) {
+      Binder b = live.get(i);
+      if (b != null && b.id() != null && b.id().key().equals(key)) {
         return true;
       }
     }
@@ -818,14 +891,18 @@ public final class ListIntrinsic {
   private static int matchAppendNil(
       Jstg.Doc doc, Jstg.Closure cl, List<Binder> live, Jstg.Ident[] other) {
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.App a) || a.args().size() != 2) {
+    // See Note [W194-02 List Binder Builder Guards]: a null callee,
+    // argument list, external id, or variable id refuses.
+    if (!(body instanceof Jstg.App a) || a.fun() == null || a.args() == null
+        || a.args().size() != 2) {
       return -1;
     }
     if (doc.externals() == null) {
       return -1;
     }
     Jstg.External plus = doc.externals().get(a.fun().key());
-    if (plus == null || !"++".equals(plus.id().name()) || plus.arity() != 2) {
+    if (plus == null || plus.id() == null || !"++".equals(plus.id().name())
+        || plus.arity() != 2) {
       return -1;
     }
     // B3-2: direct per-argument probes. The previous shape built two
@@ -836,11 +913,11 @@ public final class ListIntrinsic {
     Jstg.Ident otherFormal = null;
     for (int i = 0; i < 2; i++) {
       Jstg.Arg arg = a.args().get(i);
-      if (!(arg instanceof Jstg.VarArg v)) {
+      if (!(arg instanceof Jstg.VarArg v) || v.id() == null) {
         return -1;
       }
       Jstg.External e = doc.externals().get(v.id().key());
-      if (e != null && "[]".equals(e.id().name()) && e.arity() == 0) {
+      if (e != null && e.id() != null && "[]".equals(e.id().name()) && e.arity() == 0) {
         if (nilPos != -1) {
           return -1;
         }
@@ -890,19 +967,22 @@ public final class ListIntrinsic {
       return null;
     }
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.CaseE c) || !"alg".equals(c.altType().t())) {
+    // See Note [W194-02 List Binder Builder Guards]: a null alt table,
+    // binder list, or alt type refuses.
+    if (!(body instanceof Jstg.CaseE c) || c.altType() == null
+        || !"alg".equals(c.altType().t())) {
       return null;
     }
     if (!isVarRef(c.scrut(), xsKey)) {
       return null;
     }
-    if (c.alts().size() != 2) {
+    if (c.alts() == null || c.alts().size() != 2) {
       return null;
     }
     Jstg.Alt nilAlt = null;
     Jstg.Alt consAlt = null;
     for (Jstg.Alt a : c.alts()) {
-      if (!"data".equals(a.c()) || a.con() == null) {
+      if (!"data".equals(a.c()) || a.con() == null || a.binders() == null) {
         return null;
       }
       if (a.con().key().equals(kNil)) {
@@ -925,6 +1005,10 @@ public final class ListIntrinsic {
     if (!isVarRef(stripTicks(nilAlt.rhs()), accKey)) {
       return null;
     }
+    if (consAlt.binders().get(0) == null || consAlt.binders().get(0).id() == null
+        || consAlt.binders().get(1) == null || consAlt.binders().get(1).id() == null) {
+      return null;
+    }
     String elemKey = consAlt.binders().get(0).id().key();
     String tailKey = consAlt.binders().get(1).id().key();
     if (elemKey.equals(tailKey) || elemKey.equals(accKey) || elemKey.equals(xsKey)
@@ -934,26 +1018,32 @@ public final class ListIntrinsic {
     Map<String, Jstg.Bind> byKey = new HashMap<>();
     Jstg.Expr nestBody = stripTicks(consAlt.rhs());
     while (nestBody instanceof Jstg.LetE l) {
-      if (l.rec()) {
+      if (l.rec() || l.binds() == null) {
         return null;
       }
       for (Jstg.Bind b : l.binds()) {
+        if (b.binder() == null || b.binder().id() == null) {
+          return null;
+        }
         byKey.putIfAbsent(b.binder().id().key(), b);
       }
       nestBody = l.body();
     }
     nestBody = stripTicks(nestBody);
-    if (!(nestBody instanceof Jstg.App o) || o.args().size() != 2) {
+    if (!(nestBody instanceof Jstg.App o) || o.fun() == null || o.args() == null
+        || o.args().size() != 2) {
       return null;
     }
     Jstg.External plus = doc.externals().get(o.fun().key());
-    if (plus == null || !"++".equals(plus.id().name()) || plus.arity() != 2) {
+    if (plus == null || plus.id() == null || !"++".equals(plus.id().name())
+        || plus.arity() != 2) {
       return null;
     }
-    if (!(o.args().get(0) instanceof Jstg.VarArg h) || !h.id().key().equals(accKey)) {
+    if (!(o.args().get(0) instanceof Jstg.VarArg h) || h.id() == null
+        || !h.id().key().equals(accKey)) {
       return null;
     }
-    if (!(o.args().get(1) instanceof Jstg.VarArg t)) {
+    if (!(o.args().get(1) instanceof Jstg.VarArg t) || t.id() == null) {
       return null;
     }
     Jstg.Closure tailThunk = resolveArmThunk(byKey, t.id().key());
@@ -968,19 +1058,24 @@ public final class ListIntrinsic {
     // lets fold into it directly instead of copying the whole map.
     Jstg.Expr tailBody = stripTicks(tailThunk.body());
     while (tailBody instanceof Jstg.LetE tl) {
-      if (tl.rec()) {
+      if (tl.rec() || tl.binds() == null) {
         return null;
       }
       for (Jstg.Bind b : tl.binds()) {
+        if (b.binder() == null || b.binder().id() == null) {
+          return null;
+        }
         byKey.putIfAbsent(b.binder().id().key(), b);
       }
       tailBody = stripTicks(tl.body());
     }
     String sep;
     Jstg.Closure nextThunk;
-    if (tailBody instanceof Jstg.App u && u.args().size() == 2) {
+    if (tailBody instanceof Jstg.App u && u.fun() != null && u.args() != null
+        && u.args().size() == 2) {
       Jstg.External unpack = doc.externals().get(u.fun().key());
-      if (unpack == null || !"unpackAppendCString#".equals(unpack.id().name())
+      if (unpack == null || unpack.id() == null
+          || !"unpackAppendCString#".equals(unpack.id().name())
           || unpack.arity() != 2) {
         return null;
       }
@@ -988,17 +1083,17 @@ public final class ListIntrinsic {
       if (sep == null) {
         return null;
       }
-      if (!(u.args().get(1) instanceof Jstg.VarArg n)) {
+      if (!(u.args().get(1) instanceof Jstg.VarArg n) || n.id() == null) {
         return null;
       }
       nextThunk = resolveArmThunk(byKey, n.id().key());
       if (nextThunk == null) {
         return null;
       }
-    } else if (tailBody instanceof Jstg.ConE ce && ce.con() != null
+    } else if (tailBody instanceof Jstg.ConE ce && ce.con() != null && ce.args() != null
         && ce.con().key().equals(kCons) && ce.args().size() == 2
-        && ce.args().get(0) instanceof Jstg.VarArg sc
-        && ce.args().get(1) instanceof Jstg.VarArg n) {
+        && ce.args().get(0) instanceof Jstg.VarArg sc && sc.id() != null
+        && ce.args().get(1) instanceof Jstg.VarArg n && n.id() != null) {
       // Sunk-separator form: `CharBuilderSinkPass` (which runs before this
       // intrinsic) already unrolled `sep ++ rest` into `sepChar : rest`
       // with a top-level interned `C#` box (the real `-O2` `$scommas`
@@ -1025,8 +1120,14 @@ public final class ListIntrinsic {
 
   /** Resolve a 0-argument arm thunk through the collected cons-arm let map. */
   private static Jstg.Closure resolveArmThunk(Map<String, Jstg.Bind> byKey, String key) {
+    // See Note [W194-02 List Binder Builder Guards]: a null map or a
+    // nullary-argument list never resolves.
+    if (byKey == null) {
+      return null;
+    }
     Jstg.Bind b = byKey.get(key);
-    if (b == null || !(b.rhs() instanceof Jstg.Closure c) || !c.args().isEmpty()) {
+    if (b == null || !(b.rhs() instanceof Jstg.Closure c) || c.args() == null
+        || !c.args().isEmpty()) {
       return null;
     }
     return c;
@@ -1045,14 +1146,19 @@ public final class ListIntrinsic {
    * byte-identical).
    */
   static String staticSepBytes(Jstg.Doc doc, Jstg.Arg arg) {
+    // See Note [W194-02 List Binder Builder Guards]: a null document,
+    // binding table, or variable id yields no separator.
     byte[] bytes = null;
-    if (arg instanceof Jstg.VarArg v) {
-      List<Jstg.Item> bindings = doc.bindings();
-      for (int i = 0, n = bindings.size(); i < n; i++) {
-        if (bindings.get(i) instanceof Jstg.StringItem s
-            && s.binder().id().key().equals(v.id().key())) {
-          bytes = s.bytes();
-          break;
+    if (arg instanceof Jstg.VarArg v && v.id() != null) {
+      List<Jstg.Item> bindings = doc == null ? null : doc.bindings();
+      if (bindings != null) {
+        for (int i = 0, n = bindings.size(); i < n; i++) {
+          if (bindings.get(i) instanceof Jstg.StringItem s && s.binder() != null
+              && s.binder().id() != null
+              && s.binder().id().key().equals(v.id().key())) {
+            bytes = s.bytes();
+            break;
+          }
         }
       }
     } else if (arg instanceof Jstg.LitArg l && l.lit() != null
@@ -1094,18 +1200,24 @@ public final class ListIntrinsic {
     Jstg.Expr cur = e;
     int depth = 0;
     while (cur instanceof Jstg.CaseE k) {
-      if (k.alts().size() != 1 || depth++ > 8) {
+      // See Note [W194-02 List Binder Builder Guards]: a null alt list,
+      // binder list, callee, argument list, or binder refuses.
+      if (k.alts() == null || k.alts().size() != 1 || depth++ > 8) {
         return null;
       }
       Jstg.Alt a = k.alts().get(0);
-      if (!"default".equals(a.c()) || !a.binders().isEmpty()) {
+      if (a.binders() == null
+          || !"default".equals(a.c()) || !a.binders().isEmpty()) {
         return null;
       }
-      if (!(k.scrut() instanceof Jstg.App s) || !s.args().isEmpty()
-          || !s.fun().isLocal()) {
+      if (!(k.scrut() instanceof Jstg.App s) || s.fun() == null || s.args() == null
+          || !s.args().isEmpty() || !s.fun().isLocal()) {
         return null;
       }
       String sk = s.fun().key();
+      if (k.binder() == null || k.binder().id() == null) {
+        return null;
+      }
       if (sk.equals(bound0)) {
         bound0 = k.binder().id().key();
         scruts |= 1;
@@ -1117,9 +1229,10 @@ public final class ListIntrinsic {
       }
       cur = a.rhs();
     }
-    if (!(cur instanceof Jstg.App g) || g.args().size() != 2
-        || !(g.args().get(0) instanceof Jstg.VarArg u)
-        || !(g.args().get(1) instanceof Jstg.VarArg v)) {
+    if (!(cur instanceof Jstg.App g) || g.fun() == null || g.args() == null
+        || g.args().size() != 2
+        || !(g.args().get(0) instanceof Jstg.VarArg u) || u.id() == null
+        || !(g.args().get(1) instanceof Jstg.VarArg v) || v.id() == null) {
       return null;
     }
     if (scruts != 0 && scruts != 3) {
@@ -1168,17 +1281,20 @@ public final class ListIntrinsic {
     }
     String fnKey = fn.key();
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.CaseE outer) || !"alg".equals(outer.altType().t())) {
+    // See Note [W194-02 List Binder Builder Guards]: a null alt table,
+    // binder list, alt type, or binder id refuses.
+    if (!(body instanceof Jstg.CaseE outer) || outer.altType() == null
+        || !"alg".equals(outer.altType().t())) {
       return null;
     }
     if (!isVarRef(outer.scrut(), xsKey)) {
       return null;
     }
-    if (outer.alts().size() != 2) {
+    if (outer.alts() == null || outer.alts().size() != 2) {
       return null;
     }
     if (outer.binder() != null) {
-      if (!seen.add(outer.binder().id().key())) {
+      if (outer.binder().id() == null || !seen.add(outer.binder().id().key())) {
         return null;
       }
       if (countUses(body, outer.binder().id().key()) != 0) {
@@ -1188,7 +1304,7 @@ public final class ListIntrinsic {
     Jstg.Alt nilAlt = null;
     Jstg.Alt consAlt = null;
     for (Jstg.Alt a : outer.alts()) {
-      if (!"data".equals(a.c()) || a.con() == null) {
+      if (!"data".equals(a.c()) || a.con() == null || a.binders() == null) {
         return null;
       }
       if (a.con().key().equals(kNil)) {
@@ -1229,23 +1345,31 @@ public final class ListIntrinsic {
     if (!tailOk) {
       return null;
     }
+    if (consAlt.binders().get(0) == null || consAlt.binders().get(0).id() == null
+        || consAlt.binders().get(1) == null || consAlt.binders().get(1).id() == null) {
+      return null;
+    }
     String yKey = consAlt.binders().get(0).id().key();
     String ysKey = consAlt.binders().get(1).id().key();
     if (!seen.add(yKey) || !seen.add(ysKey)) {
       return null;
     }
     Jstg.Expr consRhs = stripTicks(consAlt.rhs());
-    if (!(consRhs instanceof Jstg.CaseE unpk) || !"alg".equals(unpk.altType().t())) {
+    if (!(consRhs instanceof Jstg.CaseE unpk) || unpk.altType() == null
+        || !"alg".equals(unpk.altType().t())) {
       return null;
     }
     if (!isVarRef(unpk.scrut(), yKey)) {
       return null;
     }
-    if (unpk.alts().size() != 1) {
+    if (unpk.alts() == null || unpk.alts().size() != 1) {
       return null;
     }
     String unpkBinderKey = null;
     if (unpk.binder() != null) {
+      if (unpk.binder().id() == null) {
+        return null;
+      }
       unpkBinderKey = unpk.binder().id().key();
       if (!seen.add(unpkBinderKey)) {
         return null;
@@ -1253,7 +1377,11 @@ public final class ListIntrinsic {
     }
     Jstg.Alt chAlt = unpk.alts().get(0);
     if (!"data".equals(chAlt.c()) || chAlt.con() == null
-        || !chAlt.con().key().equals(kChar) || chAlt.binders().size() != 1) {
+        || !chAlt.con().key().equals(kChar) || chAlt.binders() == null
+        || chAlt.binders().size() != 1) {
+      return null;
+    }
+    if (chAlt.binders().get(0) == null || chAlt.binders().get(0).id() == null) {
       return null;
     }
     String chKey = chAlt.binders().get(0).id().key();
@@ -1266,11 +1394,15 @@ public final class ListIntrinsic {
       return null;
     }
     Jstg.Expr primE = stripTicks(primSrc);
-    if (!(primE instanceof Jstg.CaseE prim) || !"prim".equals(prim.altType().t())) {
+    if (!(primE instanceof Jstg.CaseE prim) || prim.altType() == null
+        || !"prim".equals(prim.altType().t())) {
       return null;
     }
     String primBinderKey = null;
     if (prim.binder() != null) {
+      if (prim.binder().id() == null) {
+        return null;
+      }
       primBinderKey = prim.binder().id().key();
       if (!seen.add(primBinderKey)) {
         return null;
@@ -1283,15 +1415,19 @@ public final class ListIntrinsic {
     }
     Jstg.Alt defAlt = null;
     List<Jstg.Alt> litAlts = new ArrayList<>();
+    if (prim.alts() == null) {
+      return null;
+    }
     for (Jstg.Alt a : prim.alts()) {
       if ("default".equals(a.c())) {
-        if (defAlt != null || a.con() != null || a.lit() != null
+        if (defAlt != null || a.con() != null || a.lit() != null || a.binders() == null
             || !a.binders().isEmpty()) {
           return null;
         }
         defAlt = a;
       } else if ("lit".equals(a.c())) {
-        if (a.con() != null || a.lit() == null || !a.binders().isEmpty()) {
+        if (a.con() != null || a.lit() == null || a.binders() == null
+            || !a.binders().isEmpty()) {
           return null;
         }
         if (parseAsciiCp(a.lit()) == null) {
@@ -1316,12 +1452,19 @@ public final class ListIntrinsic {
     Jstg.Expr passRhs = effectiveDefRhs;
     Jstg.Expr coldRhs = null;
     Jstg.Expr defUnwrapped = stripTicks(effectiveDefRhs);
-    if (defUnwrapped instanceof Jstg.CaseE c1 && "prim".equals(c1.altType().t())
-        && c1.alts().size() == 1 && "default".equals(c1.alts().get(0).c())
+    // See Note [W194-02 List Binder Builder Guards]: a null alt type or
+    // table, primop, argument list, or variable id declines the guard.
+    if (defUnwrapped instanceof Jstg.CaseE c1 && c1.altType() != null
+        && "prim".equals(c1.altType().t())
+        && c1.alts() != null && c1.alts().size() == 1
+        && "default".equals(c1.alts().get(0).c())
+        && c1.alts().get(0).binders() != null
         && c1.alts().get(0).binders().isEmpty() && c1.binder() != null
-        && stripTicks(c1.scrut()) instanceof Jstg.OpE ordOp
+        && c1.binder().id() != null
+        && stripTicks(c1.scrut()) instanceof Jstg.OpE ordOp && ordOp.op() != null
         && "primop".equals(ordOp.op().k()) && "ord#".equals(ordOp.op().name())
-        && ordOp.args().size() == 1 && ordOp.args().get(0) instanceof Jstg.VarArg ov
+        && ordOp.args() != null && ordOp.args().size() == 1
+        && ordOp.args().get(0) instanceof Jstg.VarArg ov && ov.id() != null
         && (ov.id().key().equals(chKey)
             || (primBinderKey != null && ov.id().key().equals(primBinderKey)))) {
       String ordKey = c1.binder().id().key();
@@ -1329,12 +1472,14 @@ public final class ListIntrinsic {
         return null;
       }
       Jstg.Expr c2E = stripTicks(c1.alts().get(0).rhs());
-      if (!(c2E instanceof Jstg.CaseE c2) || !"prim".equals(c2.altType().t())
-          || c2.alts().size() != 2
-          || !(stripTicks(c2.scrut()) instanceof Jstg.OpE ltOp)
+      if (!(c2E instanceof Jstg.CaseE c2) || c2.altType() == null
+          || !"prim".equals(c2.altType().t())
+          || c2.alts() == null || c2.alts().size() != 2
+          || !(stripTicks(c2.scrut()) instanceof Jstg.OpE ltOp) || ltOp.op() == null
           || !"primop".equals(ltOp.op().k()) || !"<#".equals(ltOp.op().name())
-          || ltOp.args().size() != 2
-          || !(ltOp.args().get(0) instanceof Jstg.VarArg lv) || !lv.id().key().equals(ordKey)
+          || ltOp.args() == null || ltOp.args().size() != 2
+          || !(ltOp.args().get(0) instanceof Jstg.VarArg lv) || lv.id() == null
+          || !lv.id().key().equals(ordKey)
           || !(ltOp.args().get(1) instanceof Jstg.LitArg boundLa) || boundLa.lit() == null) {
         return null;
       }
@@ -1347,12 +1492,16 @@ public final class ListIntrinsic {
       if (bound < 1 || bound > 128) {
         return null;
       }
-      if (c2.binder() != null && !seen.add(c2.binder().id().key())) {
+      if (c2.binder() != null
+          && (c2.binder().id() == null || !seen.add(c2.binder().id().key()))) {
         return null;
       }
       Jstg.Alt c2Def = null;
       Jstg.Alt c2One = null;
       for (Jstg.Alt a2 : c2.alts()) {
+        if (a2.binders() == null) {
+          return null;
+        }
         if ("default".equals(a2.c()) && a2.binders().isEmpty() && a2.con() == null) {
           c2Def = a2;
         } else if ("lit".equals(a2.c()) && a2.binders().isEmpty() && a2.lit() != null
@@ -1377,16 +1526,16 @@ public final class ListIntrinsic {
       return null;
     }
     defCore = stripTicks(defCore);
-    if (!(defCore instanceof Jstg.ConE dc) || dc.con() == null
+    if (!(defCore instanceof Jstg.ConE dc) || dc.con() == null || dc.args() == null
         || !dc.con().key().equals(kCons) || dc.args().size() != 2) {
       return null;
     }
-    if (!(dc.args().get(0) instanceof Jstg.VarArg hy)
+    if (!(dc.args().get(0) instanceof Jstg.VarArg hy) || hy.id() == null
         || (!hy.id().key().equals(yKey)
             && (unpkBinderKey == null || !hy.id().key().equals(unpkBinderKey)))) {
       return null;
     }
-    if (!(dc.args().get(1) instanceof Jstg.VarArg ht)
+    if (!(dc.args().get(1) instanceof Jstg.VarArg ht) || ht.id() == null
         || !scope.thunks.containsKey(ht.id().key())) {
       return null;
     }
@@ -1495,6 +1644,11 @@ public final class ListIntrinsic {
   private static boolean matchReplacePrefix(
       Jstg.Doc doc, Ident fn, Jstg.Closure cl, List<Binder> live,
       String kCons, String kNil) {
+    // See Note [W194-02 List Binder Builder Guards]: the caller gates
+    // four lifted formals with non-null ids; anything else stays out.
+    if (live.size() != 4) {
+      return false;
+    }
     String lenKey = live.get(0).id().key();
     String needleKey = live.get(1).id().key();
     String replKey = live.get(2).id().key();
@@ -1505,17 +1659,18 @@ public final class ListIntrinsic {
     }
     String fnKey = fn.key();
     Jstg.Expr body = stripTicks(cl.body());
-    if (!(body instanceof Jstg.CaseE outer) || !"alg".equals(outer.altType().t())) {
+    if (!(body instanceof Jstg.CaseE outer) || outer.altType() == null
+        || !"alg".equals(outer.altType().t())) {
       return false;
     }
     if (!isVarRef(outer.scrut(), dsKey)) {
       return false;
     }
-    if (outer.alts().size() != 2) {
+    if (outer.alts() == null || outer.alts().size() != 2) {
       return false;
     }
     if (outer.binder() != null) {
-      if (!seen.add(outer.binder().id().key())) {
+      if (outer.binder().id() == null || !seen.add(outer.binder().id().key())) {
         return false;
       }
       if (countUses(body, outer.binder().id().key()) != 0) {
@@ -1525,7 +1680,7 @@ public final class ListIntrinsic {
     Jstg.Alt nilAlt = null;
     Jstg.Alt consAlt = null;
     for (Jstg.Alt a : outer.alts()) {
-      if (!"data".equals(a.c()) || a.con() == null) {
+      if (!"data".equals(a.c()) || a.con() == null || a.binders() == null) {
         return false;
       }
       if (a.con().key().equals(kNil)) {
@@ -1548,8 +1703,9 @@ public final class ListIntrinsic {
     Set<String> nils = topNilKeys(doc, kNil);
     Jstg.Expr nilCore = stripTicks(nilAlt.rhs());
     boolean nilIsNil = nilCore instanceof Jstg.ConE nc && nc.con() != null
-        && nc.con().key().equals(kNil) && nc.args().isEmpty();
-    boolean nilIsRef = nilCore instanceof Jstg.App na && na.args().isEmpty()
+        && nc.con().key().equals(kNil) && nc.args() != null && nc.args().isEmpty();
+    boolean nilIsRef = nilCore instanceof Jstg.App na && na.fun() != null
+        && na.args() != null && na.args().isEmpty()
         && nils.contains(na.fun().key());
     if (!nilIsNil && !nilIsRef) {
       return false;
@@ -1559,18 +1715,23 @@ public final class ListIntrinsic {
         return false;
       }
     }
+    if (consAlt.binders().get(0) == null || consAlt.binders().get(0).id() == null
+        || consAlt.binders().get(1) == null || consAlt.binders().get(1).id() == null) {
+      return false;
+    }
     String cKey = consAlt.binders().get(0).id().key();
     String csKey = consAlt.binders().get(1).id().key();
     if (!seen.add(cKey) || !seen.add(csKey)) {
       return false;
     }
     Jstg.Expr consRhs = stripTicks(consAlt.rhs());
-    if (!(consRhs instanceof Jstg.CaseE branches)
+    if (!(consRhs instanceof Jstg.CaseE branches) || branches.altType() == null
         || !"alg".equals(branches.altType().t())) {
       return false;
     }
     Jstg.Expr scrut = stripTicks(branches.scrut());
-    if (!(scrut instanceof Jstg.App eq) || eq.args().size() != 3) {
+    if (!(scrut instanceof Jstg.App eq) || eq.fun() == null || eq.args() == null
+        || eq.args().size() != 3) {
       return false;
     }
     if (seen.contains(eq.fun().key()) || eq.fun().key().equals(fnKey)) {
@@ -1581,14 +1742,14 @@ public final class ListIntrinsic {
       return false;
     }
     if (branches.binder() != null) {
-      if (!seen.add(branches.binder().id().key())) {
+      if (branches.binder().id() == null || !seen.add(branches.binder().id().key())) {
         return false;
       }
       if (countUses(consRhs, branches.binder().id().key()) != 0) {
         return false;
       }
     }
-    if (branches.alts().size() != 2) {
+    if (branches.alts() == null || branches.alts().size() != 2) {
       return false;
     }
     // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
@@ -1597,7 +1758,8 @@ public final class ListIntrinsic {
     Jstg.Alt falseAlt = null;
     Jstg.Alt trueAlt = null;
     for (Jstg.Alt a : branches.alts()) {
-      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+      if (!"data".equals(a.c()) || a.con() == null || a.binders() == null
+          || !a.binders().isEmpty()) {
         return false;
       }
       if (a.con().key().equals(kFalse)) {
@@ -1624,14 +1786,14 @@ public final class ListIntrinsic {
       return false;
     }
     fCore = stripTicks(fCore);
-    if (!(fCore instanceof Jstg.ConE fc) || fc.con() == null
+    if (!(fCore instanceof Jstg.ConE fc) || fc.con() == null || fc.args() == null
         || !fc.con().key().equals(kCons) || fc.args().size() != 2) {
       return false;
     }
     if (!isVarArg(fc.args().get(0), cKey)) {
       return false;
     }
-    if (!(fc.args().get(1) instanceof Jstg.VarArg th0)
+    if (!(fc.args().get(1) instanceof Jstg.VarArg th0) || th0.id() == null
         || !fScope.thunks.containsKey(th0.id().key())) {
       return false;
     }
@@ -1650,7 +1812,8 @@ public final class ListIntrinsic {
       return false;
     }
     tCore = stripTicks(tCore);
-    if (!(tCore instanceof Jstg.App cat) || cat.args().size() != 2) {
+    if (!(tCore instanceof Jstg.App cat) || cat.fun() == null || cat.args() == null
+        || cat.args().size() != 2) {
       return false;
     }
     if (seen.contains(cat.fun().key()) || cat.fun().key().equals(fnKey)) {
@@ -1659,7 +1822,7 @@ public final class ListIntrinsic {
     if (!isVarArg(cat.args().get(0), replKey)) {
       return false;
     }
-    if (!(cat.args().get(1) instanceof Jstg.VarArg cr1)
+    if (!(cat.args().get(1) instanceof Jstg.VarArg cr1) || cr1.id() == null
         || !tScope.thunks.containsKey(cr1.id().key())) {
       return false;
     }
@@ -1717,25 +1880,35 @@ public final class ListIntrinsic {
    */
   private static Jstg.Expr inlineOutlinedArmCall(
       Jstg.Doc doc, Jstg.Expr rhs, String ownerKey) {
+    // See Note [W194-02 List Binder Builder Guards]: a null callee,
+    // argument list, binding table, binder, free list, or variable id
+    // keeps the right-hand side (the inliner is speculative matching
+    // only; the final substitution runs fail-closed behind it).
     Jstg.Expr s = stripTicks(rhs);
-    if (!(s instanceof Jstg.App call) || call.args().isEmpty()
+    if (!(s instanceof Jstg.App call) || call.fun() == null || call.args() == null
+        || call.args().isEmpty()
         || call.fun().key().equals(ownerKey)
         || call.fun().name() == null || !call.fun().name().contains("$arm")) {
       return rhs;
     }
     List<Ident> actuals = new ArrayList<>(call.args().size());
     for (Jstg.Arg a : call.args()) {
-      if (!(a instanceof Jstg.VarArg v)) {
+      if (!(a instanceof Jstg.VarArg v) || v.id() == null) {
         return rhs;
       }
       actuals.add(v.id());
     }
     Jstg.Closure armCl = null;
     String wantKey = call.fun().key();
-    for (Jstg.Item item : doc.bindings()) {
-      if (item instanceof Jstg.BindGroup g) {
+    List<Jstg.Item> bindings = doc == null ? null : doc.bindings();
+    if (bindings == null) {
+      return rhs;
+    }
+    for (Jstg.Item item : bindings) {
+      if (item instanceof Jstg.BindGroup g && g.binds() != null) {
         for (Jstg.Bind b : g.binds()) {
-          if (b.binder().id().key().equals(wantKey)
+          if (b.binder() != null && b.binder().id() != null
+              && b.binder().id().key().equals(wantKey)
               && b.rhs() instanceof Jstg.Closure cl) {
             armCl = cl;
             break;
@@ -1743,18 +1916,26 @@ public final class ListIntrinsic {
         }
       }
     }
-    if (armCl == null || !armCl.free().isEmpty()
-        || armCl.args().size() != actuals.size()
+    if (armCl == null || armCl.free() == null || !armCl.free().isEmpty()
+        || armCl.args() == null || armCl.args().size() != actuals.size()
         || countUses(armCl.body(), wantKey) != 0) {
       return rhs;
     }
     Map<String, Ident> subst = new HashMap<>();
     for (int i = 0; i < actuals.size(); i++) {
-      if (subst.put(armCl.args().get(i).id().key(), actuals.get(i)) != null) {
+      if (armCl.args().get(i) == null || armCl.args().get(i).id() == null
+          || subst.put(armCl.args().get(i).id().key(), actuals.get(i)) != null) {
         return rhs;
       }
     }
-    return substVars(armCl.body(), subst);
+    try {
+      return substVars(armCl.body(), subst);
+    } catch (NullPointerException | IndexOutOfBoundsException e) {
+      // Speculative match over an unvalidated subtree: any internal
+      // surprise keeps the right-hand side (fail-closed, still loud in
+      // the sense that the lane simply does not fire).
+      return rhs;
+    }
   }
 
   private static Jstg.Arg substArg(Jstg.Arg a, Map<String, Ident> subst) {
@@ -1862,12 +2043,16 @@ public final class ListIntrinsic {
   }
 
   private static boolean isVarRef(Jstg.Expr e, String key) {
+    // See Note [W194-02 List Binder Builder Guards]: a null callee,
+    // argument list, or variable id never matches.
     Jstg.Expr s = stripTicks(e);
-    return s instanceof Jstg.App a && a.args().isEmpty() && a.fun().key().equals(key);
+    return s instanceof Jstg.App a && a.fun() != null && a.args() != null
+        && a.args().isEmpty() && a.fun().key().equals(key);
   }
 
   private static boolean isVarArg(Jstg.Arg a, String key) {
-    return a instanceof Jstg.VarArg v && v.id().key().equals(key);
+    // See Note [W194-02 List Binder Builder Guards]: as above.
+    return a instanceof Jstg.VarArg v && v.id() != null && v.id().key().equals(key);
   }
 
   /**
@@ -1875,10 +2060,15 @@ public final class ListIntrinsic {
    * counts as a use, {@code TickE} is transparent).
    */
   private static int countUses(Jstg.Expr e, String key) {
+    // See Note [W194-02 List Binder Builder Guards]: null components
+    // contribute no uses (every exact-count caller refuses on mismatch).
     if (e instanceof Jstg.App a) {
+      if (a.fun() == null || a.args() == null) {
+        return 0;
+      }
       int n = a.fun().key().equals(key) ? 1 : 0;
       for (Jstg.Arg arg : a.args()) {
-        if (arg instanceof Jstg.VarArg v && v.id().key().equals(key)) {
+        if (arg instanceof Jstg.VarArg v && v.id() != null && v.id().key().equals(key)) {
           n++;
         }
       }
@@ -1886,8 +2076,11 @@ public final class ListIntrinsic {
     }
     if (e instanceof Jstg.ConE c) {
       int n = 0;
+      if (c.args() == null) {
+        return 0;
+      }
       for (Jstg.Arg arg : c.args()) {
-        if (arg instanceof Jstg.VarArg v && v.id().key().equals(key)) {
+        if (arg instanceof Jstg.VarArg v && v.id() != null && v.id().key().equals(key)) {
           n++;
         }
       }
@@ -1895,8 +2088,11 @@ public final class ListIntrinsic {
     }
     if (e instanceof Jstg.OpE o) {
       int n = 0;
+      if (o.args() == null) {
+        return 0;
+      }
       for (Jstg.Arg arg : o.args()) {
-        if (arg instanceof Jstg.VarArg v && v.id().key().equals(key)) {
+        if (arg instanceof Jstg.VarArg v && v.id() != null && v.id().key().equals(key)) {
           n++;
         }
       }
@@ -1904,6 +2100,9 @@ public final class ListIntrinsic {
     }
     if (e instanceof Jstg.CaseE c) {
       int n = countUses(c.scrut(), key);
+      if (c.alts() == null) {
+        return n;
+      }
       for (Jstg.Alt a : c.alts()) {
         n += countUses(a.rhs(), key);
       }
@@ -1911,8 +2110,10 @@ public final class ListIntrinsic {
     }
     if (e instanceof Jstg.LetE l) {
       int n = 0;
-      for (Jstg.Bind b : l.binds()) {
-        n += countUsesRhs(b.rhs(), key);
+      if (l.binds() != null) {
+        for (Jstg.Bind b : l.binds()) {
+          n += countUsesRhs(b.rhs(), key);
+        }
       }
       return n + countUses(l.body(), key);
     }
@@ -1928,8 +2129,11 @@ public final class ListIntrinsic {
     }
     if (rhs instanceof Jstg.ConRhs c) {
       int n = 0;
+      if (c.args() == null) {
+        return 0;
+      }
       for (Jstg.Arg a : c.args()) {
-        if (a instanceof Jstg.VarArg v && v.id().key().equals(key)) {
+        if (a instanceof Jstg.VarArg v && v.id() != null && v.id().key().equals(key)) {
           n++;
         }
       }
@@ -1961,11 +2165,20 @@ public final class ListIntrinsic {
 
   /** Top-level {@code C#}-boxed static chars (Wave 34N interned {@code cbs_ch_*}). */
   private static Map<String, Integer> topCharBoxes(Jstg.Doc doc, String kChar) {
+    // See Note [W194-02 List Binder Builder Guards]: a null document,
+    // binding table, bind list, binder, or argument list yields no boxes.
     Map<String, Integer> out = new HashMap<>();
-    for (Jstg.Item item : doc.bindings()) {
-      if (item instanceof Jstg.BindGroup g) {
+    List<Jstg.Item> bindings = doc == null ? null : doc.bindings();
+    if (bindings == null) {
+      return out;
+    }
+    for (Jstg.Item item : bindings) {
+      if (item instanceof Jstg.BindGroup g && g.binds() != null) {
         for (Jstg.Bind b : g.binds()) {
-          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null
+          if (b.binder() == null || b.binder().id() == null) {
+            continue;
+          }
+          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null && cr.args() != null
               && cr.con().key().equals(kChar) && cr.args().size() == 1
               && cr.args().get(0) instanceof Jstg.LitArg la) {
             Integer cp = parseAsciiCp(la.lit());
@@ -1982,10 +2195,17 @@ public final class ListIntrinsic {
   /** Top-level statically-nil {@code []} bindings usable as a nil terminator. */
   private static Set<String> topNilKeys(Jstg.Doc doc, String kNil) {
     Set<String> out = new HashSet<>();
-    for (Jstg.Item item : doc.bindings()) {
-      if (item instanceof Jstg.BindGroup g) {
+    List<Jstg.Item> bindings = doc == null ? null : doc.bindings();
+    if (bindings == null) {
+      return out;
+    }
+    for (Jstg.Item item : bindings) {
+      if (item instanceof Jstg.BindGroup g && g.binds() != null) {
         for (Jstg.Bind b : g.binds()) {
-          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null
+          if (b.binder() == null || b.binder().id() == null) {
+            continue;
+          }
+          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null && cr.args() != null
               && cr.con().key().equals(kNil) && cr.args().isEmpty()) {
             out.add(b.binder().id().key());
           }
@@ -1998,10 +2218,17 @@ public final class ListIntrinsic {
   /** Top-level static {@code (:)} cells (floated prefixes), fail-closed heads. */
   private static Map<String, Jstg.ConRhs> topConsCells(Jstg.Doc doc, String kCons) {
     Map<String, Jstg.ConRhs> out = new HashMap<>();
-    for (Jstg.Item item : doc.bindings()) {
-      if (item instanceof Jstg.BindGroup g) {
+    List<Jstg.Item> bindings = doc == null ? null : doc.bindings();
+    if (bindings == null) {
+      return out;
+    }
+    for (Jstg.Item item : bindings) {
+      if (item instanceof Jstg.BindGroup g && g.binds() != null) {
         for (Jstg.Bind b : g.binds()) {
-          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null
+          if (b.binder() == null || b.binder().id() == null) {
+            continue;
+          }
+          if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null && cr.args() != null
               && cr.con().key().equals(kCons) && cr.args().size() == 2) {
             out.putIfAbsent(b.binder().id().key(), cr);
           }
@@ -2019,20 +2246,30 @@ public final class ListIntrinsic {
    */
   private static Jstg.Expr collectLets(Jstg.Expr e, Scope scope, Set<String> seen,
       String kChar, String kCons) {
+    // See Note [W194-02 List Binder Builder Guards]: a null scope, seen
+    // set, bind list, binder, or argument list marks the scope bad (the
+    // callers refuse on bad); anything else unmatched stays bad as before.
+    if (scope == null || seen == null) {
+      return stripTicks(e);
+    }
     Jstg.Expr cur = stripTicks(e);
     int depth = 0;
     while (cur instanceof Jstg.LetE l) {
-      if (l.rec() || depth++ > 16) {
+      if (l.rec() || l.binds() == null || depth++ > 16) {
         scope.bad = true;
         return cur;
       }
       for (Jstg.Bind b : l.binds()) {
+        if (b.binder() == null || b.binder().id() == null) {
+          scope.bad = true;
+          return cur;
+        }
         String key = b.binder().id().key();
         if (!seen.add(key)) {
           scope.bad = true;
           return cur;
         }
-        if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null) {
+        if (b.rhs() instanceof Jstg.ConRhs cr && cr.con() != null && cr.args() != null) {
           if (kChar != null && cr.con().key().equals(kChar) && cr.args().size() == 1
               && cr.args().get(0) instanceof Jstg.LitArg la) {
             Integer cp = parseAsciiCp(la.lit());
@@ -2049,7 +2286,8 @@ public final class ListIntrinsic {
             scope.bad = true;
             return cur;
           }
-        } else if (b.rhs() instanceof Jstg.Closure c && c.args().isEmpty()) {
+        } else if (b.rhs() instanceof Jstg.Closure c && c.args() != null
+            && c.args().isEmpty()) {
           scope.thunks.put(key, c);
         } else {
           scope.bad = true;
@@ -2070,20 +2308,28 @@ public final class ListIntrinsic {
    */
   private static String readSpine(Jstg.Expr e, List<Integer> out, Scope scope,
       Map<String, Jstg.ConRhs> topCells, String kCons, String kNil) {
+    // See Note [W194-02 List Binder Builder Guards]: a null output,
+    // scope, or cell table, or a null constructor, argument list, callee,
+    // or variable id, ends the spine with null (the callers refuse).
+    if (out == null || scope == null || topCells == null) {
+      return null;
+    }
     Jstg.Arg headArg;
     String nextKey;
     Set<String> visited = new HashSet<>();
     Jstg.Expr cur = stripTicks(e);
-    if (cur instanceof Jstg.ConE c && c.con() != null && c.con().key().equals(kCons)) {
+    if (cur instanceof Jstg.ConE c && c.con() != null && c.args() != null
+        && c.con().key().equals(kCons)) {
       if (c.args().size() != 2) {
         return null;
       }
       headArg = c.args().get(0);
-      if (!(c.args().get(1) instanceof Jstg.VarArg v)) {
+      if (!(c.args().get(1) instanceof Jstg.VarArg v) || v.id() == null) {
         return null;
       }
       nextKey = v.id().key();
-    } else if (cur instanceof Jstg.App a && a.args().isEmpty()) {
+    } else if (cur instanceof Jstg.App a && a.fun() != null && a.args() != null
+        && a.args().isEmpty()) {
       String k0 = a.fun().key();
       Jstg.ConRhs cell0 = scope.cells.get(k0);
       if (cell0 == null) {
@@ -2096,15 +2342,15 @@ public final class ListIntrinsic {
       if (scope.cells.containsKey(k0)) {
         scope.usedCells.add(k0);
       }
-      if (cell0.args().size() != 2) {
+      if (cell0.args() == null || cell0.args().size() != 2) {
         return null;
       }
       headArg = cell0.args().get(0);
-      if (!(cell0.args().get(1) instanceof Jstg.VarArg v0)) {
+      if (!(cell0.args().get(1) instanceof Jstg.VarArg v0) || v0.id() == null) {
         return null;
       }
       nextKey = v0.id().key();
-    } else if (cur instanceof Jstg.ConE c2 && c2.con() != null
+    } else if (cur instanceof Jstg.ConE c2 && c2.con() != null && c2.args() != null
         && c2.con().key().equals(kNil) && c2.args().isEmpty()) {
       return NIL_END;
     } else {
@@ -2132,11 +2378,11 @@ public final class ListIntrinsic {
       if (scope.cells.containsKey(nextKey)) {
         scope.usedCells.add(nextKey);
       }
-      if (cell.args().size() != 2) {
+      if (cell.args() == null || cell.args().size() != 2) {
         return null;
       }
       headArg = cell.args().get(0);
-      if (!(cell.args().get(1) instanceof Jstg.VarArg v)) {
+      if (!(cell.args().get(1) instanceof Jstg.VarArg v) || v.id() == null) {
         return null;
       }
       nextKey = v.id().key();
@@ -2144,7 +2390,13 @@ public final class ListIntrinsic {
   }
 
   private static Integer resolveHeadCp(Jstg.Arg head, Scope scope) {
+    if (scope == null) {
+      return null;
+    }
     if (head instanceof Jstg.VarArg v) {
+      if (v.id() == null) {
+        return null;
+      }
       Integer cp = scope.chars.get(v.id().key());
       if (cp == null) {
         return null;
@@ -2176,22 +2428,30 @@ public final class ListIntrinsic {
   /** 0-arg thunk calling {@code fn(ys)} or {@code fn(ys, tail)} (free-closed). */
   private static boolean isSelfThunk(Jstg.Closure c, String fnKey, String ysKey,
       String tailKey) {
-    if (c == null || !c.args().isEmpty()) {
+    // See Note [W194-02 List Binder Builder Guards]: a null argument
+    // list, callee, free list, or free id refuses.
+    if (c == null || c.args() == null || !c.args().isEmpty()) {
       return false;
     }
     Jstg.Expr b = stripTicks(c.body());
-    if (!(b instanceof Jstg.App a) || !a.fun().key().equals(fnKey)) {
+    if (!(b instanceof Jstg.App a) || a.fun() == null || !a.fun().key().equals(fnKey)) {
       return false;
     }
     int n = tailKey == null ? 1 : 2;
-    if (a.args().size() != n || !isVarArg(a.args().get(0), ysKey)) {
+    if (a.args() == null || a.args().size() != n || !isVarArg(a.args().get(0), ysKey)) {
       return false;
     }
     if (tailKey != null && !isVarArg(a.args().get(1), tailKey)) {
       return false;
     }
     Set<String> free = new HashSet<>();
+    if (c.free() == null) {
+      return false;
+    }
     for (Ident id : c.free()) {
+      if (id == null) {
+        return false;
+      }
       free.add(id.key());
     }
     free.remove(ysKey);
@@ -2204,12 +2464,12 @@ public final class ListIntrinsic {
   /** 0-arg thunk calling {@code fn(len, needle, replacement, x)} (free-closed). */
   private static boolean isRecCall4(Jstg.Closure c, String fnKey, String lenKey,
       String needleKey, String replKey, String xKey) {
-    if (c == null || !c.args().isEmpty()) {
+    if (c == null || c.args() == null || !c.args().isEmpty()) {
       return false;
     }
     Jstg.Expr b = stripTicks(c.body());
-    if (!(b instanceof Jstg.App a) || !a.fun().key().equals(fnKey)
-        || a.args().size() != 4) {
+    if (!(b instanceof Jstg.App a) || a.fun() == null || !a.fun().key().equals(fnKey)
+        || a.args() == null || a.args().size() != 4) {
       return false;
     }
     if (!isVarArg(a.args().get(0), lenKey) || !isVarArg(a.args().get(1), needleKey)
@@ -2217,7 +2477,13 @@ public final class ListIntrinsic {
       return false;
     }
     Set<String> free = new HashSet<>();
+    if (c.free() == null) {
+      return false;
+    }
     for (Ident id : c.free()) {
+      if (id == null) {
+        return false;
+      }
       free.add(id.key());
     }
     free.remove(lenKey);
@@ -2230,19 +2496,25 @@ public final class ListIntrinsic {
   /** 0-arg thunk calling {@code d(len, ds)} for some other callee (free-closed). */
   private static boolean isDropCall(Jstg.Closure c, String lenKey, String dsKey,
       String fnKey) {
-    if (c == null || !c.args().isEmpty()) {
+    if (c == null || c.args() == null || !c.args().isEmpty()) {
       return false;
     }
     Jstg.Expr b = stripTicks(c.body());
-    if (!(b instanceof Jstg.App a) || a.fun().key().equals(fnKey)
-        || a.args().size() != 2) {
+    if (!(b instanceof Jstg.App a) || a.fun() == null || a.fun().key().equals(fnKey)
+        || a.args() == null || a.args().size() != 2) {
       return false;
     }
     if (!isVarArg(a.args().get(0), lenKey) || !isVarArg(a.args().get(1), dsKey)) {
       return false;
     }
     Set<String> free = new HashSet<>();
+    if (c.free() == null) {
+      return false;
+    }
     for (Ident id : c.free()) {
+      if (id == null) {
+        return false;
+      }
       free.add(id.key());
     }
     free.remove(lenKey);

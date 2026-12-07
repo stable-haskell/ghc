@@ -67,6 +67,27 @@ final class MemchrIntrinsic {
   static final MethodTypeDesc MT_MEMCMP_CROSS_SPACE =
       MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
 
+  /*
+   * Note [W194-02 Memchr Call-Site Null Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The gates below index op fields directly (op kind/label/conv/safety/
+   * target/function flag, args positions, result reps, lane locals), so
+   * a null op/hook input, a null op descriptor or argument list, or a
+   * null lane value used to surface as the JVM's own
+   * NullPointerException with no intrinsic attribution. Every gate
+   * therefore refuses fail-closed (returns false: the caller keeps the
+   * legacy foreign path) on any null op/hook input, null descriptor or
+   * argument list, or null lane value; the arity, lane, token, and
+   * negative-length gates behind keep their exact legacy-path routing.
+   * Search edge bounds stay explicit: {@code len == 0} stays eligible
+   * (the helper answers {@code -1} without dereferencing, matching
+   * POSIX {@code memchr(p, c, 0) == NULL}), a statically-known negative
+   * length keeps the legacy path (the reference C call reads it as
+   * {@code size_t}), and a NUL needle stays eligible (masked with
+   * {@code & 0xFF} exactly like C). Valid shapes emit byte-identical
+   * bodies.
+   */
+
   /**
    * B3: hoisted expected result shapes. Each {@code matches*} gate compared
    * {@code op.resultReps()} against a freshly allocated singleton list on
@@ -124,8 +145,14 @@ final class MemchrIntrinsic {
    * from the live method; any other result rep (including {@code WORD32},
    * whose legacy zero-extension would differ on negative results) refuses
    * and keeps the legacy foreign path.
+   *
+   * <p>See Note [W194-02 Memchr Call-Site Null Guards]: a null op, a
+   * null op descriptor, or a null argument list refuses.
    */
   static boolean matchesMemcmp(OpE op) {
+    if (op == null || op.op() == null || op.args() == null) {
+      return false;
+    }
     if (!"foreign".equals(op.op().k()) || !isMemcmpLabel(op.op().name())) {
       return false;
     }
@@ -143,8 +170,14 @@ final class MemchrIntrinsic {
    * {@code ccall} / {@code unsafe} / {@code static} / function shape, exactly
    * four value/token arguments, and a single {@code ADDR} result. Lanes and
    * the token are checked at emission time from the live method.
+   *
+   * <p>See Note [W194-02 Memchr Call-Site Null Guards]: a null op, a
+   * null op descriptor, or a null argument list refuses.
    */
   static boolean matches(OpE op) {
+    if (op == null || op.op() == null || op.args() == null) {
+      return false;
+    }
     if (!"foreign".equals(op.op().k()) || !isMemchrLabel(op.op().name())) {
       return false;
     }
@@ -157,8 +190,16 @@ final class MemchrIntrinsic {
     return op.args().size() == 4 && RES_ADDR.equals(op.resultReps());
   }
 
-  /** True for a value on the word lane (a word local, or a word literal). */
+  /**
+   * True for a value on the word lane (a word local, or a word literal).
+   *
+   * <p>See Note [W194-02 Memchr Call-Site Null Guards]: a null lane
+   * value is on no lane.
+   */
   private static boolean isWordVal(Codegen.Val v) {
+    if (v == null) {
+      return false;
+    }
     if (v.local() != null) {
       return !v.local().ref();
     }
@@ -179,7 +220,10 @@ final class MemchrIntrinsic {
    * Every other spelling refuses.
    */
   private static boolean isVoidToken(Arg token, Codegen.Method m) {
-    if (!(token instanceof VarArg va)) {
+    // See Note [W194-02 Memchr Call-Site Null Guards]: a null method,
+    // token id, or zero-width set is never the void token.
+    if (!(token instanceof VarArg va) || va.id() == null || m == null
+        || m.zeroWidth == null) {
       return false;
     }
     if (va.id().isLocal()) {
@@ -204,6 +248,11 @@ final class MemchrIntrinsic {
    */
   static boolean emitMemcmpIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
       throws Codegen.Failure {
+    // See Note [W194-02 Memchr Call-Site Null Guards]: any null
+    // hook input keeps the legacy foreign path.
+    if (ctx == null || op == null || k == null || m == null) {
+      return false;
+    }
     if (!matchesMemcmp(op)) {
       return false;
     }
@@ -213,6 +262,13 @@ final class MemchrIntrinsic {
     // unattributed `IndexOutOfBoundsException` on any malformed op.
     if (op.args().size() != 4) {
       return false;
+    }
+    // See Note [W194-02 Memchr Call-Site Null Guards]: a null argument
+    // keeps the legacy foreign path instead of tripping the lane read.
+    for (int i = 0; i < 4; i++) {
+      if (op.args().get(i) == null) {
+        return false;
+      }
     }
     // Lane reads never emit: a refusal here still falls through cleanly.
     Codegen.Val base0;
@@ -268,6 +324,11 @@ final class MemchrIntrinsic {
     // W29AH: the cross-space memcmp shape is disjoint (INT32 result vs ADDR),
     // so trying it first can never steal a memchr op; either intrinsic
     // delivering means the caller returns immediately.
+    // See Note [W194-02 Memchr Call-Site Null Guards]: any null
+    // hook input keeps the legacy foreign path.
+    if (ctx == null || op == null || k == null || m == null) {
+      return false;
+    }
     if (emitMemcmpIfApplicable(ctx, op, k, m)) {
       return true;
     }
@@ -280,6 +341,13 @@ final class MemchrIntrinsic {
     // unattributed `IndexOutOfBoundsException` on any malformed op.
     if (op.args().size() != 4) {
       return false;
+    }
+    // See Note [W194-02 Memchr Call-Site Null Guards]: a null argument
+    // keeps the legacy foreign path instead of tripping the lane read.
+    for (int i = 0; i < 4; i++) {
+      if (op.args().get(i) == null) {
+        return false;
+      }
     }
     String label = op.op().name();
     // Lane reads never emit: a refusal here still falls through cleanly.

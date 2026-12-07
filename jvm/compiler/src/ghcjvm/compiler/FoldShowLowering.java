@@ -152,14 +152,51 @@ public final class FoldShowLowering {
     return new Bail(why);
   }
 
+  /*
+   * Note [W194-02 FoldShow Null Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * This hook walks caller-owned JSTG directly (let binds, closure
+   * bodies, application arguments, binder reps, constructor tables),
+   * so a null let, bind list, candidate set, application, callee, or
+   * binder id used to surface as the JVM's own NullPointerException
+   * (recorded only as an unattributed {@code internal:} refusal) or,
+   * for a null entry name, as the switch's own NullPointerException.
+   * Every entry therefore refuses fail-closed (returns the input
+   * unchanged with a precise refusal reason; boolean gates answer the
+   * refuse value) on any null let/bind/avoid/candidate input, on a
+   * null callee or binder id, and on a constructor table that cannot
+   * supply the single-field {@code C#} box; the show-producer and
+   * accumulator gates behind keep their exact refusal reasons. The
+   * show/fold lowering invariants stay pinned: the outer case forces
+   * the Integer exactly where the slow leg would, the fused loop binds
+   * one {@code C#} box per byte over the same consumer protocol, and
+   * the slow application node is reused verbatim on every refusal
+   * shape. Valid shapes fuse byte-identical output.
+   */
+
   /**
    * The single {@code Codegen} hook: total JSTG-to-JSTG fusion of one
    * {@code foldl'}-over-{@code show} site per {@code let} group. Returns
    * the input unchanged on any refusal or on any internal
    * inconsistency (never throws).
+   *
+   * <p>See Note [W194-02 FoldShow Null Guards]: a null let, bind list,
+   * or candidate set keeps the input unchanged with a precise refusal.
    */
   public static LetE rewriteLet(
       LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    if (let == null) {
+      noteRefusal("let must not be null");
+      return null;
+    }
+    if (let.binds() == null) {
+      noteRefusal("let binds must not be null");
+      return let;
+    }
+    if (avoid == null) {
+      noteRefusal("avoid set must not be null");
+      return let;
+    }
     try {
       LetE out = fuse(let, ctors, avoid);
       if (out != null) {
@@ -204,6 +241,11 @@ public final class FoldShowLowering {
     Map<String, Rhs> env = new LinkedHashMap<>();
     Map<String, Binder> binders = new LinkedHashMap<>();
     for (Bind b : let.binds()) {
+      // See Note [W194-02 FoldShow Null Guards]: a null binder refuses
+      // with a precise reason instead of tripping the map build.
+      if (b.binder() == null || b.binder().id() == null) {
+        throw refuse("let binder must not be null");
+      }
       env.put(b.binder().id().key(), b.rhs());
       binders.put(b.binder().id().key(), b.binder());
     }
@@ -277,17 +319,24 @@ public final class FoldShowLowering {
       if (hasFoldlApp(c.scrut(), depth + 1)) {
         return true;
       }
-      for (Alt a : c.alts()) {
-        if (hasFoldlApp(a.rhs(), depth + 1)) {
-          return true;
+      // See Note [W194-02 FoldShow Null Guards]: a null alt or bind
+      // table contributes no candidate (the precise refusal fires in
+      // rewriteSite behind, which always precedes synthesis).
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          if (hasFoldlApp(a.rhs(), depth + 1)) {
+            return true;
+          }
         }
       }
       return false;
     }
     if (cur instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), depth + 1)) {
-          return true;
+      if (l.binds() != null) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), depth + 1)) {
+            return true;
+          }
         }
       }
       return hasFoldlApp(l.body(), depth + 1);
@@ -312,9 +361,17 @@ public final class FoldShowLowering {
       return buildFused(validateSite(app, env, binders), env, app, charCon, container, taken);
     }
     if (cur instanceof LetE l) {
+      // See Note [W194-02 FoldShow Null Guards]: a null bind list
+      // refuses the let instead of tripping the walk.
+      if (l.binds() == null) {
+        throw refuse("let binds must not be null");
+      }
       Map<String, Rhs> innerEnv = new LinkedHashMap<>(env);
       Map<String, Binder> innerBinders = new LinkedHashMap<>(binders);
       for (Bind b : l.binds()) {
+        if (b.binder() == null || b.binder().id() == null) {
+          throw refuse("let binder must not be null");
+        }
         innerEnv.put(b.binder().id().key(), b.rhs());
         innerBinders.put(b.binder().id().key(), b.binder());
       }
@@ -344,6 +401,11 @@ public final class FoldShowLowering {
       return null;
     }
     if (cur instanceof CaseE c) {
+      // See Note [W194-02 FoldShow Null Guards]: a null alt table or
+      // binder refuses the case instead of tripping the walk.
+      if (c.alts() == null) {
+        throw refuse("case alts must not be null");
+      }
       Expr scrut = rewriteSite(c.scrut(), env, binders, charCon, container, taken, depth + 1);
       if (scrut != null) {
         return new CaseE(scrut, c.binder(), c.altType(), c.alts());
@@ -352,7 +414,13 @@ public final class FoldShowLowering {
         Alt alt = c.alts().get(i);
         Map<String, Rhs> altEnv = new LinkedHashMap<>(env);
         Map<String, Binder> altBinders = new LinkedHashMap<>(binders);
+        if (alt.binders() == null) {
+          throw refuse("case binder list must not be null");
+        }
         for (Binder ab : alt.binders()) {
+          if (ab == null || ab.id() == null) {
+            throw refuse("case binder must not be null");
+          }
           altEnv.remove(ab.id().key());
           altBinders.remove(ab.id().key());
         }
@@ -371,7 +439,10 @@ public final class FoldShowLowering {
 
   /** Name-and-module gate: a list {@code foldl'} application of any shape. */
   private static boolean isFoldlCall(App app) {
-    return "foldl'".equals(app.fun().name()) && app.fun().module() != null
+    // See Note [W194-02 FoldShow Null Guards]: a null application or
+    // callee is never a foldl' call.
+    return app != null && app.fun() != null && "foldl'".equals(app.fun().name())
+        && app.fun().module() != null
         && FOLDL_MODULES.contains(app.fun().module());
   }
 
@@ -385,13 +456,24 @@ public final class FoldShowLowering {
    * reason.
    */
   private static Site validateSite(App app, Map<String, Rhs> env, Map<String, Binder> binders) {
+    // See Note [W194-02 FoldShow Null Guards]: a null application,
+    // callee, or binder id refuses with a precise reason instead of
+    // tripping the field dereference.
+    if (app == null || app.fun() == null) {
+      throw refuse("foldl' application must not be null");
+    }
     if (app.args() == null || app.args().size() != 3
-        || !(app.args().get(0) instanceof VarArg f)
-        || !(app.args().get(2) instanceof VarArg list)) {
+        || !(app.args().get(0) instanceof VarArg f) || f.id() == null
+        || !(app.args().get(2) instanceof VarArg list) || list.id() == null) {
       throw refuse("foldl' application is not saturated atomic f z list");
     }
-    VarArg n = BigNatIntrinsic.showProducerArg(env, list.id().key());
-    if (n == null) {
+    VarArg n;
+    try {
+      n = BigNatIntrinsic.showProducerArg(env, list.id().key());
+    } catch (NullPointerException | IndexOutOfBoundsException e) {
+      throw refuse("foldl' list binding is malformed");
+    }
+    if (n == null || n.id() == null) {
       throw refuse("foldl' list is not a recognized show producer");
     }
     // See Note [Atomic-literal accumulator]: the seed is either a bound
@@ -400,9 +482,12 @@ public final class FoldShowLowering {
     Arg zArg;
     Rep zRep;
     if (zA instanceof VarArg z) {
+      if (z.id() == null) {
+        throw refuse("foldl' accumulator is not locally bound with one value lane");
+      }
       Binder zBinder = binders.get(z.id().key());
       if (zBinder == null || zBinder.reps() == null || zBinder.reps().size() != 1
-          || zBinder.reps().get(0).isVoid()) {
+          || zBinder.reps().get(0) == null || zBinder.reps().get(0).isVoid()) {
         throw refuse("foldl' accumulator is not locally bound with one value lane");
       }
       zArg = z;
@@ -571,28 +656,51 @@ public final class FoldShowLowering {
 
   /** Every binder key in the subtree, so fresh names can never shadow. */
   private static void collectAllKeys(Expr e, Set<String> taken) {
+    // See Note [W194-02 FoldShow Null Guards]: this is a best-effort
+    // pre-pass over an unvalidated subtree; null tables or binders are
+    // skipped (the precise refusal fires in rewriteSite/validateSite,
+    // which run after and always precede synthesis).
+    if (taken == null) {
+      return;
+    }
     Expr cur = stripTick(e);
     if (cur instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        taken.add(b.binder().id().key());
-        if (b.rhs() instanceof Closure cl) {
-          for (Binder a : cl.args()) {
-            taken.add(a.id().key());
+      if (l.binds() != null) {
+        for (Bind b : l.binds()) {
+          if (b.binder() != null && b.binder().id() != null) {
+            taken.add(b.binder().id().key());
           }
-          collectAllKeys(cl.body(), taken);
+          if (b.rhs() instanceof Closure cl) {
+            if (cl.args() != null) {
+              for (Binder a : cl.args()) {
+                if (a != null && a.id() != null) {
+                  taken.add(a.id().key());
+                }
+              }
+            }
+            collectAllKeys(cl.body(), taken);
+          }
         }
       }
       collectAllKeys(l.body(), taken);
       return;
     }
     if (cur instanceof CaseE c) {
-      taken.add(c.binder().id().key());
+      if (c.binder() != null && c.binder().id() != null) {
+        taken.add(c.binder().id().key());
+      }
       collectAllKeys(c.scrut(), taken);
-      for (Alt alt : c.alts()) {
-        for (Binder ab : alt.binders()) {
-          taken.add(ab.id().key());
+      if (c.alts() != null) {
+        for (Alt alt : c.alts()) {
+          if (alt.binders() != null) {
+            for (Binder ab : alt.binders()) {
+              if (ab != null && ab.id() != null) {
+                taken.add(ab.id().key());
+              }
+            }
+          }
+          collectAllKeys(alt.rhs(), taken);
         }
-        collectAllKeys(alt.rhs(), taken);
       }
     }
   }
@@ -628,11 +736,18 @@ public final class FoldShowLowering {
    */
   private static InlineUse resolveInlineConsumer(
       Map<String, Rhs> env, Site site, Rep charField) {
+    // See Note [W194-02 FoldShow Null Guards]: a null environment,
+    // site, or character lane keeps the legacy higher-order call.
+    if (env == null || site == null || site.fId() == null || charField == null) {
+      return null;
+    }
     Rhs fRhs = env.get(site.fId().key());
     if (!(fRhs instanceof Closure fc) || fc.body() == null) {
       return null;
     }
-    if (fc.args() == null || fc.args().size() != 2) {
+    if (fc.args() == null || fc.args().size() != 2 || fc.args().get(0) == null
+        || fc.args().get(0).id() == null || fc.args().get(1) == null
+        || fc.args().get(1).id() == null) {
       return null;
     }
     if (!"reentrant".equals(fc.update())) {
@@ -667,7 +782,14 @@ public final class FoldShowLowering {
     }
     Set<String> freeVars = new LinkedHashSet<>();
     Set<String> freeFuns = new LinkedHashSet<>();
-    collectFreeRefs(fc.body(), new LinkedHashSet<>(), freeVars, freeFuns);
+    // See Note [W194-02 FoldShow Null Guards]: the consumer body is an
+    // unvalidated subtree; any internal surprise keeps the legacy
+    // higher-order call instead of tripping the walk.
+    try {
+      collectFreeRefs(fc.body(), new LinkedHashSet<>(), freeVars, freeFuns);
+    } catch (NullPointerException | IndexOutOfBoundsException ex) {
+      return null;
+    }
     for (String k : freeVars) {
       if (closureKeys.contains(k)) {
         return null;
@@ -932,7 +1054,15 @@ public final class FoldShowLowering {
   private static Expr buildFused(
       Site site, Map<String, Rhs> env, App slow, Constructor charCon, Closure container,
       Set<String> taken) {
-    if (charCon == null) {
+    // See Note [W194-02 FoldShow Null Guards]: a null site or a
+    // misshapen C# box refuses (the finder already gates the
+    // single-field shape; this re-check keeps the synthesis total).
+    if (site == null || site.fId() == null || site.zArg() == null || site.zRep() == null
+        || site.nArg() == null || slow == null || taken == null) {
+      throw refuse("foldl' fusion site is incomplete");
+    }
+    if (charCon == null || charCon.id() == null || charCon.fieldReps() == null
+        || charCon.fieldReps().size() != 1 || charCon.fieldReps().get(0) == null) {
       throw refuse("no C# constructor in scope");
     }
     Ident goId = freshIdent(freshName("fsGo", taken), taken);
