@@ -234,10 +234,11 @@ main = do
         (workspaceSymbolSearchGen ws1 e0 "bar" 10)
 
   -- Positive (+): current-generation queries serve end to end.
+  -- foo has both a type signature (line 3) and binding (line 4) in file 1.
   case workspaceDefinitionRangesGen ws0 e0 1 7 7 of
     Right locs -> do
       check ref "positive-lsp-def-current" (not (null locs))
-      checkEq ref "positive-lsp-def-file" [1] [f | (f, _, _, _, _) <- locs]
+      checkEq ref "positive-lsp-def-file" [1, 1] [f | (f, _, _, _, _) <- locs]
     Left err -> check ref ("positive-lsp-def-current: " ++ err) False
   case workspaceReferencesGen ws0 e0 1 7 7 True of
     Right locs -> check ref "positive-lsp-ref-current" (not (null locs))
