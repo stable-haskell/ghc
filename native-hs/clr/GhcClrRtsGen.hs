@@ -1261,6 +1261,19 @@ ghcArrayLen = FieldRefSite ghcArrayRef "len" TInt32
 ghcArrayArr :: FieldRefSite
 ghcArrayArr = FieldRefSite ghcArrayRef "arr" (TSzArray TObject)
 
+-- Note [Small Array Shrink and Compare-Exchange]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @shrinkSmallMutableArray#@ truncates the logical length ('len') in
+-- place and never grows (a larger request is ignored, mirroring
+-- 'GhcByteArray.Shrink'); the backing @object[]@ keeps its slots, so
+-- 'Freeze', 'Copy' and @sizeof@ observe only the shrunk prefix.
+-- @casArray#@\/@casSmallArray#@ use 'CompareExchange': reference
+-- equality (@ceq@, exactly the native pointer CAS) against the
+-- expected element, conditional store, previous element out; the
+-- lowerer derives the @(# flag, value #)@ result from it. Like
+-- 'GhcMutVar.CompareExchange' this is single-capability exact (no
+-- preemptive writer can interleave on this tier).
+
 -- | @Array#@\/@MutableArray#@\/@SmallArray#@ carrier (one runtime type;
 -- mutability is a static STG discipline, exactly like @GhcByteArray@
 -- for @ByteArray#@\/@MutableByteArray#@). Elements are lifted values
@@ -1304,6 +1317,26 @@ ghcArrayDef = mkClass "GhcArray" True False
       ]
   , mkMethod "Len" TInt32 [("arr", TClass ghcArrayRef)] True
       [ ILdArg 0, IVolatile (ILdFld ghcArrayLen), IRet ]
+  -- See Note [Small Array Shrink and Compare-Exchange].
+  , mkMethod "Shrink" TVoid
+      [("arr", TClass ghcArrayRef), ("n", TInt32)] True
+      [ ILdArg 1, ILdArg 0, IVolatile (ILdFld ghcArrayLen)
+      , IBge (Label "arrshrink$done")
+      , ILdArg 0, ILdArg 1, IVolatile (IStFld ghcArrayLen)
+      , ILabel (Label "arrshrink$done"), IRet
+      ]
+  , mkStaticLocals "CompareExchange" TObject
+      [ ("arr", TClass ghcArrayRef), ("i", TInt64)
+      , ("expected", TObject), ("value", TObject) ]
+      [CilLocal TObject False]
+      [ ILdArg 0, IVolatile (ILdFld ghcArrayArr)
+      , ILdArg 1, IConv ConvI4, ILdElem ElemRef, IStLoc 0
+      , ILdLoc 0, ILdArg 2, ICeq, IBrFalse (Label "arrcmpx$skip")
+      , ILdArg 0, IVolatile (ILdFld ghcArrayArr)
+      , ILdArg 1, IConv ConvI4, ILdArg 3, IStElem ElemRef
+      , ILabel (Label "arrcmpx$skip")
+      , ILdLoc 0, IRet
+      ]
   , mkMethod "Get" TObject
       [("arr", TClass ghcArrayRef), ("i", TInt64)] True
       [ ILdArg 0, IVolatile (ILdFld ghcArrayArr)

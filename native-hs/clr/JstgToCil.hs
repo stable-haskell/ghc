@@ -1013,6 +1013,14 @@ ghcArrayCopy :: CallSite
 ghcArrayCopy = CallSite ghcArrayRef "Copy" False [] TVoid
   [TClass ghcArrayRef, TInt64, TClass ghcArrayRef, TInt64, TInt64]
 
+ghcArrayShrink :: CallSite
+ghcArrayShrink = CallSite ghcArrayRef "Shrink" False [] TVoid
+  [TClass ghcArrayRef, TInt32]
+
+ghcArrayCas :: CallSite
+ghcArrayCas = CallSite ghcArrayRef "CompareExchange" False [] TObject
+  [TClass ghcArrayRef, TInt64, TObject, TObject]
+
 ghcArrayFreeze :: CallSite
 ghcArrayFreeze = CallSite ghcArrayRef "Freeze" False []
   (TClass ghcArrayRef) [TClass ghcArrayRef]
@@ -3946,6 +3954,8 @@ lowerExpr expr = case expr of
           lowerAtomicModify name (stripVoidArgs args)
       | name == "casIntArray#" ->
           lowerCasIntArray (stripVoidArgs args)
+      | name == "casArray#" || name == "casSmallArray#" ->
+          lowerCasObjArray name (stripVoidArgs args)
       -- See Note [Sub-word Array Compare-and-Swap]: 'casInt8Array#'
       -- and the 16/32/64 siblings. The address-relative
       -- 'atomicCasWord8Addr#' spelling stays unknown.
@@ -4310,6 +4320,7 @@ isStatefulPrimop name = name `elem`
   , "cloneSmallArray#", "cloneSmallMutableArray#"
   , "sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#"
   , "sizeofSmallMutableArray#", "getSizeofSmallMutableArray#"
+  , "shrinkSmallMutableArray#"
   , "unsafeFreezeArray#", "unsafeFreezeSmallArray#", "unsafeThawArray#"
   , "unsafeThawSmallArray#"
   , "copyArray#", "copyMutableArray#", "copySmallArray#"
@@ -4646,6 +4657,12 @@ statefulCode primop vals = case (primop, vals) of
     ini <- boxToObject val
     arr <- boxToObject (TClass ghcArrayRef, n ++ ini ++ [ICall ghcArrayNew])
     Right (PairIt, TObject, arr)
+  -- See Note [Small Array Shrink and Compare-Exchange] in
+  -- "GhcClrRtsGen".
+  ("shrinkSmallMutableArray#", [(aty, acode), (nty, ncode)]) -> do
+    arr <- coerceTo (TClass ghcArrayRef) (aty, acode)
+    n <- coerceTo TInt32 (nty, ncode)
+    Right (PairIt, TVoid, arr ++ n ++ [ICall ghcArrayShrink])
   ("sizeofArray#", [mj]) -> lenOf mj
   ("sizeofMutableArray#", [mj]) -> lenOf mj
   ("sizeofSmallArray#", [mj]) -> lenOf mj
@@ -7259,6 +7276,41 @@ lowerCasIntArray args = case args of
       Left err -> throwL err
       Right boxed -> return (TObject, repairDupState boxed)
   _ -> throwL "primop arity mismatch: casIntArray#"
+
+-- | Lower @casArray#@\/@casSmallArray#@ @arr i expected new@ to the
+-- @(# flag, value #)@ pair of the native primop: @flag = 0#@ and
+-- @value = new@ when the reference compare won, @flag = 1#@ and
+-- @value = @ the element actually found otherwise. See Note [Small
+-- Array Shrink and Compare-Exchange] in "GhcClrRtsGen".
+lowerCasObjArray :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCasObjArray name args = case args of
+  [arrA, idxA, oldA, newA] -> do
+    arr <- lowerArg arrA >>= either throwL return . coerceTo (TClass ghcArrayRef)
+    i <- lowerArg idxA >>= either throwL return . coerceTo TInt64
+    old <- lowerArg oldA >>= either throwL return . boxToObject
+    new <- lowerArg newA >>= either throwL return . boxToObject
+    tA <- freshSlot (TClass ghcArrayRef)
+    tI <- freshSlot TInt64
+    tO <- freshSlot TObject
+    tN <- freshSlot TObject
+    tP <- freshSlot TObject
+    tV <- freshSlot TObject
+    okL <- freshLabel "casarr$ok"
+    doneL <- freshLabel "casarr$done"
+    return (TObject,
+      arr ++ [IStLoc tA] ++ i ++ [IStLoc tI]
+        ++ old ++ [IStLoc tO] ++ new ++ [IStLoc tN]
+        ++ [ ILdLoc tA, ILdLoc tI, ILdLoc tO, ILdLoc tN
+           , ICall ghcArrayCas, IStLoc tP
+           , ILdLoc tP, ILdLoc tO, IBeq okL
+           , ILdLoc tP, IStLoc tV, IBr doneL
+           , ILabel okL, ILdLoc tN, IStLoc tV
+           , ILabel doneL
+           , ILdLoc tP, ILdLoc tO, ICeq, ILdcI4 0, ICeq
+           , IConv ConvI8, IBox TInt64
+           , ILdLoc tV
+           , INewObj valueTuple2Ctor ])
+  _ -> throwL ("primop arity mismatch: " ++ name)
 
 -- | Narrow array compare-and-swap lanes (See Note [Sub-word Array
 -- Compare-and-Swap]). The operation slot is unused: both the read
