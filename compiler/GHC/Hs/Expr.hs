@@ -1804,10 +1804,16 @@ isSingletonMatchGroup matches
   | otherwise
   = False
 
-matchGroupArity :: MatchGroup (GhcPass id) body -> Arity
+matchGroupArity :: forall id body. MatchGroup (GhcPass id) body -> Arity
 -- This is called before type checking, when mg_arg_tys is not set
 matchGroupArity MG { mg_alts = L _ [] } = 1 -- See Note [Empty mg_alts]
-matchGroupArity MG { mg_alts = L _ (alt1 : _) } = count isVisArgLPat (hsLMatchPats alt1)
+-- isVisArgLPat asks for UnXRec. MicroHs leaves that constraint
+-- unsolved when the pass is still a variable, so match the
+-- GenLocated constructor. Same test as isVisArgLPat.
+matchGroupArity MG { mg_alts = L _ (alt1 : _) } = count vis (hsLMatchPats alt1)
+  where
+    vis :: LPat (GhcPass id) -> Bool
+    vis (L _ pat) = isVisArgPat pat
 
 hsLMatchPats :: LMatch (GhcPass id) body -> [LPat (GhcPass id)]
 hsLMatchPats (L _ (Match { m_pats = L _ pats })) = pats
