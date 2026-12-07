@@ -43,6 +43,10 @@ module UnifiedInTreePipeline
   , applyInTreeOpt
   , writeInTreeOutputs
   , linkInTreeTargets
+  , sortLinkTargets
+  , parseLinkTargetsStrict
+  , renderInTreeManifest
+  , validateInTreeJobs
   , inTreeFlagTable
   ) where
 
@@ -51,7 +55,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>), takeBaseName, takeFileName)
@@ -108,7 +112,9 @@ import UnifiedMultiTargetLink
   , LinkOptions (..)
   , LinkTarget (..)
   , linkModules
+  , linkTargetName
   , linkTargetProfile
+  , parseLinkTarget
   , prepareForLink
   )
 
@@ -510,29 +516,132 @@ linkInTreeTargets opts linkOpts targets mods = do
   _ <- case (itoReuseAbi opts, itoRegenCodegen opts) of
     (True, True) -> Left "link: cannot combine --reuse-abi with --regen-codegen"
     _ -> Right ()
+  -- See Note [W183 Deterministic In-Tree Link]: canonicalize the
+  -- target and module order up front so every @-jN@ schedule links
+  -- byte-identical bytes.
+  let orderedTargets = sortLinkTargets targets
+      orderedMods = sortMstgModules mods
   let boundOpts = linkOpts {loRtsAbi = itoRtsAbi opts}
-  prepared <- case prepareForLink boundOpts mods of
+  prepared <- case prepareForLink boundOpts orderedMods of
     Left err -> Left ("link: " ++ err)
     Right mm -> Right mm
   linked <- case itoOptPasses opts of
     Just [] -> Right prepared
-    _ -> case applyLinkOpt prepared of
+    _ -> case applyLinkOpt orderedTargets prepared of
       Left err -> Left ("mstg-opt: " ++ err)
       Right m -> Right m
-  case linkModules boundOpts targets [linked] of
+  case linkModules boundOpts orderedTargets [linked] of
     Left err -> Left ("link: " ++ err)
     Right [] -> Left "link: no artifacts emitted"
     Right arts -> Right arts
   where
-    applyLinkOpt mm = do
+    applyLinkOpt ordered mm = do
       passes <- case resolvePasses (itoOptPasses opts) of
         Left why -> Left why
         Right ps -> Right ps
-      case runMstgPipeline ((defaultOptEnv (linkTargetProfile (headDef LinkJvmJar targets))) {envLint = itoLint opts}) passes mm of
+      case runMstgPipeline ((defaultOptEnv (linkTargetProfile (headDef LinkJvmJar ordered))) {envLint = itoLint opts}) passes mm of
         Left errs -> Left (unlines (map lintText errs))
         Right m -> Right m
     headDef def [] = def
     headDef _ (t : _) = t
+
+-- | Canonicalize a link-target list for @-jN@ execution:
+-- deduplicate and sort so every worker order emits identical bytes.
+-- See Note [W183 Deterministic In-Tree Link].
+sortLinkTargets :: [LinkTarget] -> [LinkTarget]
+sortLinkTargets = sort . nub
+
+-- | Sort captured modules by module name so the merge\/link input is
+-- independent of the @-jN@ capture completion order.
+-- See Note [W183 Deterministic In-Tree Link].
+sortMstgModules :: [MstgModule] -> [MstgModule]
+sortMstgModules = sortBy (\a b -> compare (mstgName a) (mstgName b))
+
+-- | Strictly parse link-target spellings: each name goes through
+-- 'parseLinkTarget' (so @all@ expands and unknown names fail
+-- closed), an empty request fails closed, and a duplicated target
+-- fails closed rather than emitting twice. The accepted list is
+-- returned in 'sortLinkTargets' canonical order.
+-- See Note [W183 Deterministic In-Tree Link].
+parseLinkTargetsStrict :: [String] -> Either String [LinkTarget]
+parseLinkTargetsStrict [] =
+  Left "no link targets (want jvm-jar|cil-dll|wasm-gc|darwin-arm64|all)"
+parseLinkTargetsStrict names = do
+  expanded <- fmap concat (mapM parseLinkTarget names)
+  case findDuplicateTarget expanded of
+    Just dup ->
+      Left
+        ( "duplicate link target: " ++ linkTargetName dup
+            ++ " (pass each target once; use all for the full set)"
+        )
+    Nothing -> Right (sortLinkTargets expanded)
+  where
+    findDuplicateTarget = goFind []
+    goFind _ [] = Nothing
+    goFind seen (t : rest)
+      | t `elem` seen = Just t
+      | otherwise = goFind (t : seen) rest
+
+-- | Deterministic manifest over @(file-name, content-digest)@ rows:
+-- sorted by file name with one @\<file\>  \<digest\>@ row per entry,
+-- so the rendered bytes are identical regardless of the @-jN@
+-- completion order that produced the rows. Callers hash this
+-- rendering with 'MstgCasHasher' when they need a cryptographic
+-- digest; the rendering itself carries no crypto.
+-- See Note [W183 Deterministic In-Tree Link].
+renderInTreeManifest :: [(FilePath, String)] -> String
+renderInTreeManifest rows =
+  unlines [name ++ "  " ++ digest | (name, digest) <- sort rows]
+
+-- | Strictly validate one @-jN@ parallelism token: @"-j"@ selects the
+-- default worker count, @"-j\<N\>"@ and @"--jobs=\<N\>"@ select
+-- exactly @N@ workers with @N >= 1@. Anything else fails closed. The
+-- spelling matches 'parseJobsFlag' in "UnifiedTargetSettings" so
+-- both stages accept the same tokens; the count only sizes the
+-- worker pool and never changes output bytes.
+-- See Note [W183 Deterministic In-Tree Link].
+validateInTreeJobs :: String -> Either String (Maybe Int)
+validateInTreeJobs flag
+  | flag == "-j" = Right Nothing
+  | isJobsPrefix "-j" flag = parseCount (drop 2 flag)
+  | isJobsPrefix "--jobs=" flag = parseCount (drop (length "--jobs=") flag)
+  | otherwise = Left ("unknown jobs flag: " ++ flag ++ " (want -j[-N]|--jobs=N)")
+  where
+    isJobsPrefix [] _ = True
+    isJobsPrefix _ [] = False
+    isJobsPrefix (p : ps) (x : xs) = p == x && isJobsPrefix ps xs
+    parseCount [] = Left ("missing job count in: " ++ flag ++ " (want -j[-N]|--jobs=N)")
+    parseCount digits
+      | all isJobsDigit digits = jobsResult (toJobsNumber digits)
+      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
+    jobsResult n
+      | n >= 1 = Right (Just n)
+      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
+    isJobsDigit c = c >= '0' && c <= '9'
+    toJobsNumber digits = goJobs 0 digits
+    goJobs acc [] = acc
+    goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest
+
+-- Note [W183 Deterministic In-Tree Link]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- W183 hardens the link stage for the unified single binary across the
+-- five backend legs (@NCG@, @LLVM@, @JVM@, @CLR@, @WasmGC@):
+--
+-- * 'linkInTreeTargets' canonicalizes its inputs up front: targets go
+--   through 'sortLinkTargets' and modules through 'sortMstgModules', so
+--   the pre-link 'MstgOpt' profile choice (first canonical target) and
+--   the merge input no longer depend on the @-jN@ capture completion
+--   order. Single-target and pre-sorted inputs link byte-identically to
+--   before; only permuted multi-target requests change (from
+--   order-dependent to canonical).
+-- * 'parseLinkTargetsStrict' validates the target request fail-closed
+--   (unknown names, empty requests, and duplicates are 'Left'), and
+--   'validateInTreeJobs' validates @-jN@ tokens with the same spelling
+--   as 'parseJobsFlag' in "UnifiedTargetSettings".
+-- * 'renderInTreeManifest' sorts @(file, digest)@ rows by file name so
+--   output hashing is order-independent; it carries no crypto itself
+--   (hash the rendering with 'MstgCasHasher' for a digest).
+-- See Note [W183 Deterministic In-Tree Link].
 
 {-
 Note [B3 Mstg Omni Perf]

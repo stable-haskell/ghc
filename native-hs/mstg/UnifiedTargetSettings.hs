@@ -25,9 +25,23 @@ module UnifiedTargetSettings
   , profRefusal
   , profRefusalExitCode
   , stopRefusal
+  , BackendLeg (..)
+  , allBackendLegs
+  , backendLegName
+  , parseBackendLeg
+  , resolveBackendTarget
+  , backendLegTriple
+  , backendLegManaged
+  , backendLegArtifact
+  , targetBackendLeg
+  , backendLegTarget
+  , sortBackendLegs
+  , renderBackendManifest
+  , parseJobsFlag
+  , validateTargetProfile
   ) where
 
-import Data.List (isSuffixOf)
+import Data.List (isSuffixOf, nub, sort)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 
@@ -181,6 +195,206 @@ stopRefusal t flag
             ++ " target (no C or assembly product)"
         )
   | otherwise = Right ()
+
+-- ---------------------------------------------------------------------------
+-- Five-leg backend dispatch (w183): NCG, LLVM, JVM, CLR, WasmGC
+-- ---------------------------------------------------------------------------
+
+-- | The five codegen legs of the unified single binary. The four
+-- 'TargetTriple' bindists cover every leg with a @\<triple\>-ghc@
+-- program except 'LegLLVM', which lowers to @llvm-bitcode@ through
+-- the in-tree MSTG pipeline and owns no @\<triple\>-ghc@ bindist.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+data BackendLeg
+  = LegCLR
+  | LegJVM
+  | LegLLVM
+  | LegNCG
+  | LegWasmGC
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Every leg, in stable canonical order (alphabetical by leg name).
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+allBackendLegs :: [BackendLeg]
+allBackendLegs = [minBound .. maxBound]
+
+-- | Canonical lowercase backend name (the @--backend=@ spelling).
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+backendLegName :: BackendLeg -> String
+backendLegName leg = case leg of
+  LegCLR -> "clr"
+  LegJVM -> "jvm"
+  LegLLVM -> "llvm"
+  LegNCG -> "ncg"
+  LegWasmGC -> "wasmgc"
+
+-- | Parse one lowercase canonical backend name. Fails closed: empty,
+-- uppercase, suffixed, and unknown spellings are 'Left', never a
+-- silent default.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+parseBackendLeg :: String -> Either String BackendLeg
+parseBackendLeg name = case name of
+  "clr" -> Right LegCLR
+  "jvm" -> Right LegJVM
+  "llvm" -> Right LegLLVM
+  "ncg" -> Right LegNCG
+  "wasmgc" -> Right LegWasmGC
+  other -> Left ("unknown backend: " ++ other ++ " (want clr|jvm|llvm|ncg|wasmgc)")
+
+-- | Resolve one documented @--target@ spelling to its leg. Fails
+-- closed on unknown targets, never a silent default.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+resolveBackendTarget :: String -> Either String BackendLeg
+resolveBackendTarget target = case target of
+  "jvm25" -> Right LegJVM
+  "jvm" -> Right LegJVM
+  "clr10" -> Right LegCLR
+  "clr" -> Right LegCLR
+  "wasmgc" -> Right LegWasmGC
+  "llvm-phaseB" -> Right LegLLVM
+  "llvm" -> Right LegLLVM
+  "aarch64-apple-darwin" -> Right LegNCG
+  "ncg" -> Right LegNCG
+  other -> Left ("unknown target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)")
+
+-- | Canonical emission target label for the leg.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+backendLegTriple :: BackendLeg -> String
+backendLegTriple leg = case leg of
+  LegCLR -> "clr-unknown-net10"
+  LegJVM -> "jvm-unknown-java25"
+  LegLLVM -> "llvm-bitcode"
+  LegNCG -> "aarch64-apple-darwin"
+  LegWasmGC -> "wasm32-wasi-wasmgc"
+
+-- | 'True' for legs with no C or assembly product.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+backendLegManaged :: BackendLeg -> Bool
+backendLegManaged leg = case leg of
+  LegCLR -> True
+  LegJVM -> True
+  LegLLVM -> False
+  LegNCG -> False
+  LegWasmGC -> True
+
+-- | Emission artifact extension for a backend leg through the in-tree
+-- MSTG pipeline. The native leg lowers through upstream GHC NCG
+-- directly, outside the MSTG pipeline, so it has no in-tree artifact
+-- and fails closed rather than misrouting to @jvm25@\/@jar@.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+backendLegArtifact :: BackendLeg -> Either String String
+backendLegArtifact leg = case leg of
+  LegJVM -> Right "jar"
+  LegCLR -> Right "dll"
+  LegWasmGC -> Right "wasm"
+  LegLLVM -> Right "bc"
+  LegNCG ->
+    Left "ncg: the native leg lowers through upstream GHC NCG directly and has no in-tree MSTG emission artifact (refusing rather than misrouting to jvm25/jar)"
+
+-- | The backend leg bound to a target triple compiler.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+targetBackendLeg :: TargetTriple -> BackendLeg
+targetBackendLeg triple = case triple of
+  TargetJvm -> LegJVM
+  TargetClr -> LegCLR
+  TargetWasmGc -> LegWasmGC
+  TargetNativeAarch64Darwin -> LegNCG
+
+-- | The target triple compiler bound to a backend leg. The LLVM leg
+-- owns no @\<triple\>-ghc@ bindist in this slice (it lowers to
+-- @llvm-bitcode@ through the in-tree MSTG pipeline), so it fails
+-- closed here rather than aliasing the NCG bindist.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+backendLegTarget :: BackendLeg -> Either String TargetTriple
+backendLegTarget leg = case leg of
+  LegJVM -> Right TargetJvm
+  LegCLR -> Right TargetClr
+  LegWasmGC -> Right TargetWasmGc
+  LegNCG -> Right TargetNativeAarch64Darwin
+  LegLLVM ->
+    Left "llvm: no <triple>-ghc bindist in this slice (lowers to llvm-bitcode through the in-tree MSTG pipeline, not through aarch64-apple-darwin-ghc)"
+
+-- | Canonicalize a leg list for @-jN@ execution: deduplicate and sort
+-- by leg name so every worker order produces identical output bytes
+-- and identical manifests.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+sortBackendLegs :: [BackendLeg] -> [BackendLeg]
+sortBackendLegs = sort . nub
+
+-- | Deterministic manifest over @(leg, content-digest)@ rows: sorted
+-- by leg name with one @\<leg\>  \<digest\>@ row per entry, so the
+-- rendered bytes are identical regardless of the @-jN@ completion
+-- order that produced the rows. Callers hash this rendering with
+-- 'MstgCasHasher' when they need a cryptographic digest; the
+-- rendering itself carries no crypto.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+renderBackendManifest :: [(BackendLeg, String)] -> String
+renderBackendManifest rows =
+  unlines [backendLegName leg ++ "  " ++ digest | (leg, digest) <- sort rows]
+
+-- | Strictly validate one @-jN@ parallelism token. @"-j"@ selects the
+-- default worker count; @"-j\<N\>"@ and @"--jobs=\<N\>"@ select
+-- exactly @N@ workers with @N >= 1@. Anything else (empty counts,
+-- non-digits, zero, or an unrelated flag spelling) fails closed. The
+-- count only sizes the worker pool: accepted values never change
+-- output bytes (see 'sortBackendLegs' and 'renderBackendManifest').
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+parseJobsFlag :: String -> Either String (Maybe Int)
+parseJobsFlag flag
+  | flag == "-j" = Right Nothing
+  | isJobsPrefix "-j" flag = parseCount (drop 2 flag)
+  | isJobsPrefix "--jobs=" flag = parseCount (drop (length "--jobs=") flag)
+  | otherwise = Left ("unknown jobs flag: " ++ flag ++ " (want -j[-N]|--jobs=N)")
+  where
+    isJobsPrefix [] _ = True
+    isJobsPrefix _ [] = False
+    isJobsPrefix (p : ps) (x : xs) = p == x && isJobsPrefix ps xs
+    parseCount [] = Left ("missing job count in: " ++ flag ++ " (want -j[-N]|--jobs=N)")
+    parseCount digits
+      | all isDecDigit digits = jobsResult (toJobsNumber digits)
+      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
+    jobsResult n
+      | n >= 1 = Right (Just n)
+      | otherwise = Left ("invalid job count in: " ++ flag ++ " (want N >= 1)")
+    isDecDigit c = c >= '0' && c <= '9'
+    toJobsNumber digits = goJobs 0 digits
+    goJobs acc [] = acc
+    goJobs acc (c : rest) = goJobs (acc * 10 + fromEnum c - fromEnum '0') rest
+
+-- | Refuse an incompatible leg\/triple pairing: each managed leg
+-- pairs only with its own triple, NCG pairs only with the native
+-- triple, and LLVM pairs with no triple bindist at all.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
+validateTargetProfile :: BackendLeg -> TargetTriple -> Either String ()
+validateTargetProfile LegJVM TargetJvm = Right ()
+validateTargetProfile LegCLR TargetClr = Right ()
+validateTargetProfile LegWasmGC TargetWasmGc = Right ()
+validateTargetProfile LegNCG TargetNativeAarch64Darwin = Right ()
+validateTargetProfile leg triple =
+  Left
+    ( backendLegName leg
+        ++ " is incompatible with target "
+        ++ targetTripleString triple
+        ++ " (want "
+        ++ either id targetTripleString (backendLegTarget leg)
+        ++ ")"
+    )
+
+-- Note [W183 Deterministic Multi-Backend Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One section owns the three facts the single-binary driver needs from
+-- target settings: the five-leg dispatch (@NCG@, @LLVM@, @JVM@, @CLR@,
+-- @WasmGC@), the deterministic @-jN@ execution contract, and the
+-- fail-closed refusal boundary. 'BackendLeg' covers all five legs while
+-- 'TargetTriple' keeps its four @\<triple\>-ghc@ bindists;
+-- 'backendLegTarget' refuses 'LegLLVM' because LLVM owns no bindist in
+-- this slice. 'sortBackendLegs' plus 'renderBackendManifest' make @-jN@
+-- output hashing order-independent: workers canonicalize leg order
+-- before emitting and manifests sort rows by leg name, so @-j1@ and
+-- @-j8@ render byte-identical bytes. 'parseBackendLeg',
+-- 'resolveBackendTarget', 'parseJobsFlag', and 'validateTargetProfile'
+-- are total and fail closed on unknown inputs, never silent defaults.
+-- See Note [W183 Deterministic Multi-Backend Dispatch].
 
 {-
 Note [B3 Mstg Omni Perf]
