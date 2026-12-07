@@ -964,12 +964,32 @@ public final class Main {
    * open {@link LazyJar} (no second central-directory scan, no eager
    * inflation). The jar stays open through {@link #linkRoot} — planning
    * caches every byte it needs — and the caller closes it afterwards.
+   * Uses {@link Abi#DEFAULT_STACK_LIMIT}.
    */
   static int runPackaged(
       LazyJar lazy, String jarPath, Map<String, Object> rootId, String declaringModule,
       String profile, String[] args) {
+    return runPackaged(lazy, jarPath, rootId, declaringModule, profile, args,
+        Abi.DEFAULT_STACK_LIMIT);
+  }
+
+  /**
+   * Packaged entry with an explicit stack limit in slots per lane (the
+   * ``+RTS -K<size>`` lane: {@code JarMain} passes the validated
+   * {@code -Dghcjvm.rts.stackLimit} value here). A non-positive limit
+   * refuses fail-closed with {@link Abi#EXIT_LOAD} before touching the
+   * jar; the limit otherwise flows to the same explicit-stack
+   * {@link #runIo} path as {@link Abi#DEFAULT_STACK_LIMIT}.
+   */
+  static int runPackaged(
+      LazyJar lazy, String jarPath, Map<String, Object> rootId, String declaringModule,
+      String profile, String[] args, int stackLimit) {
     signalTerminalRequest = null;
-    int stackLimit = Abi.DEFAULT_STACK_LIMIT;
+    if (stackLimit <= 0) {
+      MallocOps.flushCStdioIfNeeded();
+      System.err.println("ghc-jvm: stack limit must be positive: " + stackLimit);
+      return hsExit(Abi.EXIT_LOAD);
+    }
     long fuel = Abi.DEFAULT_FUEL;
     if (!profile.equals("pure") && !profile.equals("native")) {
       return hsExit(usage("profile must be pure|native"));

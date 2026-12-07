@@ -46,13 +46,17 @@ for -Xrs. The adapter supplies the fixed 1GiB heap and four-processor test caps;
 no user JVM options are accepted here. Profiling RTS controls are honored, not refused: ``+RTS -p`` arms the
 headed ``.prof`` cost-centre report, ``+RTS -xc`` arms exception
 backtraces, and ``-po PATH`` routes the report (all mapped onto
-``-Dghcjvm.rts.*`` launch properties); ``-N2`` is acknowledged (SMP is
-inherent to the scheduler) and dropped, as are the GC tuning hints
+``-Dghcjvm.rts.*`` launch properties); ``-K<size>`` maps to
+``-Dghcjvm.rts.stackLimit=<slots>`` (bytes ``// 8``); ``-N2`` is
+acknowledged (SMP is inherent to the scheduler) and dropped, as are
+the GC tuning hints
 ``-G<n>`` (generations) and ``-A<size>`` (allocation area): HotSpot
 owns collection, so they carry no observable semantics here. The consumed bracket never
 reaches the program, so ``getArgs`` parity with the oracle holds. Every
 other effective RTS control -- heap-census flags (no ``.hp`` writer on
-this target), unknown ``-p...`` tokens, other ``-N`` shapes, stray
+this target), heap limits (``-M``), statistics (``-t``/``-s``/``-S``/
+``-T``), scheduler hints (``-C``), chunk requests (``-k``), malformed
+``-K``, unknown ``-p...`` tokens, other ``-N`` shapes, stray
 tokens, unterminated brackets -- and nonempty GHCRTS are refused, never
 silently removed or presented to getArgs as if they had taken effect.
 Markers after '--' are ordinary arguments in pinned rts/RtsFlags.c and
@@ -519,9 +523,45 @@ HEAP_CENSUS_RTS = frozenset({
 # these shapes are acknowledged and dropped exactly like ``-N2``.
 # Anything the test could observe stays refused: RTS statistics
 # (``-T``/``-t``/``-s``/``-S``), heap census (no ``.hp`` writer),
-# caps (``-M``), and stacks (``-K``/``-k``).
+# caps (``-M``), scheduler hints (``-C``), and chunk requests
+# (``-k``). The one observable stack control, ``-K<size>``, is
+# honored via ``-Dghcjvm.rts.stackLimit`` (see ``_K_SIZE_RE``).
 _GC_GENERATIONS_RE = re.compile(r"-G[0-9]+")
 _GC_ALLOC_AREA_RE = re.compile(r"-A[0-9]+[tTgGmMkKwWbB]?")
+
+# Stack-limit grammar (pinned ``rts/RtsFlags.c`` ``decodeSize`` suffix
+# class, restricted to the byte units GHC accepts for ``-K``): plain
+# bytes plus one optional ``B/b/K/k/M/m/G/g/T/t`` unit. Word units
+# (``-A``'s ``w/W``) are not ``-K`` bytes and refuse. Slots are 8-byte
+# words like the unpackaged ``--stack-limit`` lane
+# (``run_conformance.py`` ``stack_slots_from_runtime_flags``): bytes
+# ``// 8``, clamped up to ``>= 1`` slot, refusing ``-K0`` (zero bytes)
+# and anything above a JVM int of slots fail-closed.
+_K_SIZE_RE = re.compile(r"-K([0-9]+)([BbKkMmGgTt])?")
+_K_MULT = {None: 1, "B": 1, "b": 1, "K": 1024, "k": 1024,
+           "M": 1024 * 1024, "m": 1024 * 1024,
+           "G": 1024 ** 3, "g": 1024 ** 3,
+           "T": 1024 ** 4, "t": 1024 ** 4}
+_K_MAX_SLOTS = 2 ** 31 - 1
+
+
+def _k_flag_slots(flag: str) -> int:
+    """Map one GHC ``-K<size>`` flag to explicit-stack slots (8-byte words)."""
+    match = _K_SIZE_RE.fullmatch(flag)
+    if match is None:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    nbytes = int(match.group(1)) * _K_MULT[match.group(2)]
+    if nbytes <= 0:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    slots = nbytes // 8
+    if slots < 1:
+        slots = 1
+    if slots > _K_MAX_SLOTS:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    return slots
 
 
 def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -530,23 +570,30 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     Returns ``(jvm_opts, prog_args)``. ``-p``/``-prof`` arms
     ``-Dghcjvm.rts.prof=true``, ``-xc`` arms ``-Dghcjvm.rts.xc=true``,
     ``-po PATH``/``-poPATH`` routes ``-Dghcjvm.rts.profOutput=PATH``
-    (empty paths fail closed), and ``-N2`` is acknowledged-and-dropped
-    (SMP is inherent to the scheduler), as are the GC tuning hints
-    ``-G<n>``/``-A<size>`` (HotSpot owns collection; see the
-    ``_GC_GENERATIONS_RE``/``_GC_ALLOC_AREA_RE`` note above). The bracket itself never reaches
-    the program, so ``getArgs`` parity with the oracle (which strips
-    ``+RTS``) holds. Anything else effective inside a bracket --
-    heap-census flags, unknown ``-p...`` tokens, other ``-N`` shapes,
-    stray tokens, or an unterminated bracket -- raises :class:`Refused`
-    (never silent, never a crash). A lone ``-RTS`` outside a bracket
-    likewise refuses. Markers after ``--`` are ordinary arguments in
-    pinned ``rts/RtsFlags.c`` and pass through unchanged. Pure and
+    (empty paths fail closed), ``-K<size>`` maps to
+    ``-Dghcjvm.rts.stackLimit=<slots>`` (``_K_SIZE_RE`` bytes ``// 8``,
+    at least one slot; at most one ``-K`` per invocation), and ``-N2``
+    is acknowledged-and-dropped (SMP is inherent to the scheduler), as
+    are the GC tuning hints ``-G<n>``/``-A<size>`` (HotSpot owns
+    collection; see the ``_GC_GENERATIONS_RE``/``_GC_ALLOC_AREA_RE``
+    note above). The bracket itself never reaches the program, so
+    ``getArgs`` parity with the oracle (which strips ``+RTS``) holds.
+    Anything else effective inside a bracket -- heap-census flags,
+    heap limits (``-M``), statistics (``-t``/``-s``/``-S``/``-T``),
+    scheduler hints (``-C``), chunk requests (``-k``), malformed
+    ``-K`` (``-K0``, ``-K-1``, ``-Kfoo``, duplicate ``-K``),
+    unknown ``-p...`` tokens, other ``-N`` shapes, stray tokens, or an
+    unterminated bracket -- raises :class:`Refused` (never silent,
+    never a crash). A lone ``-RTS`` outside a bracket likewise
+    refuses. Markers after ``--`` are ordinary arguments in pinned
+    ``rts/RtsFlags.c`` and pass through unchanged. Pure and
     unit-testable.
     """
     jvm_opts: list[str] = []
     prog_args: list[str] = []
     argv = list(args)
     i, n = 0, len(argv)
+    seen_k = False
     while i < n:
         tok = argv[i]
         i += 1
@@ -585,6 +632,19 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                 continue
             elif _GC_ALLOC_AREA_RE.fullmatch(r) is not None:
                 continue
+            elif _K_SIZE_RE.fullmatch(r) is not None:
+                if seen_k:
+                    raise Refused("duplicate -K stack limit in one "
+                                  "invocation; refusing")
+                seen_k = True
+                jvm_opts.append("-Dghcjvm.rts.stackLimit=" + str(_k_flag_slots(r)))
+            elif (r == "-k" or r.startswith("-k")
+                    or r == "-C" or r.startswith("-C")
+                    or r.startswith("-M")
+                    or r in ("-t", "-s", "-S", "-T")
+                    or r.startswith(("-t", "-s", "-S", "-T"))):
+                raise Refused(f"effective {r} control is unsupported "
+                              "by the packaged runtime")
             elif r in HEAP_CENSUS_RTS or r.startswith("-h"):
                 raise Refused(f"heap-census {r} has no JVM execution; "
                               "refusing")

@@ -101,6 +101,41 @@ public final class JarMain {
     return selfJar;
   }
 
+  /**
+   * System property naming the packaged explicit-stack limit in slots
+   * per lane (the ``+RTS -K<size>`` lane: the testsuite target wrapper
+   * maps ``-K<size>`` bytes {@code // 8} to this property). Unset or
+   * blank keeps {@link Abi#DEFAULT_STACK_LIMIT} unchanged.
+   */
+  static final String STACK_LIMIT_PROPERTY = "ghcjvm.rts.stackLimit";
+
+  /**
+   * Resolve the packaged stack limit: unset/blank means {@link
+   * Abi#DEFAULT_STACK_LIMIT}; otherwise the property must be a
+   * validated positive slot count (at least 1, fitting a JVM int).
+   * Malformed or non-positive values throw fail-closed (the caller
+   * maps them to {@link Abi#EXIT_LOAD}), never a silent default.
+   */
+  static int resolveStackLimit() {
+    String raw = System.getProperty(STACK_LIMIT_PROPERTY);
+    if (raw == null || raw.isBlank()) {
+      return Abi.DEFAULT_STACK_LIMIT;
+    }
+    String trimmed = raw.trim();
+    int slots;
+    try {
+      slots = Integer.parseInt(trimmed);
+    } catch (NumberFormatException e) {
+      throw new IllegalStateException(
+          "REFUSED: -D" + STACK_LIMIT_PROPERTY + " is not a slot count: " + trimmed);
+    }
+    if (slots <= 0) {
+      throw new IllegalStateException(
+          "REFUSED: -D" + STACK_LIMIT_PROPERTY + " must be positive: " + trimmed);
+    }
+    return slots;
+  }
+
   /** Cold invalid-path refusal (message byte-identical to the inline throw). */
   private static IllegalStateException refuseBadPath(String what, RuntimeException e) {
     return new IllegalStateException(
@@ -199,6 +234,16 @@ public final class JarMain {
     Path appJar;
     try {
       appJar = resolveAppJar(selfJar);
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    // (1c) Packaged stack limit (the +RTS -K<size> lane): unset keeps
+    // the default; malformed/non-positive values refuse fail-closed
+    // before any scan, bind, or link work.
+    int stackLimit;
+    try {
+      stackLimit = resolveStackLimit();
     } catch (IllegalStateException e) {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
@@ -334,7 +379,7 @@ public final class JarMain {
       NativeAssets.releasePackagedAssets(ownedDir);
       status = Main.runPackaged(
           lazy, appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
-          args.toArray(new String[0]));
+          args.toArray(new String[0]), stackLimit);
     } finally {
       lazy.close();
     }

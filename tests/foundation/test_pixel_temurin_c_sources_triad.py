@@ -25,9 +25,11 @@ Contract findings (INV-TEST-001..003 -- no genuine refusal weakened):
   owns collection, as SMP is inherent for the already-riding
   ``-N2``), so both shapes are acknowledged and dropped exactly like
   ``-N2``. Everything a test could observe -- RTS statistics,
-  heap census, caps, stacks -- stays refused, so the dropped tuning
-  is unobservable and no stats-asserting test can silently change
-  meaning (those need ``-T``, which still refuses).
+  heap census, caps, chunk requests (``-k``) -- stays refused, so the
+  dropped tuning is unobservable and no stats-asserting test can
+  silently change meaning (those need ``-T``, which still refuses).
+  The one observable stack control, ``-K<size>``, is honored instead
+  (w182 maps it to ``-Dghcjvm.rts.stackLimit``).
 * C companions (``T23034_c.c``: ``foreign import ccall`` against a
   natively compiled companion) have no lane on this JVM target --
   there is no C toolchain here and the packaged JAR cannot link a
@@ -148,12 +150,14 @@ class GcTuningNegativeTest(unittest.TestCase):
                 _refused_rts(list(args))
 
     def test_negative_observable_controls_still_refused(self):
-        # Statistics, caps, stacks, heaps: a test asserting any of
-        # these could observe the tuning, so all stay refused.
+        # Statistics, caps, heaps, chunk requests: a test asserting
+        # any of these could observe the tuning, so all stay refused.
+        # ``-K<size>`` is the one honored stack control (w182 maps it
+        # to ``-Dghcjvm.rts.stackLimit``); ``-k`` stays refused.
         for args in (["+RTS", "-T", "-RTS"], ["+RTS", "-t", "-RTS"],
                      ["+RTS", "-s", "-RTS"], ["+RTS", "-S", "-RTS"],
                      ["+RTS", "-M10m", "-RTS"], ["+RTS", "-M1m", "-RTS"],
-                     ["+RTS", "-H", "-RTS"], ["+RTS", "-K8m", "-RTS"],
+                     ["+RTS", "-H", "-RTS"],
                      ["+RTS", "-k8", "-RTS"], ["+RTS", "-N4", "-RTS"],
                      ["+RTS", "-N1", "-RTS"], ["+RTS", "-N", "-RTS"],
                      ["+RTS", "-c", "-RTS"], ["+RTS", "-hb", "-RTS"],
