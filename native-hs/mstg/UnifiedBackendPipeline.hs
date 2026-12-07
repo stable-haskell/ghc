@@ -53,6 +53,7 @@ module UnifiedBackendPipeline
   , checkVerifyArgv
   , sortUnifiedBackends
   , parseBackendTargetsStrict
+  , resolveBackendFlag
   , renderBackendDispatch
   ) where
 
@@ -129,13 +130,33 @@ checkVerifyArgv argv
 sortUnifiedBackends :: [UnifiedBackend] -> [UnifiedBackend]
 sortUnifiedBackends = sort . nub
 
+-- | Resolve one GHC-compatible @-f@ codegen switch to its leg
+-- (@-fasm@ to 'BackendNCG', @-fllvm@ to 'BackendLLVM', @-fjvm@ to
+-- 'BackendJVM', @-fclr@ to 'BackendCLR', @-fwasmgc@ to
+-- 'BackendWasmGC'). Anything else is 'Left', never a silent default.
+-- See Note [W190 Unified Backend Dispatch Cutover].
+resolveBackendFlag :: String -> Either String UnifiedBackend
+resolveBackendFlag flag = case flag of
+  "-fasm" -> Right BackendNCG
+  "-fllvm" -> Right BackendLLVM
+  "-fjvm" -> Right BackendJVM
+  "-fclr" -> Right BackendCLR
+  "-fwasmgc" -> Right BackendWasmGC
+  other ->
+    Left
+      ( "unknown backend flag: " ++ other
+          ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc)"
+      )
+
 -- | Strictly validate a multi-backend dispatch request. Each item is
--- a @--backend@ name or a @--target@ spelling (both resolve through
--- the registry, so aliases of one leg count as duplicates). Fails
--- closed on a missing request, an empty or unknown item, and a
--- duplicated leg, and returns canonical registry order
--- ('sortUnifiedBackends') so @-j1@ and @-j8@ dispatch identically.
--- See Note [W185 Unified Backend Dispatch].
+-- a @--backend@ name, a @--target@ spelling, or a GHC-compatible @-f@
+-- codegen switch (all three resolve through the registry, so aliases
+-- of one leg count as duplicates). Fails closed on a missing
+-- request, an empty or unknown item, and a duplicated leg, and
+-- returns canonical registry order ('sortUnifiedBackends') so @-j1@
+-- and @-j8@ dispatch identically.
+-- See Notes [W185 Unified Backend Dispatch] and
+-- [W190 Unified Backend Dispatch Cutover].
 parseBackendTargetsStrict :: [String] -> Either String [UnifiedBackend]
 parseBackendTargetsStrict [] =
   Left
@@ -150,7 +171,9 @@ parseBackendTargetsStrict items = do
         "dispatch: empty backend spelling (want clr|jvm|llvm|ncg|wasmgc or a --target spelling)"
     resolveOne item = case parseBackend item of
       Right leg -> Right leg
-      Left _err -> resolveBackendForTarget item
+      Left _err -> case resolveBackendForTarget item of
+        Right leg -> Right leg
+        Left _targetErr -> resolveBackendFlag item
     checkDuplicates legs = goDups legs []
       where
         goDups [] _ = Right ()
@@ -184,9 +207,28 @@ renderBackendDispatch legs =
 -- request order ('sortUnifiedBackends'), and order-independent
 -- dispatch rendering ('renderBackendDispatch'). Every one of the
 -- five legs participates: 'parseBackendTargetsStrict' accepts each
--- @--backend@ name and each @--target@ spelling through the
--- registry, and 'renderBackendDispatch' renders all five rows (the
--- native leg renders @native@: it has no in-tree artifact by
+-- @--backend@ name, each @--target@ spelling, and each
+-- GHC-compatible @-f@ switch through the registry (see
+-- 'resolveBackendFlag'), and 'renderBackendDispatch' renders all five
+-- rows (the native leg renders @native@: it has no in-tree artifact by
 -- 'backendEmitArtifact'). Refusals name the offending item; nothing
 -- here defaults, aliases silently, or reorders silently.
--- See Note [W185 Unified Backend Dispatch].
+-- See Notes [W185 Unified Backend Dispatch] and
+-- [W190 Unified Backend Dispatch Cutover].
+
+-- Note [W190 Unified Backend Dispatch Cutover]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified single binary (Goal 0037, INV-COMP-007) dispatches the
+-- GHC-compatible @-f@ codegen switches (@-fasm@, @-fllvm@, @-fjvm@,
+-- @-fclr@, @-fwasmgc@) through the same strict request path as
+-- @--backend@ names and @--target@ spellings. 'resolveBackendFlag' is
+-- the total, fail-closed mapping from switch to leg; it is the last
+-- resolver tried by 'parseBackendTargetsStrict', so a bare name or
+-- target spelling still resolves exactly as before and an unknown
+-- @-f@ switch (or a bare @-f@) fails with the flag diagnostic rather
+-- than the target one. Aliases keep counting as duplicates across
+-- all three spellings (@-fjvm@ with @jvm@, @-fasm@ with @ncg@), and
+-- the canonical registry order is unchanged, so @-jN@ completion
+-- order and 'renderBackendDispatch' bytes are identical with or
+-- without @-f@ inputs.
+-- See Note [W190 Unified Backend Dispatch Cutover].

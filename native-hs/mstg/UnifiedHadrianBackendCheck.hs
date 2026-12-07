@@ -4,11 +4,19 @@
 -- The gate exercises 'GHC.Driver.Backend' side by side with the five
 -- leaf legs: the registry rendering pins its golden, every leg parses
 -- and resolves in-process, managed legs refuse @-C@\/@-S@, every leg
--- refuses @-prof@, and unknown names fail closed. It takes no
--- arguments and needs no toolchain checkout: every fixture is
--- embedded, so the check is on by default wherever the graph builds.
+-- refuses @-prof@, and unknown names fail closed. It additionally
+-- gates the unified @-f@ dispatch binding
+-- ('UnifiedBackendPipeline.resolveBackendFlag' and
+-- 'parseBackendTargetsStrict'): every GHC-compatible @-f@ switch
+-- resolves to its leg, @-f@ spellings dispatch canonically alongside
+-- names and targets, and duplicate or unknown @-f@ spellings fail
+-- closed. It takes no arguments and needs no toolchain checkout:
+-- every fixture is embedded, so the check is on by default wherever
+-- the graph builds.
 --
 -- See Note [Unified Backend Registration] in GHC.Driver.Backend.
+-- See Note [W190 Unified CLI Backend Cutover] in UnifiedCliFlags.
+-- See Note [W190 Unified Backend Dispatch Cutover] in UnifiedBackendPipeline.
 module Main (main) where
 
 import Data.Either (isLeft)
@@ -36,6 +44,10 @@ import qualified GHC.Driver.Backend.NCG as NCG
 import qualified GHC.Driver.Backend.WasmGC as WasmGC
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStrLn, stderr)
+import UnifiedBackendPipeline
+  ( parseBackendTargetsStrict
+  , resolveBackendFlag
+  )
 
 -- ------------------------------------------------------------ harness
 
@@ -140,6 +152,45 @@ main = do
   -- Negative guard: benign stop flags still pass on every leg.
   check ref "benign-flags-pass" $
     and [isNothing (backendRefusesFlag leg flag) | leg <- allBackends, flag <- ["-O1", "-no-link", "-i."]]
+  -- Regression: the GHC-compatible @-f@ switches resolve through the
+  -- dispatch binding (before this slice they reached no resolver and
+  -- every @-f@ request failed).
+  check ref "f-flag-resolve-each" $
+    map resolveBackendFlag ["-fasm", "-fllvm", "-fjvm", "-fclr", "-fwasmgc"]
+      == [ Right BackendNCG
+         , Right BackendLLVM
+         , Right BackendJVM
+         , Right BackendCLR
+         , Right BackendWasmGC
+         ]
+  -- Positive: @-f@ spellings dispatch canonically alongside backend
+  -- names and target spellings, in stable registry order.
+  check ref "f-flag-dispatch-canonical" $
+    parseBackendTargetsStrict ["-fwasmgc", "jvm", "-fclr"]
+      == Right [BackendCLR, BackendJVM, BackendWasmGC]
+      && parseBackendTargetsStrict ["-fasm"] == Right [BackendNCG]
+      && parseBackendTargetsStrict ["-fasm", "-fllvm"]
+        == Right [BackendLLVM, BackendNCG]
+      && parseBackendTargetsStrict ["-fjvm"] == parseBackendTargetsStrict ["jvm"]
+      && parseBackendTargetsStrict ["-fjvm"]
+        == parseBackendTargetsStrict ["jvm25"]
+  -- Negative: duplicate @-f@ legs (including cross-spelling aliases)
+  -- and unknown @-f@ spellings fail closed.
+  check ref "refuse-f-duplicates-unknown" $
+    and
+      [ isLeft (parseBackendTargetsStrict request)
+      | request <-
+          [ ["-fjvm", "jvm"]
+          , ["-fjvm", "jvm25"]
+          , ["-fasm", "ncg"]
+          , ["-fwasmgc", "wasmgc"]
+          , ["-fllvm", "llvm-phaseB"]
+          , ["-ffoo"]
+          , ["-f"]
+          , ["-fvia-c"]
+          ]
+      ]
+      && and [isLeft (resolveBackendFlag spelling) | spelling <- ["", "-f", "-ffoo", "-FJVM"]]
   (passed, failed) <- readIORef ref
   let total = passed + failed
   putStrLn ("unified-hadrian-backend: " ++ show passed ++ "/" ++ show total ++ " legs green")

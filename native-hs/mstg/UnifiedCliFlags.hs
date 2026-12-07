@@ -6,16 +6,20 @@
 -- @--jstg-out@), input-language selection (@-x@), @--ghc-settings@,
 -- @--info@, @--print-libdir@, the daemon mode flags, the unified
 -- @ghcd@ multi-protocol modes (@--lsp@, @--dap@, @--mcp@,
--- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@), the unified
+-- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@; at most one protocol
+-- mode, and no engaged daemon mode may combine with one: fail-closed.
+-- See Note [W190 Unified CLI Backend Cutover]), the unified
 -- single-pass PIC no-ops (@-dynamic-too@, @-dynload@, accepted via
 -- 'WayErasure.acceptDynamicToo'), and the
 -- default-closed host-VM FFI capabilities
 -- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
 -- @-fallow-js-ffi@/@-fno-allow-js-ffi@), and the unified single-binary
--- backend selection (@--backend@, @--target@; at most one backend and
--- at most one spelling per leg, fail-closed on conflict; see Note
--- [W185 Unified Backend CLI]). Parsing is pure:
+-- backend selection (@--backend@, @--target@, and the GHC-compatible
+-- @-fasm@\/@-fllvm@\/@-fjvm@\/@-fclr@\/@-fwasmgc@ switches; at most one
+-- backend and at most one spelling per leg, fail-closed on conflict.
+-- See Note [W185 Unified Backend CLI].
+-- See Note [W190 Unified CLI Backend Cutover]). Parsing is pure:
 -- 'parseCliFlags' never touches the environment or the filesystem.
 -- Response-file expansion ('expandResponseArgs') is the one 'IO'
 -- entry point: it reads @-files before parsing. Optimization levels
@@ -37,6 +41,10 @@ module UnifiedCliFlags
   , expandResponseArgs
   , maxResponseDepth
   , protocolModeCount
+  , daemonModeActive
+  , daemonProtocolConflict
+  , backendFlagSpellings
+  , parseBackendFlag
   , knownBackendNames
   , parseBackendName
   , resolveTargetBackend
@@ -205,10 +213,15 @@ defaultCliFlags =
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
 -- callers exit non-zero on it. @--reuse-abi@ and @--regen-codegen@
 -- are mutually exclusive (fail-closed when combined), as are the
--- interactive protocol modes (@--lsp@, @--dap@, @--mcp@: at most one).
--- Backend selection (@--backend@, @--target@) is validated the same
--- way: at most one backend, at most one spelling per leg, and no
--- backend/target mismatch (See Note [W185 Unified Backend CLI]).
+-- interactive protocol modes (@--lsp@, @--dap@, @--mcp@: at most one)
+-- and any engaged daemon mode with any protocol mode (at most one
+-- driver owns the process.
+-- See Note [W190 Unified CLI Backend Cutover]). Backend selection
+-- (@--backend@, @--target@, @-fasm@, @-fllvm@, @-fjvm@, @-fclr@,
+-- @-fwasmgc@) is validated the same way: at most one backend, at most
+-- one spelling per leg, and no backend/target mismatch.
+-- See Note [W185 Unified Backend CLI].
+-- See Note [W190 Unified CLI Backend Cutover].
 --
 -- @-dynamic-too@ and @-dynload@ are stripped up front via
 -- 'WayErasure.acceptDynamicToo': the unified pipeline is single-pass
@@ -324,6 +337,14 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       Left why -> Left why
       Right mode -> go acc {flagPureTh = Just mode} rest
     go acc (arg : rest)
+      -- See Note [W190 Unified CLI Backend Cutover]: the GHC-compatible
+      -- @-f@ codegen switches select exactly the backend leg they name,
+      -- through the same fail-closed 'noteBackend' path as @--backend@.
+      | arg `elem` backendFlagSpellings = case parseBackendFlag arg of
+          Left why -> Left why
+          Right name -> case noteBackend acc name of
+            Left why -> Left why
+            Right acc' -> go acc' rest
       | "--rts-abi=" `isPrefixOf` arg =
           case parseRtsAbi (drop (length "--rts-abi=") arg) of
             Left why -> Left why
@@ -395,6 +416,8 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           Left "cannot combine --reuse-abi with --regen-codegen"
       | protocolModeCount acc > 1 =
           Left "cannot combine --lsp with --dap or --mcp: at most one protocol mode"
+      | daemonProtocolConflict acc =
+          Left "cannot combine --daemon with --lsp/--dap/--mcp: daemon and protocol modes are mutually exclusive"
       | flagPkgCas acc == Just "" =
           Left "--pkg-cas requires a path argument"
       -- See Note [B3 Mstg Omni Perf]: inputs accumulate newest-first
@@ -413,6 +436,54 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
 protocolModeCount :: CliFlags -> Int
 protocolModeCount flags =
   length (filter id [flagLsp flags, flagDap flags, flagMcp flags])
+
+-- | 'True' when a daemon mode is engaged that would own the process:
+-- client dispatch, serving, or a control probe. 'DaemonNoDaemon'
+-- explicitly pins a single process and composes with protocol modes,
+-- so it (like 'DaemonNone') is not an engagement.
+-- See Note [W190 Unified CLI Backend Cutover].
+daemonModeActive :: CliFlags -> Bool
+daemonModeActive flags = case flagDaemon flags of
+  DaemonNone -> False
+  DaemonNoDaemon -> False
+  DaemonClient -> True
+  DaemonServe -> True
+  DaemonStatus -> True
+  DaemonStop -> True
+
+-- | 'True' when an engaged daemon mode meets any protocol mode. Two
+-- drivers must never own one process, so 'parseCliFlags' refuses the
+-- combination fail-closed in 'finish'.
+-- See Note [W190 Unified CLI Backend Cutover].
+daemonProtocolConflict :: CliFlags -> Bool
+daemonProtocolConflict flags =
+  daemonModeActive flags && protocolModeCount flags > 0
+
+-- | GHC-compatible @-f@ codegen switches accepted by the unified
+-- single binary, in canonical sorted order. Each selects exactly one
+-- backend leg (see 'parseBackendFlag').
+-- See Note [W190 Unified CLI Backend Cutover].
+backendFlagSpellings :: [String]
+backendFlagSpellings = ["-fasm", "-fclr", "-fjvm", "-fllvm", "-fwasmgc"]
+
+-- | Map one @-f@ codegen switch to its canonical backend leg name.
+-- Fails closed on empty, unknown, and cased spellings, never a
+-- silent default; the name feeds 'noteBackend', so @-f@ switches
+-- conflict with @--backend@ and @--target@ exactly like a second
+-- @--backend@ would.
+-- See Note [W190 Unified CLI Backend Cutover].
+parseBackendFlag :: String -> Either String String
+parseBackendFlag flag = case flag of
+  "-fasm" -> Right "ncg"
+  "-fllvm" -> Right "llvm"
+  "-fjvm" -> Right "jvm"
+  "-fclr" -> Right "clr"
+  "-fwasmgc" -> Right "wasmgc"
+  other ->
+    Left
+      ( "unknown backend flag: " ++ other
+          ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc)"
+      )
 
 -- | Canonical lowercase backend names accepted by @--backend@
 -- (mirrors 'GHC.Driver.Backend.parseBackend'; kept literal here so
@@ -527,6 +598,27 @@ validateBackendTargets backend targets = do
 -- @--backend@ conflicts. 'validateBackendTargets' sorts the accepted
 -- spellings so every @-jN@ worker dispatches in the same order.
 -- See Note [W185 Unified Backend CLI].
+
+-- Note [W190 Unified CLI Backend Cutover]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified single binary (Goal 0037, INV-COMP-007) also accepts
+-- the GHC-compatible @-f@ codegen switches (@-fasm@, @-fllvm@,
+-- @-fjvm@, @-fclr@, @-fwasmgc@) and refuses to share its process
+-- between two drivers. 'backendFlagSpellings' pins the accepted
+-- spellings in canonical sorted order; 'parseBackendFlag' maps each
+-- to its canonical leg name and fails closed on anything else, so an
+-- unknown @-f@ switch is a diagnostic, never a silent default. The
+-- mapped name feeds 'noteBackend', which is the single choke point
+-- for backend selection: an @-f@ switch conflicting with @--backend@,
+-- or a @--target@ resolving outside the @-f@ leg, refuses exactly
+-- like a @--backend@\/@--target@ conflict. 'daemonModeActive'
+-- distinguishes engaged daemon modes (client, serve, status, stop)
+-- from the two that own nothing ('DaemonNone', 'DaemonNoDaemon');
+-- 'daemonProtocolConflict' pairs engagement with 'protocolModeCount'
+-- so 'finish' refuses any engaged daemon mode combined with any
+-- protocol mode. 'DaemonNoDaemon' composes deliberately: it pins a
+-- single process, which is exactly what a protocol mode needs.
+-- See Note [W190 Unified CLI Backend Cutover].
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage
