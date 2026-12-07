@@ -447,6 +447,7 @@ export GHC_PKG
 export TEST_HC="${TEST_HC:-${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc}"
 export GHC_JVM_DEMO_CMD="${GHC_JVM_DEMO_CMD:-${TEST_HC}}"
 if [[ "${DAEMON_MODE}" == "on" ]]; then
+  export GHC_JVM_USE_DAEMON="${GHC_JVM_USE_DAEMON:-1}"
   export GHC_JVM_USE_GHCD="${GHC_JVM_USE_GHCD:-1}"
 fi
 mkdir -p "${OUT_DIR}"
