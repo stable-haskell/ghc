@@ -284,24 +284,56 @@ if [[ -z "${SNAPSHOT_FROM}" ]]; then
   done
 fi
 
-# ---- Host-agnostic .build/frontend auto-link (S1) ----
-# Never fails: a present frontend is kept, a missing store glob is a no-op.
+# ---- Host-agnostic .build/frontend auto-link (S1 + INV-COMP-008) ----
+# When SNAPSHOT_FROM carries bootlib.index.json with profile.frontend_sha256,
+# select the exact /nix/store/*-ghc-jvm-frontend-0.1 whose bin/ghc-jvm-frontend
+# matches that SHA-256 (even if a stale .build/frontend symlink already exists).
+# Otherwise keep an existing frontend or link the newest store candidate.
 # Seam: PIXEL_FRONTEND_STORE_GLOB.
+_sha256_file() {
+  local f="$1"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$f" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$f" | awk '{print $1}'
+  fi
+}
+
 ensure_frontend_link() {
+  local want_sha=""
+  if [[ -n "${SNAPSHOT_FROM}" && -f "${SNAPSHOT_FROM}/bootlib.index.json" ]]; then
+    want_sha="$("${PYTHON}" -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("profile") or {}).get("frontend_sha256") or "")' "${SNAPSHOT_FROM}/bootlib.index.json" 2>/dev/null || true)"
+  fi
   if [[ -f "${PREFIX}/frontend/bin/ghc-jvm-frontend" ]]; then
-    return 0
+    if [[ -z "${want_sha}" ]]; then
+      return 0
+    fi
+    local cur_sha
+    cur_sha="$(_sha256_file "${PREFIX}/frontend/bin/ghc-jvm-frontend" || true)"
+    if [[ "${cur_sha}" == "${want_sha}" ]]; then
+      return 0
+    fi
+    log "existing ${PREFIX}/frontend sha=${cur_sha:-unknown} != snapshot ${want_sha}; searching store for exact match"
   fi
   local store_glob="${PIXEL_FRONTEND_STORE_GLOB:-/nix/store/*-ghc-jvm-frontend-0.1}"
-  local newest="" cand
+  local newest="" matched="" cand cand_sha
   # shellcheck disable=SC2086
   for cand in ${store_glob}; do
     [[ -e "${cand}" ]] || continue
     newest="${cand}"
+    if [[ -n "${want_sha}" && -f "${cand}/bin/ghc-jvm-frontend" ]]; then
+      cand_sha="$(_sha256_file "${cand}/bin/ghc-jvm-frontend" || true)"
+      if [[ "${cand_sha}" == "${want_sha}" ]]; then
+        matched="${cand}"
+        break
+      fi
+    fi
   done
-  if [[ -n "${newest}" ]]; then
+  local chosen="${matched:-${newest}}"
+  if [[ -n "${chosen}" ]]; then
     mkdir -p "${PREFIX}" || true
-    ln -sfn "${newest}" "${PREFIX}/frontend" 2>/dev/null || true
-    log "auto-linked ${PREFIX}/frontend -> ${newest}"
+    ln -sfn "${chosen}" "${PREFIX}/frontend" 2>/dev/null || true
+    log "auto-linked ${PREFIX}/frontend -> ${chosen}"
   fi
   return 0
 }

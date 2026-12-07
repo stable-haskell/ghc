@@ -1136,6 +1136,49 @@ class BootstrapRegressionTest(BootstrapBase):
             f"DEMO_CMD={install_prefix}/bin/jvm-unknown-java25-ghc",
             proc.stdout)
 
+    def test_regression_frontend_link_matches_snapshot_sha256(self) -> None:
+        import hashlib
+        prefix = self.tmp / "prefix-fe"
+        install_prefix = self.tmp / "inst-fe"
+        store = self.tmp / "fe-store"
+        fe_match = store / "aaa-ghc-jvm-frontend-0.1"
+        fe_other = store / "zzz-ghc-jvm-frontend-0.1"
+        (fe_match / "bin").mkdir(parents=True)
+        (fe_other / "bin").mkdir(parents=True)
+        match_bin = fe_match / "bin" / "ghc-jvm-frontend"
+        other_bin = fe_other / "bin" / "ghc-jvm-frontend"
+        match_bin.write_bytes(b"matching-frontend-binary\n")
+        other_bin.write_bytes(b"newer-wrong-frontend-binary\n")
+        want_sha = hashlib.sha256(match_bin.read_bytes()).hexdigest()
+        snap = self.tmp / "snap-fe"
+        snap.mkdir()
+        (snap / "bootlib.index.json").write_text(
+            json.dumps({"profile": {"frontend_sha256": want_sha}}),
+            encoding="utf-8")
+        (snap / "validation-receipt.json").write_text("{}", encoding="utf-8")
+        stubbin = self.tmp / "stubbin-fe"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        write_exe(self.tmp / "stub-pixel-fe.sh", "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-fe.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(store / "*-ghc-jvm-frontend-0.1")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "opt",
+                                  "--prefix", str(prefix),
+                                  "--install-prefix", str(install_prefix),
+                                  "--snapshot-from", str(snap),
+                                  "--out-dir", "pixel-out/fe", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        linked = (prefix / "frontend").resolve()
+        self.assertEqual(linked, fe_match.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()
