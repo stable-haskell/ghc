@@ -80,11 +80,25 @@ public final class NandFamily implements PrimopFamilySpi {
     return NO_CONTROL_EFFECTS;
   }
 
+  /**
+   * Fail-closed op/arg-list read: a null op, a null arg list, or a null
+   * op identity refuses with the handler's arity diagnostic instead of
+   * throwing a raw {@link NullPointerException}. The guard resolves
+   * before any frame push, so refusals still emit no bytes.
+   */
+  private static List<Arg> requireOpArgs(OpE op, String name) throws Codegen.Failure {
+    if (op == null || op.args() == null || op.op() == null || op.op().name() == null
+        || op.resultReps() == null) {
+      throw new Codegen.Failure(name + " has an invalid argument or result shape");
+    }
+    return op.args();
+  }
+
   private static void emit(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx, boolean array)
       throws Codegen.Failure {
     String name = array ? ARRAY : ADDR;
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name);
     // The normalized JSTG OpE carries only physical result lanes. State# is
     // present in the Spec's logical shape, but Reader/Admission elide it from
     // resultReps before this handler sees the operation.
@@ -162,6 +176,9 @@ public final class NandFamily implements PrimopFamilySpi {
 
   private static Codegen.Val value(CodegenCtx ctx, Arg arg, Codegen.Method m, String what)
       throws Codegen.Failure {
+    if (arg == null) {
+      throw new Codegen.Failure(what + " has no runtime value");
+    }
     Codegen.Val value = ctx.argVal(arg, m);
     if (value.local() == null && value.word() == null) {
       throw new Codegen.Failure(what + " has no runtime value");

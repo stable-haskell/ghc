@@ -121,8 +121,11 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    * StmFamily/ArrayFamily precedent): an off-arity or null array refuses
    * closed with an IllegalArgumentException naming the op and the
    * saw/want shapes (a null side saws -1, never 0, so it cannot alias
-   * the compactResize# zero-result shape), and an exact-arity array
-   * delegates unchanged. Valid arities emit byte-identical bodies
+   * the compactResize# zero-result shape), a null builder refuses with
+   * the same attributed shape, and an exact-arity call with a negative
+   * or past-limit slot value (JVMS max_locals is u2) refuses with the
+   * op-attributed slot diagnostic. Only exact-arity, in-bounds calls
+   * delegate. Valid arities emit byte-identical bodies
    * (CompactRegionFamilyCheck stays green).
    */
   private static IllegalArgumentException refuseArity(
@@ -140,15 +143,60 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     return slots == null ? -1 : slots.length;
   }
 
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "compactregion ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    if (body == null) {
+      throw new IllegalArgumentException(
+          "compactregion ".concat(op).concat(" emitter body must not be null"));
+    }
     return (cb, a, r) -> {
       int sawArgs = slotCount(a);
       int sawResults = slotCount(r);
+      if (cb == null) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
       if (sawArgs != wantArgs || sawResults != wantResults) {
         throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
