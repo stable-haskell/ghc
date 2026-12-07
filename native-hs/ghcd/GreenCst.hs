@@ -30,6 +30,7 @@ module GreenCst
   , chunkModule
   , scanToks
   , applyEdit
+  , clampEditSpan
   , declSccDigests
   , cppAffected
   , logicalLine
@@ -55,6 +56,7 @@ import qualified Data.Set as Set
 import Data.Bits (xor)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isHexDigit, isOctDigit, isSpace, ord)
 import Data.List (isInfixOf, isPrefixOf, partition)
+import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 
@@ -274,7 +276,7 @@ hashStep :: Word64 -> Char -> Word64
 hashStep h c = (h `xor` fromIntegral (ord c)) * fnvPrime
 
 hashStr :: String -> Word64
-hashStr = foldl' hashStep fnvOffset
+hashStr = Data.List.foldl' hashStep fnvOffset
 
 hashCombine :: Word64 -> Word64 -> Word64
 hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
@@ -283,7 +285,7 @@ hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
 -- trivia]): comment-only edits disturb the digest, while leading gap
 -- lines stay excluded via 'gapLeading'.
 hashToks :: [Tok] -> Word64
-hashToks = foldl' (\h t -> hashCombine h (hashStr (tokText t))) fnvOffset
+hashToks = Data.List.foldl' (\h t -> hashCombine h (hashStr (tokText t))) fnvOffset
 
 -- | Insertion-ordered deduplication backed by a 'Set': @O(n log n)@.
 -- See Note [Line indexing].
@@ -1426,7 +1428,7 @@ mkNode :: GKind -> [Green] -> String -> Green
 mkNode k kids note = Green k w h kids note
   where
     w = sum (map gWidth kids)
-    h = foldl' hashCombine (hashStr (show k ++ "\0" ++ note)) (map gHash kids)
+    h = Data.List.foldl' hashCombine (hashStr (show k ++ "\0" ++ note)) (map gHash kids)
 
 qqIsland :: String -> Bool -> Green
 qqIsland q unclosed = Green GQQIsland (length q + 3)
@@ -1489,7 +1491,7 @@ parseToks _ls c toks
 
 -- | Net bracket balance over @()[]{}@, ignoring islands and strings.
 bracketBalance :: [Tok] -> Int
-bracketBalance = foldl' step 0 . map tokKind
+bracketBalance = Data.List.foldl' step 0 . map tokKind
   where
     step :: Int -> TokKind -> Int
     step n TkLParen = n + 1
@@ -1686,24 +1688,53 @@ fullRechunk doc newLines =
   let newDoc = chunkModuleLines (docConfig doc) newLines
   in (newDoc, diffStats doc newDoc)
 
+-- Note [Fail-closed edit spans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'applyEdit' funnels every span through 'clampEditSpan' before splicing:
+-- negative starts clamp to the first line, reversed spans (@el < sl@)
+-- normalize to the ordered range, and gigaline positions clamp to one
+-- past the last line. A reversed span previously spliced
+-- @take (sl-1) ++ newLs ++ drop (el-1)@, duplicating the @[el, sl)@
+-- overlap instead of replacing it; clamping makes the splice the
+-- ordered-range replacement a fresh 'chunkModule' of the same line
+-- vector would chunk, so commutation (@fst (applyEdit doc sl el new)@
+-- agrees with @chunkModule@ on the spliced lines) holds on every input,
+-- including corrupt ones. Clamping is total and deterministic: the same
+-- invalid span always repairs to the same valid one, and valid spans
+-- pass through unchanged.
+
+-- | Clamp an edit span to the valid range for a line vector of length
+-- @n@: starts below 1 clamp to 1, ends past @n + 1@ clamp to @n + 1@,
+-- and reversed spans normalize to the ordered range. The result always
+-- satisfies @1 <= sl' <= el' <= n + 1@; valid spans are returned
+-- unchanged. See Note [Fail-closed edit spans].
+clampEditSpan :: Int -> Line -> Line -> (Line, Line)
+clampEditSpan n sl el =
+  let slC = max 1 (min sl (n + 1))
+      elC = max 1 (min el (n + 1))
+  in (min slC elC, max slC elC)
+
 -- | Apply a line-span edit (@[startLine, endLine)@, 1-based, @endLine@
 -- exclusive) with bounded damage repair: prefix chunks before the damage
 -- are reused by pointer, only the damaged region is re-lexed, and
 -- re-lexing stops at the first chunk whose entry checkpoint is unchanged
 -- with identical source tails. Only chunks whose content hash changed
--- count as touched (typically 1 for a single-decl edit). See Note
--- [Checkpoint commutation].
+-- count as touched (typically 1 for a single-decl edit). Invalid spans
+-- fail closed through 'clampEditSpan' (See Note [Fail-closed edit
+-- spans]) before any splicing, so commutation with 'chunkModule' holds
+-- on every input. See Note [Checkpoint commutation].
 applyEdit :: ModuleDoc -> Line -> Line -> [String] -> (ModuleDoc, RepairStats)
 applyEdit doc sl el newLs =
   let old = docLines doc
-      newLines = take (sl - 1) old ++ newLs ++ drop (el - 1) old
+      (slC, elC) = clampEditSpan (length old) sl el
+      newLines = take (slC - 1) old ++ newLs ++ drop (elC - 1) old
       firstBody = case [chunkStartLine c | c <- docChunks doc
                                           , not (isDirKey (chunkKey c))] of
-                    [] -> sl
+                    [] -> slC
                     (b : _) -> b
-  in if null newLines || sl <= docWhereLine doc || sl <= firstBody
+  in if null newLines || slC <= docWhereLine doc || slC <= firstBody
      then fullRechunk doc newLines
-     else incremental doc sl newLines
+     else incremental doc slC newLines
 
 -- | Bounded repair given the edit start line and the spliced line
 -- vector. Only the suffix from the first damaged chunk is re-scanned:

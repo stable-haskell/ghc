@@ -21,7 +21,7 @@ module GhcDiagnosticsJson
   , diagnosticToJson
   ) where
 
-import Data.List (sort, sortBy)
+import Data.List (sort, sortBy, tails)
 import GhcdMcpJson
 import GhcdMcpTypes
 
@@ -205,8 +205,46 @@ renderJsonl ds = go ds ""
 parseJsonl :: String -> Either String [JVal]
 parseJsonl = mapM parseJson . filter (not . null) . lines
 
--- | Schema validation: known code, registry severity match, fixes sorted
--- by rank, no timestamps. Unknown codes are 'Left' (schema error).
+-- Note [Fail-closed diagnostic spans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'validateDiagnostic' refuses ill-formed spans and overlapping text
+-- edits in addition to the schema checks: a span with a non-positive
+-- line, a negative column, or a start position past its end is a corrupt
+-- producer, and two same-file 'FixEdit's whose half-open spans overlap
+-- without being equal admit no deterministic application order, so both
+-- fail closed ('Left') instead of rendering. Identical spans are ranked
+-- alternatives for one site (the hole-fix pattern) and stay valid;
+-- 'FixAstPatch' carries no span and never overlaps.
+
+-- | A span is well-formed when its lines are 1-based, its columns are
+-- non-negative (columns may be 0-based LSP columns), and its start
+-- precedes or equals its end. See Note [Fail-closed diagnostic spans].
+spanWellFormed :: Span -> Bool
+spanWellFormed s =
+  spanStartLine s >= 1 && spanEndLine s >= 1
+  && spanStartCol s >= 0 && spanEndCol s >= 0
+  && (spanStartLine s, spanStartCol s) <= (spanEndLine s, spanEndCol s)
+
+-- | Half-open span overlap on (@line, @col@) positions.
+spansOverlap :: Span -> Span -> Bool
+spansOverlap a b =
+  (spanStartLine a, spanStartCol a) < (spanEndLine b, spanEndCol b)
+  && (spanStartLine b, spanStartCol b) < (spanEndLine a, spanEndCol a)
+
+-- | Same-file text edits with distinct spans must be pairwise disjoint:
+-- equal spans are ranked alternatives for one site.
+-- See Note [Fail-closed diagnostic spans].
+editsDisjoint :: [QuickFix] -> Bool
+editsDisjoint fixes = all ok pairs
+  where
+    edits = [(fp, sp) | FixEdit fp sp _ _ <- fixes]
+    pairs = [(x, y) | (x : ys) <- tails edits, y <- ys]
+    ok ((f1, s1), (f2, s2)) = f1 /= f2 || s1 == s2 || not (spansOverlap s1 s2)
+
+-- | Schema validation: known code, fixes sorted by rank, well-formed
+-- spans and disjoint same-file text edits (See Note [Fail-closed
+-- diagnostic spans]), no timestamps. Unknown codes, ill-formed spans
+-- and overlapping edits are 'Left' (schema error).
 validateDiagnostic :: Diagnostic -> Either String ()
 validateDiagnostic d = do
   case parseDiagCode (diagCodeText (diagCode d)) of
@@ -215,3 +253,8 @@ validateDiagnostic d = do
     Just _code -> Right ()
   let ranks = map fixRank (diagFixes d)
   if ranks == sort ranks then Right () else Left "fixes not rank-sorted"
+  let spans = diagSpan d
+            : [sp | FixEdit _ sp _ _ <- diagFixes d]
+            ++ [sp | (_, sp) <- diagSkolems d]
+  if all spanWellFormed spans then Right () else Left "ill-formed span"
+  if editsDisjoint (diagFixes d) then Right () else Left "overlapping text edits"

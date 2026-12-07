@@ -136,6 +136,7 @@ import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import Data.Word (Word8, Word32, Word64)
 import Foreign (Ptr)
@@ -261,7 +262,7 @@ bytesToHash256 bs =
       (w2, w3) = splitAt 8 r1
   in Hash256 (beWord64 w0) (beWord64 w1) (beWord64 w2) (beWord64 w3)
   where
-    beWord64 = foldl' (\acc b -> acc * 256 + fromIntegral b) 0
+    beWord64 = Data.List.foldl' (\acc b -> acc * 256 + fromIntegral b) 0
 
 -- | Single-shot SHA-256 digest of a 'String'. See Note [SHA-256 OS crypto].
 sha256String :: String -> Hash256
@@ -378,9 +379,9 @@ hashSccSet dm cm members deps base ids =
         (i Seq.:< rest) ->
           let ns = Map.findWithDefault [] i members
               midx = Map.fromList (zip ns ([0 ..] :: [Int]))
-              acc' = foldl' (insertDecl midx) acc ns
+              acc' = Data.List.foldl' (insertDecl midx) acc ns
               released = Map.findWithDefault [] i dependents
-              (queue', indeg') = foldl' release (rest, indeg) released
+              (queue', indeg') = Data.List.foldl' release (rest, indeg) released
           in go acc' indeg' queue'
       insertDecl midx acc n =
         case Map.lookup n dm of
@@ -408,7 +409,7 @@ callerConeSccs dependents nameToScc name =
           (i Seq.:< rest) ->
             let fresh = filter (`Set.notMember` seen)
                   (Map.findWithDefault [] i dependents)
-                seen' = foldl' (flip Set.insert) seen fresh
+                seen' = Data.List.foldl' (flip Set.insert) seen fresh
                 queue' = rest Seq.>< Seq.fromList fresh
             in go queue' seen'
 
@@ -731,12 +732,15 @@ data SpliceOutcome
 -- | Stage top-level splice groups to fixpoint within a fuel bound. Groups
 -- are opaque binder-name lists staged in order (one fuel unit per group);
 -- this stage performs no parsing or evaluation itself, it only schedules
--- Wave-1 resealing of already-materialized groups.
+-- Wave-1 resealing of already-materialized groups. A negative fuel bound
+-- fails closed to 'SpliceFuelExhausted' on the head group instead of
+-- silently staging with no fuel: @go@ would otherwise never match the
+-- zero-fuel clause and consume every group.
 stageSplice :: Int -> [[String]] -> SpliceOutcome
 stageSplice fuel groups = go fuel groups []
   where
     go _ [] acc = SpliceDone (reverse acc)
-    go 0 (g : _) _ = SpliceFuelExhausted (unwords g)
+    go n (g : _) _ | n <= 0 = SpliceFuelExhausted (unwords g)
     go n (g : gs) acc = go (n - 1) gs (unwords g : acc)
 
 -- ------------------------------------------------------------ Slice 7 multi-module
