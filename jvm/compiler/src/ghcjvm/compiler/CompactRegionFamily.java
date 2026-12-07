@@ -115,12 +115,15 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    * (compactNew# reads a[0] and stores r[0], compactResize# reads
    * a[0..1], compactSize# reads a[0] and stores r[0]), so a short array
    * used to surface as the JVM's own bounds refusal with no op
-   * attribution, while a long array was silently admitted. Every plain
-   * row is therefore wrapped in checked(op, wantArgs, wantResults) (the
-   * StmFamily/ArrayFamily precedent): an off-arity array refuses closed
-   * with an IllegalArgumentException naming the op and the saw/want
-   * shapes, and an exact-arity array delegates unchanged. Valid arities
-   * emit byte-identical bodies (CompactRegionFamilyCheck stays green).
+   * attribution, a null array as a raw NullPointerException, while a
+   * long array was silently admitted. Every plain row is therefore
+   * wrapped in checked(op, wantArgs, wantResults) (the
+   * StmFamily/ArrayFamily precedent): an off-arity or null array refuses
+   * closed with an IllegalArgumentException naming the op and the
+   * saw/want shapes (a null side saws -1, never 0, so it cannot alias
+   * the compactResize# zero-result shape), and an exact-arity array
+   * delegates unchanged. Valid arities emit byte-identical bodies
+   * (CompactRegionFamilyCheck stays green).
    */
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
@@ -132,12 +135,19 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
       }
       body.emit(cb, a, r);
     };
@@ -208,10 +218,27 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     return new Codegen.Failure(name + " " + role + " expects a reference local");
   }
 
+  /**
+   * Fail-closed op/arg-list read: a null op or a null arg list refuses with the handler's
+   * arity diagnostic instead of throwing a raw {@link NullPointerException}. Guards resolve
+   * before any frame push, so refusals still emit no bytes.
+   */
+  private static List<Arg> requireOpArgs(OpE op, String name, String expectation)
+      throws Codegen.Failure {
+    if (op == null || op.args() == null) {
+      throw failCompactArity(name, expectation);
+    }
+    return op.args();
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name,
       String role) throws Codegen.Failure {
-    Codegen.Val v = ctx.argVal(args.get(i), m);
+    Arg arg = args.get(i);
+    if (arg == null) {
+      throw failCompactRef(name, role);
+    }
+    Codegen.Val v = ctx.argVal(arg, m);
     if (!v.ref() || v.local() == null) {
       throw failCompactRef(name, role);
     }
@@ -291,7 +318,7 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitMembershipLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name, expectation);
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 192);
@@ -348,7 +375,7 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitBlockWalkLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name, expectation);
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 256);
@@ -384,14 +411,18 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static void emitAllocateBlock(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "compactAllocateBlock#";
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name, "size, previous, and State# arguments");
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 256);
     if (args.size() != 3) {
       throw failCompactArity(name, "size, previous, and State# arguments");
     }
-    Codegen.Val size = ctx.argVal(args.get(0), m);
+    Arg sizeArg = args.get(0);
+    if (sizeArg == null) {
+      throw failCompactArity(name, "a Word# size");
+    }
+    Codegen.Val size = ctx.argVal(sizeArg, m);
     if (size.ref()) {
       throw failCompactArity(name, "a Word# size");
     }
@@ -425,7 +456,7 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static void emitFixupPointers(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "compactFixupPointers#";
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name, "first block, root, and State# arguments");
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 256);
@@ -472,7 +503,7 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   /** Shared add lowering: the two adds differ only in the RTS entry called. */
   private static void emitAddLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry) throws Codegen.Failure {
-    List<Arg> args = op.args();
+    List<Arg> args = requireOpArgs(op, name, "Compact#, root, and State# arguments");
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(name, 192);
