@@ -1175,11 +1175,17 @@ collectHsBindBinders :: CollectPass p
 -- ^ Collect both 'Id's and pattern-synonym binders
 collectHsBindBinders flag b = collect_bind False flag b []
 
-collectHsBindsBinders :: CollectPass p
+collectHsBindsBinders :: forall p idR. CollectPass p
                       => CollectFlag p
                       -> LHsBindsLR p idR
                       -> [IdP p]
-collectHsBindsBinders flag binds = collect_binds False flag binds []
+collectHsBindsBinders flag binds =
+#if defined(__MHS__)
+  -- MicroHs will not unify the two idR parameters by itself.
+  collect_binds @p @idR False flag binds []
+#else
+  collect_binds False flag binds []
+#endif
 
 collectHsBindListBinders :: forall p idR. CollectPass p
                          => CollectFlag p
@@ -1189,18 +1195,23 @@ collectHsBindListBinders :: forall p idR. CollectPass p
 collectHsBindListBinders flag =
 #if defined(__MHS__)
   -- unXRec @p does not instantiate the HsBindLR idR parameter.
-  foldr (collect_bind False flag . (unXRec @p :: XRec p (HsBindLR p idR) -> HsBindLR p idR)) []
+  foldr (\x ys -> collect_bind @p @idR False flag (unXRec @p x) ys) []
 #else
   foldr (collect_bind False flag . unXRec @p) []
 #endif
 
-collect_hs_val_binders :: CollectPass (GhcPass idL)
+collect_hs_val_binders :: forall idL idR. CollectPass (GhcPass idL)
                        => Bool
                        -> CollectFlag (GhcPass idL)
                        -> HsValBindsLR (GhcPass idL) idR
                        -> [IdP (GhcPass idL)]
 collect_hs_val_binders ps flag = \case
-    ValBinds _ binds _              -> collect_binds ps flag binds []
+    ValBinds _ binds _              ->
+#if defined(__MHS__)
+      collect_binds @(GhcPass idL) @idR ps flag binds []
+#else
+      collect_binds ps flag binds []
+#endif
     XValBindsLR (NValBinds binds _) -> collect_out_binds ps flag binds
 
 collect_out_binds :: forall p. CollectPass p
@@ -1208,7 +1219,13 @@ collect_out_binds :: forall p. CollectPass p
                   -> CollectFlag p
                   -> [(RecFlag, LHsBinds p)]
                   -> [IdP p]
-collect_out_binds ps flag = foldr (collect_binds ps flag . snd) []
+collect_out_binds ps flag =
+#if defined(__MHS__)
+  -- LHsBinds p is LHsBindsLR p p.
+  foldr (\(_, bs) acc -> collect_binds @p @p ps flag bs acc) []
+#else
+  foldr (collect_binds ps flag . snd) []
+#endif
 
 collect_binds :: forall p idR. CollectPass p
               => Bool
@@ -1219,7 +1236,9 @@ collect_binds :: forall p idR. CollectPass p
 -- ^ Collect 'Id's, or 'Id's + pattern synonyms, depending on boolean flag
 collect_binds ps flag binds acc =
 #if defined(__MHS__)
-  foldr (collect_bind ps flag . (unXRec @p :: XRec p (HsBindLR p idR) -> HsBindLR p idR)) acc binds
+  -- Composition does not instantiate unXRec's payload. Apply collect_bind
+  -- at this idR so the expected HsBindLR type flows into unXRec.
+  foldr (\x ys -> collect_bind @p @idR ps flag (unXRec @p x) ys) acc binds
 #else
   foldr (collect_bind ps flag . unXRec @p) acc binds
 #endif
@@ -1245,7 +1264,7 @@ collectMethodBinders :: forall idL idR. UnXRec idL => LHsBindsLR idL idR -> [LId
 -- 'FunBinds'
 collectMethodBinders binds =
 #if defined(__MHS__)
-  foldr (get . (unXRec @idL :: XRec idL (HsBindLR idL idR) -> HsBindLR idL idR)) [] binds
+  foldr (\x ys -> get (unXRec @idL x) ys) [] binds
 #else
   foldr (get . unXRec @idL) [] binds
 #endif
