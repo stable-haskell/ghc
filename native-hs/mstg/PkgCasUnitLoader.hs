@@ -77,12 +77,15 @@ module PkgCasUnitLoader
   , resolveWayView
   , resolveWayViewByCode
   , resolveUnitPacks
+  , sameEpoch
+  , epochMismatch
   , lookupUnitSymbol
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits (complement, (.&.))
 import Data.List (sortBy)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -106,6 +109,39 @@ data UnitAbi = UnitAbi
   , abiPurity :: !Word8
   , abiCasSchema :: !B.ByteString
   } deriving (Eq, Show)
+
+-- Note [PkgCas Epoch Drift Cache Miss]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 binds every @.pkg-cas@ cache key to the full compiler,
+-- RTS, codegen, and CAS-schema epoch: the three content digests
+-- (@abiWire@\/@abiCall@\/@abiRts@), the backend\/bits\/purity codes,
+-- and @abiCasSchema@. 'sameEpoch' compares all seven; any drift is a
+-- deterministic cache miss ('resolveUnitPacks' fails closed with an
+-- attributed @"epoch drift: <field>"@ diagnostic), never a stale-artefact
+-- reuse. Shard GC may only collect a shard after its epoch misses: a
+-- drifted shard is unreachable by key, so collection is safe without
+-- invalidating live shards. The Kahn indegree fold below uses strict
+-- 'Data.List.foldl'' so hostile shard fan-in cannot pile thunks.
+--
+-- | True when two opened packs share the full INV-COMP-008 epoch.
+-- Any single-component drift is a deterministic cache miss, never a
+-- stale reuse. See Note [PkgCas Epoch Drift Cache Miss].
+sameEpoch :: UnitAbi -> UnitAbi -> Bool
+sameEpoch a b = epochMismatch a b == Nothing
+
+-- | First drifted epoch component, if any, for attributed refusal.
+-- Field order is the cache-key order: wire, call, rts, backend, bits,
+-- purity, cas-schema. See Note [PkgCas Epoch Drift Cache Miss].
+epochMismatch :: UnitAbi -> UnitAbi -> Maybe String
+epochMismatch a b
+  | abiWire a /= abiWire b = Just "wire"
+  | abiCall a /= abiCall b = Just "call"
+  | abiRts a /= abiRts b = Just "rts"
+  | abiBackend a /= abiBackend b = Just "backend"
+  | abiBits a /= abiBits b = Just "bits"
+  | abiPurity a /= abiPurity b = Just "purity"
+  | abiCasSchema a /= abiCasSchema b = Just "cas-schema"
+  | otherwise = Nothing
 
 -- | A verified in-memory unit pack: the resident bytes plus the parsed
 -- index needed for dependency resolution and symbol lookup.
@@ -771,10 +807,13 @@ resolveUnitPacks packs = do
       ordered <- kahn depUids
       mapM (toPack byUid) ordered
   where
-    checkAbi abi0 p =
-      if upAbi p == abi0
-        then Right ()
-        else Left (pkgCasCorrupt "mem-resolve" 0 0 ("ABI skew: " ++ upUnitId p))
+    checkAbi abi0 p = case epochMismatch abi0 (upAbi p) of
+      Nothing -> Right ()
+      Just field ->
+        Left
+          ( pkgCasCorrupt "mem-resolve" 0 0
+              ("epoch drift: " ++ field ++ " (ABI skew: " ++ upUnitId p ++ ")")
+          )
     resolveDeps byHash p = do
       providers <- mapM (lookupDep byHash p) (upDepHashes p)
       return (upUnitId p, dedupStrs (sortBy compare providers))
@@ -829,7 +868,7 @@ kahn depUids = go initialReady indeg []
           else Left (pkgCasCorrupt "mem-resolve" 0 0 "cyclic unit dependency")
       (u : us) ->
         let ds = Map.findWithDefault [] u rdepMap
-            (indegM2, newly) = foldl dec (indegM, []) ds
+            (indegM2, newly) = Data.List.foldl' dec (indegM, []) ds
          in go (mergeSorted us (sortBy compare newly)) indegM2 (u : emitted)
     dec (m, ns) d = case Map.lookup d m of
       Nothing -> (m, ns)

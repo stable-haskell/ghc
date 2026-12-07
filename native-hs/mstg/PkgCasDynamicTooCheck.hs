@@ -29,6 +29,7 @@ module Main (main) where
 
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (isInfixOf)
 import Data.Word (Word32, Word64)
 import PkgCasFormat
 import PkgCasHash (sha256, toHexLower)
@@ -228,6 +229,33 @@ minusLeg counter = case buildPkgCas dtUnit of
                   (pceSection err == "mem-WAY" && pceReason err == "way ABI version mismatch")
               Right _ -> check counter "minus-abiver unexpectedly accepted" False
 
+-- | Epoch leg: an RTS-drifted sibling shares no epoch with the good
+-- pack, so cross-epoch resolution is a deterministic cache miss and the
+-- good pack's way views still share one canonical interface hash.
+-- See Note [PkgCas Epoch Drift Cache Miss] in PkgCasUnitLoader.
+epochLeg :: Counter -> IO ()
+epochLeg counter = case buildPkgCas dtUnit of
+  Left err -> check counter ("epoch-build " ++ show err) False
+  Right (good, _) -> case openUnitPack good of
+    Left err -> check counter ("epoch-open " ++ show err) False
+    Right pack ->
+      case buildPkgCas (dtUnit { puUnitId = "dt-user-9.9.9", puRtsHash = mkHash "rts:other-epoch" }) of
+        Left err -> check counter ("epoch-skew-build " ++ show err) False
+        Right (skewedBytes, _) -> case openUnitPack skewedBytes of
+          Left err -> check counter ("epoch-skew-open " ++ show err) False
+          Right skewed -> do
+            check counter "epoch-mismatch-names-rts" (epochMismatch (upAbi pack) (upAbi skewed) == Just "rts")
+            check counter "epoch-not-same" (not (sameEpoch (upAbi pack) (upAbi skewed)))
+            case resolveUnitPacks [pack, skewed] of
+              Left err2 ->
+                check counter "epoch-drift-miss" ("epoch drift" `isInfixOf` pceReason err2)
+              Right _ -> check counter "epoch-drift unexpectedly resolved" False
+            case (resolveWayView pack WayNormal, resolveWayView pack WayDyn, resolveWayView pack WayProf) of
+              (Right normal, Right dyn, Right prof) ->
+                check counter "epoch-iface-shared" (wvIface normal == upIface pack && wvIface dyn == upIface pack && wvIface prof == upIface pack)
+              _ -> check counter "epoch-views-resolve" False
+            putStrLn "dt-epoch: drift=refused shared-iface=1"
+
 -- | Regression leg: identical inputs build byte-identical archives and
 -- project identical way views.
 regressionLeg :: Counter -> IO ()
@@ -256,6 +284,7 @@ main = do
   counter <- newIORef (0, 0)
   plusLeg counter
   minusLeg counter
+  epochLeg counter
   regressionLeg counter
   (passed, failed) <- readIORef counter
   putStrLn ("dt-check: " ++ show passed ++ " passed, " ++ show failed ++ " failed")

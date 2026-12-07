@@ -22,6 +22,7 @@ module Main (main) where
 import qualified Data.ByteString as B
 import Data.Bits (xor)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (isInfixOf)
 import Data.Word (Word32)
 import PkgCasFormat
 import PkgCasHash (sha256, toHexLower)
@@ -222,6 +223,20 @@ skewUnit =
   (mkUnit "skew-1" "skew" "S" ["s"] [])
     { puWireHash = mkHash "wire:other-abi" }
 
+-- | Full INV-COMP-008 epoch matrix: one well-formed variant per drifted
+-- cache-key component. Every variant must miss deterministically at
+-- resolution, never reusing a stale shard.
+-- See Note [PkgCas Epoch Drift Cache Miss] in PkgCasUnitLoader.
+epochVariants :: [(String, PkgCasUnit -> PkgCasUnit)]
+epochVariants =
+  [ ("wire", \u -> u { puWireHash = mkHash "wire:other-abi" })
+  , ("call", \u -> u { puCallHash = mkHash "call:other-abi" })
+  , ("rts", \u -> u { puRtsHash = mkHash "rts:other-abi" })
+  , ("backend", \u -> u { puBackend = 2 })
+  , ("bits", \u -> u { puBits = 4 })
+  , ("purity", \u -> u { puPurity = 2 })
+  ]
+
 -- | @-@ leg: every corrupt or out-of-contract input fails closed with a
 -- 'Left' (no crash, no hang: all checks are pure and probe-bounded).
 minusLeg :: Counter -> IO ()
@@ -274,10 +289,39 @@ checkSkew counter =
     (Right (sBytes, _), Right (bBytes, _)) ->
       case (openUnitPack sBytes, openUnitPack bBytes) of
         (Right s, Right b) -> case resolveUnitPacks [s, b] of
-          Left _ -> check counter "minus-abi" True
+          Left err ->
+            check counter "minus-abi" ("epoch drift" `isInfixOf` pceReason err)
           Right _ -> check counter "minus-abi unexpectedly resolved" False
         _ -> check counter "minus-abi-open" False
     _ -> check counter "minus-abi-build" False
+
+-- | Epoch matrix leg: every drifted INV-COMP-008 component (plus the
+-- CAS-schema tag via 'epochMismatch') is a deterministic cache miss
+-- with an attributed @"epoch drift"@ diagnostic, never a stale reuse.
+-- See Note [PkgCas Epoch Drift Cache Miss] in PkgCasUnitLoader.
+epochLeg :: Counter -> IO ()
+epochLeg counter = case buildPkgCas baseUnit of
+  Left err -> check counter ("epoch-build " ++ show err) False
+  Right (goodBytes, _) -> case openUnitPack goodBytes of
+    Left err -> check counter ("epoch-open " ++ show err) False
+    Right good -> do
+      mapM_ (checkVariant good) epochVariants
+      check counter "epoch-schema-names-field" (epochMismatch (upAbi good) ((upAbi good) { abiCasSchema = mkHash "pkg-cas-schema:other" }) == Just "cas-schema")
+      check counter "epoch-same" (sameEpoch (upAbi good) (upAbi good))
+      putStrLn "p1-epoch: wire=refused call=refused rts=refused backend=refused bits=refused purity=refused schema=refused"
+  where
+    checkVariant good (field, skew) =
+      let unit = (skew (mkUnit "skew-epoch" "skew" "S" ["s"] [])) { puUnitId = "skew-" ++ field }
+       in case buildPkgCas unit of
+            Left err -> check counter ("epoch-build-" ++ field ++ " " ++ show err) False
+            Right (badBytes, _) -> case openUnitPack badBytes of
+              Left err -> check counter ("epoch-open-" ++ field ++ " " ++ show err) False
+              Right bad -> do
+                check counter ("epoch-names-" ++ field) (epochMismatch (upAbi good) (upAbi bad) == Just field)
+                case resolveUnitPacks [good, bad] of
+                  Left err2 ->
+                    check counter ("epoch-" ++ field) (("epoch drift: " ++ field) `isInfixOf` pceReason err2)
+                  Right _ -> check counter ("epoch-" ++ field ++ " unexpectedly resolved") False
 
 -- | Regression leg: identical inputs build byte-identical archives and
 -- yield the identical resolution order, including across permuted input
@@ -304,12 +348,13 @@ regressionLeg counter = case (buildPkgCas userUnit, buildPkgCas userUnit) of
             (_, Left err) -> check counter ("regression-resolve-permuted " ++ show err) False
   _ -> check counter "regression-build" False
 
--- | Gate driver: plus, minus, then regression.
+-- | Gate driver: plus, minus, epoch matrix, then regression.
 main :: IO ()
 main = do
   counter <- newIORef (0, 0)
   plusLeg counter
   minusLeg counter
+  epochLeg counter
   regressionLeg counter
   (passed, failed) <- readIORef counter
   putStrLn ("p1-cutover-check: " ++ show passed ++ " passed, " ++ show failed ++ " failed")
