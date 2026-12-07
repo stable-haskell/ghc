@@ -166,6 +166,9 @@ import Data.IntMap ( IntMap )
 import qualified Data.IntMap.Strict as IntMap
 import Data.Map ( Map )
 import qualified Data.Map.Strict as Map
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 ************************************************************************
@@ -454,7 +457,15 @@ emptyRecStmt' :: forall idL idR body .
               -> StmtLR (GhcPass idL) (GhcPass idR) body
 emptyRecStmt' tyVal =
    RecStmt
+#if defined(__MHS__)
+     -- WrapXRec asks for HasAnnotation (Anno [stmt]). That Anno does not
+     -- reduce while `body` is polymorphic. Statement lists are SrcSpanAnnLW.
+     { recS_stmts = L (unsafeCoerce (noAnnSrcSpan noSrcSpan :: SrcSpanAnnLW)
+                          :: Anno [LStmtLR (GhcPass idL) (GhcPass idR) body])
+                      []
+#else
      { recS_stmts = wrapXRec @(GhcPass idR) []
+#endif
      , recS_later_ids = []
      , recS_rec_ids = []
      , recS_ret_fn = noSyntaxExpr @idR
