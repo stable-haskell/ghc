@@ -73,6 +73,37 @@ PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
 STATUSES = ("queued", "running", "done", "failed", "cancelled")
 TERMINAL = ("done", "failed", "cancelled")
 
+# Note [Dynamic Mac pool (Slice A1)]: jobs enqueued with
+# ``host_affinity`` in ``POOL_ALIASES`` ("mac-pool"/"any-mac") stay queued
+# under that affinity until dispatch resolves them onto a concrete pool
+# host. The default pool is darwin-3/4/5; ``REMOTE_MAC_POOL``
+# (comma-separated) overrides it. Dispatch never double-books a host that
+# already runs a job, and every candidate must pass the
+# ``DEFAULT_MIN_FREE_DISK_GB`` free-disk floor.
+MAC_POOL_DEFAULT = (
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+)
+POOL_ALIASES = ("mac-pool", "any-mac")
+_POOL_ALIASES_SET = frozenset(POOL_ALIASES)
+
+# Note [Smart watchdog liveness (Slice A1)]: a running job older than
+# ``STUCK_JOB_THRESHOLD_S`` (120m) is only a ``[STUCK JOB WATCHDOG]``
+# candidate after ``probe_job_liveness`` checks TWO independent signals --
+# local log mtime growth within ``WATCHDOG_STALL_THRESHOLD_S`` (15m) and a
+# bounded remote ``ps`` probe for worker processes. Alert only when both
+# agree the job is stalled (or the host is unreachable).
+STUCK_JOB_THRESHOLD_S = 7200
+WATCHDOG_STALL_THRESHOLD_S = 900
+REMOTE_PS_MARKERS = ("runtests", "jvm-unknown", "ghc", "java", "make", "nix")
+
+# Note [Pixel rc=1 auto-ingest (Slice A1)]: a pixel job (label contains
+# "pixel" or ``job["pixel_junit"]`` set) exiting ``rc == 1`` with a produced
+# ``junit.xml`` path is test failures, NOT an infra crash -- outcome
+# ``completed_with_test_failures``, no ``[SENIOR RCA ESCALATION]``.
+PIXEL_JUNIT_JOB_KEYS = ("pixel_junit", "remote_junit", "junit_xml", "junit")
+
 # Note [B3 membership sets]: ``TERMINAL``/``PRIORITIES``/``REMOTE_HOSTS``
 # stay tuples because refusal messages render them with ``list(...)`` in a
 # fixed order, but every hot ``in`` test below consults the O(1) frozenset
@@ -301,9 +332,11 @@ def _validate_enqueue(label: str, cmd: str, host: str, priority: str,
     if priority not in _PRIORITIES_SET:
         return (f"invalid --priority {priority!r}; "
                 f"want one of {list(PRIORITIES)}")
-    if host != "any" and host not in _REMOTE_HOSTS_SET:
+    if host != "any" and host not in _REMOTE_HOSTS_SET \
+            and host not in _POOL_ALIASES_SET:
         return (f"invalid --host {host!r}; "
-                f"want 'any' or one of {list(REMOTE_HOSTS)}")
+                f"want 'any', one of {list(POOL_ALIASES)}, "
+                f"or one of {list(REMOTE_HOSTS)}")
     if not isinstance(timeout_s, (int, float)) or isinstance(timeout_s, bool) \
             or not timeout_s > 0 or timeout_s > MAX_TIMEOUT_S:
         return (f"invalid --timeout-s {timeout_s!r}; "
@@ -423,7 +456,29 @@ def cmd_complete(args: argparse.Namespace) -> int:
             if job.get("status") != "running":
                 return _fail(f"job {args.id} is {job.get('status')!r}, "
                              "not running; refusing to complete")
-            job["status"] = "done" if rc == 0 else "failed"
+            # Note [Pixel rc=1 completion (Slice A1)]: a pixel job with
+            # rc==1 and a produced junit.xml is test failures, not an
+            # infra crash -- record done + pixel_outcome instead of
+            # failed so it never escalates to [SENIOR RCA ESCALATION].
+            pixel_kind: str | None = None
+            pixel_junit_hit: str | None = None
+            try:
+                pixel_res = detect_pixel_junit_completion(
+                    job, rc, log_text=None, hook_fn=None)
+                if pixel_res.get("pixel") and pixel_res.get("outcome") == \
+                        "completed_with_test_failures":
+                    pixel_kind = "completed_with_test_failures"
+                    hit = pixel_res.get("junit_path")
+                    pixel_junit_hit = hit if isinstance(hit, str) else None
+            except Exception:
+                pixel_kind = None
+            if pixel_kind is not None:
+                job["status"] = "done"
+                job["pixel_outcome"] = pixel_kind
+                if pixel_junit_hit:
+                    job["pixel_junit_path"] = pixel_junit_hit
+            else:
+                job["status"] = "done" if rc == 0 else "failed"
             job["rc"] = rc
             job["finished_at"] = time.time()
             _prune_completed(state)
@@ -550,10 +605,151 @@ def _enqueued_key(job: dict) -> float:
         return 0.0
 
 
-def _pick_job(queued: list[dict], host: str) -> dict | None:
+def mac_pool_candidates() -> list[str]:
+    """Pool hosts for ``mac-pool``/``any-mac`` affinity (never raises).
+
+    ``REMOTE_MAC_POOL`` (comma-separated hostnames) overrides
+    ``MAC_POOL_DEFAULT``; blank entries are dropped and an empty override
+    falls back to the default so dispatch always has a deterministic pool.
+    """
+    try:
+        raw = os.environ.get("REMOTE_MAC_POOL", "")
+    except Exception:
+        return list(MAC_POOL_DEFAULT)
+    if raw is None or not str(raw).strip():
+        return list(MAC_POOL_DEFAULT)
+    cands = [c.strip() for c in str(raw).split(",") if c.strip()]
+    return cands or list(MAC_POOL_DEFAULT)
+
+
+def _pool_eligible(job_affinity: object, host: str,
+                   pool: list[str] | tuple[str, ...] | None = None) -> bool:
+    """True when a pool-affinity job may run on *host*."""
+    if not isinstance(job_affinity, str):
+        return False
+    if job_affinity not in _POOL_ALIASES_SET:
+        return False
+    members = pool if pool is not None else mac_pool_candidates()
+    try:
+        return host in set(members)
+    except TypeError:
+        return False
+
+
+def _coerce_avail_gb(value: object) -> float | None:
+    """Coerce a disk-probe value to GiB; None when missing/invalid."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, dict):
+        return _coerce_avail_gb(value.get("disk_avail_gb"))
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        _ok, avail = value
+        return _coerce_avail_gb(avail)
+    try:
+        avail = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(avail) or avail < 0.0:
+        return None
+    return avail
+
+
+def select_pool_host(state: dict,
+                     candidates: list[str] | tuple[str, ...] | None = None,
+                     disk_probe_fn=None,
+                     min_free_gb: float | None = None) -> tuple[str | None, str]:
+    """Choose an idle, disk-healthy pool host (never raises, never dispatches).
+
+    Returns ``(host, reason)``: *host* is the chosen concrete hostname, or
+    ``None`` when no candidate qualifies. *reason* is ``""`` on success,
+    ``"all pool hosts busy; job remains queued under ..."`` when every
+    candidate already runs a job, or a ``"low disk: ... fail-closed"``
+    refusal when every idle candidate fails the free-disk floor.
+
+    - Busy means any ``state["jobs"]`` entry with ``status == "running"``
+      and ``assigned_host == candidate``.
+    - Disk health requires ``disk_probe_fn(candidate)`` to coerce to
+      ``>= min_free_gb`` (default ``DEFAULT_MIN_FREE_DISK_GB``); unknown or
+      invalid probe values skip that candidate fail-closed.
+    - Preference is most free disk; ties break deterministically by
+      hostname so repeated calls agree.
+    """
+    try:
+        pool = list(candidates) if candidates is not None \
+            else mac_pool_candidates()
+    except Exception:
+        return None, "invalid pool candidates; refusing dispatch"
+    pool = [c for c in pool if isinstance(c, str) and c]
+    if not pool:
+        return None, "empty mac pool; refusing dispatch"
+    try:
+        floor = _resolve_min_free_disk_gb(min_free_gb)
+    except Exception:
+        floor = DEFAULT_MIN_FREE_DISK_GB
+    try:
+        jobs = state.get("jobs", []) if isinstance(state, dict) else []
+    except Exception:
+        jobs = []
+    busy: set[str] = set()
+    try:
+        for job in jobs:
+            if isinstance(job, dict) and job.get("status") == "running":
+                assigned = job.get("assigned_host")
+                if isinstance(assigned, str) and assigned in pool:
+                    busy.add(assigned)
+    except Exception:
+        pass
+    idle = [c for c in pool if c not in busy]
+    if not idle:
+        return None, ("all pool hosts busy; job remains queued under "
+                      "\"mac-pool\" until a pool host frees")
+    ranked: list[tuple[float, str]] = []
+    low_notes: list[str] = []
+    for cand in idle:
+        try:
+            probed = disk_probe_fn(cand) if disk_probe_fn is not None else None
+        except Exception as exc:
+            low_notes.append(str(cand) + ": probe error (" + str(exc) + ")")
+            continue
+        avail = _coerce_avail_gb(probed)
+        if avail is None:
+            low_notes.append(str(cand) + ": unknown free disk; skipped "
+                             "fail-closed")
+            continue
+        if avail < floor:
+            avail_s = "{:.1f}".format(avail)
+            floor_s = "{:.1f}".format(floor)
+            low_notes.append(str(cand) + ": low disk (" + avail_s +
+                             " GiB free < " + floor_s + " GiB min)")
+            continue
+        ranked.append((avail, cand))
+    if not ranked:
+        detail = "; ".join(low_notes) if low_notes else "no healthy candidate"
+        floor_s = "{:.1f}".format(floor)
+        return None, ("mac-pool dispatch refused fail-closed: no idle pool "
+                      "host passes the " + floor_s + " GiB disk floor "
+                      "(" + detail + ")")
+    ranked.sort(key=lambda pair: (-pair[0], pair[1]))
+    return ranked[0][1], ""
+
+
+def _pick_job(queued: list[dict], host: str,
+              pool: list[str] | tuple[str, ...] | None = None) -> dict | None:
     """Highest-priority (P0 < P1 < P2, FIFO tie-break) queued job for host."""
+    if pool is None:
+        try:
+            pool_members: list[str] | None = mac_pool_candidates()
+        except Exception:
+            pool_members = None
+    else:
+        pool_members = list(pool)
     cands = [j for j in queued
-             if isinstance(j, dict) and j.get("host_affinity") in ("any", host)]
+             if isinstance(j, dict) and (
+                 j.get("host_affinity") in ("any", host)
+                 or _pool_eligible(j.get("host_affinity"), host,
+                                   pool_members))]
     if not cands:
         return None
     cands.sort(key=lambda j: (PRIORITY_RANK.get(j.get("priority"), 99),
@@ -732,6 +928,341 @@ def _check_remote_disk_gb(host: str, min_free_gb: float,
         return False, None
     avail_gb = round(avail_kb / (1024.0 * 1024.0), 2)
     return (avail_gb >= min_free_gb), avail_gb
+
+
+def _default_remote_ps_probe(job: dict, timeout_s: int = 10) -> str | None:
+    """Bounded remote ``ps`` probe via ``scripts/remote_ssh.sh``.
+
+    Returns the remote ``ps`` stdout on success, ``None`` when the host is
+    unreachable, the probe times out, or output cannot be obtained. Never
+    raises; never uses bare interactive ``ssh``.
+    """
+    try:
+        host = str((job or {}).get("assigned_host") or
+                   (job or {}).get("host_affinity") or "")
+    except Exception:
+        return None
+    if not host or host in _POOL_ALIASES_SET:
+        return None
+    script = REPO / "scripts" / "remote_ssh.sh"
+    try:
+        bound = max(1, min(int(timeout_s), 10))
+    except (TypeError, ValueError):
+        bound = 10
+    try:
+        proc = subprocess.run(
+            ["timeout", str(bound), str(script), host,
+             "ps aux 2>/dev/null | head -n 60"],
+            cwd=str(REPO), capture_output=True, text=True,
+            timeout=bound + 20)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout or ""
+    return out if out.strip() else ""
+
+
+def _ps_shows_activity(ps_text: str | None) -> bool:
+    """True when remote ``ps`` text names a known worker process."""
+    if not ps_text or not isinstance(ps_text, str):
+        return False
+    lowered = ps_text.lower()
+    for marker in REMOTE_PS_MARKERS:
+        if marker.lower() in lowered:
+            return True
+    return False
+
+
+def _log_grew_recently(log_path: str | None,
+                       stall_threshold_s: float = 900) -> bool | None:
+    """True when *log_path* mtime is within *stall_threshold_s*.
+
+    Returns ``None`` when the path is missing/unstatable (unknown), so the
+    caller records "no evidence of growth" instead of crashing.
+    """
+    if not log_path or not isinstance(log_path, str):
+        return None
+    try:
+        threshold = float(stall_threshold_s)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(threshold) or threshold < 0:
+        return None
+    try:
+        mtime = os.path.getmtime(log_path)
+    except OSError:
+        return None
+    try:
+        return (time.time() - float(mtime)) <= threshold
+    except (TypeError, ValueError):
+        return None
+
+
+def probe_job_liveness(job: dict, log_path: str | None = None,
+                       remote_ps_fn=None,
+                       stall_threshold_s: float = 900) -> dict:
+    """Decide whether a long-running job deserves a watchdog alert.
+
+    Call this BEFORE emitting ``[STUCK JOB WATCHDOG]`` for any job older
+    than ``STUCK_JOB_THRESHOLD_S`` (120m). Two independent signals:
+
+    - (a) the local/cached log file mtime grew within *stall_threshold_s*;
+    - (b) a bounded remote ``ps`` probe shows worker processes
+      (``runtests``, ``jvm-unknown``, ``ghc``, ``java``, ``make``, ``nix``).
+
+    Only when BOTH signals indicate a genuine stall -- no log growth AND
+    no remote activity -- is ``should_alert`` True. An unreachable remote
+    host counts as stall-indicating on the remote side (fail-closed to
+    alert when the log is also stale). Any sign of life suppresses the
+    alert so healthy long pixel runs never wake Neon. Records
+    ``job["last_liveness_check"]`` metadata in place (never raises).
+    """
+    if not isinstance(job, dict):
+        return {"alive": False, "stuck": True, "should_alert": True,
+                "log_grew": None, "remote_active": None,
+                "remote_unreachable": True,
+                "reason": "invalid job; fail-closed to alert"}
+    try:
+        threshold = float(stall_threshold_s)
+        if not math.isfinite(threshold) or threshold < 0:
+            threshold = float(WATCHDOG_STALL_THRESHOLD_S)
+    except (TypeError, ValueError):
+        threshold = float(WATCHDOG_STALL_THRESHOLD_S)
+    candidate_log = log_path
+    if candidate_log is None:
+        try:
+            candidate_log = job.get("remote_log") or job.get("log_path")
+        except Exception:
+            candidate_log = None
+    if not isinstance(candidate_log, str):
+        candidate_log = None
+    log_grew = _log_grew_recently(candidate_log, threshold)
+    ps_text: str | None = None
+    remote_unreachable = False
+    remote_active: bool | None = None
+    try:
+        if remote_ps_fn is not None:
+            try:
+                try:
+                    ps_text = remote_ps_fn(job)  # type: ignore[operator]
+                except TypeError:
+                    ps_text = remote_ps_fn()  # type: ignore[operator]
+            except Exception:
+                ps_text = None
+                remote_unreachable = True
+        else:
+            ps_text = _default_remote_ps_probe(job, timeout_s=10)
+            if ps_text is None:
+                remote_unreachable = True
+    except Exception:
+        ps_text = None
+        remote_unreachable = True
+    if remote_unreachable:
+        remote_active = None
+    else:
+        remote_active = _ps_shows_activity(ps_text) if ps_text else False
+        if ps_text is None:
+            remote_unreachable = True
+            remote_active = None
+    log_alive = log_grew is True
+    remote_alive = remote_active is True
+    alive = bool(log_alive or remote_alive)
+    if remote_unreachable:
+        should_alert = not log_alive
+        if should_alert:
+            reason = "stale/missing log and remote host unreachable"
+        else:
+            reason = "log growing; remote unreachable but local progress seen"
+    elif alive:
+        should_alert = False
+        if log_alive and remote_alive:
+            reason = "log growing and remote workers active"
+        elif log_alive:
+            reason = "log growing within stall window"
+        else:
+            reason = "remote worker processes active"
+    else:
+        should_alert = True
+        reason = "no log growth and no remote worker activity"
+    try:
+        now = time.time()
+    except Exception:
+        now = 0.0
+    record = {"at": now, "log_grew": log_grew,
+              "remote_active": remote_active,
+              "remote_unreachable": remote_unreachable,
+              "should_alert": bool(should_alert), "reason": reason}
+    try:
+        job["last_liveness_check"] = record
+    except Exception:
+        pass
+    return {"alive": alive, "stuck": bool(should_alert),
+            "should_alert": bool(should_alert), "log_grew": log_grew,
+            "remote_active": remote_active,
+            "remote_unreachable": remote_unreachable, "reason": reason,
+            "last_liveness_check": dict(record)}
+
+
+def _extract_pixel_junit_path(job: dict, log_text: str | None) -> str | None:
+    """Find the produced ``junit.xml`` path from job metadata or log text."""
+    import re as _re
+    try:
+        for key in PIXEL_JUNIT_JOB_KEYS:
+            val = job.get(key) if isinstance(job, dict) else None
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    except Exception:
+        pass
+    blob = log_text if isinstance(log_text, str) else ""
+    if not blob:
+        return None
+    patterns = [
+        r"junit\s+['\"]?(/[^\s'\"]+\.xml)['\"]?",
+        r"(/[^\s'\"]*junit\.xml)",
+        r"['\"]([^\s'\"]+\.xml)['\"]",
+    ]
+    for pat in patterns:
+        try:
+            match = _re.search(pat, blob, _re.IGNORECASE)
+        except _re.error:
+            continue
+        if match:
+            try:
+                cand = match.group(1).strip()
+            except IndexError:
+                continue
+            if cand and "junit" in cand.lower():
+                return cand
+    return None
+
+
+def _is_pixel_job(job: dict) -> bool:
+    """True for pixel jobs: label mentions pixel or junit metadata is set."""
+    if not isinstance(job, dict):
+        return False
+    try:
+        for key in PIXEL_JUNIT_JOB_KEYS:
+            val = job.get(key)
+            if isinstance(val, str) and val.strip():
+                return True
+    except Exception:
+        pass
+    try:
+        label = str(job.get("label") or "")
+    except Exception:
+        return False
+    return "pixel" in label.lower()
+
+
+def _default_pixel_ingest_hook(host: str, remote_junit: str, job_id: str,
+                               label: str, timeout_s: int = 60) -> bool:
+    """Invoke ``scripts/pixel_auto_ingest.py`` when present (never raises).
+
+    No-op ``False`` when the script is absent; bounded ``subprocess.run``
+    with an explicit timeout otherwise. Never blocks the completion path.
+    """
+    try:
+        script = REPO / "scripts" / "pixel_auto_ingest.py"
+        if not script.is_file():
+            return False
+        bound = max(1, min(int(timeout_s), 120))
+    except (TypeError, ValueError, OSError):
+        return False
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script), "--host", str(host),
+             "--remote-junit", str(remote_junit), "--job-id", str(job_id),
+             "--label", str(label)],
+            cwd=str(REPO), capture_output=True, text=True, timeout=bound)
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def detect_pixel_junit_completion(job: dict, rc: int,
+                                  log_text: str | None = None,
+                                  hook_fn=None) -> dict:
+    """Classify a finished pixel job; auto-ingest ``junit.xml`` on ``rc==1``.
+
+    - Pixel job (label contains ``pixel`` or ``job["pixel_junit"]`` set)
+      with ``rc == 1`` AND a produced ``junit.xml`` path (log line like
+      ``junit '/private/tmp/.../junit.xml'`` or ``job["pixel_junit"]``)
+      yields ``outcome == "completed_with_test_failures"`` with
+      ``should_escalate == False`` (never a ``[SENIOR RCA ESCALATION]``
+      crash) and invokes the ingest hook
+      (``scripts/pixel_auto_ingest.py`` with ``--host``, ``--remote-junit``,
+      ``--job-id``, ``--label``; skipped fail-closed when absent).
+    - Genuine crashes (``rc != 0`` without ``junit.xml``, ``rc == 124``
+      timeout, ``rc == 2`` build failure) yield
+      ``should_escalate == True`` and never invoke the hook.
+    """
+    if not isinstance(job, dict):
+        return {"pixel": False, "outcome": "invalid_job",
+                "junit_path": None, "should_escalate": True,
+                "hook_invoked": False, "hook_ok": None,
+                "reason": "invalid job; fail-closed to escalate"}
+    try:
+        rc_int = int(rc)
+    except (TypeError, ValueError):
+        return {"pixel": _is_pixel_job(job), "outcome": "invalid_rc",
+                "junit_path": None, "should_escalate": True,
+                "hook_invoked": False, "hook_ok": None,
+                "reason": "invalid rc; fail-closed to escalate"}
+    pixel = _is_pixel_job(job)
+    if not pixel:
+        return {"pixel": False, "outcome": "done" if rc_int == 0 else "failed",
+                "junit_path": None,
+                "should_escalate": bool(rc_int != 0),
+                "hook_invoked": False, "hook_ok": None,
+                "reason": "not a pixel job"}
+    if rc_int == 0:
+        return {"pixel": True, "outcome": "done", "junit_path": None,
+                "should_escalate": False, "hook_invoked": False,
+                "hook_ok": None, "reason": "pixel job passed (rc=0)"}
+    junit_path = _extract_pixel_junit_path(job, log_text)
+    if rc_int == 1 and junit_path:
+        try:
+            host = str(job.get("assigned_host") or
+                       job.get("host_affinity") or "unknown")
+        except Exception:
+            host = "unknown"
+        try:
+            job_id = str(job.get("id") or "unknown")
+        except Exception:
+            job_id = "unknown"
+        try:
+            label = str(job.get("label") or job_id)
+        except Exception:
+            label = job_id
+        hook = hook_fn if hook_fn is not None else _default_pixel_ingest_hook
+        hook_ok: bool | None = None
+        hook_invoked = False
+        try:
+            try:
+                res = hook(host, junit_path, job_id, label)
+            except TypeError:
+                res = hook(job, junit_path)  # type: ignore[operator]
+            hook_invoked = True
+            hook_ok = None if res is None else bool(res)
+        except Exception:
+            hook_invoked = True
+            hook_ok = False
+        return {"pixel": True, "outcome": "completed_with_test_failures",
+                "junit_path": junit_path, "should_escalate": False,
+                "hook_invoked": hook_invoked, "hook_ok": hook_ok,
+                "reason": "rc=1 with junit.xml: test failures, not a crash"}
+    if rc_int == 124:
+        reason = "timeout (rc=124); escalate to RCA"
+    elif rc_int == 2:
+        reason = "build failure (rc=2); escalate to RCA"
+    elif rc_int == 1:
+        reason = "rc=1 without junit.xml; escalate to RCA"
+    else:
+        reason = "nonzero rc without junit.xml; escalate to RCA"
+    return {"pixel": True, "outcome": "failed", "junit_path": junit_path,
+            "should_escalate": True, "hook_invoked": False, "hook_ok": None,
+            "reason": reason}
 
 
 def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
@@ -1003,7 +1534,8 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--label", required=True)
     e.add_argument("--cmd", required=True)
     e.add_argument("--host", default="any",
-                   help="'any' or one of aarch64-darwin-{1,3,4,5}.lan")
+                   help="'any', 'mac-pool'/'any-mac', or one of "
+                        "aarch64-darwin-{1,3,4,5}.lan")
     e.add_argument("--priority", default="P1", help="P0|P1|P2")
     e.add_argument("--timeout-s", default=3600,
                    help="positive seconds, <= 21600")
