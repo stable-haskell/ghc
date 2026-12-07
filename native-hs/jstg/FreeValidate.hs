@@ -19,6 +19,7 @@
 module FreeValidate (validateFree) where
 
 import Data.List (sort, sortOn)
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..), hasDuplicateKeys)
 
@@ -224,7 +225,7 @@ natural :: String -> Bool
 natural "0" = True
 natural raw@(first : rest) = length raw <= 10 && first `elem` ['1' .. '9']
   && all (`elem` ['0' .. '9']) rest
-  && foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
+  && Data.List.foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
 natural [] = False
 
 object :: String -> JVal -> Check [(String, JVal)]

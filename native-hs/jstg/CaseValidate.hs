@@ -39,6 +39,7 @@ module CaseValidate
   , validateAltType
   ) where
 
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -88,7 +89,7 @@ isNatText (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 isNatText _ = False
 
 natValue :: String -> Integer
-natValue = foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+natValue = Data.List.foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
 
 -- | Schema @$defs\/rep@ pattern, including @vec:N:T@ (mirrors the
 -- R-REPS vocabulary of the envelope slice).

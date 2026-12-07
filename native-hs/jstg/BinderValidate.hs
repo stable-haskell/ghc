@@ -13,6 +13,7 @@ module BinderValidate (validateBinders) where
 
 import Data.Char (ord)
 import Data.List (sort, sortOn)
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -291,7 +292,7 @@ binder top path value = do
 
 natural :: String -> JVal -> Check Integer
 natural _ (JNum raw)
-  | valid raw = pure (foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
+  | valid raw = pure (Data.List.foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
   where
     valid "0" = True
     valid s@(first : rest) = length s <= 10 && first `elem` ['1' .. '9']
