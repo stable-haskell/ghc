@@ -34,9 +34,13 @@ import java.util.Set;
  * <p>B3 misc slice (See Note [B3 Misc Families Perf] on {@link
  * PrimopFamilySpi}): the descriptors and the row table stay {@code static
  * final}; the registries are static instances (no per-call {@code
- * Map.of}/{@code Set.of}); and the arity guard is the shared cold builder
- * so every hot entry stays well under the C2 {@code FreqInlineSize}
- * (325 B) budget.
+ * Map.of}/{@code Set.of}); and the arity guard is the family cold builder
+ * (null builders/slot arrays saw -1, negative slots refused) so every hot
+ * entry stays well under the C2 {@code FreqInlineSize} (325 B) budget.
+ * Subword index/shift/width validation lives in {@code
+ * ghcjvm.rts.NarrowByteArrayCasOps} (cover shifts, truncation, logical
+ * bounds); the emitter forwards the raw 64-bit lanes and stores the raw
+ * witness, so a refused site never reaches emission.
  */
 public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NarrowByteArrayCasOps");
@@ -58,13 +62,99 @@ public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
   private static final Set<String> NO_CODEGEN_OWNED = Set.of();
   private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
 
+  /**
+   * B3 cold arity-refusal builder: message construction lives here so every
+   * hot entry stays well under the 325 B C2 inline budget. Previously a
+   * short slot array surfaced as the JVM's own bounds refusal and a null
+   * array or null builder as a raw {@code NullPointerException}; a null
+   * side now saws -1 (never 0). Text matches the shared {@link
+   * PrimopFamilySpi} refusal shape so valid arities emit byte-identical
+   * bodies.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "narrowbacas ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * B3 cold null-builder refusal builder: a null {@code CodeBuilder} refuses
+   * with an attributed {@code IllegalArgumentException} naming the op instead
+   * of escaping as a raw {@code NullPointerException} inside the classfile
+   * API. Outlined so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseBuilder(String op) {
+    return new IllegalArgumentException(
+        "narrowbacas ".concat(op).concat(" emitter null CodeBuilder"));
+  }
+
+  /**
+   * B3 cold slot-bounds refusal builder: a negative physical slot would
+   * otherwise emit a corrupt classfile (or a verifier refusal far from this
+   * site) instead of a fail-closed diagnostic at the offending primop.
+   * Outlined so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseSlot(String op, int slot) {
+    return new IllegalArgumentException(
+        "narrowbacas ".concat(op).concat(" emitter bad physical slot: saw ")
+            .concat(Integer.toString(slot)));
+  }
+
+  /** Slot-bounds guard: every physical slot must name an allocated local. */
+  private static void requireSlots(String op, int[] args, int[] results) {
+    for (int s : args) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+    for (int s : results) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+  }
+
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged otherwise.
+   * A null builder or null slot array refuses with an op-naming {@code
+   * IllegalArgumentException}; negative slots refuse via the cold slot arm.
+   * An exact-arity, non-negative shape delegates unchanged, so valid arities
+   * emit byte-identical bodies. The witness store ({@code lstore
+   * results[0]}) is unreachable on any refusal, so a failed CAS site can
+   * never drop or forge the VarHandle old-value witness.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (cb == null) {
+        throw refuseBuilder(op);
+      }
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      requireSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (CasRow row : CAS_ROWS) {
-      // B3: the arity guard is the shared SPI cold builder (previously a
-      // short slot array surfaced as the JVM's own bounds refusal).
-      out.put(row.primop(),
-          PrimopFamilySpi.checked("narrowbacas", row.primop(), 4, 1, emitter(row.method())));
+      // B3: the arity guard is the family cold builder (previously a
+      // short slot array surfaced as the JVM's own bounds refusal and a
+      // null array or builder as a raw NullPointerException).
+      out.put(row.primop(), checked(row.primop(), 4, 1, emitter(row.method())));
     }
     return Map.copyOf(out);
   }
