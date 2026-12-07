@@ -64,7 +64,7 @@ module LinkMetadata
   ) where
 
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
-import Data.List (sort, sortOn)
+import Data.List (foldl', sort, sortOn)
 
 -- ------------------------------------------------------------ constants
 

@@ -44,7 +44,7 @@ module CliHelpAndCompletions
   ) where
 
 import Data.Char (toLower)
-import Data.List (intercalate, isInfixOf, isPrefixOf, sortBy)
+import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, sortBy)
 import Data.Ord (comparing)
 import qualified Data.Set as Set
 import System.Environment (lookupEnv)

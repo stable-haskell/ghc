@@ -39,7 +39,7 @@ module GhcClrRtsGen
   , countRtsInstrsB3
   ) where
 
-import Data.List (sort)
+import Data.List (foldl', sort)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
 

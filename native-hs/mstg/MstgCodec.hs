@@ -20,6 +20,7 @@ module MstgCodec
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
+import Data.List (foldl')
 import Data.Word (Word8, Word64)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB

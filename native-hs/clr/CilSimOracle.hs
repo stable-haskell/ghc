@@ -150,6 +150,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (toLower)
+import Data.List (foldl')
 import Data.Word (Word8, Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.IntMap.Strict as IntMap
