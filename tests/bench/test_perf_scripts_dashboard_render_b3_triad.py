@@ -108,7 +108,7 @@ FROZEN_FLAGS = {
         "--receipts-file", "--repo-root",
     },
     "ingest_wave_results.py": {
-        "--manifest", "--out", "--receipt", "--suite",
+        "--host", "--manifest", "--out", "--platform", "--receipt", "--suite",
     },
     "record_estimate_calibration.py": {
         "--actual-min", "--completed-at", "--est-min", "--file",
