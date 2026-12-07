@@ -170,6 +170,9 @@ usage prog =
     ++ "  Triple flags (--doc, --source, --out) repeat and zip in order;\n"
     ++ "  one --entry-doc names the entry triple. A lone triple without\n"
     ++ "  --entry-doc keeps the legacy single-producer invocation.\n"
+    ++ "  --source values must not repeat, and an --out value must not\n"
+    ++ "  overlap any --doc or --source path (see Note [Envelope triple\n"
+    ++ "  operand refusal]).\n"
     ++ "  Each input is read once and hashed from those exact bytes with\n"
     ++ "  the pinned tool over stdin; inputs over 1MiB refuse.\n"
     ++ "  Diagnostics go to stderr; the output file is written\n"
@@ -353,10 +356,13 @@ writeAtomic path text = do
 -- one @--entry-doc DOC@ naming the entry triple and exactly one
 -- @--sha256sum TOOL@: flags in any order, no positionals. Triple
 -- values zip in command order; a lone triple without @--entry-doc@
--- is the legacy single-producer invocation. @--doc@ and @--out@
--- values must not repeat: the same document staged twice must not
--- take both the entry and helper routes, and two triples must not
--- share one output. Each epoch pair (@--expect-pkg-cas-epoch@ with
+-- is the legacy single-producer invocation. @--doc@, @--source@ and
+-- @--out@ values must not repeat, and no @--out@ may overlap a @--doc@
+-- or @--source@ path (See Note [Envelope triple operand refusal]):
+-- the same document staged twice must not take both the entry and
+-- helper routes, two triples must not share one output, and an output
+-- must never target its own input. Each epoch pair
+-- (@--expect-pkg-cas-epoch@ with
 -- @--pkg-cas-epoch@, @--expect-boot-epoch@ with @--boot-epoch@) is
 -- at most single and both-or-neither: duplicates and half-bound
 -- pairs refuse here (exit 2); bound-pair equality is enforced later
@@ -461,13 +467,29 @@ singleEpoch _ [] = Right Nothing
 singleEpoch _ [digest] = Right (Just digest)
 singleEpoch flag _ = Left ("duplicate " ++ flag)
 
+-- Note [Envelope triple operand refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One staged source must take exactly one route through the envelope
+-- tool, and an output must never target its own input. 'zipTriples'
+-- therefore refuses fail-closed (exit 2, having written nothing)
+-- beyond the pre-existing empty/missing/count rules: duplicated
+-- @--source@ values refuse (the same document staged twice would take
+-- two routes and publish twice), and an @--out@ value overlapping any
+-- @--doc@ or @--source@ value refuses (publishing over an input would
+-- self-clobber the evidence the digests bind). Every check is total
+-- and order-independent; benign distinct operands still zip.
+
 -- | Zip collected triple values in command order. Counts must agree
--- with at least one complete triple.
+-- with at least one complete triple; duplicated sources and outputs
+-- overlapping inputs refuse. See Note [Envelope triple operand refusal].
 zipTriples :: [FilePath] -> [FilePath] -> [FilePath] -> Either String [Triple]
 zipTriples docs sources outs
   | null docs = Left "missing required flags (need --doc, --source, --out and --sha256sum)"
   | not (length docs == length sources && length sources == length outs) =
       Left "mismatched triple flags (need equal numbers of --doc, --source and --out)"
   | hasDups docs = Left "duplicate --doc"
+  | hasDups sources = Left "duplicate --source"
   | hasDups outs = Left "duplicate --out"
-  | otherwise = Right (zipWith3 Triple docs sources outs)
+  | otherwise = case [out | out <- outs, out `elem` docs || out `elem` sources] of
+      [] -> Right (zipWith3 Triple docs sources outs)
+      (clobber : _) -> Left ("--out must not overlap a --doc or --source path: " ++ clobber)

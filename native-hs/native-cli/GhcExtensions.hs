@@ -7,7 +7,11 @@ module GhcExtensions
   ( isKnownExtensionToggle
   , ghcExtensionNames
   , ghcSupportedExtensionLines
+  , extensionCounterpart
+  , validateExtensionFlags
   ) where
+
+import qualified Data.List (foldl')
 
 -- | Whether @name@ (the text after @-X@) is a GHC 9.14 extension
 -- spelling: exactly a line of the oracle's @--supported-extensions@
@@ -16,6 +20,69 @@ module GhcExtensions
 -- answer 'False'.
 isKnownExtensionToggle :: String -> Bool
 isKnownExtensionToggle name = name `elem` ghcSupportedExtensionLines
+
+-- Note [Extension conflict refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One @-X@ flag set must never both enable and disable the same
+-- extension: @-XStrict@ together with @-XNoStrict@ is a contradictory
+-- request, and an unknown spelling (including a bare-@No@ name or a
+-- @No@-form of an edition or safe-haskell mode, which the oracle
+-- lists without a counter) can never be validated. 'extensionCounterpart'
+-- names the conflicting sibling of a known toggle, if it has one:
+-- editions and safe-haskell modes ('nonNegatable') have none, and
+-- @NoJavaScriptFFI@ has none either (its positive form is absent on
+-- this platform while the @No@-form is listed). 'validateExtensionFlags'
+-- checks a whole set fail-closed in one left-to-right pass: empty
+-- names, unknown names, and positive\/negative pairs present together
+-- all refuse with the offender named, so a contradictory or misspelled
+-- set is rejected before any flag reaches the frontend. Exact
+-- duplicates are benign and admit. Every function here is pure and
+-- total: no spawn, no file reads, no partial functions.
+
+-- | The conflicting sibling of a known extension toggle, if it has
+-- one: @Just@ the @No@-form for a negatable positive, @Just@ the
+-- positive form for a @No@-form, and @Nothing@ for editions,
+-- safe-haskell modes, and other toggles without a counter (such as
+-- @NoJavaScriptFFI@). Total: unknown names answer 'Nothing'.
+-- See Note [Extension conflict refusal].
+extensionCounterpart :: String -> Maybe String
+extensionCounterpart name
+  | take 2 name == "No" && drop 2 name `elem` negatablePositives =
+      Just (drop 2 name)
+  | ("No" ++ name) `elem` ghcSupportedExtensionLines =
+      Just ("No" ++ name)
+  | otherwise = Nothing
+  where
+    negatablePositives = [entry | entry <- ghcExtensionNames, not (entry `elem` nonNegatable)]
+
+-- | Fail-closed validation of one @-X@ flag set (bare names, without
+-- the @-X@ prefix) in input order: an empty name refuses, an unknown
+-- name refuses naming the spelling, and a positive\/negative pair
+-- present together refuses naming both spellings. Success answers the
+-- validated names unchanged (exact duplicates admit). Total.
+-- See Note [Extension conflict refusal].
+validateExtensionFlags :: [String] -> Either String [String]
+validateExtensionFlags names =
+  case Data.List.foldl' step (Right []) names of
+    Left why -> Left why
+    Right revValidated -> Right (reverse revValidated)
+  where
+    step acc name = case acc of
+      Left why -> Left why
+      Right seen -> case checkOne seen name of
+        Left why -> Left why
+        Right () -> Right (name : seen)
+    checkOne seen name
+      | null name =
+          Left "empty language extension name refuses (-X needs a nonempty extension name)"
+      | not (isKnownExtensionToggle name) =
+          Left ("unknown language extension: -X" ++ name)
+      | otherwise = case extensionCounterpart name of
+          Nothing -> Right ()
+          Just other
+            | other `elem` seen ->
+                Left ("conflicting language extensions: -X" ++ other ++ " and -X" ++ name)
+            | otherwise -> Right ()
 
 -- | The pinned oracle's @ghc --supported-extensions@ (and, identically,
 -- @--supported-languages@) output, one entry per element and in the

@@ -90,6 +90,9 @@ module Pipeline
   , validatePipelineEpoch
   , unifiedDaemonTokens
   , hasUnifiedDaemonToken
+  , TargetTriple (..)
+  , parseTargetTriple
+  , checkAbsent
   , bindTool
   -- Success-path dump forwarding (See Note [Frontend dump output on
   -- success] in 'SourceToJar'): exported so the forwarding contract
@@ -432,16 +435,81 @@ bindTool disco tool
 -- | Freshness: the declared producer output must be ABSENT before
 -- the run, so a cached file can never pass as this run's product.
 -- An unreadable check refuses closed (fail closed, never assume
--- absent).
+-- absent). Exported alongside 'bindTool' so the refusal contract
+-- stays directly executable by tests.
 checkAbsent :: FilePath -> IO (Either String ())
-checkAbsent path = do
-  exists <- doesFileExist path `catch` handleIO
-  if exists
-    then return (Left "producer output already exists before the run; refusing cached file")
-    else return (Right ())
+checkAbsent path
+  | null path =
+      return (Left "pipeline envelope operand is empty; refusing cached file")
+  | otherwise = do
+      exists <- doesFileExist path `catch` handleIO
+      if exists
+        then return (Left "producer output already exists before the run; refusing cached file")
+        else return (Right ())
   where
     handleIO :: IOException -> IO Bool
     handleIO _ = return True
+
+-- Note [Unified pipeline target triples]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pipeline-linked entrypoints that cannot link the backend contract
+-- ('describeBackendTarget' in 'UnifiedBackend', resolved in-process by
+-- the unified driver) still validate target-triple shape here, the
+-- same mirror pattern 'unifiedDaemonTokens' uses for serve-surface
+-- words: shape only, never leg selection. 'parseTargetTriple' admits
+-- exactly the canonical arch-vendor-os spelling -- three or more
+-- hyphen-separated lowercase alphanumeric\/underscore components with
+-- no empties ('aarch64-apple-darwin', 'x86_64-unknown-linux-gnu',
+-- 'jvm-unknown-java25'); anything else ('""', short spellings such as
+-- 'wasm32-wasi', empty components, uppercase or punctuated components)
+-- refuses with the offending spelling as evidence. Leg resolution
+-- stays with the backend registry; this gate only keeps malformed
+-- targets from reaching discovery, binding, or publish. Every function
+-- below is pure and total: no spawn, no file reads, no partial
+-- functions.
+
+-- | Canonical target triple for pipeline-linked entrypoints: the
+-- architecture, the vendor, and the OS (with any extra hyphenated OS
+-- release joined back, so 'x86_64-unknown-linux-gnu' keeps
+-- 'linux-gnu'). Total.
+data TargetTriple = TargetTriple
+  { ttArch :: !String
+  , ttVendor :: !String
+  , ttOs :: !String
+  }
+  deriving (Eq, Show)
+
+-- | Fail-closed parse of one target-triple spelling into its three
+-- canonical components. See Note [Unified pipeline target triples].
+parseTargetTriple :: String -> Either String TargetTriple
+parseTargetTriple raw = assemble (splitTriple raw)
+  where
+    assemble (arch : vendor : osFirst : osRest)
+      | all isTripleComponent (arch : vendor : osFirst : osRest) =
+          Right (TargetTriple arch vendor (joinTripleOs osFirst osRest))
+      | otherwise =
+          Left ("invalid target triple: " ++ raw)
+    assemble _ =
+      Left ("invalid target triple: " ++ raw)
+
+-- | Split a spelling on hyphens. Total: the result is never empty.
+splitTriple :: String -> [String]
+splitTriple input = case break (== '-') input of
+  (chunk, []) -> [chunk]
+  (chunk, _ : rest) -> chunk : splitTriple rest
+
+-- | Join an OS head with its hyphenated tail. Total.
+joinTripleOs :: String -> [String] -> String
+joinTripleOs first rest = first ++ concatMap ('-' :) rest
+
+-- | One triple component: nonempty lowercase alphanumeric\/underscore.
+-- Total. Mirrors the character-class scans in 'isLanguageToggle'.
+isTripleComponent :: String -> Bool
+isTripleComponent component =
+  not (null component) && all isTripleChar component
+  where
+    isTripleChar c =
+      ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_'
 
 -- | First refusing stage name for diagnostics, from the same
 -- barrier order 'FullValidation' enforces. Falls back to
