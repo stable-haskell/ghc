@@ -239,6 +239,15 @@ public final class KillThreadOps {
   /**
    * Cold cross-scheduler park gate for {@link #killThread}.
    * See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+   *
+   * <p>Wave 29Z parity with the same-scheduler arm: the posted exception
+   * reuses the target's fiber-private {@code USER} wrapper for a repeated
+   * payload instead of allocating a fresh {@link HsException} per
+   * cross-scheduler kill (async/cancel rounds rethrow one closure per
+   * iteration). Wrapper identity is unobservable (handlers receive the
+   * payload, never the wrapper); the cell is scrubbed at termination
+   * (INV-HEAP-002), so the blocked-TSO interruption carries the same
+   * single-wrapper shape on both park paths.
    */
   private static int killCrossScheduler(
       Fiber sender, Scheduler targetSched, Fiber target, Object exceptionClosure) {
@@ -255,7 +264,7 @@ public final class KillThreadOps {
       // is pinned THROWTO_SUCCESS: return CONTINUE with the sender
       // unparked, exactly like same-scheduler "dead".
       boolean parked = targetSched.parkCrossSchedulerThrowTo(
-          sender, target, new HsException(HsException.USER, exceptionClosure));
+          sender, target, target.wrapUserException(exceptionClosure));
       if (!parked) {
         return Abi.CONTINUE;
       }

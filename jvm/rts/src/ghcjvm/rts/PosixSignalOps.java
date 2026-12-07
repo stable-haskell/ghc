@@ -1086,6 +1086,28 @@ public final class PosixSignalOps {
   }
 
   /**
+   * Fail-closed signo-range gate for the in-package observation rows
+   * ({@link #describe}, {@link #restoreDisposition}). An out-of-range
+   * signo refuses loudly with the named range BEFORE any native contact —
+   * the same bound {@link SignalHandlerStore} and {@link #install} enforce
+   * — instead of surfacing as a raw native {@code EINVAL} round-trip.
+   * The pure-profile refusal above stays first, so pure behavior is unchanged.
+   */
+  private static void checkSigRange(String what, int sig) {
+    int bound = SignalHandlerStore.nsig();
+    if (sig < 1 || sig >= bound) {
+      throw refuseBadSig(what, sig, bound);
+    }
+  }
+
+  /** B3 I/O hot-path cold outlining: cold bad-signo refusal constructor. */
+  private static IllegalStateException refuseBadSig(String what, int sig, int bound) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps " + what + " signo " + sig
+            + " outside 1.." + (bound - 1));
+  }
+
+  /**
    * B3 I/O hot-path cold outlining: cold failure constructors for the
    * native observation rows, so those rows carry zero string
    * concatenation. Same messages as the inline throws they replace.
@@ -1143,7 +1165,8 @@ public final class PosixSignalOps {
   /**
    * Observes the current disposition of {@code sig} without changing it.
    * Package-private: in-package observation for checks and diagnostics.
-   * Requires the native profile.
+   * Requires the native profile; an out-of-range signo refuses loudly
+   * (named-range {@code REFUSED}) before any native contact.
    *
    * @return {@code {kind, flags, maskEmpty}} with kind one of {@link
    *     #KIND_DFL}, {@link #KIND_IGN}, {@link #KIND_TRAMP}, {@link
@@ -1155,6 +1178,7 @@ public final class PosixSignalOps {
       throw new IllegalStateException(
           "REFUSED: PosixSignalOps describe requires the native profile");
     }
+    checkSigRange("describe", sig);
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       MemorySegment kind = arena.allocate(ValueLayout.JAVA_INT);
@@ -1218,7 +1242,8 @@ public final class PosixSignalOps {
    * Restores a previously observed DFL/IGN disposition with its exact
    * flags. Package-private: in-package diagnostic/restore (checks restore
    * scratch signals exactly, since close() deliberately never uninstalls).
-   * Requires the native profile.
+   * Requires the native profile; an out-of-range signo refuses loudly
+   * (named-range {@code REFUSED}) before any native contact.
    */
   static void restoreDisposition(int sig, int kind, int flags) {
     Binding binding = nativeBinding;
@@ -1226,6 +1251,7 @@ public final class PosixSignalOps {
       throw new IllegalStateException(
           "REFUSED: PosixSignalOps restoreDisposition requires the native profile");
     }
+    checkSigRange("restoreDisposition", sig);
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       int rc = (int) posi(binding, POSI_RESTORE).invokeExact(state, sig, kind, flags);

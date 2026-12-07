@@ -77,6 +77,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * sentinel-compat beyond that path is claimed. The runHandlers-table
  * bridge, the signal-store binding, and the Admission/Codegen row/leg are
  * integrator-owned and are not stubbed here: this helper stops at bytes.
+ * Every drained byte is range-gated to a plausible signo ({@code
+ * 1..nsig()-1}) before delivery; a corrupt byte refuses loudly instead
+ * of crossing to the bridge.
  *
  * <p>Ordering (INV-RTS-004): the owner claim serializes on one private
  * lock; the in-flight guard is a lock-free {@link AtomicBoolean} (single
@@ -576,6 +579,49 @@ public final class SignalIngressDrain {
     }
   }
 
+  /**
+   * Memoized valid-signo bound ({@code 1..bound-1}); {@code 0} until the
+   * first delivered drain resolves it via {@link SignalHandlerStore#nsig}.
+   * The value is OS-pinned and identical on every resolution, so a benign
+   * memoization race is impossible to observe. Resolved lazily (never at
+   * class init) so pure-profile class loading never touches the OS gate.
+   */
+  private static volatile int signoBound;
+
+  /**
+   * Fail-closed ingress queuing gate: every drained byte must be a plausible
+   * signo octet ({@code 1..nsig()-1}). The async trampoline emits valid
+   * signi only, so a corrupt byte (a synthetic-writer error or pipe
+   * corruption — never a real delivery) refuses loudly with the named range
+   * instead of being delivered to the staged owner bridge, which would
+   * index the signal table out of range. The bounded chunk is consumed by
+   * the classifying read but never delivered; the refusal names the first
+   * corrupt byte, so nothing is misdelivered and nothing is silent. The
+   * owner treats the refusal as fatal, exactly like every other loud
+   * refusal here.
+   */
+  private static void checkSignoBytes(byte[] bytes) {
+    int bound = signoBound;
+    if (bound == 0) {
+      bound = SignalHandlerStore.nsig();
+      signoBound = bound;
+    }
+    for (int i = 0; i < bytes.length; i++) {
+      int signo = bytes[i] & 0xFF;
+      if (signo < 1 || signo >= bound) {
+        throw refuseCorruptSigno(bytes[i], i, bound);
+      }
+    }
+  }
+
+  /** Cold corrupt-ingress refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseCorruptSigno(byte raw, int index, int bound) {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain corrupt signo byte " + (raw & 0xFF) + " at index " + index
+            + " outside 1.." + (bound - 1)
+            + " (the trampoline emits valid signi only; refusing corrupt ingress)");
+  }
+
   /** Exactly one bounded {@code read(2)} after readiness; classifies the result. */
   private static Outcome readReady(
       Binding binding, MemorySegment state, Arena arena, int rfd, int want) {
@@ -587,12 +633,14 @@ public final class SignalIngressDrain {
       throw failed("read", t);
     }
     if (rrc > 0) {
+      byte[] bytes = buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE);
+      checkSignoBytes(bytes);
       // Wave 19 Track 4: a delivered OS signal (e.g. SIGINT) is an
       // interrupt of the unbounded lane; invalidate before the owner
       // applies the payload, so timeout/Ctrl-C never hangs a loop that
       // skipped its fuel checks while the guard held.
       RtsSwitchPoints.invalidateSingleFiberUnbounded();
-      return Outcome.delivered(buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE));
+      return Outcome.delivered(bytes);
     }
     if (rrc == 0) {
       // Write end closed: impossible under the process-lifetime
