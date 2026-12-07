@@ -268,6 +268,71 @@ TARGETS = ("jvm", "jvm-temurin25", "jvm-graal25", "jvm-pure", "clr-net10",
 
 GHCI_WAYS = ("ghci", "ghci-opt")
 
+# Canonical facet-way spellings (Lane W183): the raw ``-O``/``-O1``/``O1``
+# spellings all name the repo-level optimized way ``opt`` (``-O1``), so
+# the ingestor stores the facet way canonicalized and a direct
+# ``ingest --way O1`` cannot fork a second ``O1`` facet next to the
+# ``opt`` facet measuring the same lane.  Mirrors ``WAY_ALIASES`` /
+# ``normalize_way`` in ``scripts/run_upstream_runtests.py`` and
+# ``scripts/pixel_auto_ingest.py`` (same four-key map, same direction).
+WAY_ALIASES = {
+    "-O": "opt",
+    "-O1": "opt",
+    "O1": "opt",
+    "opt": "opt",
+}
+
+# Ways the pixel matrix ingests and the viewer labels (mirror
+# ``KNOWN_WAYS`` in ``scripts/run_upstream_runtests.py``): the batch
+# ways ``normal``/``optasm``/``optllvm``/``opt``, ``O2``, the profiling
+# ways, the threaded lanes, and the ghci lanes.  ``opt`` (repo-level
+# ``-O1`` lane) vs ``O2`` vs ``normal`` stay three distinct facets:
+# normalization only folds alternative ``-O1`` spellings, never across
+# optimization levels.  Anything else fails closed at ingest: an
+# unknown ``--way`` would otherwise fork a non-comparable facet and
+# silently poison cross-way comparison.
+KNOWN_FACET_WAYS = frozenset({
+    "normal", "opt", "optasm", "optllvm", "O2",
+    "prof", "profasm", "profthreaded",
+    "threaded1", "threaded2", "threaded2_O2",
+    "ghci", "ghci-opt",
+})
+
+
+def normalize_way(way):
+    """Canonicalize a facet-way spelling to its stored facet key.
+
+    ``-O``/``-O1``/``O1``/``opt`` all become ``opt``; every other token
+    passes through unchanged for :func:`validate_facet_way` to accept
+    or refuse.  Non-string tokens pass through untouched (validation
+    fails them closed).
+    """
+    if isinstance(way, str) and way in WAY_ALIASES:
+        return WAY_ALIASES[way]
+    return way
+
+
+def validate_facet_way(way, label="--way"):
+    """Canonicalize *way* and refuse unknown/empty facet ways.
+
+    Returns the stored facet key (``O1`` -> ``opt``).  Non-strings,
+    empty/whitespace-only strings, NUL-carrying strings, and strings
+    outside :data:`KNOWN_FACET_WAYS` raise ``ValueError`` naming
+    *label* (``--way`` or ``--source-way``), so a typo such as ``o2``
+    or ``OPT`` can never fork a non-comparable facet.
+    """
+    if (not isinstance(way, str) or not way.strip() or "\0" in way):
+        raise ValueError(
+            "bad %s %r: pass a known facet way (one of: %s)"
+            % (label, way, ", ".join(sorted(KNOWN_FACET_WAYS))))
+    canonical = normalize_way(way)
+    if canonical not in KNOWN_FACET_WAYS:
+        raise ValueError(
+            "bad %s %r: unknown way; want one of: %s"
+            % (label, way, ", ".join(sorted(KNOWN_FACET_WAYS))))
+    return canonical
+
+
 # Targets whose backend is managed/JVM-like or otherwise non-NCG: the
 # upstream ``optasm`` way name would falsely imply emitted native
 # assembly there, so the viewer renders the honest ``opt (-O1)``
@@ -858,7 +923,16 @@ def parse_runtests_junit_with_timings(junit_path):
         match = _TESTCASE_NAME_RE.match(name)
         if match:
             test, way = match.group("test"), match.group("way")
+            if "(" in test or ")" in test:
+                raise ValueError(
+                    "malformed JUnit XML %s: testcase name %r carries "
+                    "parens (want <test>(<way>))" % (junit_path, name))
         else:
+            if "(" in name or ")" in name:
+                raise ValueError(
+                    "malformed JUnit XML %s: testcase name %r has a "
+                    "malformed way suffix (want <test>(<way>))" % (
+                        junit_path, name))
             test, way = name, tc.get("classname") or "normal"
         raw = "PASS"
         for child in tc:
@@ -1551,12 +1625,34 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     """
     if not target or not way:
         raise ValueError("--from-runtests requires --target and --way")
+    # Lane W183: store the facet way canonicalized (``O1`` -> ``opt``)
+    # so an aliased ``--way`` cannot fork a parallel facet next to the
+    # honest lane.  Unknown ways are NOT refused here: the pinned
+    # contract is evidence-driven (an unknown ingest way matches no
+    # evidence and fails closed below with ``no runtests entries for
+    # way``), and the upstream runner already refuses unknown ways
+    # before evidence is ever produced.
+    way = normalize_way(way)
+    # An explicitly passed ``--source-way`` is validated strictly; a
+    # defaulted one (inherited from ``--way``, possibly bogus) keeps
+    # the pinned evidence-driven contract and fails closed below with
+    # ``no runtests entries for way``.
+    source_way_explicit = source_way is not None
     if source_way is None:
         source_way = way
     if (not isinstance(source_way, str) or not source_way.strip()
             or "\0" in source_way):
         raise ValueError("bad --source-way %r: pass the evidence way "
                          "label (e.g. normal)" % (source_way,))
+    # Lane W183: the evidence-way filter is canonicalized the same way
+    # (``--source-way O1`` filters ``O1``-labeled evidence onto the
+    # ``opt`` facet); an explicitly unknown evidence way fails closed
+    # here instead of filtering everything out downstream.
+    source_way = normalize_way(source_way)
+    if source_way_explicit and source_way not in KNOWN_FACET_WAYS:
+        raise ValueError("bad --source-way %r: unknown way; want one of: %s"
+                         % (source_way,
+                            ", ".join(sorted(KNOWN_FACET_WAYS))))
     target = resolve_runtests_target(target)
     by_name = {}
     for tid, test in by_id.items():
@@ -1591,7 +1687,10 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     for directory, test, entry_way, raw, detail, time_ms in \
             parse_runtests_junit_with_timings(junit_path):
         seen_ways.add(entry_way)
-        if entry_way != source_way:
+        # Lane W183: filter on the canonical evidence way so
+        # ``O1``-labeled entries land on the ``opt`` facet instead of
+        # being silently skipped (or forking a parallel lane).
+        if normalize_way(entry_way) != source_way:
             continue
         tid = _runtests_resolve(directory, test, by_id, by_name,
                                 hint_by_test)
@@ -1618,7 +1717,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     if summary_path:
         for directory, test, entry_way, raw in summary_entries:
             seen_ways.add(entry_way)
-            if entry_way != source_way:
+            if normalize_way(entry_way) != source_way:
                 continue
             seen.add(test)
             tid = _runtests_resolve(directory, test, by_id, by_name)
@@ -6439,6 +6538,27 @@ def cmd_ingest(args):
                 "revision; move it aside or re-ingest from scratch"
                 % args.out)
         incoming_ids = {r.get("run_id") for r in runs["runs"]}
+        # Lane W183: a same-run_id replacement must never silently drop
+        # recorded columns.  A partial/truncated re-ingest (sharded
+        # JUnit carrying fewer outcomes than the stored run) used to
+        # clobber prior green cells with exit 0; refuse it loudly so
+        # the operator re-ingests the full evidence instead.
+        existing_by_id = {r.get("run_id"): r for r in existing["runs"]
+                          if isinstance(r, dict)}
+        for r in runs["runs"]:
+            prev = existing_by_id.get(r.get("run_id"))
+            if isinstance(prev, dict):
+                lost = (set((prev.get("outcomes") or {}))
+                        - set((r.get("outcomes") or {})))
+                if lost:
+                    raise SystemExit(
+                        "ingest: refusing to replace run %r: incoming "
+                        "evidence drops %d recorded columns (%s%s); "
+                        "re-ingest the full evidence under the same "
+                        "commit/target/way or ingest under a new one"
+                        % (r.get("run_id"), len(lost),
+                           ", ".join(sorted(lost)[:12]),
+                           "" if len(lost) <= 12 else ", ..."))
         merged = [r for r in existing["runs"]
                   if r.get("run_id") not in incoming_ids]
         merged.extend(runs["runs"])
@@ -6473,8 +6593,24 @@ def cmd_render(args):
 
 def cmd_diff_facets(args):
     catalog, runs_data = _load_both(args)
-    a = facet_runs(runs_data["runs"], args.target_a, args.way_a)
-    b = facet_runs(runs_data["runs"], args.target_b, args.way_b)
+    # Lane W183: cross-facet requests resolve through the same
+    # canonical way keys the ingestor stores (``O1`` -> ``opt``), so a
+    # ``diff-facets --way-a opt --way-b O1`` compares one lane against
+    # itself loudly instead of diffing two spellings of the same facet
+    # as if they were distinct lanes.  Unknown ways fail closed here
+    # (they can never match a stored facet); identical facets are
+    # refused instead of rendering a vacuous all-same PNG.
+    try:
+        way_a = validate_facet_way(args.way_a, label="--way-a")
+        way_b = validate_facet_way(args.way_b, label="--way-b")
+    except ValueError as exc:
+        raise SystemExit("diff-facets: %s" % exc)
+    if (args.target_a, way_a) == (args.target_b, way_b):
+        raise SystemExit("diff-facets: identical facets %s/%s; pass two "
+                         "distinct target/way pairs" % (args.target_a,
+                                                         way_a))
+    a = facet_runs(runs_data["runs"], args.target_a, way_a)
+    b = facet_runs(runs_data["runs"], args.target_b, way_b)
     if not a or not b:
         raise SystemExit("both facets need at least one run")
     n = min(len(a), len(b))
