@@ -2596,23 +2596,61 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     return proc.returncode
 
 
+# Pixel-flow opt-in for the installed compiler's embedded ghcd client
+# (exported by scripts/pixel_remote_bootstrap.sh as 1/true/yes/on,
+# trimmed, case-insensitive, mirroring ghc_daemon_lifecycle). The
+# in-repo lifecycle contract only knows GHC_USE_DAEMON /
+# GHC_JVM_USE_DAEMON; the adapter honors this key as the same opt-in
+# so socket validation, the bounded readiness probe, and the cold
+# fallback apply to the pixel flow too.
+GHCD_USE_VARS = ("GHC_JVM_USE_GHCD",)
+
+#: Daemon-client env keys the cold fallback strips beyond
+#: ghc_daemon_lifecycle.DAEMON_ENV_VARS. Leaving the pixel opt-in set
+#: would re-dial the broken socket inside the "cold" compile and wedge
+#: it again, so the fallback removes it too (a fresh copy; the input
+#: env is never mutated).
+GHCD_EXTRA_STRIP_VARS = GHCD_USE_VARS
+
+
+def _ghcd_client_requested(clean: dict[str, str]) -> bool:
+    """True when the pixel flow opts into the embedded daemon client.
+
+    Truthy values mirror ghc_daemon_lifecycle (1/true/yes/on, trimmed,
+    case-insensitive); anything else (including unset) is cold.
+    """
+    for key in GHCD_USE_VARS:
+        raw = clean.get(key, "")
+        if isinstance(raw, str) and raw.strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
 # Note [Adapter resident daemon routing]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The installed native compiler routes compiles through its
 # persistent resident daemon by itself when the operator opts in
-# (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``, socket
-# ``GHC_DAEMON_SOCKET``/``GHC_JVM_DAEMON_SOCKET``; the binary
-# auto-spawns the daemon under a spawn lock when the socket is
-# cold). No compile argv changes at this seam: flags, oracle
-# behavior, and goldens stay byte-identical (INV-TEST-001/003), and
-# the compiler env already carries these keys through
-# :func:`compiler_environment` untouched. :func:`maybe_route_via_daemon`
-# only (1) fail-closed validates an explicitly pinned socket (relative
-# paths and overlong paths refuse with exit 2 before any compile),
-# and (2) probes daemon readiness over the exact exec route; a dead
-# or unreachable daemon falls back to the deterministic cold compile
-# with one stderr line, never a hang and never altered artifacts.
-# Native-cross routes (stock GHC, no daemon client) never probe.
+# (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``, or the pixel flow's
+# ``GHC_JVM_USE_GHCD``; socket ``GHC_DAEMON_SOCKET`` /
+# ``GHC_JVM_DAEMON_SOCKET``; the binary auto-spawns the daemon under
+# a spawn lock when the socket is cold). No compile argv changes at
+# this seam: flags, oracle behavior, and goldens stay byte-identical
+# (INV-TEST-001/003), and the compiler env already carries these keys
+# through :func:`compiler_environment` untouched.
+# :func:`maybe_route_via_daemon` only (1) fail-closed validates an
+# explicitly pinned socket (relative paths and overlong paths refuse
+# with exit 2 before any compile -- an overlong macOS sun_path would
+# otherwise surface mid-run as bare ``[Errno 22] Invalid argument``
+# or wedge the embedded client in its connect-retry wait until the
+# driver kills the test, i.e. job-1584/job-1585), and (2) probes
+# daemon readiness over the exact exec route on a bound (30 s); a
+# dead or unreachable daemon falls back to the deterministic cold
+# compile with one stderr line, stripping every daemon key including
+# the pixel opt-in, never a hang and never altered artifacts.
+# Epoch binding on socket reuse is the daemon's own gate
+# (ghcd.serve refuses/takes over on fingerprint mismatch, INV-COMP-008);
+# the adapter only probes liveness. Native-cross routes (stock GHC, no
+# daemon client) never probe.
 def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
                            target: InstalledTarget | NativeTarget) -> dict[str, str]:
     """Validate daemon env and fall back to cold compile when unavailable.
@@ -2631,23 +2669,37 @@ def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
         import ghc_daemon_lifecycle as _daemon
     except ImportError as error:
         if any(clean.get(key, "").strip()
-               for key in ("GHC_USE_DAEMON", "GHC_JVM_USE_DAEMON")):
+               for key in ("GHC_USE_DAEMON", "GHC_JVM_USE_DAEMON", *GHCD_USE_VARS)):
             raise AdapterError(
                 'resident daemon requested but ghc_daemon_lifecycle is '
                 'unavailable: %s' % (error,)) from error
         return clean
-    if not _daemon.daemon_enabled(clean):
+    enabled = _daemon.daemon_enabled(clean)
+    ghcd = _ghcd_client_requested(clean)
+    if not enabled and not ghcd:
         return clean
-    problem = _daemon.validate_daemon_env(clean)
-    if problem is not None:
-        raise AdapterError('resident daemon misconfigured: %s' % (problem,))
+    if enabled:
+        problem = _daemon.validate_daemon_env(clean)
+        if problem is not None:
+            raise AdapterError('resident daemon misconfigured: %s' % (problem,))
+    else:
+        # Pixel-flow opt-in without the lifecycle keys: still fail
+        # closed on an explicitly pinned socket before any compile.
+        pinned = _daemon.explicit_socket(clean)
+        if pinned is not None:
+            problem = _daemon.validate_socket_path(pinned)
+            if problem is not None:
+                raise AdapterError('resident daemon misconfigured: %s' % (problem,))
     if _daemon.probe_daemon(prefix, clean):
         return clean
     sys.stderr.write(
         'ghc-testsuite compiler adapter: resident daemon unreachable; '
         'falling back to the cold compile\n')
     sys.stderr.flush()
-    return _daemon.strip_daemon_env(clean)
+    fallback = _daemon.strip_daemon_env(clean)
+    for key in GHCD_EXTRA_STRIP_VARS:
+        fallback.pop(key, None)
+    return fallback
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:

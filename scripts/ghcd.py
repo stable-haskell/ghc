@@ -85,6 +85,60 @@ def _compiler_fingerprint(path: str) -> tuple[int, int] | None:
     return (st.st_mtime_ns, st.st_size)
 
 
+#: Bound for a Unix socket path in bytes (macOS ``sun_path`` is 104 bytes
+#: including the NUL terminator -- the most restrictive common limit, so a
+#: pinned path works everywhere). Overlong paths fail ``bind``/``connect``
+#: with ``[Errno 22] Invalid argument`` instead of a diagnosable error, so
+#: every entry point validates first (see :func:`validate_socket_path`).
+MAX_SOCKET_PATH_BYTES = 104
+
+#: Bounded blocking time for daemon-side socket sends (status/compile
+#: responses). Reads are already bounded by :func:`_read_request` (30 s);
+#: an unbounded send lets one stalled client wedge its handler thread
+#: forever, so :func:`_handle_connection` applies this bound too.
+SEND_TIMEOUT_SECONDS = 30.0
+
+#: Bounded wait when :func:`serve` stops a stale epoch-mismatched daemon
+#: before taking over its socket (INV-COMP-008). Expiry fails closed.
+STALE_TAKEOVER_TIMEOUT_S = 10.0
+
+
+def _sha_file(path: str) -> str | None:
+    """SHA-256 hex digest of ``path``, or ``None`` when unreadable.
+
+    The INV-COMP-008 daemon epoch: :func:`serve` binds the socket to this
+    digest and restarts (never reuses) a live daemon whose epoch differs,
+    so a rebuilt compiler/RTS can never serve stale bytecode.
+    """
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as stream:
+            for block in iter(lambda: stream.read(1048576), b""):
+                digest.update(block)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def validate_socket_path(path: str) -> str | None:
+    """Fail-closed validation of a daemon socket path.
+
+    Returns an error string when the path is unusable (relative,
+    embedded NUL/newline, or over the AF_UNIX length bound), else None.
+    Mirrors ``ghc_daemon_lifecycle.validate_socket_path`` without
+    importing it (ghcd stays dependency-free for installs).
+    """
+    if not path or not os.path.isabs(path):
+        return "daemon socket must be an absolute path, got %r" % (path,)
+    if any(c in path for c in ("\0", "\r", "\n")):
+        return "daemon socket carries NUL/newline; refusing %r" % (path,)
+    if len(path.encode("utf-8")) > MAX_SOCKET_PATH_BYTES:
+        return ("daemon socket exceeds %d bytes: %r "
+                "(AF_UNIX sun_path is bounded; use a shorter TMPDIR)" %
+                (MAX_SOCKET_PATH_BYTES, path))
+    return None
+
+
 def _socket_tag(compiler: str) -> str:
     """Short stable tag binding a default socket path to one compiler binary."""
     try:
@@ -365,12 +419,19 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
             pass
 
 
-def _probe_live(sock_path: str, *, timeout: float = 2.0) -> bool:
-    """True when a live daemon answers ``status`` on ``sock_path``."""
+def _status_response(sock_path: str, *, timeout: float = 2.0) -> dict | None:
+    """The live daemon's status mapping, or None when unreachable/invalid.
+
+    An overlong/unusable socket path is never dialed (it could only
+    fail ``connect`` with ``[Errno 22]``); a stalled acceptor that never
+    answers expires on the bound instead of wedging the caller.
+    """
+    if validate_socket_path(sock_path) is not None:
+        return None
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     except OSError:
-        return False
+        return None
     try:
         conn.settimeout(timeout)
         conn.connect(sock_path)
@@ -378,14 +439,42 @@ def _probe_live(sock_path: str, *, timeout: float = 2.0) -> bool:
         # See Note [B3 socket line buffering].
         line = _recv_line(conn)
         resp = json.loads(line.decode("utf-8"))
-        return isinstance(resp, dict) and resp.get("status") == "ok"
     except (OSError, ValueError):
-        return False
+        return None
     finally:
         try:
             conn.close()
         except OSError:
             pass
+    return resp if isinstance(resp, dict) else None
+
+
+def _probe_live(sock_path: str, *, timeout: float = 2.0) -> bool:
+    """True when a live daemon answers ``status`` on ``sock_path``."""
+    resp = _status_response(sock_path, timeout=timeout)
+    return isinstance(resp, dict) and resp.get("status") == "ok"
+
+
+def _reuse_decision(sock_path: str, compiler: str) -> str:
+    """How :func:`serve` must treat a live daemon on ``sock_path``.
+
+    Returns ``"reuse"`` only when both epochs are known and equal (the
+    same compiler generation already serves: refuse the collision);
+    ``"refuse"`` when our own epoch is unknowable (never disturb a live
+    daemon blind); otherwise ``"takeover"`` (epoch mismatch, or a live
+    daemon predating the epoch field: bounded stop, then bind fresh).
+    INV-COMP-008: a rebuilt compiler/RTS is never served stale bytes.
+    """
+    resp = _status_response(sock_path)
+    live_epoch = resp.get("compiler_sha256") if isinstance(resp, dict) else None
+    if not isinstance(live_epoch, str) or not live_epoch:
+        live_epoch = None
+    our_epoch = _sha_file(compiler)
+    if live_epoch is not None and our_epoch is not None and live_epoch == our_epoch:
+        return "reuse"
+    if our_epoch is None:
+        return "refuse"
+    return "takeover"
 
 
 def _socket_parent_ok(parent: str) -> tuple[bool, str]:
@@ -428,6 +517,10 @@ class DaemonState:
         self.compiler = compiler
         self.socket_path = socket_path
         self.semaphore = threading.Semaphore(self.max_jobs)
+        # INV-COMP-008 epoch, fingerprinted once: every status answer
+        # binds the socket to this digest (None when unreadable; the
+        # reuse gate then refuses blind collisions, never blind reuse).
+        self.compiler_sha256 = _sha_file(compiler)
         self.lock = threading.Lock()
         self.active_jobs = 0
         self.queued_jobs = 0
@@ -452,6 +545,7 @@ class DaemonState:
                 "pid": os.getpid(),
                 "socket": self.socket_path,
                 "compiler": self.compiler,
+                "compiler_sha256": self.compiler_sha256,
                 "max_jobs": self.max_jobs,
                 "active_jobs": self.active_jobs,
                 "queued_jobs": self.queued_jobs,
@@ -689,6 +783,15 @@ def _handle_connection(conn: socket.socket, state: DaemonState) -> None:
     try:
         if not _verify_peer_uid(conn, state.socket_path):
             return
+        # Bound every blocking socket op on this connection: reads via
+        # _read_request (30 s) and -- new -- every response send, so one
+        # stalled client can wedge at most its own handler thread for
+        # the bound, never the daemon. Scheduler waits
+        # (_client_disconnected) use non-blocking peeks, unaffected.
+        try:
+            conn.settimeout(SEND_TIMEOUT_SECONDS)
+        except (OSError, ValueError):
+            pass
         try:
             req = _read_request(conn)
         except (ValueError, json.JSONDecodeError, socket.timeout) as exc:
@@ -746,6 +849,43 @@ def _idle_watchdog(state: DaemonState, idle_timeout: float) -> None:
             return
 
 
+def _settle_live_socket(sock_path: str, compiler: str) -> str | None:
+    """Apply the INV-COMP-008 reuse gate to a socket path.
+
+    Returns None when the caller may proceed to bind (no live daemon,
+    or a stale one was stopped on the bound); otherwise an error line
+    for stderr. The same compiler generation already serving refuses
+    the collision; a stale epoch (rebuilt compiler/RTS, or a live
+    daemon predating the epoch field) is stopped on a bound and taken
+    over, never reused; an unfingerprintable local compiler never
+    disturbs a live daemon blind.
+    """
+    if not os.path.lexists(sock_path) or not _probe_live(sock_path):
+        return None
+    decision = _reuse_decision(sock_path, compiler)
+    if decision == "reuse":
+        return f"ghcd: daemon already running on {sock_path}"
+    if decision == "refuse":
+        return (
+            "ghcd: daemon already running on "
+            f"{sock_path} and the local compiler "
+            "fingerprint is unavailable; refusing to "
+            "disturb it"
+        )
+    print(
+        f"ghcd: stale daemon epoch on {sock_path}; "
+        "stopping it before binding fresh",
+        file=sys.stderr,
+    )
+    _client_shutdown(sock_path, timeout=STALE_TAKEOVER_TIMEOUT_S)
+    deadline = time.monotonic() + STALE_TAKEOVER_TIMEOUT_S
+    while time.monotonic() < deadline and _probe_live(sock_path):
+        time.sleep(0.05)
+    if _probe_live(sock_path):
+        return f"ghcd: stale daemon on {sock_path} did not stop"
+    return None
+
+
 def serve(
     *,
     socket_path: str,
@@ -755,6 +895,12 @@ def serve(
 ) -> int:
     """Run the accept loop until ``--shutdown`` or the idle timeout."""
     socket_path = os.path.abspath(socket_path)
+    # Fail fast with a diagnosable message: binding an overlong path
+    # would otherwise die in ``bind`` with bare ``[Errno 22]``.
+    problem = validate_socket_path(socket_path)
+    if problem is not None:
+        print(f"ghcd: {problem}", file=sys.stderr)
+        return 1
     parent = os.path.dirname(socket_path) or "."
     if not os.path.lexists(parent):
         try:
@@ -774,6 +920,13 @@ def serve(
         uid = os.getuid()
     except AttributeError:  # pragma: no cover - non-POSIX fallback
         uid = 0
+    # The live-socket gate runs BEFORE the lock below: a takeover
+    # candidate must be able to stop the lock-holding stale daemon
+    # first (the lock releases when the stale serve loop exits).
+    err = _settle_live_socket(socket_path, compiler)
+    if err is not None:
+        print(err, file=sys.stderr)
+        return 1
     # Lifetime daemon lock: exactly one daemon owns this socket path. The
     # lock file is created mode 0600 and held open until serve() exits.
     lock_fd: int | None = None
@@ -816,13 +969,13 @@ def serve(
                 pass
             return 1
     try:
+        # Re-gate under the lock: another daemon may have bound between
+        # the pre-lock check and the lock acquisition.
+        err = _settle_live_socket(socket_path, compiler)
+        if err is not None:
+            print(err, file=sys.stderr)
+            return 1
         if os.path.lexists(socket_path):
-            if _probe_live(socket_path):
-                print(
-                    f"ghcd: daemon already running on {socket_path}",
-                    file=sys.stderr,
-                )
-                return 1
             try:
                 st_sock = os.lstat(socket_path)
             except OSError as exc:
@@ -847,6 +1000,16 @@ def serve(
                 )
                 return 1
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        # Note [ghcd close-on-exec]:
+        # ``socket.socket`` fds are non-inheritable by default (PEP 446)
+        # and ``subprocess.Popen`` uses ``close_fds=True``, so exec'd
+        # compilers never inherit daemon fds. The explicit calls below
+        # pin that contract (and are asserted by the w190-03 triad) so
+        # a future default change cannot leak the listener into builds.
+        try:
+            os.set_inheritable(listener.fileno(), False)
+        except (OSError, ValueError):
+            pass
         try:
             # Create the socket with no group/other bits from the start, then
             # tighten to 0600 (bind applies the umask to 0777, yielding 0700).
@@ -892,6 +1055,11 @@ def serve(
                     continue
                 except OSError:
                     break
+                # See Note [ghcd close-on-exec].
+                try:
+                    os.set_inheritable(conn.fileno(), False)
+                except (OSError, ValueError):
+                    pass
                 with state.lock:
                     state._touch()
                 worker = threading.Thread(
@@ -938,6 +1106,10 @@ def serve(
 
 
 def _client_status(socket_path: str) -> int:
+    problem = validate_socket_path(socket_path)
+    if problem is not None:
+        print(f"ghcd: {problem}", file=sys.stderr)
+        return 1
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         conn.settimeout(5.0)
@@ -963,6 +1135,9 @@ def _client_status(socket_path: str) -> int:
 
 
 def _client_shutdown(socket_path: str, *, timeout: float = 10.0) -> int:
+    # An unusable path can host no daemon: idempotent success, no noise.
+    if validate_socket_path(socket_path) is not None:
+        return 0
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         conn.settimeout(5.0)
