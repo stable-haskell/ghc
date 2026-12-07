@@ -18,12 +18,14 @@ import java.util.Set;
  * {@code Spec} shapes. Claims: {@code primops/families/minmax.json}
  * (governor hookup).
  *
- * <p>Min/max follow {@link Math#min}/{@link Math#max} (IEEE 754-2019
- * minimum/maximum: a NaN operand yields NaN; mixed zeros yield -0 for min
- * and +0 for max). The vendor contract (primops.txt.pp) leaves the
- * NaN-operand and numerically-equal selection explicitly unspecified, so
- * those observations are predicates or observation-only, never required
- * bit patterns (frozen policy P1-P5 in {@code FpExactSlice.hs}).
+ * <p>Min/max follow {@link Math#min}/{@link Math#max} exactly: a NaN
+ * operand propagates to NaN (unlike IEEE 754-2019 minimum/maximum, which
+ * ignore a lone NaN), and mixed zeros yield -0 for min and +0 for max,
+ * matching Haskell {@code min}/{@code max} on every non-NaN row. The
+ * vendor contract (primops.txt.pp) leaves the NaN-operand selection
+ * explicitly unspecified, so NaN rows are predicates or
+ * observation-only, never required bit patterns (frozen policy P1-P5 in
+ * {@code FpExactSlice.hs}).
  *
  * <p>B3 prim-misc slice: the row table stays {@code static final}; the
  * registries are static instances (no per-call {@code Map.of}/{@code

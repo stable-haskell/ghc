@@ -2,8 +2,12 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Double;
+import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_void;
 
 import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +36,15 @@ public final class IntFamily implements PrimopFamilySpi {
   public Map<String, Handler> handlers() {
     return NO_HANDLERS;
   }
+
+  // B3 intword slice: the quotient-overflow refusal shares the cold
+  // ArithmeticException shape of WordQuotRem2Family (no per-emit
+  // descriptor allocation); the hot linear span keeps only loads,
+  // compares, and forward branches.
+  private static final ClassDesc CD_ARITHMETIC_EXCEPTION =
+      ClassDesc.of("java.lang.ArithmeticException");
+  private static final MethodTypeDesc MT_STRING_VOID =
+      MethodTypeDesc.of(CD_void, CD_String);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -86,7 +99,16 @@ public final class IntFamily implements PrimopFamilySpi {
       CompareFamily.selectNonzero(cb);
       cb.lstore(r[0]);
     });
-    out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
+    // Truncated (JLS 15.17.2/15.17.3) division, matching the pinned native
+    // compiler: a zero divisor raises (the raw ldiv/lrem ArithmeticException
+    // "/ by zero", before any result store). The one extra unrepresentable
+    // row, Long.MIN_VALUE `quot` -1 (the x86 idiv #DE analogue; the JVM's
+    // ldiv would wrap it silently), raises via the explicit cold guard in
+    // truncQuot/truncQuotRem below: the native oracle raises arithmetic
+    // overflow there. remInt# needs no guard: the native oracle stays 0
+    // on (MIN_VALUE, -1) and the raw lrem already yields exactly that, so
+    // guarding rem would over-refuse a defined result.
+    out.put("quotInt#", IntFamily::truncQuot);
     out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
     out.put("andI#", EmitterSupport.binary(CodeBuilder::land));
     out.put("orI#", EmitterSupport.binary(CodeBuilder::lor));
@@ -103,27 +125,17 @@ public final class IntFamily implements PrimopFamilySpi {
     // B3: shared instance (see Note [B3 Indexed Compare Rows]); no
     // throwaway family allocation per IntFamily class-init.
     out.putAll(CompareFamily.compareEmitters());
-    // B3 single-division quotRemInt#: q = n `quot` d first (a zero divisor
-    // raises here, before any result store, exactly like the two-division
-    // shape), then r = n - q*d via lmul/lsub. Java longs wrap mod 2^64 and
-    // q*d + r == n holds over the integers with the sign of n on r, so the
-    // multiply-subtract remainder is exact for every dividend/divisor pair
-    // (truncation identity: n == (n `quot` d)*d + (n `rem` d)). Same
-    // discipline as WordFamily.quotRemWord#: callers needing both halves
-    // halve the division work, while the single-need quotInt#/remInt# legs
-    // keep their lone division.
-    out.put("quotRemInt#", (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.ldiv();
-      cb.lstore(r[0]);
-      cb.lload(a[0]);
-      cb.lload(r[0]);
-      cb.lload(a[1]);
-      cb.lmul();
-      cb.lsub();
-      cb.lstore(r[1]);
-    });
+    // B3 single-division quotRemInt#: the MIN/-1 guard in truncQuotRem
+    // raises before any result store (exactly like the zero divisor, which
+    // raises in the leading ldiv), then q = n `quot` d and r = n - q*d via
+    // lmul/lsub. Java longs wrap mod 2^64 and q*d + r == n holds over the
+    // integers with the sign of n on r, so the multiply-subtract remainder
+    // is exact for every definable dividend/divisor pair (truncation
+    // identity: n == (n `quot` d)*d + (n `rem` d)). Same discipline as
+    // WordFamily.quotRemWord#: callers needing both halves halve the
+    // division work, while the single-need quotInt#/remInt# legs keep
+    // their lone division.
+    out.put("quotRemInt#", IntFamily::truncQuotRem);
     // Conversions claimed by this family (old conversions section).
     out.put("int2Word#", EmitterSupport.unary(cb -> {}));
     out.put("chr#", EmitterSupport.unary(cb -> {}));
@@ -150,6 +162,89 @@ public final class IntFamily implements PrimopFamilySpi {
       EmitterSupport.storeFloat(cb, r[0]);
     });
     return Map.copyOf(out);
+  }
+
+  /**
+   * Truncated 64-bit quotient with the native overflow contract: every row
+   * keeps the single raw {@code ldiv} except {@code Long.MIN_VALUE / -1},
+   * whose 65-bit quotient is unrepresentable. The pinned native compiler
+   * raises arithmetic overflow there (the x86 {@code idiv} #DE analogue),
+   * while the JVM's {@code ldiv} would wrap silently, so the two forward
+   * guard jumps refuse exactly that row through an outlined cold
+   * {@link ArithmeticException} (same carrier as divide-by-zero, same
+   * cold-block discipline as {@code WordQuotRem2Family}), before any
+   * result store. A zero divisor still raises in the {@code ldiv} itself.
+   */
+  private static void truncQuot(CodeBuilder cb, int[] a, int[] r) {
+    var noOverflow = cb.newLabel();
+    var done = cb.newLabel();
+    var coldOverflow = cb.newLabel();
+    cb.lload(a[1]);
+    cb.iconst_m1();
+    cb.i2l();
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.lload(a[0]);
+    cb.ldc(Long.MIN_VALUE);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.goto_(coldOverflow);
+    cb.labelBinding(noOverflow);
+    cb.lload(a[0]);
+    cb.lload(a[1]);
+    cb.ldiv();
+    cb.lstore(r[0]);
+    cb.goto_(done);
+    cb.labelBinding(coldOverflow);
+    throwArithmetic(cb, "quotInt#: signed quotient overflow");
+    cb.labelBinding(done);
+  }
+
+  /**
+   * Simultaneous truncated quotient and remainder with the same native
+   * overflow contract as {@link #truncQuot}: the MIN/-1 guard raises before
+   * either result slot is stored (the remainder would be the exact
+   * {@code 0}, but the pair as a whole is undefined natively), then the
+   * single-division {@code q = n / d}, {@code r = n - q*d} shape.
+   */
+  private static void truncQuotRem(CodeBuilder cb, int[] a, int[] r) {
+    var noOverflow = cb.newLabel();
+    var done = cb.newLabel();
+    var coldOverflow = cb.newLabel();
+    cb.lload(a[1]);
+    cb.iconst_m1();
+    cb.i2l();
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.lload(a[0]);
+    cb.ldc(Long.MIN_VALUE);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.goto_(coldOverflow);
+    cb.labelBinding(noOverflow);
+    cb.lload(a[0]);
+    cb.lload(a[1]);
+    cb.ldiv();
+    cb.lstore(r[0]);
+    cb.lload(a[0]);
+    cb.lload(r[0]);
+    cb.lload(a[1]);
+    cb.lmul();
+    cb.lsub();
+    cb.lstore(r[1]);
+    cb.goto_(done);
+    cb.labelBinding(coldOverflow);
+    throwArithmetic(cb, "quotRemInt#: signed quotient overflow");
+    cb.labelBinding(done);
+  }
+
+  /** Cold {@link ArithmeticException} construction, never on the hot path. */
+  private static void throwArithmetic(CodeBuilder cb, String message) {
+    cb.new_(CD_ARITHMETIC_EXCEPTION);
+    cb.dup();
+    cb.ldc(message);
+    cb.invokespecial(CD_ARITHMETIC_EXCEPTION, "<init>", MT_STRING_VOID);
+    cb.athrow();
   }
 
   /**

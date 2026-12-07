@@ -14,10 +14,22 @@ import java.util.Set;
 /**
  * Emitters for the 8/16-bit {@code MutableByteArray#} CAS operations.
  *
+ * <p>Narrow sign-masking contract (pinned by the {@code runtime} legs of
+ * {@code NarrowByteArrayCasFamilyCheck}): the emitter forwards the raw
+ * 64-bit expected/desired lanes and stores the raw 64-bit witness. The
+ * callee ({@code ghcjvm.rts.NarrowByteArrayCasOps}) truncates both inputs
+ * to the low 8/16 bits and sign-extends the witness to the canonical
+ * {@code Int8#}/{@code Int16#} form, so non-canonical high bits never
+ * reach the cover compare and a stored lane always reads back
+ * sign-extended.
+ *
  * <p>Canonical location: {@code jvm/compiler/src/ghcjvm/compiler/}, with claims in
- * {@code primops/families/narrowbacas.json}. Pre-registration: the {@code Primops},
- * {@code Admission}, and {@code Loader} rows plus table implemented-flags are
- * coordinator-owned and land at integration.
+ * {@code primops/families/narrowbacas.json}. Registration has landed:
+ * {@code Primops.registerNarrowByteArrayCasFamily} wires both Spec rows
+ * (verified by the {@code registered} legs of
+ * {@code NarrowByteArrayCasFamilyCheck}); {@code Admission} covers them
+ * through the generic Spec path, and this family keeps the two-row
+ * emitter inventory only.
  *
  * <p>B3 misc slice (See Note [B3 Misc Families Perf] on {@link
  * PrimopFamilySpi}): the descriptors and the row table stay {@code static
