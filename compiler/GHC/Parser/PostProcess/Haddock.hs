@@ -52,6 +52,9 @@ module GHC.Parser.PostProcess.Haddock (addHaddockToModule) where
 import GHC.Prelude hiding (head, init, last, mod, tail)
 
 import GHC.Hs
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 import GHC.Types.SrcLoc
 
@@ -1427,7 +1430,12 @@ reportExtraDocs =
 ********************************************************************* -}
 
 mkDocHsDecl :: EpLayout -> PsLocated HdkComment -> Maybe (LHsDecl GhcPs)
+#if defined(__MHS__)
+-- XRec (GhcPass 'Parsed) has no Functor instance. Same mapping as fmap.
+mkDocHsDecl layout a = mapXRec @(GhcPass 'Parsed) (DocD noExtField) <$> mkDocDecl layout a
+#else
 mkDocHsDecl layout a = fmap (DocD noExtField) <$> mkDocDecl layout a
+#endif
 
 mkDocDecl :: EpLayout -> PsLocated HdkComment -> Maybe (LDocDecl GhcPs)
 mkDocDecl layout (L l_comment hdk_comment)
@@ -1641,8 +1649,18 @@ flattenBindsAndSigs (all_bs, all_ss, all_ts, all_tfis, all_dfis, all_docs) =
     mapLL (\d -> DocD noExtField d) all_docs
   ]
 
+#if defined(__MHS__)
+-- The decl list is XRec, which does not reduce to GenLocated in this module.
+cmpBufSpanA :: LHsDecl GhcPs -> LHsDecl GhcPs -> Ordering
+cmpBufSpanA x y =
+    cmpBufSpan (L (locA la) ()) (L (locA lb) ())
+  where
+    L la _ = unsafeCoerce x :: GenLocated SrcSpanAnnA (HsDecl GhcPs)
+    L lb _ = unsafeCoerce y :: GenLocated SrcSpanAnnA (HsDecl GhcPs)
+#else
 cmpBufSpanA :: GenLocated (EpAnn a1) a2 -> GenLocated (EpAnn a3) a2 -> Ordering
 cmpBufSpanA (L la a) (L lb b) = cmpBufSpan (L (locA la) a) (L (locA lb) b)
+#endif
 
 {- *********************************************************************
 *                                                                      *
@@ -1651,8 +1669,13 @@ cmpBufSpanA (L la a) (L lb b) = cmpBufSpan (L (locA la) a) (L (locA lb) b)
 ********************************************************************* -}
 
 -- Map a function over a list of located items.
+#if defined(__MHS__)
+-- XRec (GhcPass 'Parsed) has no Functor instance.
+mapLL f = map (mapXRec @(GhcPass 'Parsed) f)
+#else
 mapLL :: (a -> b) -> [GenLocated l a] -> [GenLocated l b]
 mapLL f = map (fmap f)
+#endif
 
 {- Note [Old solution: Haddock in the grammar]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
