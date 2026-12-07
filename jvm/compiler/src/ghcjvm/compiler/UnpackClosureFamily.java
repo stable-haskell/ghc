@@ -22,8 +22,9 @@ import java.util.Set;
  * ghcjvm.rts.UnpackClosureOps}.
  *
  * <p>Shape: {@code a -> (# Addr#, ByteArray#, Array# b #)} (one
- * lev-polymorphic reference operand, three reference results, {@code
- * NoEffect}). The primop never enters or forces its argument: the RTS
+ * lifted reference operand — plain {@code a}, deliberately not levpoly —
+ * three reference results, {@code NoEffect}). The primop never enters or
+ * forces its argument: the RTS
  * entry returns the pinned triple on the reference bank ({@code r[0]}
  * the {@code Addr#} info struct base, {@code r[1]} the whole-closure
  * {@code ByteArray#}, {@code r[2]} the payload {@code Array#}) or
@@ -161,6 +162,9 @@ public final class UnpackClosureFamily implements PrimopFamilySpi {
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != 1) {
       throw new Codegen.Failure(name + " expects one argument");
+    }
+    if (op.resultReps().size() != 3) {
+      throw new Codegen.Failure(name + " expects three results");
     }
     int closure = refArg(ctx, args, 0, m, name + " closure");
     boolean nonTail = !(k instanceof Codegen.Tail);

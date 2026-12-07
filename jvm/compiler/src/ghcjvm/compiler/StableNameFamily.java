@@ -17,6 +17,20 @@ import java.util.Set;
  * dispatch; both fit the ordinary Spec-lane ABI. {@code Primops} keeps the
  * {@code Spec} shapes. Claims: {@code primops/families/stablename.json}.
  *
+ * <p>GHC shapes (pinned {@code primops.txt.pp}): {@code makeStableName#
+ * :: a_levpoly -> State# RealWorld -> (# State# RealWorld, StableName#
+ * a_levpoly #)} saturates at (2, 2) and {@code stableNameToInt# ::
+ * StableName# a_levpoly -> Int#} at (1, 1). The state positions are
+ * zero-width, so the physical emitter slots are (1, 1) and (1, 1),
+ * guarded by {@link #checked}.
+ *
+ * <p>{@code eqStableName# :: StableName# a -> StableName# b -> Int#} is
+ * intentionally NOT a family row: it is not a GenPrimOp (no Spec row is
+ * valid for it). The boot archive pins it as a library binding in
+ * {@code GHC.Internal.Prim.PtrEq} whose body is a
+ * {@code reallyUnsafePtrEquality#} primop application, so its lowering
+ * flows through that guarded path instead of this family.
+ *
  * <p>See Note [B3 Compiler Tail Fams Perf] (on {@link ArrayFamily}):
  * hoisted descriptors, one shared emitter per shape, cold builders via
  * {@code .concat(...)}.
@@ -48,21 +62,43 @@ public final class StableNameFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /** Fail closed on malformed physical slots, mirroring sibling families. */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "stablename ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // makeStableName#: a -> State# -> (# State#, StableName# #)
-    out.put("makeStableName#", (cb, a, r) -> {
+    out.put("makeStableName#", checked("makeStableName#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.invokestatic(CD_STABLE_TABLE, "makeStableName", MT_MAKE);
       cb.astore(r[0]);
-    });
+    }));
 
     // stableNameToInt#: StableName# -> Int#
-    out.put("stableNameToInt#", (cb, a, r) -> {
+    out.put("stableNameToInt#", checked("stableNameToInt#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.invokestatic(CD_STABLE_TABLE, "stableNameToInt", MT_TO_INT);
       cb.lstore(r[0]);
-    });
+    }));
     return Map.copyOf(out);
   }
 
