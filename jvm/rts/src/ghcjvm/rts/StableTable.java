@@ -82,6 +82,9 @@ public final class StableTable {
   private final AtomicLong next = new AtomicLong(1);
 
   public StablePtr mkPtr(Object referent) {
+    if (referent == null) {
+      throw new IllegalStateException("REFUSED: makeStablePtr# on null referent");
+    }
     long id = next.getAndIncrement();
     WaitEdge edge =
         new WaitEdge(
@@ -91,7 +94,11 @@ public final class StableTable {
             null,
             id);
     StablePtr sp = new StablePtr(id, referent, edge);
-    ptrs.put(id, sp);
+    // See Note [W193-03 StablePtr fail-closed table]: fail closed on id
+    // reuse instead of silently overwriting a live entry.
+    if (ptrs.putIfAbsent(id, sp) != null) {
+      throw idReuseFailure(id);
+    }
     return sp;
   }
 
@@ -164,6 +171,35 @@ public final class StableTable {
   private static IllegalStateException staleFailure(long id) {
     return new IllegalStateException("stale StablePtr " + id);
   }
+
+  private static IllegalStateException idReuseFailure(long id) {
+    return new IllegalStateException("REFUSED: StablePtr id reuse " + id);
+  }
+
+  /*
+   * Note [W193-03 StablePtr fail-closed table]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Fail-closed concurrent table (INV-HEAP-003: no host weak references
+   * anywhere on this path). Every entry point refuses loudly instead of
+   * returning a corrupt value or throwing a bare JVM exception:
+   *
+   * - `mkPtr` refuses a null referent (a null payload would surface as a
+   *   bare NPE at a far `deRef`); ids come from a monotonic `AtomicLong`
+   *   and are never reused, enforced by `putIfAbsent` so an id-allocation
+   *   race fails closed instead of overwriting a live entry.
+   * - `deRef`/`free` refuse stale ids, which covers double-free and
+   *   never-allocated ids with the same loud refusal (freed ids stay
+   *   absent: removal is the invalidation, and ids are never recycled).
+   * - `getById` re-probes after the first read so a `free` racing the read
+   *   observes absence instead of handing out a just-freed carrier (monotonic
+   *   ids rule out ABA: the second probe can only go live -> absent).
+   * - `contains` maps a null carrier to absent (never installed) rather than
+   *   throwing, so the lifted-cell load path keeps its own cell context.
+   * All state lives in a `ConcurrentHashMap` plus the id counter, so each
+   * individual probe/registration is linearizable; compound caller sequences
+   * (ownership check then `deRef`) still fail closed because the table half
+   * refuses the stale id loudly.
+   */
 
   private static IllegalStateException stableNameTypeFailure(Object name) {
     return new IllegalStateException("REFUSED: stableNameToInt# on non-StableName "

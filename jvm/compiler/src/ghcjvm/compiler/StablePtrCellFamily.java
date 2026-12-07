@@ -120,6 +120,86 @@ public final class StablePtrCellFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /** Fail closed on malformed physical slots, mirroring sibling families. */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "stableptrcell ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * B3 cold null-builder refusal: a null {@code CodeBuilder} refuses with
+   * an attributed {@code IllegalArgumentException} naming the op instead of
+   * escaping as a raw {@code NullPointerException} inside the classfile
+   * API. Outlined so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseBuilder(String op) {
+    return new IllegalArgumentException(
+        "stableptrcell ".concat(op).concat(" emitter null CodeBuilder"));
+  }
+
+  /**
+   * B3 cold slot-bounds refusal: a negative physical slot would otherwise
+   * emit a corrupt classfile (or a verifier refusal far from this site)
+   * instead of a fail-closed diagnostic at the offending primop. Outlined
+   * so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseSlot(String op, int slot) {
+    return new IllegalArgumentException(
+        "stableptrcell ".concat(op).concat(" emitter bad physical slot: saw ")
+            .concat(Integer.toString(slot)));
+  }
+
+  /** Slot-bounds guard: every physical slot must name an allocated local. */
+  private static void requireSlots(String op, int[] args, int[] results) {
+    for (int s : args) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+    for (int s : results) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+  }
+
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged otherwise.
+   * A null builder or null slot array refuses with an op-naming
+   * {@code IllegalArgumentException} (a null side saws -1, never 0, so it
+   * cannot alias a valid zero-slot shape); negative slots refuse via the
+   * cold slot arm. Guards are physical: {@code State#} positions are
+   * zero-width and elided, so reads pin (2, 1) and writes pin (3, 0) exactly
+   * like the {@code ArrayFamily} read/write rows. An exact-arity,
+   * non-negative shape delegates unchanged, so valid arities emit
+   * byte-identical bodies.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (cb == null) {
+        throw refuseBuilder(op);
+      }
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      requireSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   /**
    * B3 shared array-cell read: the four pinned-carrier reads differ only in
    * the RTS entry (frozen vs mutable contents, cell vs byte-offset view);
@@ -175,50 +255,65 @@ public final class StablePtrCellFamily implements PrimopFamilySpi {
   }
 
   private static Map<String, Primops.Emitter> buildEmitters() {
+    // Physical slots elide the zero-width State# positions (ArrayFamily
+    // precedent): reads pin (2, 1), writes pin (3, 0).
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // indexStablePtrArray#: ByteArray# -> Int# -> StablePtr# a (2, 1);
     // frozen pinned carrier, resolved through the immutable-contents path.
-    out.put("indexStablePtrArray#", (cb, a, r) -> emitBaRead(cb, a, r, "indexStablePtrArray"));
+    out.put("indexStablePtrArray#",
+        checked("indexStablePtrArray#", 2, 1, (cb, a, r) -> emitBaRead(cb, a, r, "indexStablePtrArray")));
     // readStablePtrArray#: MutableByteArray# s -> Int# -> State# s ->
     // StablePtr# a (3, 2); mutable pinned carrier, resolved through the
     // mutable-contents path, then the F-P1 same lifted load.
-    out.put("readStablePtrArray#", (cb, a, r) -> emitBaRead(cb, a, r, "readStablePtrArray"));
+    out.put("readStablePtrArray#",
+        checked("readStablePtrArray#", 2, 1, (cb, a, r) -> emitBaRead(cb, a, r, "readStablePtrArray")));
     // indexWord8ArrayAsStablePtr#: byte-offset view over a frozen pinned
     // carrier; any full-8-byte in-span cell (unaligned-tolerant).
     out.put("indexWord8ArrayAsStablePtr#",
-        (cb, a, r) -> emitBaRead(cb, a, r, "indexWord8ArrayAsStablePtr"));
+        checked("indexWord8ArrayAsStablePtr#", 2, 1,
+            (cb, a, r) -> emitBaRead(cb, a, r, "indexWord8ArrayAsStablePtr")));
     // readWord8ArrayAsStablePtr#: byte-offset view over a mutable pinned
     // carrier (F-P1 with the index form).
     out.put("readWord8ArrayAsStablePtr#",
-        (cb, a, r) -> emitBaRead(cb, a, r, "readWord8ArrayAsStablePtr"));
+        checked("readWord8ArrayAsStablePtr#", 2, 1,
+            (cb, a, r) -> emitBaRead(cb, a, r, "readWord8ArrayAsStablePtr")));
     // writeStablePtrArray#: MutableByteArray# s -> Int# -> StablePtr# a ->
     // State# s -> State# s (4, 1); bytes-untouched single-cell
     // registration at base + index*8. No checkcast: the RTS validates.
-    out.put("writeStablePtrArray#", (cb, a, r) -> emitBaWrite(cb, a, r, "writeStablePtrArray"));
+    out.put("writeStablePtrArray#",
+        checked("writeStablePtrArray#", 3, 0, (cb, a, r) -> emitBaWrite(cb, a, r, "writeStablePtrArray")));
     // writeWord8ArrayAsStablePtr#: bytes-untouched single-cell
     // registration at base + byteOffset.
     out.put("writeWord8ArrayAsStablePtr#",
-        (cb, a, r) -> emitBaWrite(cb, a, r, "writeWord8ArrayAsStablePtr"));
+        checked("writeWord8ArrayAsStablePtr#", 3, 0,
+            (cb, a, r) -> emitBaWrite(cb, a, r, "writeWord8ArrayAsStablePtr")));
     // indexStablePtrOffAddr#: Addr# -> Int# -> StablePtr# a (2, 1); native
     // base only (checkcast on the base; the carrier needs none).
     out.put("indexStablePtrOffAddr#",
-        (cb, a, r) -> emitOffRead(cb, a, r, "indexStablePtrOffAddr"));
+        checked("indexStablePtrOffAddr#", 2, 1,
+            (cb, a, r) -> emitOffRead(cb, a, r, "indexStablePtrOffAddr")));
     // readStablePtrOffAddr#: the F-P1 same lifted load as the index form.
-    out.put("readStablePtrOffAddr#", (cb, a, r) -> emitOffRead(cb, a, r, "readStablePtrOffAddr"));
+    out.put("readStablePtrOffAddr#",
+        checked("readStablePtrOffAddr#", 2, 1,
+            (cb, a, r) -> emitOffRead(cb, a, r, "readStablePtrOffAddr")));
     // indexWord8OffAddrAsStablePtr#: byte-offset view over a native base.
     out.put("indexWord8OffAddrAsStablePtr#",
-        (cb, a, r) -> emitOffRead(cb, a, r, "indexWord8OffAddrAsStablePtr"));
+        checked("indexWord8OffAddrAsStablePtr#", 2, 1,
+            (cb, a, r) -> emitOffRead(cb, a, r, "indexWord8OffAddrAsStablePtr")));
     // readWord8OffAddrAsStablePtr#: the F-P1 same lifted load.
     out.put("readWord8OffAddrAsStablePtr#",
-        (cb, a, r) -> emitOffRead(cb, a, r, "readWord8OffAddrAsStablePtr"));
+        checked("readWord8OffAddrAsStablePtr#", 2, 1,
+            (cb, a, r) -> emitOffRead(cb, a, r, "readWord8OffAddrAsStablePtr")));
     // writeStablePtrOffAddr#: Addr# -> Int# -> StablePtr# a -> State# s ->
     // State# s (4, 1); bytes-untouched registration at base + index*8.
     out.put("writeStablePtrOffAddr#",
-        (cb, a, r) -> emitOffWrite(cb, a, r, "writeStablePtrOffAddr"));
+        checked("writeStablePtrOffAddr#", 3, 0,
+            (cb, a, r) -> emitOffWrite(cb, a, r, "writeStablePtrOffAddr")));
     // writeWord8OffAddrAsStablePtr#: bytes-untouched registration at
     // base + byteOffset.
     out.put("writeWord8OffAddrAsStablePtr#",
-        (cb, a, r) -> emitOffWrite(cb, a, r, "writeWord8OffAddrAsStablePtr"));
+        checked("writeWord8OffAddrAsStablePtr#", 3, 0,
+            (cb, a, r) -> emitOffWrite(cb, a, r, "writeWord8OffAddrAsStablePtr")));
     return Map.copyOf(out);
   }
 

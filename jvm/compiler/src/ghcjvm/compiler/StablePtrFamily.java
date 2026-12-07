@@ -73,13 +73,68 @@ public final class StablePtrFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * B3 cold null-builder refusal: a null {@code CodeBuilder} refuses with
+   * an attributed {@code IllegalArgumentException} naming the op instead of
+   * escaping as a raw {@code NullPointerException} inside the classfile
+   * API. Outlined so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseBuilder(String op) {
+    return new IllegalArgumentException(
+        "stableptr ".concat(op).concat(" emitter null CodeBuilder"));
+  }
+
+  /**
+   * B3 cold slot-bounds refusal: a negative physical slot would otherwise
+   * emit a corrupt classfile (or a verifier refusal far from this site)
+   * instead of a fail-closed diagnostic at the offending primop. Outlined
+   * so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseSlot(String op, int slot) {
+    return new IllegalArgumentException(
+        "stableptr ".concat(op).concat(" emitter bad physical slot: saw ")
+            .concat(Integer.toString(slot)));
+  }
+
+  /** Slot-bounds guard: every physical slot must name an allocated local. */
+  private static void requireSlots(String op, int[] args, int[] results) {
+    for (int s : args) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+    for (int s : results) {
+      if (s < 0) {
+        throw refuseSlot(op, s);
+      }
+    }
+  }
+
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged otherwise.
+   * A null builder or null slot array refuses with an op-naming
+   * {@code IllegalArgumentException} (a null side saws -1, never 0, so it
+   * cannot alias a valid zero-slot shape); negative slots refuse via the
+   * cold slot arm. An exact-arity, non-negative shape delegates unchanged,
+   * so valid arities emit byte-identical bodies.
+   */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      if (cb == null) {
+        throw refuseBuilder(op);
       }
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      requireSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
