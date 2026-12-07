@@ -815,6 +815,41 @@ class S2RegressionTests(unittest.TestCase):
             self.assertNotIn(str(wt_muse), paths)
             self.assertFalse(any(p.startswith("/tmp/") for p in paths))
 
+    def test_cockpit_includes_tmp_fleet_wave_pools_and_excludes_scratch_triad(self):
+        """INV-QUAL-007 triad: /tmp/w<N>_pool and /tmp/w<N>_worktrees are
+        included in Project Cockpit while arbitrary /tmp/scratch-wt stays excluded."""
+        import render_project_dashboard as rpd
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / ".git").mkdir()
+            porcelain = (
+                f"worktree {root}\nHEAD 111111111\nbranch refs/heads/master\n\n"
+                "worktree /tmp/w194_pool/slot-01\nHEAD 222222222\nbranch refs/heads/feat/w194-01\n\n"
+                "worktree /private/tmp/w196_worktrees/slot-02\nHEAD 333333333\nbranch refs/heads/feat/w196-02\n\n"
+                "worktree /tmp/fleet_pool/slot-03\nHEAD 444444444\nbranch refs/heads/feat/fleet-03\n\n"
+                "worktree /tmp/scratch-wt\nHEAD 555555555\nbranch refs/heads/feat/tmp\n\n"
+                "worktree /private/tmp/pytest-of-user/wt\nHEAD 666666666\nbranch refs/heads/feat/test\n\n"
+            )
+            def fake_run(cmd, **kw):
+                if cmd[:3] == ["git", "worktree", "list"]:
+                    return porcelain
+                if cmd[:3] == ["git", "rev-parse", "--git-common-dir"]:
+                    return str(root / ".git")
+                if cmd[:3] == ["git", "rev-parse", "--short=9"]:
+                    return "111111111"
+                return ""
+            with mock.patch.object(rpd, "_run", side_effect=fake_run):
+                kept = rpd.collect_worktrees(root)
+            raw_paths = {e["path"] for e in kept}
+            # Regression + Positive (+): wave pool/worktree roots under /tmp
+            self.assertIn("/tmp/w194_pool/slot-01", raw_paths)
+            self.assertIn("/private/tmp/w196_worktrees/slot-02", raw_paths)
+            self.assertIn("/tmp/fleet_pool/slot-03", raw_paths)
+            # Negative (-): arbitrary /tmp scratch worktrees remain excluded
+            self.assertNotIn("/tmp/scratch-wt", raw_paths)
+            self.assertNotIn("/private/tmp/pytest-of-user/wt", raw_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

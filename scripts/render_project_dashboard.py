@@ -1468,6 +1468,16 @@ def infer_domain(subject: str) -> str:
     return "GEN"
 
 
+_FLEET_TMP_WT_RE = re.compile(
+    r"^/(?:private/)?tmp/(?:w\d+_(?:pool|worktrees)|fleet_[^/]+)/"
+)
+
+
+def _is_fleet_tmp_worktree(path_str: str) -> bool:
+    """True for fleet_wave_runner pool/worktree directories under /tmp."""
+    return bool(_FLEET_TMP_WT_RE.match(path_str))
+
+
 def collect_worktrees(repo: Path) -> list[dict]:
     raw = _run(["git", "worktree", "list", "--porcelain"], cwd=repo, timeout=20)
     if not raw:
@@ -1502,7 +1512,10 @@ def collect_worktrees(repo: Path) -> list[dict]:
     kept = []
     for e in entries:
         p_str = e["path"]
-        if "/.muse/worktrees/" in p_str or p_str.startswith(("/tmp/", "/private/tmp/")):
+        if "/.muse/worktrees/" in p_str:
+            continue
+        is_fleet_tmp = _is_fleet_tmp_worktree(p_str)
+        if p_str.startswith(("/tmp/", "/private/tmp/")) and not is_fleet_tmp:
             continue
         try:
             rp = str(Path(p_str).resolve())
@@ -1511,7 +1524,8 @@ def collect_worktrees(repo: Path) -> list[dict]:
         if rp == root_str:
             continue
         if (rp.startswith(root_str + "/.worktrees/")
-                or rp.startswith(root_str + "/.build/fleet/")):
+                or rp.startswith(root_str + "/.build/fleet/")
+                or _is_fleet_tmp_worktree(rp)):
             kept.append(e)
     # Detect live muse/build CWDs via lsof + ps (bounded, best-effort).
     ps_full = _run(["ps", "-ax", "-o", "pid=,command="], timeout=10) or ""
