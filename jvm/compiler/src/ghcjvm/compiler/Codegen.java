@@ -13850,7 +13850,13 @@ final class Codegen {
           break;
         }
       }
-      boolean flat = !selfCapturing && fwn <= 2 && frn <= 2;
+      // Wave 10-4 contract: plans in a recursive group keep the shared
+      // N shape (unsafeSharingEnv + fill + seal), so hoisted-template
+      // introspection (arrayWordsOrNull) observes the captures. Flat of*
+      // stays for non-recursive small captures (the 30D pinned shapes).
+      // A rec plan whose free set names a group binder is already
+      // non-flat via selfCapturing; the group rule covers the rest.
+      boolean flat = !let.rec() && !selfCapturing && fwn <= 2 && frn <= 2;
       withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), flat));
     }
     plans = withFree;
