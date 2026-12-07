@@ -12,6 +12,7 @@ module AArch64NcgMovOpt
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.List (foldl')
 import Data.Word (Word32, Word64, Word8)
 
 -- | @MOVZ Xd, #imm16, LSL #(16*hw)@. Same word as

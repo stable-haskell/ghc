@@ -48,6 +48,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
+import Data.List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
