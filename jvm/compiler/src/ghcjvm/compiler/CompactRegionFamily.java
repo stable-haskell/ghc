@@ -108,23 +108,58 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [B3 Compact-Region Emitter Slot Arity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The plain emitters index the physical slot arrays directly
+   * (compactNew# reads a[0] and stores r[0], compactResize# reads
+   * a[0..1], compactSize# reads a[0] and stores r[0]), so a short array
+   * used to surface as the JVM's own bounds refusal with no op
+   * attribution, while a long array was silently admitted. Every plain
+   * row is therefore wrapped in checked(op, wantArgs, wantResults) (the
+   * StmFamily/ArrayFamily precedent): an off-arity array refuses closed
+   * with an IllegalArgumentException naming the op and the saw/want
+   * shapes, and an exact-arity array delegates unchanged. Valid arities
+   * emit byte-identical bodies (CompactRegionFamilyCheck stays green).
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "compactregion ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("compactNew#", (cb, a, r) -> {
+    out.put("compactNew#", checked("compactNew#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_OPS, "newRegion", MT_NEW);
       cb.astore(r[0]);
-    });
-    out.put("compactResize#", (cb, a, r) -> {
+    }));
+    out.put("compactResize#", checked("compactResize#", 2, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(CD_OPS, "resize", MT_RESIZE);
-    });
-    out.put("compactSize#", (cb, a, r) -> {
+    }));
+    out.put("compactSize#", checked("compactSize#", 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.invokestatic(CD_OPS, "size", MT_SIZE);
       cb.lstore(r[0]);
-    });
+    }));
     // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
     for (String name : HANDLERS.keySet()) {
       final String op = name;

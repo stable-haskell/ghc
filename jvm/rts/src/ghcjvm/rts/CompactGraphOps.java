@@ -69,6 +69,9 @@ public final class CompactGraphOps {
     if (region == null) {
       return faultNullRegion(f);
     }
+    if (!(region instanceof CompactRegion)) {
+      return faultNotCarrier(f, region);
+    }
     if ((flags & ~FLAG_SHARING) != 0) {
       return faultUnknownFlags(f, flags);
     }
@@ -107,6 +110,19 @@ public final class CompactGraphOps {
   private static int faultNoStorage(Fiber f) {
     return faultNull(f, "REFUSED: compact graph copy into a region with no CompactGraphStorage"
         + " (attach once via new CompactGraphStorage; never implicit)");
+  }
+
+  /**
+   * Cold non-carrier refusal (See Note [B3 Compact-Region Hot-Path Budget] in
+   * {@link CompactRegionOps}): a non-{@code CompactRegion} value is a malformed
+   * region handle, so it refuses with a carrier diagnostic naming the runtime
+   * class instead of the missing-storage fault (whose attach remedy only a
+   * genuine carrier admits). One call, no message cost on the hot path.
+   */
+  private static int faultNotCarrier(Fiber f, Object region) {
+    return faultNull(f, "REFUSED: compact graph copy of non-CompactRegion carrier "
+        + (region == null ? "null" : region.getClass().getName())
+        + " (want the opaque Compact# carrier from compactNew#)");
   }
 
   /** Cold session-fault propagation: clears the result root, then faults. */
@@ -149,6 +165,10 @@ public final class CompactGraphOps {
    * else copies, including pointer-bearing statics and any static that
    * cannot prove zero pointers (legacy descriptors included: a name never
    * admits elision, mirroring the {@code closureSize#} provenance rule).
+   * A static whose header disagrees with its storage, or whose descriptor
+   * the {@code closureSize#} rule refuses (unknown lanes), is ineligible:
+   * it falls through to the copy path, which refuses loudly with the exact
+   * pinned diagnostic instead of eliding the malformation silently.
    */
   static boolean isEligibleStatic(Con con) {
     if (!isStaticLinker(con)) {
@@ -161,7 +181,49 @@ public final class CompactGraphOps {
     if (!info.hasSemanticFieldReps()) {
       return false;
     }
+    if (!storageAgrees(con, info)) {
+      return false;
+    }
+    if (!lanesKnown(info)) {
+      return false;
+    }
     return !hasClosureField(info);
+  }
+
+  /**
+   * Header/storage agreement for the static-elision rule: the descriptor's
+   * declared word/reference field counts must equal the constructor's
+   * actual storage lanes. A mismatch is a malformed compact header, which
+   * the copy path refuses loudly (descriptor disagrees with storage) — so
+   * elision must not admit it first.
+   */
+  private static boolean storageAgrees(Con con, Info info) {
+    int wantWords = 0;
+    int wantRefs = 0;
+    for (int i = 0; i < info.fieldCount(); i++) {
+      if (Abi.isWord(info.fieldRep(i))) {
+        wantWords++;
+      } else {
+        wantRefs++;
+      }
+    }
+    return con.wordCount() == wantWords && con.refCount() == wantRefs;
+  }
+
+  /**
+   * Pinned lane-validity gate for the static-elision rule: the descriptor
+   * must pass the {@code closureSize#} rule, whose unknown-lane refusal the
+   * copy path propagates with the exact pinned diagnostic. An unknown lane
+   * that elided instead would silently bypass the pinned
+   * {@code rts/Compact.cmm:271-280} validity precondition.
+   */
+  private static boolean lanesKnown(Info info) {
+    try {
+      HeapClosureOps.constructorSizeWords(info);
+      return true;
+    } catch (IllegalStateException refused) {
+      return false;
+    }
   }
 
   /**
