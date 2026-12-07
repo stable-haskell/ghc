@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 397,
+    "total": 399,
     "keep-user": 47,
-    "keep-diagnostic": 82,
+    "keep-diagnostic": 84,
     "retire-commit-default": 40,
     "retire-dead": 228,
     "sysprop": 101,
-    "env": 282,
+    "env": 284,
     "compiler-flag": 14
   },
   "flags": [
@@ -679,7 +679,7 @@
       "default": "off (opt-in MSTG lint pass)",
       "production_reads": 68,
       "production_mentions": 0,
-      "test_refs": 14,
+      "test_refs": 16,
       "override_refs": 0,
       "hot_reads": 2,
       "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",
@@ -5858,9 +5858,9 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 4,
-      "test_refs": 143,
-      "override_refs": 6,
+      "production_mentions": 5,
+      "test_refs": 145,
+      "override_refs": 7,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -5892,6 +5892,18 @@
         {
           "file": "scripts/pixel.sh",
           "line": 225,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 446,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 446,
           "role": "set",
           "detail": "set"
         },
@@ -6092,18 +6104,6 @@
           "line": 6637,
           "role": "mention",
           "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6645,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6653,
-          "role": "mention",
-          "detail": "shell-ref"
         }
       ]
     },
@@ -6204,6 +6204,88 @@
         {
           "file": "tests/e2e/test_double_classification.py",
           "line": 323,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_EPOCH_SHA",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 9,
+      "test_refs": 0,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 404,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 420,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 420,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 422,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 422,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 424,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 425,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 431,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 432,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 438,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/remote_preflight.py",
+          "line": 28,
           "role": "mention",
           "detail": "mention"
         }
@@ -7903,7 +7985,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 68,
-      "test_refs": 174,
+      "test_refs": 175,
       "override_refs": 5,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:23",
@@ -8037,13 +8119,13 @@
         },
         {
           "file": "native-hs/native-cli/JarMain.hs",
-          "line": 1778,
+          "line": 1817,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/native-cli/JarMain.hs",
-          "line": 2041,
+          "line": 2080,
           "role": "mention",
           "detail": "mention"
         },
@@ -15247,13 +15329,13 @@
       "defining": [
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 304,
+          "line": 448,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 304,
+          "line": 448,
           "role": "set",
           "detail": "set"
         }
@@ -16934,8 +17016,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 47,
-      "test_refs": 68,
+      "production_mentions": 49,
+      "test_refs": 72,
       "override_refs": 8,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17009,61 +17091,73 @@
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 155,
+          "line": 167,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 159,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 160,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 164,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 165,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 167,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 167,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 285,
+          "line": 170,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 285,
+          "line": 188,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 195,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 196,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 200,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 201,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 203,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 203,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 301,
+          "line": 386,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 386,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 444,
           "role": "mention",
           "detail": "mention"
         },
@@ -17168,18 +17262,6 @@
           "line": 1257,
           "role": "mention",
           "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1260,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 1270,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -17190,7 +17272,119 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 9,
+      "production_mentions": 13,
+      "test_refs": 0,
+      "override_refs": 3,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 170,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 170,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 171,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 172,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 172,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 176,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 177,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 187,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 187,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 188,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 195,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 196,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 197,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 200,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 201,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 203,
+          "role": "mention",
+          "detail": "shell-ref"
+        }
+      ]
+    },
+    {
+      "name": "GHC_PKG_EXPLICIT",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 3,
       "test_refs": 0,
       "override_refs": 2,
       "hot_reads": 0,
@@ -17199,67 +17393,31 @@
       "defining": [
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 155,
+          "line": 166,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 155,
+          "line": 166,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 156,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 157,
+          "line": 168,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 157,
+          "line": 168,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 159,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 160,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 161,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 164,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 165,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 167,
+          "line": 174,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17281,25 +17439,25 @@
       "defining": [
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 161,
+          "line": 197,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 161,
+          "line": 197,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 162,
+          "line": 198,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 165,
+          "line": 201,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -18040,8 +18198,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 28,
-      "test_refs": 72,
+      "production_mentions": 34,
+      "test_refs": 77,
       "override_refs": 14,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -18139,81 +18297,117 @@
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 169,
+          "line": 157,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 170,
+          "line": 205,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 175,
+          "line": 206,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 211,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 176,
+          "line": 218,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 181,
+          "line": 230,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 188,
+          "line": 237,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 190,
+          "line": 242,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 195,
+          "line": 249,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 197,
+          "line": 251,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 286,
+          "line": 256,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 286,
+          "line": 258,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 387,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 387,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 300,
+          "line": 443,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 300,
+          "line": 443,
           "role": "set",
           "detail": "set"
+        },
+        {
+          "file": "scripts/remote_preflight.py",
+          "line": 10,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/remote_preflight.py",
+          "line": 149,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/remote_preflight.py",
+          "line": 151,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
@@ -18250,42 +18444,6 @@
           "line": 11,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 20,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 137,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 162,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 307,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 316,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_pixel_remote_bootstrap_and_ingest_triad.py",
-          "line": 411,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -18296,88 +18454,136 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 12,
+      "production_mentions": 18,
       "test_refs": 0,
-      "override_refs": 1,
+      "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 175,
+          "line": 211,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 175,
+          "line": 211,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 176,
+          "line": 212,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 178,
+          "line": 217,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 217,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 218,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 181,
+          "line": 222,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 185,
+          "line": 229,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 229,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 230,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 188,
+          "line": 237,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 190,
+          "line": 239,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 195,
+          "line": 242,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 196,
+          "line": 246,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 197,
+          "line": 249,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 286,
+          "line": 251,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel_remote_bootstrap.sh",
-          "line": 300,
+          "line": 256,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 257,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 258,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 387,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel_remote_bootstrap.sh",
+          "line": 443,
           "role": "mention",
           "detail": "shell-ref"
         }
