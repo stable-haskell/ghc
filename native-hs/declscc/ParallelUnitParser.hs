@@ -17,20 +17,26 @@
 -- tasks round-robin over canonical task position and merges back in
 -- input order. Canonical digests must consume 'sortModulesCanonical'
 -- (or 'renderUnitCanonical'), never worker-completion order.
+-- Dependency-order digests must consume 'sortModulesDependencyOrder'
+-- (or 'renderUnitDependencyOrder'), which additionally refuses
+-- duplicate unit names and import cycles.
 -- See Note [Deterministic -jN Parallel Parses].
 module ParallelUnitParser
   ( ParseError (..)
+  , UnitOrderError (..)
   , parseModuleText
   , parseBootText
   , parseUnitParallel
   , parseUnitParallelN
   , sortModulesCanonical
   , renderUnitCanonical
+  , sortModulesDependencyOrder
+  , renderUnitDependencyOrder
   ) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
-import Data.List (sortOn)
+import Data.List (group, sort, sortOn)
 
 import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
@@ -1668,7 +1674,16 @@ parseBootText fname src =
 -- of canonical task position (@i `mod` n@), exactly like
 -- 'DeclSccReproWaves.runWaveTasks'. Merging in worker-completion
 -- order would drift under scheduling (the committed triad pins
--- this); the canonical merge cannot. Each worker forces its parse to
+-- this); the canonical merge cannot. Dependency order
+-- ('sortModulesDependencyOrder') is a pure function of parsed
+-- module values (names plus in-unit imports): Kahn's loop always
+-- emits the smallest dependency-free module name, so the output
+-- order is fixed by the import graph alone -- never by input-file
+-- order, worker sharding, or arrival order. Duplicate unit names
+-- and import cycles (self-imports included) are refused as
+-- 'UnitOrderError' with byte-identical messages on every worker
+-- count; imports naming modules outside the unit are provided
+-- externally and never affect the order. Each worker forces its parse to
 -- weak-head normal form before 'putMVar', so parse work happens on
 -- the worker and per-task failures surface deterministically in
 -- input order. Downstream digests and manifests must consume
@@ -1723,6 +1738,72 @@ sortModulesCanonical = sortOn modName
 -- observes worker-completion order, temp paths, or timestamps.
 -- See Note [Deterministic -jN Parallel Parses].
 renderUnitCanonical :: [Module] -> String
-renderUnitCanonical mods =
+renderUnitCanonical mods = renderUnitModules (sortModulesCanonical mods)
+
+-- | One whole-unit rendering worker: modules in the given order, each
+-- rendered as its name, imports, and declarations in stored (source)
+-- order. Both canonical renderings share it, so they agree
+-- field-for-field and differ only in module order.
+-- See Note [Deterministic -jN Parallel Parses].
+renderUnitModules :: [Module] -> String
+renderUnitModules ms =
   unlines [modName m ++ "\n" ++ show (modImports m) ++ "\n" ++ show (modDecls m)
-          | m <- sortModulesCanonical mods]
+          | m <- ms]
+
+-- | A refused unit order: duplicate unit names or an import cycle.
+-- The message is a pure function of the parsed modules, hence
+-- byte-identical on every worker count for identical inputs.
+-- See Note [Deterministic -jN Parallel Parses].
+data UnitOrderError = UnitOrderError
+  { uoeMsg :: String
+  } deriving (Eq, Show)
+
+-- | Deterministic dependency order over one parsed unit: dependencies
+-- first, ties broken by ascending module name. Refuses duplicate unit
+-- names and import cycles (self-imports included); imports naming
+-- modules outside the unit are provided externally and ignored. A
+-- pure function of module values, so @-j1@\/@-j4@\/@-j8@ and shuffled
+-- input-file order all seal identical results.
+-- See Note [Deterministic -jN Parallel Parses].
+sortModulesDependencyOrder :: [Module] -> Either UnitOrderError [Module]
+sortModulesDependencyOrder mods =
+  case dups of
+    _ : _ -> Left (UnitOrderError ("duplicate unit names: " ++ show dups))
+    [] -> case topoOrder [(modName m, depsOf m) | m <- mods] of
+      Left cyclic ->
+        Left (UnitOrderError ("cyclic unit imports: " ++ show cyclic))
+      Right order -> Right [m | n <- order, m <- mods, modName m == n]
+  where
+    names :: [ModName]
+    names = map modName mods
+    dups :: [ModName]
+    dups = [n | (n : _ : _) <- group (sort names)]
+    depsOf :: Module -> [ModName]
+    depsOf m =
+      sort [impMod i | i <- modImports m, impMod i `elem` names]
+
+-- | Kahn's loop over @(name, in-unit dependencies)@ pairs: always emit
+-- the smallest dependency-free name first. Each step removes exactly
+-- one module, so the loop terminates; when no dependency-free module
+-- remains, the sorted leftovers are exactly the cyclic remainder.
+topoOrder :: [(ModName, [ModName])] -> Either [ModName] [ModName]
+topoOrder pairs = go pairs []
+  where
+    go :: [(ModName, [ModName])] -> [ModName] -> Either [ModName] [ModName]
+    go [] acc = Right (reverse acc)
+    go rest acc =
+      case sort [n | (n, ds) <- rest, null ds] of
+        [] -> Left (sort (map fst rest))
+        (n : _) ->
+          let rest' = [(m, filter (/= n) ds) | (m, ds) <- rest, m /= n]
+          in go rest' (n : acc)
+
+-- | Dependency-order whole-unit rendering: 'renderUnitModules' over
+-- 'sortModulesDependencyOrder'. Byte equality of this rendering
+-- across @-j1@\/@-j4@\/@-j8@ and across shuffled input-file order is
+-- the dependency-order reproducibility contract; refusals surface
+-- byte-identical 'UnitOrderError' messages instead.
+-- See Note [Deterministic -jN Parallel Parses].
+renderUnitDependencyOrder :: [Module] -> Either UnitOrderError String
+renderUnitDependencyOrder mods =
+  renderUnitModules <$> sortModulesDependencyOrder mods
