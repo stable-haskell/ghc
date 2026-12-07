@@ -72,6 +72,11 @@ public final class ContinuationFamily implements PrimopFamilySpi {
     return new Codegen.Failure("control0# expects three logical arguments");
   }
 
+  /** B3-CODEGEN-STACK cold arm: slot refusal construction lives off the hot path. */
+  private static Codegen.Failure failControlSlot() {
+    return new Codegen.Failure("control0# expects allocated tag and handler slots");
+  }
+
   /** B3-CODEGEN-STACK cold arm: lane refusal construction lives off the hot path. */
   private static Codegen.Failure failControlLane() {
     return new Codegen.Failure("control0# expects concrete normalized result lanes");
@@ -161,8 +166,13 @@ public final class ContinuationFamily implements PrimopFamilySpi {
 
   private static void emitControl(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    if (!op.op().k().equals("primop") || !op.op().name().equals("control0#")
-        || op.args().size() != 3) {
+    // Null lanes fail closed with the arity refusal instead of escaping as a
+    // raw NullPointerException (INV-STACK-002: an ill-formed control0# site
+    // never reaches emission).
+    if (op == null || op.op() == null || op.args() == null || op.resultReps() == null
+        || !"primop".equals(op.op().k()) || !"control0#".equals(op.op().name())
+        || op.args().size() != 3
+        || op.args().get(0) == null || op.args().get(1) == null || op.args().get(2) == null) {
       throw failControlArity();
     }
     // Normalized results omit State#/VOID; [] is a real zero-lane result.
@@ -174,8 +184,17 @@ public final class ContinuationFamily implements PrimopFamilySpi {
     checkControlState(op, m);
     Codegen.Val tag = ctx.argVal(op.args().get(0), m);
     Codegen.Val handler = ctx.argVal(op.args().get(1), m);
-    if (!tag.ref() || tag.local() == null || !handler.ref() || handler.local() == null) {
+    if (tag == null || handler == null
+        || !tag.ref() || tag.local() == null || !handler.ref() || handler.local() == null) {
       throw failControlTag();
+    }
+    // The two aload slots below must name allocated method locals: a
+    // negative or past-the-frame slot would otherwise emit a corrupt
+    // classfile (or a verifier refusal far from this site) instead of a
+    // fail-closed Codegen.Failure at the offending control0#.
+    if (tag.local().slot() < 0 || handler.local().slot() < 0
+        || tag.local().slot() >= m.next || handler.local().slot() >= m.next) {
+      throw failControlSlot();
     }
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.

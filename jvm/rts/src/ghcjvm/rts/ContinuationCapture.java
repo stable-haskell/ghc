@@ -420,7 +420,10 @@ public final class ContinuationCapture {
         }
         totalW += frameW.length;
         totalR += 1L + frameR.length;
-        if (totalW > Integer.MAX_VALUE || totalR > Integer.MAX_VALUE) {
+        // The detach commit drops refs plus the matching prompt's two ref
+        // slots in one int addition, so the capture margin keeps refs + 2 in
+        // int range instead of letting detachTopSlice see a wrapped negative.
+        if (totalW > Integer.MAX_VALUE || totalR > (long) Integer.MAX_VALUE - 2) {
           throw new Rejected("captured stack geometry exceeds int range");
         }
         found.add(new Frame(info, frameW, frameR));
@@ -480,7 +483,9 @@ public final class ContinuationCapture {
       }
       totalW += info.wordSlots;
       totalR += 1L + info.refSlots;
-      if (totalW > Integer.MAX_VALUE || totalR > Integer.MAX_VALUE) {
+      // Same refs + 2 margin as the legacy path above: the flat detach drops
+      // the slice plus the prompt's two ref slots in one int addition.
+      if (totalW > Integer.MAX_VALUE || totalR > (long) Integer.MAX_VALUE - 2) {
         throw new Rejected("captured stack geometry exceeds int range");
       }
       frameCount++;
@@ -582,7 +587,14 @@ public final class ContinuationCapture {
    */
   private static ContinuationCapture finishFlatSlice(Fiber.StackView view, long[] ws, Object[] rs,
       int wStart, int rStart, long totalW, long totalR, int frameCount,
-      int absOuterW, int outerSavedMask, int currentMask) {
+      int absOuterW, int outerSavedMask, int currentMask) throws Rejected {
+    // The outermost mask word must land inside the copied slice: a negative
+    // or past-the-end offset would make restore write outside the slice
+    // bounds (or throw out of restoreTopSlice), so fail closed here.
+    if (absOuterW >= 0
+        && ((long) absOuterW - (long) wStart < 0 || (long) absOuterW - (long) wStart >= totalW)) {
+      throw new Rejected("captured mask offset outside slice");
+    }
     int outerOff = absOuterW < 0 ? -1 : absOuterW - wStart;
     long[] wsSlice;
     if (totalW == 0) {
@@ -664,7 +676,8 @@ public final class ContinuationCapture {
       throw ownerChanged();
     }
     // PromptFrame.frame() is 0W, and refSlots + 1 == 2: the matching prompt
-    // occupies exactly the two ref slots below the flat slice.
+    // occupies exactly the two ref slots below the flat slice. The capture
+    // margin keeps refs <= Integer.MAX_VALUE - 2, so refs + 2 cannot wrap.
     f.detachTopSlice(expectedWsp, expectedRsp, words, refs + 2);
   }
 
@@ -708,6 +721,13 @@ public final class ContinuationCapture {
       if ((long) f.stackDepthWords() + words > Integer.MAX_VALUE
           || (long) f.stackDepthRefs() + refs > Integer.MAX_VALUE) {
         return f.fault("continuation restore geometry exceeds int range");
+      }
+      // Fail closed before restoreTopSlice: a null lane or a mask offset at
+      // or past the word lane would otherwise escape as a NullPointer or
+      // IllegalStateException instead of a target FAULT guard.
+      if (flatWs == null || flatRs == null || flatCount < 0
+          || flatOuterOff >= flatWs.length) {
+        return f.fault("continuation slice has invalid restored bounds");
       }
       int invokerMask = f.mask;
       if (!validMask(invokerMask)) {

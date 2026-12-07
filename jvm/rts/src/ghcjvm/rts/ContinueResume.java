@@ -35,8 +35,22 @@ public final class ContinueResume extends Code implements ResumePoint {
 
   @Override
   public int run(int label, Fiber f) {
+    if (label != 0) {
+      return failBadLabel(f, label);
+    }
     // Value already in r[0]; RETURN pops to the caller's frame (typically Stop).
+    // A non-zero label is a corrupt stage: fail closed with FAULT instead of
+    // returning into the caller (INV-STACK-002: the explicit Haskell stack is
+    // never observably advanced past a stage the frame does not define).
     return Abi.RETURN;
+  }
+
+  /**
+   * Cold label refusal: the valid leg carries no error-string
+   * materialization; only a corrupt stage pays for the diagnostic.
+   */
+  private static int failBadLabel(Fiber f, int label) {
+    return f.fault("continue-resume invalid stage label " + label);
   }
 
   @Override

@@ -55,6 +55,13 @@ public final class ContinuationOps {
    */
   public static int control0(Fiber f, PromptTag tag, Object handler) {
     Objects.requireNonNull(f, "control0 fiber");
+    // Null tags fail closed before handler admission, mirroring the
+    // PromptTagOps.prompt order (tag, then action). The fault text repeats
+    // ContinuationCapture.prepare's contract verbatim; the triad pins both
+    // so the two compositions can never drift apart silently.
+    if (tag == null) {
+      return f.fault("control0 capture rejected: invalid tag or masking state");
+    }
     if (!applicable(handler)) {
       return f.fault("control0 requires an applicable handler");
     }
