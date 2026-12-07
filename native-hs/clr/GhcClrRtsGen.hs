@@ -63,6 +63,7 @@ import CilAst
   , net10Ref
   , sysInterlocked
   , sysObject
+  , sysValueType
   , sysVolatile
   )
 
@@ -83,6 +84,11 @@ rtsAssemblyName = "GhcClr.Rts"
 -- guest-visible types. @ByteArray#@ and @MutableByteArray#@ share one
 -- runtime type (mutability is a static STG discipline; freezing copies
 -- the elements, so a frozen array never observes a later mutation).
+--
+-- The @Vt2*@ family (see Note [Value-tuple structs]) extends
+-- @System.ValueType@ instead: unboxed pairs lower onto these
+-- stack-allocated carriers, so hot pair construction and projection
+-- allocate no GC heap.
 rtsTypeDefs :: [CilTypeDef]
 rtsTypeDefs =
   [ closureDef
@@ -98,6 +104,15 @@ rtsTypeDefs =
   , nativeStubExceptionDef
   , conDataDef
   , valueTuple2Def
+  , vt2IIDef
+  , vt2IFDef
+  , vt2IODef
+  , vt2FIDef
+  , vt2FFDef
+  , vt2FODef
+  , vt2OIDef
+  , vt2OFDef
+  , vt2OODef
   , ghcByteArrayDef
   , ghcMutVarDef
   , ghcMVarDef
@@ -169,6 +184,12 @@ mkMethod name ret params isStatic body =
 mkClass :: String -> Bool -> Bool -> [CilField] -> [CilMethod] -> CilTypeDef
 mkClass name sealed abstract fields methods =
   CilTypeDef rtsAssemblyName name True sealed abstract sysObject fields methods
+
+-- | Build a sealed public value type extending @System.ValueType@
+-- with no fields beyond those given (see Note [Value-tuple structs]).
+mkStruct :: String -> [CilField] -> [CilMethod] -> CilTypeDef
+mkStruct name fields methods =
+  CilTypeDef rtsAssemblyName name True True False sysValueType fields methods
 
 -- ------------------------------------------------------------ Closure
 
@@ -645,6 +666,71 @@ valueTuple2Def = mkClass "ValueTuple2" True False
         , IRet
         ])
   ]
+
+-- Note [Value-tuple structs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Unboxed pairs @(# a, b #)@ lower onto these nine sealed value types
+-- instead of the heap-allocated @ValueTuple2@ reference carrier
+-- whenever both lanes canonicalize (see 'JstgToCil.vtPairType'):
+-- @I@ lanes hold widened @int64@, @F@ lanes hold @float64@, and @O@
+-- lanes hold @object@ references. Construction is @newobj@ on the
+-- value type (ECMA-335 III.4.21: no GC-heap allocation, the value is
+-- created inline on the evaluation stack); projection is @ldfld@
+-- off the stack value or a struct-typed local. Lane widening and
+-- narrowing mirror the canonical boxing pair exactly (@int32@
+-- widens with @conv.i8@, projects back with @conv.i4@; @float32@
+-- widens with @conv.r8@), so values are bit-for-bit identical to the
+-- boxed carrier. Higher-order and generic-apply boundaries keep the
+-- exact boxed fallback ('JstgToCil' boxes the struct with @box@
+-- wherever a lane must ride @object@), and arities other than two
+-- keep the nested @ValueTuple2@ carrier untouched.
+vt2IIDef :: CilTypeDef
+vt2IIDef = mkVt2 "Vt2II" TInt64 TInt64
+
+vt2IFDef :: CilTypeDef
+vt2IFDef = mkVt2 "Vt2IF" TInt64 TFloat64
+
+vt2IODef :: CilTypeDef
+vt2IODef = mkVt2 "Vt2IO" TInt64 TObject
+
+vt2FIDef :: CilTypeDef
+vt2FIDef = mkVt2 "Vt2FI" TFloat64 TInt64
+
+vt2FFDef :: CilTypeDef
+vt2FFDef = mkVt2 "Vt2FF" TFloat64 TFloat64
+
+vt2FODef :: CilTypeDef
+vt2FODef = mkVt2 "Vt2FO" TFloat64 TObject
+
+vt2OIDef :: CilTypeDef
+vt2OIDef = mkVt2 "Vt2OI" TObject TInt64
+
+vt2OFDef :: CilTypeDef
+vt2OFDef = mkVt2 "Vt2OF" TObject TFloat64
+
+vt2OODef :: CilTypeDef
+vt2OODef = mkVt2 "Vt2OO" TObject TObject
+
+-- | One two-lane value-tuple struct: two @initonly@ fields plus the
+-- instance @.ctor@ that publishes them. The base-constructor call
+-- matches every other RTS carrier; old C# compilers emitted the same
+-- shape and it verifies on real CoreCLR.
+mkVt2 :: String -> CilType -> CilType -> CilTypeDef
+mkVt2 name t1 t2 =
+  let ref = rtsRef name
+   in mkStruct name
+        [ CilField "item1" t1 False True True
+        , CilField "item2" t2 False True True
+        ]
+        [ mkMethod ".ctor" TVoid [("item1", t1), ("item2", t2)] False
+            (baseCtorCall ++
+              [ ILdArg 0, ILdArg 1
+              , IStFld (FieldRefSite ref "item1" t1)
+              , ILdArg 0, ILdArg 2
+              , IStFld (FieldRefSite ref "item2" t2)
+              , IRet
+              ])
+        ]
 
 -- ------------------------------------------------------ GhcByteArray
 

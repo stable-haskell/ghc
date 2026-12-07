@@ -52,15 +52,15 @@
 -- the mutable @ConTmcR2@ tail cell; all other Day-1 constructors use
 -- the immutable @ConR2@. Day-2 general constructors lower through the
 -- JSTG constructor table ('ConData' tag plus mixed lanes) with
--- @DataAlt@ tag-switch dispatch, and @$unboxed@ pairs lower through
--- the two-object 'ValueTuple2' carrier with @MultiAlt@ lane
--- projection. Partial application builds a @Pap@ value; executing it
--- awaits @Pap.Apply@.
+-- @DataAlt@ tag-switch dispatch, and @$unboxed@ pairs lower onto
+-- stack-allocated value-type carriers (see Note [Value-tuple
+-- structs]) with @MultiAlt@ lane projection. Partial application
+-- builds a @Pap@ value; executing it awaits @Pap.Apply@.
 --
 -- State tokens (@State#@) are leniently erased: state arguments are
 -- dropped (they carry no runtime content) and stateful primops return
--- @ValueTuple2 (null, payload)@, so ordinary @MultiAlt@ casing
--- threads the nominal state. @MVar#@ takes block while empty (see
+-- the all-object value-type pair carrier, so ordinary @MultiAlt@
+-- casing threads the nominal state. @MVar#@ takes block while empty (see
 -- Note [Blocking MVar Takes] in 'GhcClrRtsGen'); 'tryTakeMVar#' and
 -- friends never block.
 --
@@ -83,6 +83,14 @@ module JstgToCil
   , conKey
   , conKeyB7
   , tyconKey
+  , lowerConShape
+  , ConShape (..)
+  , vtPairType
+  , vtDescOfType
+  , vtDesc
+  , vtLaneOfType
+  , VtLane (..)
+  , VtDesc (..)
   , peepholeB3
   , peepholeMethodB3
   , peepholeAssemblyB3
@@ -136,7 +144,7 @@ import CilAst
 import Control.Monad (foldM, when)
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
-import Data.List (isPrefixOf, isSuffixOf, partition, sortOn)
+import Data.List (isPrefixOf, isSuffixOf, partition, sortOn, stripPrefix)
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble, float2Double)
 import qualified Data.Map.Strict as Map
@@ -934,6 +942,180 @@ valueTuple2Item2 = FieldRefSite valueTuple2Ref "item2" TObject
 valueTuple2Ctor :: CallSite
 valueTuple2Ctor =
   CallSite valueTuple2Ref ".ctor" True [] TVoid [TObject, TObject]
+
+-- Note [Value-tuple structs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Unboxed pairs @(# a, b #)@ lower onto the nine sealed @Vt2*@
+-- value types of "GhcClrRtsGen" (see Note [Value-tuple structs]
+-- there) instead of the heap-allocated @ValueTuple2@ reference
+-- carrier whenever both lanes canonicalize: @VtI64@ lanes hold
+-- widened @int64@, @VtF64@ lanes hold @float64@, and @VtObj@ lanes
+-- hold @object@ references. Construction is @newobj@ on the value
+-- type (no GC-heap allocation); projection is @ldfld@ off the stack
+-- value or a struct-typed local. Lane widening and narrowing mirror
+-- 'boxCanon'\/'unboxTo' exactly, so values are bit-for-bit identical
+-- to the boxed carrier. Higher-order and generic-apply boundaries
+-- keep the exact boxed fallback (the struct boxes with @box@
+-- wherever a lane must ride @object@), and arities other than two
+-- keep the nested @ValueTuple2@ carrier untouched.
+--
+-- | One value-tuple struct lane: widened @int64@, @float64@, or an
+-- @object@ reference.
+data VtLane = VtI64 | VtF64 | VtObj
+  deriving (Eq, Ord, Show)
+
+-- | Descriptor for one two-lane value-tuple struct: its CIL type,
+-- constructor, field sites, and lane kinds.
+data VtDesc = VtDesc
+  { vtType :: CilType
+  , vtCtor :: CallSite
+  , vtItem1 :: FieldRefSite
+  , vtItem2 :: FieldRefSite
+  , vtLane1 :: VtLane
+  , vtLane2 :: VtLane
+  } deriving (Eq, Show)
+
+-- | Lane code in the @Vt2*@ type name.
+vtLaneCode :: VtLane -> Char
+vtLaneCode VtI64 = 'I'
+vtLaneCode VtF64 = 'F'
+vtLaneCode VtObj = 'O'
+
+-- | Lane from its @Vt2*@ type-name code.
+vtLaneOfCode :: Char -> Maybe VtLane
+vtLaneOfCode 'I' = Just VtI64
+vtLaneOfCode 'F' = Just VtF64
+vtLaneOfCode 'O' = Just VtObj
+vtLaneOfCode _ = Nothing
+
+-- | CIL type of one struct lane: @int64@, @float64@, or @object@.
+vtFieldType :: VtLane -> CilType
+vtFieldType VtI64 = TInt64
+vtFieldType VtF64 = TFloat64
+vtFieldType VtObj = TObject
+
+-- | Descriptor for a lane pair (total over the nine combinations).
+vtDesc :: VtLane -> VtLane -> VtDesc
+vtDesc l1 l2 =
+  let ref = rtsRef ("Vt2" ++ [vtLaneCode l1, vtLaneCode l2])
+      t1 = vtFieldType l1
+      t2 = vtFieldType l2
+   in VtDesc
+        { vtType = TValueType ref
+        , vtCtor = CallSite ref ".ctor" True [] TVoid [t1, t2]
+        , vtItem1 = FieldRefSite ref "item1" t1
+        , vtItem2 = FieldRefSite ref "item2" t2
+        , vtLane1 = l1
+        , vtLane2 = l2
+        }
+
+-- | Descriptor for a value-tuple struct type: 'Nothing' for every
+-- other type (including the boxed @ValueTuple2@ carrier).
+vtDescOfType :: CilType -> Maybe VtDesc
+vtDescOfType (TValueType ref)
+  | ctrAssembly ref == Nothing
+  , ctrNamespace ref == Rts.rtsAssemblyName
+  , Just [c1, c2] <- stripPrefix "Vt2" (ctrName ref) = do
+      l1 <- vtLaneOfCode c1
+      l2 <- vtLaneOfCode c2
+      return (vtDesc l1 l2)
+vtDescOfType _ = Nothing
+
+-- | True for a value-tuple struct type.
+isVtStruct :: CilType -> Bool
+isVtStruct ty = case vtDescOfType ty of
+  Just _ -> True
+  Nothing -> False
+
+-- | Canonical struct lane for a lowered value type: 'Nothing' keeps
+-- the exact boxed fallback ('boxCanon' still handles such lanes, or
+-- refuses exactly as before).
+vtLaneOfType :: CilType -> Maybe VtLane
+vtLaneOfType TInt32 = Just VtI64
+vtLaneOfType TInt64 = Just VtI64
+vtLaneOfType TFloat64 = Just VtF64
+vtLaneOfType TObject = Just VtObj
+vtLaneOfType (TClass _) = Just VtObj
+vtLaneOfType TString = Just VtObj
+vtLaneOfType _ = Nothing
+
+-- | Canonical struct lane for a representation spelling: 'Nothing'
+-- keeps the exact boxed fallback. Mirrors 'repType' followed by
+-- 'vtLaneOfType', so plan-time (reps) and build-time (lowered types)
+-- select the same carrier.
+vtLaneOfRep :: Ast.AstRep -> Maybe VtLane
+vtLaneOfRep rep = case Ast.repSpelling rep of
+  spelling
+    | spelling `elem` ["int", "word", "int64", "word64"
+        , "int32", "word32", "int16", "word16"
+        , "int8", "word8", "char", "bool"] -> Just VtI64
+    | spelling `elem` ["float", "double"] -> Just VtF64
+    | spelling `elem` ["lifted", "boxed", "unlifted", "addr"] ->
+        Just VtObj
+    | otherwise -> Nothing
+
+-- | Struct descriptor for a two-rep result: 'Nothing' keeps the
+-- exact boxed fallback (arities other than two, or a non-canonical
+-- lane, lower exactly as before).
+vtPairType :: [Ast.AstRep] -> Maybe VtDesc
+vtPairType [r1, r2] = vtDesc <$> vtLaneOfRep r1 <*> vtLaneOfRep r2
+vtPairType _ = Nothing
+
+-- | Widen one lowered lane to its struct field: 'TInt32' widens with
+-- @conv.i8@ exactly like 'boxCanon'; canonically boxed integers and
+-- doubles unwrap. 'Nothing' keeps the exact boxed fallback.
+vtWiden :: VtLane -> (CilType, [CilInstr]) -> Maybe [CilInstr]
+vtWiden VtI64 (ty, code) = case ty of
+  TInt64 -> Just code
+  TInt32 -> Just (code ++ [IConv ConvI8])
+  TObject -> Just (code ++ [IUnboxAny TInt64])
+  _ -> Nothing
+vtWiden VtF64 (ty, code) = case ty of
+  TFloat64 -> Just code
+  TObject -> Just (code ++ [IUnboxAny TFloat64])
+  _ -> Nothing
+vtWiden VtObj arg = case boxCanon arg of
+  Left _ -> Nothing
+  Right code -> Just code
+
+-- | Project one struct field to a wanted binder type: identity, the
+-- @conv.i4@ narrowing (mirroring 'unboxTo'), or the canonical box
+-- (mirroring 'boxCanon') for object consumers; anything else refuses
+-- closed.
+vtNarrow :: VtLane -> CilType -> Maybe [CilInstr]
+vtNarrow VtI64 want = case want of
+  TInt64 -> Just []
+  TInt32 -> Just [IConv ConvI4]
+  TObject -> Just [IBox TInt64]
+  TClass _ -> Just [IBox TInt64, ICastClass want]
+  TString -> Just [IBox TInt64, ICastClass want]
+  _ -> Nothing
+vtNarrow VtF64 want = case want of
+  TFloat64 -> Just []
+  TObject -> Just [IBox TFloat64]
+  TClass _ -> Just [IBox TFloat64, ICastClass want]
+  TString -> Just [IBox TFloat64, ICastClass want]
+  _ -> Nothing
+vtNarrow VtObj want = case unboxTo want [] of
+  Left _ -> Nothing
+  Right code -> Just code
+
+-- | Build one unboxed pair onto its value-type carrier: 'Nothing'
+-- keeps the exact boxed fallback.
+vtBuildPair :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+  -> Maybe (CilType, [CilInstr])
+vtBuildPair first second = do
+  l1 <- vtLaneOfType (fst first)
+  l2 <- vtLaneOfType (fst second)
+  c1 <- vtWiden l1 first
+  c2 <- vtWiden l2 second
+  let desc = vtDesc l1 l2
+  return (vtType desc, c1 ++ c2 ++ [INewObj (vtCtor desc)])
+
+-- | The all-object pair struct: the carrier every stateful primop
+-- pairs into (see Note [Value-tuple structs]).
+vt2OODesc :: VtDesc
+vt2OODesc = vtDesc VtObj VtObj
 
 byteArrayRef :: CilTypeRef
 byteArrayRef = rtsRef "GhcByteArray"
@@ -2749,6 +2931,28 @@ coerceTo want (have, code)
         | from == rtStreamWriter && to == rtTextWriter -> Right code
       (TString, TObject) -> Right code
       (haveTy, TObject) | isValueType haveTy -> Right (code ++ [IBox haveTy])
+      (TValueType ref, TObject)
+        | Just _ <- vtDescOfType (TValueType ref) ->
+            Right (code ++ [IBox (TValueType ref)])
+      (TObject, TValueType ref)
+        | Just _ <- vtDescOfType (TValueType ref) ->
+            Right (code ++ [IUnboxAny (TValueType ref)])
+      -- A conversion primop applied to a value-tuple struct projects
+      -- its payload lane (always the second lane, mirroring the
+      -- 'ValueTuple2' arms below): statically known lane types make
+      -- the projection exact.
+      (TValueType ref, TInt64)
+        | Just desc <- vtDescOfType (TValueType ref)
+        , Just suffix <- vtNarrow (vtLane2 desc) TInt64 ->
+            Right (code ++ [ILdFld (vtItem2 desc)] ++ suffix)
+      (TValueType ref, TInt32)
+        | Just desc <- vtDescOfType (TValueType ref)
+        , Just suffix <- vtNarrow (vtLane2 desc) TInt32 ->
+            Right (code ++ [ILdFld (vtItem2 desc)] ++ suffix)
+      (TValueType ref, TFloat64)
+        | Just desc <- vtDescOfType (TValueType ref)
+        , Just suffix <- vtNarrow (vtLane2 desc) TFloat64 ->
+            Right (code ++ [ILdFld (vtItem2 desc)] ++ suffix)
       (TObject, TClass _) -> Right (code ++ [ICastClass want])
       -- Canonical-boxed objects (Pap payloads, spill lanes, Apply
       -- results) unbox back to scalar lanes; producers only place
@@ -2921,8 +3125,12 @@ planBinding bind@(Ast.AstBind binder rhs) = do
       params <- mapM paramType args
       ret <- case typeReps of
         Just [rep] -> repType rep
-        -- Unboxed-tuple results ride the nested carrier as an object.
-        Just (_ : _) -> Right TObject
+        -- Two-rep results ride their value-type carrier on hot
+        -- leaf/direct paths (see Note [Value-tuple structs]); every
+        -- other multi-rep result rides the nested carrier as before.
+        Just reps@(_ : _) -> case vtPairType reps of
+          Just desc -> Right (vtType desc)
+          Nothing -> Right TObject
         _ -> binderType binder
       let key = identKey (Ast.binderIdent binder)
           ptypes = Map.fromList (zip (map identKey (map Ast.binderIdent args)) (map snd params))
@@ -4207,6 +4415,9 @@ boxCanon (ty, code) = case ty of
   TObject -> Right code
   TClass _ -> Right code
   TString -> Right code
+  TValueType ref -> case vtDescOfType (TValueType ref) of
+    Just _ -> Right (code ++ [IBox (TValueType ref)])
+    Nothing -> Left ("cannot box captured value of type: " ++ show ty)
   _ -> Left ("cannot box captured value of type: " ++ show ty)
 
 -- | Inverse of 'boxCanon': project a canonically boxed @object@ lane
@@ -4223,6 +4434,9 @@ unboxTo want code = case want of
   TFloat32 -> Right (code ++ [IUnboxAny TFloat64, IConv ConvR4])
   TBool -> Right (code ++ [IUnboxAny TBool])
   TChar -> Right (code ++ [IUnboxAny TChar])
+  TValueType ref -> case vtDescOfType (TValueType ref) of
+    Just _ -> Right (code ++ [IUnboxAny (TValueType ref)])
+    Nothing -> Left ("cannot unbox captured value to type: " ++ show want)
   _ -> Left ("cannot unbox captured value to type: " ++ show want)
 
 -- | Lower a table-backed constructor application to 'ConData' (or
@@ -4235,11 +4449,24 @@ lowerConShape :: String -> ConShape -> [(CilType, [CilInstr])]
   -> Either String (CilType, [CilInstr])
 lowerConShape key shape lowered = case shape of
   ConTuple _ arity
-    | length lowered == arity && arity >= 0 && arity <= 16 -> do
-        lanes <- mapM boxCanon lowered
-        Right (TClass valueTuple2Ref, nested lanes)
+    | length lowered /= arity ->
+        Left ("constructor field count mismatch: " ++ key)
+    -- Hot pairs lower onto their stack-allocated value-type carrier
+    -- (see Note [Value-tuple structs]); a non-canonical lane keeps
+    -- the exact boxed fallback.
+    | arity == 2, [first, second] <- lowered ->
+        case vtBuildPair first second of
+          Just val -> Right val
+          Nothing -> boxedPair
+    | arity >= 0 && arity <= 16 -> boxedPair
     | otherwise -> Left ("constructor field count mismatch: " ++ key)
     where
+      -- The exact boxed fallback: every lane boxes canonically into
+      -- the nested carrier, exactly as before the value-type tier.
+      boxedPair :: Either String (CilType, [CilInstr])
+      boxedPair = do
+        lanes <- mapM boxCanon lowered
+        Right (TClass valueTuple2Ref, nested lanes)
       -- Right-nested @ValueTuple2@ with a flat innermost pair, so
       -- arity 0–2 keep the exact Day-1\/2A shapes (@V2(null,null)@,
       -- @V2(p0,null)@, @V2(p0,p1)@) while arities 3–16 nest.
@@ -4484,27 +4711,31 @@ lowerStatefulOp name reps args = do
       -- 'code' here would silently discard the write itself (the
       -- byteArraySieve zero-fill regression: every 'writeWord8Array#'
       -- vanished and the count read back 0).
-      | ty == TVoid -> return (TObject, code ++ pairUnit)
+      | ty == TVoid -> return (vtType vt2OODesc, code ++ pairUnit)
       | otherwise -> do
           payload <- case coerceTo TObject (ty, code) of
             Left err -> throwL err
             Right c -> return c
-          return (TObject, [ILdNull] ++ payload ++ [INewObj valueTuple2Ctor])
+          return (vtType vt2OODesc,
+            [ILdNull] ++ payload ++ [INewObj (vtCtor vt2OODesc)])
     (PairIt, False)
       -- See Note [Erased-State Result Carrier]: the modern pipeline
       -- erases the state token to 'void#' (stripped before this
-      -- point), so the raw payload must still ride a 'ValueTuple2'
-      -- carrier: every 'multiObject' consumer projects lanes from one.
+      -- point), so the raw payload must still ride a pair carrier
+      -- (the all-object value-type carrier, see Note [Value-tuple
+      -- structs]): every 'multiObject' consumer projects lanes from
+      -- one.
       | ty == TVoid -> return (TVoid, code)
       | otherwise -> do
           payload <- case boxToObject (ty, code) of
             Left err -> throwL err
             Right c -> return c
-          return (TObject, repairDupState payload)
+          return (vtType vt2OODesc, repairDupState payload)
   where
-    -- | Pair a payload with the null state lane.
+    -- | Pair a payload with the null state lane on the all-object
+    -- value-type carrier (see Note [Value-tuple structs]).
     pairNull :: [CilInstr] -> [CilInstr]
-    pairNull payload = [ILdNull] ++ payload ++ [INewObj valueTuple2Ctor]
+    pairNull payload = [ILdNull] ++ payload ++ [INewObj (vtCtor vt2OODesc)]
     -- | Unit payload: both lanes null.
     pairUnit :: [CilInstr]
     pairUnit = pairNull [ILdNull]
@@ -7609,13 +7840,19 @@ callStatefulFun what fun leading = case fun of
             stateArg <- case coerceTo (last wanteds) (TObject, [ILdNull]) of
               Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
               Right c -> return c
-            case calRet cal of
-              TObject -> return ()
-              TClass _ -> return ()
+            -- A value-tuple struct result normalizes to the legacy
+            -- two-object carrier the combinators project (see Note
+            -- [Value-tuple structs]); anything else refuses as before.
+            normSuffix <- case calRet cal of
+              TObject -> return []
+              TClass _ -> return []
+              TValueType ref
+                | Just desc <- vtDescOfType (TValueType ref) ->
+                    vtCarrierSuffix what key desc
               _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
             let site = CallSite (calHome cal) (calWrapper cal) False []
                   (calRet cal) wanteds
-            return (prefix ++ stateArg ++ [ICall site])
+            return (prefix ++ stateArg ++ [ICall site] ++ normSuffix)
           else fallbackApply
       Nothing -> case Map.lookup key (leLocals env) of
         Just local -> do
@@ -7627,13 +7864,16 @@ callStatefulFun what fun leading = case fun of
               prefix <- case mapM (uncurry coerceTo) (zip wanteds full) of
                 Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
                 Right ps -> return (concat ps)
-              case lcRet local of
-                TObject -> return ()
-                TClass _ -> return ()
+              normSuffix <- case lcRet local of
+                TObject -> return []
+                TClass _ -> return []
+                TValueType ref
+                  | Just desc <- vtDescOfType (TValueType ref) ->
+                      vtCarrierSuffix what key desc
                 _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
               let site = CallSite (leCode env) (lcMethod local) False []
                     (lcRet local) wanteds
-              return (prefix ++ [ICall site])
+              return (prefix ++ [ICall site] ++ normSuffix)
             else fallbackApply
         Nothing -> fallbackApply
   _ -> fallbackApply
@@ -7645,16 +7885,39 @@ callStatefulFun what fun leading = case fun of
       return code
 
 -- | Re-pair a value with the null state lane (kernel convention for
--- unit payloads; payload-carrying sites use 'repairDupState').
+-- unit payloads; payload-carrying sites use 'repairDupState'): the
+-- lanes ride the all-object value-type carrier, so no heap
+-- allocation remains (see Note [Value-tuple structs]).
 repairState :: [CilInstr] -> [CilInstr]
-repairState val = [ILdNull] ++ val ++ [INewObj valueTuple2Ctor]
+repairState val = [ILdNull] ++ val ++ [INewObj (vtCtor vt2OODesc)]
 
 -- | Re-pair a reference payload into both carrier lanes (see Note
 -- [Erased-State Result Carrier]): the single-binder consumer reads
 -- the payload from @item1@ and the two-binder consumer reads
--- @(state, payload)@ from @(item1, item2)@.
+-- @(state, payload)@ from @(item1, item2)@. The lanes ride the
+-- all-object value-type carrier, so no heap allocation remains (see
+-- Note [Value-tuple structs]).
 repairDupState :: [CilInstr] -> [CilInstr]
-repairDupState val = val ++ [IDup, INewObj valueTuple2Ctor]
+repairDupState val = val ++ [IDup, INewObj (vtCtor vt2OODesc)]
+
+-- | Normalize a value-tuple struct call result to the legacy
+-- two-object carrier: stash the struct, re-box both lanes in order,
+-- and pair them. Stateful combinators project lanes off the result,
+-- so they keep working unchanged; the re-boxing mirrors exactly what
+-- the boxed carrier held (see Note [Value-tuple structs]).
+vtCarrierSuffix :: String -> String -> VtDesc -> Lower [CilInstr]
+vtCarrierSuffix what key desc = do
+  first <- case vtNarrow (vtLane1 desc) TObject of
+    Just code -> return code
+    Nothing -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+  second <- case vtNarrow (vtLane2 desc) TObject of
+    Just code -> return code
+    Nothing -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+  tmp <- freshSlot (vtType desc)
+  return ([IStLoc tmp]
+    ++ [ILdLoc tmp, ILdFld (vtItem1 desc)] ++ first
+    ++ [ILdLoc tmp, ILdFld (vtItem2 desc)] ++ second
+    ++ [INewObj valueTuple2Ctor])
 
 -- | Push the action as an explicit update frame (popped after the
 -- call, reverted by 'raise#' on the exception path): the action is
@@ -8126,6 +8389,12 @@ emitApply k (papTy, papCode) extras = do
   case papTy of
     TObject -> return ()
     TClass _ -> return ()
+    -- A value-tuple struct in function position is ill-typed IR, but
+    -- the boxed carrier lowers the same shape (and dies the same way
+    -- at runtime), so the struct boxes and dispatches identically
+    -- instead of refusing (see Note [Value-tuple structs]).
+    TValueType _
+      | Just _ <- vtDescOfType papTy -> return ()
     _ -> throwL ("higher-order apply of scalar value: " ++ show papTy)
   papObj <- case coerceTo TObject (papTy, papCode) of
     Left err -> throwL err
@@ -8309,6 +8578,8 @@ lowerHigherOrder _ fun args = do
   case fst funVal of
     TObject -> return ()
     TClass _ -> return ()
+    TValueType ref
+      | Just _ <- vtDescOfType (TValueType ref) -> return ()
     _ -> throwL ("higher-order call of scalar value: "
       ++ Ast.identName fun)
   lowered <- mapM lowerArg args
@@ -11395,10 +11666,17 @@ lowerDataCase scrut binder _tycon alts = do
       intScrut <- case sty of
         TObject -> return False
         TClass _ -> return False
+        TValueType ref
+          | Just _ <- vtDescOfType (TValueType ref) -> return False
         TInt32 -> return True
         TInt64 -> return True
         _ -> throwL "case scrutinee must be an object"
-      let slotTy = if intScrut then sty else TObject
+      -- A value-tuple struct scrutinee keeps its own type in the slot
+      -- (see Note [Value-tuple structs]); every other object
+      -- scrutinee rides the 'TObject' slot exactly as before.
+      let slotTy = if intScrut then sty else case vtDescOfType sty of
+            Just _ -> sty
+            Nothing -> TObject
       slot <- freshSlot slotTy
       bindVar (identKey (Ast.binderIdent binder)) (slot, slotTy)
       objCode <- case coerceTo slotTy (sty, scode) of
@@ -11411,6 +11689,14 @@ lowerDataCase scrut binder _tycon alts = do
             partition (\(_, tag, _, _) -> tag == -1) dataArms
       when (not (null tupArms) && not (null tagArms))
         (throwL "mixed tuple and tagged data alternatives")
+      -- A value-tuple struct carries exactly two lanes and no tag: a
+      -- tagged arm or a non-pair tuple arm over it refuses closed
+      -- instead of misprojecting (see Note [Value-tuple structs]).
+      when (isVtStruct sty && not (null tagArms))
+        (throwL "unsupported unboxed data alternative")
+      when (isVtStruct sty
+        && any ((/= 2) . length . projBinders) tupArms)
+        (throwL "unsupported unboxed data alternative")
       when (distinctCountB3 (map (length . projOf) tupArms) > 1)
         (throwL "multiple tuple arities need arity dispatch")
       when (intScrut && not (null tupArms))
@@ -11421,7 +11707,7 @@ lowerDataCase scrut binder _tycon alts = do
       (defTy0, defCode0) <- case defAlts of
         (d : _) -> lowerAltBody d
         [] -> return (TVoid, [])
-      rawArms <- mapM (lowerDataArmRaw slot) dataArms
+      rawArms <- mapM (lowerDataArmRaw slot (vtDescOfType slotTy)) dataArms
       let caseTy =
             let cand = unifyCaseTypes ([defTy0 | not (null defAlts)] ++ [ty | (_, _, ty, _) <- rawArms])
              in if cand == TVoid && null defAlts && null rawArms then TObject else cand
@@ -11449,6 +11735,7 @@ lowerDataCase scrut binder _tycon alts = do
       where
         armLabel (lbl, _, _, _) = lbl
         projOf (_, _, projs, _) = projs
+        projBinders (_, _, projs, _) = map snd projs
         checkIntArm isInt (_, _, projs, _) =
           when (isInt && not (null projs))
             (throwL "cannot project binders out of an integer scrutinee")
@@ -11525,19 +11812,46 @@ dataArm env alt@(Ast.AstAlt con binders _) = case con of
     laneSite (LaneS k) = ProjSpill k
 
 -- | Lower one data arm's projections plus body before case-result unification.
-lowerDataArmRaw :: Word32
+lowerDataArmRaw :: Word32 -> Maybe VtDesc
   -> (Label, Integer, [(ProjSrc, Ast.AstBinder)], Ast.AstAlt)
   -> Lower (Label, [CilInstr], CilType, [CilInstr])
-lowerDataArmRaw slot (lbl, _tag, projs, alt) = do
-  prefixes <- case projs of
-    (ProjTup _ , _) : _ -> do
+lowerDataArmRaw slot structDesc (lbl, _tag, projs, alt) = do
+  prefixes <- case (structDesc, projs) of
+    (Just desc, (ProjTup _, _) : _) -> do
       let binders = map snd projs
-      tupleProj slot binders
-    _ -> concat <$> mapM project projs
+      tupleProjStruct slot desc binders
+    _ -> case projs of
+      (ProjTup _ , _) : _ -> do
+        let binders = map snd projs
+        tupleProj slot binders
+      _ -> concat <$> mapM project projs
   (ty, code) <- case alt of
     Ast.AstAlt _ _ body -> lowerExpr body
   return (lbl, prefixes, ty, code)
   where
+    -- | Positional projection of both lanes out of a value-tuple
+    -- struct: the struct carries exactly two lanes (see Note
+    -- [Value-tuple structs]).
+    tupleProjStruct :: Word32 -> VtDesc -> [Ast.AstBinder] -> Lower [CilInstr]
+    tupleProjStruct node desc binders = case binders of
+      [b1, b2] -> do
+        first <- projectStructTup node (vtItem1 desc) (vtLane1 desc) b1
+        second <- projectStructTup node (vtItem2 desc) (vtLane2 desc) b2
+        return (first ++ second)
+      _ -> throwL "unsupported unboxed data alternative"
+    projectStructTup :: Word32 -> FieldRefSite -> VtLane -> Ast.AstBinder
+      -> Lower [CilInstr]
+    projectStructTup node site lane binder = do
+      want <- case binderType binder of
+        Left err -> throwL err
+        Right ty -> return ty
+      got <- case vtNarrow lane want of
+        Nothing -> throwL ("case binder type mismatch: "
+          ++ Ast.identName (Ast.binderIdent binder))
+        Just ins -> return ins
+      local <- freshSlot want
+      bindVar (identKey (Ast.binderIdent binder)) (local, want)
+      return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
     -- | Positional projection shared with 'lowerMultiCase'.
     tupleProj :: Word32 -> [Ast.AstBinder] -> Lower [CilInstr]
     tupleProj node binders = case binders of
@@ -11668,6 +11982,8 @@ lowerMultiCase scrut binder alts = do
   case sty of
     TObject -> multiObject sty scode
     TClass _ -> multiObject sty scode
+    TValueType ref
+      | Just _ <- vtDescOfType (TValueType ref) -> multiObject sty scode
     TInt32 -> multiScalar sty scode
     TInt64 -> multiScalar sty scode
     TFloat64 -> multiScalar sty scode
@@ -11707,11 +12023,20 @@ lowerMultiCase scrut binder alts = do
     -- the continuation so raised/surfaced exceptions unwind cleanly.
     multiObject :: CilType -> [CilInstr] -> Lower (CilType, [CilInstr])
     multiObject sty scode = do
-      slot <- freshSlot TObject
-      bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
-      objCode <- case coerceTo TObject (sty, scode) of
-        Left err -> throwL err
-        Right c -> return c
+      -- A value-tuple struct scrutinee stays in its own type: no box,
+      -- no heap traffic on the hot path (see Note [Value-tuple
+      -- structs]).
+      let structDesc = vtDescOfType sty
+          slotTy = case structDesc of
+            Just _ -> sty
+            Nothing -> TObject
+      slot <- freshSlot slotTy
+      bindVar (identKey (Ast.binderIdent binder)) (slot, slotTy)
+      objCode <- case structDesc of
+        Just _ -> return scode
+        Nothing -> case coerceTo TObject (sty, scode) of
+          Left err -> throwL err
+          Right c -> return c
       arm <- case alts of
         [single@(Ast.AstAlt Ast.DefaultAlt binders _)] ->
           return (single, binders)
@@ -11736,7 +12061,9 @@ lowerMultiCase scrut binder alts = do
         (throwL ("unsupported multi arity: " ++ show arity))
       notExnL <- freshLabel "multi$ok"
       endL <- freshLabel "multi$end"
-      prefixes <- multiProjectNested slot (snd arm)
+      prefixes <- case structDesc of
+        Just desc -> multiProjectStruct slot desc (snd arm)
+        Nothing -> multiProjectNested slot (snd arm)
       (defTy0, defCode0) <- lowerAltBody (fst arm)
       let retTy = case defTy0 of
             TClass _ -> TObject
@@ -11837,6 +12164,34 @@ projectFrom node site laneBinder = do
   got <- case unboxTo want [] of
     Left _ -> throwL ("case binder type mismatch: " ++ laneName)
     Right ins -> return ins
+  local <- freshSlot want
+  bindVar (identKey (Ast.binderIdent laneBinder)) (local, want)
+  return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
+
+-- | Project both lanes out of a value-tuple struct scrutinee: the
+-- struct carries exactly two lanes, so any other binder count
+-- refuses closed (see Note [Value-tuple structs]).
+multiProjectStruct :: Word32 -> VtDesc -> [Ast.AstBinder]
+  -> Lower [CilInstr]
+multiProjectStruct slot desc binders = case binders of
+  [b1, b2] -> do
+    first <- projectStructFrom slot (vtItem1 desc) (vtLane1 desc) b1
+    second <- projectStructFrom slot (vtItem2 desc) (vtLane2 desc) b2
+    return (first ++ second)
+  _ -> throwL "unsupported multi case"
+
+-- | Project one struct lane into an arm binder, narrowing exactly as
+-- the boxed carrier would (see 'vtNarrow').
+projectStructFrom :: Word32 -> FieldRefSite -> VtLane -> Ast.AstBinder
+  -> Lower [CilInstr]
+projectStructFrom node site lane laneBinder = do
+  let laneName = Ast.identName (Ast.binderIdent laneBinder)
+  want <- case binderType laneBinder of
+    Left err -> throwL err
+    Right ty -> return ty
+  got <- case vtNarrow lane want of
+    Nothing -> throwL ("case binder type mismatch: " ++ laneName)
+    Just ins -> return ins
   local <- freshSlot want
   bindVar (identKey (Ast.binderIdent laneBinder)) (local, want)
   return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
@@ -12152,6 +12507,10 @@ finishBody :: CilType -> (CilType, [CilInstr]) -> Either String [CilInstr]
 finishBody ret (have, code)
   | have == ret = Right (fixTailCalls code)
   | ret == TVoid = Right (fixTailCalls (code ++ [IPop]))
+  -- An erased body cannot materialize a struct result: refuse closed
+  -- instead of storing null into a value-type slot (see Note
+  -- [Value-tuple structs]).
+  | have == TVoid, isVtStruct ret = Left "representation mismatch in method result"
   | have == TVoid = Right (fixTailCalls (code ++ defaultFor ret))
   | otherwise = case coerceTo ret (have, code) of
       Left _ -> Left "representation mismatch in method result"
