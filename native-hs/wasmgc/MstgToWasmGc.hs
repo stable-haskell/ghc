@@ -306,8 +306,32 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleB10, normali
 -- @indexSmallArray#@ is a single lane); write is @array.set@ yielding
 -- @i64@ 0; freeze is the identity; size is @array.len@. Out-of-range
 -- indices trap (fail closed). Elements stay unforced references:
--- consumers force them like any lifted value. Copy\/clone\/shrink
--- and the @Array#@ family remain refused (documented next gaps).
+-- consumers force them like any lifted value.
+--
+-- The boxed @Array#@\/@MutableArray#@ family shares the same
+-- @$SmallArr@ storage (identical element type, identical opcodes):
+-- @newArray#@, @readArray#@, @writeArray#@, @indexArray#@,
+-- @sizeofArray#@, @sizeofMutableArray#@ and @unsafeFreezeArray#@ mirror
+-- the small rows one for one, and @copyArray#@ is the boxed
+-- overlap-safe move (See Note [Boxed array copy in WasmGC]). Real
+-- binders declare @\"unlifted\"@ for both families, which agrees with
+-- 'RSmallArr' via 'sameRaw' exactly like the small rows. Clone\/shrink
+-- and the sub-word array accessors stay refused (documented next
+-- gaps).
+--
+-- Note [Boxed array copy in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @copyArray# src soff dst doff n@ copies @n@ lifted references. The
+-- state token erases first, so the arity is 5; the result is @i64@ 0.
+-- The loop reuses the single per-frame 'layLoopTmp' scratch local and
+-- re-emits only effect-free 'cmpIntArg'\/'cmpRefArg' fragments per
+-- iteration. A negative length traps before any write, and
+-- out-of-range spans trap in @array.get@\/@array.set@ (fail closed;
+-- bytes written before the trap are not rolled back, as for the byte
+-- lanes). The source is frozen and the destination mutable, but freeze
+-- is the identity on @$SmallArr@, so the two operands may alias; the
+-- move is overlap-safe (@memmove@): @soff < doff@ copies descending,
+-- otherwise ascending.
 --
 -- Note [Mutable byte reads and sizes in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1459,6 +1483,12 @@ intrinsicArgCounts =
   , ("newSmallArray#", 2), ("readSmallArray#", 2), ("writeSmallArray#", 3)
   , ("indexSmallArray#", 2), ("sizeofSmallArray#", 1)
   , ("unsafeFreezeSmallArray#", 1)
+  -- See Notes [Boxed small arrays in WasmGC] and
+  -- [Boxed array copy in WasmGC]: the boxed @Array#@ family shares
+  -- @$SmallArr@; @copyArray#@ counts after 'stripVoidStateArgs'.
+  , ("newArray#", 2), ("readArray#", 2), ("writeArray#", 3)
+  , ("indexArray#", 2), ("sizeofArray#", 1), ("sizeofMutableArray#", 1)
+  , ("unsafeFreezeArray#", 1), ("copyArray#", 5)
   -- See Note [Mutable byte reads and sizes in WasmGC]: value-only
   -- counts after 'stripVoidStateArgs' like every other state primop
   -- row; the state-paired size query carries the single @int@ lane.
@@ -2274,6 +2304,13 @@ rawValueSorts te callee env expr = case expr of
           | name == "writeSmallArray#" -> Right [RInt]
           | name == "sizeofSmallArray#" -> Right [RInt]
           | name `elem` ["readSmallArray#", "indexSmallArray#"] -> cellValueSort resReps
+          -- See Notes [Boxed small arrays in WasmGC] and
+          -- [Boxed array copy in WasmGC].
+          | name == "newArray#" -> Right [RSmallArr]
+          | name == "unsafeFreezeArray#" -> Right [RSmallArr]
+          | name `elem` ["writeArray#", "copyArray#"] -> Right [RInt]
+          | name `elem` ["sizeofArray#", "sizeofMutableArray#"] -> Right [RInt]
+          | name `elem` ["readArray#", "indexArray#"] -> cellValueSort resReps
           -- See Note [Mutable byte reads and sizes in WasmGC].
           | name == "readWord8Array#" -> Right [RInt]
           | name == "sizeofByteArray#" -> Right [RInt]
@@ -3396,7 +3433,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       | otherwise = foldArgs st args
     markLoop st (MPrimOp name)
       | name `elem` [ "copyByteArray#", "compareByteArrays#"
-                    , "copyMutableByteArray#", "setByteArray#" ] =
+                    , "copyMutableByteArray#", "setByteArray#"
+                    -- See Note [Boxed array copy in WasmGC].
+                    , "copyArray#" ] =
           st {lsLoopTmpUsed = True}
       -- See Note [Masking state in WasmGC]: mask implementations
       -- spill the old state to a per-frame slot.
@@ -4269,12 +4308,17 @@ usesSyncCells mod_ = any itemUses (mstgItems mod_)
         | name `elem` syncCellPrimops -> True
       _ -> False
 
--- | Primops of the boxed small-array lane (See Note [Boxed small
--- arrays in WasmGC]).
+-- | Primops of the boxed small-array lane (See Notes [Boxed small
+-- arrays in WasmGC] and [Boxed array copy in WasmGC]). The boxed
+-- @Array#@ family shares @$SmallArr@, so its names join the same
+-- conditional subtype.
 smallArrayPrimops :: [String]
 smallArrayPrimops =
   [ "newSmallArray#", "readSmallArray#", "writeSmallArray#"
   , "indexSmallArray#", "sizeofSmallArray#", "unsafeFreezeSmallArray#"
+  , "newArray#", "readArray#", "writeArray#", "indexArray#"
+  , "sizeofArray#", "sizeofMutableArray#", "unsafeFreezeArray#"
+  , "copyArray#"
   ]
 
 -- | Whether any top-level binding uses a small-array primop;
@@ -4401,6 +4445,51 @@ byteSetLoop ctx env ti tmp arr off n val = do
              ]
          , I_I64Const 0
          ]
+    )
+
+-- | See Note [Boxed array copy in WasmGC]: overlap-safe boxed move
+-- yielding @i64@ 0. A negative length traps up front; @soff < doff@
+-- copies descending so a freeze-aliased same-array overlap reads each
+-- source reference before it is overwritten.
+boxedMoveLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+boxedMoveLoop ctx env ti tmp src soff dst doff n = do
+  let arrRef = VT_Ref (RefType True (HT_Var ti))
+  nCode <- cmpIntArg ctx env n
+  srcCode <- cmpRefArg ctx env arrRef src
+  soffCode <- cmpIntArg ctx env soff
+  dstCode <- cmpRefArg ctx env arrRef dst
+  doffCode <- cmpIntArg ctx env doff
+  let idx off = off ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+      fwd =
+        [I_I64Const 0, I_LocalSet tmp]
+          ++ [ I_Block BT_Empty
+                 [ I_Loop BT_Empty
+                   ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU, I_BrIf 1]
+                     ++ dstCode ++ idx doffCode
+                     ++ srcCode ++ idx soffCode
+                     ++ [I_ArrayGet ti, I_ArraySet ti]
+                     ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+                   )
+                 ]
+             , I_I64Const 0
+             ]
+      back =
+        nCode ++ [I_LocalSet tmp]
+          ++ [ I_Block BT_Empty
+                 [ I_Loop BT_Empty
+                   ( [I_LocalGet tmp, I_I64Const 0, I_I64Eq, I_BrIf 1]
+                     ++ [I_LocalGet tmp, I_I64Const 1, I_I64Sub, I_LocalSet tmp]
+                     ++ dstCode ++ idx doffCode
+                     ++ srcCode ++ idx soffCode
+                     ++ [I_ArrayGet ti, I_ArraySet ti, I_Br 0]
+                   )
+                 ]
+             , I_I64Const 0
+             ]
+  return
+    ( nCode ++ [I_I64Const 0, I_I64LtS, I_If BT_Empty [I_Unreachable] []]
+      ++ soffCode ++ doffCode ++ [I_I64LtS]
+      ++ [I_If (BT_Val VT_I64) back fwd]
     )
 
 -- | See Note [Heap byte arrays in WasmGC]: first-difference compare
@@ -4588,6 +4677,45 @@ cmpIntrinsic ctx env name args tail = do
       [arr] -> do
         arrCode <- cmpRefArg ctx env smallRef arr
         return (arrCode, [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Notes [Boxed small arrays in WasmGC] and
+    -- [Boxed array copy in WasmGC]: the boxed @Array#@ family shares
+    -- @$SmallArr@ and its opcodes.
+    "newArray#" -> case args of
+      [size, val] -> do
+        sizeCode <- cmpIntArg ctx env size
+        valCode <- cmpRefArg ctx env valSort val
+        return (valCode ++ wrap sizeCode ++ [I_ArrayNew (teSmallArrIdx te)], [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "readArray#" -> smallGet
+    "indexArray#" -> smallGet
+    "writeArray#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        valCode <- cmpRefArg ctx env valSort val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teSmallArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "sizeofMutableArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "unsafeFreezeArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env smallRef arr
+        return (arrCode, [smallRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "copyArray#" -> case args of
+      [src, soff, dst, doff, n] -> do
+        tmp <- loopTmpOf ctx env
+        code <- boxedMoveLoop ctx env (teSmallArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "mutVarNew#" -> case args of
       [val] -> do
@@ -8543,6 +8671,14 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "writeSmallArray#" -> Right [VT_I64]
         | name == "sizeofSmallArray#" -> Right [VT_I64]
         | name `elem` ["readSmallArray#", "indexSmallArray#"] ->
+            cellValueSortResolved te resReps
+        -- See Notes [Boxed small arrays in WasmGC] and
+        -- [Boxed array copy in WasmGC].
+        | name == "newArray#" -> Right [smallArrSort]
+        | name == "unsafeFreezeArray#" -> Right [smallArrSort]
+        | name `elem` ["writeArray#", "copyArray#"] -> Right [VT_I64]
+        | name `elem` ["sizeofArray#", "sizeofMutableArray#"] -> Right [VT_I64]
+        | name `elem` ["readArray#", "indexArray#"] ->
             cellValueSortResolved te resReps
         -- See Note [Mutable byte reads and sizes in WasmGC].
         | name == "readWord8Array#" -> Right [VT_I64]
