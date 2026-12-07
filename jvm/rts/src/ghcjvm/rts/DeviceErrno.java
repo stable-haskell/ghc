@@ -77,6 +77,12 @@ public final class DeviceErrno {
    * (matching C {@code errno} for unbound carriers and harness probes).
    */
   private static final class CarrierErrno {
+    /**
+     * w188-04: the carrier that owns this cell, captured at creation
+     * (construction runs on the owning thread via {@code withInitial}).
+     * Pinned accessors refuse foreign-carrier use against this owner.
+     */
+    final Thread owner = Thread.currentThread();
     Fiber bound;
     int hostErrno;
   }
@@ -217,9 +223,37 @@ public final class DeviceErrno {
    *
    * <p>Pin the calling carrier's errno cell for one synchronous FFI
    * session. Zero allocation: returns the live stripe cell opaquely.
+   *
+   * <p>Carrier-confined (w188-04): every pinned accessor re-checks that
+   * the pin is used on its owning carrier and refuses loudly otherwise.
+   * A pin silently used on a foreign carrier would read or overwrite the
+   * wrong Haskell thread's errno (the wrong bound fiber), corrupting the
+   * safe-FFI errno contract below; the refusal keeps that corruption
+   * impossible. Sessions span only synchronous native transitions on the
+   * pinning carrier, so production pins never cross carriers.
    */
   static Object pinCarrierCell() {
     return carrierCell();
+  }
+
+  /**
+   * Resolve a session pin to its cell, refusing foreign-carrier use
+   * loudly (w188-04). A {@code null} pin still fails fast with {@code
+   * NullPointerException}, exactly as before; a pin from another carrier
+   * fails with {@code IllegalStateException}.
+   */
+  private static CarrierErrno checkedPin(Object pin) {
+    CarrierErrno c = (CarrierErrno) pin;
+    if (c.owner != Thread.currentThread()) {
+      throw refuseForeignPin();
+    }
+    return c;
+  }
+
+  /** B3 errno-path cold outlining: cold foreign-pin refusal constructor. */
+  private static IllegalStateException refuseForeignPin() {
+    return new IllegalStateException(
+        "REFUSED: device errno pin used on a foreign carrier");
   }
 
   /**
@@ -228,7 +262,7 @@ public final class DeviceErrno {
    * null} pin.
    */
   static int pinnedGet(Object pin) {
-    CarrierErrno c = (CarrierErrno) pin;
+    CarrierErrno c = checkedPin(pin);
     Fiber f = c.bound;
     return f != null ? f.deviceErrno : c.hostErrno;
   }
@@ -238,7 +272,7 @@ public final class DeviceErrno {
    * Refuses with {@code NullPointerException} on a {@code null} pin.
    */
   static void pinnedSet(Object pin, int errno) {
-    CarrierErrno c = (CarrierErrno) pin;
+    CarrierErrno c = checkedPin(pin);
     Fiber f = c.bound;
     if (f != null) {
       f.deviceErrno = errno;
@@ -249,12 +283,12 @@ public final class DeviceErrno {
 
   /** Pinned {@link #getBound} without a second probe. See the Note above. */
   static Fiber pinnedGetBound(Object pin) {
-    return ((CarrierErrno) pin).bound;
+    return checkedPin(pin).bound;
   }
 
   /** Pinned {@link #setBound}/{@link #unbindFiber} without a second probe. */
   static void pinnedSetBound(Object pin, Fiber f) {
-    ((CarrierErrno) pin).bound = f;
+    checkedPin(pin).bound = f;
   }
 
   /**

@@ -35,12 +35,31 @@ import java.util.concurrent.locks.LockSupport;
  * <p>No Haskell-side suspension is involved: the call performs no park and
  * keeps no continuation (the {@code msecs} wait is a bounded host park
  * inside the call, as in C).
+ *
+ * <p>Timeout bounds (w188-04): the finite wait runs on the monotonic {@link
+ * System#nanoTime} clock, never the wall clock, so a system-clock step
+ * cannot shorten or extend a bounded probe. The deadline addition
+ * saturates, and budgets above the C {@code poll(2)} {@code int} ceiling
+ * clamp to {@link #MAX_POLL_MILLIS} instead of waiting a divergent
+ * duration (real callers marshal a CInt, so larger budgets are
+ * out-of-contract). Every negative budget canonicalizes to {@code -1}
+ * (infinite, matching C {@code INFTIM} for any negative timeout).
  */
 public final class DevicePoll {
   private DevicePoll() {}
 
   /** Park slice for the msecs wait loop. */
   private static final long SLICE_NANOS = 1_000_000L;
+
+  /**
+   * Largest finite poll budget in milliseconds: the C {@code poll(2)}
+   * {@code int} ceiling. Larger budgets clamp here (w188-04); callers
+   * marshal a CInt, so anything above never arrives from a real call.
+   */
+  static final long MAX_POLL_MILLIS = Integer.MAX_VALUE;
+
+  /** Nanoseconds per millisecond, for deadline arithmetic. */
+  private static final long NANOS_PER_MILLI = 1_000_000L;
 
   /** One stream on fd 0, for availability probes. Never closed. */
   private static final FileInputStream IN = new FileInputStream(FileDescriptor.in);
@@ -72,7 +91,10 @@ public final class DevicePoll {
     if (fd != 0L) {
       throw refusePollRead(fd);
     }
-    long deadline = msecs > 0L ? deadlineAfter(msecs) : 0L;
+    // w188-04: canonicalize first so every negative is one infinite shape
+    // and every oversized finite budget is one clamped shape.
+    long budget = clampPollMillis(msecs);
+    long deadline = budget > 0L ? deadlineAfter(budget) : 0L;
     for (;;) {
       int avail;
       try {
@@ -84,10 +106,12 @@ public final class DevicePoll {
       if (avail > 0) {
         return 1L;
       }
-      if (msecs == 0L) {
+      if (budget == 0L) {
         return 0L;
       }
-      if (msecs > 0L && System.currentTimeMillis() >= deadline) {
+      // Monotonic difference compare: wraparound-safe, and a saturated
+      // deadline (Long.MAX_VALUE) only fires ~292 years out.
+      if (budget > 0L && System.nanoTime() - deadline >= 0L) {
         return 0L;
       }
       // A flag-agnostic park, not a sleep: the wait ends with EINTR when
@@ -102,15 +126,47 @@ public final class DevicePoll {
     }
   }
 
-  // Wall-clock millis, not nanoTime: Hello waits are short bounded probes
-  // and scheduling jitter is tolerated by design (answers, not latency,
-  // are asserted).
-  private static long deadlineAfter(long msecs) {
-    long now = System.currentTimeMillis();
-    if (msecs > Long.MAX_VALUE - now) {
+  /**
+   * Canonicalize a wait budget (w188-04): every negative budget is the one
+   * infinite shape ({@code -1}, matching C {@code INFTIM} for any negative
+   * {@code poll} timeout); finite budgets clamp to {@link #MAX_POLL_MILLIS}.
+   * Package-private for the w188 triad probe.
+   */
+  static long clampPollMillis(long msecs) {
+    if (msecs < 0L) {
+      return -1L;
+    }
+    return Math.min(msecs, MAX_POLL_MILLIS);
+  }
+
+  /**
+   * Monotonic deadline for a canonical positive budget (w188-04): the
+   * B3-budgeted hot entry (see Note [B3 Posix IO Inline Budget] in {@link
+   * PosixFdOps}). Callers pass a {@link #clampPollMillis} canonical
+   * budget; the saturating nanoTime addition lives in {@link
+   * #pollDeadlineNanos} so probes can pin the arithmetic exactly.
+   */
+  private static long deadlineAfter(long clampedMillis) {
+    return pollDeadlineNanos(clampedMillis, System.nanoTime());
+  }
+
+  /**
+   * Saturated monotonic deadline for a canonical positive budget.
+   * {@code clampedMillis} must be positive and at most {@link
+   * #MAX_POLL_MILLIS}, so the millisecond-to-nanosecond product cannot
+   * overflow; only the addition can, and it saturates at {@code
+   * Long.MAX_VALUE}. Wraparound is detected by sign (adding a positive
+   * wait can only overflow upward), so any {@code nanoTime} origin,
+   * including a negative one, stays exact. Package-private for the w188
+   * triad probe.
+   */
+  static long pollDeadlineNanos(long clampedMillis, long nowNanos) {
+    long wait = clampedMillis * NANOS_PER_MILLI;
+    long deadline = nowNanos + wait;
+    if (deadline < nowNanos) {
       return Long.MAX_VALUE;
     }
-    return now + msecs;
+    return deadline;
   }
 
   private static IllegalStateException fault(String why) {
