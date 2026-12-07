@@ -991,7 +991,13 @@ ppr_expr (HsLet _ binds expr)
   = sep [hang (text "let") 2 (pprBinds binds),
          hang (text "in")  2 (ppr expr)]
 
-ppr_expr (HsDo _ do_or_list_comp (L _ stmts)) = pprDo do_or_list_comp stmts
+ppr_expr (HsDo _ do_or_list_comp (L _ stmts)) =
+  -- A concrete GhcPs/GhcRn Anno equation is stuck while the pass is a
+  -- variable, and that blocks the open family. Commit to a pass first.
+  case ghcPass @p of
+    GhcPs -> pprDo do_or_list_comp (unsafeCoerce stmts :: [ExprLStmt GhcPs])
+    GhcRn -> pprDo do_or_list_comp (unsafeCoerce stmts :: [ExprLStmt GhcRn])
+    GhcTc -> pprDo do_or_list_comp (unsafeCoerce stmts :: [ExprLStmt GhcTc])
 
 ppr_expr (ExplicitList _ exprs)
   = brackets (pprDeeperList fsep (punctuate comma (map ppr_lexpr exprs)))
@@ -1691,7 +1697,12 @@ ppr_cmd (HsCmdLet _ binds cmd)
   = sep [hang (text "let") 2 (pprBinds binds),
          hang (text "in")  2 (ppr cmd)]
 
-ppr_cmd (HsCmdDo _ (L _ stmts))  = pprArrowExpr stmts
+ppr_cmd (HsCmdDo _ (L _ stmts)) =
+  -- Same open-family block as HsDo. Commit to a pass before Anno reduces.
+  case ghcPass @p of
+    GhcPs -> pprArrowExpr (unsafeCoerce stmts :: [CmdLStmt GhcPs])
+    GhcRn -> pprArrowExpr (unsafeCoerce stmts :: [CmdLStmt GhcRn])
+    GhcTc -> pprArrowExpr (unsafeCoerce stmts :: [CmdLStmt GhcTc])
 
 ppr_cmd (HsCmdArrApp _ arrow arg HsFirstOrderApp True)
   = hsep [ppr_lexpr arrow, larrowt, ppr_lexpr arg]
