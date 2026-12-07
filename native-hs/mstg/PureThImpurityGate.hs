@@ -605,6 +605,28 @@ bannedNames =
   , (CatUnsafePerform, "unsafePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , (CatUnsafePerform, "unsafeDupablePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , (CatUnsafePerform, "unsafeInterleaveIO", "lazy IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeDupableInterleaveIO", "lazy dup IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "noDuplicate", "evaluation-order forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "noDuplicate#", "evaluation-order forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeCoerce", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeCoerce#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatRunIO, "IO", "the IO type escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "GHC.IO", "the IO implementation escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "System.IO", "the IO implementation escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "RealWorld", "unboxed state tokens thread effects; express the splice as a pure expression")
+  , (CatForeignImport, "ccall", "foreign calling conventions are host effects; express the computation in pure Haskell")
+  , (CatForeignImport, "stdcall", "foreign calling conventions are host effects; express the computation in pure Haskell")
+  , (CatRunIO, "performGC", "explicit collection is a host effect; express the splice as a pure expression")
+  , (CatForeignPtr, "mkWeak", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "mkWeak#", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "StablePtr", "stable pointers pin host objects; use pure values")
+  , (CatRunIO, "MutVar#", "mutable references are host effects; use pure values")
+  , (CatRunIO, "MVar#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "TVar#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "fork#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "throw#", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "catch#", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "evaluate", "forcing IO values is a host effect; use pure values")
   ]
 
 -- | Banned raw-text substrings: @(category, substring, remediation)@.
@@ -684,6 +706,28 @@ bannedSubstrings =
   , (CatUnsafePerform, "unsafePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , (CatUnsafePerform, "unsafeDupablePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , (CatUnsafePerform, "unsafeInterleaveIO", "lazy IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeDupableInterleaveIO", "lazy dup IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "noDuplicate", "evaluation-order forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "noDuplicate#", "evaluation-order forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeCoerce", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeCoerce#", "representation forgery escapes the hermetic boundary; express the splice purely")
+  , (CatRunIO, "IO", "the IO type escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "GHC.IO", "the IO implementation escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "System.IO", "the IO implementation escapes the hermetic boundary; express the splice as a pure expression")
+  , (CatRunIO, "RealWorld", "unboxed state tokens thread effects; express the splice as a pure expression")
+  , (CatForeignImport, "ccall", "foreign calling conventions are host effects; express the computation in pure Haskell")
+  , (CatForeignImport, "stdcall", "foreign calling conventions are host effects; express the computation in pure Haskell")
+  , (CatRunIO, "performGC", "explicit collection is a host effect; express the splice as a pure expression")
+  , (CatForeignPtr, "mkWeak", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "mkWeak#", "weak pointers pin host objects; use pure values")
+  , (CatForeignPtr, "StablePtr", "stable pointers pin host objects; use pure values")
+  , (CatRunIO, "MutVar#", "mutable references are host effects; use pure values")
+  , (CatRunIO, "MVar#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "TVar#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "fork#", "concurrency primitives are host effects; use pure values")
+  , (CatRunIO, "throw#", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "catch#", "exceptions are host effects; use total pure code")
+  , (CatRunIO, "evaluate", "forcing IO values is a host effect; use pure values")
   ]
 
 -- | Scan one dynamic service name (primop, import, or foreign service)
@@ -715,6 +759,8 @@ classifyService s
   | "foreign" `isInfixOf` s || "Foreign" `isInfixOf` s = CatForeignImport
   | "Storable" `isInfixOf` s || "sizeOf" `isInfixOf` s || "alignment" `isInfixOf` s
     || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
+  | "ccall" `isInfixOf` s || "stdcall" `isInfixOf` s = CatForeignImport
+  | "mkWeak" `isInfixOf` s || "StablePtr" `isInfixOf` s = CatForeignPtr
   | "Ptr" `isInfixOf` s || "Addr" `isInfixOf` s = CatForeignPtr
   | "bitSize" `isInfixOf` s || "wordSize" `isInfixOf` s = CatWordSizeProbe
   | "Endian" `isInfixOf` s || "ByteOrder" `isInfixOf` s = CatEndiannessProbe
@@ -724,6 +770,11 @@ classifyService s
     || "STM" `isInfixOf` s || "fork" `isInfixOf` s
     || "catch" `isInfixOf` s || "mask" `isInfixOf` s
     || "throw" `isInfixOf` s = CatRunIO
+  | "unsafePerformIO" `isInfixOf` s || "unsafeDupablePerformIO" `isInfixOf` s
+    || "unsafeInterleaveIO" `isInfixOf` s
+    || "unsafeDupableInterleaveIO" `isInfixOf` s
+    || "noDuplicate" `isInfixOf` s || "unsafeCoerce" `isInfixOf` s =
+      CatUnsafePerform
   | otherwise = CatRunIO
 
 -- | Remediation for a refused dynamic service name.

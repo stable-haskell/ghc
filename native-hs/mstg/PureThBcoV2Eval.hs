@@ -41,34 +41,68 @@ module PureThBcoV2Eval
   , lowerSpliceExp
   , usedPrimops
   , renderSpliceError
+  , validateBco
+  , spliceEntryName
+  , expDepth
   , expandUnit
   , expandUnitPat
   , expandExp
   , expandNestedLoc
   ) where
 
+-- Note [PureTH BCO fuel and depth]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Interpretation is fuel-bounded ('cfgFuel' threads through
+-- 'BcoV2Interp', exhausting to 'FuelExhausted', never hanging), but
+-- fuel alone does not bound lowering work: a deeply nested splice
+-- expression lowers to a proportionally deep module before the
+-- interpreter sees it. 'ecMaxDepth' caps the static nesting depth of
+-- the evaluation spine ('expDepth': expressions, statements, bodies,
+-- guards, ranges, clauses, matches, and declaration bodies; patterns
+-- and types are leaves because lowering and expansion never recurse
+-- into them). 'checkBounds' refuses negative fuel and over-deep
+-- inputs deterministically at every entry point ('evalSplice',
+-- 'buildSpliceModule', 'expandExp') before any lowering, so no input
+-- can force unbounded lowering work or evaluator stack growth.
+
+-- Note [PureTH BCO v2 payloads]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'compileMstgModule' is total over 'MstgModule', but totality over the
+-- managed AST does not prove the artifact is well-formed: a corrupt
+-- payload (empty function table, out-of-range indices, bad widths)
+-- must fail closed with 'CorruptBco' before 'runFunction' sees it.
+-- 'validateBco' runs the third-party structural validator
+-- ('BcoV2Ast.validateModule') plus the empty-table check; 'runModule'
+-- is the single choke point, so no splice path can bypass it. Fuel
+-- exhaustion stays deterministic: 'checkBounds' refuses negative fuel
+-- up front and 'OutOfFuel' maps to 'FuelExhausted'.
+
 import qualified Data.Map.Strict as Map
 import MstgAst
 import MstgToBcoV2 (compileMstgModule)
-import BcoV2Ast (BcoV2Module (..))
+import BcoV2Ast (BcoV2Module (..), validateModule)
 import BcoV2Interp
 import PureThAst
 import PureThDerive (expandQuasiQuoter, expandQuasiPat)
 import PureThImpurityGate (ImpurityDiagnosis, GateResult (..), checkExp, checkEvalTrace)
 import PureThParser (SpliceUnit (..))
 
--- | Evaluation configuration: fixed fuel plus the target triple the
--- module is stamped with (semantics are target independent).
+-- | Evaluation configuration: fixed fuel and a static nesting-depth
+-- bound, plus the target triple the module is stamped with (semantics
+-- are target independent). See Note [PureTH BCO fuel and depth].
 data EvalConfig = EvalConfig
   { ecFuel :: Int
+  , ecMaxDepth :: Int
   , ecTarget :: String
   , ecOccurrence :: (Int, Int)
   } deriving (Eq, Show)
 
--- | Default configuration: generous deterministic fuel, JVM target.
+-- | Default configuration: generous deterministic fuel, a 256-level
+-- nesting bound, JVM target.
 defaultEvalConfig :: EvalConfig
 defaultEvalConfig = EvalConfig
   { ecFuel = 100000
+  , ecMaxDepth = 256
   , ecTarget = "jvm-unknown-java25-ghc"
   , ecOccurrence = (1, 1)
   }
@@ -92,6 +126,8 @@ data SpliceError
   | UnsupportedExp String
   | InterpFailed String
   | FuelExhausted Int
+  | SpliceTooDeep Int Int
+  | CorruptBco String
   deriving (Eq, Show)
 
 -- | A successful splice evaluation.
@@ -108,14 +144,118 @@ renderSpliceError e = case e of
   UnsupportedExp s -> "unsupported splice expression: " ++ s
   InterpFailed s -> "BCOv2 interpretation failed: " ++ s
   FuelExhausted n -> "splice fuel exhausted after " ++ show n ++ " steps"
+  SpliceTooDeep d b ->
+    "splice nesting depth " ++ show d ++ " exceeds bound " ++ show b
+  CorruptBco s -> "BCOv2 payload rejected: " ++ s
 
 -- | Evaluate an integer splice to its value.
 evalSpliceInt :: EvalConfig -> Exp -> Either SpliceError Integer
 evalSpliceInt cfg e = fmap srValue (evalSplice cfg e)
 
--- | Evaluate a splice: gate, lower, compile, run, splice back.
+-- | Refuse out-of-budget inputs before any lowering. Negative fuel
+-- is already exhausted; over-deep inputs would force unbounded
+-- lowering work. See Note [PureTH BCO fuel and depth].
+checkBounds :: EvalConfig -> Exp -> Either SpliceError ()
+checkBounds cfg e
+  | ecFuel cfg < 0 = Left (FuelExhausted (ecFuel cfg))
+  | d > ecMaxDepth cfg = Left (SpliceTooDeep d (ecMaxDepth cfg))
+  | otherwise = Right ()
+  where
+    d = expDepth e
+
+-- | Static nesting depth of the evaluation spine: one plus the
+-- deepest child, over expressions, statements, bodies, guards,
+-- ranges, clauses, matches, and declaration bodies. Patterns, types,
+-- and names are leaves (lowering and expansion never recurse into
+-- them), so they contribute nothing.
+expDepth :: Exp -> Int
+expDepth e = case e of
+  VarE _ -> 1
+  ConE _ -> 1
+  LitE _ -> 1
+  AppE f x -> 1 + max (expDepth f) (expDepth x)
+  AppTypeE f _ -> 1 + expDepth f
+  InfixE ml o mr -> 1 + max3 (maybeDepth ml) (expDepth o) (maybeDepth mr)
+  UInfixE a o b -> 1 + max3 (expDepth a) (expDepth o) (expDepth b)
+  ParensE x -> 1 + expDepth x
+  LamE _ b -> 1 + expDepth b
+  LamCaseE cs -> 1 + maxDepths (map clauseDepth cs)
+  TupE xs -> 1 + maxDepths (map maybeDepth xs)
+  UnboxedTupE xs -> 1 + maxDepths (map maybeDepth xs)
+  UnboxedSumE x _ _ -> 1 + expDepth x
+  ListE xs -> 1 + maxDepths (map expDepth xs)
+  SigE x _ -> 1 + expDepth x
+  LetE ds b -> 1 + max (maxDepths (map decDepth ds)) (expDepth b)
+  CaseE s ms -> 1 + max (expDepth s) (maxDepths (map matchDepth ms))
+  CondE c t f -> 1 + max3 (expDepth c) (expDepth t) (expDepth f)
+  MultiIfE gs -> 1 + maxDepths (map pairDepth gs)
+  DoE ss -> 1 + maxDepths (map stmtDepth ss)
+  CompE ss -> 1 + maxDepths (map stmtDepth ss)
+  ArithSeqE r -> 1 + rangeDepth r
+  TExpE x -> 1 + expDepth x
+  SpliceE _ _ x -> 1 + expDepth x
+  QuoteE _ _ -> 1
+  QuasiE _ _ -> 1
+  where
+    maybeDepth Nothing = 0
+    maybeDepth (Just x) = expDepth x
+    pairDepth (g, x) = max (guardDepth g) (expDepth x)
+    max3 a b c = max a (max b c)
+
+-- | Deepest of a list of depths; empty is zero.
+maxDepths :: [Int] -> Int
+maxDepths = foldr max 0
+
+-- | Statement depth on the evaluation spine.
+stmtDepth :: Stmt -> Int
+stmtDepth s = case s of
+  BindS _ x -> 1 + expDepth x
+  LetS _ -> 1
+  NoBindS x -> 1 + expDepth x
+  ParS xss -> 1 + maxDepths (map (maxDepths . map stmtDepth) xss)
+
+-- | Body depth on the evaluation spine.
+bodyDepth :: Body -> Int
+bodyDepth b = case b of
+  NormalB x -> 1 + expDepth x
+  GuardedB gs -> 1 + maxDepths (map (\(g, x) -> max (guardDepth g) (expDepth x)) gs)
+
+-- | Guard depth on the evaluation spine.
+guardDepth :: Guard -> Int
+guardDepth g = case g of
+  NormalG x -> 1 + expDepth x
+  PatG s -> 1 + stmtDepth s
+
+-- | Range depth on the evaluation spine.
+rangeDepth :: Range -> Int
+rangeDepth r = case r of
+  FromR x -> 1 + expDepth x
+  FromThenR x y -> 1 + max (expDepth x) (expDepth y)
+  FromToR x y -> 1 + max (expDepth x) (expDepth y)
+  FromThenToR x y z -> 1 + max (expDepth x) (max (expDepth y) (expDepth z))
+
+-- | Clause depth on the evaluation spine (patterns are leaves).
+clauseDepth :: Clause -> Int
+clauseDepth (Clause _ b _) = 1 + bodyDepth b
+
+-- | Match depth on the evaluation spine (patterns are leaves).
+matchDepth :: Match -> Int
+matchDepth (Match _ b _) = 1 + bodyDepth b
+
+-- | Declaration depth on the evaluation spine: value and clause
+-- bodies plus class/instance members; anything else is a leaf.
+decDepth :: Dec -> Int
+decDepth d = case d of
+  FunD _ cs -> 1 + maxDepths (map clauseDepth cs)
+  ValD _ b ds -> 1 + max (bodyDepth b) (maxDepths (map decDepth ds))
+  ClassD _ _ _ _ ds -> 1 + maxDepths (map decDepth ds)
+  InstanceD _ _ _ ds -> 1 + maxDepths (map decDepth ds)
+  _ -> 1
+
+-- | Evaluate a splice: bound, gate, lower, compile, run, splice back.
 evalSplice :: EvalConfig -> Exp -> Either SpliceError SpliceResult
 evalSplice cfg e = do
+  checkBounds cfg e
   case checkExp (ecOccurrence cfg) e of
     GateRefused ds -> Left (GateRefusals ds)
     GateClean -> Right ()
@@ -127,26 +267,29 @@ evalSplice cfg e = do
   v <- runModule cfg m
   Right (SpliceResult v (LitE (IntegerL v)) prims)
 
--- | Build the closed splice module (gate already passed). A direct
--- self-loop splice (@let v = v in v@) additionally gets a top-level
--- recursive spinner group, so interpretation genuinely diverges and
--- deterministically exhausts fuel ('FuelExhausted').
+-- | Build the closed splice module (bounds checked, gate already
+-- passed). A direct self-loop splice (@let v = v in v@) additionally
+-- gets a top-level recursive spinner group, so interpretation
+-- genuinely diverges and deterministically exhausts fuel
+-- ('FuelExhausted').
 buildSpliceModule :: EvalConfig -> Exp -> Either SpliceError MstgModule
-buildSpliceModule cfg e = case lowerSpliceExp e of
-  Left msg -> Left (UnsupportedExp msg)
-  Right (body, spin) ->
-    Right MstgModule
-      { mstgUnit = "pureth"
-      , mstgName = "Splice"
-      , mstgTarget = ecTarget cfg
-      , mstgJstgVersion = "2.3"
-      , mstgHeader = []
-      , mstgAdvisory = []
-      , mstgDataCons = []
-      , mstgTyCons = []
-      , mstgExternals = []
-      , mstgItems = items body spin
-      }
+buildSpliceModule cfg e = do
+  checkBounds cfg e
+  case lowerSpliceExp e of
+    Left msg -> Left (UnsupportedExp msg)
+    Right (body, spin) ->
+      Right MstgModule
+        { mstgUnit = "pureth"
+        , mstgName = "Splice"
+        , mstgTarget = ecTarget cfg
+        , mstgJstgVersion = "2.3"
+        , mstgHeader = []
+        , mstgAdvisory = []
+        , mstgDataCons = []
+        , mstgTyCons = []
+        , mstgExternals = []
+        , mstgItems = items body spin
+        }
   where
     topIdent = MstgIdent (Just "pureth") (Just "Splice") "v" "spliceMain" Nothing Nothing
     -- NOTE: the entry is a nullary @reentrant@ closure (the corpus @gFn@
@@ -165,7 +308,25 @@ buildSpliceModule cfg e = case lowerSpliceExp e of
                 (MApp (binderIdent fnB) [MVarArg (binderIdent argB)]) Nothing Nothing)
         in [MBindGroup True [loopB, topFn body]]
 
--- | Run a splice module through BCOv2 lowering and interpretation.
+-- | The splice entry point inside every built module: 'buildSpliceModule'
+-- stamps it, 'runModule' calls it. See Note [PureTH BCO v2 payloads].
+spliceEntryName :: String
+spliceEntryName = "spliceMain"
+
+-- | Validate a compiled splice artifact before interpretation: an empty
+-- function table or any structural violation fails closed with
+-- 'CorruptBco' instead of flowing into the interpreter. See Note
+-- [PureTH BCO v2 payloads].
+validateBco :: BcoV2Module -> Either SpliceError ()
+validateBco bco
+  | null (modFuns bco) = Left (CorruptBco "empty function table")
+  | otherwise = case validateModule bco of
+      [] -> Right ()
+      problems -> Left (CorruptBco (unlines problems))
+
+-- | Run a splice module through BCOv2 lowering, payload validation, and
+-- interpretation. 'validateBco' is the single choke point: no splice
+-- path reaches 'runFunction' with an unchecked artifact.
 runModule :: EvalConfig -> MstgModule -> Either SpliceError Integer
 runModule cfg m =
   let bco = compileMstgModule m
@@ -176,11 +337,13 @@ runModule cfg m =
         , cfgFuel = ecFuel cfg
         , cfgBreakAsError = True
         }
-  in case runFunction config (modUnit bco, modModule bco) "spliceMain" [] of
-    Right (IW w) -> Right (wordToInt (fromIntegral w))
-    Right v -> Left (InterpFailed ("non-word result: " ++ show v))
-    Left OutOfFuel -> Left (FuelExhausted (ecFuel cfg))
-    Left err -> Left (InterpFailed (show err))
+  in case validateBco bco of
+    Left err -> Left err
+    Right () -> case runFunction config (modUnit bco, modModule bco) spliceEntryName [] of
+      Right (IW w) -> Right (wordToInt (fromIntegral w))
+      Right v -> Left (InterpFailed ("non-word result: " ++ show v))
+      Left OutOfFuel -> Left (FuelExhausted (ecFuel cfg))
+      Left err -> Left (InterpFailed (show err))
 
 -- | Two's-complement wrap: the fixed 64-bit abstract semantics.
 wordToInt :: Word -> Integer
@@ -526,8 +689,18 @@ expandUnitPat unit = case unit of
 
 -- | Expand nested splices inside an expression: supported integer
 -- splices evaluate through BCOv2 and splice back as literals.
+-- Out-of-budget inputs refuse before any traversal, at every frame, so
+-- deeply nested trees fail closed instead of growing the expansion
+-- stack without bound.
 expandExp :: EvalConfig -> Exp -> Either String Exp
-expandExp cfg e = case e of
+expandExp cfg e = case checkBounds cfg e of
+  Left err -> Left (renderSpliceError err)
+  Right () -> expandChecked cfg e
+
+-- | 'expandExp' after the bounds check: recursion re-enters
+-- 'expandExp', so nested frames refuse over-deep subtrees as well.
+expandChecked :: EvalConfig -> Exp -> Either String Exp
+expandChecked cfg e = case e of
   SpliceE k raw x -> case evalSplice cfg x of
     Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
     Right r -> Right (srExp r)

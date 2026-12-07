@@ -23,10 +23,35 @@ module PureThCasCache
   , cacheInsert
   , cacheSize
   , spliceKey
+  , Epoch (..)
+  , EpochError (..)
+  , mkEpoch
+  , epochFingerprint
+  , epochSpliceKey
+  , cacheLookupEpoch
+  , cacheInsertEpoch
+  , matchesEpoch
   , sliceEnv
   , renderKey
   , renderEnv
   ) where
+
+-- Note [INV-COMP-008 epoch keying]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 requires compiler, RTS, and codegen drift to miss the
+-- cache deterministically rather than reuse an incompatible artifact.
+-- The plain 'spliceKey' content address cannot see toolchain drift, so
+-- epoch-scoped callers must use 'epochSpliceKey': the epoch fingerprint
+-- (length-framed compiler, RTS, and codegen components, so distinct
+-- triples never collide) is mixed into both digests, turning any
+-- drift into a deterministic miss under the unchanged 'cacheLookup'.
+-- 'mkEpoch' refuses empty components fail-closed, so no entry can be
+-- keyed under a weakly specified epoch. Stale entries from a retired
+-- epoch are unreachable (their keys are unforgeable without the old
+-- fingerprint) and die with the cache generation. Epoch-scoped callers
+-- must go through 'cacheLookupEpoch'/'cacheInsertEpoch' (which recompute
+-- the live key) and 'matchesEpoch': hand-built keys bypass epoch scoping
+-- and are forbidden whenever an 'Epoch' is in scope.
 
 import qualified Data.ByteString.Char8 as BC
 import Data.List (sortOn)
@@ -78,6 +103,67 @@ spliceKey e env = CasKey
   { ckExprHash = hexOf (renderExp e)
   , ckEnvHash = hexOf (renderEnv (sliceEnv e env))
   }
+
+-- | Toolchain epoch: the compiler, RTS, and codegen fingerprints
+-- identifying one artifact era. Part of every epoch-scoped key; see
+-- Note [INV-COMP-008 epoch keying].
+data Epoch = Epoch
+  { epCompiler :: !String
+  , epRts :: !String
+  , epCodegen :: !String
+  } deriving (Eq, Show)
+
+-- | Fail-closed epoch refusals: no component may be empty.
+data EpochError
+  = EmptyCompilerFingerprint
+  | EmptyRtsFingerprint
+  | EmptyCodegenFingerprint
+  deriving (Eq, Show)
+
+-- | Smart constructor: empty components refuse instead of keying
+-- weakly under an underspecified epoch.
+mkEpoch :: String -> String -> String -> Either EpochError Epoch
+mkEpoch compiler rts codegen
+  | null compiler = Left EmptyCompilerFingerprint
+  | null rts = Left EmptyRtsFingerprint
+  | null codegen = Left EmptyCodegenFingerprint
+  | otherwise = Right (Epoch compiler rts codegen)
+
+-- | Length-framed epoch rendering: distinct triples never collide
+-- (@"ab"+"c"@ and @"a"+"bc"@ frame differently).
+epochFingerprint :: Epoch -> String
+epochFingerprint (Epoch compiler rts codegen) =
+  frame compiler ++ "\0" ++ frame rts ++ "\0" ++ frame codegen
+  where
+    frame part = show (length part) ++ ":" ++ part
+
+-- | Epoch-scoped content address: the epoch fingerprint is mixed into
+-- both digests, so compiler, RTS, or codegen drift changes both key
+-- halves and the stale entry deterministically misses under the
+-- unchanged 'cacheLookup'. Key shape is unchanged (two 64-hex
+-- digests), so 'renderKey' and epoch-agnostic tooling keep working.
+epochSpliceKey :: Epoch -> Exp -> ReifyEnv -> CasKey
+epochSpliceKey epoch e env = CasKey
+  { ckExprHash = hexOf (epochFingerprint epoch ++ "\0" ++ renderExp e)
+  , ckEnvHash = hexOf (epochFingerprint epoch ++ "\0" ++ renderEnv (sliceEnv e env))
+  }
+
+-- | Epoch-scoped lookup: the key is recomputed under the live epoch, so
+-- an entry cached under a retired epoch deterministically misses; see
+-- Note [INV-COMP-008 epoch keying].
+cacheLookupEpoch :: Epoch -> Exp -> ReifyEnv -> SpliceCache -> Maybe CasEntry
+cacheLookupEpoch epoch e env = cacheLookup (epochSpliceKey epoch e env)
+
+-- | Epoch-scoped insert: the entry is keyed under the live epoch, so a
+-- later epoch's lookup can never observe it.
+cacheInsertEpoch :: Epoch -> Exp -> ReifyEnv -> CasEntry -> SpliceCache -> SpliceCache
+cacheInsertEpoch epoch e env entry = cacheInsert (epochSpliceKey epoch e env) entry
+
+-- | Stale-key predicate: 'True' exactly when the candidate key equals the
+-- live epoch key. A retired-epoch key fails the predicate, so stale
+-- entries are never reused across toolchain drift.
+matchesEpoch :: Epoch -> Exp -> ReifyEnv -> CasKey -> Bool
+matchesEpoch epoch e env k = epochSpliceKey epoch e env == k
 
 -- Note [B3 PureTH Mstg Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
