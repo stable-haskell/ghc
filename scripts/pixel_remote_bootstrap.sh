@@ -157,7 +157,7 @@ fi
 # the provisioned 9.14 ghc-pkg and GHC_SRC from /nix/store automatically.
 if [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
   if [[ -d "/nix/var/nix/profiles/default/bin" ]]; then
-    export PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+    export PATH="${PATH}:/nix/var/nix/profiles/default/bin"
   fi
 fi
 GHC_PKG_EXPLICIT=0
@@ -309,6 +309,14 @@ ensure_frontend_link() {
 # ---- Idempotent boot-archive + bound native receipt staging ----
 # Read-only receipt prefixes fail cleanup with `Permission denied`, so grant
 # owner-write before any re-staging (chmod -R u+w is a no-op when absent).
+run_stage_make() {
+  if [[ -z "${IN_NIX_SHELL:-}" && -n "${REPO_SYNC_BUNDLE}" ]]; then
+    env -u PYTHONPATH nix develop --offline --command "${MAKE_BIN}" "$@"
+  else
+    "${MAKE_BIN}" "$@"
+  fi
+}
+
 stage_receipt() {
   if [[ -d "${PREFIX}/demo-bootlib" ]]; then
     chmod -R u+w "${PREFIX}/demo-bootlib" 2>/dev/null || true
@@ -322,13 +330,13 @@ stage_receipt() {
   if [[ -n "${SNAPSHOT_FROM}" ]]; then
     [[ -f "${SNAPSHOT_FROM}/bootlib.index.json" ]] \
       || fail "--snapshot-from '${SNAPSHOT_FROM}' lacks bootlib.index.json"
-    "${MAKE_BIN}" prepare-demo-stage "DEMO_SNAPSHOT_FROM=${SNAPSHOT_FROM}" "BUILD_ROOT=${PREFIX}"
+    run_stage_make prepare-demo-stage "DEMO_SNAPSHOT_FROM=${SNAPSHOT_FROM}" "BUILD_ROOT=${PREFIX}"
   else
-    "${MAKE_BIN}" prepare-demo-stage "BUILD_ROOT=${PREFIX}"
+    run_stage_make prepare-demo-stage "BUILD_ROOT=${PREFIX}"
   fi
-  "${MAKE_BIN}" prepare-boot-archive "BUILD_ROOT=${PREFIX}"
-  "${MAKE_BIN}" install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
-  "${MAKE_BIN}" native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"
+  run_stage_make prepare-boot-archive "BUILD_ROOT=${PREFIX}"
+  run_stage_make install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
+  run_stage_make native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"
 }
 
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----
@@ -400,6 +408,7 @@ fi
 export GHC_SRC="${GHC_SRC_DIR}"
 export GHC_PKG
 export TEST_HC="${TEST_HC:-${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc}"
+export GHC_JVM_DEMO_CMD="${GHC_JVM_DEMO_CMD:-${TEST_HC}}"
 if [[ "${DAEMON_MODE}" == "on" ]]; then
   export GHC_JVM_USE_GHCD="${GHC_JVM_USE_GHCD:-1}"
 fi

@@ -1094,6 +1094,48 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertIn(f"GHC_PKG={real_bin / 'ghc-pkg'}", proc.stdout)
         self.assertNotIn("9.8.4", proc.stdout)
 
+    def test_regression_stage_receipt_enters_nix_develop_under_bare_ssh(self) -> None:
+        prefix = self.tmp / "prefix-nixstage"
+        install_prefix = self.tmp / "inst-nixstage"
+        nix_log = self.tmp / "nix-calls.log"
+        stubbin = self.tmp / "stubbin-nixstage"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  f"#!/bin/sh\necho \"$@\" >> {nix_log}\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        write_exe(self.tmp / "stub-pixel-nixstage.sh",
+                  "#!/bin/sh\necho \"DEMO_CMD=${GHC_JVM_DEMO_CMD-unset}\"\nexit 0\n")
+        bundle = self.tmp / "real-sync.bundle"
+        subprocess.run(["git", "-C", str(self.repo), "update-ref",
+                        "refs/heads/master", "HEAD"],
+                       check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "-C", str(self.repo), "bundle", "create",
+                        str(bundle), "refs/heads/master"],
+                       check=True, capture_output=True, timeout=60)
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-nixstage.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
+        env.pop("IN_NIX_SHELL", None)
+        env.pop("TEST_HC", None)
+        env.pop("GHC_JVM_DEMO_CMD", None)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "opt",
+                                  "--prefix", str(prefix),
+                                  "--install-prefix", str(install_prefix),
+                                  "--repo-sync-bundle", str(bundle),
+                                  "--out-dir", "pixel-out/nixstage", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        logged = nix_log.read_text(encoding="utf-8")
+        self.assertIn("develop --offline --command", logged)
+        self.assertIn("prepare-demo-stage", logged)
+        self.assertIn(
+            f"DEMO_CMD={install_prefix}/bin/jvm-unknown-java25-ghc",
+            proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
