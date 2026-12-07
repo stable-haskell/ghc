@@ -4,9 +4,11 @@
 -- @MstgToDo@ pass when the pipeline enables it.
 --
 -- Enforced invariants: binder uniqueness and lexical scoping,
--- representation-arity agreement across @Case@\/@Let@\/@UnboxedReturn@\/
--- @ManagedDirectCall@, constructor field rep counts, @TmcLoop@ hole
--- linearity, @INV-STACK-003@ (@ManagedSlice@ bindings are never captured
+-- case-alternative binder-shape agreement (@DEFAULT@ binds at most one
+-- variable, literal alternatives bind none), primop literal operand
+-- agreement, representation-arity agreement across @Case@\/@Let@\/
+-- @UnboxedReturn@\/@ManagedDirectCall@, constructor field rep counts,
+-- @TmcLoop@ hole linearity, @INV-STACK-003@ (@ManagedSlice@ bindings are never captured
 -- in heap closures\/thunks and never live across suspending, allocating
 -- or foreign calls), @PureRecCall@ @1 <= maxDepth <= 64@, @SimdCountedLoop@
 -- width tied to the target tile, virtual-con field budgets, and
@@ -404,9 +406,20 @@ lintExpr ctx scope direct path expr = case expr of
               [LintError path "constructor argument count disagrees with field count"]
         _ -> []
   MOp op args _reps tycon ->
-    opErrs ++ tyconErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
+    opErrs ++ tyconErrs ++ primLitErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
     where
       opDirect = direct && isPurePrimOp op
+      -- A machine primop applied to two number literals of different
+      -- types is ill-typed (every folded primop demands one lane): the
+      -- peephole never folds it, and the mismatch is refused here so a
+      -- drifted producer cannot smuggle it to a backend.
+      primLitErrs = case op of
+        MPrimOp _ -> case [typ | MLitArg (NumberLit typ _) <- args] of
+          (first : rest)
+            | any (/= first) rest ->
+                [LintError path "primop literal operand types disagree"]
+          _ -> []
+        _ -> []
       opErrs = case op of
         MPrimOp name | null name -> [LintError path "empty primop name"]
         MPrimCall label unit | null label || null unit -> [LintError path "primcall needs label and unit"]
@@ -548,11 +561,12 @@ lintExpr ctx scope direct path expr = case expr of
     [LintError path "ChargeBytes must be non-negative" | n < 0]
       ++ lintExpr ctx scope direct (path ++ ".charge") body
 
--- | One case alternative: binder uniqueness, constructor agreement, and
--- the right-hand side under the extended scope.
+-- | One case alternative: binder uniqueness, binder-shape agreement,
+-- constructor agreement, and the right-hand side under the extended
+-- scope.
 lintAlt :: Ctx -> Set.Set MstgIdent -> String -> (Int, MstgAlt) -> [LintError]
 lintAlt ctx scope path (idx, MstgAlt altCon binders rhs) =
-  dupeErrs ++ conErrs ++ repErrs ++ litErrs
+  dupeErrs ++ conErrs ++ repErrs ++ litErrs ++ shapeErrs
     ++ lintExpr ctx (scope `Set.union` Set.fromList (map binderIdent binders)) False (path ++ show idx) rhs
   where
     bound = map binderIdent binders
@@ -574,6 +588,20 @@ lintAlt ctx scope path (idx, MstgAlt altCon binders rhs) =
       _ -> []
     litErrs = case altCon of
       MLitAlt lit -> lintLit path lit
+      _ -> []
+    -- Binder-shape agreement mirrors the evaluator ('MstgEval.matchAlts'):
+    -- a DEFAULT alternative binds at most one variable (the scrutinee)
+    -- and a literal alternative binds none. Wider shapes would throw at
+    -- match time, so they are refused at the lint boundary instead.
+    shapeErrs = case altCon of
+      MDefaultAlt
+        | length binders > 1 ->
+            [LintError path "default alternative binds at most one variable"]
+        | otherwise -> []
+      MLitAlt _
+        | not (null binders) ->
+            [LintError path "literal alternative binds no variables"]
+        | otherwise -> []
       _ -> []
 
 lintGroupShape :: String -> Bool -> [MstgBind] -> [LintError]

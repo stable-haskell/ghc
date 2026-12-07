@@ -50,7 +50,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
 import MstgAst
-import MstgLint (LintError (..), lintErrors)
+import MstgLint (LintError (..), lintErrors, malformedBinderInput)
 import MstgOptGeneral
   ( contify
   , generalWorkerTier
@@ -242,8 +242,13 @@ mapModuleExpr rule = mapModuleBinds (\(MstgBind b rhs) -> MstgBind b (mapRhs rul
       MSelector _ _ _ -> rhs
 
 -- Capture-avoiding argument substitution (for case-of-known-constructor).
-
-substArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> MstgExpr
+-- Returns 'Nothing' when a replacement variable would be captured by a
+-- binder at an occurrence site (the replacement's free variable is
+-- rebound between the case and the occurrence): the caller abandons the
+-- fold and leaves the case unfolded. Occurrences of a replaced variable
+-- under a shadowing binder of that same variable keep the inner meaning
+-- and are left alone; literal replacements never capture.
+substArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> Maybe MstgExpr
 substArgs pairs = go Set.empty
   where
     pairMap = Map.fromList pairs
@@ -251,72 +256,105 @@ substArgs pairs = go Set.empty
     targets = Set.fromList (map fst pairs)
     go blocked expr = case expr of
       MVar v
-        | v `Set.member` blocked -> expr
+        | v `Set.member` blocked -> Just expr
         | otherwise -> case Map.lookup v pairMap of
-            Just (MVarArg v2) -> MVar v2
-            Just (MLitArg lit) -> MLit lit
-            Nothing -> expr
-      MLit _ -> expr
-      MApp fun args -> MApp (substFun blocked fun) (map (substA blocked) args)
-      MCon con args -> MCon con (map (substA blocked) args)
-      MOp op args reps tycon -> MOp op (map (substA blocked) args) reps tycon
+            Just (MVarArg v2)
+              | v2 `Set.member` blocked -> Nothing
+              | otherwise -> Just (MVar v2)
+            Just (MLitArg lit) -> Just (MLit lit)
+            Nothing -> Just expr
+      MLit _ -> Just expr
+      MApp fun args -> MApp <$> substFun blocked fun <*> mapM (substA blocked) args
+      MCon con args -> MCon con <$> mapM (substA blocked) args
+      MOp op args reps tycon ->
+        MOp op <$> mapM (substA blocked) args <*> pure reps <*> pure tycon
       MCase scrut binder altType alts ->
-        MCase (go blocked scrut) binder altType (map (substAlt (extend binder blocked)) alts)
+        MCase
+          <$> go blocked scrut
+          <*> pure binder
+          <*> pure altType
+          <*> mapM (substAlt (extend binder blocked)) alts
       MLet rec binds body ->
-        MLet rec (map (substBind blocked) binds) (go (extendBinds binds blocked) body)
+        MLet rec <$> mapM (substBind blocked) binds <*> go (extendBinds binds blocked) body
       MLetNoEscape rec binds body ->
-        MLetNoEscape rec (map (substBind blocked) binds) (go (extendBinds binds blocked) body)
-      MTick tick body -> MTick tick (go blocked body)
-      MDirectCall fun args reps -> MDirectCall (substFun blocked fun) (map (substA blocked) args) reps
+        MLetNoEscape rec <$> mapM (substBind blocked) binds <*> go (extendBinds binds blocked) body
+      MTick tick body -> MTick tick <$> go blocked body
+      MDirectCall fun args reps ->
+        MDirectCall <$> substFun blocked fun <*> mapM (substA blocked) args <*> pure reps
       MPureRecCall fun args depth reps ->
-        MPureRecCall (substFun blocked fun) (map (substA blocked) args) depth reps
-      MUnboxedReturn con args -> MUnboxedReturn con (map (substA blocked) args)
-      MAllocCon mode con args -> MAllocCon mode con (map (substA blocked) args)
-      MAllocSelector field con scrut -> MAllocSelector field con (substA blocked scrut)
+        MPureRecCall
+          <$> substFun blocked fun
+          <*> mapM (substA blocked) args
+          <*> pure depth
+          <*> pure reps
+      MUnboxedReturn con args -> MUnboxedReturn con <$> mapM (substA blocked) args
+      MAllocCon mode con args -> MAllocCon mode con <$> mapM (substA blocked) args
+      MAllocSelector field con scrut -> MAllocSelector field con <$> substA blocked scrut
       MSpeculativeEval budget fast fallback ->
-        MSpeculativeEval budget (go blocked fast) (go blocked fallback)
-      MRegionVirtualCon con args -> MRegionVirtualCon con (map (substA blocked) args)
+        MSpeculativeEval budget <$> go blocked fast <*> go blocked fallback
+      MRegionVirtualCon con args -> MRegionVirtualCon con <$> mapM (substA blocked) args
       MTmcLoop hole input nil cons elemFn tailFn ->
-        MTmcLoop hole (substA blocked input) (go (extend hole blocked) nil) cons (substFun blocked elemFn) (substFun blocked tailFn)
+        MTmcLoop hole
+          <$> substA blocked input
+          <*> go (extend hole blocked) nil
+          <*> pure cons
+          <*> substFun blocked elemFn
+          <*> substFun blocked tailFn
       MManagedSlice owner off len ->
-        MManagedSlice (substA blocked owner) (substA blocked off) (substA blocked len)
+        MManagedSlice <$> substA blocked owner <*> substA blocked off <*> substA blocked len
       MSimdCountedLoop width idx bound body ->
-        MSimdCountedLoop width idx (substA blocked bound) (go (extend idx blocked) body)
+        MSimdCountedLoop width idx <$> substA blocked bound <*> go (extend idx blocked) body
       MMakeHaskellWeak key val fin ->
-        MMakeHaskellWeak (substA blocked key) (substA blocked val) (fmap (substA blocked) fin)
-      MChargeBytes n body -> MChargeBytes n (go blocked body)
+        MMakeHaskellWeak
+          <$> substA blocked key
+          <*> substA blocked val
+          <*> traverse (substA blocked) fin
+      MChargeBytes n body -> MChargeBytes n <$> go blocked body
     substFun blocked2 fun
-      | fun `Set.member` blocked2 = fun
+      | fun `Set.member` blocked2 = Just fun
       | otherwise = case Map.lookup fun pairMap of
-          Just (MVarArg v2) -> v2
-          _ -> fun
+          Just (MVarArg v2)
+            | v2 `Set.member` blocked2 -> Nothing
+            | otherwise -> Just v2
+          _ -> Just fun
     substA blocked2 (MVarArg v)
-      | v `Set.member` blocked2 = MVarArg v
+      | v `Set.member` blocked2 = Just (MVarArg v)
       | otherwise = case Map.lookup v pairMap of
-          Just arg -> arg
-          Nothing -> MVarArg v
-    substA _ lit = lit
+          Just (MVarArg v2)
+            | v2 `Set.member` blocked2 -> Nothing
+            | otherwise -> Just (MVarArg v2)
+          Just lit@(MLitArg _) -> Just lit
+          Nothing -> Just (MVarArg v)
+    substA _ lit = Just lit
     extend binder blocked2 =
       if binderIdent binder `Set.member` dangerous || binderIdent binder `Set.member` targets
         then Set.insert (binderIdent binder) blocked2
         else blocked2
     extendBinds binds blocked2 = foldr extend blocked2 [binder | MstgBind binder _ <- binds]
     substAlt blocked2 (MstgAlt con binders rhs) =
-      MstgAlt con binders (go (foldr extend blocked2 binders) rhs)
+      MstgAlt con binders <$> go (foldr extend blocked2 binders) rhs
     substBind blocked2 (MstgBind binder rhs) =
-      MstgBind binder (substRhs (extend binder blocked2) rhs)
+      MstgBind binder <$> substRhs (extend binder blocked2) rhs
     substRhs blocked2 rhs = case rhs of
       MClosure u c free args body tr dd ->
-        MClosure u c (map (substFree blocked2) free) args (go (foldr extend blocked2 args) body) tr dd
-      MConRhs c con args ticks -> MConRhs c con (map (substA blocked2) args) ticks
-      MThunk body -> MThunk (go blocked2 body)
-      MSingleEntry body -> MSingleEntry (go blocked2 body)
-      MSelector field con scrut -> MSelector field con (substA blocked2 scrut)
+        MClosure u c
+          <$> mapM (substFree blocked2) free
+          <*> pure args
+          <*> go (foldr extend blocked2 args) body
+          <*> pure tr
+          <*> pure dd
+      MConRhs c con args ticks ->
+        MConRhs c con <$> mapM (substA blocked2) args <*> pure ticks
+      MThunk body -> MThunk <$> go blocked2 body
+      MSingleEntry body -> MSingleEntry <$> go blocked2 body
+      MSelector field con scrut -> MSelector field con <$> substA blocked2 scrut
     substFree blocked2 v
-      | v `Set.member` blocked2 = v
+      | v `Set.member` blocked2 = Just v
       | otherwise = case Map.lookup v pairMap of
-          Just (MVarArg v2) -> v2
-          _ -> v
+          Just (MVarArg v2)
+            | v2 `Set.member` blocked2 -> Nothing
+            | otherwise -> Just v2
+          _ -> Just v
 
 -- Pass 1: peephole.
 
@@ -326,8 +364,15 @@ substArgs pairs = go Set.empty
 -- Known-constructor folding rebinds a live case binder to the scrutinee
 -- value with a lazy @Let@ instead of dropping it.
 passPeephole :: MstgToDo
-passPeephole = MstgPass "peephole" (\_ -> peepFix)
+passPeephole = MstgPass "peephole" run
   where
+    -- Malformed binder inputs (shadowing or representation drift) are
+    -- returned unchanged: no pass rewrites under an ambiguous binder or
+    -- an undefined lane assignment (mirrors the 'MstgOptGeneral' entry
+    -- guards, so direct pass use fails closed like the linted pipeline).
+    run _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = peepFix mm
     -- Bounded fixpoint: one bottom-up sweep can expose new folds (a folded
     -- case reveals a constant primop), so iterate to stability. The bound
     -- keeps adversarial inputs terminating; converged pipelines are
@@ -341,8 +386,8 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
           where
             m2 = mapModuleExpr peep m
     peep expr = case expr of
-      MOp (MPrimOp op) [MLitArg (NumberLit t a), MLitArg (NumberLit t2 b)] _ _
-        | t == t2 && t `elem` intTypes ->
+      MOp (MPrimOp op) [MLitArg (NumberLit t a), MLitArg (NumberLit t2 b)] reps tycon
+        | t == t2 && t `elem` intTypes && foldContextOk op t reps tycon ->
             case foldPrim op t a b of
               Just lit -> MLit lit
               Nothing -> expr
@@ -375,7 +420,11 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
       _ -> expr
     foldKnown binder scrut con args alts fallback =
       case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
-        ((binders, rhs) : _) -> fromMaybe fallback (foldRhs binder scrut (substArgs (zip (map binderIdent binders) args) rhs))
+        ((binders, rhs) : _) -> case substArgs (zip (map binderIdent binders) args) rhs of
+          -- Capture risk (a replacement variable is rebound at an
+          -- occurrence site): abandon the fold and keep the case.
+          Nothing -> fallback
+          Just rhs2 -> fromMaybe fallback (foldRhs binder scrut rhs2)
         [] -> case [rhs | MstgAlt MDefaultAlt [] rhs <- alts] of
           (rhs : _) -> fromMaybe fallback (foldRhs binder scrut rhs)
           [] -> fallback
@@ -425,6 +474,23 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
 intTypes :: [String]
 intTypes = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64"]
 
+-- | Fold context gate: the peephole folds an unboxed primop only when the
+-- node's declared result context agrees with the folded literal. A
+-- non-empty @reps@ list must spell exactly the produced lane and no
+-- result tycon may be present (the nine folded primops produce unboxed
+-- lanes, never a lifted result); otherwise the node is left unfolded so
+-- a drifted context is never baked into a literal. Malformed spellings
+-- never reach this gate: 'readDecimalLit' already refuses them.
+foldContextOk :: String -> String -> [MstgRep] -> Maybe MstgIdent -> Bool
+foldContextOk op typ reps tycon = case tycon of
+  Just _ -> False
+  Nothing
+    | op `elem` ["+#", "-#", "*#"] -> repsOk typ
+    | op `elem` ["==#", "/=#", "<#", "<=#", ">#", ">=#"] -> repsOk "int"
+    | otherwise -> False
+  where
+    repsOk want = null reps || reps == [MstgRep want]
+
 foldPrim :: String -> String -> String -> String -> Maybe MstgLit
 foldPrim op typ a b = do
   x <- readDecimalLit a
@@ -449,13 +515,18 @@ foldPrim op typ a b = do
 
 readDecimalLit :: String -> Maybe Integer
 readDecimalLit text = case text of
-  ('-' : rest) | validDigits rest -> Just (0 - digitsValue rest)
+  -- A negated literal needs a non-zero magnitude: "-0" is a noncanonical
+  -- spelling (refused by 'MstgLint.isDecimal' and the JSTG validators),
+  -- so it never folds here either.
+  ('-' : rest) | nonZeroDigits rest -> Just (0 - digitsValue rest)
   _ | validDigits text -> Just (digitsValue text)
   _ -> Nothing
   where
     validDigits "0" = True
     validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
     validDigits _ = False
+    nonZeroDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
+    nonZeroDigits _ = False
     -- Total decimal parse over 'validDigits'-checked input: each
     -- character is provably '0'..'9', so 'fromEnum' arithmetic cannot
     -- fail. 'read' is banned (INV-QUAL-004 partial Prelude).
@@ -494,7 +565,10 @@ wrapUnsigned width n = n `mod` (2 ^ width)
 passSingleEntrySelector :: MstgToDo
 passSingleEntrySelector = MstgPass "single-entry-selector" promote
   where
-    promote _ mm = mapModuleBinds (promoteBind (oneShotNames (mstgAdvisory mm))) mm
+    -- Fail closed on malformed binder inputs (see 'passPeephole').
+    promote _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = mapModuleBinds (promoteBind (oneShotNames (mstgAdvisory mm))) mm
     oneShotNames advisory =
       [ name
       | ("one_shot", text) <- advisory
@@ -545,7 +619,10 @@ matchSelector expr = case unwrap expr of
 passVirtualCon :: MstgToDo
 passVirtualCon = MstgPass "virtual-con" virtualize
   where
-    virtualize env mm =
+    -- Fail closed on malformed binder inputs (see 'passPeephole').
+    virtualize env mm
+      | malformedBinderInput mm = mm
+      | otherwise =
       let budget = tpVirtualConBudget (envProfile env)
           binds = allBinds mm
           bindCounts =
@@ -675,7 +752,10 @@ allBinds mm = foldr itemBinds [] (mstgItems mm)
 passTmc :: MstgToDo
 passTmc = MstgPass "tmc" rewrite
   where
-    rewrite _ mm =
+    -- Fail closed on malformed binder inputs (see 'passPeephole').
+    rewrite _ mm
+      | malformedBinderInput mm = mm
+      | otherwise =
       let table = Map.fromList [(con, (tycon, reps)) | MstgDataCon con tycon _ _ (FieldReps reps) <- mstgDataCons mm]
           names0 = Set.fromList [miName (binderIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
           globals = Set.fromList (topIdents mm ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
@@ -908,7 +988,10 @@ scalarReps = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16
 passWorkerTier :: MstgToDo
 passWorkerTier = MstgPass "worker-tier" classify
   where
-    classify env mm =
+    -- Fail closed on malformed binder inputs (see 'passPeephole').
+    classify env mm
+      | malformedBinderInput mm = mm
+      | otherwise =
       let barrier = tpNeedsPublishBarrier (envProfile env)
           lanes = tpMaxUnboxedLanes (envProfile env)
           repMap = Map.fromList [(binderIdent binder, binderReps binder) | MstgBind binder _ <- allBinds mm]
@@ -972,7 +1055,10 @@ passWorkerTier = MstgPass "worker-tier" classify
 passChargeCoalesce :: MstgToDo
 passChargeCoalesce = MstgPass "charge-coalesce" coalesce
   where
-    coalesce _ mm = mapModuleBinds chargeBind (stripModule mm)
+    -- Fail closed on malformed binder inputs (see 'passPeephole').
+    coalesce _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = mapModuleBinds chargeBind (stripModule mm)
     stripModule = mapModuleExpr stripCharge
     chargeBind (MstgBind binder rhs) = MstgBind binder (chargeRhs rhs)
     chargeRhs rhs = case rhs of
