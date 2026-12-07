@@ -3044,7 +3044,9 @@ mkRdrRecordUpd overloaded_on exp@(L loc _) fbinds anns = do
   let (fs, ps) = partitionEithers fbinds
       fs' :: [LHsRecUpdField GhcPs GhcPs]
       -- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
-      fs' = map (mapXRec mk_rec_upd_field) fs
+      -- The pass has to be written out. A naked variable leaves XRec stuck,
+      -- so the GenLocated result of the GhcPass instance does not match.
+      fs' = map (mapXRec @(GhcPass 'Parsed) mk_rec_upd_field) fs
   case overloaded_on of
     False | not $ null ps ->
       -- A '.' was found in an update and OverloadedRecordUpdate isn't on.
@@ -3153,17 +3155,17 @@ checkNewOrData span name is_type_data = curry $ \ case
     -- namespace rather than the data constructor namespace.
     -- See Note [Type data declarations] in GHC.Rename.Module.
     handle_type_data
-      | is_type_data = map (mapXRec promote_constructor)
+      | is_type_data = map (mapXRec @(GhcPass 'Parsed) promote_constructor)
       | otherwise = id
 
 #if defined(__MHS__)
     -- MicroHs cannot discharge Functor (XRec GhcPs) from the stuck
-    -- XRec/Anno families here; mapXRec is the pass-polymorphic mapper
-    -- (mapXRec = fmap for GhcPass) and checks cleanly with identical semantics.
+    -- XRec/Anno families here. Name the Parsed pass so XRec reduces;
+    -- mapXRec is fmap for that pass.
     promote_constructor (dc@ConDeclGADT { con_names = cons })
-      = dc { con_names = fmap (mapXRec promote_name) cons }
+      = dc { con_names = fmap (mapXRec @(GhcPass 'Parsed) promote_name) cons }
     promote_constructor (dc@ConDeclH98 { con_name = con })
-      = dc { con_name = mapXRec promote_name con }
+      = dc { con_name = mapXRec @(GhcPass 'Parsed) promote_name con }
 #else
     promote_constructor (dc@ConDeclGADT { con_names = cons })
       = dc { con_names = fmap (fmap promote_name) cons }
