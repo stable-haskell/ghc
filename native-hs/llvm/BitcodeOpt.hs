@@ -85,6 +85,11 @@ module BitcodeOpt
   , bcDeadStoreAlloc
   , bcTier5Clean
   , runBitcodePipeline
+  , optSupportedCallConv
+  , checkCallConvs
+  , checkSsaOperands
+  , checkPipelinePasses
+  , runBitcodePipelineChecked
   ) where
 
 import LlvmBitcodeAst
@@ -92,6 +97,10 @@ import LlvmCastEliminator (pruneNarrowingCasts, producesResult)
 import LlvmProtoTable (canonicalizeModule, emptyInterface, pruneDeadProtos)
 
 import Data.Bits ((.&.), (.|.), shiftL, xor)
+-- Qualified-only 'Data.List.foldl'': GHC 9.8 needs the import while
+-- GHC 9.14 also re-exports it from the Prelude, so the qualified use
+-- is the spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -124,9 +133,9 @@ emptyStats = OptStats 0 0 0 0
 -- a 'Left' error.
 runBitcodePipeline :: [String] -> LlvmModule
                    -> Either String (LlvmModule, OptStats)
-runBitcodePipeline names m = case traverse expandPass names of
+runBitcodePipeline names m = case checkPipelinePasses names of
   Left err -> Left err
-  Right groups -> Right (foldl' applyPass (m, emptyStats) (concat groups))
+  Right groups -> Right (Data.List.foldl' applyPass (m, emptyStats) groups)
 
 -- | Expand one pass name (@all@ becomes the four passes in order).
 expandPass :: String -> Either String [String]
@@ -156,6 +165,190 @@ applyPass (modul, st) p = case p of
   -- Unreachable: 'expandPass' rejects unknown names before any pass
   -- runs. Returns the module unchanged for totality.
   _ -> (modul, st)
+
+-- ---------------------------------------------------------------------------
+-- * Checked pipeline and module validators
+-- ---------------------------------------------------------------------------
+
+-- Note [W194-08 Fail-Closed Opt Boundaries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The rewrite passes above are total over malformed input by
+-- construction (fuel-bounded fixpoints, 'Nothing' on out-of-range
+-- indices, no folds on absurd widths), which keeps them from hanging
+-- or crashing -- but totality alone cannot tell a caller that the
+-- OUTPUT is trustworthy: a stale 'ValTmp' surviving renumbering, a
+-- convention rewritten by a future pass, or an unknown pass name
+-- would all flow downstream silently. The validators below close
+-- that gap without touching the frozen pass contracts:
+--
+-- * 'optSupportedCallConv' mirrors
+--   'CmmLlvmToBitcode.supportedCallConv' exactly (the two predicates
+--   must agree; the triad probe asserts agreement over the supported
+--   set plus exotic ids, so drift fails the suite, not the user);
+-- * 'checkCallConvs' refuses unsupported conventions on any function
+--   and convention drift at resolved direct call sites;
+-- * 'checkSsaOperands' refuses dangling 'ValTmp'\/'ValArg' indices,
+--   dangling block labels and dangling global references;
+-- * 'checkPipelinePasses' expands pass names ('runBitcodePipeline'
+--   is reimplemented over it, unchanged);
+-- * 'runBitcodePipelineChecked' runs the pipeline and refuses
+--   corrupted output (or malformed input) with a 'Left' error
+--   instead of emitting it.
+--
+-- Every validator is one 'Map'\/'Set' build plus one zipped walk per
+-- function body: no per-element 'indexList' scans (see Note [B3
+-- linear inst map]).
+
+-- | Whether a lowered convention has a writer encoding in this lane.
+-- Must agree with 'CmmLlvmToBitcode.supportedCallConv' exactly (see
+-- Note [W194-08 Fail-Closed Opt Boundaries]).
+optSupportedCallConv :: CallConv -> Bool
+optSupportedCallConv CCC = True
+optSupportedCallConv CCFast = True
+optSupportedCallConv CCGhc = True
+optSupportedCallConv CCTail = True
+optSupportedCallConv (CCOther n) = n == 9 || n == 64
+
+-- | Refuse unsupported calling conventions on any function and
+-- convention drift at resolved direct call sites. Indirect calls
+-- (through 'ValTmp') carry no static target and are left to the
+-- linter.
+checkCallConvs :: LlvmModule -> Either String ()
+checkCallConvs m = do
+  mapM_ checkDecl (modFuncs m)
+  mapM_ checkCalls (modFuncs m)
+  where
+    fnMap :: Map String LlvmFunc
+    fnMap = Map.fromList [(funName f, f) | f <- modFuncs m]
+    checkDecl :: LlvmFunc -> Either String ()
+    checkDecl f
+      | optSupportedCallConv (funCallConv f) = Right ()
+      | otherwise = Left ("unsupported calling convention on function "
+                          ++ funName f ++ ": " ++ show (funCallConv f))
+    checkCalls :: LlvmFunc -> Either String ()
+    checkCalls f = case funBody f of
+      Nothing -> Right ()
+      Just blocks ->
+        mapM_ (checkSite (funName f)) (concatMap blockInsts blocks)
+    -- Only direct calls resolve to a declaration; every other shape
+    -- is accepted here (see Note [W194-08 Fail-Closed Opt
+    -- Boundaries]).
+    checkSite :: String -> LlvmInst -> Either String ()
+    checkSite fname i = case i of
+      ICall _ cc _ (ValGlobal g) _ _ -> case Map.lookup g fnMap of
+        Nothing -> Left (fname ++ ": direct call to undeclared function " ++ g)
+        Just target
+          | funCallConv target == cc -> Right ()
+          | otherwise -> Left (fname ++ ": call-site convention drift calling "
+                               ++ g ++ " (site " ++ show cc
+                               ++ ", target " ++ show (funCallConv target) ++ ")")
+      _ -> Right ()
+
+-- | Refuse dangling SSA\/argument indices, dangling block labels and
+-- dangling global references. Result and argument indices are
+-- function-local; labels likewise; globals may resolve to any module
+-- symbol (function, global or alias). Definition dominance is the
+-- linter's job; only resolution is checked here.
+checkSsaOperands :: LlvmModule -> Either String ()
+checkSsaOperands m = do
+  mapM_ (checkFunc syms) (modFuncs m)
+  mapM_ (checkGlob syms) (modGlobals m)
+  mapM_ (checkAlias syms) (modAliases m)
+  where
+    syms :: Set String
+    syms = Set.fromList
+      ([funName f | f <- modFuncs m]
+        ++ [globName g | g <- modGlobals m]
+        ++ [aliasName a | a <- modAliases m])
+    checkFunc :: Set String -> LlvmFunc -> Either String ()
+    checkFunc ss f = case funBody f of
+      Nothing -> Right ()
+      Just blocks -> do
+        let flat = concatMap blockInsts blocks
+            (_, ridOf, _) = layoutFunc blocks
+            nResults = Map.size ridOf
+            nParams = length (funParams f)
+            labels = Set.fromList (map blockName blocks)
+        mapM_ (checkInst ss (funName f) nResults nParams labels) flat
+    checkInst :: Set String -> String -> Int -> Int -> Set String
+              -> LlvmInst -> Either String ()
+    checkInst ss fname nRes nPar labels i = do
+      mapM_ (checkVal ss fname nRes nPar) (operandsOf i)
+      case i of
+        IBr d -> checkLabel fname labels d
+        ICondBr _ t e -> mapM_ (checkLabel fname labels) [t, e]
+        ISwitch _ _ d cases ->
+          mapM_ (checkLabel fname labels) (d : map snd cases)
+        IPhi _ arms -> mapM_ (checkLabel fname labels . snd) arms
+        -- Non-branching shapes carry no labels (see Note [W194-08
+        -- Fail-Closed Opt Boundaries]).
+        _ -> Right ()
+    checkVal :: Set String -> String -> Int -> Int
+             -> LlvmValue -> Either String ()
+    checkVal ss fname nRes nPar v = case v of
+      -- Every 'LlvmValue' constructor is classified explicitly (no
+      -- wildcard) so a future constructor fails the '-Wall -Werror'
+      -- gate until it is classified here.
+      ValTmp k
+        | k < 0 || k >= nRes -> Left (fname ++ ": dangling SSA reference ValTmp "
+                                      ++ show k ++ " (" ++ show nRes
+                                      ++ " results)")
+        | otherwise -> Right ()
+      ValArg a
+        | a < 0 || a >= nPar -> Left (fname ++ ": dangling argument ValArg "
+                                      ++ show a ++ " (" ++ show nPar
+                                      ++ " params)")
+        | otherwise -> Right ()
+      ValGlobal g
+        | Set.member g ss -> Right ()
+        | otherwise -> Left (fname ++ ": dangling global reference " ++ g)
+      ValConst _ -> Right ()
+      ValConstTy _ _ -> Right ()
+    checkGlob :: Set String -> LlvmGlobal -> Either String ()
+    checkGlob ss g = case globInit g of
+      Nothing -> Right ()
+      Just c -> case [r | r <- refsInConst c, not (Set.member r ss)] of
+        [] -> Right ()
+        (r : _) -> Left ("dangling global reference " ++ r
+                        ++ " in initializer of " ++ globName g)
+    checkAlias :: Set String -> LlvmAlias -> Either String ()
+    checkAlias ss a
+      | Set.member (aliasTarget a) ss = Right ()
+      | otherwise = Left ("dangling alias target " ++ aliasTarget a
+                          ++ " (alias " ++ aliasName a ++ ")")
+
+-- | Label resolution for one branch target.
+checkLabel :: String -> Set String -> String -> Either String ()
+checkLabel fname labels l
+  | Set.member l labels = Right ()
+  | otherwise = Left (fname ++ ": branch to unknown block " ++ l)
+
+-- | Expand pipeline pass names, refusing unknown names. The @all@
+-- expansion is the frozen b2 contract, unchanged.
+checkPipelinePasses :: [String] -> Either String [String]
+checkPipelinePasses names = case traverse expandPass names of
+  Left err -> Left err
+  Right groups -> Right (concat groups)
+
+-- | Run the pipeline and refuse corrupted output (or malformed input)
+-- with a 'Left' error instead of emitting it. The contracts of the
+-- individual passes are unchanged; this wrapper only adds the
+-- tripwire (see Note [W194-08 Fail-Closed Opt Boundaries]).
+runBitcodePipelineChecked :: [String] -> LlvmModule
+                          -> Either String (LlvmModule, OptStats)
+runBitcodePipelineChecked names m = do
+  groups <- checkPipelinePasses names
+  case checkSsaOperands m of
+    Left err -> Left ("pipeline input malformed: " ++ err)
+    Right () -> case checkCallConvs m of
+      Left err -> Left ("pipeline input malformed: " ++ err)
+      Right () ->
+        let (mNext, st) = Data.List.foldl' applyPass (m, emptyStats) groups
+        in case checkSsaOperands mNext of
+          Left err -> Left ("pipeline corrupted module: " ++ err)
+          Right () -> case checkCallConvs mNext of
+            Left err -> Left ("pipeline corrupted module: " ++ err)
+            Right () -> Right (mNext, st)
 
 -- ---------------------------------------------------------------------------
 -- * Constant propagation
@@ -271,6 +464,15 @@ foldOne rid i env = case i of
           in (i, envNext, Map.lookup rid env /= Just (ty, r))
       | otherwise = (i, env, False)
 
+-- | Largest integer width the constant folder reasons about. Real
+-- lanes emit at most 128-bit integers; widths past this bound are
+-- malformed input (or adversary plants) whose @2 ^ w@ denominators
+-- would exhaust memory. Such instructions are left unfolded for the
+-- linter instead of folded (see Note [W194-08 Fail-Closed Opt
+-- Boundaries]).
+maxFoldWidth :: Int
+maxFoldWidth = 65536
+
 -- | Fold one integer binary operation, modular by width @w@. Shift
 -- amounts at or above the width are poison in LLVM and never folded;
 -- division\/remainder by zero is poison and never folded, and @sdiv
@@ -280,7 +482,7 @@ foldOne rid i env = case i of
 -- takes the dividend's sign like LLVM @srem@).
 foldBinop :: Binop -> Int -> Integer -> Integer -> Maybe Integer
 foldBinop op w a b
-  | w < 1 = Nothing
+  | w < 1 || w > maxFoldWidth = Nothing
   | otherwise = case op of
       BAdd -> Just ((aVal + bVal) `mod` m)
       BSub -> Just ((aVal - bVal) `mod` m)
@@ -351,7 +553,7 @@ foldSameIcmp pr = Just (case pr of
 -- operator over integers is left to the backend.
 foldIntCast :: CastOp -> Int -> Integer -> Int -> Maybe Integer
 foldIntCast op w a w2
-  | w < 1 || w2 < 1 = Nothing
+  | w < 1 || w2 < 1 || w > maxFoldWidth || w2 > maxFoldWidth = Nothing
   | otherwise = case op of
       CTrunc -> Just ((a `mod` m) `mod` m2)
       CZExt -> Just (a `mod` m)
@@ -367,7 +569,7 @@ foldIntCast op w a w2
 
 foldIcmp :: ICmpPred -> Int -> Integer -> Integer -> Maybe Integer
 foldIcmp pr w a b
-  | w < 1 = Nothing
+  | w < 1 || w > maxFoldWidth = Nothing
   | otherwise = Just (if test then 1 else 0)
   where
     m :: Integer
@@ -560,17 +762,26 @@ arrInit g = case globInit g of
 resolveGotSlot :: Map String [LlvmConst] -> Map String LlvmFunc
                -> String -> Integer -> CallConv -> LlvmType -> Maybe String
 resolveGotSlot gots fns got k cc fty = case Map.lookup got gots of
-  -- See Note [Total Indexing]: the slot lookup below is the old
-  -- two-sided bounds guard (@k >= 0 && k < length cs@) in total form.
-  Just cs -> case indexList cs (fromIntegral k) of
-    Just (ConstGlobalAddr t) -> case Map.lookup t fns of
-      Just target
-        | funCallConv target == cc
-        , fty == TyFun (funRetType target)
-                       (map fst (funParams target))
-                       False -> Just t
-      _ -> Nothing
-    _ -> Nothing
+  -- See Note [W194-08 Fail-Closed Opt Boundaries]: the slot index
+  -- arrives as an 'Integer' (constant-folded 'ConstInt' payloads are
+  -- unbounded) while 'indexList' takes an 'Int', so a gigantic index
+  -- would wrap around 'fromIntegral' and resolve to the WRONG slot --
+  -- silently retargeting the call when prototypes happen to agree.
+  -- The bounds check below stays in the 'Integer' domain (one table
+  -- walk, the same complexity class as the lookup itself), refusing
+  -- negatives and overruns before any conversion.
+  Just cs
+    | k >= 0 && k < fromIntegral (length cs) ->
+        case indexList cs (fromIntegral k) of
+          Just (ConstGlobalAddr t) -> case Map.lookup t fns of
+            Just target
+              | funCallConv target == cc
+              , fty == TyFun (funRetType target)
+                             (map fst (funParams target))
+                             False -> Just t
+            _ -> Nothing
+          _ -> Nothing
+    | otherwise -> Nothing
   Nothing -> Nothing
 
 -- | True for opaque pointer types.
@@ -1494,7 +1705,7 @@ ridBlockOf blocks ridOf = go blocks 0 Map.empty
     go [] _ acc = acc
     go (blk : rest) start acc =
       let len = length (blockInsts blk)
-          accNext = foldl' insert acc [start .. start + len - 1]
+          accNext = Data.List.foldl' insert acc [start .. start + len - 1]
           insert m fi = case Map.lookup fi ridOf of
             Just r -> Map.insert r (blockName blk) m
             Nothing -> m
@@ -1592,7 +1803,7 @@ blockDominators blocks@(entryBlk : _) = fixpoint initial
       ]
     fixpoint :: Map String (Set String) -> Map String (Set String)
     fixpoint doms =
-      let (domsNext, changed) = foldl' apply (doms, False) rpo
+      let (domsNext, changed) = Data.List.foldl' apply (doms, False) rpo
       in if changed then fixpoint domsNext else domsNext
       where
         apply :: (Map String (Set String), Bool) -> String
@@ -1613,7 +1824,7 @@ blockDominators blocks@(entryBlk : _) = fixpoint initial
           | otherwise = case Map.lookup n preds of
               -- Strict left fold so long predecessor lists cannot
               -- stack intersection suspensions.
-              Just ps -> Set.insert n (foldl' Set.intersection reach
+              Just ps -> Set.insert n (Data.List.foldl' Set.intersection reach
                 [Map.findWithDefault reach p d | p <- ps])
               Nothing -> Set.singleton n
 

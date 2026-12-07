@@ -32,8 +32,11 @@ module CmmLlvmToBitcode
   , bitcodeSummary
   , supportedCallConv
   , requireSupportedCallConv
+  , lowerCallConv
   , lowerCallConvChecked
   , requireThinLabel
+  , lowerLit
+  , lowerLitChecked
   ) where
 
 import LlvmBitcodeAst
@@ -44,6 +47,10 @@ import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Writer.Strict (WriterT, runWriterT, tell)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+-- Qualified-only 'Data.List.foldl'': GHC 9.8 needs the import while
+-- GHC 9.14 also re-exports it from the Prelude, so the qualified use
+-- is the spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
@@ -505,7 +512,13 @@ aliasTargetOf n _ = die ("alias without pointer target: " ++ n)
 -- aliases to their underlying type.
 lowerType :: G.LlvmType -> LlvmType
 lowerType ty = case ty of
-  G.LMInt w -> TyInt w
+  -- See Note [W194-08 Fail-Closed Cmm Boundaries]: absurd widths
+  -- would feed @2 ^ w@ denominators downstream that exhaust memory.
+  G.LMInt w
+    | w < 1 -> die ("integer type with non-positive width: " ++ show w)
+    | w > maxLowerWidth ->
+        die ("integer type with absurd width: " ++ show w)
+    | otherwise -> TyInt w
   G.LMFloat -> TyFloat
   G.LMDouble -> TyDouble
   G.LMFloat80 -> die "x86_fp80 has no opaque-pointer bitcode type"
@@ -547,14 +560,31 @@ lowerLinkage l = case l of
   G.External -> LExternal
   G.Private -> LPrivate
 
-lowerCallConv :: G.LlvmCallConvention -> CallConv
-lowerCallConv c = case c of
+-- | Total lowering of GHC conventions to lane conventions, WITHOUT
+-- the support check. Only 'lowerCallConv' and 'lowerCallConvChecked'
+-- may call this: every other lowering call site funnels through
+-- them, so an exotic numeric id can never reach the writer silently
+-- (see Note [W194-08 Fail-Closed Cmm Boundaries]).
+lowerCallConvTotal :: G.LlvmCallConvention -> CallConv
+lowerCallConvTotal c = case c of
   G.CC_Ccc -> CCC
   G.CC_Fastcc -> CCFast
   G.CC_Coldcc -> CCOther 9
   G.CC_Ghc -> CCGhc
   G.CC_Ncc n -> CCOther n
   G.CC_X86_Stdcc -> CCOther 64
+
+-- | Lowering with the support check: exotic numeric conventions die
+-- loudly instead of reaching the writer (which emits them verbatim
+-- into bitcode @opt -passes=verify@ rejects). Every lowering call
+-- site ('lowerFwdType', 'lowerProc', 'lowerCall') funnels through
+-- here (see Note [W194-08 Fail-Closed Cmm Boundaries]).
+lowerCallConv :: G.LlvmCallConvention -> CallConv
+lowerCallConv c =
+  let cc = lowerCallConvTotal c
+  in case requireSupportedCallConv cc of
+    Right () -> cc
+    Left e -> die e
 
 -- Note [W185-09 Supported Calling Conventions]:
 -- the bitcode writer only accepts the conventions LLVM 21 documents
@@ -570,6 +600,40 @@ lowerCallConv c = case c of
 -- every new validator in this module returns @Either String@ and the
 -- entry point turns @Left@ into 'die': malformed input never becomes
 -- silent bitcode (See Note [W185-09 Supported Calling Conventions]).
+
+-- Note [W194-08 Fail-Closed Cmm Boundaries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The lowering boundary must never emit a module the writer cannot
+-- encode or @opt -passes=verify@ would reject. Three shapes used to
+-- pass through silently and are now refused loudly ('die', like every
+-- other lowering impossibility in this module):
+--
+-- * exotic numeric calling conventions ('G.CC_Ncc' outside the
+--   writer-supported set): 'lowerCallConv' refuses them, closing the
+--   last unchecked path (the 'lowerCallConvChecked' helper already
+--   refused, but the three lowering call sites used the unchecked
+--   mapping);
+-- * narrowing float literals whose IEEE-754 class changes
+--   (finite 'Double' overflowing to 'Float' infinity):
+--   'lowerLitChecked' refuses the conversion instead of silently
+--   changing a finite literal into an infinite one (NaN and
+--   infinities round-trip exactly and stay accepted; in-range
+--   values round to nearest, per IEEE-754, and stay accepted);
+-- * absurd integer widths (non-positive, or past
+--   'maxLowerWidth'): 'lowerType' and 'maskTo' refuse them instead
+--   of feeding @2 ^ w@ denominators that would exhaust memory.
+--   Real GHC 9.14 output uses at most 128-bit integers, two orders
+--   of magnitude below the bound.
+--
+-- The bounds mirror 'BitcodeOpt.maxFoldWidth' (the optimizer refuses
+-- to fold the same absurd widths); the convention predicate mirrors
+-- 'BitcodeOpt.optSupportedCallConv'. The triad probe asserts both
+-- pairs agree, so drift fails the suite, not the user.
+
+-- | Largest integer width accepted from Cmm types and literals (see
+-- Note [W194-08 Fail-Closed Cmm Boundaries]).
+maxLowerWidth :: Int
+maxLowerWidth = 65536
 
 -- | Whether a lowered convention has a writer encoding in this lane.
 supportedCallConv :: CallConv -> Bool
@@ -590,7 +654,7 @@ requireSupportedCallConv cc
 -- instead of reaching the writer.
 lowerCallConvChecked :: G.LlvmCallConvention -> Either String CallConv
 lowerCallConvChecked gcc =
-  let cc = lowerCallConv gcc
+  let cc = lowerCallConvTotal gcc
   in case requireSupportedCallConv cc of
     Right () -> Right cc
     Left e -> Left e
@@ -676,11 +740,11 @@ lowerProc garbage shell = (func, alias)
     --
     -- Note [B6 strict numbering]: the accumulator triple is forced at
     -- every statement, so a long procedure cannot stack suspended
-    -- '(n + 1)' and 'Map.insert' thunks behind the 'foldl'': numbering
-    -- stays flat in memory as well as linear in time.
+    -- '(n + 1)' and 'Map.insert' thunks behind the 'Data.List.foldl'':
+    -- numbering stays flat in memory as well as linear in time.
     (locals, namedLocals) = numbering bodies
-    numbering = (\(_, mu, mn) -> (mu, mn)) . foldl' goBlock (0, Map.empty, Map.empty)
-    goBlock acc (_, ss) = foldl' goStmt acc ss
+    numbering = (\(_, mu, mn) -> (mu, mn)) . Data.List.foldl' goBlock (0, Map.empty, Map.empty)
+    goBlock acc (_, ss) = Data.List.foldl' goStmt acc ss
     goStmt (!n, !mu, !mn) s = case defOf s of
       Just (Left u) -> (n + 1, Map.insert (ukey u) n mu, mn)
       Just (Right nm) -> (n + 1, mu, Map.insert nm n mn)
@@ -1036,17 +1100,40 @@ isNullLike c = case c of
 
 -- | Lower a literal. Undef becomes the garbage bit pattern when the
 -- module requests it (mirroring 'llvmCgFillUndefWithGarbage').
+-- Fails closed exactly where 'lowerLitChecked' does.
 lowerLit :: Bool -> G.LlvmLit -> LlvmConst
-lowerLit garbage l = case l of
-  G.LMIntLit i ty -> ConstInt (lowerType ty) i
-  G.LMFloatLit d G.LMFloat -> ConstFloat (realToFrac d)
-  G.LMFloatLit d G.LMDouble -> ConstDouble d
-  G.LMFloatLit _ ty -> die ("float literal of type " ++ ppTy ty)
-  G.LMNullLit _ -> ConstNull
-  G.LMVectorLit ls -> ConstVector (map (lowerLit garbage) ls)
+lowerLit garbage l = case lowerLitChecked garbage l of
+  Right c -> c
+  Left e -> die e
+
+-- | Lower a literal, refusing narrowing float conversions that change
+-- the IEEE-754 class (a finite 'Double' overflowing to 'Float'
+-- infinity) instead of silently changing a finite literal into an
+-- infinite one. NaN and infinities round-trip exactly and stay
+-- accepted; in-range values round to nearest per IEEE-754 and stay
+-- accepted (see Note [W194-08 Fail-Closed Cmm Boundaries]).
+lowerLitChecked :: Bool -> G.LlvmLit -> Either String LlvmConst
+lowerLitChecked garbage l = case l of
+  G.LMIntLit i ty -> Right (ConstInt (lowerType ty) i)
+  G.LMFloatLit d G.LMFloat ->
+    let f = realToFrac d :: Float
+    in if classChanged d f
+         then Left ("float literal out of Float range: " ++ show d)
+         else Right (ConstFloat f)
+  G.LMFloatLit d G.LMDouble -> Right (ConstDouble d)
+  G.LMFloatLit _ ty -> Left ("float literal of type " ++ ppTy ty)
+  G.LMNullLit _ -> Right ConstNull
+  G.LMVectorLit ls ->
+    fmap ConstVector (mapM (lowerLitChecked garbage) ls)
   G.LMUndefLit ty
-    | garbage -> garbageConst ty
-    | otherwise -> ConstUndef
+    | garbage -> Right (garbageConst ty)
+    | otherwise -> Right ConstUndef
+  where
+    -- Only a finite-to-infinite change is refused: NaN and infinities
+    -- are preserved exactly by 'realToFrac', and finite in-range
+    -- values stay finite.
+    classChanged :: Double -> Float -> Bool
+    classChanged d f = not (isNaN d || isInfinite d) && isInfinite f
 
 -- | The garbage bit pattern GHC uses for undef ('garbageLit').
 garbageConst :: G.LlvmType -> LlvmConst
@@ -1099,10 +1186,15 @@ lowerStatic garbage s = case s of
   G.LMSub x y -> ConstSub (lowerStatic garbage x) (lowerStatic garbage y)
 
 -- | Mask an integer to the target width (non-negative canonical form;
--- the writer sign-rotates on emission).
+-- the writer sign-rotates on emission). Absurd widths are refused
+-- instead of feeding a @2 ^ w@ denominator that would exhaust memory
+-- (see Note [W194-08 Fail-Closed Cmm Boundaries]).
 maskTo :: G.LlvmType -> Integer -> Integer
 maskTo ty i = case ty of
-  G.LMInt w -> i `mod` (2 ^ w)
+  G.LMInt w
+    | w < 1 -> die ("truncate to non-positive width: " ++ show w)
+    | w > maxLowerWidth -> die ("truncate to absurd width: " ++ show w)
+    | otherwise -> i `mod` (2 ^ w)
   _ -> die "truncate to non-integer type"
 
 
