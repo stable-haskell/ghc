@@ -87,12 +87,22 @@ module ClrIlcPipeline
   , minusSortedB3
   , intersectSortedB3
   , rootDescriptorXmlB3Text
+  , maxStructTotalBytes
+  , maxStructFieldCount
+  , maxValueTupleArity
+  , StructFieldLayout (..)
+  , validateIlcCapFlags
+  , validateAssemblyName
+  , validateTargetAssembly
+  , validateStructLayout
+  , validateValueTupleLayout
   ) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (isAlpha)
-import Data.List (isPrefixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, sort, sortBy)
+import Data.Ord (comparing)
 import CodeAtom (ArchABI (..), CodeAtom, mkAtom)
 import ElfVerifier (verifyElf)
 import ElfWriter (ElfKind (..), ElfMachine (..), emitElf)
@@ -641,3 +651,198 @@ rootDescriptorXmlB3Text
   :: String -> [String] -> [String] -> [String] -> [String] -> String
 rootDescriptorXmlB3Text app entryPoints ffiExports hotClosures coldClosures =
   rootDescriptorXmlB11 app entryPoints ffiExports hotClosures coldClosures ""
+
+-- ------------------------------------------------------------ fail-closed validation
+--
+-- The w192-06 slice validates ILC\/AOT capability flags,
+-- assembly\/target paths, and explicit-layout struct\/@ValueTuple@
+-- bounds fail-closed. Every entry point below is total: missing
+-- inputs (empty lists, empty names), corrupt inputs (blank tokens,
+-- duplicates, conflicting flags, unknown RIDs, ill-formed names,
+-- negative or past-the-end layout fields), and out-of-bound layouts
+-- (oversize totals, excess fields, unrepresentable arities) are
+-- 'Left' with a diagnostic. No valid input changes behavior:
+-- accepted inputs round-trip unchanged.
+
+-- | Maximum total byte size accepted by 'validateStructLayout' and
+-- 'validateValueTupleLayout' (1 MiB: ECMA-335 object-size sanity
+-- bound for AOT value-type layouts, far above any real closure).
+maxStructTotalBytes :: Int
+maxStructTotalBytes = 1048576
+
+-- | Maximum field count accepted by 'validateStructLayout'.
+maxStructFieldCount :: Int
+maxStructFieldCount = 1024
+
+-- | Maximum flat arity of a @System.ValueTuple@ chain link
+-- (@ValueTuple`1@ through @ValueTuple`8@): longer tuples nest the
+-- remainder via @TRest@, so a flat layout of more than eight
+-- elements is unrepresentable and refused.
+maxValueTupleArity :: Int
+maxValueTupleArity = 8
+
+-- | One explicit-layout struct field: byte offset and byte size.
+data StructFieldLayout = StructFieldLayout
+  { sflOffset :: Int
+  , sflSize :: Int
+  } deriving (Eq, Show)
+
+-- | Validate an ILC\/AOT capability flag list fail-closed. The list
+-- must be non-empty (missing), carry no blank token (corrupt) and
+-- no duplicate (conflicting), name exactly @--trimmode:full@
+-- (missing, corrupt, or conflicting trim modes are refused:
+-- NativeAOT trimming deletes unrooted code, so anything but @full@
+-- is out of contract), and carry at most one
+-- @--runtimeidentifier:@ naming a known 'TargetRid' (unknown or
+-- duplicated RIDs are refused). Accepted flags round-trip unchanged.
+validateIlcCapFlags :: [String] -> Either String [String]
+validateIlcCapFlags [] = Left "refusing empty ilc capability flag list"
+validateIlcCapFlags flags
+  | any null flags =
+      Left "refusing blank ilc capability flag"
+  | hasDup (sort flags) =
+      Left "refusing duplicated ilc capability flags"
+  | otherwise = do
+      checkTrimModes (trimModes flags)
+      checkRidFlags (ridFlags flags)
+      Right flags
+  where
+    hasDup :: [String] -> Bool
+    hasDup (a : rest@(b : _))
+      | a == b = True
+      | otherwise = hasDup rest
+    hasDup _ = False
+    trimPrefix :: String
+    trimPrefix = "--trimmode:"
+    trimModes :: [String] -> [String]
+    trimModes fs =
+      [drop (length trimPrefix) f | f <- fs, trimPrefix `isPrefixOf` f]
+    ridPrefix :: String
+    ridPrefix = "--runtimeidentifier:"
+    ridFlags :: [String] -> [String]
+    ridFlags fs =
+      [drop (length ridPrefix) f | f <- fs, ridPrefix `isPrefixOf` f]
+    checkTrimModes :: [String] -> Either String ()
+    checkTrimModes [] =
+      Left "refusing ilc flags without --trimmode:full"
+    checkTrimModes modes
+      | any (/= "full") modes =
+          Left ("refusing non-full ilc trimmode: " ++ unwords modes)
+      | otherwise = Right ()
+    checkRidFlags :: [String] -> Either String ()
+    checkRidFlags [] = Right ()
+    checkRidFlags [rid] = case parseRidB11 rid of
+      Just _ -> Right ()
+      Nothing -> Left ("refusing unknown ilc runtimeidentifier: " ++ rid)
+    checkRidFlags rids =
+      Left ("refusing conflicting ilc runtimeidentifiers: " ++ unwords rids)
+
+-- | Validate an AOT assembly simple name fail-closed: non-empty
+-- (missing), confined to the build directory via
+-- 'confineOutputPath' (absolute paths, @..@ escapes, and remote URLs
+-- are refused), free of path separators (an assembly name is not a
+-- path), and free of @.dll@\/@.exe@ suffixes (the pipeline appends
+-- extensions itself via 'aotBundleFiles').
+validateAssemblyName :: String -> Either String String
+validateAssemblyName "" = Left "refusing empty assembly name"
+validateAssemblyName app = do
+  confined <- confineOutputPath app
+  checkSeparators confined
+  checkSuffix confined
+  Right confined
+  where
+    checkSeparators :: String -> Either String ()
+    checkSeparators s
+      | any isSep s =
+          Left ("refusing assembly name with path separator: " ++ s)
+      | otherwise = Right ()
+    isSep :: Char -> Bool
+    isSep c = c == '/' || c == '\\' || c == ':'
+    checkSuffix :: String -> Either String ()
+    checkSuffix s
+      | any (`isSuffixOf` s) [".dll", ".exe", ".DLL", ".EXE"] =
+          Left ("refusing assembly name with binary suffix: " ++ s)
+      | otherwise = Right ()
+
+-- | Validate an (assembly, target-RID) pair fail-closed: the
+-- assembly name via 'validateAssemblyName', the RID string via
+-- 'parseRidB11' (unknown spellings, empty strings, and
+-- case variants fail closed: RID matching is exact).
+validateTargetAssembly :: String -> String -> Either String (String, TargetRid)
+validateTargetAssembly app ridText = do
+  validApp <- validateAssemblyName app
+  case parseRidB11 ridText of
+    Just rid -> Right (validApp, rid)
+    Nothing -> Left ("refusing unknown target RID: " ++ ridText)
+
+-- | Validate an explicit-layout struct fail-closed and return its
+-- total size: the type name is non-empty (missing), the total lies
+-- within @1..maxStructTotalBytes@ (corrupt or out of bound), at
+-- least one and at most 'maxStructFieldCount' fields are present
+-- (missing or out of bound), every field has a non-negative offset
+-- and a positive size (corrupt), every field lies within its total
+-- in 'Integer' arithmetic (past-the-end fields are refused without
+-- wraparound: @maxBound@ offsets cannot overflow the check), and no
+-- two fields overlap (fields are sorted by offset and adjacent
+-- extents are compared). Adjacent fields (one ends where the next
+-- begins) are accepted.
+validateStructLayout :: String -> Int -> [StructFieldLayout] -> Either String Int
+validateStructLayout name total fields
+  | null name =
+      Left "refusing struct layout with empty type name"
+  | total <= 0 =
+      Left ("refusing struct layout with non-positive size: " ++ show total)
+  | total > maxStructTotalBytes =
+      Left ("refusing struct layout exceeding size bound: " ++ show total)
+  | null fields =
+      Left "refusing struct layout with no fields"
+  | length fields > maxStructFieldCount =
+      Left "refusing struct layout exceeding field-count bound"
+  | otherwise = do
+      mapM_ checkField fields
+      checkOverlap (sortBy (comparing sflOffset) fields)
+      Right total
+  where
+    totalI :: Integer
+    totalI = toInteger total
+    checkField :: StructFieldLayout -> Either String ()
+    checkField f
+      | sflOffset f < 0 =
+          Left ("refusing struct field with negative offset: "
+            ++ show (sflOffset f))
+      | sflSize f <= 0 =
+          Left ("refusing struct field with non-positive size: "
+            ++ show (sflSize f))
+      | toInteger (sflOffset f) + toInteger (sflSize f) > totalI =
+          Left ("refusing struct field past the end: offset "
+            ++ show (sflOffset f) ++ " size " ++ show (sflSize f))
+      | otherwise = Right ()
+    checkOverlap :: [StructFieldLayout] -> Either String ()
+    checkOverlap (a : rest@(b : _))
+      | toInteger (sflOffset b)
+          < toInteger (sflOffset a) + toInteger (sflSize a) =
+          Left ("refusing overlapping struct fields at offsets "
+            ++ show (sflOffset a) ++ " and " ++ show (sflOffset b))
+      | otherwise = checkOverlap rest
+    checkOverlap _ = Right ()
+
+-- | Validate a flat @System.ValueTuple@ element layout fail-closed
+-- and return its total byte size: the element list is non-empty
+-- (missing), holds at most 'maxValueTupleArity' entries (a longer
+-- flat tuple nests via @TRest@ and is unrepresentable here), every
+-- element is positive (corrupt), and the 'Integer' total stays
+-- within 'maxStructTotalBytes' (out of bound).
+validateValueTupleLayout :: [Int] -> Either String Int
+validateValueTupleLayout [] = Left "refusing empty valuetuple layout"
+validateValueTupleLayout elems
+  | length elems > maxValueTupleArity =
+      Left ("refusing valuetuple arity exceeding bound: "
+        ++ show (length elems))
+  | any (<= 0) elems =
+      Left "refusing valuetuple layout with non-positive element"
+  | totalI > toInteger maxStructTotalBytes =
+      Left "refusing valuetuple layout exceeding size bound"
+  | otherwise = Right (fromInteger totalI)
+  where
+    totalI :: Integer
+    totalI = sum (map toInteger elems)

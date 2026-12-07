@@ -38,6 +38,9 @@ module ClrAotSingleCapOpt
   , frozenSingleCapRtsOpts
   , checkRuntimeSingleCap
   , singleCapSavings
+  , checkLinkSingleCap
+  , checkSingleCapConsistency
+  , optimizeCilForAotSingleCapChecked
   ) where
 
 import CilAst
@@ -258,6 +261,97 @@ checkRuntimeSingleCap = mapM_ checkOne
     capValue :: String -> Integer
     capValue =
       foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+
+-- ------------------------------------------------------------ fail-closed validation
+--
+-- The w192-06 slice reconciles link-time and run-time
+-- single-capability constraints fail-closed. The legacy gate
+-- ('clrIsFixedSingleCap') is existential: any @-N1@ token anywhere
+-- freezes the image, so @["-N1", "-N2"]@ still strips barriers even
+-- though the link line is self-contradictory, and a missing @-N1@
+-- degrades the optimizer to the silent identity. The checked entries
+-- below refuse every such shape with a diagnostic: missing link
+-- constraints, bare @-N@ (all cores), @-N<k>@ with @k \/= 1@, and
+-- mixes of distinct capabilities all fail closed, and the checked
+-- optimizer never emits an un-stripped image on behalf of a caller
+-- that demanded the single-capability AOT story.
+
+-- | Fail-closed link-time single-capability verdict over the frozen
+-- RTS options. Exactly one capability is frozen at link time: no
+-- capability token at all is missing (@-N1@ never frozen), a bare
+-- @-N@ (all cores) or @-N<k>@ with @k \/= 1@ is conflicting, and any
+-- mix of distinct capabilities is conflicting. Values compare
+-- numerically in 'Integer' (never 'Int'): like
+-- 'checkRuntimeSingleCap', @-N01@ still freezes one capability
+-- while @-N4294967297@ cannot slip through a wrapped 32-bit parse.
+-- Non-capability tokens are ignored. A repeated @-N1@ restates the
+-- same constraint and is not a conflict.
+checkLinkSingleCap :: [String] -> Either String ()
+checkLinkSingleCap opts
+  | null capToks =
+      Left "SingleCapFrozen: link-time RTS options miss -N1 (never frozen)"
+  | null offenders = Right ()
+  | otherwise =
+      Left ("SingleCapFrozen: conflicting link-time capability flags: "
+        ++ unwords offenders)
+  where
+    capToks :: [String]
+    capToks = filter isCapToken opts
+    offenders :: [String]
+    offenders = filter (not . isSingleCap) capToks
+    isCapToken :: String -> Bool
+    isCapToken t = case parseLinkCap t of
+      Just _ -> True
+      Nothing -> False
+    isSingleCap :: String -> Bool
+    isSingleCap t = parseLinkCap t == Just 1
+    parseLinkCap :: String -> Maybe Integer
+    parseLinkCap ('-' : 'N' : rest)
+      | null rest = Just (-1)
+      | all isCapDigit rest = Just (capDigitsValue rest)
+      | otherwise = Nothing
+    parseLinkCap _ = Nothing
+    isCapDigit :: Char -> Bool
+    isCapDigit c = c >= '0' && c <= '9'
+    capDigitsValue :: String -> Integer
+    capDigitsValue ds = go ds 0
+      where
+        go :: String -> Integer -> Integer
+        go [] acc = acc
+        go (c : cs) acc =
+          let acc1 = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+          in acc1 `seq` go cs acc1
+
+-- | Fail-closed single-capability consistency across link time and
+-- run time: the image must be an AOT build ('isAot'), the link-time
+-- options must freeze exactly one capability ('checkLinkSingleCap':
+-- missing or conflicting link constraints fail closed here instead
+-- of degrading to the silent identity), and the runtime argument
+-- vector must request nothing but one capability
+-- ('checkRuntimeSingleCap').
+checkSingleCapConsistency :: Bool -> [String] -> [String] -> Either String ()
+checkSingleCapConsistency isAot linkOpts runtimeArgs
+  | not isAot =
+      Left "SingleCapFrozen: not a frozen single-cap AOT image (non-AOT build)"
+  | otherwise = do
+      checkLinkSingleCap linkOpts
+      checkRuntimeSingleCap runtimeArgs
+
+-- | Fail-closed sound single-cap CIL optimization. Unlike
+-- 'optimizeCilForAotSingleCap' (the silent identity outside the
+-- gate), the checked pass refuses non-AOT builds, a missing @-N1@,
+-- and conflicting capability flags with a diagnostic instead of
+-- emitting an un-stripped image: callers that demand the
+-- single-capability AOT story cannot silently receive the
+-- barrier-preserving fallback.
+optimizeCilForAotSingleCapChecked
+  :: Bool -> [String] -> CilAssembly -> Either String CilAssembly
+optimizeCilForAotSingleCapChecked isAot rtsOpts asm
+  | not isAot =
+      Left "SingleCapFrozen: refusing checked single-cap optimize on non-AOT"
+  | otherwise = do
+      checkLinkSingleCap rtsOpts
+      Right (optimizeCilForAotSingleCap isAot rtsOpts asm)
 
 -- | Machine-checked single-cap image verdict. Fails closed unless ALL
 -- of the following hold: the link-time gate ('clrIsFixedSingleCap')
