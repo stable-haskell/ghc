@@ -27,7 +27,7 @@ module GHC.Hs.Type (
         HsMultAnn, HsMultAnnOf(..),
         multAnnToHsType, expandHsMultAnnOf,
         EpLinear(..), EpArrowOrColon(..),
-        pprHsArrow, pprHsMultAnn,
+        pprHsArrow, pprHsMultAnn, pprHsMultAnnArrow,
 
         HsType(..), HsCoreTy, LHsType, HsKind, LHsKind,
         HsTypeGhcPsExt(..),
@@ -586,6 +586,23 @@ pprHsArrow :: (Outputable mult, OutputableBndrId pass) => HsMultAnnOf mult (GhcP
 pprHsArrow (HsUnannotated _)    = pprArrowWithMultiplicity visArgTypeLike (Left False)
 pprHsArrow (HsLinearAnn _)      = pprArrowWithMultiplicity visArgTypeLike (Left True)
 pprHsArrow (HsExplicitMult _ p) = pprArrowWithMultiplicity visArgTypeLike (Right (ppr p))
+
+-- HsMultAnn stores an explicit multiplicity as LHsType (NoGhcTc pass).
+-- pprHsArrow therefore wants Outputable of that NoGhcTc type, which needs
+-- IsPass (NoGhcTcPass p). MicroHs drops that superclass. Print the
+-- multiplicity at the concrete pass NoGhcTc produces. Same document as
+-- pprHsArrow (locations stay under -dppr-debug only).
+pprHsMultAnnArrow :: forall p. OutputableBndrId p => HsMultAnn (GhcPass p) -> SDoc
+pprHsMultAnnArrow (HsUnannotated _) = pprArrowWithMultiplicity visArgTypeLike (Left False)
+pprHsMultAnnArrow (HsLinearAnn _)   = pprArrowWithMultiplicity visArgTypeLike (Left True)
+pprHsMultAnnArrow (HsExplicitMult _ m) =
+  pprArrowWithMultiplicity visArgTypeLike (Right (ppr_mult m))
+  where
+    ppr_mult mty = case ghcPass @p of
+      GhcPs -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcPs))
+      GhcRn -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcRn))
+      -- NoGhcTc of GhcTc is GhcRn.
+      GhcTc -> pprHsType (unLoc (unsafeCoerce mty :: LHsType GhcRn))
 
 -- Used to print, for instance, let bindings:
 --   let %1 x = …

@@ -912,7 +912,7 @@ pprConDecl (ConDeclGADT { con_names = cons
     <+> (sep [pprHsOuterSigTyVarBndrs outer_bndrs
                 <+> hsep (map pprHsForAllTelescope inner_bndrs)
                 <+> pprLHsContext mcxt,
-              sep (ppr_args args ++ [ppr res_ty]) ])
+              sep (ppr_args args ++ [pprHsType (unLoc res_ty)]) ])
   where
     ppr_args (PrefixConGADT _ args) = map (pprHsConDeclFieldWith (\arr tyDoc -> tyDoc <+> ppr_arr arr)) args
     ppr_args (RecConGADT _ fields) = [pprHsConDeclRecFields (unLoc fields) <+> arrow]
@@ -921,7 +921,8 @@ pprConDecl (ConDeclGADT { con_names = cons
     -- (cf. dataConDisplayType in Note [Displaying linear fields] in GHC.Core.DataCon)
     ppr_arr (HsLinearAnn _) = sdocOption sdocLinearTypes $ \show_linear_types ->
                                   if show_linear_types then lollipop else arrow
-    ppr_arr arr = pprHsArrow arr
+    -- pprHsArrow wants Outputable of the NoGhcTc multiplicity.
+    ppr_arr arr = pprHsMultAnnArrow arr
 
 ppr_con_names :: (OutputableBndr a) => [GenLocated l a] -> SDoc
 ppr_con_names = pprWithCommas (pprPrefixOcc . unLoc)
