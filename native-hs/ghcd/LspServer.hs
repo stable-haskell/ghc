@@ -158,6 +158,7 @@ import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sort, sortBy)
+import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
 import Data.Word (Word64)
@@ -3591,7 +3592,7 @@ workspaceApplyWatchedDelta :: Workspace -> [WatchedDelta]
 workspaceApplyWatchedDelta ws deltas =
   case workspacePlanWatchedDelta ws deltas of
     Left err -> Left err
-    Right dirty -> Right (dirty, foldl applyOne ws deltas)
+    Right dirty -> Right (dirty, Data.List.foldl' applyOne ws deltas)
   where
     applyOne :: Workspace -> WatchedDelta -> Workspace
     applyOne acc (WatchedDelete f) = deleteWatchedFile acc f
