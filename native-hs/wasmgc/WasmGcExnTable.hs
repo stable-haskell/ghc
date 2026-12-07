@@ -251,8 +251,9 @@ encodeExnFrame frame =
     flagByte True = 0x01
 
 -- | Decode one frame at an offset, refusing truncation, bad clause
--- opcodes, bad handler bytes, bad flags, and out-of-range tag and
--- label indices.
+-- opcodes, bad handler bytes, bad flags, tag payloads on
+-- @catch_all@ clauses (which carry no tag, matching 'checkExnTable'),
+-- and out-of-range tag and label indices.
 decodeExnFrameAt
   :: Word32 -> Word32 -> ByteString -> Int
   -> Either String (ExnFrame, Int)
@@ -270,9 +271,11 @@ decodeExnFrameAt tagCount labelBound bs off = do
   (arity, next) <- readU32At bs afterReg
   if tag >= tagCount && isTagged clause
     then exnTableErr "catch tag index out of range"
-    else if label >= labelBound
-      then exnTableErr "catch label depth out of range"
-      else Right
+    else if not (isTagged clause) && tag /= 0
+      then exnTableErr "catch_all carries tag payload"
+      else if label >= labelBound
+        then exnTableErr "catch label depth out of range"
+        else Right
         ( ExnFrame clause handler tag label depth restores spilled
             registered arity
         , next
@@ -420,9 +423,19 @@ canonExnTableB3 table =
 -- duplicate entries fail-closed before admitting any frame.
 -- See Note [Arity table bounds].
 --
--- | Admit one unwinding table against ambient bounds: every tagged
--- clause names a known tag, every label lands in the label bound,
--- every arity-table entry names a known tag exactly once
+-- Note [Unbalanced catch tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A table with no frames installs no handler: unwinding reaches it
+-- with no frame to pop and no mask depth to restore, so the
+-- @catch#@ \/ @maskAsyncExceptions#@ lowering that emitted it is
+-- unbalanced.  'checkExnTable' hence refuses an empty frame vector
+-- fail-closed before admitting any frame.  See Note [Unbalanced
+-- catch tables].
+
+-- | Admit one unwinding table against ambient bounds: the frame
+-- vector is non-empty (See Note [Unbalanced catch tables]), every
+-- tagged clause names a known tag, every label lands in the label
+-- bound, every arity-table entry names a known tag exactly once
 -- (See Note [Arity table bounds]), every protected (masked) frame
 -- carries a mask-restore clause (See Note [Mask restore on unwind]),
 -- every explicit frame is already spilled (INV-STACK-002), and every
@@ -431,9 +444,17 @@ canonExnTableB3 table =
 -- tag payload, arity 0).
 checkExnTable :: Word32 -> Word32 -> ExnTable -> Either String ()
 checkExnTable tagCount labelBound table = do
+  requireLive table
   checkArityBounds (etArities table)
   mapM_ checkFrame (etFrames table)
   where
+    -- | Refuse a table with no frames: installing zero handlers is
+    -- unbalanced (See Note [Unbalanced catch tables]).
+    requireLive :: ExnTable -> Either String ()
+    requireLive tab =
+      if null (etFrames tab)
+        then exnTableErr "unbalanced exn table: no catch frames"
+        else Right ()
     -- | Refuse arity entries naming tags past the tag table or naming
     -- the same tag twice (See Note [Arity table bounds]).
     checkArityBounds :: [(Word32, Word32)] -> Either String ()

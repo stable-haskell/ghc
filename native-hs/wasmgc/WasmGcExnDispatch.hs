@@ -599,11 +599,22 @@ decodeTryTableAt typeCount tagCount labelBound bs off = do
       (rest, final) <- decodeCatchesAt mid (n - 1)
       Right (clause : rest, final)
 
+-- Note [Unbalanced catch tables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @try_table@ header with no catch clauses installs no handler:
+-- unwinding reaches it with no live arm to fire, so the @catch#@
+-- lowering that emitted it is unbalanced.  'checkTryTable' hence
+-- refuses an empty catch vector fail-closed before admitting any
+-- arm.  See Note [Unbalanced catch tables].
+
 -- | Validate a 'TryTable' against ambient bounds without decoding:
--- every signature index lands in the type table, every catch tag
--- lands in the tag table, and every label lands in the label bound.
+-- the catch vector is non-empty (See Note [Unbalanced catch
+-- tables]), every signature index lands in the type table, every
+-- catch tag lands in the tag table, and every label lands in the
+-- label bound.
 checkTryTable :: Word32 -> Word32 -> Word32 -> TryTable -> Either String ()
 checkTryTable typeCount tagCount labelBound tt = do
+  requireLive tt
   case ttResult tt of
     TryNoResult -> Right ()
     TryOne _ -> Right ()
@@ -612,6 +623,11 @@ checkTryTable typeCount tagCount labelBound tt = do
       | otherwise -> exnErr "try_table signature index out of range"
   mapM_ checkCatch (ttCatches tt)
   where
+    requireLive :: TryTable -> Either String ()
+    requireLive tab =
+      if null (ttCatches tab)
+        then exnErr "unbalanced try_table: no catch clauses"
+        else Right ()
     checkCatch clause = case clause of
       CatchTag tag label -> checkPair tag label
       CatchRef tag label -> checkPair tag label
