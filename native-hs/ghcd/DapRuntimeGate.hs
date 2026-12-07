@@ -32,8 +32,9 @@ import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
                       Session, ThreadId, attachAtGeneration, dispatch,
+                      maxBpLine, maxCondLen,
                       sessBreakpoints, sessExcFilters, sessGotTrapped,
-                      sessHeap, sessLogpoints, sessThreads,
+                      sessHeap, sessLogpoints, sessPaused, sessThreads,
                       sessWatchpoints, setBreakpointsAtGeneration)
 import GhcdDapJson (Json (..))
 
@@ -194,17 +195,28 @@ runAction g act = case act of
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqCostTrace tid)
     return resp
-  GSetCondBp file line expr ->
-    modifyMVar (gateConds g)
-      (\m -> return (Map.insert (file, line) expr m, RespOk (JBool True)))
-  GClearCondBp file line ->
-    modifyMVar (gateConds g)
-      (\m -> return (Map.delete (file, line) m, RespOk (JBool True)))
-  GHitCondBp tid file line -> do
-    m <- readMVar (gateConds g)
-    case Map.lookup (file, line) m of
-      Nothing -> return (RespOk (JBool False))
-      Just expr -> pauseWhenValue g tid expr
+  GSetCondBp file line expr -> case condInsertError file line expr of
+    Just msg -> return (RespError msg)
+    Nothing ->
+      modifyMVar (gateConds g)
+        (\m -> return (Map.insert (file, line) expr m, RespOk (JBool True)))
+  GClearCondBp file line -> case condClearError file line of
+    Just msg -> return (RespError msg)
+    Nothing ->
+      modifyMVar (gateConds g)
+        (\m -> return (Map.delete (file, line) m, RespOk (JBool True)))
+  GHitCondBp tid file line ->
+    if line < 1 || line > maxBpLine
+      then return (RespError ("bad breakpoint line " ++ show line))
+      else do
+        s <- readMVar (gateSession g)
+        if tid `elem` map fst (sessThreads s)
+          then do
+            m <- readMVar (gateConds g)
+            case Map.lookup (file, line) m of
+              Nothing -> return (RespOk (JBool False))
+              Just expr -> pauseWhenValue g tid expr
+          else return (RespError ("unknown thread " ++ show tid))
   GPauseCond tid expr -> pauseWhenValue g tid expr
   -- | Slice 17 debug operations delegate to 'dispatch' on the live
   -- session, so engine and gate agree verbatim on every refusal.
@@ -253,14 +265,46 @@ pauseWhenValue g tid expr = do
     (ShadowUnknown, _) -> return (RespOk (JBool False))
 
 -- | A stepping action refuses deterministically on a paused thread and
--- otherwise dispatches under the writer lock.
--- See Note [Gate pause protocol].
+-- otherwise dispatches under the writer lock. Both pause sets are
+-- consulted: the scheduler-side set ('GPause') and the wire-side set
+-- ('ReqPause' in 'GhcdDapEngine.dispatch'), so a thread parked over
+-- the wire cannot be stepped through the gate (and vice versa), and
+-- every refusal journals nothing.
+-- See Note [Gate pause protocol] and Note [DAP wire limits] (in
+-- GhcdDapEngine).
 runStep :: Gate -> ThreadId -> DapRequest -> IO DapResponse
 runStep g tid req = do
   paused <- isPaused g tid
   if paused
     then return (RespError ("paused thread " ++ show tid))
-    else modifyMVar (gateSession g) (\s -> return (dispatch s req))
+    else modifyMVar (gateSession g) (\s ->
+      if tid `elem` sessPaused s
+        then return (s, RespError ("paused thread " ++ show tid))
+        else return (dispatch s req))
+
+-- | Fail-closed validation for 'GSetCondBp', mirroring 'ReqSetCondBp'
+-- in GhcdDapEngine: empty sources, out-of-range lines and empty or
+-- over-long conditions refuse with the gate's conditional table
+-- untouched. See Note [Conditional pause] and Note [DAP wire limits]
+-- (in GhcdDapEngine).
+condInsertError :: String -> Int -> String -> Maybe String
+condInsertError file line expr
+  | null file = Just "missing source"
+  | line < 1 || line > maxBpLine =
+      Just ("bad breakpoint line " ++ show line)
+  | null expr = Just "bad condition: empty condition"
+  | length expr > maxCondLen = Just "bad condition: condition too long"
+  | otherwise = Nothing
+
+-- | Fail-closed validation for 'GClearCondBp', mirroring
+-- 'ReqClearCondBp' in GhcdDapEngine. See Note [Conditional pause]
+-- and Note [DAP wire limits] (in GhcdDapEngine).
+condClearError :: String -> Int -> Maybe String
+condClearError file line
+  | null file = Just "missing source"
+  | line < 1 || line > maxBpLine =
+      Just ("bad breakpoint line " ++ show line)
+  | otherwise = Nothing
 
 -- | Attach (launch/park the live fiber) through the writer lock, only
 -- at the caller's pinned generation. Delegates to

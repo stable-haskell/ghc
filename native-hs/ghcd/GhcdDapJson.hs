@@ -11,6 +11,8 @@
 -- framing] (in GhcdDapEngine) for how values meet the wire.
 module GhcdDapJson
   ( Json (..)
+  , maxJsonBytes
+  , maxJsonDepth
   , renderJson
   , parseJson
   ) where
@@ -48,8 +50,29 @@ import Data.Word (Word8)
 -- (only reachable via exponent overflow such as @1e999@) render as null,
 -- since JSON has no Infinity/NaN literal.
 --
+-- Parsing is fail-closed on hostile input before any work is done:
+-- documents larger than 'maxJsonBytes' refuse as @document too large@
+-- and bracket nesting deeper than 'maxJsonDepth' refuses as
+-- @exceeded max depth@, so a hostile @[[[...]]]@ payload can neither
+-- exhaust the host nor overflow the parser's (bounded) recursion.
+-- The depth pre-check ('jsonTooDeep') counts only brackets outside
+-- string literals, so wide-but-shallow documents are never
+-- misflagged. See Note [DAP wire limits] (in GhcdDapEngine) for the
+-- matching frame cap.
+--
 -- See Note [DAP framing] for header/body splitting, and Note [DAP variable
 -- references] for how parsed values surface in DAP responses.
+
+-- | Largest accepted JSON document in bytes (1 MiB). Larger inputs
+-- refuse fail-closed before parsing. See Note [DAP JSON codec].
+maxJsonBytes :: Int
+maxJsonBytes = 1048576
+
+-- | Deepest accepted JSON bracket nesting (64 levels). Deeper inputs
+-- refuse fail-closed before parsing, bounding parser recursion.
+-- See Note [DAP JSON codec].
+maxJsonDepth :: Int
+maxJsonDepth = 64
 
 data Json
   = JNull
@@ -126,15 +149,56 @@ hexNibble w = case w .&. 0xF of
   14 -> 0x65
   _ -> 0x66
 
--- | Total parse: 'Left' names the failure; never throws.
+-- | Total parse: 'Left' names the failure; never throws. Oversize
+-- and over-nested inputs refuse before any parsing work.
+-- See Note [DAP JSON codec].
 parseJson :: B.ByteString -> Either String Json
-parseJson bs = case parseValue bs (skipSpaces bs 0) of
-  Nothing -> Left "GhcdDapJson.parseJson: no value at offset 0"
-  Just (v, o) ->
-    let o' = skipSpaces bs o
-    in if o' == B.length bs
-       then Right v
-       else Left ("GhcdDapJson.parseJson: trailing input at offset " ++ show o')
+parseJson bs
+  | B.length bs > maxJsonBytes =
+      Left "GhcdDapJson.parseJson: document too large"
+  | jsonTooDeep bs =
+      Left "GhcdDapJson.parseJson: exceeded max depth"
+  | otherwise = case parseValue bs (skipSpaces bs 0) of
+      Nothing -> Left "GhcdDapJson.parseJson: no value at offset 0"
+      Just (v, o) ->
+        let o' = skipSpaces bs o
+        in if o' == B.length bs
+           then Right v
+           else Left ("GhcdDapJson.parseJson: trailing input at offset " ++ show o')
+
+-- | Fail-closed nesting pre-check: 'True' when bracket nesting exceeds
+-- 'maxJsonDepth', counting only brackets outside string literals
+-- (brackets inside strings never nest, and escapes are honored, so
+-- wide-but-shallow documents with bracket-heavy strings are never
+-- misflagged). The real parser still reports every syntax error;
+-- this scan only selects the depth refusal, so under-counting is
+-- impossible by construction: every container the parser would open
+-- is counted here. See Note [DAP JSON codec].
+jsonTooDeep :: B.ByteString -> Bool
+jsonTooDeep bs = go 0 0
+  where
+    go :: Int -> Int -> Bool
+    go o depth
+      | depth > maxJsonDepth = True
+      | otherwise = case at bs o of
+          Nothing -> False
+          Just 0x22 -> case skipJsonString (o + 1) of
+            Nothing -> False
+            Just o' -> go o' depth
+          Just w
+            | w == 0x5B || w == 0x7B -> go (o + 1) (depth + 1)
+            | w == 0x5D || w == 0x7D -> go (o + 1) (depth - 1)
+            | otherwise -> go (o + 1) depth
+    -- | Offset past the closing quote of the string opened before @o@,
+    -- or 'Nothing' when the string never terminates (the real parser
+    -- then reports the syntax error). Total: every byte either
+    -- advances or ends the scan.
+    skipJsonString :: Int -> Maybe Int
+    skipJsonString o = case at bs o of
+      Nothing -> Nothing
+      Just 0x22 -> Just (o + 1)
+      Just 0x5C -> skipJsonString (o + 2)
+      Just _w -> skipJsonString (o + 1)
 
 -- | Total byte read: bounds-checked ('B.index' alone is partial).
 at :: B.ByteString -> Int -> Maybe Word8

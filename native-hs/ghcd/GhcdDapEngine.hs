@@ -71,6 +71,10 @@ module GhcdDapEngine
   , BpCond (..)
   , dispatch
   , maxScopedFrame
+  , maxCondLen
+  , maxBpLine
+  , maxBpCount
+  , maxDapFrameBytes
     -- * INV-COMP-008 epoch-pinned attach and wire validation
   , validateSeq
   , validateThreadId
@@ -1076,14 +1080,16 @@ setBreakpointsAtGeneration s file ls known
       (s, RespError ("stale generation " ++ show known
                      ++ " (current " ++ show (sessGeneration s) ++ ")"))
   | null file = (s, RespError "missing source")
-  | otherwise = case badBpLine ls of
-      Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
-      Nothing ->
-        ( applyBreakpoints s file ls
-        , RespOk (JObj [ ("generation", jnum known)
-                       , ("breakpoints", JArr
-                           [ JObj [ ("verified", jbool True)
-                                  , ("line", jnum l) ] | l <- ls ]) ]) )
+  | otherwise = case checkBpCount ls of
+      Left msg -> (s, RespError msg)
+      Right ok -> case badBpLine ok of
+        Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+        Nothing ->
+          ( applyBreakpoints s file ok
+          , RespOk (JObj [ ("generation", jnum known)
+                         , ("breakpoints", JArr
+                             [ JObj [ ("verified", jbool True)
+                                    , ("line", jnum l) ] | l <- ok ]) ]) )
 
 -- ------------------------------------------------- paused TSO inspection
 
@@ -1162,14 +1168,73 @@ toInfoId n =
   let w = fromIntegral n :: InfoId
   in if n >= 0 && fromIntegral w == n then Just w else Nothing
 
--- | First non-positive breakpoint line ('Nothing' when every line is a
--- valid 1-based source line). Non-positive lines name no span and
--- refuse fail-closed. See Note [Cross-module DAP binding].
+-- Note [DAP wire limits]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Every DAP input is bounded before it is acted on, so a hostile or
+-- stale client can neither exhaust the host nor smuggle an
+-- out-of-contract transition past the gate (Goal 0037 @ghcd --dap@):
+--
+-- * JSON documents refuse oversize input (@> maxJsonBytes@ bytes) and
+--   over-nested input (deeper than 'maxJsonDepth') fail-closed inside
+--   'GhcdDapJson.parseJson'; frames refuse a declared
+--   @Content-Length@ above 'maxDapFrameBytes' inside 'decodeFrame'
+--   before buffering the body. The two byte caps agree (1 MiB), so a
+--   frame that passes the header cap always fits the document cap.
+-- * Breakpoint lists refuse an empty source (@missing source@), a
+--   non-positive or out-of-range line (@bad breakpoint line N@,
+--   valid range @1..maxBpLine@) and an over-long list (@too many
+--   breakpoints N (max M)@) with the session byte-identical, through
+--   'ReqSetBreakpoints', 'setBreakpointsAtGeneration' and
+--   'ReqSyncBreakpoints' alike; conditional breakpoints validate the
+--   same line range plus the 'ReqSetCondBp' condition gates.
+-- * Step\/pause transitions consult both pause sets: 'DapRuntimeGate'
+--   steps refuse when the thread is paused on either the scheduler
+--   side ('GPause') or the wire side ('ReqPause'), and every refusal
+--   journals nothing (See Note [Gate pause protocol] there).
+-- * Generation pins run before any other check: negative generations
+--   refuse @bad generation N@ and mismatches refuse
+--   @stale generation K (current G)@ with the session untouched.
+--
+-- See Note [DAP wire limits] at 'maxDapFrameBytes', 'maxBpLine',
+-- 'maxBpCount', 'decodeFrame', 'badBpLine' and 'dispatch'.
+
+-- | Largest accepted DAP frame body in bytes (1 MiB, matching
+-- 'GhcdDapJson.maxJsonBytes'): larger declared @Content-Length@
+-- values refuse fail-closed before the body is buffered.
+-- See Note [DAP wire limits].
+maxDapFrameBytes :: Int
+maxDapFrameBytes = 1048576
+
+-- | Largest accepted breakpoint line. Lines outside @1..maxBpLine@
+-- name no span and refuse fail-closed. See Note [DAP wire limits].
+maxBpLine :: Int
+maxBpLine = 1000000
+
+-- | Most breakpoints accepted per file in one request. Longer lists
+-- refuse fail-closed with the session untouched.
+-- See Note [DAP wire limits].
+maxBpCount :: Int
+maxBpCount = 1024
+
+-- | First invalid breakpoint line ('Nothing' when every line is a
+-- valid 1-based source line within 'maxBpLine'). Out-of-range lines
+-- name no span and refuse fail-closed.
+-- See Note [Cross-module DAP binding] and Note [DAP wire limits].
 badBpLine :: [Int] -> Maybe Int
 badBpLine [] = Nothing
 badBpLine (l : rest)
-  | l < 1 = Just l
+  | l < 1 || l > maxBpLine = Just l
   | otherwise = badBpLine rest
+
+-- | Fail-closed per-file breakpoint count gate: 'Left' names the
+-- refusal, 'Right' carries the list through. See Note [DAP wire
+-- limits].
+checkBpCount :: [Int] -> Either String [Int]
+checkBpCount ls
+  | length ls > maxBpCount =
+      Left ("too many breakpoints " ++ show (length ls)
+            ++ " (max " ++ show maxBpCount ++ ")")
+  | otherwise = Right ls
 
 -- Note [DAP pause and conditional breakpoints]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1182,7 +1247,8 @@ badBpLine (l : rest)
 -- to a torn state. 'ReqStepBack' stays available while paused (as in
 -- the gate, only the stepping constructors consult the pause set).
 -- 'ReqSetCondBp' records a validated @(condition, hitCount)@ gate
--- per @(file, line)@: an empty source, a non-positive line, an
+-- per @(file, line)@: an empty source, an out-of-range line
+-- (@1..maxBpLine@, See Note [DAP wire limits]), an
 -- empty condition with no hit count, an over-long condition
 -- (@> 1024@ chars) and a non-positive hit count all refuse
 -- fail-closed with the session untouched. 'ReqClearCondBp' drops
@@ -1610,9 +1676,13 @@ hoverBindingOf s f expr =
         [] -> Nothing
 
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
-dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
-  Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
-  Nothing -> (applyBreakpoints s file ls, RespOk (breakpointsJson ls))
+dispatch s (ReqSetBreakpoints file ls)
+  | null file = (s, RespError "missing source")
+  | otherwise = case checkBpCount ls of
+      Left msg -> (s, RespError msg)
+      Right ok -> case badBpLine ok of
+        Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+        Nothing -> (applyBreakpoints s file ok, RespOk (breakpointsJson ok))
 
 dispatch s ReqThreads =
   ( s
@@ -1861,7 +1931,8 @@ dispatch s (ReqPause tid) = case lookupThread s tid of
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqSetCondBp file line expr hit)
   | null file = (s, RespError "missing source")
-  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | line < 1 || line > maxBpLine =
+      (s, RespError ("bad breakpoint line " ++ show line))
   | null expr && hit == Nothing =
       (s, RespError "bad condition: empty condition")
   | length expr > maxCondLen =
@@ -1882,7 +1953,8 @@ dispatch s (ReqSetCondBp file line expr hit)
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqClearCondBp file line)
   | null file = (s, RespError "missing source")
-  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | line < 1 || line > maxBpLine =
+      (s, RespError ("bad breakpoint line " ++ show line))
   | otherwise =
       ( setConds s (Map.delete (file, line) (sessConds s))
       , RespOk (JObj [("cleared", jbool True), ("line", jnum line)]))
@@ -1893,7 +1965,8 @@ dispatch s (ReqClearCondBp file line)
 -- conservatively; no gate means no pause).
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqCheckCond tid file line)
-  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | line < 1 || line > maxBpLine =
+      (s, RespError ("bad breakpoint line " ++ show line))
   | otherwise = case lookupThread s tid of
       Nothing -> (s, RespError ("unknown thread " ++ show tid))
       Just _live -> case Map.lookup (file, line) (sessConds s) of
@@ -1954,17 +2027,21 @@ dispatch s (ReqHotSwap gen)
 -- session untouched. See Note [Slice 16 shadow-eval structured
 -- inspection and hot-swap generation].
 dispatch s (ReqSyncBreakpoints file ls known)
+  | known < 0 = (s, RespError ("bad generation " ++ show known))
   | known /= sessGeneration s =
       (s, RespError ("stale generation " ++ show known
                      ++ " (current " ++ show (sessGeneration s) ++ ")"))
-  | otherwise = case badBpLine ls of
-      Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
-      Nothing ->
-        ( applyBreakpoints s file ls
-        , RespOk (JObj [ ("generation", jnum known)
-                       , ("breakpoints", JArr
-                           [ JObj [ ("verified", jbool True)
-                                  , ("line", jnum l) ] | l <- ls ]) ]))
+  | null file = (s, RespError "missing source")
+  | otherwise = case checkBpCount ls of
+      Left msg -> (s, RespError msg)
+      Right ok -> case badBpLine ok of
+        Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+        Nothing ->
+          ( applyBreakpoints s file ok
+          , RespOk (JObj [ ("generation", jnum known)
+                         , ("breakpoints", JArr
+                             [ JObj [ ("verified", jbool True)
+                                    , ("line", jnum l) ] | l <- ok ]) ]))
 
 dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
   Nothing -> (s, RespError ("bad info id " ++ show rawId))
@@ -2082,6 +2159,7 @@ dispatch s (ReqRenameSymbol old new)
 -- [Slice 18 rename preview and hot-swap epoch diff]). A stale
 -- @known@ generation refuses with the session untouched.
 dispatch s (ReqHotSwapDiff known oldFns newFns)
+  | known < 0 = (s, RespError ("bad generation " ++ show known))
   | known /= sessGeneration s =
       (s, RespError ("stale generation " ++ show known
                      ++ " (current " ++ show (sessGeneration s) ++ ")"))
@@ -2212,11 +2290,14 @@ decodeFrame bs =
      then Left "GhcdDapEngine.decodeFrame: missing header terminator"
      else case findContentLength (splitHeaders hdr) of
        Nothing -> Left "GhcdDapEngine.decodeFrame: missing Content-Length"
-       Just n ->
-         let body = B.drop 4 rest
-         in if B.length body >= n
-            then Right (B.take n body)
-            else Left "GhcdDapEngine.decodeFrame: short body"
+       Just n
+         | n > maxDapFrameBytes ->
+             Left "GhcdDapEngine.decodeFrame: frame too large"
+         | otherwise ->
+             let body = B.drop 4 rest
+             in if B.length body >= n
+                then Right (B.take n body)
+                else Left "GhcdDapEngine.decodeFrame: short body"
 
 splitHeaders :: B.ByteString -> [B.ByteString]
 splitHeaders hdr = map stripCR (B.split 0x0A hdr)
