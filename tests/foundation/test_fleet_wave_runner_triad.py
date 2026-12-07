@@ -460,6 +460,30 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(r.finished_total, 1)
             self.assertEqual(r.finished_since_harvest, 1)
 
+    def test_slots_alias_cwd_and_auto_harvest_branches(self):
+        # Regression: --slots must alias --max-slots, launch_task must pass
+        # cwd=worktree, and auto_harvest must forward finished branch names.
+        ns = fwr.parse_args(["--slots", "12"])
+        self.assertEqual(ns.max_slots, 12)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make_runner(tmp, harvest_batch=1, auto_harvest=True, low_watermark=0)
+            seen_kw = {}
+
+            def cap_spawn(*a, **k):
+                seen_kw.update(k)
+                return FakeProc(0, "ok")
+
+            with mock.patch.object(fwr, "create_worktree", return_value=True), \
+                    mock.patch.object(fwr, "warm_clone_build", return_value=True), \
+                    mock.patch.object(fwr, "run_harvest", return_value=(True, "ok")) as rh, \
+                    mock.patch.object(fwr, "REPO_ROOT", ROOT):
+                self.assertTrue(r.launch_task(make_task("t1", ["src/a"], branch="feat/w180-x"), "muse", _spawn=cap_spawn))
+                self.assertEqual(seen_kw.get("cwd"), str(r.worktree_for(make_task("t1", ["src/a"], branch="feat/w180-x"))))
+                r.reap_finished()
+                r.maybe_notify_or_harvest()
+                if (ROOT / "scripts" / "fleet_harvest.py").is_file():
+                    self.assertIn("feat/w180-x", rh.call_args.kwargs.get("branches", []))
+
 
 if __name__ == "__main__":
     unittest.main()

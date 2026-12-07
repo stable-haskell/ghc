@@ -318,9 +318,22 @@ def create_worktree(
     if not branch.strip():
         return False
     wt = str(worktree_path)
-    cmds = [
-        ["git", "worktree", "add", "--no-checkout", wt, branch],
-    ]
+    try:
+        has_branch = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+            capture_output=True, text=True,
+            timeout=timeout_s, check=False, cwd=str(repo_root),
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        has_branch = False
+    if Path(wt).exists():
+        remove_worktree(repo_root, wt, timeout_s=timeout_s)
+    add_cmd = (
+        ["git", "worktree", "add", "--no-checkout", wt, branch]
+        if has_branch
+        else ["git", "worktree", "add", "--no-checkout", "-b", branch, wt, "HEAD"]
+    )
+    cmds = [add_cmd]
     if sparse_dirs:
         cmds.append(["git", "-C", wt, "sparse-checkout", "set"] + list(sparse_dirs))
     cmds.append(["git", "-C", wt, "checkout", branch])
@@ -447,6 +460,8 @@ def run_harvest(
     harvest_script: str | Path = HARVEST_SCRIPT,
     timeout_s: float = 300.0,
     _run: Callable[..., Any] | None = None,
+    branches: List[str] | None = None,
+    repo_root: str | Path | None = None,
 ) -> Tuple[bool, str]:
     """Invoke fleet_harvest.py; (ok, combined_output). Missing script -> (False, '')."""
     script = Path(harvest_script)
@@ -456,9 +471,14 @@ def run_harvest(
             return (False, "")
         script = anchor
     run = _run or subprocess.run
+    cmd = [sys.executable, str(script)]
+    if repo_root is not None:
+        cmd.extend(["--repo", str(repo_root)])
+    for b in (branches or []):
+        cmd.extend(["--branch", str(b)])
     try:
         proc = run(
-            [sys.executable, str(script)],
+            cmd,
             capture_output=True, text=True, timeout=timeout_s, check=False,
         )
         out = str(getattr(proc, "stdout", "") or "")
@@ -478,11 +498,15 @@ class ActiveSlot:
         provider: str,
         worktree: Path,
         process: Any,
+        log_path: Path | None = None,
+        log_fh: Any = None,
     ) -> None:
         self.task = task
         self.provider = provider
         self.worktree = worktree
         self.process = process
+        self.log_path = log_path
+        self.log_fh = log_fh
 
 
 class FleetWaveRunner:
@@ -522,6 +546,7 @@ class FleetWaveRunner:
         self.active: Dict[str, ActiveSlot] = {}
         self.finished_total = 0
         self.finished_since_harvest = 0
+        self.finished_branches: List[str] = []
         self.low_notified = False
         self._stop = False
         # Note [Injectable spawn]: tests pass a fake ``_spawn`` to
@@ -577,11 +602,33 @@ class FleetWaveRunner:
         if _spawn is not None:
             self._default_spawn = _spawn
         spawn = _spawn or self._default_spawn or subprocess.Popen
+        log_path: Path | None = None
+        log_fh: Any = None
         try:
-            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if spawn is subprocess.Popen:
+                logs_dir = self.worktree_root / "_logs"
+                logs_dir.mkdir(parents=True, exist_ok=True)
+                log_path = logs_dir / f"{sanitize_name(task['id'])}.log"
+                log_fh = open(log_path, "w", encoding="utf-8")
+                proc = spawn(
+                    cmd, cwd=str(worktree),
+                    stdout=log_fh, stderr=subprocess.STDOUT, text=True,
+                )
+            else:
+                proc = spawn(
+                    cmd, cwd=str(worktree),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                )
         except (OSError, ValueError):
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except OSError:
+                    pass
             return False
-        self.active[task["id"]] = ActiveSlot(task, provider, worktree, proc)
+        self.active[task["id"]] = ActiveSlot(
+            task, provider, worktree, proc, log_path=log_path, log_fh=log_fh,
+        )
         return True
 
     def try_refill(
@@ -602,6 +649,19 @@ class FleetWaveRunner:
         return launched
 
     def _collect_output(self, slot: ActiveSlot) -> str:
+        if slot.log_fh is not None:
+            try:
+                slot.log_fh.flush()
+                slot.log_fh.close()
+            except OSError:
+                pass
+            slot.log_fh = None
+        if slot.log_path is not None and slot.log_path.is_file():
+            try:
+                data = slot.log_path.read_text(encoding="utf-8", errors="replace")
+                return data[-16384:]
+            except OSError:
+                return ""
         proc = slot.process
         if proc is None:
             return ""
@@ -652,6 +712,8 @@ class FleetWaveRunner:
                 del self.active[task_id]
                 self.finished_total += 1
                 self.finished_since_harvest += 1
+                if action == "done":
+                    self.finished_branches.append(slot.task["branch"])
                 done.append((task_id, action))
         return done
 
@@ -668,9 +730,14 @@ class FleetWaveRunner:
                 events.append("notify-low-attempted")
         if self.finished_since_harvest >= max(1, self.harvest_batch):
             self.finished_since_harvest = 0
+            branches = list(self.finished_branches)
+            self.finished_branches.clear()
             harvest_path = REPO_ROOT / HARVEST_SCRIPT
             if self.auto_harvest and harvest_path.is_file():
-                ok, out = run_harvest(harvest_path)
+                ok, out = (
+                    run_harvest(harvest_path, branches=branches, repo_root=self.repo_root)
+                    if branches else run_harvest(harvest_path)
+                )
                 if ok and not harvest_output_needs_triage(out):
                     events.append("harvested")
                 else:
@@ -732,7 +799,7 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     """Parse CLI flags (fail-closed on invalid values)."""
     ap = argparse.ArgumentParser(description="Sliding-window fleet wave runner.")
     ap.add_argument("--backlog", default=DEFAULT_BACKLOG)
-    ap.add_argument("--max-slots", type=int, default=10)
+    ap.add_argument("--max-slots", "--slots", dest="max_slots", type=int, default=10)
     ap.add_argument("--golden-build", default=DEFAULT_GOLDEN_BUILD)
     ap.add_argument("--provider-state", default=DEFAULT_PROVIDER_STATE)
     ap.add_argument("--worktree-root", default=DEFAULT_WORKTREE_ROOT)
