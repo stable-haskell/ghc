@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | MSTG 3.0 -> WasmGC compiler: lower a closed 'MstgModule' to a
 -- deterministic 'WasmModule' exporting the entry closure as @main@.
@@ -148,7 +149,13 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
 import Data.Maybe (isJust)
-import Data.List (nub, sortOn)
+#if __GLASGOW_HASKELL__ >= 910
+-- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
+-- 'foldl'', so the explicit import below would be redundant there;
+-- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
+import Prelude hiding (foldl')
+#endif
+import Data.List (foldl', nub, sortOn)
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import Numeric (readHex)
@@ -1961,10 +1968,10 @@ type TopInfo = ([MstgBinder], MstgExpr, Maybe [MstgRep])
 -- | Collect top-level closures; every other top-level right-hand side
 -- is inert data and ignored ('MStringItem' likewise).
 collectTops :: MstgModule -> Map.Map MstgIdent TopInfo
-collectTops mod_ = foldl insertItem Map.empty (mstgItems mod_)
+collectTops mod_ = foldl' insertItem Map.empty (mstgItems mod_)
   where
     insertItem acc item = case item of
-      MBindGroup _ binds -> foldl insertBind acc binds
+      MBindGroup _ binds -> foldl' insertBind acc binds
       MStringItem _ _ -> acc
     insertBind acc (MstgBind binder rhs) = case rhs of
       MClosure _ _ _ args body tr _ ->
@@ -3048,10 +3055,13 @@ resolveSigs te defs rawParams results funOrder cons = do
                 | entry@(root, _) <- remaining
                 , all (\dep -> dep == root || dep `elem` doneRoots) (depsOf entry)
                 ]
-           in case ready of
+           in case [root | (root, _) <- ready] of
                 [] -> refuse "mutually recursive signatures are unsupported"
-                _ ->
-                  let pick = minimum [root | (root, _) <- ready]
+                -- Total non-empty minimum: 'minimum' is partial on '[]',
+                -- so the head/root spine is matched explicitly and the
+                -- tail folds strictly ('foldl''), byte-identical output.
+                (r : rs) ->
+                  let pick = foldl' min r rs
                    in case [entry | entry <- ready, entryRoot entry == pick] of
                         [] -> refuse "internal: ready class vanished"
                         (chosen : _) ->
@@ -3092,7 +3102,10 @@ resolveSigs te defs rawParams results funOrder cons = do
             Nothing -> do
               next <- case [idx | (_, idx) <- sigIdx0] of
                 [] -> Right (recLen te)
-                idxs -> Right (maximum idxs + 1)
+                -- Total non-empty maximum: 'maximum' is partial on '[]',
+                -- so the head spine is matched explicitly and the tail
+                -- folds strictly ('foldl''), byte-identical output.
+                (i : is) -> Right (foldl' max i is + 1)
               let sigIdx2 = (sigKey, next) : sigIdx0
                   groups2 = groups0 ++ [RecGroup [SubType True [] (CT_Func (FuncType params resultsOf))]]
               go groups2 sigIdx2 (Map.insert next (FuncType params resultsOf) sigTypes0) (Map.insert key next funTypes) rest
@@ -3429,7 +3442,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       _ -> st
     useArg st (MVarArg ident) = useVar st ident
     useArg st (MLitArg _) = st
-    foldArgs st args = foldl useArg st args
+    foldArgs st args = foldl' useArg st args
     walkLay st expr = case expr of
       MVar ident -> Right (useVar st ident)
       MLit _ -> Right st
