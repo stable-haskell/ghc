@@ -41,7 +41,6 @@ module GhcClrRtsGen
 
 import Data.List (sort)
 
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
 
@@ -2306,7 +2305,7 @@ countRtsInstrsB8 =
 
 -- ------------------------------------------------------------ B3 live driver
 --
--- One strict census triple over the runtime types: a single 'foldl''
+-- One strict census triple over the runtime types: a single strict
 -- pass accumulates the type, method, and instruction counts together
 -- (the legacy tallies traverse the census once per metric), with the
 -- same arithmetic on every definition
@@ -2316,7 +2315,7 @@ countRtsInstrsB8 =
 -- 'rtsTypeDefs' (see Note [B3 CLR Live Driver Perf] in
 -- 'JstgToCil').
 rtsCensusB3 :: (Int, Int, Int)
-rtsCensusB3 = Data.List.foldl' step (0, 0, 0) rtsTypeDefs
+rtsCensusB3 = goCensus (0, 0, 0) rtsTypeDefs
   where
     step :: (Int, Int, Int) -> CilTypeDef -> (Int, Int, Int)
     step (nt, nm, ni) td =
@@ -2324,6 +2323,13 @@ rtsCensusB3 = Data.List.foldl' step (0, 0, 0) rtsTypeDefs
           nm' = nm + length ms
           ni' = ni + sum (map (length . metBody) ms)
       in nm' `seq` ni' `seq` (nt + 1, nm', ni')
+    -- | Total strict census loop replacing the former 'Data.List.foldl''
+    -- site; identical triple on every input.
+    goCensus :: (Int, Int, Int) -> [CilTypeDef] -> (Int, Int, Int)
+    goCensus acc [] = acc
+    goCensus acc (td : rest) =
+      let acc' = step acc td
+      in acc' `seq` goCensus acc' rest
 
 -- | Single-pass census of runtime methods (see Note [B3 CLR Live
 -- Driver Perf] in 'JstgToCil'): exactly 'countRtsMethodsB8'.

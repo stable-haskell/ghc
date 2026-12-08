@@ -150,7 +150,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (toLower)
-import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.IntMap.Strict as IntMap
@@ -293,7 +292,14 @@ nqueensRef n = count 0 []
 rbRef :: [Integer] -> Integer
 rbRef keys = wsum tree 0 + lsum tree
   where
-    tree = foldl rbInsert RBLeaf keys
+    tree = goInsert RBLeaf keys
+    -- | Total strict insert loop replacing the former bare 'foldl'
+    -- site; identical tree on every input.
+    goInsert :: RBTree -> [Integer] -> RBTree
+    goInsert t [] = t
+    goInsert t (k : ks) =
+      let t' = rbInsert t k
+      in t' `seq` goInsert t' ks
     wsum :: RBTree -> Integer -> Integer
     wsum RBLeaf _ = 0
     wsum (RBNode _ k _ l r) d = d * k + wsum l (d + 1) + wsum r (d + 1)
@@ -571,14 +577,22 @@ methodKeyB3 parent method = goParent parent
 
 -- | Strict dispatch index from the lowercased @parent.method@ key to
 -- the declaring pairs in row order (see Note [B3 CLR Live Driver
--- Perf] in 'JstgToCil'): one 'foldl'' pass, later rows append after
+-- Perf] in 'JstgToCil'): one strict pass, later rows append after
 -- earlier rows, exactly the row order the linear scan tries.
 dispatchIndexB3 :: [(String, String)] -> Map.Map String [(String, String)]
-dispatchIndexB3 = Data.List.foldl' step Map.empty
+dispatchIndexB3 pairs = goDispatch Map.empty pairs
   where
     step :: Map.Map String [(String, String)] -> (String, String) -> Map.Map String [(String, String)]
     step m pair@(parent, method) =
       Map.insertWith (\new old -> old ++ new) (methodKeyB3 parent method) [pair] m
+    -- | Total strict index loop replacing the former 'Data.List.foldl''
+    -- site; identical map on every input.
+    goDispatch :: Map.Map String [(String, String)] -> [(String, String)]
+      -> Map.Map String [(String, String)]
+    goDispatch m [] = m
+    goDispatch m (p : ps) =
+      let m' = step m p
+      in m' `seq` goDispatch m' ps
 
 -- | Look up the declaring pairs for one dispatch target (see Note
 -- [B3 CLR Live Driver Perf] in 'JstgToCil'): the row-order slice of

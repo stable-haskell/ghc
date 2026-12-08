@@ -94,10 +94,6 @@ import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, complement, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
 import Data.List (sortBy)
--- Qualified-only: 'Data.List.foldl'' compiles '-Werror'-clean on both
--- GHC 9.8.4 (needs the import) and GHC 9.14 (unqualified would clash
--- with the 'Prelude' re-export).
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -1947,10 +1943,17 @@ data Model = Model
 
 -- | FNV-1a 64-bit content hash (non-cryptographic, deterministic).
 fnv1a64 :: [Word8] -> Word64
-fnv1a64 = Data.List.foldl' step 14695981039346656037
+fnv1a64 bytes = goHash 14695981039346656037 bytes
   where
     step :: Word64 -> Word8 -> Word64
     step h b = (h `xor` fromIntegral b) * 1099511628211
+    -- | Total strict byte loop replacing the former 'Data.List.foldl''
+    -- site; identical output on every input.
+    goHash :: Word64 -> [Word8] -> Word64
+    goHash acc [] = acc
+    goHash acc (b : bs) =
+      let acc' = step acc b
+      in acc' `seq` goHash acc' bs
 
 -- | Build the model: rows, blobs, heaps. All traversals are
 -- definition order, so the result is deterministic.
@@ -2079,8 +2082,16 @@ buildModel policy asm typeMap refs specTypes = do
     -- | Intern every @#Strings@/@#US@ name, failing closed on the
     -- first NUL-carrying @#Strings@ entry (see 'internStr').
     internStrings :: [Either String String] -> HeapB -> Either String HeapB
-    internStrings items hb0 =
-      Data.List.foldl' internOne (Right hb0) items
+    internStrings items hb0 = goStrings (Right hb0) items
+      where
+        -- | Total strict intern loop replacing the former
+        -- 'Data.List.foldl'' site; identical heap on every input.
+        goStrings :: Either String HeapB -> [Either String String]
+          -> Either String HeapB
+        goStrings acc [] = acc
+        goStrings acc (item : rest) =
+          let acc' = internOne acc item
+          in acc' `seq` goStrings acc' rest
     internOne :: Either String HeapB -> Either String String
       -> Either String HeapB
     internOne (Left why) _ = Left why
@@ -2088,7 +2099,15 @@ buildModel policy asm typeMap refs specTypes = do
       Left s -> snd <$> internStr s hb
       Right s -> Right (snd (internUS s hb))
     internBlobs :: HeapB -> [[Word8]] -> HeapB
-    internBlobs = Data.List.foldl' (\hb bs -> snd (internBlob bs hb))
+    internBlobs hb0 blobs = goBlobs hb0 blobs
+      where
+        -- | Total strict blob loop replacing the former
+        -- 'Data.List.foldl'' site; identical heap on every input.
+        goBlobs :: HeapB -> [[Word8]] -> HeapB
+        goBlobs hb [] = hb
+        goBlobs hb (bs : rest) =
+          let hb' = snd (internBlob bs hb)
+          in hb' `seq` goBlobs hb' rest
 
 -- | User strings in a body, traversal order (through prefixes).
 usOfBody :: [CilInstr] -> [String]
@@ -2532,8 +2551,14 @@ emitTables policy asm model rvas = do
         ]
       present = [(n, rows) | (n, rows) <- tables, not (null rows)]
   mapM_ (checkCount . length . snd) present
-  let valid = Data.List.foldl' (\mask (n, _) -> mask .|. bit (fromIntegral n))
-        (0 :: Word64) present
+  let valid = goMask (0 :: Word64) present
+      -- Total strict mask loop replacing the former 'Data.List.foldl''
+      -- site; identical bitmask on every input.
+      goMask :: Word64 -> [(Word32, a)] -> Word64
+      goMask mask [] = mask
+      goMask mask ((n, _) : rest) =
+        let mask' = mask .|. bit (fromIntegral n)
+        in mask' `seq` goMask mask' rest
       sorted = (bit (fromIntegral tCustomAttr)
         .|. (if null implRows then 0 else bit (fromIntegral tImplMap))) :: Word64
       counts = concatMap (\(_, rows) -> u32 (fromIntegral (length rows)))

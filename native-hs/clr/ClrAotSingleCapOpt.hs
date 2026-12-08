@@ -55,7 +55,6 @@ import CilAst
   , sysObject
   )
 import ClrTargetInfo (clrIsFixedSingleCap)
-import qualified Data.List (foldl')
 
 -- | Namespace of the injected startup-frozen capability guard.
 guardNamespace :: String
@@ -260,8 +259,15 @@ checkRuntimeSingleCap = mapM_ checkOne
     isDigit :: Char -> Bool
     isDigit c = c >= '0' && c <= '9'
     capValue :: String -> Integer
-    capValue =
-      Data.List.foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+    capValue cs = goCap 0 cs
+      where
+        -- | Total strict decimal loop replacing the former
+        -- 'Data.List.foldl'' site; identical value on every input.
+        goCap :: Integer -> String -> Integer
+        goCap acc [] = acc
+        goCap acc (c : rest) =
+          let acc' = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+          in acc' `seq` goCap acc' rest
 
 -- ------------------------------------------------------------ fail-closed validation
 --
