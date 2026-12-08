@@ -56,6 +56,7 @@ import GHC.Cmm.Info (cmmToRawCmm)
 import qualified GHC.Data.Stream as Stream
 import GHC.CmmToLlvm.Config (LlvmCgConfig (..), LlvmConfig (..), LlvmTarget (..))
 import GHC.Data.Stream (StreamS (..))
+import GHC.Driver.Config.CmmToLlvm (initLlvmCgConfig)
 import GHC.Driver.DynFlags (initSDocContext)
 import GHC.Driver.Env (hsc_hooks, hsc_logger, hsc_llvm_config)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
@@ -71,9 +72,6 @@ import GHC.Driver.Session
   , bmiVersion
   , gopt
   , gopt_set
-#if __GLASGOW_HASKELL__ >= 910
-  , isAvxEnabled
-#endif
   , platformMisc
   , platformMisc_llvmTarget
   , targetPlatform
@@ -112,10 +110,42 @@ import CmmLlvmToBitcode
 --   'DUniqSupply', while on 9.8 the stream is already 'IO' and the
 --   supply for 'cmmStreamToBitcodeThin' comes from
 --   'mkSplitUniqSupply' (ignored by the 9.8 lowering entry);
--- * 'LlvmCgConfig' carries 'llvmCgAvxEnabled' only on 9.10+;
+-- * 'LlvmCgConfig' may or may not carry 'llvmCgAvxEnabled' even at
+--   the same @__GLASGOW_HASKELL__ == 908@: verified w233, the macOS
+--   Nix GHC 9.8.4 @Config.hi@ omits the field while the Linux NixOS
+--   GHC 9.8.4 @Config.hi@ (@x86_64-linux-9@ @job-1655@,
+--   @ghc --show-iface@) includes @llvmCgAvxEnabled :: !GHC.Types.Bool@;
+--   pinned 9.14 always carries it. A
+--   @#if __GLASGOW_HASKELL__ >= 910@ field/import guard therefore
+--   cannot cover all three shapes; 'mkLlvmCgConfig' instead starts
+--   from 'GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig' (identical
+--   @Logger -> LlvmConfigCache -> DynFlags -> IO LlvmCgConfig@
+--   signature on 9.8.4 and 9.14, confirmed by @:browse@ on both) and
+--   overrides only portable fields via record update, never naming
+--   the AVX slot. No CPP, no @-DHAVE_LLVM_CG_AVX_ENABLED@ Makefile
+--   probe, and standalone driver builds stay flag-free on every
+--   compiler.
 -- * 'T_LlvmAs' exists only on 9.10+;
 -- * 'Make.depanalE' takes a diagnostic wrapper on 9.10+ but
 --   @[ModuleName] -> Bool@ on 9.8.
+--
+-- Note [W233 job-1655 RCA]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @x86_64-linux-9@ log reported
+-- @Constructor 'LlvmCgConfig' does not have the required strict
+-- field(s): llvmCgAvxEnabled@ under a compiler identifying as GHC
+-- 9.8.4. An earlier hypothesis (Note [W230 job-1650 RCA] on a side
+-- branch) blamed host package-db skew -- CPP at 908 versus a >= 9.10
+-- @ghc@ library -- because the reference @ghc-9.8.4-release@ source
+-- and the macOS Nix 9.8.4 @Config.hi@ both lack the field. Hard
+-- evidence from @job-1655@ overturns that: @ghc --show-iface@ on the
+-- Linux NixOS GHC 9.8.4 (@/nix/store/zga58asrkd0znfb030lgqvxzz0fpc6pc-ghc-9.8.4@,
+-- @__GLASGOW_HASKELL__ == 908@, @ghc-pkg list ghc == ghc-9.8.4@)
+-- PROVES its @LlvmCgConfig@ DOES carry @llvmCgAvxEnabled@. The field
+-- varies per 9.8.4 build (present on Linux NixOS, absent on macOS
+-- Nix), so the version-CPP guard under-constructed the constructor
+-- there with no skew required. The 'initLlvmCgConfig' fix above
+-- handles every shape because it never names the field.
 #if __GLASGOW_HASKELL__ >= 910
 type PipeM = UniqDSMT IO
 #else
@@ -235,6 +265,7 @@ data HookEnv = HookEnv
   , heDump :: !Bool
   , heLayout :: !String
   , heLogger :: !Logger
+  , heLlvmCache :: !LlvmConfigCache
   , heEmitted :: !(IORef (Set.Set String))
   }
 
@@ -259,31 +290,35 @@ clangDataLayout clang = do
         _ -> Nothing
       Nothing -> Nothing
 
--- | Build the LLVM codegen configuration directly from 'DynFlags' and
--- the clang-derived data layout (mirrors
--- 'GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig' without the missing
--- @llvm-targets@ file or an @llc@ version probe).
-mkLlvmCgConfig :: String -> DynFlags -> LlvmCgConfig
-mkLlvmCgConfig layout dflags = LlvmCgConfig
-  { llvmCgPlatform = platform
-  , llvmCgContext = initSDocContext dflags PprCode
-  , llvmCgFillUndefWithGarbage = gopt Opt_LlvmFillUndefWithGarbage dflags
-  , llvmCgSplitSection = gopt Opt_SplitSections dflags
-#if __GLASGOW_HASKELL__ >= 910
-  , llvmCgAvxEnabled = isAvxEnabled dflags
-#endif
-  , llvmCgBmiVersion = case platformArch platform of
-      ArchX86_64 -> bmiVersion dflags
-      ArchX86 -> bmiVersion dflags
-      _ -> Nothing
-  , llvmCgLlvmVersion = Nothing
-  , llvmCgDoWarn = False
-  , llvmCgLlvmTarget = triple
-  , llvmCgLlvmConfig = LlvmConfig
-      { llvmTargets = [(triple, LlvmTarget layout "" [])]
-      , llvmPasses = []
-      }
-  }
+-- | Build the LLVM codegen configuration from GHC's own defaults
+-- ('GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig', which knows every
+-- per-compiler field -- including 'llvmCgAvxEnabled' on compilers
+-- that carry it -- see Note [W233 job-1655 RCA]) with only portable
+-- overrides via record update: the clang-derived data layout for the
+-- session triple (mirroring the fabricated @llvm-targets@ file, since
+-- the pinned GHC may ship no usable one) and an empty pass table.
+-- Every field named here exists on 9.8.4 and 9.14 alike, so no CPP
+-- is needed and the AVX slot is inherited untouched per compiler.
+mkLlvmCgConfig :: LlvmConfigCache -> Logger -> String -> DynFlags -> IO LlvmCgConfig
+mkLlvmCgConfig cache logger layout dflags = do
+  base <- initLlvmCgConfig logger cache dflags
+  pure base
+    { llvmCgPlatform = platform
+    , llvmCgContext = initSDocContext dflags PprCode
+    , llvmCgFillUndefWithGarbage = gopt Opt_LlvmFillUndefWithGarbage dflags
+    , llvmCgSplitSection = gopt Opt_SplitSections dflags
+    , llvmCgBmiVersion = case platformArch platform of
+        ArchX86_64 -> bmiVersion dflags
+        ArchX86 -> bmiVersion dflags
+        _ -> Nothing
+    , llvmCgLlvmVersion = Nothing
+    , llvmCgDoWarn = False
+    , llvmCgLlvmTarget = triple
+    , llvmCgLlvmConfig = LlvmConfig
+        { llvmTargets = [(triple, LlvmTarget layout "" [])]
+        , llvmPasses = []
+        }
+    }
   where
     platform = targetPlatform dflags
     triple = platformMisc_llvmTarget (platformMisc dflags)
@@ -314,8 +349,8 @@ bitcodeHook he dflags mbMod srtStream = do
   -- in 'IO', so it drains directly with no supply threading.
   (groups, r) <- collectGroups raw0
 #endif
-  let llvmCfg = mkLlvmCgConfig (heLayout he) dflags
-      replay = Stream.fromList groups >> return r
+  llvmCfg <- mkLlvmCgConfig (heLlvmCache he) (heLogger he) (heLayout he) dflags
+  let replay = Stream.fromList groups >> return r
 #if __GLASGOW_HASKELL__ >= 910
   (_r, modul, bs) <-
     cmmStreamToBitcodeThin (heThin he) name logger llvmCfg
@@ -491,6 +526,7 @@ main = do
           , heDump = optDumpBitcode opts
           , heLayout = layout
           , heLogger = hsc_logger env
+          , heLlvmCache = cache
           , heEmitted = emitted
           }
     installBitcodeHook cache he

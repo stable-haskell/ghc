@@ -59,6 +59,29 @@ Failing-first evidence: the pre-fix tree is red on GHC 9.8.4 with the
 ``Could not find module 'GHC.Types.Unique.DSM'`` error (reproduced
 locally with ``ghc-9.8.4 -O1 -Wall -Werror -package ghc ...``);
 the fixed tree links strict-clean on both GHC 9.8.4 and GHC 9.14.
+
+w233 follow-up (job-1655 RCA): the reported ``:267`` failure --
+``Constructor 'LlvmCgConfig' does not have the required strict
+field(s): llvmCgAvxEnabled`` under a compiler identifying as GHC
+9.8.4 -- is real per-build variance, not package-db skew:
+``ghc --show-iface`` on Linux NixOS GHC 9.8.4 PROVES its
+``LlvmCgConfig`` carries ``llvmCgAvxEnabled``, while macOS Nix GHC
+9.8.4 omits it, so no ``__GLASGOW_HASKELL__ >= 910`` CPP pair can
+cover all three shapes (macOS 9.8.4 without, Linux 9.8.4 with, 9.14
+with). The fix is pure Haskell: ``mkLlvmCgConfig`` starts from
+``GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig`` (identical
+``Logger -> LlvmConfigCache -> DynFlags -> IO LlvmCgConfig``
+signature on 9.8.4 and 9.14) and overrides only portable fields via
+record update, never naming the AVX slot -- no CPP, no
+``-DHAVE_LLVM_CG_AVX_ENABLED`` Makefile probe, standalone builds
+stay flag-free. This triad pins the shape-agnostic case per
+compiler instead: ``test_00`` builds the driver alone WITH
+``-package ghc`` on each discovered GHC (the ``:267`` regression
+proper; macOS 9.8.4 covers the field-absent shape, 9.14 the
+field-present shape, Linux 9.8.4 compiles by construction), the 9.8
+finder additionally probes the bare ``ghc`` name ``make`` itself
+resolves via ``command -v ghc`` (the task-87221 silent-skip hole),
+and every ``.ghcup``/store probe is ``OSError``-hardened.
 """
 
 from __future__ import annotations
@@ -228,10 +251,16 @@ main = do
 def _which_all(*names: str) -> list[str]:
     found: list[str] = []
     for name in names:
-        path = shutil.which(name)
+        try:
+            path = shutil.which(name)
+        except OSError:
+            path = None
         if path:
             found.append(path)
-    ghcup = Path.home() / ".ghcup" / "bin"
+    try:
+        ghcup = Path.home() / ".ghcup" / "bin"
+    except (OSError, RuntimeError):
+        return found
     for name in names:
         cand = ghcup / name
         try:
@@ -245,6 +274,19 @@ def _which_all(*names: str) -> list[str]:
     return found
 
 
+def _store_ghcs(pattern: str) -> list[str]:
+    """Nix-store GHC candidates; OSError-hardened (absent/denied store)."""
+    try:
+        if not Path("/nix/store").is_dir():
+            return []
+    except OSError:
+        return []
+    try:
+        return sorted(str(p) for p in Path("/nix/store").glob(pattern))
+    except OSError:
+        return []
+
+
 def _version_of(ghc: str) -> str:
     try:
         proc = subprocess.run([ghc, "--version"], stdout=subprocess.PIPE,
@@ -255,6 +297,12 @@ def _version_of(ghc: str) -> str:
 
 
 def _find_ghc98() -> str | None:
+    # NOTE (w230/w233): the bare "ghc" name is probed deliberately. ``make
+    # check-llvm-bitcode-build`` resolves its compiler via
+    # ``command -v ghc`` (PINNED_GHC fallback), so a host whose only
+    # GHC 9.8.4 answers to the unversioned name must still be covered
+    # here -- otherwise the 9.8 leg silently skips while ``make`` uses
+    # exactly that compiler (the task-87221 hole).
     cands: list[str] = []
     env = os.environ.get("GHC98_BIN")
     if env:
@@ -262,10 +310,8 @@ def _find_ghc98() -> str | None:
     pinned = os.environ.get("PINNED_GHC")
     if pinned:
         cands.append(pinned)
-    store = sorted(Path("/nix/store").glob("*-ghc-9.8.4/bin/ghc")) if Path(
-        "/nix/store").is_dir() else []
-    cands.extend(str(p) for p in store)
-    cands.extend(_which_all("ghc-9.8.4", "ghc-9.8"))
+    cands.extend(_store_ghcs("*-ghc-9.8.4/bin/ghc"))
+    cands.extend(_which_all("ghc-9.8.4", "ghc-9.8", "ghc"))
     for cand in cands:
         if "9.8.4" in _version_of(cand):
             return cand
@@ -277,10 +323,7 @@ def _find_ghc914() -> str | None:
     pinned = os.environ.get("PINNED_GHC")
     if pinned:
         cands.append(pinned)
-    oracle = sorted(Path("/nix/store").glob(
-        "*-ghc-jvm-native-oracle-9.14/bin/ghc")) if Path(
-            "/nix/store").is_dir() else []
-    cands.extend(str(p) for p in oracle)
+    cands.extend(_store_ghcs("*-ghc-jvm-native-oracle-9.14/bin/ghc"))
     cands.extend(_which_all("ghc-9.14", "ghc-9.14.1", "ghc"))
     for cand in cands:
         if "9.14" in _version_of(cand):
@@ -372,6 +415,37 @@ class MbW223LlvmBitcodeDriver984TriadTests(unittest.TestCase):
         cls.addClassCleanup(cls._tmp.cleanup)
         cls.artifacts_before = _native_hs_artifacts()
 
+    def _build_driver(self, ghc: str, tag: str) -> None:
+        # Focused :267 regression: the driver alone, WITH -package ghc,
+        # per compiler. The AVX-sensitive ``LlvmCgConfig`` construction
+        # lives only in this file (now via ``initLlvmCgConfig`` + a
+        # portable record update, never naming the AVX slot), so this
+        # leg -- not the wider suite build -- is the load-bearing one.
+        objdir = self.work / ("obj-driver-only-%s" % tag)
+        objdir.mkdir(parents=True, exist_ok=True)
+        out = self.work / ("bin-%s" % tag) / "llvm-bitcode-driver-only"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        proc = _ghc_build(ghc, objdir,
+                          "native-hs/llvm/LlvmBitcodeDriver.hs", out)
+        self.assertEqual(
+            proc.returncode, 0,
+            "LlvmBitcodeDriver.hs is not strict-clean under %s:\n%s" % (
+                ghc, (proc.stdout or b"").decode(
+                    "utf-8", "replace")[-4000:]))
+
+    def test_00_driver_ghc_api_regression(self) -> None:
+        """Regression (:267): driver builds WITH -package ghc per GHC."""
+        if self.ghc98 is None:
+            self.skipTest(
+                "SKIPPED 9.8 leg: no GHC 9.8.4 discovered via "
+                "GHC98_BIN/PINNED_GHC/nix-store/ghcup/PATH probes; "
+                ":267 is NOT covered on this host")
+        with self.subTest(ghc="9.8.4", bin=self.ghc98):
+            self._build_driver(self.ghc98, "ghc98")
+        if self.ghc914 is not None:
+            with self.subTest(ghc="9.14", bin=self.ghc914):
+                self._build_driver(self.ghc914, "ghc914")
+
     def _build_owned(self, ghc: str, tag: str) -> None:
         for src, binary in LINK_BUILDS:
             objdir = self.work / ("obj-%s-%s" % (Path(src).stem, tag))
@@ -462,9 +536,11 @@ class MbW223LlvmBitcodeDriver984TriadTests(unittest.TestCase):
         src = (LLVM / "LlvmBitcodeDriver.hs").read_text(encoding="utf-8")
         for marker in (
                 "Note [W223 GHC 9.8/9.14 Compat]",
+                "Note [W233 job-1655 RCA]",
                 "__GLASGOW_HASKELL__ >= 910",
                 "LANGUAGE CPP",
                 "type PipeM",
+                "initLlvmCgConfig",
                 "mkSplitUniqSupply"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, src)
