@@ -49,7 +49,6 @@ module Main (main) where
 
 import BootEnvelopeCensus (Census (..), CensusLimits (..), census)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import Data.Maybe (isNothing)
 import qualified Data.Set as Set
 import DemoHighlightsCatalog
@@ -356,10 +355,11 @@ newRender renderOne isMatch rows =
      ++ "\n], total: " ++ show total
      ++ ", matched: " ++ show matched ++ "}", (total, matched))
   where
-    (total, matched) = Data.List.foldl' count (0, 0) rows
-    count (n, m) row
-      | isMatch row = (n + 1, m + 1)
-      | otherwise = (n + 1, m)
+    (total, matched) = go 0 0 rows
+    go !n !m [] = (n, m)
+    go !n !m (row : rest)
+      | isMatch row = go (n + 1) (m + 1) rest
+      | otherwise = go (n + 1) m rest
     renderRows [] = ""
     renderRows (row : rest) = renderOne row (renderRest rest)
     renderRest [] = ""

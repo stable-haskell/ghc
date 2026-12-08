@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | B3 sub-b3 performance checker for the native driver slice.
 --
@@ -67,7 +68,6 @@ import CompilerPolicy
 import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (toLower)
 import Data.List (isInfixOf, isPrefixOf, unsnoc)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import DriverBinding (readToolRecord)
@@ -167,10 +167,12 @@ newTrimCounted s =
   let (l1, c1) = dropWhileCounted (== ' ') s
   in (take (trimKept l1) l1, c1 + length l1)
   where
-    trimKept t = fst (Data.List.foldl' step (0 :: Int, 0 :: Int) t)
-    step (lastKeep, i) c =
+    trimKept t = fst (go 0 0 t)
+    go :: Int -> Int -> String -> (Int, Int)
+    go !lastKeep !i [] = (lastKeep, i)
+    go !lastKeep !i (c : cs) =
       let i' = i + 1
-      in i' `seq` if c == ' ' then (lastKeep, i') else (i', i')
+      in i' `seq` if c == ' ' then go lastKeep i' cs else go i' i' cs
 
 -- Old double-reverse extension split: intermediate characters
 -- allocated across the three reverse copies (0 when dotless, where

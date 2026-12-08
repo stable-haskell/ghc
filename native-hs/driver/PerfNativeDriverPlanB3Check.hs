@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Standalone check for Batch 125 (Perf Native Driver Plan B3):
 -- general O(N^2) -> O(N log N)/O(N) repair across the owned
@@ -42,7 +43,8 @@ import BootNativeReceipt
   )
 import BoundedInput (BoundedInput (..))
 import Capture
-  ( captureCapped
+  ( CaptureState
+  , captureCapped
   , captureKept
   , captureTotal
   , feedBytes
@@ -68,7 +70,7 @@ import CompilerPolicy
 import Control.Monad (unless)
 import Data.Either (isLeft)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
+import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Set as Set
 import DriverSlice
@@ -95,6 +97,14 @@ assertEqual :: (Eq a, Show a) => String -> a -> a -> IO ()
 assertEqual label want got =
   assert (label ++ " (want " ++ show want ++ ", got " ++ show got ++ ")")
     (want == got)
+
+-- | Total strict chunk feed (INV-QUAL-004: replaces 'Data.List.foldl'').
+feedChunks :: CaptureState -> [[Word8]] -> CaptureState
+feedChunks = go
+  where
+    go :: CaptureState -> [[Word8]] -> CaptureState
+    go !acc [] = acc
+    go !acc (chunk : rest) = go (feedBytes acc chunk) rest
 
 shaA, shaB, shaC, shaD :: String
 shaA = replicate 64 'a'
@@ -282,7 +292,7 @@ main = do
     (show (gateAutomaticBoot validContext [doc]))
     (show (gateAutomaticBoot validContext [doc]))
   -- Capture: chunked versus one-shot agreement plus the cap flag.
-  let stChunks = Data.List.foldl' feedBytes (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
+  let stChunks = feedChunks (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
       stWhole = feedBytes (newCapture 5) [1, 2, 3, 4, 5, 6, 7, 8]
   assertEqual "capture kept" [1, 2, 3, 4, 5] (captureKept stChunks)
   assertEqual "capture chunked agrees" (captureKept stWhole) (captureKept stChunks)

@@ -71,7 +71,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- compile plus execution are owed to a Root strict window; no
 -- GHC\/java\/build launch happened here.
-module Main where
+module Main (main) where
 
 import BootArchiveReuse
   ( BootArchiveReuse (..)
