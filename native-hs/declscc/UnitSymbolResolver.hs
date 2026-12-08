@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Surface module dissolution into a unit-wide global symbol table.
 --
@@ -49,7 +50,6 @@ module UnitSymbolResolver
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sortOn)
 
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -236,8 +236,8 @@ type InstanceIndex = Map Name [(String, ModName)]
 --   sorts the emitted index pairs, reproducing the pairwise order
 --   exactly while each group stays local;
 -- * scope binders are 'Set's (membership is all the resolver ever
---   tests), and strict 'foldl'' replaces lazy 'foldl' in scope
---   construction.
+--   tests), and explicit strict recursion replaces lazy 'foldl' in
+--   scope construction.
 -- Membership tests over grammar- or policy-bounded spellings (the
 -- primitive-type names, import-spec constructor lists) stay
 -- list-based: those lists are bounded by the language, not the
@@ -453,8 +453,11 @@ resolveUnit mods = do
             , ConDecl c _ <- cs
             ]
           base = Map.fromList [(c, q) | (c, q) <- wiredCons]
-      in foldl combine (Right base) declared
+      in combineAll (Right base) declared
       where
+        -- Total: explicit strict recursion over declarations (no bare 'foldl').
+        combineAll !acc [] = acc
+        combineAll !acc ((c, q) : rest) = combineAll (combine acc (c, q)) rest
         combine (Left es) _ = Left es
         combine (Right acc) (c, q) = insertOne acc (c, q)
         insertOne acc (c, q) =
@@ -537,8 +540,13 @@ resolveUnit mods = do
           , exClasses = Set.fromList [(modName m, c) | c <- classes]
           , exCons = Map.fromList [((modName m, t), Set.fromList cs) | (t, cs) <- cons]
           }
-        Just specs -> Data.List.foldl' (applySpec valSet typeSet classSet consMap sigSet) (Right emptyExports) specs
+        Just specs -> applyAllSpecs valSet typeSet classSet consMap sigSet
+          (Right emptyExports) specs
       where
+        -- Total: explicit strict recursion over export specs (no bare 'foldl'').
+        applyAllSpecs _ _ _ _ _ !acc [] = acc
+        applyAllSpecs vts tts cts cms sgs !acc (spec : rest) =
+          applyAllSpecs vts tts cts cms sgs (applySpec vts tts cts cms sgs acc spec) rest
         applySpec vals types classes cons sigs acc spec = do
           e <- acc
           let err s = Left [ResError (modName m) ("export list: " ++ s)]
@@ -635,16 +643,26 @@ resolveUnit mods = do
               [(cq, [m2]) | (m2, (cq, _)) <- Map.toList methods])
         buildScope exps m = do
           let own = ownScope m
-          withImports <- Data.List.foldl' (applyImport exps m) (Right own) (modImports m)
+          withImports <- applyAllImports exps m (Right own) (modImports m)
           return (modName m, withImports)
+        -- Total: explicit strict recursion over imports (no bare 'foldl'').
+        applyAllImports _ _ !acc [] = acc
+        applyAllImports expsA mA !acc (imp : rest) =
+          applyAllImports expsA mA (applyImport expsA mA acc imp) rest
         ownScope m =
           let (vals, _, _, _) = ownNames m
               meths = ownMethodNames m
               entries = [(v, EntVal (modName m, v)) | v <- vals]
                 ++ [(mt, EntVal (modName m, mt)) | mt <- meths]
-              s0 = Data.List.foldl' (\sc (v, e) -> addUnqual v e sc) emptyScope entries
-              s1 = Data.List.foldl' (\sc (v, e) -> addQual (modName m) v e sc) s0 entries
+              s0 = addScopeEntries emptyScope entries
+              s1 = addQualScopeEntries m s0 entries
           in s1
+        -- Total: explicit strict recursion over scope entries (no bare 'foldl'').
+        addScopeEntries !sc [] = sc
+        addScopeEntries !sc ((v, e) : rest) = addScopeEntries (addUnqual v e sc) rest
+        addQualScopeEntries _ !sc [] = sc
+        addQualScopeEntries mo !sc ((v, e) : rest) =
+          addQualScopeEntries mo (addQual (modName mo) v e sc) rest
         applyImport exps m acc imp = do
           sc <- acc
           target <- case Map.lookup (impMod imp) modByName of
@@ -666,16 +684,22 @@ resolveUnit mods = do
               -- Hiding only removes unqualified names: qualified
               -- access always sees the full export list.
               let qualNames = if impHiding imp then teEntries else names
-                  scQ = Data.List.foldl' (addQEntry qual) sc qualNames
+                  scQ = addQEntries qual sc qualNames
                   scQA = if qual /= impMod imp
-                    then Data.List.foldl' (addQEntry (impMod imp)) scQ qualNames
+                    then addQEntries (impMod imp) scQ qualNames
                     else scQ
               -- Unqualified entries land only for non-qualified imports,
               -- minus hiding.
               in if impQualified imp
                 then Right scQA
-                else Right (Data.List.foldl' addUEntry scQA names)
+                else Right (addUEntries scQA names)
           where
+            -- Total: explicit strict recursion over import entries
+            -- (no bare 'foldl'').
+            addQEntries _ !sc [] = sc
+            addQEntries q !sc ((n, e) : rest) = addQEntries q (addQual q n e sc) rest
+            addUEntries !sc [] = sc
+            addUEntries !sc ((n, e) : rest) = addUEntries (addUnqual n e sc) rest
             selectedNames allE teM impS =
               case impSpecs impS of
                 Nothing -> Right allE
@@ -738,8 +762,6 @@ resolveUnit mods = do
                         [] -> Right ((t, EntClass cq)
                           : [(c, EntVal (fst cq, c)) | c <- wantMs])
                     _ -> unexp t
-            addQEntry qual sc (n, e) = addQual qual n e sc
-            addUEntry sc (n, e) = addUnqual n e sc
 
     -- Resolve all value bindings of all modules.
     resolveValues :: Map ModName Scope -> Map Name QName -> MethodTable -> InstanceIndex
@@ -789,7 +811,12 @@ resolveUnit mods = do
               | (_, (v, chunks)) <- sortOn fst
                   [(i, (v, reverse revs)) | (v, (i, revs)) <- Map.toList idxMap] ]
               where
-                idxMap = snd (Data.List.foldl' step (0 :: Int, Map.empty) pairs)
+                idxMap = snd (indexPairs (0 :: Int, Map.empty) pairs)
+                -- Total: explicit strict recursion over value pairs
+                -- (no bare 'foldl'').
+                indexPairs !(next, acc) [] = (next, acc)
+                indexPairs !(next, acc) ((v, cs) : rest) =
+                  indexPairs (step (next, acc) (v, cs)) rest
                 step (next, acc) (v, cs) = case Map.lookup v acc of
                   Nothing -> (next + 1, Map.insert v (next, [cs]) acc)
                   Just (i, revs) -> (next, Map.insert v (i, cs : revs) acc)

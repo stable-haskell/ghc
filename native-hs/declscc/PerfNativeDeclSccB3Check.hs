@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | B3 performance acceptance for the DeclSCC content-addressed CAS
 -- dependency graph, delta interface, work-stealing driver and PkgCas
@@ -718,13 +719,21 @@ chainUnit n =
   ]
 
 -- | Left-nested application spine over distinct variables.
+-- Total: explicit strict recursion (no bare 'foldl').
 deepSpine :: Int -> Expr
-deepSpine n = foldl EApp (EVar Nothing "x0")
+deepSpine n = buildSpine (EVar Nothing "x0")
   [EVar Nothing ("x" ++ show i) | i <- [1 .. n]]
+  where
+    buildSpine !f [] = f
+    buildSpine !f (a : rest) = buildSpine (EApp f a) rest
 
 -- | Left-nested type application spine over distinct constructors.
+-- Total: explicit strict recursion (no bare 'foldl').
 deepTyApp :: Int -> Ty
-deepTyApp n = foldl TApp (TCon "F") (replicate n (TCon "G"))
+deepTyApp n = buildTySpine (TCon "F") (replicate n (TCon "G"))
+  where
+    buildTySpine !f [] = f
+    buildTySpine !f (a : rest) = buildTySpine (TApp f a) rest
 
 ctorFiles :: [(String, String)]
 ctorFiles =

@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Record syntax lowering for the DeclSCC frontend.
 --
@@ -299,6 +300,12 @@ lowerPat tables p = case p of
   PAs n q -> PAs n <$> lowerPat tables q
   PView f q -> PView <$> lowerExpr tables f <*> lowerPat tables q
 
+-- | Left-nested application spine over positional arguments.
+-- Total: explicit strict recursion (no bare 'foldl').
+applyArgs :: Expr -> [Expr] -> Expr
+applyArgs !f [] = f
+applyArgs !f (a : rest) = applyArgs (EApp f a) rest
+
 -- | Lower one record construction to the positional application in
 -- declaration order.
 lowerCon :: Tables -> Name -> Bool -> [(Name, Expr)] -> Either String Expr
@@ -311,7 +318,7 @@ lowerCon tables con wild binds = do
         ++ "`: duplicate field `" ++ dup ++ "`")
   mapM_ (checkField con declFs) (map fst binds)
   args <- mapM (fieldArg binds) declFs
-  return (foldl EApp (EVar Nothing con) args)
+  return (applyArgs (EVar Nothing con) args)
   where
     fieldArg bound f = case lookup f bound of
       Just x -> Right x
@@ -359,7 +366,7 @@ lowerUpd tables binds rec = do
         Nothing -> EVar Nothing fi
   return (ECase rec
     [(PCon con (map PVar fresh),
-      foldl EApp (EVar Nothing con) (zipWith at fs fresh))])
+      applyArgs (EVar Nothing con) (zipWith at fs fresh))])
   where
     freeOf x = [ n | (_, n) <- exprFreeVars x ]
 
