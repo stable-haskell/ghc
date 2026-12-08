@@ -1207,8 +1207,13 @@ expr_to_type earg =
 
     unwrap_wc :: HsWildCardBndrs GhcRn t -> TcM t
     unwrap_wc (HsWC wcs t)
-      = do { mapM_ (illegal_wc . nameRdrName) wcs
+      -- XHsWC GhcRn is [Name]. MicroHs does not reduce that family
+      -- before Foldable instance search. Same as isCompleteHsSig.
+      = do { mapM_ (illegal_wc . nameRdrName) names
            ; return t }
+      where
+        names :: [Name]
+        names = wcs
 
     illegal_wc :: RdrName -> TcM t
     illegal_wc rdr = failWith $ TcRnIllegalNamedWildcardInTypeArgument rdr
