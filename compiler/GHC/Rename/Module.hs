@@ -114,6 +114,16 @@ lIdName = unLoc . (unsafeCoerce :: LIdP GhcRn -> LocatedN Name)
 lIdName = unLoc
 #endif
 
+-- Extension fields and XRec wrappers whose type families stay stuck under
+-- MicroHs. Identity when the families reduce.
+#if defined(__MHS__)
+pinExt :: a -> b
+pinExt = unsafeCoerce
+#else
+pinExt :: a -> a
+pinExt x = x
+#endif
+
 {- | @rnSourceDecl@ "renames" declarations.
 It simultaneously performs dependency analysis and precedence parsing.
 It also does the following error checks:
@@ -701,11 +711,15 @@ rnClsInstDecl (ClsInstDecl { cid_ext = (inst_warn_ps, _, _)
        ; let all_fvs = meth_fvs `plusFV` more_fvs
                                 `plusFV` inst_fvs
        ; inst_warn_rn <- mapM rnLWarningTxt inst_warn_ps
-       ; return (ClsInstDecl { cid_ext = inst_warn_rn
+       -- Pin the pass. MicroHs does not reduce XCClsInstDecl, so the
+       -- extension field would otherwise pick a nonsense pass for the
+       -- rest of the record.
+       ; return (ClsInstDecl { cid_ext = pinExt inst_warn_rn
                              , cid_poly_ty = inst_ty', cid_binds = mbinds'
                              , cid_sigs = uprags', cid_tyfam_insts = ats'
-                             , cid_overlap_mode = oflag
-                             , cid_datafam_insts = adts' },
+                             , cid_overlap_mode = pinExt oflag
+                             , cid_datafam_insts = adts'
+                             } :: ClsInstDecl GhcRn,
                  all_fvs) }
              -- We return the renamed associated data type declarations so
              -- that they can be entered into the list of type declarations
@@ -1209,7 +1223,8 @@ rnSrcDerivDecl (DerivDecl (inst_warn_ps, ann) ty mds overlap)
            NFC_StandaloneDerivedInstanceHead
            (getLHsInstDeclHead $ dropWildCards ty')
        ; inst_warn_rn <- mapM rnLWarningTxt inst_warn_ps
-       ; return (DerivDecl (inst_warn_rn, ann) ty' mds' overlap, fvs) }
+       ; return (DerivDecl (pinExt (inst_warn_rn, ann)) ty' mds' (pinExt overlap)
+                   :: DerivDecl GhcRn, fvs) }
   where
     ctxt    = DerivDeclCtx
     nowc_ty = dropWildCards ty
@@ -1226,8 +1241,8 @@ rnHsRuleDecls :: RuleDecls GhcPs -> RnM (RuleDecls GhcRn, FreeVars)
 rnHsRuleDecls (HsRules { rds_ext = (_, src)
                        , rds_rules = rules })
   = do { (rn_rules,fvs) <- rnList rnHsRuleDecl rules
-       ; return (HsRules { rds_ext = src
-                         , rds_rules = rn_rules }, fvs) }
+       ; return (HsRules { rds_ext = pinExt src
+                         , rds_rules = rn_rules } :: RuleDecls GhcRn, fvs) }
 
 rnHsRuleDecl :: RuleDecl GhcPs -> RnM (RuleDecl GhcRn, FreeVars)
 rnHsRuleDecl (HsRule { rd_ext   = (_, st)
@@ -1240,12 +1255,12 @@ rnHsRuleDecl (HsRule { rd_ext   = (_, st)
     do { (lhs', fv_lhs') <- rnLExpr lhs
        ; (rhs', fv_rhs') <- rnLExpr rhs
        ; checkValidRule rule_name tm_names lhs' fv_lhs'
-       ; return (HsRule { rd_ext   = (HsRuleRn fv_lhs' fv_rhs', st)
+       ; return (HsRule { rd_ext   = pinExt (HsRuleRn fv_lhs' fv_rhs', st)
                         , rd_name  = lrule_name
                         , rd_act   = act
                         , rd_bndrs = bndrs'
                         , rd_lhs   = lhs'
-                        , rd_rhs   = rhs' }
+                        , rd_rhs   = rhs' } :: RuleDecl GhcRn
                 , fv_lhs' `plusFV` fv_rhs') }
 
 {-
