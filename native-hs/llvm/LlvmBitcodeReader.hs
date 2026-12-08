@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Total inverse of @LlvmBitcodeWriter.encodeModule@ (zero FFI).
 --
@@ -60,7 +61,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), complement, shiftL, shiftR, xor)
 import Data.Char (chr)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64)
@@ -305,12 +305,15 @@ runOps ops0 c0 = go [] ops0 c0
       (n64, c1) <- BR.readVBR 6 c
       n <- checkCount "array" n64
       (elems, c2) <- runElems e n c1
-      -- See Note [B3 LLVM Core Perf]: one strict left fold
-      -- prepends the forward-ordered elements directly onto the
-      -- reversed accumulator (identical to
-      -- @reverse elems ++ acc@) instead of allocating a reversed
-      -- intermediate copy per array operand.
-      go (Data.List.foldl' (flip (:)) acc elems) ops c2
+      -- Total: explicit strict recursion replaces the former left
+      -- fold with identical left-to-right order. It prepends the
+      -- forward-ordered elements directly onto the reversed
+      -- accumulator (identical to @reverse elems ++ acc@) instead of
+      -- allocating a reversed intermediate copy per array operand.
+      let prependElems :: [Word64] -> [Word64] -> [Word64]
+          prependElems !a [] = a
+          prependElems !a (w : ws) = prependElems (w : a) ws
+      go (prependElems acc elems) ops c2
     go acc (AOBlob : ops) c = do
       (bs, c1) <- BR.readBlob c
       case ops of
@@ -1387,12 +1390,14 @@ attrFunIndex = 4294967295
 splitAttrSets :: GEnv -> [Int] -> Int -> Either String ([LlvmAttr], [[LlvmAttr]], [LlvmAttr])
 splitAttrSets ge gids nParams = do
   pairs <- mapM (groupAttrs ge) gids
-  -- Qualified-only: GHC 9.8 needs the import while GHC 9.14 also
-  -- re-exports 'foldl'' from the Prelude, so the qualified use is
-  -- the spelling that compiles -Werror-clean on both.
+  -- Total: explicit strict recursion replaces the former left fold
+  -- with identical left-to-right order.
   let filed :: Map Int [LlvmAttr]
-      filed = Data.List.foldl' file Map.empty pairs
+      filed = fileAll Map.empty pairs
       file m (j, as) = Map.insertWith (++) j (reverse as) m
+      fileAll :: Map Int [LlvmAttr] -> [(Int, [LlvmAttr])] -> Map Int [LlvmAttr]
+      fileAll !m [] = m
+      fileAll !m (p : ps) = fileAll (file m p) ps
       atIdx i = reverse (Map.findWithDefault [] i filed)
       params = [ atIdx i | i <- [1 .. nParams] ]
   Right (atIdx 0, params, atIdx attrFunIndex)

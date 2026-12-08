@@ -48,10 +48,6 @@ import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Writer.Strict (WriterT, runWriterT, tell)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
--- Qualified-only 'Data.List.foldl'': GHC 9.8 needs the import while
--- GHC 9.14 also re-exports it from the Prelude, so the qualified use
--- is the spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
@@ -814,11 +810,21 @@ lowerProc garbage shell = (func, alias)
     --
     -- Note [B6 strict numbering]: the accumulator triple is forced at
     -- every statement, so a long procedure cannot stack suspended
-    -- '(n + 1)' and 'Map.insert' thunks behind the 'Data.List.foldl'':
-    -- numbering stays flat in memory as well as linear in time.
+    -- '(n + 1)' and 'Map.insert' thunks: numbering stays flat in
+    -- memory as well as linear in time.
     (locals, namedLocals) = numbering bodies
-    numbering = (\(_, mu, mn) -> (mu, mn)) . Data.List.foldl' goBlock (0, Map.empty, Map.empty)
-    goBlock acc (_, ss) = Data.List.foldl' goStmt acc ss
+    numbering bs = (\(_, mu, mn) -> (mu, mn)) (goBlocks (0, Map.empty, Map.empty) bs)
+    -- Total: explicit strict recursion over blocks (replaces the former
+    -- fold site with identical left-to-right strict traversal order).
+    goBlocks !acc [] = acc
+    goBlocks acc (b : rest) =
+      let acc' = goBlock acc b in acc' `seq` goBlocks acc' rest
+    goBlock acc (_, ss) = goStmts acc ss
+    -- Total: explicit strict recursion over statements (replaces the former
+    -- fold site with identical left-to-right strict traversal order).
+    goStmts !acc [] = acc
+    goStmts acc (s : rest) =
+      let acc' = goStmt acc s in acc' `seq` goStmts acc' rest
     goStmt (!n, !mu, !mn) s = case defOf s of
       Just (Left u) -> (n + 1, Map.insert (ukey u) n mu, mn)
       Just (Right nm) -> (n + 1, mu, Map.insert nm n mn)

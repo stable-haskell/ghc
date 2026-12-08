@@ -32,11 +32,12 @@ import LlvmBitcodeAst
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
--- 'foldl'' goes through 'Data.List.foldl'' (qualified) so both GHC 9.8.4
--- (whose 'Prelude' lacks it) and GHC 9.14 (whose 'Prelude' re-exports
--- it, which would make a bare import redundant) compile '-Werror' clean.
+-- Note [W236 total strict walks]: every traversal below is a total
+-- explicit strict recursion (complete '[]' / '(:)' patterns with a
+-- 'seq'-/bang-forced accumulator), never 'Data.List.foldl'', so both
+-- GHC 9.8.4 and GHC 9.14 compile '-Werror' clean with identical
+-- left-to-right order and strictness.
 import Data.List (partition, sortBy)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -542,24 +543,44 @@ collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.em
       where
         funParts (TyFun r p _) = (r, p)
         funParts t = werr ("call with non-function type: " ++ show t)
-    goGlobals s = Data.List.foldl' (\acc g ->
-        addConstMaybe (globInit g) (addDeep (globType g) acc)) s (modGlobals m)
-    goAliases s = Data.List.foldl' (\acc a -> addDeep (aliasType a) acc) s (modAliases m)
-    goFuncs s = Data.List.foldl' goFunc s (modFuncs m)
+    -- Total strict walks replacing the former 'Data.List.foldl''
+    -- sites; identical left-to-right order with the accumulator
+    -- forced at every step (see Note [W236 total strict walks]).
+    goGlobals s = goG s (modGlobals m)
+      where
+        goG !acc [] = acc
+        goG !acc (g : gs) =
+          goG (addConstMaybe (globInit g) (addDeep (globType g) acc)) gs
+    goAliases s = goA s (modAliases m)
+      where
+        goA !acc [] = acc
+        goA !acc (a : as) = goA (addDeep (aliasType a) acc) as
+    goFuncs s = goF s (modFuncs m)
+      where
+        goF !acc [] = acc
+        goF !acc (f : fs) = goF (goFunc acc f) fs
     goFunc acc f =
       let acc1 = addDeep (funRetType f) acc
-          acc2 = Data.List.foldl' (\a (t, _) -> addDeep t a) acc1 (funParams f)
+          acc2 = goParams acc1 (funParams f)
           -- The function type itself is referenced by declarations.
           acc3 = addDeep (funcType f) acc2
-          acc4 = Data.List.foldl' (\a blk -> Data.List.foldl' (\b i -> addInstTypes i b) a (blockInsts blk))
-                        acc3 (fromMaybe [] (funBody f))
+          acc4 = goBlocks acc3 (fromMaybe [] (funBody f))
           pts = map fst (funParams f)
           insts = concatMap blockInsts (fromMaybe [] (funBody f))
           -- Pre-populate every 'ValTmp' result type across all blocks
           -- first: loop back-edges name values defined in later
           -- blocks, which the single top-down walk below cannot see.
           tmPre = funcTmpTypes pts insts
-          acc5 = Data.List.foldl' (goBody pts tmPre) acc4 insts
+          acc5 = goInsts acc4 insts
+          goParams !a [] = a
+          goParams !a ((t, _) : ps) = goParams (addDeep t a) ps
+          goBlocks !a [] = a
+          goBlocks !a (blk : blks) = goBlocks (goBlkInsts a blk) blks
+          goBlkInsts !b blk = goIs b (blockInsts blk)
+          goIs !b [] = b
+          goIs !b (i : is) = goIs (addInstTypes i b) is
+          goInsts !a [] = a
+          goInsts !a (i : is) = goInsts (goBody pts tmPre a i) is
       in case funPrefixData f of
            Nothing -> acc5
            Just (t, c) -> addDeep t (addConst c acc5)
@@ -569,7 +590,9 @@ collectTypes m = let (revOrder, tab) = goFuncs (goAliases (goGlobals ([], Map.em
     -- 'ValTmp' references resolve against the pre-populated whole-body
     -- map, so forward references need no expected-type fallback here.
     goBody pts tmPre s i =
-      let s1 = Data.List.foldl' (\a (mt, v) -> addOpType tmPre pts mt v a) s (typedOperands i)
+      let s1 = goOps s (typedOperands i)
+          goOps !a [] = a
+          goOps !a ((mt, v) : rest) = goOps (addOpType tmPre pts mt v a) rest
           s2 = case instResultType (resT tmPre pts) i of
             Nothing -> s1
             Just t  -> addDeep t s1
@@ -648,8 +671,14 @@ collectAttrs m = (reverse gs1, reverse ls1)
       Nothing -> let lid = Map.size lm + 1
                  in (gids : ls, Map.insert gids lid lm)
     encOf = concatMap encAttr . sortAttrs
-    addSets sets (gs, gm) =
-      Data.List.foldl' (\(a, b) (idx, as) -> fst (addGroup idx as (a, b))) (gs, gm) sets
+    -- Total strict walk replacing the former 'Data.List.foldl''
+    -- site; identical 1-based first-use ids (see Note [W236 total
+    -- strict walks]).
+    addSets sets (gs, gm) = goSets (gs, gm) sets
+      where
+        goSets !(a, b) [] = (a, b)
+        goSets !(a, b) ((idx, as) : rest) =
+          goSets (fst (addGroup idx as (a, b))) rest
     -- Walk: globals, then functions (ret, params, fn), then calls.
     go (gs, gm, ls, lm) g
       | null (globAttrs g) = (gs, gm, ls, lm)
@@ -666,9 +695,12 @@ collectAttrs m = (reverse gs1, reverse ls1)
           (gsA, gmA) = addSets nonEmpty (gs, gm)
           gids = [ gmA Map.! (idx, encOf as) | (idx, as) <- nonEmpty ]
           (ls', lm') = if null gids then (ls, lm) else addList gids (ls, lm)
-          -- Calls inside the body.
-          (gs2, gm2, ls2, lm2) = Data.List.foldl' goCall (gsA, gmA, ls', lm')
+          -- Calls inside the body: total strict walk replacing the
+          -- former 'Data.List.foldl'' site (identical order).
+          (gs2, gm2, ls2, lm2) = goCalls (gsA, gmA, ls', lm')
             [ as | blk <- fromMaybe [] (funBody f), ICall _ _ _ _ _ as <- blockInsts blk ]
+          goCalls !(a, b, c, d) [] = (a, b, c, d)
+          goCalls !(a, b, c, d) (as : rest) = goCalls (goCall (a, b, c, d) as) rest
       in (gs2, gm2, ls2, lm2)
     goCall (gs, gm, ls, lm) as
       | null as   = (gs, gm, ls, lm)
@@ -678,8 +710,14 @@ collectAttrs m = (reverse gs1, reverse ls1)
               gids = [ gm' Map.! (idx, encOf xs) | (idx, xs) <- sets ]
               (ls', lm') = addList gids (ls, lm)
           in (gs', gm', ls', lm')
-    (gs0, gm0, ls0, lm0) = Data.List.foldl' go ([], Map.empty, [], Map.empty) (modGlobals m)
-    (gs1, _gm1, ls1, _lm1) = Data.List.foldl' goFunc (gs0, gm0, ls0, lm0) (modFuncs m)
+    -- Total strict walks replacing the former 'Data.List.foldl''
+    -- sites; identical global-then-function walk order.
+    (gs0, gm0, ls0, lm0) = goGlobs ([], Map.empty, [], Map.empty) (modGlobals m)
+    goGlobs !(a, b, c, d) [] = (a, b, c, d)
+    goGlobs !(a, b, c, d) (g : gs) = goGlobs (go (a, b, c, d) g) gs
+    (gs1, _gm1, ls1, _lm1) = goFuns (gs0, gm0, ls0, lm0) (modFuncs m)
+    goFuns !(a, b, c, d) [] = (a, b, c, d)
+    goFuns !(a, b, c, d) (f : fs) = goFuns (goFunc (a, b, c, d) f) fs
 
 -- | Look up an attribute-list id (0 when the group list is empty or all
 -- attribute sets are empty).
@@ -711,7 +749,11 @@ buildStrtab m = (tab, size, bytes)
     names = concatMap (\g -> [globName g, ""]) (modGlobals m)
          ++ concatMap (\f -> [funName f, ""]) (modFuncs m)
          ++ concatMap (\a -> [aliasName a, ""]) (modAliases m)
-    (tab, size, revBss) = Data.List.foldl' add (Map.empty, 0, []) names
+    -- Total strict walk replacing the former 'Data.List.foldl''
+    -- site; identical interning order and offsets.
+    (tab, size, revBss) = goStrs (Map.empty, 0, []) names
+    goStrs !(t, off, racc) [] = (t, off, racc)
+    goStrs !(t, off, racc) (s : ss) = goStrs (add (t, off, racc) s) ss
     add (t, off, racc) s = case Map.lookup s t of
       Just _  -> (t, off, racc)
       Nothing ->
@@ -794,12 +836,15 @@ numberModConsts
   :: LlvmModule -> Map String Int
   -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
 numberModConsts m names =
-  let (tab, revOrder) = Data.List.foldl' goRoot (Map.empty, []) roots
+  -- Total strict walk replacing the former 'Data.List.foldl''
+  -- site; identical post-order numbering.
+  let (tab, revOrder) = goRoots (Map.empty, []) roots
   in (tab, reverse revOrder)
   where
     roots = [ (globType g, c) | g <- modGlobals m, Just c <- [globInit g] ]
          ++ [ (t, c) | f <- modFuncs m, Just (t, c) <- [funPrefixData f] ]
-    goRoot acc (ty, c) = go ty c acc
+    goRoots !acc [] = acc
+    goRoots !acc ((ty, c) : rest) = goRoots (go ty c acc) rest
     go :: LlvmType -> LlvmConst -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
        -> (Map ConstKey Int, [(LlvmType, LlvmConst)])
     go ty c acc@(tab, order) = case c of
@@ -1044,17 +1089,25 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     -- 'goC'). The old @l' ++ [(actual, c)]@ snoc copied the whole
     -- order per new constant (quadratic in the function-constant
     -- count) and the old @length l'@ id walked it again.
+    -- Total strict walks replacing the former 'Data.List.foldl''
+    -- sites; identical emission-order numbering.
     (_, _, ids0, tys, ctab0, revClist) =
-      Data.List.foldl' goBlock (0, 0, Map.empty, Map.empty,
-                      Map.empty, []) blocks
+      goBlocks (0, 0, Map.empty, Map.empty,
+                Map.empty, []) blocks
+    goBlocks !acc [] = acc
+    goBlocks !acc (blk : rest) = goBlocks (goBlock acc blk) rest
     clist = reverse revClist
     baseArgs = base + length argTys
     ctab = Map.map (baseArgs +) ctab0
     ids = Map.map (baseArgs + length clist +) ids0
     goBlock (tmp, next, im, tm, cm, cl) blk =
-      Data.List.foldl' goInst (tmp, next, im, tm, cm, cl) (blockInsts blk)
+      goInsts (tmp, next, im, tm, cm, cl) (blockInsts blk)
+    goInsts !acc [] = acc
+    goInsts !acc (inst : insts) = goInsts (goInst acc inst) insts
     goInst (tmp, next, im, tm, cm, cl) inst =
-      let (cm', cl') = Data.List.foldl' goV (cm, cl) (valConstOperands inst)
+      let (cm', cl') = goVs (cm, cl) (valConstOperands inst)
+          goVs !acc [] = acc
+          goVs !acc (vc : vcs) = goVs (goV acc vc) vcs
           (im', tm', tmp', next') =
             case instResultType (resType tmFull) inst of
               Nothing -> (im, tm, tmp, next)
@@ -1081,10 +1134,11 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
                         -- Note [B7 linear function constants]: @l@ is
                         -- reverse-numbering order, @m@ assigns the
                         -- dense ids, so @Map.size m'@ is the next id).
-                        let (m', l') = Data.List.foldl' (\(a, b) (t, x) ->
-                                                 let (a', b') = goC2 t x (a, b)
-                                                 in (a', b'))
-                                              (m, l) (funcChildren actual c)
+                        let (m', l') = goKids (m, l) (funcChildren actual c)
+                            goKids !(a, b) [] = (a, b)
+                            goKids !(a, b) ((t, x) : rest) =
+                              let (a', b') = goC2 t x (a, b)
+                              in (a', b') `seq` goKids (a', b') rest
                             -- Provisional 0-based id; rebased past the
                             -- arguments (and, for results, past all
                             -- function constants) after the walk.
@@ -1471,7 +1525,11 @@ encOverflowFlags fs =
   let bit NoUnsignedWrap = 0
       bit NoSignedWrap   = 1
       bit Exact          = 0
-      w = Data.List.foldl' (\a f -> a .|. (1 `shiftL` bit f)) (0 :: Word64) fs
+      -- Total strict walk replacing the former 'Data.List.foldl''
+      -- site; identical flag-word bits.
+      w = goBits (0 :: Word64) fs
+      goBits !a [] = a
+      goBits !a (f : rest) = goBits (a .|. (1 `shiftL` bit f)) rest
   in if null fs then Nothing else Just w
 
 -- | CALL record @CCInfo@ word.
@@ -1665,7 +1723,12 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
           | Set.member x seen = Just x
           | otherwise = go (Set.insert x seen) xs
     -- Pass 1: shape of every block (so 'succs' below is total).
-    pass1 = Data.List.foldl' (\() b -> validateShape b) () blocks
+    -- Total strict walk replacing the former 'Data.List.foldl''
+    -- site; each shape is forced via @case ... of () ->@ (see the
+    -- 'validateFunc' contract above).
+    pass1 = goShapes blocks
+    goShapes [] = ()
+    goShapes (b : bs) = case validateShape b of () -> goShapes bs
     validateShape blk = case snocView (blockInsts blk) of
       Nothing -> werr ("empty block: " ++ blockName blk)
       Just (mid, t)
@@ -1684,16 +1747,27 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
     -- quadratic in the block count; the map holds the same
     -- predecessor sets (order is irrelevant: only lengths and
     -- membership are checked).
-    pass2 = Data.List.foldl' (\() b -> validatePhis b) () blocks
-    predMap = Data.List.foldl' filePred Map.empty blocks
-    filePred m b =
-      Data.List.foldl' (\m' s -> Map.insertWith (++) s [blockName b] m') m (succs b)
+    -- Total strict walks replacing the former 'Data.List.foldl''
+    -- sites; identical predecessor filing.
+    pass2 = goPhis blocks
+    goPhis [] = ()
+    goPhis (b : bs) = case validatePhis b of () -> goPhis bs
+    predMap = goFiles Map.empty blocks
+    goFiles !m [] = m
+    goFiles !m (b : bs) = goFiles (filePred m b) bs
+    filePred m b = goSuccs (blockName b) m (succs b)
+    goSuccs _ !m' [] = m'
+    goSuccs bn !m' (s : ss) =
+      goSuccs bn (Map.insertWith (++) s [bn] m') ss
     validatePhis blk =
       let is = blockInsts blk
           (phis, rest) = span isPhi is
       in if any isPhi rest
          then werr ("phi not grouped at top of block: " ++ blockName blk)
-         else Data.List.foldl' (\() i -> checkPhi blk i) () phis
+         else goChecks phis
+      where
+        goChecks [] = ()
+        goChecks (i : is) = case checkPhi blk i of () -> goChecks is
     isPhi (IPhi _ _) = True
     isPhi _          = False
     checkPhi blk (IPhi _ pairs) =
@@ -1733,14 +1807,23 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
           -- not see ('resTy' reported a forward reference).
           tm = funcTmpTypes params insts
           prod = funcTmpDefs insts
-      in Data.List.foldl' (\() inst -> checkInst tm prod inst) () insts
+      in goInsts tm prod insts
       where
         params = map fst (funParams f)
+        -- Total strict walks replacing the former
+        -- 'Data.List.foldl'' sites; every check is forced via
+        -- @case ... of () ->@.
+        goInsts _ _ [] = ()
+        goInsts tm prod (inst : rest) =
+          case checkInst tm prod inst of () -> goInsts tm prod rest
+        goOpnds _ _ _ [] = ()
+        goOpnds tm prod inst (opnd : rest) =
+          case checkOp tm prod inst opnd of () -> goOpnds tm prod inst rest
         checkInst tm prod inst = case inst of
           ICast op a dt ->
             let at = resTy tm a
             in if castOk op at dt
-               then Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+               then goOpnds tm prod inst (typedOperands inst)
                else werr ("invalid cast in function " ++ funName f
                           ++ ": " ++ show op ++ " of " ++ show at
                           ++ " (operand " ++ show a ++ ") to " ++ show dt)
@@ -1748,9 +1831,8 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
           -- checked before the generic operand walk below.
           IGetElementPtr _ st _ idxs ->
             case checkGepIdxs params tm st idxs of
-              () -> Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) ()
-                      (typedOperands inst)
-          _ -> Data.List.foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+              () -> goOpnds tm prod inst (typedOperands inst)
+          _ -> goOpnds tm prod inst (typedOperands inst)
         checkOp tm prod inst (mt, v) = case mt of
           Just t -> case v of
             ValConst c -> case constTypeOf c of

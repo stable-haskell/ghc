@@ -43,10 +43,6 @@ module LlvmProtoTable
 
 import LlvmBitcodeAst
 
--- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
--- also re-exports it from the Prelude, so the qualified use is the
--- spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -206,11 +202,14 @@ buildProtoTable iface m = (table, conflicts)
             in case cands of
               []     -> (CanonicalFuncProto TyVoid [] False CCC, [])
               (p:ps) ->
-                let (merged, clashed) =
-                      Data.List.foldl' step (p, False) ps
+                let (merged, clashed) = mergeAll (p, False) ps
                     step (acc, c) q =
                       let (mrg, clash) = mergeProto acc q
                       in (mrg, c || clash)
+                    -- Total: explicit strict recursion over candidates (no bare 'foldl'').
+                    mergeAll acc [] = acc
+                    mergeAll acc (q : rest) =
+                      let acc' = step acc q in acc' `seq` mergeAll acc' rest
                     ccList = map cfpCC cands
                     conf = if clashed
                       then [ ProtoConflict name ["callconv"]
@@ -300,8 +299,11 @@ canonicalizeModule iface m = (m', tableConflicts ++ dupConflicts)
     dedup :: [LlvmFunc] -> ([LlvmFunc], [ProtoConflict])
     dedup funcs = (ordered, confs)
       where
-        (byName, ordRev, confsRev) =
-          Data.List.foldl' insert (Map.empty, [], []) funcs
+        (byName, ordRev, confsRev) = insertAll (Map.empty, [], []) funcs
+        -- Total: explicit strict recursion over functions (no bare 'foldl'').
+        insertAll acc [] = acc
+        insertAll acc (g : rest) =
+          let acc' = insert acc g in acc' `seq` insertAll acc' rest
         insert (mp, namesRev, errsRev) f =
           case Map.lookup (funName f) mp of
             Nothing ->

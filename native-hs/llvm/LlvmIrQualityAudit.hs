@@ -54,10 +54,6 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Bits ((.&.))
--- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
--- also re-exports it from the Prelude, so the qualified use is the
--- spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -214,11 +210,19 @@ callAgrees fnMap cc ty name = case Map.lookup name fnMap of
 -- | @(agreeing, total)@ direct-call sites: how many 'ICall's with a
 -- 'ValGlobal' callee match their target's prototype and convention.
 --
--- Note [B3 single pass]: the fold counts agreeing and total sites in
--- one traversal instead of filtering the site list twice.
+-- Note [B3 single pass]: the single-pass walk counts agreeing and
+-- total sites in one traversal instead of filtering the site list
+-- twice.
 prototypeAgreement :: LlvmModule -> (Int, Int)
-prototypeAgreement m = Data.List.foldl' count (0, 0) sites
+prototypeAgreement m = goSites (0, 0) sites
   where
+    -- Total strict site walk replacing the former 'Data.List.foldl''
+    -- site; identical left-to-right order and counts.
+    goSites :: (Int, Int) -> [(CallConv, LlvmType, String)] -> (Int, Int)
+    goSites (!agree, !total) [] = (agree, total)
+    goSites (!agree, !total) (site : rest) =
+      let acc' = count (agree, total) site
+      in acc' `seq` goSites acc' rest
     fns = Map.fromList [(funName f, f) | f <- modFuncs m]
     sites =
       [ (cc, ty, name)
@@ -238,23 +242,45 @@ funcSpuriousCasts exempt fnNames f
   | Set.member (funName f) exempt = 0
   | Just blocks <- funBody f =
       let (atys, itys) = funcTypeEnv fnNames f
-      in Data.List.foldl' (\n blk -> Data.List.foldl' (\m i -> m + countInst atys itys i)
-                                  n (blockInsts blk)) 0 blocks
+          -- Total strict block/instruction walks replacing the former
+          -- nested 'Data.List.foldl'' sites; identical left-to-right
+          -- order and counts.
+          goBlocks :: Int -> [LlvmBlock] -> Int
+          goBlocks !n [] = n
+          goBlocks !n (blk : rest) =
+            let n' = goInsts n (blockInsts blk)
+            in n' `seq` goBlocks n' rest
+          goInsts :: Int -> [LlvmInst] -> Int
+          goInsts !n [] = n
+          goInsts !n (i : is) =
+            let n' = n + countInst atys itys i
+            in n' `seq` goInsts n' is
+      in goBlocks 0 blocks
   | otherwise = 0
 
 -- | Count of spurious pointer\/integer laundering casts, honouring
 -- exemptions (function bodies named in the set are skipped).
 --
--- Note [B7 fused counting]: strict left folds count each function
+-- Note [B7 fused counting]: strict recursions count each function
 -- and global with no intermediate lists (see 'funcSpuriousCasts').
 -- The old nested @sum@ comprehensions allocated a list per block
 -- plus one per module; the counts are unchanged.
 spuriousCastCount :: AuditExemptions -> LlvmModule -> Int
 spuriousCastCount ex m =
-  Data.List.foldl' (\n f -> n + funcSpuriousCasts (exemptSet ex) fnNames f)
-    0 (modFuncs m)
-    + Data.List.foldl' countOneConst 0 (modGlobals m)
+  goFuncs 0 (modFuncs m) + goConsts 0 (modGlobals m)
   where
+    -- Total strict walks replacing the former 'Data.List.foldl''
+    -- sites; identical left-to-right order and counts.
+    goFuncs :: Int -> [LlvmFunc] -> Int
+    goFuncs !n [] = n
+    goFuncs !n (f : rest) =
+      let n' = n + funcSpuriousCasts (exemptSet ex) fnNames f
+      in n' `seq` goFuncs n' rest
+    goConsts :: Int -> [LlvmGlobal] -> Int
+    goConsts !n [] = n
+    goConsts !n (g : rest) =
+      let n' = countOneConst n g
+      in n' `seq` goConsts n' rest
     fnNames = Map.fromList [(funName g, ()) | g <- modFuncs m]
     countOneConst n g = case globInit g of
       Just c -> n + countConst c
@@ -287,15 +313,15 @@ data ModuleQualityMetrics = ModuleQualityMetrics
 -- | Measure a module. Shares the gate's own queries, so a metric and
 -- the corresponding gate verdict can never disagree.
 --
--- Note [B7 fused metrics]: one strict left fold over the functions
--- measures every count. The old code traversed the function list
--- once per record field plus full extra traversals inside
--- 'spuriousCastCount' and 'prototypeAgreement'; each leg reuses the
--- gate's own per-function queries ('funcSpuriousCasts',
+-- Note [B7 fused metrics]: one total strict recursion over the
+-- functions measures every count. The old code traversed the
+-- function list once per record field plus full extra traversals
+-- inside 'spuriousCastCount' and 'prototypeAgreement'; each leg
+-- reuses the gate's own per-function queries ('funcSpuriousCasts',
 -- 'callAgrees'), so values agree exactly.
 moduleQualityMetrics :: AuditExemptions -> LlvmModule
                      -> ModuleQualityMetrics
-moduleQualityMetrics ex m = finalize (Data.List.foldl' step (0, 0, 0, 0, 0, 0, 0) fns)
+moduleQualityMetrics ex m = finalize (goSteps (0, 0, 0, 0, 0, 0, 0) fns)
   where
     fns = modFuncs m
     fnMap = Map.fromList [(funName f, f) | f <- fns]
@@ -303,6 +329,14 @@ moduleQualityMetrics ex m = finalize (Data.List.foldl' step (0, 0, 0, 0, 0, 0, 0
     exempt = exemptSet ex
     finalize (nf, nd, nb, ni, nc, ag, to) =
       ModuleQualityMetrics nf nd nb ni nc ag to
+    -- Total strict walks replacing the former nested
+    -- 'Data.List.foldl'' sites; identical counts and order.
+    goSteps :: (Int, Int, Int, Int, Int, Int, Int) -> [LlvmFunc]
+            -> (Int, Int, Int, Int, Int, Int, Int)
+    goSteps !acc [] = acc
+    goSteps !acc (f : rest) =
+      let acc' = step acc f
+      in acc' `seq` goSteps acc' rest
     step (!nf, !nd, !nb, !ni, !nc, !ag, !to) f =
       ( nf + 1, nd + defined1, nb + nBlocks, ni + nInsts
       , nc + funcSpuriousCasts exempt fnNames f, ag + sAgree, to + sTotal
@@ -316,9 +350,23 @@ moduleQualityMetrics ex m = finalize (Data.List.foldl' step (0, 0, 0, 0, 0, 0, 0
           Just bs -> bs
           Nothing -> []
         nBlocks = length blocks
-        nInsts = Data.List.foldl' (\n blk -> n + length (blockInsts blk)) 0 blocks
-        (sAgree, sTotal) = Data.List.foldl' overBlock (0, 0) blocks
-        overBlock (!a, !t) blk = Data.List.foldl' overInst (a, t) (blockInsts blk)
+        nInsts = goCount 0 blocks
+        goCount :: Int -> [LlvmBlock] -> Int
+        goCount !n [] = n
+        goCount !n (blk : blks) =
+          let n' = n + length (blockInsts blk)
+          in n' `seq` goCount n' blks
+        (sAgree, sTotal) = goOver (0, 0) blocks
+        goOver :: (Int, Int) -> [LlvmBlock] -> (Int, Int)
+        goOver !acc [] = acc
+        goOver !acc (blk : blks) =
+          let acc' = goInst acc (blockInsts blk)
+          in acc' `seq` goOver acc' blks
+        goInst :: (Int, Int) -> [LlvmInst] -> (Int, Int)
+        goInst !acc [] = acc
+        goInst !acc (inst : is) =
+          let acc' = overInst acc inst
+          in acc' `seq` goInst acc' is
         overInst (!a, !t) inst = case inst of
           ICall _ cc ty (ValGlobal name) _ _ ->
             (if callAgrees fnMap cc ty name then a + 1 else a, t + 1)
