@@ -1069,10 +1069,7 @@ lamToExpr mg = do
       let usedSet = Set.fromList [n | (_, n) <- exprFreeVars body]
           cands = ["lamWild" ++ show i | i <- [1 :: Int ..]]
           fresh = filter (`Set.notMember` usedSet) cands
-          binders = zipWith pick ps fresh
-          pick (PVar v) _ = v
-          pick PWild f = f
-          pick _ _ = error "lamToExpr: non-variable pattern"
+      binders <- mapM pickBinder (zip ps fresh)
       return (ELam binders body)
     _ -> case cls of
       [] -> Left "empty lambda"
@@ -1084,6 +1081,9 @@ lamToExpr mg = do
     isVarWild PWild = True
     isVarWild (PVar _) = True
     isVarWild _ = False
+    pickBinder (PVar v, _) = Right v
+    pickBinder (PWild, f) = Right f
+    pickBinder _ = Left "lamToExpr: non-variable pattern"
     singlePat ([p], body) = Right (p, body)
     singlePat _ =
       Left "multi-pattern lambda alternatives are outside the DeclSCC subset"

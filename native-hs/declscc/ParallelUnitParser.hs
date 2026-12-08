@@ -37,6 +37,7 @@ module ParallelUnitParser
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import Data.List (group, sort, sortOn)
+import qualified Data.List (foldl')
 
 import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
@@ -146,7 +147,7 @@ tokenize (c:cs)
 lexNum :: String -> [Tok]
 lexNum s =
   let (ds, rest) = span isDigit s
-  in TInt (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  in TInt (Data.List.foldl' (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
     : tokenize rest
 
 lexStr :: String -> [Tok]
@@ -334,7 +335,7 @@ parseAppTy = do
   parts <- many1A parseAtomTy
   case parts of
     [] -> pfail "expected type application"
-    (x : xs) -> return (foldl TApp x xs)
+    (x : xs) -> return (Data.List.foldl' TApp x xs)
   where
     many1A p = do
       a <- p
@@ -593,7 +594,7 @@ parseApp :: P Expr
 parseApp = do
   f <- parseAtom
   args <- manyArg
-  return (foldl EApp f args)
+  return (Data.List.foldl' EApp f args)
   where
     -- Application arguments stay on the callee's line: crossing a
     -- newline here would eat the next @case@ alternative or the next

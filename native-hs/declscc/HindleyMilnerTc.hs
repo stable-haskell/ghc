@@ -34,6 +34,7 @@ module HindleyMilnerTc
   ) where
 
 import Data.List (sort)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -286,13 +287,13 @@ expandSyn syns = go (0 :: Int)
     expandApp depth n args =
       let (mq, occ) = splitQualLocal n
       in case mq of
-        Just _ -> Right (foldl TApp (TCon n) args)
+        Just _ -> Right (Data.List.foldl' TApp (TCon n) args)
         Nothing -> case Map.findWithDefault [] occ synIx of
           [(params, body)]
             | length params == length args ->
               go (depth + 1) (substTy (Map.fromList (zip params args)) body)
-            | otherwise -> Right (foldl TApp (TCon n) args)
-          _ -> Right (foldl TApp (TCon n) args)
+            | otherwise -> Right (Data.List.foldl' TApp (TCon n) args)
+          _ -> Right (Data.List.foldl' TApp (TCon n) args)
 
 substTy :: Map Name Ty -> Ty -> Ty
 substTy s t = case t of
@@ -317,7 +318,7 @@ monoOfSurface env t = case t of
   TFun a b -> MFun <$> monoOfSurface env a <*> monoOfSurface env b
   TList a -> MList <$> monoOfSurface env a
   TForall vs b -> do
-    let env' = foldl (\e v -> Map.insert v (MCon ("@skolem:" ++ v)) e) env vs
+    let env' = Data.List.foldl' (\e v -> Map.insert v (MCon ("@skolem:" ++ v)) e) env vs
     monoOfSurface env' b
 
 -- ------------------------------------------------------------ environment build
@@ -360,7 +361,7 @@ buildTcEnv ru = case mapM buildCon (Map.toList (ruTypes ru)) of
       Right expanded -> case mapM (monoOfSurface env) expanded of
         Left e -> Left ("in `" ++ m ++ "." ++ occ ++ "." ++ c ++ "`: " ++ e)
         Right monoArgs ->
-          let result = foldl MApp (MCon occ) (map MVar pvs)
+          let result = Data.List.foldl' MApp (MCon occ) (map MVar pvs)
           in Right (c, (pvs, monoArgs, result))
     wiredCons =
       [ ("True", ([], [], MCon "Bool"))
@@ -443,7 +444,7 @@ inferExpr env globals locals q e = case e of
           return (applySubst s tr)
   RLam vs b -> do
     tvs <- mapM (const freshVar) vs
-    let locals' = foldl (\m (v, t) -> Map.insert v t m) locals (zip vs tvs)
+    let locals' = Data.List.foldl' (\m (v, t) -> Map.insert v t m) locals (zip vs tvs)
     tb <- inferExpr env globals locals' q b
     s <- getSubst
     let tvs' = map (applySubst s) tvs
@@ -476,13 +477,13 @@ inferBinds :: TcEnv -> Map QName MonoTy -> LocalEnv -> QName
            -> [Name] -> [RExpr] -> Tc LocalEnv
 inferBinds env globals locals q vs es = do
   goals <- mapM (const freshVar) vs
-  let pre = foldl (\m (v, g) -> Map.insert v g m) locals (zip vs goals)
+  let pre = Data.List.foldl' (\m (v, g) -> Map.insert v g m) locals (zip vs goals)
   tys <- mapM (inferExpr env globals pre q) es
   s <- getSubst
   let tys' = map (applySubst s) tys
       genTys = [ generalize (envFvs s pre) t | t <- tys' ]
   monos <- mapM instantiate genTys
-  return (foldl (\m (v, t) -> Map.insert v t m) locals (zip vs monos))
+  return (Data.List.foldl' (\m (v, t) -> Map.insert v t m) locals (zip vs monos))
   where
     envFvs s pre = ordNub (concatMap (monoFreeVars . applySubst s) (Map.elems pre))
 
@@ -491,7 +492,7 @@ inferAlt :: TcEnv -> Map QName MonoTy -> LocalEnv -> QName
 inferAlt env globals locals q ts tr (p, b) = do
   (binds, tpat) <- inferPat env q p
   unify q ts tpat
-  let locals' = foldl (\m (v, t) -> Map.insert v t m) locals binds
+  let locals' = Data.List.foldl' (\m (v, t) -> Map.insert v t m) locals binds
   tb <- inferExpr env globals locals' q b
   unify q tb tr
 
