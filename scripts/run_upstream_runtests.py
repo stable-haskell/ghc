@@ -3686,26 +3686,30 @@ def write_cluster_report(store_path, catalog_path, report_path):
 # (job-0119: all 10,463 verdicts lost).  The pinned driver file
 # cannot be patched, so this runner launches it through a minimal
 # inline ``-c`` transport (:func:`build_driver_launch_argv`) that
-# re-execs the driver's own source with a single in-memory None-guard
+# re-execs the driver's own source with an in-memory None-guard
 # (a ``None`` stat renders as ``0``; every non-``None`` value formats
-# exactly as before), and -- after the driver exits --
-# ``ensure_driver_outputs`` verifies both files (present, non-empty,
-# and -- for JUnit -- parsing as XML with a testsuite root) as an
-# additional safety net.  Anything missing or unusable is replaced by
-# a minimal well-formed fallback recording the harness-level failure,
-# and the run reports nonzero.  Valid driver outputs are never
-# touched, so honest per-test evidence always wins.
+# exactly as before) plus a ``sys.meta_path`` import hook guarding
+# the imported ``perf_notes`` module (see Note [perf_notes None-stat
+# guard]: a ``None``/``'None'`` stat contributes no value instead of
+# dying with ``ValueError`` in ``get_commit_metric``), and -- after
+# the driver exits -- ``ensure_driver_outputs`` verifies both files
+# (present, non-empty, and -- for JUnit -- parsing as XML with a
+# testsuite root) as an additional safety net.  Anything missing or
+# unusable is replaced by a minimal well-formed fallback recording
+# the harness-level failure, and the run reports nonzero.  Valid
+# driver outputs are never touched, so honest per-test evidence
+# always wins.
 #
 # Note [None-safe driver launch]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The transport is the same source, same interpreter, same arguments,
-# with only the crashing format guarded: it preserves the driver's
+# with only the crashing formats guarded: it preserves the driver's
 # ``sys.argv`` (``argv[0]`` is the driver path, exactly as in a
 # direct launch), ``__file__``, ``__name__ == '__main__'``,
 # ``sys.path[0]`` (the driver directory, exactly as in a direct
 # launch), stdio, exit code, and every ``--config`` / ``-e`` payload
-# byte-identically.  When the guard pattern is absent (a future
-# driver that fixed or reworded the line), the source runs
+# byte-identically.  When a guard pattern is absent (a future
+# driver that fixed or reworded the line), that source runs
 # unmodified and ``ensure_driver_outputs`` below stays the safety
 # net.
 DRIVER_NONE_GUARD_PATTERN = (
@@ -3713,12 +3717,44 @@ DRIVER_NONE_GUARD_PATTERN = (
 DRIVER_NONE_GUARD_REPLACEMENT = (
     r"(0 if \1 is None else int(\1))")
 
+# Note [perf_notes None-stat guard]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testsuite/driver/perf_notes.py`` is IMPORTED as a module
+# (by ``testlib.py``), so the ``re.sub`` over the ``runtests.py``
+# source above can never reach it: ``get_commit_metric`` runs
+# ``currentValues.append(float(perfStat.value))`` (line 587) over
+# every collected stat, and on lanes where perf compiles fail closed
+# the stat value is the string ``'None'`` (or ``None``), killing a
+# 4+ hour ``--skip-perf-tests`` run with ``ValueError: could not
+# convert string to float: 'None'`` AFTER all verdicts were computed
+# (d3 job-1592 / d4 job-1610: ``runtests.py`` exits ``rc=1`` with no
+# usable outputs).  The transport therefore installs a ``sys.meta_path``
+# finder BEFORE executing the driver: when the driver imports
+# ``perf_notes`` (top-level or as ``<pkg>.perf_notes``), the hook
+# loads that module's own file with a single in-memory statement
+# guard -- ``<list>.append(float(<expr>.value))`` runs only when
+# ``<expr>.value`` is neither ``None`` nor ``'None'`` (the missing
+# stat contributes no value instead of crashing the tabulation).
+# Every other statement -- including ``float(...)`` over genuinely
+# corrupt values such as ``'bad-num'`` -- executes unmodified, so a
+# real ``ValueError`` still surfaces exactly as upstream raises it.
+# ``builtins.float`` is never touched: the guard is purely a
+# source-level statement skip inside the imported ``perf_notes``
+# module, applied through the documented single-source pair below.
+PERF_NOTES_NONE_GUARD_PATTERN = (
+    r"^([ \t]*)([A-Za-z_][A-Za-z0-9_\.]*)\.append\(\s*float\(\s*"
+    r"([A-Za-z_][A-Za-z0-9_\.]*\.value)\s*\)\s*\)")
+PERF_NOTES_NONE_GUARD_REPLACEMENT = (
+    r"\1if \3 not in (None, 'None'): \2.append(float(\3))")
+
 # Inline ``-c`` transport re-executing the upstream driver None-safely
-# (see Note [None-safe driver launch]).  Operands: ``sys.argv[1]``
-# is the driver path, ``sys.argv[2:]`` the driver args.  Built from
-# the single-source guard pair above so the transport can never drift
-# from the documented pattern.
+# (see Notes [None-safe driver launch] and [perf_notes None-stat
+# guard]).  Operands: ``sys.argv[1]`` is the driver path,
+# ``sys.argv[2:]`` the driver args.  Built from the single-source
+# guard pairs above so the transport can never drift from the
+# documented patterns.
 DRIVER_RUNNER_CODE = (
+    "import importlib.abc as _iabc\n"
     "import os, re, sys\n"
     "driver = sys.argv[1]\n"
     "sys.argv = sys.argv[1:]\n"
@@ -3727,6 +3763,29 @@ DRIVER_RUNNER_CODE = (
     "    sys.path[0] = driver_dir\n"
     "else:\n"
     "    sys.path.insert(0, driver_dir)\n"
+    "class _PerfNotesNoneGuardFinder(_iabc.MetaPathFinder, _iabc.Loader):\n"
+    "    def find_spec(self, name, path=None, target=None):\n"
+    "        if name.rpartition('.')[2] != 'perf_notes':\n"
+    "            return None\n"
+    "        import importlib.machinery as _imm\n"
+    "        search = list(path) if path is not None else list(sys.path)\n"
+    "        for entry in search:\n"
+    "            if not entry:\n"
+    "                continue\n"
+    "            cand = os.path.join(entry, 'perf_notes.py')\n"
+    "            if os.path.isfile(cand):\n"
+    "                return _imm.ModuleSpec(name, self, origin=cand)\n"
+    "        return None\n"
+    "    def create_module(self, spec):\n"
+    "        return None\n"
+    "    def exec_module(self, module):\n"
+    "        src = open(module.__spec__.origin, encoding='utf-8').read()\n"
+    "        src = re.sub(r'" + PERF_NOTES_NONE_GUARD_PATTERN + "',\n"
+    "                     r\"" + PERF_NOTES_NONE_GUARD_REPLACEMENT + "\",\n"
+    "                     src, flags=re.M)\n"
+    "        code = compile(src, module.__spec__.origin, 'exec')\n"
+    "        exec(code, module.__dict__)\n"
+    "sys.meta_path.insert(0, _PerfNotesNoneGuardFinder())\n"
     "text = open(driver, encoding='utf-8').read()\n"
     "text = re.sub(r'" + DRIVER_NONE_GUARD_PATTERN + "',\n"
     "              r'" + DRIVER_NONE_GUARD_REPLACEMENT + "', text)\n"
