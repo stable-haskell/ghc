@@ -594,7 +594,7 @@ filterClasses = map (first mapDecl)
     mapDecl (L l d) = L l (filterClass d)
     filterClass (TyClD x c@(ClassDecl {})) =
       TyClD x $ c { tcdSigs =
-        filter (liftA2 (||) (isUserSig . unLoc) isMinimalLSig) (tcdSigs c) }
+        filter (liftA2 (||) (isUserSig . unLoc) (isMinimalLSig @GhcRn)) (tcdSigs c) }
     filterClass d = d
 
 -- | Was this signature given by the user?
