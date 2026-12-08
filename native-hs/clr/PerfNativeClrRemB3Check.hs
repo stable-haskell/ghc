@@ -64,6 +64,7 @@ import qualified ClrLiveNofibCorpus as Corpus
 import qualified ClrLiveNofibKernels as Kernels
 import qualified ClrNofibHarness as Harness
 import qualified ClrNofibLiveExe as LiveExe
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.CPUTime (getCPUTime)
@@ -110,6 +111,12 @@ endsRet instrs = case reverse instrs of
 startsWith :: CilInstr -> [CilInstr] -> Bool
 startsWith want instrs = case instrs of
   first : _ -> first == want
+  _ -> False
+
+-- | The expected stdout ends in @LF@ (total: @reverse@ then match).
+endsLF :: String -> Bool
+endsLF s = case reverse s of
+  '\n' : _ -> True
   _ -> False
 
 -- | Regression: exact kernel counts per tier plus corpus and NoFib.
@@ -162,7 +169,7 @@ tier2StdoutChecks =
     )
   , ( "tier2-stdout:all-nonempty-lf"
     , all (\k -> not (null (rkExpectedStdout k))
-        && last (rkExpectedStdout k) == '\n') T2.tier2Kernels
+        && endsLF (rkExpectedStdout k)) T2.tier2Kernels
     )
   , ( "tier2-apps:live-prefix"
     , all (\k -> take 5 (rkApp k) == "live-") T2.tier2Kernels
@@ -388,7 +395,7 @@ liveExeChecks =
 timeLookups :: [Corpus.LiveProgram] -> Int -> IO (Integer, Int)
 timeLookups progs reps = do
   t0 <- getCPUTime
-  let total = foldl' (\acc _ ->
+  let total = Data.List.foldl' (\acc _ ->
         case Corpus.lookupProgramB3 "zzz-no-such-bench" progs of
           Just _ -> acc + 1000000
           Nothing -> acc + 1) 0 [1 .. reps]

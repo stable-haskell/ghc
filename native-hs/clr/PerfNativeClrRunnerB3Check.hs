@@ -60,6 +60,7 @@ module Main (main) where
 import Data.Char (toLower)
 import Data.Either (isRight)
 import Data.List (isInfixOf, isSuffixOf)
+import qualified Data.List (foldl)
 import Data.Word (Word32)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
@@ -247,9 +248,9 @@ legacyOneLine (ks, t0, t6) =
 
 -- | Legacy node census: lazy left folds throughout.
 legacyCountNodes :: MstgModule -> NodeCounts
-legacyCountNodes mm = foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
+legacyCountNodes mm = Data.List.foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
   where
-    nodesItem (MBindGroup _ binds) = foldl addNodes zeroNodes (map nodesBind binds)
+    nodesItem (MBindGroup _ binds) = Data.List.foldl addNodes zeroNodes (map nodesBind binds)
     nodesItem (MStringItem _ _) = zeroNodes
     nodesBind (MstgBind _ rhs) = nodesRhs rhs
     nodesRhs (MClosure _ _ _ _ body _ _) = nodesExpr body
@@ -264,11 +265,11 @@ legacyCountNodes mm = foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
       MCon _ _ -> zeroNodes {ncCon = 1}
       MOp _ _ _ _ -> zeroNodes
       MCase scrut _ _ alts ->
-        foldl addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
+        Data.List.foldl addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
       MLet _ binds body ->
-        foldl addNodes (nodesExpr body) (map nodesBind binds)
+        Data.List.foldl addNodes (nodesExpr body) (map nodesBind binds)
       MLetNoEscape _ binds body ->
-        foldl addNodes (nodesExpr body) (map nodesBind binds)
+        Data.List.foldl addNodes (nodesExpr body) (map nodesBind binds)
       MTick _ body -> nodesExpr body
       MDirectCall _ _ _ -> zeroNodes {ncDirectCall = 1}
       MPureRecCall _ _ _ _ -> zeroNodes {ncPureRec = 1}
