@@ -646,9 +646,15 @@ class PriorityResourceTriadTest(unittest.TestCase):
             self.assertIn(f"{t['id']}: {t.get('priority')}", md)
         snap = render.render_snapshot(ctx)
         cap = snap["capacity"]
+        # Mirrors capacity_summary: non-ISOLATED tracks, only
+        # IN_FLIGHT / READY_PARALLEL slices (DEP_GATED excluded).
         live_p0_slices = sum(
-            1 for t in tracks if t.get("priority") == "P0"
-            for _ in (t.get("missing_to_100", []) or []))
+            1 for t in tracks
+            if t.get("priority") == "P0"
+            and t.get("status") != "ISOLATED"
+            for m in (t.get("missing_to_100", []) or [])
+            if isinstance(m, dict)
+            and m.get("state") in ("IN_FLIGHT", "READY_PARALLEL"))
         self.assertEqual(cap["p0_unblockers"], live_p0_slices)
         self.assertEqual(
             sum(cap["class_counts"].values()),
@@ -880,7 +886,15 @@ class GanttAndCommitHoverTest(unittest.TestCase):
         for key in ("makespan_min", "total_work_min", "parallelism_factor",
                     "projected_done_utc", "lanes", "items", "slots"):
             self.assertIn(key, gantt, key)
-        self.assertEqual(len(gantt["lanes"]), 9)
+        # Default capacity raised (commit 4d371a510): local_lm=12,
+        # local_h=1, remote_x=3 for 16 lanes total.
+        self.assertEqual(len(gantt["lanes"]), 16)
+        self.assertEqual(gantt["lanes"],
+                         [f"Local-{i + 1}" for i in range(12)]
+                         + ["BuildLock-1"]
+                         + [f"Remote-{i + 1}" for i in range(3)])
+        self.assertEqual(gantt["slots"],
+                         {"local_lm": 12, "local_h": 1, "remote_x": 3})
         crit = [i for i in gantt["items"] if i["is_critical"]]
         self.assertTrue(crit)
 
@@ -1252,27 +1266,29 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
             self.assertIn(token, html_text)
 
     def test_positive_calibration_math_and_surfaces(self):
-        # Re-pinned 2026-11-30: Batches 76/78/79/80 harvested slices grew
-        # the live calibration file 45 -> 217 records (queue
-        # auto-ingestion, Lane 93). Same assertions, new live values,
-        # recomputed from the collector (never copied).
+        # Re-pinned 2026-12-08: auto-harvesters grew the live calibration
+        # file 217 -> 272 records (queue auto-ingestion, Lane 93). Same
+        # assertions, new live values, recomputed from the collector
+        # (never copied). The 217 floor stays as the minimum so future
+        # appends never break the contract on count alone.
         calib = render.collect_estimate_calibration(REPO)
-        self.assertEqual(calib["samples"], 217)
-        self.assertAlmostEqual(calib["median_ratio"], 0.7, places=3)
-        self.assertAlmostEqual(calib["mae_min"], 21.22, places=2)
-        self.assertEqual(calib["over_estimated"], 161)
-        self.assertEqual(calib["under_estimated"], 51)
+        self.assertGreaterEqual(calib["samples"], 217)
+        self.assertEqual(calib["samples"], 272)
+        self.assertAlmostEqual(calib["median_ratio"], 0.622, places=3)
+        self.assertAlmostEqual(calib["mae_min"], 25.39, places=2)
+        self.assertEqual(calib["over_estimated"], 207)
+        self.assertEqual(calib["under_estimated"], 60)
         per = calib["per_class"]
         self.assertEqual(set(per), {"L", "M", "H", "X"})
         self.assertEqual(
             (per["L"]["samples"], per["M"]["samples"],
-             per["H"]["samples"], per["X"]["samples"]), (38, 161, 7, 11))
+             per["H"]["samples"], per["X"]["samples"]), (38, 216, 7, 11))
         self.assertAlmostEqual(per["L"]["median_ratio"], 0.7417, places=4)
-        self.assertAlmostEqual(per["M"]["median_ratio"], 0.6667, places=4)
+        self.assertAlmostEqual(per["M"]["median_ratio"], 0.6, places=4)
         self.assertAlmostEqual(per["H"]["median_ratio"], 0.6167, places=4)
         self.assertAlmostEqual(per["X"]["median_ratio"], 0.4889, places=4)
         self.assertAlmostEqual(per["L"]["mae_min"], 12.97, places=2)
-        self.assertAlmostEqual(per["M"]["mae_min"], 18.92, places=2)
+        self.assertAlmostEqual(per["M"]["mae_min"], 24.76, places=2)
         # H/X stay guarded (under 15 samples Lane 93 trusts no multiplier).
         self.assertTrue(per["H"]["guarded_fallback"])
         self.assertTrue(per["X"]["guarded_fallback"])
@@ -1281,7 +1297,7 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertEqual(calib["biggest_over"]["slice_id"],
                          "ccs-prof-ways")
         self.assertEqual(calib["biggest_under"]["slice_id"],
-                         "jvm-temurin-optasm-j8")
+                         "job-1461")
         ctx = _live_context()
         html_text = render.render_html(ctx)
         makespan = ctx["gantt"]["makespan_min"]
@@ -1297,7 +1313,8 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertIn("Estimate calibration:", render.render_md(ctx))
         snap = render.render_snapshot(ctx)
         self.assertIn("calibration", snap)
-        self.assertEqual(snap["calibration"]["samples"], 217)
+        self.assertGreaterEqual(snap["calibration"]["samples"], 217)
+        self.assertEqual(snap["calibration"]["samples"], 272)
 
     def test_negative_malformed_calibration_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2517,7 +2534,11 @@ class StartedAtGanttTriadTest(unittest.TestCase):
     def test_positive_live_calibration_carries_started_at(self):
         data = json.loads((REPO / "docs/reports/estimate-calibration.json")
                           .read_text(encoding="utf-8"))
-        self.assertEqual(len(data["records"]), 217)
+        # Floor, not an exact pin: auto-harvesters append records, so the
+        # file only grows (217 at Batch 80, 272 now). Every record must
+        # still carry a valid started_at <= completed_at.
+        self.assertGreaterEqual(len(data["records"]), 217)
+        self.assertTrue(data["records"])
         for rec in data["records"]:
             self.assertIn("started_at", rec)
             started = render._parse_started_epoch(rec["started_at"])
@@ -2666,7 +2687,9 @@ class StartedAtGanttTriadTest(unittest.TestCase):
         once = render.collect_past_work_items(data["records"], anchor)
         twice = render.collect_past_work_items(data["records"], anchor)
         self.assertEqual(once, twice)
-        self.assertEqual(len(once), 217)
+        # Floor, not an exact pin: the file grows as harvesters append.
+        self.assertGreaterEqual(len(once), 217)
+        self.assertTrue(once)
 
 
 class GanttPinchZoomTriadTest(unittest.TestCase):
