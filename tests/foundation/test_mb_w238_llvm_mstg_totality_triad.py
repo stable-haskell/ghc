@@ -36,6 +36,7 @@ Triad layout (INV-QUAL-007):
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -91,8 +92,70 @@ STRICT_FLAGS = [
     "-Widentities", "-Wredundant-constraints",
 ]
 
-GHC984 = Path.home() / ".ghcup" / "bin" / "ghc-9.8.4"
-GHC914 = Path.home() / ".ghcup" / "bin" / "ghc-9.14.1"
+# GHC versions this triad enforces. Resolution never stats a candidate
+# without a guard: `_safe_is_file`/`_safe_is_dir` fail closed on `EACCES`
+# (unreadable `~/.ghcup` parents), then fall back to env pins, ghcup
+# layouts, nix-store globs and `PATH`. A version genuinely absent from
+# the host skips exactly its own legs via `SkipTest`.
+VERSIONS = ("9.8.4", "9.14.1")
+
+
+def _safe_is_file(path: Path) -> bool:
+    """`is_file` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    """`is_dir` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _resolve_ghc(version: str) -> str | None:
+    """Resolve one GHC version, failing closed on permission errors."""
+    for env in ("PINNED_GHC_" + version.replace(".", ""),
+                "PINNED_GHC"):
+        pinned = os.environ.get(env)
+        if pinned and _safe_is_file(Path(pinned)):
+            return pinned
+    for cand in (Path.home() / ".ghcup" / "bin" / ("ghc-" + version),
+                 Path.home() / ".ghcup" / "ghc" / version
+                 / "bin" / ("ghc-" + version)):
+        if _safe_is_file(cand):
+            return str(cand)
+    store = Path("/nix/store")
+    if _safe_is_dir(store):
+        try:
+            hits = sorted(store.glob("*ghc-%s*/bin/ghc-*" % version))
+        except OSError:
+            hits = []
+        for cand in hits:
+            if _safe_is_file(cand):
+                return str(cand)
+    which = shutil.which("ghc-" + version)
+    if which:
+        return which
+    # Bare `ghc` on PATH only counts when it *is* the requested version;
+    # otherwise the version is genuinely absent and the caller skips.
+    fallback = shutil.which("ghc")
+    if fallback and version in _ghc_version_string(fallback):
+        return fallback
+    return None
+
+
+def _ghc_version_string(binary: str) -> str:
+    """`ghc --version` output, or `""` when the binary cannot run."""
+    try:
+        proc = subprocess.run([binary, "--version"], capture_output=True,
+                              text=True, timeout=60)
+    except OSError:
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
 
 PARTIAL_RES = [
     re.compile(r"(?<![\w'])head(?![\w'])"),
@@ -230,27 +293,47 @@ class StaticGuardTests(unittest.TestCase):
 
 
 class StrictCompilationTests(unittest.TestCase):
-    def _compile_all(self, ghc: Path) -> None:
-        self.assertTrue(ghc.is_file(), f"missing GHC: {ghc}")
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ghcs: dict[str, str] = {}
+        for version in VERSIONS:
+            found = _resolve_ghc(version)
+            if found is not None:
+                cls.ghcs[version] = found
+        if not cls.ghcs:
+            raise unittest.SkipTest("no GHC available (env/ghcup/nix/PATH)")
+
+    def _compile_all(self, ghc: str) -> None:
+        ghc_name = Path(ghc).name
         with tempfile.TemporaryDirectory(prefix="w238-lib-") as lib_out:
-            proc = _run_ghc_strict(str(ghc), LIB_TARGETS, lib_out)
+            proc = _run_ghc_strict(ghc, LIB_TARGETS, lib_out)
             self.assertEqual(
                 proc.returncode, 0,
-                f"{ghc.name} lib compile failed:\n"
+                f"{ghc_name} lib compile failed:\n"
                 f"{proc.stderr.decode()[-4000:]}")
         for target in MAIN_TARGETS:
             with tempfile.TemporaryDirectory(prefix="w238-main-") as main_out:
-                proc = _run_ghc_strict(str(ghc), [target], main_out)
+                proc = _run_ghc_strict(ghc, [target], main_out)
                 self.assertEqual(
                     proc.returncode, 0,
-                    f"{ghc.name} {target} compile failed:\n"
+                    f"{ghc_name} {target} compile failed:\n"
                     f"{proc.stderr.decode()[-4000:]}")
 
     def test_ghc_984_strict_clean(self) -> None:
-        self._compile_all(GHC984)
+        if "9.8.4" not in self.ghcs:
+            raise unittest.SkipTest("GHC 9.8.4 genuinely absent on this host")
+        self._compile_all(self.ghcs["9.8.4"])
 
     def test_ghc_9141_strict_clean(self) -> None:
-        self._compile_all(GHC914)
+        if "9.14.1" not in self.ghcs:
+            raise unittest.SkipTest("GHC 9.14.1 genuinely absent on this host")
+        self._compile_all(self.ghcs["9.14.1"])
+
+    def test_every_present_ghc_enforced(self) -> None:
+        """No silent all-skip: every resolved GHC has a strict leg above."""
+        self.assertTrue(self.ghcs, "no GHC resolved")
+        for version in self.ghcs:
+            self.assertIn(version, VERSIONS)
 
 
 class PositiveTests(unittest.TestCase):

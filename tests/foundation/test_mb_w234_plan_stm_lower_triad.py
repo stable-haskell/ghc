@@ -82,9 +82,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "native-hs" / "plan"
 
-# The pre-fix ancestor this audit ports forward. Pinned literally:
-# never HEAD, never a moving ref.
+# The pre-fix ancestor this audit ports forward, and the wave commit that
+# landed it. Pinned literally: never HEAD, never a moving ref. Scope
+# fences diff PRE_FIX_SHA..POST_FIX_SHA (fixed range: later waves touching
+# other `native-hs/plan/` files cannot break them); the merge-base leg
+# below keeps POST_FIX_SHA an ancestor of HEAD.
 PRE_FIX_SHA = "2a595c876"
+POST_FIX_SHA = "8c67b7f4c"
 
 OWNED = [
     "ModuleStmAppLower.hs",
@@ -291,19 +295,29 @@ class MbW234Static(unittest.TestCase):
                             "missing owned module: " + name)
 
     def test_pre_fix_sha_pinned(self) -> None:
-        """Regression anchor: the pinned ancestor resolves and contains HEAD."""
+        """Regression anchor: both pins resolve; the wave is in history."""
         self.assertEqual(PRE_FIX_SHA, "2a595c876",
                          "pre-fix anchor drifted from 2a595c876")
-        cat = _git(["cat-file", "-e", PRE_FIX_SHA + "^{commit}"])
-        self.assertEqual(cat.returncode, 0,
-                         "pre-fix ancestor missing from history")
-        base = _git(["merge-base", "--is-ancestor", PRE_FIX_SHA, "HEAD"])
-        self.assertEqual(base.returncode, 0,
-                         "pre-fix ancestor is not an ancestor of HEAD")
+        self.assertEqual(POST_FIX_SHA, "8c67b7f4c",
+                         "post-fix anchor drifted from 8c67b7f4c")
+        for pin in (PRE_FIX_SHA, POST_FIX_SHA):
+            cat = _git(["cat-file", "-e", pin + "^{commit}"])
+            self.assertEqual(cat.returncode, 0,
+                             "pinned commit missing from history: " + pin)
+        for pin in (PRE_FIX_SHA, POST_FIX_SHA):
+            base = _git(["merge-base", "--is-ancestor", pin, "HEAD"])
+            self.assertEqual(base.returncode, 0,
+                             pin + " is not an ancestor of HEAD")
 
     def test_scope_fence_only_rewritten_files_differ(self) -> None:
-        """The pre-fix..now diff under plan/ touches exactly the five ports."""
-        proc = _git(["diff", "--name-only", PRE_FIX_SHA, "--", "native-hs/plan"])
+        """The pre-fix..post-fix diff touches exactly the five ports.
+
+        The range ends at the wave commit itself, so later waves touching
+        other files under `native-hs/plan/` cannot break this fence.
+        """
+        owned = ["native-hs/plan/" + n for n in OWNED]
+        proc = _git(["diff", "--name-only", PRE_FIX_SHA, POST_FIX_SHA,
+                     "--", *owned])
         self.assertEqual(proc.returncode, 0,
                          "git diff failed:\n" + proc.stderr[-2000:])
         changed = sorted("native-hs/plan/" + n for n in REWRITTEN)
@@ -311,11 +325,11 @@ class MbW234Static(unittest.TestCase):
                          "scope drift beyond the five totality ports")
 
     def test_untouched_files_byte_identical(self) -> None:
-        """EntrySeq pair and MainLower are byte-identical to the ancestor."""
+        """EntrySeq pair and MainLower match across the wave range."""
         for name in OWNED:
             if name in REWRITTEN:
                 continue
-            proc = _git(["diff", "--quiet", PRE_FIX_SHA, "--",
+            proc = _git(["diff", "--quiet", PRE_FIX_SHA, POST_FIX_SHA, "--",
                          "native-hs/plan/" + name])
             self.assertEqual(proc.returncode, 0,
                              "untouched file drifted: " + name)
@@ -784,11 +798,25 @@ class MbW234Strict(unittest.TestCase):
                     % (family, err[-4000:]))
 
     def test_pre_existing_refcaselower_untouched(self) -> None:
-        """Negative: the fenced finding file is byte-identical to the ancestor."""
-        proc = _git(["diff", "--quiet", PRE_FIX_SHA, "--",
+        """Negative: the fenced finding file is wave-range identical.
+
+        The finding was pre-existing for this slice: the file is
+        byte-identical across the fixed PRE_FIX_SHA..POST_FIX_SHA range.
+        A later module-tail wave legitimately rewrote it, so the endpoint
+        is the wave commit, never the moving worktree; the worktree-clean
+        leg below proves this slice leaves it alone.
+        """
+        proc = _git(["diff", "--quiet", PRE_FIX_SHA, POST_FIX_SHA, "--",
                      "native-hs/plan/" + REFCASE_FILE])
         self.assertEqual(proc.returncode, 0,
-                         REFCASE_FILE + " drifted: finding no longer pre-existing")
+                         REFCASE_FILE + " drifted across the wave range: "
+                         "finding no longer pre-existing")
+        proc = _git(["status", "--porcelain", "--",
+                     "native-hs/plan/" + REFCASE_FILE])
+        self.assertEqual(proc.returncode, 0,
+                         "git status failed:\n" + proc.stderr[-2000:])
+        self.assertEqual((proc.stdout or "").strip(), "",
+                         REFCASE_FILE + " modified in the worktree")
 
     def test_positive_executables_link_strict(self) -> None:
         """Positive: all four checks link (strict trio + repo-gate Main)."""
@@ -832,9 +860,25 @@ class MbW234Strict(unittest.TestCase):
         self.assertTrue(closure.isdisjoint(modified),
                         "EntrySeq closure overlaps this slice: %r"
                         % sorted(closure & modified))
-        proc = _git(["diff", "--quiet", PRE_FIX_SHA, "--", *sorted(closure)])
+        # Fixed-range provenance: no closure file was touched by the wave
+        # commit itself (other in-range waves, e.g. auto/model and the
+        # FinishedMethod rewrite, legitimately moved shared modules, so a
+        # PRE..worktree endpoint can never hold). The immutable commit file
+        # list is the endpoint, never the moving worktree.
+        wave = _git(["show", "--name-only", "--pretty=format:",
+                     POST_FIX_SHA, "--", "native-hs/plan"])
+        self.assertEqual(wave.returncode, 0,
+                         "wave file list failed:\n" + wave.stderr[-2000:])
+        wave_files = {ln.strip() for ln in (wave.stdout or "").splitlines()
+                      if ln.strip()}
+        self.assertTrue(closure.isdisjoint(wave_files),
+                        "EntrySeq closure overlaps the wave commit: %r"
+                        % sorted(closure & wave_files))
+        proc = _git(["status", "--porcelain", "--", *sorted(closure)])
         self.assertEqual(proc.returncode, 0,
-                         "EntrySeq closure drifted from " + PRE_FIX_SHA)
+                         "git status failed:\n" + proc.stderr[-2000:])
+        self.assertEqual((proc.stdout or "").strip(), "",
+                         "EntrySeq closure modified in the worktree")
 
     def test_no_native_artifacts_leaked(self) -> None:
         """Negative: zero ``.hi``/``.o`` files appear under ``native-hs/``."""
@@ -846,8 +890,9 @@ def _entryseq_closure() -> set[str]:
     """Worktree-relative paths of the EntrySeq check import closure.
 
     Proves the pinned EntrySeq failure cannot come from this slice:
-    the closure must be disjoint from every rewritten file and clean
-    against the pre-fix ancestor.
+    the closure must be disjoint from every rewritten file and from
+    every file the wave commit itself touched (fixed range: other
+    waves' moves of shared modules cannot break the fence).
     """
     roots = [
         "native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs",

@@ -223,13 +223,21 @@ def _strip_hs(text: str) -> str:
     return "\n".join(out)
 
 
+def _safe_is_file(path: Path) -> bool:
+    """``is_file`` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _resolve_ghc(name: str) -> str | None:
     candidates = [
         shutil.which(name),
         os.path.expanduser(f"~/.ghcup/bin/{name}"),
     ]
     for cand in candidates:
-        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+        if cand and _safe_is_file(Path(cand)) and os.access(cand, os.X_OK):
             return cand
     return None
 

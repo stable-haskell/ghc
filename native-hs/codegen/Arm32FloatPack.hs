@@ -96,7 +96,18 @@ packFloats ranges = Packing assign (Map.keys usedD)
     -- sort with identical (stable) order, so pairing decisions match.
     ordered = sortBy (comparing lrStart) ranges
     -- half-occupancy: Dk -> [LiveRange] in each half (at most 2 entries)
-    (assign, usedD) = foldl' place (Map.empty, Map.empty) ordered
+    (assign, usedD) = placeAll (Map.empty, Map.empty) ordered
+    -- Strict left-to-right accumulation over the ordered ranges: the
+    -- accumulator is forced at every step, exactly the evaluation order
+    -- and result of a strict left fold, spelled as total explicit
+    -- recursion so the module stays warning-clean back to GHC 9.8.
+    placeAll :: (Map.Map Int PhysAssign, Map.Map Int [LiveRange])
+             -> [LiveRange]
+             -> (Map.Map Int PhysAssign, Map.Map Int [LiveRange])
+    placeAll acc [] = acc
+    placeAll acc (r : rs) =
+      let acc' = place acc r
+      in acc' `seq` placeAll acc' rs
     place (as, ds) r = case vKind (lrVirt r) of
       FF64 -> case freeD r ds of
         Nothing -> (as, ds)

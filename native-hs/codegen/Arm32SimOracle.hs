@@ -198,9 +198,24 @@ loadProc base is externs hooks = do
                   Right (Map.insert waddr 0xE1A00000 code, Map.insert waddr sym veneers)
                 Nothing -> Left ("Thumb target without hook: " ++ sym)
               RelocError e -> Left e
-  (code, veneers) <- foldl' (\acc x -> acc >>= \st -> step st x) (Right (Map.empty, Map.empty)) enc
+  (code, veneers) <- linkAll step (Right (Map.empty, Map.empty)) enc
   Right (Prog code syms hooks veneers)
   where
+    -- Strict left-to-right link over the encoded words: the accumulator
+    -- is forced at every step and the whole word list is traversed even
+    -- after the first error, exactly the evaluation order and result of
+    -- a strict left fold, spelled as total explicit recursion so the
+    -- module stays warning-clean back to GHC 9.8.
+    linkAll :: ((Map Word32 Word32, Map Word32 String) -> (Int, EncWord) -> Either String (Map Word32 Word32, Map Word32 String))
+            -> Either String (Map Word32 Word32, Map Word32 String)
+            -> [(Int, EncWord)]
+            -> Either String (Map Word32 Word32, Map Word32 String)
+    linkAll _ acc [] = acc
+    linkAll f acc ((idx, ew) : rest) =
+      let acc' = case acc of
+            Left err -> Left err
+            Right st -> f st (idx, ew)
+      in acc' `seq` linkAll f acc' rest
     -- Assembler-equivalent addend carried by our placeholders. MOVW\/MOVT
     -- placeholders hold imm16 = 0; the canonical (movw, movt, .L, add)
     -- PIC sequence needs A = -16 at the movw site so that
@@ -892,17 +907,25 @@ execLdm :: Cpu -> Bool -> Int -> [Int] -> Word32 -> (Cpu, Bool)
 execLdm cpu isLoad base regs _addr =
   let b = readReg cpu base
       addrs = ldmAddrsB3 b (length regs)
-      cpu' =
-        foldl'
-          (\c (r, a) -> writeReg c r (readMem32 c a))
-          cpu
-          (zip regs addrs)
-      cpu'' =
-        foldl'
-          (\c (r, a) -> writeMem32 c a (readReg c r))
-          cpu
-          (zip regs addrs)
+      cpu' = loadAll cpu (zip regs addrs)
+      cpu'' = storeAll cpu (zip regs addrs)
   in ((if isLoad then cpu' else cpu''), isLoad && 15 `elem` regs)
+  where
+    -- Strict left-to-right register restore: the CPU state is forced at
+    -- every step, exactly the evaluation order and result of a strict
+    -- left fold, spelled as total explicit recursion for GHC 9.8 compat.
+    loadAll :: Cpu -> [(Int, Word32)] -> Cpu
+    loadAll c [] = c
+    loadAll c ((r, a) : rest) =
+      let c' = writeReg c r (readMem32 c a)
+      in c' `seq` loadAll c' rest
+    -- Strict left-to-right register spill: forcing discipline mirrors
+    -- 'loadAll' above.
+    storeAll :: Cpu -> [(Int, Word32)] -> Cpu
+    storeAll c [] = c
+    storeAll c ((r, a) : rest) =
+      let c' = writeMem32 c a (readReg c r)
+      in c' `seq` storeAll c' rest
 
 -- | Branch\/call\/return execution with hook dispatch.
 execBranch :: Prog -> Word32 -> Int -> Bool -> Cpu -> (Cpu, Bool)
@@ -1047,7 +1070,16 @@ execMulMisc cpu op = case op of
       | (v .&. signBit b) /= 0 = v .|. complement b
       | otherwise = v .&. b
     signBit b = (b + 1) `shiftR` 1
-    bitRev v = foldl' (\a k -> (a `shiftL` 1) .|. ((v `shiftR` k) .&. 1)) 0 [0 .. 31]
+    bitRev v = revBits v 0 0
+    -- Total strict bit reversal over the 32 bit positions: the running
+    -- reversal is forced at every step, identical to a strict left fold
+    -- over @[0 .. 31]@, spelled as explicit recursion for GHC 9.8 compat.
+    revBits :: Word32 -> Word32 -> Int -> Word32
+    revBits w acc k
+      | k >= 32 = acc
+      | otherwise =
+          let acc' = (acc `shiftL` 1) .|. ((w `shiftR` k) .&. 1)
+          in acc' `seq` revBits w acc' (k + 1)
 
 -- VFP execution (IEEE-754 via Haskell Double\/Float).
 

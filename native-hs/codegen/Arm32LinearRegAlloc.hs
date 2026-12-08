@@ -85,7 +85,16 @@ allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
     -- matching the old linear 'endOf' (which returned the first match).
     ends :: Map VReg Int
     ends = foldr (\(LiveRange v _ e) m -> Map.insert v e m) Map.empty ranges
-    (assigns, slots) = foldl' step ([], 0) ordered
+    (assigns, slots) = scanAll ([], 0) ordered
+    -- Strict left-to-right scan over the ordered intervals: the
+    -- accumulator is forced at every step, exactly the evaluation order
+    -- and result of a strict left fold, spelled as total explicit
+    -- recursion so the module stays warning-clean back to GHC 9.8.
+    scanAll :: ([(VReg, Either Int PhysReg)], Int) -> [LiveRange] -> ([(VReg, Either Int PhysReg)], Int)
+    scanAll acc [] = acc
+    scanAll acc (r : rs) =
+      let acc' = step acc r
+      in acc' `seq` scanAll acc' rs
     step :: ([(VReg, Either Int PhysReg)], Int) -> LiveRange -> ([(VReg, Either Int PhysReg)], Int)
     step (done, nSlots) lr =
       let live = [(v, e, p) | (v, e, p) <- activeAt done lr, e > lrStart lr]
@@ -117,7 +126,15 @@ allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
           -- interval, so '[]' is unreachable and fails closed instead
           -- of inheriting 'maximum's partiality.
           maximumEnd [] = error "allocRegs: empty spill candidates (unreachable)"
-          maximumEnd (e : es) = foldl' max e es
+          maximumEnd (e : es) = maxEndStrict e es
+          -- Total strict maximum over a non-empty end list: the running
+          -- maximum is forced at every step, identical to a strict left
+          -- fold, spelled as explicit recursion for GHC 9.8 compat.
+          maxEndStrict :: Int -> [Int] -> Int
+          maxEndStrict acc [] = acc
+          maxEndStrict acc (x : xs) =
+            let acc' = max acc x
+            in acc' `seq` maxEndStrict acc' xs
           furthest = maximumEnd (map snd candidates)
       in if lrEnd lr >= furthest
          then ((lrVReg lr, Left nSlots) : done, nSlots + 1)

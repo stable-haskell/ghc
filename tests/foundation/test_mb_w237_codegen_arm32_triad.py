@@ -11,20 +11,31 @@ INV-QUAL-004 violation surface: partial ``head``/``tail``/``init``/
 ``last``/``fromJust``/``read``/``(!!)`` calls and lazy ``foldl`` are
 absent from code (strings/comments stripped first).
 
-Fix: every ``Data.List.foldl'`` use becomes bare Prelude ``foldl'``;
-the now-redundant ``Data.List (foldl')`` imports are deleted
-(``sortBy``-only ``Data.List`` imports are preserved); ``Set.foldl'``
-(the strict container fold) is untouched. Behaviour is unchanged:
-folds, sort order, allocation, and refusal strings are identical.
+Fix (two shapes): three modules keep the bare Prelude ``foldl'``
+(``Arm32DirectCodegenCheck``, ``Arm32ElfSimRunner``,
+``Arm32GraphColorRegAlloc``); the other three (``Arm32FloatPack``,
+``Arm32LinearRegAlloc``, ``Arm32SimOracle``) spell the same strict
+left-to-right accumulation as total explicit tail recursion
+(``placeAll``/``scanAll``/``maxEndStrict``/``linkAll``/``loadAll``/
+``storeAll``/``revBits`` with a ``seq``-forced accumulator), because
+GHC 9.8.4 ``Prelude`` does not export ``foldl'`` (``[GHC-88464]``) and
+INV-QUAL-004 prefers explicit strict recursion anyway.
+(``sortBy``-only ``Data.List`` imports are preserved);
+``Set.foldl'`` (the strict container fold) is untouched. Behaviour is
+unchanged: folds, sort order, allocation, and refusal strings are
+identical.
 
 Triad (INV-QUAL-007):
 
 * regression: the ancestor pin ``9d51e9bd6`` still carries the qualified
-  defect in all six fold modules (proving the pin is pre-fix); the
-  working tree carries zero ``Data.List.foldl'``; the eight modules
+  defect in all six original fold modules (proving the pin is pre-fix);
+  the working tree carries zero ``Data.List.foldl'``; the eight modules
   compile ``-Wall -Werror`` strict-clean into a temp ``-outputdir``
-  with zero ``.hi``/``.o`` left under ``native-hs/``; runtime pins
-  (width table, halves roundtrip, proof hook, empty pack/alloc) hold.
+  under GHC 9.14.1, and the five 9.8-compatible modules (three tailrec
+  plus two fold-free) compile strict-clean under GHC 9.8.4 too, with
+  zero ``.hi``/``.o`` left under ``native-hs/``; runtime pins (width
+  table, halves roundtrip, proof hook, empty pack/alloc) hold on both
+  GHC families.
 * positive (+): disjoint allocation spills nothing, overlapping FF32
   singles share one D, spill-bound arithmetic matches, and a fully
   assigned ``VAddF32`` lowers to ``vadd.f32`` with ``lowOddOk``.
@@ -69,11 +80,35 @@ OWNED = (
 FOLD_MODULES = (
     "native-hs/codegen/Arm32DirectCodegenCheck.hs",
     "native-hs/codegen/Arm32ElfSimRunner.hs",
-    "native-hs/codegen/Arm32FloatPack.hs",
     "native-hs/codegen/Arm32GraphColorRegAlloc.hs",
+)
+
+# Modules whose strict accumulation is spelled as total explicit tail
+# recursion (GHC 9.8.4 Prelude has no `foldl'`): zero `foldl'`/`foldl`
+# tokens in code (strings/comments stripped first).
+TAILREC_MODULES = (
+    "native-hs/codegen/Arm32FloatPack.hs",
     "native-hs/codegen/Arm32LinearRegAlloc.hs",
     "native-hs/codegen/Arm32SimOracle.hs",
 )
+
+# The six original fold modules at the ancestor pin (pre-fix shape).
+SIX_FOLD_MODULES = FOLD_MODULES + TAILREC_MODULES
+
+# Modules strict-clean under GHC 9.8.4: the tailrec three plus the two
+# fold-free modules (the bare-`foldl'` three need Prelude >= 9.10).
+STRICT84_MODULES = TAILREC_MODULES + (
+    "native-hs/codegen/Arm32CmmAst.hs",
+    "native-hs/codegen/MstgToArm32Atoms.hs",
+)
+
+# Pinned strict-recursion helper per tailrec module.
+TAILREC_HELPERS = {
+    "native-hs/codegen/Arm32FloatPack.hs": ("placeAll",),
+    "native-hs/codegen/Arm32LinearRegAlloc.hs": ("scanAll", "maxEndStrict"),
+    "native-hs/codegen/Arm32SimOracle.hs":
+        ("linkAll", "loadAll", "storeAll", "revBits"),
+}
 
 # Modules with no code-level list fold: `foldl'` must be absent from code.
 NOFOLD_MODULES = (
@@ -149,17 +184,55 @@ def _code_text(path: Path) -> str:
     return re.sub(r"\{-.*?-\}", "", text, flags=re.S)
 
 
-def _ghc() -> str | None:
-    candidates = [os.environ.get("PINNED_GHC"), shutil.which("ghc"),
-                  PINNED_GHC_DEFAULT]
-    for cand in candidates:
-        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+def _safe_is_file(path: Path) -> bool:
+    """``is_file`` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    """``is_dir`` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _find_ghc(version: str) -> str | None:
+    """Resolve one GHC version, failing closed on permission errors.
+
+    Search order: versioned ``PINNED_GHC_*``/``PINNED_GHC`` env pins, the
+    pinned nix-store default (9.14 only), ghcup layouts, nix-store
+    globs, then ``PATH``. Returns ``None`` when the version is genuinely
+    absent so callers skip exactly that version's legs.
+    """
+    cands = [os.environ.get("PINNED_GHC_" + version.replace(".", "")),
+             os.environ.get("PINNED_GHC")]
+    if version.startswith("9.14"):
+        cands.append(PINNED_GHC_DEFAULT)
+    for cand in cands:
+        if cand and _safe_is_file(Path(cand)):
             return cand
+    for cand in (Path.home() / ".ghcup" / "bin" / ("ghc-" + version),
+                 Path.home() / ".ghcup" / "ghc" / version
+                 / "bin" / ("ghc-" + version)):
+        if _safe_is_file(cand):
+            return str(cand)
     store = Path("/nix/store")
-    if store.is_dir():
-        for cand in sorted(store.glob("*ghc-jvm-native-oracle-9.14/bin/ghc")):
-            if cand.is_file() and os.access(str(cand), os.X_OK):
+    if _safe_is_dir(store):
+        try:
+            hits = sorted(store.glob("*ghc-jvm-native-oracle-%s/bin/ghc"
+                                     % version[:4]))
+        except OSError:
+            hits = []
+        for cand in hits:
+            if _safe_is_file(cand):
                 return str(cand)
+    which = shutil.which("ghc-" + version)
+    if which:
+        return which
     return None
 
 
@@ -309,6 +382,7 @@ NEGATIVE_LINES = (
 
 def _run_probe(ghc: str, tmp: Path) -> tuple[
     subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+    tmp.mkdir(parents=True, exist_ok=True)
     src = tmp / "MbW237Probe.hs"
     src.write_text(PROBE, encoding="utf-8")
     objdir = tmp / "obj"
@@ -327,13 +401,15 @@ def _run_probe(ghc: str, tmp: Path) -> tuple[
     return build, run
 
 
-def _strict_gate(ghc: str, tmp: Path) -> subprocess.CompletedProcess[str]:
-    objdir = tmp / "gate-obj"
+def _strict_gate(ghc: str, tmp: Path,
+               targets: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+    tmp.mkdir(parents=True, exist_ok=True)
+    objdir = tmp / ("gate-obj-" + str(len(targets)))
     objdir.mkdir()
     return subprocess.run(
         [ghc, "--make", *STRICT_FLAGS, *INCLUDES,
          "-no-link",
-         *[str(ROOT / rel) for rel in OWNED],
+         *[str(ROOT / rel) for rel in targets],
          "-outputdir", str(objdir)],
         capture_output=True, text=True, timeout=900, cwd=str(ROOT),
     )
@@ -349,7 +425,7 @@ class AncestorPinTest(unittest.TestCase):
                          msg="ancestor pin is not a commit:\n" + proc.stderr)
 
     def test_ancestor_carries_qualified_defect(self) -> None:
-        for rel in FOLD_MODULES:
+        for rel in SIX_FOLD_MODULES:
             with self.subTest(file=rel):
                 blob = _ancestor_text(rel)
                 self.assertIn("import qualified Data.List (foldl')", blob,
@@ -365,7 +441,7 @@ class AncestorPinTest(unittest.TestCase):
                                  msg="pin unexpected fold in " + rel)
 
     def test_fix_changes_every_fold_module(self) -> None:
-        for rel in FOLD_MODULES:
+        for rel in SIX_FOLD_MODULES:
             with self.subTest(file=rel):
                 current = (ROOT / rel).read_text(encoding="utf-8")
                 self.assertNotEqual(_ancestor_text(rel), current,
@@ -405,6 +481,31 @@ class SourceShapeTest(unittest.TestCase):
                 code = _code_text(ROOT / rel)
                 self.assertNotIn("foldl'", code, msg="foldl' in " + rel)
 
+    def test_no_fold_tokens_in_tailrec_modules(self) -> None:
+        """Regression: explicit recursion carries zero fold tokens."""
+        for rel in TAILREC_MODULES:
+            with self.subTest(file=rel):
+                code = _code_text(ROOT / rel)
+                self.assertNotIn("foldl'", code,
+                                 msg="strict fold token in " + rel)
+                for m in re.finditer(r"(?<![A-Za-z0-9_'])foldl(?![A-Za-z0-9_'])",
+                                     code):
+                    self.fail("%s has lazy foldl at code offset %d"
+                              % (rel, m.start()))
+
+    def test_tailrec_helpers_present_and_forced(self) -> None:
+        """Positive: each tailrec module names its strict helper."""
+        for rel, helpers in TAILREC_HELPERS.items():
+            with self.subTest(file=rel):
+                code = _code_text(ROOT / rel)
+                for helper in helpers:
+                    self.assertRegex(
+                        code, r"(?<![A-Za-z0-9_'])%s(?![A-Za-z0-9_'])"
+                        % re.escape(helper),
+                        msg="helper %s missing in %s" % (helper, rel))
+                self.assertIn("`seq`", code,
+                              msg="seq-forced accumulator missing in " + rel)
+
     def test_no_lazy_foldl_in_code(self) -> None:
         for rel in OWNED:
             with self.subTest(file=rel):
@@ -441,19 +542,40 @@ class SourceShapeTest(unittest.TestCase):
 
 
 class StrictBuildProbeTest(unittest.TestCase):
-    """Strict build plus runtime + / - / regression triad."""
+    """Strict build plus runtime + / - / regression triad, both GHCs.
+
+    Every GHC version present is enforced: 9.14.1 gates all eight
+    modules, 9.8.4 gates the five 9.8-compatible modules plus the
+    runtime probe on both. A version genuinely absent from the host
+    skips exactly its own legs; all versions absent skips the class.
+    """
+
+    VERSIONS = ("9.8.4", "9.14.1")
 
     @classmethod
     def setUpClass(cls) -> None:
-        ghc = _ghc()
-        if ghc is None:
-            raise unittest.SkipTest("no GHC available (PINNED_GHC/PATH)")
-        cls.ghc = ghc
+        cls.ghcs: dict[str, str] = {}
+        for version in cls.VERSIONS:
+            found = _find_ghc(version)
+            if found is not None:
+                cls.ghcs[version] = found
+        if not cls.ghcs:
+            raise unittest.SkipTest("no GHC available (env/ghcup/nix/PATH)")
         cls.tmpdir = tempfile.TemporaryDirectory()
         tmp = Path(cls.tmpdir.name)
-        cls.probe_build, cls.probe_run = _run_probe(ghc, tmp)
-        cls.probe_out = cls.probe_run.stdout + cls.probe_run.stderr
-        cls.gate = _strict_gate(ghc, tmp)
+        cls.probe_build: dict[str, subprocess.CompletedProcess[str]] = {}
+        cls.probe_run: dict[str, subprocess.CompletedProcess[str]] = {}
+        cls.probe_out: dict[str, str] = {}
+        cls.gate: dict[str, subprocess.CompletedProcess[str]] = {}
+        for version, ghc in cls.ghcs.items():
+            build, run = _run_probe(ghc, tmp / ("probe-" + version))
+            cls.probe_build[version] = build
+            cls.probe_run[version] = run
+            cls.probe_out[version] = run.stdout + run.stderr
+            targets = (OWNED if version.startswith("9.14")
+                       else STRICT84_MODULES)
+            cls.gate[version] = _strict_gate(ghc, tmp / ("gate-" + version),
+                                             targets)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -461,25 +583,43 @@ class StrictBuildProbeTest(unittest.TestCase):
 
     # -- regression -----------------------------------------------
 
+    def test_both_ghcs_present(self) -> None:
+        for version in self.VERSIONS:
+            with self.subTest(version=version):
+                self.assertIn(version, self.ghcs,
+                              msg="GHC %s absent: 9.8.4 leg required" % version)
+
     def test_strict_gate_clean(self) -> None:
-        self.assertEqual(
-            self.gate.returncode, 0,
-            msg="strict gate failed:\n" + (self.gate.stderr[-4000:]))
+        for version, gate in self.gate.items():
+            with self.subTest(version=version):
+                want = (OWNED if version.startswith("9.14")
+                        else STRICT84_MODULES)
+                self.assertEqual(
+                    gate.returncode, 0,
+                    msg="strict gate failed on GHC %s (%d modules):\n%s"
+                    % (version, len(want), gate.stderr[-4000:]))
 
     def test_probe_builds_wall_werror_clean(self) -> None:
-        self.assertEqual(
-            self.probe_build.returncode, 0,
-            msg="probe build failed:\n" + self.probe_build.stderr[-4000:])
+        for version, build in self.probe_build.items():
+            with self.subTest(version=version):
+                self.assertEqual(
+                    build.returncode, 0,
+                    msg="probe build failed on GHC %s:\n%s"
+                    % (version, build.stderr[-4000:]))
 
     def test_probe_runs_green(self) -> None:
-        self.assertEqual(
-            self.probe_run.returncode, 0,
-            msg="probe failed:\n%s" % self.probe_out[-4000:])
+        for version, run in self.probe_run.items():
+            with self.subTest(version=version):
+                self.assertEqual(
+                    run.returncode, 0,
+                    msg="probe failed on GHC %s:\n%s"
+                    % (version, self.probe_out[version][-4000:]))
 
     def test_regression_legs(self) -> None:
-        for line in REGRESSION_LINES:
-            with self.subTest(line=line):
-                self.assertIn(line, self.probe_out)
+        for version, out in self.probe_out.items():
+            for line in REGRESSION_LINES:
+                with self.subTest(version=version, line=line):
+                    self.assertIn(line, out)
 
     def test_no_artifacts_in_tree(self) -> None:
         found = [str(p) for p in (ROOT / "native-hs").rglob("*.hi")]
@@ -489,16 +629,18 @@ class StrictBuildProbeTest(unittest.TestCase):
     # -- positive (+) ---------------------------------------------
 
     def test_positive_legs(self) -> None:
-        for line in POSITIVE_LINES:
-            with self.subTest(line=line):
-                self.assertIn(line, self.probe_out)
+        for version, out in self.probe_out.items():
+            for line in POSITIVE_LINES:
+                with self.subTest(version=version, line=line):
+                    self.assertIn(line, out)
 
     # -- negative (-) ---------------------------------------------
 
     def test_negative_legs(self) -> None:
-        for line in NEGATIVE_LINES:
-            with self.subTest(line=line):
-                self.assertIn(line, self.probe_out)
+        for version, out in self.probe_out.items():
+            for line in NEGATIVE_LINES:
+                with self.subTest(version=version, line=line):
+                    self.assertIn(line, out)
 
 
 if __name__ == "__main__":

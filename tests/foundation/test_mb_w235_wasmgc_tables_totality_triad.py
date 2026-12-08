@@ -122,6 +122,22 @@ def ancestor_text(name: str) -> str:
     return proc.stdout
 
 
+def _safe_is_file(path: Path) -> bool:
+    """``is_file`` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    """``is_dir`` that fails closed on unreadable parents (EACCES)."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def find_ghc(version: str) -> str | None:
     """Resolve one GHC by version: ghcup binary, nix store, then PATH."""
     cands = [
@@ -129,17 +145,17 @@ def find_ghc(version: str) -> str | None:
         Path(f"/opt/ghc/{version}/bin/ghc-{version}"),
     ]
     for cand in cands:
-        if cand.is_file():
+        if _safe_is_file(cand):
             return str(cand)
     which = shutil.which(f"ghc-{version}")
     if which:
         return which
     if version.startswith("9.14"):
         env = os.environ.get("PINNED_GHC", "")
-        if env and Path(env).is_file():
+        if env and _safe_is_file(Path(env)):
             return env
         store = Path("/nix/store")
-        if store.is_dir():
+        if _safe_is_dir(store):
             found = sorted(store.glob("*ghc-jvm-native-oracle-9.14/bin/ghc"))
             if found:
                 return str(found[0])
@@ -151,16 +167,16 @@ def find_probe_ghc() -> str | None:
     nix-provided 9.14 carries a working assembler, while a ghcup GHC
     cannot find `gcc` under a scrubbed devshell PATH)."""
     env = os.environ.get("PINNED_GHC", "")
-    if env and Path(env).is_file():
+    if env and _safe_is_file(Path(env)):
         return env
     store = Path("/nix/store")
-    if store.is_dir():
+    if _safe_is_dir(store):
         found = sorted(store.glob("*ghc-jvm-native-oracle-9.14/bin/ghc"))
         if found:
             return str(found[0])
     for cand in (Path.home() / ".ghcup" / "bin" / "ghc-9.14.1",
                  Path("/opt/ghc/9.14.1/bin/ghc-9.14.1")):
-        if cand.is_file():
+        if _safe_is_file(cand):
             return str(cand)
     which = shutil.which("ghc")
     if which:
