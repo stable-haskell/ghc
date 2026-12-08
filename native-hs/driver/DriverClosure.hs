@@ -21,6 +21,7 @@ module DriverClosure
 import Data.Bits (xor)
 import Data.Char (intToDigit, ord)
 import Data.List (intercalate, nub, sort)
+import qualified Data.List (foldl')
 import Data.Word (Word64)
 
 import InTreeMstgPipeline
@@ -85,9 +86,10 @@ data ClosureReceipt = ClosureReceipt
   } deriving (Eq, Show)
 
 -- | 64-bit FNV-1a over the code points of a string, separator-framed
--- by callers. Total.
+-- by callers. Total. The fold is strict ('Data.List.foldl'', qualified
+-- spelling like the sibling driver folds, so GHC 9.8.4 and 9.14 agree).
 fnv1a64 :: String -> Word64
-fnv1a64 = foldl step 14695981039346656037
+fnv1a64 = Data.List.foldl' step 14695981039346656037
   where
     step :: Word64 -> Char -> Word64
     step acc c = (acc `xor` fromIntegral (ord c)) * 1099511628211
