@@ -1531,15 +1531,18 @@ lookupGlobalOccRn_overloaded rdr_name =
 getFieldUpdLbl :: IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName
 getFieldUpdLbl = fieldOccLRdrName . unLoc . hfbLHS . unLoc
 
--- Parsed fields. MicroHs reduces XRec (GhcPass 'Parsed) and leaves
--- XRec GhcPs stuck, so the polymorphic getter does not apply. Instantiate
--- it at 'Parsed (IsPass 'Parsed holds) and coerce the function.
+-- Parsed fields. LHsRecUpdField GhcPs stays XRec, while the polymorphic
+-- getter reduces LHsExpr (GhcPass 'Parsed) to GenLocated. Coerce onto
+-- that GenLocated shape and read the label from there.
 getFieldUpdLblPs :: LHsRecUpdField GhcPs GhcPs -> LocatedN RdrName
 #if defined(__MHS__)
-getFieldUpdLblPs =
-  unsafeCoerce (getFieldUpdLbl
-                  :: LHsRecUpdField (GhcPass 'Parsed) (GhcPass 'Parsed)
-                  -> LocatedN RdrName)
+getFieldUpdLblPs fld = fieldOccLRdrName occ
+  where
+    L _ (HsFieldBind { hfbLHS = L _ occ }) =
+      unsafeCoerce fld :: GenLocated SrcSpanAnnA
+        (HsFieldBind
+           (LocatedA (FieldOcc (GhcPass 'Parsed)))
+           (LocatedA (HsExpr (GhcPass 'Parsed))))
 #else
 getFieldUpdLblPs = getFieldUpdLbl
 #endif

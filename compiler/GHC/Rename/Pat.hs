@@ -1060,9 +1060,15 @@ getFieldLbls flds
 -- and leaves LHsRecField GhcPs stuck.
 getFieldLblsPs :: forall arg. [LHsRecField GhcPs arg] -> [RdrName]
 #if defined(__MHS__)
-getFieldLblsPs =
-  unsafeCoerce (getFieldLbls
-                  :: [LHsRecField (GhcPass 'Parsed) arg] -> [RdrName])
+getFieldLblsPs = map one
+  where
+    one :: LHsRecField GhcPs arg -> RdrName
+    one fld =
+      let L _ (HsFieldBind { hfbLHS = L _ occ }) =
+            unsafeCoerce fld :: GenLocated SrcSpanAnnA
+              (HsFieldBind (LocatedA (FieldOcc (GhcPass 'Parsed))) arg)
+          L _ name = foLabel occ :: LocatedN RdrName
+      in name
 #else
 getFieldLblsPs = getFieldLbls
 #endif
