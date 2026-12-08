@@ -613,11 +613,10 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
         ; (pairs', thing) <- loop env [] bndr_stmts_s
         ; return (ParStmt unitTy pairs' noExpr (noSyntaxExpr @'Typechecked), thing) }
   where
-    loop
-     :: LocalRdrEnv -> [Name] -> NonEmpty (ParStmtBlock GhcRn GhcRn)
-     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
     -- Invariant: on entry to `loop`, the LocalRdrEnv is set to
-    --            origEnv, the LocalRdrEnv for the entire comprehension
+    --            origEnv, the LocalRdrEnv for the entire comprehension.
+    -- No local signature: the second result is thing_inside's type, and
+    -- MicroHs rejects the partial-signature wildcard.
     loop origEnv priorBinds (ParStmtBlock x stmts names _ :| pairs)
       = do { (stmts', (ids, pairs', thing))
                 <- tcStmtsAndThen ctxt (tcLcStmt m_tc) stmts elt_ty $ \ _elt_ty' ->
@@ -627,12 +626,9 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
                       ; return (ids, pairs', thing) }
            ; return ( ParStmtBlock x stmts' ids (noSyntaxExpr @'Typechecked) :| pairs', thing ) }
 
-    loop1
-     :: LocalRdrEnv -> [Name] -> [ParStmtBlock GhcRn GhcRn]
-     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
-    -- matching in the branches
-    loop1 _ binds [] = [ ([], a) | a <- bindLocalNames binds (thing_inside elt_ty) ]
-    loop1 env binds (x:xs) = [ (toList ys, a) | (ys, a) <- loop env binds (x:|xs) ]
+    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
+    loop1 _ binds [] = do { a <- bindLocalNames binds (thing_inside elt_ty); return ([], a) }
+    loop1 env binds (x:xs) = do { (ys, a) <- loop env binds (x:|xs); return (toList ys, a) }
 
 tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
                               , trS_bndrs =  bindersMap
@@ -736,9 +732,11 @@ tcMcStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
 
         ; hasFixedRuntimeRep_syntactic (FRRBindStmt MonadComprehension) rhs_ty
 
-        -- If (but only if) the pattern can fail, typecheck the 'fail' operator
-        ; fail_op' <- fmap join . forM (xbsrn_failOp xbsrn) $ \fail ->
-            tcMonadFailOp (MCompPatOrigin pat) pat' fail new_res_ty
+        -- If (but only if) the pattern can fail, typecheck the 'fail' operator.
+        -- Case, not forM: MicroHs Traversable does not cover Maybe.
+        ; fail_op' <- case xbsrn_failOp xbsrn of
+                        Nothing   -> return Nothing
+                        Just fail -> tcMonadFailOp (MCompPatOrigin pat) pat' fail new_res_ty
 
         ; let xbstc = XBindStmtTc
                 { xbstc_bindOp = bind_op'
@@ -951,9 +949,7 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
   where
     mk_tuple_ty tys = foldr1 (\tn tm -> mkBoxedTupleTy [tn, tm]) tys
 
-    loop
-     :: Type -> ExpRhoType -> NonEmpty (Type, ParStmtBlock GhcRn GhcRn)
-     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
+    -- No local signature: MicroHs rejects the partial-signature wildcard.
     loop m_ty inner_res_ty ((tup_ty_in, ParStmtBlock x stmts names return_op) :| xs)
       = do { let m_tup_ty = m_ty `mkAppTy` tup_ty_in
            ; (stmts', (ids, return_op', pairs', thing))
@@ -969,12 +965,9 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
                       ; return (ids, return_op', pairs', thing) }
            ; return (ParStmtBlock x stmts' ids return_op' :| pairs', thing) }
 
-    loop1
-     :: Type -> ExpRhoType -> [(Type, ParStmtBlock GhcRn GhcRn)]
-     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
-    -- matching in the branches
-    loop1 _ r [] = [ ([], a) | a <- thing_inside r ]
-    loop1 m r (x:xs) = [ (toList ys, a) | (ys, a) <- loop m r (x:|xs) ]
+    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
+    loop1 _ r [] = do { a <- thing_inside r; return ([], a) }
+    loop1 m r (x:xs) = do { (ys, a) <- loop m r (x:|xs); return (toList ys, a) }
 
 tcMcStmt _ stmt _ _
   = pprPanic "tcMcStmt: unexpected Stmt" (ppr stmt)
@@ -1007,9 +1000,11 @@ tcDoStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
 
         ; hasFixedRuntimeRep_syntactic (FRRBindStmt DoNotation) rhs_ty
 
-        -- If (but only if) the pattern can fail, typecheck the 'fail' operator
-        ; fail_op' <- fmap join . forM (xbsrn_failOp xbsrn) $ \fail ->
-            tcMonadFailOp (DoPatOrigin pat) pat' fail new_res_ty
+        -- If (but only if) the pattern can fail, typecheck the 'fail' operator.
+        -- Case, not forM: MicroHs Traversable does not cover Maybe.
+        ; fail_op' <- case xbsrn_failOp xbsrn of
+                        Nothing   -> return Nothing
+                        Just fail -> tcMonadFailOp (DoPatOrigin pat) pat' fail new_res_ty
         ; let xbstc = XBindStmtTc
                 { xbstc_bindOp = bind_op'
                 , xbstc_boundResultType = new_res_ty
@@ -1227,8 +1222,9 @@ tcApplicativeStmts ctxt pairs rhs_ty thing_inside
         do { rhs'      <- tcCheckMonoExprNC rhs exp_ty
            ; (pat', _) <- tcCheckPat (StmtCtxt ctxt) pat (unrestricted pat_ty) $
                           return ()
-           ; fail_op' <- fmap join . forM fail_op $ \fail ->
-               tcMonadFailOp (DoPatOrigin pat) pat' fail body_ty
+           ; fail_op' <- case fail_op of
+                           Nothing   -> return Nothing
+                           Just fail -> tcMonadFailOp (DoPatOrigin pat) pat' fail body_ty
 
            ; return (ApplicativeArgOne
                       { xarg_app_arg_one = fail_op'
