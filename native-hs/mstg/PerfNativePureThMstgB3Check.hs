@@ -120,9 +120,32 @@ sampleDecs =
       [NormalC (qName "MkPoint") [(plainBang, ConT (qName "Int")), (plainBang, ConT (qName "Int"))]] []
   ]
 
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  'deepApp' is an explicit total, strict, tail-recursive loop
+--  ('goDeep' threads a bang-pattern expression over a
+--  pattern-matched index list), never a partial 'foldr'. The step
+--  ignores the element, so the left scan builds exactly the nest the
+--  old right fold built on every input. 'endBrackets' replaces the
+--  partial 'last' with a total first/last probe ('Nothing' on empty
+--  input, failing the bracket check closed).
+goDeep :: Exp -> [Int] -> Exp
+goDeep !acc [] = acc
+goDeep !acc (_ : rest) =
+  let !acc' = AppE acc (LitE (IntegerL 1))
+  in goDeep acc' rest
+
 -- | A deep expression: N nested applications on the function side.
 deepApp :: Int -> Exp
-deepApp n = foldr (\_ acc -> AppE acc (LitE (IntegerL 1))) (VarE (qName "f")) [1 .. n]
+deepApp n = goDeep (VarE (qName "f")) [1 .. n]
+
+-- | Total first/last bracket probe: 'Nothing' on the empty list.
+endBrackets :: String -> Maybe (Char, Char)
+endBrackets [] = Nothing
+endBrackets s@(c : _) = Just (c, goLast c s)
+  where
+    goLast l [] = l
+    goLast _ (x : xs) = goLast x xs
 
 -- | A wide declaration group: N simple signatures.
 wideDecs :: Int -> [Dec]
@@ -291,7 +314,7 @@ scaling ref = do
   let wide = ListE (replicate 20000 (LitE (IntegerL 1)))
   (renderedWide, msWide) <- timedMs (return (renderExp wide))
   reportTime "render 20k list" msWide
-  checkEq ref "wide render brackets" ('[', last renderedWide) ('[', ']')
+  checkEq ref "wide render brackets" (endBrackets renderedWide) (Just ('[', ']'))
   check ref "wide render nonempty" (length renderedWide > 40000)
   -- Deep render: 3000-deep application chain.
   let deep = deepApp 3000

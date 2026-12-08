@@ -1463,7 +1463,18 @@ sCrossTarget ref = do
     isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
     tails [] = [[]]
     tails xs@(_ : rest) = xs : tails rest
-    nubLen xs = length (foldr (\x acc -> if x `elem` acc then acc else x : acc) [] xs)
+    -- Note [INV-QUAL-004 Total strict folds]: 'nubLen' is an explicit
+    -- total, strict, tail-recursive distinct-count ('goNub' threads a
+    -- bang-pattern count and seen-list over a pattern-matched list),
+    -- never a partial 'foldr', returning exactly the old fold's
+    -- length on every input.
+    nubLen :: (Eq a) => [a] -> Int
+    nubLen xs = goNub (0 :: Int) [] xs
+      where
+        goNub !n _ [] = n
+        goNub !n seen (y : ys)
+          | y `elem` seen = goNub n seen ys
+          | otherwise = goNub (n + 1) (y : seen) ys
     checkParse r (s, want) = case parseXTarget s of
       Right (Just t) -> checkEq r ("parse " ++ s) want t
       _ -> check r ("parse " ++ s) False

@@ -373,7 +373,7 @@ sectionCollision counter path = do
       case sequence stepsE of
         Left err -> check counter ("steps " ++ show err) False
         Right steps ->
-          check counter ("probe-bound steps<=" ++ show (maximum (0 : steps))) (all (<= fromIntegral (iiCap (packIndex pack))) steps)
+          check counter ("probe-bound steps<=" ++ show (strictMax 0 steps)) (all (<= fromIntegral (iiCap (packIndex pack))) steps)
       closePack pack
   where
     checkHit pack occ = do
@@ -668,23 +668,43 @@ fuzzCase good s =
             else FuzzAppend
 
 -- | Apply a case; 'Nothing' when the mutation is a no-op (retry next seed).
+--
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  'goPatch' is an explicit total, strict, tail-recursive loop
+--  threading a bang-pattern byte list over the pattern-matched
+--  mutation list, never a partial (or lazy, thunk-piling) 'foldl',
+--  applying exactly the old fold's per-pair patch on every input.
+--  'strictMax' replaces the partial 'maximum' with a total
+--  lower-bounded scan ('lo' on the empty list, matching
+--  @maximum (lo : xs)@ on every input).
 applyCase :: B.ByteString -> FuzzCase -> Maybe B.ByteString
 applyCase good (FuzzTrunc len) = Just (B.take len good)
 applyCase good FuzzAppend = Just (good `B.append` B.pack [0xAB])
 applyCase good (FuzzMut pairs) =
   let bytes = B.unpack good
       n = length bytes
-      patched =
-        foldl
-          ( \acc (off, val) ->
-              if off < 0 || off >= n
-                then acc
-                else take off acc ++ val : drop (off + 1) acc
-          )
-          bytes
-          pairs
+      patched = goPatch n bytes pairs
       out = B.pack patched
    in if out == good then Nothing else Just out
+
+-- | Total strict patch loop for 'FuzzMut'. See
+-- Note [INV-QUAL-004 Total strict folds].
+goPatch :: Int -> [Word8] -> [(Int, Word8)] -> [Word8]
+goPatch _ !acc [] = acc
+goPatch n !acc ((off, val) : rest)
+  | off < 0 || off >= n = goPatch n acc rest
+  | otherwise =
+      let !acc' = take off acc ++ val : drop (off + 1) acc
+      in goPatch n acc' rest
+
+-- | Total lower-bounded maximum: 'strictMax lo []' is 'lo'. See
+-- Note [INV-QUAL-004 Total strict folds].
+strictMax :: Int -> [Int] -> Int
+strictMax !m [] = m
+strictMax !m (x : xs)
+  | x > m = strictMax x xs
+  | otherwise = strictMax m xs
 
 -- | Run one case in both modes under a timeout. Verdict @(label, ok)@:
 -- @ok@ holds iff both modes fail closed identically (open or full verify)

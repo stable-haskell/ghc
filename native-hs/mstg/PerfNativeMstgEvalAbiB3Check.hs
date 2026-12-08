@@ -46,7 +46,6 @@ import qualified Data.ByteString as BS
 import Data.Bits ((.&.), shiftR, xor)
 import Data.Char (ord)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import Data.Word (Word64, Word8)
 import System.Directory (getTemporaryDirectory)
 import System.Exit (exitFailure, exitSuccess)
@@ -167,11 +166,23 @@ isLeft _ = False
 -- (@concatMap@-materialized UTF-8 bytes folded left, hex rendered
 -- nibble by nibble): the fused single-pass 'fnv1a64Hex' must agree
 -- with it byte for byte on every input.
+--
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  The byte accumulation below is an explicit total, strict,
+--  tail-recursive loop ('goFNV' threads a bang-pattern hash over a
+--  pattern-matched byte list), never a partial 'foldl', giving results
+--  identical to the old 'Data.List.foldl'' on every input.
 naiveFNV :: String -> String
-naiveFNV s = naiveHex (Data.List.foldl' step 14695981039346656037 (concatMap naiveUtf8 s))
+naiveFNV s = naiveHex (goFNV 14695981039346656037 (concatMap naiveUtf8 s))
   where
     step :: Word64 -> Word8 -> Word64
     step h b = (h `xor` fromIntegral b) * 1099511628211
+    goFNV :: Word64 -> [Word8] -> Word64
+    goFNV !h [] = h
+    goFNV !h (b : bs) =
+      let !h' = step h b
+      in goFNV h' bs
     naiveHex :: Word64 -> String
     naiveHex w = [naiveDigit ((w `shiftR` sh) .&. 0xF) | sh <- [60, 56 .. 0]]
     naiveDigit :: Word64 -> Char

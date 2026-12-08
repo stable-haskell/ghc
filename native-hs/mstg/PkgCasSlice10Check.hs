@@ -53,13 +53,26 @@ s10Keys =
   | triple <- allTargetTriples
   ]
 
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  The target-key insertion below is an explicit total, strict,
+--  tail-recursive loop ('goInsert' threads a bang-pattern cache over
+--  a pattern-matched key list), never a partial (or lazy,
+--  thunk-piling) 'foldl', inserting exactly the old fold's entries
+--  on every input.
+goInsert :: ContentKey -> ArtifactCache -> [TargetKey] -> ArtifactCache
+goInsert _ !c [] = c
+goInsert ck !c (tk : rest) =
+  let !c' = cacheInsert ck tk c
+  in goInsert ck c' rest
+
 -- | @+@ leg: identical content under four targets isolates strictly.
 -- See Note [PkgCas Slice 10 Multi-Target Isolation and Compaction] in PkgCasSlice10.
 plusIsolationLeg :: Counter -> B.ByteString -> IO ArtifactCache
 plusIsolationLeg counter pack = do
   let ck = contentKeyOf pack
       cache0 = emptyCache
-      cache4 = foldl (\c tk -> cacheInsert ck tk c) cache0 s10Keys
+      cache4 = goInsert ck cache0 s10Keys
   checkEq counter "plus-four-targets" 4 (length (cacheTargetsOf ck cache4))
   checkEq counter "plus-targets-sorted" (sort (map targetKeyText s10Keys)) (sort (map targetKeyText (cacheTargetsOf ck cache4)))
   case map (\tk -> cacheLookup ck tk cache4) s10Keys of

@@ -20,14 +20,21 @@
 -- Note [B3 Mstg Probe Perf]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~
 --  Probe-local tallies are O(N log N) single-pass: 'countMLet' and
---  'countMCase' accumulate with strict 'Data.List.foldl'' (replacing @sum (map
---  ...)@ traversals) and the seed-distinct tally counts distinct
---  outcomes via a strict 'Set' (replacing the quadratic @foldr@\/@elem@
---  nub). All tallies and refusals are byte-identical to the naive
---  scans. See Note [B3 Mstg Probe Perf].
+--  'countMCase' accumulate with the total strict tail-recursive
+--  'foldStrict' (replacing @sum (map ...)@ traversals) and the
+--  seed-distinct tally counts distinct outcomes via a strict 'Set'
+--  (replacing the quadratic @foldr@\/@elem@ nub). All tallies and
+--  refusals are byte-identical to the naive scans.
+--  See Note [B3 Mstg Probe Perf].
+--
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  Every accumulation in this module is an explicit total, strict,
+--  tail-recursive loop, never a partial 'foldl': 'foldStrict' threads
+--  a bang-pattern accumulator over a pattern-matched list, giving
+--  results identical to the old 'Data.List.foldl'' on every input.
 module Main (main) where
 
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import MstgAst
 import MstgEval (evalModuleNF)
@@ -86,6 +93,14 @@ tyCons =
 
 entry :: MstgIdent
 entry = g "wEntry"
+
+-- | Total strict left fold with a strict accumulator. See
+-- Note [INV-QUAL-004 Total strict folds].
+foldStrict :: (b -> a -> b) -> b -> [a] -> b
+foldStrict _ !acc [] = acc
+foldStrict f !acc (x : xs) =
+  let !acc' = f acc x
+  in foldStrict f acc' xs
 
 -- | @v@-namespace alias for the shared @Nil@ constructor, mirroring
 -- how GHC shares e.g. @[]@ as a top-level reference (see 'globalEnv').
@@ -325,10 +340,10 @@ corruptArity = mkModule "CorruptArity" [eB]
 -- | Count of 'MLet' nodes (thunk allocations) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMLet :: MstgModule -> Int
-countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
+countMLet mm = foldStrict addItem 0 (mstgItems mm)
   where
     addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
+    countItem (MBindGroup _ binds) = foldStrict addBind 0 binds
     countItem (MStringItem _ _) = 0
     addBind acc (MstgBind _ rhs) = acc + countRhs rhs
     countRhs rhs = case rhs of
@@ -340,11 +355,11 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + Data.List.foldl' addAlt 0 alts
+          countExpr scrut + foldStrict addAlt 0 alts
         rest (MLet _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          foldStrict addBindRhs 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          foldStrict addBindRhs 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
@@ -394,10 +409,10 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMCase :: MstgModule -> Int
-countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
+countMCase mm = foldStrict addItem 0 (mstgItems mm)
   where
     addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
+    countItem (MBindGroup _ binds) = foldStrict addBind 0 binds
     countItem (MStringItem _ _) = 0
     addBind acc (MstgBind _ rhs) = acc + countRhs rhs
     countRhs rhs = case rhs of
@@ -409,11 +424,11 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + Data.List.foldl' addAlt 0 alts
+          countExpr scrut + foldStrict addAlt 0 alts
         rest (MLet _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          foldStrict addBindRhs 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          foldStrict addBindRhs 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil

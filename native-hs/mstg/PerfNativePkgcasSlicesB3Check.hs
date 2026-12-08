@@ -43,7 +43,6 @@ import qualified Data.ByteString as B
 import Data.Bits (xor)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
@@ -140,11 +139,23 @@ s9Leg counter pack = case s9Parsed s9Fixture of
 
 -- ------------------------------------------------------------ slice 10
 
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  The target-key insertion below is an explicit total, strict,
+--  tail-recursive loop ('goInsert' threads a bang-pattern cache over
+--  a pattern-matched key list), never a partial 'foldl', giving a
+--  cache identical to the old 'Data.List.foldl'' on every input.
+goInsert :: S10.ContentKey -> S10.ArtifactCache -> [S10.TargetKey] -> S10.ArtifactCache
+goInsert _ !c [] = c
+goInsert ck !c (t : rest) =
+  let !c' = S10.cacheInsert ck t c
+  in goInsert ck c' rest
+
 s10Leg :: Counter -> B.ByteString -> IO ()
 s10Leg counter pack = do
   let ck = S10.contentKeyOf (utf8Encode "b3-content")
       tks = [S10.TargetKey "e1" t "rts1" | t <- S10.allTargetTriples]
-      cache = Data.List.foldl' (\c t -> S10.cacheInsert ck t c) S10.emptyCache tks
+      cache = goInsert ck S10.emptyCache tks
       lookups = [S10.cacheLookup ck t cache | t <- tks]
   check counter "s10-all-found" (all (/= Nothing) lookups)
   checkEq counter "s10-isolated" (length tks) (Set.size (Set.fromList lookups))

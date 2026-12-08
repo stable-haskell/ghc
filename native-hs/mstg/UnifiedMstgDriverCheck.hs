@@ -49,6 +49,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import Control.Exception (SomeException, bracket, catch, try)
 import Control.Monad (forM, forM_, unless, when)
+import Data.Char (isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort)
 import Data.Maybe (fromMaybe)
@@ -1399,16 +1400,75 @@ poisonLeg ctx refs = do
   check ref "poison:zero-hits" (null hitContent)
 
 -- | Extract an integer field from the daemon status JSON.
+--
+-- Note [INV-QUAL-004 Total reads]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  'parseJsonInt' replaces the old @case reads ... of [(n, _)] ->
+--  Just n; _ -> Nothing@ shape without the 'Read' class. Leading
+--  whitespace is skipped, an optional '-' is honored, at least one
+--  ASCII digit is required, and trailing input is ignored. '+'-led
+--  inputs and float tokens ('12.5', '1e3') refuse exactly like the
+--  old code. Total on all strings: no partial call, no 'Read'
+--  instance, no exception. Deliberate fail-closed divergences from
+--  'reads' (all invalid JSON, never emitted by the daemon; each
+--  refuses with 'Nothing' where the old code parsed a quirk value):
+--  '0x'/'0o' prefixes (decimal prefix only), out-of-'Int'-range
+--  magnitudes (refuse instead of wrapping mod 2^64), and whitespace
+--  between '-' and the digits.
 extractJsonInt :: String -> String -> Maybe Int
 extractJsonInt key out = go out
   where
     prefix = "\"" ++ key ++ "\":"
     go [] = Nothing
     go s@(_ : rest)
-      | prefix `isPrefixOf` s = case reads (drop (length prefix) s) of
-          [(n, _)] -> Just n
-          _ -> Nothing
+      | prefix `isPrefixOf` s = parseJsonInt (drop (length prefix) s)
       | otherwise = go rest
+
+-- | Total JSON integer parse. See Note [INV-QUAL-004 Total reads].
+parseJsonInt :: String -> Maybe Int
+parseJsonInt s0 = case dropWhile isSpace s0 of
+  ('-' : rest) -> negOf rest
+  skipped -> posOf skipped
+  where
+    posOf ds = case digits ds of
+      Just (v, rest)
+        | v <= toInteger (maxBound :: Int)
+        , not (isFloatCont rest) ->
+            Just (fromInteger v)
+      _ -> Nothing
+    negOf ds = case digits ds of
+      Just (v, rest)
+        | v <= toInteger (maxBound :: Int) + 1
+        , not (isFloatCont rest) ->
+            Just (negate (fromInteger v))
+      _ -> Nothing
+    digits :: String -> Maybe (Integer, String)
+    digits (c : cs)
+      | isDec c = Just (goDigits (digitVal c) cs)
+      | otherwise = Nothing
+    digits [] = Nothing
+    goDigits :: Integer -> String -> (Integer, String)
+    goDigits !acc [] = (acc, [])
+    goDigits !acc (d : ds)
+      | isDec d = goDigits (acc * 10 + digitVal d) ds
+      | otherwise = (acc, d : ds)
+    -- A digit run continued as a float token ('reads' lexes '12.5' /
+    -- '1e3' as one float and refuses the 'Int' parse): refuse, exactly
+    -- like the old code, instead of truncating the fraction.
+    isFloatCont :: String -> Bool
+    isFloatCont s = case s of
+      '.' : _ -> startsDec (drop 1 s)
+      e : _ | e == 'e' || e == 'E' ->
+        startsDec (drop 1 s) || startsSignedDec (drop 1 s)
+      _ -> False
+      where
+        startsDec (d : _) = isDec d
+        startsDec _ = False
+        startsSignedDec (sgn : d : _) =
+          (sgn == '+' || sgn == '-') && isDec d
+        startsSignedDec _ = False
+    isDec c = '0' <= c && c <= '9'
+    digitVal c = toInteger (fromEnum c - fromEnum '0')
 
 -- | Daemon socket for a target: a fresh @0700@ subdirectory the
 -- server creates itself ('ensureSocketDir' refuses anything else).

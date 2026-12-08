@@ -66,6 +66,7 @@ import GHC.Driver.DeclScc
   , layerIndexOf
   , sccMemberSet
   )
+import MstgTotal (indexList)
 
 -- ---------------------------------------------------------------------------
 -- Tally harness
@@ -104,10 +105,32 @@ refused tally label False = bumpFail tally ("refusal:" ++ label)
 -- ---------------------------------------------------------------------------
 -- Quadratic references (the pre-fix shapes; must agree, must not scale)
 -- ---------------------------------------------------------------------------
+--
+-- Note [INV-QUAL-004 Total strict folds]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  Every accumulation in this module is an explicit total, strict,
+--  tail-recursive loop, never a partial 'foldl'/'foldr': 'foldStrict'
+--  threads a bang-pattern accumulator over a pattern-matched list,
+--  giving results identical to the old folds on every input.
+--  'nubNaive' keeps last-occurrence order exactly like the old right
+--  fold: the reversed input is scanned strictly left-to-right and
+--  each surviving element is consed, which replays the old
+--  suffix-membership decisions in the same order; 'indexList'-based
+--  'hexAt' fails closed with '[]' on an unreachable out-of-range
+--  index instead of throwing '(!!)'.
+
+-- | Total strict left fold with a strict accumulator. See
+-- Note [INV-QUAL-004 Total strict folds].
+foldStrict :: (b -> a -> b) -> b -> [a] -> b
+foldStrict _ !acc [] = acc
+foldStrict f !acc (x : xs) =
+  let !acc' = f acc x
+  in foldStrict f acc' xs
 
 nubNaive :: (Eq a) => [a] -> [a]
-nubNaive = foldr (\x acc -> if x `memberOf` acc then acc else x : acc) []
+nubNaive xs = foldStrict keepLast [] (reverse xs)
   where
+    keepLast acc y = if y `memberOf` acc then acc else y : acc
     memberOf _ [] = False
     memberOf y (z : zs) = y == z || memberOf y zs
 
@@ -277,10 +300,10 @@ declSccLegs tally = do
 probeModelLegs :: Tally -> IO ()
 probeModelLegs tally = do
   let vals = take 8000 (cycle [1 .. 1000 :: Int])
-  check tally "tally-sum-agrees" (foldl' (+) 0 vals == sumNaive vals)
+  check tally "tally-sum-agrees" (foldStrict (+) 0 vals == sumNaive vals)
   check tally "tally-distinct-agrees"
     (Set.size (Set.fromList vals) == countNaive vals)
-  check tally "tally-empty" (foldl' (+) 0 ([] :: [Int]) == 0)
+  check tally "tally-empty" (foldStrict (+) 0 ([] :: [Int]) == 0)
   check tally "tally-distinct-empty" (Set.size (Set.fromList ([] :: [Int])) == 0)
 
 byteScanLegs :: Tally -> IO ()
@@ -309,7 +332,9 @@ scalingLegs tally = do
   check tally "scale-distinct-value" (d1 == 1000 && d2 == 1000)
   timing tally "distinct" 400000 t1 t2
   let hexes = ["abcdef0123456789", "0123456789abcdef", "ffffffffffffffff"]
-      hexAt n salt = mapMaybe parseHashHex (replicate n (hexes !! (salt `mod` 3)))
+      hexAt n salt = case indexList hexes (salt `mod` 3) of
+        Just h -> mapMaybe parseHashHex (replicate n h)
+        Nothing -> []
   (s1, v1) <- bestOf3 (\salt -> return (length (renderHashHexLines (hexAt 20000 salt))))
   (s2, v2) <- bestOf3 (\salt -> return (length (renderHashHexLines (hexAt 80000 salt))))
   check tally "scale-render-value" (s1 * 4 == s2 && s1 == 20000 * 17)
