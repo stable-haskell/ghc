@@ -733,6 +733,13 @@ asType = unsafeCoerce
 
 toExtType :: Type -> a
 toExtType = unsafeCoerce
+
+-- XCRuleBndrs GhcTc = [Var], but the family stays stuck under traverse.
+asVars :: a -> [Var]
+asVars = unsafeCoerce
+
+toExtVars :: [Var] -> a
+toExtVars = unsafeCoerce
 #else
 asTypes :: [Type] -> [Type]
 asTypes x = x
@@ -745,6 +752,12 @@ asType x = x
 
 toExtType :: Type -> Type
 toExtType x = x
+
+asVars :: [Var] -> [Var]
+asVars x = x
+
+toExtVars :: [Var] -> [Var]
+toExtVars x = x
 #endif
 
 zonkRecMonoBinds :: LHsBinds GhcTc -> ZonkBndrTcM (LHsBinds GhcTc)
@@ -1827,13 +1840,14 @@ zonkRule rule@(HsRule { rd_bndrs = bndrs
                             , rd_rhs   = new_rhs } } }
    where
      add_tvs :: [TyVar] -> RuleBndrs GhcTc -> RuleBndrs GhcTc
-     add_tvs tvs rbs@(RuleBndrs { rb_ext = bndrs }) = rbs { rb_ext = tvs ++ bndrs }
+     add_tvs tvs rbs@(RuleBndrs { rb_ext = bndrs }) =
+       rbs { rb_ext = toExtVars (tvs ++ asVars bndrs) }
 
 
 zonkRuleBndrs :: RuleBndrs GhcTc -> (RuleBndrs GhcTc -> ZonkTcM a) -> ZonkTcM a
 zonkRuleBndrs rb@(RuleBndrs { rb_ext = bndrs }) thing_inside
-  = runZonkBndrT (traverse zonk_it bndrs) $ \ new_bndrs ->
-    thing_inside (rb { rb_ext = new_bndrs })
+  = runZonkBndrT (traverse zonk_it (asVars bndrs)) $ \ new_bndrs ->
+    thing_inside (rb { rb_ext = toExtVars new_bndrs })
   where
     zonk_it v
       | isId v     = zonkIdBndrX v
