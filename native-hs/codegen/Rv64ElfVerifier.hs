@@ -21,7 +21,7 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Control.Monad (unless)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Word (Word32, Word64)
+import Data.Word (Word8, Word32, Word64)
 
 -- Note [B3 Arch Elf Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
@@ -115,6 +115,18 @@ expectEq what want got
   | want == got = Right ()
   | otherwise = Left ("rv64elf-pie: " ++ what ++ ": want " ++ show want ++ ", got " ++ show got)
 
+-- Note [Total ByteString Head]:
+-- 'B.head' is partial (it throws on an empty input), so every
+-- single-byte field read goes through 'byteHead1', which matches on
+-- 'B.uncons' and fails closed with 'Left' instead (See Note [Total
+-- ByteString Head]). 'getBytes' always returns the requested length,
+-- but the total match keeps that invariant checked rather than
+-- assumed (INV-QUAL-004).
+byteHead1 :: String -> B.ByteString -> Either String Word8
+byteHead1 what bs = case B.uncons bs of
+  Just (b, _) -> Right b
+  Nothing -> Left ("rv64elf-pie: " ++ what ++ ": empty byte field")
+
 -- ------------------------------------------------------------ section headers
 
 -- | One parsed @Elf64_Shdr@ with its resolved name.
@@ -163,7 +175,8 @@ readRv64Sym bs symOff strOff i = do
   let off = symOff + i * 24
   name <- getU32 bs off
   info <- getBytes bs (off + 4) 1
-  unless (B.head info `shiftR` 4 == 1) (Left "rv64elf-pie: symbol is not STB_GLOBAL")
+  infoB <- byteHead1 "symbol info" info -- See Note [Total ByteString Head]
+  unless (infoB `shiftR` 4 == 1) (Left "rv64elf-pie: symbol is not STB_GLOBAL")
   shndx <- getU16 bs (off + 6)
   unless (shndx /= 0) (Left "rv64elf-pie: undefined symbol in image")
   val <- getU64 bs (off + 8)

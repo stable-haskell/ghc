@@ -27,6 +27,7 @@ import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, testBit, xor)
 import Data.Int (Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word64)
 
@@ -669,7 +670,7 @@ runLoop mem cpu fuel steps
 -- build with first-occurrence wins (the exact 'lookup' semantics) and
 -- O(log N) probes, instead of a linear scan per named section.
 sectIndex :: [(String, a)] -> Map.Map String a
-sectIndex = foldl' ins Map.empty
+sectIndex = Data.List.foldl' ins Map.empty
   where
     ins m (k, v) = Map.insertWith (\_ old -> old) k v m
 

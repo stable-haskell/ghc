@@ -16,7 +16,7 @@ module MachOVerifier
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL)
 import qualified Data.Set as Set
-import Data.Word (Word32, Word64)
+import Data.Word (Word8, Word32, Word64)
 import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
 import GotInfoLayout (coldTableFromBytes)
 import MstgCasHasher (sha256)
@@ -102,6 +102,18 @@ expectEq :: (Eq a, Show a) => String -> a -> a -> Either String ()
 expectEq what want got
   | want == got = Right ()
   | otherwise = Left ("verifier: " ++ what ++ ": want " ++ show want ++ ", got " ++ show got)
+
+-- Note [Total ByteString Head]:
+-- 'B.head' is partial (it throws on an empty input), so every
+-- single-byte field read goes through 'byteHead1', which matches on
+-- 'B.uncons' and fails closed with 'Left' instead (See Note [Total
+-- ByteString Head]). 'getBytes' always returns the requested length,
+-- but the total match keeps that invariant checked rather than
+-- assumed (INV-QUAL-004).
+byteHead1 :: String -> B.ByteString -> Either String Word8
+byteHead1 what bs = case B.uncons bs of
+  Just (b, _) -> Right b
+  Nothing -> Left ("verifier: " ++ what ++ ": empty byte field")
 
 -- ------------------------------------------------------------ load-command scan
 
@@ -468,10 +480,11 @@ readSym bs symOff strOff i = do
   let off = symOff + i * 16
   strx <- getU32 bs off
   nType <- getBytes bs (off + 4) 1
-  if B.head nType .&. 0x0E /= 0x0E
+  nTypeB <- byteHead1 "symbol type" nType -- See Note [Total ByteString Head]
+  if nTypeB .&. 0x0E /= 0x0E
     then Left "verifier: symbol is not an N_SECT definition"
     else Right ()
-  if B.head nType .&. 0x01 == 0
+  if nTypeB .&. 0x01 == 0
     then Left "verifier: symbol is not external"
     else Right ()
   val <- getU64 bs (off + 8)

@@ -22,6 +22,7 @@ import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
 import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, testBit, xor)
 import Data.Int (Int8, Int32, Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64, byteSwap64)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
@@ -1371,7 +1372,7 @@ runLoop mem cpu textOff textSize fuel steps
 -- index build with first-occurrence wins (the exact 'lookup' semantics)
 -- and O(log N) probes, instead of three linear scans per image.
 sectIndex :: [(String, a)] -> Map.Map String a
-sectIndex = foldl' ins Map.empty
+sectIndex = Data.List.foldl' ins Map.empty
   where
     ins m (k, v) = Map.insertWith (\_ old -> old) k v m
 
