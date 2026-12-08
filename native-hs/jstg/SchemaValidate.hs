@@ -31,6 +31,7 @@ module SchemaValidate
 
 import Data.Char (ord)
 import Data.List (isPrefixOf, nub, sortOn)
+import qualified Data.List (foldl')
 import Data.Ratio ((%), denominator)
 import Jstg.Json (JVal (..))
 import Text.Read (readMaybe)
@@ -1310,7 +1311,7 @@ number raw
   | otherwise = do
       let (sign, body) = case raw of '-' : minusBody -> (-1, minusBody); _ -> (1, raw)
           (whole, rest) = span digit body
-          (fraction, exponentPart) = case rest of '.' : more -> let (ds, tail') = span digit more in (ds, tail'); _ -> ("", rest)
+          (fraction, exponentPart) = case rest of '.' : more -> let (ds, rest') = span digit more in (ds, rest'); _ -> ("", rest)
           validWhole = whole == "0" || (not (null whole) && take 1 whole /= "0")
           validFraction = case rest of '.' : _ -> not (null fraction); _ -> True
       exponent' <- case exponentPart of
@@ -1327,7 +1328,7 @@ number raw
           else Right ((sign * decimal whole) % 1)
   where
     decimal :: String -> Integer
-    decimal = foldl (\n c -> 10 * n + fromIntegral (ord c - ord '0')) 0
+    decimal = Data.List.foldl' (\n c -> 10 * n + fromIntegral (ord c - ord '0')) 0
 
 equal :: JVal -> JVal -> Bool
 equal (JNum a) (JNum b) = number a == number b
