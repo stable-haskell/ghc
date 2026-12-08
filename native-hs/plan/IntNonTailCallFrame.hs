@@ -447,13 +447,41 @@ decodeInfoCount ctx counts name =
   case Map.lookup name counts of
     Just (JNum raw)
       | validInfoIntText raw ->
-          let n = read raw :: Integer
-          in if n >= 0 && n <= 64
-            then Right (fromInteger n)
-            else Left ("info count out of range at " ++ ctx)
+          case parseInfoInteger raw of
+            Just n | n >= 0 && n <= 64 -> Right (fromInteger n)
+                   | otherwise -> Left ("info count out of range at " ++ ctx)
+            Nothing -> Left ("malformed integer at " ++ ctx ++ ": " ++ raw)
       | otherwise -> Left ("malformed integer at " ++ ctx ++ ": " ++ raw)
     Just _ -> Left ("expected integer at " ++ ctx)
     Nothing -> Left ("missing field: " ++ name)
+
+-- | Total decimal parse for a guarded wire count. The caller admits
+-- the plain JSON integer shape first via 'validInfoIntText'
+-- (@-?(0|[1-9][0-9]*)@); this explicit strict recursion then computes
+-- the same 'Integer' the old bare 'read' produced, failing closed
+-- ('Nothing') on any other shape instead of throwing. @-0@ parses to
+-- @0@ exactly as before; over-long digit runs stay 'Integer'-exact so
+-- the 0..64 range check refuses them rather than wrapping.
+parseInfoInteger :: String -> Maybe Integer
+parseInfoInteger ('-' : rest) = case parseNat rest of
+  Just n -> Just (negate n)
+  Nothing -> Nothing
+parseInfoInteger text = parseNat text
+
+parseNat :: String -> Maybe Integer
+parseNat "0" = Just 0
+parseNat (c : rest)
+  | c >= '1' && c <= '9' = go (digitVal c) rest
+  | otherwise = Nothing
+  where
+    digitVal d = toInteger (fromEnum d - fromEnum '0')
+    go :: Integer -> String -> Maybe Integer
+    go acc [] = Just acc
+    go acc (d : ds)
+      | d >= '0' && d <= '9' =
+          let acc' = acc * 10 + digitVal d in acc' `seq` go acc' ds
+      | otherwise = Nothing
+parseNat _ = Nothing
 
 -- | Plain JSON integer syntax (no fraction, exponent, or leading
 -- zeros): @-?(0|[1-9][0-9]*)@. Local restatement of the plan-model

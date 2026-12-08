@@ -12,7 +12,7 @@
 -- 64 bits. JVM FP values are transient operand-stack values only. The
 -- comparison int is spilled before every branch and all labels have an
 -- empty operand stack. Both arms write a LONG 0/1 to w[0], then RETURN2.
-module FpCompareEmit (emitFpComparePlan) where
+module FpCompareEmit (emitFpComparePlan, splitFinalArm) where
 
 import Control.Monad (unless)
 import FpCompare
@@ -43,14 +43,13 @@ emitFpComparePlan want method docHash sourceHash spec = do
     (Left "FP comparison operation disagrees with admitted lane/relation")
   -- The cascade's final arm is the default: split it off without the old
   -- double 'reverse' (See Note [B3 Fp Char Plan Perf] in 'FpCompare').
-  (tests, fallback) <- case cascadeFor (specRel spec) of
-    [] -> Left "FP comparison cascade has no final default"
-    leading -> case last leading of
-      Arm Nothing value -> do
-        branches <- concat <$> mapM testArm (init leading)
-        destination <- valueLabel value
-        Right (branches, destination)
-      _ -> Left "FP comparison cascade has no final default"
+  (tests, fallback) <- case splitFinalArm (cascadeFor (specRel spec)) of
+    Nothing -> Left "FP comparison cascade has no final default"
+    Just (nonDefault, Arm Nothing value) -> do
+      branches <- concat <$> mapM testArm nonDefault
+      destination <- valueLabel value
+      Right (branches, destination)
+    Just (_, _) -> Left "FP comparison cascade has no final default"
   let admission = original {aGate = planGateV16}
       readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
@@ -109,3 +108,16 @@ testArm (Arm (Just test) value) = do
   target <- valueLabel value
   Right [OILoad 6, case test of IsZero -> OIfeq target; IsNegative -> OIflt target]
 testArm (Arm Nothing _) = Left "FP comparison cascade has an early default"
+
+-- | Split an admitted cascade into its non-default prefix and final
+-- default arm. Total replacement for the old partial 'last'/'init'
+-- pair: @[]@ refuses ('Nothing'); every non-empty list yields exactly
+-- its prefix and final arm via explicit strict recursion, so the
+-- single-element cascade yields @([], final)@ with no indexing.
+splitFinalArm :: [Arm] -> Maybe ([Arm], Arm)
+splitFinalArm [] = Nothing
+splitFinalArm [final] = Just ([], final)
+splitFinalArm (x : xs) = case splitFinalArm xs of
+  Just (prefix, final) ->
+    let prefix' = x : prefix in prefix' `seq` Just (prefix', final)
+  Nothing -> Nothing
