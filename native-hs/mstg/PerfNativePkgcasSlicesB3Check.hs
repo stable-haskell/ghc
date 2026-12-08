@@ -43,6 +43,7 @@ import qualified Data.ByteString as B
 import Data.Bits (xor)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
@@ -143,7 +144,7 @@ s10Leg :: Counter -> B.ByteString -> IO ()
 s10Leg counter pack = do
   let ck = S10.contentKeyOf (utf8Encode "b3-content")
       tks = [S10.TargetKey "e1" t "rts1" | t <- S10.allTargetTriples]
-      cache = foldl (\c t -> S10.cacheInsert ck t c) S10.emptyCache tks
+      cache = Data.List.foldl' (\c t -> S10.cacheInsert ck t c) S10.emptyCache tks
       lookups = [S10.cacheLookup ck t cache | t <- tks]
   check counter "s10-all-found" (all (/= Nothing) lookups)
   checkEq counter "s10-isolated" (length tks) (Set.size (Set.fromList lookups))
