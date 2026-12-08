@@ -32,7 +32,7 @@
 -- (used for @--print-libdir@ and @--show-iface@ verification).
 module Main (main) where
 
-import Control.Exception (SomeException, evaluate, try)
+import Control.Exception (IOException, SomeException, evaluate, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL, xor)
 import qualified Data.ByteString as B
@@ -487,7 +487,7 @@ sectionShim counter workDir = do
   B.writeFile (outDir </> "Qux.o") (B.pack [1])
   B.writeFile (outDir </> "Qux.hi") (B.pack [2])
   B.writeFile (outDir </> "elsewhere.o") (B.pack [3])
-  _ <- try (Posix.createSymbolicLink "elsewhere.o" (outDir </> "Qux.dyn_o")) :: IO (Either SomeException ())
+  _ <- try (Posix.createSymbolicLink "elsewhere.o" (outDir </> "Qux.dyn_o")) :: IO (Either IOException ())
   hijacked <- Shim.applyDynTooShim (Shim.planDynTooShim (Shim.standardDynTooPaths outDir "Qux"))
   case hijacked of
     Left _ -> check counter "shim-refuses-hijacked-link" True
@@ -531,12 +531,12 @@ sectionShim counter workDir = do
   case goneApplied of
     Left err -> check counter ("shim-gone-first-apply-ok " ++ err) False
     Right () -> check counter "shim-gone-first-apply-ok" True
-  _ <- try (Posix.removeLink (outDir </> "Gone.o")) :: IO (Either SomeException ())
+  _ <- try (Posix.removeLink (outDir </> "Gone.o")) :: IO (Either IOException ())
   goneReapplied <- Shim.applyDynTooShim gonePlan
   case goneReapplied of
     Left _ -> check counter "shim-refuses-deleted-source" True
     Right () -> check counter "shim-refuses-deleted-source (relinked a deleted .o)" False
-  _ <- try (Posix.createSymbolicLink "nowhere.o" (outDir </> "Dangle.dyn_o")) :: IO (Either SomeException ())
+  _ <- try (Posix.createSymbolicLink "nowhere.o" (outDir </> "Dangle.dyn_o")) :: IO (Either IOException ())
   B.writeFile (outDir </> "Dangle.o") (B.pack [15])
   B.writeFile (outDir </> "Dangle.hi") (B.pack [16])
   dangleApplied <- Shim.applyDynTooShim (Shim.planDynTooShim (Shim.standardDynTooPaths outDir "Dangle"))
@@ -602,6 +602,10 @@ sectionWayDyn counter = do
 -- See Note [Corrupt-input fuzzing].
 scoreDecode :: B.ByteString -> IO (Either String Int)
 scoreDecode bs = do
+  -- Totality (INV-QUAL-004): intentionally 'SomeException' (pinned,
+  -- never narrowed): 'evaluate' reifies pure exceptions, which are
+  -- not 'IOException'. Every file\/process\/symlink site above is
+  -- narrowed to 'IOException'.
   result <- try (evaluate (score (Proj.decodeLegacyHi bs))) :: IO (Either SomeException (Either String Int))
   case result of
     Left err -> return (Left ("threw exception: " ++ show err))
@@ -623,7 +627,16 @@ scoreDecode bs = do
         + B.length (Proj.irHSig record)
         + B.length (Proj.irHSem record)
     sumOrd :: String -> Int
-    sumOrd text = foldl' (\total c -> total + ord c) 0 text
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over
+    -- the record text (identical sum to the retired unqualified
+    -- left fold on every input, which is also why this module no
+    -- longer needs a partial-Prelude import).
+    sumOrd text = goB3 0 text
+      where
+        goB3 total [] = total
+        goB3 total (c : cs) =
+          let total' = total + ord c
+           in total' `seq` goB3 total' cs
     precScore :: Proj.FixitySpec -> Int
     precScore Proj.NoFixity = 0
     precScore (Proj.FixitySpec _ prec) = prec
@@ -799,7 +812,7 @@ resolvePinnedGhc counter = do
 -- | Ask the pinned GHC for its library directory.
 pinnedLibDir :: Counter -> FilePath -> IO (Maybe FilePath)
 pinnedLibDir counter ghcBin = do
-  result <- try (readProcessWithExitCode ghcBin ["--print-libdir"] "") :: IO (Either SomeException (ExitCode, String, String))
+  result <- try (readProcessWithExitCode ghcBin ["--print-libdir"] "") :: IO (Either IOException (ExitCode, String, String))
   case result of
     Left err -> do
       check counter ("pinned-ghc-print-libdir threw: " ++ show err) False
@@ -819,7 +832,7 @@ pinnedLibDir counter ghcBin = do
 -- | Run @ghc --show-iface@ on one file, returning its exit code and dump.
 runShowIface :: FilePath -> FilePath -> IO (ExitCode, String)
 runShowIface ghcBin path = do
-  result <- try (readProcessWithExitCode ghcBin ["--show-iface", path] "") :: IO (Either SomeException (ExitCode, String, String))
+  result <- try (readProcessWithExitCode ghcBin ["--show-iface", path] "") :: IO (Either IOException (ExitCode, String, String))
   case result of
     Left err -> return (ExitFailure 127, "threw: " ++ show err)
     Right (exit, out, errOut) -> return (exit, out ++ errOut)
@@ -946,7 +959,7 @@ main = do
   counter <- newIORef (0, 0)
   tmp <- getTemporaryDirectory
   let workDir = tmp </> "legacy-hi-projector-check"
-  _ <- try (removeDirectoryRecursive workDir) :: IO (Either SomeException ())
+  _ <- try (removeDirectoryRecursive workDir) :: IO (Either IOException ())
   createDirectoryIfMissing True workDir
   sectionProjector counter
   sectionShim counter workDir
@@ -954,7 +967,7 @@ main = do
   sectionWayDyn counter
   sectionFuzz counter
   sectionRealGhcHi counter workDir
-  _ <- try (removeDirectoryRecursive workDir) :: IO (Either SomeException ())
+  _ <- try (removeDirectoryRecursive workDir) :: IO (Either IOException ())
   (good, bad) <- readIORef counter
   let total = good + bad
   putStrLn ("assertions: " ++ show total ++ " passed: " ++ show good ++ " failed: " ++ show bad)

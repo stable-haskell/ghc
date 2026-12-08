@@ -33,7 +33,8 @@
 --  'Map' from file to layer number (replacing per-query linear scans);
 --  'sccMemberSet' folds SCCs once into a strict 'Set' for O(log N)
 --  membership (replacing @elem@ scans); and 'countLayerMembers' is one
---  strict 'foldl'' (replacing @sum (map length)@ traversals). A file
+--  strict left-to-right pass (replacing @sum (map length)@
+--  traversals). A file
 --  claimed by two layers is refused with 'Nothing' rather than
 --  silently overwritten. Layer numbers and refusal behavior are
 --  identical to the naive scans.
@@ -69,7 +70,6 @@ import CasBoot207
   , moduleSccs
   , sccLayers
   )
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -86,27 +86,53 @@ partitionUnits pairs = (graph, sccs, layers)
     sccs = moduleSccs graph
     layers = sccLayers graph
 
--- | Index every layered file to its layer number in one strict fold.
+-- | Index every layered file to its layer number in one strict pass.
 -- 'Nothing' refuses a file claimed by two layers. See Note [B3 DeclScc Perf].
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion over the
+-- layer nest (identical map to the retired strict library fold on
+-- every input, including the duplicate refusal).
 layerIndexOf :: [[[FilePath]]] -> Maybe (Map FilePath Int)
 layerIndexOf layers = go layers 0 Map.empty
   where
     go [] _ acc = Just acc
     go (sccs : rest) n acc =
-      case Data.List.foldl' (insertOne n) (Just acc) [f | scc <- sccs, f <- scc] of
+      case insertAll n (Just acc) [f | scc <- sccs, f <- scc] of
         Nothing -> Nothing
         Just acc' -> go rest (n + 1) acc'
-    insertOne _ Nothing _ = Nothing
-    insertOne n (Just m) f
+    insertAll _ m [] = m
+    insertAll _ Nothing _ = Nothing
+    insertAll n (Just m) (f : fs)
       | f `Map.member` m = Nothing
       | otherwise =
           let m' = Map.insert f n m
-           in m' `seq` Just m'
+           in m' `seq` insertAll n (Just m') fs
 
--- | Fold SCCs once into a strict membership set. See Note [B3 DeclScc Perf].
+-- | Collect SCCs once into a strict membership set. See Note [B3 DeclScc Perf].
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion (identical
+-- set to the retired strict library fold on every input).
 sccMemberSet :: [[FilePath]] -> Set FilePath
-sccMemberSet = Data.List.foldl' (\acc scc -> acc `seq` Set.union acc (Set.fromList scc)) Set.empty
+sccMemberSet = goB3 Set.empty
+  where
+    goB3 acc [] = acc
+    goB3 acc (scc : sccs) =
+      let acc' = Set.union acc (Set.fromList scc)
+       in acc' `seq` goB3 acc' sccs
 
 -- | Count layered members in one strict pass. See Note [B3 DeclScc Perf].
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion, outer over
+-- layers and inner over one layer's SCCs (identical count to the
+-- retired nested strict library folds on every input).
 countLayerMembers :: [[[FilePath]]] -> Int
-countLayerMembers = Data.List.foldl' (\acc sccs -> acc + Data.List.foldl' (\n scc -> n + length scc) 0 sccs) 0
+countLayerMembers = goLayers 0
+  where
+    goLayers acc [] = acc
+    goLayers acc (sccs : rest) =
+      let acc' = acc + goSccs 0 sccs
+       in acc' `seq` goLayers acc' rest
+    goSccs n [] = n
+    goSccs n (scc : sccs) =
+      let n' = n + length scc
+       in n' `seq` goSccs n' sccs

@@ -67,7 +67,6 @@ import Data.List (isInfixOf, sort, sortOn)
 import Data.Word (Word32, Word8)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Jstg.Ast
@@ -155,10 +154,18 @@ probeBootArchiveJvm :: [AstDoc] -> ProbeReport
 probeBootArchiveJvm docs =
   ProbeReport (length docs) lowered (sort (Map.toList buckets))
   where
-    (lowered, buckets) = Data.List.foldl' step (0, Map.empty) docs
-    step (ok, counts) doc = case probeDoc doc of
-      Right () -> (ok + 1, counts)
-      Left why -> (ok, Map.insertWith (+) why 1 counts)
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- documents (identical report to the retired strict library fold
+    -- on every input).
+    (lowered, buckets) = goB3 0 Map.empty docs
+    goB3 ok counts [] = (ok, counts)
+    goB3 ok counts (doc : rest) = case probeDoc doc of
+      Right () ->
+        let ok' = ok + 1
+         in ok' `seq` goB3 ok' counts rest
+      Left why ->
+        let counts' = Map.insertWith (+) why 1 counts
+         in counts' `seq` goB3 ok counts' rest
 
 -- | Lower one document end to end, discarding emission.
 probeDoc :: AstDoc -> Either String ()
@@ -2685,8 +2692,19 @@ hexFloatToDoubleBits bits = case hexBytes bits of
 hexDoubleToWord :: String -> Maybe Integer
 hexDoubleToWord bits = case hexBytes bits of
   Just ws
-    | length ws == 8 -> Just (Data.List.foldl' (\acc b -> acc * 256 + fromIntegral b) 0 ws)
+    | length ws == 8 -> Just (wordOfB3 ws)
   _ -> Nothing
+  where
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- eight octets (identical value to the retired strict library
+    -- fold on every input).
+    wordOfB3 :: [Int] -> Integer
+    wordOfB3 = goB3 0
+      where
+        goB3 acc [] = acc
+        goB3 acc (b : rest) =
+          let acc' = acc * 256 + fromIntegral b
+           in acc' `seq` goB3 acc' rest
 
 -- | Compile a literal.
 cLit :: AstLiteral -> Either String (VType, [Op])

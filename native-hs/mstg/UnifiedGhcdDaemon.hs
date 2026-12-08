@@ -502,9 +502,18 @@ sanitizeSocketComponent maxLen raw
 -- digits (deterministic, path-safe).
 fnv1aHex16 :: ByteString -> String
 fnv1aHex16 bs =
-  let h = BS.foldl' step 14695981039346656037 bs
+  let h = goB3 14695981039346656037 0
       step :: Word64 -> Word8 -> Word64
       step acc b = (acc `xor` fromIntegral b) * 1099511628211
+      -- Totality (INV-QUAL-004): explicit strict tail recursion over
+      -- the byte indices (identical digest to the retired strict
+      -- library fold on every input).
+      goB3 :: Word64 -> Int -> Word64
+      goB3 acc i
+        | i >= BS.length bs = acc
+        | otherwise =
+            let acc' = step acc (BS.index bs i)
+             in acc' `seq` goB3 acc' (i + 1)
   in [hexDigit ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
   where
     hexDigit :: Word64 -> Char
@@ -811,7 +820,10 @@ unixListen path = do
                     Left _ -> closeQuiet fd >> return (Left ("cannot chmod daemon socket: " ++ path))
                     Right () -> return (Right fd)
   where
-    ownerModes = foldr1 unionFileModes [ownerReadMode, ownerWriteMode]
+    -- Totality (INV-QUAL-004): the two mode bits unioned directly
+    -- (identical mode to the retired partial 'foldr1' on this
+    -- two-element literal; no empty-list crash possible).
+    ownerModes = unionFileModes ownerReadMode ownerWriteMode
 
 -- | Connect to a Unix socket path.
 unixConnect :: FilePath -> IO (Either String CInt)
@@ -920,7 +932,10 @@ readFrame fd = do
 -- group\/world-accessible, or cannot be created.
 ensureSocketDir :: FilePath -> IO Bool
 ensureSocketDir sockPath = do
-  result <- try go :: IO (Either SomeException Bool)
+  -- Totality (INV-QUAL-004): narrowed 'IOException' (uid lookup,
+  -- status probes, and mode-pinned directory creation are all plain
+  -- file I\/O).
+  result <- try go :: IO (Either IOException Bool)
   case result of
     Left _ -> return False
     Right ok -> return ok
@@ -951,12 +966,18 @@ ensureSocketDir sockPath = do
       let owned = fileOwner st == euid
           locked = (fileMode st .&. groupOtherModes) == nullFileMode
       return (owned && locked)
+    -- Totality (INV-QUAL-004): the mode bits unioned directly
+    -- (identical modes to the retired partial 'foldr1' on these
+    -- non-empty literals; no empty-list crash possible).
     ownerDirModes =
-      foldr1 unionFileModes [ownerReadMode, ownerWriteMode, ownerExecuteMode]
+      unionFileModes ownerReadMode
+        (unionFileModes ownerWriteMode ownerExecuteMode)
     groupOtherModes =
-      foldr1 unionFileModes
-        [ groupReadMode, groupWriteMode, groupExecuteMode
-        , otherReadMode, otherWriteMode, otherExecuteMode]
+      unionFileModes groupReadMode
+        (unionFileModes groupWriteMode
+          (unionFileModes groupExecuteMode
+            (unionFileModes otherReadMode
+              (unionFileModes otherWriteMode otherExecuteMode))))
     doesDirExist :: FilePath -> IO Bool
     doesDirExist p = do
       r <- try (getFileStatus p >>= \st -> return (fileOwner st))
@@ -1183,6 +1204,9 @@ runDaemonServe target opts runner = do
   case lockFd of
     Nothing -> exitWith ExitSuccess
     Just lock -> (`finally` closeFd lock) $ do
+      -- Totality (INV-QUAL-004): intentionally 'SomeException' (pinned,
+      -- never narrowed): a raw FFI lock call can also carry asynchronous
+      -- exceptions, which are not 'IOException'.
       tryResult <- try (c_flock (fdToInt lock) lockExNb) :: IO (Either SomeException CInt)
       case tryResult of
         Left _ -> exitWith ExitSuccess
@@ -1228,7 +1252,10 @@ openLockFd path = do
     Left _ -> return Nothing
     Right fd -> return (Just fd)
   where
-    ownerFileMode = foldr1 unionFileModes [ownerReadMode, ownerWriteMode]
+    -- Totality (INV-QUAL-004): the two mode bits unioned directly
+    -- (identical mode to the retired partial 'foldr1' on this
+    -- two-element literal; no empty-list crash possible).
+    ownerFileMode = unionFileModes ownerReadMode ownerWriteMode
 
 fdToInt :: Fd -> CInt
 fdToInt (Fd c) = c
@@ -1389,6 +1416,8 @@ handleClient runner clientFd pid maxJobs target compilerId sem stateVar cache = 
                 -- | The injected one-shot runner path, total: runner
                 -- exceptions become exit 1, never a dropped connection.
                 tryRun clientCwd0 normArgv0 stdinBytes0 = do
+                  -- Totality (INV-QUAL-004): intentionally 'SomeException' (pinned,
+                  -- never narrowed): the injected runner callback can throw anything.
                   jobResult <- try (runner clientCwd0 normArgv0 stdinBytes0)
                     :: IO (Either SomeException (Int, ByteString, ByteString, Bool))
                   case jobResult of
@@ -1441,8 +1470,10 @@ connectOrSpawnDaemon sockPath = do
                 , new_session = True
                 , env = Just childEnv
                 }
+          -- Totality (INV-QUAL-004): narrowed 'IOException'
+          -- (process spawn failures surface as 'IOException').
           spawnResult <- try (createProcess childSpec)
-            :: IO (Either SomeException
+            :: IO (Either IOException
                     (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle))
           case spawnResult of
             Left ex -> return (Left ("failed to spawn compiler daemon: " ++ show ex))
@@ -2338,10 +2369,20 @@ contentLengthOf line =
 -- | Total decimal parse of a header value (surrounding blanks
 -- tolerated, anything else refused).
 parseDecimalInt :: BS.ByteString -> Maybe Int
-parseDecimalInt bs =
-  let t = stripPad (stripPadEnd bs)
-  in if BS.null t then Nothing else BS.foldl' step (Just 0) t
+parseDecimalInt bs
+  | BS.null t = Nothing
+  | otherwise = goB3 (Just 0) 0
   where
+    t = stripPad (stripPadEnd bs)
+    len = BS.length t
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- digit bytes (identical parse to the retired strict library fold
+    -- on every input: blanks tolerated, anything else refused).
+    goB3 acc i
+      | i >= len = acc
+      | otherwise = case step acc (BS.index t i) of
+          Nothing -> Nothing
+          Just n -> n `seq` goB3 (Just n) (i + 1)
     isPad w = w == 0x20 || w == 0x09
     stripPad = BS.dropWhile isPad
     -- See Note [B3 Mstg Omni Perf]: single scan to the last
@@ -2504,7 +2545,7 @@ with byte-identical frames and zero new flags (INV-QUAL-006):
   (was @acc ++ text@ per file: O(F^2) in the output size).
 * 'trim' is one pass per end via 'dropWhileEnd' (was two
   whole-string 'reverse' allocations).
-* 'stripPadEnd' scans once to the last non-pad byte via
+* 'stripPadEnd' scans once to the final non-pad byte via
   'findIndexEnd' (was two whole-buffer 'reverse' copies).
 * The daemon opt-in test matches directly on the lowered string
   (was a fresh lowercased copy plus a list scan).

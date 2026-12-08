@@ -72,7 +72,7 @@ import CliHelpAndCompletions
   , resolveUseColor
   , separateHelpTopic
   )
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Control.Monad (unless)
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
@@ -319,7 +319,7 @@ defaultTopDir exePath = takeDirectory (takeDirectory exePath)
 -- @topdir:@\/@topdir @\/@topdir=@ line wins. 'Left' names the problem.
 settingsTopDir :: FilePath -> IO (Either String (Maybe FilePath))
 settingsTopDir path = do
-  contentResult <- try (readFile path) :: IO (Either SomeException String)
+  contentResult <- try (readFile path) :: IO (Either IOException String)
   case contentResult of
     Left ex -> return (Left ("cannot read --ghc-settings file " ++ path ++ ": " ++ show ex))
     Right content -> return (Right (findTop (lines content)))
@@ -409,7 +409,7 @@ readInputs cwd langOpt paths stdinBs = go paths
           Just _ -> fmap (fmap (("<stdin>", stdinBs) :)) (go rest)
       | otherwise = do
           let full = resolveInputPath cwd path
-          contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+          contentResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
           case contentResult of
             Left _ -> return (Left ("input file does not exist: " ++ path))
             Right bytes -> fmap (fmap ((path, bytes) :)) (go rest)
@@ -585,7 +585,16 @@ abiHashHex :: BS.ByteString -> String
 abiHashHex bytes = padLeft (showHex fnv "")
   where
     fnv :: Word64
-    fnv = BS.foldl' step 14695981039346656037 bytes
+    fnv = goB3 14695981039346656037 0
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- byte indices (identical digest to the retired strict library
+    -- fold on every input; no intermediate @[Word8]@ list).
+    goB3 :: Word64 -> Int -> Word64
+    goB3 acc i
+      | i >= BS.length bytes = acc
+      | otherwise =
+          let acc' = step acc (BS.index bytes i)
+           in acc' `seq` goB3 acc' (i + 1)
     step :: Word64 -> Word8 -> Word64
     step acc byte = (acc `xor` fromIntegral byte) * 1099511628211
     padLeft digits = replicate (16 - length digits) '0' ++ digits
@@ -596,7 +605,7 @@ abiHashHex bytes = padLeft (showHex fnv "")
 showIfaceShot :: FilePath -> FilePath -> IO OneShot
 showIfaceShot cwd fp = do
   let full = resolveInputPath cwd fp
-  contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+  contentResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
   case contentResult of
     Left _ -> return (failShot 1 ("error: --show-iface cannot read file: " ++ fp ++ "\n"))
     Right bytes -> case thawText bytes of
@@ -609,7 +618,7 @@ abiHashShot :: FilePath -> CliFlags -> IO OneShot
 abiHashShot cwd flags = case flagInputs flags of
   [single] -> do
     let full = resolveInputPath cwd single
-    contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+    contentResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
     case contentResult of
       Left _ -> return (failShot 1 ("error: input file does not exist: " ++ single ++ "\n"))
       Right bytes -> return (OneShot 0 (strBytes (abiHashHex bytes ++ "\n")) BS.empty)
@@ -666,7 +675,7 @@ refuseStop target flag = case stopRefusal target flag of
 -- daemon jobs stay isolated); @stdinBytes@ feeds @-@ inputs.
 runCompile :: TargetTriple -> FilePath -> [String] -> BS.ByteString -> IO OneShot
 runCompile target cwd argv stdinBs = do
-  exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+  exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
   let exePath = case exeResult of
         Right path -> path
         Left _ -> targetProgramName target
@@ -768,7 +777,7 @@ compileAndLink target cwd pp flags stdinBs = case flagPureTh flags of
 runPureThMode :: FilePath -> CliFlags -> PureThMode -> IO OneShot
 runPureThMode cwd flags mode = case flagInputs flags of
   [file] -> do
-    contentResult <- try (BS.readFile (resolveInputPath cwd file)) :: IO (Either SomeException BS.ByteString)
+    contentResult <- try (BS.readFile (resolveInputPath cwd file)) :: IO (Either IOException BS.ByteString)
     case contentResult of
       Left _ -> return (failShot 1 ("error: input file does not exist: " ++ file ++ "\n"))
       Right bytes -> case utf8ToString bytes of
@@ -819,22 +828,28 @@ expandCached :: FilePath -> EvalConfig -> Exp -> IO (Either String String)
 expandCached dir cfg e = do
   let key = spliceKey e emptyReifyEnv
       path = dir </> ckExprHash key ++ "-" ++ ckEnvHash key ++ ".cache"
-  createDirectoryIfMissing True dir
-  hit <- doesFileExist path
-  if hit
-    then do
-      contentResult <- try (readFile path) :: IO (Either SomeException String)
-      case contentResult of
-        Right content -> case reads content of
-          [(v, _)] -> return (Right (renderExp (LitE (IntegerL (v :: Integer)))))
-          _ -> evaluateAndStore path
-        Left _ -> evaluateAndStore path
-    else evaluateAndStore path
+  -- Totality (INV-QUAL-004): the cache directory creation and the hit
+  -- probe are fail-closed under 'IOException' (an unreadable cache can
+  -- never crash the driver; it just re-evaluates).
+  createResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+  case createResult of
+    Left ex -> return (Left ("cannot write cache: " ++ show ex))
+    Right () -> do
+      hitResult <- try (doesFileExist path) :: IO (Either IOException Bool)
+      case hitResult of
+        Right True -> do
+          contentResult <- try (readFile path) :: IO (Either IOException String)
+          case contentResult of
+            Right content -> case reads content of
+              [(v, _)] -> return (Right (renderExp (LitE (IntegerL (v :: Integer)))))
+              _ -> evaluateAndStore path
+            Left _ -> evaluateAndStore path
+        _ -> evaluateAndStore path
   where
     evaluateAndStore path = case evalSplice cfg e of
       Left err -> return (Left (renderSpliceError err))
       Right r -> do
-        storeResult <- try (writeFile path (show (srValue r))) :: IO (Either SomeException ())
+        storeResult <- try (writeFile path (show (srValue r))) :: IO (Either IOException ())
         case storeResult of
           Left ex -> return (Left ("cannot write cache: " ++ show ex))
           Right () -> return (Right (renderExp (srExp r)))
@@ -882,7 +897,7 @@ finishModules target cwd pp flags namedMods = do
 writeMstgOut :: Bool -> FilePath -> FilePath -> [(FilePath, MstgModule)] -> IO (Either String ReuseReport)
 writeMstgOut reuse cwd dir namedMods = do
   let full = resolveInputPath cwd dir
-  createResult <- try (createDirectoryIfMissing True full) :: IO (Either SomeException ())
+  createResult <- try (createDirectoryIfMissing True full) :: IO (Either IOException ())
   case createResult of
     Left ex -> return (Left ("cannot create --mstg-out directory " ++ dir ++ ": " ++ show ex))
     Right () -> do
@@ -923,7 +938,7 @@ emitObjects reuse regen cwd objDirOpt outOpt namedMods = case (outOpt, namedMods
     let outBase = case objDirOpt of
           Just dir -> resolveInputPath cwd dir
           Nothing -> cwd
-    mkResult <- try (createDirectoryIfMissing True outBase) :: IO (Either SomeException ())
+    mkResult <- try (createDirectoryIfMissing True outBase) :: IO (Either IOException ())
     case mkResult of
       Left ex ->
         return (failShot 1 ("error: cannot create object directory: " ++ show ex ++ "\n"))
@@ -977,7 +992,7 @@ linkBound _target cwd pp flags bound linkOpts mods = do
 -- canonical file names; the bytes are identical.
 storeArtifact :: FilePath -> FilePath -> LinkArtifact -> IO (Either String ())
 storeArtifact outDir outPath artifact = do
-  createResult <- try (createDirectoryIfMissing True outDir) :: IO (Either SomeException ())
+  createResult <- try (createDirectoryIfMissing True outDir) :: IO (Either IOException ())
   case createResult of
     Left ex -> return (Left ("cannot create output directory " ++ outDir ++ ": " ++ show ex))
     Right () -> do
@@ -992,7 +1007,7 @@ storeArtifact outDir outPath artifact = do
   where
     writeSide (name, bytes) = tryWrite (outDir </> name) bytes
     tryWrite path bytes = do
-      result <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+      result <- try (BS.writeFile path bytes) :: IO (Either IOException ())
       case result of
         Left ex -> return (Left ("cannot write " ++ path ++ ": " ++ show ex))
         Right () -> return (Right ())
@@ -1027,7 +1042,7 @@ main = do
   case expResult of
     Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n"))
     Right expArgs -> do
-      exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+      exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
       progBase <- case exeResult of
         Right path -> return (takeFileName path)
         Left _ -> getProgName
@@ -1059,7 +1074,7 @@ Note [B3 Mstg Omni Perf]
 B3 linearizes the driver's per-module scans with byte-identical
 diagnostics and zero new flags (INV-QUAL-006):
 
-* 'moduleForeignOps' threads a difference-list tail through
+* 'moduleForeignOps' threads a difference-list accumulator through
   items\/binders\/expressions in one pass (was nested 'concatMap'
   and @(++)@ per node: O(N^2) on deep expressions). Item order and
   the first-offense report are unchanged.

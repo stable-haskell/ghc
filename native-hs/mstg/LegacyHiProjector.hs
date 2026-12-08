@@ -362,9 +362,20 @@ takeBytes count input
   | otherwise = Right (B.take count input, B.drop count input)
 
 -- | FNV-1a 32-bit checksum (integrity tag only, not a security claim).
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion over the
+-- byte indices (identical checksum to the retired strict library
+-- fold on every input).
 fnv1a32 :: B.ByteString -> Word32
-fnv1a32 = B.foldl' step 2166136261
+fnv1a32 bs = goB3 2166136261 0
   where
+    len = B.length bs
+    goB3 :: Word32 -> Int -> Word32
+    goB3 hash i
+      | i >= len = hash
+      | otherwise =
+          let hash' = step hash (B.index bs i)
+           in hash' `seq` goB3 hash' (i + 1)
     step :: Word32 -> Word8 -> Word32
     step hash byte = (hash `xor` fromIntegral byte) * 16777619
 
@@ -463,7 +474,7 @@ every invalid sequence and never throws ('Prelude.chr: bad argument' from an
 unchecked 'toEnum'/'chr' call was a corrupt-input crash). Concretely:
 overlong leaders @0xC0..0xC1@ are excluded by requiring @b >= 0xC2@;
 overlong payloads are excluded by requiring the decoded value to reach the
-minimum for its sequence length (@0x80@, @0x800@, @0x10000@); UTF-16
+floor value for its sequence length (@0x80@, @0x800@, @0x10000@); UTF-16
 surrogates @0xD800..0xDFFF@ are refused explicitly; and values above
 @0x10FFFF@ (notably @0xF4 0x90 0x80 0x80@, which decodes to @0x110000@) are
 refused before 'toEnum' ever runs.

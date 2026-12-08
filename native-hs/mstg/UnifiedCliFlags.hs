@@ -52,11 +52,10 @@ module UnifiedCliFlags
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Data.Char (isSpace)
 import Data.List (sort)
 
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)
@@ -657,12 +656,19 @@ isPrefixOf (p : ps) (x : xs) = p == x && isPrefixOf ps xs
 parseOptSuffix :: String -> Maybe Int
 parseOptSuffix [] = Just 1
 parseOptSuffix text
-  -- See Note [B3 Mstg Omni Perf]: strict 'foldl'' (was lazy 'foldl').
-  | all isDecDigit text = Just (Data.List.foldl' bump 0 text)
+  -- See Note [B3 Mstg Omni Perf]: explicit strict tail recursion
+  -- (was a lazy left fold over the suffix).
+  | all isDecDigit text = Just (digitsB3 0 text)
   | otherwise = Nothing
   where
     isDecDigit c = c >= '0' && c <= '9'
-    bump acc c = min 2 (acc * 10 + fromEnum c - fromEnum '0')
+    -- Totality (INV-QUAL-004): explicit strict tail recursion
+    -- (identical level to the retired strict library fold on every
+    -- input; clamping keeps 'min 2').
+    digitsB3 acc [] = acc
+    digitsB3 acc (c : cs) =
+      let acc' = min 2 (acc * 10 + fromEnum c - fromEnum '0')
+       in acc' `seq` digitsB3 acc' cs
 
 -- | Tokenizer state for response-file splitting.
 data RspState = RspBare | RspSingle | RspDouble deriving (Eq, Show)
@@ -741,7 +747,9 @@ expandResponseArgs args = expandStack [] Set.empty args
       if not usable
         then return (Left ("cannot use response file (missing or unreadable): " ++ path))
         else do
-          canonResult <- try (canonicalizePath path) :: IO (Either SomeException FilePath)
+          -- Totality (INV-QUAL-004): narrowed 'IOException'
+          -- (canonicalization is plain file I\/O).
+          canonResult <- try (canonicalizePath path) :: IO (Either IOException FilePath)
           case canonResult of
             Left ex ->
               return (Left ("cannot resolve response file " ++ path ++ ": " ++ show ex))
@@ -752,7 +760,9 @@ expandResponseArgs args = expandStack [] Set.empty args
                   return (Left ("response files nested too deeply (cap "
                     ++ show maxResponseDepth ++ "): " ++ path))
               | otherwise -> do
-                  textResult <- try (readFile canon >>= forceText) :: IO (Either SomeException String)
+                  -- Totality (INV-QUAL-004): narrowed 'IOException'
+                  -- (response-file reads are plain file I\/O).
+                  textResult <- try (readFile canon >>= forceText) :: IO (Either IOException String)
                   case textResult of
                     Left ex ->
                       return (Left ("cannot read response file " ++ path ++ ": " ++ show ex))
@@ -772,7 +782,8 @@ diagnostics and zero new flags (INV-QUAL-006):
 * Response-file cycle detection is 'Set.member' and the nesting
   bound is 'Set.size' (was a linear @`elem`@ scan plus 'length' per
   nesting level).
-* 'parseOptSuffix' folds strictly with 'Data.List.foldl'' (was lazy 'Data.List.foldl').
+* 'parseOptSuffix' walks the suffix with explicit strict recursion
+  (was a lazy left fold).
 * 'splitResponseArgs' was already newest-first with one reversal
   and is untouched.
 -}

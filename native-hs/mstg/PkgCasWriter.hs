@@ -12,14 +12,13 @@ module PkgCasWriter
   , prefixOffsets
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.List (sortBy)
 
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -430,13 +429,14 @@ buildPkgCas unit = do
           return ((utf8Encode (sccModPkg s), utf8Encode (sccModName s)), rec)
       )
       [0 .. nRecs - 1]
-  let grouped =
-        Map.map reverse
-          ( Data.List.foldl'
-              (\m (k, rec) -> Map.alter (Just . (rec :) . fromMaybe []) k m)
-              Map.empty
-              recKeys
-          )
+  -- Totality (INV-QUAL-004): explicit strict tail recursion grouping
+  -- module records in one pass (identical map to the retired strict
+  -- library fold on every input).
+  let grouped = Map.map reverse (groupRecsB3 Map.empty recKeys)
+      groupRecsB3 m [] = m
+      groupRecsB3 m ((k, rec) : rest) =
+        let m' = Map.alter (Just . (rec :) . fromMaybe []) k m
+         in m' `seq` groupRecsB3 m' rest
   modRanges <- mapM
     ( \mKey -> case Map.lookup mKey grouped of
         Nothing -> Right (0xFFFFFFFF, 0 :: Word32)
@@ -476,12 +476,17 @@ buildPkgCas unit = do
       assignBase base (sec : rest) =
         (base, sec) : assignBase (alignUp64 (base + fromIntegral (B.length (secBytes sec)))) rest
       based = assignBase firstBase preSections
-      -- Final end offset over the laid-out sections: the fold carries the
-      -- end of each section, so the result is the end of the trailing
-      -- section (and @firstBase@ for no sections). Total by construction.
-      -- Strict left fold: no thunk chain over the section list.
-      endOff _ (b, s) = alignUp64 (b + fromIntegral (B.length (secBytes s)))
-      total = Data.List.foldl' endOff firstBase based
+      -- Final end offset over the laid-out sections: the walk carries
+      -- the end of each section, so the result is the end of the
+      -- trailing section (and @firstBase@ for no sections). Total by
+      -- construction; no thunk chain over the section list.
+      -- Totality (INV-QUAL-004): explicit strict tail recursion
+      -- (identical offset to the retired strict library fold).
+      total = goTotalB3 firstBase based
+      goTotalB3 acc [] = acc
+      goTotalB3 _ ((b, s) : rest) =
+        let acc' = alignUp64 (b + fromIntegral (B.length (secBytes s)))
+         in acc' `seq` goTotalB3 acc' rest
       -- Section bases indexed once instead of re-scanning the layout
       -- per position-dependent section.
       baseMap = Map.fromList [(secTag s, b) | (b, s) <- based]
@@ -683,17 +688,18 @@ buildTabSec unit strIdx modOrder specs = do
   let modList = Map.toList modOrder -- ((pkgB,modB), idx)
       -- First record per module in one pass: the old version
       -- re-scanned all specs per module with 'listAt' per element.
-      firstRec =
-        Data.List.foldl'
-          ( \m (rec, s) ->
+      -- Totality (INV-QUAL-004): explicit strict tail recursion
+      -- (identical map to the retired strict library fold).
+      firstRec = firstRecB3 Map.empty (zip [(0 :: Int) ..] specs)
+      firstRecB3 m [] = m
+      firstRecB3 m ((rec, s) : rest) =
+        let m' =
               Map.insertWith
                 min
                 (utf8Encode (sccModPkg s), utf8Encode (sccModName s))
                 (fromIntegral rec :: Word32)
                 m
-          )
-          Map.empty
-          (zip [(0 :: Int) ..] specs)
+         in m' `seq` firstRecB3 m' rest
   -- Module slots point at the module's first record (or 0xFFFFFFFF).
   modSlots <-
     mapM
@@ -1018,20 +1024,23 @@ buildCodeSec unit base
                 ]
               | (c, (codeOff, rodataOff, relocOff)) <- zip codes placed
               ]
-          -- Strict left fold: the offset accumulator is forced per
-          -- chunk instead of building a thunk chain over all atoms.
-          emit (cur, acc) (off, bs)
-            | off < cur =
-                (cur, acc) -- unreachable: offsets are non-decreasing
+          -- Strict walk: the offset accumulator is forced per chunk
+          -- instead of building a thunk chain over all atoms.
+          -- Totality (INV-QUAL-004): explicit strict tail recursion
+          -- (identical bytes to the retired strict library fold on
+          -- every input). Offsets are non-decreasing by construction,
+          -- so the @off < cur@ arm stays unreachable and keeps its
+          -- old value.
+          (_endOff2, payloads) = emitChunksB3 (base + tableBytes, mempty) chunks
+          emitChunksB3 acc [] = acc
+          emitChunksB3 (cur, acc) ((off, bs) : rest)
+            | off < cur = emitChunksB3 (cur, acc) rest
             | otherwise =
                 let cur2 = off + fromIntegral (B.length bs)
-                 in cur2
-                      `seq` ( cur2
-                            , acc <> BB.byteString (B.replicate (fromIntegral (off - cur)) 0)
-                                <> BB.byteString bs
-                            )
-          (_endOff2, payloads) =
-            Data.List.foldl' emit (base + tableBytes, mempty) chunks
+                    acc' =
+                      acc <> BB.byteString (B.replicate (fromIntegral (off - cur)) 0)
+                        <> BB.byteString bs
+                 in cur2 `seq` acc' `seq` emitChunksB3 (cur2, acc') rest
           headerB =
             BL.toStrict . BB.toLazyByteString $
               putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0
@@ -1172,9 +1181,11 @@ writePkgCas out unit
   | otherwise = case buildPkgCas unit of
       Left err -> return (Left err)
       Right (bytes, _) -> do
-        result <- try (install bytes)
+        -- Totality (INV-QUAL-004): narrowed 'IOException' (staging
+        -- writes, fsync, and atomic rename are all plain file I\/O).
+        result <- try (install bytes) :: IO (Either IOException ())
         case result of
-          Left e -> return (Left (pkgCasCorrupt "write" 0 0 (show (e :: SomeException))))
+          Left e -> return (Left (pkgCasCorrupt "write" 0 0 (show (e :: IOException))))
           Right () -> return (Right ())
   where
     install bytes = do

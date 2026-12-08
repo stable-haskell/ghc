@@ -42,7 +42,6 @@ module AbiReusePlanner
 
 import qualified ArtifactAbi as ABI
 import qualified Data.ByteString as B
-import qualified Data.Foldable as Foldable
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
@@ -103,21 +102,21 @@ emptyGraph = DependencyGraph Map.empty
 
 -- | Invert a dependency graph: each module maps to its direct dependents.
 --
--- The inner fold is strict ('foldl''): the old lazy fold built a
--- thunk chain proportional to the edge count.
+-- The inner walk is explicit strict tail recursion (the old lazy fold
+-- built a thunk chain proportional to the edge count).
+--
+-- Totality (INV-QUAL-004): the accumulator is forced at every step,
+-- so no thunk chain can build across a large edge count.
 reverseDependents :: DependencyGraph -> Map.Map ModuleId [ModuleId]
 reverseDependents (DependencyGraph graph) =
-  Map.foldlWithKey'
-    ( \acc dependent dependencies ->
-        Foldable.foldl'
-          ( \inner dependency ->
-              Map.insertWith (++) dependency [dependent] inner
-          )
-          acc
-          dependencies
-    )
-    Map.empty
-    graph
+  Map.foldlWithKey' addDeps Map.empty graph
+  where
+    addDeps acc dependent dependencies = insertAllB3 acc dependencies
+      where
+        insertAllB3 inner [] = inner
+        insertAllB3 inner (dependency : rest) =
+          let inner' = Map.insertWith (++) dependency [dependent] inner
+           in inner' `seq` insertAllB3 inner' rest
 
 -- | The transitive reverse-dependency cone of a seed set (including the
 -- seeds themselves): every module that directly or transitively depends
@@ -136,7 +135,14 @@ transitiveCone dependents seeds = go seeds (Seq.fromList (Set.toList seeds))
       moduleId Seq.:< rest ->
         let next =
               filter (`Set.notMember` visited) (Map.findWithDefault [] moduleId dependents)
-            visitedNow = Foldable.foldl' (flip Set.insert) visited next
+            -- Totality (INV-QUAL-004): explicit strict tail recursion
+            -- over the frontier batch (identical set to the retired
+            -- strict library fold on every input).
+            visitedNow = insertAllB3 visited next
+            insertAllB3 acc [] = acc
+            insertAllB3 acc (dep : deps) =
+              let acc' = Set.insert dep acc
+               in acc' `seq` insertAllB3 acc' deps
        in go visitedNow (rest Seq.>< Seq.fromList next)
 
 -- | Modules whose exported interface changed between the cached receipt
@@ -248,9 +254,17 @@ planForcedLink stamp cache =
         }
 
 -- | Count modules assigned one action in a plan.
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion over the
+-- plan entries (identical count to the retired strict library fold
+-- on every input).
 countAction :: RebuildAction -> RebuildPlan -> Int
-countAction action plan =
-  Map.foldl' (\count assigned -> if assigned == action then count + 1 else count) 0 (rpActions plan)
+countAction action plan = goB3 0 (Map.toList (rpActions plan))
+  where
+    goB3 count [] = count
+    goB3 count ((_, assigned) : rest) =
+      let count' = if assigned == action then count + 1 else count
+       in count' `seq` goB3 count' rest
 
 -- | Count reused modules (includes cross-target untouched artifacts).
 planReusedCount :: RebuildPlan -> Int
@@ -266,11 +280,16 @@ planRegenCount = countAction RegenBackendFromCachedMstg
 
 -- | Count refused (forced-mismatch) links.
 planRefusedCount :: RebuildPlan -> Int
-planRefusedCount plan =
-  Map.foldl'
-    ( \count assigned -> case assigned of
-        RefusedAbiMismatch _ -> count + 1
-        _ -> count
-    )
-    0
-    (rpActions plan)
+planRefusedCount plan = goB3 0 (Map.toList (rpActions plan))
+  where
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- plan entries (identical count to the retired strict library
+    -- fold on every input). The fall-through arm is over the closed
+    -- four-constructor 'RebuildAction' sum, pinned by
+    -- -Wincomplete-uni-patterns.
+    goB3 count [] = count
+    goB3 count ((_, assigned) : rest) = case assigned of
+      RefusedAbiMismatch _ ->
+        let count' = count + 1
+         in count' `seq` goB3 count' rest
+      _ -> goB3 count rest

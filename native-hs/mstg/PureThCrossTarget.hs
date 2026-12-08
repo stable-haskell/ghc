@@ -188,13 +188,22 @@ proveCrossTarget cfg e env = map proof allXTargets
 -- No new flags, no benchmark-specific behavior: verdicts are
 -- identical to the pre-B3 implementation.
 
--- | Do all seven targets agree on one value? One strict fold
--- checking the leg count and every leg's value in a single pass.
+-- | Do all seven targets agree on one value? One strict pass
+-- checking the leg count and every leg's value in a single traversal.
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion (identical
+-- verdict to the retired lazy left fold on every input, with the
+-- count and the agreement flag both forced per leg).
 targetsAgreeOn :: [XProof] -> Integer -> Bool
-targetsAgreeOn proofs want = case foldl step (0 :: Int, True) proofs of
+targetsAgreeOn proofs want = case goB3 0 True proofs of
   (n, ok) -> n == length allXTargets && ok
   where
-    step (n, ok) p = let n' = n + 1 in n' `seq` (n', ok && xpValue p == Right want)
+    goB3 :: Int -> Bool -> [XProof] -> (Int, Bool)
+    goB3 n ok [] = (n, ok)
+    goB3 n ok (p : ps) =
+      let n' = n + 1
+          ok' = ok && xpValue p == Right want
+       in n' `seq` ok' `seq` goB3 n' ok' ps
 
 -- | Byte-identical cross-target CAS hits: the content address is target
 -- independent, so compiling the same TH-heavy module for a second target

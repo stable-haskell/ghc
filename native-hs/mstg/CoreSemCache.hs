@@ -70,7 +70,7 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
 import System.FilePath ((</>), takeDirectory)
 import System.IO (hClose, hFlush)
 import qualified System.IO as IO
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 
 -- ------------------------------------------------------------ hashes
 
@@ -86,10 +86,19 @@ instance Show Hash256 where
 -- over the bytes with no intermediate 'Word8' list (the old
 -- 'concatMap ... (BS.unpack ...)' materialized one) and no
 -- left-nested '(++)'. Shared by 'hash256Hex' and 'hexOfBytes'.
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion over the
+-- byte indices (identical digits to the retired strict library fold
+-- on every input).
 hexChars :: BS.ByteString -> ShowS
-hexChars = BS.foldl' step id
+hexChars bs = goB3 id 0
   where
-    step acc w = acc . hexByte w
+    len = BS.length bs
+    goB3 acc i
+      | i >= len = acc
+      | otherwise =
+          let acc' = acc . hexByte (BS.index bs i)
+           in acc' `seq` goB3 acc' (i + 1)
     hexByte w = showChar (hexDig (w `shiftR` 4)) . showChar (hexDig (w .&. 0xf))
     hexDig :: Word8 -> Char
     hexDig n
@@ -185,14 +194,26 @@ data SymbolEntry = SymbolEntry
 -- truncation of @H_sem@ XOR @projIdx@ (matching the Slice 3
 -- convention), forced non-zero.
 --
--- The fold is strict ('BS.foldl''): the old lazy 'foldl' over an
--- unpacked list built a thunk chain per byte and materialized the
--- prefix as a list.
+-- The walk is explicit strict tail recursion (the old lazy 'foldl'
+-- over an unpacked list built a thunk chain per byte and materialized
+-- the prefix as a list).
+--
+-- Totality (INV-QUAL-004): the index walk reads at most the first
+-- eight bytes, so short inputs behave exactly like the retired
+-- @take 8@ prefix fold (missing octets contribute nothing).
 costCenterIdFor :: Hash256 -> Int -> Word64
 costCenterIdFor (Hash256 bs) proj =
-  let w = BS.foldl' (\acc b -> acc `shiftL` 8 + fromIntegral b) 0 (BS.take 8 bs)
+  let w = goB3 0 0
       mixed = w `xor` fromIntegral proj
   in if mixed == 0 then 1 else mixed
+  where
+    len = BS.length bs
+    goB3 :: Word64 -> Int -> Word64
+    goB3 acc i
+      | i >= 8 || i >= len = acc
+      | otherwise =
+          let acc' = acc `shiftL` 8 + fromIntegral (BS.index bs i)
+           in acc' `seq` goB3 acc' (i + 1)
 
 -- ------------------------------------------------------------ JSON
 
@@ -707,7 +728,9 @@ semSymPath dir h proj =
 
 writeEntryDisk :: FilePath -> SemSummaryEntry -> [SymbolEntry] -> IO ()
 writeEntryDisk dir e syms = do
-  res <- try go :: IO (Either SomeException ())
+  -- Totality (INV-QUAL-004): narrowed 'IOException' (every step below
+  -- is plain file I\/O); disk stays best-effort.
+  res <- try go :: IO (Either IOException ())
   case res of
     Left _ -> return ()
     Right () -> return ()
@@ -732,7 +755,9 @@ writeEntryDisk dir e syms = do
 -- | Best-effort read; 'Nothing' on missing/corrupt files.
 readEntryDisk :: FilePath -> Hash256 -> Int -> IO (Maybe (SemSummaryEntry, [SymbolEntry]))
 readEntryDisk dir h proj = do
-  res <- try go :: IO (Either SomeException (Maybe (SemSummaryEntry, [SymbolEntry])))
+  -- Totality (INV-QUAL-004): narrowed 'IOException' (existence probe
+  -- plus 'ByteString' reads); corrupt bytes stay a pure 'Left'.
+  res <- try go :: IO (Either IOException (Maybe (SemSummaryEntry, [SymbolEntry])))
   case res of
     Left _ -> return Nothing
     Right v -> return v
@@ -764,7 +789,7 @@ readEntryDisk dir h proj = do
 -- overwrites atomically; failures are swallowed: disk is best-effort).
 renameFilePath :: FilePath -> FilePath -> IO ()
 renameFilePath tmp final = do
-  res <- try (renameFile tmp final) :: IO (Either SomeException ())
+  res <- try (renameFile tmp final) :: IO (Either IOException ())
   case res of
     Left _ -> return ()
     Right () -> return ()

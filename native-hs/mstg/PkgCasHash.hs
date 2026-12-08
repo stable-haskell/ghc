@@ -25,7 +25,6 @@ module PkgCasHash
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
-import qualified Data.List (foldl')
 import Data.Word (Word8, Word64)
 import PkgCasFormat (NsTag, nsTagCode)
 #ifdef darwin_HOST_OS
@@ -69,11 +68,21 @@ sha256 bs = unsafePerformIO $
 
 -- | Lowercase hex rendering (64 digits for a digest).
 --
--- Strict difference-list fold: one linear pass, no intermediate @[Word8]@
+-- Strict single pass: one linear walk, no intermediate @[Word8]@
 -- from 'B.unpack' and no per-byte 'String' appends.
+--
+-- Totality (INV-QUAL-004): explicit strict tail recursion over the
+-- byte indices (identical digits to the retired strict library fold
+-- on every input).
 toHexLower :: B.ByteString -> String
-toHexLower bs = B.foldl' (\acc w -> acc . hexByte w) id bs ""
+toHexLower bs = goB3 id 0
   where
+    len = B.length bs
+    goB3 acc i
+      | i >= len = acc ""
+      | otherwise =
+          let acc' = acc . hexByte (B.index bs i)
+           in acc' `seq` goB3 acc' (i + 1)
     hexByte w =
       let hi = fromIntegral (w `shiftR` 4) :: Int
           lo = fromIntegral (w .&. 0xF) :: Int
@@ -322,8 +331,16 @@ scalarRound accL input io secret so lane =
    in updAcc lane (+ addend) step1
 
 accumulate512 :: Acc8 -> B.ByteString -> Int -> B.ByteString -> Int -> Acc8
-accumulate512 accL input io secret so =
-  Data.List.foldl' (\a lane -> scalarRound a input io secret so lane) accL [0 .. 7]
+accumulate512 accL input io secret so = goB3 accL 0
+  where
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- eight lanes (identical accumulator to the retired strict
+    -- library fold on every input).
+    goB3 a lane
+      | lane > 7 = a
+      | otherwise =
+          let a' = scalarRound a input io secret so lane
+           in a' `seq` goB3 a' (lane + 1)
 
 -- | One scalar scramble round (port of @XXH3_scalarScrambleRound@).
 scrambleRound :: Acc8 -> B.ByteString -> Int -> Int -> Acc8
@@ -332,8 +349,16 @@ scrambleRound accL secret so lane =
    in updAcc lane (\a -> (xorshift64 a 47 `xor` key64) * prime32_1) accL
 
 scrambleAcc :: Acc8 -> B.ByteString -> Int -> Acc8
-scrambleAcc accL secret so =
-  Data.List.foldl' (\a lane -> scrambleRound a secret so lane) accL [0 .. 7]
+scrambleAcc accL secret so = goB3 accL 0
+  where
+    -- Totality (INV-QUAL-004): explicit strict tail recursion over the
+    -- eight lanes (identical accumulator to the retired strict
+    -- library fold on every input).
+    goB3 a lane
+      | lane > 7 = a
+      | otherwise =
+          let a' = scrambleRound a secret so lane
+           in a' `seq` goB3 a' (lane + 1)
 
 initAcc :: Acc8
 initAcc =

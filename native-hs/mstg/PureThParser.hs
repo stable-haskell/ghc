@@ -17,7 +17,6 @@ module PureThParser
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
-import qualified Data.List (foldl')
 import MstgTotal (snocView)
 import PureThAst
 
@@ -139,7 +138,14 @@ lexSrc = go 1 1
       in fmap (Tok l c (TIdent w) :) (go l (c + length w) rest)
     lexNum l c s =
       let (w, rest) = span isDigit s
-          n = Data.List.foldl' (\a d -> a * 10 + toInteger (fromEnum d - fromEnum '0')) 0 w
+          -- Totality (INV-QUAL-004): explicit strict tail recursion
+          -- over the digit word (identical value to the retired
+          -- strict library fold on every input).
+          n = digitsB3 0 w
+          digitsB3 a [] = a
+          digitsB3 a (d : ds) =
+            let a' = a * 10 + toInteger (fromEnum d - fromEnum '0')
+             in a' `seq` digitsB3 a' ds
           self = Tok l c (TInt n)
       in case rest of
         ('#' : '#' : r) -> fmap ((self :) . (Tok l (c + length w) (TSym "##") :)) (go l (c + length w + 2) r)
@@ -1350,7 +1356,14 @@ pParenType p = case peekK p of
         -- strict spine fold below unreachable.
         (xs, p2) <- pCommaTypes p1
         let n = 1 + length xs
-        Right (Data.List.foldl' AppT (TupleT n) (x : xs), p2)
+            -- Totality (INV-QUAL-004): explicit strict tail recursion
+            -- building the left-nested application spine (identical
+            -- type to the retired strict library fold on every input).
+            spine acc [] = acc
+            spine acc (t : ts) =
+              let acc' = AppT acc t
+               in acc' `seq` spine acc' ts
+        Right (spine (TupleT n) (x : xs), p2)
       Just (TSym ")") -> do
         (_, p2) <- nextT p1
         Right (ParensT x, p2)
