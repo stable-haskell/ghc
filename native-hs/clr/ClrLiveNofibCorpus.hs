@@ -103,7 +103,6 @@ module ClrLiveNofibCorpus
   , memberProgramB3
   ) where
 
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 
 -- | One live NoFib kernel: benchmark name, NoFib category, kernel
@@ -377,19 +376,33 @@ lookupProgramB3 want programs = case firstHit programs of
       | lpBench prog == want = Just (prog, rest)
       | otherwise = firstHit rest
 
--- | Strict single-pass program count: one 'foldl'' with no 'length'
--- call, so campaign tooling that only needs the corpus size never
--- retains the spine.
+-- | Strict single-pass program count: one explicit strict recursion
+-- with a 'seq'-forced accumulator and no 'length' call, so campaign
+-- tooling that only needs the corpus size never retains the spine.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 programCountB3 :: Int
-programCountB3 = Data.List.foldl' (\n _ -> n + 1) 0 allPrograms
+programCountB3 = goCount allPrograms 0
+  where
+    -- Total: explicit strict recursion over the program list
+    -- (no bare 'foldl'').
+    goCount :: [LiveProgram] -> Int -> Int
+    goCount [] n = n
+    goCount (_ : rest) n =
+      let n' = n + 1 in n' `seq` goCount rest n'
 
--- | Strict single-pass name set: one 'foldl'' insertion pass over
--- 'allPrograms', so membership probes are @O(log N)@ 'Set' lookups
--- instead of repeated linear scans.
+-- | Strict single-pass name set: one explicit strict insertion pass
+-- over 'allPrograms', so membership probes are @O(log N)@ 'Set'
+-- lookups instead of repeated linear scans.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 programNameSetB3 :: Set.Set String
-programNameSetB3 = Data.List.foldl' (\s p -> Set.insert (lpBench p) s) Set.empty allPrograms
+programNameSetB3 = goSet allPrograms Set.empty
+  where
+    -- Total: explicit strict recursion over the program list
+    -- (no bare 'foldl'').
+    goSet :: [LiveProgram] -> Set.Set String -> Set.Set String
+    goSet [] s = s
+    goSet (p : rest) s =
+      let s' = Set.insert (lpBench p) s in s' `seq` goSet rest s'
 
 -- | Single-probe membership through 'programNameSetB3'.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.

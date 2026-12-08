@@ -93,7 +93,6 @@ import ClrLiveKernelsTier3 (tier3Kernels)
 import ClrLiveKernelsTier4 (tier4Kernels)
 import Data.Char (intToDigit, ord)
 import Data.List (stripPrefix)
-import qualified Data.List (foldl')
 
 -- ------------------------------------------------------------ kernel lists
 
@@ -230,24 +229,31 @@ checkSamplesB3 xs
   | hasNeg = Left "ClrLiveRunner: negative timing sample"
   | otherwise = Right ()
   where
-    (hasNaN, hasInf, hasNeg) = Data.List.foldl' step (False, False, False) xs
-    step :: (Bool, Bool, Bool) -> Double -> (Bool, Bool, Bool)
-    step (sawNaN, sawInf, sawNeg) x =
+    (hasNaN, hasInf, hasNeg) = goWalk xs False False False
+    -- Total: explicit strict recursion over the sample
+    -- (no bare 'foldl'').
+    goWalk :: [Double] -> Bool -> Bool -> Bool -> (Bool, Bool, Bool)
+    goWalk [] sawNaN sawInf sawNeg = (sawNaN, sawInf, sawNeg)
+    goWalk (x : rest) sawNaN sawInf sawNeg =
       let sawNaN' = sawNaN || isNaN x
           sawInf' = sawInf || isInfinite x
           sawNeg' = sawNeg || x < 0
-      in sawNaN' `seq` sawInf' `seq` sawNeg' `seq` (sawNaN', sawInf', sawNeg')
+      in sawNaN' `seq` sawInf' `seq` sawNeg' `seq` goWalk rest sawNaN' sawInf' sawNeg'
 
 -- | Strict single-pass satisfying-element census behind the exact
 -- legacy @length . filter@ shape: one walk replaces the filter
 -- build plus the length traversal
 -- (see Note [B3 CLR Runner Perf]).
 countIfB3 :: (a -> Bool) -> [a] -> Int
-countIfB3 keep xs = Data.List.foldl' step 0 xs
+countIfB3 keep xs = goCount xs 0
   where
-    step acc x =
+    -- Total: explicit strict recursion over the list (no bare
+    -- 'foldl''). No local signature: the helper shares the outer
+    -- element type instead of shadowing it with a fresh variable.
+    goCount [] acc = acc
+    goCount (x : rest) acc =
       let acc' = if keep x then acc + 1 else acc
-      in acc' `seq` acc'
+      in acc' `seq` goCount rest acc'
 
 -- | Checked target-over-native ratio: both means must be finite, the
 -- native mean strictly positive and the target mean non-negative,
@@ -485,13 +491,13 @@ renderNofibSummary host dotnetVersion timestamp results =
 -- special-casing anywhere; every helper branches on structural
 -- predicates only and carries no per-kernel paths):
 --
--- * 'checkSamplesB3' (this module): one strict 'foldl'' walk
+-- * 'checkSamplesB3' (this module): one explicit strict recursion
 --   records the NaN\/infinite\/negative flags, replacing the three
 --   full 'any' traversals in 'meanNsChecked' with their error
 --   priority unchanged;
--- * 'countIfB3' (this module): one strict 'foldl'' census behind the
---   exact legacy @length . filter@ shape (used for the campaign
---   failure tallies);
+-- * 'countIfB3' (this module): one explicit strict-recursion census
+--   behind the exact legacy @length . filter@ shape (used for the
+--   campaign failure tallies);
 -- * 'ClrLiveMain' timing accumulators: the per-run 'push' closures
 --   append on the right of an 'IORef' difference list instead of
 --   left-nesting @(++)@, so @R@ runs cost @O(R)@ instead of

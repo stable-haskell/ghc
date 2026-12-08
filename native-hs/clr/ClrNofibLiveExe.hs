@@ -24,6 +24,7 @@ module ClrNofibLiveExe
   , liveAsmFor
   , findEntryB3
   , buildConstsB3
+  , appendB3
   , emitLiveBundle
   ) where
 
@@ -46,7 +47,6 @@ import ClrNofibHarness
   , nofibKernelClass
   )
 import PeCliVerifier (verifyDll)
-import qualified Data.List (foldl')
 
 -- | One runnable kernel bundle: console DLL bytes, the .NET 10
 -- runtime config, the standalone native oracle source, and the
@@ -100,9 +100,10 @@ argConst other _ =
 --   'ShowS' pieces in the same order, so the 'Left' value is
 --   byte-identical to the legacy message.
 -- * 'nofibKernelIndexB3' ('ClrLiveNofibKernels') and
---   'programNameSetB3' ('ClrLiveNofibCorpus') are built once with a
---   strict 'foldl'' ('Set'\/'Map' insertion), turning repeated linear
---   name scans into @O(log N)@ probes. They intentionally do NOT
+--   'programNameSetB3' ('ClrLiveNofibCorpus') are built once with an
+--   explicit strict recursion ('Set'\/'Map' insertion), turning
+--   repeated linear name scans into @O(log N)@ probes. They
+--   intentionally do NOT
 --   replace the exact-unique seekers ('findEntryB3' here,
 --   'lookupProgramB3' in the corpus): duplicate names collapse in a
 --   'Map'\/'Set', while the seekers fail closed with 'Nothing'\/'Left'
@@ -151,12 +152,12 @@ liveAsmFor kernel = do
 snocB3 :: [a] -> a -> [a]
 snocB3 xs y = foldr (:) [y] xs
 
--- | Single-pass splice of chunk lists: the difference-list
--- composition is applied once, so every chunk is copied exactly once
--- instead of once per preceding @(++)@.
+-- | Single-pass splice of chunk lists: right-nested @(++)@ copies
+-- every chunk exactly once instead of once per preceding @(++)@.
 -- See Note [B3 Native Clr Rem Perf].
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 [] = []
+appendB3 (xs : rest) = xs ++ appendB3 rest
 
 -- | Single-pass strict argument build: walk the declared parameter
 -- types and the harness argument words in lockstep, accumulating
