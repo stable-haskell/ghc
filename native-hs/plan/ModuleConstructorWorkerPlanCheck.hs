@@ -114,19 +114,27 @@ main = do
         && FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I" `elem` ops
         && FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" `elem` ops
         && clearOps `isSubsequenceOf` ops
-        && last ops == FIReturn)
+        && endsWithReturn ops)
       (fail ("constructor method fragment invariant failed: " ++ show
         ( take (length prefix) ops == prefix, FInvokeSpecial ctor "<init>" descriptor `elem` ops,
           publish `isSubsequenceOf` ops,
           FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I" `elem` ops,
           FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" `elem` ops,
-          length [() | FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;" <- ops], last ops == FIReturn)))
+          length [() | FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;" <- ops], endsWithReturn ops)))
   isSubsequenceOf needle haystack = go needle haystack
    where
     go [] _ = True
     go _ [] = False
     go xs@(x:rest) (y:ys) | x == y = go rest ys
                            | otherwise = go xs ys
+  -- | Total strict check that an emitted method body ends in a
+  -- return: pattern-matched end-of-list scan with total cases.
+  endsWithReturn :: [FinishedOp] -> Bool
+  endsWithReturn = go False
+   where
+    go acc [] = acc
+    go _ (FIReturn : rest) = go True rest
+    go _ (_ : rest) = go False rest
   swapFormal target item = case item of
     AstBindGroup recursive binds -> AstBindGroup recursive (map (\binding -> case binding of
       AstBind binder rhs -> AstBind binder (case rhs of

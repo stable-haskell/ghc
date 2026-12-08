@@ -678,11 +678,11 @@ checkEnvelopeOrder text = do
   assert "envelope manifest key order" (map fst manifest == manifestKeys)
   bindings <- lookupKey manifest "bindings" >>= expectArrAt "envelope.manifest.bindings"
   assert "envelope manifest bindings length" (length bindings == 11)
-  checkKeysAt "envelope string row" ["bytes", "id", "kind", "refs"] (bindings !! 0)
-  checkKeysAt "envelope caf row" ["id", "kind", "label", "refs"] (bindings !! 3)
-  checkKeysAt "envelope function row"
-    ["arg_reps", "arity", "id", "kind", "label", "refs", "result_reps"] (bindings !! 4)
-  checkKeysAt "envelope static row" ["id", "kind", "refs"] (bindings !! 8)
+  checkRowAt "envelope string row" ["bytes", "id", "kind", "refs"] bindings 0
+  checkRowAt "envelope caf row" ["id", "kind", "label", "refs"] bindings 3
+  checkRowAt "envelope function row"
+    ["arg_reps", "arity", "id", "kind", "label", "refs", "result_reps"] bindings 4
+  checkRowAt "envelope static row" ["id", "kind", "refs"] bindings 8
   imports <- lookupKey manifest "imports" >>= expectArrAt "envelope.manifest.imports"
   assert "envelope manifest imports length" (length imports == 3)
   importRow <- firstRowAt "envelope.manifest.imports" imports
@@ -742,6 +742,22 @@ checkKeysAt :: String -> [String] -> JVal -> IO ()
 checkKeysAt ctx want item = do
   kvs <- expectObjAt ctx item
   assert (ctx ++ " key order") (map fst kvs == want)
+
+-- | Total strict row selection: pattern-matched walk with total
+-- cases. A missing row fails loudly instead of crashing.
+rowAt :: Int -> [a] -> Maybe a
+rowAt n xs
+  | n < 0 = Nothing
+  | otherwise = go n xs
+ where
+  go _ [] = Nothing
+  go 0 (row : _) = Just row
+  go k (_ : ys) = let k' = k - 1 in k' `seq` go k' ys
+
+checkRowAt :: String -> [String] -> [JVal] -> Int -> IO ()
+checkRowAt ctx want rows n = case rowAt n rows of
+  Just row -> checkKeysAt ctx want row
+  Nothing -> ioError (userError (ctx ++ " is missing row " ++ show n))
 
 refusalRows :: AstDoc -> String -> String -> String -> IO ()
 refusalRows doc docText docDigest srcDigest = do
@@ -1003,8 +1019,8 @@ libraryPositive tool srcDigest raw = do
   assert "library manifest key order" (map fst manifest == manifestKeys)
   bindings <- lookupKey manifest "bindings" >>= expectArrAt "library envelope.manifest.bindings"
   assert "library manifest bindings length" (length bindings == 2)
-  checkKeysAt "library address row" ["bytes", "id", "kind", "refs"] (bindings !! 0)
-  checkKeysAt "library cell row" ["id", "kind", "label", "refs"] (bindings !! 1)
+  checkRowAt "library address row" ["bytes", "id", "kind", "refs"] bindings 0
+  checkRowAt "library cell row" ["id", "kind", "label", "refs"] bindings 1
   methods <- lookupKey kvs "methods" >>= expectArrAt "library envelope.methods"
   assert "library wire carries one method" (length methods == 1)
   where

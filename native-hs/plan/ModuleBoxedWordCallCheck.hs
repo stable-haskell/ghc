@@ -158,7 +158,7 @@ main = do
       FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"]
       `isSubsequence` fmCode resumeMethod)
   assert "resume roots the box in r[0] and returns through the CAF update"
-    (last (fmCode resumeMethod) == FIReturn
+    (endsWithReturn (fmCode resumeMethod)
       && [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0,
           FLoadRef 4, FArrayStore, FLdcInt 1, FIReturn] `isSubsequence` fmCode resumeMethod)
   let provided = [entryId]
@@ -313,6 +313,14 @@ main = do
     isSubsequence xs@(x:xt) (y:ys)
       | x == y = isSubsequence xt ys
       | otherwise = isSubsequence xs ys
+    -- | Total strict check that the emitted resume code ends in a
+    -- return: pattern-matched end-of-list scan with total cases.
+    endsWithReturn :: [FinishedOp] -> Bool
+    endsWithReturn = go False
+     where
+      go acc [] = acc
+      go _ (FIReturn : rest) = go True rest
+      go _ (_ : rest) = go False rest
     soloAst name = AstIdent ConstructorEntity (Just "ghc-internal")
       (Just "GHC.Internal.Types") "d" name Nothing Nothing
     toIdentity ident = case ident of

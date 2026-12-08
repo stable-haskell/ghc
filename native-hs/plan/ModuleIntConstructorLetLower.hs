@@ -217,7 +217,7 @@ lowerIntConstructorLet doc constructors entry = do
         _ -> Left "request constructor table duplicates the full source I# identity"
       unless (index <= 2147483647)
         (Left "source I# constructor index exceeds the FinishedMethod int operand range")
-      let row = table !! index
+      row <- atTable index table
       unless (LM.ctorTag row == fromInteger sourceTag && LM.ctorFieldReps row == ["int"])
         (Left "request I# constructor tag or field layout disagrees with source JSTG")
       pure (fromInteger sourceTag, index)
@@ -230,6 +230,17 @@ lowerIntConstructorLet doc constructors entry = do
       pure (LM.Constructor identity (fromInteger tag) (map repText reps))
     sourceConstructorRow (AstConstructor _ _ _ _ (UnboxedLayout shape)) =
       Left ("value-sensitive fixture contains an unboxed constructor layout: " ++ shape)
+
+    -- | Total strict table selection: pattern-matched walk over the
+    -- request constructor table with total cases.
+    atTable :: Int -> [LM.Constructor] -> Either String LM.Constructor
+    atTable n rows
+      | n < 0 = Left "source I# constructor table index is negative"
+      | otherwise = go n rows
+     where
+      go _ [] = Left "request constructor table lacks the full source I# identity"
+      go 0 (row : _) = Right row
+      go k (_ : ys) = let k' = k - 1 in k' `seq` go k' ys
     repText (AstRep spelling) = spelling
 
     binding unit modul name = LM.Identity "binding" unit modul name "v" Nothing Nothing

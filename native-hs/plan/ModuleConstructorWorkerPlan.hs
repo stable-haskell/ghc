@@ -146,7 +146,7 @@ lowerConstructorWorkerPlan doc requestConstructors entry = do
     _ -> Left "request constructor table duplicates the full source DataCon identity"
   unless (index <= 2147483647)
     (Left "constructor-worker DataCon index exceeds the FinishedMethod operand range")
-  let row = requestConstructors !! index
+  row <- atConstructor index requestConstructors
   unless (LM.ctorTag row == fromInteger sourceTag && LM.ctorFieldReps row == reps)
     (Left "request DataCon tag/layout disagrees with its source declaration")
   let owner = "hs/" ++ astUnit doc ++ "/" ++ map moduleSlash (astModule doc)
@@ -204,6 +204,17 @@ lowerConstructorWorkerPlan doc requestConstructors entry = do
 
     asVariable (AstVar ident_) = Just ident_
     asVariable _ = Nothing
+
+    -- | Total strict row selection: pattern-matched walk over the
+    -- request constructor table with total cases.
+    atConstructor :: Int -> [LM.Constructor] -> Either String LM.Constructor
+    atConstructor n rows
+      | n < 0 = Left "constructor-worker table index is negative"
+      | otherwise = go n rows
+     where
+      go _ [] = Left "request constructor table lacks the full source DataCon identity"
+      go 0 (row : _) = Right row
+      go k (_ : ys) = let k' = k - 1 in k' `seq` go k' ys
 
     repText (AstRep spelling) = spelling
 

@@ -45,7 +45,7 @@ main = do
       req = ModuleRequest
         { mrUnit = astUnit doc, mrModule = astModule doc, mrDocHash = docSha, mrSrcHash = sourceSha
         , mrBlockEntries = [caller, worker], mrProgramEntry = Nothing, mrImports = []
-        , mrStatics = [LM.StaticEntry (refs !! 1) "closure", LM.StaticEntry (refs !! 2) "static"]
+        , mrStatics = staticEntries refs
         , mrStaticDefs = [], mrConstructors = [], mrLiterals = [], mrBindings = [callerRow, workerRow]
         , mrInventory = [caller, worker], mrRefusedBindings = [], mrRefusedRefs = [], mrBodyAlts = [changedAlt]
         }
@@ -117,6 +117,14 @@ main = do
   isSubsequence xs@(x:xt) (y:ys)
     | x == y = isSubsequence xt ys
     | otherwise = isSubsequence xs ys
+  -- | Total strict selection of the closure/static observer pair:
+  -- pattern-matched on the source reference list with total cases.
+  -- A short list refuses fail-closed with no statics, so lowering
+  -- cannot invent an observer.
+  staticEntries :: [LM.Identity] -> [LM.StaticEntry]
+  staticEntries (_ : second : third : _) =
+    [LM.StaticEntry second "closure", LM.StaticEntry third "static"]
+  staticEntries _ = []
   mutateWorker ident f doc = doc { astItems = map changeItem (astItems doc) }
    where
     changeItem (AstBindGroup rec binds) = AstBindGroup rec (map changeBind binds)

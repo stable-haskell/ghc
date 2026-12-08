@@ -141,12 +141,27 @@ setInfoIndex n m = case fmInfos m of
   (info : rest) -> m { fmInfos = info { miIndex = n } : rest }
   _ -> m
 
+-- | Total strict index into a method list: pattern-matched walk
+-- with total cases. Out-of-range indices refuse with 'Nothing'.
+indexTotal :: Int -> [a] -> Maybe a
+indexTotal n xs
+  | n < 0 = Nothing
+  | otherwise = go n xs
+ where
+  go _ [] = Nothing
+  go 0 (y : _) = Just y
+  go k (_ : ys) = let k' = k - 1 in k' `seq` go k' ys
+
 -- | Swap only the info records of two methods, keeping each method's
--- own binding, name and code.
+-- own binding, name and code. Unknown indices leave the collection
+-- unchanged instead of crashing on a partial index.
 swapMethodInfos :: Int -> Int -> [FinishedMethod] -> [FinishedMethod]
 swapMethodInfos i j methods =
-  withMethod i (\m -> m { fmInfos = fmInfos (methods !! j) })
-    (withMethod j (\m -> m { fmInfos = fmInfos (methods !! i) }) methods)
+  case (indexTotal j methods, indexTotal i methods) of
+    (Just mj, Just mi) ->
+      withMethod i (\m -> m { fmInfos = fmInfos mj })
+        (withMethod j (\m -> m { fmInfos = fmInfos mi }) methods)
+    _ -> methods
 
 -- | Retarget the @Pap.ofFunction@ operand index of one method: the @ldc@
 -- closing the owned @infos@ read window immediately before the call.
@@ -184,7 +199,9 @@ validateClean doc context method =
 -- covered by 'negativeSharedInfoIndex' on a five-method collection.
 negativeSixthDuplicate :: AstDoc -> [FinishedMethod] -> IO ()
 negativeSixthDuplicate doc methods = do
-  let sixth = methods ++ [methods !! 1]
+  let sixth = case indexTotal 1 methods of
+        Just dup -> methods ++ [dup]
+        Nothing -> methods
   assert "six-method collection is really six" (length sixth == 6)
   assert "six-method collection refuses the count gate"
     (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics sixth))
@@ -234,8 +251,11 @@ negativePapRetargetToThunk doc methods = case drop 3 methods of
     let mutated = retargetPapOperand 0 b3
     assert "retarget actually changes b3" (fmCode mutated /= fmCode b3)
     let context = withMethod 3 (retargetPapOperand 0) methods
+    indexed <- case indexTotal 3 context of
+      Just method -> pure method
+      Nothing -> ioError (userError "Pap retarget negative needs method b3 at index 3")
     assert "b3 Pap retargeted to the thunk refuses operand binding"
-      (isLeft (validateFinishedMethod (provided doc) (labelMap doc) context (context !! 3)))
+      (isLeft (validateFinishedMethod (provided doc) (labelMap doc) context indexed))
     assert "retargeted collection refuses assembly"
       (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics context))
   _ -> ioError (userError "Pap retarget negative needs the five methods")

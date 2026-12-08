@@ -21,7 +21,7 @@ main=do
    (map treeAlternativeIndex arms==[0,1] && length arms==2
      && [treeAlternativeConstructor arm | arm<-arms,length (treeAlternativeFields arm)==1]==[heightTreeLeafConstructor (algebraicTreeFunction plan)]
      && [treeAlternativeConstructor arm | arm<-arms,length (treeAlternativeFields arm)==2]==[heightTreeBranchConstructor (algebraicTreeFunction plan)]
-     && treeAlternativeTag (head arms)/=treeAlternativeTag (arms!!1))
+     && distinctSourceTags arms)
  assert "Leaf arm does not reserve Branch outgoing frames" (map treeAlternativeOutgoing arms==[(0,0),(0,4)] && treeCaseEntryOutgoing context==(0,1))
  assert "actual source private capture banks are separately derived" (map treePrivateCaptureBanks entries==[(0,2),(0,1),(0,1)] && map treePrivateSourceArity entries==[0,0,0])
  assert "allocation paths include the source alternative index"
@@ -74,6 +74,12 @@ main=do
  assert label ok=unless ok (fail label)
  isLeft (Left _)=True
  isLeft _=False
+
+-- | Total strict distinctness over the first two source alternative
+-- tags. Pattern-matched: fewer than two alternatives refuse.
+distinctSourceTags :: [TreeAlternativeContext]->Bool
+distinctSourceTags (first:second:_)=treeAlternativeTag first/=treeAlternativeTag second
+distinctSourceTags _=False
 
 matches :: LM.Identity -> AstIdent -> Bool
 matches wanted ident=identEntity ident==BindingEntity && identUnit ident==Just (LM.identUnit wanted)
