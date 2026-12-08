@@ -411,11 +411,17 @@ rnAnnProvenance provenance = do
 rnDefaultDecl :: DefaultDecl GhcPs -> RnM (DefaultDecl GhcRn, FreeVars)
 rnDefaultDecl (DefaultDecl _ mb_cls tys)
   = do {
-       ; mb_cls' <- traverse (traverse $ lookupOccRn WL_TyCon) mb_cls
+       -- traverse over LIdP keeps the Parsed XRec under MicroHs.
+       ; mb_cls' <- traverse rn_cls mb_cls
        ; (tys', ty_fvs) <- rnLHsTypes doc_str tys
        ; return (DefaultDecl noExtField mb_cls' tys', ty_fvs) }
   where
     doc_str = DefaultDeclCtx
+    rn_cls :: LIdP GhcPs -> RnM (LIdP GhcRn)
+    rn_cls lid = do
+      let L l rdr = psLId lid
+      name <- lookupOccRn WL_TyCon rdr
+      return (rnLIdP (L l name))
 
 {-
 *********************************************************
@@ -2562,7 +2568,7 @@ rnConDecls :: DataDefnCons (LConDecl GhcPs) -> RnM (DataDefnCons (LConDecl GhcRn
 rnConDecls = mapFvRn (wrapLocFstMA rnConDecl)
 
 rnConDecl :: ConDecl GhcPs -> RnM (ConDecl GhcRn, FreeVars)
-rnConDecl decl@(ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
+rnConDecl (ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
                            , con_mb_cxt = mcxt, con_args = args
                            , con_doc = mb_doc, con_forall = forall_ })
   = do  { _        <- addLocM checkConName name
@@ -2588,11 +2594,14 @@ rnConDecl decl@(ConDeclH98 { con_name = name, con_ex_tvs = ex_tvs
              , text "new_ex_dqtvs':" <+> ppr new_ex_tvs ])
 
         ; mb_doc' <- traverse rnLHsDoc mb_doc
-        ; return (decl { con_ext = noExtField
-                       , con_name = new_name, con_ex_tvs = new_ex_tvs
-                       , con_mb_cxt = new_context, con_args = new_args
-                       , con_doc = mb_doc'
-                       , con_forall = forall_ }, -- Remove when #18311 is fixed
+        -- Rebuild: MicroHs record update does not retarget the pass.
+        ; return (ConDeclH98 { con_ext = noExtField
+                             , con_name = new_name
+                             , con_forall = forall_  -- Remove when #18311 is fixed
+                             , con_ex_tvs = new_ex_tvs
+                             , con_mb_cxt = new_context
+                             , con_args = new_args
+                             , con_doc = mb_doc' },
                   all_fvs) }}
 
 rnConDecl (ConDeclGADT { con_names   = names
