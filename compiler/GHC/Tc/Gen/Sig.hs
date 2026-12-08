@@ -960,9 +960,15 @@ tcSpecPrags poly_id prag_sigs
        ; pss <- mapAndRecoverM (wrapLocMA (tcSpecPrag poly_id)) spec_sigs
        ; return $ concatMap (\(L l ps) -> map (L (locA l)) ps) pss }
   where
-    spec_sigs = filter isSpecLSig prag_sigs
+    -- UnXRec is solved only once the pass is concrete. MicroHs does
+    -- not instantiate it from LSig GhcRn.
+    isSpecLSigRn, isInlineLSigRn, isSCCFunSigRn :: LSig GhcRn -> Bool
+    isSpecLSigRn = isSpecLSig
+    isInlineLSigRn = isInlineLSig
+    isSCCFunSigRn = isSCCFunSig
+    spec_sigs = filter isSpecLSigRn prag_sigs
     bad_sigs  = filter is_bad_sig prag_sigs
-    is_bad_sig s = not (isSpecLSig s || isInlineLSig s || isSCCFunSig s)
+    is_bad_sig s = not (isSpecLSigRn s || isInlineLSigRn s || isSCCFunSigRn s)
 
     warn_discarded_sigs bad_sigs_ne
       = let dia = TcRnUnexpectedPragmas poly_id bad_sigs_ne
