@@ -64,6 +64,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -456,6 +457,18 @@ def _include_flags() -> list[str]:
             if _safe_is_dir(d)]
 
 
+def _extra_link_flags() -> list[str]:
+    """Link flags for the probe executable (job-1681, linux-9 SHA256).
+
+    ``MstgCasHasher`` binds ``CC_SHA256`` on Darwin (in libSystem, no
+    extra flags) but OpenSSL ``SHA256`` from ``-lcrypto`` elsewhere; the
+    probe transitively imports it via ``CodeAtom``/``MultiArchCasStore``,
+    so the link needs ``-optl-lcrypto`` off Darwin.
+    """
+    extra_link = ([] if sys.platform == "darwin" else ["-optl-lcrypto"])
+    return extra_link
+
+
 def _pgm_flags() -> list[str]:
     """Clang toolchain repair when ``gcc`` is absent from ``PATH``.
 
@@ -499,8 +512,9 @@ def _build_probe(ghc: str, tmp: Path) -> tuple[
     objdir = tmp / "probe-obj"
     objdir.mkdir(parents=True, exist_ok=True)
     binary = tmp / "probe"
+    extra_link = ([] if sys.platform == "darwin" else ["-optl-lcrypto"])
     build = subprocess.run(
-        [ghc, "--make", *STRICT_FLAGS, *_pgm_flags(),
+        [ghc, "--make", *STRICT_FLAGS, *_pgm_flags(), *extra_link,
          *_include_flags(),
          str(src), "-outputdir", str(objdir), "-o", str(binary)],
         capture_output=True, text=True, timeout=1200, cwd=str(ROOT),

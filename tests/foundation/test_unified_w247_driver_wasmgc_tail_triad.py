@@ -418,6 +418,18 @@ def _cc_runs(path: str) -> bool:
     return proc.returncode == 0
 
 
+def _extra_link_flags() -> list[str]:
+    """Link flags for the probe executable (job-1681, linux-9 SHA256).
+
+    ``MstgCasHasher`` binds ``CC_SHA256`` on Darwin (in libSystem, no
+    extra flags) but OpenSSL ``SHA256`` from ``-lcrypto`` elsewhere; the
+    probe transitively imports it via ``StackageDiffTriage``, so the
+    link needs ``-optl-lcrypto`` off Darwin.
+    """
+    extra_link = ([] if sys.platform == "darwin" else ["-optl-lcrypto"])
+    return extra_link
+
+
 def _cc_repair_flags() -> list[str]:
     """``-pgmP``/``-pgmc``/``-pgma``/``-pgml`` clang repair.
 
@@ -699,7 +711,8 @@ class W247Strict(unittest.TestCase):
             objdir = probe_dir / "obj"
             objdir.mkdir(parents=True, exist_ok=True)
             out = probe_dir / "w247-probe"
-            cmd = [ghc, "--make", *STRICT_FLAGS, *cls.extra,
+            extra_link = ([] if sys.platform == "darwin" else ["-optl-lcrypto"])
+            cmd = [ghc, "--make", *STRICT_FLAGS, *cls.extra, *extra_link,
                    *INCLUDE_DIRS, str(probe_dir / "Main.hs"),
                    "-outputdir", str(objdir),
                    "-hidir", str(objdir),
@@ -725,7 +738,7 @@ class W247Strict(unittest.TestCase):
 
     def test_regression_strict_build_914(self) -> None:
         if "9.14.1" not in self.ghcs:
-            raise unittest.SkipTest("GHC 9.14.1 absent on this host")
+            self.skipTest("GHC 9.14.1 absent on this host")
         objdir = self.objdirs["9.14.1"]
         self.assertTrue(_safe_is_dir(objdir))
 
@@ -751,7 +764,7 @@ class W247Strict(unittest.TestCase):
 
     def test_positive_probe_legs_914(self) -> None:
         if "9.14.1" not in self.ghcs:
-            raise unittest.SkipTest("GHC 9.14.1 absent on this host")
+            self.skipTest("GHC 9.14.1 absent on this host")
         self.assertEqual(self.probe_rc["9.14.1"], 0,
                          "probe failed on GHC-9.14.1:\n%s"
                          % self.probe_out["9.14.1"][-4000:])
