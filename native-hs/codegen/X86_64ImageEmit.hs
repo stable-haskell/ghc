@@ -9,6 +9,7 @@
 -- section VMA is parsed back out of the pass-1 image and pass 2 patches
 -- the real disp32s. Atom lengths never change between passes, so the
 -- layout (and every VMA) is stable by construction.
+{-# LANGUAGE BangPatterns #-}
 module X86_64ImageEmit
   ( emitX86Elf
   , emitX86Pe
@@ -57,13 +58,15 @@ getU32 bs off
 getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "x86emit: truncated u64"
-  | otherwise =
-      Right
-        ( foldl
-            (\a i -> a .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i)))
-            0
-            [0 .. 7 :: Int]
-        )
+  | otherwise = Right (go 0 0)
+  where
+    -- Explicit strict recursion (total; replaces lazy 'foldl' over the
+    -- fixed 8-byte index list with identical accumulation order).
+    go :: Word64 -> Int -> Word64
+    go !acc i
+      | i >= 8 = acc
+      | otherwise =
+          go (acc .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i))) (i + 1)
 
 putU64 :: Word64 -> B.ByteString
 putU64 w = B.pack [fromIntegral ((w `shiftR` (8 * i)) .&. 0xFF) | i <- [0 .. 7 :: Int]]

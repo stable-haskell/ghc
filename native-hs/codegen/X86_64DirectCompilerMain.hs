@@ -43,6 +43,7 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Files (setFileMode)
+import Text.Read (readMaybe)
 import X86_64ImageEmit (emitX86Elf, emitX86Pe, patchElfGotSlot)
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (parseJson)
@@ -79,9 +80,9 @@ parseArgs args = case go defaultOptions args of
     go opts ("--opt-mstg" : rest) = go (opts {oOptMstg = True}) rest
     go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
     go opts ("--hot-patch-got" : path : rest) = go (opts {oHotPatch = Just path}) rest
-    go opts ("--slot" : n : rest) = case reads n of
-      [(v, "")] -> go (opts {oSlot = Just v}) rest
-      _ -> Left ("bad --slot value: " ++ n)
+    go opts ("--slot" : n : rest) = case readMaybe n of
+      Just v -> go (opts {oSlot = Just v}) rest
+      Nothing -> Left ("bad --slot value: " ++ n)
     go opts ("--target" : sym : rest) = go (opts {oPatchTarget = Just sym}) rest
     go opts (flag : rest) = case break (== '=') flag of
       ("--arch", '=' : name) -> case name of
