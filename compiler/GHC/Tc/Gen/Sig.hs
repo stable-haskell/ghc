@@ -1298,11 +1298,18 @@ tcRule (HsRule { rd_ext  = ext
 
        ; emitImplications (lhs_implic `unionBags` rhs_implic)
 
+       -- MicroHs keeps the pass of a record update. rb_tyvs and rb_tmvs
+       -- are NoGhcTc, so they are GhcRn at both passes; only rb_ext
+       -- becomes [Var]. Rebuild the GhcTc binder.
+       ; let tc_bndrs :: RuleBndrs GhcTc
+             tc_bndrs = RuleBndrs { rb_ext  = qtkvs ++ tpl_ids
+                                  , rb_tyvs = rb_tyvs bndrs
+                                  , rb_tmvs = rb_tmvs bndrs }
        ; return $ Just $
          HsRule { rd_ext   = ext
                 , rd_name  = rname
                 , rd_act   = act
-                , rd_bndrs = bndrs { rb_ext = qtkvs ++ tpl_ids }
+                , rd_bndrs = tc_bndrs
                 , rd_lhs   = mkHsDictLet lhs_binds lhs'
                 , rd_rhs   = mkHsDictLet rhs_binds rhs' } } } }
 
