@@ -1446,8 +1446,17 @@ mkHsOpTyRn :: PromotionFlag
            -> RnM (HsType GhcRn)
 
 mkHsOpTyRn prom1 op1 fix1 ty1 (L loc2 (HsOpTy _ prom2 ty2a op2 ty2b))
-  = do  { fix2 <- lookupTyFixityRn (fmap getName op2)
-        ; mk_hs_op_ty prom1 op1 fix1 ty1 prom2 op2 fix2 ty2a ty2b loc2 }
+  = do  { -- op2 is LIdOccP GhcRn, i.e. XRec. MicroHs will not reduce that
+          -- to LocatedN, so fmap getName stays on the wrong type. The
+          -- annotation of a renamed WithUserRdr Name is SrcSpanAnnN.
+          let op2' :: LocatedN (WithUserRdr Name)
+              op2' = case op2 of
+                L l occ -> L l occ
+              op_nm :: LocatedN Name
+              op_nm = case op2' of
+                L l occ -> L l (getName occ)
+        ; fix2 <- lookupTyFixityRn op_nm
+        ; mk_hs_op_ty prom1 op1 fix1 ty1 prom2 op2' fix2 ty2a ty2b loc2 }
 
 mkHsOpTyRn prom1 op1 _ ty1 ty2              -- Default case, no rearrangement
   = return (HsOpTy noExtField prom1 ty1 op1 ty2)
