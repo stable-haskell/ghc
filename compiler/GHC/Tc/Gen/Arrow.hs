@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP            #-}
 {-# LANGUAGE DataKinds      #-}
 {-# LANGUAGE RankNTypes     #-}
 {-# LANGUAGE TypeApplications #-}
@@ -48,6 +49,9 @@ import GHC.Utils.Panic
 import GHC.Utils.Misc
 
 import Control.Monad
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 Note [Arrow overview]
@@ -101,7 +105,7 @@ tcProc pat cmd@(L loc (HsCmdTop names _)) exp_ty
         -- start with the names as they are used to desugar the proc itself
         -- See #17423
         ; names' <- setSrcSpanA loc $
-            mapM (tcSyntaxName ProcOrigin arr_ty) names
+            mapM (tcSyntaxName ProcOrigin arr_ty) (rnCmdSyntax names)
         ; let cmd_env = CmdEnv { cmd_arr = arr_ty }
         ; (pat', cmd') <- newArrowScope
                           $ tcCheckPat (ArrowMatchCtxt ProcExpr) pat (unrestricted arg_ty)
@@ -139,7 +143,7 @@ tcCmdTop :: CmdEnv
 tcCmdTop env names (L loc (HsCmdTop _names cmd)) cmd_ty@(cmd_stk, res_ty)
   = setSrcSpanA loc $
     do  { cmd' <- tcCmd env cmd cmd_ty
-        ; return (L loc $ HsCmdTop (CmdTopTc cmd_stk res_ty names) cmd') }
+        ; return (L loc $ HsCmdTop (mkCmdTopTc (CmdTopTc cmd_stk res_ty names)) cmd') }
 
 ----------------------------------------
 tcCmd  :: CmdEnv -> LHsCmd GhcRn -> CmdType -> TcM (LHsCmd GhcTc)
@@ -308,7 +312,7 @@ tc_cmd env cmd@(HsCmdArrForm fixity expr f cmd_args) (cmd_stk, res_ty)
             ; stk_ty <- newFlexiTyVarTy liftedTypeKind
             ; res_ty <- newFlexiTyVarTy liftedTypeKind
             ; names' <- setSrcSpanA loc $
-                mapM (tcSyntaxName ArrowCmdOrigin arr_ty) names
+                mapM (tcSyntaxName ArrowCmdOrigin arr_ty) (rnCmdSyntax names)
             ; let env' = env { cmd_arr = arr_ty }
             ; cmd' <- tcCmdTop env' names' cmd (stk_ty, res_ty)
             ; return (cmd',  mkCmdArrTy env' (mkPairTy alphaTy stk_ty) res_ty) }
@@ -473,6 +477,24 @@ tc_arr_rhs env rhs = do { ty <- newFlexiTyVarTy liftedTypeKind
 
 mkPairTy :: Type -> Type -> Type
 mkPairTy t1 t2 = mkTyConApp pairTyCon [t1,t2]
+
+-- XCmdTop is an open family. MicroHs leaves XCmdTop GhcRn stuck, so the
+-- renamed syntax table never becomes [(Name, HsExpr GhcRn)].
+rnCmdSyntax :: XCmdTop GhcRn -> CmdSyntaxTable GhcRn
+rnCmdSyntax names =
+#if defined(__MHS__)
+  unsafeCoerce names
+#else
+  names
+#endif
+
+mkCmdTopTc :: CmdTopTc -> XCmdTop GhcTc
+mkCmdTopTc top =
+#if defined(__MHS__)
+  unsafeCoerce top
+#else
+  top
+#endif
 
 arrowTyConKind :: Kind          --  *->*->*
 arrowTyConKind = mkVisFunTysMany [liftedTypeKind, liftedTypeKind] liftedTypeKind
