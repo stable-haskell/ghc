@@ -32,11 +32,15 @@ main = do
   assert "miniature suspends on putMVar# twice" (putSites == [2, 4])
   -- b3 serves the first put site (index 2): VOID incoming, one saved ref.
   assert "b3 serves the first put site"
-    (schedIncomingR (sites !! 2) == 0 && schedSaved (sites !! 2) == [doneIdent])
+    (case indexSite sites 2 of
+      Just s -> schedIncomingR s == 0 && schedSaved s == [doneIdent]
+      _ -> False)
   -- b2 serves the MVar-enter site (index 1): non-VOID incoming, so its
   -- prologue exercises the incoming result-bind path b3 cannot cover.
   assert "b2 serves a non-VOID incoming site"
-    (schedIncomingR (sites !! 1) == 1 && not (null (schedSaved (sites !! 1))))
+    (case indexSite sites 1 of
+      Just s -> schedIncomingR s == 1 && not (null (schedSaved s))
+      _ -> False)
   b3 <- right "b3 method" (lookupMethod methods "b3")
   b2 <- right "b2 method" (lookupMethod methods "b2")
   checkB3Prologue b3
@@ -182,10 +186,11 @@ checkPutWindowIntoB3 b2 b3 = do
     -- match the table shape structurally, not the owner spelling.
     findStaging code s =
       case [i | i <- [0 .. length code - 5]
-              , isStaticsLoad (code !! i) (code !! (i + 1))
-              , isIndexLoad (code !! (i + 2))
-              , code !! (i + 3) == FArrayLoad
-              , code !! (i + 4) == FStoreRef s] of
+              , case drop i code of
+                  (o0 : o1 : o2 : o3 : o4 : _) ->
+                    isStaticsLoad o0 o1 && isIndexLoad o2
+                      && o3 == FArrayLoad && o4 == FStoreRef s
+                  _ -> False] of
         (i : _) -> Right i
         _ -> Left "putMVar# unit closure lacks bounded REF scratch staging before the window"
     isStaticsLoad (FLoadRef 0) (FGetField _ "statics" "[Ljava/lang/Object;") = True
@@ -356,3 +361,16 @@ assert label condition = unless condition (fail label)
 
 right :: String -> Either String a -> IO a
 right label = either (fail . ((label ++ ": ") ++)) pure
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'indexSite' is the total replacement for the partial ('!!') at the
+-- site-index and scratch-staging gates above: identical on in-range
+-- indices, fail-closed ('Nothing') outside instead of crashing.
+indexSite :: [a] -> Int -> Maybe a
+indexSite xs n = go n xs
+  where
+    go !_ [] = Nothing
+    go !k (y : ys)
+      | k == 0 = Just y
+      | k > 0 = go (k - 1) ys
+      | otherwise = Nothing

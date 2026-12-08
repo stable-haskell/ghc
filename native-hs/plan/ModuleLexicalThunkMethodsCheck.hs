@@ -48,7 +48,7 @@ main=do
  mapM_ (either fail pure . carrier methods) methods
  let mutated change=let bad=change first;ms=bad:remaining in isLeft (carrier ms bad)
  assert "carrier refuses missing reservation" (mutated (\m->m{fmCode=drop 10 (fmCode m)}))
- assert "carrier refuses inner backedge" (mutated (\m->m{fmCode=init (fmCode m)++[FGoto (fmName m),FIReturn]}))
+ assert "carrier refuses inner backedge" (mutated (\m->m{fmCode=dropLastOp (fmCode m)++[FGoto (fmName m),FIReturn]}))
  copying:_<-pure [m | m<-methods,wordCopyOp `elem` fmCode m]
  let copyMutant=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[Ljava/lang/Object;" else op | op<-fmCode copying]}
  let forbiddenArrays=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J" else op | op<-fmCode copying]}
@@ -69,7 +69,7 @@ main=do
  assert "carrier refuses extra source Info on target" (isLeft (carrier (first{fmInfos=entryInfo:fmInfos first}:remaining) first))
  let mutateCopy transform=let bad=copying{fmCode=transform (fmCode copying)} in isLeft (carrier (bad:filter ((/=fmName copying).fmName) methods) bad)
  assert "carrier refuses wrong captured prefix count" (mutateCopy wrongPrefix)
- assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=init (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
+ assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=dropLastOp (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
  let code=concatMap fmCode methods
  assert "generated captures stay inside the RTS boundary" (null [() | FInvokeStatic "java.util.Arrays" _ _<-code]
    && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==42
@@ -130,6 +130,15 @@ main=do
  assert label ok=unless ok (fail label)
  isLeft (Left _)=True
  isLeft _=False
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'dropLastOp' is the total replacement for the partial 'init' at the
+-- two 'mutated' sites above: identical on non-empty method bodies,
+-- fail-closed (@[]@) on empty instead of crashing.
+dropLastOp :: [FinishedOp] -> [FinishedOp]
+dropLastOp [] = []
+dropLastOp [_] = []
+dropLastOp (op : rest) = op : dropLastOp rest
 
 -- | Zero-capture strict-@Thunk(Info)@ controls: the lowering shares the
 -- runtime's canonical empty lanes instead of emitting @captureWords@\/

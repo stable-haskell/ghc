@@ -157,7 +157,7 @@ main = do
         ]
       bankStores c =
         [ s | i <- [0 .. length c - 5], take 4 (drop i c) == bankPat
-            , FStoreRef s <- [c !! (i + 4)] ]
+            , FStoreRef s <- case drop (i + 4) c of (op : _) -> [op]; [] -> [] ]
       projPos c proj =
         [ i | i <- [0 .. length c - length proj], take (length proj) (drop i c) == proj ]
       popStores c =
@@ -166,7 +166,7 @@ main = do
       popPos c =
         [ i | (i, op) <- zip [0 ..] c, op == popRInvoke
             , i + 1 < length c
-            , case c !! (i + 1) of FStoreRef _ -> True; _ -> False ]
+            , case drop (i + 1) c of (FStoreRef _ : _) -> True; _ -> False ]
       arrayStores c = length [() | FArrayStore <- c]
       -- Slots follow the dense bank order: formals printed=2 done=3
       -- void=4, then case binders ds1=5 ipv1=6 wildE=7 mvar#=8 s2=9
@@ -224,7 +224,9 @@ main = do
   assert "sat spine has print, sat and put sites"
     (length satSites == 3)
   assert "middle site is the sat action at a renamed ordinal"
-    (case schedScrut (satSites !! 1) of ScrutLetSat{} -> True; _ -> False)
+    (case indexSite satSites 1 of
+      Just site -> case schedScrut site of ScrutLetSat{} -> True; _ -> False
+      Nothing -> False)
   satLayout <- right "sat spine layout" (schedSeqLayout (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
   assert "sat layout flattens the action above its sub-spine"
     (satLayout == [(1, 1, 0), (1, 1, 0), (0, 0, 0), (0, 0, 0)])
@@ -491,3 +493,17 @@ right label = either (fail . ((label ++ ": ") ++)) pure
 
 externalId :: AstExternal -> AstIdent
 externalId (AstExternal ident _ _ _ _ _) = ident
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'indexSite' is the total replacement for the partial ('!!') at the
+-- bank-store, pop-position and sat-middle-site gates above: identical
+-- on in-range indices, fail-closed ('Nothing'/'[]') outside instead
+-- of crashing.
+indexSite :: [a] -> Int -> Maybe a
+indexSite xs n = go n xs
+  where
+    go !_ [] = Nothing
+    go !k (y : ys)
+      | k == 0 = Just y
+      | k > 0 = go (k - 1) ys
+      | otherwise = Nothing

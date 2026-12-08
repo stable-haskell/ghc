@@ -99,7 +99,7 @@ positiveOps plan ops = do
       && countSequence [FLoadRef 1, FLdcInt 1,
             FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;", FStoreRef 2] ops == 1
       && FPop `notElem` ops
-      && last ops == FIReturn)
+      && endsWithReturn ops)
   assert "bounded straight-line method has only receiver, Fiber, and one temporary JVM local"
     (listLetMaxLocals plan == 3)
   assert "every JVM type descriptor uses internal slashes while owners stay dotted"
@@ -283,6 +283,15 @@ unique (x:xs) = x : unique (filter (/= x) xs)
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'endsWithReturn' is the total replacement for the partial 'last'
+-- at the terminal-return gate above: identical on non-empty op
+-- streams, fail-closed ('False') on empty instead of crashing.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn [op] = op == FIReturn
+endsWithReturn (_ : rest) = endsWithReturn rest
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (ioError (userError label))

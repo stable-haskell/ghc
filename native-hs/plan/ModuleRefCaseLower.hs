@@ -78,6 +78,37 @@ ordNubIdent = ordNubOn identKey
     entityCode ConstructorEntity = 1
     entityCode TyconEntity = 2
 
+-- Note [INV-QUAL-004 Strict totality]
+-- 'strictMax', 'lastSlotDefault', 'indexMaybe' and 'lastPairFirst'
+-- are the total replacements for the partial 'maximum', 'last' and
+-- ('!!') below: identical on non-empty/in-range inputs, fail-closed
+-- (the seed default, or 'Nothing') outside instead of crashing.
+strictMax :: Int -> [Int] -> Int
+strictMax !m [] = m
+strictMax !m (x : xs)
+  | x > m = strictMax x xs
+  | otherwise = strictMax m xs
+
+lastSlotDefault :: [Int] -> Int
+lastSlotDefault xs = go 2 xs
+  where
+    go !acc [] = acc
+    go _ (y : ys) = go y ys
+
+indexMaybe :: [a] -> Int -> Maybe a
+indexMaybe xs n = go n xs
+  where
+    go !_ [] = Nothing
+    go !k (y : ys)
+      | k == 0 = Just y
+      | k > 0 = go (k - 1) ys
+      | otherwise = Nothing
+
+lastPairFirst :: [(Int, b)] -> Maybe Int
+lastPairFirst [] = Nothing
+lastPairFirst [(n, _)] = Just n
+lastPairFirst (_ : xs) = lastPairFirst xs
+
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
   | not (null u), not (null m), not (null n)
@@ -1899,7 +1930,7 @@ lowerRefCaseMethods doc req alt = do
   let allIds = ordNubIdent (map binderIdent formals ++ locals inlined)
       slots = scanl (\slot v -> slot + if Set.member (astIdentKey v) wordSet then 2 else 1) 2 allIds
       env = zip allIds slots
-      maxLocals = 1 + last slots
+      maxLocals = 1 + lastSlotDefault slots
       pointLabels = zip ps resumes
       -- Reserve while incoming banks and the old explicit frame still
       -- own every semantic root. Failure leaves that frame untouched;
@@ -2002,7 +2033,7 @@ lowerRefCaseMethods doc req alt = do
           AlgAlt _ -> Right []
           _ -> Right []
         pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
-          (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env])) [info]
+          (mrDocHash req) (mrSrcHash req) (strictMax 2 [s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env]) [info]
           (FLabel ("b"++show (crLabel r)):branchReservation alts++prefix++dispatch++concat codes))
     -- | Shared pop construction for both lanes: payload pops restore
     -- each saved value to its bounded local and republish it to its
@@ -2036,7 +2067,7 @@ lowerRefCaseMethods doc req alt = do
       branch <- generalBranches env bindSlot typ alts
       (codes, _) <- emitAlts env ps alts branch
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
-        (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env])) [info]
+        (mrDocHash req) (mrSrcHash req) (strictMax 2 [s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env]) [info]
         (FLabel ("b"++show (crLabel r)):branchReservation alts++extraction++prefix++dispatch++concat codes))
     -- | Tag-index extraction for a tag-read resume (see Note
     -- [Tag-conversion primop family]). The delivered constructor is
@@ -2047,7 +2078,7 @@ lowerRefCaseMethods doc req alt = do
     -- local is the top method local, provably free of source slots
     -- (the resume maximum exceeds every source end by at least one).
     tagExtract env bindSlot = do
-      let scratchSlot = maximum (2 : [s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v, s) <- env]) - 1
+      let scratchSlot = strictMax 2 [s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v, s) <- env] - 1
       unless (scratchSlot >= 2)
         (Left "REF tag resume scratch is outside the method locals")
       pure (bankRef 0
@@ -2122,8 +2153,12 @@ lowerRefCaseMethods doc req alt = do
               [nd] -> Right (Just nd)
               _ -> Left "REF general case has too many defaults"
             tags <- mapM (dataTag . snd) datas
-            let fallN = case defN of Just nd -> nd; Nothing -> fst (last datas)
-                cmps = [(n, t) | ((n, _), t) <- zip datas tags, n /= fallN]
+            fallN <- case defN of
+              Just nd -> pure nd
+              Nothing -> case lastPairFirst datas of
+                Just n -> pure n
+                Nothing -> Left "REF general case has no data alternative"
+            let cmps = [(n, t) | ((n, _), t) <- zip datas tags, n /= fallN]
             Right (concat
               [[FLoadInt tagSlot, FI2L, FLdcLong t, FLCmp, FIfEq ("alt" ++ show n)] | (n, t) <- cmps]
               ++ [FGoto ("alt" ++ show fallN)])
@@ -2193,8 +2228,12 @@ lowerRefCaseMethods doc req alt = do
       case vals of
         [] -> Right []
         _ -> do
-          let fallN = case defNs of (d : _) -> d; [] -> fst (last vals)
-              cmps = [(n, v) | (n, v) <- vals, n /= fallN]
+          fallN <- case defNs of
+            (d : _) -> pure d
+            [] -> case lastPairFirst vals of
+              Just n -> pure n
+              Nothing -> Left "REF primitive alternative is outside the literal lane"
+          let cmps = [(n, v) | (n, v) <- vals, n /= fallN]
           Right (concat
             [[FLoadWord bindSlot, FLdcLong v, FLCmp, FIfEq ("alt" ++ show n)] | (n, v) <- cmps]
             ++ [FGoto ("alt" ++ show fallN)])
@@ -2791,8 +2830,8 @@ lowerRefCaseMethods doc req alt = do
     -- continuation and all its saved roots are complete.
     branchReservation as =
       let budgets = [budget rhs | AstAlt _ _ rhs <- as]
-          w = maximum (0:map fst budgets)
-          r = maximum (0:map snd budgets)
+          w = strictMax 0 (map fst budgets)
+          r = strictMax 0 (map snd budgets)
       in if w+r == 0 then [] else reserveWR "reserveCurrentSegment" w r "case_reserved"
     budget expr = case expr of
       AstCase scrut _ _ _ ->
@@ -2925,11 +2964,12 @@ lowerSchedSpineMethods doc req alt = do
         ScrutLetSat sat sub _ -> concatMap (\s -> (s, Just sat) : subPosOf s) sub
         _ -> []
       flatLabels = [base + 1 .. base + toInteger (length flat)]
-      nextCont j = case snd (flatPos !! j) of
-        Nothing -> case [(s, l) | (k, ((s, Nothing), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j] of
+      nextCont j = case indexMaybe flatPos j of
+        Nothing -> Left "scheduling spine position is out of range"
+        Just (_, Nothing) -> case [(s, l) | (k, ((s, Nothing), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j] of
           ((s, l) : _) -> Right (Left (s, l))
           [] -> Right (Right tailV)
-        Just sat -> case [(s, l) | (k, ((s, Just sat'), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j, sat' == sat] of
+        Just (_, Just sat) -> case [(s, l) | (k, ((s, Just sat'), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j, sat' == sat] of
           ((s, l) : _) -> Right (Left (s, l))
           [] -> case [st | (s, _, st) <- spines, s == sat] of
             [st] -> Right (Right st)
@@ -2987,8 +3027,8 @@ lowerSchedSpineMethods doc req alt = do
       0 (length [() | b <- formals,binderReps b == [AstRep "lifted"]]) 0 0 False)
     entryLoads firstSite wordsSlot refsSlot tagsSlot handlerSlot caps privInfos base (length flat)
   nexts <- mapM nextCont [0 .. length flat - 1]
-  rest <- mapM (\(j, (site, live, r)) -> schedResume schedEnv schedMaxLocals site live r (nexts !! j) wordsSlot refsSlot tagsSlot handlerSlot caps catchTails privInfos (fromInteger base) (toInteger (length flat)))
-    (zip [0 :: Int ..] (zip3 flat liveAfters resumes))
+  rest <- mapM (\((site, live, r), next) -> schedResume schedEnv schedMaxLocals site live r next wordsSlot refsSlot tagsSlot handlerSlot caps catchTails privInfos (fromInteger base) (toInteger (length flat)))
+    (zip (zip3 flat liveAfters resumes) nexts)
   privMethods <- schedPrivateMethods doc schedEnv schedMaxLocals spines wordsSlot refsSlot tagsSlot handlerSlot caps catchTails privInfos flat (fromInteger base)
   expectedInfos <- caseMethodInfos doc ident
   unless (concatMap fmInfos (entry:rest ++ privMethods) == expectedInfos) (Left "scheduling spine emitted infos disagree with source")
@@ -3377,8 +3417,12 @@ lowerSchedSpineMethods doc req alt = do
     schedCatchMethods _tails privInfos base flatLen ncaps (i, _) = do
       let trampLabel = base + 1 + toInteger flatLen + toInteger ncaps + 2 * toInteger i
           popLabel = trampLabel + 1
-          trampInfo = privInfos !! (ncaps + 2 * i)
-          popInfo = privInfos !! (ncaps + 2 * i + 1)
+      trampInfo <- case indexMaybe privInfos (ncaps + 2 * i) of
+        Just info -> pure info
+        Nothing -> Left "scheduling catch rows disagree with the private traversal order"
+      popInfo <- case indexMaybe privInfos (ncaps + 2 * i + 1) of
+        Just info -> pure info
+        Nothing -> Left "scheduling catch rows disagree with the private traversal order"
       unless (miIndex trampInfo == fromInteger trampLabel && miKind trampInfo == Function
               && miFormalArity trampInfo == 2
               && miIndex popInfo == fromInteger popLabel && miKind popInfo == ReturnPoint)

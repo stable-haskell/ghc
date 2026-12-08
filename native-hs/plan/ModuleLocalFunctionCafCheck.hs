@@ -321,7 +321,7 @@ carrierRefusals = do
       [owner] carrierLabels carrierMethods carrierResumeB4))
   assert "member entry backedge refuses the straight-line region"
     (isLeft (carrier carrierMethods
-      (carrierEntryB2 { fmCode = init (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
+      (carrierEntryB2 { fmCode = dropLastOp (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
   assert "member dispatch whose tag spill misses its compare slot refuses the window shape"
     (carrier carrierMethods wrongSlotResume
       == Left "lexical carrier member dispatch shape at b4")
@@ -481,3 +481,12 @@ shapeRefusals = do
         [ FNew "ghcjvm.rts.Con$C0", FDup
         , FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V"
         ]
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'dropLastOp' is the total replacement for the partial 'init' at the
+-- member-entry backedge refusal above: identical on non-empty method
+-- bodies, fail-closed (@[]@) on empty instead of crashing.
+dropLastOp :: [FinishedOp] -> [FinishedOp]
+dropLastOp [] = []
+dropLastOp [_] = []
+dropLastOp (op : rest) = op : dropLastOp rest

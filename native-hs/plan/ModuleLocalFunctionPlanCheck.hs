@@ -95,9 +95,15 @@ main = do
         == [["ds9"],["ds3","ds4"]]
       && map identName (localClosurePhysicalCaptures thunk) == ["ds9","ds3","ds4"])
 
-  let outer = localFunctionIdentity (functions !! 0)
-      inner = localFunctionIdentity (functions !! 1)
-      missing = case localFunctionPhysicalCaptures (functions !! 1) of
+  outerFn <- case indexFunction functions 0 of
+    Just fn -> pure fn
+    Nothing -> fail "cgrun008 source has no outer local function"
+  innerFn <- case indexFunction functions 1 of
+    Just fn -> pure fn
+    Nothing -> fail "cgrun008 source has no inner local function"
+  let outer = localFunctionIdentity outerFn
+      inner = localFunctionIdentity innerFn
+      missing = case localFunctionPhysicalCaptures innerFn of
         first:_ -> first
         [] -> inner
       escaped = mutateOwner owner (rewriteExpr (\expression -> case expression of
@@ -284,17 +290,20 @@ predicate009Controls = do
     AstApp fun args -> pure (fun, args)
     _ -> fail "take-list body must end in the takeWhile application"
   assert "takeWhile consumes the predicate then the given list in source order"
-    (isGlobalRef takeFun && length spineBinds == 19 && case (takeArgs, init spineBinds) of
+    (isGlobalRef takeFun && length spineBinds == 19 && case (takeArgs, allButLastBind spineBinds) of
       ([AstVar predicate, AstVar given], consCells) ->
         predicate == predIdent && not (null consCells)
-          && given == binderIdent (bindBinder (last consCells))
+          && case lastBind consCells of
+            Just cell -> given == binderIdent (bindBinder cell)
+            Nothing -> False
       _ -> False)
   assert "predicate binding closes the operand spine after the list cells"
-    (not (null spineBinds) && case last spineBinds of
-      AstBind binder rhs -> binderIdent binder == predIdent
-        && case rhs of AstClosure _ _ [] [_] _ _ _ -> True; _ -> False)
+    (not (null spineBinds) && case lastBind spineBinds of
+      Just (AstBind binder rhs) -> binderIdent binder == predIdent
+        && case rhs of AstClosure _ _ [] [_] _ _ _ -> True; _ -> False
+      _ -> False)
   assert "list spine cells are constructor allocations, never nested calls"
-    (all isConsCell (init spineBinds))
+    (all isConsCell (allButLastBind spineBinds))
   let apps = collectApps body
       appFuns = [fun | AstApp fun _ <- apps]
   assert "body performs exactly the length, takeWhile and comparison calls"
@@ -650,3 +659,28 @@ assert label condition = unless condition (fail label)
 isLeft :: Either String a -> Bool
 isLeft (Left _) = True
 isLeft _ = False
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'indexFunction', 'lastBind' and 'allButLastBind' are the total
+-- replacements for the partial ('!!'), 'last' and 'init' at the
+-- cgrun008 function-index and cgrun009 spine gates above: identical
+-- on in-range/non-empty inputs, fail-closed ('Nothing'/'[]') outside
+-- instead of crashing.
+indexFunction :: [a] -> Int -> Maybe a
+indexFunction xs n = go n xs
+  where
+    go !_ [] = Nothing
+    go !k (y : ys)
+      | k == 0 = Just y
+      | k > 0 = go (k - 1) ys
+      | otherwise = Nothing
+
+lastBind :: [a] -> Maybe a
+lastBind [] = Nothing
+lastBind [x] = Just x
+lastBind (_ : xs) = lastBind xs
+
+allButLastBind :: [a] -> [a]
+allButLastBind [] = []
+allButLastBind [_] = []
+allButLastBind (x : xs) = x : allButLastBind xs

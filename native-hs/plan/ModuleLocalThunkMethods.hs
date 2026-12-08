@@ -182,7 +182,7 @@ intConstructorIndex doc rows ident = do
       matches = [index | (index,row) <- zip [0..] rows, LM.ctorId row == wanted]
   ensure (rows == sourceRows) "closed-let request constructor rows disagree with source order"
   case matches of
-    [index] | index <= 2147483647 && rows !! index == sourceRows !! index -> Right index
+    [index] | index <= 2147483647 && rowsMatch rows sourceRows index -> Right index
     [] -> Left "closed-let request lacks the full source I# constructor identity"
     _ -> Left "closed-let I# constructor identity is duplicated or out of range"
   where repText (AstRep rep) = rep
@@ -218,6 +218,26 @@ toIdentity ident = case ident of
 
 refDescriptor :: String
 refDescriptor = "(Lghcjvm/rts/Fiber;)I"
+
+-- Note [INV-QUAL-004 Strict totality]
+-- 'rowAt' and 'rowsMatch' are the total replacements for the partial
+-- ('!!') at the constructor-identity gate above: identical when the
+-- candidate index resolves on both tables, fail-closed ('False')
+-- outside instead of crashing.
+rowAt :: [a] -> Int -> Maybe a
+rowAt xs n = go n xs
+  where
+    go !_ [] = Nothing
+    go !k (y : ys)
+      | k == 0 = Just y
+      | k > 0 = go (k - 1) ys
+      | otherwise = Nothing
+
+rowsMatch :: [LM.Constructor] -> [LM.Constructor] -> Int -> Bool
+rowsMatch rows sourceRows index =
+  case (rowAt rows index, rowAt sourceRows index) of
+    (Just r, Just s) -> r == s
+    _ -> False
 
 ensure :: Bool -> String -> Either String ()
 ensure condition message = unless condition (Left message)
