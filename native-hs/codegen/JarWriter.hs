@@ -123,6 +123,14 @@ refuseUnless :: Bool -> String -> Either String ()
 refuseUnless True _ = Right ()
 refuseUnless False msg = Left ("jar writer: " ++ msg)
 
+-- | Total per-entry prefix offsets: @take n (scanl (+) 0 sizes)@ keeps
+-- one offset per entry and maps the empty archive to @[]@, where the
+-- old partial init/scanl table was undefined on @[]@
+-- (INV-QUAL-004). Identical to the old shape on every non-empty
+-- input, since @scanl@ emits exactly one leading @0@.
+prefixOffsets :: [Int] -> [Int]
+prefixOffsets sizes = take (length sizes) (scanl (+) 0 sizes)
+
 -- | Little-endian 16-bit header field as a single 2-byte chunk
 -- (one allocation instead of two singleton 'B.word8' chunks).
 u2le :: Int -> B.Builder
@@ -396,7 +404,7 @@ writeJar mainClass entries = do
         | e <- jarEntries
         ]
       offsets :: [Int]
-      offsets = init (scanl (+) 0 sizes)
+      offsets = prefixOffsets sizes
   mapM_ (\off -> refuseUnless (toInteger off <= 0xFFFFFFFF)
     "entry offset exceeds the u4 bound") offsets
   let locals = foldMap (\e -> localHeader e <> B.byteString (entryPayload e)) jarEntries
@@ -541,7 +549,9 @@ readCentralOne bs off = do
   refuseUnless (nextOff <= BS.length bs) "zip reader: central directory overruns input"
   nameBytes <- Right (BS.take nameLen (BS.drop nameStart bs))
   name <- decodeNameBytes nameBytes
-  let isDir = not (null name) && last name == '/'
+  let isDir = case reverse name of
+        ('/' : _) -> True
+        _ -> False
   entry <- if isDir
     then Right Nothing
     else do
@@ -723,7 +733,7 @@ writeJarWithManifestRaw mainClass extras entries = do
     "duplicate entry name"
   let allOrdered = manifestRaw ++ sortOnRaw raws
       allSizes = [30 + BS.length (rawName e) + fromIntegral (rawComp e) | e <- allOrdered]
-      allOffsets = init (scanl (+) 0 allSizes)
+      allOffsets = prefixOffsets allSizes
   mapM_ (\off -> refuseUnless (toInteger off <= 0xFFFFFFFF)
     "entry offset exceeds the u4 bound") allOffsets
   let allLocals = foldMap (\e -> rawLocalHeader e <> B.byteString (rawPayload e)) allOrdered

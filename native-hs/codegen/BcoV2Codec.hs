@@ -574,6 +574,14 @@ sectionPayloads m =
   , (secLive, putTable putLiveFun (modLive m))
   ]
 
+-- | Total section prefix offsets: @take n (scanl (+) base lens)@ keeps
+-- one directory offset per section, where the old partial init/scanl
+-- table was undefined on @[]@ (INV-QUAL-004). Identical to the old
+-- shape on every non-empty input, since @scanl@ emits exactly one
+-- leading @base@.
+prefixOffsets :: Int -> [Int] -> [Int]
+prefixOffsets base lens = take (length lens) (scanl (+) base lens)
+
 -- | Encode a module to its canonical artifact bytes. The caller
 -- establishes @validateModule m == []@; out-of-range fields of an
 -- invalid module truncate instead of failing.
@@ -587,7 +595,7 @@ encodeBcoV2 m = BL.toStrict (BB.toLazyByteString (header <> mconcat (map (BB.byt
     -- directory entries (tag:16, offset:32, length:32).
     base = 8 + 2 + 2 + 4 + profileLen + 4 + 4 + 4 + 6 * 10
     profileLen = 2 + 4 + BS.length (utf8 (mpName (modProfile m)))
-    offsets = init (scanl (+) base (map (BS.length . snd) built))
+    offsets = prefixOffsets base (map (BS.length . snd) built)
     header =
       BB.byteString bcov2Magic
         <> putU16 bcov2Major
@@ -1513,7 +1521,7 @@ encodeBcoV2B3 m = BL.toStrict (BB.toLazyByteString (header <> mconcat (map snd s
     lens = map (fromIntegral . BL.length . BB.toLazyByteString . snd) secs :: [Word32]
     base = 8 + 2 + 2 + 4 + profileLen + 4 + 4 + 4 + 6 * 10
     profileLen = 2 + 4 + BS.length (utf8B3 (mpName (modProfile m)))
-    offsets = init (scanl (+) base (map fromIntegral lens))
+    offsets = prefixOffsets base (map fromIntegral lens)
     header =
       BB.byteString bcov2Magic
         <> putU16 bcov2Major

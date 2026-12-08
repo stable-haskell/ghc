@@ -421,7 +421,7 @@ assembleCode _owner method st0 = do
 -- annotated stack items) so frame emission can resolve them.
 internFrameRefs :: JMethodDef -> CpState -> CpState
 internFrameRefs m st =
-  foldl (\s c -> snd (intern (KClass c) s)) st classes
+  Data.List.foldl' (\s c -> snd (intern (KClass c) s)) st classes
   where
     classes = locClasses ++ catchClasses ++ stackClasses
     locClasses = [c | LT_Ref c <- jmLocals m]
@@ -751,8 +751,8 @@ emitClassFile cls = do
 -- renumbers, so pre-interned indexes stay valid throughout.
 buildMembers :: JClass -> Either String (CpState, [[Word8]], [[Word8]])
 buildMembers cls = do
-  let st4 = foldl internFieldName preSt (jcFields cls)
-      st5 = foldl internMethodName st4 (jcMethods cls)
+  let st4 = Data.List.foldl' internFieldName preSt (jcFields cls)
+      st5 = Data.List.foldl' internMethodName st4 (jcMethods cls)
   fieldBlobs <- emitFields st5 (jcFields cls)
   (stFinal, methodBlobs) <- emitMethods (jcName cls) st5 (jcMethods cls)
   Right (stFinal, fieldBlobs, methodBlobs)
@@ -761,7 +761,7 @@ buildMembers cls = do
       let st0 = emptyCp
           st1 = snd (intern (KClass (jcName cls)) st0)
           st2 = snd (intern (KClass (jcSuper cls)) st1)
-          st3 = foldl (\st i -> snd (intern (KClass i) st)) st2
+          st3 = Data.List.foldl' (\st i -> snd (intern (KClass i) st)) st2
             (jcIfaces cls)
           st3a = snd (intern (KUtf8 "Code") st3)
       in snd (intern (KUtf8 "StackMapTable") st3a)
