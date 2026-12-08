@@ -175,6 +175,14 @@ data Interp = Interp
 simErr :: String -> Either String a
 simErr msg = Left ("phase2-sim: " ++ msg)
 
+-- | Total list indexing replacing partial ('!!').
+totalIndexP2Sim :: [a] -> Int -> Maybe a
+totalIndexP2Sim [] _ = Nothing
+totalIndexP2Sim (x : xs) n
+  | n == 0 = Just x
+  | n > 0 = totalIndexP2Sim xs (n - 1)
+  | otherwise = Nothing
+
 -- ---------------------------------------------------------------------------
 -- Stack and local helpers
 -- ---------------------------------------------------------------------------
@@ -265,9 +273,9 @@ popLabel st = case iLabels st of
 -- ---------------------------------------------------------------------------
 
 lookupT :: Interp -> Word32 -> Either String SubType
-lookupT st ti
-  | fromIntegral ti < length (iTypes st) = Right (iTypes st !! fromIntegral ti)
-  | otherwise = simErr ("unknown type " ++ show ti)
+lookupT st ti = case totalIndexP2Sim (iTypes st) (fromIntegral ti) of
+  Just sub -> Right sub
+  Nothing -> simErr ("unknown type " ++ show ti)
 
 -- | B3 twin of 'lookupT': identical outcomes and error strings, with a
 -- single bounds check (See Note [B3 WasmGC Runner Perf]).
@@ -529,13 +537,13 @@ shiftI64 :: (Int64 -> Int -> Int64) -> Interp -> Either String (Interp, Flow)
 shiftI64 f st = do
   (b, st1) <- popI64 st
   (a, st2) <- popI64 st1
-  Right (pushV (VI64 (f a (fromIntegral (fromIntegral b .&. (63 :: Int64))))) st2, FNext)
+  Right (pushV (VI64 (f a (fromIntegral (b .&. (63 :: Int64))))) st2, FNext)
 
 shiftU64 :: Interp -> Either String (Interp, Flow)
 shiftU64 st = do
   (b, st1) <- popI64 st
   (a, st2) <- popI64 st1
-  let r = fromIntegral ((fromIntegral a :: Word64) `shiftR` fromIntegral (fromIntegral b .&. (63 :: Int64))) :: Int64
+  let r = fromIntegral ((fromIntegral a :: Word64) `shiftR` fromIntegral (b .&. (63 :: Int64))) :: Int64
   Right (pushV (VI64 r) st2, FNext)
 
 divSI64 :: Interp -> Either String (Interp, Flow)
@@ -848,7 +856,9 @@ execOne st ins = case ins of
   I_BrTable ns dflt -> do
     (i, st1) <- popI32 st
     let n = fromIntegral i :: Int
-        lbl = if n >= 0 && n < length ns then ns !! n else dflt
+        lbl = case totalIndexP2Sim ns n of
+          Just v -> v
+          Nothing -> dflt
     Right (st1, FBranch (fromIntegral lbl))
   I_Return -> Right (st, FReturn)
   I_Call f -> doCall st f
@@ -932,10 +942,9 @@ structGet st ti fi ext = do
       Just (actual, cells) -> do
         if actual /= ti && not (Set.member ti (supersClosureSetB3 st1 actual))
           then simErr "struct type mismatch"
-          else
-            if fromIntegral fi >= length cells
-              then simErr "field index out of range"
-              else Right (pushV (ext (cells !! fromIntegral fi)) st1, FNext)
+          else case totalIndexP2Sim cells (fromIntegral fi) of
+            Nothing -> simErr "field index out of range"
+            Just cell -> Right (pushV (ext cell) st1, FNext)
     RNull -> simErr "null struct reference"
     _ -> simErr "expected struct"
 
@@ -968,18 +977,17 @@ structSet st ti fi = do
         _ <- lookupTB3 st2 ti
         if actual /= ti && not (Set.member ti (supersClosureSetB3 st2 actual))
           then simErr "struct type mismatch"
-          else
-            if fromIntegral fi >= length cells
-              then simErr "field index out of range"
-              else do
-                fts <- structFields st2 actual
-                let (storage, _) = cells !! fromIntegral fi
-                if ftMut (fts !! fromIntegral fi)
+          else do
+            fts <- structFields st2 actual
+            case (totalIndexP2Sim cells (fromIntegral fi), totalIndexP2Sim fts (fromIntegral fi)) of
+              (Just (storage, _), Just ft) ->
+                if ftMut ft
                   then do
                     let cells' = take (fromIntegral fi) cells ++ [(storage, maskStored storage v)] ++ drop (fromIntegral fi + 1) cells
                         hp = IntMap.insert a (actual, cells') (iHeapStruct st2)
                     Right (st2 {iHeapStruct = hp}, FNext)
                   else simErr "immutable field"
+              _ -> simErr "field index out of range"
     RNull -> simErr "null struct reference"
     _ -> simErr "expected struct"
 
@@ -994,9 +1002,9 @@ arrayGet st ti ext = do
         _ <- lookupTB3 st2 ti
         fld <- arrayField st2 actual
         let n = fromIntegral i :: Int
-        if n < 0 || n >= length es
-          then simErr "array index out of bounds"
-          else Right (pushV (ext (ftStorage fld, es !! n)) st2, FNext)
+        case totalIndexP2Sim es n of
+          Nothing -> simErr "array index out of bounds"
+          Just ev -> Right (pushV (ext (ftStorage fld, ev)) st2, FNext)
     RNull -> simErr "null array reference"
     _ -> simErr "expected array"
 
@@ -1058,7 +1066,7 @@ loadModule cfg mod_ = do
   let flat = flattenTypes (wmTypes mod_)
       nImp = length (wmImports mod_)
   funcDefs <- mapM (loadFunc flat) (zip ([0 ..] :: [Int]) (wmFuncs mod_))
-  let funcMap = IntMap.fromList [(fromIntegral (nImp + k), fd) | (k, fd) <- zip [0 ..] funcDefs]
+  let funcMap = IntMap.fromList [((nImp + k), fd) | (k, fd) <- zip [0 ..] funcDefs]
       st0 =
         Interp
           { iStack = []
@@ -1090,9 +1098,9 @@ loadModule cfg mod_ = do
         CT_Func ft -> Right ft
         _ -> simErr ("function does not name a function type " ++ show (wfTypeIdx fn))
       Right (FuncDef (wfTypeIdx fn) sig (wfLocals fn) (wfBody fn) (wfName fn))
-    lookupIdx flat idx ctx
-      | fromIntegral idx < length flat = Right (flat !! fromIntegral idx)
-      | otherwise = simErr (ctx ++ " type index out of range: " ++ show idx)
+    lookupIdx flat idx ctx = case totalIndexP2Sim flat (fromIntegral idx) of
+      Just sub -> Right sub
+      Nothing -> simErr (ctx ++ " type index out of range: " ++ show idx)
     loadGlobals st [] _ = Right st
     loadGlobals st (g : gs) idx = do
       (v, st1) <- evalConst st (wgInit g)

@@ -2271,9 +2271,7 @@ rawValueSorts te callee env expr = case expr of
       return (RRefTy parent)
     rawFieldSort con field = do
       fields <- heapFieldsOf te con
-      case field >= 0 && field < length fields of
-        True -> Right (fields !! field)
-        False -> refuse "selector field out of range"
+      totalIndexWasmRefuse fields field "selector field out of range"
     rawRhsSort rhs = case rhs of
       MClosure _ _ _ cargs cbody _ _
         | null cargs -> headRaw (rawValueSorts te callee env cbody)
@@ -2830,7 +2828,7 @@ collectWalk te rawRes defs globOf liftBind key = do
   let paramPos = Map.fromList
         [(ident, idx) | (idx, binder) <- zip [0 ..] (fdBinders def)
                       , let ident = binderIdent binder
-                      , paramRaws !! idx == RRawFun]
+                      , totalIndexWasm paramRaws idx == Just RRawFun]
       env = Map.fromList (zip (map binderIdent (fdBinders def)) paramRaws)
   walkExpr env paramPos (fdBody def)
   where
@@ -2907,9 +2905,7 @@ collectWalk te rawRes defs globOf liftBind key = do
           MSingleEntry sub -> singleRaw (rawValueSorts te walkCallee env sub)
           MSelector field con _ -> do
             fields <- heapFieldsOf te con
-            case field >= 0 && field < length fields of
-              True -> Right (fields !! field)
-              False -> refuse "selector field out of range"
+            totalIndexWasmRefuse fields field "selector field out of range"
         singleRaw sorts = do
           sorts0 <- sorts
           case sorts0 of
@@ -2938,8 +2934,8 @@ collectWalk te rawRes defs globOf liftBind key = do
                 Just RRawFun -> Nothing
                 _ -> Nothing
           | otherwise = Map.lookup ident globOf
-    argConstraint paramPos target targetRaws (idx, arg) = case targetRaws !! idx of
-      RRawFun -> case arg of
+    argConstraint paramPos target targetRaws (idx, arg) = case totalIndexWasm targetRaws idx of
+      Just RRawFun -> case arg of
         MVarArg ident
           | isLocalIdent ident -> case Map.lookup (key, ident) liftBind of
               Just name -> Right (Constraints [] [((target, idx), FKLifted name)])
@@ -2950,7 +2946,8 @@ collectWalk te rawRes defs globOf liftBind key = do
               Just gkey -> Right (Constraints [] [((target, idx), gkey)])
               Nothing -> refuse ("unknown function: " ++ show ident)
         MLitArg _ -> refuse "higher-order argument must be a function"
-      _ -> Right noConstraints
+      Just _ -> Right noConstraints
+      Nothing -> refuse "internal: higher-order index out of range"
 
 -- ------------------------------------------------------------ signatures
 
@@ -3486,10 +3483,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             walkLay st1 body
           MSelector field con _ -> do
             fields <- heapFieldsOf te con
-            _ <- case field >= 0 && field < length fields of
-              True -> Right ()
-              False -> refuse "selector field out of range"
-            _ <- case fields !! field of
+            raw <- totalIndexWasmRefuse fields field "selector field out of range"
+            _ <- case raw of
               RRawFun -> refuse "higher-order fields unsupported"
               RInt -> Right ()
               RDouble -> Right ()
@@ -3504,7 +3499,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               -- spelling per field; See Note [Zero-width void binders
               -- in WasmGC]).
               RVoid -> refuse "void fields unsupported in layouts"
-            (st1, _) <- allocStack st0 binder =<< concreteSort te (fields !! field)
+            (st1, _) <- allocStack st0 binder =<< concreteSort te raw
             walkLay st1 body
           _ -> refuse "internal: plain let over unexpected right-hand side"
         LCStrict -> do
@@ -5109,10 +5104,8 @@ cmpSel ctx env field con scrut tail = do
   let te = cxTe ctx
   fields <- heapFieldsOf te con
   cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
-  _ <- case field >= 0 && field < length fields of
-    True -> Right ()
-    False -> refuse "selector field out of range"
-  fieldSort <- concreteSort te (fields !! field)
+  rawField <- totalIndexWasmRefuse fields field "selector field out of range"
+  fieldSort <- concreteSort te rawField
   scrutCode <- case scrut of
     MVarArg ident -> do
       (code, sort) <- cmpVar ctx env ident
@@ -5179,13 +5172,15 @@ cmpPrimCase ctx env scrut binder alts tail = do
     altRhs (MstgAlt _ _ rhs) = rhs
     altBinders (MstgAlt _ binders _) = binders
     splitAlts [] = refuse "case needs at least one alternative"
-    splitAlts xs = case last xs of
-      MstgAlt MDefaultAlt _ _ -> do
-        lits <- mapM checkLit (init xs)
-        return (lits, Just (last xs))
-      _ -> do
-        lits <- mapM checkLit xs
-        return (lits, Nothing)
+    splitAlts xs = case splitLastWasm xs of
+      Nothing -> refuse "case needs at least one alternative"
+      Just (front, lst) -> case lst of
+        MstgAlt MDefaultAlt _ _ -> do
+          lits <- mapM checkLit front
+          return (lits, Just lst)
+        _ -> do
+          lits <- mapM checkLit xs
+          return (lits, Nothing)
     checkLit (MstgAlt (MLitAlt lit) [] rhs) = do
       key <- case laneOfLit lit of
         Just key -> Right key
@@ -5294,13 +5289,15 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
   return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
     splitAlts [] = refuse "case needs at least one alternative"
-    splitAlts xs = case last xs of
-      MstgAlt MDefaultAlt _ _ -> do
-        datas <- mapM checkData (init xs)
-        return (datas, Just (last xs))
-      _ -> do
-        datas <- mapM checkData xs
-        return (datas, Nothing)
+    splitAlts xs = case splitLastWasm xs of
+      Nothing -> refuse "case needs at least one alternative"
+      Just (front, lst) -> case lst of
+        MstgAlt MDefaultAlt _ _ -> do
+          datas <- mapM checkData front
+          return (datas, Just lst)
+        _ -> do
+          datas <- mapM checkData xs
+          return (datas, Nothing)
     checkData (MstgAlt (MDataAlt con) binders rhs) = do
       let te2 = cxTe ctx
       _ <- heapFieldsOf te2 con
@@ -5754,9 +5751,9 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
                   Just gkey -> orRefuse (Map.lookup gkey (cxFunParams ctx_)) "unknown function parameters"
                   Nothing -> refuse ("unknown function: " ++ show fun)
               fmap concat (mapM (argRef targetParams) (zip [0 ..] args))
-        argRef targetParams (idx, arg) = case idx < length targetParams of
-          False -> Right []
-          True -> case targetParams !! idx of
+        argRef targetParams (idx, arg) = case totalIndexWasm targetParams idx of
+          Nothing -> Right []
+          Just sort -> case sort of
             VT_Ref (RefType False _) -> case arg of
               MVarArg ident
                 | isLocalIdent ident -> case Map.lookup (key, ident) (cxLiftBind ctx_) of
@@ -5960,6 +5957,27 @@ indexKnownArg args field = case args of
   arg : rest -> case field == 0 of
     True -> Just arg
     False -> indexKnownArg rest (field - 1)
+
+-- | Total list indexing replacing partial ('!!'): negative indices
+-- miss, past-the-end misses, otherwise the element.
+totalIndexWasm :: [a] -> Int -> Maybe a
+totalIndexWasm [] _ = Nothing
+totalIndexWasm (x : xs) n
+  | n == 0 = Just x
+  | n > 0 = totalIndexWasm xs (n - 1)
+  | otherwise = Nothing
+
+-- | Total indexing with the module's refusal error.
+totalIndexWasmRefuse :: [a] -> Int -> String -> Either String a
+totalIndexWasmRefuse xs n msg = case totalIndexWasm xs n of
+  Just v -> Right v
+  Nothing -> refuse msg
+
+-- | Total unsnoc replacing partial 'last'/'init': empty misses.
+splitLastWasm :: [a] -> Maybe ([a], a)
+splitLastWasm xs = case reverse xs of
+  [] -> Nothing
+  l : rest -> Just (reverse rest, l)
 
 -- | A constructor argument as an expression.
 argKnownExpr :: MstgArg -> MstgExpr
@@ -8838,9 +8856,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       concreteSort te (RRefTy parent)
     fieldValSort con field = do
       fields <- heapFieldsOf te con
-      case field >= 0 && field < length fields of
-        True -> concreteSort te (fields !! field)
-        False -> refuse "selector field out of range"
+      raw <- totalIndexWasmRefuse fields field "selector field out of range"
+      concreteSort te raw
     rhsValueExpr rhs = case rhs of
       MClosure _ _ _ [] cbody _ _ -> cbody
       MClosure _ _ _ _ _ _ _ -> MLit (NumberLit "int" "0")

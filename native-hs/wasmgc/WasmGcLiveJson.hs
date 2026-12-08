@@ -36,6 +36,7 @@ module WasmGcLiveJson
   ) where
 
 import Data.List (intercalate)
+import qualified Data.List (foldl')
 
 -- Note [B3 WasmGC Runner Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -102,7 +103,24 @@ escapeJson = concatMap esc
         hexLo :: Char
         hexLo = hexDigit (n `mod` 16)
     hexDigit :: Int -> Char
-    hexDigit n = "0123456789abcdef" !! n
+    hexDigit n = case n of
+      0 -> '0'
+      1 -> '1'
+      2 -> '2'
+      3 -> '3'
+      4 -> '4'
+      5 -> '5'
+      6 -> '6'
+      7 -> '7'
+      8 -> '8'
+      9 -> '9'
+      10 -> 'a'
+      11 -> 'b'
+      12 -> 'c'
+      13 -> 'd'
+      14 -> 'e'
+      15 -> 'f'
+      _ -> '0'
 
 -- | Quote a JSON object key (keys are fixed ASCII identifiers).
 jkey :: String -> String
@@ -415,7 +433,7 @@ renderNofibPayloadB3 host resultJsons ratios =
     ] ""
   where
     (total :: Double, countLog :: Int) =
-      foldl' (\(s, n) r -> if not (isNaN r) && not (isInfinite r) && r > 0 then (s + log r, n + 1) else (s, n)) (0, 0) ratios
+      Data.List.foldl' (\(s, n) r -> if not (isNaN r) && not (isInfinite r) && r > 0 then (s + log r, n + 1) else (s, n)) (0, 0) ratios
     geo :: Double
     geo
       | countLog == 0 = 0

@@ -94,6 +94,14 @@ wrap :: Either String a -> Either String a
 wrap (Left e) = Left ("verify-wasmgc: " ++ e)
 wrap (Right x) = Right x
 
+-- | Total list indexing replacing partial ('!!').
+totalIndexVer :: [a] -> Int -> Maybe a
+totalIndexVer [] _ = Nothing
+totalIndexVer (x : xs) n
+  | n == 0 = Just x
+  | n > 0 = totalIndexVer xs (n - 1)
+  | otherwise = Nothing
+
 -- ---------------------------------------------------------------------------
 -- Cursor helpers (offsets into a ByteString slice)
 -- ---------------------------------------------------------------------------
@@ -708,11 +716,11 @@ pImport flat bs o = do
 
 -- | Resolve an import type index to a function signature.
 importSig :: [SubType] -> Int -> Either String FuncType
-importSig flat t
-  | t >= 0, t < length flat = case stComp (flat !! t) of
-      CT_Func sig -> Right sig
-      _ -> Left "import type is not a function type"
-  | otherwise = Left "import type index out of range"
+importSig flat t = case totalIndexVer flat t of
+  Just sub -> case stComp sub of
+    CT_Func sig -> Right sig
+    _ -> Left "import type is not a function type"
+  Nothing -> Left "import type index out of range"
 
 -- | Parse a global: valtype, mutability, init expression, 0x0B.
 pGlobal :: ByteString -> Off -> Either String (WasmGlobal, Off)
@@ -919,9 +927,7 @@ data St = St
 
 -- | Look up a flattened type.
 lookupSub :: Ctx -> Word32 -> Maybe SubType
-lookupSub cx t
-  | fromIntegral t < length (cxTypes cx) = Just ((cxTypes cx) !! fromIntegral t)
-  | otherwise = Nothing
+lookupSub cx t = totalIndexVer (cxTypes cx) (fromIntegral t)
 
 -- | The composite kind of a type, if in range.
 compKind :: Ctx -> Word32 -> Maybe Kind
@@ -1069,10 +1075,9 @@ popRefOp _cx what ok st = case stStack st of
 
 -- | Look up the label at the given depth.
 labelAt :: St -> Word32 -> Either String Frame
-labelAt st d
-  | fromIntegral d < length (stLabels st) =
-      Right ((stLabels st) !! fromIntegral d)
-  | otherwise = Left ("unknown label " ++ show d)
+labelAt st d = case totalIndexVer (stLabels st) (fromIntegral d) of
+  Just fr -> Right fr
+  Nothing -> Left ("unknown label " ++ show d)
 
 -- | Branch target types of a frame (parameters for loops, results
 -- otherwise).
@@ -1081,9 +1086,9 @@ targetTypes fr = if frLoop fr then frParams fr else frResults fr
 
 -- | Look up a function signature.
 sigAt :: Ctx -> Word32 -> Either String FuncType
-sigAt cx f
-  | fromIntegral f < length (cxSigs cx) = Right ((cxSigs cx) !! fromIntegral f)
-  | otherwise = Left "function index out of range"
+sigAt cx f = case totalIndexVer (cxSigs cx) (fromIntegral f) of
+  Just sig -> Right sig
+  Nothing -> Left "function index out of range"
 
 -- | Resolve a block type to @(parameters, results)@.  A 'BT_Val'
 -- annotation carries its heap references inline, so they are
@@ -1119,9 +1124,9 @@ structField cx what t f = do
   fs <- case stComp s of
     CT_Struct fs' -> Right fs'
     _ -> Left (what ++ ": type is not a struct type")
-  if fromIntegral f < length fs
-    then Right (fs !! fromIntegral f)
-    else Left (what ++ ": field index out of range")
+  case totalIndexVer fs (fromIntegral f) of
+    Just fld -> Right fld
+    Nothing -> Left (what ++ ": field index out of range")
 
 -- | Look up an array element field.
 arrayField :: Ctx -> String -> Word32 -> Either String FieldType
@@ -1307,10 +1312,9 @@ checkInstr cx cfg st (I_ReturnCallRef t) = do
 checkInstr cx _ st (I_RefNull h) = do
   checkHeapValid cx h
   Right (sPush (VT_Ref (RefType True h)) st)
-checkInstr cx _ st (I_RefFunc f)
-  | fromIntegral f < length (cxSigs cx) =
-      Right (sPush (VT_Ref (RefType False (HT_Var ((cxTypeIdx cx) !! fromIntegral f)))) st)
-  | otherwise = Left "ref.func index out of range"
+checkInstr cx _ st (I_RefFunc f) = case totalIndexVer (cxTypeIdx cx) (fromIntegral f) of
+  Just ti -> Right (sPush (VT_Ref (RefType False (HT_Var ti))) st)
+  Nothing -> Left "ref.func index out of range"
 checkInstr cx _ st I_RefIsNull = do
   (_, st1) <- popRefOp cx "ref.is_null" (const True) st
   Right (sPush VT_I32 st1)
@@ -1597,17 +1601,15 @@ alu10r cx st a b = do
 
 -- | Look up a local variable type.
 localAt :: Cfg -> Word32 -> Either String ValType
-localAt cfg i
-  | fromIntegral i < length (cfgLocals cfg) =
-      Right ((cfgLocals cfg) !! fromIntegral i)
-  | otherwise = Left "local index out of range"
+localAt cfg i = case totalIndexVer (cfgLocals cfg) (fromIntegral i) of
+  Just v -> Right v
+  Nothing -> Left "local index out of range"
 
 -- | Look up a global's mutability and type.
 globalAt :: Ctx -> Word32 -> Either String (Bool, ValType)
-globalAt cx i
-  | fromIntegral i < length (cxGlobals cx) =
-      Right ((cxGlobals cx) !! fromIntegral i)
-  | otherwise = Left "global index out of range"
+globalAt cx i = case totalIndexVer (cxGlobals cx) (fromIntegral i) of
+  Just v -> Right v
+  Nothing -> Left "global index out of range"
 
 -- | Look up a function type by type index.
 funcSigAt :: Ctx -> String -> Word32 -> Either String FuncType
@@ -1699,7 +1701,7 @@ checkScopes flat imps gs = mapM_ checkHeap allHeaps
 checkModule :: WasmModule -> Either String WasmModuleSummary
 checkModule mod_ = do
   let flat = flattenTypes (wmTypes mod_)
-  mapM_ (\i -> checkSub flat i (flat !! i)) [0 .. length flat - 1]
+  mapM_ (\(i, s) -> checkSub flat i s) (zip [0 ..] flat)
   checkScopes flat (wmImports mod_) (wmGlobals mod_)
   if length (wmMems mod_) > 1
     then Left "at most one linear memory is modeled"
@@ -1748,11 +1750,12 @@ checkSub :: [SubType] -> Int -> SubType -> Either String ()
 checkSub flat i s = mapM_ checkSuper (stSupers s)
   where
     checkSuper sup
-      | fromIntegral sup < i = do
-          let supS = flat !! fromIntegral sup
-          if kindOf (stComp supS) == kindOf (stComp s)
-            then Right ()
-            else Left "supertype kind mismatch"
+      | fromIntegral sup < i = case totalIndexVer flat (fromIntegral sup) of
+          Just supS ->
+            if kindOf (stComp supS) == kindOf (stComp s)
+              then Right ()
+              else Left "supertype kind mismatch"
+          Nothing -> Left "supertype index must precede subtype"
       | otherwise = Left "supertype index must precede subtype"
     kindOf :: CompositeType -> Int
     kindOf (CT_Struct _) = 0
@@ -1761,12 +1764,11 @@ checkSub flat i s = mapM_ checkSuper (stSupers s)
 
 -- | Resolve a defined function's signature.
 definedSig :: [SubType] -> WasmFunc -> Either String FuncType
-definedSig flat f
-  | fromIntegral (wfTypeIdx f) < length flat =
-      case stComp (flat !! fromIntegral (wfTypeIdx f)) of
-        CT_Func sig -> Right sig
-        _ -> Left "function type is not a function type"
-  | otherwise = Left "function type index out of range"
+definedSig flat f = case totalIndexVer flat (fromIntegral (wfTypeIdx f)) of
+  Just sub -> case stComp sub of
+    CT_Func sig -> Right sig
+    _ -> Left "function type is not a function type"
+  Nothing -> Left "function type index out of range"
 
 -- | Check an export index is in range.
 checkExport :: Int -> Int -> Int -> Int -> WasmExport -> Either String ()
@@ -1859,10 +1861,12 @@ collectRefs = concatMap go
 -- type, so the neutral signature is exact).
 summaryExport :: Ctx -> [WasmGlobal] -> WasmExport -> (String, ([ValType], [ValType]))
 summaryExport cx gs e = case e of
-  ExpFunc n i ->
-    let FuncType ps rs = (cxSigs cx) !! fromIntegral i
-     in (n, (ps, rs))
-  ExpGlobal n i -> (n, ([], [wgType (gs !! fromIntegral i)]))
+  ExpFunc n i -> case totalIndexVer (cxSigs cx) (fromIntegral i) of
+    Just (FuncType ps rs) -> (n, (ps, rs))
+    Nothing -> (n, ([], []))
+  ExpGlobal n i -> case totalIndexVer gs (fromIntegral i) of
+    Just g -> (n, ([], [wgType g]))
+    Nothing -> (n, ([], []))
   ExpMem n _ -> (n, ([], []))
 
 -- | Mirror of the writer's import-type assignment: resolve every

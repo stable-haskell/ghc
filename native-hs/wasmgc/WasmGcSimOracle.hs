@@ -252,6 +252,14 @@ data Flow
 fuelLimit :: Int
 fuelLimit = 100000000
 
+-- | Total list indexing replacing partial ('!!').
+totalIndexOracle :: [a] -> Int -> Maybe a
+totalIndexOracle [] _ = Nothing
+totalIndexOracle (x : xs) n
+  | n == 0 = Just x
+  | n > 0 = totalIndexOracle xs (n - 1)
+  | otherwise = Nothing
+
 -- ---------------------------------------------------------------------------
 -- Binary cursor helpers (own section parser over raw bytes)
 -- ---------------------------------------------------------------------------
@@ -1011,12 +1019,11 @@ parseModule bs = do
 
 -- | Resolve a flattened type index to a function signature.
 resolveFuncSig :: [SubType] -> Word32 -> Either String FuncType
-resolveFuncSig tys ti =
-  if fromIntegral ti >= length tys
-    then Left ("unknown type " ++ show ti)
-    else case stComp (tys !! fromIntegral ti) of
-      CT_Func ft -> Right ft
-      _ -> Left ("not a function type " ++ show ti)
+resolveFuncSig tys ti = case totalIndexOracle tys (fromIntegral ti) of
+  Nothing -> Left ("unknown type " ++ show ti)
+  Just sub -> case stComp sub of
+    CT_Func ft -> Right ft
+    _ -> Left ("not a function type " ++ show ti)
 
 -- | Check an import: only wasi_snapshot_preview1.fd_write is allowed.
 checkImport :: [SubType] -> (String, String, Word32) -> Either String ()
@@ -1150,10 +1157,7 @@ fromAST m = do
       case stComp sub of
         CT_Func sig -> Right (wfTypeIdx wf, sig, wfLocals wf, wfBody wf, wfName wf)
         _ -> Left ("not a function type " ++ show (wfTypeIdx wf))
-    lookupSub tys ti =
-      if fromIntegral ti < length tys
-        then Just (tys !! fromIntegral ti)
-        else Nothing
+    lookupSub tys ti = totalIndexOracle tys (fromIntegral ti)
 
 -- ---------------------------------------------------------------------------
 -- Interpreter: stack, heap and subtyping helpers
@@ -1255,10 +1259,9 @@ extendRead False s v = maskStored s v
 
 -- | Look up a flattened type index.
 lookupT :: Interp -> Word32 -> Either String SubType
-lookupT st ti =
-  if fromIntegral ti < length (iTypes st)
-    then Right (iTypes st !! fromIntegral ti)
-    else Left ("unknown type " ++ show ti)
+lookupT st ti = case totalIndexOracle (iTypes st) (fromIntegral ti) of
+  Just sub -> Right sub
+  Nothing -> Left ("unknown type " ++ show ti)
 
 -- | B3 twin of 'lookupT': identical outcomes and error strings, with a
 -- single traversal (See Note [B3 WasmGC Runner Perf]).
@@ -1275,9 +1278,9 @@ supersClosure tys = go []
     go seen ti
       | ti `elem` seen = []
       | otherwise =
-          let sups = if fromIntegral ti < length tys
-                       then stSupers (tys !! fromIntegral ti)
-                       else []
+          let sups = case totalIndexOracle tys (fromIntegral ti) of
+                Just sub -> stSupers sub
+                Nothing -> []
           in sups ++ concatMap (go (ti : seen)) sups
 
 -- | B3 transitive supertypes as a strict set: one worklist pass with
@@ -1296,9 +1299,9 @@ supersClosureSetB3 tys ti = go (supsOf ti) Set.empty
       | Set.member x acc = go xs acc
       | otherwise = go (supsOf x ++ xs) (Set.insert x acc)
     supsOf :: Word32 -> [Word32]
-    supsOf x
-      | fromIntegral x < length tys = stSupers (tys !! fromIntegral x)
-      | otherwise = []
+    supsOf x = case totalIndexOracle tys (fromIntegral x) of
+      Just sub -> stSupers sub
+      Nothing -> []
 
 -- | Function index to its defining type index, if defined (imports
 -- have no observable defined type here).
@@ -1667,7 +1670,9 @@ execOne st ins = case ins of
   I_BrTable ns dflt -> do
     (i, st1) <- popI32 st
     let n = fromIntegral i :: Int
-        lbl = if n >= 0 && n < length ns then ns !! n else dflt
+        lbl = case totalIndexOracle ns n of
+          Just v -> v
+          Nothing -> dflt
     Right (st1, FBranch (fromIntegral lbl))
   I_Return -> Right (st, FReturn)
   I_Call f -> doCall st f
@@ -2053,14 +2058,13 @@ structGet st ti fi isS isU = do
   (_, _, flds, st1) <- fetchStruct st
   _ <- lookupT st1 ti
   let n = fromIntegral fi :: Int
-  if n < 0 || n >= length flds
-    then Left "unknown field"
-    else do
-      let (s, v) = flds !! n
-          out = if isS then extendRead True s v
+  case totalIndexOracle flds n of
+    Nothing -> Left "unknown field"
+    Just (s, v) ->
+      let out = if isS then extendRead True s v
                 else if isU then maskStored s v
                 else extendRead False s v
-      Right (pushV out st1, FNext)
+      in Right (pushV out st1, FNext)
 
 -- | Struct field write with bounds, null and mutability checks.
 structSet :: Interp -> Word32 -> Word32 -> Either String (Interp, Flow)
@@ -2069,19 +2073,18 @@ structSet st ti fi = do
   (a, _, flds, st2) <- fetchStruct st1
   fts <- structFields st2 ti
   let n = fromIntegral fi :: Int
-  if n < 0 || n >= length flds || n >= length fts
-    then Left "unknown field"
-    else if not (ftMut (fts !! n))
-      then Left "immutable field"
-      else do
-        let (s, _) = flds !! n
-            flds' = take n flds ++ [(s, maskStored s v)] ++ drop (n + 1) flds
-            hp = iHeap st2
-            actualTi = case (heapStruct hp) IntMap.!? a of
-              Just (t, _) -> t
-              Nothing -> ti
-            hp' = hp { heapStruct = IntMap.insert a (actualTi, flds') (heapStruct hp) }
-        Right (st2 { iHeap = hp' }, FNext)
+  case (totalIndexOracle flds n, totalIndexOracle fts n) of
+    (Just (s, _), Just ft)
+      | not (ftMut ft) -> Left "immutable field"
+      | otherwise ->
+          let flds' = take n flds ++ [(s, maskStored s v)] ++ drop (n + 1) flds
+              hp = iHeap st2
+              actualTi = case (heapStruct hp) IntMap.!? a of
+                Just (t, _) -> t
+                Nothing -> ti
+              hp' = hp { heapStruct = IntMap.insert a (actualTi, flds') (heapStruct hp) }
+          in Right (st2 { iHeap = hp' }, FNext)
+    _ -> Left "unknown field"
 
 -- | Fetch an array object or trap on null\/type mismatch.
 fetchArray :: Interp -> Either String (Int, Word32, [Val], Interp)
@@ -2104,14 +2107,13 @@ arrayGet st ti isS isU = do
   _ <- lookupT st2 ti
   let n = fromIntegral i :: Int
       s = ftStorage fld
-  if n < 0 || n >= length es
-    then Left "array index out of bounds"
-    else do
-      let v = es !! n
-          out = if isS then extendRead True s v
+  case totalIndexOracle es n of
+    Nothing -> Left "array index out of bounds"
+    Just v ->
+      let out = if isS then extendRead True s v
                 else if isU then maskStored s v
                 else extendRead False s v
-      Right (pushV out st2, FNext)
+      in Right (pushV out st2, FNext)
 
 -- | Array element write with bounds, null and mutability checks.
 arraySet :: Interp -> Word32 -> Either String (Interp, Flow)

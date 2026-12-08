@@ -59,6 +59,14 @@ wrap :: Either String a -> Either String a
 wrap (Left err) = Left ("verify-phase2: " ++ err)
 wrap (Right x) = Right x
 
+-- | Total list indexing replacing partial ('!!').
+totalIndexP2Ver :: [a] -> Int -> Maybe a
+totalIndexP2Ver [] _ = Nothing
+totalIndexP2Ver (x : xs) n
+  | n == 0 = Just x
+  | n > 0 = totalIndexP2Ver xs (n - 1)
+  | otherwise = Nothing
+
 getByte :: ByteString -> Off -> Either String (Word8, Off)
 getByte bs o
   | o < B.length bs = Right (B.index bs o, o + 1)
@@ -221,7 +229,7 @@ pSub bs o = do
     subFinal fin o' = do
       (ss, o'') <- pVec L.decodeU32 bs o'
       (c, o''') <- pComposite bs o''
-      Right (SubType fin (map fromIntegral ss) c, o''')
+      Right (SubType fin ss c, o''')
 
 pTypeEntry :: ByteString -> Off -> Either String (RecGroup, Off)
 pTypeEntry bs o = do
@@ -276,7 +284,7 @@ pInstr bs o = do
     0x0E -> do
       (ls, o2) <- pVec L.decodeU32 bs o1
       (d, o3) <- L.decodeU32 bs o2
-      Right (I_BrTable (map fromIntegral ls) (fromIntegral d), o3)
+      Right (I_BrTable ls d, o3)
     0x0F -> Right (I_Return, o1)
     0x10 -> pU I_Call o1
     0x12 -> pU I_ReturnCall o1
@@ -441,7 +449,7 @@ pGc bs o = do
       let rt1 = RefType (flags `mod` 2 == 1) h1
           rt2 = RefType (flags `div` 2 `mod` 2 == 1) h2
       if sub == gcBrOnCast
-        then Right (I_BrOnCast (fromIntegral l) rt1 rt2, o5)
+        then Right (I_BrOnCast l rt1 rt2, o5)
         else Left "br_on_cast_fail unsupported"
 
 -- | Reference type or bare heap type (writer-compatible): a bare heap
@@ -536,7 +544,7 @@ parseNumeric sid slice partial = case sid of
   0x03 -> do
     (tys, off) <- pVec L.decodeU32 slice 0
     endOff off slice
-    Right partial {partFuncTypes = partFuncTypes partial ++ map fromIntegral tys}
+    Right partial {partFuncTypes = partFuncTypes partial ++ tys}
   0x05 -> do
     (mems, off) <- pVec pLimits slice 0
     endOff off slice
@@ -554,7 +562,7 @@ parseNumeric sid slice partial = case sid of
     endOff off slice
     case partStart partial of
       Just _ -> Left "duplicate start section"
-      Nothing -> Right partial {partStart = Just (fromIntegral idx)}
+      Nothing -> Right partial {partStart = Just idx}
   0x09 -> do
     (elems, off) <- pVec pElem slice 0
     endOff off slice
@@ -582,7 +590,7 @@ pImport bs o = do
     then Left "non-function import kind"
     else do
       (t, o4) <- L.decodeU32 bs o3
-      Right ((m, f, fromIntegral t), o4)
+      Right ((m, f, t), o4)
 
 -- | Global: value type, mutability, init expression.
 pGlobal :: ByteString -> Off -> Either String ((ValType, Bool, [Instr]), Off)
@@ -603,7 +611,7 @@ pExport bs o = do
   (kind, o2) <- getByte bs o1
   (idx, o3) <- L.decodeU32 bs o2
   if kind == 0x00 || kind == 0x03
-    then Right ((n, kind, fromIntegral idx), o3)
+    then Right ((n, kind, idx), o3)
     else Left ("unsupported export kind: " ++ show kind)
 
 -- | One declarative element segment: flags @3@, elemkind @0x00@,
@@ -616,7 +624,7 @@ pElem bs o = do
     then Left "unsupported element segment shape"
     else do
       (idxs, o3) <- pVec L.decodeU32 bs o2
-      Right (map fromIntegral idxs, o3)
+      Right (idxs, o3)
 
 -- | Code entry: locals vector plus body expression.
 pCode :: ByteString -> Off -> Either String (([ValType], [Instr]), Off)
@@ -642,11 +650,11 @@ pLimits bs o = do
   case flags of
     0x00 -> do
       (mn, o2) <- L.decodeU32 bs o1
-      Right (Phase2Memory (fromIntegral mn) (fromIntegral mn), o2)
+      Right (Phase2Memory mn mn, o2)
     0x01 -> do
       (mn, o2) <- L.decodeU32 bs o1
       (mx, o3) <- L.decodeU32 bs o2
-      Right (Phase2Memory (fromIntegral mn) (fromIntegral mx), o3)
+      Right (Phase2Memory mn mx, o3)
     _ -> Left ("unsupported memory limits flags: " ++ show flags)
 
 -- | Custom section: function names when the section is @\"name\"@,
@@ -716,9 +724,9 @@ assemble partial = do
       case stComp sub of
         CT_Func sig -> Right (WasmImport m f sig)
         _ -> Left ("import does not name a function type: " ++ show tidx)
-    lookupType flat idx ctx
-      | fromIntegral idx < length flat = Right (flat !! fromIntegral idx)
-      | otherwise = Left (ctx ++ " type index out of range: " ++ show idx)
+    lookupType flat idx ctx = case totalIndexP2Ver flat (fromIntegral idx) of
+      Just sub -> Right sub
+      Nothing -> Left (ctx ++ " type index out of range: " ++ show idx)
     assembleFuncs flat nImp tids codes names = do
       _ <- checkCount tids codes
       let named fi = case lookup fi names of
