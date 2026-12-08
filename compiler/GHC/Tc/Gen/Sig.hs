@@ -273,8 +273,13 @@ completeSigFromId ctxt id
 
 isCompleteHsSig :: LHsSigWcType GhcRn -> Bool
 -- ^ If there are no wildcards, return a LHsSigWcType
-isCompleteHsSig (HsWC { hswc_ext = wcs, hswc_body = hs_sig_ty })
+isCompleteHsSig (HsWC { hswc_ext = wcs_ext, hswc_body = hs_sig_ty })
    = null wcs && no_anon_wc_sig_ty hs_sig_ty
+   where
+     -- XHsWC GhcRn is [Name]. MicroHs does not reduce that family
+     -- before Foldable instance search.
+     wcs :: [Name]
+     wcs = wcs_ext
 
 no_anon_wc_sig_ty :: LHsSigType GhcRn -> Bool
 no_anon_wc_sig_ty (L _ (HsSig{sig_bndrs = outer_bndrs, sig_body = body}))
