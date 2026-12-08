@@ -51,6 +51,18 @@ Triad layout (INV-QUAL-007):
   out-of-range/negative indices, truncated blobs, over-range counts,
   and nil coded indexes fail-closed, plus detector fixtures refusing
   bare-partial spellings.
+
+A second runnable probe drives the ``JstgToCil`` lowering engine
+itself through the public interface with the real GHC engine:
+``indexList``/``totalLast`` on real values, ``lowerDoc``,
+``lowerDocWithName``, ``lowerDocWithEntry`` (success plus
+missing-entry refusal), ``lowerDocLenient``, and
+``lowerBootAssembly`` on synthetic documents, including a strict
+``ConFields`` case that lowers for real through ``mapM laneSite`` +
+``indexList``, plus the empty-document refusal. The runtime engine
+probe builds on GHC 9.14 only (runtime behavior of this pure code is
+compiler-independent; both compilers are verified by the strict
+``-fno-code`` gate above).
 """
 from __future__ import annotations
 
@@ -718,6 +730,277 @@ class RuntimeProbeTest(unittest.TestCase):
                 self.assertIn(f"W217 {name} PASS", self.probe_output)
 
     def test_negative_no_fail_lines(self) -> None:
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        self.assertNotIn(" FAIL", self.probe_output)
+
+
+PROBE_J = r"""module Main (main) where
+
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import System.Exit (exitFailure)
+import System.IO
+  (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
+
+import qualified Jstg.Ast as Ast
+import CilAst
+  ( CilAssembly (..)
+  , CilEntryPoint (..)
+  , CilMethod (..)
+  , CilTypeDef (..)
+  )
+import JstgToCil
+  ( indexList
+  , lowerBootAssembly
+  , lowerDoc
+  , lowerDocLenient
+  , lowerDocWithEntry
+  , lowerDocWithName
+  , totalLast
+  )
+
+report :: IORef Int -> String -> Bool -> String -> IO ()
+report ref name ok detail = do
+  modifyIORef' ref (\n -> if ok then n else n + 1)
+  putStrLn ("W217J " ++ name ++ " " ++ (if ok then "PASS " else "FAIL ")
+    ++ take 200 detail)
+
+expectEq
+  :: (Eq a, Show a)
+  => IORef Int -> String -> a -> a -> IO ()
+expectEq ref name want got
+  | want == got = report ref name True (show got)
+  | otherwise =
+      report ref name False ("want " ++ show want ++ " got " ++ show got)
+
+mkIdent :: String -> Ast.AstIdent
+mkIdent name =
+  Ast.AstIdent Ast.BindingEntity (Just "W217") (Just "Probe") "" name
+    Nothing Nothing
+
+mkBinder :: String -> Ast.AstBinder
+mkBinder name = Ast.AstBinder (mkIdent name) [] Nothing
+
+litBind :: String -> String -> Ast.AstBind
+litBind name val = Ast.AstBind (mkBinder name)
+  (Ast.AstClosure "reentrant" "current" [] []
+    (Ast.AstLit (Ast.NumberLiteral "int" val)) Nothing Nothing)
+
+miniDoc :: Ast.AstDoc
+miniDoc = Ast.AstDoc "2.2-draft" "W217" "Probe" []
+  [Ast.AstBindGroup False [litBind "answer" "42"]] [] [] []
+
+entryDoc :: Ast.AstDoc
+entryDoc = Ast.AstDoc "2.2-draft" "W217" "Entry" []
+  [Ast.AstBindGroup False [litBind "main" "7"]] [] [] []
+
+emptyDoc :: Ast.AstDoc
+emptyDoc = Ast.AstDoc "2.2-draft" "W217" "Empty" [] [] [] [] []
+
+pairTyconIdent, pairConIdent :: Ast.AstIdent
+pairTyconIdent = Ast.AstIdent Ast.TyconEntity (Just "W217") (Just "Probe") ""
+  "PairTy" Nothing Nothing
+pairConIdent = Ast.AstIdent Ast.ConstructorEntity (Just "W217")
+  (Just "Probe") "" "Pair" Nothing Nothing
+
+pairTycon :: Ast.AstTycon
+pairTycon = Ast.AstTycon pairTyconIdent []
+
+pairCon :: Ast.AstConstructor
+pairCon = Ast.AstConstructor pairConIdent pairTyconIdent 1 2
+  (Ast.FieldReps [Ast.AstRep "lifted", Ast.AstRep "lifted"])
+
+argIdent, b1Ident, b2Ident :: Ast.AstIdent
+argIdent = mkIdent "p"
+b1Ident = mkIdent "a"
+b2Ident = mkIdent "b"
+
+caseBind :: Ast.AstBind
+caseBind = Ast.AstBind (mkBinder "casePair")
+  (Ast.AstClosure "reentrant" "current" [] [argBinder]
+    (Ast.AstCase (Ast.AstApp argIdent []) (mkBinder "scrut")
+      (Ast.AlgAlt pairTyconIdent)
+      [Ast.AstAlt (Ast.DataAlt pairConIdent)
+        [Ast.AstBinder b1Ident [] Nothing, Ast.AstBinder b2Ident [] Nothing]
+        (Ast.AstApp b1Ident [])])
+    Nothing Nothing)
+  where
+    argBinder = Ast.AstBinder argIdent [Ast.AstRep "lifted"] Nothing
+
+caseDoc :: Ast.AstDoc
+caseDoc = Ast.AstDoc "2.2-draft" "W217" "CaseProbe" []
+  [Ast.AstBindGroup False [caseBind]] [pairCon] [pairTycon] []
+
+methodNames :: CilAssembly -> [String]
+methodNames asm = [metName m | td <- caTypes asm, m <- tdMethods td]
+
+-- | Emitted CIL body length of a named method (0 when absent).
+bodyLen :: String -> CilAssembly -> Int
+bodyLen name asm = case [length (metBody m) | td <- caTypes asm
+  , m <- tdMethods td, metName m == name] of
+  (n : _) -> n
+  [] -> 0
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  ref <- newIORef (0 :: Int)
+  expectEq ref "j-indexlist" (Just "r1", Nothing, Nothing)
+    (indexList ["r0", "r1"] 1, indexList ["r0", "r1"] 2
+    , indexList ([] :: [String]) 0)
+  expectEq ref "j-totallast" (Just (3 :: Int), Nothing)
+    (totalLast [1 :: Int, 2, 3], totalLast ([] :: [Int]))
+  case lowerDoc miniDoc of
+    Right asm -> expectEq ref "j-lowerdoc" ("W217", True)
+      (caName asm, "answer" `elem` methodNames asm)
+    Left err -> report ref "j-lowerdoc" False err
+  case lowerDocWithName "W217Named" miniDoc of
+    Right asm -> expectEq ref "j-withname" "W217Named" (caName asm)
+    Left err -> report ref "j-withname" False err
+  case lowerDocWithEntry "main" "W217Entry" entryDoc of
+    Right asm -> expectEq ref "j-withentry"
+      (Just (CilEntryPoint "W217" "Entry$Code" "Main"), True)
+      (caEntryPoint asm, "Main" `elem` methodNames asm)
+    Left err -> report ref "j-withentry" False err
+  expectEq ref "j-withentry-missing"
+    (Left "canonical entry not found: nope" :: Either String ())
+    (fmap (const ()) (lowerDocWithEntry "nope" "W217Entry" entryDoc))
+  case lowerDocLenient miniDoc of
+    Right (asm, refusals) -> expectEq ref "j-lenient"
+      ([] :: [(String, String)], True)
+      (refusals, "answer" `elem` methodNames asm)
+    Left err -> report ref "j-lenient" False err
+  case lowerDocLenient caseDoc of
+    Right (asm, refusals) -> expectEq ref "j-lenient-case"
+      ([] :: [(String, String)], True)
+      (refusals, "casePair" `elem` methodNames asm)
+    Left err -> report ref "j-lenient-case" False err
+  case lowerDoc caseDoc of
+    -- Strict success proves the ConFields arm lowered for real through
+    -- 'mapM laneSite' + 'indexList' (no stubs exist on this path): the
+    -- emitted case method carries a substantial CIL body.
+    Right asm -> expectEq ref "j-lowerdoc-case" True
+      ("casePair" `elem` methodNames asm && bodyLen "casePair" asm > 10)
+    Left err -> report ref "j-lowerdoc-case" False err
+  case lowerBootAssembly "W217Boot" [miniDoc] of
+    Right (asm, refusals) -> expectEq ref "j-boot"
+      ("W217Boot", [] :: [(String, String)], True)
+      (caName asm, refusals, "answer" `elem` methodNames asm)
+    Left err -> report ref "j-boot" False err
+  expectEq ref "j-empty"
+    (Left "empty bindings: no top-level bindings" :: Either String ())
+    (fmap (const ()) (lowerDoc emptyDoc))
+  fails <- readIORef ref
+  putStrLn ("W217J SUMMARY failures=" ++ show fails)
+  if fails /= 0
+    then hPutStrLn stderr "w217j-probe: FAILURES" >> exitFailure
+    else return ()
+"""
+
+
+# Every engine-probe case the Haskell driver must report PASS for.
+EXPECTED_J = [
+    # -- regression: total shapes through the real engine ------------
+    "j-indexlist",
+    "j-totallast",
+    "j-lowerdoc",
+    "j-withname",
+    "j-withentry",
+    "j-lowerdoc-case",
+    "j-boot",
+    # -- positive: preserved lowering behavior ------------------------
+    "j-lenient",
+    "j-lenient-case",
+    # -- negative: fail-closed refusals --------------------------------
+    "j-withentry-missing",
+    "j-empty",
+]
+
+
+class RuntimeProbeJTest(unittest.TestCase):
+    """Lowering-engine probe: real inputs through the public interface."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="w217-clr-cil-engine-"))
+        cls.tmp = tmp
+        (tmp / "obj").mkdir(parents=True)
+        (tmp / "bin").mkdir(parents=True)
+        probe = tmp / "W217ClrCilEngineProbe.hs"
+        probe.write_text(PROBE_J, encoding="utf-8")
+        env = base_env()
+        cls.env = env
+        ghc = find_ghc914()
+        cls.ghc_ok = ghc is not None and Path(ghc).is_file()
+        cls.probe_bin = tmp / "bin" / "w217-clr-cil-engine-probe"
+        cls.build_proc = run(
+            [str(ghc), "--make", "-O0", *STRICT_FLAGS,
+             *INCLUDES,
+             "-i" + str(tmp), str(probe),
+             "-outputdir", str(tmp / "obj"), "-o", str(cls.probe_bin)],
+            env,
+            timeout=900,
+        )
+        if cls.build_proc.returncode == 0:
+            cls.probe_proc = run([str(cls.probe_bin)], env, timeout=300)
+            cls.probe_output = cls.probe_proc.stdout
+        else:
+            cls.probe_proc = None
+            cls.probe_output = ""
+
+    # -- regression: total shapes through the real engine ------------
+    def test_engine_strict_probe_build_clean(self) -> None:
+        self.assertTrue(self.ghc_ok, "no GHC available for strict build")
+        self.assertEqual(
+            self.build_proc.returncode,
+            0,
+            msg="strict -Wall -Werror build of the w217 engine probe failed:\n"
+            + self.build_proc.stdout[-4000:],
+        )
+
+    def test_engine_probe_zero_failures(self) -> None:
+        """Failing-first reproducer: every engine shape must hold."""
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        assert self.probe_proc is not None
+        self.assertEqual(
+            self.probe_proc.returncode,
+            0,
+            msg="w217 clr-cil engine probe reported failures:\n"
+            + self.probe_output[-4000:],
+        )
+        self.assertIn("W217J SUMMARY failures=0", self.probe_output)
+
+    def test_engine_all_cases_present(self) -> None:
+        """No engine case may silently disappear from the probe."""
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        for name in EXPECTED_J:
+            with self.subTest(case=name):
+                self.assertIn(
+                    f"W217J {name} PASS", self.probe_output,
+                    msg=f"probe case missing or failing: {name}\n"
+                    + self.probe_output[-2000:],
+                )
+
+    def test_engine_regression_cases_pass(self) -> None:
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        for name in ("j-indexlist", "j-totallast", "j-lowerdoc",
+                     "j-withname", "j-withentry", "j-lowerdoc-case",
+                     "j-boot"):
+            with self.subTest(case=name):
+                self.assertIn(f"W217J {name} PASS", self.probe_output)
+
+    def test_engine_positive_cases_pass(self) -> None:
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        for name in ("j-lenient", "j-lenient-case"):
+            with self.subTest(case=name):
+                self.assertIn(f"W217J {name} PASS", self.probe_output)
+
+    def test_engine_negative_cases_refused(self) -> None:
+        self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
+        for name in ("j-withentry-missing", "j-empty"):
+            with self.subTest(case=name):
+                self.assertIn(f"W217J {name} PASS", self.probe_output)
+
+    def test_engine_no_fail_lines(self) -> None:
         self.assertIsNotNone(self.probe_proc, msg="strict build failed first")
         self.assertNotIn(" FAIL", self.probe_output)
 
