@@ -87,7 +87,6 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.List (sortBy)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
@@ -470,20 +469,27 @@ remapFuncTypeIdx remap idx =
 dedupeFuncTypesB11 :: [FuncType] -> ([FuncType], [Word32])
 dedupeFuncTypesB11 sigs = (reverse uniqRev, reverse remapRev)
   where
-    (_, _, uniqRev, remapRev) = Data.List.foldl' step (Map.empty, 0, [], []) sigs
-    step
+    (_, _, uniqRev, remapRev) = go (Map.empty, 0, [], []) sigs
+    -- | Total strict linear compaction replacing the former
+    -- 'Data.List.foldl'' site; byte-identical on every input.
+    go
       :: (Map.Map [Word8] Word32, Word32, [FuncType], [Word32])
-      -> FuncType
+      -> [FuncType]
       -> (Map.Map [Word8] Word32, Word32, [FuncType], [Word32])
-    step (indexAcc, nextAcc, uniqAcc, remapAcc) sig =
+    go acc [] = acc
+    go (indexAcc, nextAcc, uniqAcc, remapAcc) (sig : rest) =
       case Map.lookup (encFuncType sig) indexAcc of
-        Just dense -> (indexAcc, nextAcc, uniqAcc, dense : remapAcc)
+        Just dense ->
+          let acc' = (indexAcc, nextAcc, uniqAcc, dense : remapAcc)
+          in acc' `seq` go acc' rest
         Nothing ->
-          ( Map.insert (encFuncType sig) nextAcc indexAcc
-          , nextAcc + 1
-          , sig : uniqAcc
-          , nextAcc : remapAcc
-          )
+          let acc' =
+                ( Map.insert (encFuncType sig) nextAcc indexAcc
+                , nextAcc + 1
+                , sig : uniqAcc
+                , nextAcc : remapAcc
+                )
+          in acc' `seq` go acc' rest
 
 -- | Rewrite one function-type index through a 'dedupeFuncTypesB11'
 -- remap table, failing closed on out-of-range indices exactly like
@@ -518,22 +524,28 @@ assignImportTypesB11 flat imps = (reverse extraRev, reverse idxRev)
       CT_Struct _ -> []
       CT_Array _ -> []
     (_, _, extraRev, idxRev) =
-      Data.List.foldl' step (seed, flatLen, [], []) (map wiType imps)
-    step
+      go (seed, flatLen, [], []) (map wiType imps)
+    -- | Total strict import resolution replacing the former
+    -- 'Data.List.foldl'' site; byte-identical on every input.
+    go
       :: (Map.Map [Word8] Word32, Int, [SubType], [Word32])
-      -> FuncType
+      -> [FuncType]
       -> (Map.Map [Word8] Word32, Int, [SubType], [Word32])
-    step (indexAcc, nextAcc, extraAcc, idxAcc) sig =
+    go acc [] = acc
+    go (indexAcc, nextAcc, extraAcc, idxAcc) (sig : rest) =
       case Map.lookup (encFuncType sig) indexAcc of
-        Just dense -> (indexAcc, nextAcc, extraAcc, dense : idxAcc)
+        Just dense ->
+          let acc' = (indexAcc, nextAcc, extraAcc, dense : idxAcc)
+          in acc' `seq` go acc' rest
         Nothing ->
           let dense = fromIntegral nextAcc :: Word32
               sub = SubType True [] (CT_Func sig)
-          in ( Map.insert (encFuncType sig) dense indexAcc
-             , nextAcc + 1
-             , sub : extraAcc
-             , dense : idxAcc
-             )
+              acc' = ( Map.insert (encFuncType sig) dense indexAcc
+                     , nextAcc + 1
+                     , sub : extraAcc
+                     , dense : idxAcc
+                     )
+          in acc' `seq` go acc' rest
 --
 -- | Difference-list instruction encoder: the bytes of one instruction
 -- followed by the given tail, using the same canonical opcode table

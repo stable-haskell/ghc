@@ -205,6 +205,13 @@ rtF64 ref v = do
       checkEq ref ("f64 consumed " ++ show v) 8 off
     Left err -> check ref ("f64 roundtrip " ++ show v ++ ": " ++ err) False
 
+-- | Total last-byte projection replacing the former partial
+-- 'last' site; 'Nothing' on the (here impossible) empty encoding.
+lastByte :: [Word8] -> Maybe Word8
+lastByte [] = Nothing
+lastByte [b] = Just b
+lastByte (_ : rest) = lastByte rest
+
 checkLeb128 :: IORef Tally -> IO ()
 checkLeb128 ref = do
   mapM_ (rtU32 ref)
@@ -240,7 +247,7 @@ checkLeb128 ref = do
   mapM_ (rtF64 ref) [0.0, 1.0, -1.0, 3.14, 1e300, -1e-300, 1 / 0, -1 / 0]
   check ref "f64 signed zero distinct"
     (L.encodeF64 0.0 /= L.encodeF64 (-0.0))
-  checkEq ref "f64 -0.0 sign byte" (0x80 :: Word8) (last (L.encodeF64 (-0.0)))
+  checkEq ref "f64 -0.0 sign byte" (Just (0x80 :: Word8)) (lastByte (L.encodeF64 (-0.0)))
   let nanEnc = L.encodeF64 (0 / 0)
   checkEq ref "f64 nan length" 8 (length nanEnc)
   case L.decodeF64 (BS.pack nanEnc) 0 of

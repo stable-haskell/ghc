@@ -64,7 +64,6 @@ module WasmGcPipeline
   ) where
 
 import Data.List (find)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 
@@ -400,10 +399,15 @@ selectE2eProgramsB3 = mapM findOne canonicalE2eNames
 -- 'censusTailCalls' (See Note [B3 WasmGC Host FFI Perf]).
 censusTailCallsB3 :: WasmModule -> (Int, Int)
 censusTailCallsB3 wmod =
-  Data.List.foldl' combine (0, 0) (map censusInstrs (map wfBody (wmFuncs wmod)))
+  go (0, 0) (map censusInstrs (map wfBody (wmFuncs wmod)))
   where
-    combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
-    combine (a1, b1) (a2, b2) = (a1 + a2, b1 + b2)
+    -- | Total strict census replacing the former
+    -- 'Data.List.foldl'' site; identical counts on every module.
+    go :: (Int, Int) -> [(Int, Int)] -> (Int, Int)
+    go acc [] = acc
+    go (a1, b1) ((a2, b2) : rest) =
+      let acc' = (a1 + a2, b1 + b2)
+      in acc' `seq` go acc' rest
 
 -- ---------------------------------------------------------------------------
 -- Exports

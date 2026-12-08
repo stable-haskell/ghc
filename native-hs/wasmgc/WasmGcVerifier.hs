@@ -55,6 +55,7 @@ module WasmGcVerifier
   , verifyWasmModule
   , declaredSupersB11
   , checkCoverageB11
+  , importTypeIdxs
   , importTypeIdxsB11
   , declaredSupersB3
   , importTypeIdxsB3
@@ -1963,19 +1964,26 @@ importTypeIdxsB11 flat imps = reverse idxRev
       CT_Func sig -> [sig]
       CT_Struct _ -> []
       CT_Array _ -> []
-    (_, _, idxRev) = foldl advance (seed, flatLen, []) (map wiType imps)
-    advance
+    (_, _, idxRev) = go (seed, flatLen, []) (map wiType imps)
+    -- | Total strict import indexing replacing the former lazy
+    -- 'foldl' site; identical output on every input.
+    go
       :: (Map.Map String Word32, Int, [Word32])
-      -> FuncType
+      -> [FuncType]
       -> (Map.Map String Word32, Int, [Word32])
-    advance (indexAcc, nextAcc, idxAcc) sig =
+    go acc [] = acc
+    go (indexAcc, nextAcc, idxAcc) (sig : rest) =
       case Map.lookup (show sig) indexAcc of
-        Just dense -> (indexAcc, nextAcc, dense : idxAcc)
+        Just dense ->
+          let acc' = (indexAcc, nextAcc, dense : idxAcc)
+          in acc' `seq` go acc' rest
         Nothing ->
-          ( Map.insert (show sig) (fromIntegral nextAcc) indexAcc
-          , nextAcc + 1
-          , fromIntegral nextAcc : idxAcc
-          )
+          let acc' =
+                ( Map.insert (show sig) (fromIntegral nextAcc) indexAcc
+                , nextAcc + 1
+                , fromIntegral nextAcc : idxAcc
+                )
+          in acc' `seq` go acc' rest
 
 -- Note [B3 WasmGC Host FFI Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
