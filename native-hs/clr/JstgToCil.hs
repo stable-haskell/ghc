@@ -74,6 +74,8 @@ module JstgToCil
   , lowerDoc
   , lowerDocWithName
   , lowerDocWithEntry
+  , indexList
+  , totalLast
   , lowerDocLenient
   , lowerBootAssembly
   , refusalClass
@@ -145,6 +147,10 @@ import Control.Monad (foldM, when)
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
 import Data.List (isPrefixOf, isSuffixOf, partition, sortOn, stripPrefix)
+-- Qualified-only: 'Data.List.foldl'' compiles '-Werror'-clean on both
+-- GHC 9.8.4 (needs the import) and GHC 9.14 (unqualified would clash
+-- with the 'Prelude' re-export).
+import qualified Data.List (foldl')
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble, float2Double)
 import qualified Data.Map.Strict as Map
@@ -635,7 +641,7 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
                   [identKey (Ast.binderIdent b) | b <- binders])
                 (_, nn', fs') = goExpr topName e (armScope, nn, fs)
             in (sc, nn', fs')
-      in foldl go (base, nS, funsS) alts
+      in Data.List.foldl' go (base, nS, funsS) alts
     goExpr topName (Ast.AstTick _ e) sc = goExpr topName e sc
     goExpr topName (Ast.AstLet _ binds body) sc =
       goLet topName binds body sc
@@ -648,7 +654,7 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
       let scope1 = Set.union scope (Set.fromList
             [identKey (Ast.binderIdent b) | Ast.AstBind b _ <- binds])
           (_, n1, funs1) =
-            foldl (goLocal topName scope1) (scope1, n, funs) binds
+            Data.List.foldl' (goLocal topName scope1) (scope1, n, funs) binds
       in goExpr topName body (scope1, n1, funs1)
     goLocal :: String -> Set.Set String
       -> (Set.Set String, Int, [LocalFun])
@@ -908,9 +914,49 @@ conDataRef = rtsRef "ConData"
 conDataTagSite :: FieldRefSite
 conDataTagSite = FieldRefSite conDataRef "tag" TInt32
 
+-- Note [Total List Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'head', 'tail', 'init', 'last', 'fromJust', 'read', and '(!!)' are
+-- banned in this module (INV-QUAL-004): every list lookup goes through
+-- 'indexList' (fail-closed 'Maybe') or 'totalLast', and every fold
+-- through strict qualified 'Data.List.foldl''. The hot 'ConData'
+-- lanes are named once ('conDataR0', 'conDataR1', 'conDataX0') and
+-- the lane lists are built from them, so no call site indexes at
+-- all; variable lane projections ('laneSite' in 'dataArm') resolve
+-- through 'indexList' and refuse closed on out-of-range lanes.
+-- See Note [Value-tuple structs] for the carrier layout.
+indexList :: [a] -> Int -> Maybe a
+indexList xs i
+  | i < 0 = Nothing
+  | otherwise = go xs i
+  where
+    go :: [a] -> Int -> Maybe a
+    go [] _ = Nothing
+    go (y : _) 0 = Just y
+    go (_ : ys) n = go ys (n - 1)
+
+-- | Total tail element: 'Nothing' on empty input, replacing 'last'.
+totalLast :: [a] -> Maybe a
+totalLast = Data.List.foldl' step Nothing
+  where
+    step :: Maybe a -> a -> Maybe a
+    step _ y = Just y
+
+-- | The hot @r0@ object lane, named once so call sites never index.
+conDataR0 :: FieldRefSite
+conDataR0 = FieldRefSite conDataRef "r0" TObject
+
+-- | The hot @r1@ object lane, named once so call sites never index.
+conDataR1 :: FieldRefSite
+conDataR1 = FieldRefSite conDataRef "r1" TObject
+
+-- | The hot @x0@ integer lane, named once so call sites never index.
+conDataX0 :: FieldRefSite
+conDataX0 = FieldRefSite conDataRef "x0" TInt64
+
 conDataXLanes :: [FieldRefSite]
 conDataXLanes =
-  [ FieldRefSite conDataRef "x0" TInt64
+  [ conDataX0
   , FieldRefSite conDataRef "x1" TInt64
   , FieldRefSite conDataRef "x2" TInt64
   ]
@@ -920,8 +966,8 @@ conDataDLane = FieldRefSite conDataRef "d0" TFloat64
 
 conDataRLanes :: [FieldRefSite]
 conDataRLanes =
-  [ FieldRefSite conDataRef "r0" TObject
-  , FieldRefSite conDataRef "r1" TObject
+  [ conDataR0
+  , conDataR1
   , FieldRefSite conDataRef "r2" TObject
   , FieldRefSite conDataRef "r3" TObject
   , FieldRefSite conDataRef "r4" TObject
@@ -2015,7 +2061,7 @@ parseDec text = parseDigits text
 parseDigits :: String -> Maybe Integer
 parseDigits text
   | null text = Nothing
-  | all isDigit text = Just (foldl step 0 text)
+  | all isDigit text = Just (Data.List.foldl' step 0 text)
   | otherwise = Nothing
   where
     step :: Integer -> Char -> Integer
@@ -2060,12 +2106,12 @@ lowerLiteral lit = case lit of
   Ast.FloatBits bits -> do
     bytes <- maybe (Left "bad float literal bits") Right (hexBytes bits)
     when (length bytes /= 4) (Left "bad float literal width")
-    let w = foldl (\acc b -> acc * 256 + toInteger b) 0 bytes
+    let w = Data.List.foldl' (\acc b -> acc * 256 + toInteger b) 0 bytes
     Right (TFloat64, [ILdcR8 (float2Double (castWord32ToFloat (fromInteger w)))])
   Ast.DoubleBits bits -> do
     bytes <- maybe (Left "bad double literal bits") Right (hexBytes bits)
     when (length bytes /= 8) (Left "bad double literal width")
-    let w = foldl (\acc b -> acc * 256 + toInteger b) 0 bytes
+    let w = Data.List.foldl' (\acc b -> acc * 256 + toInteger b) 0 bytes
     Right (TFloat64, [ILdcR8 (castWord64ToDouble (fromInteger w))])
   Ast.NullAddrLiteral -> Right (TObject, [ILdNull])
   Ast.RubbishLiteral reps -> case reps of
@@ -3261,7 +3307,7 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     go scrut (Ast.AstCase scrutE binder _ alts) s =
       let sScrut = go True scrutE s
           sBind = shadowBinder binder sScrut
-      in foldl (goAlt scrut) sBind alts
+      in Data.List.foldl' (goAlt scrut) sBind alts
     go scrut (Ast.AstTick _ e) s = go scrut e s
     go scrut (Ast.AstLet _ binds body') s =
       goLets scrut binds body' s
@@ -3272,22 +3318,25 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     -- tracked argument occurrence is a value use.
     foldCallArgs fkey args s
       | fkey == selfKey =
-          foldl selfArg s (zip [0 :: Int ..] args)
+          Data.List.foldl' selfArg s (zip [0 :: Int ..] args)
       | otherwise = foldArgs args s
       where
         selfArg s' (i, Ast.AstVar v)
-          | i < length paramOrder && identKey v == paramOrder !! i = s'
+          -- Total (See Note [Total List Indexing]): the identically-
+          -- positioned parameter passes through neutrally; anything
+          -- else (including out-of-range positions) falls through.
+          | indexList paramOrder i == Just (identKey v) = s'
           | isTracked (identKey v) = markOther (identKey v) s'
           | otherwise = s'
         selfArg s' _ = s'
     goAlt :: Bool -> UnitScan -> Ast.AstAlt -> UnitScan
     goAlt scrut s (Ast.AstAlt _ binders e) =
-      go scrut e (foldl (flip shadowBinder) s binders)
+      go scrut e (Data.List.foldl' (flip shadowBinder) s binders)
     goLets :: Bool -> [Ast.AstBind] -> Ast.AstExpr -> UnitScan
       -> UnitScan
     goLets scrut binds body' s =
-      let sBinds = foldl shadowBind s binds
-      in go scrut body' (foldl (goRhs scrut) sBinds binds)
+      let sBinds = Data.List.foldl' shadowBind s binds
+      in go scrut body' (Data.List.foldl' (goRhs scrut) sBinds binds)
     -- Right-hand sides: lifted closures lower (and analyze) as their
     -- own units, so occurrences inside them veto the outer reading;
     -- every other shape lowers inline and shares the outer scope.
@@ -3309,12 +3358,12 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
         veto _ (Ast.AstApp f args) s' =
           foldArgs args (vetoFun f s')
         veto _ (Ast.AstCase scrutE _ _ alts) s' =
-          foldl vetoAlt (veto True scrutE s') alts
+          Data.List.foldl' vetoAlt (veto True scrutE s') alts
         veto _ (Ast.AstTick _ e') s' = veto True e' s'
         veto _ (Ast.AstLet _ binds body') s' =
-          veto True body' (foldl vetoBind s' binds)
+          veto True body' (Data.List.foldl' vetoBind s' binds)
         veto _ (Ast.AstLetNoEscape _ binds body') s' =
-          veto True body' (foldl vetoBind s' binds)
+          veto True body' (Data.List.foldl' vetoBind s' binds)
         veto _ _ s' = s'
         vetoFun f s'
           | isTracked (identKey f) = markOther (identKey f) s'
@@ -3337,7 +3386,7 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     shadowBind :: UnitScan -> Ast.AstBind -> UnitScan
     shadowBind s (Ast.AstBind binder _) = shadowBinder binder s
     foldArgs :: [Ast.AstArg] -> UnitScan -> UnitScan
-    foldArgs args s = foldl arg s args
+    foldArgs args s = Data.List.foldl' arg s args
       where
         arg s' (Ast.AstVar v) =
           let key = identKey v
@@ -3402,12 +3451,14 @@ contParamMarks tops locals = fixpoint Map.empty
       -> (String, String, [Ast.AstArg]) -> Bool
     siteOk k p marks (caller, f, args)
       | f /= k = True
-      | idx < 0 || idx >= length args = True
-      | otherwise = case args !! idx of
-          Ast.AstLitArg _ -> False
-          Ast.AstVar v ->
+      -- Total (See Note [Total List Indexing]): an out-of-range
+      -- position carries no argument, so the site stays neutral.
+      | otherwise = case indexList args idx of
+          Just (Ast.AstLitArg _) -> False
+          Just (Ast.AstVar v) ->
             let vkey = identKey v
             in selfPassthrough vkey || joinArg vkey || markedArg vkey
+          Nothing -> True
       where
         idx = Map.findWithDefault (-1) p (positions k)
         -- A self-call passing its own parameter through preserves
@@ -7837,7 +7888,13 @@ callStatefulFun what fun leading = case fun of
             prefix <- case mapM (uncurry coerceTo) (zip wanteds leading) of
               Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
               Right ps -> return (concat ps)
-            stateArg <- case coerceTo (last wanteds) (TObject, [ILdNull]) of
+            -- Total (See Note [Total List Indexing]): the state lane
+            -- is the final parameter; an empty signature refuses
+            -- closed instead of crashing on 'last'.
+            stateTy <- case totalLast wanteds of
+              Just w -> return w
+              Nothing -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+            stateArg <- case coerceTo stateTy (TObject, [ILdNull]) of
               Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
               Right c -> return c
             -- A value-tuple struct result normalizes to the legacy
@@ -9279,7 +9336,7 @@ unboxCell cellCode = do
   joinL2 <- freshLabel "canon$intFoldJoin"
   let is32 t = ILdcI4 (fromInteger t :: Int32)
       setupBig =
-        [ ILdLoc cellSlot, ILdFld (conDataRLanes !! 0)
+        [ ILdLoc cellSlot, ILdFld (conDataR0)
         , ICastClass (TClass byteArrayRef), IStLoc bufSlot
         , ILdLoc bufSlot, ICall byteArrayGetLen, IConv ConvI8
         , IStLoc lenSlot
@@ -9322,7 +9379,7 @@ unboxCell cellCode = do
     ++ [ILdLoc cellSlot, ILdFld conDataTagSite, is32 inTag, IBeq inL]
     ++ [ILabel badL] ++ throwExn "canonical integer: not an IS/IP/IN cell"
     ++ [ILabel isL
-       , ILdLoc cellSlot, ILdFld (conDataXLanes !! 0)
+       , ILdLoc cellSlot, ILdFld (conDataX0)
        , ICall bigNatFromInt64, IBr doneL]
     ++ [ILabel ipL] ++ setupBig
     ++ foldFrag loopL1 foldDoneL1 nonNegL1 joinL1 ++ [IBr doneL]
@@ -9631,8 +9688,8 @@ lowerUnsafeTake [nA, xsA] = do
   forceNode <- forceSpineNode nodeSlot
   let stepper32 = fromInteger iterStepperTag :: Int32
       stepCode =
-        [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0), IStLoc papSlot
-        , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc curSlot]
+        [ILdLoc nodeSlot, ILdFld (conDataR0), IStLoc papSlot
+        , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc curSlot]
           ++ stepObj ++ [IStLoc newSlot]
           ++ consCell iterStepperTag [ILdLoc papSlot] [ILdLoc newSlot]
           ++ [IStLoc stSlot]
@@ -9654,14 +9711,14 @@ lowerUnsafeTake [nA, xsA] = do
              , ILdcI4 cons32, IBneUn badL
              , ILdLoc mSlot, ILdcI8 1, ICeq, IBrFalse moreL
              , ILabel oneL]
-          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataR0)]
             [ILdLoc accSlot]
           ++ [IStLoc accSlot, IBr doneL
              , ILabel moreL]
-          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataR0)]
             [ILdLoc accSlot]
           ++ [IStLoc accSlot
-             , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+             , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
              , ILdLoc mSlot, ILdcI8 1, ISub, IStLoc mSlot
              , IBr loopL
              , ILabel badL]
@@ -9926,13 +9983,13 @@ spineToString pushSpine = do
          -- matching generic case projection exactly. The check
          -- runs on an empty stack so every 'badL' entry merges
          -- at depth 0 ('sbSlot' is loaded only after the check).
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+         , ILdLoc nodeSlot, ILdFld (conDataR0)
          , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
          , ILdLoc sbSlot
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
-         , ILdFld (conDataXLanes !! 0), IConv ConvU2
+         , ILdLoc nodeSlot, ILdFld (conDataR0)
+         , ILdFld (conDataX0), IConv ConvU2
          , ICallVirt stringBuilderAppendSite, IPop
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
          , IBr loopL
          , ILabel badL]
       ++ throwExn "canonical text output: malformed [Char] spine"
@@ -10313,10 +10370,10 @@ reverseSpine pushSpine = do
          , ILdLoc nodeSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badL]
       ++ consCell consTag
-        [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+        [ILdLoc nodeSlot, ILdFld (conDataR0)]
         [ILdLoc accSlot]
       ++ [IStLoc accSlot
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
          , IBr loopL
          , ILabel badL]
       ++ throwExn "canonical reverse: malformed spine"
@@ -10365,18 +10422,18 @@ lowerEqString [xsA, ysA] = do
          -- check each tag, then compare the 'x0' ordinals,
          -- matching generic case projection exactly. The 'x'
          -- ordinal is stashed so every branch merges at depth 0.
-         , ILdLoc xSlot, ILdFld (conDataRLanes !! 0)
+         , ILdLoc xSlot, ILdFld (conDataR0)
          , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
-         , ILdLoc xSlot, ILdFld (conDataRLanes !! 0)
-         , ILdFld (conDataXLanes !! 0), IStLoc xOrdSlot
-         , ILdLoc ySlot, ILdFld (conDataRLanes !! 0)
+         , ILdLoc xSlot, ILdFld (conDataR0)
+         , ILdFld (conDataX0), IStLoc xOrdSlot
+         , ILdLoc ySlot, ILdFld (conDataR0)
          , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
-         , ILdLoc ySlot, ILdFld (conDataRLanes !! 0)
-         , ILdFld (conDataXLanes !! 0)
+         , ILdLoc ySlot, ILdFld (conDataR0)
+         , ILdFld (conDataX0)
          , ILdLoc xOrdSlot
          , ICeq, IBrFalse falseL
-         , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
-         , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+         , ILdLoc xSlot, ILdFld (conDataR1), IStLoc xSlot
+         , ILdLoc ySlot, ILdFld (conDataR1), IStLoc ySlot
          , IBr loopL
          , ILabel xNilL
          , ILdLoc ySlot, ILdFld conDataTagSite
@@ -10399,9 +10456,9 @@ lowerMapFun :: Ast.AstArg -> [CilInstr]
   -> Lower (CilType, [CilInstr])
 lowerMapFun (Ast.AstVar v) pushElem
   | isFstIdent v =
-      return (TObject, pushElem ++ [ILdFld (conDataRLanes !! 0)])
+      return (TObject, pushElem ++ [ILdFld (conDataR0)])
   | isSndIdent v =
-      return (TObject, pushElem ++ [ILdFld (conDataRLanes !! 1)])
+      return (TObject, pushElem ++ [ILdFld (conDataR1)])
   | otherwise = do
       env <- askEnv
       case Map.lookup (identKey v) (leCallees env) of
@@ -10459,7 +10516,7 @@ lowerMap [funA, xsA] = do
   doneL <- freshLabel "canon$mapDone"
   badL <- freshLabel "canon$mapBad"
   (resTy, resCode) <- lowerMapFun funA
-    [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+    [ILdLoc nodeSlot, ILdFld (conDataR0)]
   headCode <- canonBoxHead (resTy, resCode)
   let loopCode =
         xsObj ++ [IStLoc nodeSlot]
@@ -10471,7 +10528,7 @@ lowerMap [funA, xsA] = do
              , ILdcI4 cons32, IBneUn badL]
           ++ consCell consTag headCode [ILdLoc accSlot]
           ++ [IStLoc accSlot
-             , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+             , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
              , IBr loopL
              , ILabel badL]
           ++ throwExn "canonical map: malformed spine"
@@ -10519,13 +10576,13 @@ lowerZip [xsA, ysA] = do
              , ILdLoc ySlot, ILdFld conDataTagSite
              , ILdcI4 cons32, IBneUn badL]
           ++ consCell pairTag
-            [ILdLoc xSlot, ILdFld (conDataRLanes !! 0)]
-            [ILdLoc ySlot, ILdFld (conDataRLanes !! 0)]
+            [ILdLoc xSlot, ILdFld (conDataR0)]
+            [ILdLoc ySlot, ILdFld (conDataR0)]
           ++ [IStLoc pairSlot]
           ++ consCell consTag [ILdLoc pairSlot] [ILdLoc accSlot]
           ++ [IStLoc accSlot
-             , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
-             , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+             , ILdLoc xSlot, ILdFld (conDataR1), IStLoc xSlot
+             , ILdLoc ySlot, ILdFld (conDataR1), IStLoc ySlot
              , IBr loopL
              , ILabel badL]
           ++ throwExn "canonical zip: malformed spine"
@@ -10602,10 +10659,10 @@ lowerAppend [xsA, ysA] = do
          , ILdcI4 nil32, IBeq done1L
          , ILdLoc xSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn bad1L]
-      ++ consCell consTag [ILdLoc xSlot, ILdFld (conDataRLanes !! 0)]
+      ++ consCell consTag [ILdLoc xSlot, ILdFld (conDataR0)]
         [ILdLoc rxSlot]
       ++ [IStLoc rxSlot
-         , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
+         , ILdLoc xSlot, ILdFld (conDataR1), IStLoc xSlot
          , IBr loop1L
          , ILabel bad1L]
       ++ throwExn "canonical append: malformed left spine"
@@ -10616,10 +10673,10 @@ lowerAppend [xsA, ysA] = do
          , ILdcI4 nil32, IBeq done2L
          , ILdLoc rxSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn bad2L]
-      ++ consCell consTag [ILdLoc rxSlot, ILdFld (conDataRLanes !! 0)]
+      ++ consCell consTag [ILdLoc rxSlot, ILdFld (conDataR0)]
         [ILdLoc accSlot]
       ++ [IStLoc accSlot
-         , ILdLoc rxSlot, ILdFld (conDataRLanes !! 1), IStLoc rxSlot
+         , ILdLoc rxSlot, ILdFld (conDataR1), IStLoc rxSlot
          , IBr loop2L
          , ILabel bad2L]
       ++ throwExn "canonical append: malformed spine"
@@ -10663,11 +10720,11 @@ lowerIndex [_, xsA, iA] = do
          , ILdLoc nodeSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badL
          , ILdLoc mSlot, ILdcI8 0, ICeq, IBrFalse nextL
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+         , ILdLoc nodeSlot, ILdFld (conDataR0)
          , IBr doneL
          , ILabel nextL
          , ILdLoc mSlot, ILdcI8 1, ISub, IStLoc mSlot
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
          , IBr loopL
          , ILabel emptyL]
       ++ throwExn "Prelude.!!: index too large"
@@ -10700,7 +10757,7 @@ lowerHead [xsA] = do
       , ILdcI4 nil32, IBeq emptyL
       , ILdLoc nodeSlot, ILdFld conDataTagSite
       , ILdcI4 cons32, IBneUn badL
-      , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+      , ILdLoc nodeSlot, ILdFld (conDataR0)
       , IBr doneL
       , ILabel emptyL]
       ++ throwExn "Prelude.head: empty list"
@@ -10740,7 +10797,7 @@ lowerLength [xsA, nA] = do
          , ILdLoc nodeSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badL
          , ILdLoc accSlot, ILdcI8 1, IAdd, IStLoc accSlot
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
          , IBr loopL
          , ILabel badL]
       ++ throwExn "canonical length: malformed spine"
@@ -11153,10 +11210,10 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
   -- 'badKeyL' entry merges at depth 0 (the 'x' ordinal is stashed
   -- before the 'y' check). A malformed key cell fails closed.
   let headCode slot =
-        [ ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        [ ILdLoc slot, ILdFld (conDataR0)
         , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badKeyL
-        , ILdLoc slot, ILdFld (conDataRLanes !! 0)
-        , ILdFld (conDataXLanes !! 0)]
+        , ILdLoc slot, ILdFld (conDataR0)
+        , ILdFld (conDataX0)]
   return (TObject,
     keyObj ++ [IStLoc keySlot]
       ++ listObj ++ [IStLoc nodeSlot]
@@ -11165,11 +11222,11 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
          , ILdcI4 nil32, IBeq nilL
          , ILdLoc nodeSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badL
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0), IStLoc pairSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR0), IStLoc pairSlot
          , ILdLoc pairSlot, ILdFld conDataTagSite
          , ILdcI4 pair32, IBneUn badPairL
-         , ILdLoc pairSlot, ILdFld (conDataRLanes !! 0), IStLoc xSlot
-         , ILdLoc pairSlot, ILdFld (conDataRLanes !! 1), IStLoc vSlot
+         , ILdLoc pairSlot, ILdFld (conDataR0), IStLoc xSlot
+         , ILdLoc pairSlot, ILdFld (conDataR1), IStLoc vSlot
          , ILdLoc keySlot, IStLoc ySlot
          , ILabel eqLoopL
          , ILdLoc xSlot, ILdFld conDataTagSite
@@ -11182,8 +11239,8 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
          , ILdcI4 cons32, IBneUn badKeyL]
       ++ headCode xSlot ++ [IStLoc kOrdSlot]
       ++ headCode ySlot ++ [ILdLoc kOrdSlot, ICeq, IBrFalse assocNextL]
-      ++ [ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
-         , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+      ++ [ILdLoc xSlot, ILdFld (conDataR1), IStLoc xSlot
+         , ILdLoc ySlot, ILdFld (conDataR1), IStLoc ySlot
          , IBr eqLoopL
          , ILabel xNilL
          , ILdLoc ySlot, ILdFld conDataTagSite
@@ -11192,7 +11249,7 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
       ++ oneObjCell justTag [ILdLoc vSlot]
       ++ [IBr doneL
          , ILabel assocNextL
-         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , ILdLoc nodeSlot, ILdFld (conDataR1), IStLoc nodeSlot
          , IBr loopL
          , ILabel nilL]
       ++ nullaryCon nothingTag
@@ -11300,12 +11357,12 @@ lowerReadRun [parserA, strA] = do
       -- so every 'badStrL' entry merges. A malformed digit cell
       -- fails closed.
       headCode slot =
-        [ ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        [ ILdLoc slot, ILdFld (conDataR0)
         , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badStrL
-        , ILdLoc slot, ILdFld (conDataRLanes !! 0)
-        , ILdFld (conDataXLanes !! 0)]
+        , ILdLoc slot, ILdFld (conDataR0)
+        , ILdFld (conDataX0)]
       tailTo dst src =
-        [ILdLoc src, ILdFld (conDataRLanes !! 1), IStLoc dst]
+        [ILdLoc src, ILdFld (conDataR1), IStLoc dst]
       -- Drop leading whitespace off the node slot (see Note
       -- [Canonical Parameter Reading] for the class).
       skipWs loopLd doneLd =
@@ -11327,7 +11384,7 @@ lowerReadRun [parserA, strA] = do
       ++ strObj ++ [IStLoc nodeSlot]
       -- The parser must be a 'Look' application carrying the token.
       ++ tagOf pSlot ++ [ILdcI4 look32, IBneUn badParserL]
-      ++ [ILdLoc pSlot, ILdFld (conDataRLanes !! 0)
+      ++ [ILdLoc pSlot, ILdFld (conDataR0)
          , ILdFld conDataTagSite
          , ILdcI4 tok32, IBneUn badTokL]
       ++ [ILdcI8 0, IStLoc accSlot, ILdcI4 0, IStLoc countSlot]
@@ -11482,21 +11539,21 @@ lowerReadEither [pairsA] = do
       ++ [ILabel loopL]
       ++ tagOf inSlot ++ [ILdcI4 nil32, IBeq revL]
       ++ tagOf inSlot ++ [ILdcI4 cons32, IBneUn badPairsL]
-      ++ [ILdLoc inSlot, ILdFld (conDataRLanes !! 0), IStLoc pSlot
+      ++ [ILdLoc inSlot, ILdFld (conDataR0), IStLoc pSlot
          , ILdLoc pSlot, ILdFld conDataTagSite
          , ILdcI4 pair32, IBneUn badPairL
-         , ILdLoc pSlot, ILdFld (conDataRLanes !! 1), IStLoc remSlot
+         , ILdLoc pSlot, ILdFld (conDataR1), IStLoc remSlot
          , ILdLoc remSlot, ILdFld conDataTagSite
          , ILdcI4 nil32, IBeq keepL
          , ILdLoc remSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBeq advanceL]
       ++ throwExn "canonical readEither: malformed remainder"
       ++ [ILabel keepL
-         , ILdLoc pSlot, ILdFld (conDataRLanes !! 0), IStLoc aSlot]
+         , ILdLoc pSlot, ILdFld (conDataR0), IStLoc aSlot]
       ++ consCell consTag [ILdLoc aSlot] [ILdLoc accSlot]
       ++ [IStLoc accSlot
          , ILabel advanceL
-         , ILdLoc inSlot, ILdFld (conDataRLanes !! 1), IStLoc inSlot
+         , ILdLoc inSlot, ILdFld (conDataR1), IStLoc inSlot
          , IBr loopL
          , ILabel revL]
       ++ revCode
@@ -11535,7 +11592,7 @@ lowerCase scrut binder altType alts =
 unifyCaseTypes :: [CilType] -> CilType
 unifyCaseTypes raw = case filter (/= TVoid) raw of
   [] -> TVoid
-  (t : ts) -> foldl step t ts
+  (t : ts) -> Data.List.foldl' step t ts
   where
     step a b
       | a == b = a
@@ -11800,16 +11857,23 @@ dataArm env alt@(Ast.AstAlt con binders _) = case con of
             lanes <- case assignConLanes key reps of
               Left err -> throwL err
               Right ls -> return ls
+            -- Total (See Note [Total List Indexing]): out-of-range
+            -- lanes refuse closed instead of crashing on '(!!)'.
+            sites <- mapM laneSite lanes
             lbl <- freshLabel "data$arm"
-            return (lbl, tag, zip (map laneSite lanes) binders, alt)
+            return (lbl, tag, zip sites binders, alt)
   Ast.LitAlt _ -> throwL "unsupported case scrutinee"
   Ast.DefaultAlt -> throwL "unsupported case scrutinee"
   where
-    laneSite :: ConLane -> ProjSrc
-    laneSite (LaneX i) = ProjDirect (conDataXLanes !! i)
-    laneSite LaneD = ProjDirect conDataDLane
-    laneSite (LaneR i) = ProjDirect (conDataRLanes !! i)
-    laneSite (LaneS k) = ProjSpill k
+    laneSite :: ConLane -> Lower ProjSrc
+    laneSite (LaneX i) = case indexList conDataXLanes i of
+      Just s -> return (ProjDirect s)
+      Nothing -> throwL ("constructor lane out of range: x" ++ show i)
+    laneSite LaneD = return (ProjDirect conDataDLane)
+    laneSite (LaneR i) = case indexList conDataRLanes i of
+      Just s -> return (ProjDirect s)
+      Nothing -> throwL ("constructor lane out of range: r" ++ show i)
+    laneSite (LaneS k) = return (ProjSpill k)
 
 -- | Lower one data arm's projections plus body before case-result unification.
 lowerDataArmRaw :: Word32 -> Maybe VtDesc

@@ -28,6 +28,7 @@ module CilDllWriter
   , compactBlobTableB3
   , canonicalBlobTableB3
   , blobDedupSavingsB3
+  , scanStarts
   , supportedExt
   , supportedExtSet
   , frameworkExtSet
@@ -377,6 +378,19 @@ i64 v = u64 (fromIntegral v)
 -- | Align a value up to a power-of-two boundary.
 alignUp :: Word32 -> Word32 -> Word32
 alignUp v a = ((v + a - 1) `div` a) * a
+
+-- Note [Total Scan Starts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Table row starts ('emitTables' parameter starts and per-'CilTypeDef'
+-- field/method starts) and metadata stream offsets ('emitMetadataRoot')
+-- are prefix sums with the final total dropped. The direct spelling
+-- @init (scanl (+) base counts)@ is partial ('init' on @[]@), so all
+-- three sites go through 'scanStarts': taking exactly @length counts@
+-- prefix sums is 'init' on the always-non-empty 'scanl' result and
+-- @[]@ on empty input, preserving the exact offsets of the shape it
+-- replaces (See Note [B3 CLR Emit Perf]).
+scanStarts :: Int -> [Int] -> [Int]
+scanStarts base counts = take (length counts) (scanl (+) base counts)
 
 -- ---------------------------------------------------------- heap builder
 
@@ -2406,7 +2420,7 @@ emitTables policy asm model rvas = do
       fldStarts = starts (moAllFields model) (moTypeDefs model)
       methStarts = starts (moAllMethods model) (moTypeDefs model)
       paramCounts = [length (metParams (snd pr)) | pr <- moAllMethods model]
-      paramStarts = init (scanl (+) 1 paramCounts)
+      paramStarts = scanStarts 1 paramCounts
       nModule = 1 :: Int
       nTypeRef = length (moExternals model)
       nTypeDef = 1 + length (moTypeDefs model)
@@ -2535,8 +2549,8 @@ emitTables policy asm model rvas = do
     starts members typedefs =
       let byTd = Map.fromListWith (+)
             [(typeFullName td', 1 :: Int) | (td', _) <- members]
-      in init (scanl (+) 1
-          [Map.findWithDefault 0 (typeFullName td) byTd | td <- typedefs])
+      in scanStarts 1
+          [Map.findWithDefault 0 (typeFullName td) byTd | td <- typedefs]
     typedefRowBytes
       :: (Int -> Word32 -> Either String [Word8]) -> Int -> Int -> Int
       -> (CilTypeDef, Int, Int) -> Either String [Word8]
@@ -2717,8 +2731,8 @@ emitMetadataRoot tilde strs guidList blob us =
     headerSize = 16 + length verPadded + 4
     headersSize =
       sum [8 + length (paddedName name) | (name, _) <- streams]
-    offsets = init (scanl (+) (headerSize + headersSize)
-      (map (alignStream . BS.length . snd) streams))
+    offsets = scanStarts (headerSize + headersSize)
+      (map (alignStream . BS.length . snd) streams)
     alignStream :: Int -> Int
     alignStream n = n + (4 - n `mod` 4) `mod` 4
     header = u32 0x424A5342 ++ u16 1 ++ u16 1 ++ u32 0
@@ -2935,9 +2949,11 @@ writeDllWithPolicy flavor policy asm = do
     cliSize = 72
     bodyEnd :: [(Word32, BS.ByteString)] -> Int
     bodyEnd [] = cliSize
-    bodyEnd pds =
-      let (off, bytes) = last pds
-      in fromIntegral off + BS.length bytes
+    -- Total: the final placed body end ('cliSize' when empty), reached
+    -- through the reversed spine instead of partial 'last'.
+    bodyEnd pds = case reverse pds of
+      ((off, bytes) : _) -> fromIntegral off + BS.length bytes
+      [] -> cliSize
     padBodies :: Int -> [(Word32, BS.ByteString)] -> [BS.ByteString]
     padBodies _ [] = []
     padBodies pos ((off, bytes) : rest) =
