@@ -8,8 +8,8 @@ module MetadataPruneMain (main, outputAbsent, publishStagedNoReplace) where
 import BoundedInput
   ( BoundedInput (..), InputFailure, readBoundedInput )
 import Control.Exception
-  ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
-  , displayException, evaluate, finally, fromException, throwIO, try )
+  ( IOException, bracketOnError, catch
+  , displayException, evaluate, finally, try )
 import qualified Data.ByteString as BS
 import MetadataPruneCompact
   ( CompactValue, ProjectedLink, analyzeProjectedDeferred
@@ -64,11 +64,11 @@ runExport exportPath outputPath = do
   timingEnv <- lookupEnv "GHC_JVM_METADATA_PRUNE_TIMINGS"
   timing <- if parseTimingFlag timingEnv then Just <$> newTimingLog else pure Nothing
   outcome <- try (execute timing exportPath outputPath)
-    :: IO (Either SomeException (Either String ()))
+    :: IO (Either IOException (Either String ()))
   case outcome of
-    Left exception -> case fromException exception :: Maybe SomeAsyncException of
-      Just asyncException -> throwIO asyncException
-      Nothing -> emitTiming timing >> refuse (displayException exception)
+    -- Narrowed to 'IOException': async exceptions are never caught by
+    -- 'try @IOException', so they propagate without a rethrow branch.
+    Left exception -> emitTiming timing >> refuse (displayException exception)
     Right (Left why) -> emitTiming timing >> refuse why
     Right (Right ()) -> emitTiming timing
 
@@ -286,7 +286,12 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
           forceStringDeep path `seq` size `seq`
           forceTimedText linkText `seq` Right (path, linkText, size)
         forceTimedText :: Text.Text -> ()
-        forceTimedText = Text.foldl' (\() _ -> ()) ()
+        forceTimedText input = go input
+          where
+            -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+            go rest = case Text.uncons rest of
+              Nothing -> ()
+              Just (c, after) -> c `seq` go after
         -- Build phase: per-link validate/extract timing plus link accounts
         -- in archive order, failing fast at the first stored size-step or
         -- canonical-validation error exactly as the legacy pass did.

@@ -20,7 +20,6 @@ module Data.Map.Strict
   ) where
 
 import Prelude hiding (lookup, map, null)
-import qualified Data.List as List
 
 data Map k v
   = Tip
@@ -76,7 +75,11 @@ insert !k !v (Bin sz kx vx l r) = case compare k kx of
   EQ -> Bin sz k v l r
 
 fromList :: (Ord k) => [(k, v)] -> Map k v
-fromList = List.foldl' (\acc (k, v) -> insert k v acc) empty
+fromList = go empty
+  where
+    -- Total: explicit strict tail recursion (no bare 'foldl'').
+    go !acc [] = acc
+    go !acc ((k, v) : rest) = go (insert k v acc) rest
 
 toList :: Map k v -> [(k, v)]
 toList m = go m []

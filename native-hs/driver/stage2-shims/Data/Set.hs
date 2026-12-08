@@ -16,7 +16,6 @@ module Data.Set
   ) where
 
 import Prelude hiding (null)
-import qualified Data.List as List
 
 data Set a
   = Tip
@@ -62,7 +61,11 @@ insert !x (Bin sz y l r) = case compare x y of
   EQ -> Bin sz x l r
 
 fromList :: (Ord a) => [a] -> Set a
-fromList = List.foldl' (\acc x -> insert x acc) empty
+fromList = go empty
+  where
+    -- Total: explicit strict tail recursion (no bare 'foldl'').
+    go !acc [] = acc
+    go !acc (x : rest) = go (insert x acc) rest
 
 toList :: Set a -> [a]
 toList = toAscList

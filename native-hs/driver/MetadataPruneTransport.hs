@@ -208,7 +208,12 @@ forceCompactDeep value = case value of
 -- | Touch every character so a retained leaf never pins a larger
 -- builder or decoded buffer through an unevaluated thunk.
 forceCompactText :: Text.Text -> ()
-forceCompactText = Text.foldl' (\() _ -> ()) ()
+forceCompactText input = go input
+  where
+    -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+    go rest = case Text.uncons rest of
+      Nothing -> ()
+      Just (c, after) -> c `seq` go after
 
 programShaOf :: TransportOuter -> String
 programShaOf (TransportOuter programSha _ _) = programSha
@@ -484,7 +489,12 @@ projectPass values = do
     forceTriple (Right (path, linkText, size)) =
       forceStringDeep path `seq` forceLinkText linkText `seq` size `seq` ()
     forceLinkText :: Text.Text -> ()
-    forceLinkText = Text.foldl' (\() _ -> ()) ()
+    forceLinkText input = go input
+      where
+        -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+        go rest = case Text.uncons rest of
+          Nothing -> ()
+          Just (c, after) -> c `seq` go after
     buildIndex
       :: [Either String (String, Text.Text, Integer)]
       -> Either String ([String], [Either String ProjectedLink], [(String, Text.Text)], [Integer])
@@ -571,7 +581,10 @@ renderPass keys rawLinks = do
 slimLinkForIndex :: JVal -> JVal
 slimLinkForIndex (JObj fields) =
   JObj [(key, slimTopField key value) | (key, value) <- fields, keepTopField key]
-slimLinkForIndex other = other
+slimLinkForIndex (JArr values) = JArr values
+slimLinkForIndex (JStr text) = JStr text
+slimLinkForIndex (JNum number) = JNum number
+slimLinkForIndex (JBool flag) = JBool flag
 
 keepTopField :: String -> Bool
 keepTopField key =
@@ -588,17 +601,26 @@ slimTopField _ value = value
 slimBindingRow :: JVal -> JVal
 slimBindingRow (JObj fields) =
   JObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind"]
-slimBindingRow other = other
+slimBindingRow (JArr values) = JArr values
+slimBindingRow (JStr text) = JStr text
+slimBindingRow (JNum number) = JNum number
+slimBindingRow (JBool flag) = JBool flag
 
 slimConstructorRow :: JVal -> JVal
 slimConstructorRow (JObj fields) =
   JObj [(key, value) | (key, value) <- fields, key == "id"]
-slimConstructorRow other = other
+slimConstructorRow (JArr values) = JArr values
+slimConstructorRow (JStr text) = JStr text
+slimConstructorRow (JNum number) = JNum number
+slimConstructorRow (JBool flag) = JBool flag
 
 slimStaticRow :: JVal -> JVal
 slimStaticRow (JObj fields) =
   JObj [(key, slimStaticField key value) | (key, value) <- fields, key == "id" || key == "args"]
-slimStaticRow other = other
+slimStaticRow (JArr values) = JArr values
+slimStaticRow (JStr text) = JStr text
+slimStaticRow (JNum number) = JNum number
+slimStaticRow (JBool flag) = JBool flag
 
 slimStaticField :: String -> JVal -> JVal
 slimStaticField "args" (JArr values) = JArr (map slimStaticArg values)
@@ -607,7 +629,10 @@ slimStaticField _ value = value
 slimStaticArg :: JVal -> JVal
 slimStaticArg (JObj fields) =
   JObj [(key, value) | (key, value) <- fields, key == "static" || key == "kind"]
-slimStaticArg other = other
+slimStaticArg (JArr values) = JArr values
+slimStaticArg (JStr text) = JStr text
+slimStaticArg (JNum number) = JNum number
+slimStaticArg (JBool flag) = JBool flag
 
 -- | Fully evaluate a resolved plan so the reachability index maps and any
 -- parse thunks shared with the original links are released before the render
@@ -659,7 +684,10 @@ exactObject what (JObj fields) expected
   | length fields == length expected && Set.fromList (map fst fields) == Set.fromList expected =
       Right fields
   | otherwise = Left (what ++ ": object keys do not match the V1 schema")
-exactObject what _ _ = Left (what ++ ": expected an object")
+exactObject what (JArr _) _ = Left (what ++ ": expected an object")
+exactObject what (JStr _) _ = Left (what ++ ": expected an object")
+exactObject what (JNum _) _ = Left (what ++ ": expected an object")
+exactObject what (JBool _) _ = Left (what ++ ": expected an object")
 
 exactEnvelopeObject :: String -> EnvelopeValue -> [String] -> Either String [(Text.Text, EnvelopeValue)]
 exactEnvelopeObject what (EnvelopeObject fields) expected
@@ -667,7 +695,10 @@ exactEnvelopeObject what (EnvelopeObject fields) expected
       && Set.fromList (map fst fields) == Set.fromList (map Text.pack expected) =
       Right fields
   | otherwise = Left (what ++ ": object keys do not match the V1 schema")
-exactEnvelopeObject what _ _ = Left (what ++ ": expected an object")
+exactEnvelopeObject what (EnvelopeArray _) _ = Left (what ++ ": expected an object")
+exactEnvelopeObject what (EnvelopeString _) _ = Left (what ++ ": expected an object")
+exactEnvelopeObject what (EnvelopeNumber _) _ = Left (what ++ ": expected an object")
+exactEnvelopeObject what (EnvelopeBoolean _) _ = Left (what ++ ": expected an object")
 
 requireEnvelopeText :: String -> String -> Maybe EnvelopeValue -> Either String ()
 requireEnvelopeText what expected (Just (EnvelopeString raw)) = do
@@ -762,8 +793,12 @@ utf8Size = foldM add 0
       where code = ord character
 
 utf8SizeText :: Text.Text -> Either String Integer
-utf8SizeText = Text.foldl' add (Right 0)
+utf8SizeText input = go (Right 0) input
   where
+    -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+    go !acc rest = case Text.uncons rest of
+      Nothing -> acc
+      Just (c, after) -> go (add acc c) after
     add (Left problem) _ = Left problem
     add (Right !total) character =
       let code = ord character

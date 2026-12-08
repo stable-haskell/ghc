@@ -57,9 +57,13 @@ mustCompact what value =
 toJValCompact :: CompactValue -> Maybe JVal
 toJValCompact CNull = Nothing
 toJValCompact (CBool flag) = Just (JBool flag)
-toJValCompact (CNum lexeme) = Just (JNum (Text.foldl' step 0 lexeme))
+toJValCompact (CNum lexeme) = Just (JNum (accumulate 0 lexeme))
   where
     step total digit = total * 10 + ord digit - ord '0'
+    -- Total: explicit strict tail recursion over digits (no bare 'foldl'').
+    accumulate !total rest = case Text.uncons rest of
+      Nothing -> total
+      Just (digit, after) -> accumulate (step total digit) after
 toJValCompact (CStr text) = Just (JStr (Text.unpack text))
 toJValCompact (CArr values) = JArr <$> mapM toJValCompact values
 toJValCompact (CObj fields) =

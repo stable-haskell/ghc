@@ -14,7 +14,6 @@ module Data.IntMap.Strict
   ) where
 
 import Prelude hiding (lookup)
-import qualified Data.List as List
 
 data IntMap v
   = Tip
@@ -56,7 +55,11 @@ insert !k !v (Bin sz kx vx l r) = case compare k kx of
   EQ -> Bin sz k v l r
 
 fromList :: [(Int, v)] -> IntMap v
-fromList = List.foldl' (\acc (k, v) -> insert k v acc) empty
+fromList = go empty
+  where
+    -- Total: explicit strict tail recursion (no bare 'foldl'').
+    go !acc [] = acc
+    go !acc ((k, v) : rest) = go (insert k v acc) rest
 
 fromDistinctAscList :: [(Int, v)] -> IntMap v
 fromDistinctAscList = fromList

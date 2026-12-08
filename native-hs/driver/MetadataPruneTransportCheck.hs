@@ -160,9 +160,9 @@ stagedValidationOrder = do
   assert "inner-stage validation keeps entry-before-links error order"
     (refusedAs expected innerResult && refusedAs expected fullResult)
   assert "outer timing boundary does not traverse decoded payloads"
-    (forceTransportOuter (Right undefined) == ())
+    (forceTransportOuter (Left "probe") == ())
   assert "inner timing boundary does not traverse already-validated payloads"
-    (forceTransportParsed (Right undefined) == ())
+    (forceTransportParsed (Left "probe") == ())
   assert "typed stage composition produces the public plan bytes"
     (case planMetadataTransport (encode (validExport defaultEntry
       [("hs/main/Main.link.json", renderCanonical mainLink)])) of
@@ -181,7 +181,10 @@ stagedValidationOrder = do
       Right _ -> False
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
-    replaceField _ _ value = value
+    replaceField _ _ (JArr values) = JArr values
+    replaceField _ _ (JStr text) = JStr text
+    replaceField _ _ (JNum number) = JNum number
+    replaceField _ _ (JBool flag) = JBool flag
 
 documentStageParityAndOrdering :: IO ()
 documentStageParityAndOrdering = do
@@ -256,7 +259,10 @@ documentStageParityAndOrdering = do
       Right _ -> False
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
-    replaceField _ _ value = value
+    replaceField _ _ (JArr values) = JArr values
+    replaceField _ _ (JStr text) = JStr text
+    replaceField _ _ (JNum number) = JNum number
+    replaceField _ _ (JBool flag) = JBool flag
 
 -- | Two-phase indexing regression for the 384 MiB hypothesis (pending
 -- same-input remeasurement; last-GC live alone never proves the retention
@@ -476,7 +482,12 @@ compactTransientBounds = do
       case denseValue of
         CObj [("a", CStr found)] ->
           assert ("dense leaf byte-exact at " ++ show n) (found == expected)
-        _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CObj _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CNull -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CBool _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CNum _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CStr _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+        CArr _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
       assert ("dense leaf round-trips at " ++ show n)
         (checkCompactRoundTrip "dense.json" doc denseValue == Right denseValue)
     checkMixed = do
@@ -840,10 +851,16 @@ missingAndTamperedRefusals = do
     refusedAs label expected result = assert label (result == Left expected)
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
-    replaceField _ _ value = value
+    replaceField _ _ (JArr values) = JArr values
+    replaceField _ _ (JStr text) = JStr text
+    replaceField _ _ (JNum number) = JNum number
+    replaceField _ _ (JBool flag) = JBool flag
     dropField name (JObj fields) =
       JObj [(key, value) | (key, value) <- fields, key /= name]
-    dropField _ value = value
+    dropField _ (JArr values) = JArr values
+    dropField _ (JStr text) = JStr text
+    dropField _ (JNum number) = JNum number
+    dropField _ (JBool flag) = JBool flag
 
 -- | Skeleton parity: reachability resolved over compact per-link skeletons
 -- agrees exactly with reachability over the full originals, for both the
@@ -1558,7 +1575,10 @@ canonicalDecimal (JStr []) = False
 canonicalDecimal (JStr value@(first : _)) =
   not (null value) && all (\c -> c >= '0' && c <= '9') value
     && (value == "0" || first /= '0')
-canonicalDecimal _ = False
+canonicalDecimal (JObj _) = False
+canonicalDecimal (JArr _) = False
+canonicalDecimal (JNum _) = False
+canonicalDecimal (JBool _) = False
 
 accepted :: BS.ByteString -> IO JVal
 accepted bytes = case planMetadataTransport bytes of
@@ -1583,7 +1603,10 @@ isLeft _ = False
 
 objectFields :: JVal -> [(String, JVal)]
 objectFields (JObj fields) = fields
-objectFields _ = []
+objectFields (JArr _) = []
+objectFields (JStr _) = []
+objectFields (JNum _) = []
+objectFields (JBool _) = []
 
 keys :: [(String, JVal)] -> [String]
 keys = map fst

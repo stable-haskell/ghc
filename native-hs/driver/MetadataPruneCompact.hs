@@ -120,12 +120,16 @@ parseCNumber input offset =
            Just ('E', _) -> Left "V1.1: fraction or exponent"
            _ | width > 10 -> Left "V1.1: number out of range"
              | otherwise ->
-                 let value = Text.foldl' step 0 digits
+                 let value = accumulate 0 digits
                  in if value >= 2 ^ (31 :: Integer)
                       then Left "V1.1: number out of range"
                       else Right (CNum digits, rest, offset + width)
   where
     step total digit = total * 10 + toInteger (ord digit - ord '0')
+    -- Total: explicit strict tail recursion over digits (no bare 'foldl'').
+    accumulate !total rest = case Text.uncons rest of
+      Nothing -> total
+      Just (digit, after) -> accumulate (step total digit) after
 
 -- | Canonical strings: raw control characters refused; only @\"@,
 -- @\\\\@ and @\\u00xx@ (lowercase hex, control characters only) escapes.
@@ -513,7 +517,11 @@ reachCompact roots bindings constructors definitions = go Set.empty (Set.toList 
           then Right work
           else Left ("reachable binding " ++ Text.unpack key ++ " names a missing constructor")
       _ -> Left ("reachable binding " ++ Text.unpack key ++ " has an unsupported reference identity")
-    referenceCompact key _ _ = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+    referenceCompact key _ CNull = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+    referenceCompact key _ (CBool _) = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+    referenceCompact key _ (CNum _) = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+    referenceCompact key _ (CStr _) = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+    referenceCompact key _ (CArr _) = Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
 
     staticEdgesCompact key owner work = do
       fields <- case Map.lookup owner definitions >>= Map.lookup key of
@@ -530,7 +538,11 @@ reachCompact roots bindings constructors definitions = go Set.empty (Set.toList 
             dep <- compactIdentityKey ("static dependency from " ++ Text.unpack key) (Just value)
             pure (dep : work)
       _ -> Right work
-    staticArgCompact _ work _ = Right work
+    staticArgCompact _ work CNull = Right work
+    staticArgCompact _ work (CBool _) = Right work
+    staticArgCompact _ work (CNum _) = Right work
+    staticArgCompact _ work (CStr _) = Right work
+    staticArgCompact _ work (CArr _) = Right work
 
 -- ------------------------------------------------------------ filtering
 
@@ -568,7 +580,11 @@ oneCompactLink keys (done, totals) (CObj fields) = do
       counts = PruneCounts 1 nRows nKept beforeStatic afterStatic
       !totals' = addCounts totals counts
   pure (CObj (map replace fields) : done, totals')
-oneCompactLink _ _ _ = Left "indexed link is not an object"
+oneCompactLink _ _ CNull = Left "indexed link is not an object"
+oneCompactLink _ _ (CBool _) = Left "indexed link is not an object"
+oneCompactLink _ _ (CNum _) = Left "indexed link is not an object"
+oneCompactLink _ _ (CStr _) = Left "indexed link is not an object"
+oneCompactLink _ _ (CArr _) = Left "indexed link is not an object"
 
 -- | B3: fused strict filter-plus-counts over binding rows. The kept
 -- list keeps 'filterM' order; both counts are forced per row so no
@@ -614,7 +630,11 @@ compactRowKey :: CompactValue -> Maybe Text.Text
 compactRowKey (CObj fields) = case lookup "id" fields of
   Just value@(CObj (_ : _)) -> Just (compactIdentityText value)
   _ -> Nothing
-compactRowKey _ = Nothing
+compactRowKey CNull = Nothing
+compactRowKey (CBool _) = Nothing
+compactRowKey (CNum _) = Nothing
+compactRowKey (CStr _) = Nothing
+compactRowKey (CArr _) = Nothing
 
 -- ------------------------------------------------------------ link rendering
 
@@ -629,8 +649,12 @@ compactCanonicalSize CNull = Right 4
 compactCanonicalSize (CBool True) = Right 4
 compactCanonicalSize (CBool False) = Right 5
 compactCanonicalSize (CNum lexeme) = Right (toInteger (Text.length lexeme))
-compactCanonicalSize (CStr text) = (+ 2) <$> Text.foldl' addChar (Right 0) text
+compactCanonicalSize (CStr text) = (+ 2) <$> go (Right 0) text
   where
+    -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+    go !acc rest = case Text.uncons rest of
+      Nothing -> acc
+      Just (c, after) -> go (addChar acc c) after
     addChar (Left problem) _ = Left problem
     addChar (Right total) c = total `seq` case c of
       '"' -> Right (total + 2)
@@ -752,7 +776,11 @@ validateCValue input depth offset = case Text.uncons input of
 validateCNumber :: Text.Text -> Int -> Either String (Text.Text, Int)
 validateCNumber input offset = case parseCNumber input offset of
   Right (CNum _, rest, off) -> Right (rest, off)
-  Right _ -> Left "V1.1: invalid number"
+  Right (CNull, _, _) -> Left "V1.1: invalid number"
+  Right (CBool _, _, _) -> Left "V1.1: invalid number"
+  Right (CStr _, _, _) -> Left "V1.1: invalid number"
+  Right (CArr _, _, _) -> Left "V1.1: invalid number"
+  Right (CObj _, _, _) -> Left "V1.1: invalid number"
   Left why -> Left why
 
 -- | String scan without building: same escapes, offsets and diagnostics as
@@ -932,7 +960,11 @@ numberOrAdvance valueText valueOff depth
   | maybe False isDigit (fst <$> Text.uncons valueText) =
       case parseCNumber valueText valueOff of
         Right (CNum digits, rest, off) -> Right (Just digits, rest, off)
-        Right _ -> Left "V1.1: invalid number"
+        Right (CNull, _, _) -> Left "V1.1: invalid number"
+        Right (CBool _, _, _) -> Left "V1.1: invalid number"
+        Right (CStr _, _, _) -> Left "V1.1: invalid number"
+        Right (CArr _, _, _) -> Left "V1.1: invalid number"
+        Right (CObj _, _, _) -> Left "V1.1: invalid number"
         Left why -> Left why
   | otherwise = do
       (rest, off) <- validateCValue valueText depth valueOff
@@ -1444,7 +1476,12 @@ forceProjectedLink (ProjectedLink name bindings constructors statics) =
 -- | Touch every character so a retained slice never pins a larger decoded
 -- buffer through an unevaluated thunk.
 forceText :: Text.Text -> ()
-forceText = Text.foldl' (\() _ -> ()) ()
+forceText input = go input
+  where
+    -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+    go rest = case Text.uncons rest of
+      Nothing -> ()
+      Just (c, after) -> c `seq` go after
 
 -- | Logical size of one projection: captured identity and module bytes.
 -- A byte-size account for the per-link diagnostic line, never a residency
@@ -1505,8 +1542,12 @@ renderSplicedLink keys path text = do
 -- contributes its UTF-8 width. Canonical slices contain no raw controls
 -- and no lone surrogates, so the only failure arm is unreachable.
 sliceWidth :: Text.Text -> Either String Integer
-sliceWidth = Text.foldl' step (Right 0)
+sliceWidth input = go (Right 0) input
   where
+    -- Total: explicit strict tail recursion over characters (no bare 'foldl'').
+    go !acc rest = case Text.uncons rest of
+      Nothing -> acc
+      Just (c, after) -> go (step acc c) after
     step (Left problem) _ = Left problem
     step (Right total) char = (+ total) <$> utf8Width char
 

@@ -17,7 +17,6 @@ module Data.IntSet
   ) where
 
 import Prelude hiding (null)
-import qualified Data.List as List
 
 data IntSet
   = Tip
@@ -70,7 +69,11 @@ deleteFindMin (Bin _ x l r) =
   in (xm, balanceR x l' r)
 
 fromList :: [Int] -> IntSet
-fromList = List.foldl' (\acc x -> insert x acc) empty
+fromList = go empty
+  where
+    -- Total: explicit strict tail recursion (no bare 'foldl'').
+    go !acc [] = acc
+    go !acc (x : rest) = go (insert x acc) rest
 
 toList :: IntSet -> [Int]
 toList s = go s []
@@ -79,7 +82,11 @@ toList s = go s []
     go (Bin _ x l r) acc = go l (x : go r acc)
 
 union :: IntSet -> IntSet -> IntSet
-union s1 s2 = List.foldl' (\acc x -> insert x acc) s1 (toList s2)
+union s1 s2 = go s1 (toList s2)
+  where
+    -- Total: explicit strict tail recursion (no bare 'foldl'').
+    go !acc [] = acc
+    go !acc (x : rest) = go (insert x acc) rest
 
 delta :: Int
 delta = 3

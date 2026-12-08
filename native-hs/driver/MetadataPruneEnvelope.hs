@@ -81,11 +81,16 @@ parseNumber (Cursor input offset) =
            Just ('E', _) -> Left "V1.1: fraction or exponent"
            _ | digitCount > 10 -> Left "V1.1: number out of range"
              | otherwise ->
-                 let number = Text.foldl' (\total character ->
-                       total * 10 + toInteger (ord character - ord '0')) 0 digits
+                 let number = accumulate 0 digits
                  in if number >= 2 ^ (31 :: Integer)
                       then Left "V1.1: number out of range"
                       else Right (EnvelopeNumber (fromInteger number), Cursor rest (offset + digitCount))
+  where
+    -- Total: explicit strict tail recursion over digits (no bare 'foldl'').
+    accumulate !total rest = case Text.uncons rest of
+      Nothing -> total
+      Just (character, after) ->
+        accumulate (total * 10 + toInteger (ord character - ord '0')) after
 
 parseString :: Cursor -> Either String (Text, Cursor)
 parseString cursor = case nextChar cursor of
