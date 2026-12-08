@@ -1586,7 +1586,8 @@ lookupRecUpdFields flds
             fld1_cons_fields
               = fmap (lkp_con_fields hsc_env gre_env)
               $ getUniqSet fld1_cons
-          failWithTc $ badFieldsUpd (NE.toList flds) fld1_cons_fields } }
+          failWithTc $ badFieldsUpd (NE.toList flds) fld1_cons_fields
+          } }
 
   where
     intersect_by_cons :: NE.NonEmpty FieldGlobalRdrElt
@@ -1648,8 +1649,7 @@ getUpdFieldLbls
 -- (see Wrinkle [Out of scope constructors] in Note [Disambiguating record updates]
 -- in GHC.Rename.Pat).
 badFieldsUpd
-  :: (OutputableBndrId p)
-  => [LHsRecUpdField (GhcPass p) q]
+  :: [LHsRecUpdField GhcPs GhcPs]
                -- ^ Field names that don't belong to a single datacon
   -> UniqFM ConLikeName [FieldLabel]
       -- ^ The list of field labels for each constructor.
