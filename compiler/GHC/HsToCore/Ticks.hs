@@ -1,5 +1,7 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE NondecreasingIndentation #-}
+{-# LANGUAGE TypeApplications #-}
 
 {-# OPTIONS_GHC -Wno-incomplete-record-updates #-}
 
@@ -401,9 +403,15 @@ addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
     patvar_tickss <- case simplePatId of
       Just{} -> return initial_patvar_tickss
       Nothing -> do
-        -- MicroHs leaves collectPatBinders at [IdP a], which has no
-        -- NamedThing. The PatBind is GhcTc, so the binders are Ids.
-        let patvars = map getOccString (mhsTcIds (collectPatBinders CollNoDictBinders lhs))
+        -- MicroHs leaves collectPatBinders at [IdP a]: no CollectPass,
+        -- and no NamedThing. The PatBind is GhcTc, so the binders are Ids.
+#if defined(__MHS__)
+        let patvars = map getOccString
+              (mhsTcIds (collectPatBinders @GhcTc CollNoDictBinders
+                           (unsafeCoerce lhs :: LPat GhcTc)))
+#else
+        let patvars = map getOccString (collectPatBinders CollNoDictBinders lhs)
+#endif
         patvar_ticks <- mapM (\v -> bindTick density v (locA pos) fvs) patvars
         return
           (zipWith mbCons patvar_ticks
@@ -1407,15 +1415,46 @@ class CollectFldBinders a where
   collectFldBinds :: a -> IdEnv Id
 
 instance CollectBinders (LocatedA (Pat GhcTc)) where
-  collectBinds pat = mhsTcIds (collectPatBinders CollNoDictBinders pat)
+#if defined(__MHS__)
+  collectBinds pat =
+    mhsTcIds (collectPatBinders @GhcTc CollNoDictBinders
+                (unsafeCoerce pat :: LPat GhcTc))
+#else
+  collectBinds = collectPatBinders CollNoDictBinders
+#endif
 instance CollectBinders [LocatedA (Pat GhcTc)] where
-  collectBinds pats = mhsTcIds (collectPatsBinders CollNoDictBinders pats)
+#if defined(__MHS__)
+  collectBinds pats =
+    mhsTcIds (collectPatsBinders @GhcTc CollNoDictBinders
+                (unsafeCoerce pats :: [LPat GhcTc]))
+#else
+  collectBinds = collectPatsBinders CollNoDictBinders
+#endif
 instance CollectBinders (HsLocalBinds GhcTc) where
-  collectBinds bnds = mhsTcIds (collectLocalBinders CollNoDictBinders bnds)
+#if defined(__MHS__)
+  collectBinds bnds =
+    mhsTcIds (collectLocalBinders @'Typechecked CollNoDictBinders
+                (unsafeCoerce bnds
+                   :: HsLocalBindsLR (GhcPass 'Typechecked) (GhcPass 'Typechecked)))
+#else
+  collectBinds = collectLocalBinders CollNoDictBinders
+#endif
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsExpr GhcTc)))] where
-  collectBinds stmts = mhsTcIds (collectLStmtsBinders CollNoDictBinders stmts)
+#if defined(__MHS__)
+  collectBinds stmts =
+    mhsTcIds (collectLStmtsBinders @'Typechecked CollNoDictBinders
+                (unsafeCoerce stmts :: [ExprLStmt GhcTc]))
+#else
+  collectBinds = collectLStmtsBinders CollNoDictBinders
+#endif
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsCmd GhcTc)))] where
-  collectBinds stmts = mhsTcIds (collectLStmtsBinders CollNoDictBinders stmts)
+#if defined(__MHS__)
+  collectBinds stmts =
+    mhsTcIds (collectLStmtsBinders @'Typechecked CollNoDictBinders
+                (unsafeCoerce stmts :: [CmdLStmt GhcTc]))
+#else
+  collectBinds = collectLStmtsBinders CollNoDictBinders
+#endif
 
 -- Collectors return [IdP p]. GHC reduces that to [Id] at GhcTc. MicroHs
 -- does not, so getOccString and CollectBinders see [IdP a].
