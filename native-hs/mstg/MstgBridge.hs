@@ -224,11 +224,19 @@ toJstgDoc mm =
           , leTyCons = Map.fromList [(tycon, map fst ctors) | MstgTyCon tycon ctors <- mstgTyCons mm]
           , leGlobals = Set.fromList [miName (mbIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
           }
-      maxOrd = maximum (0 : [ord | item <- mstgItems mm, binder <- allBinders item, Just ord <- [miOrdinal (mbIdent binder)]])
+      maxOrd = maxOrdOf 0 [ord | item <- mstgItems mm, binder <- allBinders item, Just ord <- [miOrdinal (mbIdent binder)]]
    in evalFresh (lowerModule env mm) (maxOrd + 1)
   where
     repsOf (FieldReps reps) = Just reps
     repsOf (UnboxedLayout _) = Nothing
+    -- INV-QUAL-004: explicit strict tail recursion instead of the
+    -- partial 'maximum' (which throws on @[]@). The @0@ seed keeps
+    -- the empty-module floor, so reachable behaviour is identical.
+    maxOrdOf :: Integer -> [Integer] -> Integer
+    maxOrdOf acc [] = acc
+    maxOrdOf acc (o : os) =
+      let acc' = if o > acc then o else acc
+       in acc' `seq` maxOrdOf acc' os
     allBinders (MBindGroup _ binds) = concatMap bindBinders binds
     allBinders (MStringItem binder _) = [binder]
     bindBinders (MstgBind binder rhs) = binder : rhsBinders rhs
@@ -246,7 +254,22 @@ toJstgDoc mm =
       MTmcLoop hole _ nil _ _ _ -> hole : exprBinders nil
       MSimdCountedLoop _ idx _ body -> idx : exprBinders body
       MChargeBytes _ body -> exprBinders body
-      _ -> []
+      -- INV-QUAL-004: every binder-free leaf shape is named, so a new
+      -- 'MstgExpr' variant fails the build (-Wincomplete-uni-patterns)
+      -- instead of silently reporting no binders.
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MRegionVirtualCon _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MMakeHaskellWeak _ _ _ -> []
     altBinders (MstgAlt _ binders rhs) = binders ++ exprBinders rhs
 
 freshOrd :: Fresh Integer

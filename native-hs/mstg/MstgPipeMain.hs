@@ -9,7 +9,7 @@
 -- requested composable pass pipeline under @-dmstg-lint@ when asked, and
 -- writes the result to @OUT@ (or @stdout@). @--passes=@ with an empty list
 -- runs zero passes; the default is the full default pipeline.
-module Main where
+module Main (main) where
 
 import qualified Data.ByteString as BS
 import Data.List (intercalate)
@@ -386,7 +386,7 @@ renderJson val = render val ""
     render (JBool True) = showString "true"
     render (JBool False) = showString "false"
     render (JNum text) = showString text
-    render (JStr text) = quoteShow text
+    render (JStr text) = showString (quoteJson text)
     render (JArr vals) = showChar '[' . renderSeq render vals . showChar ']'
     render (JObj fields) = showChar '{' . renderSeq renderField fields . showChar '}'
     renderField (key, fieldVal) = quoteShow key . showChar ':' . render fieldVal

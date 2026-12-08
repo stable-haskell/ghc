@@ -403,7 +403,12 @@ evalExpr env expr = case expr of
     MPrimOp name -> do
       vals <- mapM (\arg -> forceVal =<< evalArg env arg) args
       evalPrimOp name vals
-    _ -> throwE "only primops evaluate (no foreign or primcall)"
+    -- INV-QUAL-004: every non-primop shape is named, so a new
+    -- 'MstgOp' variant fails the build (-Wincomplete-uni-patterns)
+    -- instead of silently refusing as foreign.
+    MPrimCall _ _ -> throwE "only primops evaluate (no foreign or primcall)"
+    MForeignDynamic _ _ -> throwE "only primops evaluate (no foreign or primcall)"
+    MForeignStatic _ _ _ _ -> throwE "only primops evaluate (no foreign or primcall)"
   MCase scrut binder _ alts -> do
     scrutVal <- forceVal =<< evalExpr env scrut
     matchAlts scrutVal binder alts env
@@ -457,7 +462,11 @@ evalLet _ binds body env = do
     isThunkRhs (MThunk _) = True
     isThunkRhs (MSingleEntry _) = True
     isThunkRhs (MSelector _ _ _) = True
-    isThunkRhs _ = False
+    -- INV-QUAL-004: the non-thunk 'MstgRhs' shapes are named, so a
+    -- new variant fails the build (-Wincomplete-uni-patterns)
+    -- instead of silently classifying as a non-thunk.
+    isThunkRhs (MClosure _ _ _ (_ : _) _ _ _) = False
+    isThunkRhs (MConRhs _ _ _ _) = False
     installThunk fullEnv (MstgBind _ rhs, addr) = updateThunk addr (thunkState fullEnv rhs)
     thunkState fullEnv rhs = case rhs of
       MClosure _ _ _ [] cbody _ _ -> Unevaluated cbody fullEnv
