@@ -102,11 +102,11 @@ changeGate :: String -> Plan -> Plan
 changeGate gate plan = plan {pAdmission = (pAdmission plan) {aGate = gate}}
 
 expectedCode :: Op -> Integer -> Integer -> [Op]
-expectedCode physical dividendBank divisorBank =
+expectedCode compute dividendBank divisorBank =
   [ OLabel "entry" [0, 1]
   , OALoad 1, OGetField, OLdcInt dividendBank, OLALoad, OLStore 2
   , OALoad 1, OGetField, OLdcInt divisorBank, OLALoad, OLStore 4
-  , OLLoad 2, OLLoad 4, physical, OLStore 6
+  , OLLoad 2, OLLoad 4, compute, OLStore 6
   , OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn
   ]
 
@@ -193,7 +193,7 @@ positiveChecks =
         && pAdmission p == Admission (pWorker p) docHash sourceHash planGateV113))
   , ("current unprofiled closure marker remains valid", acceptedQ
       (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}
-                    other -> other) quotDoc)
+                     other -> other) quotDoc)
       roundTrip)
   , ("slots, reserved pair, and unchanged instruction cap", acceptedQ quotDoc (\p ->
       pSlots p == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]

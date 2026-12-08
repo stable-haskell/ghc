@@ -28,7 +28,6 @@ import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -131,6 +130,16 @@ formal value = do
       && identOrd ident /= Nothing) (Left "formal.id is not an ordinal-bearing local identity")
   Right ident
 
+-- Total: explicit strict recursion over decimal digits (no bare 'foldl'').
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go n [] = n
+    go n (c : rest) =
+      let n' = n * 10 + toInteger (ord c - ord '0')
+      in n' `seq` go n' rest
+
 -- Parse only bounded canonical unsigned ASCII decimal, then encode the
 -- exact bit pattern as the existing signed-int64 OLdcLong wire vocabulary.
 wordLiteral :: JVal -> Either String Integer
@@ -145,7 +154,7 @@ wordLiteral value = do
   digits <- text "value" fields
   unless (length digits <= 20 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 18446744073709551615) (Left "word literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where
