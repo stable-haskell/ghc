@@ -474,15 +474,13 @@ decUleb128 bs = go bs 0 0
   where
     go :: B.ByteString -> Int -> Word64 -> Either String (Word64, B.ByteString)
     go rest shift acc =
-      if B.null rest
-        then Left "uleb128: truncated continuation"
-        else
+      case B.uncons rest of
+        Nothing -> Left "uleb128: truncated continuation"
+        Just (byte, restAfter) ->
           if shift >= 70
             then Left "uleb128: overflow past 64 bits"
             else
-              let byte = B.head rest
-                  restAfter = B.tail rest
-                  acc' = acc .|. (fromIntegral (byte .&. 0x7F) `shiftL` shift)
+              let acc' = acc .|. (fromIntegral (byte .&. 0x7F) `shiftL` shift)
                in if byte .&. 0x80 == 0
                     then Right (acc', restAfter)
                     else go restAfter (shift + 7) acc'

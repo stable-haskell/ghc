@@ -80,6 +80,7 @@ module BcoV2Interp
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.List (foldl')
 import Data.Bits
   ( (.&.)
   , (.|.)
@@ -1570,7 +1571,7 @@ parseHex :: String -> Int -> String -> Either InterpError Integer
 parseHex s digits what
   | null s || length s > digits || any (not . isHexDigit) s =
       Left (ValueError ("bad " ++ what ++ ": " ++ s))
-  | otherwise = Right (foldl step 0 s)
+  | otherwise = Right (Data.List.foldl' step 0 s)
   where
     step acc c = acc * 16 + toInteger (digitToInt c)
 
@@ -1710,6 +1711,6 @@ parseHexB3 :: String -> Int -> String -> Either InterpError Integer
 parseHexB3 s digits what
   | null s || length s > digits || any (not . isHexDigit) s =
       Left (ValueError ("bad " ++ what ++ ": " ++ s))
-  | otherwise = Right (foldl' step 0 s)
+  | otherwise = Right (Data.List.foldl' step 0 s)
   where
     step acc c = acc * 16 + toInteger (digitToInt c)

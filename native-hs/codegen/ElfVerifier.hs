@@ -210,7 +210,10 @@ readElfSym bs symOff strOff i = do
   let off = symOff + i * 24
   name <- getU32 bs off
   info <- getBytes bs (off + 4) 1
-  if B.head info `shiftR` 4 /= 1
+  infoByte <- case B.uncons info of
+    Just (b, _) -> Right b
+    Nothing -> Left "elf: symbol is not STB_GLOBAL"
+  if infoByte `shiftR` 4 /= 1
     then Left "elf: symbol is not STB_GLOBAL"
     else Right ()
   shndx <- getU16 bs (off + 6)
