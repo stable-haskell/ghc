@@ -2586,10 +2586,14 @@ kcCheckDeclHeader_sig
 --   kind(returned PolyTcTyCon) = sig_kind
 --
 kcCheckDeclHeader_sig sig_kind name flav
-          (HsQTvs { hsq_ext      = implicit_nms
+          (HsQTvs { hsq_ext      = implicit_nms_ext
                   , hsq_explicit = hs_tv_bndrs }) kc_res_ki
   = addErrCtxt (TyConDeclCtxt name flav) $
-    do { skol_info <- mkSkolemInfo (TyConSkol flav name)
+    -- XHsQTvs GhcRn is [Name]. MicroHs does not reduce that family
+    -- before Foldable instance search, so null never sees the list.
+    do { let implicit_nms :: [Name]
+             implicit_nms = implicit_nms_ext
+       ; skol_info <- mkSkolemInfo (TyConSkol flav name)
        ; let avoid_occs = map nameOccName (hsLTyVarNames hs_tv_bndrs)
        ; (sig_tcbs :: [TcTyConBinder], sig_res_kind :: Kind)
              <- splitTyConKind skol_info emptyInScopeSet
