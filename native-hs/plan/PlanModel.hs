@@ -1445,6 +1445,19 @@ gateVocabulary gate ops
       | op == OLURem = Right ()
       | otherwise = admitV12 op
 
+-- | Total strict maximum over occupied slot indices plus one
+-- (INV-QUAL-004: no partial 'maximum'): identical to 'maximum' on the
+-- always-non-empty occupied list (every entry is positive, so the 0
+-- seed never wins); the accumulator is forced at each step so no
+-- thunks accumulate.
+strictMaxUsage :: [Int] -> Int
+strictMaxUsage = go 0
+  where
+    go acc [] = acc
+    go acc (x : xs) =
+      let acc2 = if x > acc then x else acc
+       in acc2 `seq` go acc2 xs
+
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
 -- Returns the lookup table and the full occupied index list.
 checkSlots :: [SlotDecl] -> Either String ([(Int, (Int, SlotType))], [Int])
@@ -1453,7 +1466,7 @@ checkSlots decls = do
   let ordered = sort [(sStart d, (sCat d, sType d)) | d <- decls]
   checkDisjoint ordered
   let occupied = [0, 1] ++ concatMap expand decls
-      usage = maximum (map (+ 1) occupied)
+      usage = strictMaxUsage (map (+ 1) occupied)
   if usage > limitMaxSlots
     then Left "slot usage exceeds max_slots"
     else Right (ordered, occupied)

@@ -276,9 +276,22 @@ newCompositeSize = go 0 0
     go total count (s : rest) =
       let total' = total + s in total' `seq` go total' (count + 1) rest
 
+-- | Total strict minimum over alias-closure candidates (INV-QUAL-004:
+-- no partial 'minimum'): identical to 'minimum' on the non-empty
+-- closure (which seeds @[path]@ and only grows, so it can never be
+-- empty); the empty arm is unreachable fail-closed evidence.
+strictMinimumCanonical :: [String] -> String
+strictMinimumCanonical [] = ""
+strictMinimumCanonical (x : xs) = go x xs
+  where
+    go acc [] = acc
+    go acc (y : ys) =
+      let acc2 = if y < acc then y else acc
+       in acc2 `seq` go acc2 ys
+
 -- | Pre-B3 alias closure over a scanned seen-list.
 oldCanonical :: AliasPairs -> String -> String
-oldCanonical aliases path = minimum (closure [path] [path])
+oldCanonical aliases path = strictMinimumCanonical (closure [path] [path])
   where
     neighbours p =
       [b | (a, b) <- aliases, a == p]

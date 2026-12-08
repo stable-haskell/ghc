@@ -2477,8 +2477,19 @@ emitTables policy asm model rvas = do
       ridW t = if rowsOf t < 65536 then 2 else 4
       codedW :: Int -> [Word8] -> Int
       codedW tagBits ts =
-        let mx = maximum (0 : map rowsOf ts)
+        let mx = strictMaxRows (map rowsOf ts)
         in if mx * ((1 :: Int) `shiftL` tagBits) < 65536 then 2 else 4
+      -- Total strict maximum row count with a 0 floor (INV-QUAL-004:
+      -- no partial 'maximum'): identical to @maximum (0 : rows)@ on
+      -- every input; the accumulator is forced at each step so no
+      -- thunks accumulate (See Note [B3 CLR Emit Perf]).
+      strictMaxRows :: [Int] -> Int
+      strictMaxRows = go 0
+        where
+          go acc [] = acc
+          go acc (x : xs) =
+            let acc2 = if x > acc then x else acc
+             in acc2 `seq` go acc2 xs
       wTypeDefOrRef = codedW 2 [2, 1, 27]
       wResScope = codedW 2 [0, 3, 35, 1]
       wMemRefParent = codedW 3 [2, 1, 3, 6, 27]

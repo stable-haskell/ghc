@@ -26,7 +26,7 @@ main=do
      saved=[(length [() | c<-caseSaved site,captureReps c==[AstRep "int"]]
             ,length [() | c<-caseSaved site,captureReps c==[AstRep "lifted"]]) | site<-lexicalCases plan]
  assert "actual local thunk inventory" (length thunks==136)
- assert "actual captured environment maximum" (maximum layouts==(4,4))
+ assert "actual captured environment maximum" (strictMaxLayout layouts==(4,4))
  assert "actual boxed-case suspension liveness" (saved==[(0,0),(1,0),(2,3),(3,3)])
  assert "source thunk arities remain nullary" (all ((==0) . thunkSourceArity) thunks)
  assert "actual source byte literals" (length (lexicalLiterals plan)==4)
@@ -54,6 +54,19 @@ main=do
  assert label ok=unless ok (fail label)
  refuses (Left _)=True
  refuses _=False
+
+-- | Total strict maximum over captured-environment layout pairs
+-- (INV-QUAL-004: no partial 'maximum'): identical to 'maximum' on the
+-- non-empty layout list (the seed @(0,0)@ sits below every layout, so
+-- the seeded fold agrees with the unseeded one); the empty input maps
+-- to the seed instead of crashing.
+strictMaxLayout :: [(Int, Int)] -> (Int, Int)
+strictMaxLayout = go (0, 0)
+  where
+    go acc [] = acc
+    go acc (p : ps) =
+      let acc2 = if p > acc then p else acc
+       in acc2 `seq` go acc2 ps
 
 -- The mapper is called only with closures, but its type stays total to avoid
 -- using partial record updates in synthetic tests.

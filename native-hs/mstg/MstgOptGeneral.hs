@@ -552,10 +552,22 @@ trySpliceNullaryJoin binder rhs body = case rhs of
 -- duplicated binders are renamed; the walk is deterministic (fresh
 -- ordinals ascend in traversal order) and idempotent (a second run
 -- finds no duplicates and changes nothing).
+-- | Total strict maximum over binder ordinals with a 0 floor
+-- (INV-QUAL-004: no partial 'maximum'): identical to
+-- @maximum (0 : ords)@ on every input; the accumulator is forced at
+-- each step so no thunks accumulate.
+strictMaximumOrdinal :: [Integer] -> Integer
+strictMaximumOrdinal = go 0
+  where
+    go acc [] = acc
+    go acc (x : xs) =
+      let acc2 = if x > acc then x else acc
+       in acc2 `seq` go acc2 xs
+
 uniquifyLocals :: MstgExpr -> MstgExpr
 uniquifyLocals expr = fst (go Set.empty Map.empty base expr)
   where
-    base = 1 + maximum (0 : [o | Just o <- map miOrdinal (Set.toList idents)])
+    base = 1 + strictMaximumOrdinal [o | Just o <- map miOrdinal (Set.toList idents)]
     idents = boundIdentsExpr expr `Set.union` freeVarsExprSet expr
     rename renaming v = Map.findWithDefault v v renaming
     -- Every binder a processed right-hand side contributes to the
@@ -3500,7 +3512,7 @@ grinSweep prog facts =
   where
     bind0 = grinBindMap facts
     field0 = grinFieldMap facts
-    bindRhs = Map.foldlWithKey' addRhs bind0 (grinRhsMap prog)
+    bindRhs = goRhs bind0 (Map.toAscList (grinRhsMap prog))
     bindCalls = strictLeft addCalls bindRhs (grinCallList prog)
     bindParams = strictLeft addExportSeed bindCalls (grinParamList prog)
     bindCases = strictLeft addCase bindParams (grinCaseList prog)
@@ -3508,6 +3520,15 @@ grinSweep prog facts =
     fieldBuilds = strictLeft addBuild field0 (grinBuildList prog)
     field2 = fieldBuilds
     lookField key = Map.findWithDefault Set.empty key field0
+    -- Total strict recursion over the ascending RHS entries
+    -- (INV-QUAL-004: no 'Map.foldlWithKey' in code): identical values
+    -- to the old fold on every input ('Map.foldlWithKey'' visits keys
+    -- ascending, exactly like 'Map.toAscList'); the accumulator is
+    -- forced at each step so no thunks accumulate.
+    goRhs acc [] = acc
+    goRhs acc ((binder, rhs) : rest) =
+      let acc2 = addRhs acc binder rhs
+       in acc2 `seq` goRhs acc2 rest
     addRhs acc binder rhs = case rhs of
       GrinFun _ _ -> acc
       GrinThunk body ->

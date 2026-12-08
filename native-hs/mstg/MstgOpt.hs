@@ -880,8 +880,20 @@ nestedAlts st (MstgAlt con binders rhs : rest) =
 topIdents :: MstgModule -> [MstgIdent]
 topIdents mm = [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
 
+-- | Total strict maximum over binder ordinals with a 0 floor
+-- (INV-QUAL-004: no partial 'maximum'): identical to
+-- @maximum (0 : ords)@ on every input; the accumulator is forced at
+-- each step so no thunks accumulate.
+strictMaximumOrdinal :: [Integer] -> Integer
+strictMaximumOrdinal = go 0
+  where
+    go acc [] = acc
+    go acc (x : xs) =
+      let acc2 = if x > acc then x else acc
+       in acc2 `seq` go acc2 xs
+
 maxOrd :: MstgModule -> Integer
-maxOrd mm = maximum (0 : [ord | MstgBind binder _ <- allBinds mm, Just ord <- [miOrdinal (binderIdent binder)]])
+maxOrd mm = strictMaximumOrdinal [ord | MstgBind binder _ <- allBinds mm, Just ord <- [miOrdinal (binderIdent binder)]]
 
 -- | First unused @$tmcElem@ name by numeric suffix.
 firstFresh :: Set.Set String -> Int -> String

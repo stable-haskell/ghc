@@ -144,7 +144,7 @@ timeClosure n = do
   t3 <- one n (saltOf t2)
   t4 <- one n (saltOf t3)
   t5 <- one n (saltOf t4)
-  pure (minimum [t1, t2, t3, t4, t5])
+  pure (strictMinSample [t1, t2, t3, t4, t5])
   where
     saltOf t = round (t * 1e9) :: Int
     one k salt = do
@@ -155,6 +155,20 @@ timeClosure n = do
       _ <- evaluate (dropped + count)
       end <- getCurrentTime
       pure (realToFrac (diffUTCTime end start))
+
+-- | Total strict minimum over timed samples (INV-QUAL-004: no partial
+-- 'minimum'): identical to 'minimum' on the non-empty sample list;
+-- the empty arm is unreachable fail-closed evidence (every caller
+-- supplies five samples). The accumulator is forced at each step so
+-- no thunks accumulate.
+strictMinSample :: [Double] -> Double
+strictMinSample [] = 0
+strictMinSample (x : xs) = go x xs
+  where
+    go acc [] = acc
+    go acc (y : ys) =
+      let acc2 = if y < acc then y else acc
+       in acc2 `seq` go acc2 ys
 
 -- ---------------------------------------------------------------------------
 -- * Legs

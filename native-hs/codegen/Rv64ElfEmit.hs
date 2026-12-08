@@ -227,6 +227,19 @@ gotSlotFor slotMap gotVma f
         Nothing -> Left ("emitRv64Elf: GOT fixup target is not a GOT symbol: " ++ rxfTarget f)
         Just v -> Right (v + fromIntegral (rxfAddend f))
 
+-- | Total strict maximum over AUIPC partner offsets (INV-QUAL-004: no
+-- partial 'maximum'): the caller refuses the empty list before this
+-- helper runs, so the empty arm is unreachable; identical to
+-- 'maximum' on every non-empty input (See Note [B3 Arch Elf Perf]).
+strictMaxOff :: [Int] -> Int
+strictMaxOff [] = 0
+strictMaxOff (o : os) = go o os
+  where
+    go acc [] = acc
+    go acc (x : xs) =
+      let acc2 = if x > acc then x else acc
+       in acc2 `seq` go acc2 xs
+
 -- | J-type immediate field for a signed byte @delta@ (bit 0 implicit).
 jalImm :: Word32 -> Word32
 jalImm u =
@@ -255,7 +268,7 @@ applyRv64Fixup symMap slotMap auipcMap gotVma atomBase code f = do
         slot <- gotSlotFor slotMap gotVma f
         auipcOff <- case [o | o <- Map.findWithDefault [] (rxfTarget f) auipcMap, o < off] of
           [] -> Left ("emitRv64Elf: unpaired GOT LO12 fixup at offset " ++ show off)
-          os -> Right (maximum os)
+          os -> Right (strictMaxOff os)
         auipcWord <- readWord32LE code auipcOff
         let hi20 = (auipcWord `shiftR` 12) .&. 0xFFFFF
             hiSext = if hi20 .&. 0x80000 /= 0 then toInteger hi20 - 0x100000 else toInteger hi20

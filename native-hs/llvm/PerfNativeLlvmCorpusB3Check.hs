@@ -219,6 +219,20 @@ timeTrial nblocks nfill = do
   end <- forceClean pair `seq` getCurrentTime
   pure (realToFrac (diffUTCTime end start))
 
+-- | Total strict minimum over timed samples (INV-QUAL-004: no partial
+-- 'minimum'): identical to 'minimum' on the non-empty sample list;
+-- the empty arm is unreachable fail-closed evidence (every caller
+-- supplies at least one sample). The accumulator is forced at each
+-- step so no thunks accumulate.
+strictMinSample :: [Double] -> Double
+strictMinSample [] = 0
+strictMinSample (x : xs) = go x xs
+  where
+    go acc [] = acc
+    go acc (y : ys) =
+      let acc2 = if y < acc then y else acc
+       in acc2 `seq` go acc2 ys
+
 -- | Best-of-three minima with interleaved rounds (small, big, small,
 -- big, ...), so a load spike between two size batches cannot
 -- masquerade as super- or sub-linear scaling. Distinct salts keep
@@ -229,7 +243,7 @@ timePair smallBlocks bigBlocks nfill = do
   -- any measured span.
   _ <- trialPair (999 :: Int)
   pairs <- mapM trialPair [1 .. 3 :: Int]
-  pure (minimum (map fst pairs), minimum (map snd pairs))
+  pure (strictMinSample (map fst pairs), strictMinSample (map snd pairs))
   where
     trialPair _ = do
       tSmall <- timeTrial smallBlocks nfill

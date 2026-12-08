@@ -19,6 +19,17 @@ import ModuleLexicalThunkMethods
 import ModuleProduce (bindingPlacement)
 import ModuleRequest
 
+-- | Total strict maximum over arm scratch maxima (INV-QUAL-004: no
+-- partial 'maximum'): identical to @maximum (3 : xs)@ on every input;
+-- the accumulator is forced at each step so no thunks accumulate.
+strictMaxScratch :: [Int] -> Int
+strictMaxScratch = go 3
+  where
+    go acc [] = acc
+    go acc (x : xs) =
+      let acc2 = if x > acc then x else acc
+       in acc2 `seq` go acc2 xs
+
 lowerAlgebraicCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerAlgebraicCaseMethods doc req alt@RefAlgebraicBodyAlt{}=do
  validateSourceModuleRequest doc req
@@ -53,7 +64,7 @@ lowerAlgebraicCaseMethods doc req alt@RefAlgebraicBodyAlt{}=do
        ,FGetField "ghcjvm.rts.Info" "tag" "I",FStoreInt 2,FLoadInt 2,FI2L,FLdcLong (toInteger leafTag),FLCmp
        ,FIfEq (armLabel leafIndex),FGoto (armLabel branchIndex)]
      resumeInfo=algebraicMethodInfo (AlgebraicResumeInfo (rbaIdent alt) resumeLabel base [])
-     resumeMethod=make resumeLabel resumeInfo (maximum (3:map fst arms)) (dispatch++concatMap snd arms)
+     resumeMethod=make resumeLabel resumeInfo (strictMaxScratch (map fst arms)) (dispatch++concatMap snd arms)
  private<-mapM (privateMethod ctx rows source make) [row | row@AlgebraicThunkInfo{}<-rows]
  pure (entry:resumeMethod:private)
 lowerAlgebraicCaseMethods _ _ _=Left "algebraic case methods require the explicit algebraic alternative"
