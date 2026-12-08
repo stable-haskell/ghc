@@ -1203,8 +1203,10 @@ bindHsForAllTelescopes doc (tele:teles) thing_inside =
     thing_inside (tele':teles')
 
 -- See Note [Wildcard binders in disallowed contexts] in GHC.Hs.Type
+-- Callers pass renamed binders. Pinning GhcRn lets Anno reduce to
+-- SrcSpanAnnA; a polymorphic GhcPass p does not, so locA has no HasLoc.
 checkForAllTelescopeWildcardBndrs :: HsDocContext
-                                  -> [LHsTyVarBndr flag (GhcPass p)]
+                                  -> [LHsTyVarBndr flag GhcRn]
                                   -> RnM ()
 checkForAllTelescopeWildcardBndrs doc tvbs = mapM_ report_err wc_bndr_locs
   where
