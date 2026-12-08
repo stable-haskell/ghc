@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Batch 41 Slot 5A (Class M): WasmGC unboxed @Array#@\/@MutableArray#@\/
@@ -133,13 +134,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
@@ -930,20 +924,24 @@ canonVecTable vecs = go vecs []
 canonVecTableB11 :: [SimdVec] -> ([SimdVec], [Int])
 canonVecTableB11 vecs = (reverse uniqRev, reverse remapRev)
   where
-    (_, _, uniqRev, remapRev) = foldl' step (Map.empty, 0, [], []) vecs
-    step
-      :: (Map.Map [Word8] Int, Int, [SimdVec], [Int])
-      -> SimdVec
-      -> (Map.Map [Word8] Int, Int, [SimdVec], [Int])
-    step (indexAcc, nextAcc, uniqAcc, remapAcc) vec =
+    (_, _, uniqRev, remapRev) = go vecs Map.empty 0 [] []
+    go :: [SimdVec]
+       -> Map.Map [Word8] Int
+       -> Int
+       -> [SimdVec]
+       -> [Int]
+       -> (Map.Map [Word8] Int, Int, [SimdVec], [Int])
+    go [] !indexAcc !nextAcc !uniqAcc !remapAcc =
+      (indexAcc, nextAcc, uniqAcc, remapAcc)
+    go (vec : rest) !indexAcc !nextAcc !uniqAcc !remapAcc =
       case Map.lookup (encodeVec vec) indexAcc of
-        Just dense -> (indexAcc, nextAcc, uniqAcc, dense : remapAcc)
+        Just dense -> go rest indexAcc nextAcc uniqAcc (dense : remapAcc)
         Nothing ->
-          ( Map.insert (encodeVec vec) nextAcc indexAcc
-          , nextAcc + 1
-          , vec : uniqAcc
-          , nextAcc : remapAcc
-          )
+          go rest
+            (Map.insert (encodeVec vec) nextAcc indexAcc)
+            (nextAcc + 1)
+            (vec : uniqAcc)
+            (nextAcc : remapAcc)
 
 -- | Encode one vector instruction: @0xFD@, the sub-opcode, then the
 -- shuffle mask or the memarg pair.

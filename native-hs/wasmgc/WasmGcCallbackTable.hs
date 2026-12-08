@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Batch 40 Slot 5A (Class M): WasmGC indirect-call table bounds,
@@ -80,13 +81,7 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl', sortOn)
+import Data.List (sortOn)
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -365,12 +360,13 @@ canonCallbackTable table = do
 canonSigsB11 :: [CbSig] -> [CbSig]
 canonSigsB11 sigs = reverse keptRev
   where
-    (_, keptRev) = foldl' step (Set.empty, []) sigs
-    step
-      :: (Set.Set [Word8], [CbSig]) -> CbSig -> (Set.Set [Word8], [CbSig])
-    step (seenAcc, keptAcc) sig
-      | Set.member (encodeSig sig) seenAcc = (seenAcc, keptAcc)
-      | otherwise = (Set.insert (encodeSig sig) seenAcc, sig : keptAcc)
+    (_, keptRev) = go sigs Set.empty []
+    go :: [CbSig] -> Set.Set [Word8] -> [CbSig] -> (Set.Set [Word8], [CbSig])
+    go [] !seenAcc !keptAcc = (seenAcc, keptAcc)
+    go (sig : rest) !seenAcc !keptAcc
+      | Set.member (encodeSig sig) seenAcc = go rest seenAcc keptAcc
+      | otherwise =
+          go rest (Set.insert (encodeSig sig) seenAcc) (sig : keptAcc)
 
 -- | Pack a callback table onto canonical signatures in one linear
 -- pass: dedup the signature vector, remap every entry type index,

@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Surface syntax for @{-# LANGUAGE JavaScriptFFI #-}@ declarations on
 -- WasmGC: import/export declaration AST, 'JSVal' marshaling descriptors,
@@ -32,7 +33,6 @@ module WasmGcJsFfiAst
 
 import Data.Char (digitToInt, isAlphaNum, isDigit, isSpace)
 import Data.List (nub, sort)
-import qualified Data.List as List (foldl')
 import qualified Data.Set as Set
 
 -- | Import safety: @unsafe@ runs synchronously on the calling thread;
@@ -150,7 +150,10 @@ parsePlaceholderIndex ds
     -- Total decimal fold ('read' is partial): the guard above
     -- ensures a non-empty all-digit run, so the fold agrees with
     -- 'read' exactly. See Note [Placeholder index bounds].
-    n = List.foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0 ds
+    n = go ds 0
+    go :: String -> Integer -> Integer
+    go [] !acc = acc
+    go (d : rest) !acc = go rest (acc * 10 + toInteger (digitToInt d))
 
 -- | Collect every @$k@ positional placeholder index in a snippet,
 -- failing closed on a bare @$@ (not followed by digits or an

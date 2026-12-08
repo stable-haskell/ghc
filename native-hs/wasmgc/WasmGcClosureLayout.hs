@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Canonical WasmGC @rec@ type-group closure layout over real MSTG lowering.
@@ -34,13 +35,7 @@ module WasmGcClosureLayout
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl', sort)
+import Data.List (sort)
 import Data.Word (Word32)
 
 import MstgAst (MstgIdent, MstgModule, TargetProfile)
@@ -184,8 +179,9 @@ censusPacked = foldr (add . one) (0, 0, 0, 0, 0)
 -- 'fieldHistogram' sorts it again for the histogram: two
 -- traversals of the same list. 'layoutCensusB3' fuses both into
 -- one strict pass, threading the @(FUN, CON, THUNK)@ totals and
--- the field-count multiplicities through a single 'foldl''; the
--- histogram materializes in ascending order from that one pass.
+-- the field-count multiplicities through a single strict tail
+-- recursion; the histogram materializes in ascending order from
+-- that one pass.
 -- Outputs agree with the two reference projections on every
 -- layout.
 
@@ -196,14 +192,14 @@ censusPacked = foldr (add . one) (0, 0, 0, 0, 0)
 layoutCensusB3 :: ClosureLayout -> ((Int, Int, Int), [(Int, Int)])
 layoutCensusB3 lay = ((funs, cons, thunks), hist)
   where
-    (funs, cons, thunks, counts) =
-      foldl' step (0, 0, 0, []) (clDescs lay)
-    step (f, c, t, hs) desc =
-      let (f', c', t') = case cdKind desc of
-            CK_Fun -> (f + 1, c, t)
-            CK_Con -> (f, c + 1, t)
-            CK_Thunk -> (f, c, t + 1)
-      in (f', c', t', cdFields desc : hs)
+    (funs, cons, thunks, counts) = go (clDescs lay) 0 0 0 []
+    go :: [ClosureDesc] -> Int -> Int -> Int -> [Int] -> (Int, Int, Int, [Int])
+    go [] !f !c !t !hs = (f, c, t, hs)
+    go (desc : rest) !f !c !t !hs =
+      case cdKind desc of
+        CK_Fun -> go rest (f + 1) c t (cdFields desc : hs)
+        CK_Con -> go rest f (c + 1) t (cdFields desc : hs)
+        CK_Thunk -> go rest f c (t + 1) (cdFields desc : hs)
     hist = countRuns (sort counts)
     countRuns [] = []
     countRuns (n : ns) =
