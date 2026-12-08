@@ -374,13 +374,17 @@ countRecompile = countAction RecompileScc
 countRegen :: SccReusePlan -> Int
 countRegen = countAction RegenBackendFromMstg
 
--- | Count planned occurrences of one action.
+-- | Count planned occurrences of one action: total strict walk over the
+-- plan values (the total replacement for the strict container fold).
+-- Identical counts on every input; the accumulator is forced at each
+-- step so no thunks accumulate.
 countAction :: SccReuseAction -> SccReusePlan -> Int
-countAction action (SccReusePlan actions) =
-  Map.foldl'
-    (\count assigned -> if assigned == action then count + 1 else count)
-    0
-    actions
+countAction action (SccReusePlan actions) = go 0 (Map.elems actions)
+  where
+    go acc [] = acc
+    go acc (assigned : rest) =
+      let acc2 = if assigned == action then acc + 1 else acc
+       in acc2 `seq` go acc2 rest
 
 -- ------------------------------------------------------------ on-disk envelope
 
