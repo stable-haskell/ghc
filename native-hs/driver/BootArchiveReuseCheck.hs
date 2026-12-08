@@ -17,12 +17,20 @@ module Main (main) where
 
 import Prelude hiding (log)
 import BootArchiveReuse
-import Control.Concurrent (forkIO, killThread, newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent
+  ( MVar
+  , forkIO
+  , killThread
+  , newEmptyMVar
+  , putMVar
+  , takeMVar
+  )
 import Control.Exception (AsyncException (ThreadKilled), IOException, throwIO, try)
 import Data.Bits (complement, shiftR, xor, (.&.))
 import Data.Char (intToDigit, ord)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sort)
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (pokeArray)
@@ -188,8 +196,11 @@ renderFixture fm =
 
 -- | IEEE CRC-32 over bytes (bitwise, no table): only the fixture
 -- zip builder needs it, for well-formed stored-method entries.
+-- The fold is strict ('Data.List.foldl''): the lazy 'Prelude.foldl'
+-- would pile a thunk per input byte and blow the stack on large
+-- entries instead of running in constant space.
 crc32 :: [Word8] -> Word32
-crc32 bytes = complement (foldl update 0xFFFFFFFF bytes)
+crc32 bytes = complement (Data.List.foldl' update 0xFFFFFFFF bytes)
   where
     update :: Word32 -> Word8 -> Word32
     update crc byte = nest 8 step (crc `xor` fromIntegral byte)
@@ -1574,7 +1585,7 @@ cancellationLeg dir = do
   writeSliceManifest slice (sliceManifest slice)
   log <- newIORef []
   started <- newEmptyMVar
-  blocked <- newEmptyMVar
+  blocked <- newEmptyMVar :: IO (MVar ())
   resultVar <- newEmptyMVar
   let seam path = do
         modifyIORef' log (path :)
