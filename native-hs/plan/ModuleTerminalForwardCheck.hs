@@ -175,7 +175,7 @@ positive = do
       , assert "forward join re-derives the minted method"
           (checkTerminalForwardJoin doc request alt method == Right ())
       , assert "forward join refuses a tampered method"
-          (isLeft (checkTerminalForwardJoin doc request alt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkTerminalForwardJoin doc request alt (method { fmCode = dropLastOp (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure calleeOk
@@ -251,6 +251,12 @@ refusals = and <$> sequence
 
 count :: Eq a => a -> [a] -> Int
 count target = length . filter (== target)
+
+-- | Total list init: all but the last op; the empty method stays
+-- empty. Replaces the former partial @init@ site with the same value
+-- on every non-empty input.
+dropLastOp :: [FinishedOp] -> [FinishedOp]
+dropLastOp ops = take (length ops - 1) ops
 
 -- | Reference-bank reads in generated code: @FGetField Fiber r@ loads.
 -- A two-formal forwarder with an erased @VOID@ second formal must read

@@ -3138,7 +3138,7 @@ lowerSchedSpineMethods doc req alt = do
           ++ [FLoadRef 1] ++ prefix
           ++ drop (1 + length prefix) pushSection
           ++ reserveWR "reserve" 0 1 "catch_reserved"
-          ++ [FLoadRef 1] ++ schedInfo (toInteger popLabel) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+          ++ [FLoadRef 1] ++ schedInfo popLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
           ++ enterSection)
       where
         ncaps = length caps
@@ -3338,7 +3338,7 @@ lowerSchedSpineMethods doc req alt = do
       unless (length actionInfos == ncaps && length tailInfos == 2 * length tails)
         (Left "scheduling private rows disagree with the planned captures and catches")
       actionMethods <- mapM (schedActionMethod env maxLocals spines wSlot rsSlot tSlot hSlot caps tails privInfos flat base) (zip caps actionInfos)
-      catchMethods <- concat <$> mapM (schedCatchMethods tails privInfos (toInteger base) (length flat) ncaps) (zip [0 :: Int ..] tails)
+      catchMethods <- concat <$> mapM (schedCatchMethods tails privInfos base (length flat) ncaps) (zip [0 :: Int ..] tails)
       pure (actionMethods ++ catchMethods)
     schedActionMethod env maxLocals spines wSlot rsSlot tSlot hSlot caps tails privInfos flat base (cap, info) = do
       let sub = case [s | (sat, s, _) <- spines, schedSatBinder sat == satAction cap] of
@@ -3366,7 +3366,7 @@ lowerSchedSpineMethods doc req alt = do
             _ -> Left "scheduling sat sub-spine first site has no flat resume label"
           pure (reserveWR "reserve" cw (length saved + 1 + cr) "sat_reserved" ++ binds ++ pushes
             ++ clearBank
-            ++ [FLoadRef 1] ++ schedInfo (toInteger firstLabel) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
+            ++ [FLoadRef 1] ++ schedInfo firstLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
         _ -> Left "scheduling sat action has no sub-spine and no terminal"
       let withBinds = case (sub, subTail) of
             ([], _) -> binds ++ body

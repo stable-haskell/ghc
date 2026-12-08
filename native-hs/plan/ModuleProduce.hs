@@ -2071,7 +2071,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
-            (bypassResumes (toInteger label))
+            (bypassResumes label)
       pure (ident_,binding,Nothing,Just alt)
     -- Int-forward wrapper: the entry plus its single word-result
     -- resume row at @L+1@ own two contiguous module-global labels.
@@ -2093,7 +2093,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["int","void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["int","void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 2 (fromInteger label) operandRefs [] ["int","void"] ["int"]
-            (forwardResumes (toInteger label))
+            (forwardResumes label)
       pure (ident_,binding,Nothing,Just alt)
     -- Nullary literal worker: the entry owns one module-global
     -- label. The shape re-proves from source through
@@ -2122,7 +2122,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["lifted","void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["lifted","void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 2 (fromInteger label) operandRefs [] ["lifted","void"] ["lifted"]
-            (handlerResumes (toInteger label))
+            (handlerResumes label)
       pure (ident_,binding,Nothing,Just alt)
     assembleReboxAlt ident_ label labels = do
       unless (labels==[label,label+1]) (Left "STM solo-rebox placement needs the entry plus its one resume label")
@@ -2135,7 +2135,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
-            (reboxResumes (toInteger label))
+            (reboxResumes label)
       pure (ident_,binding,Nothing,Just alt)
     assembleLiteralAlt ident_ label labels = do
       unless (labels==[label]) (Left "STM literal worker placement needs exactly its entry label")
@@ -2160,7 +2160,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
-            (entrySeqResumes (toInteger label))
+            (entrySeqResumes label)
       pure (ident_,binding,Nothing,Just alt)
     -- STM Main @$wrun*@ import wrapper: a saturated imported
     -- FUNCTION tail with two erased VOID formals and @int@ result.

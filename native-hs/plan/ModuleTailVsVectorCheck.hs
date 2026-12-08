@@ -303,11 +303,11 @@ keyOrder tag raw method = do
       checkKeySequence (tag ++ ": op key order") (expectedOpKeys op) item
 
 expectObj :: String -> JVal -> Either String [(String, JVal)]
-expectObj ctx (JObj kvs) = Right kvs
+expectObj _ctx (JObj kvs) = Right kvs
 expectObj ctx _ = Left ("expected object at " ++ ctx)
 
 expectArr :: String -> JVal -> Either String [JVal]
-expectArr ctx (JArr vs) = Right vs
+expectArr _ctx (JArr vs) = Right vs
 expectArr ctx _ = Left ("expected array at " ++ ctx)
 
 lookupKey :: String -> String -> [(String, JVal)] -> Either String JVal
@@ -348,17 +348,25 @@ expectedOpKeys op = case op of
   FLdcLong _ -> ["op", "value"]
   FGetField _ _ _ -> ["descriptor", "name", "op", "owner"]
   FPutField _ _ _ -> ["descriptor", "name", "op", "owner"]
+  FCheckCast _ -> ["class", "op"]
   FArrayLoad -> ["op"]
   FArrayLoadLong -> ["op"]
+  FArrayLoadInt -> ["op"]
   FArrayStore -> ["op"]
   FArrayStoreLong -> ["op"]
+  FArrayStoreByte -> ["op"]
   FNew _ -> ["class", "op"]
+  FNewWordArray _ -> ["count", "op"]
+  FNewRefArray _ -> ["count", "op"]
+  FNewByteArray _ -> ["count", "op"]
   FDup -> ["op"]
   FPop -> ["op"]
   FPop2 -> ["op"]
   FInvokeSpecial _ _ _ -> ["descriptor", "name", "op", "owner"]
   FInvokeStatic _ _ _ -> ["descriptor", "name", "op", "owner"]
   FInvokeVirtual _ _ _ -> ["descriptor", "name", "op", "owner"]
+  FInvokeDynamic _ _ _ -> ["bootstrap", "descriptor", "name", "op"]
+  FImportDynamic _ _ _ _ _ -> ["arity", "descriptor", "module", "op", "symbol", "unit"]
   FIAdd -> ["op"]
   FI2L -> ["op"]
   FLMul -> ["op"]
@@ -388,6 +396,7 @@ expectedOpKeys op = case op of
   FIfLt _ -> ["op", "target"]
   FIReturn -> ["op"]
   FAReturn -> ["op"]
+  FLReturn -> ["op"]
   FReturn -> ["op"]
 
 -- | Retarget the first imports-window @ldc@ of a method to index 0.

@@ -165,7 +165,9 @@ positiveFive doc = do
   assert "methods are b0..b4 in document order" (map fmName methods == expectedNames)
   let provided = expectedBindings doc
   assert "bindings follow the fixture identities" (map fmBinding methods == provided)
-  let [m2, m1, mm, m4, mc] = methods
+  (m2, m1, mm, m4, mc) <- case methods of
+    [a0, a1, a2, a3, a4] -> pure (a0, a1, a2, a3, a4)
+    _ -> ioError (userError "expected exactly five tail methods")
   assert "main2 reads its Addr at statics 0" (tableLoads "statics" m2 == [0])
   assert "main2 dispatches unpackCString# at imports 0" (tableLoads "imports" m2 == [0])
   assert "main2 writes ref bank slot 0" (bankStores m2 == [(0, "r")])
@@ -195,7 +197,9 @@ permutedStatics doc = do
   methods <- case lowerHelloTailCalls docHash srcHash doc testImports permuted of
     Left why -> ioError (userError ("permuted statics refused: " ++ why))
     Right lowered -> pure lowered
-  let [m2, m1, _, m4, _] = methods
+  (m2, m1, m4) <- case methods of
+    [a0, a1, _, a3, _] -> pure (a0, a1, a3)
+    _ -> ioError (userError "expected exactly five tail methods")
   assert "permuted statics resolve main3 at 3" (tableLoads "statics" m2 == [3])
   assert "permuted statics resolve stdout, main2, True at 2,1,0"
     (tableLoads "statics" m1 == [2, 1, 0])
@@ -278,9 +282,36 @@ markRecursiveAt i doc =
     rec (AstBindGroup _ bs) = AstBindGroup True bs
     rec x = x
 
--- | Append a duplicate of one group.
+-- | Total document-item projection: @itemAt i@ is @Just@ the @i@-th
+-- item (zero-based) and @Nothing@ past the end. Replaces the former
+-- partial @(!!)@ sites with @drop@-based selection, which is total.
+itemAt :: Int -> AstDoc -> Maybe AstItem
+itemAt i doc = case drop i (astItems doc) of
+  (item : _) -> Just item
+  [] -> Nothing
+
+-- | Append a duplicate of one group. The index resolves totally: an
+-- out-of-range index leaves the document unchanged, so the inventory
+-- gate still refuses for a real reason instead of crashing.
 appendGroupAt :: Int -> AstDoc -> AstDoc
-appendGroupAt i doc = doc { astItems = astItems doc ++ [astItems doc !! i] }
+appendGroupAt i doc = case itemAt i doc of
+  Just item -> doc { astItems = astItems doc ++ [item] }
+  Nothing -> doc
+
+-- | Append a renamed duplicate of one indexed group. A missing index
+-- leaves the document unchanged, so the refusal leg fails loudly
+-- instead of crashing.
+appendRenamedGroup :: String -> String -> Bool -> Int -> AstDoc -> AstDoc
+appendRenamedGroup modul name rec i doc = case itemAt i doc of
+  Just item -> appendItem (renameGroup modul name rec item) doc
+  Nothing -> doc
+
+-- | Duplicate the first static, totally: the empty table stays empty
+-- and the producer then refuses on the missing static instead.
+duplicateFirstStatic :: [LM.Identity] -> [LM.Identity]
+duplicateFirstStatic table = case table of
+  (first : _) -> table ++ [first]
+  [] -> table
 
 -- | Append one more item to the document: the inventory count gate
 -- refuses anything beyond the eleven admitted items, while all five
@@ -323,15 +354,15 @@ refusalRows doc = do
       (markRecursiveAt 4 doc) testImports testStatics))
   assert "distinct unknown closure refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (appendItem (renameGroup "Main" "main1X" False (astItems doc !! 4)) doc)
+      (appendRenamedGroup "Main" "main1X" False 4 doc)
       testImports testStatics))
   assert "hidden recursive group refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (appendItem (renameGroup "Main" "mainHidden" True (astItems doc !! 6)) doc)
+      (appendRenamedGroup "Main" "mainHidden" True 6 doc)
       testImports testStatics))
   assert "foreign imports table refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
-      (tail testImports) testStatics))
+      (drop 1 testImports) testStatics))
   assert "value external in imports refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
       [testUnpack, testStdout, testHPutStr2] testStatics))
@@ -343,10 +374,10 @@ refusalRows doc = do
       testImports (testStatics ++ [testVoid])))
   assert "missing static refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
-      testImports (tail testStatics)))
+      testImports (drop 1 testStatics)))
   assert "duplicated static refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
-      testImports (testStatics ++ [head testStatics])))
+      testImports (duplicateFirstStatic testStatics)))
   case findItem isStringItem doc of
     Just str -> assert "string binding has no method"
       (isLeft (lowerTailItem docHash srcHash "b0" doc str testImports testStatics))
