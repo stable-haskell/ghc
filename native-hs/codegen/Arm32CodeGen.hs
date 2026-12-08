@@ -89,15 +89,22 @@ scratchS = SReg 30
 -- Shallow 32-bit operand: register or literal.
 data Op32 = OpR Gpr | OpLit Word deriving (Eq, Show)
 
+-- | Every 'Loc' constructor is named ('LocR' carries the register, the
+-- other four fail closed), and every non-register 'CmmExpr' form is
+-- named, so a new location or expression form is a compile-time gap.
 resolveOp32 :: Env -> CmmExpr -> Either String Op32
 resolveOp32 env e = case e of
   CmmReg n _ -> do
     l <- lookupLoc env n
     case l of
       LocR r -> Right (OpR r)
-      _ -> Left ("bad 32-bit operand " ++ n)
+      LocP _ -> Left ("bad 32-bit operand " ++ n)
+      LocD _ -> Left ("bad 32-bit operand " ++ n)
+      LocS _ -> Left ("bad 32-bit operand " ++ n)
+      LocSlot _ -> Left ("bad 32-bit operand " ++ n)
   CmmLit w -> Right (OpLit w)
-  _ -> Left "non-shallow 32-bit operand"
+  CmmLoad _ _ -> Left "non-shallow 32-bit operand"
+  CmmOp _ _ -> Left "non-shallow 32-bit operand"
 
 -- | Second-operand resolution: encodable literals stay immediate, anything
 -- else is materialised into @tmp@ (literal-pool-free via matConst).
@@ -123,7 +130,10 @@ genArith32 op dst tmp env a b = do
       (OpR ra, OpR rb) -> Right [IMul False C_AL dst ra rb]
       (OpR ra, OpLit w) -> Right (matConst tmp (fromIntegral w) ++ [IMul False C_AL dst ra tmp])
       (OpLit w, OpR rb) -> Right (matConst tmp (fromIntegral w) ++ [IMul False C_AL dst tmp rb])
-      _ -> Right (append3 (matConst dst (fromIntegral (litOf oa))) (matConst tmp (fromIntegral (litOf ob))) [IMul False C_AL dst dst tmp])
+      -- Both operands are literals: materialise each, then multiply.
+      -- All four 'Op32' pairs are named, so no shape falls through.
+      (OpLit w1, OpLit w2) ->
+        Right (append3 (matConst dst (fromIntegral w1)) (matConst tmp (fromIntegral w2)) [IMul False C_AL dst dst tmp])
     MO_Shl W32 -> genShift32 dst tmp env oa ob ShiftLsl ShiftLslReg
     MO_Shr W32 -> genShift32 dst tmp env oa ob ShiftAsr ShiftAsrReg
     MO_UShr W32 -> genShift32 dst tmp env oa ob ShiftLsr ShiftLsrReg
@@ -141,10 +151,39 @@ genArith32 op dst tmp env a b = do
     MO_Conv W32 W32 -> unary (\d r -> [IMov False C_AL d (OpReg r) | d /= r]) oa
     MO_Conv W32 W8 -> unary (\d r -> [ISxtb C_AL d r]) oa
     MO_Conv W32 W16 -> unary (\d r -> [ISxth C_AL d r]) oa
-    _ -> Left ("unsupported 32-bit op " ++ show op)
+    -- Every remaining 'MachOp' head fails closed per-head (width is a
+    -- field wildcard on its own constructor): adding a width or an
+    -- operation re-opens this match at compile time instead of
+    -- silently lowering it as a 32-bit ALU op.
+    MO_Add _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Sub _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Mul _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Quot _ _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Rem _ _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Neg _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Not _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_And _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Or _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Xor _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Shl _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Shr _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_UShr _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Eq _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Ne _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Lt _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Ge _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Lo _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Hs _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Clz _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Rbit _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_BSwap _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Conv _ _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Sqrt _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Fabs _ -> Left ("unsupported 32-bit op " ++ show op)
+    MO_ReadBarrier -> Left ("unsupported 32-bit op " ++ show op)
+    MO_WriteBarrier -> Left ("unsupported 32-bit op " ++ show op)
+    MO_Fence -> Left ("unsupported 32-bit op " ++ show op)
   where
-    litOf (OpLit w) = w
-    litOf _ = 0
     binary d t x y con = case x of
       OpR ra ->
         let (pre, op2) = op2of t y
@@ -159,13 +198,37 @@ genArith32 op dst tmp env a b = do
     unary f x = case x of
       OpR r -> Right (f dst r)
       OpLit w -> Right (matConst dst (fromIntegral w) ++ f dst dst)
+    -- Commutativity is decided per 'MachOp' head: the five
+    -- commutative heads above, every other head explicitly 'False'.
     commutative o = case o of
       MO_Add _ -> True
       MO_And _ -> True
       MO_Or _ -> True
       MO_Xor _ -> True
       MO_Mul _ -> True
-      _ -> False
+      MO_Sub _ -> False
+      MO_Quot _ _ -> False
+      MO_Rem _ _ -> False
+      MO_Neg _ -> False
+      MO_Not _ -> False
+      MO_Shl _ -> False
+      MO_Shr _ -> False
+      MO_UShr _ -> False
+      MO_Eq _ -> False
+      MO_Ne _ -> False
+      MO_Lt _ -> False
+      MO_Ge _ -> False
+      MO_Lo _ -> False
+      MO_Hs _ -> False
+      MO_Clz _ -> False
+      MO_Rbit _ -> False
+      MO_BSwap _ -> False
+      MO_Conv _ _ -> False
+      MO_Sqrt _ -> False
+      MO_Fabs _ -> False
+      MO_ReadBarrier -> False
+      MO_WriteBarrier -> False
+      MO_Fence -> False
 
 -- | Shift lowering: immediate counts validate the range, register counts
 -- use the low byte. The @shImm@\/@shReg@ pick LSL\/ASR\/LSR.
@@ -196,7 +259,9 @@ genExpr32 env dst e = case e of
       LocSlot s ->
         let (pre, m) = amodeMem MW_Word regSpC (s * 8)
         in Right (pre ++ [ILdr MW_Word C_AL dst m])
-      _ -> Left ("bad 32-bit source " ++ n)
+      LocP _ -> Left ("bad 32-bit source " ++ n)
+      LocD _ -> Left ("bad 32-bit source " ++ n)
+      LocS _ -> Left ("bad 32-bit source " ++ n)
   CmmLoad w addrE -> do
     (pre, m) <- genAddr env addrE (memWidthOf w)
     Right (pre ++ [ILdr (memWidthOf w) C_AL dst m])
@@ -206,9 +271,13 @@ genExpr32 env dst e = case e of
   CmmOp op [x]
     | isPure32 op -> genArith32 op dst regIp env x (CmmLit 0)
     | otherwise -> Left ("not a 32-bit value op " ++ show op)
-  _ -> Left "non-shallow 32-bit expression"
+  -- Only arities other than 1 and 2 reach here; they are not shallow.
+  CmmOp _ _ -> Left "non-shallow 32-bit expression"
 
 isPure32 :: MachOp -> Bool
+-- | Purity is decided per 'MachOp' head: the shallow 32-bit heads
+-- above, every other head explicitly 'False', so a new operation
+-- defaults to impure (fail closed) instead of inheriting purity.
 isPure32 op = case op of
   MO_Add W32 -> True
   MO_Sub W32 -> True
@@ -228,7 +297,34 @@ isPure32 op = case op of
   MO_Conv W32 W32 -> True
   MO_Conv W32 W8 -> True
   MO_Conv W32 W16 -> True
-  _ -> False
+  MO_Add _ -> False
+  MO_Sub _ -> False
+  MO_Mul _ -> False
+  MO_Quot _ _ -> False
+  MO_Rem _ _ -> False
+  MO_Neg _ -> False
+  MO_Not _ -> False
+  MO_And _ -> False
+  MO_Or _ -> False
+  MO_Xor _ -> False
+  MO_Shl _ -> False
+  MO_Shr _ -> False
+  MO_UShr _ -> False
+  MO_Eq _ -> False
+  MO_Ne _ -> False
+  MO_Lt _ -> False
+  MO_Ge _ -> False
+  MO_Lo _ -> False
+  MO_Hs _ -> False
+  MO_Clz _ -> False
+  MO_Rbit _ -> False
+  MO_BSwap _ -> False
+  MO_Conv _ _ -> False
+  MO_Sqrt _ -> False
+  MO_Fabs _ -> False
+  MO_ReadBarrier -> False
+  MO_WriteBarrier -> False
+  MO_Fence -> False
 
 memWidthOf :: Width -> MemWidth
 memWidthOf w = case w of
@@ -246,13 +342,21 @@ genAddr env e mw = case e of
     l <- lookupLoc env n
     case l of
       LocR r -> Right ([], MemAddr r 0 mw)
-      _ -> Left ("bad address base " ++ n)
+      LocP _ -> Left ("bad address base " ++ n)
+      LocD _ -> Left ("bad address base " ++ n)
+      LocS _ -> Left ("bad address base " ++ n)
+      LocSlot _ -> Left ("bad address base " ++ n)
   CmmOp (MO_Add W32) [CmmReg n _, CmmLit off] -> do
     l <- lookupLoc env n
     case l of
       LocR r -> Right (amodeMem mw r (fromIntegral off))
-      _ -> Left ("bad address base " ++ n)
-  _ -> Left "non-shallow address"
+      LocP _ -> Left ("bad address base " ++ n)
+      LocD _ -> Left ("bad address base " ++ n)
+      LocS _ -> Left ("bad address base " ++ n)
+      LocSlot _ -> Left ("bad address base " ++ n)
+  CmmLit _ -> Left "non-shallow address"
+  CmmLoad _ _ -> Left "non-shallow address"
+  CmmOp _ _ -> Left "non-shallow address"
 
 -- | Shallow base + byte offset without mode selection. The lane builders
 -- ('load64', 'store64', 'amodeMem') apply their own width-aware fallback.
@@ -262,13 +366,21 @@ genAddrOff env e = case e of
     l <- lookupLoc env n
     case l of
       LocR r -> Right (r, 0)
-      _ -> Left ("bad address base " ++ n)
+      LocP _ -> Left ("bad address base " ++ n)
+      LocD _ -> Left ("bad address base " ++ n)
+      LocS _ -> Left ("bad address base " ++ n)
+      LocSlot _ -> Left ("bad address base " ++ n)
   CmmOp (MO_Add W32) [CmmReg n _, CmmLit off] -> do
     l <- lookupLoc env n
     case l of
       LocR r -> Right (r, fromIntegral off)
-      _ -> Left ("bad address base " ++ n)
-  _ -> Left "non-shallow address"
+      LocP _ -> Left ("bad address base " ++ n)
+      LocD _ -> Left ("bad address base " ++ n)
+      LocS _ -> Left ("bad address base " ++ n)
+      LocSlot _ -> Left ("bad address base " ++ n)
+  CmmLit _ -> Left "non-shallow address"
+  CmmLoad _ _ -> Left "non-shallow address"
+  CmmOp _ _ -> Left "non-shallow address"
 
 -- | 64-bit expression lowering into an explicit pair (@u@ numbers the
 -- labels of variable-shift sequences).
@@ -287,14 +399,19 @@ genExpr64 env u dst@(Reg64 dlo dhi) e = case e of
         | otherwise ->
             Right ([IMov False C_AL dlo (OpReg (r64Lo p)) | dlo /= r64Lo p]
               ++ [IMov False C_AL dhi (OpReg (r64Hi p)) | dhi /= r64Hi p])
-      _ -> Left ("bad 64-bit source " ++ n)
+      LocR _ -> Left ("bad 64-bit source " ++ n)
+      LocD _ -> Left ("bad 64-bit source " ++ n)
+      LocS _ -> Left ("bad 64-bit source " ++ n)
+      LocSlot _ -> Left ("bad 64-bit source " ++ n)
   CmmLoad W64 addrE -> do
     (b, off) <- genAddrOff env addrE
     let aligned = (b == regSpC || b == regHp) && off `mod` 8 == 0
     Right (load64 dst b off aligned)
+  CmmLoad _ _ -> Left "non-shallow 64-bit expression"
   CmmOp op [x, y] -> genBin64 env u dst op x y
   CmmOp op [x] -> genUn64 env dst op x
-  _ -> Left "non-shallow 64-bit expression"
+  -- Only arities other than 1 and 2 reach here; they are not shallow.
+  CmmOp _ _ -> Left "non-shallow 64-bit expression"
 
 -- | Resolve a 64-bit operand: pair, or materialised literal.
 resolveOp64 :: Env -> Reg64 -> CmmExpr -> Either String ([Instr], Reg64)
@@ -303,7 +420,10 @@ resolveOp64 env tmp e = case e of
     l <- lookupLoc env n
     case l of
       LocP p -> Right ([], p)
-      _ -> Left ("bad 64-bit operand " ++ n)
+      LocR _ -> Left ("bad 64-bit operand " ++ n)
+      LocD _ -> Left ("bad 64-bit operand " ++ n)
+      LocS _ -> Left ("bad 64-bit operand " ++ n)
+      LocSlot _ -> Left ("bad 64-bit operand " ++ n)
   CmmLit w ->
     let v = fromIntegral w :: Word64
     in Right
@@ -311,7 +431,8 @@ resolveOp64 env tmp e = case e of
           ++ matConst (r64Hi tmp) (fromIntegral (v `div` 0x100000000))
       , tmp
       )
-  _ -> Left "non-shallow 64-bit operand"
+  CmmLoad _ _ -> Left "non-shallow 64-bit operand"
+  CmmOp _ _ -> Left "non-shallow 64-bit operand"
 
 genBin64 :: Env -> Int -> Reg64 -> MachOp -> CmmExpr -> CmmExpr -> Either String [Instr]
 genBin64 env u dst op x y = case op of
@@ -327,7 +448,36 @@ genBin64 env u dst op x y = case op of
   MO_Conv W64 W32 -> do
     r <- regOf32 env x
     Right (genZeroExtend64 dst r)
-  _ -> Left ("unsupported 64-bit op " ++ show op)
+  -- Every remaining 'MachOp' head fails closed per-head, as in
+  -- 'genArith32': a new width or operation re-opens this match.
+  MO_Add _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Sub _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Mul _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Quot _ _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Rem _ _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Neg _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Not _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_And _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Or _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Xor _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Shl _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Shr _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_UShr _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Eq _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Ne _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Lt _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Ge _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Lo _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Hs _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Clz _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Rbit _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_BSwap _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Conv _ _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Sqrt _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Fabs _ -> Left ("unsupported 64-bit op " ++ show op)
+  MO_ReadBarrier -> Left ("unsupported 64-bit op " ++ show op)
+  MO_WriteBarrier -> Left ("unsupported 64-bit op " ++ show op)
+  MO_Fence -> Left ("unsupported 64-bit op " ++ show op)
   where
     -- Literal operands materialise into fixed scratch pairs; register
     -- operands pass through untouched. Tests keep operands in registers.
@@ -345,15 +495,24 @@ genBin64 env u dst op x y = case op of
           LocR r -> do
             (_, a) <- resolveOp64 env dst x
             Right (fv dst a r u)
-          _ -> Left ("bad shift count " ++ n)
-      _ -> Left "non-shallow shift count"
+          LocP _ -> Left ("bad shift count " ++ n)
+          LocD _ -> Left ("bad shift count " ++ n)
+          LocS _ -> Left ("bad shift count " ++ n)
+          LocSlot _ -> Left ("bad shift count " ++ n)
+      CmmLoad _ _ -> Left "non-shallow shift count"
+      CmmOp _ _ -> Left "non-shallow shift count"
     regOf32 e v = case v of
       CmmReg n _ -> do
         l <- lookupLoc e n
         case l of
           LocR r -> Right r
-          _ -> Left ("bad 32-bit source " ++ n)
-      _ -> Left "non-shallow 32-bit operand"
+          LocP _ -> Left ("bad 32-bit source " ++ n)
+          LocD _ -> Left ("bad 32-bit source " ++ n)
+          LocS _ -> Left ("bad 32-bit source " ++ n)
+          LocSlot _ -> Left ("bad 32-bit source " ++ n)
+      CmmLit _ -> Left "non-shallow 32-bit operand"
+      CmmLoad _ _ -> Left "non-shallow 32-bit operand"
+      CmmOp _ _ -> Left "non-shallow 32-bit operand"
 
 genUn64 :: Env -> Reg64 -> MachOp -> CmmExpr -> Either String [Instr]
 genUn64 env dst op x = case op of
@@ -366,15 +525,48 @@ genUn64 env dst op x = case op of
   MO_Conv W64 W8 -> do
     r <- regOf32u x
     Right ([ISxtb C_AL (r64Lo dst) r, IMov False C_AL (r64Hi dst) (OpShift (r64Lo dst) (ShiftAsr 31))])
-  _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  -- Every remaining 'MachOp' head fails closed per-head.
+  MO_Add _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Sub _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Mul _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Quot _ _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Rem _ _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Neg _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Not _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_And _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Or _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Xor _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Shl _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Shr _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_UShr _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Eq _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Ne _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Lt _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Ge _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Lo _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Hs _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Clz _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Rbit _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_BSwap _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Conv _ _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Sqrt _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Fabs _ -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_ReadBarrier -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_WriteBarrier -> Left ("unsupported 64-bit unary op " ++ show op)
+  MO_Fence -> Left ("unsupported 64-bit unary op " ++ show op)
   where
     regOf32u v = case v of
       CmmReg n _ -> do
         l <- lookupLoc env n
         case l of
           LocR r -> Right r
-          _ -> Left ("bad 32-bit source " ++ n)
-      _ -> Left "non-shallow 32-bit operand"
+          LocP _ -> Left ("bad 32-bit source " ++ n)
+          LocD _ -> Left ("bad 32-bit source " ++ n)
+          LocS _ -> Left ("bad 32-bit source " ++ n)
+          LocSlot _ -> Left ("bad 32-bit source " ++ n)
+      CmmLit _ -> Left "non-shallow 32-bit operand"
+      CmmLoad _ _ -> Left "non-shallow 32-bit operand"
+      CmmOp _ _ -> Left "non-shallow 32-bit operand"
 
 -- Float helpers.
 
@@ -383,11 +575,19 @@ resolveFOp :: Env -> FpSize -> CmmExpr -> Either String ([Instr], FpReg)
 resolveFOp env sz e = case e of
   CmmReg n _ -> do
     l <- lookupLoc env n
+    -- All ten ('Loc' x 'FpSize') pairs are named: the two matching
+    -- precisions succeed, the eight mismatches fail closed.
     case (l, sz) of
       (LocS s, FS32) -> Right ([], FpS s)
       (LocD d, FS64) -> Right ([], FpD d)
-      _ -> Left ("bad float operand " ++ n)
-  _ -> Left "non-shallow float operand"
+      (LocS _, FS64) -> Left ("bad float operand " ++ n)
+      (LocD _, FS32) -> Left ("bad float operand " ++ n)
+      (LocR _, _) -> Left ("bad float operand " ++ n)
+      (LocP _, _) -> Left ("bad float operand " ++ n)
+      (LocSlot _, _) -> Left ("bad float operand " ++ n)
+  CmmLit _ -> Left "non-shallow float operand"
+  CmmLoad _ _ -> Left "non-shallow float operand"
+  CmmOp _ _ -> Left "non-shallow float operand"
 
 -- | Load a float literal bit pattern into a register via integer
 -- materialisation plus VMOV (floats have no immediates).
@@ -395,10 +595,13 @@ loadFloatLit :: FpSize -> FpReg -> Word64 -> (Gpr, Gpr) -> [Instr]
 loadFloatLit sz dst v (t0, t1) =
   let lo = fromIntegral (v .&. 0xFFFFFFFF) :: Word32
       hi = fromIntegral (v `div` 0x100000000) :: Word32
+  -- All four ('FpSize' x 'FpReg') pairs are named: same-precision
+  -- targets materialise, cross-precision targets fail closed.
   in case (sz, dst) of
     (FS32, FpS s) -> matConst t0 lo ++ [IVmovCS C_AL s t0]
     (FS64, FpD d) -> append3 (matConst t0 lo) (matConst t1 hi) [IVmovC2D C_AL d t0 t1]
-    _ -> [IComment "bad float literal target"]
+    (FS32, FpD _) -> [IComment "bad float literal target"]
+    (FS64, FpS _) -> [IComment "bad float literal target"]
 
 -- | HARD\/SOFTFP float expression lowering.
 genFExpr :: Env -> FpSize -> FpReg -> CmmExpr -> Either String [Instr]
@@ -406,33 +609,97 @@ genFExpr env sz dst e = case e of
   CmmLit w -> Right (loadFloatLit sz dst (fromIntegral w) (regIp, Gpr 1))
   CmmReg n _ -> do
     l <- lookupLoc env n
-    case (l, sz, dst) of
-      (LocS s, FS32, FpS d)
-        | s == d -> Right []
-        | otherwise -> Right [IVmovSS C_AL d s]
-      (LocD d, FS64, FpD e')
-        | d == e' -> Right []
-        | otherwise -> Right [IVmovDD C_AL e' d]
-      _ -> Left ("bad float source " ++ n)
+    -- Split on the location head first (all five 'Loc' constructors
+    -- are named), then on the ('FpSize' x 'FpReg') pair: only the two
+    -- same-precision moves succeed, everything else fails closed.
+    case l of
+      LocS s -> case (sz, dst) of
+        (FS32, FpS d)
+          | s == d -> Right []
+          | otherwise -> Right [IVmovSS C_AL d s]
+        (FS32, FpD _) -> Left ("bad float source " ++ n)
+        (FS64, _) -> Left ("bad float source " ++ n)
+      LocD d -> case (sz, dst) of
+        (FS64, FpD e')
+          | d == e' -> Right []
+          | otherwise -> Right [IVmovDD C_AL e' d]
+        (FS64, FpS _) -> Left ("bad float source " ++ n)
+        (FS32, _) -> Left ("bad float source " ++ n)
+      LocR _ -> Left ("bad float source " ++ n)
+      LocP _ -> Left ("bad float source " ++ n)
+      LocSlot _ -> Left ("bad float source " ++ n)
   CmmOp op [x, y] -> do
     (preA, a) <- resolveFOp env sz x
     (preB, b) <- resolveFOp env sz y
+    -- Every other 'MachOp' head fails closed per-head, so a new
+    -- operation cannot silently lower as a float ALU op.
     case op of
       MO_Add _ -> Right (append3 preA preB (genFAdd sz dst a b))
       MO_Sub _ -> Right (append3 preA preB (genFSub sz dst a b))
       MO_Mul _ -> Right (append3 preA preB (genFMul sz dst a b))
       MO_Quot _ _ -> Right (append3 preA preB (genFDiv sz dst a b))
-      _ -> Left ("unsupported float op " ++ show op)
+      MO_Rem _ _ -> Left ("unsupported float op " ++ show op)
+      MO_Neg _ -> Left ("unsupported float op " ++ show op)
+      MO_Not _ -> Left ("unsupported float op " ++ show op)
+      MO_And _ -> Left ("unsupported float op " ++ show op)
+      MO_Or _ -> Left ("unsupported float op " ++ show op)
+      MO_Xor _ -> Left ("unsupported float op " ++ show op)
+      MO_Shl _ -> Left ("unsupported float op " ++ show op)
+      MO_Shr _ -> Left ("unsupported float op " ++ show op)
+      MO_UShr _ -> Left ("unsupported float op " ++ show op)
+      MO_Eq _ -> Left ("unsupported float op " ++ show op)
+      MO_Ne _ -> Left ("unsupported float op " ++ show op)
+      MO_Lt _ -> Left ("unsupported float op " ++ show op)
+      MO_Ge _ -> Left ("unsupported float op " ++ show op)
+      MO_Lo _ -> Left ("unsupported float op " ++ show op)
+      MO_Hs _ -> Left ("unsupported float op " ++ show op)
+      MO_Clz _ -> Left ("unsupported float op " ++ show op)
+      MO_Rbit _ -> Left ("unsupported float op " ++ show op)
+      MO_BSwap _ -> Left ("unsupported float op " ++ show op)
+      MO_Conv _ _ -> Left ("unsupported float op " ++ show op)
+      MO_Sqrt _ -> Left ("unsupported float op " ++ show op)
+      MO_Fabs _ -> Left ("unsupported float op " ++ show op)
+      MO_ReadBarrier -> Left ("unsupported float op " ++ show op)
+      MO_WriteBarrier -> Left ("unsupported float op " ++ show op)
+      MO_Fence -> Left ("unsupported float op " ++ show op)
   CmmOp op [x] -> do
     (_, a) <- resolveFOp env sz x
+    -- 'MO_Sqrt', 'MO_Fabs' and 'MO_Neg' are fully handled above
+    -- (all widths); every other 'MachOp' head fails closed per-head.
     case op of
       MO_Sqrt _ -> Right (genFSqrt sz dst a)
       MO_Fabs _ -> Right (genFAbs sz dst a)
       MO_Neg _ -> Right (genFNeg sz dst a)
       MO_Conv F32 F64 -> Right [IVcvt FS32 FS64 C_AL (mustS dst) (mustD a)]
       MO_Conv F64 F32 -> Right [IVcvt FS64 FS32 C_AL (mustD dst) (mustS a)]
-      _ -> Left ("unsupported float unary op " ++ show op)
-  _ -> Left "non-shallow float expression"
+      MO_Add _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Sub _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Mul _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Quot _ _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Rem _ _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Not _ -> Left ("unsupported float unary op " ++ show op)
+      MO_And _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Or _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Xor _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Shl _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Shr _ -> Left ("unsupported float unary op " ++ show op)
+      MO_UShr _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Eq _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Ne _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Lt _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Ge _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Lo _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Hs _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Clz _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Rbit _ -> Left ("unsupported float unary op " ++ show op)
+      MO_BSwap _ -> Left ("unsupported float unary op " ++ show op)
+      MO_Conv _ _ -> Left ("unsupported float unary op " ++ show op)
+      MO_ReadBarrier -> Left ("unsupported float unary op " ++ show op)
+      MO_WriteBarrier -> Left ("unsupported float unary op " ++ show op)
+      MO_Fence -> Left ("unsupported float unary op " ++ show op)
+  CmmLoad _ _ -> Left "non-shallow float expression"
+  -- Only arities other than 1 and 2 reach here; they are not shallow.
+  CmmOp _ _ -> Left "non-shallow float expression"
   where
     mustS (FpS s) = FpS s
     mustS _ = FpS scratchS
@@ -441,16 +708,23 @@ genFExpr env sz dst e = case e of
 
 -- | Precision conversion between F32 and F64 (VCVT lane). Integer sides
 -- are lowered by 'genStmt', which owns both the GPR and the VFP register.
+-- | Only cross-precision pairs convert: same-precision pairs fail
+-- closed, as does any precision mismatch between the size tags and
+-- the register kinds. Each precision tag is matched per-head, so all
+-- sixteen combinations are decided explicitly.
 genFConvOp :: FpSize -> FpSize -> FpReg -> FpReg -> [Instr]
 genFConvOp to from dst src = case (to, from, dst, src) of
   (FS32, FS64, FpS d, FpD s) -> [IVcvt FS32 FS64 C_AL (FpS d) (FpD s)]
   (FS64, FS32, FpD d, FpS s) -> [IVcvt FS64 FS32 C_AL (FpD d) (FpS s)]
-  _ -> [IComment "genFConvOp: kind mismatch (want F32<->F64)"]
+  (FS32, _, _, _) -> [IComment "genFConvOp: kind mismatch (want F32<->F64)"]
+  (FS64, _, _, _) -> [IComment "genFConvOp: kind mismatch (want F32<->F64)"]
 
 -- Branches, jumps, PIC and division.
 
 -- | Map a comparison MachOp to its A32 condition (signed, unsigned and
 -- floating-point share the encoding; NaN is unordered, see 'genCondBranch').
+-- | Only the six comparison heads map to conditions; every other
+-- 'MachOp' head fails closed per-head.
 cmpCond :: MachOp -> Either String Cond
 cmpCond op = case op of
   MO_Eq _ -> Right C_EQ
@@ -459,7 +733,28 @@ cmpCond op = case op of
   MO_Ge _ -> Right C_GE
   MO_Lo _ -> Right C_CC
   MO_Hs _ -> Right C_CS
-  _ -> Left ("not a comparison " ++ show op)
+  MO_Add _ -> Left ("not a comparison " ++ show op)
+  MO_Sub _ -> Left ("not a comparison " ++ show op)
+  MO_Mul _ -> Left ("not a comparison " ++ show op)
+  MO_Quot _ _ -> Left ("not a comparison " ++ show op)
+  MO_Rem _ _ -> Left ("not a comparison " ++ show op)
+  MO_Neg _ -> Left ("not a comparison " ++ show op)
+  MO_Not _ -> Left ("not a comparison " ++ show op)
+  MO_And _ -> Left ("not a comparison " ++ show op)
+  MO_Or _ -> Left ("not a comparison " ++ show op)
+  MO_Xor _ -> Left ("not a comparison " ++ show op)
+  MO_Shl _ -> Left ("not a comparison " ++ show op)
+  MO_Shr _ -> Left ("not a comparison " ++ show op)
+  MO_UShr _ -> Left ("not a comparison " ++ show op)
+  MO_Clz _ -> Left ("not a comparison " ++ show op)
+  MO_Rbit _ -> Left ("not a comparison " ++ show op)
+  MO_BSwap _ -> Left ("not a comparison " ++ show op)
+  MO_Conv _ _ -> Left ("not a comparison " ++ show op)
+  MO_Sqrt _ -> Left ("not a comparison " ++ show op)
+  MO_Fabs _ -> Left ("not a comparison " ++ show op)
+  MO_ReadBarrier -> Left ("not a comparison " ++ show op)
+  MO_WriteBarrier -> Left ("not a comparison " ++ show op)
+  MO_Fence -> Left ("not a comparison " ++ show op)
 
 -- | Set flags from a comparison, leaving them for a branch or a
 -- predicated move. Integer W32 via cmp, W64 via cmp\/cmpeq or subs\/sbcs,
@@ -496,7 +791,37 @@ genCmpFlags env _u op x y = case op of
   MO_Ge F64 -> cmpF F64
   MO_Lo F64 -> cmpF F64
   MO_Hs F64 -> cmpF F64
-  _ -> Left ("not a comparison " ++ show op)
+  -- Every other width of a comparison head, and every non-comparison
+  -- 'MachOp' head, fails closed per-head: a new operation or width
+  -- re-opens this match instead of inheriting a flag sequence.
+  MO_Eq _ -> Left ("not a comparison " ++ show op)
+  MO_Ne _ -> Left ("not a comparison " ++ show op)
+  MO_Lt _ -> Left ("not a comparison " ++ show op)
+  MO_Ge _ -> Left ("not a comparison " ++ show op)
+  MO_Lo _ -> Left ("not a comparison " ++ show op)
+  MO_Hs _ -> Left ("not a comparison " ++ show op)
+  MO_Add _ -> Left ("not a comparison " ++ show op)
+  MO_Sub _ -> Left ("not a comparison " ++ show op)
+  MO_Mul _ -> Left ("not a comparison " ++ show op)
+  MO_Quot _ _ -> Left ("not a comparison " ++ show op)
+  MO_Rem _ _ -> Left ("not a comparison " ++ show op)
+  MO_Neg _ -> Left ("not a comparison " ++ show op)
+  MO_Not _ -> Left ("not a comparison " ++ show op)
+  MO_And _ -> Left ("not a comparison " ++ show op)
+  MO_Or _ -> Left ("not a comparison " ++ show op)
+  MO_Xor _ -> Left ("not a comparison " ++ show op)
+  MO_Shl _ -> Left ("not a comparison " ++ show op)
+  MO_Shr _ -> Left ("not a comparison " ++ show op)
+  MO_UShr _ -> Left ("not a comparison " ++ show op)
+  MO_Clz _ -> Left ("not a comparison " ++ show op)
+  MO_Rbit _ -> Left ("not a comparison " ++ show op)
+  MO_BSwap _ -> Left ("not a comparison " ++ show op)
+  MO_Conv _ _ -> Left ("not a comparison " ++ show op)
+  MO_Sqrt _ -> Left ("not a comparison " ++ show op)
+  MO_Fabs _ -> Left ("not a comparison " ++ show op)
+  MO_ReadBarrier -> Left ("not a comparison " ++ show op)
+  MO_WriteBarrier -> Left ("not a comparison " ++ show op)
+  MO_Fence -> Left ("not a comparison " ++ show op)
   where
     cmp32 = do
       oa <- resolveOp32 env x
@@ -528,11 +853,15 @@ genCondBranch env u e lt lf = case e of
     l <- lookupLoc env n
     case l of
       LocR r -> Right [ICmp C_AL r (OpImm 0), IB C_NE lt, IB C_AL lf]
-      _ -> Left ("bad branch condition " ++ n)
+      LocP _ -> Left ("bad branch condition " ++ n)
+      LocD _ -> Left ("bad branch condition " ++ n)
+      LocS _ -> Left ("bad branch condition " ++ n)
+      LocSlot _ -> Left ("bad branch condition " ++ n)
   CmmLit w
     | w /= 0 -> Right [IB C_AL lt]
     | otherwise -> Right [IB C_AL lf]
-  _ -> Left "non-shallow branch condition"
+  CmmLoad _ _ -> Left "non-shallow branch condition"
+  CmmOp _ _ -> Left "non-shallow branch condition"
 
 -- | PIC-safe jump table: cmp + @addls pc, pc, idx, lsl #2@ + default,
 -- then one @b@ per case. No relocations, identical with and without PIC.
@@ -565,13 +894,20 @@ picLocal dst sym =
 -- | Integer division: SDIV\/UDIV behind @atIdiv@, else @__aeabi_*@ libcalls
 -- (rem arrives in r1 from @__aeabi_idivmod@).
 genDivMod :: ArmTarget -> Width -> Bool -> Gpr -> Maybe Gpr -> Gpr -> Gpr -> Either String [Instr]
+-- | Division is W32-only here ('genArith32' routes wider quot\/rem to
+-- callish MOs); every other 'Width' is named and refused, so a new
+-- width cannot silently inherit the 32-bit division sequence.
 genDivMod tgt w isSigned q mr a b = case w of
   W32
     | atIdiv tgt && isSigned -> Right ([ISdiv C_AL q a b] ++ remMls True)
     | atIdiv tgt -> Right ([IUdiv C_AL q a b] ++ remMls False)
     | isSigned -> Right (libcall "__aeabi_idiv" "__aeabi_idivmod")
     | otherwise -> Right (libcall "__aeabi_uidiv" "__aeabi_uidivmod")
-  _ -> Left "division is W32 only (W64 quot/rem are callish MOs)"
+  W8 -> Left "division is W32 only (W64 quot/rem are callish MOs)"
+  W16 -> Left "division is W32 only (W64 quot/rem are callish MOs)"
+  W64 -> Left "division is W32 only (W64 quot/rem are callish MOs)"
+  F32 -> Left "division is W32 only (W64 quot/rem are callish MOs)"
+  F64 -> Left "division is W32 only (W64 quot/rem are callish MOs)"
   where
     -- MLS computes Rd = Ra - Rn*Rm; the remainder r = a - b*q needs
     -- Ra = a (dividend), Rn = b (divisor), Rm = q (quotient).
@@ -669,18 +1005,34 @@ genStmt tgt isHs env u st = case st of
       l <- lookupLoc env n
       case l of
         LocR r -> Right r
-        _ -> Left ("bad 32-bit dst " ++ n)
+        LocP _ -> Left ("bad 32-bit dst " ++ n)
+        LocD _ -> Left ("bad 32-bit dst " ++ n)
+        LocS _ -> Left ("bad 32-bit dst " ++ n)
+        LocSlot _ -> Left ("bad 32-bit dst " ++ n)
     needP n = do
       l <- lookupLoc env n
       case l of
         LocP p -> Right p
-        _ -> Left ("bad 64-bit dst " ++ n)
+        LocR _ -> Left ("bad 64-bit dst " ++ n)
+        LocD _ -> Left ("bad 64-bit dst " ++ n)
+        LocS _ -> Left ("bad 64-bit dst " ++ n)
+        LocSlot _ -> Left ("bad 64-bit dst " ++ n)
     regOfE e = case e of
       CmmReg n _ -> needR n
-      _ -> Left "non-shallow scrutinee"
+      CmmLit _ -> Left "non-shallow scrutinee"
+      CmmLoad _ _ -> Left "non-shallow scrutinee"
+      CmmOp _ _ -> Left "non-shallow scrutinee"
     pairOf e = case e of
       CmmReg n _ -> needP n
-      _ -> Left "non-shallow pair"
+      CmmLit _ -> Left "non-shallow pair"
+      CmmLoad _ _ -> Left "non-shallow pair"
+      CmmOp _ _ -> Left "non-shallow pair"
+    -- The four valid (mode, location, width) shapes above; every
+    -- remaining combination fails closed per mode head. 'FPSoft' keeps
+    -- its five location heads explicit (pairs are soft-only, so a soft
+    -- single/double is still an error), while 'FPHard' and 'FPSoftFP'
+    -- reject every leftover triple whole: a new mode, location or
+    -- width re-opens this match instead of inheriting a lane.
     floatAssign n e sz = do
       l <- lookupLoc env n
       case (atFloat tgt, l, sz) of
@@ -688,10 +1040,19 @@ genStmt tgt isHs env u st = case st of
         (FPSoft, LocP p, F32) -> genSoftFExpr env F32 p e
         (m, LocS s, F32) | m /= FPSoft -> genFExpr env FS32 (FpS s) e
         (m, LocD d, F64) | m /= FPSoft -> genFExpr env FS64 (FpD d) e
-        _ -> Left ("bad float dst " ++ n)
+        (FPSoft, LocP _, _) -> Left ("bad float dst " ++ n)
+        (FPSoft, LocS _, _) -> Left ("bad float dst " ++ n)
+        (FPSoft, LocD _, _) -> Left ("bad float dst " ++ n)
+        (FPSoft, LocR _, _) -> Left ("bad float dst " ++ n)
+        (FPSoft, LocSlot _, _) -> Left ("bad float dst " ++ n)
+        (FPHard, _, _) -> Left ("bad float dst " ++ n)
+        (FPSoftFP, _, _) -> Left ("bad float dst " ++ n)
     genForeignCallStmt t args l = do
       cas <- mapM toCallArg args
       Right (genForeignCall (atFloat t) l cas ResVoid)
+    -- The six supported (width, location) shapes above; every other
+    -- ('Width' x 'Loc') pair fails closed per pair-head, so a new width
+    -- or location cannot silently ride the foreign-call marshalling.
     toCallArg (w, x) = do
       l <- lookupLoc env (nameOf x)
       case (w, l) of
@@ -701,10 +1062,17 @@ genStmt tgt isHs env u st = case st of
         (F64, LocD d) -> Right (CallArg ADouble (SrcD d))
         (F32, LocP p) -> Right (CallArg AFloat (SrcPair (r64Lo p) (r64Hi p)))
         (F64, LocP p) -> Right (CallArg ADouble (SrcPair (r64Lo p) (r64Hi p)))
-        _ -> Left "bad foreign arg"
+        (W8, _) -> Left "bad foreign arg"
+        (W16, _) -> Left "bad foreign arg"
+        (W32, _) -> Left "bad foreign arg"
+        (W64, _) -> Left "bad foreign arg"
+        (F32, _) -> Left "bad foreign arg"
+        (F64, _) -> Left "bad foreign arg"
     nameOf x = case x of
       CmmReg n _ -> n
-      _ -> ""
+      CmmLit _ -> ""
+      CmmLoad _ _ -> ""
+      CmmOp _ _ -> ""
 
 -- | Store lowering with width-aware modes and alignment-aware 64-bit path.
 genStore :: Env -> Int -> ArmTarget -> Width -> CmmExpr -> CmmExpr -> Either String [Instr]
@@ -734,7 +1102,18 @@ genStore env u tgt w addrE valE = case w of
         (b, off) <- genAddrOff env addrE
         s <- resolveSOp valE
         Right (storeS b off s)
-  _ -> do
+  -- Narrow and 32-bit stores share the address-mode path; each
+  -- remaining 'Width' head is named so a new width is a compile-time
+  -- gap rather than a silent 32-bit store.
+  W8 -> do
+    (pre, m) <- genAddr env addrE (memWidthOf w)
+    (preV, r) <- regOfE valE
+    Right (append3 pre preV [IStr (memWidthOf w) C_AL r m])
+  W16 -> do
+    (pre, m) <- genAddr env addrE (memWidthOf w)
+    (preV, r) <- regOfE valE
+    Right (append3 pre preV [IStr (memWidthOf w) C_AL r m])
+  W32 -> do
     (pre, m) <- genAddr env addrE (memWidthOf w)
     (preV, r) <- regOfE valE
     Right (append3 pre preV [IStr (memWidthOf w) C_AL r m])
@@ -744,23 +1123,37 @@ genStore env u tgt w addrE valE = case w of
         l <- lookupLoc env n
         case l of
           LocR r -> Right ([], r)
-          _ -> Left ("bad store value " ++ n)
+          LocP _ -> Left ("bad store value " ++ n)
+          LocD _ -> Left ("bad store value " ++ n)
+          LocS _ -> Left ("bad store value " ++ n)
+          LocSlot _ -> Left ("bad store value " ++ n)
       CmmLit v -> Right (matConst regIp (fromIntegral v), regIp)
-      _ -> Left "non-shallow store value"
+      CmmLoad _ _ -> Left "non-shallow store value"
+      CmmOp _ _ -> Left "non-shallow store value"
     resolveDOp v = case v of
       CmmReg n _ -> do
         l <- lookupLoc env n
         case l of
           LocD d -> Right d
-          _ -> Left ("bad double value " ++ n)
-      _ -> Left "non-shallow double value"
+          LocR _ -> Left ("bad double value " ++ n)
+          LocP _ -> Left ("bad double value " ++ n)
+          LocS _ -> Left ("bad double value " ++ n)
+          LocSlot _ -> Left ("bad double value " ++ n)
+      CmmLit _ -> Left "non-shallow double value"
+      CmmLoad _ _ -> Left "non-shallow double value"
+      CmmOp _ _ -> Left "non-shallow double value"
     resolveSOp v = case v of
       CmmReg n _ -> do
         l <- lookupLoc env n
         case l of
           LocS s -> Right s
-          _ -> Left ("bad float value " ++ n)
-      _ -> Left "non-shallow float value"
+          LocR _ -> Left ("bad float value " ++ n)
+          LocP _ -> Left ("bad float value " ++ n)
+          LocD _ -> Left ("bad float value " ++ n)
+          LocSlot _ -> Left ("bad float value " ++ n)
+      CmmLit _ -> Left "non-shallow float value"
+      CmmLoad _ _ -> Left "non-shallow float value"
+      CmmOp _ _ -> Left "non-shallow float value"
     storeD b off d
       | off >= 0 && off <= 1020 && off `mod` 4 == 0 = [IVstr C_AL d b off]
       | otherwise =
@@ -819,10 +1212,16 @@ genSoftFExpr env w dst e = case e of
         | otherwise ->
             Right ([IMov False C_AL (r64Lo dst) (OpReg (r64Lo p)) | r64Lo dst /= r64Lo p]
               ++ [IMov False C_AL (r64Hi dst) (OpReg (r64Hi p)) | r64Hi dst /= r64Hi p])
-      _ -> Left ("bad soft-float source " ++ n)
+      LocR _ -> Left ("bad soft-float source " ++ n)
+      LocD _ -> Left ("bad soft-float source " ++ n)
+      LocS _ -> Left ("bad soft-float source " ++ n)
+      LocSlot _ -> Left ("bad soft-float source " ++ n)
   CmmOp op [x, y] -> do
     (preA, a) <- resolveOp64 env (Reg64 regIp (Gpr 1)) x
     (preB, b) <- resolveOp64 env (Reg64 (Gpr 2) (Gpr 3)) y
+    -- Only soft-float arithmetic on F32\/F64 lowers here; every other
+    -- ('MachOp' x 'Width') pair fails closed per operation head, so a
+    -- new operation cannot silently become a libcall.
     case (op, w) of
       (MO_Add _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_dadd" dst a b))
       (MO_Sub _, F64) -> Right (append3 preA preB (genSoftBin "__aeabi_dsub" dst a b))
@@ -832,5 +1231,34 @@ genSoftFExpr env w dst e = case e of
       (MO_Sub _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fsub" (r64Lo dst) (r64Lo a) (r64Lo b)))
       (MO_Mul _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fmul" (r64Lo dst) (r64Lo a) (r64Lo b)))
       (MO_Quot _ _, F32) -> Right (append3 preA preB (genSoftBin32 "__aeabi_fdiv" (r64Lo dst) (r64Lo a) (r64Lo b)))
-      _ -> Left ("unsupported soft-float op " ++ show op)
-  _ -> Left "non-shallow soft-float expression"
+      (MO_Add _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Sub _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Mul _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Quot _ _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Rem _ _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Neg _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Not _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_And _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Or _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Xor _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Shl _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Shr _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_UShr _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Eq _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Ne _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Lt _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Ge _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Lo _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Hs _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Clz _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Rbit _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_BSwap _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Conv _ _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Sqrt _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Fabs _, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_ReadBarrier, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_WriteBarrier, _) -> Left ("unsupported soft-float op " ++ show op)
+      (MO_Fence, _) -> Left ("unsupported soft-float op " ++ show op)
+  CmmLoad _ _ -> Left "non-shallow soft-float expression"
+  -- Only arities other than 1 and 2 reach here; they are not shallow.
+  CmmOp _ _ -> Left "non-shallow soft-float expression"

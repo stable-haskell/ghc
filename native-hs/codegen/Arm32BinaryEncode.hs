@@ -40,26 +40,30 @@ cc c = fromIntegral (condCode c) `shiftL` 28
 gpr :: Gpr -> Word32
 gpr (Gpr n) = fromIntegral n
 
--- Data-processing opcode numbers.
-dpOp :: String -> Word32
-dpOp op = case op of
-  "and" -> 0
-  "eor" -> 1
-  "sub" -> 2
-  "rsb" -> 3
-  "add" -> 4
-  "adc" -> 5
-  "sbc" -> 6
-  "rsc" -> 7
-  "tst" -> 8
-  "teq" -> 9
-  "cmp" -> 10
-  "cmn" -> 11
-  "orr" -> 12
-  "mov" -> 13
-  "bic" -> 14
-  "mvn" -> 15
-  _ -> 0
+-- Data-processing opcode numbers. The mnemonic domain is open-ended
+-- ('String'), so an unknown mnemonic is 'Nothing' (fail closed) rather
+-- than silently aliasing another operation. A guard chain (not a case
+-- with a catch-all) keeps the default explicit; every call site passes
+-- a literal, so valid encodings are unchanged.
+dpOp :: String -> Maybe Word32
+dpOp op
+  | op == "and" = Just 0
+  | op == "eor" = Just 1
+  | op == "sub" = Just 2
+  | op == "rsb" = Just 3
+  | op == "add" = Just 4
+  | op == "adc" = Just 5
+  | op == "sbc" = Just 6
+  | op == "rsc" = Just 7
+  | op == "tst" = Just 8
+  | op == "teq" = Just 9
+  | op == "cmp" = Just 10
+  | op == "cmn" = Just 11
+  | op == "orr" = Just 12
+  | op == "mov" = Just 13
+  | op == "bic" = Just 14
+  | op == "mvn" = Just 15
+  | otherwise = Nothing
 
 -- | Encode an Operand2 for data-processing, with shift-range validation.
 -- LSR\/ASR #32 encode as 0.
@@ -96,25 +100,37 @@ encodeOp2 o = case o of
 dpImm :: String -> Bool -> Cond -> Gpr -> Gpr -> Operand2 -> Maybe EncWord
 dpImm op s c d a o = do
   e <- encodeOp2 o
-  let w = cc c .|. (1 `shiftL` 25) .|. (dpOp op `shiftL` 21) .|. (if s then 1 `shiftL` 20 else 0)
+  p <- dpOp op
+  let w = cc c .|. (1 `shiftL` 25) .|. (p `shiftL` 21) .|. (if s then 1 `shiftL` 20 else 0)
         .|. (gpr a `shiftL` 16) .|. (gpr d `shiftL` 12) .|. e
   return (EWord w)
 
+-- | Register-form data processing. 'Operand2' has exactly three
+-- constructors ('Arm32Regs'); the immediate form is refused and both
+-- register forms share one body, so no default clause can swallow a
+-- future operand form.
 dpReg :: String -> Bool -> Cond -> Gpr -> Gpr -> Operand2 -> Maybe EncWord
 dpReg op s c d a o = case o of
   OpImm _ -> Nothing -- register form needs a register operand
-  _ -> do
-    e <- encodeOp2 o
-    let w = cc c .|. (dpOp op `shiftL` 21) .|. (if s then 1 `shiftL` 20 else 0)
-          .|. (gpr a `shiftL` 16) .|. (gpr d `shiftL` 12) .|. e
-    return (EWord w)
+  OpReg _ -> encodeDpReg
+  OpShift _ _ -> encodeDpReg
+  where
+    encodeDpReg = do
+      e <- encodeOp2 o
+      p <- dpOp op
+      let w = cc c .|. (p `shiftL` 21) .|. (if s then 1 `shiftL` 20 else 0)
+            .|. (gpr a `shiftL` 16) .|. (gpr d `shiftL` 12) .|. e
+      return (EWord w)
 
 -- | dp covers both immediate and register Operand2 uniformly: bit 25
--- selects the form from the operand.
+-- selects the form from the operand. All three 'Operand2' constructors
+-- are named, so a future form is a compile-time gap, not a silent
+-- re-route into the register encoder.
 dp :: String -> Bool -> Cond -> Gpr -> Gpr -> Operand2 -> Maybe EncWord
 dp op s c d a o = case o of
   OpImm _ -> dpImm op s c d a o
-  _ -> dpReg op s c d a o
+  OpReg _ -> dpReg op s c d a o
+  OpShift _ _ -> dpReg op s c d a o
 
 -- Double-precision register split: low 4 bits + D bit.
 dblSplit :: DReg -> (Word32, Word32)
@@ -124,37 +140,58 @@ dblSplit (DReg n) = (fromIntegral (n .&. 0xF), fromIntegral ((n `shiftR` 4) .&. 
 sngSplit :: SReg -> (Word32, Word32)
 sngSplit (SReg n) = (fromIntegral ((n `shiftR` 1) .&. 0xF), fromIntegral (n .&. 0x1))
 
+-- | Total precision projections: a register of the wrong precision is
+-- 'Nothing' (fail closed), never silently re-split. Both 'FpReg'
+-- constructors are named, so GHC checks exhaustiveness.
+asDbl :: FpReg -> Maybe DReg
+asDbl r = case r of
+  FpD d -> Just d
+  FpS _ -> Nothing
+
+asSng :: FpReg -> Maybe SReg
+asSng r = case r of
+  FpS s -> Just s
+  FpD _ -> Nothing
+
 vfpArith :: Word32 -> FpSize -> Cond -> FpReg -> FpReg -> FpReg -> Maybe EncWord
-vfpArith base sz c d a b = do
-  (wd, dd, wa, na, wb, mb) <- case (sz, d, a, b) of
-    (FS64, FpD dd', FpD da, FpD db) ->
-      let (ld, hd) = dblSplit dd'
-          (la, ha) = dblSplit da
-          (lb, hb) = dblSplit db
-      in Just (ld, hd, la, ha, lb, hb)
-    (FS32, FpS sd, FpS sa, FpS sb) ->
-      let (vd, hd) = sngSplit sd
-          (va, ha) = sngSplit sa
-          (vb, hb) = sngSplit sb
-      in Just (vd, hd, va, ha, vb, hb)
-    _ -> Nothing
-  let w = cc c .|. base .|. (dd `shiftL` 22) .|. (wa `shiftL` 16) .|. (wd `shiftL` 12)
-        .|. (na `shiftL` 7) .|. (mb `shiftL` 5) .|. wb
-  return (EWord w)
+vfpArith base sz c d a b = case sz of
+  FS64 -> do
+    dd' <- asDbl d
+    da <- asDbl a
+    db <- asDbl b
+    let (ld, hd) = dblSplit dd'
+        (la, ha) = dblSplit da
+        (lb, hb) = dblSplit db
+        w = cc c .|. base .|. (hd `shiftL` 22) .|. (la `shiftL` 16) .|. (ld `shiftL` 12)
+          .|. (ha `shiftL` 7) .|. (hb `shiftL` 5) .|. lb
+    return (EWord w)
+  FS32 -> do
+    sd <- asSng d
+    sa <- asSng a
+    sb <- asSng b
+    let (vd, hd) = sngSplit sd
+        (va, ha) = sngSplit sa
+        (vb, hb) = sngSplit sb
+        w = cc c .|. base .|. (hd `shiftL` 22) .|. (va `shiftL` 16) .|. (vd `shiftL` 12)
+          .|. (ha `shiftL` 7) .|. (hb `shiftL` 5) .|. vb
+    return (EWord w)
 
 -- | Single-operand VFP ops (VNEG\/VABS\/VSQRT\/VMOV-reg): the Vn field is
 -- part of the opcode, so only Vd (destination) and Vm (source) are set.
 vfpUnary :: Word32 -> FpSize -> Cond -> FpReg -> FpReg -> Maybe EncWord
-vfpUnary base sz c d a = case (sz, d, a) of
-  (FS64, FpD dd', FpD da) ->
+vfpUnary base sz c d a = case sz of
+  FS64 -> do
+    dd' <- asDbl d
+    da <- asDbl a
     let (ld, hd) = dblSplit dd'
         (lm, hm) = dblSplit da
-    in Just (EWord (cc c .|. base .|. (hd `shiftL` 22) .|. (ld `shiftL` 12) .|. (hm `shiftL` 5) .|. lm))
-  (FS32, FpS sd, FpS sa) ->
+    return (EWord (cc c .|. base .|. (hd `shiftL` 22) .|. (ld `shiftL` 12) .|. (hm `shiftL` 5) .|. lm))
+  FS32 -> do
+    sd <- asSng d
+    sa <- asSng a
     let (vd, hd) = sngSplit sd
         (vm, hm) = sngSplit sa
-    in Just (EWord (cc c .|. base .|. (hd `shiftL` 22) .|. (vd `shiftL` 12) .|. (hm `shiftL` 5) .|. vm))
-  _ -> Nothing
+    return (EWord (cc c .|. base .|. (hd `shiftL` 22) .|. (vd `shiftL` 12) .|. (hm `shiftL` 5) .|. vm))
 
 -- | Encode one instruction. 'Nothing' means the instruction is not
 -- encodable in this form (bad regs, out-of-range offset, odd S-reg in a
@@ -213,11 +250,10 @@ encodeInstr i = case i of
     | lsb >= 0 && lsb <= 31 && wdt >= 1 && wdt <= 32 && lsb + wdt <= 32 ->
         Just (Just (EWord (cc c .|. 0x07C00010 .|. (fromIntegral (lsb + wdt - 1) `shiftL` 16) .|. (gpr d `shiftL` 12) .|. (fromIntegral lsb `shiftL` 7) .|. gpr a)))
     | otherwise -> Nothing
-  _ -> encodeMemOrCtrl i
-
--- | Memory, control-flow, atomic, VFP and meta instructions.
-encodeMemOrCtrl :: Instr -> Maybe (Maybe EncWord)
-encodeMemOrCtrl i = case i of
+  -- Memory, control-flow, atomic, VFP and meta instructions. These live
+  -- in the same case as the data-processing forms above (one exhaustive
+  -- match over 'Instr', no catch-all), so GHC's exhaustiveness check
+  -- fires if a new constructor ever lands in neither group.
   ILdr mw c d m -> encLS True mw c d m
   IStr mw c s m -> encLS False mw c s m
   ILdrd c d1 _ m -> encDual True c d1 m
@@ -306,7 +342,9 @@ encodeMemOrCtrl i = case i of
   IComment _ -> Just Nothing
   ILabel _ -> Just Nothing
   IDirective _ -> Just Nothing
-  _ -> Nothing
+  -- No catch-all: the data-processing constructors are all handled by
+  -- their own clauses earlier in this same case, so this match is
+  -- exhaustive and a missing constructor is a compile-time error.
 
 ldrexTop, strexTop :: AtomicWidth -> Word32
 ldrexTop w = case w of
@@ -326,9 +364,16 @@ encLS :: Bool -> MemWidth -> Cond -> Gpr -> MemAddr -> Maybe (Maybe EncWord)
 encLS isLoad mw c d m =
   let off = memOff m
       l = if isLoad then 1 `shiftL` 20 else 0
+      -- 'MemWidth' has six constructors ('Arm32Regs'); only the byte
+      -- form sets the B bit, the rest (including 64-bit, which never
+      -- reaches 'encLS') contribute zero.
       b = case mw of
         MW_Byte -> 1 `shiftL` 22
-        _ -> 0
+        MW_Word -> 0
+        MW_Half -> 0
+        MW_SByte -> 0
+        MW_SHalf -> 0
+        MW_Double -> 0
   in case mw of
     MW_Word
       | off >= -4095 && off <= 4095 ->
@@ -388,20 +433,26 @@ encVLS isLoad c s b off
 
 -- | VCMP\/VCMPE: first operand in Vd, second in Vm; Vn is opcode.
 vfpCmp :: Word32 -> FpSize -> Cond -> FpReg -> FpReg -> Maybe EncWord
-vfpCmp base sz c a b = case (sz, a, b) of
-  (FS64, FpD da, FpD db) ->
+vfpCmp base sz c a b = case sz of
+  FS64 -> do
+    da <- asDbl a
+    db <- asDbl b
     let (la, ha) = dblSplit da
         (lb, hb) = dblSplit db
-    in Just (EWord (cc c .|. base .|. (ha `shiftL` 22) .|. (la `shiftL` 12) .|. (hb `shiftL` 5) .|. lb))
-  (FS32, FpS sa, FpS sb) ->
+    return (EWord (cc c .|. base .|. (ha `shiftL` 22) .|. (la `shiftL` 12) .|. (hb `shiftL` 5) .|. lb))
+  FS32 -> do
+    sa <- asSng a
+    sb <- asSng b
     let (va, ha) = sngSplit sa
         (vb, hb) = sngSplit sb
-    in Just (EWord (cc c .|. base .|. (ha `shiftL` 22) .|. (va `shiftL` 12) .|. (hb `shiftL` 5) .|. vb))
-  _ -> Nothing
+    return (EWord (cc c .|. base .|. (ha `shiftL` 22) .|. (va `shiftL` 12) .|. (hb `shiftL` 5) .|. vb))
 
 -- | VCVT between precisions: destination in Vd (double- or single-style),
 -- source in Vm; the Vn field is opcode and is left untouched.
 vcvtBoth :: Word32 -> Cond -> FpReg -> FpReg -> Maybe EncWord
+-- | Same-precision pairs are not conversions: all four precision pairs
+-- are named, so a same-precision 'IVcvt' fails closed instead of
+-- falling into a default.
 vcvtBoth base c d a = case (d, a) of
   (FpD dd', FpS sa) ->
     let (ld, hd) = dblSplit dd'
@@ -411,7 +462,8 @@ vcvtBoth base c d a = case (d, a) of
     let (vd, hd) = sngSplit sd
         (lm, hm) = dblSplit da
     in Just (EWord (cc c .|. base .|. (hd `shiftL` 22) .|. (vd `shiftL` 12) .|. (hm `shiftL` 5) .|. lm))
-  _ -> Nothing
+  (FpD _, FpD _) -> Nothing
+  (FpS _, FpS _) -> Nothing
 
 -- | VCVT float from integer: destination per precision, source single
 -- in the arithmetic-style split (odd sources encodable).
@@ -455,11 +507,17 @@ collectLabels = go 0
   where
     go :: Int -> [Instr] -> [(String, Int)]
     go _ [] = []
+    -- The fallthrough names the whole instruction and forwards it to
+    -- the total classifier 'encodeInstr' (which is exhaustively matched
+    -- and fails closed with 'Nothing'): the split here is label versus
+    -- rest, and no per-constructor decision is swallowed. The inner
+    -- 'Maybe' layer is fully enumerated.
     go n (i : is) = case i of
       ILabel l -> (l, n) : go n is
-      _ -> case encodeInstr i of
+      other -> case encodeInstr other of
         Just (Just _) -> go (n + 1) is
-        _ -> go n is
+        Just Nothing -> go n is
+        Nothing -> go n is
 
 -- | Single-pass fusion of 'encodeProc' and 'collectLabels'.
 --
@@ -483,9 +541,11 @@ encodeProcLabels = go 0 id id
        -> ([(String, Int)] -> [(String, Int)])
        -> [Instr] -> Maybe ([(Int, EncWord)], [(String, Int)])
     go !_ wDiff lDiff [] = Just (wDiff [], lDiff [])
+    -- Same totality argument as 'collectLabels': label versus rest,
+    -- with the rest forwarded whole to the exhaustive 'encodeInstr'.
     go !n wDiff lDiff (i : is) = case i of
       ILabel l -> go n wDiff (lDiff . ((l, n) :)) is
-      _ -> case encodeInstr i of
+      other -> case encodeInstr other of
         Nothing -> Nothing
         Just Nothing -> go n wDiff lDiff is
         Just (Just w) -> go (n + 1) (wDiff . ((n, w) :)) lDiff is

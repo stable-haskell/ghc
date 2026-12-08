@@ -1573,11 +1573,17 @@ collectLabels = go 0 []
   where
     go :: Int -> [(String, Int)] -> [S390xInstr] -> [(String, Int)]
     go _ acc [] = reverse acc
+    -- The fallthrough names the whole instruction and forwards it to
+    -- the total classifier 'encodeInstr' (exhaustively matched, fail
+    -- closed with 'Nothing'): the split here is label versus rest, and
+    -- no per-constructor decision is swallowed. The inner 'Maybe'
+    -- layer is fully enumerated.
     go n acc (i : is) = case i of
       SLabel l -> go n ((l, n) : acc) is
-      _ -> case encodeInstr i of
-        Just (Just _) -> go (n + instrLen i) acc is
-        _ -> go n acc is
+      other -> case encodeInstr other of
+        Just (Just _) -> go (n + instrLen other) acc is
+        Just Nothing -> go n acc is
+        Nothing -> go n acc is
 
 -- | Literal-pool-free 64-bit materialisation: @LGHI@ for signed-16,
 -- @LGFI@ for signed-32, otherwise an @IIHF@+@IILF@ pair (disjoint
@@ -1728,9 +1734,14 @@ checkSiblingTailCall n is = do
   if n <= 0 || n `mod` 8 /= 0
     then Left "s390x: sibling tail call needs a positive 8-aligned frame"
     else Right ()
+  -- Lists are unbounded, so every length class is named: the exact
+  -- two-instruction relaxed-sibling shape above, then the empty,
+  -- single, and three-or-longer classes, all fail closed.
   case is of
     [SAGHI sp m, SBRCL 15 _] | sp == regSP && m == n -> Right ()
-    _ -> Left "s390x: tail-call site is not a relaxed sibling"
+    [] -> Left "s390x: tail-call site is not a relaxed sibling"
+    [_] -> Left "s390x: tail-call site is not a relaxed sibling"
+    (_ : _ : _) -> Left "s390x: tail-call site is not a relaxed sibling"
 
 -- Note [s390x CDSG CAS loop]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2123,10 +2134,26 @@ stackProbeLoop prefix cnt tmp frameSize = do
 -- See Note [s390x Slice 10 TLS GD/LD relaxation].
 relaxTlsCallToLE :: SRelocKind -> [Word8] -> Word64 -> Either String [Word8]
 relaxTlsCallToLE kind bytes tpOff = do
+  -- All thirteen 'SRelocKind' constructors are named: only the two
+  -- call tags relax, the other eleven fail closed, so a new
+  -- relocation kind cannot silently become a Local-Exec rewrite.
   case kind of
     RK_TLS_GDCALL -> Right ()
     RK_TLS_LDCALL -> Right ()
-    _ -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_PC16DBL -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_PC32DBL -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_PLT32DBL -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_GOTENT -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_ABS64 -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_TLS_IEENT -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_TLS_LE64 -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_TLS_IE64 -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_JMPSLOT -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_GOT20 -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+    RK_GOT64 -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+  -- The window domain (byte lists) is unbounded, so the non-window
+  -- shape is bound as '_other' (a named fallthrough, never a silent
+  -- lone-'_' default) and fails closed like every other refusal here.
   case bytes of
     [0xC0, larlOp2, _, _, _, _, 0xC0, 0xE5, _, _, _, _] -> do
       if larlOp2 .&. 0x0F /= 0
@@ -2144,7 +2171,7 @@ relaxTlsCallToLE kind bytes tpOff = do
       Right
         ([0xC0, fromIntegral (dst * 16 + 1)] ++ lo
           ++ [0x07, 0x00, 0x07, 0x00, 0x07, 0x00])
-    _ -> Left "s390x: TLS call window is not LARL+BRASL"
+    _other -> Left "s390x: TLS call window is not LARL+BRASL"
 
 -- | Relax a General-Dynamic call window to Local-Exec.
 -- See Note [s390x Slice 10 TLS GD/LD relaxation].

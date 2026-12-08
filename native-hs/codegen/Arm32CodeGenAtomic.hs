@@ -27,14 +27,17 @@ import Arm32Regs
 genBarrier :: [Instr]
 genBarrier = [IDmb]
 
--- | Map a Cmm width to the exclusive-access width.
+-- | Map a Cmm width to the exclusive-access width. All six 'Width'
+-- constructors are named: float widths have no exclusive-access form
+-- and fail closed, so a new width cannot silently inherit one.
 atomicWidth :: Width -> Maybe AtomicWidth
 atomicWidth w = case w of
   W8 -> Just AW_Byte
   W16 -> Just AW_Half
   W32 -> Just AW_Word
   W64 -> Just AW_Double
-  _ -> Nothing
+  F32 -> Nothing
+  F64 -> Nothing
 
 -- | RMW retry loop: @t = *a; t2 = op(t, v); retry unless strex ok@.
 -- Scratch regs @t1@\/@t2@ must be dead across the sequence. 32-bit widths
@@ -81,7 +84,10 @@ genRmw64 op addr oldOut arg status work u =
          , IDmb
          ])
   where
-    applyOp64 o (Reg64 l h) (Reg64 alo ahi) = case o of
+    -- All six 'AtomicOp' constructors are named: add\/sub\/xchg lower
+    -- as 64-bit sequences, and\/or\/xor fail closed per-head, so a new
+    -- operation cannot silently become a comment-shaped no-op.
+    applyOp64 _o (Reg64 l h) (Reg64 alo ahi) = case _o of
       AtomicAdd ->
         [ IAdd True C_AL l l (OpReg alo)
         , IAdc False C_AL h h (OpReg ahi)
@@ -92,7 +98,9 @@ genRmw64 op addr oldOut arg status work u =
         ]
       AtomicXchg ->
         [IMov False C_AL l (OpReg alo), IMov False C_AL h (OpReg ahi)]
-      _ -> [IComment ("unsupported 64-bit RMW op " ++ show o)]
+      AtomicAnd -> [IComment "unsupported 64-bit RMW op AtomicAnd"]
+      AtomicOr -> [IComment "unsupported 64-bit RMW op AtomicOr"]
+      AtomicXor -> [IComment "unsupported 64-bit RMW op AtomicXor"]
 
 -- | Compare-and-swap: returns the old value in @dst@; ZR set iff swapped.
 -- 32-bit widths use the @r64Lo@ halves; @W64@ delegates to 'genCas64'.

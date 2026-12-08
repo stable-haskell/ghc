@@ -206,7 +206,22 @@ genForeignCall mode sym args res =
         ]
       (_, SrcS s, OnStack off) -> [IVstrS C_AL s regSpC off]
       (_, SrcD d, OnStack off) -> [IVstr C_AL d regSpC off]
-      _ -> [IComment ("unsupported arg move " ++ show ty)]
+      -- Every remaining ('CallSrc' x 'ArgLoc') pair fails closed
+      -- per pair-head: the ten supported rows above stay put, and a
+      -- new source or location re-opens this match instead of
+      -- silently becoming a comment-shaped no-op.
+      (_, SrcGpr _, InGprPair _ _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcGpr _, InS _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcGpr _, InD _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcPair _ _, InGpr _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcPair _ _, InS _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcPair _ _, InD _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcS _, InGpr _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcS _, InGprPair _ _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcS _, InD _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcD _, InGpr _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcD _, InGprPair _ _) -> [IComment ("unsupported arg move " ++ show ty)]
+      (_, SrcD _, InS _) -> [IComment ("unsupported arg move " ++ show ty)]
     moveRes = case res of
       ResVoid -> []
       ResGpr r

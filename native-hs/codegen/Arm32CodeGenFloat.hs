@@ -138,6 +138,14 @@ genSoftFloatToInt dst (Reg64 alo ahi) isSigned =
 -- | 'True' iff any instruction uses a VFP encoding or mnemonic class.
 -- The SOFT no-VFP check (spec tier 4) runs this over all SOFT output,
 -- over both assembly text and machine-code words.
+-- | 'True' iff any instruction uses a VFP encoding or mnemonic class.
+-- The SOFT no-VFP check (spec tier 4) runs this over all SOFT output,
+-- over both assembly text and machine-code words.
+--
+-- Every 'Instr' constructor is named: the 25 VFP ('IV'-family)
+-- constructors map to 'True', the other 59 map to 'False'. A new VFP
+-- instruction therefore defaults to non-VFP unless it is listed here,
+-- and GHC's exhaustiveness check fires if a constructor is missed.
 usesVfp :: [Instr] -> Bool
 usesVfp = any isVfp
   where
@@ -167,4 +175,62 @@ usesVfp = any isVfp
       IVmovC2D {} -> True
       IVmovDD {} -> True
       IVmovSS {} -> True
-      _ -> False
+      IAdd {} -> False
+      IAdc {} -> False
+      ISub {} -> False
+      ISbc {} -> False
+      IRsb {} -> False
+      IRsc {} -> False
+      IAnd {} -> False
+      IOrr {} -> False
+      IEor {} -> False
+      IBic {} -> False
+      IMov {} -> False
+      IMvn {} -> False
+      IMovw {} -> False
+      IMovt {} -> False
+      IMovwSym {} -> False
+      IMovtSym {} -> False
+      ICmp {} -> False
+      ICmn {} -> False
+      ITst {} -> False
+      ITeq {} -> False
+      IMul {} -> False
+      IMla {} -> False
+      IMls {} -> False
+      IUmull {} -> False
+      ISmull {} -> False
+      IUmlal {} -> False
+      ISdiv {} -> False
+      IUdiv {} -> False
+      IClz {} -> False
+      IRbit {} -> False
+      IRev {} -> False
+      IRev16 {} -> False
+      IUxtb {} -> False
+      IUxth {} -> False
+      ISxtb {} -> False
+      ISxth {} -> False
+      IUbfx {} -> False
+      ISbfx {} -> False
+      IBfi {} -> False
+      ILdr {} -> False
+      IStr {} -> False
+      ILdrd {} -> False
+      IStrd {} -> False
+      ILdm {} -> False
+      IStm {} -> False
+      IPld {} -> False
+      IB {} -> False
+      IBl {} -> False
+      IBlxReg {} -> False
+      IBxReg {} -> False
+      ILdrex {} -> False
+      IStrex {} -> False
+      ILdrexd {} -> False
+      IStrexd {} -> False
+      IClrex {} -> False
+      IDmb {} -> False
+      IComment {} -> False
+      ILabel {} -> False
+      IDirective {} -> False
