@@ -1,4 +1,6 @@
+{-# LANGUAGE DataKinds      #-}
 {-# LANGUAGE RankNTypes     #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies   #-}
 {-# LANGUAGE BlockArguments #-}
 
@@ -399,12 +401,14 @@ tcArrDoStmt :: CmdEnv -> TcCmdStmtChecker
 tcArrDoStmt env _ (LastStmt x rhs noret _) res_ty thing_inside
   = do  { rhs' <- tcCmd env rhs (unitTy, res_ty)
         ; thing <- thing_inside (panic "tcArrDoStmt")
-        ; return (LastStmt x rhs' noret noSyntaxExpr, thing) }
+          -- Same pin as tcGuardStmt: MicroHs instantiates noSyntaxExpr
+          -- before the typechecked statement pass is known.
+        ; return (LastStmt x rhs' noret noSyntaxExpr @'Typechecked, thing) }
 
 tcArrDoStmt env _ (BodyStmt _ rhs _ _) res_ty thing_inside
   = do  { (rhs', elt_ty) <- tc_arr_rhs env rhs
         ; thing          <- thing_inside res_ty
-        ; return (BodyStmt elt_ty rhs' noSyntaxExpr noSyntaxExpr, thing) }
+        ; return (BodyStmt elt_ty rhs' noSyntaxExpr @'Typechecked noSyntaxExpr @'Typechecked, thing) }
 
 tcArrDoStmt env ctxt (BindStmt _ pat rhs) res_ty thing_inside
   = do  { (rhs', pat_ty) <- tc_arr_rhs env rhs
