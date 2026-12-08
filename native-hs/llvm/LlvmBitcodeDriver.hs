@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
@@ -70,7 +71,9 @@ import GHC.Driver.Session
   , bmiVersion
   , gopt
   , gopt_set
+#if __GLASGOW_HASKELL__ >= 910
   , isAvxEnabled
+#endif
   , platformMisc
   , platformMisc_llvmTarget
   , targetPlatform
@@ -82,13 +85,42 @@ import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Types.SourceError (throwErrors)
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.Types.SrcLoc (noLoc, unLoc)
+#if __GLASGOW_HASKELL__ >= 910
 import GHC.Types.Unique.DSM (UniqDSMT, initDUniqSupply, runUDSMT)
+#else
+import GHC.Types.Unique.Supply (mkSplitUniqSupply)
+#endif
 import GHC.Unit.Module (Module, moduleName, moduleNameString)
 import GHC.Unit.Module.ModSummary (ModSummary, ms_hsc_src)
 import GHC.Utils.Logger (Logger)
 
 import CmmLlvmToBitcode
   (bitcodeSummary, cmmStreamToBitcodeThin)
+
+-- Note [W223 GHC 9.8/9.14 Compat]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'PINNED_GHC' falls back to GHC 9.8.4 where the pinned 9.14 toolchain
+-- is absent, so this driver compiles under both compilers (see
+-- Note [W214 GHC 9.8/9.14 Compat] in 'CmmLlvmToBitcode' for the
+-- lowering-side split, which uses the exact same
+-- @#if __GLASGOW_HASKELL__ >= 910@ pattern). Only the GHC-API
+-- embedding differs across the 9.10 boundary:
+--
+-- * 'cmmToRawCmm' streams run in 'UniqDSMT IO' on 9.10+
+--   ('GHC.StgToCmm.CgUtils.CgStream') but in plain 'IO' on 9.8;
+-- * the 9.10+ hook drains the stream inside 'runUDSMT' with a
+--   'DUniqSupply', while on 9.8 the stream is already 'IO' and the
+--   supply for 'cmmStreamToBitcodeThin' comes from
+--   'mkSplitUniqSupply' (ignored by the 9.8 lowering entry);
+-- * 'LlvmCgConfig' carries 'llvmCgAvxEnabled' only on 9.10+;
+-- * 'T_LlvmAs' exists only on 9.10+;
+-- * 'Make.depanalE' takes a diagnostic wrapper on 9.10+ but
+--   @[ModuleName] -> Bool@ on 9.8.
+#if __GLASGOW_HASKELL__ >= 910
+type PipeM = UniqDSMT IO
+#else
+type PipeM = IO
+#endif
 
 -- ---------------------------------------------------------------------------
 -- * Baked pinned-toolchain defaults (overridable on the command line)
@@ -169,9 +201,11 @@ usage msg = do
 -- * RawCmm stream helpers (drain inside the hook, re-yield downstream)
 -- ---------------------------------------------------------------------------
 
--- | Drain a 'UniqDSMT IO' stream into a list, keeping its return value.
-collectGroups :: Stream.Stream (UniqDSMT IO) RawCmmGroup a
-              -> UniqDSMT IO ([RawCmmGroup], a)
+-- | Drain the pipeline stream into a list, keeping its return value.
+-- The stream monad is 'UniqDSMT IO' on 9.10+ and plain 'IO' on 9.8
+-- (see Note [W223 GHC 9.8/9.14 Compat]); the body is identical for both.
+collectGroups :: Stream.Stream PipeM RawCmmGroup a
+              -> PipeM ([RawCmmGroup], a)
 collectGroups str = go [] (Stream.runStream str)
   where
     go acc (Done r) = return (reverse acc, r)
@@ -235,7 +269,9 @@ mkLlvmCgConfig layout dflags = LlvmCgConfig
   , llvmCgContext = initSDocContext dflags PprCode
   , llvmCgFillUndefWithGarbage = gopt Opt_LlvmFillUndefWithGarbage dflags
   , llvmCgSplitSection = gopt Opt_SplitSections dflags
+#if __GLASGOW_HASKELL__ >= 910
   , llvmCgAvxEnabled = isAvxEnabled dflags
+#endif
   , llvmCgBmiVersion = case platformArch platform of
       ArchX86_64 -> bmiVersion dflags
       ArchX86 -> bmiVersion dflags
@@ -263,20 +299,35 @@ mkLlvmCgConfig layout dflags = LlvmCgConfig
 bitcodeHook :: HookEnv
             -> DynFlags
             -> Maybe Module
-            -> Stream.Stream (UniqDSMT IO) CmmGroupSRTs a
-            -> IO (Stream.Stream (UniqDSMT IO) RawCmmGroup a)
+            -> Stream.Stream PipeM CmmGroupSRTs a
+            -> IO (Stream.Stream PipeM RawCmmGroup a)
 bitcodeHook he dflags mbMod srtStream = do
   let logger = heLogger he
       profile = targetProfile dflags
       name = maybe "CmmMain" (moduleNameString . moduleName) mbMod
   raw0 <- cmmToRawCmm logger profile srtStream
+#if __GLASGOW_HASKELL__ >= 910
   ((groups, r), _dus) <-
     runUDSMT (initDUniqSupply 'B' 0) (collectGroups raw0)
+#else
+  -- See Note [W223 GHC 9.8/9.14 Compat]: the 9.8 stream already runs
+  -- in 'IO', so it drains directly with no supply threading.
+  (groups, r) <- collectGroups raw0
+#endif
   let llvmCfg = mkLlvmCgConfig (heLayout he) dflags
       replay = Stream.fromList groups >> return r
+#if __GLASGOW_HASKELL__ >= 910
   (_r, modul, bs) <-
     cmmStreamToBitcodeThin (heThin he) name logger llvmCfg
       (initDUniqSupply 'L' 0) replay
+#else
+  -- See Note [W223 GHC 9.8/9.14 Compat]: the 9.8 lowering entry keeps
+  -- the 9.14 signature but ignores the supply.
+  dusL <- mkSplitUniqSupply 'L'
+  (_r, modul, bs) <-
+    cmmStreamToBitcodeThin (heThin he) name logger llvmCfg
+      dusL replay
+#endif
   let bcPath = heOutDir he </> name <.> "bc"
   atomicWriteFile bcPath bs
   atomicModifyIORef' (heEmitted he) (\ms -> (Set.insert name ms, ()))
@@ -311,7 +362,9 @@ neutralizeDownstream prior tp = case tp of
   T_LlvmOpt _ _ f -> return f
   T_LlvmLlc _ _ f -> return f
   T_LlvmMangle _ _ f -> return f
+#if __GLASGOW_HASKELL__ >= 910
   T_LlvmAs _ _ _ _ f -> return f
+#endif
   T_As _ _ _ _ f -> return f
   T_MergeForeign _ _ f _ -> return f
   _ -> case prior of
@@ -441,7 +494,13 @@ main = do
           , heEmitted = emitted
           }
     installBitcodeHook cache he
+#if __GLASGOW_HASKELL__ >= 910
     (depErrs, graph) <- Make.depanalE mkUnknownDiagnostic Nothing [] False
+#else
+    -- See Note [W223 GHC 9.8/9.14 Compat]: 9.8 'depanalE' takes only
+    -- @[ModuleName] -> Bool@.
+    (depErrs, graph) <- Make.depanalE [] False
+#endif
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets
       mkUnknownDiagnostic Nothing graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
