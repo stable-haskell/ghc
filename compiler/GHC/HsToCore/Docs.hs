@@ -553,17 +553,17 @@ ungroup (HsGroup {..}) =
 -- | Collect docs and attach them to the right declarations.
 --
 -- A declaration may have multiple doc strings attached to it.
-collectDocs :: forall p. UnXRec p => [LHsDecl p] -> [(LHsDecl p, [HsDoc p])]
+-- Every caller passes GhcRn. A polymorphic LHsDecl stays XRec, while
+-- the GhcRn list has already reduced to GenLocated. unLoc is unXRec
+-- for that pass.
+collectDocs :: [LHsDecl GhcRn] -> [(LHsDecl GhcRn, [HsDoc GhcRn])]
 -- ^ This is an example.
 collectDocs = go [] Nothing
   where
-    -- Bare unXRec @p instantiates the payload at a fresh variable.
-    unDecl :: XRec p (HsDecl p) -> HsDecl p
-    unDecl = unXRec @p :: XRec p (HsDecl p) -> HsDecl p
     go docs mprev decls = case (decls, mprev) of
-      ((unDecl -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
-      ((unDecl -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
-      ((unDecl -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
+      ((unLoc -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
+      ((unLoc -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
+      ((unLoc -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
       (d                                  : ds, Nothing)   -> go docs (Just d) ds
       (d                                  : ds, Just prev) -> finished prev docs $ go [] (Just d) ds
       ([]                                     , Nothing)   -> []
@@ -572,11 +572,9 @@ collectDocs = go [] Nothing
     finished decl docs rest = (decl, reverse docs) : rest
 
 -- | Filter out declarations that we don't handle in Haddock
-filterDecls :: forall p doc. UnXRec p => [(LHsDecl p, doc)] -> [(LHsDecl p, doc)]
-filterDecls = filter (isHandled . unDecl . fst)
+filterDecls :: [(LHsDecl GhcRn, doc)] -> [(LHsDecl GhcRn, doc)]
+filterDecls = filter (isHandled . unLoc . fst)
   where
-    unDecl :: XRec p (HsDecl p) -> HsDecl p
-    unDecl = unXRec @p :: XRec p (HsDecl p) -> HsDecl p
     isHandled (ForD _ (ForeignImport {})) = True
     isHandled (TyClD {})  = True
     isHandled (InstD {})  = True
@@ -589,7 +587,7 @@ filterDecls = filter (isHandled . unDecl . fst)
 
 
 -- | Go through all class declarations and filter their sub-declarations
-filterClasses :: forall p doc. (IsPass p) => [(LHsDecl (GhcPass p), doc)] -> [(LHsDecl (GhcPass p), doc)]
+filterClasses :: [(LHsDecl GhcRn, doc)] -> [(LHsDecl GhcRn, doc)]
 filterClasses = map (first (fmap filterClass))
   where
     filterClass (TyClD x c@(ClassDecl {})) =
