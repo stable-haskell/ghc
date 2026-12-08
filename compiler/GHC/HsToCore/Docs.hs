@@ -1,6 +1,7 @@
 -- | Extract docs from the renamer output so they can be serialized.
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE RecordWildCards #-}
@@ -331,14 +332,19 @@ getMainDeclBinder _ _ = []
 -- AST.
 -- See also Note [default method Name] in GHC.Iface.Recomp
 sigNameNoLoc :: forall a . (UnXRec a, HasOccName (IdP a)) => OccEnv (IdP a) -> Sig a -> [IdP a]
-sigNameNoLoc _   (TypeSig    _   ns _)         = map (unXRec @a) ns
-sigNameNoLoc _   (ClassOpSig _ False ns _)     = map (unXRec @a) ns
-sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) $ map (unXRec @a) ns
-sigNameNoLoc _   (PatSynSig  _   ns _)         = map (unXRec @a) ns
-sigNameNoLoc _   (SpecSig    _   n _ _)        = [unXRec @a n]
-sigNameNoLoc _   (InlineSig  _   n _)          = [unXRec @a n]
-sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map (unXRec @a) ns
+sigNameNoLoc _   (TypeSig    _   ns _)         = map unIdP ns
+sigNameNoLoc _   (ClassOpSig _ False ns _)     = map unIdP ns
+sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) $ map unIdP ns
+sigNameNoLoc _   (PatSynSig  _   ns _)         = map unIdP ns
+sigNameNoLoc _   (SpecSig    _   n _ _)        = [unIdP n]
+sigNameNoLoc _   (InlineSig  _   n _)          = [unIdP n]
+sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map unIdP ns
 sigNameNoLoc _   _                             = []
+  where
+    -- Bare unXRec @a instantiates the payload at a fresh variable, so it
+    -- does not match XRec a (IdP a). Pin IdP.
+    unIdP :: XRec a (IdP a) -> IdP a
+    unIdP = unXRec @a :: XRec a (IdP a) -> IdP a
 
 -- Extract the source location where an instance is defined. This is used
 -- to correlate InstDecls with their Instance/CoAxiom Names, via the
@@ -554,10 +560,13 @@ collectDocs :: forall p. UnXRec p => [LHsDecl p] -> [(LHsDecl p, [HsDoc p])]
 -- ^ This is an example.
 collectDocs = go [] Nothing
   where
+    -- Same payload pin as unIdP above.
+    unDecl :: XRec p (HsDecl p) -> HsDecl p
+    unDecl = unXRec @p :: XRec p (HsDecl p) -> HsDecl p
     go docs mprev decls = case (decls, mprev) of
-      ((unXRec @p -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
-      ((unXRec @p -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
-      ((unXRec @p -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
+      ((unDecl -> DocD _ (DocCommentNext s)) : ds, Nothing)   -> go (unLoc s:docs) Nothing ds
+      ((unDecl -> DocD _ (DocCommentNext s)) : ds, Just prev) -> finished prev docs $ go [unLoc s] Nothing ds
+      ((unDecl -> DocD _ (DocCommentPrev s)) : ds, mprev)     -> go (unLoc s:docs) mprev ds
       (d                                  : ds, Nothing)   -> go docs (Just d) ds
       (d                                  : ds, Just prev) -> finished prev docs $ go [] (Just d) ds
       ([]                                     , Nothing)   -> []
@@ -567,8 +576,10 @@ collectDocs = go [] Nothing
 
 -- | Filter out declarations that we don't handle in Haddock
 filterDecls :: forall p doc. UnXRec p => [(LHsDecl p, doc)] -> [(LHsDecl p, doc)]
-filterDecls = filter (isHandled . unXRec @p . fst)
+filterDecls = filter (isHandled . unDecl . fst)
   where
+    unDecl :: XRec p (HsDecl p) -> HsDecl p
+    unDecl = unXRec @p :: XRec p (HsDecl p) -> HsDecl p
     isHandled (ForD _ (ForeignImport {})) = True
     isHandled (TyClD {})  = True
     isHandled (InstD {})  = True
