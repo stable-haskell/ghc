@@ -249,12 +249,21 @@ class ClosureAgreement(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="b3-stale-") as tmp:
             closure = Path(tmp)
             stale = btc._stale_batch_units(closure)
+            # Every canary unit (w182 added array/pretty, w252 a second
+            # pretty marker) flags an empty closure dir as stale.
             self.assertEqual(
-                stale, {"bytestring-0.12.2.0", "containers-0.8"})
+                stale, {"bytestring-0.12.2.0", "containers-0.8",
+                        "array-0.5.8.0", "pretty-1.1.3.6"})
             for unit, markers in btc.OOT_REQUIRED_CONTENT.items():
                 for filename, substring in markers:
-                    (closure / filename).write_text(
-                        "x" + substring + "y", encoding="utf-8")
+                    # Several markers may share one document (both pretty
+                    # canaries live on the HughesPJ doc), so content
+                    # accumulates per file instead of overwriting.
+                    target = closure / filename
+                    prev = (target.read_text(encoding="utf-8")
+                            if target.is_file() else "")
+                    target.write_text(
+                        prev + "x" + substring + "y", encoding="utf-8")
             self.assertEqual(btc._stale_batch_units(closure), set())
 
     def test_closure_agreement_scales_linearly(self) -> None:

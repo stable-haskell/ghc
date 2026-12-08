@@ -200,10 +200,21 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     # instance DFun `Text.PrettyPrint.HughesPJ.$fEqDoc1` (suffixed: the
     # sibling `Annotated.HughesPJ` `Eq` DFun already claims `$fEqDoc`);
     # a stale HughesPJ document without it refuses `Main.main96`.
+    # `Main.run` (`print d` over `PP.Doc`) additionally needs the
+    # `Show Doc` DFun `$fShowDoc` (live w252 `ado001` refusal: `value
+    # Text.PrettyPrint.HughesPJ.$fShowDoc from unit pretty-1.1.3.6 is
+    # not in the program` from a HughesPJ document that still carries
+    # `$fEqDoc1`); a Show-less document must trip the same whole-unit
+    # rebuild. Fresh full-batch documents define both (measured), so
+    # healthy trees stay a zero-cost no-op.
     "pretty-1.1.3.6": [
         (
             "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json",
             "$fEqDoc1",
+        ),
+        (
+            "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json",
+            "$fShowDoc",
         ),
     ],
 }

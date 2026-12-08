@@ -63,10 +63,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_testsuite_closure as btc  # noqa: E402
 
-# The exact refused values from the live d4 failures.
+# The exact refused values from the live d4 failures, plus the w252
+# `ado001` `Show Doc` DFun refused from an Eq-bearing HughesPJ document.
 PRETTY_UNIT = "pretty-1.1.3.6"
 PRETTY_DOC = "pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json"
 PRETTY_CANARY = "$fEqDoc1"
+PRETTY_SHOW_CANARY = "$fShowDoc"
 ARRAY_UNIT = "array-0.5.8.0"
 ARRAY_DOC = "Data.Array.Base.jstg.json"
 ARRAY_CANARY = "$fMArraySTArrayeST0"
@@ -183,13 +185,19 @@ class ClosurePositiveTests(unittest.TestCase):
 
     def test_marker_docs_do_not_trip_stale(self) -> None:
         # Documents carrying their canaries must be a zero-cost no-op.
+        # Several markers may share one document (both pretty canaries
+        # live on the HughesPJ doc), so content accumulates per file.
         with tempfile.TemporaryDirectory(
                 prefix="w182-fresh-") as tmp:
             closure = Path(tmp)
             for unit_id, markers in btc.OOT_REQUIRED_CONTENT.items():
                 for filename, substring in markers:
-                    (closure / filename).write_text(
-                        f"canary {substring} present", encoding="utf-8")
+                    target = closure / filename
+                    existing = (target.read_text(encoding="utf-8")
+                                if target.is_file() else "")
+                    target.write_text(
+                        f"{existing} canary {substring} present",
+                        encoding="utf-8")
             self.assertEqual(btc._stale_batch_units(closure), set())
 
     def test_canary_sources_define_the_instances(self) -> None:
@@ -263,13 +271,19 @@ class ClosureNegativeTests(unittest.TestCase):
 
     def test_canary_markers_stay_exact(self) -> None:
         # The canaries are the exact refused DFun names from the live
-        # failures; a renamed marker stops matching the link hole.
+        # failures; a renamed marker stops matching the link hole. The
+        # w252 `ado001` refusal adds the HughesPJ `Show Doc` DFun
+        # alongside the w182 `Eq Doc` one (same document, second marker).
         self.assertEqual(ARRAY_CANARY, "$fMArraySTArrayeST0")
         self.assertEqual(PRETTY_CANARY, "$fEqDoc1")
+        self.assertEqual(PRETTY_SHOW_CANARY, "$fShowDoc")
         array_markers = btc.OOT_REQUIRED_CONTENT.get(ARRAY_UNIT, [])
         pretty_markers = btc.OOT_REQUIRED_CONTENT.get(PRETTY_UNIT, [])
         self.assertEqual(len(array_markers), 1)
-        self.assertEqual(len(pretty_markers), 1)
+        self.assertEqual(len(pretty_markers), 2)
+        self.assertEqual(
+            [marker for _, marker in pretty_markers],
+            [PRETTY_CANARY, PRETTY_SHOW_CANARY])
 
     def test_unresolvable_unit_is_not_batch_routed(self) -> None:
         # A unit with neither store, tarball, nor pinned-tree source
