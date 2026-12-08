@@ -133,12 +133,6 @@ parseArgs = go defaultOptions
           unique -> unique
       , oInputs = reverse (oInputs opts)
       }
-    ordNubTargets = goTargets Set.empty
-      where
-        goTargets _ [] = []
-        goTargets seen (t : ts)
-          | t `Set.member` seen = goTargets seen ts
-          | otherwise = t : goTargets (Set.insert t seen) ts
     go _ ["-o"] = Left "missing output path after -o"
     go opts ("-o" : path : rest) = go (opts {oOut = Just path}) rest
     go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
@@ -166,6 +160,12 @@ parseArgs = go defaultOptions
         Left err -> Left err
       _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag ++ "\n" ++ usage)
         | otherwise -> go (opts {oInputs = flag : oInputs opts}) rest
+    ordNubTargets = goTargets Set.empty
+      where
+        goTargets _ [] = []
+        goTargets seen (t : ts)
+          | t `Set.member` seen = goTargets seen ts
+          | otherwise = t : goTargets (Set.insert t seen) ts
 
 -- ------------------------------------------------------------ CAS
 

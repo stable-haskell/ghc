@@ -87,7 +87,6 @@ module DeclSccPkgClosure
 
 import Data.Char (isDigit, isHexDigit)
 import Data.List (intercalate, sort, stripPrefix)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -707,9 +706,17 @@ parseClosureReceipt input = do
     parseInt text = case span isDigit text of
       ([], _rest) ->
         Left "pkg closure: truncated closure receipt: expected waves"
-      (digits, rest) -> Right (Data.List.foldl' step 0 digits, rest)
+      (digits, rest) -> Right (parseDigits digits, rest)
       where
-        step acc d = acc * 10 + fromEnum d - fromEnum '0'
+        -- Total strict decimal accumulator: explicit recursion over the
+        -- already-validated digit span, forcing each prefix so a
+        -- multi-megabyte waves field cannot pile up thunks. No partial
+        -- Prelude fold: both equations cover every input shape.
+        parseDigits = go (0 :: Int)
+        go acc [] = acc
+        go acc (d : ds) =
+          let acc' = acc * 10 + fromEnum d - fromEnum '0'
+          in acc' `seq` go acc' ds
     parseList text = case text of
       ('[' : rest) -> case rest of
         (']' : after) -> Right ([], after)
