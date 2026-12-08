@@ -233,7 +233,12 @@ if [[ -z "${GHC_SRC_DIR}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STO
   src_glob="${PIXEL_GHC_SRC_STORE_GLOB:-/nix/store/*-ghc-9.14*-source}"
   # shellcheck disable=SC2086
   for cand in ${src_glob}; do
-    if [[ -d "${cand}" ]]; then
+    # job-1653: only a full extracted tree carrying the testsuite driver
+    # qualifies. A nofib-only/partial *-source checkout without
+    # testsuite/driver/runtests.py (e.g. d3's) is skipped so discovery
+    # falls through to the *-raw-src auto-link below instead of handing
+    # pixel.sh a tree its preflight refuses.
+    if [[ -d "${cand}" && -f "${cand}/testsuite/driver/runtests.py" ]]; then
       GHC_SRC_DIR="${cand}"
       log "auto-detected GHC_SRC='${GHC_SRC_DIR}' from store"
       break
@@ -243,7 +248,7 @@ if [[ -z "${GHC_SRC_DIR}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STO
     raw_glob="${PIXEL_GHC_RAW_SRC_STORE_GLOB:-/nix/store/*-ghc-9.14*-raw-src}"
     # shellcheck disable=SC2086
     for cand in ${raw_glob}; do
-      if [[ -d "${cand}" ]]; then
+      if [[ -d "${cand}" && -f "${cand}/testsuite/driver/runtests.py" ]]; then
         ln -sfn "${cand}" /tmp/ghc-9.14.1-src 2>/dev/null || true
         if [[ -d "/tmp/ghc-9.14.1-src" ]]; then
           GHC_SRC_DIR="/tmp/ghc-9.14.1-src"
@@ -253,14 +258,32 @@ if [[ -z "${GHC_SRC_DIR}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STO
       fi
     done
   fi
+  if [[ -z "${GHC_SRC_DIR}" ]]; then
+    fail "no GHC source tree with testsuite/driver/runtests.py in store (refusing nofib-only or partial checkout; set GHC_SRC to the extracted pinned 9.14 tree)"
+  fi
 fi
 [[ -n "${GHC_SRC_DIR}" ]] || fail "no GHC source tree: set GHC_SRC to the extracted pinned 9.14 tree"
 PROVISIONED_SRC_SYMLINK=0
 if [[ "${GHC_SRC_DIR}" == "/tmp/ghc-9.14.1-src" && -L "${GHC_SRC_DIR}" ]]; then
-  if ! compgen -G "/nix/store/*-ghc-9.14.1-source*" >/dev/null 2>&1; then
+  # job-1653: a store *-source match supersedes the provisioned symlink only
+  # when it is a usable full tree carrying testsuite/driver/runtests.py; a
+  # nofib-only/partial *-source checkout (e.g. d3's) never does.
+  # Seam: PIXEL_GHC_SRC_STORE_SUPERSEDE_GLOB (default store glob).
+  _store_src_usable=0
+  _supersede_glob="${PIXEL_GHC_SRC_STORE_SUPERSEDE_GLOB:-/nix/store/*-ghc-9.14.1-source*}"
+  # shellcheck disable=SC2086
+  for _ss in ${_supersede_glob}; do
+    if [[ -f "${_ss}/testsuite/driver/runtests.py" ]]; then
+      _store_src_usable=1
+      break
+    fi
+  done
+  unset _ss _supersede_glob
+  if [[ "${_store_src_usable}" != "1" ]]; then
     PROVISIONED_SRC_SYMLINK=1
-    log "accepting provisioned GHC_SRC symlink '${GHC_SRC_DIR}' (no store source present)"
+    log "accepting provisioned GHC_SRC symlink '${GHC_SRC_DIR}' (no usable store source with testsuite/driver/runtests.py present)"
   fi
+  unset _store_src_usable
 fi
 if [[ "${PROVISIONED_SRC_SYMLINK}" != "1" ]]; then
   case "${GHC_SRC_DIR}" in

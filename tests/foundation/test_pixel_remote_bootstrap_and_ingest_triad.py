@@ -97,6 +97,23 @@ def make_ghc_src(root: Path) -> Path:
     return src
 
 
+def make_store_src(path: Path) -> Path:
+    """Full extracted-tree store fixture: VERSION plus testsuite driver.
+
+    Store auto-discovery (job-1653) only accepts candidates carrying
+    ``testsuite/driver/runtests.py``; fixtures on that path must use this
+    helper, never a bare VERSION-only dir (the exact d3 partial-checkout
+    shape the gate refuses).
+    """
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+    driver = path / "testsuite" / "driver"
+    driver.mkdir(parents=True, exist_ok=True)
+    (driver / "runtests.py").write_text(
+        "# stub testsuite driver\n", encoding="utf-8")
+    return path
+
+
 def make_fake_bin(root: Path, version: str) -> Path:
     bindir = root / "fakebin"
     bindir.mkdir()
@@ -1066,9 +1083,7 @@ class BootstrapRegressionTest(BootstrapBase):
         real_bin.mkdir(parents=True)
         write_exe(real_bin / "ghc-pkg",
                   "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
-        real_src = store / "ccc-ghc-9.14.1-source"
-        real_src.mkdir(parents=True)
-        (real_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        real_src = make_store_src(store / "ccc-ghc-9.14.1-source")
         bundle = self.tmp / "sync.bundle"
         bundle.write_text("stub\n", encoding="utf-8")
         env = self.base_env()
@@ -1095,9 +1110,7 @@ class BootstrapRegressionTest(BootstrapBase):
         real_bin.mkdir(parents=True)
         write_exe(real_bin / "ghc-pkg",
                   "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
-        real_src = store / "ccc-ghc-9.14.1-source"
-        real_src.mkdir(parents=True)
-        (real_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        real_src = make_store_src(store / "ccc-ghc-9.14.1-source")
         path_984 = self.tmp / "bin984"
         path_984.mkdir()
         write_exe(path_984 / "ghc-pkg",
@@ -1502,9 +1515,7 @@ class BootstrapCoreutilsAutoDiscoverTest(BootstrapBase):
         real_bin.mkdir(parents=True)
         write_exe(real_bin / "ghc-pkg",
                   "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
-        real_src = store / "ccc-ghc-9.14.1-source"
-        real_src.mkdir(parents=True)
-        (real_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        real_src = make_store_src(store / "ccc-ghc-9.14.1-source")
         toolbin = self.tmp / "toolbin-ad"
         toolbin.mkdir()
         real_git = shutil.which("git")
@@ -1771,6 +1782,19 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         env.pop("IN_NIX_SHELL", None)
         env.pop("GHC_JVM_TEST_COMPILER_PROFILE", None)
         env.pop("GHC_JVM_TEST_RUNTIME_PROFILE", None)
+        # Hermetic: never let host Nix coreutils shadow the stub timeout.
+        # The job-1638 PATH-order fix moves any *coreutils* dir (PATH-scan
+        # hit or store-glob candidate) ahead of the stub bin, so an
+        # inherited host coreutils bin -- or the real store glob -- would
+        # make `command -v timeout` resolve to the real timeout and leave
+        # the stub timeout log empty. Scrub inherited coreutils dirs and
+        # void the store glob (found during w233-02 verification as a
+        # timeout-kept.log FileNotFoundError).
+        env["PATH"] = os.pathsep.join(
+            p for p in env["PATH"].split(os.pathsep)
+            if "coreutils" not in p)
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / ("no-cu-%s" % tag) / "*-coreutils-*")
         self.nix_log = nix_log
         self.timeout_log = timeout_log
         return env
@@ -1883,6 +1907,34 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("synced checkout", proc.stderr)
         self.assertNotIn("re-execing resynced script", proc.stderr)
+
+    def test_regression_helper_scrubs_host_coreutils_timeout_shadow(
+            self) -> None:
+        """Pre-fix an inherited host ``*coreutils*`` bin dir reached the
+        stub toolchain, the job-1638 PATH-order fix moved it ahead of the
+        stub bin, ``command -v timeout`` resolved to the imposter, and the
+        stub timeout log stayed empty; post-fix the helper scrubs inherited
+        coreutils dirs and voids the store glob, so the stub timeout stays
+        authoritative and the imposter never runs."""
+        host_cu = self.tmp / "host-coreutils-9.99" / "bin"
+        host_cu.mkdir(parents=True)
+        write_exe(host_cu / "sha256sum", "#!/bin/sh\nexit 0\n")
+        shadow = self.tmp / "shadow-timeout.log"
+        write_exe(host_cu / "timeout",
+                  "#!/bin/sh\necho SHADOWED >> '%s'\nexit 0\n" % shadow)
+        with mock.patch.dict(os.environ, {"PATH": str(host_cu)
+                                           + os.pathsep
+                                           + os.environ.get("PATH", "")}):
+            env = self._stub_hermetic_toolchain("scrub")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(self.tmp / "prefix-scrub"),
+            "--install-prefix", str(self.tmp / "inst-scrub"),
+            "--out-dir", "pixel-out/scrub", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("TIMEOUT_SECS=21600",
+                      self.timeout_log.read_text(encoding="utf-8"))
+        self.assertFalse(shadow.exists())
 
     def test_regression_missing_outer_timeout_delegates_inside_nix_develop(
             self) -> None:
@@ -1997,6 +2049,161 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("need 'timeout' or 'nix'", proc.stderr)
         self.assertFalse(marker.exists())
+
+
+class BootstrapGhcSrcRuntestsTriadTest(BootstrapBase):
+    """INV-QUAL-007 triad for job-1653 (d3 driverless store source).
+
+    On ``aarch64-darwin-3`` a ``/nix/store/*-ghc-9.14.1-source`` checkout
+    carried ``configure.ac``/``VERSION`` but NO
+    ``testsuite/driver/runtests.py``, so store auto-discovery selected it
+    and ``pixel.sh`` preflight refused it with ``has no
+    testsuite/driver/runtests.py``. Post-fix discovery only accepts
+    candidates carrying the driver, falls through to the ``*-raw-src``
+    auto-link, and fails closed when nothing usable exists.
+
+    * positive (+): a store ``-source`` WITH the driver is chosen directly
+      (even past a driverless decoy sorting first); a provisioned
+      ``/tmp/ghc-9.14.1-src`` symlink stays accepted when the only store
+      ``-source`` match lacks the driver.
+    * regression (job-1653): a driverless store ``-source`` is skipped in
+      favor of the ``*-raw-src`` auto-link (``/tmp/ghc-9.14.1-src``
+      pointing at the valid raw tree).
+    * negative (-): driverless ``-source`` AND ``-raw-src`` fail closed at
+      bootstrap instead of handing pixel.sh a broken tree.
+    """
+
+    def _discover_env(self, store: Path) -> dict:
+        env = self.base_env()
+        env.pop("GHC_SRC", None)
+        env["PIXEL_AUTO_STORE_DISCOVER"] = "1"
+        env["PIXEL_GHC_SRC_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*-source")
+        env["PIXEL_GHC_RAW_SRC_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*-raw-src")
+        return env
+
+    def _stash_tmp_src_link(self) -> None:
+        """Save/restore the host ``/tmp/ghc-9.14.1-src`` auto-link target.
+
+        The raw-src auto-link (and the provisioned-symlink tests) drive the
+        fixed ``/tmp`` path, so a pre-existing host link is restored on
+        cleanup and a test-created link is removed.
+        """
+        link = Path("/tmp/ghc-9.14.1-src")
+        if link.is_symlink():
+            saved: str | None = os.readlink(link)
+        elif link.exists():
+            self.skipTest("/tmp/ghc-9.14.1-src is not a symlink; "
+                          "refusing to touch host state")
+            return
+        else:
+            saved = None
+
+        def _restore() -> None:
+            try:
+                if link.is_symlink():
+                    link.unlink()
+                elif link.exists():
+                    return
+                if saved is not None:
+                    os.symlink(saved, link)
+            except OSError:
+                pass
+
+        self.addCleanup(_restore)
+
+    def _set_tmp_src_link(self, target: Path) -> None:
+        link = Path("/tmp/ghc-9.14.1-src")
+        if link.is_symlink():
+            link.unlink()
+        os.symlink(str(target), link)
+
+    # -- positive (+) ----------------------------------------------------
+
+    def test_positive_store_source_with_driver_selected(self) -> None:
+        """A driver-carrying ``-source`` wins, even past a driverless decoy
+        sorting first in glob order."""
+        store = self.tmp / "runtests-store-pos"
+        decoy = store / "aaa-ghc-9.14.1-source"
+        decoy.mkdir(parents=True)
+        (decoy / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        good = make_store_src(store / "zzz-ghc-9.14.1-source")
+        env = self._discover_env(store)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("GHC_SRC=%s" % good, proc.stdout)
+        self.assertNotIn("/tmp/ghc-9.14.1-src", proc.stdout)
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_job1653_driverless_source_skipped_for_raw_src(
+            self) -> None:
+        """Exact job-1653 shape: the d3 ``-source`` (VERSION, no driver)
+        is skipped and the valid ``-raw-src`` tree is auto-linked."""
+        self._stash_tmp_src_link()
+        store = self.tmp / "runtests-store-reg"
+        broken = store / "aaa-ghc-9.14.1-source"
+        broken.mkdir(parents=True)
+        (broken / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        raw = make_store_src(store / "bbb-ghc-9.14.1-raw-src")
+        env = self._discover_env(store)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("GHC_SRC=/tmp/ghc-9.14.1-src", proc.stdout)
+        self.assertIn("auto-linked", proc.stderr)
+        link = Path("/tmp/ghc-9.14.1-src")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(raw))
+
+    def test_regression_provisioned_symlink_accepted_despite_driverless_store(
+            self) -> None:
+        """Line-260 half: a ``/tmp/ghc-9.14.1-src`` symlink to a valid
+        tree stays provisioned-accepted while the only store ``-source``
+        match lacks the driver; a usable store tree supersedes it."""
+        self._stash_tmp_src_link()
+        valid = make_store_src(self.tmp / "runtests-valid-tree")
+        self._set_tmp_src_link(valid)
+        store = self.tmp / "runtests-store-prov"
+        broken = store / "aaa-ghc-9.14.1-source"
+        broken.mkdir(parents=True)
+        (broken / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        env = self.base_env()
+        env["GHC_SRC"] = "/tmp/ghc-9.14.1-src"
+        env["PIXEL_GHC_SRC_STORE_SUPERSEDE_GLOB"] = str(
+            store / "*-ghc-9.14.1-source*")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("GHC_SRC=/tmp/ghc-9.14.1-src", proc.stdout)
+        self.assertIn("accepting provisioned", proc.stderr)
+        # Usable store tree present: no provisioned bypass is logged, but
+        # the valid symlink still hands off cleanly.
+        make_store_src(store / "zzz-ghc-9.14.1-source")
+        again = self.run_bootstrap("--variant", "temurin-jar",
+                                   "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("accepting provisioned", again.stderr)
+        self.assertIn("GHC_SRC=/tmp/ghc-9.14.1-src", again.stdout)
+
+    # -- negative (-) ----------------------------------------------------
+
+    def test_negative_driverless_source_and_raw_src_fail_closed(
+            self) -> None:
+        """Driverless ``-source`` AND ``-raw-src`` fail closed at
+        bootstrap with the driver named, never a silent broken handoff."""
+        store = self.tmp / "runtests-store-neg"
+        for name in ("aaa-ghc-9.14.1-source", "bbb-ghc-9.14.1-raw-src"):
+            cand = store / name
+            cand.mkdir(parents=True)
+            (cand / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        env = self._discover_env(store)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("testsuite/driver/runtests.py", proc.stderr)
 
 
 if __name__ == "__main__":
