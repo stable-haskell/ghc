@@ -923,18 +923,21 @@ internAllB3 merged cands = (merged ++ reverse extraRev, reverse idxsRev)
   where
     seed :: Map.Map String Word32
     seed = Map.fromListWith (\_ old -> old) (zip (map show merged) [0 ..])
-    (_, _, extraRev, idxsRev) =
-      foldl step (seed, length merged, [], []) cands
-    step (table, next, extras, idxs) cand =
+    (_, _, extraRev, idxsRev) = go seed (length merged) [] [] cands
+    go table next extras idxs [] = (table, next, extras, idxs)
+    go table next extras idxs (cand : rest) =
       case Map.lookup (show cand) table of
-        Just idx -> (table, next, extras, idx : idxs)
+        Just idx ->
+          let idxs' = idx : idxs
+          in idxs' `seq` go table next extras idxs' rest
         Nothing ->
           let idx = fromIntegral next :: Word32
-          in ( Map.insert (show cand) idx table
-             , next + 1
-             , cand : extras
-             , idx : idxs
-             )
+              table' = Map.insert (show cand) idx table
+              next' = next + 1
+              extras' = cand : extras
+              idxs' = idx : idxs
+          in table' `seq` next' `seq` extras' `seq` idxs' `seq`
+               go table' next' extras' idxs' rest
 
 -- | Merge two link units through the B3 type interning and export
 -- checks: identical output and refusals to 'staticLinkUnits'

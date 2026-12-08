@@ -164,15 +164,17 @@ mergeMstgModulesB11 mods@(first : _) = do
       }
   where
     (tyconsRev, dataconsRev, externalsRev, bindsRev, itemsRev, namesRev) =
-      foldl collect ([], [], [], [], [], []) mods
-    collect (tcs, dcs, exts, bds, its, nms) mod_ =
-      ( reverse (mstgTyCons mod_) ++ tcs
-      , reverse (mstgDataCons mod_) ++ dcs
-      , reverse (mstgExternals mod_) ++ exts
-      , reverse (topBinds mod_) ++ bds
-      , reverse (mstgItems mod_) ++ its
-      , mstgName mod_ : nms
-      )
+      goMerge ([], [], [], [], [], []) mods
+    goMerge acc [] = acc
+    goMerge (tcs, dcs, exts, bds, its, nms) (mod_ : rest) =
+      let tcs' = reverse (mstgTyCons mod_) ++ tcs
+          dcs' = reverse (mstgDataCons mod_) ++ dcs
+          exts' = reverse (mstgExternals mod_) ++ exts
+          bds' = reverse (topBinds mod_) ++ bds
+          its' = reverse (mstgItems mod_) ++ its
+          nms' = mstgName mod_ : nms
+      in tcs' `seq` dcs' `seq` exts' `seq` bds' `seq` its' `seq` nms' `seq`
+           goMerge (tcs', dcs', exts', bds', its', nms') rest
     tyconsAll = reverse tyconsRev
     dataconsAll = reverse dataconsRev
     externalsAll = reverse externalsRev

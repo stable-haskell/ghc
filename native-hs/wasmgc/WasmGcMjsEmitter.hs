@@ -313,14 +313,18 @@ mjsManifestPlaceholder = "<wasm-sha256: filled by ghc-wasmgc-jsffi>"
 -- quadratic @nub@ scan.  Output is identical to @nub ("jsffi" :
 -- map jibModule binds)@ (See Note [B3 WasmGC Host FFI Perf]).
 modNamesB3 :: [JsImportBinding] -> [String]
-modNamesB3 binds = reverse (snd (foldl step (Set.singleton "jsffi", ["jsffi"]) mods))
+modNamesB3 binds = reverse (snd (go (Set.singleton "jsffi", ["jsffi"]) mods))
   where
     mods :: [String]
     mods = map jibModule binds
-    step :: (Set.Set String, [String]) -> String -> (Set.Set String, [String])
-    step (seen, kept) m
-      | Set.member m seen = (seen, kept)
-      | otherwise = (Set.insert m seen, m : kept)
+    go :: (Set.Set String, [String]) -> [String] -> (Set.Set String, [String])
+    go acc [] = acc
+    go (seen, kept) (m : rest)
+      | Set.member m seen = go (seen, kept) rest
+      | otherwise =
+          let seen' = Set.insert m seen
+              kept' = m : kept
+          in seen' `seq` kept' `seq` go (seen', kept') rest
 
 -- | Host imports grouped by module in first-occurrence order in
 -- one fused pass: the bindings are indexed once into a 'Map'
