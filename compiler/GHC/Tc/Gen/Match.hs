@@ -3,6 +3,7 @@
 {-# LANGUAGE RankNTypes       #-}
 {-# LANGUAGE RecordWildCards  #-}
 {-# LANGUAGE TupleSections    #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies     #-}
 {-# LANGUAGE ScopedTypeVariables  #-}
 {-# LANGUAGE MonadComprehensions  #-}
@@ -1308,4 +1309,6 @@ checkArgCounts (MG { mg_alts = L _ (match1:matches) })
 
     reqd_args_in_match :: LocatedA (Match GhcRn body1) -> VisArity
     -- Counts the number of /required/ (aka visible) args in the match
-    reqd_args_in_match (L _ (Match { m_pats = L _ pats })) = count isVisArgLPat pats
+    -- Same as tcMatchPats: instantiate isVisArgLPat before MicroHs unifies it
+    -- with a GenLocated pattern.
+    reqd_args_in_match (L _ (Match { m_pats = L _ pats })) = count (isVisArgLPat @GhcRn) pats
