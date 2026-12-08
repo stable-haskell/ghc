@@ -13,6 +13,7 @@ import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
+import Text.Read (readMaybe)
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
   ( CompactValue (..), analyzeCompactLinks, analyzeProjectedLinks
@@ -1423,7 +1424,9 @@ mustParseCompact label source = case parseCompactDocument label (Text.pack sourc
 compactToJVal :: CompactValue -> Either String JVal
 compactToJVal CNull = Left "compact null has no legacy value"
 compactToJVal (CBool flag) = Right (JBool flag)
-compactToJVal (CNum digits) = Right (JNum (read (Text.unpack digits)))
+compactToJVal (CNum digits) = case readMaybe (Text.unpack digits) of
+  Just n -> Right (JNum n)
+  Nothing -> Left "compact number out of Int range"
 compactToJVal (CStr text) = Right (JStr (Text.unpack text))
 compactToJVal (CArr values) = JArr <$> mapM compactToJVal values
 compactToJVal (CObj fields) = JObj <$> mapM pair fields

@@ -23,7 +23,7 @@ module Main (main) where
 import CliHelpAndCompletions
 import Control.Exception (SomeException, try)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, nub, unsnoc)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
@@ -46,6 +46,12 @@ check ref name cond = do
 -- | Record one skipped probe (missing optional tool).
 skip :: Tally -> IO ()
 skip ref = modifyIORef' ref (\(p, f, s) -> (p, f, s + 1))
+
+-- | Total trailing-newline check (INV-QUAL-004: no partial 'last').
+endsWithNewline :: String -> Bool
+endsWithNewline text = case unsnoc text of
+  Just (_, c) -> c == '\n'
+  Nothing -> False
 
 -- ------------------------------------------------------------ groups
 
@@ -85,7 +91,7 @@ defaultHelpLeg ref = do
       check ref (tag ++ ":footer") ("--help=all" `isInfixOf` text)
       check ref (tag ++ ":negation") ("-fno-" `isInfixOf` text)
       check ref (tag ++ ":clean") (not ('\ESC' `elem` text))
-      check ref (tag ++ ":newline") (not (null text) && last text == '\n')
+      check ref (tag ++ ":newline") (endsWithNewline text)
       let colored = renderDefaultHelp kind "prog" True
       check ref (tag ++ ":color") ('\ESC' `elem` colored)
 
