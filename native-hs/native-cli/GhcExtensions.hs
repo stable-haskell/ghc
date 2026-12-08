@@ -11,8 +11,6 @@ module GhcExtensions
   , validateExtensionFlags
   ) where
 
-import qualified Data.List (foldl')
-
 -- | Whether @name@ (the text after @-X@) is a GHC 9.14 extension
 -- spelling: exactly a line of the oracle's @--supported-extensions@
 -- ('ghcSupportedExtensionLines'). Language editions and safe-haskell
@@ -63,10 +61,18 @@ extensionCounterpart name
 -- See Note [Extension conflict refusal].
 validateExtensionFlags :: [String] -> Either String [String]
 validateExtensionFlags names =
-  case Data.List.foldl' step (Right []) names of
+  case goStrict (Right []) names of
     Left why -> Left why
     Right revValidated -> Right (reverse revValidated)
   where
+    -- Total explicit strict left walk (INV-QUAL-004): complete @[]@ /
+    -- @(:)@ patterns with a @seq@-forced accumulator, the same order
+    -- and verdict as the old qualified @Data.List.foldl'@ walk.
+    goStrict :: Either String [String] -> [String] -> Either String [String]
+    goStrict acc [] = acc
+    goStrict acc (name : rest) =
+      let acc' = step acc name
+      in acc' `seq` goStrict acc' rest
     step acc name = case acc of
       Left why -> Left why
       Right seen -> case checkOne seen name of

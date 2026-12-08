@@ -97,7 +97,6 @@ module Main
 
 import Data.Char (isAlpha, isAlphaNum)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, stripPrefix)
-import qualified Data.List (foldl')
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import UnifiedBackend
   ( allBackends
@@ -1091,12 +1090,14 @@ isPackageNameValue v = isUnitValue v && take 1 v /= "@"
 
 -- Note [W228 total folds]
 -- ~~~~~~~~~~~~~~~~~~~~~~
--- This module accumulates with the strict qualified fold only
--- ('Data.List.foldl'' behind @import qualified Data.List (foldl')@):
+-- This module accumulates with total explicit strict recursion only
+-- (complete @[]@ \/ @(:)@ patterns with a @seq@-forced accumulator):
 -- the old lazy @foldl@ in 'isJobsFlag' traversed the same digits in
 -- the same order with the same verdict, but built a thunk chain
--- (INV-QUAL-004 bans lazy @foldl@). Path joins use total
--- 'intercalate' instead of partial @foldr1@ (which throws
+-- (INV-QUAL-004 bans lazy @foldl@), and the interim qualified
+-- @Data.List.foldl'@ walk is likewise replaced by the explicit walk
+-- below (INV-QUAL-004 eliminates every @foldl'@). Path joins use
+-- total 'intercalate' instead of partial @foldr1@ (which throws
 -- @Prelude.foldr1: empty list@ on @[]@). Every other list walk here
 -- is already total ('map', 'filter', 'break', 'stripPrefix',
 -- 'isPrefixOf', 'drop', 'reverse', 'length', 'elem'); there are no
@@ -1109,8 +1110,18 @@ isPackageNameValue v = isUnitValue v && take 1 v /= "@"
 isJobsFlag :: String -> Bool
 isJobsFlag arg = case stripPrefix "-j" arg of
   Just "" -> True
-  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && Data.List.foldl' (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 ds <= (1024 :: Int)
+  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && parseDecimal ds <= (1024 :: Int)
   Nothing -> False
+  where
+    -- Total explicit strict digit walk (INV-QUAL-004): the same order
+    -- and verdict as the old qualified @Data.List.foldl'@ walk.
+    parseDecimal :: String -> Int
+    parseDecimal = goDigits 0
+    goDigits :: Int -> String -> Int
+    goDigits acc [] = acc
+    goDigits acc (c : cs) =
+      let acc' = acc * 10 + fromEnum c - fromEnum '0'
+      in acc' `seq` goDigits acc' cs
 
 -- | Whether the token is a @-rtsopts=\<policy\>@ spelling with a
 -- policy GHC documents (@all@, @some@, @none@, @ignore@, @ignoreAll@).

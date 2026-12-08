@@ -6,9 +6,13 @@ Defects fixed in this slice (owned ``native-hs/native-cli/`` files only):
 
 * ``JarMain.hs`` accumulated ``-j<N>`` digits with lazy ``foldl``
   (space-leak-adjacent; INV-QUAL-004 bans lazy ``foldl``). The
-  accumulator is now ``Data.List.foldl'`` behind
+  accumulator first became ``Data.List.foldl'`` behind
   ``import qualified Data.List (foldl')``, with identical
-  digit-accumulation order and verdicts.
+  digit-accumulation order and verdicts; the w236 totality audit then
+  replaced every qualified strict fold with total explicit strict
+  recursion (complete ``[]`` / ``(:)`` patterns, ``seq``-forced
+  accumulator), so no ``foldl'`` remains anywhere (see
+  ``test_unified_w236_native_cli_totality_triad``).
 * ``JarMain.hs`` joined placement-directory segments with partial
   ``foldr1`` (``Prelude.foldr1: empty list`` on ``[]``). The join is
   now total ``intercalate "/"`` (already imported): it agrees with the
@@ -17,7 +21,8 @@ Defects fixed in this slice (owned ``native-hs/native-cli/`` files only):
   throwing. See ``Note [W228 total folds]``.
 
 The other ten owned modules were already total: ``GhcExtensions.hs``
-already accumulates with the qualified strict fold (the target form),
+accumulated with the qualified strict fold (the interim target form,
+since replaced by the w236 explicit strict recursion),
 ``NativeCliOptLevelCheck.hs`` already documents its total
 ``endsWith`` against ``Prelude.last``, and the remaining files contain
 no fold at all. No real partial Prelude calls (``head``, ``tail``,
@@ -43,10 +48,11 @@ Triad layout (INV-QUAL-007):
 * regression: zero lazy-``foldl``/bare-``foldl'``/``foldr1``/partial
   tokens (comments and string literals stripped first, so prose such
   as the ``Note [W228 total folds]`` discussion never counts), zero
-  ``!!``, zero ``case reads``, the qualified strict-fold import pinned
-  present in exactly the two fold-using modules and absent elsewhere,
-  all ``Note``/usage/diagnostic needles preserved, the pre-existing
-  ``ModuleRefCaseLower`` finding untouched, strict ``-Wall -Werror``
+  ``!!``, zero ``case reads``, zero qualified strict-fold import or
+  use anywhere (the w236 explicit-recursion form supersedes the two
+  interim fold-using modules), all ``Note``/usage/diagnostic needles
+  preserved, the pre-existing ``ModuleRefCaseLower`` finding untouched,
+  strict ``-Wall -Werror``
   compilation of all 11 modules on BOTH GHC 9.8.4 and GHC 9.14 (tempdir
   ``-outputdir``/``-hidir``/``-odir``), and zero ``.hi``/``.o`` under
   ``native-hs/``;
@@ -87,12 +93,9 @@ OWNED = [
     "NativeCliVerbosityCheck.hs",
 ]
 
-# Modules that must use the qualified strict fold (they fold).
-FOLD_USERS = [
-    "GhcExtensions.hs",
-    "JarMain.hs",
-]
-
+# No owned module folds at all since w236 replaced the two interim
+# qualified strict folds (GhcExtensions.hs, JarMain.hs) with total
+# explicit strict recursion: every owned file below is fold-free.
 # Owned modules that must contain no fold at all.
 FOLD_FREE = [
     "EnvelopeMain.hs",
@@ -1104,13 +1107,15 @@ class RegressionTests(unittest.TestCase):
             self.assertNotIn("case reads", strip_noise(_code(name)),
                              f"partial-adjacent reads site remains in {name}")
 
-    def test_qualified_strict_fold_import_in_fold_users(self) -> None:
-        for name in FOLD_USERS:
-            raw = _code(name)
-            self.assertIn("import qualified Data.List (foldl')", raw,
-                          f"missing qualified strict-fold import in {name}")
-            self.assertIn("Data.List.foldl'", strip_noise(raw),
-                          f"missing qualified strict-fold call site in {name}")
+    def test_no_qualified_strict_fold_import_anywhere(self) -> None:
+        # Superseded by w236 (explicit strict recursion, zero foldl'):
+        # the interim qualified strict fold must be gone everywhere.
+        for name in OWNED:
+            self.assertNotIn("import qualified Data.List (foldl')",
+                             _code(name),
+                             f"stale strict-fold import in {name}")
+            self.assertNotIn("Data.List.foldl'", strip_noise(_code(name)),
+                             f"stale strict-fold call site in {name}")
 
     def test_no_fold_whatsoever_in_fold_free(self) -> None:
         for name in FOLD_FREE:
