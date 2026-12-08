@@ -23,13 +23,12 @@
 -- OLdcInt0..63 rule. This module does not implement/widen the shared checks.
 -- Stack LONG,INT->LONG; count uses existing OLdcInt (no OL2I/carrier). Sole
 -- inputw0->slot2, resultslot4->w0, explicit RETURN2,17ops, existing caps.
-module Int64ShiftLiteral (projectInt64ShiftLiteralPlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan) where
+module Int64ShiftLiteral (projectInt64ShiftLiteralPlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan, decimalValue) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -91,6 +90,18 @@ int64Rep name fields = do
 
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
+
+-- Total strict decimal accumulator (explicit recursion replacing the old
+-- qualified strict fold). Total on every finite input; callers gate 'digits'
+-- to 1-2 ASCII digits first, so no out-of-contract input reaches arithmetic.
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` go acc' rest
 
 -- See Note [B3 Native Plan Int64 Perf] in Int64Arithmetic.
 canonicalOrd :: String -> Bool
@@ -169,7 +180,7 @@ shiftCount value = do
   digits <- text "value" literal
   unless (canonical digits)
     (Left "shift count is not canonical bounded ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 63) (Left "shift count is outside0..63")
   Right number
   where
