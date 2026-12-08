@@ -210,7 +210,8 @@ tcHsBootSigs :: [(RecFlag, LHsBinds GhcRn)] -> [LSig GhcRn] -> TcM [Id]
 tcHsBootSigs binds sigs
   = do  { unless (null binds) $
             rejectBootDecls HsBoot BootBindsRn (concatMap snd binds)
-        ; concatMapM (addLocM tc_boot_sig) (filter isTypeLSig sigs) }
+        -- isTypeLSig needs a concrete pass before UnXRec search.
+        ; concatMapM (addLocM tc_boot_sig) (filter (isTypeLSig @GhcRn) sigs) }
   where
     tc_boot_sig (TypeSig _ lnames hs_ty) = mapM f lnames
       where

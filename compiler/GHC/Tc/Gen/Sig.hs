@@ -5,6 +5,7 @@
 -}
 
 
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
 module GHC.Tc.Gen.Sig(
@@ -960,15 +961,14 @@ tcSpecPrags poly_id prag_sigs
        ; pss <- mapAndRecoverM (wrapLocMA (tcSpecPrag poly_id)) spec_sigs
        ; return $ concatMap (\(L l ps) -> map (L (locA l)) ps) pss }
   where
-    -- UnXRec is solved only once the pass is concrete. MicroHs does
-    -- not instantiate it from LSig GhcRn.
-    isSpecLSigRn, isInlineLSigRn, isSCCFunSigRn :: LSig GhcRn -> Bool
-    isSpecLSigRn = isSpecLSig
-    isInlineLSigRn = isInlineLSig
-    isSCCFunSigRn = isSCCFunSig
-    spec_sigs = filter isSpecLSigRn prag_sigs
+    -- A monomorphic alias of isSpecLSig still wants UnXRec a under
+    -- MicroHs. Visible application instantiates the pass first, as in
+    -- GHC.Rename.Bind.
+    spec_sigs = filter (isSpecLSig @GhcRn) prag_sigs
     bad_sigs  = filter is_bad_sig prag_sigs
-    is_bad_sig s = not (isSpecLSigRn s || isInlineLSigRn s || isSCCFunSigRn s)
+    is_bad_sig s = not ((isSpecLSig @GhcRn) s
+                     || (isInlineLSig @GhcRn) s
+                     || (isSCCFunSig @GhcRn) s)
 
     warn_discarded_sigs bad_sigs_ne
       = let dia = TcRnUnexpectedPragmas poly_id bad_sigs_ne
