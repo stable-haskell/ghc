@@ -67,7 +67,7 @@ import Data.List (isInfixOf, sort, sortOn)
 import Data.Word (Word32, Word8)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
-import qualified Data.Foldable as Foldable
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Jstg.Ast
@@ -77,7 +77,7 @@ import qualified JvmEmitVerify as EmitVerify
 import qualified JvmPrimopLower as Primop
 import JvmPureRtsGen (pureRtsClasses)
 import MstgAst (MstgModule)
-import MstgTotal (indexList)
+import MstgTotal (indexList, lastMay)
 import MstgBridge (toJstgDoc)
 
 -- ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ probeBootArchiveJvm :: [AstDoc] -> ProbeReport
 probeBootArchiveJvm docs =
   ProbeReport (length docs) lowered (sort (Map.toList buckets))
   where
-    (lowered, buckets) = Foldable.foldl' step (0, Map.empty) docs
+    (lowered, buckets) = Data.List.foldl' step (0, Map.empty) docs
     step (ok, counts) doc = case probeDoc doc of
       Right () -> (ok + 1, counts)
       Left why -> (ok, Map.insertWith (+) why 1 counts)
@@ -693,14 +693,30 @@ encodeOp op pool = case op of
           KGl -> 0xA3
           KLe -> 0xA4
     in Right (plain Nothing [opcode, 0, 0] (-2) [target] True, pool)
-  OLoadInt slot -> Right (plain Nothing (shortOrWide 0x1A 0x15 slot) 1 [] True, pool)
-  OStoreInt slot -> Right (plain Nothing (shortOrWide 0x3B 0x36 slot) (-1) [] True, pool)
-  OLoadLong slot -> Right (plain Nothing (shortOrWide 0x1E 0x16 slot) 2 [] True, pool)
-  OStoreLong slot -> Right (plain Nothing (shortOrWide 0x3F 0x37 slot) (-2) [] True, pool)
-  OLoadDouble slot -> Right (plain Nothing (shortOrWide 0x26 0x18 slot) 2 [] True, pool)
-  OStoreDouble slot -> Right (plain Nothing (shortOrWide 0x47 0x39 slot) (-2) [] True, pool)
-  OLoadRef slot -> Right (plain Nothing (shortOrWide 0x2A 0x19 slot) 1 [] True, pool)
-  OStoreRef slot -> Right (plain Nothing (shortOrWide 0x4B 0x3A slot) (-1) [] True, pool)
+  OLoadInt slot -> do
+    bytes <- shortOrWide 0x1A 0x15 slot
+    Right (plain Nothing bytes 1 [] True, pool)
+  OStoreInt slot -> do
+    bytes <- shortOrWide 0x3B 0x36 slot
+    Right (plain Nothing bytes (-1) [] True, pool)
+  OLoadLong slot -> do
+    bytes <- shortOrWide 0x1E 0x16 slot
+    Right (plain Nothing bytes 2 [] True, pool)
+  OStoreLong slot -> do
+    bytes <- shortOrWide 0x3F 0x37 slot
+    Right (plain Nothing bytes (-2) [] True, pool)
+  OLoadDouble slot -> do
+    bytes <- shortOrWide 0x26 0x18 slot
+    Right (plain Nothing bytes 2 [] True, pool)
+  OStoreDouble slot -> do
+    bytes <- shortOrWide 0x47 0x39 slot
+    Right (plain Nothing bytes (-2) [] True, pool)
+  OLoadRef slot -> do
+    bytes <- shortOrWide 0x2A 0x19 slot
+    Right (plain Nothing bytes 1 [] True, pool)
+  OStoreRef slot -> do
+    bytes <- shortOrWide 0x4B 0x3A slot
+    Right (plain Nothing bytes (-1) [] True, pool)
   OConstInt n
     | n == -1 -> Right (plain Nothing [0x02] 1 [] True, pool)
     | n >= 0 && n <= 5 -> Right (plain Nothing [0x03 + fromIntegral n] 1 [] True, pool)
@@ -869,14 +885,16 @@ encodeOp op pool = case op of
       let targets = swDefault spec : map snd (swCases spec)
           placeholder = opcode : replicate (switchPlacedLen spec - 1) 0
        in (Chunk Nothing placeholder 0 targets False (Just spec), pool0)
+    -- Total slot encoding (INV-QUAL-004: no 'error' bottoms).
+    -- Slot indices are u2-bound; methods that wide fail closed at
+    -- assembly instead of emitting truncated indices.
+    shortOrWide :: Int -> Word8 -> Int -> Either String [Word8]
     shortOrWide _ _ slot | slot > 65535 =
-      -- Slot indices are u2-bound; methods that wide fail closed at
-      -- assembly instead of emitting truncated indices.
-      error "jvm-bridge: local slot overflow"
+      Left "jvm-bridge refuses: local slot overflow"
     shortOrWide _ wide slot | slot > 255 =
-      [0xC4, wide, fromIntegral ((slot `shiftR` 8) .&. 0xFF), fromIntegral (slot .&. 0xFF)]
-    shortOrWide base _ slot | slot < 4 = [fromIntegral (base + slot)]
-    shortOrWide _ wide slot = [wide, fromIntegral slot]
+      Right [0xC4, wide, fromIntegral ((slot `shiftR` 8) .&. 0xFF), fromIntegral (slot .&. 0xFF)]
+    shortOrWide base _ slot | slot < 4 = Right [fromIntegral (base + slot)]
+    shortOrWide _ wide slot = Right [wide, fromIntegral slot]
 
 -- | Intern @(owner, name, descriptor)@ in canonical Utf8-first order
 -- and encode a field-access instruction.
@@ -2476,7 +2494,7 @@ hexFloatToDoubleBits bits = case hexBytes bits of
 hexDoubleToWord :: String -> Maybe Integer
 hexDoubleToWord bits = case hexBytes bits of
   Just ws
-    | length ws == 8 -> Just (foldl (\acc b -> acc * 256 + fromIntegral b) 0 ws)
+    | length ws == 8 -> Just (Data.List.foldl' (\acc b -> acc * 256 + fromIntegral b) 0 ws)
   _ -> Nothing
 
 -- | Compile a literal.
@@ -3854,18 +3872,23 @@ cStdoutOp name args st = do
             [ ops ++ [storeTyped tmp vtype]
             | ((vtype, ops), tmp) <- zip kept tmpSlots
             ]
-          (chosenType, chosenTmp) = last
-            [(vtype, tmp) | ((vtype, _), tmp) <- zip kept tmpSlots, vtype == VRef]
           printDesc = "(Ljava/lang/String;)V"
           printOp = if name == "printString#"
             then OInvokeVirtual "java/io/PrintStream" "println" printDesc
             else OInvokeVirtual "java/io/PrintStream" "print" printDesc
-      Right (VRef
-        , evalAll
-          ++ [ OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
-             , loadTyped chosenTmp chosenType
-             , OCheckCast "java/lang/String", printOp, ONull ]
-        , st2)
+      -- Total projection of the last reference argument: 'refs' is
+      -- non-empty in this branch, so the filtered list is non-empty too
+      -- and 'Nothing' is an unreachable fail-closed backstop
+      -- (INV-QUAL-004: no partial 'last').
+      case lastMay [(vtype, tmp) | ((vtype, _), tmp) <- zip kept tmpSlots, vtype == VRef] of
+        Nothing -> refuse ("stdout primop needs one string argument " ++ name)
+        Just (chosenType, chosenTmp) ->
+          Right (VRef
+            , evalAll
+              ++ [ OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
+                 , loadTyped chosenTmp chosenType
+                 , OCheckCast "java/lang/String", printOp, ONull ]
+            , st2)
 
 -- | Collect non-erased stdout arguments.
 cStdoutArgs :: [AstArg] -> CState -> Either String ([(VType, [Op])], CState)

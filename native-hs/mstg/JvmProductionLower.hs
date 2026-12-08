@@ -51,6 +51,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.Int (Int64)
 import Data.List (sortOn)
+import qualified Data.List (foldl')
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
@@ -338,7 +339,10 @@ lowerPrimop env (MPrimOp name) args st
       a1 <- argAt name args 1
       (aOps, st1) <- lowerExpr env (argExpr a0) st
       (bOps, st2) <- lowerExpr env (argExpr a1) st1
-      Right (aOps ++ bOps ++ [binOp name], st2)
+      op <- case binOp name of
+        Just found -> Right found
+        Nothing -> Left ("production-rts: internal: no binop for " ++ name)
+      Right (aOps ++ bOps ++ [op], st2)
   | name == "negateInt#" = do
       checkArity name args 1
       a0 <- argAt name args 0
@@ -359,7 +363,10 @@ lowerPrimop env (MPrimOp name) args st
       a1 <- argAt name args 1
       (aOps, st1) <- lowerExpr env (argExpr a0) st
       (bOps, st2) <- lowerExpr env (argExpr a1) st1
-      Right (aOps ++ bOps ++ [OLongToInt, shiftOp name], st2)
+      op <- case shiftOp name of
+        Just found -> Right found
+        Nothing -> Left ("production-rts: internal: no shiftop for " ++ name)
+      Right (aOps ++ bOps ++ [OLongToInt, op], st2)
   | otherwise =
       Left ("production-rts: unsupported primop " ++ name
         ++ " (" ++ kernelCoverage ++ ")")
@@ -382,24 +389,29 @@ argAt name args i = case indexList args i of
   Nothing -> Left ("production-rts: primop " ++ name
     ++ " argument index out of range: " ++ show i)
 
-binOp :: String -> Op
-binOp "+#" = OLongAdd
-binOp "-#" = OLongSub
-binOp "*#" = OLongMul
-binOp "quotInt#" = OLongDiv
-binOp "quotWord#" = OLongDiv
-binOp "remInt#" = OLongRem
-binOp "remWord#" = OLongRem
-binOp "and#" = OLongAnd
-binOp "or#" = OLongOr
-binOp "xor#" = OLongXor
-binOp name = error ("production-rts: internal: no binop for " ++ name)
+-- Total kernel op lookup. The caller guards on 'kernelBinopNames'
+-- membership first, so 'Nothing' is unreachable and fails closed with
+-- 'Left' instead of throwing (INV-QUAL-004: no 'error' bottoms).
+binOp :: String -> Maybe Op
+binOp "+#" = Just OLongAdd
+binOp "-#" = Just OLongSub
+binOp "*#" = Just OLongMul
+binOp "quotInt#" = Just OLongDiv
+binOp "quotWord#" = Just OLongDiv
+binOp "remInt#" = Just OLongRem
+binOp "remWord#" = Just OLongRem
+binOp "and#" = Just OLongAnd
+binOp "or#" = Just OLongOr
+binOp "xor#" = Just OLongXor
+binOp _ = Nothing
 
-shiftOp :: String -> Op
-shiftOp "uncheckedShiftL#" = OLongShl
-shiftOp "uncheckedShiftRL#" = OLongShrL
-shiftOp "uncheckedShiftRA#" = OLongShr
-shiftOp name = error ("production-rts: internal: no shiftop for " ++ name)
+-- Total shift op lookup ('Nothing' is unreachable behind the
+-- 'kernelShiftNames' guard; it fails closed, never throws).
+shiftOp :: String -> Maybe Op
+shiftOp "uncheckedShiftL#" = Just OLongShl
+shiftOp "uncheckedShiftRL#" = Just OLongShrL
+shiftOp "uncheckedShiftRA#" = Just OLongShr
+shiftOp _ = Nothing
 
 -- | Lower an integer literal to a 64-bit value. JSTG number spellings
 -- are decimal strings (a trailing @#@ from the GHC pretty-printer is
@@ -3472,9 +3484,10 @@ encodeCMethod :: Pool -> String -> CMethod
 encodeCMethod pool _owner cm = do
   let placed = layoutOps (cmOps cm)
   let labelAt = Map.fromList [(name, off) | (off, CLabel name) <- placed]
-  let endOff = case placed of
-        [] -> 0
-        _ -> let (off, op) = last placed in off + opSize off op
+  -- Total end offset in one strict left pass: the fold carries the end
+  -- of each op, so the accumulator after the final op is exactly what
+  -- 'last placed' used to project (0 on the empty layout, no partial).
+  let endOff = Data.List.foldl' (\_ (off, op) -> off + opSize off op) 0 placed
   mapM_ (checkLabel labelAt endOff) (concatMap (opTargets . snd) placed)
   let initSt = WalkSt 0 0 (-1) False [] pool []
   (bytes, st1) <- walk cm placed labelAt endOff initSt

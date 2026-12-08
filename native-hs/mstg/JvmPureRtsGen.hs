@@ -588,10 +588,18 @@ encodeOp op pool = case op of
           CGe -> 0xA2
           CLe -> 0xA4
     in Right (Chunk Nothing [opcode, 0, 0] (-2) [target] True, pool)
-  OLoadInt slot -> Right (Chunk Nothing (shortOrWide 0x1A 0x15 slot) 1 [] True, pool)
-  OStoreInt slot -> Right (Chunk Nothing (shortOrWide 0x3B 0x36 slot) (-1) [] True, pool)
-  OLoadRef slot -> Right (Chunk Nothing (shortOrWide 0x2A 0x19 slot) 1 [] True, pool)
-  OStoreRef slot -> Right (Chunk Nothing (shortOrWide 0x4B 0x3A slot) (-1) [] True, pool)
+  OLoadInt slot -> do
+    bytes <- shortOrWide 0x1A 0x15 slot
+    Right (Chunk Nothing bytes 1 [] True, pool)
+  OStoreInt slot -> do
+    bytes <- shortOrWide 0x3B 0x36 slot
+    Right (Chunk Nothing bytes (-1) [] True, pool)
+  OLoadRef slot -> do
+    bytes <- shortOrWide 0x2A 0x19 slot
+    Right (Chunk Nothing bytes 1 [] True, pool)
+  OStoreRef slot -> do
+    bytes <- shortOrWide 0x4B 0x3A slot
+    Right (Chunk Nothing bytes (-1) [] True, pool)
   OConstInt n
     | n == -1 -> Right (Chunk Nothing [0x02] 1 [] True, pool)
     | n >= 0 && n <= 5 -> Right (Chunk Nothing [0x03 + fromIntegral n] 1 [] True, pool)
@@ -655,10 +663,14 @@ encodeOp op pool = case op of
   OIReturn -> Right (Chunk Nothing [0xAC] (-1) [] False, pool)
   OReturn -> Right (Chunk Nothing [0xB1] 0 [] False, pool)
   where
+    -- Total slot encoding: oversized slots fail closed with 'Left'
+    -- (INV-QUAL-004: no 'error' bottoms). Reachable slots encode exactly
+    -- as before (slots 0-3 short, the rest wide).
+    shortOrWide :: Int -> Word8 -> Int -> Either String [Word8]
     shortOrWide _ _ slot | slot > 255 =
-      error "rts-gen: local slot overflow"
-    shortOrWide base _ slot | slot < 4 = [fromIntegral (base + slot)]
-    shortOrWide _ wide slot = [wide, fromIntegral slot]
+      Left "rts-gen refuses: local slot overflow"
+    shortOrWide base _ slot | slot < 4 = Right [fromIntegral (base + slot)]
+    shortOrWide _ wide slot = Right [wide, fromIntegral slot]
 
 -- | Intern @(owner, name, descriptor)@ and encode a field access.
 fieldRef :: Word8 -> String -> String -> String -> Pool -> Either String ([Word8], Pool)
