@@ -409,6 +409,27 @@ public final class Admission {
       "ghczuwrapperZC17ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl";
   static final String FCNTL_WRITE_LABEL =
       "ghczuwrapperZC16ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl";
+
+  /**
+   * W253 OFD-lock row: exact label for the pinned {@code foreign capi
+   * interruptible static} wrapper {@code
+   * ghczuwrapperZC0ZCghczminternalZCGHCziInternalziIOziHandleziLockziLinuxOFDZCfcntl}
+   * (the sole capi import of {@code GHC.Internal.IO.Handle.Lock.LinuxOFD},
+   * hence ZC0: {@code c_fcntl :: CInt -> CInt -> Ptr FLock -> IO CInt} over
+   * {@code fcntl.h fcntl}, used by {@code lockImpl}/{@code unlockImpl} for
+   * the {@code F_OFD_SETLK}/{@code F_OFD_SETLKW} whole-file lock and the
+   * {@code F_UNLCK} release). Shape {@code (int32, int32, addr, void#)
+   * -> int32} (fd, OFD command, Linux-layout {@code struct flock} storage).
+   * The interruptible safety is exact: the pinned source imports it
+   * interruptible (blocking {@code F_OFD_SETLKW} must stay killable), so
+   * the unsafe and safe shapes stay refused. Every other label, conv,
+   * safety, target, function flag, arity, or rep stays refused (in
+   * particular the ZC16/ZC17 {@code Posix.Internals} fcntl wrappers are
+   * different labels and the raw {@code F_OFD_*} consts are Haskell-side
+   * literals, never foreign ops).
+   */
+  static final String FCNTL_OFD_LOCK_LABEL =
+      "ghczuwrapperZC0ZCghczminternalZCGHCziInternalziIOziHandleziLockziLinuxOFDZCfcntl";
   static final String O_NONBLOCK_LABEL = "__hscore_o_nonblock";
   static final String O_RDONLY_LABEL = "__hscore_o_rdonly";
   static final String O_WRONLY_LABEL = "__hscore_o_wronly";
@@ -2573,7 +2594,7 @@ public final class Admission {
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
-          || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+          || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
                 for (Arg a : op.args()) {
@@ -4638,6 +4659,37 @@ public final class Admission {
       if (!ONE_INT32.equals(argReps(op.args().get(0)))
           || !ONE_INT32.equals(argReps(op.args().get(1)))
           || !ONE_INT64.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W253 OFD-lock row: exact {@code foreign capi interruptible
+     * static} wrapper label {@code
+     * ghczuwrapperZC0ZCghczminternalZCGHCziInternalziIOziHandleziLockziLinuxOFDZCfcntl}
+     * with shape {@code (int32, int32, addr, void#) -> int32} (the fd,
+     * the OFD command, and the Linux-layout {@code struct flock}
+     * storage). The interruptible safety is exact (pinned
+     * {@code LinuxOFD.hsc} imports it interruptible); unsafe, safe,
+     * and every other label, conv, target, function flag, arity, or
+     * rep stays refused.
+     */
+    boolean fcntlOfdLock(OpE op) {
+      Op o = op.op();
+      if (!FCNTL_OFD_LOCK_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"interruptible".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))
+          || !ONE_ADDR.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));

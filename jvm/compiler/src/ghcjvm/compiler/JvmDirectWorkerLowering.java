@@ -3702,6 +3702,7 @@ final class JvmDirectWorkerLowering {
       Admission.FD_FTRUNCATE_LABEL, Admission.FD_DUP2_LABEL,
       Admission.FCNTL_GETFL_LABEL, Admission.FCNTL_SETFL_LABEL,
       Admission.FCNTL_READ_LABEL, Admission.FCNTL_WRITE_LABEL,
+      Admission.FCNTL_OFD_LOCK_LABEL,
       Admission.O_NONBLOCK_LABEL, Admission.O_RDONLY_LABEL,
       Admission.O_WRONLY_LABEL, Admission.O_RDWR_LABEL,
       Admission.O_APPEND_LABEL, Admission.O_CREAT_LABEL,

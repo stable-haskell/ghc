@@ -595,6 +595,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_long, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_FCNTLWRITE =
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_FCNTLOFDLOCK =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXFDOPS_OPEN =
       MethodTypeDesc.of(CD_int, CD_ADDR, CD_long, CD_long);
   static final MethodTypeDesc MT_POSIXFDTABLE_LOCK =
@@ -28673,6 +28675,8 @@ final class Codegen {
       emitFcntlRead(op, k, m);
     } else if (Admission.FCNTL_WRITE_LABEL.equals(label)) {
       emitFcntlWrite(op, k, m);
+    } else if (Admission.FCNTL_OFD_LOCK_LABEL.equals(label)) {
+      emitFcntlOfdLock(op, k, m);
     } else if (Admission.FD_OPEN_LABEL.equals(label)) {
       emitFdOpen(op, k, m);
     } else if (Admission.FD_LOCK_LABEL.equals(label)) {
@@ -30192,6 +30196,52 @@ final class Codegen {
     load(cmd, cb);
     load(arg, cb);
     cb.invokestatic(CD_POSIXFDOPS, "fcntlWrite", MT_POSIXFDOPS_FCNTLWRITE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W253 OFD-lock row: the exact {@code (int32, int32, addr, void#) ->
+   * int32} shape into the synchronous {@code PosixFdOps.fcntlOfdLock}
+   * leg (the LinuxOFD whole-file {@code F_OFD_SETLK}/{@code
+   * F_OFD_SETLKW} lock and {@code F_UNLCK} release over emulated
+   * in-process OFD state; errno on -1, preserved on 0). The fd and
+   * command ride long lanes; the {@code struct flock} storage rides
+   * the reference lane as a plain {@code Object} cast to {@code
+   * Addr} (the fd-open precedent: the callee shape-gates the NATIVE
+   * Linux-layout storage). The C int result returns via the i2l
+   * convention. Admission has already refused every other shape
+   * (notably the unsafe/safe twins of this label); the guards below
+   * stay as backstops.
+   */
+  private void emitFcntlOfdLock(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FCNTL_OFD_LOCK_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"interruptible".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val cmd = argVal(op.args().get(1), m);
+    Val flock = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || cmd.ref() || !flock.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(cmd, cb);
+    load(flock, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXFDOPS, "fcntlOfdLock", MT_POSIXFDOPS_FCNTLOFDLOCK);
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();

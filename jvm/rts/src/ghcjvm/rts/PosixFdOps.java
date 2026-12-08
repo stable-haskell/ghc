@@ -9,6 +9,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * FFI-A POSIX fd operations (Goal 0024): narrow libc lanes for the Hello205
@@ -45,6 +46,12 @@ import java.lang.invoke.MethodHandle;
  *   write), plus the nullary {@code __hscore_f_getfl}/{@code
  *   __hscore_f_setfl} command consts and the {@code __hscore_o_*}
  *   open-flag consts. See Note [W250 Fcntl Open] below.</li>
+ * <li>W253 OFD-lock row: the {@code capi interruptible} wrapper {@code
+ *   ...LinuxOFDZCfcntl} ({@code (int32,int32,addr,void#)->int32}, the
+ *   {@code F_OFD_SETLK}/{@code F_OFD_SETLKW} whole-file lock, the {@code
+ *   F_OFD_GETLK} query, and the {@code F_UNLCK} release over the
+ *   Linux-layout {@code struct flock} storage). See Note [W253 OFD File
+ *   Locking] below.</li>
  * </ul>
  *
  * <p>Note [W250 Fcntl Open]
@@ -94,6 +101,56 @@ import java.lang.invoke.MethodHandle;
  * <p>{@code close} on an stdio fd really closes it, like C; the Haskell
  * program owns its fds. {@link PosixFdTable} mirrors outcomes for the
  * coordinator's closed-bit wiring into the existing fd helpers.
+ *
+ * <p>Note [W253 OFD File Locking]
+ *
+ * <p>The {@code GHC.Internal.IO.Handle.Lock.LinuxOFD} {@code lockImpl} /
+ * {@code unlockImpl} path (the {@code F_OFD_SETLK} / {@code F_OFD_SETLKW}
+ * whole-file lock, the {@code F_OFD_GETLK} query, and the {@code F_UNLCK}
+ * release) runs as an emulated in-process OFD registry in this backend,
+ * never as a kernel {@code fcntl(2)} downcall:
+ * <ul>
+ * <li>The guest {@code struct flock} bytes always follow the Linux
+ * layout (the pinned frontend bakes {@code #{poke struct flock, ...}}
+ * offsets: {@code l_type} u16 at 0, {@code l_whence} u16 at 2, {@code
+ * l_start} i64 at 8, {@code l_len} i64 at 16, {@code l_pid} i32 at 24,
+ * 32 bytes total on every pinned Linux host), however the JVM host is
+ * laid out. macOS has no {@code F_OFD_*} commands at all, so a real
+ * downcall could not behave deterministically across Linux and macOS
+ * hosts; the emulation answers identically on both.</li>
+ * <li>Conflict identity is the kernel-authoritative {@code (dev, ino)}
+ * pair read via {@code PosixTermOps.fstat} plus the canonical {@code
+ * PosixStatFieldsOps} offsets (identity-grade only: equality, never
+ * resource routing). Two descriptions of one file conflict exactly
+ * like kernel OFD locks (exclusive conflicts with anything, shared
+ * only with exclusive); re-locking one fd converts its hold, matching
+ * the kernel's same-description replace. Ranges other than whole-file
+ * ({@code l_start}/{@code l_len} nonzero) or a non-{@code SEEK_SET}
+ * whence refuse with {@code EINVAL}: the emulation is whole-file,
+ * like every {@code LinuxOFD} call site, and says so loudly instead
+ * of silently coercing.</li>
+ * <li>The registry is deliberately SEPARATE from the {@code
+ * PosixFdTable} FD-path lock table (the {@code lockFile}/{@code
+ * unlockFile} row the {@code openFile} path takes): natively those are
+ * independent layers (in-process table vs kernel OFD state), so an
+ * OFD exclusive must not falsely conflict with the FD-path shared
+ * hold every open handle carries. Holds release when their fd's
+ * meaning changes (close, dup2-target, open-recycle, dup-fresh) under
+ * the owned lifecycle lock, matching kernel close semantics; a
+ * blocking {@code F_OFD_SETLKW} waiter parks on that monitor and
+ * re-checks (a Java interrupt surfaces as {@code EINTR}, which the
+ * Haskell {@code EINTR}-retry loop re-enters, exactly like a signal
+ * during the native call).</li>
+ * <li>Errno discipline mirrors what {@code LinuxOFD} expects: success
+ * preserves the cell; a nonblocking conflict sets the OS-pinned
+ * {@code EAGAIN} (which the Haskell side reads as
+ * {@code eWOULDBLOCK}); unknown commands, bad types, ranges, and
+ * non-seek-set whence set {@code EINVAL}; an unfstatable fd passes
+ * through the {@code fstat} errno ({@code EBADF} for a closed fd).
+ * {@code F_OFD_GETLK} never mutates: it reports the blocker type (pid
+ * 0, documented unknown: the emulation tracks no pids) or {@code
+ * F_UNLCK}, preserving errno.</li>
+ * </ul>
  *
  * <p>Note [B3 Posix IO Inline Budget]
  *
@@ -517,7 +574,9 @@ public final class PosixFdOps {
     /** The {@code write} input-source probe label. */
     WRITE("PosixFdOps write"),
     /** The {@code open} input-source (path) probe label. */
-    OPEN("PosixFdOps open");
+    OPEN("PosixFdOps open"),
+    /** The OFD {@code struct flock} span probe label. */
+    OFD("PosixFdOps fcntlOfdLock");
 
     final String text;
 
@@ -716,6 +775,8 @@ public final class PosixFdOps {
         int rc = (int) h.invokeExact(state, ifd);
         if (rc == 0) {
           PosixFdTable.noteClosed(ifd);
+          // W253: kernel close kills OFD locks; the map must follow.
+          ofdReleaseLocked(ifd);
         } else {
           DeviceErrno.set(capturedErrno(state));
         }
@@ -748,6 +809,8 @@ public final class PosixFdOps {
           DeviceErrno.set(capturedErrno(state));
         } else {
           PosixFdTable.noteAlias(rc, ifd);
+          // W253: a fresh number carries no OFD past (stale-guard).
+          ofdReleaseLocked(rc);
         }
         return rc;
       } catch (IllegalStateException e) {
@@ -786,6 +849,8 @@ public final class PosixFdOps {
           DeviceErrno.set(capturedErrno(state));
         } else {
           PosixFdTable.noteAlias(inew, iold);
+          // W253: the kernel closed the target first, killing its OFD locks.
+          ofdReleaseLocked(inew);
         }
         return rc;
       } catch (IllegalStateException e) {
@@ -874,6 +939,8 @@ public final class PosixFdOps {
           DeviceErrno.set(capturedErrno(state));
         } else {
           PosixFdTable.noteOpened(rc);
+          // W253: a recycled number carries no OFD past (stale-guard).
+          ofdReleaseLocked(rc);
         }
         return rc;
       } catch (IllegalStateException e) {
@@ -939,6 +1006,304 @@ public final class PosixFdOps {
       throw e;
     } catch (Throwable t) {
       throw failed("fcntl", t);
+    }
+  }
+
+  /**
+   * W253 OFD commands (Linux asm-generic {@code fcntl.h}, baked as
+   * Haskell literals by the pinned frontend on every Linux host, so
+   * these values arrive identically however the JVM host is laid out;
+   * macOS has no counterparts). Public: the run probe and diagnostics
+   * share this single source of truth.
+   */
+  public static final int F_OFD_GETLK = 36;
+  public static final int F_OFD_SETLK = 37;
+  public static final int F_OFD_SETLKW = 38;
+
+  /**
+   * OFD lock types ({@code F_RDLCK}/{@code F_WRLCK}/{@code F_UNLCK},
+   * identical on Linux and Darwin headers).
+   */
+  public static final int F_RDLCK = 0;
+  public static final int F_WRLCK = 1;
+  public static final int F_UNLCK = 2;
+
+  /**
+   * Linux {@code struct flock} guest layout (see Note [W253 OFD File
+   * Locking]): field offsets in bytes; the span is 32 bytes on every
+   * pinned Linux host (x86_64 and aarch64 agree).
+   */
+  private static final long OFD_L_TYPE = 0L;
+  private static final long OFD_L_WHENCE = 2L;
+  private static final long OFD_L_START = 8L;
+  private static final long OFD_L_LEN = 16L;
+  private static final long OFD_L_PID = 24L;
+  private static final long OFD_FLOCK_BYTES = 32L;
+
+  /** One emulated OFD hold: the conflict identity plus writer/shared mode. */
+  private record OfdLock(long dev, long ino, boolean forWriting) {}
+
+  /**
+   * Active OFD holds by fd. Separate from the {@code PosixFdTable}
+   * FD-path table by design (see Note [W253 OFD File Locking]).
+   * Every read and write happens under {@link PosixFdTable#lifecycleLock}.
+   */
+  private static final ConcurrentHashMap<Integer, OfdLock> OFD_LOCKS = new ConcurrentHashMap<>();
+
+  /**
+   * {@code int fcntl(int fd, int cmd, struct flock *flock)} for the
+   * {@code LinuxOFD} row: the {@code F_OFD_SETLK}/{@code F_OFD_SETLKW}
+   * whole-file lock, the {@code F_OFD_GETLK} query, and the {@code
+   * F_UNLCK} release over the emulated in-process registry (see Note
+   * [W253 OFD File Locking]). Never a kernel downcall: answers are
+   * identical on Linux and macOS hosts.
+   *
+   * @param fd file descriptor (int32 lane)
+   * @param cmd one of {@link #F_OFD_GETLK}/{@link #F_OFD_SETLK}/{@link #F_OFD_SETLKW}
+   * @param flock NATIVE {@link Addr} holding the Linux-layout {@code
+   *     struct flock} (validated before any effect; the query form is
+   *     output-validated for the writeback, the set forms are
+   *     input-validated)
+   * @return 0, or -1 with errno set ({@code EAGAIN} on a nonblocking
+   *     conflict, {@code EINVAL} on an unknown command, bad type,
+   *     range, or whence, the {@code fstat} errno on an unfstatable
+   *     fd, {@code EINTR} on an interrupted blocking wait)
+   */
+  public static int fcntlOfdLock(long fd, long cmd, Addr flock) {
+    int ifd = checkedFd(fd, "fcntlOfdLock");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    int icmd = (int) cmd;
+    boolean query = icmd == F_OFD_GETLK;
+    if (!query && icmd != F_OFD_SETLK && icmd != F_OFD_SETLKW) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    MemorySegment span = ofdFlockSlice(flock, query);
+    int type = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, OFD_L_TYPE));
+    int whence = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, OFD_L_WHENCE));
+    long start = span.get(ValueLayout.JAVA_LONG, OFD_L_START);
+    long len = span.get(ValueLayout.JAVA_LONG, OFD_L_LEN);
+    if (whence != 0 || start != 0L || len != 0L) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    if (type != F_RDLCK && type != F_WRLCK && type != F_UNLCK) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    if (query) {
+      return ofdGetlk(span, ifd, type);
+    }
+    if (type == F_UNLCK) {
+      ofdUnlock(ifd);
+      return 0;
+    }
+    if (icmd == F_OFD_SETLK) {
+      return ofdSetlk(ifd, type);
+    }
+    return ofdSetlkw(ifd, type);
+  }
+
+  /**
+   * The validated Linux-layout {@code struct flock} span: direction-aware
+   * checks BEFORE any effect (the query form writes back, so read-only
+   * targets refuse; the set forms only read). Refusals throw with errno
+   * untouched. The lifted-cell probe uses the precomputed OFD label.
+   */
+  private static MemorySegment ofdFlockSlice(Addr flock, boolean output) {
+    if (flock == null) {
+      throw refuseNullAddr("fcntlOfdLock");
+    }
+    if (flock.profile() != Addr.Profile.NATIVE) {
+      throw refuseNonNative("fcntlOfdLock");
+    }
+    if (!(flock.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refuseClosedOwner("fcntlOfdLock");
+    }
+    long offset = flock.token;
+    long size = seg.byteSize();
+    if (offset < 0L
+        || Long.compareUnsigned(offset, size) > 0
+        || Long.compareUnsigned(OFD_FLOCK_BYTES, size - offset) > 0) {
+      throw refuseOverrun("fcntlOfdLock", offset, OFD_FLOCK_BYTES, size);
+    }
+    if (output && seg.segment().isReadOnly()) {
+      throw refuseReadOnly("fcntlOfdLock");
+    }
+    if (seg.hasLiftedCells()) {
+      flock.refuseIfLiftedIntersect(LiftedLabel.OFD.text, offset, OFD_FLOCK_BYTES);
+    }
+    return seg.segment().asSlice(offset, OFD_FLOCK_BYTES);
+  }
+
+  /**
+   * Whether an OFD request conflicts with a recorded hold on the same
+   * identity from another fd. Exclusive wants conflict with anything;
+   * shared wants conflict only with exclusive. Same-fd holds never
+   * conflict here: the set path converts them (kernel replace
+   * semantics). Caller holds the lifecycle lock.
+   */
+  private static boolean ofdConflictsLocked(int fd, long dev, long ino, boolean wantWrite) {
+    for (java.util.Map.Entry<Integer, OfdLock> e : OFD_LOCKS.entrySet()) {
+      if (e.getKey().intValue() == fd) {
+        continue;
+      }
+      OfdLock other = e.getValue();
+      if (other.dev() == dev && other.ino() == ino && (wantWrite || other.forWriting())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The blocker type on a conflicting identity, or -1 when nothing
+   * conflicts. A shared request yields to an exclusive holder only;
+   * an exclusive request yields to any holder (first hit wins: the
+   * Haskell side only branches on blocked vs free). Caller holds the
+   * lifecycle lock.
+   */
+  private static int ofdBlockerLocked(int fd, long dev, long ino, boolean wantWrite) {
+    for (java.util.Map.Entry<Integer, OfdLock> e : OFD_LOCKS.entrySet()) {
+      if (e.getKey().intValue() == fd) {
+        continue;
+      }
+      OfdLock other = e.getValue();
+      if (other.dev() == dev && other.ino() == ino && (wantWrite || other.forWriting())) {
+        return other.forWriting() ? F_WRLCK : F_RDLCK;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * The kernel-authoritative {@code (dev, ino)} identity of an open fd
+   * via {@code fstat} plus the canonical stat offsets (identity-grade:
+   * equality only). Returns null on {@code fstat} failure with the
+   * {@code fstat} errno already published. The scratch stat is always
+   * freed. Caller holds the lifecycle lock (fd meaning cannot change
+   * under the stat plus the registry commit).
+   */
+  private static long[] ofdIdentityLocked(int fd) {
+    if (PosixStatFieldsOps.stDevWidth() != 4 || PosixStatFieldsOps.stInoWidth() != 8) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps fcntlOfdLock identity needs dev32+ino64 stat widths");
+    }
+    Addr stat = MallocOps.malloc(PosixTermOps.statStructSize());
+    try {
+      if (PosixTermOps.fstat(fd, stat) == -1) {
+        return null;
+      }
+      NativeSegment seg = (NativeSegment) stat.owner;
+      long base = stat.token;
+      long dev =
+          Integer.toUnsignedLong(seg.getInt(base + PosixStatFieldsOps.stDevOff()));
+      long ino = seg.getLong(base + PosixStatFieldsOps.stInoOff());
+      return new long[] {dev, ino};
+    } finally {
+      MallocOps.free(stat);
+    }
+  }
+
+  /**
+   * The {@code F_OFD_GETLK} query: reports the blocker type (pid 0,
+   * documented unknown) or {@code F_UNLCK}, never mutates, never
+   * touches errno.
+   */
+  private static int ofdGetlk(MemorySegment span, int fd, int type) {
+    Object guard = PosixFdTable.lifecycleLock();
+    synchronized (guard) {
+      if (type == F_UNLCK) {
+        span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) F_UNLCK);
+        return 0;
+      }
+      long[] id = ofdIdentityLocked(fd);
+      if (id == null) {
+        return -1;
+      }
+      int blocker = ofdBlockerLocked(fd, id[0], id[1], type == F_WRLCK);
+      if (blocker < 0) {
+        span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) F_UNLCK);
+        return 0;
+      }
+      span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) blocker);
+      span.set(ValueLayout.JAVA_INT, OFD_L_PID, 0);
+      return 0;
+    }
+  }
+
+  /**
+   * The nonblocking {@code F_OFD_SETLK} lock: records the hold (same-fd
+   * re-lock converts) or refuses the conflict with {@code EAGAIN}.
+   */
+  private static int ofdSetlk(int fd, int type) {
+    boolean wantWrite = type == F_WRLCK;
+    Object guard = PosixFdTable.lifecycleLock();
+    synchronized (guard) {
+      long[] id = ofdIdentityLocked(fd);
+      if (id == null) {
+        return -1;
+      }
+      if (ofdConflictsLocked(fd, id[0], id[1], wantWrite)) {
+        DeviceErrno.set(DeviceErrno.EAGAIN);
+        return -1;
+      }
+      OFD_LOCKS.put(Integer.valueOf(fd), new OfdLock(id[0], id[1], wantWrite));
+      return 0;
+    }
+  }
+
+  /**
+   * The blocking {@code F_OFD_SETLKW} lock: parks on the lifecycle
+   * monitor until the identity frees (spurious-safe re-check; a Java
+   * interrupt surfaces as {@code EINTR} for the Haskell retry loop,
+   * like a signal during the native call). Holds the capability while
+   * waiting, like the synchronous open leg on a slow filesystem.
+   */
+  private static int ofdSetlkw(int fd, int type) {
+    boolean wantWrite = type == F_WRLCK;
+    Object guard = PosixFdTable.lifecycleLock();
+    synchronized (guard) {
+      for (;;) {
+        long[] id = ofdIdentityLocked(fd);
+        if (id == null) {
+          return -1;
+        }
+        if (!ofdConflictsLocked(fd, id[0], id[1], wantWrite)) {
+          OFD_LOCKS.put(Integer.valueOf(fd), new OfdLock(id[0], id[1], wantWrite));
+          return 0;
+        }
+        try {
+          guard.wait();
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          DeviceErrno.set(DeviceErrno.EINTR);
+          return -1;
+        }
+      }
+    }
+  }
+
+  /** The {@code F_UNLCK} release: drops the fd hold (absent is a silent 0). */
+  private static void ofdUnlock(int fd) {
+    Object guard = PosixFdTable.lifecycleLock();
+    synchronized (guard) {
+      ofdReleaseLocked(fd);
+    }
+  }
+
+  /**
+   * Drops one fd's OFD hold after its meaning changed (close,
+   * dup2-target, open-recycle, dup-fresh: kernel close semantics kill
+   * OFD locks, so the map must never outlive the kernel state). Wakes
+   * blocking waiters only when a hold actually left. Caller holds the
+   * lifecycle lock.
+   */
+  private static void ofdReleaseLocked(int fd) {
+    if (OFD_LOCKS.remove(Integer.valueOf(fd)) != null) {
+      PosixFdTable.lifecycleLock().notifyAll();
     }
   }
 
