@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE CPP #-}
 -- | Direct Cmm-to-LLVM-bitcode lowering (Slice A2).
 --
 -- This module replaces the @GHC.CmmToLlvm.Ppr@ / @GHC.Llvm.Ppr@ textual
@@ -57,17 +58,52 @@ import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Word (Word64)
 import System.IO (IOMode (WriteMode), hClose, openBinaryFile)
 
+-- Note [W214 GHC 9.8/9.14 Compat]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'PINNED_GHC' falls back to GHC 9.8.4 where the pinned 9.14 toolchain
+-- is absent, so this module compiles under both compilers while the
+-- lowering itself stays compiler-agnostic. Only the GHC-API embedding
+-- differs across the 9.10 boundary:
+--
+-- * the LLVM version bounds live in 'GHC.CmmToLlvm.Version' on 9.10+
+--   but in 'GHC.CmmToLlvm.Config' on 9.8;
+-- * 'LlvmM' is a 'UniqDSMT IO' transformer stack on 9.10+ (entered
+--   with a 'DUniqSupply', streams hoisted with 'liftUDSMT') but a
+--   plain 'IO'-based monad with a 'MonadUnique' instance on 9.8
+--   (no supply threading, streams run in 'IO', hoisted with Base's
+--   'liftIO');
+-- * 'CgStream' (9.10+) is 'Stream (UniqDSMT IO)'; on 9.8 the Cmm
+--   pipeline streams are 'Stream IO';
+-- * 'LiveGlobalRegUses' (9.10+) is 'LiveGlobalRegs' on 9.8;
+-- * 'mapLookup' (9.10+) is 'lookupFact' on 9.8.
+--
+-- The 9.8 entry points keep the 9.14 signatures (taking a supply for
+-- shape parity) and ignore it: uniques come from 'LlvmM's
+-- 'MonadUnique' instance there.
 import qualified GHC.Cmm as C
 import GHC.Cmm.CLabel (CLabel, externallyVisibleCLabel)
+#if __GLASGOW_HASKELL__ >= 910
 import GHC.Cmm.Dataflow.Label (mapLookup)
+#else
+import GHC.Cmm.Dataflow.Label (Label, LabelMap, lookupFact)
+#endif
 import GHC.Cmm.Type (cIntWidth, widthInBits)
 import GHC.CmmToLlvm.Base
   ( LlvmM, runLlvm, ghcInternalFunctions, generateExternDecls
   , aliasify, funInsert, llvmFunTy, llvmFunSig, llvmFunArgs
   , llvmFunSection, llvmStdFunAttrs, strCLabel_llvm
-  , getConfig, getPlatform, liftUDSMT
+  , getConfig, getPlatform
+#if __GLASGOW_HASKELL__ >= 910
+  , liftUDSMT
+#else
+  , liftIO
+#endif
   , setUniqMeta, getMetaUniqueId, withClearVars, getUsedVars
+#if __GLASGOW_HASKELL__ >= 910
   , LiveGlobalRegUses
+#else
+  , LiveGlobalRegs
+#endif
   )
 import GHC.CmmToLlvm.CodeGen (genLlvmProc)
 import GHC.CmmToLlvm.Config
@@ -75,16 +111,38 @@ import GHC.CmmToLlvm.Config
 import GHC.CmmToLlvm.Data (genLlvmData, genData)
 import GHC.CmmToLlvm.Regs (stgTBAA)
 import GHC.Utils.Panic (panic)
+#if __GLASGOW_HASKELL__ >= 910
 import GHC.CmmToLlvm.Version (supportedLlvmVersionLowerBound)
+#else
+import GHC.CmmToLlvm.Config (supportedLlvmVersionLowerBound)
+#endif
 import qualified GHC.Data.Stream as Stream
 import GHC.Data.FastString (unpackFS)
 import GHC.Platform (Platform, platformWordSizeInBytes)
+#if __GLASGOW_HASKELL__ >= 910
 import GHC.StgToCmm.CgUtils (CgStream, fixStgRegisters)
+#else
+import GHC.StgToCmm.CgUtils (fixStgRegisters)
+#endif
 import GHC.Types.Unique (Unique, getKey, getUnique)
+#if __GLASGOW_HASKELL__ >= 910
 import GHC.Types.Unique.DSM (DUniqSupply)
+#else
+import GHC.Types.Unique.Supply (UniqSupply)
+#endif
 import GHC.Utils.BufHandle (bFlush, newBufHandle)
 import GHC.Utils.Logger (Logger)
 import qualified GHC.Llvm as G
+
+#if __GLASGOW_HASKELL__ < 910
+-- See Note [W214 GHC 9.8/9.14 Compat]: 9.8 spellings of APIs that were
+-- renamed or restructured on the 9.10+ path.
+type CgStream = Stream.Stream IO
+type DUniqSupply = UniqSupply
+type LiveGlobalRegUses = LiveGlobalRegs
+mapLookup :: Label -> LabelMap a -> Maybe a
+mapLookup = lookupFact
+#endif
 
 -- ---------------------------------------------------------------------------
 -- * Entry points
@@ -110,21 +168,37 @@ cmmStreamToBitcode = cmmStreamToBitcodeThin False
 cmmStreamToBitcodeThin
   :: Bool -> String -> Logger -> LlvmCgConfig -> DUniqSupply
   -> CgStream C.RawCmmGroup a -> IO (a, LlvmModule, ByteString)
-cmmStreamToBitcodeThin thin srcLabel logger cfg dus stream = do
+-- '_dus' is threaded into 'runLlvm' on 9.10+ and ignored on 9.8
+-- (see Note [W214 GHC 9.8/9.14 Compat]); the underscore spelling
+-- keeps '-Wunused-matches' quiet on both.
+cmmStreamToBitcodeThin thin srcLabel logger cfg _dus stream = do
   case requireThinLabel thin srcLabel of
     Right () -> return ()
     Left e -> die e
   h <- openBinaryFile "/dev/null" WriteMode
   bufh <- newBufHandle h
   let ver = fromMaybe supportedLlvmVersionLowerBound (llvmCgLlvmVersion cfg)
+#if __GLASGOW_HASKELL__ >= 910
   ((r, shells, datas, extGlobals, usedVars), _dus') <-
-    runLlvm logger cfg ver bufh dus $ do
+    runLlvm logger cfg ver bufh _dus $ do
+#else
+  -- See Note [W214 GHC 9.8/9.14 Compat]: 9.8's 'runLlvm' takes no
+  -- supply ('LlvmM' draws uniques from its 'MonadUnique' instance).
+  (r, shells, datas, extGlobals, usedVars) <-
+    runLlvm logger cfg ver bufh $ do
+#endif
       ghcInternalFunctions
       seedTbaaMeta
       -- Collect structured declarations (never rendered: the BufHandle
       -- points at @/dev/null@ and 'renderLlvm' output is discarded).
       (r, (shells, datas)) <-
+#if __GLASGOW_HASKELL__ >= 910
         runWriterT (Stream.consume stream (lift . liftUDSMT) collectGroup)
+#else
+        -- See Note [W214 GHC 9.8/9.14 Compat]: 9.8 streams run in
+        -- 'IO', hoisted with Base's 'liftIO'.
+        runWriterT (Stream.consume stream (lift . liftIO) collectGroup)
+#endif
       -- Extern declarations and @llvm.used@ roots, after every group
       -- so forward references resolve against all definitions,
       -- exactly like 'llvmCodeGen''.
@@ -927,9 +1001,14 @@ lowerExpr ctx dst e = case e of
   G.ExtractV v k -> IExtractValue (resolveVal ctx v) [k]
   G.Insert v x i -> IInsertElement (resolveVal ctx v)
     (resolveVal ctx x) (resolveVal ctx i)
+#if __GLASGOW_HASKELL__ >= 910
+  -- See Note [W214 GHC 9.8/9.14 Compat]: 9.8's 'LlvmExpression' has
+  -- no shufflevector constructor (GHC only started generating it on
+  -- the 9.10+ path), so this equation exists there only.
   G.Shuffle v1 v2 is -> IShuffleVector (resolveVal ctx v1)
     (resolveVal ctx v2)
     (ValConst (ConstVector [ ConstInt (TyInt 32) (fromIntegral i) | i <- is ]))
+#endif
   G.Malloc _ _ -> die "malloc is not produced by GHC's CodeGen"
   G.Asm _ _ _ _ _ _ -> die "inline asm is not produced by GHC's CodeGen"
   G.CallM _ _ _ _ -> die "metadata calls are not produced by GHC's CodeGen"
