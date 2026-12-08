@@ -10,6 +10,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -85,16 +86,100 @@ public final class CcsFamily implements PrimopFamilySpi {
             + args + "," + results + "), want (1,1)");
   }
 
+  /*
+   * Note [W207-01 Ccs Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The null-token emitters below index the physical slot arrays directly
+   * (a[0], r[0]), so a short array used to surface as the JVM's own
+   * bounds refusal with no op attribution, a null carrier or slot array
+   * as a raw NullPointerException, a negative slot value was silently
+   * emitted into the classfile far from the offending primop site, and a
+   * long array was silently admitted. Both rows are therefore wrapped in
+   * checked(op, body) (the AddrPointerAtomicFamily precedent) with
+   * precedence null, arity, slot values, emit: a null carrier/slots
+   * refuses with the attributed null diagnostic, an off-arity array with
+   * an IllegalArgumentException naming the op and the saw/want shapes (a
+   * null side saws -1 via slotCount, never 0, so it cannot alias a valid
+   * zero-slot shape), and a negative or past-limit (> 0xFFFF, JVMS
+   * max_locals is u2) slot value with the op-attributed slot diagnostic;
+   * an exact-arity, in-bounds call delegates unchanged. Valid arities
+   * emit byte-identical bodies (the dummy slot stays unread: nonforcing
+   * by construction). The (null, [], []) audit probe refuses fail-closed
+   * here like every other hardened family.
+   */
+  /*
+   * B3 cold null-slot refusal: a null carrier or slot array refuses with
+   * the attributed family text. The message keeps the op name and the
+   * arity shape but deliberately avoids the {@code physical slot arity}
+   * marker, which stays owned by the single cold arity builder above
+   * (the w189 AllocCcsFiles one-builder pin).
+   */
+  private static IllegalArgumentException refuseNullSlots(String op) {
+    return new IllegalArgumentException(
+        "ccs ".concat(op).concat(
+            " emitter null slot arity: saw null carrier or slots, want (1,1)"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
   /**
-   * Arity guard: fail closed on malformed slots, delegate unchanged
-   * otherwise. Both null-token rows carry 1 physical arg slot (the unread
-   * dummy reference) and 1 physical result slot (the Addr token).
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "ccs ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. Both null-token rows carry 1 physical arg slot
+   * (the unread dummy reference) and 1 physical result slot (the Addr
+   * token).
    */
   private static Primops.Emitter checked(String op, Primops.Emitter body) {
+    Objects.requireNonNull(op, "ccs op must not be null");
+    Objects.requireNonNull(body,
+        "ccs ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
-      if (a.length != 1 || r.length != 1) {
-        throw refuseCcsArity(op, a.length, r.length);
+      if (cb == null || a == null || r == null) {
+        throw refuseNullSlots(op);
       }
+      if (a.length != 1 || r.length != 1) {
+        throw refuseCcsArity(op, slotCount(a), slotCount(r));
+      }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }
@@ -159,6 +244,12 @@ public final class CcsFamily implements PrimopFamilySpi {
     return new Codegen.Failure("clearCCS# expects a State# token");
   }
 
+  /** Null-list normalization: a null arg list normalizes to empty (arity refuses below). */
+  private static List<Arg> handlerArgs(OpE op) {
+    List<Arg> args = op.args();
+    return args == null ? List.of() : args;
+  }
+
   /**
    * A trailing {@code State#} token the pinned JSTG threads explicitly: a
    * zero-width local, or the unslotted {@code void#}/{@code realWorld#}
@@ -192,15 +283,27 @@ public final class CcsFamily implements PrimopFamilySpi {
    */
   private static void emitClearCCS(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    // W207 fail-closed entry: a null carrier refuses with the attributed
+    // op text instead of the JVM's own NullPointerException, and a null
+    // arg/result list normalizes to empty (the arity gate below then
+    // refuses) instead of aliasing any valid shape.
+    Objects.requireNonNull(op, "clearCCS# op must not be null");
+    Objects.requireNonNull(k, "clearCCS# continuation must not be null");
+    Objects.requireNonNull(m, "clearCCS# method must not be null");
+    Objects.requireNonNull(ctx, "clearCCS# context must not be null");
+    List<Arg> args = handlerArgs(op);
+    List<Rep> resultReps = op.resultReps() == null ? List.of() : op.resultReps();
     // Result `a` is result-poly (bare-var rule, catch# precedent): accept any
     // single non-void declared result; arity/void/count still refuse.
-    if (op.args().size() != 2 || op.resultReps().size() != 1
-        || op.resultReps().get(0) == Rep.VOID) {
+    if (args.size() != 2 || resultReps.size() != 1 || resultReps.get(0) == Rep.VOID) {
       throw failClearCcsArity();
     }
-    Codegen.Val action = ctx.argVal(op.args().get(0), m);
+    Codegen.Val action = ctx.argVal(args.get(0), m);
     if (!action.ref() || action.local() == null) {
       throw failClearCcsLane();
+    }
+    if (action.local().slot() < 0 || action.local().slot() > MAX_LOCAL) {
+      throw refuseSlot("clearCCS#", "arg", 0, action.local().slot());
     }
     if (!trailingStateToken(op.args().get(1), m)) {
       throw failClearCcsState();

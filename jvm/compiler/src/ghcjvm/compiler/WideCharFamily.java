@@ -8,6 +8,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -85,16 +86,84 @@ public final class WideCharFamily implements PrimopFamilySpi {
             + wantArgs + "," + wantResults + ")");
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /*
+   * Note [W207-01 WideChar Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The emitter below indexes the physical slot arrays directly (a[0..1],
+   * r[0]), so a short array used to surface as the JVM's own bounds
+   * refusal with no op attribution, a negative slot value was silently
+   * emitted into the classfile far from the offending primop site, and a
+   * long array was silently admitted. The row is therefore wrapped in
+   * checked(op, wantArgs, wantResults) (the AddrPointerAtomicFamily
+   * precedent) with precedence null slots, arity, slot values,
+   * null builder, emit: a null slot array refuses with the attributed
+   * null diagnostic, an off-arity array with an IllegalArgumentException
+   * naming the op and the saw/want shapes (the w189 oracle pins the
+   * null-builder empty-shape probe to this arity diagnostic, so the
+   * builder check stays last), and a negative or past-limit (> 0xFFFF,
+   * JVMS max_locals is u2) slot value with the op-attributed slot
+   * diagnostic; an exact-arity, in-bounds call delegates unchanged.
+   * Valid arities emit byte-identical bodies. The (null, [], []) audit
+   * probe refuses fail-closed here like every other hardened family.
+   * Offset/value checks stay inside Addr (negative/overflowing offsets,
+   * out-of-span element indexes, pure/native carriers).
+   */
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "widechar " + op + " emitter slot index out of bounds: "
+            + lane + " " + position + " saw " + slot + ", want [0, 65535]");
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    Objects.requireNonNull(op, "widechar op must not be null");
+    Objects.requireNonNull(body, "widechar " + op + " emitter body must not be null");
     return (cb, a, r) -> {
       if (a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }
       if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        throw refuseArity(op, slotCount(a), slotCount(r), wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
+      // The null-builder check stays last (the w189 oracle pins
+      // `(null, [], [])` to the arity diagnostic): every malformed shape
+      // still refuses with the op-attributed IllegalArgumentException.
       if (cb == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }

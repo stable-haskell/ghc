@@ -13,6 +13,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -147,10 +148,57 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    * lane.
    */
   private static void checkVoidResults(OpE op, String name) throws Codegen.Failure {
-    List<Rep> reps = op.resultReps();
+    List<Rep> reps = handlerResults(op);
     if (reps.size() != 1 || reps.get(0) == null || !reps.get(0).isVoid()) {
       throw failAllocationResult(name);
     }
+  }
+
+  /*
+   * Note [W207-01 AllocationCounter Handler Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The handlers below resolve the value/holder locals through
+   * ctx.argVal, so a null carrier used to surface as the JVM's own
+   * NullPointerException with no op attribution and a malformed
+   * arg/result list as a raw bounds/NullPointerException far from the
+   * offending primop site. Each entry therefore requires every carrier
+   * non-null with the attributed op text (Objects.requireNonNull),
+   * normalizes a null arg/result list to empty so the arity gates below
+   * refuse instead of aliasing any valid shape, and bounds-checks every
+   * resolved slot against [0, 0xFFFF] (JVMS max_locals is u2): a negative
+   * or past-limit slot names no allocated method local and refuses here
+   * instead of emitting a corrupt classfile. The (null, [], []) audit
+   * probe — a null carrier or empty/null lists — refuses fail-closed
+   * like every other hardened family. Valid shapes lower byte-identical
+   * bodies.
+   */
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /** B3 cold slot-refusal builder lives off the hot path. */
+  private static Codegen.Failure refuseSlot(String what, int slot) {
+    return new Codegen.Failure(
+        what + " slot index out of bounds: saw " + slot + ", want [0, 65535]");
+  }
+
+  /** Slot bounds gate: a resolved local must name an allocated method local. */
+  private static int requireSlot(int slot, String what) throws Codegen.Failure {
+    if (slot < 0 || slot > MAX_LOCAL) {
+      throw refuseSlot(what, slot);
+    }
+    return slot;
+  }
+
+  /** Null-list normalization: a null arg list normalizes to empty (arity refuses below). */
+  private static List<Arg> handlerArgs(OpE op) {
+    List<Arg> args = op.args();
+    return args == null ? List.of() : args;
+  }
+
+  /** Null-list normalization: a null result list normalizes to empty (result gate refuses below). */
+  private static List<Rep> handlerResults(OpE op) {
+    List<Rep> reps = op.resultReps();
+    return reps == null ? List.of() : reps;
   }
 
   /** Resolve a word-lane argument to its local, materializing constants. */
@@ -161,13 +209,13 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
       if (v.ref()) {
         throw failAllocationWord(what);
       }
-      return v.local().slot();
+      return requireSlot(v.local().slot(), what);
     }
     if (v.word() != null) {
       Codegen.Local t = m.alloc(false);
       m.cb.ldc(v.word());
       m.cb.lstore(t.slot());
-      return t.slot();
+      return requireSlot(t.slot(), what);
     }
     throw failAllocationValue(what);
   }
@@ -179,7 +227,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     if (!v.ref() || v.local() == null) {
       throw failAllocationRef(what);
     }
-    return v.local().slot();
+    return requireSlot(v.local().slot(), what);
   }
 
   /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
@@ -237,7 +285,11 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    */
   private static void emitSetCurrent(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    List<Arg> args = op.args();
+    Objects.requireNonNull(op, "allocationcounter " + SET_CURRENT + " op must not be null");
+    Objects.requireNonNull(k, "allocationcounter " + SET_CURRENT + " continuation must not be null");
+    Objects.requireNonNull(m, "allocationcounter " + SET_CURRENT + " method must not be null");
+    Objects.requireNonNull(ctx, "allocationcounter " + SET_CURRENT + " context must not be null");
+    List<Arg> args = handlerArgs(op);
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(SET_CURRENT, 192);
@@ -268,7 +320,11 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    */
   private static void emitSetOther(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    List<Arg> args = op.args();
+    Objects.requireNonNull(op, "allocationcounter " + SET_OTHER + " op must not be null");
+    Objects.requireNonNull(k, "allocationcounter " + SET_OTHER + " continuation must not be null");
+    Objects.requireNonNull(m, "allocationcounter " + SET_OTHER + " method must not be null");
+    Objects.requireNonNull(ctx, "allocationcounter " + SET_OTHER + " context must not be null");
+    List<Arg> args = handlerArgs(op);
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode(SET_OTHER, 192);

@@ -17,6 +17,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -127,6 +128,45 @@ public final class WhereFromFamily implements PrimopFamilySpi {
     return NO_CONTROL_EFFECTS;
   }
 
+  /*
+   * Note [W207-01 WhereFrom Handler Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The handler below resolves the closure/out locals through
+   * ctx.argVal, so a null carrier used to surface as the JVM's own
+   * NullPointerException with no op attribution and a malformed
+   * arg/result list as a raw bounds/NullPointerException far from the
+   * offending primop site. The entry therefore requires every carrier
+   * non-null with the attributed op text (Objects.requireNonNull),
+   * normalizes a null arg/result list to empty so the arity gates below
+   * refuse instead of aliasing any valid shape, and bounds-checks every
+   * resolved slot against [0, 0xFFFF] (JVMS max_locals is u2): a negative
+   * or past-limit slot names no allocated method local and refuses here
+   * instead of emitting a corrupt classfile. The (null, [], []) audit
+   * probe — a null carrier or empty/null lists — refuses fail-closed
+   * like every other hardened family. Valid shapes lower byte-identical
+   * bodies.
+   */
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /** B3 cold slot-refusal builder lives off the hot path. */
+  private static Codegen.Failure refuseSlot(String what, int slot) {
+    return new Codegen.Failure(
+        what + " slot index out of bounds: saw " + slot + ", want [0, 65535]");
+  }
+
+  /** Null-list normalization: a null arg list normalizes to empty (arity refuses below). */
+  private static List<Arg> handlerArgs(OpE op) {
+    List<Arg> args = op.args();
+    return args == null ? List.of() : args;
+  }
+
+  /** Null-list normalization: a null result list normalizes to empty (result gate refuses below). */
+  private static List<Rep> handlerResults(OpE op) {
+    List<Rep> reps = op.resultReps();
+    return reps == null ? List.of() : reps;
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
@@ -134,7 +174,11 @@ public final class WhereFromFamily implements PrimopFamilySpi {
     if (!v.ref() || v.local() == null) {
       throw new Codegen.Failure(what + " expects a reference local");
     }
-    return v.local().slot();
+    int slot = v.local().slot();
+    if (slot < 0 || slot > MAX_LOCAL) {
+      throw refuseSlot(what, slot);
+    }
+    return slot;
   }
 
   /** B3 prim-misc cold arm: arity refusal construction lives off the hot path. */
@@ -161,7 +205,7 @@ public final class WhereFromFamily implements PrimopFamilySpi {
    */
   private static void checkWhereFromResults(OpE op) throws Codegen.Failure {
     int count = 0;
-    for (Rep r : op.resultReps()) {
+    for (Rep r : handlerResults(op)) {
       if (r == null || r.isVoid()) {
         continue;
       }
@@ -230,7 +274,11 @@ public final class WhereFromFamily implements PrimopFamilySpi {
   private static void emitWhereFrom(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     String name = "whereFrom#";
-    List<Arg> args = op.args();
+    Objects.requireNonNull(op, "wherefrom whereFrom# op must not be null");
+    Objects.requireNonNull(k, "wherefrom whereFrom# continuation must not be null");
+    Objects.requireNonNull(m, "wherefrom whereFrom# method must not be null");
+    Objects.requireNonNull(ctx, "wherefrom whereFrom# context must not be null");
+    List<Arg> args = handlerArgs(op);
     if (args.size() != 3) {
       throw failWhereFromArity();
     }
