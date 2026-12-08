@@ -881,8 +881,14 @@ addTickApplicativeArg isGuard (op, arg) =
          stmts'' <- addTickLStmts isGuard stmts'
          expr'   <- unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret')
          pat''   <- addTickLPat pat'
-         return (ApplicativeArgMany (unsafeCoerce x) stmts'' expr' pat'' ctxt
-                   :: ApplicativeArg GhcTc)
+         -- `x` still carries the stuck SyntaxExprTc pass. The extension is
+         -- NoExtField at GhcTc; pin that so the constructor is not built
+         -- at SyntaxExprTc.
+         let arg :: ApplicativeArg GhcTc
+             arg = ApplicativeArgMany
+                     (unsafeCoerce x :: XApplicativeArgMany GhcTc)
+                     stmts'' expr' pat'' ctxt
+         return arg
 #else
     bindLocals pat $
       ApplicativeArgMany x
