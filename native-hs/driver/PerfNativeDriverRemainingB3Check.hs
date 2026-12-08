@@ -49,6 +49,7 @@ module Main (main) where
 
 import BootEnvelopeCensus (Census (..), CensusLimits (..), census)
 import Data.Char (ord)
+import qualified Data.List (foldl')
 import Data.Maybe (isNothing)
 import qualified Data.Set as Set
 import DemoHighlightsCatalog
@@ -72,6 +73,15 @@ check name passed = do
 info :: String -> Int -> Int -> IO ()
 info name old new =
   putStrLn ("info " ++ name ++ " old=" ++ show old ++ " new=" ++ show new)
+
+-- | Total hex-table index (INV-QUAL-004: no partial '(!!)'): the
+-- nibble at @n@, failing closed to @'0'@ when out of bounds.
+-- Callers only pass nibbles, so the fallback is unreachable on every
+-- exercised input.
+hexNibble :: Int -> Char
+hexNibble n = case drop n "0123456789abcdef" of
+  (c : _) -> c
+  [] -> '0'
 
 -- ---------------------------------------------------------------------------
 -- OLD mirrors (pre-B3 shapes, copied from the fix's parent)
@@ -141,9 +151,8 @@ oldJsonEscape s = '"' : concatMap esc s ++ "\""
       | ord c < 0x20 = "\\u" ++ hex4 (ord c)
       | otherwise = [c]
     hex4 n =
-      let h = "0123456789abcdef"
-      in [h !! ((n `div` 4096) `mod` 16), h !! ((n `div` 256) `mod` 16),
-          h !! ((n `div` 16) `mod` 16), h !! (n `mod` 16)]
+      [hexNibble ((n `div` 4096) `mod` 16), hexNibble ((n `div` 256) `mod` 16),
+       hexNibble ((n `div` 16) `mod` 16), hexNibble (n `mod` 16)]
 
 -- | New-shape JSON escape: single-pass ShowS rendering.
 newJsonEscape :: String -> String
@@ -156,11 +165,10 @@ newJsonEscape s = '"' : build s
       | ord c < 0x20 = '\\' : 'u' : hex4 (ord c) (build cs)
       | otherwise = c : build cs
     hex4 n rest =
-      let h = "0123456789abcdef"
-      in (h !! ((n `div` 4096) `mod` 16))
-           : (h !! ((n `div` 256) `mod` 16))
-           : (h !! ((n `div` 16) `mod` 16))
-           : (h !! (n `mod` 16)) : rest
+      hexNibble ((n `div` 4096) `mod` 16)
+        : hexNibble ((n `div` 256) `mod` 16)
+        : hexNibble ((n `div` 16) `mod` 16)
+        : hexNibble (n `mod` 16) : rest
 
 -- | Counted pre-B3 rstrip: two reverses plus the drop scan.
 oldRstripCounted :: String -> (String, Int)
@@ -348,7 +356,7 @@ newRender renderOne isMatch rows =
      ++ "\n], total: " ++ show total
      ++ ", matched: " ++ show matched ++ "}", (total, matched))
   where
-    (total, matched) = foldl count (0, 0) rows
+    (total, matched) = Data.List.foldl' count (0, 0) rows
     count (n, m) row
       | isMatch row = (n + 1, m + 1)
       | otherwise = (n + 1, m)

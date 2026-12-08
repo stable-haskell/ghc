@@ -59,6 +59,15 @@ info :: String -> Int -> Int -> IO ()
 info name old new =
   putStrLn ("info " ++ name ++ " old=" ++ show old ++ " new=" ++ show new)
 
+-- | Total hex-table index (INV-QUAL-004: no partial '(!!)'): the
+-- nibble at @n@, failing closed to @'0'@ when out of bounds.
+-- Callers only pass nibbles, so the fallback is unreachable on every
+-- exercised input.
+hexNibble :: Int -> Char
+hexNibble n = case drop n "0123456789abcdef" of
+  (c : _) -> c
+  [] -> '0'
+
 -- ---------------------------------------------------------------------------
 -- OLD mirrors (pre-B3 shapes, copied from the fix's parent)
 -- ---------------------------------------------------------------------------
@@ -225,7 +234,7 @@ oldEscape = concatMap oldEsc
           let n = fromEnum c
           in ['\\', 'u', '0', '0', oldHex (n `div` 16), oldHex (n `mod` 16)]
       | otherwise = [c]
-    oldHex n = "0123456789abcdef" !! n
+    oldHex n = hexNibble n
 
 -- | Fragment count of the old renderer: every @(++)@ segment it
 -- materializes (quotes, one piece per character, separators).
@@ -580,7 +589,7 @@ jsonEscape = concatMap esc
           let n = fromEnum c
           in ['\\', 'u', '0', '0', hexDigit (n `div` 16), hexDigit (n `mod` 16)]
       | otherwise = [c]
-    hexDigit n = "0123456789abcdef" !! n
+    hexDigit n = hexNibble n
 
 entryDocText :: String
 entryDocText =

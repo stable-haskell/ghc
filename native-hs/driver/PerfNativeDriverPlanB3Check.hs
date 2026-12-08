@@ -68,6 +68,7 @@ import CompilerPolicy
 import Control.Monad (unless)
 import Data.Either (isLeft)
 import Data.List (isInfixOf)
+import qualified Data.List (foldl')
 import qualified Data.ByteString as BS
 import qualified Data.Set as Set
 import DriverSlice
@@ -281,7 +282,7 @@ main = do
     (show (gateAutomaticBoot validContext [doc]))
     (show (gateAutomaticBoot validContext [doc]))
   -- Capture: chunked versus one-shot agreement plus the cap flag.
-  let stChunks = foldl feedBytes (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
+  let stChunks = Data.List.foldl' feedBytes (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
       stWhole = feedBytes (newCapture 5) [1, 2, 3, 4, 5, 6, 7, 8]
   assertEqual "capture kept" [1, 2, 3, 4, 5] (captureKept stChunks)
   assertEqual "capture chunked agrees" (captureKept stWhole) (captureKept stChunks)

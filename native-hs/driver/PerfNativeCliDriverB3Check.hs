@@ -51,7 +51,7 @@ import BootValidatorSandbox (validatorReadOnlyPolicy, wrapValidatorArgv)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally)
 import Data.Char (chr, isControl, ord)
-import Data.List (isPrefixOf, nub, sort, sortOn, tails)
+import Data.List (isPrefixOf, nub, sort, sortOn, tails, unsnoc)
 import Data.Word (Word8)
 import InstalledResources
   ( BootConsumerRecord (..), BootDoc (..), EnvelopeProducerSeeds (..)
@@ -95,6 +95,35 @@ isLeft _ = False
 isRight :: Either a b -> Bool
 isRight (Right _) = True
 isRight _ = False
+
+-- ---------------------------------------------------------------------------
+-- Total indexing helpers (INV-QUAL-004: no partial '(!!)'/'last'/'init')
+-- ---------------------------------------------------------------------------
+
+-- | Total hex-table index: the digit at @i@, failing closed to @'0'@
+-- when out of bounds. Every call site passes @m `mod` 16@ (hence in
+-- @[0, 15]@ for every 'Int' @m@), so the fallback is unreachable on
+-- all inputs.
+hexNibble :: Int -> Char
+hexNibble i = case drop i "0123456789abcdef" of
+  (c : _) -> c
+  [] -> '0'
+
+-- | Total corpus index: the UTF-8 case at @i@, or @[]@ when out of
+-- bounds. Call sites pass fixed in-range indices, so the fallback is
+-- unreachable on every exercised input.
+corpusByte :: Int -> [Word8]
+corpusByte i = case drop i utf8Corpus of
+  (x : _) -> x
+  [] -> []
+
+-- | Total trailing-newline probe over a raw record (no partial
+-- 'last'): equivalent to @not (null s) && last s == '\n'@ on every
+-- input, via the total 'unsnoc' split.
+hasTrailingNewline :: String -> Bool
+hasTrailingNewline s = case unsnoc s of
+  Just (_, '\n') -> True
+  _ -> False
 
 -- ---------------------------------------------------------------------------
 -- Old shapes (faithful pre-fix transcriptions, instrumented with visits)
@@ -208,7 +237,7 @@ oldEscapeCounted budget text = (take budget expanded, length expanded)
     hexLower 0 = "0"
     hexLower n = reverse (hexGo n)
     hexGo 0 = []
-    hexGo m = "0123456789abcdef" !! (m `mod` 16) : hexGo (m `div` 16)
+    hexGo m = hexNibble (m `mod` 16) : hexGo (m `div` 16)
 
 -- Old four-traversal argv validation, counted in character visits.
 oldValidArgvCounted :: [String] -> (Bool, Int)
@@ -231,23 +260,26 @@ oldValidArgvCounted argv = case argv of
     oldValidArg arg =
       not (null arg) && length arg <= 4096 && not (any (== '\0') arg)
 
--- Old record shape check through length/last/take.
+-- Old record shape check through length/take plus a total trailing
+-- probe (the pre-fix shape used partial 'last' here).
 oldIsFixedShaRecord :: String -> Bool
 oldIsFixedShaRecord raw =
-  length raw == 65 && last raw == '\n' && isShaLocal (take 64 raw)
+  length raw == 65 && hasTrailingNewline raw && isShaLocal (take 64 raw)
   where
     isShaLocal text = length text == 64 && all (`elem` "0123456789abcdef") text
 
--- Old suffix split through last/init.
+-- Old suffix split through a total 'unsnoc' split (the pre-fix shape
+-- used partial 'last'/'init' here).
 oldSplitHexSuffix :: String -> Maybe (String, String)
 oldSplitHexSuffix rest
   | length rest > 64 =
       let hex = drop (length rest - 64) rest
           padded = take (length rest - 64) rest
       in if length hex == 64 && all (`elem` "0123456789abcdef") hex
-           && not (null padded) && last padded == ' '
-         then Just (init padded, hex)
-         else Nothing
+           then case unsnoc padded of
+             Just (stem, ' ') -> Just (stem, hex)
+             _ -> Nothing
+           else Nothing
   | otherwise = Nothing
 
 -- Old pairwise dedupe with an exact comparison count.
@@ -408,7 +440,7 @@ newEscapeCounted budget text = (result, expanded)
     hexLower 0 = "0"
     hexLower n = reverse (hexGo n)
     hexGo 0 = []
-    hexGo m = "0123456789abcdef" !! (m `mod` 16) : hexGo (m `div` 16)
+    hexGo m = hexNibble (m `mod` 16) : hexGo (m `div` 16)
 
 -- New ordered snapshot lookup over a once-sorted table, counted by
 -- comparisons only: the one sort feed ('length ordered' visits) is
@@ -652,7 +684,7 @@ regressionLegs = sequence
         | (_, casePairs, caseOrdered, path) <- restoreCases])
   , check "regression-utf8-decode"
       (and [oldDecodeUtf8 bytes == decodeUtf8 bytes
-           | bytes <- take 2 utf8Corpus ++ [utf8Corpus !! 9, utf8Corpus !! 12, utf8Corpus !! 13, utf8Corpus !! 14]])
+           | bytes <- take 2 utf8Corpus ++ [corpusByte 9, corpusByte 12, corpusByte 13, corpusByte 14]])
   , check "regression-diagnostic-bound"
       (and [fst (oldEscapeCounted 256 text) == fst (newEscapeCounted 256 text)
            | text <- ["abc", replicate 300 'y', "a\nb\"c\\d", ""]])

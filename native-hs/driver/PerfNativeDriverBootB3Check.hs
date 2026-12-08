@@ -31,7 +31,7 @@
 -- Strict pinned GHC -Wall -Werror, base plus containers only.
 module Main (main) where
 
-import Data.List (isPrefixOf, partition, sort)
+import Data.List (isPrefixOf, partition, sort, uncons)
 import qualified Data.Set as Set
 import System.Exit (exitFailure)
 
@@ -47,6 +47,12 @@ check name passed = do
 info :: String -> Int -> Int -> IO ()
 info name old new =
   putStrLn ("info " ++ name ++ " old=" ++ show old ++ " new=" ++ show new)
+
+-- | Total trailing-newline probe (INV-QUAL-004: no partial 'last').
+endsNewline :: String -> Bool
+endsNewline s = case uncons (reverse s) of
+  Just ('\n', _) -> True
+  _ -> False
 
 -- ---------------------------------------------------------------------------
 -- Old shapes (faithful pre-fix transcriptions, instrumented with visits)
@@ -564,7 +570,7 @@ main = do
   r15 <- check "positive-byte-identical-render"
     (newRenderReceipt sampleReceipt == newRenderReceipt sampleReceipt
       && length (newRenderReceipt sampleReceipt) > 0
-      && last (newRenderReceipt sampleReceipt) == '\n')
+      && endsNewline (newRenderReceipt sampleReceipt))
   -- negative-dup-refusals: duplicates detected, empties clean.
   r16 <- check "negative-dup-refusals"
     (newHasDups ["a", "b", "a"] == (True, 3)

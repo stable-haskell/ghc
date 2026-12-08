@@ -66,7 +66,8 @@ import CompilerPolicy
   )
 import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (toLower)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, unsnoc)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import DriverBinding (readToolRecord)
@@ -166,7 +167,7 @@ newTrimCounted s =
   let (l1, c1) = dropWhileCounted (== ' ') s
   in (take (trimKept l1) l1, c1 + length l1)
   where
-    trimKept t = fst (foldl step (0 :: Int, 0 :: Int) t)
+    trimKept t = fst (Data.List.foldl' step (0 :: Int, 0 :: Int) t)
     step (lastKeep, i) c =
       let i' = i + 1
       in i' `seq` if c == ' ' then (lastKeep, i') else (i', i')
@@ -359,7 +360,9 @@ oldHsCount src = length src + max 0 (length src - 3)
 newHsCount :: FilePath -> Int
 newHsCount = length
 
--- Old repeated-'init' trailing-slash loop with exact counts.
+-- Old repeated-suffix trailing-slash loop with exact counts (the
+-- pre-fix shape used partial 'last'/'init' here; the total 'unsnoc'
+-- split agrees on every input).
 oldDropSlashCounted :: FilePath -> (FilePath, Int)
 oldDropSlashCounted p = go p 0
   where
@@ -368,9 +371,9 @@ oldDropSlashCounted p = go p 0
           v1 = v + n
       in if n > 1
            then let v2 = v1 + n
-                in if last q == '/'
-                     then go (init q) (v2 + n)
-                     else (q, v2)
+                in case unsnoc q of
+                     Just (stem, '/') -> go stem (v2 + n)
+                     _ -> (q, v2)
            else (q, v1)
 
 -- Old double-'reverse' last-slash split with exact counts.
