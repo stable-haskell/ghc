@@ -505,35 +505,38 @@ class StaticTotality(unittest.TestCase):
                 self.assertIn(note, raw, "lost %s in %s" % (note, name))
 
 
+PRE_FIX_REF = "aeb03682a"
+
+
 class RegressionTests(unittest.TestCase):
     def test_head_blobs_carry_banned_spellings(self):
-        """The pre-fix HEAD blobs still trip the detector (it has teeth)."""
+        """The pre-fix ancestor blobs still trip the detector (it has teeth)."""
         for name in REPAIRED_COUNTS:
-            blob = _git_blob("HEAD", "native-hs/mstg/" + name)
-            self.assertIsNotNone(blob, "no HEAD blob for " + name)
+            blob = _git_blob(PRE_FIX_REF, "native-hs/mstg/" + name)
+            self.assertIsNotNone(blob, "no pre-fix blob for " + name)
             assert blob is not None
             self.assertIsNotNone(
                 QUAL_FOLDL_IMPORT_RE.search(blob),
-                "HEAD blob lost the banned import in " + name)
+                "pre-fix blob lost the banned import in " + name)
             self.assertIn(QUAL_FOLDL_USE, _strip(blob),
-                          "HEAD blob lost the qualified use in " + name)
+                          "pre-fix blob lost the qualified use in " + name)
 
     def test_head_blob_lazy_foldl_in_opt_general(self):
-        blob = _git_blob("HEAD", "native-hs/mstg/MstgOptGeneral.hs")
-        self.assertIsNotNone(blob, "no HEAD blob for MstgOptGeneral.hs")
+        blob = _git_blob(PRE_FIX_REF, "native-hs/mstg/MstgOptGeneral.hs")
+        self.assertIsNotNone(blob, "no pre-fix blob for MstgOptGeneral.hs")
         assert blob is not None
         lazy = [line for line in _strip(blob).splitlines()
                 if not line.strip().startswith("import ")
                 and LAZY_FOLDL_RE.search(line)]
         self.assertGreaterEqual(len(lazy), 20,
-                                "HEAD lazy-foldl census moved: %d" % len(lazy))
+                                "pre-fix lazy-foldl census moved: %d" % len(lazy))
 
     def test_head_blobs_of_untouched_files_are_clean(self):
         """The defect is exactly the five-file fold idiom; nothing else."""
         for name in OWNED:
             if name in REPAIRED_COUNTS:
                 continue
-            blob = _git_blob("HEAD", "native-hs/mstg/" + name)
+            blob = _git_blob(PRE_FIX_REF, "native-hs/mstg/" + name)
             self.assertIsNotNone(blob, "no HEAD blob for " + name)
             assert blob is not None
             code = _strip(blob)
