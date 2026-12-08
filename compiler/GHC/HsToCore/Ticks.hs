@@ -870,12 +870,25 @@ addTickApplicativeArg isGuard (op, arg) =
         <*> addTickLHsExpr expr
         <*> pure isBody
   addTickArg (ApplicativeArgMany x stmts ret pat ctxt) =
+#if defined(__MHS__)
+    -- The pass on ApplicativeArgMany stays SyntaxExprTc, so LPat does not
+    -- reduce to GenLocated. Pin every payload to GhcTc.
+    let pat'   = unsafeCoerce pat   :: LPat GhcTc
+        stmts' = unsafeCoerce stmts :: [ExprLStmt GhcTc]
+        ret'   = unsafeCoerce ret   :: HsExpr GhcTc
+    in bindLocals pat' $ do
+         stmts'' <- addTickLStmts isGuard stmts'
+         expr'   <- unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret')
+         pat''   <- addTickLPat pat'
+         return (ApplicativeArgMany (unsafeCoerce x) stmts'' expr' pat'' ctxt)
+#else
     bindLocals pat $
       ApplicativeArgMany x
         <$> addTickLStmts isGuard stmts
         <*> (unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret))
         <*> addTickLPat pat
         <*> pure ctxt
+#endif
 
 addTickStmtAndBinders :: Maybe (Bool -> BoxLabel) -> ParStmtBlock GhcTc GhcTc
                       -> TM (ParStmtBlock GhcTc GhcTc)
@@ -1551,5 +1564,12 @@ instance CollectFldBinders (Stmt GhcTc e) where
   collectFldBinds LastStmt{} = emptyVarEnv
   collectFldBinds BodyStmt{} = emptyVarEnv
 instance CollectFldBinders (ApplicativeArg GhcTc) where
+#if defined(__MHS__)
+  collectFldBinds (ApplicativeArgOne _ pat _ _) =
+    collectFldBinds (unsafeCoerce pat :: LPat GhcTc)
+  collectFldBinds (ApplicativeArgMany _ _ _ pat _) =
+    collectFldBinds (unsafeCoerce pat :: LPat GhcTc)
+#else
   collectFldBinds ApplicativeArgOne{ app_arg_pattern } = collectFldBinds app_arg_pattern
   collectFldBinds ApplicativeArgMany{ bv_pattern } = collectFldBinds bv_pattern
+#endif
