@@ -718,6 +718,22 @@ tcBinders :: LHsBinds GhcTc -> [Var]
 tcBinders = collectHsBindsBinders CollNoDictBinders
 #endif
 
+-- XExplicitSum, XTuplePat and XSumPat are [Type] at GhcTc, but MicroHs
+-- leaves the family stuck so mapM does not see the list.
+#if defined(__MHS__)
+asTypes :: a -> [Type]
+asTypes = unsafeCoerce
+
+toExtTypes :: [Type] -> a
+toExtTypes = unsafeCoerce
+#else
+asTypes :: [Type] -> [Type]
+asTypes x = x
+
+toExtTypes :: [Type] -> [Type]
+toExtTypes x = x
+#endif
+
 zonkRecMonoBinds :: LHsBinds GhcTc -> ZonkBndrTcM (LHsBinds GhcTc)
 zonkRecMonoBinds binds
   = mfix $ \ new_binds ->
@@ -1033,9 +1049,9 @@ zonkExpr (ExplicitTuple x tup_args boxed)
 
 
 zonkExpr (ExplicitSum args alt arity expr)
-  = do new_args <- mapM zonkTcTypeToTypeX args
+  = do new_args <- mapM zonkTcTypeToTypeX (asTypes args)
        new_expr <- zonkLExpr expr
-       return (ExplicitSum new_args alt arity new_expr)
+       return (ExplicitSum (toExtTypes new_args) alt arity new_expr)
 
 zonkExpr (HsCase x expr ms)
   = do new_expr <- zonkLExpr expr
@@ -1567,9 +1583,9 @@ zonk_pat (ListPat ty pats)
         ; return (ListPat ty' pats') }
 
 zonk_pat (TuplePat tys pats boxed)
-  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX tys
+  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX (asTypes tys)
         ; pats' <- zonkPats pats
-        ; return (TuplePat tys' pats' boxed) }
+        ; return (TuplePat (toExtTypes tys') pats' boxed) }
 
 zonk_pat (OrPat ty pats)
   = do  { ty' <- noBinders $ zonkTcTypeToTypeX ty
@@ -1577,9 +1593,9 @@ zonk_pat (OrPat ty pats)
         ; return (OrPat ty' pats') }
 
 zonk_pat (SumPat tys pat alt arity )
-  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX tys
+  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX (asTypes tys)
         ; pat' <- zonkPat pat
-        ; return (SumPat tys' pat' alt arity) }
+        ; return (SumPat (toExtTypes tys') pat' alt arity) }
 
 zonk_pat p@(ConPat { pat_con = L con_loc con
                    , pat_args = args
