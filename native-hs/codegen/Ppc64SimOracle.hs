@@ -180,7 +180,6 @@ module Ppc64SimOracle
 import Data.Bits ((.&.), (.|.), complement, countTrailingZeros, popCount, shiftL, shiftR, xor)
 import Data.Int (Int16, Int32, Int64)
 import Data.List (isPrefixOf)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -256,9 +255,46 @@ readVReg cpu r = Map.findWithDefault (0, 0) r (cpuV cpu)
 writeVReg :: Cpu -> Int -> (Word64, Word64) -> Cpu
 writeVReg cpu r v = cpu{cpuV = Map.insert r v (cpuV cpu)}
 
+-- Note [INV-QUAL-004 Total strict folds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every accumulation in this module is an explicit total, strict,
+-- tail-recursive loop, never a partial 'foldl': 'foldStrict' threads a
+-- bang-pattern accumulator over a pattern-matched list, giving results
+-- identical to the old 'Data.List.foldl'' on every input;
+-- 'foldEitherStrict' does the same for 'Either'-threading loader steps,
+-- failing fast on the first 'Left' (every step below short-circuits on
+-- 'Left' before any other work, so the first error is exactly what the
+-- old fold reported); 'insertBytes' strictly threads byte insertion.
+-- Long procedure and memory images therefore cannot pile up O(N)
+-- pending thunks.
+-- See Note [B3 Multi-Arch NCG Perf].
+
+-- | Total strict left fold with a strict accumulator.
+foldStrict :: (b -> a -> b) -> b -> [a] -> b
+foldStrict _ !acc [] = acc
+foldStrict f !acc (x : xs) =
+  let !acc' = f acc x
+  in foldStrict f acc' xs
+
+-- | Total strict left fold threading 'Either': fails fast on the first
+-- 'Left', matching the old 'foldl'' observable results.
+foldEitherStrict :: (Either String b -> a -> Either String b)
+  -> Either String b -> [a] -> Either String b
+foldEitherStrict _ !acc [] = acc
+foldEitherStrict f !acc (x : xs) = case f acc x of
+  Left e -> Left e
+  Right !acc' -> foldEitherStrict f (Right acc') xs
+
+-- | Strictly insert @(address, byte)@ pairs into a memory map.
+insertBytes :: Map Word64 Word8 -> [(Word64, Word8)] -> Map Word64 Word8
+insertBytes !m [] = m
+insertBytes !m ((a, b) : rest) =
+  let !m' = Map.insert a b m
+  in insertBytes m' rest
+
 -- | Little-endian 64-bit RAM load.
 readMem64 :: Cpu -> Word64 -> Word64
-readMem64 cpu a = Data.List.foldl' step 0 [0 .. 7]
+readMem64 cpu a = foldStrict step 0 [0 .. 7]
   where
     step :: Word64 -> Word64 -> Word64
     step acc k = acc
@@ -268,14 +304,14 @@ readMem64 cpu a = Data.List.foldl' step 0 [0 .. 7]
 writeMem64 :: Cpu -> Word64 -> Word64 -> Cpu
 writeMem64 cpu a v = cpu{cpuMem = mem'}
   where
-    mem' = Data.List.foldl' step (cpuMem cpu) [0 .. 7]
+    mem' = foldStrict step (cpuMem cpu) [0 .. 7]
     step :: Mem -> Word64 -> Mem
     step m k = Map.insert (a + k)
       (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m
 
 -- | Little-endian 32-bit RAM load (zero-extended).
 readMem32 :: Cpu -> Word64 -> Word32
-readMem32 cpu a = Data.List.foldl' step 0 [0 .. 3]
+readMem32 cpu a = foldStrict step 0 [0 .. 3]
   where
     step :: Word32 -> Word64 -> Word32
     step acc k = acc
@@ -285,7 +321,7 @@ readMem32 cpu a = Data.List.foldl' step 0 [0 .. 3]
 writeMem32 :: Cpu -> Word64 -> Word32 -> Cpu
 writeMem32 cpu a v = cpu{cpuMem = mem'}
   where
-    mem' = Data.List.foldl' step (cpuMem cpu) [0 .. 3]
+    mem' = foldStrict step (cpuMem cpu) [0 .. 3]
     step :: Mem -> Word64 -> Mem
     step m k = Map.insert (a + k)
       (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m
@@ -751,7 +787,7 @@ loadProc base is
       let labelOffs = collectLabels is
           syms = Map.fromList
             [ (l, base + fromIntegral off) | (l, off) <- labelOffs ]
-      code <- Data.List.foldl' (step syms) (Right Map.empty) enc
+      code <- foldEitherStrict (step syms) (Right Map.empty) enc
       Right (Prog code syms)
   where
     step :: Map String Word64 -> Either String (Map Word64 Word8)
@@ -781,7 +817,7 @@ loadProc base is
         PRelocPref _ sym _ _ ->
           Left ("ppc64: prefixed TOC relocation needs a TOC base: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+      Right (insertBytes m (zip addrs bytes))
 
 -- | Assemble @is@ at @base@ with a TOC base and extra absolute symbols.
 -- @R_PPC64_REL24@ resolves against labels first, then @extras@ (external
@@ -800,7 +836,7 @@ loadProcFull base tocBase extras is
           syms = Map.fromList
             (extras
               ++ [(l, base + fromIntegral off) | (l, off) <- labelOffs])
-      code <- Data.List.foldl' (step syms) (Right Map.empty) enc
+      code <- foldEitherStrict (step syms) (Right Map.empty) enc
       Right (Prog code syms)
   where
     step :: Map String Word64 -> Either String (Map Word64 Word8)
@@ -862,7 +898,7 @@ loadProcFull base tocBase extras is
         PReloc RK_GOT_PCREL34 sym _ ->
           Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+      Right (insertBytes m (zip addrs bytes))
 
 -- | Assemble @is@ at @base@ with a TOC base, a thread-pointer
 -- (@%r13@) value and extra absolute symbols. @R_PPC64_REL24@ resolves
@@ -883,7 +919,7 @@ loadProcFullTP base tocBase tpBase extras is
           syms = Map.fromList
             (extras
               ++ [(l, base + fromIntegral off) | (l, off) <- labelOffs])
-      code <- Data.List.foldl' (step syms) (Right Map.empty) enc
+      code <- foldEitherStrict (step syms) (Right Map.empty) enc
       Right (Prog code syms)
   where
     step :: Map String Word64 -> Either String (Map Word64 Word8)
@@ -948,7 +984,7 @@ loadProcFullTP base tocBase tpBase extras is
         PReloc RK_GOT_PCREL34 sym _ ->
           Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+      Right (insertBytes m (zip addrs bytes))
 
 -- | Assemble several separately-authored objects (each a @(name,
 -- instructions)@ pair) at successive @base@-relative addresses with one
@@ -985,7 +1021,7 @@ loadProcMulti base objs extras
           shifted = concat
             [ [(start + off, ew) | (off, ew) <- enc]
             | (start, (enc, _, _)) <- zip starts laid]
-      code <- Data.List.foldl' (step syms) (Right Map.empty) shifted
+      code <- foldEitherStrict (step syms) (Right Map.empty) shifted
       Right (Prog code syms)
   where
     layoutOne :: (String, [PpcInstr])
@@ -1030,7 +1066,7 @@ loadProcMulti base objs extras
         PRelocPref _ sym _ _ ->
           Left ("ppc64: prefixed object relocation needs a base: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+      Right (insertBytes m (zip addrs bytes))
 
 -- | Link-base-0 layout of a verified shared object for the dynamic
 -- loader: raw @.text@ bytes, defined functions @(name, offset, size)@,
@@ -1067,8 +1103,9 @@ loadProcDyn base lay externs
       -- repeated chunk copying with strict 'Map'\/'Set' single-pass
       -- folds. Here the duplicate-symbol gate builds one 'Set'
       -- (O(N log N)) instead of the quadratic @length (nub names)@
-      -- scan, and every loader fold below is a strict 'foldl'' so long
-      -- procedure and memory images cannot pile up O(N) thunks.
+      -- scan, and every loader fold below is an explicit total strict
+      -- tail-recursive fold, so long procedure and memory images cannot
+      -- pile up O(N) thunks.
       if length names /= Set.size (Set.fromList names)
         then Left "ppc64: duplicate dynamic symbol"
         else Right ()
@@ -1081,7 +1118,7 @@ loadProcDyn base lay externs
       mem1 <- layBytes gotBase (dynGotBytes lay)
       mem2 <- layBytes pltBase (dynPltBytes lay)
       let mem = Map.unions [mem0, mem1, mem2]
-      mem' <- Data.List.foldl' (applyDyn gotBase syms) (Right mem) (dynRelas lay)
+      mem' <- foldEitherStrict (applyDyn gotBase syms) (Right mem) (dynRelas lay)
       Right (Prog mem' syms)
   where
     -- | Lay a byte image at an absolute address.
@@ -1139,7 +1176,7 @@ loadProcDyn base lay externs
           Left "ppc64: static GOT_TPREL_LO_DS in dynamic section"
         RK_IRELATIVE ->
           Left "ppc64: IRELATIVE belongs in .rela.plt (see loadProcDynIFunc)"
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m')
+      Right (insertBytes
         m (zip [gotBase + fromIntegral off ..] (leBytes val)))
     -- | Little-endian bytes of a 64-bit word.
     leBytes :: Word64 -> [Word8]
@@ -1208,7 +1245,7 @@ loadProcDynIFunc base lay externs ifuncs = do
   let gotBase = base + dynGotAddr lay
       textLen = fromIntegral (length (dynText lay)) :: Word64
       gotLen = length (dynGotBytes lay)
-  mem' <- Data.List.foldl' (applyOne gotBase textLen gotLen) (Right (progCode prog)) ifuncs
+  mem' <- foldEitherStrict (applyOne gotBase textLen gotLen) (Right (progCode prog)) ifuncs
   Right (prog { progCode = mem' })
   where
     applyOne :: Word64 -> Word64 -> Int -> Either String (Map Word64 Word8)
@@ -1229,7 +1266,7 @@ loadProcDynIFunc base lay externs ifuncs = do
         else Right ()
       checkIfuncResolver addend textLen
       target <- resolveDynReloc RK_IRELATIVE base addend
-      Right (Data.List.foldl' (\m' (a, b) -> Map.insert a b m')
+      Right (insertBytes
         m (zip [gotBase + fromIntegral off ..] (leBytes target)))
     -- | Little-endian bytes of a 64-bit word.
     leBytes :: Word64 -> [Word8]
@@ -1313,8 +1350,8 @@ xperm slo shi clo chi = (lo, hi)
       ((((if i < 8 then clo else chi) `shiftR` (8 * (i `mod` 8))) .&. 0xFF) :: Word64)
     byte :: Int -> Word64
     byte i = src (sel i `mod` 16)
-    lo = Data.List.foldl' (\acc i -> acc .|. (byte i `shiftL` (8 * i))) 0 [0 .. 7]
-    hi = Data.List.foldl' (\acc i -> acc .|. (byte (i + 8) `shiftL` (8 * i))) 0 [0 .. 7]
+    lo = foldStrict (\acc i -> acc .|. (byte i `shiftL` (8 * i))) 0 [0 .. 7]
+    hi = foldStrict (\acc i -> acc .|. (byte (i + 8) `shiftL` (8 * i))) 0 [0 .. 7]
 
 -- | Slice 12 @bf16@ lane @k@ (0..3) of a 64-bit VSR half: bits
 -- @[16k, 16k+16)@ (See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in
@@ -1410,10 +1447,10 @@ runProcFMem prog entry regs fregs mem sp fuel = go cpu0 fuel
       { cpuR = Map.fromList ((1, sp) : regs)
       , cpuF = Map.fromList fregs
       , cpuLr = sentinelLr
-      , cpuMem = Data.List.foldl' storeWord Map.empty mem
+      , cpuMem = foldStrict storeWord Map.empty mem
       }
     storeWord :: Mem -> (Word64, Word64) -> Mem
-    storeWord m (a, v) = Data.List.foldl'
+    storeWord m (a, v) = foldStrict
       (\m' k -> Map.insert (a + k)
         (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m')
       m
@@ -1442,10 +1479,10 @@ runProcFMemSpan prog entry regs fregs mem sp fuel = go cpu0 fuel sp 0
       { cpuR = Map.fromList ((1, sp) : regs)
       , cpuF = Map.fromList fregs
       , cpuLr = sentinelLr
-      , cpuMem = Data.List.foldl' storeWord Map.empty mem
+      , cpuMem = foldStrict storeWord Map.empty mem
       }
     storeWord :: Mem -> (Word64, Word64) -> Mem
-    storeWord m (a, v) = Data.List.foldl'
+    storeWord m (a, v) = foldStrict
       (\m' k -> Map.insert (a + k)
         (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m')
       m
