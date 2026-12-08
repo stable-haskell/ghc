@@ -452,10 +452,14 @@ def find_ghc984() -> str | None:
 
 
 def _closure_mentions_mstg() -> bool:
-    """Whether any owned module (transitively) names MstgCasHasher."""
-    for name in OWNED:
+    """Whether any module in the ghcd transitive closure names MstgCasHasher."""
+    try:
+        hs_files = sorted(GHCD.rglob("*.hs"))
+    except OSError:
+        hs_files = [GHCD / name for name in OWNED]
+    for path in hs_files:
         try:
-            text = (GHCD / name).read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except OSError:
             continue
         if "MstgCasHasher" in text:
@@ -480,7 +484,8 @@ LIB_NAMES = [name for name in OWNED if name not in MAIN_NAMES]
 
 def _strict_object_compile(ghc: str, repair: list[str],
                            names: list[str], objdir: Path,
-                           tag: str) -> None:
+                           tag: str,
+                           link: list[str] | tuple[str, ...] = ()) -> None:
     """Compile owned modules to object code under the strict set.
 
     ``-outputdir``/``-hidir``/``-odir``/``-o`` all stay inside the
@@ -504,6 +509,7 @@ def _strict_object_compile(ghc: str, repair: list[str],
                    "-outputdir", str(subdir),
                    "-hidir", str(subdir),
                    "-odir", str(subdir),
+                   *link,
                    "-o", str(out)]
         else:
             out = objdir / (OWNED_NAMES[name] + ".o")
@@ -777,7 +783,7 @@ class W249Strict(unittest.TestCase):
             objdir = OBJDIR_984 if version == "9.8.4" else OBJDIR_914
             cls.objdirs[version] = objdir
             _strict_object_compile(ghc, repair, OWNED, objdir,
-                                   "GHC-" + version)
+                                   "GHC-" + version, link=cls.link)
         cls.probe_out: dict[str, str] = {}
         cls.probe_rc: dict[str, int] = {}
         cls.probe_dirs: list[Path] = []

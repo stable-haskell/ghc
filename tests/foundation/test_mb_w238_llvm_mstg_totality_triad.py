@@ -47,10 +47,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LLVM = ROOT / "native-hs" / "llvm"
 
-# Pre-fix ancestor this slice is measured against. Never HEAD: after
-# this slice lands, HEAD moves and the regression leg must still
-# reproduce the original defect from the pinned tree.
+# Pre-fix ancestor and exact w238 fix commit this slice is measured
+# against. Never diff against HEAD: subsequent waves legitimately edit
+# MstgToLlvmBitcode.hs, and this regression must stay pinned to the w238 delta.
 PINNED_ANCESTOR = "9d51e9bd6a4c41dcaf7138e28a61786c4522ef0d"
+PINNED_FIX = "dac28315aa630cf89a46034008876d041f1cba20"
 
 OWNED = [
     "MstgToLlvmBitcode.hs",
@@ -420,7 +421,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_ancestor_diff_is_minimal(self) -> None:
         proc = subprocess.run(
-            ["git", "diff", "--numstat", PINNED_ANCESTOR, "--",
+            ["git", "diff", "--numstat", PINNED_ANCESTOR, PINNED_FIX, "--",
              "native-hs/llvm/MstgToLlvmBitcode.hs"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             cwd=str(ROOT), timeout=120)
