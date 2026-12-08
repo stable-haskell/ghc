@@ -1559,7 +1559,7 @@ lookupRecUpdFields flds
        ; let possible_GREs = intersect_by_cons fld1_gres other_flds_gres
 
        ; traceRn "lookupRecUpdFields" $
-           vcat [ text "flds:" <+> ppr (fmap getFieldUpdLbl flds)
+           vcat [ text "flds:" <+> ppr (NE.map getFieldUpdLbl flds)
                 , text "possible_GREs:" <+>
                     ppr (map (fmap greName . rnRecUpdLabels) possible_GREs) ]
 
