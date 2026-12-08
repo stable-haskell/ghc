@@ -766,6 +766,15 @@ isReadMachinery ident =
     , "Text.Read"
     ]
 
+-- Note [Total List Access in the WASI Driver]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This module never uses partial Prelude list operations ('head',
+-- 'tail', 'init', 'last', 'fromJust', '(!!)', 'read') on driver
+-- shapes. The @pExtra@ carrier is the last field of the @Params@
+-- record case, reached by pattern matching on 'reverse fields' with
+-- both arms total (the empty arm re-refuses). Single-pass order is
+-- preserved everywhere by 'orderedNubB3'/'addSigsB3'.
+--
 -- | Analyze one @Params@-record case: the last field is the
 -- @pExtra@ association list, and the body extracts one parameter
 -- from it. Integer parameters come from @parseParam@ (direct or
@@ -780,7 +789,13 @@ analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr
 analyzeParamCase linked env binder fields inner = case fields of
   [] -> refuseWasi "parameter record case binds no fields"
   _ -> do
-    let extra = binderIdent (last fields)
+    -- Total last-field access: the outer match already refused '[]',
+    -- so 'reverse fields' is non-empty here; the '[]' arm below is
+    -- unreachable but keeps the match total
+    -- (See Note [Total List Access in the WASI Driver]).
+    extra <- case reverse fields of
+      (lf : _) -> Right (binderIdent lf)
+      [] -> refuseWasi "parameter record case binds no fields"
     case stripCharge inner of
       -- Unboxed worker result, reboxed: the transparent rebox of
       -- the case binder is required, so the thunk's value is

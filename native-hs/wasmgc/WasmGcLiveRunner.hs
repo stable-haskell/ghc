@@ -52,6 +52,7 @@ import qualified Data.ByteString as BS
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket_, catch, evaluate, try)
 import Control.Monad (replicateM)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory (createDirectory, createDirectoryIfMissing, removeDirectory)
@@ -229,7 +230,7 @@ meanDouble xs = sum xs / fromIntegral (length xs)
 -- outcomes including the empty-input 0
 -- (See Note [B3 WasmGC Runner Perf]).
 meanDoubleB3 :: [Double] -> Double
-meanDoubleB3 xs = case foldl' step (0 :: Double, 0 :: Int) xs of
+meanDoubleB3 xs = case Data.List.foldl' step (0 :: Double, 0 :: Int) xs of
   (_, 0) -> 0
   (total, n) -> total / fromIntegral n
   where
