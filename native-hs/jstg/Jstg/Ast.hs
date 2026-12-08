@@ -256,7 +256,16 @@ digit :: Char -> Bool
 digit c = c >= '0' && c <= '9'
 natural :: JVal -> Either String Integer
 natural (JNum text)
-  | decimal text && (length text < 10 || length text == 10 && text <= "2147483647") = Right (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 text)
+  | decimal text && (length text < 10 || length text == 10 && text <= "2147483647") = Right (goNat 0 text)
+  where
+    -- Total strict tail recursion over the decimal digits (INV-QUAL-004):
+    -- both list outcomes are named, the accumulator is 'seq'-forced,
+    -- and no partial fold remains.
+    goNat :: Integer -> String -> Integer
+    goNat acc [] = acc
+    goNat acc (d : ds) =
+      let acc' = acc * 10 + toInteger (fromEnum d - fromEnum '0')
+      in acc' `seq` goNat acc' ds
 natural _ = Left "expected natural below 2^31"
 tag :: JVal -> Either String Integer
 tag value = do

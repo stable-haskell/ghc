@@ -193,6 +193,14 @@ oobProbe = probeHeapModule {wmFuncs = map oobHead (wmFuncs probeHeapModule)}
 bogusEntry :: MstgIdent
 bogusEntry = MstgIdent Nothing Nothing "v" "no-such-b3-closure" Nothing (Just 424242)
 
+-- | Total word-indexed list lookup for the remap roundtrip golden
+-- (INV-QUAL-004): structural recursion over the list with a 'Word32'
+-- counter; out-of-range is 'Nothing', never an exception.
+safeIndexW :: [a] -> Word32 -> Maybe a
+safeIndexW [] _ = Nothing
+safeIndexW (x : _) 0 = Just x
+safeIndexW (_ : xs) n = safeIndexW xs (n - 1)
+
 -- ---------------------------------------------------------------------------
 -- Regression legs (exact failing-first goldens for the new B3 helpers)
 -- ---------------------------------------------------------------------------
@@ -399,9 +407,15 @@ runPositives passRef failRef = do
           length uniq == 2
             && remap == [0, 1, 0, 1, 0]
             && all
-              (\idx -> remapFuncTypeIdx remap idx == Right (remap !! fromIntegral idx))
+              (\idx -> case safeIndexW remap idx of
+                Just x -> remapFuncTypeIdx remap idx == Right x
+                Nothing -> False)
               [0 .. 4]
-            && all (\idx -> (uniq !! fromIntegral idx) `elem` [sigA, sigB]) remap
+            && all
+              (\idx -> case safeIndexW uniq idx of
+                Just sig -> sig `elem` [sigA, sigB]
+                Nothing -> False)
+              remap
     )
 
 -- ---------------------------------------------------------------------------

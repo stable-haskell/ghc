@@ -471,9 +471,19 @@ sanitizeSocketComponent maxLen raw
 -- digits (the low 48 bits): deterministic, path-safe and bounded.
 fnv1aHex12 :: BS.ByteString -> String
 fnv1aHex12 bs =
-  let h = BS.foldl' step 14695981039346656037 bs
+  let h = goFnv 14695981039346656037 bs
       step :: Word64 -> Word8 -> Word64
       step acc b = (acc `xor` fromIntegral b) * 1099511628211
+      -- Total strict tail recursion over the input bytes (INV-QUAL-004):
+      -- both 'BS.uncons' outcomes are named, the accumulator is
+      -- 'seq'-forced, and no partial fold remains.
+      goFnv :: Word64 -> BS.ByteString -> Word64
+      goFnv acc rest =
+        case BS.uncons rest of
+          Nothing -> acc
+          Just (b, rest') ->
+            let acc' = step acc b
+            in acc' `seq` goFnv acc' rest'
       masked :: Word64
       masked = h .&. 0xffffffffffff
   in [hexDigit ((masked `shiftR` s) .&. 0xf) | s <- [44,40 .. 0]]

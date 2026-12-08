@@ -182,8 +182,16 @@ isHex :: Char -> Bool
 isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 hexVal :: String -> Int
-hexVal = foldl (\a c -> a * 16 + ord (hexDigit c) - ord '0') 0
+hexVal = goHex 0
   where
+    -- Total strict tail recursion over the hex digits (INV-QUAL-004):
+    -- both list outcomes are named, the accumulator is 'seq'-forced,
+    -- and no partial fold remains.
+    goHex :: Int -> String -> Int
+    goHex acc [] = acc
+    goHex acc (c : cs) =
+      let acc' = acc * 16 + ord (hexDigit c) - ord '0'
+      in acc' `seq` goHex acc' cs
     hexDigit c
       | isDigit c = c
       | c >= 'a' && c <= 'f' = chr (ord c - ord 'a' + ord '0' + 10)

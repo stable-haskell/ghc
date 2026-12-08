@@ -2452,11 +2452,21 @@ jstgArtifactKey version flags canonicalBytes =
     -- See Note [HsCodegenCompileSpeed allocation-free artifact keys].
     foldPieces :: Word64 -> Word64
     foldPieces basis =
-      let a0 = BS.foldl' step basis (utf8 version)
+      let a0 = goBytes step basis (utf8 version)
           a1 = step a0 0
-          a2 = BS.foldl' step a1 (utf8 (unlines flags))
+          a2 = goBytes step a1 (utf8 (unlines flags))
           a3 = step a2 0
-      in BS.foldl' step a3 canonicalBytes
+      in goBytes step a3 canonicalBytes
+    -- Total strict tail recursion over the input bytes (INV-QUAL-004):
+    -- both 'BS.uncons' outcomes are named, the accumulator is
+    -- 'seq'-forced, and no partial fold remains.
+    goBytes :: (Word64 -> Word8 -> Word64) -> Word64 -> BS.ByteString -> Word64
+    goBytes f acc bytes =
+      case BS.uncons bytes of
+        Nothing -> acc
+        Just (b, rest) ->
+          let acc' = f acc b
+          in acc' `seq` goBytes f acc' rest
     step :: Word64 -> Word8 -> Word64
     step acc b = (acc `xor` fromIntegral b) * 1099511628211
     fnvHex :: Word64 -> String
