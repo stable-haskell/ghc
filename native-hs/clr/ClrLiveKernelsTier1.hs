@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | @ClrLiveKernelsTier1@: the 10 Tier-1 genuine live-CLR kernels.
 --
@@ -43,7 +44,6 @@ import ClrLiveKernelCommon
   , writeI64Site
   )
 import Data.Int (Int32)
-import qualified Data.List (foldl')
 
 -- | Narrow an 'Int' literal for 'ILdcI4' without numeric-defaulting noise.
 i32 :: Int -> Int32
@@ -86,7 +86,13 @@ snocB3 xs y = foldr (:) [y] xs
 -- instead of once per preceding @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = go id chunks
+  where
+    -- Total strict tail recursion: the same difference-list fold the
+    -- former 'Data.List.foldl'' site performed, with identical heap
+    -- on every input.
+    go !d [] = d []
+    go !d (xs : xss) = go (d . (xs ++)) xss
 
 -- ---------------------------------------------------------------------------
 -- collatz/default: Int64 transition counting over 10000 starts.

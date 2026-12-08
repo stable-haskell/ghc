@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | @ClrLiveKernelsTier4@: the four Tier-4 genuine live-CLR kernels
 -- (compile-module-graph, json-parse-render, self-compile-hello
@@ -73,7 +74,6 @@ import ClrLiveKernelCommon
   , writeStrSite
   )
 import Data.Word (Word32)
-import qualified Data.List (foldl')
 
 -- | The @Bench.Program@ shell: public abstract sealed, @System.Object@
 -- base, no fields.
@@ -114,7 +114,13 @@ snocB3 xs y = foldr (:) [y] xs
 -- on every @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = go id chunks
+  where
+    -- Total strict tail recursion: the same difference-list fold the
+    -- former 'Data.List.foldl'' site performed, with identical heap
+    -- on every input.
+    go !d [] = d []
+    go !d (xs : xss) = go (d . (xs ++)) xss
 
 -- | The frozen @Hello.jstg.json@ document (benchmark
 -- @stage2.backend@ input), embedded verbatim.

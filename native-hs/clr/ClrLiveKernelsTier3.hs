@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Tier-3 genuine live-CLR kernels: FFI downcalls and concurrency.
 --
@@ -78,7 +79,6 @@ import ClrLiveKernelCommon
   , writeI64Site
   )
 import Data.Int (Int32)
-import qualified Data.List (foldl')
 
 -- | The campaign-driver C source for the allowlisted helper: the
 -- exact @bench_transform@ entry from
@@ -438,7 +438,13 @@ snocB3 xs y = foldr (:) [y] xs
 -- instead of once per preceding @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = go id chunks
+  where
+    -- Total strict tail recursion: the same difference-list fold the
+    -- former 'Data.List.foldl'' site performed, with identical heap
+    -- on every input.
+    go !d [] = d []
+    go !d (xs : xss) = go (d . (xs ++)) xss
 
 -- | Single-pass two-block field splice (static thread/cell tables).
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
