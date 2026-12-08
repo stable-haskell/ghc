@@ -3025,11 +3025,17 @@ prag_e :: { Located (HsPragE GhcPs) }
 
 fexp    :: { ECP }
         : fexp aexp                  { ECP $
+#if defined(__MHS__)
+                                          -- See superFunArg in GHC.Parser.PostProcess.
+                                          superFunArg $1 $2
+#else
                                           superFunArg $
                                           unECP $1 >>= \ $1 ->
                                           unECP $2 >>= \ $2 ->
                                           spanWithComments (comb2 $1 $>) >>= \l ->
-                                          mkHsAppPV l $1 $2 }
+                                          mkHsAppPV l $1 $2
+#endif
+                                       }
 
         -- See Note [Whitespace-sensitive operator parsing] in GHC.Parser.Lexer
         | fexp PREFIX_AT atype       { ECP $
@@ -3206,7 +3212,15 @@ aexp2   :: { ECP }
 
         -- Template Haskell Extension
         | splice_untyped { ECP $ mkHsSplicePV $1 }
-        | splice_typed   { ecpFromExp $ fmap (HsTypedSplice noExtField) (reLoc $1) }
+        | splice_typed   { ecpFromExp $ fmap (HsTypedSplice noExtField) (
+#if defined(__MHS__)
+                             -- MicroHs does not push LocatedA through fmap, so
+                             -- reLoc's HasAnnotation constraint stays ambiguous.
+                             reLocA $1
+#else
+                             reLoc $1
+#endif
+                           ) }
 
         | SIMPLEQUOTE  qvar     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
         | SIMPLEQUOTE  qcon     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
@@ -3244,8 +3258,20 @@ projection
         | PREFIX_PROJ field  { sLL $1 $> ((sLLa $1 $> $ DotFieldOcc (AnnFieldLabel (Just $ epTok $1)) $2) :| [])}
 
 splice_exp :: { LHsExpr GhcPs }
-        : splice_untyped { fmap (HsUntypedSplice noExtField) (reLoc $1) }
-        | splice_typed   { fmap (HsTypedSplice noExtField) (reLoc $1) }
+        : splice_untyped { fmap (HsUntypedSplice noExtField) (
+#if defined(__MHS__)
+                             reLocA $1
+#else
+                             reLoc $1
+#endif
+                           ) }
+        | splice_typed   { fmap (HsTypedSplice noExtField) (
+#if defined(__MHS__)
+                             reLocA $1
+#else
+                             reLoc $1
+#endif
+                           ) }
 
 splice_untyped :: { Located (HsUntypedSplice GhcPs) }
         -- See Note [Whitespace-sensitive operator parsing] in GHC.Parser.Lexer
@@ -4428,6 +4454,11 @@ mkUnguardedRHS :: (b ~ Body b GhcPs, Anno (GRHS GhcPs (LocatedA b)) ~ EpAnnCO)
                => EpAnn GrhsAnn -> SrcSpan -> LocatedA b -> NonEmpty (LGRHS GhcPs (LocatedA b))
 mkUnguardedRHS an loc rhs
   = NE.singleton (L (noAnnSrcSpan loc) (GRHS an [] rhs))
+
+-- Pin reLoc's annotation. MicroHs will not solve HasAnnotation from a
+-- use of the result under fmap (HsTypedSplice / HsUntypedSplice).
+reLocA :: Located e -> LocatedA e
+reLocA = reLoc
 #endif
 
 {-# INLINE sLL #-}

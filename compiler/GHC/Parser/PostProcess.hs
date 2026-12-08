@@ -1813,7 +1813,15 @@ class (b ~ (Body b) GhcPs, AnnoBody b) => DisambECP b where
   type FunArg b
   -- | Bring superclass constraints on FunArg into scope.
   -- See Note [UndecidableSuperClasses for associated types]
+  -- MicroHs loops on the rank-2 wrapper when b is ECP's rigid variable:
+  -- FunArg b does not reduce, so DisambECP (FunArg b) is an infinite
+  -- superclass chain. The __MHS__ method takes both ECPs and the
+  -- instance helpers instantiate unECP at a ground type.
+#if defined(__MHS__)
+  superFunArg :: ECP -> ECP -> PV (LocatedA b)
+#else
   superFunArg :: (DisambECP (FunArg b) => PV (LocatedA b)) -> PV (LocatedA b)
+#endif
   -- | Disambiguate "f x" (function application)
   mkHsAppPV :: SrcSpanAnnA -> LocatedA b -> LocatedA (FunArg b) -> PV (LocatedA b)
   -- | Disambiguate "f @t" (visible type application)
@@ -1968,7 +1976,11 @@ instance DisambECP (HsCmd GhcPs) where
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsCmdCase anns c mg)
 
   type FunArg (HsCmd GhcPs) = HsExpr GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppCmd
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l c e = do
     checkCmdBlockArguments c
     checkExpBlockArguments e
@@ -2063,7 +2075,11 @@ instance DisambECP (HsExpr GhcPs) where
     checkLamMatchGroup l lam_variant mg
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsLam anns lam_variant mg)
   type FunArg (HsExpr GhcPs) = HsExpr GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppExpr
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l e1 e2 = do
     checkExpBlockArguments e1
     checkExpBlockArguments e2
@@ -2161,7 +2177,11 @@ instance DisambECP (PatBuilder GhcPs) where
 
   mkHsCasePV l _ _ _ = addFatalError $ mkPlainErrorMsgEnvelope l PsErrCaseInPat
   type FunArg (PatBuilder GhcPs) = PatBuilder GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppPat
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l p1 p2      = return $ L l (PatBuilderApp p1 p2)
   mkHsAppTypePV l p at t = do
     !cs <- getCommentsFor (locA l)
@@ -2244,6 +2264,39 @@ instance DisambECP (PatBuilder GhcPs) where
     return $ L (noAnnSrcSpan l) $
       PatBuilderPat (EmbTyPat toktype (mkHsTyPat ty))
   rejectPragmaPV _ = return ()
+
+#if defined(__MHS__)
+-- After the three DisambECP instances so unECP is instantiated at
+-- HsCmd/HsExpr/PatBuilder, not while that instance dictionary is being built.
+-- The span is spanWithComments (comb2 of the two elaborated arguments),
+-- which Parser.y uses for the non-__MHS__ rank-2 action.
+mhsAppAnn :: (HasLoc a, HasLoc b) => a -> b -> PV SrcSpanAnnA
+mhsAppAnn x y = do
+  let loc = getHasLoc x `combineSrcSpans` getHasLoc y
+  !cs <- getCommentsFor loc
+  return (EpAnn (spanAsAnchor loc) noAnn cs)
+
+mhsAppCmd :: ECP -> ECP -> PV (LHsCmd GhcPs)
+mhsAppCmd fun arg = do
+  c <- (unECP fun :: PV (LHsCmd GhcPs))
+  e <- (unECP arg :: PV (LHsExpr GhcPs))
+  l <- mhsAppAnn c e
+  mkHsAppPV l c e
+
+mhsAppExpr :: ECP -> ECP -> PV (LHsExpr GhcPs)
+mhsAppExpr fun arg = do
+  e1 <- (unECP fun :: PV (LHsExpr GhcPs))
+  e2 <- (unECP arg :: PV (LHsExpr GhcPs))
+  l <- mhsAppAnn e1 e2
+  mkHsAppPV l e1 e2
+
+mhsAppPat :: ECP -> ECP -> PV (LocatedA (PatBuilder GhcPs))
+mhsAppPat fun arg = do
+  p1 <- (unECP fun :: PV (LocatedA (PatBuilder GhcPs)))
+  p2 <- (unECP arg :: PV (LocatedA (PatBuilder GhcPs)))
+  l <- mhsAppAnn p1 p2
+  mkHsAppPV l p1 p2
+#endif
 
 -- For reasons of backwards compatibility, we can't simply add the pattern
 -- signature if the inner pattern is a view pattern. Consider:
