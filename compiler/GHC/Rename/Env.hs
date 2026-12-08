@@ -4,7 +4,6 @@
 {-# LANGUAGE GADTs            #-}
 {-# LANGUAGE MultiWayIf       #-}
 {-# LANGUAGE TypeApplications #-}
-{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections    #-}
 
 {-
@@ -1651,16 +1650,30 @@ lookupRecUpdFields flds
 *                                                                      *
 **********************************************************************-}
 
+#if defined(__MHS__)
+-- Both call sites pass GhcRn fields. A polymorphic unXRec stays
+-- XRec a (HsExpr a); the concrete argument has already reduced to
+-- GenLocated. The value is still an HsFieldBind.
+getUpdFieldLbls :: [LHsRecUpdField GhcRn GhcRn] -> [RdrName]
+getUpdFieldLbls = map mhsUpdFieldRdr
+  where
+    mhsUpdFieldRdr :: LHsRecUpdField GhcRn GhcRn -> RdrName
+    mhsUpdFieldRdr fld = fieldOccRdrName occ
+      where
+        L _ (HsFieldBind { hfbLHS = L _ occ }) =
+          unsafeCoerce fld :: GenLocated SrcSpanAnnA
+            (HsFieldBind
+               (LocatedA (FieldOcc GhcRn))
+               (LocatedA (HsExpr GhcRn)))
+#else
 getUpdFieldLbls :: forall p q. IsPass p
                 => [LHsRecUpdField (GhcPass p) q] -> [RdrName]
--- Pin unXRec. MicroHs cannot decompose an XRec application, so the
--- bare method is instantiated at HsExpr instead of the field type.
 getUpdFieldLbls
   = map $ fieldOccRdrName
-        . (unXRec @(GhcPass p) :: LFieldOcc (GhcPass p) -> FieldOcc (GhcPass p))
+        . unXRec @(GhcPass p)
         . hfbLHS
-        . (unXRec @(GhcPass p) :: LHsRecUpdField (GhcPass p) q
-                               -> HsRecUpdField (GhcPass p) q)
+        . unXRec @(GhcPass p)
+#endif
 
 getUpdFieldLblsPs :: [LHsRecUpdField GhcPs GhcPs] -> [RdrName]
 getUpdFieldLblsPs = map (unLoc . getFieldUpdLblPs)
