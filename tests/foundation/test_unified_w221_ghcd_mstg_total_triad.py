@@ -536,9 +536,8 @@ class StrictCompile(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        leftovers = [p for p in ROOT.rglob("*.hi")] + \
-                    [p for p in ROOT.rglob("*.o")]
-        leaked = [p for p in leftovers if "native-hs" in p.parts]
+        nhs = ROOT / "native-hs"
+        leaked = list(nhs.rglob("*.hi")) + list(nhs.rglob("*.o"))
         assert leaked == [], "build artefacts leaked: %r" % (leaked[:5],)
 
     def test_families_present(self) -> None:
