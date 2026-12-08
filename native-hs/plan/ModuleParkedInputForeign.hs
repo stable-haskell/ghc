@@ -643,6 +643,19 @@ foreignStringLoad req doc global = do
   checkStaticString doc global
   foreignStaticLoad "belch" req doc key "addr"
 
+-- Total constructor-table indexing (INV-QUAL-004): the wanted row
+-- index is proven unique by the caller, but @(!!)@ stays banned, so
+-- the fetch below goes through the complete-pattern recursion
+-- @constructorAt@, which refuses out-of-range indexes with @Nothing@.
+constructorAt :: Int -> [a] -> Maybe a
+constructorAt n rows
+  | n < 0 = Nothing
+  | otherwise = go n rows
+  where
+    go _ [] = Nothing
+    go 0 (x : _) = Just x
+    go k (_ : xs) = go (k - 1) xs
+
 -- | The @I#@ constructor index for the formal-fd box, mirroring the
 -- constructor proof of @lowerIntConstructorLet@: the source declares
 -- the unique @I#@ constructor with one @INT@ field under the @Int@
@@ -674,7 +687,8 @@ foreignBoxIndex doc req = do
     _ -> Left "parked foreign write request I# descriptor is duplicated"
   unless (index <= 2147483647)
     (Left "parked foreign write source I# constructor index exceeds the FinishedMethod int operand range")
-  let row = mrConstructors req !! index
+  row <- maybe (Left "parked foreign write request I# row is absent at the proven index")
+    Right (constructorAt index (mrConstructors req))
   unless (LM.ctorTag row == fromInteger sourceTag && LM.ctorFieldReps row == ["int"])
     (Left "parked foreign write request I# tag or field layout disagrees with source JSTG")
   pure index

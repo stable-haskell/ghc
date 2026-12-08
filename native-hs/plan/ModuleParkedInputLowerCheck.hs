@@ -224,14 +224,17 @@ main = do
   -- the live-locals window instead of emitting an unsafe bind.
   case awaitScopes of
     firstScope : restScopes -> do
+      probe <- case atIndex 1 awaitMethods of
+        Just m -> pure m
+        Nothing -> fail "awaitPark probe method is absent at index 1"
       case validateFinishedMethodWithSpineScopes (awaitScopes ++ [firstScope]) [] []
-          [awaitIdentity] (contractLabels awaitMethods) awaitMethods (awaitMethods !! 1) of
+          [awaitIdentity] (contractLabels awaitMethods) awaitMethods probe of
         Left got -> assert "duplicated scope refuses"
           ("duplicate scheduling spine scope" `isInfixOf` got)
         Right _ -> fail "duplicated scope unexpectedly admitted"
       let forgedHead = firstScope { smsIncoming = [SpineRef 99] }
       case validateFinishedMethodWithSpineScopes (forgedHead : restScopes) [] []
-          [awaitIdentity] (contractLabels awaitMethods) awaitMethods (awaitMethods !! 1) of
+          [awaitIdentity] (contractLabels awaitMethods) awaitMethods probe of
         Left got -> assert "forged incoming slot refuses"
           ("live locals" `isInfixOf` got)
         Right _ -> fail "forged scope unexpectedly admitted"
@@ -315,6 +318,40 @@ assert label condition = unless condition (fail label)
 
 right :: String -> Either String a -> IO a
 right label = either (fail . ((label ++ ": ") ++)) pure
+
+-- Total list indexing and ends (INV-QUAL-004): @(!!)@, @init@ and
+-- @last@ stay banned, so check probes go through complete-pattern
+-- recursions. @atIndex@ refuses out-of-range indexes with @Nothing@,
+-- @dropLast@ keeps every element but the final one, and @expectLast@
+-- fails closed on an empty input list.
+atIndex :: Int -> [a] -> Maybe a
+atIndex n xs
+  | n < 0 = Nothing
+  | otherwise = go n xs
+  where
+    go _ [] = Nothing
+    go 0 (x : _) = Just x
+    go k (_ : rest) = go (k - 1) rest
+
+dropLast :: [a] -> [a]
+dropLast [] = []
+dropLast [_] = []
+dropLast (x : xs) = x : dropLast xs
+
+expectLast :: String -> [a] -> IO a
+expectLast label xs = case reverse xs of
+  (final : _) -> pure final
+  [] -> fail (label ++ " unexpectedly empty")
+
+-- Total maximum (INV-QUAL-004): @maximum@ stays banned, so the
+-- scratch-slot probe reads the peak occupied local through
+-- @maxOccupied@, which refuses an empty lane list with @Nothing@.
+maxOccupied :: [Int] -> Maybe Int
+maxOccupied [] = Nothing
+maxOccupied (slot : rest) = Just (go slot rest)
+  where
+    go peak [] = peak
+    go peak (next : slots) = go (if next > peak then next else peak) slots
 
 -- | Placement label map for method validation: the request rows
 -- name each placed entry, and every method info index rides along
@@ -652,8 +689,11 @@ checkWidths = do
   let occupied = [[2, 3], [4], [5, 6]]
   assert "no two lanes share a JVM local"
     (length (concat occupied) == length (nub (concat occupied)))
+  peak <- case maxOccupied (concat occupied) of
+    Just p -> pure p
+    Nothing -> fail "occupied lane list unexpectedly empty"
   assert "scratch after the env clears every occupied local"
-    (2 + width > maximum (concat occupied))
+    (2 + width > peak)
   triple <- right "multi-rep binder spans its lanes" (bindersWidth [localB "ds" 0 [intR, intR, intR]])
   assert "captured snapshot triple occupies six slots" (triple == 6)
   case repWidths [AstRep "float"] of
@@ -694,16 +734,19 @@ checkReader = do
     (all (\m -> fmDocHash m == "parksynth" && fmSrcHash m == "parksynth"
       && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"
       && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 6) methods)
-  assert "wait transfer window is present"
-    (parkedWaitReadOps 3 "parked_wait_ready" `isInfixOf` fmCode (methods !! 0))
-  assert "emit call points at the placed sibling entry"
-    ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
-     , FLdcInt 40, FArrayLoad
-     ] `isInfixOf` fmCode (methods !! 1))
-  assert "put transfer window is present"
-    (mvarPutOps [FLoadRef 2] [FLoadRef 5] `isInfixOf` fmCode (methods !! 2))
-  assert "int return publishes the captured literal"
-    (parkedIntReturnOps 0 `isInfixOf` fmCode (methods !! 3))
+  case methods of
+    [entryM, emitM, putM, retM] -> do
+      assert "wait transfer window is present"
+        (parkedWaitReadOps 3 "parked_wait_ready" `isInfixOf` fmCode entryM)
+      assert "emit call points at the placed sibling entry"
+        ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
+         , FLdcInt 40, FArrayLoad
+         ] `isInfixOf` fmCode emitM)
+      assert "put transfer window is present"
+        (mvarPutOps [FLoadRef 2] [FLoadRef 5] `isInfixOf` fmCode putM)
+      assert "int return publishes the captured literal"
+        (parkedIntReturnOps 0 `isInfixOf` fmCode retM)
+    _ -> fail "readerChild did not lower to exactly four methods"
   assert "non-literal fd refuses"
     (not (parkedInputShape (mkReaderDoc emitStubBody "emit" (AstVar (binderIdent (localB "fd" 4 [intR]))) lvlIdent (NumberLiteral "int" "0")) readerIdentity))
   assert "local put value refuses"
@@ -719,10 +762,13 @@ checkReader = do
     (readerScopesR == readerScopes)
   checkScopedContracts readerReqR methodsR readerScopesR
   assertSpineEdges "renamed readerChild" "hs/parksynth/ParkMini" methodsR [21, 22, 23]
+  emitR <- case atIndex 1 methodsR of
+    Just m -> pure m
+    Nothing -> fail "renamed emit method is absent at index 1"
   assert "renamed emit call targets the placed sibling entry"
     ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
      , FLdcInt 40, FArrayLoad
-     ] `isInfixOf` fmCode (methodsR !! 1))
+     ] `isInfixOf` fmCode emitR)
   case lowerParkedInputMethods
       (mkReaderDoc emitStubBody "emit" (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "4294967296"))
       readerReq readerAlt of
@@ -863,9 +909,10 @@ checkWorkProg = do
   assert "$wprog layout carries the MVar across the spine"
     (layout == [(1, 0, 0), (1, 1, 0), (1, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0)])
   infos <- right "$wprog infos" (parkedMethodInfos workDoc workIdentity 30)
+  finalInfo <- expectLast "$wprog infos" infos
   assert "$wprog infos cover entry, six resumes and the sat action"
     (map miIndex infos == [30, 31, 32, 33, 34, 35, 36, 37]
-      && miFormalArity (last infos) == 1 && miIncomingR (last infos) == 1)
+      && miFormalArity finalInfo == 1 && miIncomingR finalInfo == 1)
   methods <- right "$wprog lowering" (lowerParkedInputMethods workDoc workReq workAlt)
   -- Entry, resumes and the sat action validate together below: the
   -- action and entry keep the generic lane while every resume must
@@ -910,7 +957,7 @@ checkWorkProg = do
           0 [] [] []
       ])
   checkScopedContracts workReq methods workScopes
-  assertSpineEdges "$wprog" "hs/parksynth/ParkMini" (init methods) [31, 32, 33, 34, 35, 36]
+  assertSpineEdges "$wprog" "hs/parksynth/ParkMini" (dropLast methods) [31, 32, 33, 34, 35, 36]
   let mvarIdent = binderIdent (localB "ipv1" 0 [unliftedR])
       satIdent = binderIdent workSatB
   workRow <- right "$wprog private-function row" (parkedPrivateFunctionRow workDoc workIdentity 30)
@@ -969,8 +1016,9 @@ checkWorkProg = do
     (FInvokeStatic "ghcjvm.rts.ForkOps" "fork" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;" `elem` codes)
   assert "take window is present"
     (FInvokeVirtual "ghcjvm.rts.MVar" "take" "(Lghcjvm/rts/Fiber;)I" `elem` codes)
+  satMethod <- expectLast "$wprog methods" methods
   assert "sat action tail-calls the reader at its placed entry"
-    ([FLdcInt 42, FArrayLoad] `isInfixOf` fmCode (last methods))
+    ([FLdcInt 42, FArrayLoad] `isInfixOf` fmCode satMethod)
   assert "fork over a non-sat local refuses"
     (not (parkedInputShape (mkWorkDoc (binderIdent (localB "other" 5 [liftedR])) []) workIdentity))
   assert "sat capture outside the spine scope refuses"

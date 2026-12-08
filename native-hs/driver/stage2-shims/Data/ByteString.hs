@@ -85,7 +85,6 @@ import Prelude hiding
   , take
   , writeFile
   )
-import qualified Data.List as List
 import Data.Char (ord)
 import GHC.Exts
   ( ByteArray#
@@ -187,10 +186,20 @@ singleton :: Word8 -> ByteString
 singleton (W8# w#) =
   runAlloc 1# (\mba# s0 -> writeWord8Array# mba# 0# w# s0)
 
+-- Total byte counting (INV-QUAL-004): the qualified @List.foldl'@
+-- stays banned, so the input length comes from the complete-pattern
+-- strict recursion @countBytes@ (@seq@-forced accumulator, the exact
+-- @foldl'@ strictness, identical values on every input).
+countBytes :: [Word8] -> Int
+countBytes = go 0
+  where
+    go n [] = n
+    go n (_ : rest) = let n' = n + 1 in n' `seq` go n' rest
+
 pack :: [Word8] -> ByteString
 pack [] = empty
 pack ws =
-  let !(I# len#) = List.foldl' (\ !n _ -> n + 1) 0 ws
+  let !(I# len#) = countBytes ws
       fill _ _ [] s = s
       fill mba# i# (W8# w# : rest) s =
         fill mba# (i# +# 1#) rest (writeWord8Array# mba# i# w# s)
@@ -245,11 +254,21 @@ append a@(PS ba1 off1 len1) b@(PS ba2 off2 len2)
         let s1 = copyByteArray# ba1 off1 mba# 0# len1 s0
         in copyByteArray# ba2 off2 mba# len1 len2 s1)
 
+-- Total chunk summing (INV-QUAL-004): the qualified @List.foldl'@
+-- stays banned, so the payload total comes from the complete-pattern
+-- strict recursion @totalBytes@ (@seq@-forced accumulator, the exact
+-- @foldl'@ strictness, identical values on every input).
+totalBytes :: [ByteString] -> Int
+totalBytes = go 0
+  where
+    go acc [] = acc
+    go acc (PS _ _ l# : rest) = let acc' = acc + I# l# in acc' `seq` go acc' rest
+
 concat :: [ByteString] -> ByteString
 concat [] = empty
 concat [x] = x
 concat xss =
-  let !(I# total#) = List.foldl' (\ !acc (PS _ _ l#) -> acc + I# l#) 0 xss
+  let !(I# total#) = totalBytes xss
       copyAll _ _ [] s = s
       copyAll mba# pos# (PS ba# off# len# : rest) s
         | isTrue (len# <=# 0#) = copyAll mba# pos# rest s

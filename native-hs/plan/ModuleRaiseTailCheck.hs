@@ -38,6 +38,21 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- Total code ends (INV-QUAL-004): @init@ and @last@ stay banned, so
+-- the forged-suffix probes drop the final operation through the
+-- complete-pattern recursion @dropLastOp@, and the bridge-shape
+-- gate reads the final operation through @expectLastOp@, which fails
+-- closed on an empty code sequence.
+dropLastOp :: [a] -> [a]
+dropLastOp [] = []
+dropLastOp [_] = []
+dropLastOp (x : xs) = x : dropLastOp xs
+
+expectLastOp :: [FinishedOp] -> Either String FinishedOp
+expectLastOp code = case reverse code of
+  (final : _) -> Right final
+  [] -> Left "raise method has no operations"
+
 data Fixture = Fixture AstDoc ModuleRequest RefBodyAlt
 
 -- | Synthetic worker with a deliberately non-production name and ordinals:
@@ -92,9 +107,9 @@ checkRaise = case fixture "Worker" of
           (validateMethod method == Right ())
         assert "raise emits the exact terminal bridge sequence" (fmCode method == expectedCode)
         assert "raise status must not be discarded"
-          (isLeft (validateMethod method {fmCode = init (fmCode method) ++ [FPop, FLdcInt 2, FIReturn]}))
+          (isLeft (validateMethod method {fmCode = dropLastOp (fmCode method) ++ [FPop, FLdcInt 2, FIReturn]}))
         assert "raise status must not be delayed"
-          (isLeft (validateMethod method {fmCode = init (fmCode method) ++ [FLdcInt 0, FPop, FIReturn]}))
+          (isLeft (validateMethod method {fmCode = dropLastOp (fmCode method) ++ [FLdcInt 0, FPop, FIReturn]}))
         assert "raise entry info is 1-formal 0W1R" (fmInfos method == [MethodInfo 7 Function "b7" 1 0 1 0 0 False])
         assert "raise owner follows source module" (fmOwner method == "hs/test-unit/Worker")
         assert "raise returns its caller continuation, not CONTINUE"
@@ -320,11 +335,19 @@ data StackType = IntValue | RefValue | RefArrayValue
 
 verifyRaiseMethod :: FinishedMethod -> Either String ()
 verifyRaiseMethod method = do
-  (stack, _) <- foldl step (Right ([], ())) (fmCode method)
+  (stack, _) <- runStack (Right ([], ())) (fmCode method)
   unlessEither (null stack) "raise method leaves operands on the JVM stack"
-  unlessEither (last (fmCode method) == FIReturn)
+  finalOp <- expectLastOp (fmCode method)
+  unlessEither (finalOp == FIReturn)
     "raise method must return its bridge status immediately"
   where
+    -- Strict left fold over the code sequence (INV-QUAL-004): the
+    -- lazy @foldl@ stays banned, so the accumulator is forced with
+    -- @seq@ at every operation exactly as @foldl'@ would.
+    runStack acc [] = acc
+    runStack acc (op : ops) =
+      let acc' = step acc op
+      in acc' `seq` runStack acc' ops
     step prior op = do
       (stack, locals) <- prior
       case op of
