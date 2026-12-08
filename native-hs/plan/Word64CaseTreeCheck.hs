@@ -17,6 +17,7 @@ import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import Text.Read (readMaybe)
 import Word64CaseTree (projectWord64CaseTreePlan)
 
 wanted :: WantedWorker
@@ -171,8 +172,8 @@ sourceResult body x y = fromInteger <$> eval (16 :: Int) body
     wrap n = n `mod` 18446744073709551616
     arg (AstVar identity) | identity == first = Just (toInteger x)
                          | identity == second = Just (toInteger y)
-    arg (AstLitArg (NumberLiteral "word64" value)) = case reads value :: [(Integer, String)] of
-      [(n, "")] -> Just (wrap n)
+    arg (AstLitArg (NumberLiteral "word64" value)) = case readMaybe value :: Maybe Integer of
+      Just n -> Just (wrap n)
       _ -> Nothing
     arg _ = Nothing
     eval fuel _ | fuel <= 0 = Nothing

@@ -28,6 +28,7 @@ import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import Text.Read (readMaybe)
 
 wanted :: WantedWorker
 wanted = WantedWorker "main" "Main" "rawWord64BitNested" "v"
@@ -196,8 +197,8 @@ sourceResult body x y = fromInteger <$> eval (16 :: Int) body
              , choose ((l `div` power) `mod` 2 == 1) ((r `div` power) `mod` 2 == 1)]
     arg (AstVar identity) | identity == first = Just (toInteger x)
                           | identity == second = Just (toInteger y)
-    arg (AstLitArg (NumberLiteral "word64" value)) = case reads value :: [(Integer, String)] of
-      [(n, "")] | n >= 0 && n < modulus -> Just n
+    arg (AstLitArg (NumberLiteral "word64" value)) = case readMaybe value :: Maybe Integer of
+      Just n | n >= 0 && n < modulus -> Just n
       _ -> Nothing
     arg _ = Nothing
     eval fuel _ | fuel <= 0 = Nothing
@@ -226,7 +227,7 @@ physicalResult :: Plan -> Word64 -> Word64 -> Either String Word64
 physicalResult = physicalResultWith compare
 
 physicalResultWith :: (Int64 -> Int64 -> Ordering) -> Plan -> Word64 -> Word64 -> Either String Word64
-physicalResultWith compareValues plan x y = fromIntegral . fst <$> go (length code + 1) 0 [] [] (x, y)
+physicalResultWith compareValues plan x y = fst <$> go (length code + 1) 0 [] [] (x, y)
   where
     code = pCode plan
     toLong :: Integer -> Int64

@@ -20,7 +20,6 @@ module Word64BitLiteral (projectWord64BitLiteralPlan, object, field, fieldsMap, 
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
@@ -86,6 +85,15 @@ word64Rep name fields = do
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
 
+-- | Total strict decimal accumulation via explicit recursion replacing
+-- 'Data.List.foldl'' with a strict accumulator; identical values.
+-- (See Note [B3 Plan Word Arith Perf]).
+strictDecimal :: Integer -> String -> Integer
+strictDecimal acc [] = acc
+strictDecimal acc (c : rest) =
+  let acc' = acc * 10 + toInteger (ord c - ord '0')
+  in acc' `seq` strictDecimal acc' rest
+
 canonicalOrd :: String -> Bool
 canonicalOrd "0" = True
 canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
@@ -139,7 +147,7 @@ word64Literal value = do
   digits <- text "value" fields
   unless (length digits <= 20 && canonical digits)
     (Left "word64 literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = strictDecimal 0 digits
   unless (number <= 18446744073709551615) (Left "word64 literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where

@@ -24,7 +24,6 @@ module Word64BitCaseTree (projectWord64BitCaseTreePlan, assemble, seenKey) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -55,6 +54,15 @@ assemble frags = foldr (\frag rest -> foldr (:) rest frag) [] frags
 -- @O(N log N)@ probe key (See Note [B3 Plan Word Arith Perf]).
 seenKey :: AstIdent -> String
 seenKey = show
+
+-- | Total strict decimal accumulation via explicit recursion replacing
+-- 'Data.List.foldl'' with a strict accumulator; identical values.
+-- (See Note [B3 Plan Word Arith Perf]).
+strictDecimal :: Integer -> String -> Integer
+strictDecimal acc [] = acc
+strictDecimal acc (c : rest) =
+  let acc' = acc * 10 + toInteger (ord c - ord '0')
+  in acc' `seq` strictDecimal acc' rest
 
 data Progress = Progress
   { nextCase :: Int, seenKeys :: Set.Set String, hasNested :: Bool }
@@ -149,7 +157,7 @@ parseWord64 :: String -> Either String Integer
 parseWord64 digits = do
   unless (length digits <= 20 && canonical digits)
     (Left "Word64# literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = strictDecimal 0 digits
   unless (number <= 18446744073709551615) (Left "Word64# literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807
     then number else number - 18446744073709551616)

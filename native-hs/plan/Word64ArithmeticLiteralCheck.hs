@@ -332,7 +332,7 @@ modelResult plan x = case drop 6 (pCode plan) of
   _ -> Left "unexpected arithmetic fragment"
   where
     leaf (OLLoad 2) = Right x
-    leaf (OLdcLong value) = Right (toInteger value `mod` 18446744073709551616)
+    leaf (OLdcLong value) = Right (value `mod` 18446744073709551616)
     leaf _ = Left "out-of-scope arithmetic leaf"
     apply OLAdd a b = Right (mask (a + b))
     apply OLSub a b = Right (mask (a - b))

@@ -180,7 +180,7 @@ modelResult plan x y = case drop 11 (pCode plan) of
   where
     leaf (OLLoad 2) = Right x
     leaf (OLLoad 4) = Right y
-    leaf (OLdcLong value) = Right (toInteger value `mod` 18446744073709551616)
+    leaf (OLdcLong value) = Right (value `mod` 18446744073709551616)
     leaf _ = Left "out-of-scope arithmetic leaf"
     apply OLAdd a b = Right (mask (a + b))
     apply OLSub a b = Right (mask (a - b))
