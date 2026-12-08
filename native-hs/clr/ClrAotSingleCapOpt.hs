@@ -55,6 +55,7 @@ import CilAst
   , sysObject
   )
 import ClrTargetInfo (clrIsFixedSingleCap)
+import qualified Data.List (foldl')
 
 -- | Namespace of the injected startup-frozen capability guard.
 guardNamespace :: String
@@ -260,7 +261,7 @@ checkRuntimeSingleCap = mapM_ checkOne
     isDigit c = c >= '0' && c <= '9'
     capValue :: String -> Integer
     capValue =
-      foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+      Data.List.foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
 
 -- ------------------------------------------------------------ fail-closed validation
 --
@@ -355,7 +356,10 @@ optimizeCilForAotSingleCapChecked isAot rtsOpts asm
 
 -- | Machine-checked single-cap image verdict. Fails closed unless ALL
 -- of the following hold: the link-time gate ('clrIsFixedSingleCap')
--- froze exactly one capability, the runtime argument vector passes
+-- fired, the link-time options freeze exactly one capability
+-- ('checkLinkSingleCap': a missing @-N1@, a bare @-N@, or a
+-- conflicting @-N<k>@ mix fails closed instead of passing on the
+-- strength of one @-N1@ token), the runtime argument vector passes
 -- 'checkRuntimeSingleCap', the startup-frozen guard descriptor is
 -- present, and no @volatile.@ barrier survives anywhere in any method
 -- body. The last check is a deep scan (see Note [Volatile
@@ -368,6 +372,7 @@ verifySingleCapImage isAot linkRtsOpts runtimeArgs asm
   | not (clrIsFixedSingleCap isAot linkRtsOpts) =
       Left "SingleCapFrozen: image is not a frozen single-cap AOT build"
   | otherwise = do
+      checkLinkSingleCap linkRtsOpts
       checkRuntimeSingleCap runtimeArgs
       _ <- checkGuard
       checkBarriers
