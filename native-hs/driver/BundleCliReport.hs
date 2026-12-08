@@ -135,15 +135,24 @@ bundleCliReceipt args inputs deps boot = do
         Just (Left why) -> Left why
         Just (Right tag) -> Right (ls ++ [tag])
 
+-- | Total final line of a report: @""@ on the empty report. A report
+-- accepted here is never empty, so the empty case only fails the
+-- self-check closed instead of calling partial 'last'.
+-- See Note [Unified driver bundle receipt provenance].
+finalReportLine :: [String] -> String
+finalReportLine [] = ""
+finalReportLine [line] = line
+finalReportLine (_ : rest) = finalReportLine rest
+
 -- | Offline self-check rows for the receipt layer. Pure and total.
 -- See Note [Unified driver bundle receipt provenance].
 bundleCliReceiptSelfCheck :: [SelfCheckItem]
 bundleCliReceiptSelfCheck =
   [ SelfCheckItem "receipt-names-backends"
-      (fmap (fmap last) (bundleCliReceipt twoLegs sample deps ["Prelude"])
+      (fmap (fmap finalReportLine) (bundleCliReceipt twoLegs sample deps ["Prelude"])
         == Just (Right "provenance: legs=2 backends=-fjvm,-fclr claim=none"))
   , SelfCheckItem "receipt-marks-verified-claim"
-      (fmap (fmap last) (bundleCliReceipt (twoLegs ++ [verifyFlag ++ fresh]) sample deps ["Prelude"])
+      (fmap (fmap finalReportLine) (bundleCliReceipt (twoLegs ++ [verifyFlag ++ fresh]) sample deps ["Prelude"])
         == Just (Right "provenance: legs=2 backends=-fjvm,-fclr claim=verified"))
   , SelfCheckItem "receipt-refuses-stale-claim"
       (bundleCliReceipt (twoLegs ++ [verifyFlag ++ "manifest: legs=9 key=0 executables=x emitted=0 reused=0"])
@@ -172,7 +181,7 @@ bundleCliReportSelfCheck =
   [ SelfCheckItem "report-plan-and-manifest"
       (fmap (fmap length) (bundleCliReport twoLegs sample deps ["Prelude"]) == Just (Right 4))
   , SelfCheckItem "report-verifies-fresh-claim"
-      (fmap (fmap last) (bundleCliReport (twoLegs ++ [verifyFlag ++ fresh]) sample deps ["Prelude"])
+      (fmap (fmap finalReportLine) (bundleCliReport (twoLegs ++ [verifyFlag ++ fresh]) sample deps ["Prelude"])
         == Just (Right "verify: ok"))
   , SelfCheckItem "report-refuses-stale-claim"
       (bundleCliReport (twoLegs ++ [verifyFlag ++ "manifest: legs=9 key=0 executables=x emitted=0 reused=0"])

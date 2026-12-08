@@ -1191,7 +1191,7 @@ completeContext kind prevs prefix = case prevs of
     -- Total last element; @prevs@ is non-empty here, the empty word
     -- keeps the function total without a partial 'last'.
     -- See Note [B20 Partial Function Elimination].
-    lastWord = foldl (\_ w -> w) ""
+    lastWord = Data.List.foldl' (\_ w -> w) ""
 
 -- ------------------------------------------------------------ scripts
 
