@@ -3313,6 +3313,17 @@ oneRet ts name =
        ++ show ts
     )
 
+-- | Total strict upper bound over constructor arities: the empty
+-- table needs no payload slots, so its bound is 0. Explicit
+-- recursion (not 'Prelude.maximum', which is partial on '[]') keeps
+-- this total under @-Wincomplete-uni-patterns@; strictness keeps it
+-- allocation-flat like 'Data.List.foldl''.
+maxArityOf :: [Integer] -> Integer
+maxArityOf = go 0
+  where
+    go !acc [] = acc
+    go !acc (n : ns) = go (if n > acc then n else acc) ns
+
 -- | Allocate the 1-based 'tag'-th constructor of tycon 'tc' with
 -- zeroed payload slots (See Note [tagToEnum 1-based data tags]).
 allocTagCon :: Ctx -> AstIdent -> LlvmValue -> M (LlvmValue, LlvmType)
@@ -3326,7 +3337,7 @@ allocTagCon ctx tc tag = do
     then lowerFail "MstgToLlvmBitcode: empty constructor table for enum tycon"
     else do
       let maxArity =
-            maximum (0 : [fromInteger n | (_, n) <- arities])
+            maxArityOf [fromInteger n | (_, n) <- arities]
           zeros = replicate (fromInteger maxArity) (intConst i64 0, i64)
       allocObject tag zeros
 
