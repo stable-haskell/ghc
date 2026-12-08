@@ -70,6 +70,7 @@ import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath ((</>))
 import System.Info (os)
 import System.IO (hGetContents, hPutStrLn, stderr)
+import Text.Read (readMaybe)
 import System.Process
   ( CreateProcess (..)
   , StdStream (..)
@@ -162,9 +163,11 @@ trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 parseInt :: String -> Maybe Integer
-parseInt s = case reads (trim s) of
-  [(n, "")] -> Just n
-  _ -> Nothing
+-- Total 'reads'-adjacent parse: 'readMaybe' answers 'Nothing' on any
+-- non-integer spelling instead of throwing (INV-QUAL-004: no 'reads'
+-- scrutinee; definitionally the old @case reads ... of [(n, "")]@
+-- shape, so reachable verdicts are unchanged).
+parseInt s = readMaybe (trim s)
 
 simBytes :: BS.ByteString -> String
 simBytes = map (toEnum . fromIntegral) . BS.unpack
