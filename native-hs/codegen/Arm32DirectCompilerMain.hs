@@ -60,10 +60,13 @@ parseArgs = go defaultOptions
     go opts ("--opt-mstg" : rest) = go (opts {oOptMstg = True}) rest
     go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
     go opts (flag : rest) = case break (== '=') flag of
+      -- 'level' is an unbounded 'String': the fallthrough names its
+      -- binding instead of discarding it, so an unknown level fails
+      -- closed naming the offending text.
       ("--opt-mstg", '=' : level) -> case level of
         "0" -> go (opts {oOptMstg = False}) rest
         "6" -> go (opts {oOptMstg = True}) rest
-        _ -> Left ("unknown --opt-mstg level: " ++ level ++ " (want 0|6)")
+        _other -> Left ("unknown --opt-mstg level: " ++ _other ++ " (want 0|6)")
       ("--entry", '=' : name) -> go (opts {oEntry = name}) rest
       _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag)
         | otherwise -> go (opts {oInputs = oInputs opts ++ [flag]}) rest

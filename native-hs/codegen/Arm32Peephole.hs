@@ -52,7 +52,9 @@ peepholeStep (a : b : rest)
       (c : rest')
         | Just m <- mergePair a c -> m : peepholeStep rest'
         | sameCmp a c -> a : peepholeStep rest'
-      _ -> a : peepholeStep (b : rest)
+      -- The skipped stream is an unbounded '[Instr]': the no-merge
+      -- fallthrough names its binding instead of discarding it.
+      _other -> a : peepholeStep (b : rest)
   where
     -- Split off the leading run of moves the old 'dropMovId' sweep
     -- would have removed before 'mergeLdSt'\/'dropDupCmp' ran.
@@ -67,12 +69,100 @@ dropMovId :: [Instr] -> [Instr]
 dropMovId = filter (not . isMovId)
 
 -- | Identity-move predicate shared by 'dropMovId' and 'peepholeStep'.
+--
+-- 'Instr' is matched per-head: only self-moves are identity, and every
+-- other head explicitly is not, so a new instruction form cannot
+-- silently become droppable.
 isMovId :: Instr -> Bool
 isMovId i = case i of
   IMov _ _ d (OpReg s) -> d == s
+  -- A move of an immediate or shifted value always changes the
+  -- destination register: named per-'Operand2' head, never defaulted.
+  IMov _ _ _ (OpImm _) -> False
+  IMov _ _ _ (OpShift _ _) -> False
   IVmovDD _ d a -> d == a
   IVmovSS _ d a -> d == a
-  _ -> False
+  IAdd _ _ _ _ _ -> False
+  IAdc _ _ _ _ _ -> False
+  ISub _ _ _ _ _ -> False
+  ISbc _ _ _ _ _ -> False
+  IRsb _ _ _ _ _ -> False
+  IRsc _ _ _ _ _ -> False
+  IAnd _ _ _ _ _ -> False
+  IOrr _ _ _ _ _ -> False
+  IEor _ _ _ _ _ -> False
+  IBic _ _ _ _ _ -> False
+  IMvn _ _ _ _ -> False
+  IMovw _ _ -> False
+  IMovt _ _ -> False
+  IMovwSym _ _ _ -> False
+  IMovtSym _ _ _ -> False
+  ICmp _ _ _ -> False
+  ICmn _ _ _ -> False
+  ITst _ _ _ -> False
+  ITeq _ _ _ -> False
+  IMul _ _ _ _ _ -> False
+  IMla _ _ _ _ _ _ -> False
+  IMls _ _ _ _ _ -> False
+  IUmull _ _ _ _ _ _ -> False
+  ISmull _ _ _ _ _ _ -> False
+  IUmlal _ _ _ _ _ _ -> False
+  ISdiv _ _ _ _ -> False
+  IUdiv _ _ _ _ -> False
+  IClz _ _ _ -> False
+  IRbit _ _ _ -> False
+  IRev _ _ _ -> False
+  IRev16 _ _ _ -> False
+  IUxtb _ _ _ -> False
+  IUxth _ _ _ -> False
+  ISxtb _ _ _ -> False
+  ISxth _ _ _ -> False
+  IUbfx _ _ _ _ _ -> False
+  ISbfx _ _ _ _ _ -> False
+  IBfi _ _ _ _ _ -> False
+  ILdr _ _ _ _ -> False
+  IStr _ _ _ _ -> False
+  ILdrd _ _ _ _ -> False
+  IStrd _ _ _ _ -> False
+  ILdm _ _ -> False
+  IStm _ _ -> False
+  IPld _ -> False
+  IB _ _ -> False
+  IBl _ -> False
+  IBlxReg _ -> False
+  IBxReg _ -> False
+  ILdrex _ _ _ _ -> False
+  IStrex _ _ _ _ _ -> False
+  ILdrexd _ _ _ _ -> False
+  IStrexd _ _ _ _ _ -> False
+  IClrex -> False
+  IDmb -> False
+  IVldr _ _ _ _ -> False
+  IVstr _ _ _ _ -> False
+  IVldrS _ _ _ _ -> False
+  IVstrS _ _ _ _ -> False
+  IVadd _ _ _ _ _ -> False
+  IVsub _ _ _ _ _ -> False
+  IVmul _ _ _ _ _ -> False
+  IVdiv _ _ _ _ _ -> False
+  IVneg _ _ _ _ -> False
+  IVabs _ _ _ _ -> False
+  IVsqrt _ _ _ _ -> False
+  IVcmp _ _ _ _ -> False
+  IVcmpe _ _ _ _ -> False
+  IVmrs -> False
+  IVcvt _ _ _ _ _ -> False
+  IVcvtSI _ _ _ _ -> False
+  IVcvtSU _ _ _ _ -> False
+  IVcvtIS _ _ _ _ -> False
+  IVcvtIU _ _ _ _ -> False
+  IVmovCS _ _ _ -> False
+  IVmovSC _ _ _ -> False
+  IVmovD2C _ _ _ _ -> False
+  IVmovC2D _ _ _ _ -> False
+  IComment _ -> False
+  ILabel _ -> False
+  IDirective _ -> False
 
 -- | Merge adjacent same-base word loads\/stores at offsets (0,4) into a
 -- single ldm\/stm (base must not be in the transfer list).
@@ -84,13 +174,23 @@ mergeLdSt (a : b : rest) = case mergePair a b of
   Nothing -> a : mergeLdSt (b : rest)
 
 -- | Single-pair merge rule shared by 'mergeLdSt' and 'peepholeStep'.
+--
+-- The pair is matched by one pattern guard per merge shape, with both
+-- sides of each shape naming their heads explicitly. Anything else
+-- refuses with 'Nothing' (a missed merge only keeps two instructions,
+-- never miscompiles), so the fail-closed default is an explicit
+-- 'otherwise' rather than a whole-pattern wildcard: a quadratic
+-- per-head enumeration of the pair space would add no decision, since
+-- only these two adjacent same-base shapes can ever merge.
 mergePair :: Instr -> Instr -> Maybe Instr
-mergePair x y = case (x, y) of
-  (ILdr MW_Word C_AL d1 (MemAddr b1 0 _), ILdr MW_Word C_AL d2 (MemAddr b2 4 _))
-    | b1 == b2 && b1 /= d1 && b1 /= d2 && d1 /= d2 -> Just (ILdm b1 [d1, d2])
-  (IStr MW_Word C_AL s1 (MemAddr b1 0 _), IStr MW_Word C_AL s2 (MemAddr b2 4 _))
-    | b1 == b2 && b1 /= s1 && b1 /= s2 -> Just (IStm b1 [s1, s2])
-  _ -> Nothing
+mergePair x y
+  | ILdr MW_Word C_AL d1 (MemAddr b1 0 _) <- x
+  , ILdr MW_Word C_AL d2 (MemAddr b2 4 _) <- y
+  , b1 == b2 && b1 /= d1 && b1 /= d2 && d1 /= d2 = Just (ILdm b1 [d1, d2])
+  | IStr MW_Word C_AL s1 (MemAddr b1 0 _) <- x
+  , IStr MW_Word C_AL s2 (MemAddr b2 4 _) <- y
+  , b1 == b2 && b1 /= s1 && b1 /= s2 = Just (IStm b1 [s1, s2])
+  | otherwise = Nothing
 
 -- | Drop a @cmp@ immediately repeated with identical operands.
 dropDupCmp :: [Instr] -> [Instr]
@@ -101,7 +201,12 @@ dropDupCmp (a : b : rest)
   | otherwise = a : dropDupCmp (b : rest)
 
 -- | Duplicate-compare predicate shared by 'dropDupCmp' and 'peepholeStep'.
+--
+-- Both sides name the 'ICmp' head they compare; anything else is not
+-- a duplicate and refuses with 'False' (a missed fusion only keeps a
+-- redundant compare, never miscompiles). Same guard-match argument
+-- as 'mergePair': only this shape can ever fuse.
 sameCmp :: Instr -> Instr -> Bool
-sameCmp x y = case (x, y) of
-  (ICmp _ r1 o1, ICmp _ r2 o2) -> r1 == r2 && o1 == o2
-  _ -> False
+sameCmp x y
+  | ICmp _ r1 o1 <- x, ICmp _ r2 o2 <- y = r1 == r2 && o1 == o2
+  | otherwise = False

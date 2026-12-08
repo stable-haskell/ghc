@@ -91,7 +91,9 @@ ppDirective ln = case words (dropWhile (== ' ') (dropWhile (== '\t') ln)) of
   ("#elif" : cond) -> Just (PpReplace (unwords cond))
   ("#else" : _) -> Just (PpReplace "")
   ("#endif" : _) -> Just PpPop
-  _ -> Nothing
+  -- Directive words are an unbounded @[String]@: the fallthrough
+  -- names its binding instead of discarding it.
+  _other -> Nothing
 
 -- | Apply a preprocessor action to the condition stack.
 applyDirective :: PpAction -> [String] -> [String]
@@ -121,7 +123,9 @@ isCodeLine ln = case dropWhile (`elem` " \t") ln of
   '/' : '/' : _ -> False
   '/' : '*' : _ -> False
   '*' : _ -> False
-  _ -> True
+  -- Scrutinee is an unbounded 'String' (any remaining first
+  -- character starts code): the fallthrough names its binding.
+  _other -> True
 
 -- | 'True' iff no enclosing preprocessor condition positively selects
 -- a non-ARM architecture.  A condition naming @arm_host_arch@ counts

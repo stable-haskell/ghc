@@ -227,9 +227,12 @@ pprHeader t modName =
             , ".text"
             ])
   where
+    -- 'FloatMode' is matched per-head: only hard-float targets
+    -- carry @Tag_ABI_VFP_args@, so a new mode cannot silently gain it.
     vfpAttr = case atFloat t of
       FPHard -> [".eabi_attribute 28, 1 @ Tag_ABI_VFP_args"]
-      _ -> []
+      FPSoftFP -> []
+      FPSoft -> []
 
 -- | Print a whole procedure with @%function@ type marking (T bit = 0).
 pprProc :: ArmTarget -> String -> [Instr] -> String

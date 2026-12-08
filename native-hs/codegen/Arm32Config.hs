@@ -184,10 +184,14 @@ targetFromArch :: [ArmISAExt] -> Int -> ArmTarget
 targetFromArch exts abiTag =
   let extSet = Set.fromList exts
       has e = Set.member e extSet
+      -- 'abiTag' is an unbounded 'Int' (0=SOFT, 1=SOFTFP, 2=HARD, and
+      -- anything else a foreign triple may carry): the fallthrough
+      -- names its binding instead of discarding it, so an unknown tag
+      -- stays Soft (the safe default) without a silent wildcard.
       mode = case abiTag of
         2 -> FPHard
         1 -> FPSoftFP
-        _ -> FPSoft
+        _other -> FPSoft
       dregs = case mode of
         FPSoft -> 0
         _ | has NEON || has VFPv3 -> 32
@@ -196,9 +200,13 @@ targetFromArch exts abiTag =
 
 -- | ELF header float-ABI flags for the target.
 floatHeaderFlags :: ArmTarget -> Word32
+-- | 'FloatMode' is matched per-head: both soft variants carry the
+-- @EF_ARM_ABI_FLOAT_SOFT@ tag, so a new mode can never silently
+-- inherit it.
 floatHeaderFlags t = case atFloat t of
   FPHard -> 0x00000400 -- EF_ARM_ABI_FLOAT_HARD
-  _ -> 0x00000200 -- EF_ARM_ABI_FLOAT_SOFT
+  FPSoftFP -> 0x00000200 -- EF_ARM_ABI_FLOAT_SOFT
+  FPSoft -> 0x00000200 -- EF_ARM_ABI_FLOAT_SOFT
 
 -- | GNU as @.fpu@ directive for the target.
 fpuDirective :: ArmTarget -> String

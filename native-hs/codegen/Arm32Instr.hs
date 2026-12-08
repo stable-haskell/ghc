@@ -155,24 +155,107 @@ data Instr
 
 -- | 'True' for instructions that end a basic block.
 isControlFlow :: Instr -> Bool
+-- 'Instr' is matched per-head: branches end a block, moves and adds
+-- writing @pc@ end a block, and every other head explicitly does not,
+-- so a new instruction form cannot silently change block structure.
 isControlFlow i = case i of
   IB _ _ -> True
   IBl _ -> True
   IBlxReg _ -> True
   IBxReg _ -> True
-  _ -> case i of
-    IMov _ _ dst _ | dst == regPc -> True
-    IAdd _ _ dst _ _ | dst == regPc -> True
-    _ -> False
+  IMov _ _ dst _ -> dst == regPc
+  IAdd _ _ dst _ _ -> dst == regPc
+  IAdc _ _ _ _ _ -> False
+  ISub _ _ _ _ _ -> False
+  ISbc _ _ _ _ _ -> False
+  IRsb _ _ _ _ _ -> False
+  IRsc _ _ _ _ _ -> False
+  IAnd _ _ _ _ _ -> False
+  IOrr _ _ _ _ _ -> False
+  IEor _ _ _ _ _ -> False
+  IBic _ _ _ _ _ -> False
+  IMvn _ _ _ _ -> False
+  IMovw _ _ -> False
+  IMovt _ _ -> False
+  IMovwSym _ _ _ -> False
+  IMovtSym _ _ _ -> False
+  ICmp _ _ _ -> False
+  ICmn _ _ _ -> False
+  ITst _ _ _ -> False
+  ITeq _ _ _ -> False
+  IMul _ _ _ _ _ -> False
+  IMla _ _ _ _ _ _ -> False
+  IMls _ _ _ _ _ -> False
+  IUmull _ _ _ _ _ _ -> False
+  ISmull _ _ _ _ _ _ -> False
+  IUmlal _ _ _ _ _ _ -> False
+  ISdiv _ _ _ _ -> False
+  IUdiv _ _ _ _ -> False
+  IClz _ _ _ -> False
+  IRbit _ _ _ -> False
+  IRev _ _ _ -> False
+  IRev16 _ _ _ -> False
+  IUxtb _ _ _ -> False
+  IUxth _ _ _ -> False
+  ISxtb _ _ _ -> False
+  ISxth _ _ _ -> False
+  IUbfx _ _ _ _ _ -> False
+  ISbfx _ _ _ _ _ -> False
+  IBfi _ _ _ _ _ -> False
+  ILdr _ _ _ _ -> False
+  IStr _ _ _ _ -> False
+  ILdrd _ _ _ _ -> False
+  IStrd _ _ _ _ -> False
+  ILdm _ _ -> False
+  IStm _ _ -> False
+  IPld _ -> False
+  ILdrex _ _ _ _ -> False
+  IStrex _ _ _ _ _ -> False
+  ILdrexd _ _ _ _ -> False
+  IStrexd _ _ _ _ _ -> False
+  IClrex -> False
+  IDmb -> False
+  IVldr _ _ _ _ -> False
+  IVstr _ _ _ _ -> False
+  IVldrS _ _ _ _ -> False
+  IVstrS _ _ _ _ -> False
+  IVadd _ _ _ _ _ -> False
+  IVsub _ _ _ _ _ -> False
+  IVmul _ _ _ _ _ -> False
+  IVdiv _ _ _ _ _ -> False
+  IVneg _ _ _ _ -> False
+  IVabs _ _ _ _ -> False
+  IVsqrt _ _ _ _ -> False
+  IVcmp _ _ _ _ -> False
+  IVcmpe _ _ _ _ -> False
+  IVmrs -> False
+  IVcvt _ _ _ _ _ -> False
+  IVcvtSI _ _ _ _ -> False
+  IVcvtSU _ _ _ _ -> False
+  IVcvtIS _ _ _ _ -> False
+  IVcvtIU _ _ _ _ -> False
+  IVmovCS _ _ _ -> False
+  IVmovSC _ _ _ -> False
+  IVmovD2C _ _ _ _ -> False
+  IVmovC2D _ _ _ _ -> False
+  IVmovDD _ _ _ -> False
+  IVmovSS _ _ _ -> False
+  IComment _ -> False
+  ILabel _ -> False
+  IDirective _ -> False
 
 -- | 'True' for calls and jumps (ip must be dead across all of these).
 isCallOrJump :: Instr -> Bool
+-- The fallthrough names the whole instruction and forwards it to the
+-- exhaustive 'isControlFlow' classifier above: the split here is
+-- branch-or-call versus rest, and no per-constructor decision is
+-- swallowed.
 isCallOrJump i = case i of
   IB _ _ -> True
   IBl _ -> True
   IBlxReg _ -> True
   IBxReg _ -> True
-  _ -> isControlFlow i
+  other -> isControlFlow other
 
 -- | GPRs read through an Operand2 (shift-by-register reads the shift reg).
 op2Reads :: Operand2 -> [Gpr]
@@ -185,6 +268,12 @@ op2Reads o = case o of
   OpShift b _ -> [b]
 
 -- | GPRs read by an instruction (pc reads included for PIC sequences).
+--
+-- 'Instr' is matched per-head in a single exhaustive classifier (the
+-- old two-level split is folded in): data-processing and
+-- multiply\/bitop\/memory\/atomic forms name their reads, and every
+-- remaining head (branches, barriers, VFP arithmetic, meta) reads no
+-- GPR, so a new form cannot silently read nothing.
 instrReadsGpr :: Instr -> [Gpr]
 instrReadsGpr i = case i of
   IAdd _ _ _ a o -> a : op2Reads o
@@ -207,10 +296,6 @@ instrReadsGpr i = case i of
   ICmn _ a o -> a : op2Reads o
   ITst _ a o -> a : op2Reads o
   ITeq _ a o -> a : op2Reads o
-  _ -> instrReadsGprRest i
-
-instrReadsGprRest :: Instr -> [Gpr]
-instrReadsGprRest i = case i of
   IMul _ _ _ a b -> [a, b]
   IMla _ _ _ a b c -> [a, b, c]
   IMls _ _ a b c -> [a, b, c]
@@ -249,7 +334,36 @@ instrReadsGprRest i = case i of
   IVstrS _ _ b _ -> [b]
   IVmovCS _ _ r -> [r]
   IVmovC2D _ _ a b -> [a, b]
-  _ -> []
+  -- Every remaining head reads no GPR: branches and barriers read
+  -- none, VFP arithmetic reads only FP regs, and meta instructions
+  -- read nothing. Named per-head so a new form cannot silently read
+  -- nothing (or be assumed to).
+  IB _ _ -> []
+  IBl _ -> []
+  IClrex -> []
+  IDmb -> []
+  IVadd _ _ _ _ _ -> []
+  IVsub _ _ _ _ _ -> []
+  IVmul _ _ _ _ _ -> []
+  IVdiv _ _ _ _ _ -> []
+  IVneg _ _ _ _ -> []
+  IVabs _ _ _ _ -> []
+  IVsqrt _ _ _ _ -> []
+  IVcmp _ _ _ _ -> []
+  IVcmpe _ _ _ _ -> []
+  IVmrs -> []
+  IVcvt _ _ _ _ _ -> []
+  IVcvtSI _ _ _ _ -> []
+  IVcvtSU _ _ _ _ -> []
+  IVcvtIS _ _ _ _ -> []
+  IVcvtIU _ _ _ _ -> []
+  IVmovSC _ _ _ -> []
+  IVmovD2C _ _ _ _ -> []
+  IVmovDD _ _ _ -> []
+  IVmovSS _ _ _ -> []
+  IComment _ -> []
+  ILabel _ -> []
+  IDirective _ -> []
 
 -- | GPRs written by an instruction.
 instrWritesGpr :: Instr -> [Gpr]
@@ -299,7 +413,48 @@ instrWritesGpr i = case i of
   IStrexd _ s _ _ _ -> [s]
   IVmovSC _ r _ -> [r]
   IVmovD2C _ d1 d2 _ -> [d1, d2]
-  _ -> []
+  -- Every remaining head writes no GPR: flag-only compares, branches,
+  -- stores, barriers, VFP loads into FP regs, and meta instructions.
+  -- Named per-head so a new form cannot silently write nothing.
+  ICmp _ _ _ -> []
+  ICmn _ _ _ -> []
+  ITst _ _ _ -> []
+  ITeq _ _ _ -> []
+  IB _ _ -> []
+  IBlxReg _ -> []
+  IBxReg _ -> []
+  IStr _ _ _ _ -> []
+  IStrd _ _ _ _ -> []
+  IStm _ _ -> []
+  IPld _ -> []
+  IClrex -> []
+  IDmb -> []
+  IVldr _ _ _ _ -> []
+  IVstr _ _ _ _ -> []
+  IVldrS _ _ _ _ -> []
+  IVstrS _ _ _ _ -> []
+  IVadd _ _ _ _ _ -> []
+  IVsub _ _ _ _ _ -> []
+  IVmul _ _ _ _ _ -> []
+  IVdiv _ _ _ _ _ -> []
+  IVneg _ _ _ _ -> []
+  IVabs _ _ _ _ -> []
+  IVsqrt _ _ _ _ -> []
+  IVcmp _ _ _ _ -> []
+  IVcmpe _ _ _ _ -> []
+  IVmrs -> []
+  IVcvt _ _ _ _ _ -> []
+  IVcvtSI _ _ _ _ -> []
+  IVcvtSU _ _ _ _ -> []
+  IVcvtIS _ _ _ _ -> []
+  IVcvtIU _ _ _ _ -> []
+  IVmovCS _ _ _ -> []
+  IVmovC2D _ _ _ _ -> []
+  IVmovDD _ _ _ -> []
+  IVmovSS _ _ _ -> []
+  IComment _ -> []
+  ILabel _ -> []
+  IDirective _ -> []
 
 -- | Literal-pool-free constant materialisation into a register: a single
 -- MOV\/MVN when the value (or its complement\/negation) is a modified
@@ -310,11 +465,18 @@ matConst d w = case pickArithSwitch w of
   (UseCompl, Just _) -> [IMvn False C_AL d (OpImm (complement w))]
   (UseNeg, Just _) ->
     [IMov False C_AL d (OpImm (negate w)), IRsb False C_AL d d (OpImm 0)]
-  _ ->
-    let (lo16, hi16) = splitMovwt w
-    in if hi16 == 0
-       then [IMovw d lo16]
-       else [IMovw d lo16, IMovt d hi16]
+  -- No modified-immediate encoding exists for any switch, so the
+  -- value materialises through MOVW (+MOVT): every @(switch, Nothing)@
+  -- combination is named, never silently defaulted.
+  (UseOrig, Nothing) -> movwtPair
+  (UseCompl, Nothing) -> movwtPair
+  (UseNeg, Nothing) -> movwtPair
+  where
+    movwtPair =
+      let (lo16, hi16) = splitMovwt w
+      in if hi16 == 0
+         then [IMovw d lo16]
+         else [IMovw d lo16, IMovt d hi16]
 
 -- | Width-aware address mode with ip fallback: returns prefix instructions
 -- plus the final address. Out-of-range offsets materialise the full offset
@@ -364,6 +526,9 @@ lintIpUsage = reverse . go False 0 []
               pending'' = if regIp `elem` instrReadsGpr i then False else pending'
           in go pending'' (n + 1) acc is
     err n = "ip (r12) live across control flow at instruction " ++ show n
+    -- The fallthrough names the whole instruction and forwards it
+    -- to the exhaustive 'isControlFlow' classifier: the split here is
+    -- label versus rest, and no per-constructor decision is swallowed.
     isBoundary i = case i of
       ILabel _ -> True
-      _ -> isControlFlow i
+      other -> isControlFlow other

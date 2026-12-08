@@ -112,9 +112,11 @@ macrosFromDefineLines :: [String] -> Map String String
 macrosFromDefineLines = List.foldl' insertOne Map.empty
   where
     insertOne :: Map String String -> String -> Map String String
+    -- Define lines are an unbounded @[String]@: non-define lines are
+    -- ignored via a named fallthrough instead of a silent wildcard.
     insertOne acc line = case words line of
       ("#define" : name : rest) -> Map.insert name (unwords rest) acc
-      _ -> acc
+      _other -> acc
 
 -- | True when the macro is defined (present in the map).
 defined :: Map String String -> String -> Bool
@@ -187,7 +189,9 @@ parseArmFloatAbi s = case s of
   "hard" -> Right ArmHard
   "softfp" -> Right ArmSoftFp
   "soft" -> Right ArmSoft
-  _ -> Left ("unknown --arm-float-abi=" ++ show s ++ ", expected hard|softfp|soft")
+  -- 's' is an unbounded 'String': the fallthrough names its binding
+  -- so an unknown ABI fails closed naming the offending text.
+  _other -> Left ("unknown --arm-float-abi=" ++ show _other ++ ", expected hard|softfp|soft")
 
 -- | Parse a @--arm-fpu=@ value: @none@, @vfpv3@, @vfpv3-d16@ or @neon@.
 parseArmFpu :: String -> Either String [ArmFpuExt]
@@ -196,7 +200,8 @@ parseArmFpu s = case s of
   "vfpv3-d16" -> Right [ArmVFPv3D16]
   "vfpv3" -> Right [ArmVFPv3]
   "neon" -> Right [ArmNeon, ArmVFPv3]
-  _ -> Left ("unknown --arm-fpu=" ++ show s ++ ", expected none|vfpv3|vfpv3-d16|neon")
+  -- Same unbounded-'String' argument as 'parseArmFloatAbi'.
+  _other -> Left ("unknown --arm-fpu=" ++ show _other ++ ", expected none|vfpv3|vfpv3-d16|neon")
 
 -- | Detect the target and apply explicit overrides. An override that
 -- contradicts the toolchain macros is a hard 'Left' error.

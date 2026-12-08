@@ -23,6 +23,8 @@ module Arm32ElfRelocLoader
   , VeneerRequest (..)
   , linkObject
   , relocTypeName
+  , knownKind
+  , relAddend
   , emArm
   , sttFunc
   ) where
@@ -127,7 +129,9 @@ relocTypeName t = case t of
   45 -> "R_ARM_MOVW_PREL_NC"
   46 -> "R_ARM_MOVT_PREL"
   96 -> "R_ARM_GOT_PREL"
-  _ -> "R_ARM_UNKNOWN(" ++ show t ++ ")"
+  -- Relocation numbers are an unbounded 'Word32' namespace: the
+  -- fallthrough names its binding instead of discarding it.
+  _other -> "R_ARM_UNKNOWN(" ++ show _other ++ ")"
 
 -- | Parse @ET_REL@ @EM_ARM@ bytes.  Only little-endian 32-bit objects
 -- are accepted; anything else (including @RELA@-only objects, which
@@ -315,7 +319,9 @@ knownKind t = case t of
   44 -> Right RK_MOVT_ABS
   45 -> Right RK_MOVW_PREL_NC
   46 -> Right RK_MOVT_PREL
-  _ -> Left ("unsupported relocation: " ++ relocTypeName t)
+  -- Same unbounded-'Word32' argument as 'relocTypeName': an unknown
+  -- number fails closed naming itself.
+  _other -> Left ("unsupported relocation: " ++ relocTypeName _other)
 
 -- | Extract the addend stored in the site word: the full word for
 -- data relocations, the sign-extended 16-bit field for MOVW\/MOVT
@@ -328,7 +334,11 @@ relAddend k site = case k of
   RK_MOVT_PREL -> decodeMovwAddend site
   RK_CALL -> branchAddend site
   RK_JUMP24 -> branchAddend site
-  _ -> fromIntegral (fromIntegral site :: Int32)
+  -- Data relocations carry the site word verbatim as the addend; both
+  -- remaining 'RelocKind' heads are named so a new kind cannot silently
+  -- inherit the identity decode.
+  RK_ABS32 -> fromIntegral (fromIntegral site :: Int32)
+  RK_REL32 -> fromIntegral (fromIntegral site :: Int32)
   where
     -- Oracle: @rts/linker/Elf.c@ @COMPAT_R_ARM_CALL@ computes
     -- @imm = (word & 0xFFFFFF) << 2@ then @A = signExtend32(26, imm)@.

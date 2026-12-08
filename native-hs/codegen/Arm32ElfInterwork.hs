@@ -63,7 +63,11 @@ siteAddend k w = case k of
   RK_MOVT_PREL -> decodeMovwAddend w
   RK_CALL -> branchAddend w
   RK_JUMP24 -> branchAddend w
-  _ -> fromIntegral w
+  -- Data relocations carry the site word verbatim as the addend; both
+  -- remaining 'RelocKind' heads are named so a new kind cannot silently
+  -- inherit the identity decode.
+  RK_ABS32 -> fromIntegral w
+  RK_REL32 -> fromIntegral w
   where
     branchAddend v =
       let imm24 = fromIntegral (v .&. 0xFFFFFF) :: Int
