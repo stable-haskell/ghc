@@ -18,7 +18,7 @@ import Control.Exception (IOException, catch, evaluate)
 import Control.Monad (filterM, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (chr)
-import Data.List (isInfixOf, isSuffixOf, stripPrefix)
+import Data.List (isInfixOf, isSuffixOf, stripPrefix, uncons)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import GHC.Clock (getMonotonicTime)
 import InstalledResources
@@ -443,8 +443,11 @@ check home supervisor sha fixtures owned maybeClasspath = do
   assert "hello observation window holds exactly hello's own provider lines"
     (length helloLines == expectedSuccessDigests)
   assert "hello admission hashed the installed envelope binary" (not (null envLines))
-  let admissionLine = head envLines
-      recheckLines = tail envLines
+  -- Note [W230 total envelope window]: total destructuring via uncons;
+  -- the preceding/following asserts still fail closed on an empty window.
+  let (admissionLine, recheckLines) = case uncons envLines of
+        Just pair -> pair
+        Nothing -> ("", [])
   assert "hello admission envelope digest equals the frozen producer record SHA"
     (envelopeRecordSha `isInfixOf` admissionLine)
   assert "hello envelope use-site recheck ran after admission" (not (null recheckLines))
@@ -542,10 +545,26 @@ check home supervisor sha fixtures owned maybeClasspath = do
     -- 'length . lines' semantics over strict bytes: a trailing partial
     -- line still counts (observations are newline-terminated, so this
     -- is the newline count in practice; 10 is '\n').
-    countSnapshotLines bs
-      | BS.null bs = 0
-      | BS.last bs == 10 = BS.count 10 bs
-      | otherwise = BS.count 10 bs + 1
+    -- 'length . lines' semantics over strict bytes: a trailing partial
+    -- line still counts (observations are newline-terminated, so this
+    -- is the newline count in practice; 10 is '\n').
+    -- Note [W230 total snapshot count]: total replacement for partial
+    -- Data.ByteString.last on the trailing byte. Agrees with the old
+    -- guards on every input -- including [] -- and never throws; the
+    -- empty case answers 0 through unsnoc's Nothing.
+    countSnapshotLines bs = case BS.unsnoc bs of
+      Nothing -> 0
+      Just (_, 10) -> BS.count 10 bs
+      Just _ -> BS.count 10 bs + 1
+
+-- Note [W230 total newline check]: total replacement for partial
+-- Prelude.last when pinning the trailing-newline installer SHA record.
+-- Agrees with (last s == '\n') on every nonempty string; answers False
+-- on [] instead of throwing.
+isNewlineTerminated :: String -> Bool
+isNewlineTerminated [] = False
+isNewlineTerminated [c] = c == '\n'
+isNewlineTerminated (_ : cs) = isNewlineTerminated cs
 
 -- Independently spell the frozen reference argv, rather than using the
 -- implementation's command builders to assert their own result. Both Java
@@ -616,8 +635,9 @@ checkReceipt java layout boot output receipt = do
           assert "reuse receipt carries bound documents" (not (null docs))
           assert "reuse receipt carries positive copied bytes" (copyBytes > 0)
           record <- readFile (bootArchiveShaRecordPath layout)
+          -- See Note [W230 total newline check].
           case record of
-            sha | length sha == 65 && last sha == '\n'
+            sha | length sha == 65 && isNewlineTerminated sha
                 && all (`elem` "0123456789abcdef") (take 64 sha)
                 && reusedArchiveSha256 reused == take 64 sha -> pure ()
             _ -> ioError (userError "reuse receipt archive digest disagrees with the installer SHA record")
