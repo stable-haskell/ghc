@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
@@ -81,6 +82,9 @@ import qualified GHC.LanguageExtensions as LangExt
 import Language.Haskell.Syntax.Basic (FieldLabelString(..))
 
 import Control.Monad
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 import Data.List          ( partition )
 import Data.List.NonEmpty ( NonEmpty(..) )
 
@@ -346,8 +350,14 @@ rnValBindsRHS ctxt (ValBinds _ mbinds sigs)
     do { binds_w_dus <- mapM (rnLBind (mkScopedTvFn sigs')) mbinds
        ; let !(anal_binds, anal_dus) = depAnalBinds binds_w_dus
 
+#if defined(__MHS__)
+       -- XPSB stays stuck until the pattern-synonym pass is concrete.
+       ; let patsyn_fvs = foldr (unionNameSet . (\psb -> unsafeCoerce (psb_ext psb) :: NameSet)) emptyNameSet $
+                          getPatSynBinds @GhcRn anal_binds
+#else
        ; let patsyn_fvs = foldr (unionNameSet . psb_ext) emptyNameSet $
                           getPatSynBinds anal_binds
+#endif
                 -- The uses in binds_w_dus for PatSynBinds do not include
                 -- variables used in the patsyn builders; see
                 -- Note [Pattern synonym builders don't yield dependencies]
@@ -510,7 +520,12 @@ rnBind _ bind@(PatBind { pat_lhs = pat
         ; (grhss', rhs_fvs) <- rnGRHSs PatBindRhs rnLExpr grhss
 
                 -- No scoped type variables for pattern bindings
-        ; let all_fvs = pat_fvs `plusFV` rhs_fvs
+        ; let all_fvs =
+#if defined(__MHS__)
+                      (unsafeCoerce pat_fvs :: NameSet) `plusFV` rhs_fvs
+#else
+                      pat_fvs `plusFV` rhs_fvs
+#endif
               fvs'    = filterNameSet (nameIsLocalOrFrom mod) all_fvs
                 -- Keep locally-defined Names
                 -- As well as dependency analysis, we need these for the
