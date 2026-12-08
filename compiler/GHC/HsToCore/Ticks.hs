@@ -401,7 +401,9 @@ addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
     patvar_tickss <- case simplePatId of
       Just{} -> return initial_patvar_tickss
       Nothing -> do
-        let patvars = map getOccString (collectPatBinders CollNoDictBinders lhs)
+        -- MicroHs leaves collectPatBinders at [IdP a], which has no
+        -- NamedThing. The PatBind is GhcTc, so the binders are Ids.
+        let patvars = map getOccString (mhsTcIds (collectPatBinders CollNoDictBinders lhs))
         patvar_ticks <- mapM (\v -> bindTick density v (locA pos) fvs) patvars
         return
           (zipWith mbCons patvar_ticks
@@ -1405,20 +1407,40 @@ class CollectFldBinders a where
   collectFldBinds :: a -> IdEnv Id
 
 instance CollectBinders (LocatedA (Pat GhcTc)) where
-  collectBinds = collectPatBinders CollNoDictBinders
+  collectBinds pat = mhsTcIds (collectPatBinders CollNoDictBinders pat)
 instance CollectBinders [LocatedA (Pat GhcTc)] where
-  collectBinds = collectPatsBinders CollNoDictBinders
+  collectBinds pats = mhsTcIds (collectPatsBinders CollNoDictBinders pats)
 instance CollectBinders (HsLocalBinds GhcTc) where
-  collectBinds = collectLocalBinders CollNoDictBinders
+  collectBinds bnds = mhsTcIds (collectLocalBinders CollNoDictBinders bnds)
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsExpr GhcTc)))] where
-  collectBinds = collectLStmtsBinders CollNoDictBinders
+  collectBinds stmts = mhsTcIds (collectLStmtsBinders CollNoDictBinders stmts)
 instance CollectBinders [LocatedA (Stmt GhcTc (LocatedA (HsCmd GhcTc)))] where
-  collectBinds = collectLStmtsBinders CollNoDictBinders
+  collectBinds stmts = mhsTcIds (collectLStmtsBinders CollNoDictBinders stmts)
+
+-- Collectors return [IdP p]. GHC reduces that to [Id] at GhcTc. MicroHs
+-- does not, so getOccString and CollectBinders see [IdP a].
+#if defined(__MHS__)
+mhsTcIds :: a -> [Id]
+mhsTcIds = unsafeCoerce
+mhsId :: a -> Id
+mhsId = unsafeCoerce
+#else
+mhsTcIds :: [Id] -> [Id]
+mhsTcIds = Prelude.id
+mhsId :: Id -> Id
+mhsId = Prelude.id
+#endif
 
 instance (CollectFldBinders a) => CollectFldBinders [a] where
   collectFldBinds = foldr (flip plusVarEnv . collectFldBinds) emptyVarEnv
 instance (CollectFldBinders e) => CollectFldBinders (GenLocated l e) where
   collectFldBinds = collectFldBinds . unLoc
+#if defined(__MHS__)
+-- XRec does not reduce to GenLocated, so LPat misses the instance above.
+instance CollectFldBinders (LPat GhcTc) where
+  collectFldBinds lp =
+    collectFldBinds (unLoc (unsafeCoerce lp :: LocatedA (Pat GhcTc)))
+#endif
 instance CollectFldBinders (Pat GhcTc) where
   collectFldBinds ConPat{ pat_args = RecCon HsRecFields{ rec_flds, rec_dotdot } } =
     collectFldBinds rec_flds `plusVarEnv` plusVarEnvList (zipWith fld_bnds [0..] rec_flds)
@@ -1427,7 +1449,8 @@ instance CollectFldBinders (Pat GhcTc) where
           fld_bnds n (L _ HsFieldBind{ hfbLHS = L _ FieldOcc{ foLabel = L _ sel }
                                      , hfbRHS = L _ (VarPat _ (L _ var))
                                      , hfbPun })
-            | hfbPun || n >= n_explicit = unitVarEnv var sel
+            -- VarPat / FieldOcc carry IdP. MicroHs does not reduce that to Id.
+            | hfbPun || n >= n_explicit = unitVarEnv (mhsId var) (mhsId sel)
           fld_bnds _ _ = emptyVarEnv
   collectFldBinds ConPat{ pat_args = PrefixCon pats } = collectFldBinds pats
   collectFldBinds ConPat{ pat_args = InfixCon p1 p2 } = collectFldBinds [p1, p2]
