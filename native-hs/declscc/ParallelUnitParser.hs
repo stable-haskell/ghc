@@ -37,7 +37,6 @@ module ParallelUnitParser
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import Data.List (group, sort, sortOn)
-import qualified Data.List (foldl')
 
 import SurfaceRecords (lowerRecords, recordConExpr, recordFieldsDecl, recordPat, recordUpdExpr)
 import SurfaceSyntax
@@ -66,6 +65,16 @@ keywords =
   , "let", "in", "case", "of", "if", "then", "else"
   , "forall", "infix", "infixl", "infixr"
   ]
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- | Strip @--@ and nestable @{- -}@ comments, preserving newlines and
 -- column positions (comment characters become spaces).
@@ -147,7 +156,7 @@ tokenize (c:cs)
 lexNum :: String -> [Tok]
 lexNum s =
   let (ds, rest) = span isDigit s
-  in TInt (Data.List.foldl' (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  in TInt (strictLeft (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
     : tokenize rest
 
 lexStr :: String -> [Tok]
@@ -335,7 +344,7 @@ parseAppTy = do
   parts <- many1A parseAtomTy
   case parts of
     [] -> pfail "expected type application"
-    (x : xs) -> return (Data.List.foldl' TApp x xs)
+    (x : xs) -> return (strictLeft TApp x xs)
   where
     many1A p = do
       a <- p
@@ -594,7 +603,7 @@ parseApp :: P Expr
 parseApp = do
   f <- parseAtom
   args <- manyArg
-  return (Data.List.foldl' EApp f args)
+  return (strictLeft EApp f args)
   where
     -- Application arguments stay on the callee's line: crossing a
     -- newline here would eat the next @case@ alternative or the next
