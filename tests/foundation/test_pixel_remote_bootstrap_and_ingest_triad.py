@@ -1377,5 +1377,311 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertFalse(marker.exists())
 
 
+class BootstrapResyncTimeoutTriadTest(BootstrapBase):
+    """INV-QUAL-007 triad for the wave-219 job-1635/job-1636 fixes.
+
+    * regression: (1) a ``--repo-sync-bundle`` run whose
+      ``git reset --hard`` rewrites ``pixel_remote_bootstrap.sh`` mid-flight
+      re-execs the synced script cleanly from byte 0 (the pre-fix image kept
+      executing at a stale byte offset and skipped newly added lines, dying
+      with ``GHC_JVM_TEST_COMPILER_PROFILE is unset``); a resynced run
+      (``PIXEL_BOOTSTRAP_RESYNCED=1``) skips the duplicate fetch/reset; (2) a
+      bare checkout with no outer ``timeout`` delegates to
+      ``nix develop --offline --command timeout ...`` instead of dying with
+      ``exec: timeout: not found``.
+    * positive (+): the re-exec preserves every explicit caller flag verbatim
+      (``--no-daemon``, ``--timeout-s``, ``--out-dir`` all survive).
+    * negative (-): with neither ``timeout`` nor ``nix`` on ``PATH`` the
+      handoff fails closed with a clear diagnostic before invoking pixel.sh.
+    """
+
+    def _git_env(self) -> dict:
+        env = dict(os.environ)
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
+        env["GIT_CONFIG_SYSTEM"] = os.devnull
+        return env
+
+    def _commit_all(self, repo: Path, msg: str) -> str:
+        env = self._git_env()
+        subprocess.run(["git", "-C", str(repo), "branch", "-M", "master"],
+                       check=True, capture_output=True, env=env, timeout=60)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"],
+                       check=True, capture_output=True, env=env, timeout=60)
+        subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.name=t",
+             "-c", "user.email=t@t", "commit", "-q", "-m", msg],
+            check=True, capture_output=True, env=env, timeout=60)
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True,
+            env=env, timeout=60)
+        return proc.stdout.strip()
+
+    def _stub_hermetic_toolchain(self, tag: str) -> dict:
+        """Stub make/timeout/nix/pixel.sh; timeout + nix log their argv.
+
+        The ``nix`` stub emulates what real ``nix develop`` provides for the
+        delegation path: after ``--command`` it drops a leading
+        ``timeout SECS`` pair (coreutils ``timeout`` lives inside the real dev
+        shell) and execs the rest. The argv log is the assertion artifact.
+        """
+        stubbin = self.tmp / ("stubbin-%s" % tag)
+        stubbin.mkdir(exist_ok=True)
+        nix_log = self.tmp / ("nix-%s.log" % tag)
+        timeout_log = self.tmp / ("timeout-%s.log" % tag)
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "timeout",
+                  "#!/bin/sh\n"
+                  "echo \"TIMEOUT_SECS=$1\" >> '%s'\nshift\nexec \"$@\"\n"
+                  % timeout_log)
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\n"
+                  "if [ \"$1\" = \"timeout\" ]; then shift; shift; fi\n"
+                  "exec \"$@\"\n" % nix_log)
+        write_exe(self.tmp / ("stub-pixel-%s.sh" % tag),
+                  "#!/bin/sh\n"
+                  "echo \"PROOF=${PIXEL_REEXEC_PROOF-unset}\"\n"
+                  "echo \"PDAEMON=${GHC_JVM_USE_DAEMON-unset}\"\n"
+                  "echo \"PARGS=$@\"\n"
+                  "exit 0\n")
+        env = self.base_env()
+        env["PATH"] = (str(stubbin) + os.pathsep + str(self.bindir)
+                       + os.pathsep + env.get("PATH", ""))
+        env["PIXEL_SH"] = str(self.tmp / ("stub-pixel-%s.sh" % tag))
+        env["MAKE_BIN"] = str(stubbin / "make")
+        # Hermetic: never pick up a real host snapshot or frontend.
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / ("no-snap-%s" % tag))
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / ("no-fe-%s" % tag) / "*-ghc-jvm-frontend-0.1")
+        env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
+        env.pop("IN_NIX_SHELL", None)
+        env.pop("GHC_JVM_TEST_COMPILER_PROFILE", None)
+        env.pop("GHC_JVM_TEST_RUNTIME_PROFILE", None)
+        self.nix_log = nix_log
+        self.timeout_log = timeout_log
+        return env
+
+    def _make_mutating_bundle(self) -> tuple:
+        """Commit a copy of the live script, mutate it, bundle master.
+
+        Returns ``(script_copy, bundle, v2_head)``. The working tree is reset
+        back to the pre-mutation copy so the test executes the stale image
+        while the bundle carries the mutated one -- the exact job-1635 shape.
+        """
+        dest_dir = self.repo / "scripts"
+        dest_dir.mkdir(exist_ok=True)
+        copy = dest_dir / "pixel_remote_bootstrap.sh"
+        copy.write_text(BOOTSTRAP_SH.read_text(encoding="utf-8"),
+                        encoding="utf-8")
+        self._commit_all(self.repo, "v1 pre-sync script")
+        anchor = 'MAKE_BIN="${MAKE_BIN:-make}"'
+        text = copy.read_text(encoding="utf-8")
+        self.assertIn(anchor, text)
+        copy.write_text(text.replace(
+            anchor, anchor + '\nexport PIXEL_REEXEC_PROOF="v2-synced"',
+            1), encoding="utf-8")
+        v2 = self._commit_all(self.repo, "v2 post-sync script")
+        bundle = self.tmp / "mutating.bundle"
+        subprocess.run(["git", "-C", str(self.repo), "bundle", "create",
+                        str(bundle), "master"],
+                       check=True, capture_output=True,
+                       env=self._git_env(), timeout=60)
+        subprocess.run(["git", "-C", str(self.repo), "reset", "-q", "--hard",
+                        "HEAD~1"],
+                       check=True, capture_output=True,
+                       env=self._git_env(), timeout=60)
+        self.assertNotIn("PIXEL_REEXEC_PROOF",
+                         copy.read_text(encoding="utf-8"))
+        return copy, bundle, v2
+
+    def run_copy(self, script: Path, *argv: str,
+                 env: dict | None = None,
+                 cwd: Path | None = None) -> subprocess.CompletedProcess:
+        if env is None:
+            env = self.base_env()
+        return subprocess.run(
+            ["bash", str(script), *argv],
+            cwd=str(cwd or self.repo), env=env,
+            capture_output=True, text=True, timeout=180)
+
+    @staticmethod
+    def _scrub(path_value: str, names: list) -> str:
+        kept = []
+        for entry in path_value.split(os.pathsep):
+            if not entry or not os.path.isdir(entry):
+                continue
+            if any(os.path.isfile(os.path.join(entry, name))
+                   and os.access(os.path.join(entry, name), os.X_OK)
+                   for name in names):
+                continue
+            kept.append(entry)
+        return os.pathsep.join(kept)
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_repo_sync_reexec_reads_synced_script_from_byte_zero(
+            self) -> None:
+        """Pre-fix this kept executing the stale byte-offset image after
+        ``git reset --hard`` rewrote the script (skipping newly added lines);
+        post-fix the synced script is re-execed and its new lines take
+        effect (``PROOF=v2-synced`` reaches pixel.sh)."""
+        copy, bundle, v2 = self._make_mutating_bundle()
+        (self.repo / "junk.txt").write_text("junk\n", encoding="utf-8")
+        keep = self.repo / ".build" / "keep"
+        keep.parent.mkdir(exist_ok=True)
+        keep.write_text("warm\n", encoding="utf-8")
+        prefix = self.tmp / "prefix-reexec"
+        install_prefix = self.tmp / "inst-reexec"
+        env = self._stub_hermetic_toolchain("reexec")
+        proc = self.run_copy(
+            copy, "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/reexec",
+            "--repo-sync-bundle", str(bundle), env=env, cwd=self.repo)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("synced checkout", proc.stderr)
+        self.assertIn("re-execing resynced script", proc.stderr)
+        self.assertIn("PROOF=v2-synced", proc.stdout)
+        self.assertEqual(
+            subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                           check=True, capture_output=True, text=True,
+                           env=self._git_env(), timeout=60).stdout.strip(),
+            v2)
+        self.assertFalse((self.repo / "junk.txt").exists())
+        self.assertTrue(keep.is_file())
+
+    def test_regression_resynced_run_skips_duplicate_fetch(self) -> None:
+        """A resynced run (``PIXEL_BOOTSTRAP_RESYNCED=1``) must skip the
+        fetch/reset block, so a stale ``--repo-sync-bundle`` value left in the
+        verbatim argv can never trigger a duplicate sync or a loop."""
+        prefix = self.tmp / "prefix-resync-guard"
+        install_prefix = self.tmp / "inst-resync-guard"
+        env = self._stub_hermetic_toolchain("resync-guard")
+        env["PIXEL_BOOTSTRAP_RESYNCED"] = "1"
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/resync-guard",
+            "--repo-sync-bundle", str(self.tmp / "no-such.bundle"),
+            env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("synced checkout", proc.stderr)
+        self.assertNotIn("re-execing resynced script", proc.stderr)
+
+    def test_regression_missing_outer_timeout_delegates_inside_nix_develop(
+            self) -> None:
+        """Pre-fix a bare checkout (no ``timeout`` on ``PATH``) died with
+        ``exec: timeout: not found``; post-fix the handoff delegates to
+        ``nix develop --offline --command timeout ...``."""
+        if os.path.isfile("/opt/homebrew/bin/timeout") and os.access(
+                "/opt/homebrew/bin/timeout", os.X_OK):
+            self.skipTest("homebrew timeout would satisfy the outer check")
+        stubbin = self.tmp / "stubbin-delegate"
+        stubbin.mkdir()
+        nix_log = self.tmp / "nix-delegate.log"
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\n"
+                  "if [ \"$1\" = \"timeout\" ]; then shift; shift; fi\n"
+                  "exec \"$@\"\n" % nix_log)
+        write_exe(self.tmp / "stub-pixel-delegate.sh",
+                  "#!/bin/sh\necho DELEGATED-OK\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = (str(stubbin) + os.pathsep + str(self.bindir)
+                       + os.pathsep
+                       + self._scrub(env.get("PATH", ""), ["timeout"]))
+        import shutil
+        scrubbed = env["PATH"]
+        self.assertIsNone(shutil.which("timeout", path=scrubbed),
+                          "cannot simulate bare macOS: timeout still on PATH")
+        for tool in ("git", "python3", "mkdir"):
+            if shutil.which(tool, path=scrubbed) is None:
+                self.skipTest("scrubbed PATH lacks %s" % tool)
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-delegate.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "no-snap-delegate")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "no-fe-delegate" / "*-ghc-jvm-frontend-0.1")
+        env.pop("IN_NIX_SHELL", None)
+        prefix = self.tmp / "prefix-delegate"
+        install_prefix = self.tmp / "inst-delegate"
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/delegate", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        logged = nix_log.read_text(encoding="utf-8")
+        self.assertIn("develop --offline --command timeout 21600", logged)
+        self.assertIn("DELEGATED-OK", proc.stdout)
+
+    # -- positive (+) ----------------------------------------------------
+
+    def test_positive_resync_preserves_explicit_args_verbatim(self) -> None:
+        """Explicit caller flags survive the re-exec byte-for-byte."""
+        copy, bundle, _ = self._make_mutating_bundle()
+        prefix = self.tmp / "prefix-kept"
+        install_prefix = self.tmp / "inst-kept"
+        env = self._stub_hermetic_toolchain("kept")
+        proc = self.run_copy(
+            copy, "--variant", "temurin-jar", "--way", "normal",
+            "--no-daemon", "--timeout-s", "3600",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/kept",
+            "--repo-sync-bundle", str(bundle), env=env, cwd=self.repo)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("TIMEOUT_SECS=3600",
+                      self.timeout_log.read_text(encoding="utf-8"))
+        self.assertIn("--out-dir pixel-out/kept", proc.stdout)
+        self.assertIn("PDAEMON=unset", proc.stdout)
+
+    # -- negative (-) ----------------------------------------------------
+
+    def test_negative_no_timeout_no_nix_fails_closed(self) -> None:
+        """With neither ``timeout`` nor ``nix`` available the handoff fails
+        closed with a clear diagnostic instead of ``exec: ... not found``,
+        and pixel.sh is never invoked."""
+        stubbin = self.tmp / "stubbin-noexec"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        marker = self.tmp / "pixel-must-not-run"
+        write_exe(self.tmp / "stub-pixel-noexec.sh",
+                  "#!/bin/sh\ntouch '%s'\nexit 0\n" % marker)
+        env = self.base_env()
+        env["PATH"] = (str(stubbin) + os.pathsep + str(self.bindir)
+                       + os.pathsep
+                       + self._scrub(env.get("PATH", ""), ["timeout", "nix"]))
+        import shutil
+        scrubbed = env["PATH"]
+        if shutil.which("timeout", path=scrubbed) is not None:
+            self.skipTest("cannot simulate missing timeout")
+        if shutil.which("nix", path=scrubbed) is not None:
+            self.skipTest("cannot simulate missing nix")
+        for tool in ("git", "python3", "mkdir"):
+            if shutil.which(tool, path=scrubbed) is None:
+                self.skipTest("scrubbed PATH lacks %s" % tool)
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-noexec.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "no-snap-noexec")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "no-fe-noexec" / "*-ghc-jvm-frontend-0.1")
+        env.pop("IN_NIX_SHELL", None)
+        prefix = self.tmp / "prefix-noexec"
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--out-dir", "pixel-out/noexec", env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("need 'timeout' or 'nix'", proc.stderr)
+        self.assertFalse(marker.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

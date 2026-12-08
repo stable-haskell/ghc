@@ -32,6 +32,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIXEL_SH="${PIXEL_SH:-${SCRIPT_DIR}/pixel.sh}"
 MAKE_BIN="${MAKE_BIN:-make}"
 
+# job-1635 RCA: `git reset --hard` in the --repo-sync-bundle block below can
+# rewrite this very file while bash is still executing it at a fixed byte
+# offset, so newly added lines (e.g. the seatbelt block) are silently skipped
+# (`GHC_JVM_TEST_COMPILER_PROFILE is unset`). Capture the original argv now so
+# the post-sync re-exec preserves every caller flag verbatim while reading the
+# freshly synced script cleanly from byte 0.
+ORIG_ARGS=("$@")
+
 VARIANT="" WAY="" OUT_DIR="" PREFIX=".build" INSTALL_PREFIX="" SNAPSHOT_FROM=""
 DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600
 REPO_SYNC_BUNDLE="${REPO_SYNC_BUNDLE:-}" ALLOW_RAW_SRC_SYMLINK=0
@@ -142,13 +150,25 @@ fi
 # ---- Repo bundle sync (S1): pin the checkout to the submitted master ----
 # Real mutation only; a dry run merely reports the bundle. `.build`/`.cache`
 # survive the clean so prewarmed remotes keep their edge.
-if [[ -n "${REPO_SYNC_BUNDLE}" && "${DRY_RUN}" != "1" ]]; then
+if [[ -n "${REPO_SYNC_BUNDLE}" && "${DRY_RUN}" != "1" && "${PIXEL_BOOTSTRAP_RESYNCED:-0}" != "1" ]]; then
   [[ -f "${REPO_SYNC_BUNDLE}" ]] || fail "--repo-sync-bundle '${REPO_SYNC_BUNDLE}' is not a file"
   git fetch "${REPO_SYNC_BUNDLE}" refs/heads/master \
     || fail "git fetch refs/heads/master from '${REPO_SYNC_BUNDLE}' failed"
   git reset --hard FETCH_HEAD || fail "git reset --hard FETCH_HEAD failed"
   git clean -fdx -e .build -e .cache || fail "git clean -fdx failed"
   log "synced checkout to bundle '${REPO_SYNC_BUNDLE}' (refs/heads/master)"
+  # job-1635 fix: the reset above may have rewritten this very script file, so
+  # the current bash image (fixed byte offset) is stale. Re-exec the freshly
+  # synced script from byte 0 with the original argv verbatim; the resynced
+  # run skips this block via PIXEL_BOOTSTRAP_RESYNCED=1 (no duplicate fetch).
+  export PIXEL_BOOTSTRAP_RESYNCED=1 PIXEL_AUTO_STORE_DISCOVER=1
+  _resync_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  _resynced_sh="${SCRIPT_DIR}/pixel_remote_bootstrap.sh"
+  if [[ -n "${_resync_top}" && -f "${_resync_top}/scripts/pixel_remote_bootstrap.sh" ]]; then
+    _resynced_sh="${_resync_top}/scripts/pixel_remote_bootstrap.sh"
+  fi
+  log "re-execing resynced script '${_resynced_sh}' from byte 0"
+  exec bash "${_resynced_sh}" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
 fi
 
 # ---- Pinned GHC 9.14 ghc-pkg (refuses 9.8.4 and other skewed majors) ----
@@ -612,13 +632,39 @@ if [[ -n "${IN_NIX_SHELL:-}" ]]; then
   exec timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
 fi
 unset PYTHONPATH || true
+# job-1636 RCA: bare macOS (/usr/bin:/bin, outside nix develop with
+# $IN_NIX_SHELL unset) has NO `timeout` on PATH, so `exec timeout ...` dies
+# with `exec: timeout: not found`. Nix coreutils inside `nix develop` always
+# provides `timeout`, so delegate it inside when the outer one is missing.
+if ! command -v timeout >/dev/null 2>&1 && [[ -x /opt/homebrew/bin/timeout ]]; then
+  export PATH="/opt/homebrew/bin:${PATH}"
+fi
+if command -v timeout >/dev/null 2>&1; then
+  HAVE_TIMEOUT=1
+else
+  HAVE_TIMEOUT=0
+fi
+if [[ "${HAVE_TIMEOUT}" != "1" ]]; then
+  command -v nix >/dev/null 2>&1 \
+    || fail "need 'timeout' or 'nix' on PATH for the pixel handoff (bare macOS ships no timeout; enter nix develop or install coreutils/nix)"
+fi
 if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   # Re-export the pinned Graal JDK *inside* the default (Temurin) devShell,
   # which would otherwise clobber JAVA_HOME on entry (job-1620 bare-SSH
   # shape). `env`-style prefixing cannot work here: baking the outer PATH
   # would drop the shell's own bins, so prepend at runtime inside instead.
-  exec timeout "${TIMEOUT_S}" nix develop --offline --command bash -c \
-    'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
-    _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+  if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
+    exec timeout "${TIMEOUT_S}" nix develop --offline --command bash -c \
+      'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
+      _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+  else
+    exec nix develop --offline --command timeout "${TIMEOUT_S}" bash -c \
+      'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
+      _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+  fi
 fi
-exec timeout "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"
+if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
+  exec timeout "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"
+else
+  exec nix develop --offline --command timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
+fi
