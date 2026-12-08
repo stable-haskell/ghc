@@ -46,12 +46,11 @@ resolution order is input-order independent, splice keys are
 parse-deterministic and stable across runs, and zero ``.hi``/``.o``
 files remain under ``native-hs/``.
 
-Scope note: six owned modules cannot typecheck on GHC 9.8.4 because of
-an out-of-scope defect in ``native-hs/codegen/BcoV2Interp.hs:1713``
-(bare ``foldl'``: ``Variable not in scope`` on 9.8.4, silently accepted
-on 9.14). ``test_external_blocker_bcov2_984_foldl`` pins that defect
-and the 9.8.4 failure it causes; if it ever goes green, promote the six
-modules into the per-family strict and probe legs.
+Scope note: the GHC 9.8.4 ``foldl'`` blocker in
+``native-hs/codegen/BcoV2Interp.hs`` is resolved (commit ``83a30ac73``,
+``w215-02``: ``Data.List.foldl'`` spelling plus the qualified import),
+so the six BCOv2/eval-path modules typecheck on GHC 9.8.4 as well.
+``test_resolved_blocker_bcov2_984_foldl`` pins that resolution.
 
 Live legs compile a generated probe (written to a tempdir, never
 committed) with the strict set, ``-outputdir`` inside the tempdir, and
@@ -470,30 +469,28 @@ class UnifiedW218Strict(unittest.TestCase):
 
     def test_strict_typecheck_bcov2_ghc914(self) -> None:
         """The six BCOv2/eval-path modules typecheck strict-clean on
-        GHC 9.14 (the 9.8.4 leg is pinned as an external blocker)."""
+        GHC 9.14 (the 9.8.4 leg is pinned resolved separately)."""
         if "9.14" not in self.families:
             self.skipTest("GHC 9.14 unusable here: 9.14 leg deferred")
         binary, repair = self.families["9.14"]
         _strict_check(self, binary, repair, BCOV2_SET,
                       self.tmp / "strict914-bcov2", "GHC-9.14")
 
-    def test_external_blocker_bcov2_984_foldl(self) -> None:
-        """Pin the out-of-scope blocker keeping BCOv2 modules off GHC 9.8.4.
+    def test_resolved_blocker_bcov2_984_foldl(self) -> None:
+        """Pin the resolved GHC 9.8.4 BCOv2 build (was an external blocker).
 
-        ``native-hs/codegen/BcoV2Interp.hs:1713`` uses a bare ``foldl'``
-        (no ``Data.List`` import at all): GHC 9.14 accepts it because its
-        Prelude re-exports ``foldl'``, but GHC 9.8.4 rejects it with
-        ``Variable not in scope: foldl'``. If this test fails, the
-        blocker is gone: promote the six BCOv2 modules into the
-        per-family strict and probe legs."""
+        Commit ``83a30ac73`` (``w215-02``) repaired
+        ``native-hs/codegen/BcoV2Interp.hs`` to the strict
+        ``Data.List.foldl'`` spelling, so GHC 9.8.4 now compiles
+        ``PureThBcoV2Eval.hs`` cleanly with ``rc == 0``."""
         interp = ROOT / "native-hs" / "codegen" / "BcoV2Interp.hs"
         text = interp.read_text(encoding="utf-8")
-        self.assertIn("Right (foldl' step 0 s)", text,
-                      "blocker moved: re-audit BcoV2Interp foldl'")
-        self.assertNotIn("import qualified Data.List (foldl')", text,
-                         "blocker moved: re-audit BcoV2Interp spelling")
+        self.assertIn("import qualified Data.List (foldl')", text,
+                      "repair regressed: BcoV2Interp lost the foldl' import")
+        self.assertIn("Data.List.foldl' step 0 s", text,
+                      "repair regressed: BcoV2Interp lost the strict spelling")
         if "9.8" not in self.families:
-            self.skipTest("GHC 9.8 unusable here: 9.8 blocker leg deferred")
+            self.skipTest("GHC 9.8 unusable here: 9.8 resolved leg deferred")
         binary, repair = self.families["9.8"]
         objdir = self.tmp / "blocker-obj"
         objdir.mkdir(parents=True, exist_ok=True)
@@ -502,15 +499,17 @@ class UnifiedW218Strict(unittest.TestCase):
                "-outputdir", str(objdir)]
         proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True,
                               text=True, timeout=590)
-        self.assertNotEqual(proc.returncode, 0,
-                            "blocker gone: BCOv2 now builds on GHC 9.8")
-        # NOTE: GHC 9.8 wraps the offending name onto the next line
-        # ("Variable not in scope:" / "foldl' :: ..."), so the two
-        # halves are asserted separately.
-        self.assertIn("Variable not in scope", proc.stderr,
-                      "blocker changed shape: " + proc.stderr[-2000:])
-        self.assertIn("foldl'", proc.stderr,
-                      "blocker changed shape: " + proc.stderr[-2000:])
+        self.assertEqual(proc.returncode, 0,
+                         "resolved GHC 9.8.4 build failed:\n"
+                         + proc.stderr[-4000:])
+        self.assertEqual(proc.stderr.strip(), "",
+                         "resolved build emitted warnings:\n"
+                         + proc.stderr[-4000:])
+        leftovers = [p for p in (ROOT / "native-hs").rglob("*")
+                     if p.suffix in (".o", ".hi")]
+        self.assertEqual(leftovers, [],
+                         "stray build products under native-hs/: %r"
+                         % (leftovers,))
 
 
 PROBE_HS = r"""module Main (main) where
