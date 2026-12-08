@@ -864,12 +864,27 @@ addTickApplicativeArg isGuard (op, arg) =
  where
   addTickArg :: ApplicativeArg GhcTc -> TM (ApplicativeArg GhcTc)
   addTickArg (ApplicativeArgOne m_fail pat expr isBody) =
+#if defined(__MHS__)
+    -- XApplicativeArgOne stays a type family, so mapM finds no
+    -- Traversable instance. Tick the Maybe payload and cast it back.
+    let pat'  = unsafeCoerce pat    :: LPat GhcTc
+        expr' = unsafeCoerce expr   :: LHsExpr GhcTc
+        fail' = unsafeCoerce m_fail :: Maybe (SyntaxExpr GhcTc)
+    in bindLocals pat' $ do
+         fail'' <- mapM (addTickSyntaxExpr hpcSrcSpan) fail'
+         pat''  <- addTickLPat pat'
+         expr'' <- addTickLHsExpr expr'
+         pure (unsafeCoerce
+                 (ApplicativeArgOne (unsafeCoerce fail'') pat'' expr'' isBody)
+                 :: ApplicativeArg GhcTc)
+#else
     bindLocals pat $
       ApplicativeArgOne
         <$> mapM (addTickSyntaxExpr hpcSrcSpan) m_fail
         <*> addTickLPat pat
         <*> addTickLHsExpr expr
         <*> pure isBody
+#endif
   addTickArg (ApplicativeArgMany x stmts ret pat ctxt) =
 #if defined(__MHS__)
     -- MicroHs instantiates this constructor's pass as SyntaxExprTc, so
