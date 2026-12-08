@@ -338,7 +338,7 @@ tcCmdMatchLambda :: CmdEnv
                  -> CmdType
                  -> TcM (HsWrapper, MatchGroup GhcTc (LHsCmd GhcTc))
 tcCmdMatchLambda env ctxt arity
-                 mg@MG { mg_alts = L l matches, mg_ext = origin }
+                 MG { mg_alts = L l matches, mg_ext = origin }
                  (cmd_stk, res_ty)
   = do { (co, arg_tys, cmd_stk') <- matchExpectedCmdArgs arity cmd_stk
 
@@ -347,8 +347,12 @@ tcCmdMatchLambda env ctxt arity
            addErrCtxt . MatchInCtxt . unLoc <*> tc_match check_arg_tys cmd_stk'
 
        ; let arg_tys' = map unrestricted arg_tys
-             mg' = mg { mg_alts = L l matches'
-                      , mg_ext = MatchGroupTc arg_tys' res_ty origin }
+             -- Rebuild. Updating the renamed group keeps MatchGroup GhcRn
+             -- under MicroHs, and XMG GhcTc does not reduce to MatchGroupTc.
+             mg' :: MatchGroup GhcTc (LHsCmd GhcTc)
+             mg' = MG { mg_alts = L l matches'
+                      , mg_ext = mkCmdMatchGroupTc
+                                   (MatchGroupTc arg_tys' res_ty origin) }
 
        ; return (mkWpCastN co, mg') }
   where
@@ -358,10 +362,12 @@ tcCmdMatchLambda env ctxt arity
                                 tcMatchPats match_ctxt pats (map ExpFunPatTy arg_tys) $
                                 tc_grhss grhss cmd_stk' (mkCheckExpType res_ty)
 
-           ; return $ L mtch_loc (Match { m_ext = noExtField
-                                        , m_ctxt = match_ctxt
-                                        , m_pats = L l pats'
-                                        , m_grhss = grhss' }) }
+           ; let match' :: LMatch GhcTc (LHsCmd GhcTc)
+                 match' = L mtch_loc (Match { m_ext = noExtField
+                                            , m_ctxt = match_ctxt
+                                            , m_pats = L l pats'
+                                            , m_grhss = grhss' })
+           ; return match' }
 
     match_ctxt = ArrowMatchCtxt ctxt
     pg_ctxt    = PatGuard match_ctxt
@@ -494,6 +500,14 @@ mkCmdTopTc top =
   unsafeCoerce top
 #else
   top
+#endif
+
+mkCmdMatchGroupTc :: MatchGroupTc -> XMG GhcTc (LHsCmd GhcTc)
+mkCmdMatchGroupTc x =
+#if defined(__MHS__)
+  unsafeCoerce x
+#else
+  x
 #endif
 
 arrowTyConKind :: Kind          --  *->*->*
