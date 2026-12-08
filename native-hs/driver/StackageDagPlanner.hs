@@ -18,7 +18,6 @@ module StackageDagPlanner
 
 import qualified Data.ByteString.Char8 as BC
 import Data.List (intercalate, sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgCasHasher (hashRaw, hashToHex)
@@ -103,7 +102,14 @@ tarjanSCC graph = reverse (finishAll nodes initState)
       let idx1 = Map.insert v next idx
           low1 = Map.insert v next low
           st0 = (idx1, low1, v:stk, Set.insert v onStk, comps, next + 1)
-          st1 = Data.List.foldl' (visitEdge v) st0 (Map.findWithDefault [] v graph)
+          -- Total strict tail walk over the out-neighbors (no list-walk
+          -- combinators): each successor updates the Tarjan state in
+          -- turn, forcing the state to WHNF every step.
+          st1 = visitAll st0 (Map.findWithDefault [] v graph)
+          visitAll acc [] = acc
+          visitAll acc (w : ws) =
+            let acc' = visitEdge v acc w
+             in acc' `seq` visitAll acc' ws
           lowV = getLow st1 v
        in if lowV == getIdx st1 v
             then popComp v st1
@@ -189,7 +195,14 @@ planWaves nodes =
       cycles = [sort c | c <- sccs, length c > 1]
         ++ [[v] | v <- sort (Set.toList selfLoop), not (v `Set.member` cyclic)]
       waveMap = kahnLevels edges (Set.union cycNodes Set.empty)
-      maxW = if Map.null waveMap then 0 else maximum (Map.elems waveMap)
+      -- Total strict maximum over wave levels: the empty map yields 0
+      -- (matching the old guarded 'maximum'); levels are non-negative.
+      -- Explicit strict tail walk (no list-walk combinators), value-identical.
+      maxW = goMax 0 (Map.elems waveMap)
+      goMax acc [] = acc
+      goMax acc (y : ys) =
+        let acc' = max acc y
+         in acc' `seq` goMax acc' ys
       waves =
         [ sort [v | (v, w) <- Map.toList waveMap, w == i]
         | i <- [0 .. maxW]
@@ -249,9 +262,14 @@ testReadyWaves buildWave testEdges live = loop (Set.size live + 1) buildWave
       | otherwise = loop (fuel - 1) tw2
       where
         tw2 = Map.mapWithKey raise tw
-        raise p w =
-          maximum
-            (w : [Map.findWithDefault 0 d tw | d <- deps p])
+        -- Total strict maximum over a provably non-empty seed (the old
+        -- 'maximum' over the same @(w : ...)@ spine); value-identical.
+        -- Explicit strict tail walk (no list-walk combinators).
+        raise p w = goRaise w [Map.findWithDefault 0 d tw | d <- deps p]
+        goRaise acc [] = acc
+        goRaise acc (y : ys) =
+          let acc' = max acc y
+           in acc' `seq` goRaise acc' ys
         deps p =
           [d | d <- Map.findWithDefault [] p testEdges, Set.member d live]
 
@@ -278,16 +296,22 @@ kahnLevels edges skipSet = layer 0 indeg0 Map.empty
       | otherwise = layer (w + 1) dg2 levels2
       where
         zero = sort [v | (v, k) <- Map.toList dg, k == 0, not (Map.member v levels)]
-        levels2 = Data.List.foldl' (\m v -> Map.insert v w m) levels zero
-        dg2 =
-          Data.List.foldl'
-            (\m v ->
-               Data.List.foldl'
-                 (\m2 u -> Map.adjust (subtract 1) u m2)
-                 m
-                 (Map.findWithDefault [] v dependents))
-            dg
-            zero
+        -- Explicit strict tail walks (no list-walk combinators), value-identical
+        -- to the old strict left walks with the same steps.
+        levels2 = insertAll levels zero
+        insertAll acc [] = acc
+        insertAll acc (v : vs) =
+          let acc' = Map.insert v w acc
+           in acc' `seq` insertAll acc' vs
+        dg2 = decAll dg zero
+        decAll acc [] = acc
+        decAll acc (v : vs) =
+          let acc' = decOne acc (Map.findWithDefault [] v dependents)
+           in acc' `seq` decAll acc' vs
+        decOne acc [] = acc
+        decOne acc (u : us) =
+          let acc' = Map.adjust (subtract 1) u acc
+           in acc' `seq` decOne acc' us
 
 -- ------------------------------------------------------------- CAS keys
 

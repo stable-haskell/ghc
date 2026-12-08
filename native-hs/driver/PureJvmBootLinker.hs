@@ -77,7 +77,6 @@ import Data.Bits ((.|.), shiftL)
 import Data.Char (isHexDigit, isSpace)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, partition, sort, sortOn)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word16, Word32)
@@ -383,8 +382,15 @@ unboxIntEntry entry mm = case entryBinders of
       where
         go :: Set.Set MstgIdent -> MstgExpr -> Set.Set MstgIdent
         go acc = \case
-          MCase s b _ alts -> foldl goAlt (Set.insert (binderIdent b) (go acc s)) alts
-            where goAlt a (MstgAlt _ bs r) = go (foldr (Set.insert . binderIdent) a bs) r
+          MCase s b _ alts -> goAlts (Set.insert (binderIdent b) (go acc s)) alts
+            where
+              -- Explicit strict tail walk over the alternatives (no
+              -- list-walk combinators): each arm extends the binder set in turn,
+              -- forcing the accumulator to WHNF every step.
+              goAlts a [] = a
+              goAlts a (MstgAlt _ bs r : rest) =
+                let a' = go (foldr (Set.insert . binderIdent) a bs) r
+                 in a' `seq` goAlts a' rest
           MLet _ binds r -> goBinds acc binds r
           MLetNoEscape _ binds r -> goBinds acc binds r
           MTick _ r -> go acc r
@@ -753,15 +759,20 @@ entryModuleFirst entryMod mods =
 --   silently here (unlike 'targetProfileFor'); 'linkWorkloadJarOpt'
 --   runs it before linking.
 --
--- Every fold below uses @Data.List.foldl'@ (qualified spelling, so
--- GHC 9.8.4 and 9.14 agree); every validator is total and pure, and
--- every refusal carries its reason.
+-- Every strict walk below is an explicit tail recursion forcing its
+-- accumulator every step (so GHC 9.8.4 and 9.14 agree); every validator
+-- is total and pure, and every refusal carries its reason.
 
--- | Strict integer sum via 'Data.List.foldl'': space-tight, and the
--- qualified spelling keeps GHC 9.8.4 and 9.14 in agreement.
+-- | Strict integer sum via explicit tail recursion: space-tight, and the
+-- spelling keeps GHC 9.8.4 and 9.14 in agreement.
 -- See Note [W199 Pure JVM Boot Linker Hardening].
 strictSum :: [Int] -> Int
-strictSum = Data.List.foldl' (+) 0
+strictSum xs = goStrictSum 0 xs
+  where
+    goStrictSum acc [] = acc
+    goStrictSum acc (y : ys) =
+      let acc' = acc + y
+       in acc' `seq` goStrictSum acc' ys
 
 -- | Pinned @ClassFile@ major version (Java 25) this linker emits.
 -- See Note [W199 Pure JVM Boot Linker Hardening].
@@ -823,11 +834,13 @@ checkDuplicateBootModules mods = case dupes of
   where
     dupes = Map.keys (Map.filter (> 1) counts)
     counts :: Map.Map String Int
-    counts =
-      Data.List.foldl'
-        (\acc mm -> Map.insertWith (+) (mstgName mm) 1 acc)
-        Map.empty
-        mods
+    -- Explicit strict tail walk (no list-walk combinators), value-identical to
+    -- the old strict left walk with the same step.
+    counts = goCounts Map.empty mods
+    goCounts acc [] = acc
+    goCounts acc (mm : rest) =
+      let acc' = Map.insertWith (+) (mstgName mm) 1 acc
+       in acc' `seq` goCounts acc' rest
 
 -- | Valid managed-target spellings for this linker.
 -- See Note [W199 Pure JVM Boot Linker Hardening].
@@ -863,8 +876,15 @@ checkMstgTargets mods
         [] -> Left "link: no input modules"
   where
     badTargets = [mstgTarget mm | mm <- mods, mstgTarget mm `notElem` validLinkTargets]
-    distinctTargets =
-      Data.List.foldl' (\acc t -> if t `elem` acc then acc else acc ++ [t]) []
+    -- Explicit strict tail walk (no list-walk combinators), value-identical:
+    -- first occurrence wins, order-preserving.
+    distinctTargets xs = goDistinct [] xs
+    goDistinct acc [] = acc
+    goDistinct acc (t : rest)
+      | t `elem` acc = goDistinct acc rest
+      | otherwise =
+          let acc' = acc ++ [t]
+           in acc' `seq` goDistinct acc' rest
 
 -- ---------------------------------------------------------------------------
 -- Selective reachable boot-module closure
@@ -1101,7 +1121,13 @@ findManifest jar = do
 manifestHeaders :: BS.ByteString -> [(String, String)]
 manifestHeaders payload = reverse (flush cur acc)
   where
-    (cur, acc) = foldl step (Nothing, []) (BSC.lines payload)
+    -- Explicit strict tail walk over the manifest lines (no list-walk
+    -- combinators), value-identical to the old strict left walk.
+    (cur, acc) = goLines (Nothing, []) (BSC.lines payload)
+    goLines st [] = st
+    goLines st (raw : rest) =
+      let st' = step st raw
+       in st' `seq` goLines st' rest
     flush Nothing held = held
     flush (Just kv) held = kv : held
     step (curLine, held) raw =

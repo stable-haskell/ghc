@@ -205,10 +205,15 @@ zlibStored bytes = [0x78, 0x01] ++ blocks bytes ++ adlerBytes bytes
 
 adlerBytes :: [Word8] -> [Word8]
 adlerBytes bs =
-  let (a, b) = foldl step (1 :: Word32, 0 :: Word32) bs
-      step (x, y) w =
+  -- Total strict tail walk over the bytes (no list-walk combinators): the
+  -- accumulator pair is forced to WHNF every step, exactly like the
+  -- old strict left walk with the same step.
+  let (a, b) = goAdler (1 :: Word32) (0 :: Word32) bs
+      goAdler x y [] = (x, y)
+      goAdler x y (w : ws) =
         let x1 = (x + fromIntegral w) `mod` 65521
-         in (x1, (y + x1) `mod` 65521)
+            y1 = (y + x1) `mod` 65521
+         in x1 `seq` y1 `seq` goAdler x1 y1 ws
       -- Adler-32 layout is (b .<<. 16) .|. a: the sums word rides high.
       s = b * 65536 + a
    in [ fromIntegral ((s `shiftR` 24) .&. 0xFF)
@@ -218,11 +223,20 @@ adlerBytes bs =
       ]
 
 -- | CRC-32 (ISO 3309, reflected) for PNG chunk integrity.
+-- Total strict tail walks (no list-walk combinators): the outer walk threads
+-- the CRC over the bytes and the inner walk applies the bit step
+-- exactly eight times per byte, value-identical to the old walks.
 crc32 :: [Word8] -> Word32
-crc32 = xor 0xFFFFFFFF . foldl step 0xFFFFFFFF
+crc32 ws = xor 0xFFFFFFFF (goCrc 0xFFFFFFFF ws)
   where
-    step c w = foldl bit (c `xor` fromIntegral w) [1 .. (8 :: Int)]
-    bit c _ =
-      if c .&. 1 == 1
-        then (c `shiftR` 1) `xor` 0xEDB88320
-        else c `shiftR` 1
+    goCrc acc [] = acc
+    goCrc acc (w : rest) =
+      let acc' = goBits (acc `xor` fromIntegral w) (8 :: Int)
+       in acc' `seq` goCrc acc' rest
+    goBits c 0 = c
+    goBits c n =
+      let c' =
+            if c .&. 1 == 1
+              then (c `shiftR` 1) `xor` 0xEDB88320
+              else c `shiftR` 1
+       in c' `seq` goBits c' (n - 1)
