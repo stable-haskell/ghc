@@ -223,6 +223,36 @@ main = do
 
 -- ------------------------------------------------------------ samples
 
+-- Note [Total List Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every list lookup in this module is total: 'atMay' uses 'drop'
+-- plus an explicit constructor match ('Nothing' on negative or
+-- out-of-range positions), 'lastIs' matches on 'reverse' instead of
+-- partial 'last', and prefix drops use total 'take' instead of
+-- partial 'init'. Out-of-range probes fail closed as 'False' (or a
+-- benign fallback) rather than throwing on '(!!)'/'last'/'init'.
+
+-- | Total indexed read ('Nothing' for negative or out-of-range).
+-- See Note [Total List Indexing].
+atMay :: [a] -> Int -> Maybe a
+atMay xs i
+  | i < 0 = Nothing
+  | otherwise = case drop i xs of
+      (y : _) -> Just y
+      [] -> Nothing
+
+-- | Total last-byte check ('False' on empty input).
+-- See Note [Total List Indexing].
+lastIs :: Eq a => [a] -> a -> Bool
+lastIs xs want = case reverse xs of
+  (y : _) -> y == want
+  [] -> False
+
+-- | Total drop-last: all but the final element, '[]' on empty input.
+-- See Note [Total List Indexing].
+dropLast :: [a] -> [a]
+dropLast xs = take (length xs - 1) xs
+
 docHash :: String
 docHash = replicate 64 'a'
 
@@ -663,8 +693,8 @@ checkStructure cls = do
     assert ("nonempty code in " ++ methodName m) (not (null (codeBytes (codeOf m))))
   forM_ [initM, infoM, runM, b0, b1] $ \m ->
     assert ("positive max_stack in " ++ methodName m) (codeMaxStack (codeOf m) > 0)
-  assert "ctor returns" (last (codeBytes (codeOf initM)) == 0xb1)
-  assert "info areturns" (last (codeBytes (codeOf infoM)) == 0xb0)
+  assert "ctor returns" (lastIs (codeBytes (codeOf initM)) 0xb1)
+  assert "info areturns" (lastIs (codeBytes (codeOf infoM)) 0xb0)
   let infoCode = codeBytes (codeOf infoM)
   assert "info is the 7-byte direct read" (length infoCode == 7)
   assert "info opens aload_0; getfield" (take 2 infoCode == [0x2a, 0xb4])
@@ -674,7 +704,7 @@ checkStructure cls = do
   assert "b0 carries lmul" (0x69 `elem` codeBytes (codeOf b0))
   assert "b0 carries lsub" (0x65 `elem` codeBytes (codeOf b0))
   assert "b0 carries lastore for the bank write" (0x50 `elem` codeBytes (codeOf b0))
-  assert "b0 ireturns" (last (codeBytes (codeOf b0)) == 0xac)
+  assert "b0 ireturns" (lastIs (codeBytes (codeOf b0)) 0xac)
   assert "run carries tableswitch" (0xaa `elem` codeBytes (codeOf runM))
   assert "run opens iload_1" (take 1 (codeBytes (codeOf runM)) == [0x1b])
   assert "ctor carries anewarray" (0xbd `elem` codeBytes (codeOf initM))
@@ -1142,7 +1172,7 @@ checkSameFrameBoundary = do
     Just bytes -> pure bytes
     Nothing -> ioError (userError "boundary-63 probe lost its StackMapTable")
   assert "delta-63 table is full plus one same_frame byte" (length smt63 == 16)
-  assert "delta-63 second entry is same_frame tag 63" (smt63 !! 15 == 63)
+  assert "delta-63 second entry is same_frame tag 63" (atMay smt63 15 == Just 63)
   frames63 <- checkFramesDecode (clsCP cls63) smt63
   assert "boundary-63 keeps both frames" (length frames63 == 2)
   case frames63 of
@@ -1155,7 +1185,7 @@ checkSameFrameBoundary = do
     Just bytes -> pure bytes
     Nothing -> ioError (userError "boundary-64 probe lost its StackMapTable")
   assert "delta-64 table is two full_frames" (length smt64 == 28)
-  assert "delta-64 second entry is full_frame tag 255" (smt64 !! 15 == 255)
+  assert "delta-64 second entry is full_frame tag 255" (atMay smt64 15 == Just 255)
   assert "delta-64 second entry delta is 64" (take 2 (drop 16 smt64) == [0, 64])
   frames64 <- checkFramesDecode (clsCP cls64) smt64
   assert "boundary-64 keeps both frames" (length frames64 == 2)
@@ -1711,7 +1741,7 @@ checkJar = do
     assert "central size matches local" (centralSize central == jarSize local)
   let localLens =
         [30 + length (jarName row) + fromInteger (jarSize row) | row <- locals]
-      wantOffs = init (scanl (+) 0 localLens)
+      wantOffs = take (length localLens) (scanl (+) 0 localLens)
   assert "central offsets are cumulative"
     (map centralOffset centrals == map toInteger wantOffs)
   let localTotal = sum localLens
@@ -2339,7 +2369,7 @@ miniEnvelopeJson =
 -- injected before the closing brace.
 injectTopJson :: String -> BS.ByteString
 injectTopJson extra =
-  BS.pack (map (fromIntegral . ord) (init miniEnvelopeJson ++ extra ++ "}"))
+  BS.pack (map (fromIntegral . ord) (dropLast miniEnvelopeJson ++ extra ++ "}"))
 
 checkEnvelopeDecodeNegatives :: IO ()
 checkEnvelopeDecodeNegatives = do
@@ -2392,21 +2422,25 @@ checkJarRaw = do
   assert "raw jar emission is byte-identical" (first == second)
   parsed <- expectRight "raw jar parses" (readZipEntriesRaw first)
   assert "raw jar carries manifest plus two entries" (length parsed == 3)
-  assert "raw manifest leads" (zerPath (parsed !! 0) == "META-INF/MANIFEST.MF")
-  assert "raw manifest is STORED" (zerMethod (parsed !! 0) == 0)
+  assert "raw manifest leads" (fmap zerPath (atMay parsed 0) == Just "META-INF/MANIFEST.MF")
+  assert "raw manifest is STORED" (fmap zerMethod (atMay parsed 0) == Just 0)
   assert "raw entries sort by path"
     (map zerPath parsed ==
       ["META-INF/MANIFEST.MF", "empty.deflated", "hello.txt"])
   assert "raw STORED entry preserves method, crc and sizes"
-    (let e = parsed !! 2
-     in zerMethod e == 0 && zerCrc32 e == crc32 helloPayload
-       && zerUncompSize e == fromIntegral (BS.length helloPayload)
-       && zerPayload e == helloPayload)
+    (case atMay parsed 2 of
+       Just e -> zerMethod e == 0 && zerCrc32 e == crc32 helloPayload
+         && zerUncompSize e == fromIntegral (BS.length helloPayload)
+         && zerPayload e == helloPayload
+       Nothing -> False)
   assert "raw DEFLATED entry preserves bytes, crc and sizes"
-    (let e = parsed !! 1
-     in zerMethod e == 8 && zerCrc32 e == 0 && zerUncompSize e == 0
-       && zerPayload e == deflatedPayload)
-  let manifestBytes = zerPayload (parsed !! 0)
+    (case atMay parsed 1 of
+       Just e -> zerMethod e == 8 && zerCrc32 e == 0 && zerUncompSize e == 0
+         && zerPayload e == deflatedPayload
+       Nothing -> False)
+  let manifestBytes = case atMay parsed 0 of
+        Just e -> zerPayload e
+        Nothing -> BS.empty
   assert "raw manifest carries Main-Class"
     (BS.pack (map (fromIntegral . ord) "Main-Class: com.Example") `BS.isInfixOf` manifestBytes)
   assert "raw manifest carries the extra header"
@@ -4581,7 +4615,12 @@ srclocHexEncode = concatMap encodeChar
   where
     encodeChar c = pad (go (fromEnum c) "")
     go 0 acc = acc
-    go n acc = go (n `div` 16) ("0123456789abcdef" !! (n `mod` 16) : acc)
+    -- Total hex digit: 'n `mod` 16' is always 0..15, and 'atMay'
+    -- fails closed to '0' instead of throwing. See Note [Total List Indexing].
+    go n acc = go (n `div` 16) (hexDigit (n `mod` 16) : acc)
+    hexDigit i = case atMay "0123456789abcdef" i of
+      Just d -> d
+      Nothing -> '0'
     pad digits = case digits of
       [] -> "00"
       [d] -> ['0', d]

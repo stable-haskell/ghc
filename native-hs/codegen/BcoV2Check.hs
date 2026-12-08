@@ -674,6 +674,13 @@ runCodecChecks ref label m = do
     check ref ("width: ref regs in range: " ++ tag)
       (all (\w -> fromIntegral w < limit) rs)
   -- Module-level pins.
+  -- Note [Total List Indexing]
+  -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+  -- 'livePcInRange' below indexes 'modFuns' totally: 'drop' plus an
+  -- explicit constructor match yields 'False' on out-of-range
+  -- function indices instead of throwing on '(!!)', and the
+  -- 'validate: return site OOB' negative drops the last code word
+  -- with total 'take' instead of partial 'init'.
   check ref ("module: profile 64-bit: " ++ label)
     (mpWordBits (modProfile m) == 64)
   check ref ("module: exports in range: " ++ label)
@@ -686,9 +693,13 @@ runCodecChecks ref label m = do
     hasBit mask bit = (mask .&. bit) /= 0
     pcInRange mo (pc, _) = any (\f -> pc >= 0 && pc < length (funCode f)) (modFuns mo)
     livePcInRange mo (fi, lm) =
-      fromIntegral fi < length (modFuns mo)
-      && all (\(pc, _) -> pc >= 0 && pc < length (funCode (modFuns mo !! fromIntegral fi)))
-             (liveEntries lm)
+      -- Total indexing: 'drop' plus a constructor match instead of
+      -- '(!!)'. See Note [Total List Indexing].
+      case drop (fromIntegral fi) (modFuns mo) of
+        (f : _) ->
+          all (\(pc, _) -> pc >= 0 && pc < length (funCode f))
+            (liveEntries lm)
+        [] -> False
 
 -- ---------------------------------------------------------------------------
 -- validateModule negatives on a real compiled module
@@ -713,7 +724,7 @@ runValidateNegatives ref m = do
               mJmp = m { modFuns = fJmp : fs }
           check ref "validate: branch OOB rejected"
             (any ("target out of range" `isInfixOf`) (validateModule mJmp))
-          let fRet = f { funCode = init (funCode f) ++ [Return 99] }
+          let fRet = f { funCode = take (length (funCode f) - 1) (funCode f) ++ [Return 99] }
               mRet = m { modFuns = fRet : fs }
           check ref "validate: return site OOB rejected"
             (any ("return site" `isInfixOf`) (validateModule mRet))

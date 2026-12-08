@@ -81,6 +81,7 @@ import Data.Bits ((.&.), shiftR)
 import Data.Char (toUpper)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
@@ -134,7 +135,7 @@ checkEq ref want got label =
 
 -- | Apply emitted moves to a symbolic slot file.
 applyMoves :: Map.Map Int Int -> [SlotMove] -> Map.Map Int Int
-applyMoves = foldl step
+applyMoves = Data.List.foldl' step
   where
     step env (SlotMove d s) = Map.insert d (Map.findWithDefault (-1) s env) env
 
@@ -223,7 +224,7 @@ agreementMoves ref = do
           -- destination; every real destination is written once.
           realDsts = [d | d <- dsts, d /= t]
       in do
-        check r (1 + foldl max 0 (concatMap (\(d, s) -> [d, s]) p) == t) "P1 tmp slot"
+        check r (1 + Data.List.foldl' max 0 (concatMap (\(d, s) -> [d, s]) p) == t) "P1 tmp slot"
         check r (length realDsts == Set.size (Set.fromList realDsts)) "P1 single writer"
         check r (not (t `elem` [d | (d, _) <- dedupB3 p])) "P1 tmp distinct"
 

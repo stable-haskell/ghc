@@ -449,7 +449,11 @@ lookupDesc
 lookupDesc code fn pc descs idx
   | idx < 0 || idx >= length descs =
       mkErr code (fnName fn) (Just pc) ("descriptor index out of bounds")
-  | otherwise = Right (descs !! idx)
+  | otherwise = case lookupIx descs idx of
+      Just d -> Right d
+      -- Unreachable after the bounds guard above; fail closed.
+      -- See Note [Total List Indexing].
+      Nothing -> mkErr code (fnName fn) (Just pc) ("descriptor index out of bounds")
 
 checkTarget
   :: VerifyCode -> BcoV2Func -> Int -> Int -> Either VerifyError ()
@@ -553,25 +557,25 @@ checkEnv fn pc idx
   | otherwise = Right ()
 
 checkCon :: BcoV2Func -> Int -> Int -> Int -> Either VerifyError ()
-checkCon fn pc conIdx nFields
-  | conIdx < 0 || conIdx >= length (fnConArity fn) =
-      mkErr ConBound (fnName fn) (Just pc) "constructor index out of bounds"
-  | nFields /= fnConArity fn !! conIdx =
-      mkErr ConArity (fnName fn) (Just pc) "constructor field-count mismatch"
-  | otherwise = Right ()
+checkCon fn pc conIdx nFields =
+  case lookupIx (fnConArity fn) conIdx of
+    -- See Note [Total List Indexing].
+    Nothing -> mkErr ConBound (fnName fn) (Just pc) "constructor index out of bounds"
+    Just arity
+      | nFields /= arity ->
+          mkErr ConArity (fnName fn) (Just pc) "constructor field-count mismatch"
+      | otherwise -> Right ()
 
 checkField :: BcoV2Func -> Int -> Int -> Int -> Either VerifyError ()
-checkField fn pc conIdx fieldIdx = do
-  checkConArityOnly
-  if fieldIdx < 0 || fieldIdx >= fnConArity fn !! conIdx
-    then mkErr FieldBound (fnName fn) (Just pc) "field index out of bounds"
-    else Right ()
-  where
-    checkConArityOnly :: Either VerifyError ()
-    checkConArityOnly
-      | conIdx < 0 || conIdx >= length (fnConArity fn) =
-          mkErr ConBound (fnName fn) (Just pc) "constructor index OOB"
-      | otherwise = Right ()
+checkField fn pc conIdx fieldIdx =
+  case lookupIx (fnConArity fn) conIdx of
+    -- See Note [Total List Indexing].
+    Nothing ->
+      mkErr ConBound (fnName fn) (Just pc) "constructor index OOB"
+    Just arity
+      | fieldIdx < 0 || fieldIdx >= arity ->
+          mkErr FieldBound (fnName fn) (Just pc) "field index out of bounds"
+      | otherwise -> Right ()
 
 -- | The final instruction must transfer control out; falling off the end of
 -- the instruction stream is rejected.
@@ -629,10 +633,17 @@ regInit :: FlowFact -> BcoV2Reg -> Maybe Bool
 regInit fact (WReg i) = lookupIx (ffInitW fact) i
 regInit fact (RReg i) = lookupIx (ffInitR fact) i
 
+-- Note [Total List Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- All list indexing in this module is total: 'lookupIx' uses 'drop'
+-- plus an explicit constructor match, so negative or out-of-range
+-- positions yield 'Nothing' instead of throwing on '(!!)'.
 lookupIx :: [a] -> Int -> Maybe a
 lookupIx xs i
-  | i < 0 || i >= length xs = Nothing
-  | otherwise = Just (xs !! i)
+  | i < 0 = Nothing
+  | otherwise = case drop i xs of
+      (y : _) -> Just y
+      [] -> Nothing
 
 setIx :: [a] -> Int -> a -> [a]
 setIx xs i v = take i xs ++ [v] ++ drop (i + 1) xs
