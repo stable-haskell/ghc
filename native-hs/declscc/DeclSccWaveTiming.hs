@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Deterministic wave-timing receipts and cold-vs-warm rebuild cost
 -- helpers over the Boot-207 declaration wave plan.
@@ -165,9 +166,11 @@ expectLit want input = case stripPrefix want input of
 parseInt :: String -> Either String (Int, String)
 parseInt input = case span isDigit input of
   ([], _rest) -> Left "wave timing: truncated receipt: expected number"
-  (digits, rest) -> Right (foldl step 0 digits, rest)
+  -- Total: explicit strict recursion over the digits (no bare 'foldl').
+  (digits, rest) -> Right (goDigits 0 digits, rest)
   where
-    step acc d = acc * 10 + fromEnum d - fromEnum '0'
+    goDigits !acc [] = acc
+    goDigits !acc (d : ds) = goDigits (acc * 10 + fromEnum d - fromEnum '0') ds
 
 -- | Parse one 64-hex digest at the head of the input.
 -- See Note [Wave Timing Receipts].

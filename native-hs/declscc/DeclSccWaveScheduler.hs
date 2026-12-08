@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Parallel Decl-SCC topological wave planner and cross-unit re-export
 -- ABI verifier.
@@ -59,7 +60,6 @@ module DeclSccWaveScheduler
 
 import Data.Char (isHexDigit)
 import Data.List (intercalate, sort)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -129,16 +129,29 @@ kahn norm remaining
                 ++ intercalate "," (sort (Set.toList left)))
       | otherwise =
           let level = Set.toAscList ready
-              left' = Data.List.foldl' (flip Set.delete) left level
-              (newReady, indeg') =
-                Data.List.foldl' release (Set.empty, indeg) level
-              release st u = Data.List.foldl' releaseOne st
-                (Set.toList (Map.findWithDefault Set.empty u dependents))
+              -- Total: explicit strict recursion over the wave (no bare 'foldl'').
+              left' = deleteAll left level
+              (newReady, indeg') = releaseAll (Set.empty, indeg) level
+              -- Total: explicit strict recursion over one member's
+              -- dependents (no bare 'foldl'').
+              releaseAll !st [] = st
+              releaseAll !st (u : rest) =
+                releaseAll (releaseOneByOne st
+                  (Set.toList (Map.findWithDefault Set.empty u dependents))) rest
+              -- Total: explicit strict recursion over dependent labels
+              -- (no bare 'foldl'').
+              releaseOneByOne !st [] = st
+              releaseOneByOne !st (m : rest) =
+                releaseOneByOne (releaseOne st m) rest
               releaseOne (rq, im) m =
                 let c = Map.findWithDefault 0 m im - 1
-                    im' = Map.insert m c im
+                    !im' = Map.insert m c im
                 in if c == 0 then (Set.insert m rq, im') else (rq, im')
           in go newReady indeg' left' (level : acc)
+    -- Total: strict set-difference of one wave from the remaining
+    -- labels (no bare 'foldl'').
+    deleteAll !s [] = s
+    deleteAll !s (u : rest) = deleteAll (Set.delete u s) rest
 
 -- | The canonical waves of a plan, outermost first (level 0 first).
 waveLevels :: WavePlan -> [[String]]
