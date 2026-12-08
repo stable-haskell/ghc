@@ -466,33 +466,47 @@ rnBindLHS :: NameMaker
           -- (i.e., any free variables of the pattern)
           -> RnM (HsBindLR GhcRn GhcPs)
 
-rnBindLHS name_maker _ bind@(PatBind { pat_lhs = pat, pat_mult = pat_mult })
+rnBindLHS name_maker _ (PatBind { pat_lhs = pat, pat_mult = pat_mult, pat_rhs = pat_rhs })
   = do
       -- we don't actually use the FV processing of rnPatsAndThen here
       (pat',pat'_fvs) <- rnBindPat name_maker pat
       (pat_mult', mult'_fvs) <- rnHsMultAnnWith (rnLHsType PatCtx) pat_mult
-      return (bind { pat_lhs = pat', pat_ext = pat'_fvs `plusFV` mult'_fvs, pat_mult = pat_mult' })
+      -- Rebuild rather than update: MicroHs does not retarget the pass
+      -- parameter when a record field changes it.
+      return (PatBind { pat_lhs = pat'
+                      , pat_ext = pat'_fvs `plusFV` mult'_fvs
+                      , pat_mult = pat_mult'
+                      , pat_rhs = pat_rhs })
                 -- We temporarily store the pat's FVs in bind_fvs;
                 -- gets updated to the FVs of the whole bind
                 -- when doing the RHS below
 
-rnBindLHS name_maker _ bind@(FunBind { fun_id = rdr_name })
+rnBindLHS name_maker _ (FunBind { fun_id = rdr_name, fun_matches = fun_matches })
   = do { name <- applyNameMaker name_maker rdr_name
-       ; return (bind { fun_id = name
-                      , fun_ext = noExtField }) }
+       ; return (FunBind { fun_id = name
+                         , fun_ext = noExtField
+                         , fun_matches = fun_matches }) }
 
-rnBindLHS name_maker _ (PatSynBind x psb@PSB{ psb_id = rdrname })
+rnBindLHS name_maker _ (PatSynBind _ PSB{ psb_id = rdrname, psb_args = psb_args, psb_def = psb_def, psb_dir = psb_dir })
   | isTopRecNameMaker name_maker
   = do { addLocM checkConName rdrname
        ; name <-
            lookupLocatedTopBndrRnN WL_ConLike rdrname -- Should be in scope already
-       ; return (PatSynBind x psb{ psb_ext = noAnn, psb_id = name }) }
+       ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
+                                            , psb_id = name
+                                            , psb_args = psb_args
+                                            , psb_def = psb_def
+                                            , psb_dir = psb_dir })) }
 
   | otherwise  -- Pattern synonym, not at top level
   = do { addErr localPatternSynonymErr  -- Complain, but make up a fake
                                         -- name so that we can carry on
        ; name <- applyNameMaker name_maker rdrname
-       ; return (PatSynBind x psb{ psb_ext = noAnn, psb_id = name }) }
+       ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
+                                            , psb_id = name
+                                            , psb_args = psb_args
+                                            , psb_def = psb_def
+                                            , psb_dir = psb_dir })) }
   where
     localPatternSynonymErr :: TcRnMessage
     localPatternSynonymErr = TcRnIllegalPatSynDecl rdrname
@@ -511,11 +525,12 @@ rnLBind sig_fn (L loc bind)
 rnBind :: (Name -> [Name])        -- Signature tyvar function
        -> HsBindLR GhcRn GhcPs
        -> RnM (HsBind GhcRn, [Name], Uses)
-rnBind _ bind@(PatBind { pat_lhs = pat
-                       , pat_rhs = grhss
-                                   -- pat fvs were stored in bind_fvs
-                                   -- after processing the LHS
-                       , pat_ext = pat_fvs })
+rnBind _ (PatBind { pat_lhs = pat
+                  , pat_rhs = grhss
+                              -- pat fvs were stored in bind_fvs
+                              -- after processing the LHS
+                  , pat_mult = pat_mult
+                  , pat_ext = pat_fvs })
   = do  { mod <- getModule
         ; (grhss', rhs_fvs) <- rnGRHSs PatBindRhs rnLExpr grhss
 
@@ -531,8 +546,10 @@ rnBind _ bind@(PatBind { pat_lhs = pat
                 -- As well as dependency analysis, we need these for the
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
               bndrs = collectPatBinders @GhcRn CollNoDictBinders pat
-              bind' = bind { pat_rhs  = grhss'
-                           , pat_ext = fvs' }
+              bind' = PatBind { pat_lhs = pat
+                              , pat_mult = pat_mult
+                              , pat_rhs = grhss'
+                              , pat_ext = fvs' }
 
         -- Warn if the pattern binds no variables
         -- See Note [Pattern bindings that bind no variables]
@@ -543,8 +560,8 @@ rnBind _ bind@(PatBind { pat_lhs = pat
         ; fvs' `seq` -- See Note [Free-variable space leak]
           return (bind', bndrs, all_fvs) }
 
-rnBind sig_fn bind@(FunBind { fun_id = name
-                            , fun_matches = matches })
+rnBind sig_fn (FunBind { fun_id = name
+                       , fun_matches = matches })
        -- invariant: no free vars here when it's a FunBind
   = do  { let plain_name = unLoc name
 
@@ -552,7 +569,9 @@ rnBind sig_fn bind@(FunBind { fun_id = name
                                 -- bindSigTyVars tests for LangExt.ScopedTyVars
                                  rnMatchGroup (mkPrefixFunRhs name noAnn)
                                               rnLExpr matches
-        ; let is_infix = isInfixFunBind bind
+        ; let is_infix = isInfixFunBind (FunBind { fun_ext = noExtField
+                                                     , fun_id = name
+                                                     , fun_matches = matches })
         ; when is_infix $ checkPrecMatch plain_name matches'
 
         ; mod <- getModule
@@ -562,14 +581,15 @@ rnBind sig_fn bind@(FunBind { fun_id = name
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
 
         ; fvs' `seq` -- See Note [Free-variable space leak]
-          return (bind { fun_matches = matches'
-                       , fun_ext     = fvs' },
+          return (FunBind { fun_ext = fvs'
+                          , fun_id = name
+                          , fun_matches = matches' },
                   [plain_name], rhs_fvs)
       }
 
-rnBind sig_fn (PatSynBind x bind)
+rnBind sig_fn (PatSynBind _ bind)
   = do  { (bind', name, fvs) <- rnPatSynBind sig_fn bind
-        ; return (PatSynBind x bind', name, fvs) }
+        ; return (PatSynBind noExtField bind', name, fvs) }
 
 rnBind _ (VarBind { var_ext = x }) = dataConCantHappen x
 
@@ -829,7 +849,8 @@ rnPatSynBind sig_fn bind@(PSB { psb_id = L l name
                 -- As well as dependency analysis, we need these for the
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
 
-              bind' = bind{ psb_args = details'
+              bind' = PSB { psb_id = L l name
+                          , psb_args = details'
                           , psb_def = pat'
                           , psb_dir = dir'
                           , psb_ext = fvs' }
@@ -1033,11 +1054,13 @@ rnMethodBindLHS :: Bool -> Name
                 -> LHsBindLR GhcPs GhcPs
                 -> LHsBindsLR GhcRn GhcPs
                 -> RnM (LHsBindsLR GhcRn GhcPs)
-rnMethodBindLHS _ cls (L loc bind@(FunBind { fun_id = name })) rest
+rnMethodBindLHS _ cls (L loc (FunBind { fun_id = name, fun_matches = fun_matches })) rest
   = setSrcSpanA loc $ do
     do { sel_name <- wrapLocMA (lookupInstDeclBndr cls MethodOfClass) name
                      -- We use the selector name as the binder
-       ; let bind' = bind { fun_id = sel_name, fun_ext = noExtField }
+       ; let bind' = FunBind { fun_id = sel_name
+                             , fun_ext = noExtField
+                             , fun_matches = fun_matches }
        ; return (L loc bind' : rest ) }
 
 -- Report error for all other forms of bindings
