@@ -3591,6 +3591,48 @@
       "started_at": "2026-12-06T23:43:36+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 2.19,
+      "completed_at": "2026-12-07T13:52:19+00:00",
+      "delta_min": -42.81,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1595 (linux9-p0-jvm-compiler-rts-43174d08c)",
+      "ratio": 0.0486,
+      "resource_class": "M",
+      "slice_id": "job-1595",
+      "started_at": "2026-12-07T13:50:08+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 2.37,
+      "completed_at": "2026-12-08T00:41:46+00:00",
+      "delta_min": -42.63,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1630 (linux9-p0-wasmgc-14slices-2724e9ddb)",
+      "ratio": 0.0528,
+      "resource_class": "M",
+      "slice_id": "job-1630",
+      "started_at": "2026-12-08T00:39:23+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 4.56,
+      "completed_at": "2026-12-08T07:41:06+00:00",
+      "delta_min": -40.44,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1671 (linux9-p0-clean-pass-6a30cb2fc)",
+      "ratio": 0.1013,
+      "resource_class": "M",
+      "slice_id": "job-1671",
+      "started_at": "2026-12-08T07:36:32+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"
