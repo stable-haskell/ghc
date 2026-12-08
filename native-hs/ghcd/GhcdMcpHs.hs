@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GHC2021 #-}
 -- | Real-GHC 9.14 @.hs@ workspace loading for @ghcd --mcp@.
 --
@@ -29,8 +30,11 @@ module GhcdMcpHs
 
 import Control.Exception (SomeException, try)
 import Data.List (intercalate, isInfixOf, sort, sortOn)
+import qualified Data.List (foldl')
 import Data.Maybe (mapMaybe)
+#if __GLASGOW_HASKELL__ >= 913
 import qualified Data.List.NonEmpty as NE
+#endif
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
@@ -43,7 +47,9 @@ import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.Session (DynFlags, xopt_set)
 import GHC.Parser (parseModule)
 import GHC.LanguageExtensions (Extension (LambdaCase))
+#if __GLASGOW_HASKELL__ >= 913
 import GHC.Parser.Annotation (getHasLoc)
+#endif
 import GHC.Parser.Lexer
 import qualified GHC.Types.Error as GErr
 import GHC.Types.Name.Occurrence (occNameString)
@@ -61,6 +67,14 @@ import GhcdMcpTypes (Span (..), Severity (..), SymId, nullSpan, symIdOf, NameSpa
 import GhcParserExtractor (extractGhcModule)
 import SurfaceSyntax (Decl (..), Lit (..), Module (..), Pat (..), Ty (..), exprFreeVars, lowerClauses, tyFreeVars)
 import qualified SurfaceSyntax as Surf
+
+#if __GLASGOW_HASKELL__ < 913
+-- | 9.8 compatibility: 'getHasLoc' does not exist yet; located AST nodes
+-- carry 'EpAnn' ('SrcSpanAnn''), so unwrap with 'getLoc'/'locA'. See
+-- Note [GHC version compatibility] in 'GhcParserExtractor'.
+getHasLoc :: GenLocated (H.SrcSpanAnn' a) e -> SrcSpan
+getHasLoc = H.locA . getLoc
+#endif
 
 -- Note [Real-Haskell workspace loading]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -235,7 +249,9 @@ walkSig _fname sp s = case s of
   H.FixSig _ext _f -> ([], [], [])
   H.InlineSig _ext _n _s -> ([], [], [])
   H.SpecSig _ext _n _t _i -> ([], [], [])
+#if __GLASGOW_HASKELL__ >= 913
   H.SpecSigE _ext _n _t _i -> ([], [], [])
+#endif
   H.SpecInstSig _ext _t -> ([], [], [])
   H.MinimalSig _ext _f -> ([], [], [])
   H.SCCFunSig _ext _n _f -> ([], [], [])
@@ -258,7 +274,11 @@ walkMatch fname inLet m = case m of
 walkGRHSs :: String -> Bool -> H.GRHSs H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span, Bool)]
 walkGRHSs fname inLet g = case g of
   H.GRHSs{ H.grhssGRHSs = grhss, H.grhssLocalBinds = lbs } ->
+#if __GLASGOW_HASKELL__ >= 913
     concatMap (walkGRHS fname inLet . unLoc) (NE.toList grhss)
+#else
+    concatMap (walkGRHS fname inLet . unLoc) grhss
+#endif
       ++ walkLocalBinds fname lbs
 
 -- | Hole spans of one equation: its guards plus its right-hand side.
@@ -279,6 +299,9 @@ walkGuardStmt :: String -> Bool -> H.Stmt H.GhcPs (H.LHsExpr H.GhcPs) -> [(Span,
 walkGuardStmt fname inLet st = case st of
   H.BindStmt _ _pat scrut -> walkLExpr fname inLet scrut
   H.BodyStmt _ cond _ _ -> walkLExpr fname inLet cond
+#if __GLASGOW_HASKELL__ < 912
+  H.ApplicativeStmt{} -> []
+#endif
   H.LastStmt{} -> []
   H.LetStmt{} -> []
   H.ParStmt{} -> []
@@ -297,6 +320,9 @@ walkLcStmt fname inLet st = case st of
   H.BindStmt _ _pat scrut -> walkLExpr fname inLet scrut
   H.BodyStmt _ cond _ _ -> walkLExpr fname inLet cond
   H.LetStmt _ binds -> walkLocalBinds fname binds
+#if __GLASGOW_HASKELL__ < 912
+  H.ApplicativeStmt{} -> []
+#endif
   H.ParStmt{} -> []
   H.TransStmt{} -> []
   H.RecStmt{} -> []
@@ -365,26 +391,53 @@ walkLBind fname lb = case lb of
 -- See Note [Lowered-form holes in GhcdMcpHs].
 walkLExpr :: String -> Bool -> H.LHsExpr H.GhcPs -> [(Span, Bool)]
 walkLExpr fname inLet le = case unLoc le of
+#if __GLASGOW_HASKELL__ >= 913
   H.HsHole _ext -> [(srcSpanToSpan fname (getHasLoc le), inLet)]
+#else
+  -- On GHC 9.8 holes still parse as 'H.HsUnboundVar' (shared with
+  -- out-of-scope variables, which the extractor refuses): the walker
+  -- records the span so the sentinel pass replaces it before
+  -- extraction. See Note [GHC version compatibility] in
+  -- 'GhcParserExtractor'.
+  H.HsUnboundVar _ext _name -> [(srcSpanToSpan fname (getHasLoc le), inLet)]
+#endif
   H.HsVar _ext _n -> []
   H.HsApp _ext f x -> rec f ++ rec x
+#if __GLASGOW_HASKELL__ >= 910
   H.HsAppType _ext f _ty -> rec f
+#else
+  H.HsAppType _ext f _ _ -> rec f
+#endif
   H.OpApp _ext l o r -> rec l ++ rec o ++ rec r
   H.NegApp _ext _e _s -> []
+#if __GLASGOW_HASKELL__ >= 910
   H.HsPar _ext x -> rec x
+#else
+  H.HsPar _ext _ x _ -> rec x
+#endif
   H.HsLit _ext _l -> []
   H.HsOverLit _ext _o -> []
+#if __GLASGOW_HASKELL__ >= 910
   H.HsLam _ext variant mg -> case variant of
     H.LamSingle -> walkMatches fname inLet mg
     H.LamCase -> walkMatches fname inLet mg
     -- See Note [LamCases in GhcdMcpHs].
     H.LamCases -> walkMatches fname inLet mg
   H.HsLet _ext binds body -> walkLocalBinds fname binds ++ walkLExpr fname True body
+#else
+  H.HsLam _ext mg -> walkMatches fname inLet mg
+  H.HsLamCase _ext _variant mg -> walkMatches fname inLet mg
+  H.HsLet _ext _ binds _ body -> walkLocalBinds fname binds ++ walkLExpr fname True body
+#endif
   H.HsCase _ext scrut mg -> rec scrut ++ walkMatches fname inLet mg
   H.HsIf _ext c t f -> rec c ++ rec t ++ rec f
   H.HsMultiIf _ext alts ->
     -- See Note [Lowered-form holes in GhcdMcpHs].
+#if __GLASGOW_HASKELL__ >= 913
     concatMap (walkGRHS fname inLet . unLoc) (NE.toList alts)
+#else
+    concatMap (walkGRHS fname inLet . unLoc) alts
+#endif
   H.HsDo _ext flavour stmts -> case flavour of
     -- See Note [Lowered-form holes in GhcdMcpHs].
     H.ListComp -> concatMap (walkLcStmt fname inLet . unLoc) (unLoc stmts)
@@ -404,12 +457,23 @@ walkLExpr fname inLet le = case unLoc le of
   H.HsPragE _ext _p x -> rec x
   H.HsProc{} -> []
   H.HsStatic _ext _se -> []
+#if __GLASGOW_HASKELL__ >= 910
   H.HsEmbTy _ext _e -> []
+#endif
+#if __GLASGOW_HASKELL__ >= 912
   H.HsForAll _ext _t _b -> []
   H.HsQual _ext _c _b -> []
   H.HsFunArr _ext _a _b _c -> []
+#endif
+#if __GLASGOW_HASKELL__ < 912
+  H.HsRecSel _ext _fld -> []
+#endif
   H.HsIPVar _ext _v -> []
+#if __GLASGOW_HASKELL__ >= 912
   H.HsOverLabel _ext _o -> []
+#else
+  H.HsOverLabel _ _ _ -> []
+#endif
   H.SectionL{} -> []
   H.SectionR{} -> []
   H.ArithSeq _ _ sq -> case sq of
@@ -482,7 +546,7 @@ patchHoles fname src holes
           ordered = sortOn (\sp -> (spanStartLine sp, spanStartCol sp, spanEndLine sp, spanEndCol sp)) holes
       offs <- mapM (spanOffsetsE starts) ordered
       let repls = zip offs [0 :: Int ..]
-          patched = foldl apply src (reverse repls)
+          patched = Data.List.foldl' apply src (reverse repls)
       Right (patched, ordered)
   where
     spanOffsetsE starts sp = case spanOffsets starts sp of

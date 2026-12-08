@@ -23,6 +23,7 @@ import Control.Exception (SomeException, evaluate, try)
 import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, hsHoleInfoAt, hsSccGroups, loadHsWorkspace, renderHsExpr, renderHsLoadError)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef')
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import System.CPUTime (getCPUTime)
 import System.Directory (listDirectory)
@@ -90,7 +91,7 @@ newFixtureStore = do
   store <- newStore
   let wf = WorkspaceFile fixturePath fixtureLines
       fresh = parseWorkspaceFile wf Map.empty
-      m0 = foldl (\acc (k, v) -> Map.insert k v acc) Map.empty fresh
+      m0 = Data.List.foldl' (\acc (k, v) -> Map.insert k v acc) Map.empty fresh
   _ <- baseEpoch store [(fixturePath, fixtureLines)] (Map.toList m0)
   pure store
 
@@ -462,7 +463,7 @@ testEviction ctx = do
   case filter (> 0) eids of
     [] -> check ctx False "branches created"
     (x : xs) -> do
-      let oldest = foldl min x xs
+      let oldest = Data.List.foldl' min x xs
       mOld <- lookupEpoch store oldest
       check ctx (mOld == Nothing) "oldest branch evicted (LRU)"
   -- Committed branches survive TTL expiry.
