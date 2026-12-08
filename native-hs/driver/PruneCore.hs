@@ -53,7 +53,6 @@ module PruneCore
   ) where
 
 import Data.List (sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32)
@@ -151,7 +150,13 @@ renderRefusal (RefusalTooLarge n) =
 -- documented last-match-wins meaning while each lookup below pays
 -- one map probe instead of one file-order scan.
 refTableOf :: [(String, [String])] -> Map.Map String [String]
-refTableOf = Data.List.foldl' (\ !table (key, value) -> Map.insert key value table) Map.empty
+refTableOf = goInsertAll Map.empty
+  where
+    goInsertAll :: Map.Map String [String] -> [(String, [String])] -> Map.Map String [String]
+    goInsertAll !table [] = table
+    goInsertAll !table ((key, value) : rest) =
+      let !table' = Map.insert key value table
+      in goInsertAll table' rest
 
 -- | B3: order-preserving set dedupe instead of the quadratic 'nub'
 -- scan. The first occurrence wins and order is unchanged, so root
@@ -210,8 +215,13 @@ canonicalPath aliases path = Set.findMin (closure (Set.singleton path) [path])
     closure !seen [] = seen
     closure !seen (p : rest) =
       let fresh = filter (`Set.notMember` seen) (neighbours p)
-          !seen' = Data.List.foldl' (flip Set.insert) seen fresh
+          !seen' = insertFresh seen fresh
       in closure seen' (rest ++ fresh)
+    insertFresh :: Set.Set String -> [String] -> Set.Set String
+    insertFresh !acc [] = acc
+    insertFresh !acc (x : xs) =
+      let !acc' = Set.insert x acc
+      in insertFresh acc' xs
 
 -- | Refuse when source and destination name one file after alias
 -- folding; 'Left' carries the canonical identity.
@@ -264,15 +274,17 @@ pruneDecision source dest aliases roots@(Roots rootNames) refs statics entries =
             , decKeep = True
             , decReason = "payload-byte-identical"
             }
-        _ ->
-          Decision
-            { decName = entryName entry
-            , decKeep = entryName entry `Set.member` reachedSet
-            , decReason =
-                if entryName entry `Set.member` rootSet
-                  then "root-member"
-                  else if entryName entry `Set.member` reachedSet
-                    then "transitively-reachable"
-                    else "unreachable-from-roots"
-            }
+        MetadataBinding -> metadataVerdict entry
+        MetadataStaticDef -> metadataVerdict entry
+      metadataVerdict entry =
+        Decision
+          { decName = entryName entry
+          , decKeep = entryName entry `Set.member` reachedSet
+          , decReason =
+              if entryName entry `Set.member` rootSet
+                then "root-member"
+                else if entryName entry `Set.member` reachedSet
+                  then "transitively-reachable"
+                  else "unreachable-from-roots"
+          }
   return (map verdict entries)

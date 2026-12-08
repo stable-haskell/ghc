@@ -305,19 +305,14 @@ import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
 import CompilerPolicy (StageInputs (..))
 import Control.Exception
-  ( AsyncException
-  , IOException
-  , SomeAsyncException
-  , SomeException
+  ( IOException
   , bracket
   , catch
   , evaluate
   , finally
-  , fromException
   , mask
   , mask_
   , onException
-  , throwIO
   , try
   )
 import Data.Char (chr, isSpace, toLower)
@@ -1531,21 +1526,21 @@ assembleCommandWithBoot java layout programJar bootPrograms out =
         "--licenses", licensesDir layout,
         "--out", out])
 
--- | Async cancels propagate so a killed caller stays killed;
--- everything else becomes a refusal value. Both RTS async
--- ('AsyncException', including 'ThreadKilled') and custom async
--- ('SomeAsyncException', e.g. a trusted provider's
--- 'asyncExceptionToException' value) classify async and rethrow the
--- ORIGINAL exception after cleanup; only sync failures become
--- 'JarPublish'.
-isAsync :: SomeException -> Bool
-isAsync err =
-  case fromException err :: Maybe SomeAsyncException of
-    Just _ -> True
-    Nothing ->
-      case fromException err :: Maybe AsyncException of
-        Just _ -> True
-        Nothing -> False
+-- | File-I/O failures ('IOException') are sync by construction and
+-- become refusal values. Async cancels are never caught here: every
+-- 'try' below is narrowed to 'IOException', so a killed caller stays
+-- killed and propagates with owned cleanup, while only sync failures
+-- become 'JarPublish'. Kept as a total predicate so call sites and
+-- the triad pin the narrowed contract explicitly.
+isAsync :: IOException -> Bool
+isAsync _ = False
+
+-- | 'try' narrowed to 'IOException': file-I/O failures become values
+-- for the refusal lanes, async cancels propagate uncaught, and
+-- polymorphic call sites (the auto entry quantifies its applied
+-- receipt) infer through without an expression signature.
+tryIO :: IO a -> IO (Either IOException a)
+tryIO = try
 
 -- | Raw bytes decoded one-to-one (tool output is ASCII; non-ASCII
 -- bytes never satisfy the predicates below, so they refuse rather
@@ -1669,7 +1664,7 @@ entryWithBootJava bj = entryWithWorker Nothing (Just bj)
 
 entryWithWorker :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
 entryWithWorker verifier bootJava timing spec ann req = do
-  result <- try (do
+  result <- tryIO (do
     pre <- case spec of
       Nothing -> preflight req
       Just _ -> preflightPruned req
@@ -1677,13 +1672,11 @@ entryWithWorker verifier bootJava timing spec ann req = do
       Left failure -> return (Left failure)
       Right () -> case verifier of
         Nothing -> maskedRunBootJava bootJava timing spec ann req
-        Just _ -> maskedRunWorker verifier bootJava timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
+        Just _ -> maskedRunWorker verifier bootJava timing spec ann req)
   case result of
     Right outcome -> return outcome
-    Left err
-      | isAsync err -> throwIO err
-      | otherwise ->
-          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+    Left err ->
+      return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
 
 -- | Staged run with no async leak: root allocation, subdirectory
 -- setup, and the stages all sit under one mask, with the stages
@@ -2338,7 +2331,7 @@ entryAutoWorker = entryAutoMode SingleAuto singleApplied
 
 entryAutoMode :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
 entryAutoMode mode pack verifier bootJava timing tools ann req = do
-  result <- try (do
+  result <- tryIO (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
@@ -2347,10 +2340,8 @@ entryAutoMode mode pack verifier bootJava timing tools ann req = do
         Just _ -> maskedRunAutoWorker mode pack verifier bootJava timing tools ann req)
   case result of
     Right outcome -> return outcome
-    Left err
-      | isAsync err -> throwIO err
-      | otherwise ->
-          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+    Left err ->
+      return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
 
 -- | Staged auto run with no async leak: same ownership discipline as
 -- 'maskedRunWorker' (fresh exclusively-owned root under one mask, always
@@ -3128,7 +3119,10 @@ runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind = do
           Right bounded -> case parseDiscoveryManifest (decodedText bounded) of
             Left why -> return (Left (JarJSTG (JstgUnreadable manifestPath ("discovery manifest refused: " ++ why))))
             Right manifest -> return (Right manifest)
-      _ -> return (Left (JarJSTG (FrontendFailed captured)))
+      ProcExit _ -> return (Left (JarJSTG (FrontendFailed captured)))
+      ProcTimeout -> return (Left (JarJSTG (FrontendFailed captured)))
+      ProcKilled _ -> return (Left (JarJSTG (FrontendFailed captured)))
+      ProcRefused _ -> return (Left (JarJSTG (FrontendFailed captured)))
 
 -- | Pre-frontend discovery plus anchor in one step: run the manifest
 -- discovery, then digest every discovered helper through the caller
@@ -4438,7 +4432,10 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
           Right () -> do
             forwardedErr <- forwardFrontendStderr captured
             pure (const executed <$> forwardedErr)
-      _ -> pure (Left (FrontendFailed captured))
+      ProcExit _ -> pure (Left (FrontendFailed captured))
+      ProcTimeout -> pure (Left (FrontendFailed captured))
+      ProcKilled _ -> pure (Left (FrontendFailed captured))
+      ProcRefused _ -> pure (Left (FrontendFailed captured))
 
 -- | Ensure the owned frontend child-tmp leaf: create-and-verify it
 -- when absent (same ownership checks as 'makeOwnedDir'), tolerate it
@@ -4503,17 +4500,15 @@ runSourceToJarCompileOnlyAnnouncedTimedWithVerifier verifier timing ann req =
 -- link entries; only the stage worker differs.
 entryCompileOnly :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
 entryCompileOnly verifier timing ann req = do
-  result <- try (do
+  result <- tryIO (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedCompileOnly verifier timing ann req) :: IO (Either SomeException (Either JarFailure CompileOnlySuccess))
+      Right () -> maskedCompileOnly verifier timing ann req)
   case result of
     Right outcome -> return outcome
-    Left err
-      | isAsync err -> throwIO err
-      | otherwise ->
-          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+    Left err ->
+      return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
 
 -- | Staged compile-only run with no async leak: root allocation and
 -- per-source subdirectories sit under one mask with the stages
@@ -5075,7 +5070,15 @@ runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile sta
     Left failure -> case failure of
       JstgUnreadable path _
         | path == jstgFile -> discover failure
-      _ -> return (Left (JarJSTG failure))
+        | otherwise -> return (Left (JarJSTG failure))
+      DiscoveryFailed _ -> return (Left (JarJSTG failure))
+      IntegrityFailed _ -> return (Left (JarJSTG failure))
+      AdmissionFailed _ -> return (Left (JarJSTG failure))
+      ToolUnbound _ _ -> return (Left (JarJSTG failure))
+      JstgNotFresh _ _ -> return (Left (JarJSTG failure))
+      FrontendFailed _ -> return (Left (JarJSTG failure))
+      ValidationFailed _ _ -> return (Left (JarJSTG failure))
+      PublishFailed _ _ -> return (Left (JarJSTG failure))
   where
     explicitDoc =
       fmap (entryDocForModule jstgDir) (entryModuleFromArgs (jrFrontendArgs req))
@@ -5201,7 +5204,8 @@ runLibraryLink verifier timing spec ann req resources java stage jstgDir libFile
                           if "-v3" `elem` jrFrontendArgs req
                             then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
                             else pure ()
-                        _ -> pure ()
+                        BootReuseAbsent -> pure ()
+                        BootReuseAccepted _ -> pure ()
                       compiled <- withPhase timing JvmEmission $
                         runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
                       case compiled of
@@ -6395,7 +6399,8 @@ runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
                       (stageName ++ " failed: " ++ show proc
                         ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay (doKept err))
                         ++ "\n--- stdout ---\n" ++ tailCap 4096 (decodeDisplay (doKept out))))
-        _ -> return (Left (stageName ++ " streams undrained; refusing"))
+        (Left _, _) -> return (Left (stageName ++ " streams undrained; refusing"))
+        (_, Left _) -> return (Left (stageName ++ " streams undrained; refusing"))
 
 -- | Keep at most the last @n@ characters of evidence.
 tailCap :: Int -> String -> String

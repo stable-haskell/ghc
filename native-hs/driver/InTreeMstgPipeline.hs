@@ -93,7 +93,6 @@ module InTreeMstgPipeline
 
 import Data.Char (isHexDigit)
 import Data.Either (isLeft, isRight)
-import qualified Data.List (foldl')
 import GHC.Driver.Daemon
   ( DaemonMode (..)
   , daemonUsage
@@ -373,12 +372,18 @@ findDuplicate (x : xs)
 -- so GHC 9.8.4 and 9.14 agree). Total.
 -- See Note [Unified driver MSTG leg verification].
 mstgInputBytes :: [MstgInput] -> Int
-mstgInputBytes inputs =
-  Data.List.foldl' (+) 0
-    [ length (miModule input)
-        + Data.List.foldl' (+) 0 (map length (miDecls input))
-    | input <- inputs
-    ]
+mstgInputBytes = goInputs 0
+  where
+    goInputs :: Int -> [MstgInput] -> Int
+    goInputs acc [] = acc
+    goInputs acc (input : rest) =
+      let acc' = acc + length (miModule input) + goLens 0 (map length (miDecls input))
+      in acc' `seq` goInputs acc' rest
+    goLens :: Int -> [Int] -> Int
+    goLens acc [] = acc
+    goLens acc (n : ns) =
+      let acc' = acc + n
+      in acc' `seq` goLens acc' ns
 
 -- | First module carrying a within-module duplicate declaration, if
 -- any: the module name and the duplicated declaration. Total.

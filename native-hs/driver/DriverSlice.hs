@@ -55,7 +55,7 @@ module DriverSlice
   , dropTrailingSlash
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Data.List (isSuffixOf)
 import System.Environment (lookupEnv)
 import System.Posix.Files (fileAccess)
@@ -442,7 +442,7 @@ discoverResourcesIO
   -> IO (Either ResourceRefusal (Maybe ResolvedTools))
 discoverResourcesIO prefix req = do
   eEnv <- try (lookupEnv "GHC_JVM_HOME")
-    :: IO (Either SomeException (Maybe String))
+    :: IO (Either IOException (Maybe String))
   discoverResourcesAt prefix (either (const Nothing) id eEnv) req
 
 -- | Metadata-only probe through the provisioned @unix@ boot package:
@@ -452,7 +452,7 @@ discoverResourcesIO prefix req = do
 probeAccess :: FilePath -> Bool -> Bool -> Bool -> IO (Either String Bool)
 probeAccess path wantRead _wantWrite wantExec = do
   result <- try (fileAccess path wantRead False wantExec)
-    :: IO (Either SomeException Bool)
+    :: IO (Either IOException Bool)
   case result of
     Left err -> return (Left (show err))
     Right ok -> return (Right ok)

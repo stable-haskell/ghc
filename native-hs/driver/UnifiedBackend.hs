@@ -39,8 +39,6 @@ module UnifiedBackend
   , checkDuplicateBackendFlags
   ) where
 
-import qualified Data.List (foldl')
-
 -- Note [Unified backend stubs]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- One registry owns the five Phase-A2 backend spellings (@-fjvm@,
@@ -228,8 +226,13 @@ explicitBackendOf args = go args Nothing
 -- 9.14 agree). Total: no shape throws.
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 hasNoCodeFlag :: [String] -> Bool
-hasNoCodeFlag args =
-  Data.List.foldl' (\found token -> found || token == "-fno-code") False args
+hasNoCodeFlag = goFlag False
+  where
+    goFlag :: Bool -> [String] -> Bool
+    goFlag found [] = found
+    goFlag found (token : rest) =
+      let found' = found || token == "-fno-code"
+      in found' `seq` goFlag found' rest
 
 -- | Fail-closed capability validation for a resolved backend against
 -- the raw argv it was resolved from: @-fno-code@ (no code
@@ -336,17 +339,16 @@ checkDuplicateBackendFlags args = case spelled of
   (first : second : _) ->
     Left ("conflicting backends: " ++ first ++ " and " ++ second)
   where
-    spelled =
-      Data.List.foldl'
-        ( \acc token -> case parseBackendFlag token of
-            Nothing -> acc
-            Just backend ->
-              if backendFlag backend `elem` acc
-                then acc
-                else acc ++ [backendFlag backend]
-        )
-        []
-        args
+    spelled = goSpelled [] args
+    goSpelled :: [String] -> [String] -> [String]
+    goSpelled acc [] = acc
+    goSpelled acc (token : rest) = case parseBackendFlag token of
+      Nothing -> goSpelled acc rest
+      Just backend
+        | backendFlag backend `elem` acc -> goSpelled acc rest
+        | otherwise ->
+            let acc' = acc ++ [backendFlag backend]
+            in acc' `seq` goSpelled acc' rest
 
 describeDriverSelection args = case selectBackend args of
   Left conflict -> "plan: refuse: " ++ conflict

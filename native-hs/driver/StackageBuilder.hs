@@ -81,7 +81,7 @@ module StackageBuilder
   , docModuleOf
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, sort, stripPrefix)
 import qualified Data.Set as Set
@@ -425,7 +425,7 @@ probeJvmTarget = do
 -- (@Module.main@, defaulting to @Main.main@).
 suiteMainEntry :: FilePath -> IO String
 suiteMainEntry mainAbs = do
-  r <- try (readFile mainAbs >>= \c -> length c `seq` return c) :: IO (Either SomeException String)
+  r <- try (readFile mainAbs >>= \c -> length c `seq` return c) :: IO (Either IOException String)
   case r of
     Left _ -> return "Main.main"
     Right content ->
@@ -1152,7 +1152,7 @@ nativeCodeSkip cf srcDir = do
             else return Nothing
   where
     hasForeign p = do
-      r <- try (readFile p >>= \c -> length c `seq` return c) :: IO (Either SomeException String)
+      r <- try (readFile p >>= \c -> length c `seq` return c) :: IO (Either IOException String)
       case r of
         Left _ -> return False
         Right c -> return ("foreign import" `isInfixOf'` c)
@@ -1638,7 +1638,7 @@ packageBuildType srcDir = do
   case mCabal of
     Nothing -> return ""
     Just p -> do
-      r <- try (readFile p >>= \c -> length c `seq` return c) :: IO (Either SomeException String)
+      r <- try (readFile p >>= \c -> length c `seq` return c) :: IO (Either IOException String)
       case r of
         Left _ -> return ""
         Right content -> return (cabalBuildType content)
@@ -1827,7 +1827,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
   r <- try (buildIt :: IO BuildOutcome)
   case r of
     Right o -> return o
-    Left e -> return (BuildFailed "compile-exception" (show (e :: SomeException)))
+    Left e -> return (BuildFailed "compile-exception" (show (e :: IOException)))
   where
     buildIt = do
       -- Every library stanza (main plus internal sublibraries, if any;
@@ -2078,7 +2078,7 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
   r <- try (buildIt :: IO (Either String FilePath))
   case r of
     Right o -> return o
-    Left e -> return (Left ("compile-exception: " ++ show (e :: SomeException)))
+    Left e -> return (Left ("compile-exception: " ++ show (e :: IOException)))
   where
     buildIt = do
       let testDirs = map (srcDir </>) (suiteSrcDirs suite)
@@ -2200,7 +2200,7 @@ linkTestMain tc objDir outExe entry linkArchives linkOpts linkBoots mPkgDb = do
   r <- try (linkIt :: IO (Either String FilePath))
   case r of
     Right o -> return o
-    Left e -> return (Left ("link-exception: " ++ show (e :: SomeException)))
+    Left e -> return (Left ("link-exception: " ++ show (e :: IOException)))
   where
     linkIt = do
       objs <- collectObjects objDir

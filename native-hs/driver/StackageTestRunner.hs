@@ -19,7 +19,6 @@ module StackageTestRunner
 
 import Data.Char (isDigit, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (..))
@@ -152,13 +151,17 @@ normalizeOutput = intercalate "\n" . map normLine . lines
 -- exit code).
 parseFrameworkSummary :: Int -> String -> FrameworkSummary
 parseFrameworkSummary code out =
-  case Data.List.foldl' collect (Nothing, Nothing, Nothing, Nothing) (lines out) of
+  case goSummaries (Nothing, Nothing, Nothing, Nothing) (lines out) of
     (Just n, _, _, _) -> SumQuickCheck n
     (_, Just n, _, _) -> SumTasty n
     (_, _, Just (Just (a, b)), _) -> SumHspec a b
     (_, _, _, Just (Just (a, b, c))) -> SumHUnit a b c
     _ -> SumExitOnly code
   where
+    goSummaries acc [] = acc
+    goSummaries acc (l : ls) =
+      let acc' = collect acc l
+      in acc' `seq` goSummaries acc' ls
     -- Left-to-right single pass: the first matching line per
     -- framework decides, exactly like the old per-framework scans.
     collect (qc, tasty, hspec, hunit) l =
@@ -204,7 +207,12 @@ allInts s = [digitsToInt ds | w <- words s, Just ds <- [tokInt w]]
       _ -> Nothing
     -- Total, saturating-free decimal fold (no partial 'read'); tokInt
     -- guarantees ds is non-empty digits. See Note [B20 Partial Function Elimination].
-    digitsToInt = Data.List.foldl' (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0
+    digitsToInt ds = goDigits 0 ds
+      where
+        goDigits acc [] = acc
+        goDigits acc (d : rest) =
+          let acc' = acc * 10 + (fromEnum d - fromEnum '0')
+          in acc' `seq` goDigits acc' rest
     stripPunct w = reverse (dropWhile isCloser (reverse (dropWhile (== '(') w)))
     isCloser c = c `elem` closeChars
     closeChars = ",.):;"

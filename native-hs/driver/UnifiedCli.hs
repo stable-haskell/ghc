@@ -29,7 +29,6 @@ module UnifiedCli
   , validateCompileTarget
   ) where
 
-import qualified Data.List (foldl')
 import GHC.Driver.Daemon
   ( DaemonMode (..)
   , classifyDaemonArgs
@@ -140,8 +139,13 @@ daemonTokens =
 -- 9.14 agree).
 -- See Note [Unified GHC dispatch].
 hasDaemonToken :: [String] -> Bool
-hasDaemonToken args =
-  Data.List.foldl' (\found token -> found || token `elem` daemonTokens) False args
+hasDaemonToken = goToken False
+  where
+    goToken :: Bool -> [String] -> Bool
+    goToken found [] = found
+    goToken found (token : rest) =
+      let found' = found || token `elem` daemonTokens
+      in found' `seq` goToken found' rest
 
 -- | Strict fail-closed classification for unified-@ghc@ entrypoints.
 -- Daemon-shaped argv answers 'Right (RunDaemon mode)'; clean
