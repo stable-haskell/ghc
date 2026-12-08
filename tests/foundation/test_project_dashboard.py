@@ -1266,19 +1266,33 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
             self.assertIn(token, html_text)
 
     def test_positive_calibration_math_and_surfaces(self):
-        # Re-pinned 2026-12-08: auto-harvesters grew the live calibration
-        # file 217 -> 272 records (queue auto-ingestion, Lane 93). Same
-        # assertions, new live values, recomputed from the collector
-        # (never copied). The 217 floor stays as the minimum so future
-        # appends never break the contract on count alone.
-        calib = render.collect_estimate_calibration(REPO)
-        self.assertGreaterEqual(calib["samples"], 217)
-        self.assertEqual(calib["samples"], 272)
-        self.assertAlmostEqual(calib["median_ratio"], 0.622, places=3)
-        self.assertAlmostEqual(calib["mae_min"], 25.39, places=2)
-        self.assertEqual(calib["over_estimated"], 207)
-        self.assertEqual(calib["under_estimated"], 60)
-        per = calib["per_class"]
+        # Re-pinned 2026-12-08 (task-87240 RCA): exact collector-math pins
+        # run against the FROZEN committed calibration blob, immune to
+        # queue auto-ingestion appends (live 272 vs 274 broke the old
+        # live-pinned assertEqual). Same assertions, same real 272-record
+        # corpus, recomputed from the collector (never copied). The live
+        # legs keep the 217 floor, require monotone growth vs the frozen
+        # snapshot, and check surfaces self-consistently from live data.
+        proc = subprocess.run(
+            ["git", "-C", str(REPO), "show",
+             "HEAD:docs/reports/estimate-calibration.json"],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0,
+                         "committed calibration blob must exist for the "
+                         "frozen snapshot leg")
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "docs" / "reports"
+            reports.mkdir(parents=True)
+            (reports / "estimate-calibration.json").write_text(
+                proc.stdout, encoding="utf-8")
+            frozen = render.collect_estimate_calibration(Path(tmp))
+        self.assertGreaterEqual(frozen["samples"], 217)
+        self.assertEqual(frozen["samples"], 272)
+        self.assertAlmostEqual(frozen["median_ratio"], 0.622, places=3)
+        self.assertAlmostEqual(frozen["mae_min"], 25.39, places=2)
+        self.assertEqual(frozen["over_estimated"], 207)
+        self.assertEqual(frozen["under_estimated"], 60)
+        per = frozen["per_class"]
         self.assertEqual(set(per), {"L", "M", "H", "X"})
         self.assertEqual(
             (per["L"]["samples"], per["M"]["samples"],
@@ -1294,10 +1308,15 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertTrue(per["X"]["guarded_fallback"])
         self.assertIsNone(per["H"]["applied_ratio"])
         self.assertIsNone(per["X"]["applied_ratio"])
-        self.assertEqual(calib["biggest_over"]["slice_id"],
+        self.assertEqual(frozen["biggest_over"]["slice_id"],
                          "ccs-prof-ways")
-        self.assertEqual(calib["biggest_under"]["slice_id"],
+        self.assertEqual(frozen["biggest_under"]["slice_id"],
                          "job-1461")
+        # Live legs: floor holds, the file only grows, and every surface
+        # renders self-consistently from live data (never re-pinned).
+        calib = render.collect_estimate_calibration(REPO)
+        self.assertGreaterEqual(calib["samples"], 217)
+        self.assertGreaterEqual(calib["samples"], frozen["samples"])
         ctx = _live_context()
         html_text = render.render_html(ctx)
         makespan = ctx["gantt"]["makespan_min"]
@@ -1305,16 +1324,21 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertIn("Calibration:", html_text)
         self.assertIn(f"{calib['median_ratio']:.2f}x median", html_text)
         self.assertIn(f"Calibrated ETA: ~{cal_eta:.1f}h", html_text)
-        # Breakdown is closed by default and names both biggest misses.
+        # Breakdown is closed by default and names both live biggest
+        # misses (read from the live collector output, not literals).
         self.assertIn('<details class="calib">', html_text)
         self.assertNotIn('<details class="calib" open', html_text)
-        self.assertIn("ccs-prof-ways", html_text)
-        self.assertIn("jvm-temurin-optasm-j8", html_text)
+        self.assertIn(calib["biggest_over"]["slice_id"], html_text)
+        self.assertIn(calib["biggest_under"]["slice_id"], html_text)
+        # The page still renders live Gantt slices alongside calibration.
+        items = ctx["gantt"]["items"]
+        self.assertTrue(items)
+        self.assertIn(items[0]["id"], html_text)
         self.assertIn("Estimate calibration:", render.render_md(ctx))
         snap = render.render_snapshot(ctx)
         self.assertIn("calibration", snap)
         self.assertGreaterEqual(snap["calibration"]["samples"], 217)
-        self.assertEqual(snap["calibration"]["samples"], 272)
+        self.assertEqual(snap["calibration"]["samples"], calib["samples"])
 
     def test_negative_malformed_calibration_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

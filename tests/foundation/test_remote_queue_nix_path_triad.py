@@ -54,6 +54,10 @@ Negative (-):
   output, and never mask a non-zero inner ``rc`` (trailer intact).
 - A missing ``sha256sum`` everywhere still runs the inner command; its
   failure ``rc`` propagates instead of being masked to ``0``.
+- A NixOS-shaped ``PATH`` (``fakebin`` alone, no system ``bash``
+  reachable, job-1652) still runs ``fakebin/nix`` end to end via the
+  staged ``fakebin/bash`` symlink instead of failing with
+  ``exec: bash: not found``.
 """
 
 from __future__ import annotations
@@ -150,6 +154,16 @@ class NixPathTriadTest(unittest.TestCase):
         bindir.mkdir()
         _write_exe(bindir / "nix", nix_text)
         _write_exe(bindir / "timeout", FAKE_TIMEOUT)
+        # job-1652 RCA (x86_64-linux-9): NixOS ships NO bash in /usr/bin
+        # or /bin, so the fake ``nix`` stub's ``exec "$@"`` (``bash -lc``)
+        # failed with ``exec: bash: not found``. Stage the host bash into
+        # fakebin (symlink: no Nix store coreutils/python3 leaks onto the
+        # isolated PATH) so the stub stays hermetic on macOS and NixOS.
+        bash_src = shutil.which("bash")
+        if bash_src is not None:
+            staged = bindir / "bash"
+            if not staged.exists() and not staged.is_symlink():
+                os.symlink(bash_src, staged)
         home = tmp / "home"
         home.mkdir()
         nix_log = tmp / "nix.log"
@@ -315,6 +329,36 @@ class NixPathTriadTest(unittest.TestCase):
                     self.assertIn("rc=3", trailer)
                 finally:
                     shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_negative_nixos_shaped_path_without_bash_still_runs(
+            self) -> None:
+        """Negative (-, job-1652 RCA): a NixOS-shaped PATH with no system
+        ``bash`` reachable must not trip ``fakebin/nix``: the staged
+        ``fakebin/bash`` carries the ``exec "$@"`` lookup.
+
+        The scrubbed PATH is ``fakebin`` alone, so no ``/usr/bin`` or
+        ``/bin`` ``bash`` (present on macOS, absent on NixOS) can mask a
+        missing staged symlink: without the ``_stage`` fix this fails
+        with ``exec: bash: not found`` on every host."""
+        tmp, env = self._stage(DEVSHELL_WITH_PATH_HELPER_NIX)
+        try:
+            scrubbed = dict(env)
+            scrubbed["PATH"] = str(tmp / "fakebin")
+            self.assertEqual(
+                shutil.which("bash", path=scrubbed["PATH"]),
+                str(tmp / "fakebin" / "bash"),
+                "only the staged bash may resolve under a NixOS-shaped PATH")
+            log = tmp / "logs" / "job-1652.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            _, snippet = self._snippet("echo nixos-ok", log)
+            proc = self._run(snippet, tmp, scrubbed)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+            self.assertIn("nixos-ok", proc.stdout)
+            trailer = log.read_text(encoding="utf-8")
+            self.assertIn("REMOTE_QUEUE_DONE", trailer)
+            self.assertIn("rc=0", trailer)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_negative_missing_sha256sum_still_propagates_inner_failure(
             self) -> None:

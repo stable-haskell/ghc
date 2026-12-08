@@ -25,9 +25,9 @@
   now strict qualified ``Data.List.foldl'``. Total replacements:
   ``hexNibble``/``corpusByte`` drop-based indexed helpers,
   ``hasTrailingNewline``/``endsNewline`` and ``unsnoc`` splits.
-  A static oracle scan proves it is not vacuous: run over the ``HEAD``
-  (pre-fix) bytes it reports exactly the expected hit set per file,
-  while the fixed tree is fully clean.
+  A static oracle scan proves it is not vacuous: run over the pinned
+  pre-fix oracle bytes (``ORACLE_REV``) it reports exactly the expected
+  hit set per file, while the fixed tree is fully clean.
 * positive (+): every owned file compiles cleanly under
   ``-Wall -Werror -Wcompat -Wincomplete-uni-patterns
   -Wincomplete-record-updates -Widentities -Wredundant-constraints``
@@ -37,7 +37,7 @@
   present per file.
 * negative (-): every exercised refusal shape still fails closed --
   the ``negative-*`` legs pass in all seven green suites; the ``Plan``
-  suite output is byte-identical to the pre-fix (``HEAD``) oracle
+  suite output is byte-identical to the pre-fix (``ORACLE_REV``) oracle
   binary, pinning the one pre-existing out-of-scope production stop
   (``gate reuse accepts`` in ``BootNativeGate.checkBootReuse``, which
   this slice may not touch) as unchanged rather than weakened; and no
@@ -94,8 +94,16 @@ OWNED = [
 
 # The seven suites that exit 0 end to end. PlanB3Check stops at a
 # pre-existing out-of-scope production leg and is pinned
-# differentially against its HEAD oracle instead.
+# differentially against its pinned pre-fix oracle instead.
 GREEN = [name for name in OWNED if name != "PerfNativeDriverPlanB3Check.hs"]
+
+#: The w227-02 strict-totality fix commit. The failing-first oracle below
+#: scans the bytes at its parent, the last pre-fix revision of every owned
+#: file. Pinned by full SHA (task-87240 RCA): reading ``HEAD`` went stale
+#: the moment the fix committed, since ``HEAD`` then carried the repaired
+#: (clean) bytes and the oracle leg compared the fix against itself.
+FIX_REV = "eac3ab683212b1f00429d59af8b59aa3358f1297"
+ORACLE_REV = "4e1545207144a64e71efa8709078817627a16d03"
 
 # Per-file pins for the total replacements introduced by this audit.
 HELPER_PINS = {
@@ -236,11 +244,13 @@ def partial_hits(path: Path) -> list[str]:
     return [name for pat, name in PARTIAL_PATTERNS if re.search(pat, code)]
 
 
-def head_text(name: str) -> str | None:
-    """Return the ``HEAD`` (pre-fix) bytes of an owned file, if readable."""
+def oracle_text(name: str) -> str | None:
+    """Return the pinned pre-fix (``ORACLE_REV``) bytes of an owned file,
+    if readable."""
     try:
         proc = subprocess.run(
-            ["git", "-C", str(ROOT), "show", f"HEAD:native-hs/driver/{name}"],
+            ["git", "-C", str(ROOT), "show",
+             f"{ORACLE_REV}:native-hs/driver/{name}"],
             capture_output=True, timeout=120,
         )
     except (OSError, subprocess.SubprocessError):
@@ -250,8 +260,8 @@ def head_text(name: str) -> str | None:
     return proc.stdout.decode("utf-8", "replace")
 
 
-def head_hits(name: str) -> list[str] | None:
-    src = head_text(name)
+def oracle_hits(name: str) -> list[str] | None:
+    src = oracle_text(name)
     if src is None:
         return None
     code = strip_src(src)
@@ -316,8 +326,8 @@ class DriverB3TotalTriad(unittest.TestCase):
                 cls.outputs[("9.14", name)] = cls._run(binary)
         boot98 = cls.binaries.get(("9.8.4", "PerfNativeDriverBootB3Check.hs"))
         cls.boot98_out = cls._run(boot98) if boot98 is not None else None
-        # HEAD (pre-fix) oracle for the Plan suite differential leg.
-        cls.plan_oracle = cls._build_head_oracle()
+        # Pinned pre-fix oracle for the Plan suite differential leg.
+        cls.plan_oracle = cls._build_plan_oracle()
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -354,8 +364,8 @@ class DriverB3TotalTriad(unittest.TestCase):
             return None
 
     @classmethod
-    def _build_head_oracle(cls):
-        src = head_text("PerfNativeDriverPlanB3Check.hs")
+    def _build_plan_oracle(cls):
+        src = oracle_text("PerfNativeDriverPlanB3Check.hs")
         if src is None:
             return None
         oracle_src = cls.tmp / "PlanHeadOracle.hs"
@@ -384,23 +394,32 @@ class DriverB3TotalTriad(unittest.TestCase):
         self.assertEqual({}, bad)
 
     def test_regression_oracle_catches_prefix_defects(self) -> None:
-        # Failing-first proof: the same scan over HEAD bytes reports
-        # exactly the repaired defect set per file.
+        # Failing-first proof: the same scan over the pinned pre-fix
+        # oracle bytes reports exactly the repaired defect set per file.
+        # The anchor pins ORACLE_REV to the fix commit's parent, so a
+        # mistyped SHA fails here instead of scanning the wrong bytes.
+        anchor = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", f"{FIX_REV}^"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(anchor.returncode, 0,
+                         "fix-commit anchor unresolvable for oracle leg")
+        self.assertEqual(anchor.stdout.strip(), ORACLE_REV,
+                         "ORACLE_REV is not the fix commit's parent")
         missing = False
         for name, want in EXPECTED_PREFIX_HITS.items():
-            got = head_hits(name)
+            got = oracle_hits(name)
             if got is None:
                 missing = True
                 continue
-            self.assertEqual(set(got), want, f"HEAD oracle drift: {name}")
+            self.assertEqual(set(got), want, f"oracle drift: {name}")
         if missing:
-            self.skipTest("HEAD bytes unavailable for oracle leg")
+            self.skipTest("oracle bytes unavailable for oracle leg")
 
     def test_regression_plan_output_matches_prefix_oracle(self) -> None:
         # No behavior delta from the totality repair: post-fix output
         # is byte-identical to the pre-fix oracle binary, including
         # the pre-existing out-of-scope production stop.
-        self.assertIsNotNone(self.plan_oracle, "HEAD oracle binary failed")
+        self.assertIsNotNone(self.plan_oracle, "oracle binary failed")
         assert self.plan_oracle is not None
         proc = self.out("PerfNativeDriverPlanB3Check.hs")
         self.assertEqual(self.plan_oracle.returncode, proc.returncode)
