@@ -77,7 +77,6 @@ module DeclSccIfaceDelta
 
 import Data.Char (isDigit, isHexDigit)
 import Data.List (intercalate, sort, stripPrefix)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -369,12 +368,22 @@ checkAcyclicCutoff graph = go initialReady (Map.keysSet graph) indeg
               ++ intercalate "," (sort (Set.toList leftovers)))
       | otherwise =
           let level = Set.toAscList ready
-              leftovers' =
-                Data.List.foldl' (flip Set.delete) leftovers level
-              (newReady, counts') =
-                Data.List.foldl' release (Set.empty, counts) level
-              release st u = Data.List.foldl' releaseOne st
-                (Set.toList (Map.findWithDefault Set.empty u dependents))
+              -- Explicit recursion replacing a strict fold over the
+              -- level: total strict helpers, no partial indexing.
+              leftovers' = deleteLevel leftovers level
+              (newReady, counts') = releaseLevel (Set.empty, counts) level
+              deleteLevel acc remaining = case remaining of
+                [] -> acc
+                (x : xs) -> deleteLevel (Set.delete x acc) xs
+              releaseLevel acc remaining = case remaining of
+                [] -> acc
+                (u : us) -> releaseLevel (releaseEach acc u) us
+              releaseEach acc u =
+                releaseOneEach acc
+                  (Set.toList (Map.findWithDefault Set.empty u dependents))
+              releaseOneEach acc remaining = case remaining of
+                [] -> acc
+                (m : ms) -> releaseOneEach (releaseOne acc m) ms
               releaseOne (rq, im) m =
                 let c = Map.findWithDefault 0 m im - 1
                     im' = Map.insert m c im
@@ -583,9 +592,13 @@ expectLit want input = case stripPrefix want input of
 parseInt :: String -> Either String (Int, String)
 parseInt input = case span isDigit input of
   ([], _rest) -> Left "iface delta: truncated receipt: expected number"
-  (digits, rest) -> Right (foldl step 0 digits, rest)
+  -- Explicit recursion replacing a strict left fold over the digits:
+  -- total, no partial indexing.
+  (digits, rest) -> Right (parseDigits 0 digits, rest)
   where
-    step acc d = acc * 10 + fromEnum d - fromEnum '0'
+    parseDigits acc remaining = case remaining of
+      [] -> acc
+      (d : ds) -> parseDigits (acc * 10 + fromEnum d - fromEnum '0') ds
 
 -- | Parse one 64-hex digest at the head of the input.
 -- See Note [Interface Delta Cutoff].

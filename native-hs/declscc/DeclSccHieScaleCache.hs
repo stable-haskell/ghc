@@ -85,6 +85,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
+import Text.Read (readMaybe)
 import qualified Data.ByteString.Char8 as BSC
 
 import qualified MstgCasHasher as Cas
@@ -389,9 +390,16 @@ artifactHashOf m depArts = do
 buildArtifactMap :: ScaleCorpus -> Either String (Map String String)
 buildArtifactMap corpus = do
   plan <- planScaleWaves corpus
-  foldl sealOne (Right Map.empty) (concat (waveLevels plan))
+  -- Explicit recursion replacing a strict left fold over wave order:
+  -- total strict helper, no partial indexing.
+  sealAll (Right Map.empty) (concat (waveLevels plan))
   where
     table = unScaleCorpus corpus
+    sealAll acc remaining = case acc of
+      Left err -> Left err
+      Right _ -> case remaining of
+        [] -> acc
+        (name : rest) -> sealAll (sealOne acc name) rest
     sealOne acc name = do
       sealed <- acc
       m <- case Map.lookup name table of
@@ -611,9 +619,11 @@ parseScaleReceipt raw =
       | otherwise = Nothing
     parseField prefix line = do
       rest <- stripField prefix line
-      case reads rest of
-        [(n, "")] -> Right n
-        _ ->
+      -- Total parse via readMaybe: identical accept/reject to the old
+      -- reads-against-"" check, with no partial selection.
+      case readMaybe rest of
+        Just n -> Right n
+        Nothing ->
           Left ("hie scale cache: bad receipt number: " ++ show line)
 
 -- | Verify a receipt seal over its content fields. See Note [Scale Hie Cache].
