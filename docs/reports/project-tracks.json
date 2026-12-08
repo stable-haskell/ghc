@@ -1424,8 +1424,7 @@
       "depends_on": [
         "ghcd-daemon",
         "qual-consolidation",
-        "mstg-multibackend",
-        "release-distribution"
+        "mstg-multibackend"
       ],
       "invariants": [
         "INV-COMP-006",
@@ -1443,11 +1442,11 @@
         "jvm/compiler/src"
       ],
       "checks": [
-        "hadrian/build --flavour=quick",
+        "make stage1 && make stage2 (Hadrian-free Cabal/Makefile build of stable-ghc-ng-9.14)",
         "make check-no-python"
       ],
       "evidence": "Goal 0037 + INV-COMP-007 established; ghcd unified (--lsp/--dap/--mcp) and native-hs/* consolidated to 12 homes; CLR/WasmGC/LLVM/NCG writers already in Haskell",
-      "blocker": "alpha.2 target (post-alpha.1): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build identically via ./boot && ./configure && hadrian/build",
+      "blocker": "alpha.2 target (un-gated): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build via Hadrian-free Cabal/Makefile (cabal.project.stage1/stage2, zero Hadrian)",
       "delivered": [
         "INV-COMP-007 + Goal 0037 specification registered (2026-12-02)",
         "Prerequisites complete: ghcd single daemon binary (0be295bd9), native-hs/* consolidated to 12 unified homes (d13b6a56c), zero-Python CLI verified"
@@ -1456,10 +1455,9 @@
         {
           "id": "unified:fold-ghcd-into-ghc",
           "title": "Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary",
-          "state": "DEP_GATED",
+          "state": "READY",
           "resource_class": "M",
-          "est_min": 120,
-          "dep": "dist-live-signed-release-cut"
+          "est_min": 120
         },
         {
           "id": "unified:haskell-jvm-backend",
@@ -1471,7 +1469,7 @@
         },
         {
           "id": "unified:hadrian-upstream-build",
-          "title": "Phase B2 (alpha.2): Full upstream-identical ./boot && ./configure && hadrian/build single-binary GHC & retire external jvm/compiler/ split",
+          "title": "Phase B2 (alpha.2): Full Hadrian-free Cabal/Makefile single-binary stable-ghc-ng-9.14 build & retire external jvm/compiler/ split",
           "state": "DEP_GATED",
           "resource_class": "X",
           "est_min": 240,
