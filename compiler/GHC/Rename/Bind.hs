@@ -483,7 +483,12 @@ rnBindLHS name_maker _ (PatBind { pat_lhs = pat, pat_mult = pat_mult, pat_rhs = 
 
 rnBindLHS name_maker _ (FunBind { fun_id = rdr_name, fun_matches = fun_matches })
   = do { name <- applyNameMaker name_maker rdr_name
-       ; return (FunBind { fun_id = name
+       ; return (FunBind { fun_id =
+#if defined(__MHS__)
+                             unsafeCoerce name :: LIdP GhcRn
+#else
+                             name
+#endif
                          , fun_ext = noExtField
                          , fun_matches = fun_matches }) }
 
@@ -493,7 +498,7 @@ rnBindLHS name_maker _ (PatSynBind _ PSB{ psb_id = rdrname, psb_args = psb_args,
        ; name <-
            lookupLocatedTopBndrRnN WL_ConLike rdrname -- Should be in scope already
        ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
-                                            , psb_id = name
+                                            , psb_id = renamed_id name
                                             , psb_args = psb_args
                                             , psb_def = psb_def
                                             , psb_dir = psb_dir })) }
@@ -503,11 +508,18 @@ rnBindLHS name_maker _ (PatSynBind _ PSB{ psb_id = rdrname, psb_args = psb_args,
                                         -- name so that we can carry on
        ; name <- applyNameMaker name_maker rdrname
        ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
-                                            , psb_id = name
+                                            , psb_id = renamed_id name
                                             , psb_args = psb_args
                                             , psb_def = psb_def
                                             , psb_dir = psb_dir })) }
   where
+#if defined(__MHS__)
+    renamed_id :: a -> LIdP GhcRn
+    renamed_id n = unsafeCoerce n
+#else
+    renamed_id :: LIdP GhcRn -> LIdP GhcRn
+    renamed_id n = n
+#endif
     localPatternSynonymErr :: TcRnMessage
     localPatternSynonymErr = TcRnIllegalPatSynDecl rdrname
 
@@ -569,9 +581,8 @@ rnBind sig_fn (FunBind { fun_id = name
                                 -- bindSigTyVars tests for LangExt.ScopedTyVars
                                  rnMatchGroup (mkPrefixFunRhs name noAnn)
                                               rnLExpr matches
-        ; let is_infix = isInfixFunBind (FunBind { fun_ext = noExtField
-                                                     , fun_id = name
-                                                     , fun_matches = matches })
+        ; let is_infix = case matches of
+                MG _ ms -> any (isInfixMatch . unLoc) (unLoc ms)
         ; when is_infix $ checkPrecMatch plain_name matches'
 
         ; mod <- getModule
@@ -582,7 +593,12 @@ rnBind sig_fn (FunBind { fun_id = name
 
         ; fvs' `seq` -- See Note [Free-variable space leak]
           return (FunBind { fun_ext = fvs'
-                          , fun_id = name
+                          , fun_id =
+#if defined(__MHS__)
+                              unsafeCoerce name :: LIdP GhcRn
+#else
+                              name
+#endif
                           , fun_matches = matches' },
                   [plain_name], rhs_fvs)
       }
@@ -1058,7 +1074,12 @@ rnMethodBindLHS _ cls (L loc (FunBind { fun_id = name, fun_matches = fun_matches
   = setSrcSpanA loc $ do
     do { sel_name <- wrapLocMA (lookupInstDeclBndr cls MethodOfClass) name
                      -- We use the selector name as the binder
-       ; let bind' = FunBind { fun_id = sel_name
+       ; let bind' = FunBind { fun_id =
+#if defined(__MHS__)
+                                 unsafeCoerce sel_name :: LIdP GhcRn
+#else
+                                 sel_name
+#endif
                              , fun_ext = noExtField
                              , fun_matches = fun_matches }
        ; return (L loc bind' : rest ) }
