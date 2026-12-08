@@ -15,6 +15,7 @@ module X86_64SimOracle
   , simSlideAslr
   , SimCpuError (..)
   , sectIndex
+  , x86SpanBoundsB3
   ) where
 
 import qualified Data.ByteString as B
@@ -22,7 +23,6 @@ import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
 import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, testBit, xor)
 import Data.Int (Int8, Int32, Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64, byteSwap64)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
@@ -1371,10 +1371,36 @@ runLoop mem cpu textOff textSize fuel steps
 -- three section-name probes go through 'sectIndex', a single strict
 -- index build with first-occurrence wins (the exact 'lookup' semantics)
 -- and O(log N) probes, instead of three linear scans per image.
+--
+-- Totality (INV-QUAL-004, w247): 'sectIndex' is explicit strict tail
+-- recursion (the accumulator forced at every step, first occurrence
+-- wins, exactly the retired strict left-fold semantics), and
+-- 'x86SpanBoundsB3' below takes both image extrema in one strict
+-- pass, replacing the partial 'minimum'\/'maximum' pair.
 sectIndex :: [(String, a)] -> Map.Map String a
-sectIndex = Data.List.foldl' ins Map.empty
+sectIndex = goSectB3 Map.empty
   where
-    ins m (k, v) = Map.insertWith (\_ old -> old) k v m
+    -- Total strict tail recursion (INV-QUAL-004; See Note
+    -- [B3 Multi-Arch NCG Perf]): no thunk chain can build across a
+    -- large section table, and first occurrence wins as before.
+    goSectB3 m [] = m
+    goSectB3 m ((k, v) : rest) =
+      let m' = Map.insertWith (\_ old -> old) k v m
+      in m' `seq` goSectB3 m' rest
+
+-- | Total image-span bounds over @PT_LOAD@ segments: one strict pass
+-- keeps the lowest start and the highest end (@(0, 0)@ on @[]@,
+-- identical extrema on non-empty inputs as the old partial pair).
+-- See Note [B3 Multi-Arch NCG Perf].
+x86SpanBoundsB3 :: [(Integer, Integer)] -> (Integer, Integer)
+x86SpanBoundsB3 [] = (0, 0)
+x86SpanBoundsB3 ((s, e) : rest) = goSpanB3 s e rest
+  where
+    goSpanB3 mn mx [] = (mn, mx)
+    goSpanB3 mn mx ((s', e') : rs) =
+      let mn' = min mn s'
+          mx' = max mx e'
+      in mn' `seq` mx' `seq` goSpanB3 mn' mx' rs
 
 runX86ImageIO :: B.ByteString -> Word64 -> Int -> IO (Either String SimResult)
 runX86ImageIO bs slide fuel = runSimIO $ do
@@ -1386,8 +1412,7 @@ runX86ImageIO bs slide fuel = runSimIO $ do
   let loads = filter (\p -> phType p == 1) phdrs
   if null loads then simFail "sim: no PT_LOAD segments" else return ()
   spans <- mapM (loadSpan slide fileLen) loads
-  let minStartI = minimum (map fst spans)
-      maxEndI = maximum (map snd spans)
+  let (minStartI, maxEndI) = x86SpanBoundsB3 spans
       imageLenI = maxEndI - minStartI
   if imageLenI > imageSpanCapI then simFail "sim: image span too large" else return ()
   let minGuest = fromInteger minStartI :: Word64

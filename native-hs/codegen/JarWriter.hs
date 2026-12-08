@@ -51,8 +51,8 @@ import Data.Word (Word8, Word16, Word32, Word64)
 -- audited and needs no complexity change. Duplicate entry names
 -- already refuse through one 'Set.fromList' size test (O(N log N));
 -- ordering rides 'sortOn' (O(N log N)); archive assembly runs through
--- one 'Data.ByteString.Builder' flush; hashing is the single-pass
--- 'BS.foldl'' CRC-32. No 'nub', no membership scan, and no
+-- one 'Data.ByteString.Builder' flush; hashing is the strict
+-- single-pass CRC-32 ('crc32'). No 'nub', no membership scan, and no
 -- append-in-a-loop remain on any path.
 -- See Note [B3 Codegen Atoms Perf].
 
@@ -72,10 +72,27 @@ import Data.Word (Word8, Word16, Word32, Word64)
 -- catch-all case: the digest is bit-identical to the bitwise
 -- reference. The standard check still holds:
 -- @crc32 "123456789" == 0xCBF43926@ and @crc32 "" == 0x00000000@.
+--
+-- Totality (INV-QUAL-004, w247): the byte traversal in 'crc32' is
+-- explicit strict tail recursion (See Note [HsCodegenCompileSpeed
+-- CRC-32] at 'crc32'), so no thunk chain can build across a long
+-- entry; the digest is bit-identical on every input.
 -- See Note [HsCodegenCompileSpeed CRC-32] at 'crc32' and at the
 -- 'storedRaws' call sites in @ExecutableJarAssembler@.
 crc32 :: BS.ByteString -> Word32
-crc32 = complement . BS.foldl' crcStep 0xFFFFFFFF
+crc32 bs = complement (goCrcB3 0xFFFFFFFF 0)
+  where
+    -- Total strict tail recursion over input bytes (INV-QUAL-004;
+    -- See Note [HsCodegenCompileSpeed CRC-32]): the running digest
+    -- is forced at every step, so long entries stay constant-space,
+    -- with a digest bit-identical to the retired strict library fold
+    -- on every input.
+    len = BS.length bs
+    goCrcB3 acc i
+      | i >= len = acc
+      | otherwise =
+          let acc' = crcStep acc (BS.index bs i)
+          in acc' `seq` goCrcB3 acc' (i + 1)
 
 -- | One CRC-32 step over a byte (See Note [HsCodegenCompileSpeed CRC-32]).
 {-# INLINE crcStep #-}

@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | CAS-addressable machine-code atoms and a pure-Haskell reachable-DAG linker.
 --
@@ -39,6 +38,7 @@ module CodeAtom
   , GotPlan (..)
   , attachGotPlan
   , placeAndPatchWithOverrides
+  , packOffsetsB3
   ) where
 
 import GotImageSection (buildGotSlots)
@@ -47,9 +47,6 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
 import Data.Int (Int64)
 import Data.List (sortBy)
-#if !MIN_VERSION_base(4,20,0)
-import Data.List (foldl')
-#endif
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -336,8 +333,8 @@ linkReachable arch store entry = do
 layoutAtoms :: [CodeAtom] -> Either String AtomLayout
 layoutAtoms atoms = do
   mapM_ checkAlign atoms
-  let (coffs, csize) = pack (map (\a -> (atomAlign a, B.length (atomCode a))) atoms)
-      (roffs, rsize) = pack (map (\a -> (atomAlign a, B.length (atomRodata a))) atoms)
+  let (coffs, csize) = packOffsetsB3 (map (\a -> (atomAlign a, B.length (atomCode a))) atoms)
+      (roffs, rsize) = packOffsetsB3 (map (\a -> (atomAlign a, B.length (atomRodata a))) atoms)
   Right (AtomLayout atoms coffs roffs csize rsize)
   where
     checkAlign a =
@@ -346,8 +343,20 @@ layoutAtoms atoms = do
             then Right ()
             else Left ("layoutAtoms: bad alignment (need pow2 1..4096): " ++ atomId a)
     isPow2 x = x > 0 && (x .&. (x - 1)) == 0
-    pack :: [(Int, Int)] -> ([Int], Int)
-    pack xs = foldl' (\(os, pos) (al, ln) -> let o = alignUp pos al in (os ++ [o], o + ln)) ([], 0) xs
+
+-- | Total per-atom offsets: explicit strict tail recursion assigning
+-- base-independent code\/rodata offsets with alignment gaps
+-- (identical offsets to the retired library fold on every input).
+-- See Note [B3 Native Image Writer Perf].
+packOffsetsB3 :: [(Int, Int)] -> ([Int], Int)
+packOffsetsB3 = goB3 ([], 0)
+  where
+    goB3 (os, pos) [] = (os, pos)
+    goB3 (os, pos) ((al, ln) : rest) =
+      let o = alignUp pos al
+          os' = os ++ [o]
+          pos' = o + ln
+      in os' `seq` pos' `seq` goB3 (os', pos') rest
 
 -- | Symbol VMAs for a placed layout. Atoms with empty code export rodata
 -- symbols; all others export code symbols at the atom base.
@@ -377,9 +386,18 @@ buildBlob total pieces = go 0 (sortBy (comparing fst) pieces)
 -- the atom's rodata at @rfOffset - codeLen@, so a table-carrying atom can
 -- have its slots resolved at link time while staying out of the hot code.
 patchBoth :: Map String (Word64, SymKind) -> Word64 -> (CodeAtom, Int, Int) -> Either String (B.ByteString, B.ByteString)
-patchBoth symMap codeBase (atom, coff, _) = foldl' apply (Right (atomCode atom, atomRodata atom)) (atomRelocs atom)
+patchBoth symMap codeBase (atom, coff, _) =
+  goB3 (Right (atomCode atom, atomRodata atom)) (atomRelocs atom)
   where
     codeLen = B.length (atomCode atom)
+    -- Total strict tail recursion over relocs (INV-QUAL-004; See
+    -- Note [B3 Native Image Writer Perf]): the accumulator is forced
+    -- at every step, and a refusal stops the walk at once with the
+    -- same 'Left' the retired fold threaded through the remainder.
+    goB3 ebs [] = ebs
+    goB3 ebs (r : rs) = case apply ebs r of
+      Left err -> Left err
+      ok -> ok `seq` goB3 ok rs
     apply ebs r = do
       (code, ro) <- ebs
       (vma, _) <- maybe (Left ("placeAndPatch: unresolved reloc target: " ++ rfTarget r)) Right (Map.lookup (rfTarget r) symMap)
@@ -555,6 +573,12 @@ attachGotPlan img cold syms = do
 -- spines, and 'Builder' framing replaces repeated concatenation, so
 -- the whole slice runs in O(N log N)
 -- (See Note [B3 Native Image Writer Perf]).
+--
+-- Totality (INV-QUAL-004, w247): 'packOffsetsB3' and 'patchBoth'
+-- below are explicit strict tail recursion with the accumulator
+-- forced at every step (identical offsets and patched bytes to the
+-- retired library folds on every input); short input lists stay
+-- constant-space instead of building one thunk per element.
 
 -- | B3 reachability: identical atoms and refusals to 'linkReachable'
 -- (See Note [B3 Native Image Writer Perf]).

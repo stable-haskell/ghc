@@ -25,11 +25,11 @@ module MstgToCilHostFfi
   , checkClrHostImport
   , lowerClrHostImport
   , checkClrHostExport
+  , matchClrAllowlistAnyB3
   ) where
 
 import Data.ByteString (ByteString)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import CilAst
 import CilDllWriter (writeDllAnyCpuWithExts, writeRuntimeConfig)
 import HostVmFfiAst
@@ -723,7 +723,7 @@ kernelAssembly k = CilAssembly
 -- Allowlist matching reuses
 -- 'HostVmFfiVerifier.matchClrAllowlist' so lowering and manifest
 -- verification ('verifyManifest') can never disagree on scope; the
--- strict 'Data.List.foldl'' disjunction below keeps long
+-- total 'matchClrAllowlistAnyB3' disjunction below keeps long
 -- allowlists constant-space. All three calling modes ('HostUnsafe',
 -- 'HostSafe', 'HostAsync') lower identically here: parking and
 -- capability discipline are enforced by the emitted guarded-branch
@@ -797,14 +797,31 @@ hostSigToCil (HostSig ps r) = do
       Left "clr-host-ffi: Void is only valid in return position"
     rejectVoidParam _ = Right ()
 
+-- Note [B3 CLR Host FFI Total Folds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Totality (INV-QUAL-004, w247): allowlist matching is explicit
+-- strict tail recursion ('matchClrAllowlistAnyB3'), with the match
+-- accumulator forced at every step and a match stopping the walk at
+-- once (identical accept\/refuse to the retired strict library fold
+-- on every input).
+-- See Note [B3 CLR Host FFI Total Folds].
+
+-- | Total allowlist disjunction over one owner: explicit strict tail
+-- recursion (identical accept\/refuse to the retired strict library
+-- fold on every input). See Note [B3 CLR Host FFI Total Folds].
+matchClrAllowlistAnyB3 :: [String] -> String -> Bool
+matchClrAllowlistAnyB3 allow owner = goB3 allow
+  where
+    goB3 [] = False
+    goB3 (e : es) = if matchClrAllowlist [e] owner then True else goB3 es
+
 -- | Capability-gate scope check: an empty allowlist admits every
 -- owner the capability flag admits; otherwise one entry must match.
 checkClrAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
 checkClrAllowlist pol owner what = case hfpClrAllowlist pol of
   [] -> Right ()
   allow
-    | Data.List.foldl' (\found e -> found || matchClrAllowlist [e] owner)
-        False allow -> Right ()
+    | matchClrAllowlistAnyB3 allow owner -> Right ()
     | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
         ++ owner ++ "' outside --clr-allowlist")
 

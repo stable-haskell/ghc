@@ -11,6 +11,7 @@ module MachOVerifier
   , verifyMachO
   , verifyMachODylib
   , verifyMachOWithGot
+  , minVmaB3
   ) where
 
 import qualified Data.ByteString as B
@@ -419,7 +420,7 @@ verifyMachODylib bs = do
   sig <- verifySignature bs (fromIntegral sigDataOff) (fromIntegral sigDataSize)
   -- No entry point: report the lowest-VMA export (the entry atom by layout
   -- convention) as the anchor.
-  let entryVma = minimum (map snd syms)
+  let entryVma = minVmaB3 (map snd syms)
       entryOff = fromIntegral entryVma - fromIntegral machTextBase :: Int
   Right
     ( MachOInfo
@@ -435,6 +436,25 @@ verifyMachODylib bs = do
         , miColdSize = 0
         }
     )
+
+-- Note [B3 MachO Total Entry Anchor]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Totality (INV-QUAL-004, w247): the entry-VMA anchor is explicit
+-- strict tail recursion ('minVmaB3', @0@ on @[]@, identical minima on
+-- non-empty inputs), replacing the partial 'minimum'. Callers refuse
+-- an empty symtab before reaching the anchor, so the @[]@ case is
+-- unreachable in 'verifyMachO'.
+-- See Note [B3 MachO Total Entry Anchor].
+
+-- | Total lowest export VMA (@0@ on @[]@): explicit strict tail
+-- recursion (identical minima to the retired partial 'minimum' on
+-- non-empty inputs). See Note [B3 MachO Total Entry Anchor].
+minVmaB3 :: [Word64] -> Word64
+minVmaB3 [] = 0
+minVmaB3 (v : vs) = goMinB3 v vs
+  where
+    goMinB3 m [] = m
+    goMinB3 m (x : xs) = let m' = min m x in m' `seq` goMinB3 m' xs
 
 -- | __TEXT base assumed by images this verifier accepts.
 machTextBase :: Word64

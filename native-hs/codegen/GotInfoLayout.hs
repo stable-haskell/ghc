@@ -32,6 +32,7 @@ module GotInfoLayout
   , unpackClosureKind
   , caseTagOf
   , ColdInfoEntry (..)
+  , getLE64B3
   , unpackArity
   , coldEntryToBytes
   , coldEntryFromBytes
@@ -204,10 +205,21 @@ getLE32 bs o
         .|. (fromIntegral (B.index bs (o + 3)) `shiftL` 24))
   | otherwise = Left "coldEntryFromBytes: truncated u32"
 
+-- | Total little-endian 64-bit reader: explicit strict tail
+-- recursion over the eight octets (identical words to the retired
+-- lazy fold on every input).
+-- See Note [B3 Native Image Writer Perf].
+getLE64B3 :: B.ByteString -> Int -> Word64
+getLE64B3 bs o = goB3 0 0
+  where
+    goB3 acc 8 = acc
+    goB3 acc i =
+      let acc' = acc .|. (fromIntegral (B.index bs (o + i)) `shiftL` (8 * i))
+      in acc' `seq` goB3 acc' (i + 1)
+
 getLE64 :: B.ByteString -> Int -> Either String Word64
 getLE64 bs o
-  | o + 8 <= B.length bs =
-      Right (foldl (\a i -> a .|. (fromIntegral (B.index bs (o + i)) `shiftL` (8 * i))) 0 [0 .. 7])
+  | o + 8 <= B.length bs = Right (getLE64B3 bs o)
   | otherwise = Left "coldEntryFromBytes: truncated u64"
 
 -- | Decode one 28-byte record (rejects bad kind codes and short input).
@@ -342,6 +354,10 @@ traceHeapViaColdInfoTable lookCold heap roots = go roots [] []
 -- spines, and 'Builder' framing replaces repeated concatenation, so
 -- the whole slice runs in O(N log N)
 -- (See Note [B3 Native Image Writer Perf]).
+--
+-- Totality (INV-QUAL-004, w247): 'getLE64B3' is explicit strict tail
+-- recursion (forced at every step), identical words to the retired
+-- lazy fold on every input.
 
 -- | B3 single-pass heap tracer: the legacy @seen@ list scanned with
 -- 'elem' per object becomes a strict 'Set', so membership is

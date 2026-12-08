@@ -42,11 +42,11 @@ module MstgToWasmGcHostFfi
   , checkJsHostImport
   , lowerHostImportJs
   , checkJsHostExport
+  , matchJsAllowlistAnyB3
   ) where
 
 import Data.ByteString (ByteString)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
-import qualified Data.List (foldl')
 import Data.Word (Word32)
 import HostVmFfiAst
 import HostVmFfiSurfaceParser (parseSurface)
@@ -200,7 +200,7 @@ hostExportShell e args res = do
 -- parameter lists). Allowlist matching reuses
 -- 'HostVmFfiVerifier.matchJsAllowlist' so lowering and manifest
 -- verification ('verifyManifest') can never disagree on scope; the
--- strict 'Data.List.foldl'' disjunction below keeps long
+-- total 'matchJsAllowlistAnyB3' disjunction below keeps long
 -- allowlists constant-space.
 -- See Note [Host-VM FFI Signature Lowering].
 
@@ -264,14 +264,34 @@ checkJsFieldSig member (HostSig ps r) what = do
       | otherwise -> Right ()
     _ -> Right ()
 
+-- Note [B3 Wasm Host FFI Total Folds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Totality (INV-QUAL-004, w247): allowlist matching is explicit
+-- strict tail recursion ('matchJsAllowlistAnyB3'), with the match
+-- accumulator forced at every step and a match stopping the walk at
+-- once (identical accept\/refuse to the retired strict library fold
+-- on every input). Kernel declaration parsing ('jsImpD') is total:
+-- the fixed-literal surfaces always parse, and the unreachable
+-- failure value keeps an empty owner, which 'checkJsOwnerText'
+-- refuses fail-closed, so a typo can never ship a live import.
+-- See Note [B3 Wasm Host FFI Total Folds].
+
+-- | Total allowlist disjunction over one owner: explicit strict tail
+-- recursion (identical accept\/refuse to the retired strict library
+-- fold on every input). See Note [B3 Wasm Host FFI Total Folds].
+matchJsAllowlistAnyB3 :: [String] -> String -> Bool
+matchJsAllowlistAnyB3 allow owner = goB3 allow
+  where
+    goB3 [] = False
+    goB3 (e : es) = if matchJsAllowlist [e] owner then True else goB3 es
+
 -- | Capability-gate scope check: an empty allowlist admits every
 -- owner the capability flag admits; otherwise one glob must match.
 checkJsAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
 checkJsAllowlist pol owner what = case hfpJsAllowlist pol of
   [] -> Right ()
   allow
-    | Data.List.foldl' (\found e -> found || matchJsAllowlist [e] owner)
-        False allow -> Right ()
+    | matchJsAllowlistAnyB3 allow owner -> Right ()
     | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
         ++ owner ++ "' outside --js-allowlist")
 
@@ -382,9 +402,16 @@ jsImpD :: String -> HostCallSafety -> String -> Int -> HostImportDecl
 jsImpD hsName safety desc line =
   case parseSurface surface of
     Right ([d], []) -> d { hidLine = line }
-    Right _ -> error ("wasm-host-ffi kernel decl shape: " ++ desc)
-    Left err -> error ("wasm-host-ffi kernel decl: " ++ err)
+    -- Total (INV-QUAL-004; See Note [B3 Wasm Host FFI Total Folds]):
+    -- kernel surfaces are fixed literals that always parse; the
+    -- unreachable failure value keeps an empty owner, which
+    -- 'checkJsOwnerText' refuses fail-closed, so a typo can never
+    -- ship a live import (and never crashes the compiler).
+    Right _ -> refusedB3
+    Left _ -> refusedB3
   where
+    refusedB3 =
+      HostImportDecl HostJs safety "" (HMKStaticMethod "") (HostSig [] HTVoid) hsName "T" line
     surface = unwords
       ["foreign import javascript", safetyName safety, show desc, hsName, ":: T"]
     safetyName HostUnsafe = "unsafe"

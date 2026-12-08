@@ -28,6 +28,7 @@ module MultiArchCasStore
   , CompiledMulti (..)
   , compileWithCasMulti
   , buildItemIndexB3
+  , getU64B3
   ) where
 
 import qualified Data.ByteString as B
@@ -47,6 +48,10 @@ import qualified Data.Set as Set
 -- module items, instead of re-collecting every item's binders per
 -- query. Bucket contents, slot order, and every refusal diagnostic are
 -- unchanged.
+--
+-- Totality (INV-QUAL-004, w247): 'getU64B3' is explicit strict tail
+-- recursion (forced at every step), identical words to the retired
+-- lazy fold on every input.
 -- See Note [B3 Codegen Atoms Perf].
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
@@ -187,11 +192,22 @@ getU32 bs off
             .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 24)
         )
 
+-- | Total little-endian 64-bit reader: explicit strict tail
+-- recursion over the eight octets (identical words to the retired
+-- lazy fold on every input).
+-- See Note [B3 Codegen Atoms Perf].
+getU64B3 :: B.ByteString -> Int -> Word64
+getU64B3 bs off = goB3 0 0
+  where
+    goB3 acc 8 = acc
+    goB3 acc i =
+      let acc' = acc .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i))
+      in acc' `seq` goB3 acc' (i + 1)
+
 getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "mcas: truncated u64"
-  | otherwise =
-      Right (foldl (\a i -> a .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i))) 0 [0 .. 7])
+  | otherwise = Right (getU64B3 bs off)
 
 getBytes :: B.ByteString -> Int -> Int -> Either String B.ByteString
 getBytes bs off len

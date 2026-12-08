@@ -18,6 +18,7 @@ module MstgToBcoV2Moves
   -- * B3 O(N log N) single-pass resolver (See Note [B3 BcoV2 Arm32 Perf]).
   , resolveSlotMovesB3
   , dedupB3
+  , maxSlotB3
   , tmpSlotB3
   , popReadyB3
   , extractCycleB3
@@ -49,7 +50,7 @@ data SlotMove = SlotMove
 resolveSlotMoves :: [(Int, Int)] -> [SlotMove]
 resolveSlotMoves moves = go (dedup moves)
   where
-    tmp = 1 + foldl max 0 (concatMap (\(d, s) -> [d, s]) moves)
+    tmp = 1 + maxSlotB3 (concatMap (\(d, s) -> [d, s]) moves)
     go [] = []
     go pending = case popReady pending of
       Just (m, rest) -> toMove m : go rest
@@ -177,6 +178,10 @@ emitCycle tmp cyc = case orderCycle cyc of
 -- output is deterministic across runs and platforms (maps are
 -- traversed with 'Map.toAscList'; the queue order is a pure function
 -- of the input). See Note [B3 BcoV2 Arm32 Perf].
+--
+-- Totality (INV-QUAL-004, w247): slot maxima are explicit strict
+-- tail recursion ('maxSlotB3', forced at every step, @0@ on @[]@),
+-- identical to the retired lazy folds on every input.
 resolveSlotMovesB3 :: [(Int, Int)] -> [SlotMove]
 resolveSlotMovesB3 moves =
   let deduped = dedupB3 moves
@@ -241,12 +246,21 @@ dedupB3 moves = [mv | (_, mv) <- Map.toAscList byIdx]
       [(d, (i, (d, s))) | (i, (d, s)) <- zip [0 :: Int ..] moves, d /= s]
     pickLast new _old = new
 
+-- | Total maximum slot mentioned (@0@ on @[]@): explicit strict
+-- tail recursion (identical maxima to the retired lazy folds on
+-- every input). See Note [B3 BcoV2 Arm32 Perf].
+maxSlotB3 :: [Int] -> Int
+maxSlotB3 = goMaxB3 0
+  where
+    goMaxB3 m [] = m
+    goMaxB3 m (x : xs) = let m' = max m x in m' `seq` goMaxB3 m' xs
+
 -- | Temporary slot: one past the highest slot mentioned (1 when
 -- empty). Factored so both resolvers share the choice. Agrees with
 -- the legacy @tmp@ binding.
 tmpSlotB3 :: [(Int, Int)] -> Int
 tmpSlotB3 moves =
-  1 + foldl max 0 [x | (d, s) <- moves, x <- [d, s]]
+  1 + maxSlotB3 [x | (d, s) <- moves, x <- [d, s]]
 
 -- | Pop the first ready destination from a work queue: one whose
 -- source is not written by any remaining copy. The writer set is

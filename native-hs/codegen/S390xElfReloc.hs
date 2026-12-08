@@ -31,6 +31,9 @@ module S390xElfReloc
   , LinkSummary (..)
   , extractLinkUnit
   , dupGlobalB3
+  , getU32B3
+  , getU64B3
+  , countRelaCensusB3
   , linkRelocObjects
   , shtInitArray
   , shtFiniArray
@@ -52,7 +55,6 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.Int (Int64)
-import qualified Data.List as List
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -77,6 +79,11 @@ import Data.Word (Word8, Word16, Word32, Word64)
 -- definitions once ('dupGlobalB3'), per-entry resolution consults one
 -- global-definition 'Set' and one indexed symbol 'Map' per unit, and
 -- the PLT\/GOT census folds once. See Note [B3 Arch Elf Perf].
+--
+-- Totality (INV-QUAL-004, w247): every byte fold is explicit strict
+-- tail recursion ('getU32B3', 'getU64B3', 'countRelaCensusB3'), with
+-- the accumulator forced at every step; identical bytes and counts to
+-- the retired lazy and strict library folds on every input.
 
 import S390xBinaryEncode
   ( SRelocKind (..)
@@ -330,6 +337,28 @@ dupGlobalB3 defined =
     counts :: Map.Map String Int
     counts = Map.fromListWith (+) [(n, 1) | n <- defined]
 
+-- | Total PLT\/GOT census over relocation entries: explicit strict
+-- tail recursion counting @PLT32DBL@\/@JMPSLOT@\/@TLS_GDCALL@\/
+-- @TLS_LDCALL@ entries and @GOTENT@\/@TLS_IE64@\/@GOT20@\/@GOT64@
+-- entries (identical counts to the retired strict library fold on
+-- every input). See Note [B3 Arch Elf Perf].
+countRelaCensusB3 :: [RelaEntry] -> (Int, Int)
+countRelaCensusB3 = goB3 0 0
+  where
+    goB3 p g [] = (p, g)
+    goB3 p g (e : es) =
+      let p' = p + (if isPltB3 (relaType e) then 1 else 0)
+          g' = g + (if isGotB3 (relaType e) then 1 else 0)
+      in p' `seq` g' `seq` goB3 p' g' es
+    isPltB3 t = t == relocNumber RK_PLT32DBL
+      || t == relocNumber RK_JMPSLOT
+      || t == relocNumber RK_TLS_GDCALL
+      || t == relocNumber RK_TLS_LDCALL
+    isGotB3 t = t == relocNumber RK_GOTENT
+      || t == relocNumber RK_TLS_IE64
+      || t == relocNumber RK_GOT20
+      || t == relocNumber RK_GOT64
+
 -- | Check one @RELA@ addend against its relocation kind. Every
 -- @*DBL@ kind halves @(S+A-P)@: the symbol value and the patch site
 -- are both halfword-aligned inside the verifiable subset, so an odd
@@ -468,23 +497,39 @@ getU16 bs off
       ((fromIntegral (B.index bs off) `shiftL` 8)
         .|. fromIntegral (B.index bs (off + 1)))
 
+-- | Total big-endian 32-bit reader: explicit strict tail recursion
+-- over the four octets (identical bytes to the retired lazy fold on
+-- every input). See Note [B3 Arch Elf Perf].
+getU32B3 :: B.ByteString -> Int -> Word32
+getU32B3 bs off = goB3 0 0
+  where
+    goB3 acc 4 = acc
+    goB3 acc k =
+      let acc' = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+      in acc' `seq` goB3 acc' (k + 1)
+
+-- | Total big-endian 64-bit reader: explicit strict tail recursion
+-- over the eight octets (identical bytes to the retired lazy fold on
+-- every input). See Note [B3 Arch Elf Perf].
+getU64B3 :: B.ByteString -> Int -> Word64
+getU64B3 bs off = goB3 0 0
+  where
+    goB3 acc 8 = acc
+    goB3 acc k =
+      let acc' = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+      in acc' `seq` goB3 acc' (k + 1)
+
 -- | Big-endian file readers.
 getU32 :: B.ByteString -> Int -> Either String Word32
 getU32 bs off
   | off < 0 || off + 4 > B.length bs = Left "s390x-reloc: out of bounds (u32)"
-  | otherwise = Right (foldl step 0 [0 .. 3])
-  where
-    step :: Word32 -> Int -> Word32
-    step acc k = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+  | otherwise = Right (getU32B3 bs off)
 
 -- | Big-endian file readers.
 getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "s390x-reloc: out of bounds (u64)"
-  | otherwise = Right (foldl step 0 [0 .. 7])
-  where
-    step :: Word64 -> Int -> Word64
-    step acc k = (acc `shiftL` 8) .|. fromIntegral (B.index bs (off + k))
+  | otherwise = Right (getU64B3 bs off)
 
 -- | Parse one section header at a file offset.
 parseSecHeader :: B.ByteString -> Int -> Either String SecHeader
@@ -686,10 +731,7 @@ verifyRelocObject bs = do
       if base < 0 || base + 4 > B.length content
         then Left "s390x-reloc: symtab outside file"
         else Right ()
-      Right (foldl step 0 [0 .. 3])
-      where
-        step :: Word32 -> Int -> Word32
-        step acc k = (acc `shiftL` 8) .|. fromIntegral (B.index content (base + k))
+      Right (getU32B3 content base)
     -- | Check one @SHT_RELA@ section: its link must name a symbol
     -- table, its info must name a @PROGBITS@ target, and every entry
     -- must survive 'checkRelaEntry'.
@@ -920,18 +962,8 @@ linkRelocObjects objs = do
     Nothing -> Right ()
   resolved <- fmap sum
     (mapM (\(u, m) -> resolveUnit defSet u m) (zip units symMaps))
-  let isPlt e = relaType e == relocNumber RK_PLT32DBL
-        || relaType e == relocNumber RK_JMPSLOT
-        || relaType e == relocNumber RK_TLS_GDCALL
-        || relaType e == relocNumber RK_TLS_LDCALL
-      isGot e = relaType e == relocNumber RK_GOTENT
-        || relaType e == relocNumber RK_TLS_IE64
-        || relaType e == relocNumber RK_GOT20
-        || relaType e == relocNumber RK_GOT64
-      countCensus (p, g) e =
-        (p + (if isPlt e then 1 else 0), g + (if isGot e then 1 else 0))
-      (plt, got) =
-        List.foldl' countCensus (0, 0) [e | u <- units, e <- unitRelas u]
+  let (plt, got) =
+        countRelaCensusB3 [e | u <- units, e <- unitRelas u]
   Right (LinkSummary (length units) (length defined) resolved plt got)
   where
     resolveUnit :: Set.Set String -> LinkUnit -> Map.Map Int LinkSym -> Either String Int
