@@ -17,15 +17,14 @@
 -- Note [B3 Mstg Probe Perf]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~
 --  Probe-local tallies are O(N log N) single-pass: 'countMCase'
---  accumulates with strict 'Data.List.foldl'' (replacing @sum (map ...)@
---  traversals). All tallies and refusals are byte-identical to the
---  naive scans. See Note [B3 Mstg Probe Perf].
+--  accumulates with explicit strict tail recursion (replacing
+--  @sum (map ...)@ traversals). All tallies and refusals are
+--  byte-identical to the naive scans. See Note [B3 Mstg Probe Perf].
 module Main (main) where
 
-import qualified Data.List (foldl')
 import MstgAst
 import MstgEval (evalModule, evalModuleNF)
-import MstgLint (lintErrors)
+import MstgLint (lintErrors, malformedBinderInput)
 import MstgOpt (defaultOptEnv, passPeephole, passStrictFusion, runMstgPipeline)
 import MstgOptGeneral (countCaseDefaultFloatSites, strictFusion)
 import System.Exit (exitFailure, exitSuccess)
@@ -107,12 +106,19 @@ topFun ident reps body =
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMCase :: MstgModule -> Int
-countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
+countMCase mm = goItems 0 (mstgItems mm)
   where
-    addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
+    goItems acc [] = acc
+    goItems acc (item : rest) =
+      let acc' = acc + countItem item
+      in acc' `seq` goItems acc' rest
+    countItem (MBindGroup _ binds) = goBinds 0 binds
     countItem (MStringItem _ _) = 0
-    addBind acc (MstgBind _ rhs) = acc + countRhs rhs
+    goBinds acc [] = acc
+    goBinds acc (b : rest) =
+      let acc' = acc + countBind b
+      in acc' `seq` goBinds acc' rest
+    countBind (MstgBind _ rhs) = countRhs rhs
     countRhs rhs = case rhs of
       MClosure _ _ _ _ body _ _ -> countExpr body
       MThunk body -> countExpr body
@@ -122,11 +128,11 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + Data.List.foldl' addAlt 0 alts
+          countExpr scrut + goAlts 0 alts
         rest (MLet _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
@@ -145,8 +151,10 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MRegionVirtualCon _ _) = 0
         rest (MManagedSlice _ _ _) = 0
         rest (MMakeHaskellWeak _ _ _) = 0
-        addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
-        addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+        goAlts acc [] = acc
+        goAlts acc (MstgAlt _ _ rhs : altsRest) =
+          let acc' = acc + countExpr rhs
+          in acc' `seq` goAlts acc' altsRest
     here e = case e of
       MCase _ _ _ _ -> 1
       MLet _ _ _ -> 0
@@ -268,8 +276,12 @@ negMultiBranchInner = mkModule "NegMultiBranchInner" [mkB, hB, eB]
     eB = topThunk entry [intR] body
 
 -- Negative N3: the moved body mentions the inner branch binder, which is
--- also bound by an enclosing case (lint-clean shadowing); floating
--- would capture it. The enclosing binder is live, so R3 refuses too.
+-- also bound by an enclosing case; floating would capture it. The
+-- enclosing binder is live, so R3 refuses too. The nested reuse of the
+-- exact identity is malformed binder input ('malformedBinderInput'):
+-- no lint-clean module can spell the capture, so the refusal below
+-- goes through the 'malformedBinderInput' gate and the pipeline
+-- rejects the module.
 negCapture :: MstgModule
 negCapture = mkModule "NegCapture" [mkB, hB, eB]
   where
@@ -346,11 +358,19 @@ main = do
       negatives =
         [ negMultiAltOuter
         , negMultiBranchInner
-        , negCapture
         , negTickWrapped
         , negVarScrutinee
         ]
       refused = length [n | n <- negatives, strictFusion n == n]
+      -- N3 (capture hazard) is malformed binder input, never lint-clean:
+      -- 'strictFusion' returns it unchanged through the
+      -- 'malformedBinderInput' gate and the linting pipeline rejects it.
+      malformedCaptureRefused =
+        malformedBinderInput negCapture
+          && strictFusion negCapture == negCapture
+          && case runMstgPipeline (defaultOptEnv jvm25Profile) [passStrictFusion] negCapture of
+            Left _ -> True
+            Right _ -> False
       inputsLintOk =
         null (lintErrors tree)
           && null (lintErrors spine)
@@ -383,7 +403,13 @@ main = do
             treeMCasePeeped == treeMCaseBefore - 2
               && null (lintErrors peeped)
               && evalOutcomeNF peeped == evalOutcomeNF tree
-          allOk = inputsLintOk && treeOk && spineOk && pipeOk && refused == 5
+          allOk =
+            inputsLintOk
+              && treeOk
+              && spineOk
+              && pipeOk
+              && refused == 4
+              && malformedCaptureRefused
       putStrLn (reportLine ("r4probe: tree float sites before=" ++ show treeSitesBefore ++ " after=" ++ show treeSitesAfter))
       putStrLn (reportLine ("r4probe: tree mcase before=" ++ show treeMCaseBefore ++ " fused=" ++ show treeMCaseFused ++ " peeped=" ++ show treeMCasePeeped))
       putStrLn (reportLine ("r4probe: tree eval-nf peeped=" ++ sameShow (evalOutcomeNF peeped == evalOutcomeNF tree)))
@@ -391,7 +417,8 @@ main = do
       putStrLn (reportLine ("r4probe: tree eval fused=" ++ sameShow (evalOutcome fused == evalOutcome tree) ++ " peeped=" ++ sameShow (evalOutcome peeped == evalOutcome tree)))
       putStrLn (reportLine ("r4probe: spine float sites before=" ++ show spineSitesBefore ++ " after=" ++ show spineSitesAfter))
       putStrLn (reportLine ("r4probe: spine lint=" ++ okShow (null (lintErrors spineFused)) ++ " eval=" ++ sameShow (evalOutcome spineFused == evalOutcome spine)))
-      putStrLn (reportLine ("r4probe: negatives refused=" ++ show refused ++ "/5"))
+      putStrLn (reportLine ("r4probe: negatives refused=" ++ show refused ++ "/4"))
+      putStrLn (reportLine ("r4probe: capture malformed=" ++ okShow malformedCaptureRefused))
       putStrLn (reportLine ("r4probe: inputs lint=" ++ okShow inputsLintOk))
       if allOk
         then do

@@ -178,7 +178,13 @@ computeHMstg mg sccs hsems = Map.toList final
       Just h -> h
       Nothing -> fnv1a64Hex ""
     go acc [] = acc
-    go acc (scc : rest) = go (foldl' insertOne acc scc) rest
+    go acc (scc : rest) =
+      let acc' = goScc acc scc
+      in acc' `seq` go acc' rest
+    goScc a [] = a
+    goScc a (fp : fps) =
+      let a' = insertOne a fp
+      in a' `seq` goScc a' fps
     insertOne acc fp =
       let selfH = hsemOrZero fp
           mine = Map.lookup fp sccOf
@@ -642,7 +648,7 @@ main = do
     Left e -> do
       hPutStrLn stderr ("cas-boot207: " ++ e)
       hPutStrLn stderr "usage: cas-boot207-check --corpus-root DIR --report-out PATH [--git-rev REV]"
-      exitWith (ExitFailure 2)
+      _ <- exitWith (ExitFailure 2)
       return (Options "" "" "")
     Right o -> return o
   ref <- newIORef (0, 0)

@@ -122,7 +122,11 @@ hmstgBottomUp mg layers hsems = Map.toList final
       let pairs = [(mgNameOf mg d, depVal acc d) | d <- mgDepsOf mg fp]
       in Map.insert fp (hMstgOf pairs (hsemOf fp)) acc
     order = [fp | layer <- layers, scc <- layer, fp <- scc]
-    final = foldl' step Map.empty order
+    final = go Map.empty order
+    go acc [] = acc
+    go acc (fp : rest) =
+      let acc' = step acc fp
+      in acc' `seq` go acc' rest
 
 malformedFixtures :: [(String, String)]
 malformedFixtures =

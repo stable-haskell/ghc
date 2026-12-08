@@ -22,18 +22,17 @@
 -- Note [B3 Mstg Probe Perf]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~
 --  Probe-local tallies are O(N log N) single-pass: 'countMLet' and
---  'countMCase' accumulate with strict 'Data.List.foldl'' (replacing @sum (map
---  ...)@ traversals) and the seed-distinct tally counts distinct
+--  'countMCase' accumulate with explicit strict tail recursion
+--  (replacing @sum (map ...)@ traversals) and the seed-distinct tally counts distinct
 --  outcomes via a strict 'Set' (replacing the quadratic @foldr@\/@elem@
 --  nub). All tallies and refusals are byte-identical to the naive
 --  scans. See Note [B3 Mstg Probe Perf].
 module Main (main) where
 
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import MstgAst
 import MstgEval (evalModuleNF)
-import MstgLint (lintErrors)
+import MstgLint (lintErrors, malformedBinderInput)
 import MstgOpt (defaultOptEnv, passStrictFusion, runMstgPipeline)
 import MstgOptGeneral (countCaseKnownSites, strictFusion)
 import System.Exit (exitFailure, exitSuccess)
@@ -268,6 +267,11 @@ negArityMismatch = mkModule "NegArityMismatch" [eB]
 
 -- Negative N5: capture hazard. A scrutinee field variable is rebound
 -- inside the taken branch, so substitution would change meanings.
+-- The rebinding reuses the closure parameter's exact identity, which
+-- 'MstgLint' documents as malformed binder input ('malformedBinderInput'):
+-- no lint-clean module can spell the capture, so the refusal below
+-- goes through the 'malformedBinderInput' gate and the pipeline
+-- rejects the module.
 negCapture :: MstgModule
 negCapture = mkModule "NegCapture" [capB, eB]
   where
@@ -327,12 +331,19 @@ corruptUnknown = mkModule "CorruptUnknown" [eB]
 -- | Count of 'MLet' nodes (thunk allocations) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMLet :: MstgModule -> Int
-countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
+countMLet mm = goItems 0 (mstgItems mm)
   where
-    addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
+    goItems acc [] = acc
+    goItems acc (item : rest) =
+      let acc' = acc + countItem item
+      in acc' `seq` goItems acc' rest
+    countItem (MBindGroup _ binds) = goBinds 0 binds
     countItem (MStringItem _ _) = 0
-    addBind acc (MstgBind _ rhs) = acc + countRhs rhs
+    goBinds acc [] = acc
+    goBinds acc (b : rest) =
+      let acc' = acc + countBind b
+      in acc' `seq` goBinds acc' rest
+    countBind (MstgBind _ rhs) = countRhs rhs
     countRhs rhs = case rhs of
       MClosure _ _ _ _ body _ _ -> countExpr body
       MThunk body -> countExpr body
@@ -342,11 +353,11 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + Data.List.foldl' addAlt 0 alts
+          countExpr scrut + goAlts 0 alts
         rest (MLet _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
@@ -365,8 +376,10 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MRegionVirtualCon _ _) = 0
         rest (MManagedSlice _ _ _) = 0
         rest (MMakeHaskellWeak _ _ _) = 0
-        addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
-        addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+        goAlts acc [] = acc
+        goAlts acc (MstgAlt _ _ rhs : altsRest) =
+          let acc' = acc + countExpr rhs
+          in acc' `seq` goAlts acc' altsRest
     -- INV-QUAL-004: every 'MstgExpr' constructor is named, so a new
     -- variant fails the build (-Wincomplete-uni-patterns) instead of
     -- silently scoring 0 here.
@@ -396,12 +409,19 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMCase :: MstgModule -> Int
-countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
+countMCase mm = goItems 0 (mstgItems mm)
   where
-    addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
+    goItems acc [] = acc
+    goItems acc (item : rest) =
+      let acc' = acc + countItem item
+      in acc' `seq` goItems acc' rest
+    countItem (MBindGroup _ binds) = goBinds 0 binds
     countItem (MStringItem _ _) = 0
-    addBind acc (MstgBind _ rhs) = acc + countRhs rhs
+    goBinds acc [] = acc
+    goBinds acc (b : rest) =
+      let acc' = acc + countBind b
+      in acc' `seq` goBinds acc' rest
+    countBind (MstgBind _ rhs) = countRhs rhs
     countRhs rhs = case rhs of
       MClosure _ _ _ _ body _ _ -> countExpr body
       MThunk body -> countExpr body
@@ -411,11 +431,11 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + Data.List.foldl' addAlt 0 alts
+          countExpr scrut + goAlts 0 alts
         rest (MLet _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          Data.List.foldl' addBindRhs 0 binds + countExpr body
+          goBinds 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
@@ -434,8 +454,10 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MRegionVirtualCon _ _) = 0
         rest (MManagedSlice _ _ _) = 0
         rest (MMakeHaskellWeak _ _ _) = 0
-        addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
-        addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+        goAlts acc [] = acc
+        goAlts acc (MstgAlt _ _ rhs : altsRest) =
+          let acc' = acc + countExpr rhs
+          in acc' `seq` goAlts acc' altsRest
     -- INV-QUAL-004: every 'MstgExpr' constructor is named, so a new
     -- variant fails the build (-Wincomplete-uni-patterns) instead of
     -- silently scoring 0 here.
@@ -506,10 +528,19 @@ main = do
         , negNonMatching
         , negSecondHead
         , negArityMismatch
-        , negCapture
         , negLitCallee
         ]
       refused = length [n | n <- negatives, strictFusion n == n && countCaseKnownSites n == 0]
+      -- N5 (capture hazard) is malformed binder input, never lint-clean:
+      -- 'strictFusion' returns it unchanged through the
+      -- 'malformedBinderInput' gate and the linting pipeline rejects it.
+      malformedCaptureRefused =
+        malformedBinderInput negCapture
+          && strictFusion negCapture == negCapture
+          && countCaseKnownSites negCapture == 0
+          && case runMstgPipeline (defaultOptEnv jvm25Profile) [passStrictFusion] negCapture of
+            Left _ -> True
+            Right _ -> False
       negativesLintOk = all (null . lintErrors) negatives
       positivesLintOk =
         null (lintErrors pair)
@@ -568,14 +599,16 @@ main = do
               && cascOk
               && seedsOk
               && pipeOk
-              && refused == 6
+              && refused == 5
+              && malformedCaptureRefused
               && corruptRefused
       putStrLn ("r3uprobe: pair sites before=" ++ show pairSitesBefore ++ " after=" ++ show pairSitesAfter ++ " mcase before=" ++ show pairMCaseBefore ++ " after=" ++ show pairMCaseAfter)
       putStrLn ("r3uprobe: pair eval fused=" ++ sameShow (evalOutcome fusedPair == evalOutcome pair) ++ " piped=" ++ sameShow (evalOutcome piped == evalOutcome pair))
       putStrLn ("r3uprobe: chain sites before=" ++ show chainSitesBefore ++ " after=" ++ show chainSitesAfter ++ " mcase before=" ++ show chainMCaseBefore ++ " after=" ++ show chainMCaseAfter)
       putStrLn ("r3uprobe: cascade mlet before=" ++ show cascMLetBefore ++ " after=" ++ show cascMLetAfter ++ " mcase before=" ++ show cascMCaseBefore ++ " after=" ++ show cascMCaseAfter)
       putStrLn ("r3uprobe: seeds folded=" ++ show seedFolded ++ "/8 distinct=" ++ show seedDistinct ++ " eval=" ++ sameShow (seedOutAfter == seedOutBefore))
-      putStrLn ("r3uprobe: negatives refused=" ++ show refused ++ "/6 lint=" ++ okShow negativesLintOk)
+      putStrLn ("r3uprobe: negatives refused=" ++ show refused ++ "/5 lint=" ++ okShow negativesLintOk)
+      putStrLn ("r3uprobe: capture malformed=" ++ okShow malformedCaptureRefused)
       putStrLn ("r3uprobe: positives lint=" ++ okShow positivesLintOk)
       putStrLn ("r3uprobe: corrupt pipeline=" ++ (if corruptRefused then "refused" else "ACCEPTED"))
       if allOk
