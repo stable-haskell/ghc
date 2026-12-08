@@ -1507,10 +1507,12 @@ mhsTcIds = unsafeCoerce
 mhsId :: a -> Id
 mhsId = unsafeCoerce
 -- XRec (GhcPass p) does not reduce to GenLocated, so Traversable is missing.
+-- `l` is Anno a. Rebuilding `L l y` at XRec GhcTc b wants Anno b, and
+-- MicroHs will not equate the two annotations. The span is stored as-is.
 mhsTravL :: (a -> TM b) -> XRec GhcTc a -> TM (XRec GhcTc b)
 mhsTravL f (L l x) = do
   y <- f x
-  return (L l y)
+  return (unsafeCoerce (L l y))
 #else
 mhsTcIds :: [Id] -> [Id]
 mhsTcIds = Prelude.id
