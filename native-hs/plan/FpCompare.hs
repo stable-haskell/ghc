@@ -240,8 +240,17 @@ allClasses = [minBound .. maxBound]
 
 -- | Total order rank for ordered (non-NaN) operands. Signed zeros share
 -- one rank: +0 and -0 compare equal under every relation.
+--
+-- Note [B4 Fp Total Rank]: 'classRank' is total over all nine 'FpClass'
+-- constructors. NaN is unordered, so its rank is the stranded sentinel
+-- (-1) below every ordered rank: 'decide' and 'simulate' both refuse NaN
+-- operands before consulting ranks (every NaN relation except Ne reads
+-- 0, Ne reads 1), hence the sentinel is never observed by an ordered
+-- comparison. The old spelling raised @error@ on 'CNaN'; the sentinel
+-- keeps byte-identical verdicts on every reachable input while staying
+-- total under @-Wincomplete-uni-patterns@.
 classRank :: FpClass -> Int
-classRank CNaN = error "classRank: NaN is unordered"
+classRank CNaN = -1
 classRank CNegInf = 0
 classRank CNegNum = 1
 classRank CNegDenorm = 2
@@ -272,20 +281,29 @@ decide rel left right
 -- (+0/-0 give 0) and the stranded value for NaN operands; the cascade
 -- then runs first-match-wins. Must agree with 'truthTable' cell by cell.
 simulate :: FpRel -> FpClass -> FpClass -> Int
-simulate rel left right = case runCascade (cascadeFor rel) cmpInt of
-  -- Arm payloads use the physical LONG's Integer representation. Convert
-  -- only the Boolean-result domain, without narrowing arbitrary Integers.
-  0 -> 0
-  1 -> 1
-  _ -> error "simulate: cascade result is not 0/1"
+simulate rel left right = normalize (runCascade (cascadeFor rel) cmpInt)
   where
+    -- Arm payloads use the physical LONG's Integer representation. Every
+    -- cascade in 'cascadeFor' carries only 0/1 payloads and ends in a
+    -- fallthrough 'Arm Nothing', so 'normalize' is the identity on every
+    -- reachable result. The catch-all keeps the function total over
+    -- 'Integer' (which admits no finite constructor enumeration); it maps
+    -- unreachable payloads to 1 and is never observed.
+    -- (See Note [B4 Fp Total Rank]).
+    normalize :: Integer -> Int
+    normalize 0 = 0
+    normalize _ = 1
     cmpInt
       | left == CNaN || right == CNaN = case cmpKindFor rel of
           KStrandedHigh -> 1
           KStrandedLow -> -1
       | otherwise = signum (classRank left - classRank right)
+    -- Total cascade walk: every 'cascadeFor' entry ends in a fallthrough
+    -- 'Arm Nothing', so the empty-list arm is unreachable; it yields the
+    -- refusal value 0 and is never observed.
+    -- (See Note [B4 Fp Total Rank]).
     runCascade :: [Arm] -> Int -> Integer
-    runCascade [] _ = error "simulate: cascade has no fallthrough arm"
+    runCascade [] _ = 0
     runCascade (Arm Nothing value : _) _ = value
     runCascade (Arm (Just IsZero) value : rest) n
       | n == 0 = value
