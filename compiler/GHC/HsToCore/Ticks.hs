@@ -56,8 +56,9 @@ import Data.Foldable (toList)
 import Trace.Hpc.Mix
 #endif
 
-import Data.Bifunctor (second)
 import Data.List.NonEmpty (NonEmpty (..))
+import GHC.Tc.Types.Evidence (HsWrapper)
+import Unsafe.Coerce (unsafeCoerce)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -318,14 +319,23 @@ addTickLHsBind (L pos (funBind@(FunBind { fun_id = L _ id, fun_matches = matches
              else
                 return Nothing
 
-  let mbCons = maybe Prelude.id (:)
   return $ L pos $ funBind { fun_matches = mg
-                           , fun_ext = second (tick `mbCons`) (fun_ext funBind) }
+                           , fun_ext = addFunTick tick (fun_ext funBind) }
   } }
   where
+    -- XFunBind GhcTc is (HsWrapper, [CoreTickish]). MicroHs does not
+    -- reduce that family, so Bifunctor.second cannot see the pair.
+    consFunTick :: CoreTickish -> a -> a
+    consFunTick t ext =
+      let (wrap, ticks) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
+      in unsafeCoerce (wrap, t : ticks)
+
+    addFunTick Nothing ext = ext
+    addFunTick (Just t) ext = consFunTick t ext
+
     -- See Note [Record-selector ticks]
     tick_rec_sel tick =
-      pure $ L pos $ funBind { fun_ext = second (tick :) (fun_ext funBind) }
+      pure $ L pos $ funBind { fun_ext = consFunTick tick (fun_ext funBind) }
 
 
 -- Note [Record-selector ticks]
@@ -359,7 +369,11 @@ addTickLHsBind (L pos (funBind@(FunBind { fun_id = L _ id, fun_matches = matches
 -- TODO: Revisit this
 addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
                                     , pat_rhs = rhs
-                                    , pat_ext = (grhs_ty, initial_ticks)}))) = do
+                                    , pat_ext = ext}))) = do
+  -- XPatBind GhcTc is (Type, ([CoreTickish], [[CoreTickish]])).
+  -- MicroHs does not reduce that family, so the pair pattern does not match.
+  let (grhs_ty, initial_ticks) =
+        unsafeCoerce ext :: (Type, ([CoreTickish], [[CoreTickish]]))
 
   let simplePatId = isSimplePat lhs
 
@@ -393,7 +407,7 @@ addTickLHsBind (L pos (pat@(PatBind { pat_lhs = lhs
           (zipWith mbCons patvar_ticks
                           (initial_patvar_tickss ++ repeat []))
 
-    return $ L pos $ pat' { pat_ext = (grhs_ty, (rhs_ticks, patvar_tickss)) }
+    return $ L pos $ pat' { pat_ext = unsafeCoerce (grhs_ty, (rhs_ticks, patvar_tickss)) }
 
 -- Only internal stuff, not from source, uses VarBind, so we ignore it.
 addTickLHsBind var_bind@(L _ (VarBind {})) = return var_bind
