@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Finite executable dependencies of the current pinned Nix ld wrapper.
@@ -63,7 +64,6 @@ module FrontendLinkerSupport
 
 import Data.Char (isAscii, isAlphaNum)
 import Data.List (isPrefixOf, sort, stripPrefix)
-import qualified Data.List (foldl')
 import FrontendWrapperSupport (maxWrapperBytes, supportPathBound)
 import System.FilePath ((</>), normalise, splitDirectories, takeDirectory)
 
@@ -129,11 +129,14 @@ linkerSupportFiles roots wrapper = case storeRoot wrapper of
 -- | B3: single strict left pass counting recorded roots equal to the
 -- candidate instead of building the full match list.
 rootMatches :: FilePath -> [FilePath] -> Int
-rootMatches root = Data.List.foldl' step 0
+rootMatches root = go 0
   where
-    step n candidate
-      | candidate == root = n + 1
-      | otherwise = n
+    -- Total: explicit strict recursion over roots (no bare 'foldl'').
+    go :: Int -> [FilePath] -> Int
+    go !n [] = n
+    go !n (candidate : rest)
+      | candidate == root = go (n + 1) rest
+      | otherwise = go n rest
 
 -- | B3: suffix probe without the double-'reverse' allocation: compare
 -- the trailing segment in one pass and keep the shared prefix.

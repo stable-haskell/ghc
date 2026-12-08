@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | In-process Haskell CPP: a faithful, dependency-light reimplementation
 -- of @clang -E -undef -traditional -x c@ for Haskell sources.
@@ -1750,7 +1751,12 @@ canonPath base disp =
     -- Segments accumulate reversed and reverse once (linear); the old
     -- shape appended per segment and reversed twice per @..@.
     -- See Note [B3 JSTG Frontend Perf].
-    foldSegments = foldl step []
+    -- Total: explicit strict recursion over segments (no lazy 'foldl').
+    foldSegments input = go [] input
+      where
+        go :: [String] -> [String] -> [String]
+        go !acc [] = acc
+        go !acc (s : rest) = go (step acc s) rest
     step acc s
       | s == "" || s == "." = acc
       | s == ".." = case acc of

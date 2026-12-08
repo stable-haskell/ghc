@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure emitter for the v1 frontend producer seed record.
 --
@@ -50,7 +51,6 @@ module FrontendProducer (emitFrontendProducerSeeds) where
 
 import Data.Char (isSpace, ord)
 import Data.List (isPrefixOf, sort)
-import qualified Data.List (foldl')
 
 -- | Emit the v1 record for a frontend SHA and its seed roots.
 -- 'Left' carries a human-readable refusal; 'Right' is the exact
@@ -69,10 +69,11 @@ emitFrontendProducerSeeds sha roots = do
   -- B3: the record and its byte count are built in one pass over the
   -- right-nested 'ShowS' spine instead of 'unlines' plus a second
   -- 'length' traversal.
-  let (totalLen, recordD) = Data.List.foldl' step (baseLen, baseD) roots
-      step (n, dl) root =
-        let n' = n + length root + 1
-        in n' `seq` (n', dl . ((root ++) . ('\n' :)))
+  let (totalLen, recordD) = buildRecord baseLen baseD roots
+      -- Total: explicit strict recursion over roots (no bare 'foldl'').
+      buildRecord !n !dl [] = (n, dl)
+      buildRecord !n !dl (root : rest) =
+        buildRecord (n + length root + 1) (dl . ((root ++) . ('\n' :))) rest
       baseLen = 9 + 64 + 1
       baseD = ("frontend " ++) . ((sha ++) . ('\n' :))
       record = recordD ""
@@ -115,14 +116,13 @@ checkRoot root = do
 -- | B3: single strict left fold over the root bytes. Returns the byte
 -- length and whether a NUL byte, whitespace, or non-ASCII byte occurs.
 scanChars :: String -> (Int, Bool, Bool, Bool)
-scanChars = Data.List.foldl' step (0, False, False, False)
+scanChars = go 0 False False False
   where
-    step (n, nul, sp, na) c =
-      let n' = n + 1
-          nul' = nul || c == '\0'
-          sp' = sp || isSpace c
-          na' = na || ord c >= 128
-      in n' `seq` nul' `seq` sp' `seq` na' `seq` (n', nul', sp', na')
+    -- Total: explicit strict recursion over bytes (no bare 'foldl'').
+    go :: Int -> Bool -> Bool -> Bool -> String -> (Int, Bool, Bool, Bool)
+    go !n !nul !sp !na [] = (n, nul, sp, na)
+    go !n !nul !sp !na (c : cs) =
+      go (n + 1) (nul || c == '\0') (sp || isSpace c) (na || ord c >= 128) cs
 
 -- | B3: single-pass SHA check: one traversal counts the characters and
 -- validates lowercase hex instead of 'length' plus 'all'.

@@ -1,5 +1,6 @@
--- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
+-- SPDX-License-Identifier: Apache-2.0
 -- | Transitive include-SHA256 cache key for the in-process HS-CPP stage.
 --
 -- The key covers everything that can change the preprocessed output:
@@ -32,7 +33,6 @@ import qualified Data.ByteString.Builder as Builder
 import Data.ByteString (ByteString)
 import Data.Bits (xor, rotateR, shiftR, (.&.), complement)
 import Data.List (sortOn)
-import qualified Data.List (foldl')
 import Data.Word (Word32, Word8)
 
 -- | Everything that feeds the cache key.
@@ -116,9 +116,13 @@ sha256Bytes msg = B.pack (finalH >>= wordToBytes)
     ml = fromIntegral (B.length msg) * 8 :: Integer
     padded = padMessage msg ml
     blocks = chunksOf 64 padded
-    -- B3: strict left fold so the eight working variables never build
-    -- a block-length thunk chain.
-    finalH = Data.List.foldl' compress h0 blocks
+    -- B3: strict recursion so the eight working variables never build
+    -- a block-length thunk chain (no bare 'foldl'').
+    finalH = compressAll h0 blocks
+    -- Total: explicit strict recursion over blocks.
+    compressAll :: [Word32] -> [ByteString] -> [Word32]
+    compressAll !h [] = h
+    compressAll !h (blk : blks) = compressAll (compress h blk) blks
 
 -- | SHA-256 digest rendered as 64 lowercase hex characters.
 sha256Hex :: ByteString -> String
@@ -191,7 +195,13 @@ compress :: [Word32] -> ByteString -> [Word32]
 compress [a0, b0, c0, d0, e0, f0, g0, h0v] blk =
   let ws = extendSchedule (map bytesToWord (map B.unpack (chunksOf 4 blk)))
       (a, b, c, d, e, f, g, h) =
-        Data.List.foldl' roundFn (a0, b0, c0, d0, e0, f0, g0, h0v) (zip kTable ws)
+        runRounds (a0, b0, c0, d0, e0, f0, g0, h0v) (zip kTable ws)
+      -- Total: explicit strict recursion over rounds (no bare 'foldl'').
+      runRounds :: (Word32, Word32, Word32, Word32, Word32, Word32, Word32, Word32)
+                -> [(Word32, Word32)]
+                -> (Word32, Word32, Word32, Word32, Word32, Word32, Word32, Word32)
+      runRounds !st [] = st
+      runRounds !st (kw : rest) = runRounds (roundFn st kw) rest
   in [a0 + a, b0 + b, c0 + c, d0 + d, e0 + e, f0 + f, g0 + g, h0v + h]
 compress hs _ = hs
 
@@ -207,9 +217,12 @@ compress hs _ = hs
 -- compression over blocks, canonical encoding) are all single-pass.
 extendSchedule :: [Word32] -> [Word32]
 extendSchedule w16 =
-  reverse (Data.List.foldl' step (reverse w16) [16 .. 63])
+  reverse (buildRev (reverse w16) [16 .. 63])
   where
-    step racc i =
+    -- Total: explicit strict recursion over indices (no bare 'foldl'').
+    buildRev :: [Word32] -> [Int] -> [Word32]
+    buildRev !racc [] = racc
+    buildRev !racc (i : is) =
       let get j = indexRev racc (i - 1 - j)
           older = get (i - 15)
           recent = get (i - 2)
@@ -220,7 +233,7 @@ extendSchedule w16 =
             `xor` rotateR recent 19
             `xor` (recent `shiftR` 10)
           w = get (i - 16) + s0 + get (i - 7) + s1
-      in w `seq` (w : racc)
+      in w `seq` buildRev (w : racc) is
     indexRev xs n = case drop n xs of
       (w : _) -> w
       [] -> 0
