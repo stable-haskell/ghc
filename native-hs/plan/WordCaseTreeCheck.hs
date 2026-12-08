@@ -129,15 +129,38 @@ inputs =
   , (maxBound - 1, maxBound)
   ]
 
+-- | Total: strict canonical unsigned-decimal parse for the Word64 model
+-- oracle. Admits exactly the canonical vocabulary the projector accepts
+-- ("0" or a leading nonzero ASCII digit, at most 20 chars, value at most
+-- 2^64-1); every wider legacy spelling fails closed to Nothing.
+wordLiteralValue :: String -> Maybe Word64
+wordLiteralValue digits
+  | length digits > 20 = Nothing
+  | not (canonical digits) = Nothing
+  | number > 18446744073709551615 = Nothing
+  | otherwise = Just (fromInteger number)
+  where
+    canonical :: String -> Bool
+    canonical "0" = True
+    canonical (lead : rest) = lead >= '1' && lead <= '9'
+      && all (\c -> c >= '0' && c <= '9') rest
+    canonical [] = False
+    number = decimalValue digits
+    decimalValue :: String -> Integer
+    decimalValue = go 0
+      where
+        go :: Integer -> String -> Integer
+        go n [] = n
+        go n (c : rest) =
+          let n' = n * 10 + toInteger (fromEnum c - fromEnum '0') in n' `seq` go n' rest
+
 sourceResult :: AstExpr -> Word64 -> Word64 -> Maybe Word64
 sourceResult expression x y = eval expression
   where
     argument (AstVar identity)
       | identity == first = Just x
       | identity == second = Just y
-    argument (AstLitArg (NumberLiteral "word" digits)) = case reads digits :: [(Integer, String)] of
-      [(number, "")] | number >= 0 && number <= 18446744073709551615 -> Just (fromInteger number)
-      _ -> Nothing
+    argument (AstLitArg (NumberLiteral "word" digits)) = wordLiteralValue digits
     argument _ = Nothing
     comparisonResult name [left, right] = do
       a <- argument left
@@ -171,7 +194,7 @@ sourceResult expression x y = eval expression
 data Value = FiberValue | BankValue | Small Integer | Wide Int64 deriving (Eq, Show)
 
 physicalResult :: Plan -> Word64 -> Word64 -> Either String Word64
-physicalResult plan x y = fromIntegral . fst <$> go (length code + 1) 0 [] [] (x, y)
+physicalResult plan x y = fst <$> go (length code + 1) 0 [] [] (x, y)
   where
     code = pCode plan
     toLong :: Integer -> Int64
@@ -253,12 +276,12 @@ negativeChecks =
   , ("case identity collides with formal", refused (project (document (caseNode first "ltWord#"
       [var first, var second] (wordOp "plusWord#" [var first, var second])
       (caseNode innerId "eqWord#" [var first, wordArg]
-        (wordOp "plusWord#" [var first, var second]) (wordOp "minusWord#" [var first, var second])))))
+        (wordOp "plusWord#" [var first, var second]) (wordOp "minusWord#" [var first, var second]))))))
   , ("duplicate nested case identity", refused (project (document (caseNode outerId "ltWord#"
       [var first, var second]
       (caseNode outerId "eqWord#" [var first, wordArg]
         (wordOp "plusWord#" [var first, var second]) (wordOp "minusWord#" [var first, var second]))
-      (wordOp "timesWord#" [var first, var second]))))
+      (wordOp "timesWord#" [var first, var second])))))
   , ("unsupported operation", refused (project (document (caseNode outerId "gtWord#"
       [var first, var second] baseBody (wordOp "timesWord#" [var first, var second])))))
   , ("case alternative binder", refused (project (document (addAltBinder baseBody))))
@@ -269,11 +292,7 @@ negativeChecks =
   , ("noncanonical word literal", refused (project (document (replaceLeafLiteral "00"))))
   , ("top namespace parent", refused (project (mapTopIdentity (\ident -> ident {identParent = Just "field"}) base)))
   , ("misordered banks", refused (mapMethod (\spec -> spec {msBankX = 1})))
-  , ("v1 gate refuses the XOR plan", case project base of
-      Right plan -> case validatePlan (plan {pAdmission = (pAdmission plan) {aGate = planGate}}) of
-        Left _ -> True
-        Right () -> False
-      Left _ -> False)
+  , ("v1 gate refuses the XOR plan", gateRefused)
   ]
   where
     addAltBinder (AstCase scrut binder altType (AstAlt con [] yes : rest)) =
@@ -292,6 +311,10 @@ negativeChecks =
       AstOp (PrimOp "timesWord#")
         [left, AstLitArg (NumberLiteral "word" value)] reps tycon
     replaceTimesLeafWith _ expression = expression
+    gateRefused = case project base of
+      Left _ -> False
+      Right plan -> isLeft (validatePlan
+        (plan {pAdmission = (pAdmission plan) {aGate = planGate}}))
     chain :: Int -> AstExpr
     chain count = go 0 count
     go :: Int -> Int -> AstExpr

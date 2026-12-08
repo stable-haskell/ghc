@@ -21,7 +21,6 @@ module WordCaseTree (projectWordCaseTreePlan, assemble, seenKey) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -135,11 +134,21 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- | Total: explicit strict recursion over already-validated canonical
+-- decimal digits. The accumulator is 'seq'-forced at every step, so no
+-- lazy thunk chain and no partial Prelude fold remain.
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go n [] = n
+    go n (c : rest) = let n' = n * 10 + toInteger (ord c - ord '0') in n' `seq` go n' rest
+
 parseWord :: String -> Either String Integer
 parseWord digits = do
   unless (length digits <= 20 && canonical digits)
     (Left "Word# literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 18446744073709551615) (Left "Word# literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807
     then number else number - 18446744073709551616)
