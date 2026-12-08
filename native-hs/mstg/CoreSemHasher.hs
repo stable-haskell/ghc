@@ -63,7 +63,6 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, minimumBy, partition, permutations, sortBy)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
@@ -316,7 +315,11 @@ bindVar v ee = ee
   }
 
 bindVars :: [Var] -> EncEnv -> EncEnv
-bindVars vs ee = Data.List.foldl' (flip bindVar) ee vs
+bindVars [] ee = ee
+bindVars (v : vs) ee =
+  -- Total: explicit strict recursion replacing the former
+  -- 'Data.List.foldl'' site (identical environment).
+  let ee' = bindVar v ee in ee' `seq` bindVars vs ee'
 
 -- ------------------------------------------------------------ expressions
 
@@ -757,10 +760,14 @@ hashTyConSccs cfg upstream tcs = do
             AcyclicSCC tc -> [tc]
             CyclicSCC ms -> ms
       th <- hashTyConScc cfg acc members
-      let acc' = Data.List.foldl'
-            (\m (tc, i) -> Map.insert (getKey (TC.tyConUnique tc)) (thAdt th, i) m)
-            acc (thSlots th)
+      let acc' = insertTySlots acc (thAdt th) (thSlots th)
       go acc' (th : out) rest
+    -- Total: explicit strict recursion over TyCon slots replacing
+    -- the former 'Data.List.foldl'' site (identical map).
+    insertTySlots m _ [] = m
+    insertTySlots m h ((tc, i) : rest) =
+      let m' = Map.insert (getKey (TC.tyConUnique tc)) (h, i) m
+      in m' `seq` insertTySlots m' h rest
 
 -- | Free 'TyCon' keys referenced by a 'TyCon' (kind, type-variable
 -- kinds, 'DataCon' argument types).
@@ -1140,14 +1147,20 @@ kahn cfg tyDeps dataDeps homeKeys acc out remaining =
     [] -> Left "hashValueSccs: SCC dependency cycle (impossible over SCC DAG)"
     _ -> do
       ths <- mapM (hashValueScc cfg acc tyDeps dataDeps . partOf) readyNow
-      let acc' = Data.List.foldl'
-            (\m th -> Data.List.foldl'
-              (\m2 (b, i) -> Map.insert (getKey (varUnique b)) (shSem th, i) m2)
-              m (shMembers th))
-            acc ths
+      let acc' = insertSccHashes acc ths
       kahn cfg tyDeps dataDeps homeKeys acc' (out . (ths ++)) rest
   where
     partOf (_, _, ms) = ms
+    -- Total: explicit strict recursions over SCC member slots
+    -- replacing the former 'Data.List.foldl'' sites (identical map).
+    insertSccHashes m [] = m
+    insertSccHashes m (th : rest) =
+      let m' = insertMembers m (shSem th) (shMembers th)
+      in m' `seq` insertSccHashes m' rest
+    insertMembers m2 _ [] = m2
+    insertMembers m2 h ((b, i) : rest) =
+      let m2' = Map.insert (getKey (varUnique b)) (h, i) m2
+      in m2' `seq` insertMembers m2' h rest
 
 -- | Hash one value SCC with SelfEdge preHash, WL ordering and
 -- MutualRef final encoding.

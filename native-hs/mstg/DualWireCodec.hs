@@ -26,7 +26,6 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
 import Data.List (intercalate)
-import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 import PhaseIrs
 
@@ -64,8 +63,13 @@ putAtom str =
 -- | UTF-8 byte length of a 'String' in one strict pass (no
 -- intermediate byte list).
 utf8Length :: String -> Int
-utf8Length = Data.List.foldl' (\n c -> n + utf8Width c) 0
+utf8Length = go 0
   where
+    -- Total: explicit strict recursion replacing the former
+    -- 'Data.List.foldl'' site (identical length).
+    go :: Int -> String -> Int
+    go n [] = n
+    go n (c : cs) = let n' = n + utf8Width c in n' `seq` go n' cs
     utf8Width c
       | o < 0x80 = 1
       | o < 0x800 = 2

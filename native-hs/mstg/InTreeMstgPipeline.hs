@@ -73,7 +73,6 @@ import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (newIORef, readIORef, modifyIORef')
 import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.ByteString as BS
@@ -594,8 +593,13 @@ nubSort = concatMap (take 1) . group . sort
 -- See Note [B3 PkgCas Slices Perf].
 groupSummaries :: [ModSummary] -> Map.Map Module [ModSummary]
 groupSummaries summaries =
-  Map.map reverse (Data.List.foldl' insertOne Map.empty summaries)
+  Map.map reverse (insertAll Map.empty summaries)
   where
+    -- Total: explicit strict recursion replacing the former
+    -- 'Data.List.foldl'' site (identical map).
+    insertAll acc [] = acc
+    insertAll acc (ms : rest) =
+      let acc' = insertOne acc ms in acc' `seq` insertAll acc' rest
     insertOne acc ms =
       Map.insert (ms_mod ms) (ms : Map.findWithDefault [] (ms_mod ms) acc) acc
 

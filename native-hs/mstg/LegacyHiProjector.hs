@@ -35,7 +35,6 @@ module LegacyHiProjector
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (ord)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import Data.Word (Word16, Word32, Word8)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
@@ -374,8 +373,13 @@ fnv1a32 = B.foldl' step 2166136261
 -- Strict single-pass 'BB.Builder' fold: no intermediate @[Word8]@
 -- list per character, shifts instead of @div@\/@mod@ (identical bytes).
 utf8Bytes :: String -> B.ByteString
-utf8Bytes = BL.toStrict . BB.toLazyByteString . Data.List.foldl' (\acc c -> acc <> encodeChar c) mempty
+utf8Bytes = BL.toStrict . BB.toLazyByteString . go mempty
   where
+    -- Total: explicit strict recursion replacing the former
+    -- 'Data.List.foldl'' site (identical bytes).
+    go acc [] = acc
+    go acc (c : cs) =
+      let acc' = acc <> encodeChar c in acc' `seq` go acc' cs
     encodeChar :: Char -> BB.Builder
     encodeChar c =
       let o = ord c

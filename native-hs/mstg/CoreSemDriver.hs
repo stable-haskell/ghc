@@ -63,7 +63,6 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.List (intercalate, partition, sortBy)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -448,9 +447,14 @@ topoOrder pairs = kahn Set.empty id tagged
       in case now of
         [] -> acc (sortedPs rest)
         _ ->
-          let done' = Data.List.foldl' (\s (_, n, _) -> Set.insert n s) done now
+          let done' = insertNames done now
           in kahn done' (acc . (sortedPs now ++)) later
     sortedPs xs = [p | (p, _, _) <- sortBy cmpSched xs]
+    -- Total: explicit strict recursion over scheduled names replacing
+    -- the former 'Data.List.foldl'' site (identical 'Set').
+    insertNames s [] = s
+    insertNames s ((_, n, _) : rest) =
+      let s' = Set.insert n s in s' `seq` insertNames s' rest
 
 -- | Hash one module (pure): resolves cross-module home imports
 -- through the name-keyed environments, hashes 'TyCon' then value
@@ -504,25 +508,55 @@ hashModule hcfg home st (ms, guts) = do
   (shashes, _) <- case hashValueSccs hcfg valDeps tyMapThis dataDeps prog of
     Left e -> Left ("value " ++ modName ++ ": " ++ e)
     Right x -> Right x
-  let valEnv' = Data.List.foldl' (\env sh -> Data.List.foldl'
-        (\e (v, i) -> case extKeyOfVar v of
-          Just k -> insertExportEnv k (shSem sh, i) e
-          Nothing -> e)
-        env (shMembers sh)) (psValEnv st) shashes
-      tyEnv' = Data.List.foldl' (\env th -> Data.List.foldl'
-        (\e (tc, i) -> case extKeyOfTyCon tc of
-          Just k -> Map.insert k (thAdt th, i) e
-          Nothing -> e)
-        env (thSlots th)) (psTyEnv st) thashes
-      dataEnv' = Data.List.foldl' (\env th -> Data.List.foldl'
-        (\e (tc, i) -> Data.List.foldl'
-          (\e2 dc -> Data.List.foldl'
-            (\e3 w -> case extKeyOfVar w of
-              Just k -> Map.insert k (thAdt th, i, DC.dataConTag dc) e3
-              Nothing -> e3)
-            e2 [DC.dataConWorkId dc, DC.dataConWrapId dc])
-          e (fromMaybe [] (TC.tyConDataCons_maybe tc)))
-        env (thSlots th)) (psDataEnv st) thashes
+  let valEnv' = insertVals (psValEnv st) shashes
+      tyEnv' = insertTys (psTyEnv st) thashes
+      dataEnv' = insertDatas (psDataEnv st) thashes
+      -- Total: explicit strict recursions over SCC member slots
+      -- replacing the former 'Data.List.foldl'' sites (identical envs).
+      insertVals :: ExportSemEnv -> [SccHash] -> ExportSemEnv
+      insertVals env [] = env
+      insertVals env (sh : rest) =
+        let env' = insertValMembers env (shSem sh) (shMembers sh)
+        in env' `seq` insertVals env' rest
+      insertValMembers :: ExportSemEnv -> Hash256 -> [(Var, Int)] -> ExportSemEnv
+      insertValMembers e _ [] = e
+      insertValMembers e h ((v, i) : rest) =
+        let e' = case extKeyOfVar v of
+              Just k -> insertExportEnv k (h, i) e
+              Nothing -> e
+        in e' `seq` insertValMembers e' h rest
+      insertTys :: Map ExtKey (Hash256, Int) -> [TyConSccHash] -> Map ExtKey (Hash256, Int)
+      insertTys env [] = env
+      insertTys env (th : rest) =
+        let env' = insertTySlots env (thAdt th) (thSlots th)
+        in env' `seq` insertTys env' rest
+      insertTySlots :: Map ExtKey (Hash256, Int) -> Hash256 -> [(TC.TyCon, Int)] -> Map ExtKey (Hash256, Int)
+      insertTySlots e _ [] = e
+      insertTySlots e h ((tc, i) : rest) =
+        let e' = case extKeyOfTyCon tc of
+              Just k -> Map.insert k (h, i) e
+              Nothing -> e
+        in e' `seq` insertTySlots e' h rest
+      insertDatas :: Map ExtKey (Hash256, Int, Int) -> [TyConSccHash] -> Map ExtKey (Hash256, Int, Int)
+      insertDatas env [] = env
+      insertDatas env (th : rest) =
+        let env' = insertDataTySlots env (thAdt th) (thSlots th)
+        in env' `seq` insertDatas env' rest
+      insertDataTySlots :: Map ExtKey (Hash256, Int, Int) -> Hash256 -> [(TC.TyCon, Int)] -> Map ExtKey (Hash256, Int, Int)
+      insertDataTySlots e _ [] = e
+      insertDataTySlots e h ((tc, i) : rest) =
+        let e' = insertDataCons e h i (fromMaybe [] (TC.tyConDataCons_maybe tc))
+        in e' `seq` insertDataTySlots e' h rest
+      insertDataCons :: Map ExtKey (Hash256, Int, Int) -> Hash256 -> Int -> [DC.DataCon] -> Map ExtKey (Hash256, Int, Int)
+      insertDataCons e _ _ [] = e
+      insertDataCons e h i (dc : rest) =
+        let e' = insertWorker (insertWorker e h i dc (DC.dataConWorkId dc)) h i dc (DC.dataConWrapId dc)
+        in e' `seq` insertDataCons e' h i rest
+      insertWorker :: Map ExtKey (Hash256, Int, Int) -> Hash256 -> Int -> DC.DataCon -> Var -> Map ExtKey (Hash256, Int, Int)
+      insertWorker e h i dc w =
+        case extKeyOfVar w of
+          Just k -> Map.insert k (h, i, DC.dataConTag dc) e
+          Nothing -> e
       rhsMap = Map.fromList
         [ (getKey (varUnique x), r)
         | b <- prog
