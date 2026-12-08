@@ -486,7 +486,6 @@ module Ppc64BinaryEncode
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Int (Int64)
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castFloatToWord32, castWord32ToFloat)
@@ -1580,8 +1579,16 @@ stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
 -- reads zero when @n >= 64@
 -- (See Note [PowerPC64 bit-count and permute]).
 bpermdRef :: Word64 -> Word64 -> Word64
-bpermdRef rs rb = Data.List.foldl' setIf 0 [0 .. 63]
+bpermdRef rs rb = goBits 0 0
   where
+    -- | Total strict bit loop replacing the former 'Data.List.foldl''
+    -- site; identical output on every input.
+    goBits :: Word64 -> Int -> Word64
+    goBits acc k
+      | k > 63 = acc
+      | otherwise =
+          let acc' = setIf acc k
+          in acc' `seq` goBits acc' (k + 1)
     setIf :: Word64 -> Int -> Word64
     setIf acc k =
       let n = fromIntegral ((rb `shiftR` (8 * (k `div` 8))) .&. 0xFF) :: Int

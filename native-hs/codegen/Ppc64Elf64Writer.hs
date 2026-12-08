@@ -147,7 +147,6 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.List (sortBy)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -261,8 +260,14 @@ labelIndexB3 funcs offs = Map.fromList
 -- First occurrence wins, matching the old byte scan exactly
 -- (See Note [B3 Arch Elf Perf]).
 strTabIndexB3 :: [String] -> Map.Map String Word32
-strTabIndexB3 names = snd (Data.List.foldl' insert (1, Map.empty) names)
+strTabIndexB3 names = snd (goInsert (1, Map.empty) names)
   where
+    -- | Total strict index build replacing the former 'Data.List.foldl''
+    -- site; identical offsets on every input.
+    goInsert :: (Int, Map.Map String Word32) -> [String] -> (Int, Map.Map String Word32)
+    goInsert acc [] = acc
+    goInsert acc (n : rest) =
+      let acc' = insert acc n in acc' `seq` goInsert acc' rest
     insert :: (Int, Map.Map String Word32) -> String -> (Int, Map.Map String Word32)
     insert (off, m) n =
       ( off + length n + 1
@@ -297,7 +302,7 @@ assembleText funcs = do
         else Right ()
       enc <- maybe (Left ("emitPpc64Obj: unencodable " ++ name)) Right (encodeProc is)
       let start = base
-      (dBytes', dRelas', size) <- Data.List.foldl' (step name start) (Right (id, id, 0)) enc
+      (dBytes', dRelas', size) <- goEnc name start (Right (id, id, 0)) enc
       if size == 0
         then Left ("emitPpc64Obj: empty function " ++ name)
         else Right ()
@@ -307,6 +312,16 @@ assembleText funcs = do
       go (start + size) (Set.insert name seen)
         (dBytes . dBytes') (dFuncs . ((name, start, size) :))
         (dRelas . dRelas') rest
+    -- | Total strict encoding walk replacing the former
+    -- 'Data.List.foldl'' site; identical bytes on every input.
+    goEnc :: String
+          -> Int
+          -> Either String ([Word8] -> [Word8], [(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)], Int)
+          -> [(Int, PEnc)]
+          -> Either String ([Word8] -> [Word8], [(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)], Int)
+    goEnc _ _ acc [] = acc
+    goEnc fname start acc (e : rest) =
+      let acc' = step fname start acc e in acc' `seq` goEnc fname start acc' rest
     step :: String
          -> Int
          -> Either String ([Word8] -> [Word8], [(String, Int, PRelocKind, String)] -> [(String, Int, PRelocKind, String)], Int)
@@ -431,13 +446,21 @@ emitPpc64Obj funcs absSyms extraRelas = do
               -> [(String, Int, PRelocKind, String)]
               -> Either String ([Word8], [(Int, PRelocKind, String)])
     linkLocal exts textBytes relas =
-      case Data.List.foldl' step (Right (textBytes, id)) relas of
+      case goSteps (Right (textBytes, id)) relas of
         Left e -> Left e
         Right (bytes, dKept) -> Right (bytes, dKept [])
       where
         labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
         targetOf fname sym =
           Map.lookup fname labels >>= Map.lookup sym
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String ([Word8], [(Int, PRelocKind, String)] -> [(Int, PRelocKind, String)])
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String ([Word8], [(Int, PRelocKind, String)] -> [(Int, PRelocKind, String)])
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         step acc (fname, off, kind, sym) = do
           (bytes, dKept) <- acc
           case (kind, targetOf fname sym) of
@@ -1127,13 +1150,21 @@ emitPpc64ObjFull funcs absSyms extSyms = do
       -> [(String, Int, PRelocKind, String)]
       -> Either String ([Word8], [(Int, PRelocKind, String)])
     linkLocalFull exts textBytes relas =
-      case Data.List.foldl' step (Right (textBytes, id)) relas of
+      case goSteps (Right (textBytes, id)) relas of
         Left e -> Left e
         Right (bytes, dKept) -> Right (bytes, dKept [])
       where
         labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
         targetOf fname sym =
           Map.lookup fname labels >>= Map.lookup sym
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String ([Word8], [(Int, PRelocKind, String)] -> [(Int, PRelocKind, String)])
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String ([Word8], [(Int, PRelocKind, String)] -> [(Int, PRelocKind, String)])
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         step acc (fname, off, kind, sym) = do
           (bytes, dKept) <- acc
           case (kind, targetOf fname sym) of
@@ -2168,10 +2199,18 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
     linkLocalFull5 :: [(String, Int, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)]
       -> Either String ([Word8], [(Int, PRelocKind, String)])
-    linkLocalFull5 exts textBytes relas = Data.List.foldl' step (Right (textBytes, [])) relas
+    linkLocalFull5 exts textBytes relas = goSteps (Right (textBytes, [])) relas
       where
         -- Labels indexed once per link (See Note [B3 Arch Elf Perf]).
         labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String ([Word8], [(Int, PRelocKind, String)])
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String ([Word8], [(Int, PRelocKind, String)])
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         targetOf fname sym =
           Map.lookup fname labels >>= Map.lookup sym
         step acc (fname, off, kind, sym) = do
@@ -2944,7 +2983,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
-      Data.List.foldl' step (Right textBytes) relas
+      goSteps (Right textBytes) relas
       where
         labels = labelIndexB3 funcs funcOffs
         -- Per-link indexes replace per-relocation scans
@@ -2954,6 +2993,14 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
         gotMapLink = Map.fromList gotOffs
         targetOf fname sym =
           Map.lookup fname labels >>= Map.lookup sym
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String [Word8]
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String [Word8]
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         step acc (fname, off, kind, sym) = do
           bytes <- acc
           case kind of
@@ -3066,8 +3113,14 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     -- offset, @GotJump@ and @GotIFunc@ slots hold zero (the loader binds
     -- them); gaps stay zero-filled.
     buildGot :: Int -> [(String, Int, GotKind)] -> [Word8]
-    buildGot size specs = Data.List.foldl' patch (replicate size 0) specs
+    buildGot size specs = goPatch (replicate size 0) specs
       where
+        -- | Total strict GOT build replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goPatch :: [Word8] -> [(String, Int, GotKind)] -> [Word8]
+        goPatch acc [] = acc
+        goPatch acc (s : rest) =
+          let acc' = patch acc s in acc' `seq` goPatch acc' rest
         patch acc (_, off, GotRelative v) =
           take off acc ++ le64 v ++ drop (off + 8) acc
         patch acc (_, _, GotJump _) = acc
@@ -3213,8 +3266,7 @@ verifyPpc64DynObj bs = do
   relas <- parseDynRelas
     (shOff relaSh) (shSize relaSh) symNames gotLink (shSize gotSh)
     [v | (_, v, _, _) <- funcDefs]
-  let expectedGot = Data.List.foldl' applyGot
-        (replicate (shSize gotSh) 0) relas
+  let expectedGot = goApply (replicate (shSize gotSh) 0) relas
   if B.pack expectedGot /= gotBytes
     then Left "ppc64-elf: bad .got contents"
     else Right ()
@@ -3375,6 +3427,12 @@ verifyPpc64DynObj bs = do
       take off acc ++ le64w addend ++ drop (off + 8) acc
     applyGot acc (DynRela _ RK_JMP_SLOT _ _) = acc
     applyGot acc (DynRela _ _ _ _) = acc
+    -- | Total strict GOT census replacing the former
+    -- 'Data.List.foldl'' site; identical bytes on every input.
+    goApply :: [Word8] -> [DynRela] -> [Word8]
+    goApply acc [] = acc
+    goApply acc (r : rest) =
+      let acc' = applyGot acc r in acc' `seq` goApply acc' rest
     -- | Little-endian bytes of a 64-bit word.
     le64w :: Word64 -> [Word8]
     le64w v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
@@ -3749,7 +3807,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
-      Data.List.foldl' step (Right textBytes) relas
+      goSteps (Right textBytes) relas
       where
         labels = labelIndexB3 funcs funcOffs
         -- Per-link indexes replace per-relocation scans
@@ -3759,6 +3817,14 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
         gotMapLink = Map.fromList gotOffs
         targetOf fname sym =
           Map.lookup fname labels >>= Map.lookup sym
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String [Word8]
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String [Word8]
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         step acc (fname, off, kind, sym) = do
           bytes <- acc
           case kind of
@@ -3871,8 +3937,14 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
     -- offset, @GotJump@ and @GotIFunc@ slots hold zero; gaps stay
     -- zero-filled.
     buildGot :: Int -> [(String, Int, GotKind)] -> [Word8]
-    buildGot size specs = Data.List.foldl' patch (replicate size 0) specs
+    buildGot size specs = goPatch (replicate size 0) specs
       where
+        -- | Total strict GOT build replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goPatch :: [Word8] -> [(String, Int, GotKind)] -> [Word8]
+        goPatch acc [] = acc
+        goPatch acc (s : rest) =
+          let acc' = patch acc s in acc' `seq` goPatch acc' rest
         patch acc (_, off, GotRelative v) =
           take off acc ++ le64 v ++ drop (off + 8) acc
         patch acc (_, _, GotJump _) = acc
@@ -4093,8 +4165,7 @@ verifyPpc64DynObjIFunc bs = do
   pltRelas <- parsePltRelas
     (shOff relaPltSh) (shSize relaPltSh) (shOff gotSh) gotLink
     (shSize gotSh) (shSize textSh)
-  let expectedGot = Data.List.foldl' applyGot
-        (replicate (shSize gotSh) 0) relas
+  let expectedGot = goApply (replicate (shSize gotSh) 0) relas
   if B.pack expectedGot /= gotBytes
     then Left "ppc64-elf: bad .got contents"
     else Right ()
@@ -4299,6 +4370,12 @@ verifyPpc64DynObjIFunc bs = do
     applyGot acc (DynRela _ RK_JMP_SLOT _ _) = acc
     applyGot acc (DynRela _ RK_IRELATIVE _ _) = acc
     applyGot acc (DynRela _ _ _ _) = acc
+    -- | Total strict GOT census replacing the former
+    -- 'Data.List.foldl'' site; identical bytes on every input.
+    goApply :: [Word8] -> [DynRela] -> [Word8]
+    goApply acc [] = acc
+    goApply acc (r : rest) =
+      let acc' = applyGot acc r in acc' `seq` goApply acc' rest
     -- | Little-endian bytes of a 64-bit word.
     le64w :: Word64 -> [Word8]
     le64w v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
@@ -4408,8 +4485,16 @@ emitPpc64ExecTLS funcs absSyms tocBase tpBase textVA tlsVA tlsSize = do
       -> [(String, Int, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkExec base toc tp fns exts textBytes relas =
-      Data.List.foldl' step (Right textBytes) relas
+      goSteps (Right textBytes) relas
       where
+        -- | Total strict link walk replacing the former
+        -- 'Data.List.foldl'' site; identical bytes on every input.
+        goSteps :: Either String [Word8]
+                -> [(String, Int, PRelocKind, String)]
+                -> Either String [Word8]
+        goSteps acc [] = acc
+        goSteps acc (r : rest) =
+          let acc' = step acc r in acc' `seq` goSteps acc' rest
         -- One label index, function map and function set per link:
         -- first occurrence wins in every index, exactly like the old
         -- linear scans (See Note [B3 Arch Elf Perf]).

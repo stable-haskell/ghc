@@ -92,7 +92,6 @@ import Control.Monad (foldM)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Int (Int32)
 import Data.List (elemIndex, sortBy)
-import qualified Data.List (foldl')
 import Data.Maybe (catMaybes)
 import Data.Ord (comparing)
 import qualified Data.Map.Strict as Map
@@ -1140,12 +1139,22 @@ emitCallArgs env ctx args b0 = do
       -- Total: 'zip' over the (statically 6-long) register table can never
       -- index out of bounds; 'stageArgs' already refused arities above 8.
       loadReg acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
-      b2 = Data.List.foldl' loadReg b1 (zip [0 ..] (take (min n 6) argRegs))
+      -- Total: explicit strict recursion over loaded registers (no bare 'foldl'').
+      loadAllRegs a [] = a
+      loadAllRegs a (pr : rest) =
+        let a' = loadReg a pr in a' `seq` loadAllRegs a' rest
+      b2 = loadAllRegs b1 (zip [0 ..] (take (min n 6) argRegs))
       storeStack acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 6))) a1
          in emitB (encMovStore RAX RSP (8 * (i - 6))) a2
-      b3 = Data.List.foldl' storeStack b2 [6 .. n - 1]
+      -- Total: explicit strict recursion over stack slots (no bare 'foldl'').
+      storeAllStack :: AsmX -> Int -> AsmX
+      storeAllStack a i
+        | i >= n = a
+        | otherwise =
+            let a' = storeStack a i in a' `seq` storeAllStack a' (i + 1)
+      b3 = storeAllStack b2 6
   Right b3
 
 -- | Emit a GOT-indirect call; tail self-calls become a loop jump.
@@ -1181,12 +1190,22 @@ emitApply env ctx cloIdent args b = do
       -- Total: 'zip' over the (statically 5-long) apply table can never
       -- index out of bounds; 'stageArgs' already refused arities above 7.
       loadA acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
-      b3 = Data.List.foldl' loadA b2 (zip [0 ..] (take (min n 5) applyRegs))
+      -- Total: explicit strict recursion over loaded registers (no bare 'foldl'').
+      loadAllA a [] = a
+      loadAllA a (pr : rest) =
+        let a' = loadA a pr in a' `seq` loadAllA a' rest
+      b3 = loadAllA b2 (zip [0 ..] (take (min n 5) applyRegs))
       storeS acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 5))) a1
          in emitB (encMovStore RAX RSP (8 * (i - 5))) a2
-      b4 = Data.List.foldl' storeS b3 [5 .. n - 1]
+      -- Total: explicit strict recursion over stack slots (no bare 'foldl'').
+      storeAllS :: AsmX -> Int -> AsmX
+      storeAllS a i
+        | i >= n = a
+        | otherwise =
+            let a' = storeS a i in a' `seq` storeAllS a' (i + 1)
+      b4 = storeAllS b3 5
       b5 = emitB (encMovLoad R10 RDI 0) b4
       b6 = emitB (encShrRI8 R10 32) b5
       b7 = emitFixupX (encLeaRip R11 0) X86Got32 ghcEntryGotX86 0 b6
@@ -1243,7 +1262,13 @@ emitTupleArgs env ctx args b0 = do
   let n = length args
   -- Total: 'zip' over the (statically 4-long) lane table can never index
   -- out of bounds; 'stageArgs' already refused arities above 4.
-  Right (Data.List.foldl' (\acc (i, r) -> emitB (encMovLoad r RBP (scratchOff i)) acc) b1 (zip [0 ..] (take n laneRegs)))
+  Right (loadLanes b1 (zip [0 ..] (take n laneRegs)))
+  where
+    -- Total: explicit strict recursion over tuple lanes (no bare 'foldl'').
+    loadLanes a [] = a
+    loadLanes a ((i, r) : rest) =
+      let a' = emitB (encMovLoad r RBP (scratchOff i)) a
+      in a' `seq` loadLanes a' rest
 
 -- | Single-field selector: @rax = payload[n]@ of the heap object.
 -- Applied to a thunk variable this projects the memo cell itself
@@ -1491,8 +1516,12 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = Data.List.foldl' storeLane acc pairs
+          acc1 = storeAll acc pairs
           storeLane a (off, r) = emitB (encMovStore r RBP off) a
+          -- Total: explicit strict recursion over spill lanes (no bare 'foldl'').
+          storeAll a [] = a
+          storeAll a (pr : rest) =
+            let a' = storeLane a pr in a' `seq` storeAll a' rest
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
 -- | Lower @case@ on an unboxed scalar: @MLitAlt@ chains plus an
@@ -1582,7 +1611,11 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           emitLoad a (bd, off) =
             emitB (encMovStore R11 RBP off)
               (emitB (encMovLoad R11 R10 (8 * (fieldIndex bd binders + 1))) a)
-      Right (e2, Data.List.foldl' emitLoad acc pairs)
+          -- Total: explicit strict recursion over payload lanes (no bare 'foldl'').
+          loadAll a [] = a
+          loadAll a (pr : rest) =
+            let a' = emitLoad a pr in a' `seq` loadAll a' rest
+      Right (e2, loadAll acc pairs)
 
 -- | Position of a binder in its alternative's binder list.
 fieldIndex :: MstgBinder -> [MstgBinder] -> Int
@@ -1635,10 +1668,14 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
         -- Total: the spill pairs zip offsets with the (statically 6-long)
         -- register table, so no partial list indexing can occur; arguments
         -- past the table spill via the stack slots instead.
-        b4 = Data.List.foldl' spillArg b2 (zip3 [0 :: Int ..] offs (argRegs ++ repeat RAX))
+        b4 = spillAll b2 (zip3 [0 :: Int ..] offs (argRegs ++ repeat RAX))
         spillArg acc (i, off, r)
           | i < length argRegs = emitB (encMovStore r RBP off) acc
           | otherwise = emitB (encMovStore RAX RBP off) (emitB (encMovLoad RAX RBP (16 + 8 * (i - 6))) acc)
+        -- Total: explicit strict recursion over spilled registers (no bare 'foldl'').
+        spillAll a [] = a
+        spillAll a (pr : rest) =
+          let a' = spillArg a pr in a' `seq` spillAll a' rest
         env1 =
           env0
             { envSlots =
@@ -1988,11 +2025,14 @@ emitAllocCon env ctx con args b = do
   let hdr = packClosureHeader iid tag kind
       b2 = emitB (encMovAbs64 R10 hdr) b1
       b3 = emitB (encMovStore R10 R15 0) b2
-      b4 =
-        Data.List.foldl'
-          (\acc i -> emitB (encMovStore R11 R15 (8 * (i + 1))) (emitB (encMovLoad R11 RBP (scratchOff i)) acc))
-          b3
-          [0 .. length args - 1]
+      b4 = storeFields b3 0
+      -- Total: explicit strict recursion over field indices (no bare 'foldl'').
+      storeFields :: AsmX -> Int -> AsmX
+      storeFields acc i
+        | i >= length args = acc
+        | otherwise =
+            let acc' = emitB (encMovStore R11 R15 (8 * (i + 1))) (emitB (encMovLoad R11 RBP (scratchOff i)) acc)
+            in acc' `seq` storeFields acc' (i + 1)
       n = 1 + length args
       b5 = emitB (encMovRR RAX R15) b4
   Right (emitB (encAddRI32 R15 (fromIntegral (8 * n))) b5)

@@ -78,7 +78,6 @@ import CodeAtom
   , mkAtom
   )
 import qualified Data.Map.Strict as Map
-import qualified Data.List (foldl')
 import AArch64NcgMovOpt (movU64Words)
 import AArch64NcgPeephole (encLdpOff64, fuseCmpZeroBranch, isNopMove)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
@@ -269,7 +268,13 @@ emitMovU32 r n b
 -- 'AArch64NcgMovOpt': the word-minimal sequence (dead zero-half-word
 -- @MOVK@ writes elided), so small literals cost 1 word, not 4.
 emitMovU64 :: Word8 -> Word64 -> Asm -> Asm
-emitMovU64 r v b = Data.List.foldl' (flip emitW) b (movU64Words r v)
+emitMovU64 r v b = emitWordList b (movU64Words r v)
+  where
+    -- Total: explicit strict recursion over emitted words (no bare 'foldl'').
+    emitWordList :: Asm -> [Word32] -> Asm
+    emitWordList a [] = a
+    emitWordList a (w : rest) =
+      let a' = emitW w a in a' `seq` emitWordList a' rest
 
 -- ------------------------------------------------------------ extra encoders
 -- | @AND Xd, Xn, Xm@ (shifted register, no shift).
@@ -1494,8 +1499,12 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = Data.List.foldl' storeLane acc pairs
+          acc1 = storeAll acc pairs
           storeLane a (reg, off) = emitW (encStr64 reg 31 (fromIntegral off)) a
+          -- Total: explicit strict recursion over spill lanes (no bare 'foldl'').
+          storeAll a [] = a
+          storeAll a (pr : rest) =
+            let a' = storeLane a pr in a' `seq` storeAll a' rest
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
 -- | Lower @case@ on an unboxed scalar: @MLitAlt@ chains plus an optional
@@ -1578,7 +1587,11 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           emitLoad a (bd, off) =
             emitW (encStr64 11 31 (fromIntegral off))
               (emitW (encLdr64 11 9 (fromIntegral (8 * (fieldIndex bd binders + 1)))) a)
-      Right (e2, Data.List.foldl' emitLoad acc pairs)
+          -- Total: explicit strict recursion over payload lanes (no bare 'foldl'').
+          loadAll a [] = a
+          loadAll a (pr : rest) =
+            let a' = emitLoad a pr in a' `seq` loadAll a' rest
+      Right (e2, loadAll acc pairs)
 
 -- | Position of a binder in its alternative's binder list.
 fieldIndex :: MstgBinder -> [MstgBinder] -> Int
@@ -1636,8 +1649,12 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
     offs <- allocSlots env0 (length args)
     let (lLoop, b1a) = newLabel b1
         b2 = defLabel lLoop b1a
-        b4 = Data.List.foldl' spillArg b2 (zip [0 ..] offs)
+        b4 = spillAll b2 (zip [0 ..] offs)
         spillArg acc (r, off) = emitW (encStr64 (fromIntegral (r :: Int)) 31 (fromIntegral off)) acc
+        -- Total: explicit strict recursion over spilled registers (no bare 'foldl'').
+        spillAll a [] = a
+        spillAll a (pr : rest) =
+          let a' = spillArg a pr in a' `seq` spillAll a' rest
         env1 =
           env0
             { envSlots =
@@ -2011,11 +2028,14 @@ emitAllocCon env ctx con args b = do
   let hdr = packClosureHeader iid tag kind
       b2 = emitMovU64 9 hdr b1
       b3 = emitW (encStr64 9 28 0) b2
-      b4 =
-        Data.List.foldl'
-          (\acc i -> emitW (encStr64 10 28 (fromIntegral (8 * (i + 1)))) (emitW (encLdr64 10 31 (fromIntegral (argScratch i))) acc))
-          b3
-          [0 .. length args - 1]
+      b4 = storeFields b3 0
+      -- Total: explicit strict recursion over field indices (no bare 'foldl'').
+      storeFields :: Asm -> Int -> Asm
+      storeFields acc i
+        | i >= length args = acc
+        | otherwise =
+            let acc' = emitW (encStr64 10 28 (fromIntegral (8 * (i + 1)))) (emitW (encLdr64 10 31 (fromIntegral (argScratch i))) acc)
+            in acc' `seq` storeFields acc' (i + 1)
       n = 1 + length args
       b5 = emitW (encOrr64 0 31 28) b4
   Right (emitW (encAddImm64 28 28 (fromIntegral (8 * n))) b5)
