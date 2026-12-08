@@ -34,7 +34,7 @@
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall -Werror -threaded@,
 -- deps base + unix only.
-module Main where
+module Main (main) where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
@@ -103,6 +103,15 @@ isCleanRefusal out = case (coProc out, coStdout out, coStderr out) of
 -- at each use site.
 drainComplete :: DrainOutcome -> Bool
 drainComplete d = not (doCapped d) && not (doHitDrainBound d) && length (doKept d) == doTotal d
+
+-- | Total last-byte probe (Nothing on empty; never 'last').
+-- Note [Total Last Byte]: byte drains may legitimately be empty, so
+-- every trailing-newline assertion goes through this helper instead
+-- of the partial 'last'.
+lastByteMay :: [Word8] -> Maybe Word8
+lastByteMay [] = Nothing
+lastByteMay [b] = Just b
+lastByteMay (_ : bs) = lastByteMay bs
 
 -- | True when a clean refusal names the working-directory seam on
 -- both drains (not a generic denial from another validator).
@@ -707,8 +716,8 @@ pwdBytes sup dir = do
       , CapturedOutcome ProcOk (Right got) (Right gotErr)
       )
       | doKept want == doKept got
-          && not (null (doKept got))
-          && last (doKept got) == fromIntegral (ord '\n')
+          -- See Note [Total Last Byte].
+          && lastByteMay (doKept got) == Just (fromIntegral (ord '\n'))
           && drainComplete want
           && drainComplete got
           && doEOF want

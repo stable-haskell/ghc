@@ -25,7 +25,7 @@
 -- driver + native-pipeline. Arguments: ABSOLUTE_SUPERVISOR
 -- ABSOLUTE_PYTHON ABSOLUTE_FIXTURE OWNED_RUN_DIR. Run with caller stdin
 -- /dev/null, network denied, narrowly allowed fork/exec, wall <=120s.
-module Main where
+module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception
@@ -40,7 +40,7 @@ import Control.Exception
   , try
   )
 import Control.Monad (forM_, unless)
-import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import PipelineTiming
   ( Phase (BootJavaSupervisorReap)
   , Timing

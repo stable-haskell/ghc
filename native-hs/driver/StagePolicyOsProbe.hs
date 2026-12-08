@@ -141,6 +141,7 @@ canonicalDataPaths paths = do
 validDigest :: String -> Bool
 validDigest = go 0
   where
+    go :: Int -> String -> Bool
     go count [] = count == 64
     go count (char : rest)
       | count >= 64 = False

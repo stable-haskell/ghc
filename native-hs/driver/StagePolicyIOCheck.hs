@@ -92,10 +92,18 @@ modeOf path = do
   st <- getSymbolicLinkStatus path
   pure (fromIntegral (fileMode st) :: Int)
 
+-- Note [Total Fixture Paths]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Fixture paths are built by direct total binds, never by partial
+-- list indexing: an indexing operator would throw on a short list
+-- instead of failing the check loudly.
 fakeResources :: FilePath -> [FilePath] -> [FilePath] -> IO DiscoveredResources
 fakeResources root toolDirs docFiles = do
   frontend <- touchFile (root </> "frontend")
-  jars <- mapM touchFile [root </> "compiler.jar", root </> "rts.jar", root </> "bcprov.jar"]
+  -- See Note [Total Fixture Paths].
+  compilerJarPath <- touchFile (root </> "compiler.jar")
+  rtsJarPath <- touchFile (root </> "rts.jar")
+  bcprovJarPath <- touchFile (root </> "bcprov.jar")
   -- The RTS classes, native, and licenses trees below are
   -- caller-provided owned 0700 directories, set up once per
   -- scratch root: stagePolicyEnv grants them with existence
@@ -104,9 +112,9 @@ fakeResources root toolDirs docFiles = do
   let layout = InstalledLayout
         { installHome = root
         , frontendExe = frontend
-        , compilerJar = jars !! 0
-        , rtsJar = jars !! 1
-        , bcprovJar = jars !! 2
+        , compilerJar = compilerJarPath
+        , rtsJar = rtsJarPath
+        , bcprovJar = bcprovJarPath
         , validatorJar = root </> "validator.jar"
         , rtsClasses = root </> "rts"
         , nativeDir = root </> "native"
