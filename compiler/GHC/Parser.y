@@ -3212,15 +3212,16 @@ aexp2   :: { ECP }
 
         -- Template Haskell Extension
         | splice_untyped { ECP $ mkHsSplicePV $1 }
-        | splice_typed   { ecpFromExp $ fmap (HsTypedSplice noExtField) (
+        | splice_typed   {
 #if defined(__MHS__)
-                             -- MicroHs does not push LocatedA through fmap, so
-                             -- reLoc's HasAnnotation constraint stays ambiguous.
-                             reLocA $1
+                             -- fmap (reLoc) leaves HasAnnotation ambiguous, and
+                             -- LocatedA does not match the unreduced XRec that
+                             -- ecpFromExp expects. Build the GenLocated directly.
+                             ecpFromExp $ mhsTypedSpliceE $1
 #else
-                             reLoc $1
+                             ecpFromExp $ fmap (HsTypedSplice noExtField) (reLoc $1)
 #endif
-                           ) }
+                           }
 
         | SIMPLEQUOTE  qvar     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
         | SIMPLEQUOTE  qcon     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
@@ -3258,20 +3259,20 @@ projection
         | PREFIX_PROJ field  { sLL $1 $> ((sLLa $1 $> $ DotFieldOcc (AnnFieldLabel (Just $ epTok $1)) $2) :| [])}
 
 splice_exp :: { LHsExpr GhcPs }
-        : splice_untyped { fmap (HsUntypedSplice noExtField) (
+        : splice_untyped {
 #if defined(__MHS__)
-                             reLocA $1
+                             mhsUntypedSpliceE $1
 #else
-                             reLoc $1
+                             fmap (HsUntypedSplice noExtField) (reLoc $1)
 #endif
-                           ) }
-        | splice_typed   { fmap (HsTypedSplice noExtField) (
+                           }
+        | splice_typed   {
 #if defined(__MHS__)
-                             reLocA $1
+                             mhsTypedSpliceE $1
 #else
-                             reLoc $1
+                             fmap (HsTypedSplice noExtField) (reLoc $1)
 #endif
-                           ) }
+                           }
 
 splice_untyped :: { Located (HsUntypedSplice GhcPs) }
         -- See Note [Whitespace-sensitive operator parsing] in GHC.Parser.Lexer
@@ -4455,10 +4456,18 @@ mkUnguardedRHS :: (b ~ Body b GhcPs, Anno (GRHS GhcPs (LocatedA b)) ~ EpAnnCO)
 mkUnguardedRHS an loc rhs
   = NE.singleton (L (noAnnSrcSpan loc) (GRHS an [] rhs))
 
--- Pin reLoc's annotation. MicroHs will not solve HasAnnotation from a
--- use of the result under fmap (HsTypedSplice / HsUntypedSplice).
-reLocA :: Located e -> LocatedA e
-reLocA = reLoc
+-- Build a located splice expression at the expanded EpAnn AnnListItem
+-- annotation. MicroHs will not solve HasAnnotation through fmap, and it
+-- will not match a LocatedA synonym against XRec (GhcPass 'Parsed).
+mhsTypedSpliceE :: Located (HsTypedSplice GhcPs)
+                -> GenLocated (EpAnn AnnListItem) (HsExpr GhcPs)
+mhsTypedSpliceE (L l s) =
+  L (noAnnSrcSpan l) (HsTypedSplice noExtField s)
+
+mhsUntypedSpliceE :: Located (HsUntypedSplice GhcPs)
+                  -> GenLocated (EpAnn AnnListItem) (HsExpr GhcPs)
+mhsUntypedSpliceE (L l s) =
+  L (noAnnSrcSpan l) (HsUntypedSplice noExtField s)
 #endif
 
 {-# INLINE sLL #-}
