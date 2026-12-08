@@ -209,10 +209,6 @@ import qualified Data.ByteString as BS
 import Data.Char (isAlpha, isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, sortBy)
--- 'foldl'' goes through 'Data.List.foldl'' (qualified) so both GHC 9.8.4
--- (whose 'Prelude' lacks it) and GHC 9.14 (whose 'Prelude' re-exports
--- it, which would make a bare import redundant) compile '-Werror' clean.
-import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -6573,18 +6569,25 @@ lowerJoinedAlts ctx scrut bindAlt assigned = do
                 x <- coerceTo (v, vt) t
                 _ <- emit (IBr jn)
                 pure x
-              retarget done = foldr step ([], False) done
+              -- Total strict retarget: explicit tail recursion
+              -- with evaluated accumulators instead of 'foldr'.
+              -- Each block is classified independently and order is
+              -- preserved (build reversed, reverse once), so the
+              -- result agrees with the former right fold exactly;
+              -- 'found' is the OR of the per-block hits either way.
+              retarget done = goRetarget done [] False
                 where
-                  step b@(LlvmBlock name insts) (acc, found)
+                  goRetarget [] !acc !found = (reverse acc, found)
+                  goRetarget (b@(LlvmBlock name insts) : rest) !acc !found
                     | name == blk = case reverse insts of
-                        (IBr dst : rest)
+                        (IBr dst : revRest)
                           | dst == jn ->
-                              ( LlvmBlock name (reverse (IBr tramp : rest))
-                                  : acc
-                              , True
-                              )
-                        _ -> (b : acc, found)
-                    | otherwise = (b : acc, found)
+                              goRetarget rest
+                                (LlvmBlock name (reverse (IBr tramp : revRest))
+                                  : acc)
+                                True
+                        _ -> goRetarget rest (b : acc) found
+                    | otherwise = goRetarget rest (b : acc) found
           M $ \st ->
             case unM trampBody (st { stCur = tramp, stRev = [] }) of
               Left err -> Left err
@@ -7711,14 +7714,23 @@ lowerRecGroup ctx binds = do
       memberSet :: Set.Set String
       memberSet = identSet [binderIdent b | AstBind b _ <- binds]
       expandRecFree :: [AstIdent] -> [AstIdent]
-      expandRecFree roots = reverse (snd (Data.List.foldl' step (Set.empty, []) roots))
+      -- Total strict closure: explicit tail recursion with an
+      -- evaluated seen-set threads a worklist ('subFree ++ rest')
+      -- instead of nested 'Data.List.foldl''. Members already seen
+      -- stay skipped, fellow-map hits expand depth-first
+      -- left-to-right, group members mark without collecting, and
+      -- anything else collects once -- exactly the former fold's
+      -- visit order (built reversed, reversed once).
+      expandRecFree roots = reverse (snd (goVisit (Set.empty, []) roots))
         where
-          step (!seen, acc) ident
-            | Set.member key seen = (seen, acc)
+          goVisit (!seen, acc) [] = (seen, acc)
+          goVisit (!seen, acc) (ident : rest)
+            | Set.member key seen = goVisit (seen, acc) rest
             | Just subFree <- Map.lookup key funMap =
-                Data.List.foldl' step (Set.insert key seen, acc) subFree
-            | Set.member key memberSet = (Set.insert key seen, acc)
-            | otherwise = (Set.insert key seen, ident : acc)
+                goVisit (Set.insert key seen, acc) (subFree ++ rest)
+            | Set.member key memberSet =
+                goVisit (Set.insert key seen, acc) rest
+            | otherwise = goVisit (Set.insert key seen, ident : acc) rest
             where
               key = show ident
   mapM_ checkNoCon binds
@@ -7775,12 +7787,19 @@ fixResultTypes base binds = go [] binds
                        ++ show [ident | (ident, _) <- rest]
                     )
                 else go (acc ++ done) pending
-    triage known items = foldr (collect known) ([], [], []) items
-    collect known (ident, rhs) (done, errs, pending) =
-      case triageOne known ident rhs of
-        TriDone pair -> (pair : done, errs, pending)
-        TriHard err -> (done, err : errs, pending)
-        TriDefer -> (done, errs, (ident, rhs) : pending)
+    -- Total strict triage: explicit tail recursion instead of
+    -- 'foldr'. Each item classifies independently and each bucket
+    -- preserves input order (built reversed, reversed once), so the
+    -- result agrees with the former right fold exactly.
+    triage known items = goTriage items [] [] []
+      where
+        goTriage [] !done !errs !pending =
+          (reverse done, reverse errs, reverse pending)
+        goTriage ((ident, rhs) : rest) !done !errs !pending =
+          case triageOne known ident rhs of
+            TriDone pair -> goTriage rest (pair : done) errs pending
+            TriHard err -> goTriage rest done (err : errs) pending
+            TriDefer -> goTriage rest done errs ((ident, rhs) : pending)
     triageOne known ident rhs = case rhs of
       AstClosure _ _ _ _ _ (Just reps) _ -> case mapM repType reps of
         Right tys -> TriDone (ident, tys)

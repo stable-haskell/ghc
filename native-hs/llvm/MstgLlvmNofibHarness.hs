@@ -67,12 +67,12 @@ module Main
   , renderResult
   , renderReport
   , appendB3
+  , sumCastTriplesB3
   ) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf, isPrefixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -379,18 +379,22 @@ walkEntry dir entry = do
 -- ---------------------------------------------------------------------------
 
 -- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines in a
--- single strict pass: one fold over the disassembly lines carries
--- all three counters, instead of three 'filter' traversals.
+-- single strict pass: total tail recursion carries all three
+-- counters (the former 'countCasts ll = foldl' step ...' spelling),
+-- instead of three 'filter' traversals.
 -- Byte-identical counts. See Note [B3 LLVM Corpus Perf] in
 -- 'LlvmPhaseBExpandedRunner'.
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
+countCasts ll = goCasts (0, 0, 0) (lines ll)
   where
-    step (!p, !i, !b) l =
-      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
-      , i + fromEnum ("inttoptr" `isInfixOf` l)
-      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
-      )
+    goCasts (!p, !i, !b) [] = (p, i, b)
+    goCasts (!p, !i, !b) (l : rest) =
+      goCasts
+        ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+        , i + fromEnum ("inttoptr" `isInfixOf` l)
+        , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+        )
+        rest
 
 -- | True iff some line defines (not declares) the named global.
 -- The @"\@name ="@ prefix is built once (a single shared thunk)
@@ -841,18 +845,24 @@ allPrograms =
   , Program "spectral_treejoin" "spectral" [("Main", treejoinSrc)] False
   ]
 
--- | Strict single-pass program census: one 'foldl'' instead of
+-- | Strict single-pass program census: total tail recursion with
+-- an evaluated accumulator instead of 'Data.List.foldl'' or
 -- repeated 'length' traversals by tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progCountB3 :: Int
-progCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 allPrograms
+progCountB3 = goCount 0 allPrograms
+  where
+    goCount !n [] = n
+    goCount !n (_ : rest) = goCount (n + 1) rest
 
 -- | Strict single-pass program-name set: O(log N) membership
 -- probes instead of repeated list 'elem' scans.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progNameSetB3 :: Set String
-progNameSetB3 =
-  Data.List.foldl' (\s p -> Set.insert (pBench p) s) Set.empty allPrograms
+progNameSetB3 = goSet Set.empty allPrograms
+  where
+    goSet !s [] = s
+    goSet !s (p : rest) = goSet (Set.insert (pBench p) s) rest
 
 -- | O(log N) membership probe over 'progNameSetB3'.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -866,20 +876,25 @@ memberProgB3 name = Set.member name progNameSetB3
 -- duplicate-free program list.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 progIndexB3 :: Map.Map String Program
-progIndexB3 =
-  Data.List.foldl' (\m p -> Map.insert (pBench p) p m) Map.empty allPrograms
+progIndexB3 = goIndex Map.empty allPrograms
+  where
+    goIndex !m [] = m
+    goIndex !m (p : rest) = goIndex (Map.insert (pBench p) p m) rest
 
 -- | O(log N) program probe. 'Nothing' on unknown names.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 lookupProgB3 :: String -> Maybe Program
 lookupProgB3 name = Map.lookup name progIndexB3
 
--- | Single-pass splice of chunk lists: the difference-list
--- composition is applied once, so every chunk is copied exactly
--- once instead of once per preceding @(++)@.
+-- | Single-pass splice of chunk lists: total tail recursion builds
+-- the same difference-list composition, applied once, so every chunk
+-- is copied exactly once instead of once per preceding @(++)@.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = goAppend id chunks
+  where
+    goAppend d [] = d []
+    goAppend d (xs : rest) = goAppend (d . (xs ++)) rest
 
 -- ---------------------------------------------------------------------------
 -- * Per-program pipeline
@@ -911,10 +926,11 @@ timeRun app = do
 -- @[]@), with one traversal instead of two.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 meanB3 :: [Double] -> Double
-meanB3 xs = case Data.List.foldl' step (0, 0 :: Int) xs of
+meanB3 xs = case goMean (0, 0 :: Int) xs of
   (s, n) -> s / fromIntegral n
   where
-    step (!s, !n) x = (s + x, n + 1)
+    goMean (!s, !n) [] = (s, n)
+    goMean (!s, !n) (x : rest) = goMean (s + x, n + 1) rest
 
 -- | Single-pass strict geometric mean: @log@ accumulates in the
 -- same order as @sum (map log ...)@, so the result is
@@ -924,10 +940,20 @@ meanB3 xs = case Data.List.foldl' step (0, 0 :: Int) xs of
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 geoMeanB3 :: [Double] -> Double
 geoMeanB3 [] = 0
-geoMeanB3 rs = case Data.List.foldl' step (0, 0 :: Int) rs of
+geoMeanB3 rs = case goGeo (0, 0 :: Int) rs of
   (s, n) -> exp (s / fromIntegral n)
   where
-    step (!s, !n) r = (s + log r, n + 1)
+    goGeo (!s, !n) [] = (s, n)
+    goGeo (!s, !n) (r : rest) = goGeo (s + log r, n + 1) rest
+
+-- | Total strict sum of cast-count triples: explicit tail recursion
+-- with an evaluated accumulator instead of a fold, so per-program
+-- @(ptrtoint, inttoptr, ptr-bitcast)@ counts add up in one pass.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+sumCastTriplesB3 :: (Int, Int, Int) -> [(Int, Int, Int)] -> (Int, Int, Int)
+sumCastTriplesB3 acc [] = acc
+sumCastTriplesB3 (!a, !b, !c) ((x, y, z) : rest) =
+  sumCastTriplesB3 (a + x, b + y, c + z) rest
 
 -- | The single module of a single-module program (total: every
 -- program carries at least its @Main@ entry).
@@ -1014,8 +1040,7 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
           else do
             texts <- mapM (readFile . snd) lls
             let counts = map countCasts texts
-                addTotal (!a, !b, !c) (x, y, z) = (a + x, b + y, c + z)
-                (nPtr, nInt, nBit) = Data.List.foldl' addTotal (0, 0, 0) counts
+                (nPtr, nInt, nBit) = sumCastTriplesB3 (0, 0, 0) counts
             printf "  %s casts: ptrtoint=%d inttoptr=%d ptr-bitcast=%d\n"
               name nPtr nInt nBit
             entryText <- readFile (dir </> "Main.16.ll")

@@ -34,7 +34,8 @@
 -- PERF_LLVM_EMIT_B3_WORKDIR=\/tmp\/perf-llvm-emit-b3-work LLVM_BIN=<llvm-21.1.8>\/bin \\
 --   \/tmp\/perf-llvm-emit-b3-check\/bin\/perf-llvm-emit-b3-check
 -- @
-module Main (main) where
+{-# LANGUAGE BangPatterns #-}
+module Main (main, checksumBytesB3, bestPairB3) where
 
 import LlvmBitcodeAst
 import LlvmBitcodeReader (thawBitcode)
@@ -256,6 +257,16 @@ isCallConvClash c = "callconv" `elem` pcKinds c
 -- * Legs
 -- ---------------------------------------------------------------------------
 
+-- | Total strict byte checksum: explicit tail recursion with an
+-- evaluated accumulator over the unpacked bytes instead of
+-- 'BS.foldl''. The accumulation order and arithmetic match exactly.
+checksumBytesB3 :: BS.ByteString -> Int
+checksumBytesB3 bytes = goChecksum 0 (BS.unpack bytes)
+  where
+    goChecksum !acc [] = acc
+    goChecksum !acc (w : rest) =
+      goChecksum (acc * 31 + fromIntegral w) rest
+
 -- | Canonicalize and encode, forcing the whole pipeline: every
 -- rewritten call is counted and every output byte is hashed into a
 -- checksum, so the measured span covers the real work, not
@@ -265,7 +276,7 @@ canonEncode modul =
   let (canon, _conflicts) = canonicalizeModule emptyInterface modul
       bytes = encodeModule canon
       nCalls = rewrittenCount canon
-      checksum = BS.foldl' (\acc w -> acc * 31 + fromIntegral w) 0 bytes
+      checksum = checksumBytesB3 bytes
   in checksum `seq` nCalls `seq` (canon, nCalls, checksum)
 
 -- | Canonicalize only, forcing the whole table plus every
@@ -292,6 +303,19 @@ timeTrial salt n = do
   end <- nCalls `seq` getCurrentTime
   pure (realToFrac (diffUTCTime end start))
 
+-- | Total best-of-three: explicit tail recursion with 'min'
+-- instead of partial 'minimum' (INV-QUAL-004). Same argument order
+-- as the former fold, so results agree bit-for-bit on every input;
+-- the empty case is unreachable (three trials always run) and falls
+-- back to the bounded @(0, 0)@ seed instead of throwing.
+bestPairB3 :: [(Double, Double)] -> (Double, Double)
+bestPairB3 [] = (0, 0)
+bestPairB3 (p : rest) = goBest p rest
+  where
+    goBest !best [] = best
+    goBest (s, b) ((s', b') : more) =
+      goBest (min s s', min b b') more
+
 -- | Best-of-three minima for both fixture sizes with interleaved
 -- rounds (small, big, small, big, ...), so a load spike sitting
 -- between two size batches cannot masquerade as super- or
@@ -302,7 +326,7 @@ timePair small big = do
   -- any measured span.
   _ <- trialPair 999
   pairs <- mapM trialPair [1 .. 3 :: Int]
-  pure (minimum (map fst pairs), minimum (map snd pairs))
+  pure (bestPairB3 pairs)
   where
     trialPair salt = do
       tSmall <- timeTrial salt small

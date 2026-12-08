@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Multi-module zero-cast link-unit sealing for Phase B.
@@ -56,10 +57,6 @@ import LlvmProtoTable
   )
 import MstgToLlvmBitcode (rtsInterface)
 
--- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
--- also re-exports it from the Prelude, so the qualified use is the
--- spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -106,11 +103,23 @@ enableThinLTO m = m { modThinLtoSummary = True }
 -- so a conflict is a link failure, never a quiet pick.
 unionAgreeing :: (Eq value, Show value)
               => String -> [Map String value] -> Either String (Map String value)
-unionAgreeing what = Data.List.foldl' step (Right Map.empty)
+unionAgreeing what members = goMembers (Right Map.empty) members
   where
-    step acc member = do
+    -- Total strict union: explicit tail recursion with an evaluated
+    -- accumulator over members ('goMembers') and over each member's
+    -- ascending key list ('goKeys', the former
+    -- 'Map.foldlWithKey' insertOne ...' spelling), instead of
+    -- 'Data.List.foldl''. A conflict refuses loudly; threading is
+    -- left-to-right in ascending-key order exactly as before.
+    goMembers !acc [] = acc
+    goMembers !acc (member : rest) =
+      goMembers (unionMember acc member) rest
+    unionMember acc member = do
       union <- acc
-      Map.foldlWithKey' insertOne (Right union) member
+      goKeys (Right union) (Map.toList member)
+    goKeys !acc [] = acc
+    goKeys !acc ((name, value) : rest) =
+      goKeys (insertOne acc name value) rest
     insertOne acc name value = do
       union <- acc
       case Map.lookup name union of

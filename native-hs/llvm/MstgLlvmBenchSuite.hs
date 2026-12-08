@@ -61,7 +61,6 @@ module Main
 import Control.Exception (SomeException, try)
 import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf, isPrefixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import LlvmBitcodeAst
@@ -647,11 +646,15 @@ kernels =
   , Kernel "rb-tree-map" "default" "rb-tree-map" rbTreeSrc False
   ]
 
--- | Strict single-pass kernel census: one 'foldl'' instead of
+-- | Strict single-pass kernel census: total tail recursion with
+-- an evaluated accumulator instead of 'Data.List.foldl'' or
 -- repeated 'length' traversals by tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 kernelCountB3 :: Int
-kernelCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 kernels
+kernelCountB3 = goCount 0 kernels
+  where
+    goCount !n [] = n
+    goCount !n (_ : rest) = goCount (n + 1) rest
 
 -- | Strict single-pass index from file stem to kernel: O(log N)
 -- probes instead of repeated linear scans. It does NOT replace
@@ -660,8 +663,10 @@ kernelCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 kernels
 -- kernel list.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 kernelIndexB3 :: Map.Map String Kernel
-kernelIndexB3 =
-  Data.List.foldl' (\m k -> Map.insert (kStem k) k m) Map.empty kernels
+kernelIndexB3 = goIndex Map.empty kernels
+  where
+    goIndex !m [] = m
+    goIndex !m (k : rest) = goIndex (Map.insert (kStem k) k m) rest
 
 -- | O(log N) kernel probe. 'Nothing' on unknown stems.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -674,10 +679,11 @@ lookupKernelB3 stem = Map.lookup stem kernelIndexB3
 -- (including @0/0@ on @[]@), with one traversal instead of two.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 meanOf :: [Double] -> Double
-meanOf xs = case Data.List.foldl' step (0, 0 :: Int) xs of
+meanOf xs = case goMean (0, 0 :: Int) xs of
   (s, n) -> s / fromIntegral n
   where
-    step (!s, !n) x = (s + x, n + 1)
+    goMean (!s, !n) [] = (s, n)
+    goMean (!s, !n) (x : rest) = goMean (s + x, n + 1) rest
 
 -- ---------------------------------------------------------------------------
 -- * Measurement
@@ -732,17 +738,21 @@ timeBinary label app blocks = do
           _ -> go (n - 1) (dtMs : dts) (Just stdoutStr)
 
 -- | Cast counts from disassembly text: @(ptrtoint, inttoptr,
--- ptr-bitcast)@ in a single strict pass (one fold carries all three
--- counters instead of three 'filter' traversals). Byte-identical.
+-- ptr-bitcast)@ in a single strict pass (total tail recursion carries
+-- all three counters instead of three 'filter' traversals; the former
+-- 'castCounts ll = foldl' step ...' spelling). Byte-identical.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 castCounts :: String -> (Int, Int, Int)
-castCounts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
+castCounts ll = goCasts (0, 0, 0) (lines ll)
   where
-    step (!p, !i, !b) l =
-      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
-      , i + fromEnum ("inttoptr" `isInfixOf` l)
-      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
-      )
+    goCasts (!p, !i, !b) [] = (p, i, b)
+    goCasts (!p, !i, !b) (l : rest) =
+      goCasts
+        ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+        , i + fromEnum ("inttoptr" `isInfixOf` l)
+        , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+        )
+        rest
 
 -- | IR quality gate over disassembled text: the whole-module contract
 -- demands zero pointer\/integer laundering and zero pointer bitcasts
