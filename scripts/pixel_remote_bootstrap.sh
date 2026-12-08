@@ -652,6 +652,120 @@ else
   unset TIMEOUT_BIN || true
 fi
 
+# ---- Pinned Nix gnumake MAKE (job-1667 RCA) ----
+# `pixel.sh` `entry_resolve_make` fails closed ("no make: $MAKE unset and no
+# non-SIP gmake/make on PATH ...") when MAKE is unset and `command -v make`
+# resolves to SIP-gated Apple /usr/bin/make: the bare-SSH handoff re-enters
+# `nix develop --offline` through a login shell where macOS path_helper moves
+# /usr/bin ahead of the devShell store bins. Resolve one explicit non-SIP
+# make here and export it BEFORE stage_receipt and the `nix develop`
+# handoff (the graal-jar `bash -c` wrapper re-exports it inside the shell),
+# so every downstream `entry_resolve_make` takes the explicit path.
+# Explicit $MAKE wins when it exists, is executable, and is not SIP-gated
+# (else fail closed); otherwise the first non-SIP gmake/make on PATH wins,
+# else a PATH scan for Nix gnumake bins, else the store glob. A resolved
+# candidate has its bin/ moved to the FRONT of PATH. Fail closed when
+# nothing non-SIP exists (same contract as entry_resolve_make).
+# Seam: PIXEL_GNUMAKE_STORE_GLOB (default store glob).
+if [[ -n "${MAKE:-}" ]]; then
+  [[ -f "${MAKE}" && -x "${MAKE}" ]] || fail "MAKE='${MAKE}' is missing or not executable (explicit make override; point MAKE at a Nix gmake or unset it)"
+  case "${MAKE}" in
+    /usr/bin/* | /bin/* | /sbin/*) fail "MAKE='${MAKE}' is SIP-gated (point MAKE at a Nix gmake or unset it)" ;;
+  esac
+  export MAKE
+  _make_bindir="$(dirname "${MAKE}")"
+  case ":${PATH}:" in
+    "${_make_bindir}:"* | *":${_make_bindir}:"* | *":${_make_bindir}") ;;
+    *)
+      log "selected explicit make='${MAKE}' (job-1667 override)"
+      export PATH="${_make_bindir}:${PATH}"
+      ;;
+  esac
+  unset _make_bindir
+else
+  _make_found=""
+  for _mcand_name in gmake make; do
+    _mcand_path="$(command -v "${_mcand_name}" 2>/dev/null || true)"
+    if [[ -n "${_mcand_path}" && -x "${_mcand_path}" ]]; then
+      case "${_mcand_path}" in
+        /usr/bin/* | /bin/* | /sbin/*) ;;
+        *) _make_found="${_mcand_path}"; break ;;
+      esac
+    fi
+  done
+  unset _mcand_name _mcand_path
+  if [[ -z "${_make_found}" ]]; then
+    IFS=':' read -ra _make_dirs <<< "${PATH:-}" || true
+    for _d in ${_make_dirs[@]+"${_make_dirs[@]}"}; do
+      [[ -n "${_d:-}" ]] || continue
+      case "${_d}" in
+        *gnumake*)
+          for _b in gmake make; do
+            if [[ -x "${_d}/${_b}" ]]; then
+              case "${_d}/${_b}" in
+                /usr/bin/* | /bin/* | /sbin/*) ;;
+                *) _make_found="${_d}/${_b}"; break 2 ;;
+              esac
+            fi
+          done
+          ;;
+      esac
+    done
+    unset _d _b _make_dirs
+  fi
+  if [[ -z "${_make_found}" ]]; then
+    _make_glob="${PIXEL_GNUMAKE_STORE_GLOB:-/nix/store/*-gnumake-*/bin/make}"
+    # shellcheck disable=SC2086
+    for _cand in ${_make_glob}; do
+      # Prefer a sibling gmake when the glob names make and both exist.
+      if [[ "${_cand}" == */make ]]; then
+        _sib="$(dirname "${_cand}")/gmake"
+        if [[ -x "${_sib}" ]]; then
+          case "${_sib}" in
+            /usr/bin/* | /bin/* | /sbin/*) ;;
+            *) _make_found="${_sib}"; break ;;
+          esac
+        fi
+        unset _sib
+      fi
+      case "${_cand}" in *-dev* | *-doc* | *-man*) continue ;; esac
+      if [[ -x "${_cand}" ]]; then
+        case "${_cand}" in
+          /usr/bin/* | /bin/* | /sbin/*) ;;
+          *) _make_found="${_cand}"; break ;;
+        esac
+      fi
+    done
+    unset _cand _make_glob
+  fi
+  [[ -n "${_make_found}" ]] || fail "no make: \$MAKE unset and no non-SIP gmake/make on PATH or the Nix dirs (export MAKE=<nix gmake>)"
+  MAKE="${_make_found}"
+  export MAKE
+  log "selected Nix make='${MAKE}' (job-1667 PATH-order fix)"
+  _make_bindir="$(dirname "${MAKE}")"
+  _make_rest=""
+  IFS=':' read -ra _make_path <<< "${PATH:-}" || true
+  for _p in ${_make_path[@]+"${_make_path[@]}"}; do
+    [[ -n "${_p:-}" && "${_p}" != "${_make_bindir}" ]] || continue
+    if [[ -z "${_make_rest}" ]]; then
+      _make_rest="${_p}"
+    else
+      _make_rest="${_make_rest}:${_p}"
+    fi
+  done
+  if [[ -z "${_make_rest}" ]]; then
+    export PATH="${_make_bindir}"
+  else
+    export PATH="${_make_bindir}:${_make_rest}"
+  fi
+  unset _make_bindir _make_rest _make_path _p _make_found
+fi
+# Stage makes go through MAKE_BIN (default `make`); point the default at the
+# resolved Nix make so `nix develop --offline --command` invokes it directly.
+if [[ "${MAKE_BIN}" == "make" && -n "${MAKE:-}" ]]; then
+  MAKE_BIN="${MAKE}"
+fi
+
 # ---- Host-agnostic snapshot auto-detect (S1): never hardcode d3/d4/d5 ----
 # When --snapshot-from is omitted, probe the per-host boot snapshots and take
 # the first carrying BOTH validation-receipt.json AND bootlib.index.json.
@@ -832,7 +946,7 @@ GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 PIXEL_ARGS=("${PIXEL_SH}" "${VARIANT}@${GITREV}" "${WAY}" --out-dir "${OUT_DIR}")
 PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
 if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_SHELL:-}" ]]; then
-  PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\"; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+  PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export MAKE=\"${MAKE}\"; export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\"; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
 fi
 
 if [[ "${DRY_RUN}" == "1" ]]; then
@@ -845,6 +959,7 @@ REPO_SYNC_BUNDLE=${REPO_SYNC_BUNDLE:-<none>}
 DAEMON_MODE=${DAEMON_MODE}
 TIMEOUT_S=${TIMEOUT_S}
 TIMEOUT_BIN=${TIMEOUT_BIN:-<none>}
+MAKE=${MAKE:-<none>}
 CMD: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}
 EOF
   exit 0
@@ -964,12 +1079,12 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   # would drop the shell's own bins, so prepend at runtime inside instead.
   if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
     exec "${TIMEOUT_BIN}" "${TIMEOUT_S}" nix develop --offline --command bash -c \
-      'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
-      _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+      'export JAVA_HOME="$1"; export MAKE="$2"; export PATH="$1/bin:$PATH"; shift 2; exec "$@"' \
+      _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"
   else
     exec nix develop --offline --command timeout "${TIMEOUT_S}" bash -c \
-      'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
-      _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+      'export JAVA_HOME="$1"; export MAKE="$2"; export PATH="$1/bin:$PATH"; shift 2; exec "$@"' \
+      _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"
   fi
 fi
 if [[ "${HAVE_TIMEOUT}" == "1" ]]; then

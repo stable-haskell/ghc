@@ -2485,5 +2485,152 @@ class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
                          ["SEEN_TIMEOUT_BIN=%s" % (toolbin / "timeout")])
 
 
+class BootstrapMakeExportTriadTest(BootstrapBase):
+    """INV-QUAL-007 triad for the job-1667 SIP-gated make fix.
+
+    * regression: with only SIP `/usr/bin/make` on `PATH`, the pinned
+      `PIXEL_GNUMAKE_STORE_GLOB` candidate is promoted to the front of
+      `PATH` and exported as `MAKE` BEFORE `stage_receipt()` and the
+      `nix develop --offline` handoff (the exact `pixel.sh`
+      `entry_resolve_make` "no make" failure shape from `job-1667`).
+    * positive (+): an explicit non-SIP caller `MAKE` is preserved
+      verbatim (and exported) instead of being overridden.
+    * negative (-): an explicit SIP-gated or missing `MAKE` fails closed
+      at preflight with a clear diagnostic; `pixel.sh` never runs.
+    """
+
+    def _sip_only_env(self, tag: str):
+        """Hermetic bare-SSH-like env where `make` means SIP `/usr/bin/make`.
+
+        `PATH` carries the fake `ghc-pkg`, a working `git` shim, and
+        `/usr/bin:/bin` only (no `make`/`gmake` anywhere else); callers pin
+        `PIXEL_GNUMAKE_STORE_GLOB` at a fake store tree. Mirrors the
+        job-1667 remote shape.
+        """
+        env = self.base_env()
+        env["PATH"] = os.pathsep.join(
+            [str(self.bindir), str(self.git_shim_dir("gitbin-%s" % tag)),
+             "/usr/bin:/bin"])
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(
+            self.tmp / ("no-snap-%s" % tag))
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / ("no-fe-%s" % tag) / "*-ghc-jvm-frontend-0.1")
+        return env
+
+    # -- regression ----------------------------------------------------
+
+    def test_regression_sip_make_promotes_store_gnumake_and_exports_make(
+            self) -> None:
+        """Only SIP `make` + the store glob promotes Nix gnumake as `MAKE`.
+
+        Pre-fix the bootstrap handed off with `MAKE` unset, so `pixel.sh`
+        `entry_resolve_make` failed closed behind Apple `/usr/bin/make`;
+        post-fix the dry-run reports `MAKE=<store gnumake>` and the staged
+        handoff inherits it with the store `bin/` ahead of `/usr/bin`.
+        """
+        store = self.tmp / "make-store"
+        make_bin = store / "aaa-gnumake-9.99" / "bin"
+        make_bin.mkdir(parents=True)
+        write_exe(make_bin / "make", "#!/bin/sh\nexit 0\n")
+        env = self._sip_only_env("make-reg")
+        env["PIXEL_GNUMAKE_STORE_GLOB"] = str(
+            store / "*-gnumake-*/bin/make")
+        probe = shutil.which("make", path=env["PATH"])
+        self.assertTrue(
+            probe is None or probe.startswith(("/usr/bin/", "/bin/",
+                                              "/sbin/")),
+            "test setup must reproduce the job-1667 SIP-only shape, "
+            "got %r" % probe)
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("MAKE=%s" % (make_bin / "make"), proc.stdout)
+        self.assertIn("selected Nix make=", proc.stderr)
+        # Staging half: the handed-off pixel.sh inherits the export with
+        # the store bin/ ahead of /usr/bin (proves BEFORE-handoff export).
+        toolbin = self.tmp / "toolbin-make-reg"
+        toolbin.mkdir()
+        write_exe(toolbin / "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+        write_exe(toolbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        seen = self.tmp / "seen-make-reg.txt"
+        write_exe(self.tmp / "stub-pixel-make-reg.sh",
+                  "#!/bin/sh\necho \"SEEN_MAKE=${MAKE-unset}\" > '%s'\n"
+                  "echo \"${PATH}\" >> '%s'\nexit 0\n" % (seen, seen))
+        env["PATH"] = os.pathsep.join([str(toolbin), env["PATH"]])
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-make-reg.sh")
+        prefix = self.tmp / "prefix-make-reg"
+        install_prefix = self.tmp / "inst-make-reg"
+        staged = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/make-reg", env=env)
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        lines = seen.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(lines[0], "SEEN_MAKE=%s" % (make_bin / "make"))
+        seen_dirs = lines[1].split(os.pathsep)
+        self.assertLess(seen_dirs.index(str(make_bin)),
+                        seen_dirs.index("/usr/bin"))
+
+    # -- positive (+) --------------------------------------------------
+
+    def test_positive_explicit_make_preserved(self) -> None:
+        """An explicit non-SIP caller `MAKE` is exported verbatim."""
+        custom = self.tmp / "custom-make" / "bin"
+        custom.mkdir(parents=True)
+        write_exe(custom / "make", "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["MAKE"] = str(custom / "make")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("MAKE=%s" % (custom / "make"), proc.stdout)
+        self.assertIn("selected explicit make=", proc.stderr)
+
+    # -- negative (-) --------------------------------------------------
+
+    def test_negative_bad_make_override_fails_closed_without_handoff(
+            self) -> None:
+        """SIP-gated or missing explicit `MAKE` fails closed pre-handoff."""
+        cases = [("/bin/sh", "SIP-gated"),
+                 (str(self.tmp / "no-such-make"), "missing or not executable")]
+        for idx, (bad, match) in enumerate(cases):
+            with self.subTest(bad=bad):
+                tag = "make-neg%d" % idx
+                toolbin = self.tmp / ("toolbin-%s" % tag)
+                toolbin.mkdir()
+                write_exe(toolbin / "timeout",
+                           "#!/bin/sh\nshift\nexec \"$@\"\n")
+                write_exe(toolbin / "nix",
+                           "#!/bin/sh\n"
+                           "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                           "shift\nexec \"$@\"\n")
+                marker = self.tmp / ("pixel-%s-ran" % tag)
+                write_exe(self.tmp / ("stub-pixel-%s.sh" % tag),
+                          "#!/bin/sh\ntouch '%s'\nexit 0\n" % marker)
+                env = self._sip_only_env(tag)
+                env["PATH"] = os.pathsep.join([str(toolbin), env["PATH"]])
+                env["PIXEL_SH"] = str(
+                    self.tmp / ("stub-pixel-%s.sh" % tag))
+                env["PIXEL_GNUMAKE_STORE_GLOB"] = str(
+                    self.tmp / ("no-make-store-%s" % tag)
+                    / "*-gnumake-*/bin/make")
+                env["MAKE"] = bad
+                prefix = self.tmp / ("prefix-%s" % tag)
+                proc = self.run_bootstrap(
+                    "--variant", "temurin-jar", "--way", "normal",
+                    "--prefix", str(prefix),
+                    "--out-dir", "pixel-out/%s" % tag, env=env)
+                self.assertNotEqual(proc.returncode, 0, bad)
+                self.assertIn(match, proc.stderr)
+                self.assertIn("MAKE=", proc.stderr)
+                self.assertNotIn("handing off", proc.stderr)
+                self.assertFalse(marker.exists(),
+                                 "pixel.sh must never run on bad MAKE")
+
+
 if __name__ == "__main__":
     unittest.main()
