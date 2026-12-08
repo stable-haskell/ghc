@@ -22,6 +22,7 @@ module TableValidate (validateTables) where
 
 import Data.Char (ord)
 import Data.List (intercalate, sortBy)
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Numeric (showHex)
 import Validate (Verdict (..), hasDuplicateKeys)
@@ -343,7 +344,7 @@ natural path minimumValue (JNum raw) = do
     first : rest -> first `elem` ['1' .. '9'] && all (`elem` ['0' .. '9']) rest
     [] -> False) (path ++ ": malformed natural")
   ensure (length raw <= 10) (path ++ ": natural out of range")
-  let n = foldl (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 raw
+  let n = Data.List.foldl' (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 raw
   ensure (n >= minimumValue && n <= 2147483647) (path ++ ": natural out of range")
   pure n
 natural path _ _ = uncovered (path ++ ": expected natural")

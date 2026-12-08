@@ -17,6 +17,7 @@ module LiteralValidate (validateLiterals) where
 
 import Data.Char (isDigit)
 import Data.List (intercalate)
+import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..), hasDuplicateKeys)
 
@@ -187,7 +188,7 @@ ranges = [("int", signed 63), ("int64", signed 63), ("int8", signed 7),
 readDecimal :: String -> Maybe Integer
 readDecimal ('-' : ds) = negate <$> readDecimal ds
 readDecimal ds
-  | not (null ds) && all isDigit ds = Just (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  | not (null ds) && all isDigit ds = Just (Data.List.foldl' (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
   | otherwise = Nothing
 
 decimal :: Bool -> String -> Bool
