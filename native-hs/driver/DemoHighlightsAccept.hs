@@ -13,8 +13,6 @@ module DemoHighlightsAccept
   , renderResultsJson
   ) where
 
-import qualified Data.List (foldl')
-
 import DemoHighlightsBuilder (SliceOutcome (..), jsonString)
 import DemoHighlightsCatalog (AppName, appLabel)
 
@@ -105,10 +103,18 @@ renderResultsJson generated tool jvm jvm2 verdicts =
         ++ ", \"matched\": " ++ show matched
         ++ ", \"allMatch\": " ++ boolJson (matched == total) ++ "}\n"
         ++ "}\n"
-    (total, matched) = Data.List.foldl' count (0 :: Int, 0 :: Int) verdicts
-    count (!n, !m) sv
-      | svMatch sv = (n + 1, m + 1)
-      | otherwise = (n + 1, m)
+    (total, matched) = countVerdicts verdicts
+    -- Total strict single-pass count (INV-QUAL-004: structural recursion
+    -- with bang patterns instead of 'Data.List.foldl''): one traversal,
+    -- no partial calls, identical (total, matched) result.
+    countVerdicts :: [SliceVerdict] -> (Int, Int)
+    countVerdicts = go 0 0
+      where
+        go :: Int -> Int -> [SliceVerdict] -> (Int, Int)
+        go !n !m [] = (n, m)
+        go !n !m (sv : rest)
+          | svMatch sv = go (n + 1) (m + 1) rest
+          | otherwise = go (n + 1) m rest
     renderRows [] = ""
     renderRows (sv : rest) = renderOne sv (rows rest)
     rows [] = ""

@@ -17,7 +17,7 @@ module Main (main) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.List (intercalate, nub, partition, sort, tails)
+import Data.List (intercalate, nub, partition, sort, tails, unsnoc)
 import LinkMetadata (JVal (..), renderCanonical)
 import MetadataReachability (Reachability (..), analyzeReachability)
 import System.Exit (exitFailure)
@@ -45,23 +45,47 @@ splitDotsRef s = case break (== '.') s of
   (pre, []) -> [pre]
   (pre, _ : rest) -> pre : splitDotsRef rest
 
+-- | Total init/last/index lookups (INV-QUAL-004: total replacements for
+-- the partial 'init', 'last', and '(!!)' calls they supersede below).
+-- 'unsnoc' splits off the trailing element without partiality.
 moduleOfRef :: String -> Maybe String
 moduleOfRef value = case splitDotsRef value of
   [] -> Nothing
   [_] -> Nothing
   parts
     | any null parts -> Nothing
-    | otherwise -> Just (intercalate "." (init parts))
+    | otherwise -> case unsnoc parts of
+        Just (mods, _) -> Just (intercalate "." mods)
+        Nothing -> Nothing
 
 -- ---------------------------------------------------------------------------
 -- regression-entry-module-last-wins
 -- ---------------------------------------------------------------------------
 
+-- | Total last-element lookup ('Nothing' on empty; replaces 'last').
+lastMaybe :: [a] -> Maybe a
+lastMaybe = go Nothing
+  where
+    go :: Maybe a -> [a] -> Maybe a
+    go acc [] = acc
+    go _ (x : xs) = go (Just x) xs
+
+-- | Total indexed lookup ('Nothing' when out of range; replaces '(!!)').
+indexMaybe :: Int -> [a] -> Maybe a
+indexMaybe n xs
+  | n < 0 = Nothing
+  | otherwise = go n xs
+  where
+    go :: Int -> [a] -> Maybe a
+    go _ [] = Nothing
+    go 0 (y : _) = Just y
+    go k (_ : ys) = go (k - 1) ys
+
 oldEntryModule :: [String] -> Maybe String
 oldEntryModule args =
   case [m | ("-main-is" : value : _) <- tails args, Just m <- [moduleOfRef value]] of
     [] -> Nothing
-    ms -> Just (last ms)
+    ms -> lastMaybe ms
 
 newEntryModule :: [String] -> Maybe String
 newEntryModule args = go args Nothing
@@ -503,7 +527,9 @@ main = do
     , check "regression-flush-capped"
         ( all (\rows -> flushVerdict (oldFlush rows) == flushVerdict (newFlush rows))
             flushCorpus
-          && newFlush (flushCorpus !! 2) == oldFlush (flushCorpus !! 2)
+          && case indexMaybe 2 flushCorpus of
+               Just rows -> newFlush rows == oldFlush rows
+               Nothing -> False
         )
     , check "positive-live-single-root" liveSingleRoot
     , check "positive-live-flush-root" liveFlushRoot
