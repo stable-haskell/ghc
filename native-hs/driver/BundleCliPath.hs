@@ -114,4 +114,5 @@ bundleCliPathSelfCheck =
     refused :: [String] -> Bool
     refused a = case splitLegs a of
       Just (Left _) -> True
-      _ -> False
+      Just (Right _) -> False
+      Nothing -> False

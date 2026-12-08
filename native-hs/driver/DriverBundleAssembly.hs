@@ -236,7 +236,8 @@ driverBundleAssemblySelfCheck =
       c <- closeDriverPlan (fst jvmLeg) sampleTwo deps ["Prelude"]
       case bdLegs b of
         (j : l : rest) -> assembleBundle b { bdLegs = j : onExe (const (crExe c)) l : rest }
-        _ -> Left (assemblyDiag "selfcheck: unexpected leg count")
+        [_] -> Left (assemblyDiag "selfcheck: unexpected leg count")
+        [] -> Left (assemblyDiag "selfcheck: unexpected leg count")
     onExe :: (ExeReceipt -> ExeReceipt) -> LegBuild -> LegBuild
     onExe f leg = leg { lbBuild = (lbBuild leg) { ibExe = f (ibExe (lbBuild leg)) } }
     mapFirst :: (a -> a) -> [a] -> [a]

@@ -68,7 +68,7 @@ extractVerifyClaim args = case claims of
   [] -> Right (rest, Nothing)
   [c] | null c -> Left "report: empty --verify-manifest claim"
       | otherwise -> Right (rest, Just c)
-  _ -> Left "report: repeated --verify-manifest"
+  (_ : _ : _) -> Left "report: repeated --verify-manifest"
   where
     claims :: [String]
     claims = [drop (length verifyFlag) a | a <- args, verifyFlag `isPrefixOf` a]
@@ -173,7 +173,8 @@ bundleCliReceiptSelfCheck =
     fresh :: String
     fresh = case runLegsCli twoLegs sample deps ["Prelude"] of
       Just (Right l) -> l
-      _ -> ""
+      Just (Left _) -> ""
+      Nothing -> ""
 
 -- | Offline self-check rows. Pure and total.
 bundleCliReportSelfCheck :: [SelfCheckItem]
@@ -205,4 +206,5 @@ bundleCliReportSelfCheck =
     fresh :: String
     fresh = case runLegsCli twoLegs sample deps ["Prelude"] of
       Just (Right l) -> l
-      _ -> ""
+      Just (Left _) -> ""
+      Nothing -> ""
