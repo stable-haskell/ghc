@@ -110,7 +110,7 @@ reference x = fromIntegral (length (takeWhile not [testBit low n | n <- [15,14..
 
 -- Pure model of the admitted Float normalization, checked against the bit scan.
 normalized :: Word64 -> Word64
-normalized x = fromIntegral ((b - shiftR b 4) .&. 31)
+normalized x = (b - shiftR b 4) .&. 31
   where
     u = x .&. 65535
     magic :: Word32
@@ -157,19 +157,19 @@ checks =
   ,("capture, update, arity, and operation wrappers refuse",
       refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureFree = [formalID]}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureUpdate = "updatable"}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && refused (setBody (AstOp (PrimOp "clz16#") [] [AstRep "word"] Nothing) document)
       && refused (setBody (AstTick "tick" body) document))
   ,("profiling, extra argument, and bad document identity refuse",
       refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureCcs = "caf"}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureArgs = [formal, formal]}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && isLeft (projectWordClz16Plan (wanted {wwName = "other"}) method docHash sourceHash document)
       && isLeft (projectWordClz16Plan wanted method docHash sourceHash (document {astModule = "Other"}))
       && isLeft (projectWordClz16Plan wanted method docHash sourceHash (document {astVersion = "2.1"})))

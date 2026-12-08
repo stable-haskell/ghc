@@ -46,7 +46,7 @@ fixtureDoc operation resultRep = JObj
         ,("body",JObj [("e",JStr "op")
           ,("op",JObj [("k",JStr "primop"),("name",JStr operation)])
           ,("args",JArr [JObj [("var",local)]])
-          ,("result_reps",JArr [JStr resultRep])])]])]])])]
+          ,("result_reps",JArr [JStr resultRep])])])]])]])]
 
 outside :: LaneVerdict -> Bool
 outside OutsideNativeIR = True

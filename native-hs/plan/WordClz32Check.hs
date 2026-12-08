@@ -158,8 +158,8 @@ checks =
          ++ [fromIntegral (p + d) | p <- [1,2,15,16,31,32,63 :: Int], d <- [-1,0,1]]))
   ,("other primops refuse, including adjacent clz widths",
       all (\name -> refused (setBody (AstOp (PrimOp name) [AstVar formalID]
-        [AstRep "word"] Nothing) document)
-        ["clz8#","clz16#","clz64#","clz#","clz","ctz32#","not#"]))
+        [AstRep "word"] Nothing) document))
+        ["clz8#","clz16#","clz64#","clz#","clz","ctz32#","not#"])
   ,("wrong reps, complete operand identity, and closure shape refuse",
       refused (mapFormal (\a -> a {binderReps = [AstRep "word64"]}) document)
       && refused (setBody (AstOp (PrimOp "clz32#") [AstVar formalID] [AstRep "word64"] Nothing) document)
@@ -167,10 +167,10 @@ checks =
           [AstVar (formalID {identOrdinal = Just 1})] [AstRep "word"] Nothing) document)
       && refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureFree = [formalID]}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && refused (mapRhs (\r -> case r of
           c@AstClosure {} -> c {closureUpdate = "updatable"}
-          AstConRhs {} -> error "fixture expected closure") document)
+          con@AstConRhs {} -> con) document)
       && refused (setBody (AstTick "tick" body) document))
   ,("wanted identity, ambiguity, method, banks, owner, and hashes refuse",
       refused (document {astItems = astItems document ++ astItems document})

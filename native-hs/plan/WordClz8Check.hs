@@ -135,7 +135,7 @@ positiveChecks = concatMap checks lanes
       ,(show lane ++ " current nonprofiling marker", accepted
           (mapRhs (\r -> case r of
               c@AstClosure {} -> c {closureCcs = "current"}
-              AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc) roundTrip)
+              con@AstConRhs {} -> con) doc) roundTrip)
       ,(show lane ++ " maximum canonical method", case projectWordClz8Plan wanted
           (method {msName = "b2147483647"}) docHash sourceHash doc of
           Right plan -> roundTrip plan; Left _ -> False)
@@ -189,47 +189,47 @@ refusalChecks = concatMap checks lanes
         ,("matching but wrong row reps", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep otherRep] Nothing)
             (mapRhs (\r -> case r of
                 c@AstClosure {} -> c {closureTypeReps = Just [AstRep otherRep]}
-                AstConRhs {} -> error "clz8 fixture expected a closure RHS")
+                con@AstConRhs {} -> con)
               (mapFormal (\b -> b {binderReps = [AstRep otherRep]}) doc)))
         ,("wrong operation-derived input", mapFormal (\b -> b {binderReps = [AstRep otherRep]}) doc)
         ,("word64 result forbidden", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep "word64"] Nothing)
             (mapRhs (\r -> case r of
                 c@AstClosure {} -> c {closureTypeReps = Just [AstRep "word64"]}
-                AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc))
+                con@AstConRhs {} -> con) doc))
         ,("formal wrong rep", mapFormal (\b -> b {binderReps = [AstRep "int"]}) doc)
         ,("closure wrong rep", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureTypeReps = Just [AstRep "int"]}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("closure missing rep", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureTypeReps = Nothing}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("zero arguments", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureArgs = []}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("dummy second argument", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureArgs = [formal lane, formal lane]}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("capture", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureFree = [formalID]}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("updatable", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureUpdate = "updatable"}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("dead end", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureDeadEnd = Just True}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("malformed false dead end", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureDeadEnd = Just False}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("profile CAF", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureCcs = "caf"}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("profile singleton", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureCcs = "singleton"}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("unknown context", mapRhs (\r -> case r of
             c@AstClosure {} -> c {closureCcs = "unknown"}
-            AstConRhs {} -> error "clz8 fixture expected a closure RHS") doc)
+            con@AstConRhs {} -> con) doc)
         ,("tick", setBody (AstTick "source" (body lane)) doc)
         ,("call", setBody (AstApp topID [AstVar formalID]) doc)
         ,("let", setBody (AstLet False [] (body lane)) doc)
@@ -328,10 +328,12 @@ resultChecks =
   ,("all8 positions independently scanned",all (\i -> reference P8 (shiftL 1 i) == fromIntegral (7-i)) [0..7 :: Int])]
 
 -- Total index replacement: an unexpectedly short canonical plan fails loudly.
+-- Out-of-range indices leave the plan unchanged, which every mutation leg
+-- then reports as FAIL before exitFailure (no crash).
 replaceAt :: Int -> Op -> [Op] -> [Op]
 replaceAt 0 op (_:rest) = op:rest
 replaceAt n op (x:rest) | n > 0 = x:replaceAt (n-1) op rest
-replaceAt _ _ _ = error "canonical clz8 plan index is absent"
+replaceAt _ _ ops = ops
 
 mutationChecks :: [(String,Bool)]
 mutationChecks = case project (document P8) of
