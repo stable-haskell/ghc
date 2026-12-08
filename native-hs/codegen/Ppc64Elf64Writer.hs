@@ -147,7 +147,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.List (sortBy)
-import qualified Data.List as List
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -261,7 +261,7 @@ labelIndexB3 funcs offs = Map.fromList
 -- First occurrence wins, matching the old byte scan exactly
 -- (See Note [B3 Arch Elf Perf]).
 strTabIndexB3 :: [String] -> Map.Map String Word32
-strTabIndexB3 names = snd (List.foldl' insert (1, Map.empty) names)
+strTabIndexB3 names = snd (Data.List.foldl' insert (1, Map.empty) names)
   where
     insert :: (Int, Map.Map String Word32) -> String -> (Int, Map.Map String Word32)
     insert (off, m) n =
@@ -297,7 +297,7 @@ assembleText funcs = do
         else Right ()
       enc <- maybe (Left ("emitPpc64Obj: unencodable " ++ name)) Right (encodeProc is)
       let start = base
-      (dBytes', dRelas', size) <- foldl (step name start) (Right (id, id, 0)) enc
+      (dBytes', dRelas', size) <- Data.List.foldl' (step name start) (Right (id, id, 0)) enc
       if size == 0
         then Left ("emitPpc64Obj: empty function " ++ name)
         else Right ()
@@ -431,7 +431,7 @@ emitPpc64Obj funcs absSyms extraRelas = do
               -> [(String, Int, PRelocKind, String)]
               -> Either String ([Word8], [(Int, PRelocKind, String)])
     linkLocal exts textBytes relas =
-      case foldl step (Right (textBytes, id)) relas of
+      case Data.List.foldl' step (Right (textBytes, id)) relas of
         Left e -> Left e
         Right (bytes, dKept) -> Right (bytes, dKept [])
       where
@@ -1127,7 +1127,7 @@ emitPpc64ObjFull funcs absSyms extSyms = do
       -> [(String, Int, PRelocKind, String)]
       -> Either String ([Word8], [(Int, PRelocKind, String)])
     linkLocalFull exts textBytes relas =
-      case foldl step (Right (textBytes, id)) relas of
+      case Data.List.foldl' step (Right (textBytes, id)) relas of
         Left e -> Left e
         Right (bytes, dKept) -> Right (bytes, dKept [])
       where
@@ -2168,7 +2168,7 @@ emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
     linkLocalFull5 :: [(String, Int, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)]
       -> Either String ([Word8], [(Int, PRelocKind, String)])
-    linkLocalFull5 exts textBytes relas = foldl step (Right (textBytes, [])) relas
+    linkLocalFull5 exts textBytes relas = Data.List.foldl' step (Right (textBytes, [])) relas
       where
         -- Labels indexed once per link (See Note [B3 Arch Elf Perf]).
         labels = labelIndexB3 funcs [(n, off) | (n, off, _) <- exts]
@@ -2944,7 +2944,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
-      foldl step (Right textBytes) relas
+      Data.List.foldl' step (Right textBytes) relas
       where
         labels = labelIndexB3 funcs funcOffs
         -- Per-link indexes replace per-relocation scans
@@ -3066,7 +3066,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     -- offset, @GotJump@ and @GotIFunc@ slots hold zero (the loader binds
     -- them); gaps stay zero-filled.
     buildGot :: Int -> [(String, Int, GotKind)] -> [Word8]
-    buildGot size specs = foldl patch (replicate size 0) specs
+    buildGot size specs = Data.List.foldl' patch (replicate size 0) specs
       where
         patch acc (_, off, GotRelative v) =
           take off acc ++ le64 v ++ drop (off + 8) acc
@@ -3213,7 +3213,7 @@ verifyPpc64DynObj bs = do
   relas <- parseDynRelas
     (shOff relaSh) (shSize relaSh) symNames gotLink (shSize gotSh)
     [v | (_, v, _, _) <- funcDefs]
-  let expectedGot = foldl applyGot
+  let expectedGot = Data.List.foldl' applyGot
         (replicate (shSize gotSh) 0) relas
   if B.pack expectedGot /= gotBytes
     then Left "ppc64-elf: bad .got contents"
@@ -3749,7 +3749,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
       -> [(String, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
-      foldl step (Right textBytes) relas
+      Data.List.foldl' step (Right textBytes) relas
       where
         labels = labelIndexB3 funcs funcOffs
         -- Per-link indexes replace per-relocation scans
@@ -3871,7 +3871,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
     -- offset, @GotJump@ and @GotIFunc@ slots hold zero; gaps stay
     -- zero-filled.
     buildGot :: Int -> [(String, Int, GotKind)] -> [Word8]
-    buildGot size specs = foldl patch (replicate size 0) specs
+    buildGot size specs = Data.List.foldl' patch (replicate size 0) specs
       where
         patch acc (_, off, GotRelative v) =
           take off acc ++ le64 v ++ drop (off + 8) acc
@@ -4093,7 +4093,7 @@ verifyPpc64DynObjIFunc bs = do
   pltRelas <- parsePltRelas
     (shOff relaPltSh) (shSize relaPltSh) (shOff gotSh) gotLink
     (shSize gotSh) (shSize textSh)
-  let expectedGot = foldl applyGot
+  let expectedGot = Data.List.foldl' applyGot
         (replicate (shSize gotSh) 0) relas
   if B.pack expectedGot /= gotBytes
     then Left "ppc64-elf: bad .got contents"
@@ -4408,7 +4408,7 @@ emitPpc64ExecTLS funcs absSyms tocBase tpBase textVA tlsVA tlsSize = do
       -> [(String, Int, Int)] -> [Word8]
       -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
     linkExec base toc tp fns exts textBytes relas =
-      foldl step (Right textBytes) relas
+      Data.List.foldl' step (Right textBytes) relas
       where
         -- One label index, function map and function set per link:
         -- first occurrence wins in every index, exactly like the old

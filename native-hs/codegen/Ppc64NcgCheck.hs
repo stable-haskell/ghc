@@ -244,6 +244,7 @@ module Main (main) where
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
 import Data.Either (isRight)
 import Data.Int (Int64)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
 import qualified Data.ByteString as B
@@ -1511,7 +1512,7 @@ gAbi =
 
 -- | Little-endian 64-bit load from a strict 'B.ByteString'.
 getU64LE :: B.ByteString -> Int -> Word64
-getU64LE bs off = foldl step 0 [0 .. 7]
+getU64LE bs off = Data.List.foldl' step 0 [0 .. 7]
   where
     step :: Word64 -> Int -> Word64
     step acc k = acc .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
@@ -3433,7 +3434,7 @@ gotImage7 prog gotBase n =
    , gotWord (gotBase + fromIntegral (8 * i)))
   | i <- [0 .. n - 1]]
   where
-    gotWord a = foldl
+    gotWord a = Data.List.foldl'
       (\acc k -> acc .|.
         (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
           (progCode prog)) `shiftL` (8 * k)))
@@ -6215,7 +6216,7 @@ gLink11 =
       (u64le11 img (fromIntegral (u64le11 img 40) + 3 * 64 + 24))
     -- | Little-endian 64-bit word at a byte offset.
     u64le11 :: B.ByteString -> Int -> Word64
-    u64le11 image off = foldl step 0 [0 .. 7]
+    u64le11 image off = Data.List.foldl' step 0 [0 .. 7]
       where
         step :: Word64 -> Int -> Word64
         step acc k = acc
@@ -6229,7 +6230,7 @@ gLink11 =
       Right (gotWord11 prog slot)
     -- | Little-endian 64-bit word from a loaded program image.
     gotWord11 :: Prog -> Word64 -> Word64
-    gotWord11 prog a = foldl
+    gotWord11 prog a = Data.List.foldl'
       (\acc k -> acc .|.
         (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
           (progCode prog)) `shiftL` (8 * k)))
@@ -6397,7 +6398,7 @@ gNeg11 =
     shinfoOff11 = fromIntegral (u64 imaging 40) + 5 * 64 + 44
       where
         imaging = fullNeg11ABytes
-        u64 bs off = foldl step 0 [0 .. 7 :: Int]
+        u64 bs off = Data.List.foldl' step 0 [0 .. 7 :: Int]
           where
             step :: Word64 -> Int -> Word64
             step acc k = acc
@@ -6413,7 +6414,7 @@ gNeg11 =
       where
         imaging = fullNeg11ABytes
         shoffField = 40
-        u64 bs off = foldl step 0 [0 .. 7 :: Int]
+        u64 bs off = Data.List.foldl' step 0 [0 .. 7 :: Int]
           where
             step :: Word64 -> Int -> Word64
             step acc k = acc
