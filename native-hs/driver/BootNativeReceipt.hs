@@ -31,9 +31,9 @@
 -- drifted against the freshly derived context) refuses, and the gate
 -- falls back to full validation. A base-only implementation backs these
 -- checks: the strict recipe closure exposes no @containers@ package, so
--- membership and duplicate probes run over plain lists with strict
--- 'Data.List.foldl'' folds (qualified spelling, so GHC 9.8.4 and 9.14
--- both compile @-Wall -Werror@ clean).
+-- membership and duplicate probes run over plain lists with the local
+-- total strict left fold 'strictLeftFold' below (base-only, so GHC 9.8.4
+-- and 9.14 both compile @-Wall -Werror@ clean with no extra import).
 --
 -- Reuse decision rule (see 'SourceToJar.tryBootNativeReuse'): the stored
 -- context must equal the freshly derived context field-for-field and the
@@ -65,7 +65,6 @@ import BootNativeGate
   , bootNativeValidatorId
   )
 import Data.Char (isDigit, ord)
-import qualified Data.List (foldl')
 import InstalledResources (schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Numeric (showHex)
@@ -132,6 +131,16 @@ isHexSha256 = go (0 :: Int)
       | isHexLower c = go (n + 1) rest
       | otherwise = False
 
+-- | Total strict left fold over plain lists: the same strictness and
+-- result as a strict library fold with no extra import, so the module
+-- stays base-only on both GHC 9.8.4 and 9.14. Total on every input;
+-- the step function runs exactly once per element, left to right.
+strictLeftFold :: (b -> a -> b) -> b -> [a] -> b
+strictLeftFold f = go
+  where
+    go !acc [] = acc
+    go !acc (x : xs) = go (f acc x) xs
+
 -- | Duplicate probe over an unordered binding list: one strict seen-list
 -- pass over the paths with early exit. Verdicts are identical to the old
 -- set-size spelling; the list shape keeps the strict recipe closure
@@ -139,7 +148,7 @@ isHexSha256 = go (0 :: Int)
 -- negligible beside JSON parsing for boot-scale binding lists.
 hasDuplicateBindings :: [(String, String)] -> Bool
 hasDuplicateBindings rows =
-  fst (Data.List.foldl' step (False, []) (map fst rows))
+  fst (strictLeftFold step (False, []) (map fst rows))
   where
     step (True, _) _ = (True, [])
     step (False, seen) path
@@ -152,7 +161,7 @@ hasDuplicateBindings rows =
 -- seen-list shape as 'hasDuplicateBindings'.
 hasDuplicateDependencies :: [String] -> Bool
 hasDuplicateDependencies digests =
-  fst (Data.List.foldl' step (False, []) digests)
+  fst (strictLeftFold step (False, []) digests)
   where
     step (True, _) _ = (True, [])
     step (False, seen) digest
@@ -352,7 +361,7 @@ requireCap path pairs = do
 parseDecimal :: String -> Maybe Integer
 parseDecimal [] = Nothing
 parseDecimal text
-  | all isDigit text = Just (Data.List.foldl' step 0 text)
+  | all isDigit text = Just (strictLeftFold step 0 text)
   | otherwise = Nothing
   where
     step acc c = acc * 10 + toInteger (ord c - ord '0')
