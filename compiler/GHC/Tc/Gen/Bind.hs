@@ -496,7 +496,8 @@ tcPolyBinds top_lvl sig_fn prag_fn rec_group rec_tc closed bind_list
 
     ; return result }
   where
-    binder_names = collectHsBindListBinders CollNoDictBinders bind_list
+    -- CollectPass stays ambiguous until both bind passes are concrete.
+    binder_names = collectHsBindListBinders @GhcRn @GhcRn CollNoDictBinders bind_list
     loc = foldr1WithDefault noSrcSpan combineSrcSpans (map (locA . getLoc) bind_list)
          -- The mbinds have been dependency analysed and
          -- may no longer be adjacent; so find the narrowest
@@ -1838,7 +1839,7 @@ decideGeneralisationPlan dflags top_lvl closed sig_fn lbinds
       | otherwise
       = Nothing
 
-    binders          = collectHsBindListBinders CollNoDictBinders lbinds
+    binders          = collectHsBindListBinders @GhcRn @GhcRn CollNoDictBinders lbinds
     has_partial_sigs = any has_partial_sig binders
     has_partial_sig nm = case sig_fn nm of
       Just (TcIdSig (TcPartialSig {})) -> True
