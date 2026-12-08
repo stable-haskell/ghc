@@ -2242,7 +2242,7 @@ getMinimalImports ie_decls
            ; let used_avails = gresToAvailInfo used_gres
            ; lies <- map (L l) <$> concatMapM (to_ie rdr_env iface) used_avails
 #if defined(__MHS__)
-           ; return (L l (decl { ideclImportList = Just (Exactly, L (l2l l :: SrcSpanAnnA) lies) })) }
+           ; return (L l (decl { ideclImportList = Just (Exactly, L (l2l l :: SrcSpanAnnLI) lies) })) }
 #else
            ; return (L l (decl { ideclImportList = Just (Exactly, L (l2l l) lies) })) }
 #endif
@@ -2304,7 +2304,7 @@ getMinimalImports ie_decls
         idecl = unLoc decl
 
     merge :: NonEmpty (LImportDecl GhcRn) -> LImportDecl GhcRn
-    merge decls@((L l decl) :| _) = L l (decl { ideclImportList = Just (Exactly, L (noAnnSrcSpan (locA l)) lies) })
+    merge decls@((L l decl) :| _) = L l (decl { ideclImportList = Just (Exactly, L (noAnnSrcSpan (locA l) :: SrcSpanAnnLI) lies) })
       where lies = concatMap (unLoc . snd) $ mapMaybe (ideclImportList . unLoc) $ NE.toList decls
 
 classifyGREs :: [GlobalRdrElt] -> ([GlobalRdrElt], [FieldGlobalRdrElt])
