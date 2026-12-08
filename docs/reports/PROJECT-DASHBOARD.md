@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2158ac959` - master - Generated 2026-12-08 16:27 UTC.
+HEAD `eee1a231f` - master - Generated 2026-12-08 17:29 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 131 permanent, 268 slated for retirement
-- Fleet: 293 commits / 24h; 77 worktrees tracked
+- Fleet: 276 commits / 24h; 48 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 293 commits; 7d: 1329; 14d: 2577; 28d: 3430; 56d: 6880; Since 2026-08-20: 9,721 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 276 commits; 7d: 1332; 14d: 2580; 28d: 3433; 56d: 6883; Since 2026-08-20: 9,724 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,9 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `eee1a231f` 2026-12-09 02:11 [GEN] w247-05: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `b6120e959` 2026-12-09 01:41 [GEN] Fix linux-9 SHA256 probe link with -optl-lcrypto (job-1681, w248-06)
+- `0bb194330` 2026-12-09 01:29 [PIXEL] reports: ingest temurin-jar normal@602014ea7 pixel sweep (6223 PASS, +63)
 - `2158ac959` 2026-12-09 01:12 [GEN] w248: strict totality for prune drivers and stage2 shims plus triad
 - `424500ddf` 2026-12-09 00:44 [GEN] w247: X86_64/S390x/Rv64/Jar/MachO/GotInfo strict totality (Goal 0005 / INV-QUAL-004)
 - `d7524dedd` 2026-12-09 00:30 [STACKAGE] w247: Driver StagePolicy/Stackage tail & MstgJsFfiSites strict totality (Goal 0005 / INV-QUAL-004)
@@ -162,9 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `bdfac8f26` 2026-12-08 19:57 [GEN] fix(adapter): quiet resident-daemon cold fallback off compiler stderr + w239 triad
 - `1eab5bec5` 2026-12-08 19:56 [PERF] Wave 237: CLR telemetry/CIL strict totality audit (Goal 0005 / INV-QUAL-004) + triad
 - `a35d13b04` 2026-12-08 19:42 [PERF] Wave 238: strict totality audit across w238 codegen arch tail (Goal 0005 / INV-QUAL-004) + triad
-- `b266a02c5` 2026-12-08 19:38 [MULTIBACKEND] fix(mb-clr): totalize isWindowsRid/isClockDowncall wildcards + live-tier triad
-- `dac28315a` 2026-12-08 19:07 [MULTIBACKEND] fix(mb-llvm): total strict maxArityOf replaces partial maximum in allocTagCon + w238 totality triad
-- `a6d452fb0` 2026-12-08 19:25 [PERF] Wave 238: strict totality audit across w238 live WASI/bench/sim corpus (Goal 0005 / INV-QUAL-004) + triad
 
 ## Dependency Graph
 
@@ -247,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.7h (done ~2026-12-10 11:11 UTC); total work: 102.6h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.7h (done ~2026-12-10 12:13 UTC); total work: 102.6h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.62x median actual/est over 275 samples (MAE 25.6m); calibrated ETA ~26.6h; P50 (nominal) ETA ~42.7h / P80 (conservative) ETA ~73.7h (80th-pct ratio 1.07x).
+Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~26.5h; P50 (nominal) ETA ~42.7h / P80 (conservative) ETA ~73.6h (80th-pct ratio 1.07x).
 
-- testsuite-pixel/pixel:temurin-jar: -163h27m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -162h57m -> +0h05m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -162h57m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -162h57m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -152h57m -> +0h05m on Local-2 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -153h27m -> +0h05m on Local-3 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -162h57m -> +0h05m on Local-4 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -162h57m -> +0h05m on Local-5 [P2 M 20m (raw 35m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -164h29m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -163h59m -> +0h05m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -163h59m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -163h59m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -153h59m -> +0h05m on Local-2 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -154h29m -> +0h05m on Local-3 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -163h59m -> +0h05m on Local-4 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -163h59m -> +0h05m on Local-5 [P2 M 20m (raw 35m · M 0.58x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-6 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -157h27m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -157h27m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -170h27m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -158h29m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -158h29m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -171h29m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h20m -> +1h12m on Local-5 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +0h23m -> +0h58m on Local-4 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h52m -> +1h27m on Local-6 [P2 M 35m (raw 60m · M 0.58x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -170h27m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -171h29m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-10 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -162h57m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -152h57m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -152h57m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -163h59m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -153h59m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -153h59m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,9 @@ Estimate calibration: 0.62x median actual/est over 275 samples (MAE 25.6m); cali
 
 ## Recent master Landings
 
+- `eee1a231f` 2026-12-09 02:11 [GEN] w247-05: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `b6120e959` 2026-12-09 01:41 [GEN] Fix linux-9 SHA256 probe link with -optl-lcrypto (job-1681, w248-06)
+- `0bb194330` 2026-12-09 01:29 [PIXEL] reports: ingest temurin-jar normal@602014ea7 pixel sweep (6223 PASS, +63)
 - `2158ac959` 2026-12-09 01:12 [GEN] w248: strict totality for prune drivers and stage2 shims plus triad
 - `424500ddf` 2026-12-09 00:44 [GEN] w247: X86_64/S390x/Rv64/Jar/MachO/GotInfo strict totality (Goal 0005 / INV-QUAL-004)
 - `d7524dedd` 2026-12-09 00:30 [STACKAGE] w247: Driver StagePolicy/Stackage tail & MstgJsFfiSites strict totality (Goal 0005 / INV-QUAL-004)
@@ -329,20 +332,17 @@ Estimate calibration: 0.62x median actual/est over 275 samples (MAE 25.6m); cali
 - `bdfac8f26` 2026-12-08 19:57 [GEN] fix(adapter): quiet resident-daemon cold fallback off compiler stderr + w239 triad
 - `1eab5bec5` 2026-12-08 19:56 [PERF] Wave 237: CLR telemetry/CIL strict totality audit (Goal 0005 / INV-QUAL-004) + triad
 - `a35d13b04` 2026-12-08 19:42 [PERF] Wave 238: strict totality audit across w238 codegen arch tail (Goal 0005 / INV-QUAL-004) + triad
-- `b266a02c5` 2026-12-08 19:38 [MULTIBACKEND] fix(mb-clr): totalize isWindowsRid/isClockDowncall wildcards + live-tier triad
-- `dac28315a` 2026-12-08 19:07 [MULTIBACKEND] fix(mb-llvm): total strict maxArityOf replaces partial maximum in allocTagCon + w238 totality triad
-- `a6d452fb0` 2026-12-08 19:25 [PERF] Wave 238: strict totality audit across w238 live WASI/bench/sim corpus (Goal 0005 / INV-QUAL-004) + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
 - aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: active - -B /private/tmp/jvm-ghc-d5-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 1, failed 17, cancelled 2.
+Running 2, queued 0, done 2, failed 16, cancelled 2.
 - job-1670: [P0] pixel-graal-normal-6a30cb2fc on aarch64-darwin-4.lan: running
-- job-1678: [P0] pixel-temurin-opt-0b032d521 on aarch64-darwin-5.lan: running
+- job-1682: [P0] pixel-temurin-normal-0bb194330 on aarch64-darwin-3.lan: running
 
