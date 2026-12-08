@@ -720,18 +720,31 @@ tcBinders = collectHsBindsBinders CollNoDictBinders
 
 -- XExplicitSum, XTuplePat and XSumPat are [Type] at GhcTc, but MicroHs
 -- leaves the family stuck so mapM does not see the list.
+-- XApplicativeStmt is a single Type, and likewise stays stuck.
 #if defined(__MHS__)
 asTypes :: a -> [Type]
 asTypes = unsafeCoerce
 
 toExtTypes :: [Type] -> a
 toExtTypes = unsafeCoerce
+
+asType :: a -> Type
+asType = unsafeCoerce
+
+toExtType :: Type -> a
+toExtType = unsafeCoerce
 #else
 asTypes :: [Type] -> [Type]
 asTypes x = x
 
 toExtTypes :: [Type] -> [Type]
 toExtTypes x = x
+
+asType :: Type -> Type
+asType x = x
+
+toExtType :: Type -> Type
+toExtType x = x
 #endif
 
 zonkRecMonoBinds :: LHsBinds GhcTc -> ZonkBndrTcM (LHsBinds GhcTc)
@@ -1472,11 +1485,26 @@ zonkStmt zBody (BindStmt xbs pat body)
 
 -- Scopes: join > ops (in reverse order) > pats (in forward order)
 --              > rest of stmts
+-- XXStmtLR does not pin ApplicativeStmt's pass under MicroHs, so
+-- XApplicativeStmt is applied to SyntaxExprTc and does not reduce to Type.
+#if defined(__MHS__)
+zonkStmt _zBody (XStmtLR x)
+  = case unsafeCoerce x :: ApplicativeStmt GhcTc GhcTc of
+      ApplicativeStmt body_ty args mb_join ->
+        do { new_mb_join   <- zonk_join mb_join
+           ; new_args      <- zonk_args args
+           ; new_body_ty   <- noBinders $ zonkTcTypeToTypeX (asType body_ty)
+           ; return $ XStmtLR $
+               (unsafeCoerce
+                 (ApplicativeStmt (toExtType new_body_ty) new_args new_mb_join
+                    :: ApplicativeStmt GhcTc GhcTc)) }
+#else
 zonkStmt _zBody (XStmtLR (ApplicativeStmt body_ty args mb_join))
   = do  { new_mb_join   <- zonk_join mb_join
         ; new_args      <- zonk_args args
         ; new_body_ty   <- noBinders $ zonkTcTypeToTypeX body_ty
         ; return $ XStmtLR $ ApplicativeStmt new_body_ty new_args new_mb_join }
+#endif
   where
     zonk_join Nothing  = return Nothing
     zonk_join (Just j) = Just <$> zonkSyntaxExpr j
@@ -1509,10 +1537,20 @@ zonkStmt _zBody (XStmtLR (ApplicativeStmt body_ty args mb_join))
            ; return $ (new_op, new_arg) : new_args }
     zonk_args_rev [] = return []
 
+#if defined(__MHS__)
+    -- forM does not see FailOperator as Maybe.
+    zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
+      = do { new_expr <- zonkLExpr expr
+           ; new_fail <- case fail_op of
+                           Nothing -> return Nothing
+                           Just op -> Just <$> don'tBind (zonkSyntaxExpr op)
+           ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
+#else
     zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
       = do { new_expr <- zonkLExpr expr
            ; new_fail <- forM fail_op $ don'tBind . zonkSyntaxExpr
            ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
+#endif
     zonk_arg (ApplicativeArgMany x stmts ret pat ctxt)
       = runZonkBndrT (zonkStmts zonkLExpr stmts) $ \ new_stmts ->
         do { new_ret <- zonkExpr ret
