@@ -1,6 +1,8 @@
+{-# LANGUAGE CPP              #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs            #-}
 {-# LANGUAGE MultiWayIf       #-}
+{-# LANGUAGE RankNTypes       #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TupleSections    #-}
 
@@ -27,8 +29,8 @@ module GHC.Rename.Env (
         lookupExprOccRn,
         lookupRecFieldOcc,
         lookupRecUpdFields,
-        getFieldUpdLbl,
-        getUpdFieldLbls,
+        getFieldUpdLbl, getFieldUpdLblPs,
+        getUpdFieldLbls, getUpdFieldLblsPs,
 
         ChildLookupResult(..),
         lookupSubBndrOcc_helper,
@@ -116,6 +118,9 @@ import Data.List        ( find, partition, sortBy )
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Semigroup as Semi
 import System.IO.Unsafe ( unsafePerformIO )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 {-
 *********************************************************
@@ -1526,6 +1531,17 @@ lookupGlobalOccRn_overloaded rdr_name =
 getFieldUpdLbl :: IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName
 getFieldUpdLbl = fieldOccLRdrName . unLoc . hfbLHS . unLoc
 
+-- Parsed fields. MicroHs reduces LHsExpr inside LHsRecUpdField (GhcPass p)
+-- and leaves LHsRecUpdField GhcPs unreduced, so the two spellings do not
+-- unify. The representation is the same.
+getFieldUpdLblPs :: LHsRecUpdField GhcPs GhcPs -> LocatedN RdrName
+#if defined(__MHS__)
+getFieldUpdLblPs =
+  unsafeCoerce (getFieldUpdLbl :: forall p q. IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName)
+#else
+getFieldUpdLblPs = getFieldUpdLbl
+#endif
+
 -- | Returns all possible collections of field labels for the given
 -- record update.
 --
@@ -1553,13 +1569,13 @@ lookupRecUpdFields flds
 -- See Note [Disambiguating record updates] in GHC.Rename.Pat.
   = do { -- (1) Retrieve the possible GlobalRdrElts that each field could refer to.
        ; gre_env <- getGlobalRdrEnv
-       ; fld1_gres NE.:| other_flds_gres <- mapM (lookupFieldGREs gre_env . getFieldUpdLbl) flds
+       ; fld1_gres NE.:| other_flds_gres <- mapM (lookupFieldGREs gre_env . getFieldUpdLblPs) flds
          -- (2) Take an intersection: we are only interested in constructors
          -- which have all of the fields.
        ; let possible_GREs = intersect_by_cons fld1_gres other_flds_gres
 
        ; traceRn "lookupRecUpdFields" $
-           vcat [ text "flds:" <+> ppr (NE.map getFieldUpdLbl flds)
+           vcat [ text "flds:" <+> ppr (NE.map getFieldUpdLblPs flds)
                 , text "possible_GREs:" <+>
                     ppr (map (fmap greName . rnRecUpdLabels) possible_GREs) ]
 
@@ -1637,6 +1653,14 @@ getUpdFieldLbls
         . hfbLHS
         . unXRec @(GhcPass p)
 
+getUpdFieldLblsPs :: [LHsRecUpdField GhcPs GhcPs] -> [RdrName]
+#if defined(__MHS__)
+getUpdFieldLblsPs =
+  unsafeCoerce (getUpdFieldLbls :: forall p q. IsPass p => [LHsRecUpdField (GhcPass p) q] -> [RdrName])
+#else
+getUpdFieldLblsPs = getUpdFieldLbls
+#endif
+
 -- | Create an error message when there is no single 'ConLike' which
 -- has all of the required fields for a record update.
 --
@@ -1657,7 +1681,7 @@ badFieldsUpd
   -> TcRnMessage
 badFieldsUpd rbinds fld1_cons_fields
   = TcRnBadRecordUpdate
-      (getUpdFieldLbls rbinds)
+      (getUpdFieldLblsPs rbinds)
       (NoConstructorHasAllFields conflictingFields)
           -- See Note [Finding the conflicting fields]
   where
@@ -1690,7 +1714,7 @@ badFieldsUpd rbinds fld1_cons_fields
       = sortMembership $
         map
           ( (\fld -> (fld, map (fld `elementOfUniqSet`) fieldLabelSets))
-          . FieldLabelString . occNameFS . rdrNameOcc . unLoc . getFieldUpdLbl )
+          . FieldLabelString . occNameFS . rdrNameOcc . unLoc . getFieldUpdLblPs )
           rbinds
 
     fieldLabelSets :: [UniqSet FieldLabelString]

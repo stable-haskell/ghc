@@ -937,7 +937,7 @@ rnHsRecUpdFields flds
           ; fld:other_flds ->
     do { let dup_lbls :: [NE.NonEmpty RdrName]
              (_, dup_lbls) = removeDups (uniqCompareFS `on` (occNameFS . rdrNameOcc))
-                              (fmap (unLoc . getFieldUpdLbl) flds)
+                              (fmap (unLoc . getFieldUpdLblPs) flds)
                -- NB: we compare using the underlying field label FastString,
                -- in order to catch duplicates involving qualified names,
                -- as in the record update `r { fld = x, Mod.fld = y }`.
