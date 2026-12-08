@@ -22,7 +22,6 @@ module WordBitCaseTree (projectWordBitCaseTreePlan, assemble, seenKey) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -143,11 +142,21 @@ selectWorker wanted doc = do
           chosen <- add found binder (Just rhs)
           bindings (fuel - 1) chosen rest
 
+-- Total strict digit accumulation replacing 'Data.List.foldl'':
+-- explicit recursion, strict in the accumulator, total over the
+-- bounded canonical-digit precondition (See INV-QUAL-004).
+accumulateDigits :: Integer -> String -> Integer
+accumulateDigits acc [] = acc
+accumulateDigits acc (c : rest) =
+  let digit = toInteger (ord c - ord '0')
+      acc' = acc * 10 + digit
+  in acc' `seq` accumulateDigits acc' rest
+
 parseWord :: String -> Either String Integer
 parseWord digits = do
   unless (length digits <= 20 && canonical digits)
     (Left "Word# literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = accumulateDigits 0 digits
   unless (number <= 18446744073709551615) (Left "Word# literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807
     then number else number - 18446744073709551616)
