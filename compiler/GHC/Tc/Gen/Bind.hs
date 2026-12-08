@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP                 #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -93,6 +94,9 @@ import GHC.Data.Maybe
 
 import Control.Monad
 import Data.Foldable (find, traverse_)
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 ************************************************************************
@@ -1376,7 +1380,7 @@ tcMonoBinds is_rec sig_fn no_gen
 
                 , mbis ) }
   where
-    bndrs = collectPatBinders CollNoDictBinders pat
+    bndrs = rnPatBinders pat
 
 -- GENERAL CASE
 tcMonoBinds _ sig_fn no_gen binds
@@ -1539,7 +1543,7 @@ tcLhs sig_fn no_gen (PatBind { pat_lhs = pat, pat_rhs = grhss, pat_mult = mult_a
 
         ; return (TcPatBind mbis pat' mult mult_ann grhss pat_ty) }
   where
-    bndr_names = collectPatBinders CollNoDictBinders pat
+    bndr_names = rnPatBinders pat
     (nosig_names, sig_names) = partitionWith find_sig bndr_names
 
     find_sig :: Name -> Either Name (Name, TcIdSig)
@@ -1850,6 +1854,16 @@ decideGeneralisationPlan dflags top_lvl closed sig_fn lbinds
     has_mult_ann_and_pat (L _ (PatBind{})) = True
     has_mult_ann_and_pat _ = False
 
+-- LPat GhcRn is XRec, and [IdP GhcRn] does not reduce to [Name].
+-- Same bridge as lHsRecFieldsImplicits in GHC.Hs.Utils.
+rnPatBinders :: LPat GhcRn -> [Name]
+rnPatBinders pat =
+#if defined(__MHS__)
+  unsafeCoerce (collectPatBinders @GhcRn CollNoDictBinders pat)
+#else
+  collectPatBinders CollNoDictBinders pat
+#endif
+
 isClosedBndrGroup :: TcTypeEnv -> [(LHsBind GhcRn)] -> IsGroupClosed
 isClosedBndrGroup type_env binds
   = IsGroupClosed fv_env type_closed
@@ -1866,7 +1880,7 @@ isClosedBndrGroup type_env binds
          in [(f, open_fvs)]
     bindFvs (PatBind { pat_lhs = pat, pat_ext = fvs })
        = let open_fvs = get_open_fvs fvs
-         in [(b, open_fvs) | b <- collectPatBinders CollNoDictBinders pat]
+         in [(b, open_fvs) | b <- rnPatBinders pat]
     bindFvs _
        = []
 
