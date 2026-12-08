@@ -12,7 +12,6 @@ module AArch64NcgMovOpt
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import qualified Data.List (foldl')
 import Data.Word (Word32, Word64, Word8)
 
 -- | @MOVZ Xd, #imm16, LSL #(16*hw)@. Same word as
@@ -74,7 +73,8 @@ movU64Words r v =
 -- plus a list cell per nonzero half-word, then a second traversal to
 -- count). B3 counts the nonzero half-words directly in one strict pass
 -- over the four fixed half-word slots (O(1) time and space, no
--- allocation), and the decoder below folds strictly (@foldl'@) so a
+-- allocation), and the decoder below folds strictly (a total
+-- accumulator-passing recursion with a forced accumulator) so a
 -- long (attacker-fed) word run cannot build a thunk chain. Both stay
 -- bit-identical: the count matches the emitter by construction (one
 -- word per nonzero half-word, one @MOVZ #0@ for zero) and the decoder
@@ -116,15 +116,22 @@ decodeMovU64 :: [Word32] -> Either String Word64
 decodeMovU64 [] = Left "movopt: empty sequence"
 decodeMovU64 (w : ws) = do
   (r0, acc0) <- firstWord w
-  Data.List.foldl' step (Right (r0, acc0)) ws >>= \(_, acc) -> Right acc
+  goStrict r0 acc0 ws
   where
     firstWord x = do
       (opc, hw, imm, rd) <- splitMove x
       if opc /= 2
         then Left "movopt: sequence must start with MOVZ"
         else Right (rd, fromIntegral imm `shiftL` (16 * hw))
-    step acc x = do
-      (r0, v) <- acc
+    -- | Total strict left fold over the remaining words: same decision
+    -- tree as the old strict fold, but the accumulator is forced at
+    -- every step so a long (attacker-fed) run cannot build thunks.
+    goStrict :: Word8 -> Word64 -> [Word32] -> Either String Word64
+    goStrict _ acc [] = Right acc
+    goStrict r0 acc (x : xs) = do
+      (r1, acc1) <- stepAcc r0 acc x
+      acc1 `seq` goStrict r1 acc1 xs
+    stepAcc r0 v x = do
       (opc, hw, imm, rd) <- splitMove x
       if rd /= r0
         then Left "movopt: destination register changed mid-sequence"
