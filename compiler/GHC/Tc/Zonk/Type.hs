@@ -37,6 +37,9 @@ module GHC.Tc.Zonk.Type (
   ) where
 
 import GHC.Prelude
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 import GHC.Builtin.Types
 import GHC.Hs
@@ -703,10 +706,22 @@ zonkLocalBinds (HsIPBinds x (IPBinds dict_binds binds )) = do
              return (IPBind dict_id' n e')
 
 ---------------------------------------------
+-- LHsBinds GhcTc is a list of GenLocated, while collectHsBindsBinders still
+-- sees XRec. [IdP GhcTc] does not reduce to [Var] under MicroHs.
+#if defined(__MHS__)
+tcBinders :: a -> [Var]
+tcBinders binds =
+  unsafeCoerce (collectHsBindsBinders @GhcTc @GhcTc CollNoDictBinders
+                  (unsafeCoerce binds))
+#else
+tcBinders :: LHsBinds GhcTc -> [Var]
+tcBinders = collectHsBindsBinders CollNoDictBinders
+#endif
+
 zonkRecMonoBinds :: LHsBinds GhcTc -> ZonkBndrTcM (LHsBinds GhcTc)
 zonkRecMonoBinds binds
   = mfix $ \ new_binds ->
-  do { extendIdZonkEnvRec (collectHsBindsBinders CollNoDictBinders new_binds)
+  do { extendIdZonkEnvRec (tcBinders new_binds)
      ; noBinders $ zonkMonoBinds binds }
 
 ---------------------------------------------
@@ -756,7 +771,7 @@ zonk_bind (XHsBindsLR (AbsBinds { abs_tvs = tyvars, abs_ev_vars = evs
     runZonkBndrT (zonkEvBndrsX    evs     ) $ \ new_evs      ->
     runZonkBndrT (zonkTcEvBinds_s ev_binds) $ \ new_ev_binds ->
   do { (new_val_bind, new_exports) <- mfix $ \ ~(new_val_binds, new_exports) ->
-       let new_bndrs = collectHsBindsBinders CollNoDictBinders new_val_binds
+       let new_bndrs = tcBinders new_val_binds
                        ++ map abe_poly new_exports
        -- Tie the knot with the `abe_poly` binders too, since they
        -- may be mentioned in the `abe_prags` of the `exports`
