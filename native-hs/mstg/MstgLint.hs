@@ -28,10 +28,19 @@ module MstgLint
   , malformedBinderInput
   ) where
 
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- | Structured diagnostic: where the violation sits and what broke.
 data LintError = LintError
@@ -719,7 +728,7 @@ shadowErrors mm = concatMap (shadowItem topScope) (mstgItems mm)
           (dupErrs, scope2) = introduce scope tag [binder | MstgBind binder _ <- binds]
        in bindErrs ++ dupErrs ++ shadowExpr scope2 body
     introduce scope tag binders =
-      Data.List.foldl' step ([], scope) binders
+      strictLeft step ([], scope) binders
       where
         step (errs, sc) binder
           | binderIdent binder `Set.member` sc =
@@ -742,7 +751,7 @@ repDriftErrors mm = case drifted of
     ]
   where
     pairs = collectRepPairs mm
-    table = Data.List.foldl' insertRep Map.empty pairs
+    table = strictLeft insertRep Map.empty pairs
     insertRep acc (ident, reps)
       | null reps = acc
       | otherwise = Map.insertWith combine ident [reps] acc

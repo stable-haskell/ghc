@@ -20,7 +20,6 @@ module MstgCodec
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
-import qualified Data.List (foldl')
 import Data.Word (Word8, Word64)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
@@ -28,6 +27,16 @@ import qualified Data.ByteString.Lazy as BL
 import Jstg.Json (JVal (..))
 import MstgAst
 import MstgTotal (hexDigitChar)
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- | Binary framing magic: @BMSTG@ + major @3@ + two zero bytes.
 binaryMagic :: BS.ByteString
@@ -391,7 +400,7 @@ getInteger cursor = do
     else do
       (len, cursor3) <- getU64 cursor2
       (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
-      let mag = Data.List.foldl' (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+      let mag = strictLeft (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
       Right (if sign == 1 then 0 - mag else mag, cursor4)
 
 getInt :: Cursor -> Either String (Int, Cursor)
@@ -1271,7 +1280,7 @@ isHex :: Char -> Bool
 isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 hexVal :: String -> Int
-hexVal = Data.List.foldl' (\acc c -> acc * 16 + hexDigit c) 0
+hexVal = strictLeft (\acc c -> acc * 16 + hexDigit c) 0
   where
     hexDigit c
       | isDigit c = ord c - ord '0'

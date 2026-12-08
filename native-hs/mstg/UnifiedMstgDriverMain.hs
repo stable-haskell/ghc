@@ -75,7 +75,6 @@ import CliHelpAndCompletions
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
-import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath, getProgName)
@@ -148,6 +147,16 @@ import UnifiedTargetSettings
   , targetFromProgramName
   , targetProgramName
   )
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- ------------------------------------------------------------ pre-pass
 -- Compatibility and convenience spellings, removed or rewritten before
@@ -880,7 +889,7 @@ writeMstgOut reuse cwd dir namedMods = do
       results <- mapM writeOne namedMods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        [] -> Right (Data.List.foldl' addRep emptyReuseReport [rep | Right rep <- results]))
+        [] -> Right (strictLeft addRep emptyReuseReport [rep | Right rep <- results]))
   where
     addRep (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne (name, mm) = writeCounted reuse (fullOut name) (freezeText mm)
@@ -922,7 +931,7 @@ emitObjects reuse regen cwd objDirOpt outOpt namedMods = case (outOpt, namedMods
         results <- mapM (writeCwd outBase) mods
         case [err | Left err <- results] of
           (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
-          [] -> return (OneShot 0 BS.empty (reportBytes (Data.List.foldl' addRep emptyReuseReport [rep | Right rep <- results])))
+          [] -> return (OneShot 0 BS.empty (reportBytes (strictLeft addRep emptyReuseReport [rep | Right rep <- results])))
   where
     writeCwd outBase (name, mm) = writeCounted (outBase </> objectName name) (freezeText mm)
     writeCounted path bytes = do
@@ -1054,8 +1063,7 @@ diagnostics and zero new flags (INV-QUAL-006):
   items\/binders\/expressions in one pass (was nested 'concatMap'
   and @(++)@ per node: O(N^2) on deep expressions). Item order and
   the first-offense report are unchanged.
-* The two 'ReuseReport' folds are strict ('foldl'', was lazy
-  'foldl').
+* The two 'ReuseReport' folds are strict ('strictLeft').
 * The settings-file 'trim' is one pass per end via 'dropWhileEnd'
   (was two whole-string 'reverse' allocations).
 * Single concatenations of independently built values ('hsMods ++

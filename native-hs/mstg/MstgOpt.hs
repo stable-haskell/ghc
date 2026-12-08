@@ -45,7 +45,6 @@ module MstgOpt
   , passChargeCoalesce
   ) where
 
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
@@ -59,6 +58,16 @@ import MstgOptGeneral
   , strictConProjectionElim
   , strictFusion
   )
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- General semantic passes (bodies in 'MstgOptGeneral', keyed strictly
 -- on STG\/MSTG shapes, never on symbol names).
@@ -132,7 +141,7 @@ runMstgPipeline env passes mm =
     then case lintErrors mm of
       (_ : _) -> Left (map (prefix "input") (lintErrors mm))
       [] -> go (envModify env passes) mm
-    else Right (Data.List.foldl' (\m (MstgPass _ f) -> f env m) mm (envModify env passes))
+    else Right (strictLeft (\m (MstgPass _ f) -> f env m) mm (envModify env passes))
   where
     go [] m = Right m
     go ((MstgPass name f) : rest) m =
@@ -761,7 +770,7 @@ passTmc = MstgPass "tmc" rewrite
           globals = Set.fromList (topIdents mm ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
           supply = maxOrd mm + 1
           st0 = TmcState table globals (mstgUnit mm) (mstgName mm) names0 supply
-          (items, _) = Data.List.foldl' (rewriteItem True) ([], st0) (mstgItems mm)
+          (items, _) = strictLeft (rewriteItem True) ([], st0) (mstgItems mm)
        in mm {mstgItems = reverse items}
     rewriteItem isTop (acc, st) item = case item of
       MBindGroup rec binds ->
@@ -784,7 +793,7 @@ rewriteGroup :: Bool -> TmcState -> [MstgBind] -> ([MstgBind], [MstgBind], TmcSt
 rewriteGroup isTop st binds =
   -- B3: reverse-accumulating fold (linear); order of both outputs is
   -- unchanged from the old @acc ++ [x]@ version.
-  let (bindsR, helpersR, st2) = Data.List.foldl' (rewriteBind isTop) ([], [], st) binds
+  let (bindsR, helpersR, st2) = strictLeft (rewriteBind isTop) ([], [], st) binds
       binds2 = reverse bindsR
       helpers2 = reverse helpersR
    in if isTop

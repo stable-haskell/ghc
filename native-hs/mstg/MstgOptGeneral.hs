@@ -98,12 +98,21 @@ module MstgOptGeneral
   ) where
 
 import Data.List (isSuffixOf)
-import qualified Data.List (foldl')
 import qualified Data.Graph as Graph
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
 import MstgLint (malformedBinderInput)
+
+-- | Strict left fold over finite lists (total): the INV-QUAL-004
+-- replacement for lazy left folds and the banned bare-qualified
+-- spelling. Identical values on every input; the accumulator is
+-- forced at each step so no thunks accumulate.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
 -- Shared scope utilities (all keyed on binding structure, never names).
 --------------------------------------------------------------------------------
@@ -120,7 +129,7 @@ boundIdentsExpr expr = go Set.empty expr
       MCon _ args -> foldArgs acc args
       MOp _ args _ _ -> foldArgs acc args
       MCase scrut binder _ alts ->
-        foldl goAlt (add binder (go acc scrut)) alts
+        strictLeft goAlt (add binder (go acc scrut)) alts
       MLet _ binds body -> goBinds acc binds body
       MLetNoEscape _ binds body -> goBinds acc binds body
       MTick _ body -> go acc body
@@ -139,7 +148,7 @@ boundIdentsExpr expr = go Set.empty expr
     add binder acc = Set.insert (binderIdent binder) acc
     goAlt acc (MstgAlt _ binders rhs) = go (foldr (Set.insert . binderIdent) acc binders) rhs
     goBinds acc binds body =
-      let acc2 = foldl (\a (MstgBind binder rhs) -> goRhs (Set.insert (binderIdent binder) a) rhs) acc binds
+      let acc2 = strictLeft (\a (MstgBind binder rhs) -> goRhs (Set.insert (binderIdent binder) a) rhs) acc binds
        in go acc2 body
     goRhs acc rhs = case rhs of
       MClosure _ _ _ args body _ _ -> go (foldr (Set.insert . binderIdent) acc args) body
@@ -149,7 +158,7 @@ boundIdentsExpr expr = go Set.empty expr
       MSelector _ _ scrut -> foldArg acc scrut
     foldArg acc (MVarArg _) = acc
     foldArg acc (MLitArg _) = acc
-    foldArgs acc = foldl foldArg acc
+    foldArgs acc = strictLeft foldArg acc
 
 -- Note [Lifted Higher-Order Pair Results]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -849,7 +858,7 @@ lambdaLift mm
     liftOnce m =
       let taken = Set.fromList [miName ident | ident <- topIdents m]
           st0 = LlState (mstgUnit m) (mstgName m) taken
-          (items, _, helpers) = Data.List.foldl' liftItem ([], st0, []) (mstgItems m)
+          (items, _, helpers) = strictLeft liftItem ([], st0, []) (mstgItems m)
        in m {mstgItems = reverse items ++ [wrapHelper h | h <- reverse helpers]}
     -- Helpers are emitted one binding per group. A helper that calls
     -- itself (See Note [Recursive lambda lifting]) groups recursively;
@@ -871,7 +880,7 @@ liftItem (acc, st, helpers) item = case item of
 -- | Lift inside every right-hand side body; enclosing binders seed the
 -- available-parameter map.
 liftBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftBinds st avail joins binds = post (foldl step ([], [], st) binds)
+liftBinds st avail joins binds = post (strictLeft step ([], [], st) binds)
   where
     -- B3: reverse-accumulating fold (linear); both outputs keep their
     -- original order after the single 'reverse' in 'post'.
@@ -950,7 +959,7 @@ liftAvailRhs avail rec binds
   | otherwise = avail
 
 liftLetBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftLetBinds st availRhs joins binds = post (foldl step ([], [], st) binds)
+liftLetBinds st availRhs joins binds = post (strictLeft step ([], [], st) binds)
   where
     -- B3: reverse-accumulating fold (linear); both outputs keep their
     -- original order after the single 'reverse' in 'post'.
@@ -1957,7 +1966,7 @@ inlineJoinSite target params closureBody body =
     betaAt actuals =
       let actualFree = Set.filter isLocalIdent (Set.unions (map argFree actuals))
           spliced =
-            foldl
+            strictLeft
               (\b (p, a) -> substJoinArg (binderIdent p) a b)
               closureBody
               (zip params actuals)
@@ -3492,11 +3501,11 @@ grinSweep prog facts =
     bind0 = grinBindMap facts
     field0 = grinFieldMap facts
     bindRhs = Map.foldlWithKey' addRhs bind0 (grinRhsMap prog)
-    bindCalls = foldl addCalls bindRhs (grinCallList prog)
-    bindParams = foldl addExportSeed bindCalls (grinParamList prog)
-    bindCases = foldl addCase bindParams (grinCaseList prog)
+    bindCalls = strictLeft addCalls bindRhs (grinCallList prog)
+    bindParams = strictLeft addExportSeed bindCalls (grinParamList prog)
+    bindCases = strictLeft addCase bindParams (grinCaseList prog)
     bind2 = bindCases
-    fieldBuilds = foldl addBuild field0 (grinBuildList prog)
+    fieldBuilds = strictLeft addBuild field0 (grinBuildList prog)
     field2 = fieldBuilds
     lookField key = Map.findWithDefault Set.empty key field0
     addRhs acc binder rhs = case rhs of
@@ -3513,7 +3522,7 @@ grinSweep prog facts =
     addCalls acc (fun, args) = case Map.lookup fun (grinRhsMap prog) of
       Just (GrinFun params _) ->
         if length params == length args
-          then foldl (\m (p, a) -> Map.insertWith Set.union (binderIdent p) (grinValArg facts a) m) acc (zip params args)
+          then strictLeft (\m (p, a) -> Map.insertWith Set.union (binderIdent p) (grinValArg facts a) m) acc (zip params args)
           else acc
       _ -> acc
     addExportSeed acc (owner, param) = case Map.lookup owner (grinExportMap prog) of
@@ -3521,19 +3530,19 @@ grinSweep prog facts =
       Just _ -> Map.insertWith Set.union param (Set.singleton GtUnknown) acc
       Nothing -> acc
     addCase acc (scrut, binder, alts) =
-      foldl addAlt (Map.insertWith Set.union (binderIdent binder) (grinValExpr prog facts scrut) acc) alts
+      strictLeft addAlt (Map.insertWith Set.union (binderIdent binder) (grinValExpr prog facts scrut) acc) alts
       where
         scrutPts = grinValExpr prog facts scrut
         addAlt m (MstgAlt altCon binders _) = case altCon of
           MDataAlt con ->
-            foldl
+            strictLeft
               (\m2 (i, b) -> Map.insertWith Set.union (binderIdent b) (lookField (con, i)) m2)
               m
               (zip [0 :: Int ..] binders)
-          MDefaultAlt -> foldl (\m2 b -> Map.insertWith Set.union (binderIdent b) scrutPts m2) m binders
+          MDefaultAlt -> strictLeft (\m2 b -> Map.insertWith Set.union (binderIdent b) scrutPts m2) m binders
           MLitAlt _ -> m
     addBuild acc (con, args) =
-      foldl
+      strictLeft
         (\m (i, a) -> Map.insertWith Set.union (con, i) (grinValArg facts a) m)
         acc
         (zip [0 :: Int ..] args)
@@ -3610,10 +3619,10 @@ grinValSeen visited prog facts expr = case expr of
 collectGrin :: MstgModule -> GrinProg
 collectGrin mm = GrinProg rhsMap exportMap calls builds cases params
   where
-    (rhsMap, exportMap, calls, builds, cases, params) = foldl collectItem initAcc (mstgItems mm)
+    (rhsMap, exportMap, calls, builds, cases, params) = strictLeft collectItem initAcc (mstgItems mm)
     initAcc = (Map.empty, Map.empty, [], [], [], [])
     collectItem (r, e, c, b, k, p) item = case item of
-      MBindGroup _ binds -> foldl collectTop (r, e, c, b, k, p) binds
+      MBindGroup _ binds -> strictLeft collectTop (r, e, c, b, k, p) binds
       MStringItem _ _ -> (r, e, c, b, k, p)
     collectTop (r, e, c, b, k, p) (MstgBind binder rhs) =
       collectRhs (r, Map.insert (binderIdent binder) (binderExported binder) e, c, b, k, p) binder rhs
@@ -3639,7 +3648,7 @@ collectGrin mm = GrinProg rhsMap exportMap calls builds cases params
       MUnboxedReturn con args -> addBuild acc con args
       MRegionVirtualCon con args -> addBuild acc con args
       MCase scrut binder _ alts ->
-        foldl walkAlt (addCase acc scrut binder alts) alts
+        strictLeft walkAlt (addCase acc scrut binder alts) alts
         where
           walkAlt a (MstgAlt _ _ rhs) = walkExpr a rhs
       MLet _ binds body -> walkBinds acc binds body
@@ -3659,7 +3668,7 @@ collectGrin mm = GrinProg rhsMap exportMap calls builds cases params
     addBuild (r, e, c, b, k, p) con args = (r, e, c, (con, args) : b, k, p)
     addCase (r, e, c, b, k, p) scrut binder alts = (r, e, c, b, (scrut, binder, alts) : k, p)
     walkBinds acc binds body =
-      foldl (\a (MstgBind binder rhs) -> collectRhs a binder rhs) (walkExpr acc body) binds
+      strictLeft (\a (MstgBind binder rhs) -> collectRhs a binder rhs) (walkExpr acc body) binds
 
 -- | Per-site decisions for every eligible @MCase@ scrutinee. The
 -- state is the enclosing top-level binder name plus a per-binder site
@@ -3911,10 +3920,10 @@ demandProducerClone True mm
 -- | Every top-level closure by identity.
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
 collectCloneFuns :: MstgModule -> Map.Map MstgIdent CloneFun
-collectCloneFuns mm = foldl collectItem Map.empty (mstgItems mm)
+collectCloneFuns mm = strictLeft collectItem Map.empty (mstgItems mm)
   where
     collectItem acc item = case item of
-      MBindGroup _ binds -> foldl collectBind acc binds
+      MBindGroup _ binds -> strictLeft collectBind acc binds
       MStringItem _ _ -> acc
     collectBind acc (MstgBind binder rhs) = case rhs of
       MClosure upd ccs free args body tr dd ->
@@ -3931,26 +3940,26 @@ collectCloneTaken :: MstgModule -> Set.Set MstgIdent
 collectCloneTaken mm =
   Set.union
     (Set.fromList [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
-    (foldl collectItem Set.empty (mstgItems mm))
+    (strictLeft collectItem Set.empty (mstgItems mm))
   where
     collectItem acc item = case item of
-      MBindGroup _ binds -> foldl collectBind acc binds
+      MBindGroup _ binds -> strictLeft collectBind acc binds
       MStringItem binder _ -> Set.insert (binderIdent binder) acc
     collectBind acc (MstgBind binder rhs) =
       collectRhs (Set.insert (binderIdent binder) acc) rhs
     collectRhs acc rhs = case rhs of
       MClosure _ _ _ args body _ _ ->
-        collectExpr (foldl (\m p -> Set.insert (binderIdent p) m) acc args) body
+        collectExpr (strictLeft (\m p -> Set.insert (binderIdent p) m) acc args) body
       MThunk body -> collectExpr acc body
       MSingleEntry body -> collectExpr acc body
       _ -> acc
     collectExpr acc expr = case expr of
       MCase _ binder _ alts ->
-        foldl collectAlt (Set.insert (binderIdent binder) acc) alts
+        strictLeft collectAlt (Set.insert (binderIdent binder) acc) alts
       MLet _ binds body ->
-        collectExpr (foldl collectBind acc binds) body
+        collectExpr (strictLeft collectBind acc binds) body
       MLetNoEscape _ binds body ->
-        collectExpr (foldl collectBind acc binds) body
+        collectExpr (strictLeft collectBind acc binds) body
       MTick _ body -> collectExpr acc body
       MChargeBytes _ body -> collectExpr acc body
       MSpeculativeEval _ fast fallback ->
@@ -3961,7 +3970,7 @@ collectCloneTaken mm =
         collectExpr (Set.insert (binderIdent idx) acc) body
       _ -> acc
     collectAlt acc (MstgAlt _ binders rhs) =
-      collectExpr (foldl (\m b -> Set.insert (binderIdent b) m) acc binders) rhs
+      collectExpr (strictLeft (\m b -> Set.insert (binderIdent b) m) acc binders) rhs
 
 -- | Constructors built on returning paths (tail positions only: the
 -- body root, case-alternative bodies, let bodies, and tick\/charge\/
@@ -4116,7 +4125,7 @@ normPath binders forced = map toNorm forced
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
 commonFieldPrefix :: [[NormEl]] -> [Int]
 commonFieldPrefix [] = []
-commonFieldPrefix (first : rest) = takeNPos (foldl commonTwo first rest)
+commonFieldPrefix (first : rest) = takeNPos (strictLeft commonTwo first rest)
   where
     commonTwo [] _ = []
     commonTwo _ [] = []
@@ -4203,7 +4212,7 @@ cloneItems ::
   CloneSt ->
   ([MstgItem], CloneSt)
 cloneItems tops repEnv items st0 =
-  let (items2, st1) = foldl walkItem ([], st0) items
+  let (items2, st1) = strictLeft walkItem ([], st0) items
    in (reverse items2 ++ siblingGroups st1, st1)
   where
     walkItem (acc, st) item = case item of
@@ -4256,7 +4265,7 @@ cloneRhs tops repEnv top scope rhs st = case rhs of
      in (MSingleEntry body2, st2)
   _ -> (rhs, st)
   where
-    extendScope sc params = foldl (\m p -> Set.insert (binderIdent p) m) sc params
+    extendScope sc params = strictLeft (\m p -> Set.insert (binderIdent p) m) sc params
 
 -- | Traverse an expression, rewriting eligible @MCase (MApp f args)@
 -- scrutinees. Scope carries enclosing binders so shadowed callees are
@@ -4309,9 +4318,9 @@ cloneExpr tops repEnv top scope expr st = case expr of
   _ -> (expr, st)
   where
     extendAltScope sc binder alts =
-      foldl (\m b -> Set.insert (binderIdent b) m) (Set.insert (binderIdent binder) sc) [b | MstgAlt _ bs _ <- alts, b <- bs]
+      strictLeft (\m b -> Set.insert (binderIdent b) m) (Set.insert (binderIdent binder) sc) [b | MstgAlt _ bs _ <- alts, b <- bs]
     extendBindScope sc binds =
-      foldl (\m (MstgBind b _) -> Set.insert (binderIdent b) m) sc binds
+      strictLeft (\m (MstgBind b _) -> Set.insert (binderIdent b) m) sc binds
 
 -- | Traverse case alternatives.
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
