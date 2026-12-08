@@ -149,7 +149,6 @@ import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
 import Data.Maybe (isJust)
 import Data.List (nub, sortOn)
-import qualified Data.List as List (foldl')
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import Numeric (readHex)
@@ -1008,10 +1007,17 @@ parseDigits (c : cs)
 parseDigits _ = Nothing
 
 -- | Total decimal fold for a guarded non-empty all-digit run.
--- 'read' is partial, so the run is accumulated by hand; on the
--- guarded domain the value agrees with 'read' exactly.
+-- 'read' is partial, so the run is accumulated by hand with total
+-- strict explicit recursion (no partial fold); on the guarded
+-- domain the value agrees with 'read' exactly.
 digitsValue :: String -> Integer
-digitsValue = List.foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0
+digitsValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go acc [] = acc
+    go acc (d : ds) =
+      let acc' = acc * 10 + toInteger (digitToInt d)
+       in acc' `seq` go acc' ds
 
 -- | Spelling-tolerant decimal read for the known-literal fold:
 -- leading zeros are ignored, so @"05"@ denotes the same value as

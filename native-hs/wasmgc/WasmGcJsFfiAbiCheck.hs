@@ -128,6 +128,25 @@ goldenImportHex = "022c0216776173695f736e617073686f745f70726576696577310866645f7
 goldenExportHex :: String
 goldenExportHex = "0717020372756e00020d63616c6c6261636b5461626c650100"
 
+-- | Total fixture-signature indexing replacing partial ('!!'): the
+-- fixture table is a fixed ten-entry literal, so indices @0@..@9@
+-- always resolve and anything else misses.
+fixtureSigAt :: Int -> Maybe FuncType
+fixtureSigAt n = go n fixtureSigs
+  where
+    go :: Int -> [FuncType] -> Maybe FuncType
+    go 0 (s : _) = Just s
+    go k (_ : rest) | k > 0 = go (k - 1) rest
+    go _ _ = Nothing
+
+-- | The two probe-module signatures: the first two fixture entries.
+-- Total: a short table yields the entries present, so the emitted
+-- count always matches the payload.
+probeTypeSigs :: [FuncType]
+probeTypeSigs = case fixtureSigs of
+  (s0 : s1 : _) -> [s0, s1]
+  _ -> []
+
 -- | Decode a hex string to bytes.  A dangling nibble maps to zero so
 -- the function stays total (goldens are even-length valid hex).
 fromHex :: String -> [Word8]
@@ -288,8 +307,8 @@ deterministicOk =
   decodeImportSection (encodeImportSection fixtureImports) == Right fixtureImports
     && decodeExportSection (encodeExportSection fixtureExports) == Right fixtureExports
     && validateExports fixtureCounts fixtureExports == Right ()
-    && encodeFuncType (fixtureSigs !! 0)
-      == [0x60, 0x04, 0x7F, 0x7F, 0x7F, 0x7F, 0x01, 0x7F]
+    && (encodeFuncType <$> fixtureSigAt 0)
+      == Just [0x60, 0x04, 0x7F, 0x7F, 0x7F, 0x7F, 0x01, 0x7F]
     && serializeSections frags == serializeSections (reverse frags)
     && deserializeSections (serializeSections frags) == Right frags
   where
@@ -409,9 +428,8 @@ probeModuleBytes :: ByteString -> ByteString -> ByteString
 probeModuleBytes goldenImport goldenExport = BS.pack bytes
   where
     typePayload =
-      L.encodeU32 2
-        ++ encodeFuncType (fixtureSigs !! 0)
-        ++ encodeFuncType (fixtureSigs !! 1)
+      L.encodeU32 (fromIntegral (length probeTypeSigs))
+        ++ concatMap encodeFuncType probeTypeSigs
     exportPayload = BS.unpack goldenExport
     bytes =
       [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]
