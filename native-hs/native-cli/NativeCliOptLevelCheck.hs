@@ -109,6 +109,12 @@ parserControls = do
   bareO <- parsed ["-O", source]
   bareOLast <- parsed ["-O2", source, "-O"]
   bareOFirst <- parsed ["-O", source, "-O2"]
+  -- B10 admits @-O3@ clamped to @-O2@ (GHC parity); it rides the same
+  -- last-wins precedence as the exact levels (see Note [Unified
+  -- native-CLI optimisation levels] in 'Main').
+  clampO3 <- parsed ["-O3", source]
+  clampO3Last <- parsed ["-O2", source, "-O3"]
+  clampO3First <- parsed ["-O3", source, "-O0"]
   pure $
     [ ("native-default-stays-O1", Cli.coOpt defaults == "-O1")
     , ("O2-before-or-after-source", optimized == after)
@@ -122,14 +128,21 @@ parserControls = do
     , ("bare-O-is-O1-alias", Cli.coOpt bareO == "-O1")
     , ("bare-O-last-wins", Cli.coOpt bareOLast == "-O1")
     , ("bare-O-first-loses", Cli.coOpt bareOFirst == "-O2")
+    , ("O3-clamped-to-O2", Cli.coOpt clampO3 == "-O2")
+    , ("O3-last-wins", Cli.coOpt clampO3Last == "-O2")
+    , ("O3-first-loses", Cli.coOpt clampO3First == "-O0")
     ] ++ singles ++ pairs ++
     -- Two sources without @-o@ select the stripped multimod no-link
     -- compile-only lane (see 'isCompileOnly' in 'Main'), so the old
     -- @["-O2", source, "Other.hs"]@ refusal left this list; the RTS
     -- lane pins the still-refused unknown positional instead (see
-    -- 'rtsControls').
+    -- 'rtsControls'). @-O3@ left this refusal list when B10 admitted
+    -- it clamped to @-O2@; @-O4@\/@-Odph@ pin the still-refused
+    -- above-2 boundary (see Note [Unified native-CLI optimisation
+    -- levels] in 'Main').
     [("unsupported-" ++ show args, refused args) | args <-
-      [["-O2"], ["-O3", source], ["-O02", source], ["-O20", source],
+      [["-O2"], ["-O4", source], ["-Odph", source], ["-O02", source],
+       ["-O20", source],
        ["-O2=1", source], ["--opt-level=2", source],
        ["-O2", "-o"], ["-O2", "--cpu", "0", source], ["-O2", "--timeout", "bad", source],
        ["-O2", "--max-jstg-bytes", "0", source], ["-O2", "--ghc-arg", "-O3", source],

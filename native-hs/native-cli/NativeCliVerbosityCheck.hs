@@ -59,6 +59,10 @@ parserControls = do
   debug <- parsed ["-v3", "Main.hs"]
   v0ThenV3 <- parsed ["-v0", "Main.hs", "-v3"]
   v3ThenV0 <- parsed ["-v3", "Main.hs", "-v0"]
+  -- B10 admits @-O3@ clamped to @-O2@ (see Note [Unified native-CLI
+  -- optimisation levels] in 'Main'), so quiet composes with it instead
+  -- of refusing.
+  o3quiet <- parsed ["-v0", "-O3", "Main.hs"]
   pure $
     [ ("default-progress-enabled", not (Cli.coQuiet defaults))
     , ("exact-v0-admitted", Cli.coQuiet quiet)
@@ -81,13 +85,20 @@ parserControls = do
     , ("explicit-v3-admitted", not (Cli.coQuiet debug) && Cli.coGhcArgs debug == ["-v3"])
     , ("v0-then-v3-last-wins", not (Cli.coQuiet v0ThenV3) && Cli.coGhcArgs v0ThenV3 == ["-v3"])
     , ("v3-then-v0-last-wins", Cli.coQuiet v3ThenV0 && Cli.coGhcArgs v3ThenV0 == ["-v3"])
+    , ("O3-clamped-to-O2-under-quiet", Cli.coOpt o3quiet == "-O2" && Cli.coQuiet o3quiet)
     ]
+    -- Two sources without @-o@ select the stripped multimod no-link
+    -- compile-only lane (see 'isCompileOnly' in 'Main'), so the old
+    -- @["-v0", "Main.hs", "Other.hs"]@ refusal left this list; @-O3@
+    -- left with it when B10 admitted it clamped to @-O2@, and @-O4@
+    -- pins the still-refused above-2 boundary (see Note [Unified
+    -- native-CLI optimisation levels] in 'Main').
     ++ [("malformed-or-unsupported-" ++ show args, isRefused args) | args <-
         [["-v0"], ["-v3"], ["-v", "Main.hs"], ["-v2", "Main.hs"],
          ["-v00", "Main.hs"], ["-v0=0", "Main.hs"], ["--verbosity=0", "Main.hs"],
-         ["-v0", "Main.hs", "Other.hs"], ["-v0", "-o"],
+         ["-v0", "-o"],
          ["-v0", "--cpu", "0", "Main.hs"], ["-v0", "--timeout", "bad", "Main.hs"],
-         ["-v0", "--max-jstg-bytes", "0", "Main.hs"], ["-v0", "-O3", "Main.hs"]]]
+         ["-v0", "--max-jstg-bytes", "0", "Main.hs"], ["-v0", "-O4", "Main.hs"]]]
 
 callbackControls :: IO [Control]
 callbackControls = do
