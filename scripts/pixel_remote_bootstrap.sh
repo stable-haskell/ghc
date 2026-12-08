@@ -376,11 +376,67 @@ stage_receipt() {
   run_stage_make install-native-command-mint-receipt "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
 }
 
+# ---- GraalVM 25 JDK selection for graal-jar (job-1620 RCA) ----
+# `pixel.sh` resolves its JDK via `entry_resolve_jdk graal`, which fails
+# closed with "is not a GraalVM JDK" when $JAVA_HOME points at a non-Graal
+# JDK. The default devShell exports a Temurin JAVA_HOME, and
+# `remote_queue.py` enters that shell before this script runs
+# (`nix develop --offline . -c bash -lc`, so $IN_NIX_SHELL is set) -- that
+# is exactly how job-1620 died: the graal-jar handoff inherited Temurin
+# JAVA_HOME. Bare-SSH mode is no better: plain
+# `nix develop --offline --command` re-enters the default (Temurin) shell
+# and would clobber any outer fix. So for graal-jar resolve the pinned
+# *graalvm*25* store JDK here, export it (+ PATH) for the direct
+# (IN_NIX_SHELL) handoff, and re-export it *inside* the nix shell for the
+# bare handoff. Fail closed when no GraalVM 25 JDK exists, except dry-run
+# which stays hermetic (warn only). Temurin/native variants untouched.
+# Seam: PIXEL_GRAAL_JDK_STORE_GLOB.
+GRAAL_JDK_FOUND=""
+if [[ "${VARIANT}" == "graal-jar" ]]; then
+  _graal_ok=0
+  if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+    case "${JAVA_HOME}" in
+      *[Gg]raal*)
+        _graal_ok=1
+        GRAAL_JDK_FOUND="${JAVA_HOME}"
+        ;;
+    esac
+  fi
+  if [[ "${_graal_ok}" != "1" ]]; then
+    _graal_glob="${PIXEL_GRAAL_JDK_STORE_GLOB:-/nix/store/*graalvm*25*}"
+    # shellcheck disable=SC2086
+    for _graal_cand in ${_graal_glob}; do
+      [[ -e "${_graal_cand}" ]] || continue
+      if [[ -x "${_graal_cand}/bin/java" ]]; then
+        GRAAL_JDK_FOUND="${_graal_cand}"
+        break
+      fi
+    done
+    unset _graal_cand _graal_glob
+  fi
+  if [[ -n "${GRAAL_JDK_FOUND}" ]]; then
+    export JAVA_HOME="${GRAAL_JDK_FOUND}"
+    case ":${PATH}:" in
+      *:"${GRAAL_JDK_FOUND}/bin":*) ;;
+      *) export PATH="${GRAAL_JDK_FOUND}/bin:${PATH}" ;;
+    esac
+    log "selected GraalVM 25 JDK '${GRAAL_JDK_FOUND}' for graal-jar (overriding Temurin devShell)"
+  elif [[ "${DRY_RUN}" != "1" ]]; then
+    fail "no GraalVM 25 JDK: set JAVA_HOME to /nix/store/*graalvm*25* (need bin/java); refusing Temurin JAVA_HOME='${JAVA_HOME:-<unset>}' for --variant graal-jar"
+  else
+    log "warning: no GraalVM 25 JDK in store (dry-run continues hermetically)"
+  fi
+  unset _graal_ok
+fi
+
 # ---- Resolve the pixel.sh handoff (ghcd daemon mode travels via env) ----
 GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
 PIXEL_ARGS=("${PIXEL_SH}" "${VARIANT}@${GITREV}" "${WAY}" --out-dir "${OUT_DIR}")
 PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_SHELL:-}" ]]; then
+  PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\"; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+fi
 
 if [[ "${DRY_RUN}" == "1" ]]; then
   cat <<EOF
@@ -456,4 +512,13 @@ if [[ -n "${IN_NIX_SHELL:-}" ]]; then
   exec timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
 fi
 unset PYTHONPATH || true
+if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
+  # Re-export the pinned Graal JDK *inside* the default (Temurin) devShell,
+  # which would otherwise clobber JAVA_HOME on entry (job-1620 bare-SSH
+  # shape). `env`-style prefixing cannot work here: baking the outer PATH
+  # would drop the shell's own bins, so prepend at runtime inside instead.
+  exec timeout "${TIMEOUT_S}" nix develop --offline --command bash -c \
+    'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
+    _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
+fi
 exec timeout "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"
