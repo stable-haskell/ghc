@@ -22,7 +22,6 @@ import Data.Char (ord)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.List (foldl')
 import Jstg.Ast
 import Jstg.Json (JVal (..))
 
@@ -82,7 +81,16 @@ renderObjB fields =
 
 sepByCommaB :: [BB.Builder] -> BB.Builder
 sepByCommaB [] = mempty
-sepByCommaB (x : xs) = Data.List.foldl' (\acc y -> acc <> BB.char7 ',' <> y) x xs
+sepByCommaB (x : xs) = goComma x xs
+  where
+    -- | Total strict comma join replacing the former qualified
+    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- the accumulator forced at every element (no lazy left-nest leak).
+    goComma :: BB.Builder -> [BB.Builder] -> BB.Builder
+    goComma acc [] = acc
+    goComma acc (y : ys) =
+      let acc' = acc <> BB.char7 ',' <> y
+      in acc' `seq` goComma acc' ys
 
 -- Note [HsCodegenCompileSpeed chunked rendering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

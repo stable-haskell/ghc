@@ -758,19 +758,23 @@ validateModule m = concat
     checkExport e
       | fromIntegral (expFun e) < nFuns = []
       | otherwise = ["export " ++ expName e ++ ": function index out of range"]
-    checkDebug (fi, entries)
-      | fromIntegral fi >= nFuns = ["debug: function index out of range: " ++ show fi]
-      | otherwise =
+    -- Total indexed lookup: 'drop' with an explicit empty arm refuses
+    -- out-of-range indices instead of throwing on partial '(!!)'.
+    checkDebug (fi, entries) =
+      case drop (fromIntegral fi) (modFuns m) of
+        [] -> ["debug: function index out of range: " ++ show fi]
+        (f : _) ->
           [ "debug: PC out of range in function " ++ show fi ++ ": " ++ show pc
           | (pc, _) <- entries
-          , pc < 0 || pc >= length (funCode (modFuns m !! fromIntegral fi))
+          , pc < 0 || pc >= length (funCode f)
           ]
-    checkLive (fi, lm)
-      | fromIntegral fi >= nFuns = ["liveness: function index out of range: " ++ show fi]
-      | otherwise =
+    checkLive (fi, lm) =
+      case drop (fromIntegral fi) (modFuns m) of
+        [] -> ["liveness: function index out of range: " ++ show fi]
+        (f : _) ->
           [ "liveness: PC out of range in function " ++ show fi ++ ": " ++ show pc
           | (pc, _) <- liveEntries lm
-          , pc < 0 || pc >= length (funCode (modFuns m !! fromIntegral fi))
+          , pc < 0 || pc >= length (funCode f)
           ]
 
 -- | Validate one function against module table extents.

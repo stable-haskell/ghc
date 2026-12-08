@@ -51,7 +51,6 @@ module EnvelopePackager
 import qualified Data.ByteString as BS
 import Data.Char (isDigit)
 import Data.List (nub, sort, sortOn)
-import qualified Data.List (foldl')
 import Jstg.SrcLocRewrite (normalizeNixStoreLibraryPath, rewriteSrcLocFileArgs)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -247,7 +246,15 @@ checkTableWindows :: PackagedEnvelope -> [Int] -> FinishedMethod -> Either Strin
 checkTableWindows env placed m = go (fmCode m)
   where
     owner = peOwner env
-    infoSlots = Data.List.foldl' max 0 [i + 1 | i <- placed]
+    infoSlots = goSlots 0 placed
+    -- | Total strict maximum replacing the former qualified
+    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- the accumulator forced at every slot (no lazy left-nest leak).
+    goSlots :: Int -> [Int] -> Int
+    goSlots acc [] = acc
+    goSlots acc (i : is) =
+      let acc' = max acc (i + 1)
+      in acc' `seq` goSlots acc' is
     go [] = Right ()
     go (FGetField o name desc : FLdcInt idx : FArrayLoad : rest)
       | o == owner = do

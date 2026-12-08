@@ -578,12 +578,13 @@ collectExports sb = go [] (concatMap modExports' (sbModules sb))
       Just m ->
         if any (\(u', mo', n', _) -> (u', mo', n') == (u, mo, expName e)) acc
           then Left (DuplicateExport u mo (expName e))
-          else
-            if fromIntegral (expFun e) >= length (modFuns m)
-              then Left (UnknownExportFun u mo (expName e) (expFun e))
-              else
-                let f = modFuns m !! fromIntegral (expFun e)
-                 in go ((u, mo, expName e, LinkedSym u mo (expFun e) (functionAddr u mo f) (funArity f)) : acc) rest
+          -- Total indexed lookup: 'drop' with an explicit empty arm
+          -- refuses out-of-range export indices instead of throwing
+          -- on partial '(!!)'.
+          else case drop (fromIntegral (expFun e)) (modFuns m) of
+            [] -> Left (UnknownExportFun u mo (expName e) (expFun e))
+            (f : _) ->
+              go ((u, mo, expName e, LinkedSym u mo (expFun e) (functionAddr u mo f) (funArity f)) : acc) rest
 
 checkVersion :: SymbolicBundle -> Either LinkError ()
 checkVersion sb

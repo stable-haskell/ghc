@@ -43,7 +43,6 @@ import Data.Char (ord)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -417,11 +416,22 @@ assembleCode _owner method st0 = do
       Just off -> Right off
       Nothing -> Left ("jvm-host-ffi: unresolved label '" ++ name ++ "'")
 
+-- | Total strict left fold replacing every former qualified
+-- 'Data.List.foldl'' site in this module (INV-QUAL-004): explicit
+-- @[]@ \/ @(:)@ recursion with the accumulator forced at every step,
+-- so the result is identical to 'foldl'' on every input with no
+-- partial indexing and no lazy left-nest space leak.
+foldLeftStrict :: (b -> a -> b) -> b -> [a] -> b
+foldLeftStrict _ acc [] = acc
+foldLeftStrict f acc (x : xs) =
+  let acc' = f acc x
+  in acc' `seq` foldLeftStrict f acc' xs
+
 -- | Pre-intern frame/catch class names (locals, handler types,
 -- annotated stack items) so frame emission can resolve them.
 internFrameRefs :: JMethodDef -> CpState -> CpState
 internFrameRefs m st =
-  Data.List.foldl' (\s c -> snd (intern (KClass c) s)) st classes
+  foldLeftStrict (\s c -> snd (intern (KClass c) s)) st classes
   where
     classes = locClasses ++ catchClasses ++ stackClasses
     locClasses = [c | LT_Ref c <- jmLocals m]
@@ -751,8 +761,8 @@ emitClassFile cls = do
 -- renumbers, so pre-interned indexes stay valid throughout.
 buildMembers :: JClass -> Either String (CpState, [[Word8]], [[Word8]])
 buildMembers cls = do
-  let st4 = Data.List.foldl' internFieldName preSt (jcFields cls)
-      st5 = Data.List.foldl' internMethodName st4 (jcMethods cls)
+  let st4 = foldLeftStrict internFieldName preSt (jcFields cls)
+      st5 = foldLeftStrict internMethodName st4 (jcMethods cls)
   fieldBlobs <- emitFields st5 (jcFields cls)
   (stFinal, methodBlobs) <- emitMethods (jcName cls) st5 (jcMethods cls)
   Right (stFinal, fieldBlobs, methodBlobs)
@@ -761,7 +771,7 @@ buildMembers cls = do
       let st0 = emptyCp
           st1 = snd (intern (KClass (jcName cls)) st0)
           st2 = snd (intern (KClass (jcSuper cls)) st1)
-          st3 = Data.List.foldl' (\st i -> snd (intern (KClass i) st)) st2
+          st3 = foldLeftStrict (\st i -> snd (intern (KClass i) st)) st2
             (jcIfaces cls)
           st3a = snd (intern (KUtf8 "Code") st3)
       in snd (intern (KUtf8 "StackMapTable") st3a)
@@ -1797,7 +1807,7 @@ checkJvmAllowlist :: HostFfiPolicy -> String -> String -> Either String ()
 checkJvmAllowlist pol owner what = case hfpJavaAllowlist pol of
   [] -> Right ()
   allow
-    | Data.List.foldl' (\found e -> found || matchJavaAllowlist [e] owner)
+    | foldLeftStrict (\found e -> found || matchJavaAllowlist [e] owner)
         False allow -> Right ()
     | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
         ++ owner ++ "' outside --java-allowlist")

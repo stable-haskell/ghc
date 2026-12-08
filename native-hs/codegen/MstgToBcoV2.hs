@@ -96,7 +96,6 @@ module MstgToBcoV2
 import Control.Monad (forM, forM_, when)
 import Data.Char (digitToInt, isHexDigit, ord)
 import Data.List (isPrefixOf)
-import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
@@ -2040,7 +2039,7 @@ materializeLit lit = case lit of
   where
     hexBits hex digits what
       | not (null hex) && length hex <= digits && all isHexDigit hex =
-          pure (Data.List.foldl' (\acc c -> acc * 16 + toInteger (digitToInt c)) 0 hex)
+          pure (foldLeftStrict (\acc c -> acc * 16 + toInteger (digitToInt c)) 0 hex)
       | otherwise = error ("MstgToBcoV2: bad " ++ what ++ " bits: " ++ hex)
 
 -- | Word key of a case-discriminant literal (numbers, codepoints and
@@ -2061,7 +2060,7 @@ litWord lit = case lit of
   where
     hexWord hex digits what
       | not (null hex) && length hex <= digits && all isHexDigit hex =
-          Data.List.foldl' (\acc c -> acc * 16 + fromIntegral (digitToInt c)) 0 hex
+          foldLeftStrict (\acc c -> acc * 16 + fromIntegral (digitToInt c)) 0 hex
       | otherwise = error ("MstgToBcoV2: bad " ++ what ++ " bits: " ++ hex)
 
 -- | Nullary data constructor referenced as a global value: GHC
@@ -2779,12 +2778,23 @@ reserveBind ctx env repEnv shapeEnv siblings (MstgBind b rhs) = do
                     (captureLayout capLanes) (mkArity 0 0 0) mode) tR [], tR, captures)
       pure (env1, rep1, shape1, [task], [alloc])
 
+-- | Total strict left fold replacing every former qualified
+-- 'Data.List.foldl'' site in this module (INV-QUAL-004): explicit
+-- @[]@ \/ @(:)@ recursion with the accumulator forced at every step,
+-- so the result is identical to 'foldl'' on every input with no
+-- partial indexing and no lazy left-nest space leak.
+foldLeftStrict :: (b -> a -> b) -> b -> [a] -> b
+foldLeftStrict _ acc [] = acc
+foldLeftStrict f acc (x : xs) =
+  let acc' = f acc x
+  in acc' `seq` foldLeftStrict f acc' xs
+
 -- | Fill thunk application shapes once the whole group scope exists.
 -- Left-to-right over bind order so definition-before-use chains
 -- resolve in one pass; anything else falls back leniently to the
 -- value shape at the use site.
 fillApplyShapes :: Ctx -> Env -> RepEnv -> ShapeEnv -> [LetTask] -> Env
-fillApplyShapes ctx env repEnv shapeEnv tasks = Data.List.foldl' fill env tasks
+fillApplyShapes ctx env repEnv shapeEnv tasks = foldLeftStrict fill env tasks
   where
     fill e (ThunkTask _ b _ cbody _ _) =
       Map.adjust (\(slots, vi) -> case vi of

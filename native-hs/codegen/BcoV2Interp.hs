@@ -80,7 +80,6 @@ module BcoV2Interp
   ) where
 
 import qualified Data.ByteString as B
-import qualified Data.List (foldl')
 import Data.Bits
   ( (.&.)
   , (.|.)
@@ -1571,9 +1570,16 @@ parseHex :: String -> Int -> String -> Either InterpError Integer
 parseHex s digits what
   | null s || length s > digits || any (not . isHexDigit) s =
       Left (ValueError ("bad " ++ what ++ ": " ++ s))
-  | otherwise = Right (Data.List.foldl' step 0 s)
+  | otherwise = Right (goHex 0 s)
   where
-    step acc c = acc * 16 + toInteger (digitToInt c)
+    -- | Total strict hex accumulation replacing the former qualified
+    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- the accumulator forced at every digit (no lazy left-nest leak).
+    goHex :: Integer -> String -> Integer
+    goHex acc [] = acc
+    goHex acc (c : cs) =
+      let acc' = acc * 16 + toInteger (digitToInt c)
+      in acc' `seq` goHex acc' cs
 
 -- | Human-readable rendering for diagnostics and test oracles.
 renderValue :: InterpValue -> String
@@ -1711,6 +1717,13 @@ parseHexB3 :: String -> Int -> String -> Either InterpError Integer
 parseHexB3 s digits what
   | null s || length s > digits || any (not . isHexDigit) s =
       Left (ValueError ("bad " ++ what ++ ": " ++ s))
-  | otherwise = Right (Data.List.foldl' step 0 s)
+  | otherwise = Right (goHexB3 0 s)
   where
-    step acc c = acc * 16 + toInteger (digitToInt c)
+    -- | Total strict hex accumulation replacing the former qualified
+    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- the accumulator forced at every digit (no lazy left-nest leak).
+    goHexB3 :: Integer -> String -> Integer
+    goHexB3 acc [] = acc
+    goHexB3 acc (c : cs) =
+      let acc' = acc * 16 + toInteger (digitToInt c)
+      in acc' `seq` goHexB3 acc' cs
