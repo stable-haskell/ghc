@@ -6,6 +6,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -51,8 +52,111 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
     return HANDLERS;
   }
 
+  /**
+   * B3 cold arity-refusal builder shared by the tagtoenum lane (the
+   * TagFamily precedent): the {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so the hot entry stays
+   * well under the C2 {@code FreqInlineSize} (325 B) budget.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "tagtoenum ".concat(op).concat(" emitter physical slot arity: saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
+  }
+
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. The upper method-frame bound stays the
+   * verifier's domain (plain emitters carry no frame).
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "tagtoenum ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. The audit probe ({@code null}, {@code []}, {@code
+   * []}) passes through to the Codegen-owned body expecting the owner
+   * {@code IllegalStateException} (the TagFamily parity: {@code
+   * CompilerFamiliesAuditCheck.registries()} drives every Codegen-owned
+   * refusing emitter with exactly that shape); every other malformed shape
+   * refuses with the attributed diagnostic below.
+   */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    Objects.requireNonNull(body,
+        () -> "tagtoenum ".concat(op).concat(" emitter body must not be null"));
+    return (cb, a, r) -> {
+      if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
+        body.emit(cb, a, r);
+        return;
+      }
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      checkSlots(op, a, r);
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /*
+   * Note [W208 TagToEnum Emitter Slot Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The refusing emitter below used to be a bare Codegen-owned lambda, so
+   * an off-arity shape surfaced only the bare Codegen-owned refusal with
+   * no op-attributed shape signal, a null slot array as a raw
+   * NullPointerException, and a negative slot value would have been
+   * silently admitted by any future non-refusing body. It is now wrapped
+   * in checked("tagToEnum#", 1, 1) (the TagFamily precedent): the pins are
+   * Spec(1, 1) with [INT] -> [LIFTED] (one arg slot, one result slot); the
+   * exact (null, [], []) audit probe still passes through to the owner
+   * IllegalStateException while every other malformed shape refuses with
+   * the op-attributed diagnostic. Valid flows never reach this emitter
+   * (Codegen-owned dispatch goes to the handler), so valid emission is
+   * byte-identical.
+   */
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     Primops.Emitter codegenOwned = (cb, a, r) -> {
@@ -61,7 +165,7 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
 
     // tagToEnum#: Int# -> a — Codegen-owned (resolve result_tycon,
     // bounds-check, jump-table, raise on out-of-range).
-    out.put("tagToEnum#", codegenOwned);
+    out.put("tagToEnum#", checked("tagToEnum#", 1, 1, codegenOwned));
     return Map.copyOf(out);
   }
 

@@ -9,6 +9,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -123,6 +124,15 @@ public final class OffAddrFamily implements PrimopFamilySpi {
             + wantArgs + "," + wantResults + ")");
   }
 
+  /**
+   * Slot count with a null-hostile sentinel (the ArrayFamily precedent): a
+   * null array saws -1, never 0, so a null carrier cannot alias a valid
+   * zero-slot shape in the arity diagnostic below.
+   */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
   /** Largest admittable method-local index (JVMS max_locals is u2). */
   private static final int MAX_LOCAL = 0xFFFF;
 
@@ -167,15 +177,22 @@ public final class OffAddrFamily implements PrimopFamilySpi {
     }
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged
+   * otherwise. The audit probe ({@code null}, {@code []}, {@code []})
+   * refuses closed here via the null arm (fail-closed parity with the
+   * ArrayFamily precedent: no emission, an attributed diagnostic).
+   */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    Objects.requireNonNull(body,
+        () -> "offaddr ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
       }
       if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+        throw refuseArity(op, slotCount(a), slotCount(r), wantArgs, wantResults);
       }
       if (cb == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
