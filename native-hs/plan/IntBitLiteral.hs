@@ -26,7 +26,6 @@ import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -159,7 +158,7 @@ intLiteral value = do
         _ -> (False, digits)
   unless (canonical magnitude && not (negative && magnitude == "0"))
     (Left "int literal is not canonical signed ASCII decimal")
-  let absolute = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 magnitude
+  let absolute = decimalValue magnitude
       number = if negative then negate absolute else absolute
   unless (number >= -9223372036854775808 && number <= 9223372036854775807)
     (Left "int literal is outside signed int64 range")
@@ -168,6 +167,15 @@ intLiteral value = do
     canonical "0" = True
     canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
     canonical [] = False
+    -- Total: explicit strict recursion over decimal digits (no bare 'foldl'').
+    decimalValue :: String -> Integer
+    decimalValue = go 0
+      where
+        go :: Integer -> String -> Integer
+        go n [] = n
+        go n (c : rest) =
+          let n' = n * 10 + toInteger (ord c - ord '0')
+          in n' `seq` go n' rest
 
 -- The flag records whether this leaf is a literal, without changing operand
 -- order or widening the full-identity formal-variable gate.
