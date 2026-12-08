@@ -75,8 +75,14 @@ emptyReifyEnv = ReifyEnv [] [] [] []
 -- | Build an environment from a declaration group. Instance
 -- declarations attach to the named type constructor or class.
 envFromDecs :: [Dec] -> ReifyEnv
-envFromDecs ds = foldl insert emptyReifyEnv ds
+envFromDecs ds = goInsert emptyReifyEnv ds
   where
+    -- Total strict tail recursion over the declaration group (was a
+    -- lazy left fold): the environment accumulator is forced at every
+    -- step, byte-identical output.
+    goInsert acc [] = acc
+    goInsert acc (d : rest) =
+      let acc' = insert acc d in acc' `seq` goInsert acc' rest
     insert env d = case d of
       DataD _ n _ _ cons _ ->
         registerCons n cons
@@ -97,8 +103,24 @@ envFromDecs ds = foldl insert emptyReifyEnv ds
       -- the declared type when both are present.
       FunD n _ -> insertVar env n d
       ValD (VarP n) _ _ -> insertVar env n d
+      -- Non-variable value bindings bind no single name.
+      ValD _ _ _ -> env
       RoleAnnotD n rs -> addRoles env n rs
-      _ -> env
+      -- Total 'Dec' enumeration: every non-reified declaration form
+      -- leaves the environment unchanged (was a silent catch-all, now
+      -- compiler-checked against future 'Dec' extensions).
+      KiSigD _ _ -> env
+      ForeignD _ -> env
+      InfixD _ _ _ -> env
+      DefaultD _ -> env
+      PragmaD _ -> env
+      OpenTypeFamilyD _ -> env
+      ClosedTypeFamilyD _ _ -> env
+      PatSynD _ _ _ -> env
+      PatSynSigD _ _ -> env
+      StandaloneDerivD _ _ _ -> env
+      DefaultSigD _ _ -> env
+      TySynEqn _ _ _ -> env
 -- Note [B3 PureTH Mstg Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Batch 133 linearizes environment construction to single-pass
@@ -116,7 +138,14 @@ envFromDecs ds = foldl insert emptyReifyEnv ds
 -- outcomes are byte-identical to the pre-B3 implementation.
     -- An instance attaches to every type constructor and class named
     -- in its head, so 'instance Show Point' is found from 'Point'.
-    attachInstance e t inst = foldl (attachOne inst) e (headTypeNames t)
+    attachInstance e t inst = goAttach e (headTypeNames t)
+      where
+        -- Total strict tail recursion over the head-type names (was
+        -- a lazy left fold): the accumulator is forced at every step,
+        -- byte-identical output.
+        goAttach acc [] = acc
+        goAttach acc (n : rest) =
+          let acc' = attachOne inst acc n in acc' `seq` goAttach acc' rest
     headTypeNames ty = headTypeNamesD ty []
     headTypeNamesD ty acc = case ty of
       ConT n -> n : acc
@@ -129,7 +158,23 @@ envFromDecs ds = foldl insert emptyReifyEnv ds
       InfixT a _ b -> headTypeNamesD a (headTypeNamesD b acc)
       UInfixT a _ b -> headTypeNamesD a (headTypeNamesD b acc)
       AppKindT x _ -> headTypeNamesD x acc
-      _ -> acc
+      -- Total 'Type' enumeration: every non-nominal type form
+      -- contributes no head name (was a silent catch-all, now
+      -- compiler-checked against future 'Type' extensions).
+      TupleT _ -> acc
+      UnboxedTupleT _ -> acc
+      UnboxedSumT _ -> acc
+      ArrowT -> acc
+      EqualityT -> acc
+      ListT -> acc
+      PromotedTupleT _ -> acc
+      PromotedNilT -> acc
+      PromotedConsT -> acc
+      StarT -> acc
+      ConstraintT -> acc
+      LitT _ -> acc
+      WildCardT -> acc
+      ImplicitParamT _ _ -> acc
     -- Extract the first entry matching a predicate in one pass,
     -- returning it (when present) plus the remainder in order.
     extractFirst _ [] = (Nothing, [])
@@ -171,7 +216,29 @@ defaultRoles :: Dec -> [Role]
 defaultRoles d = case d of
   DataD _ _ bs _ _ _ -> map (const RepresentationalR) bs
   NewtypeD _ _ bs _ _ _ -> map (const RepresentationalR) bs
-  _ -> []
+  -- Total 'Dec' enumeration: every non-data declaration carries no
+  -- roles (was a silent catch-all, now compiler-checked against
+  -- future 'Dec' extensions).
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
 
 -- | Association lookup.
 alookup :: Eq a => a -> [(a, b)] -> Maybe b
@@ -236,5 +303,12 @@ newName occurrenceSeed base counter =
   mkNameU (mix occurrenceSeed uniq) base
   where
     uniq = fromIntegral (length base) * 2654435761 + fromIntegral counter * 40503 + hashStr base
-    hashStr = foldl (\a c -> a * 33 + toInteger (fromEnum c)) 5381
+    -- Total strict tail recursion over the name base (was a lazy
+    -- left fold): the running hash is forced at every step,
+    -- byte-identical output.
+    hashStr = goHash 5381
+    goHash acc [] = acc
+    goHash acc (c : rest) =
+      let acc' = acc * 33 + toInteger (fromEnum c)
+      in acc' `seq` goHash acc' rest
     mix a b = (a * 6364136223846793005 + b * 1442695040888963407 + 1) `mod` 18446744073709551616

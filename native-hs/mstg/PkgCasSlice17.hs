@@ -67,7 +67,6 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sort, sortBy)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -346,8 +345,14 @@ dictEntryCount17 = length . cdEntries
 -- whole training blobs).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
 countGrams :: [B.ByteString] -> Map B.ByteString Int
-countGrams blobs = Data.List.foldl' countBlob Map.empty blobs
+countGrams blobs = goBlobs Map.empty blobs
   where
+    -- Total strict tail recursion over the corpus spine (was a strict
+    -- left fold): the accumulator is forced at every step,
+    -- byte-identical output.
+    goBlobs acc [] = acc
+    goBlobs acc (blob : rest) =
+      let acc' = countBlob acc blob in acc' `seq` goBlobs acc' rest
     countBlob acc blob = go acc 0
       where
         top = B.length blob - dictTokenLen17
@@ -361,9 +366,19 @@ countGrams blobs = Data.List.foldl' countBlob Map.empty blobs
 -- Huffman code lengths).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
 countBytes :: [B.ByteString] -> Map Word8 Int
-countBytes blobs = Data.List.foldl' countBlob Map.empty blobs
+countBytes blobs = goBlobs Map.empty blobs
   where
-    countBlob acc blob = Data.List.foldl' (\grams w -> Map.insertWith (+) w 1 grams) acc (B.unpack blob)
+    -- Total strict tail recursion over the corpus spine and over each
+    -- blob's unpacked bytes (were strict left folds): every
+    -- accumulator is forced at every step, byte-identical output.
+    goBlobs acc [] = acc
+    goBlobs acc (blob : rest) =
+      let acc' = countBlob acc blob in acc' `seq` goBlobs acc' rest
+    countBlob acc blob = goBytes acc (B.unpack blob)
+    goBytes grams [] = grams
+    goBytes grams (w : rest) =
+      let grams' = Map.insertWith (+) w 1 grams
+      in grams' `seq` goBytes grams' rest
 
 -- | One Huffman tree node (symbol leaves, ordered interior nodes).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
@@ -490,7 +505,15 @@ packBits bits = B.pack (go bits)
     go pending = case pending of
       [] -> []
       _otherwise -> packByte (take 8 pending) : go (drop 8 pending)
-    packByte group = Data.List.foldl' (\acc bit -> acc * 2 + (if bit then 1 else 0)) 0 (group ++ replicate (8 - length group) False)
+    packByte group = goPack 0 (group ++ replicate (8 - length group) False)
+      where
+        -- Total strict tail recursion over the padded bit group (was
+        -- a strict left fold): the accumulator is forced at every
+        -- step, byte-identical output.
+        goPack acc [] = acc
+        goPack acc (bit : rest) =
+          let acc' = acc * 2 + (if bit then 1 else 0)
+          in acc' `seq` goPack acc' rest
 
 -- | Unpack bytes into MSB-first bits, truncated to the exact bit length.
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
@@ -598,9 +621,15 @@ bestDictMatch dictBytes dictIdx payload pos
   | otherwise =
       let key = B.take minMatchLen17 (B.drop pos payload)
           cands = Map.findWithDefault [] key dictIdx
-      in Data.List.foldl' improve (0, 0) (recentPositions cands)
+      in goImprove (0, 0) (recentPositions cands)
   where
     cap = min maxMatchLen17 (B.length payload - pos)
+    -- Total strict tail recursion over the candidate offsets (was a
+    -- strict left fold): the best-pair accumulator is forced at every
+    -- step, byte-identical output.
+    goImprove best [] = best
+    goImprove best (off : rest) =
+      let best' = improve best off in best' `seq` goImprove best' rest
     improve best@(_bestOff, bestLen) off
       | bestLen >= cap = best
       | otherwise =
@@ -622,9 +651,15 @@ bestBackMatch outIdx payload pos
             , p < pos
             , pos - p <= dictWindow17
             ]
-      in Data.List.foldl' improve (0, 0) cands
+      in goImprove (0, 0) cands
   where
     cap = min maxMatchLen17 (B.length payload - pos)
+    -- Total strict tail recursion over the windowed candidate offsets
+    -- (was a strict left fold): the best-pair accumulator is forced
+    -- at every step, byte-identical output.
+    goImprove best [] = best
+    goImprove best (p : rest) =
+      let best' = improve best p in best' `seq` goImprove best' rest
     improve best@(_bestDist, bestLen) p
       | bestLen >= cap = best
       | otherwise =

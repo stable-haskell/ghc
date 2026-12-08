@@ -78,7 +78,6 @@ import CasBoot207
   , sccLayers
   )
 import Data.List (sort, sortOn)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -200,10 +199,16 @@ s9BuildCone parsed = do
       [v] -> v `elem` mgDepsOf graph v
       (_second : _third : _rest) -> True
     hsems pairs = [(fp, hSemOf cm) | (fp, cm) <- pairs]
-    hmstgs graph layering pairs = Map.toList (foldl insertOne Map.empty ordered)
+    hmstgs graph layering pairs = Map.toList (goInsert Map.empty ordered)
       where
         hsemMap = Map.fromList [(fp, hSemOf cm) | (fp, cm) <- pairs]
         ordered = [fp | sccGroup <- layering, scc <- sccGroup, fp <- scc]
+        -- Total strict tail recursion over the ordered member spine:
+        -- the accumulator is forced at every step (the lazy left fold
+        -- never forced it), byte-identical output.
+        goInsert acc [] = acc
+        goInsert acc (fp : rest) =
+          let acc' = insertOne acc fp in acc' `seq` goInsert acc' rest
         insertOne acc fp =
           let selfH = case Map.lookup fp hsemMap of
                 Just h -> h
@@ -231,10 +236,15 @@ coneDigestMap cv = Map.fromList (cvHMstg cv)
 -- See Note [B3 PkgCas Slices Perf].
 cvRevIndex :: ConeView -> Map.Map FilePath [FilePath]
 cvRevIndex cv =
-  Map.map reverse (Data.List.foldl' insertOne Map.empty edges)
+  Map.map reverse (goInsert Map.empty edges)
   where
     graph = cvGraph cv
     edges = [(dep, q) | q <- mgNodes graph, dep <- mgDepsOf graph q]
+    -- Total strict tail recursion over the reverse-edge spine: the
+    -- accumulator is forced at every step, byte-identical output.
+    goInsert acc [] = acc
+    goInsert acc (edge : rest) =
+      let acc' = insertOne acc edge in acc' `seq` goInsert acc' rest
     insertOne acc (dep, dependent) =
       Map.insert dep (dependent : Map.findWithDefault [] dep acc) acc
 

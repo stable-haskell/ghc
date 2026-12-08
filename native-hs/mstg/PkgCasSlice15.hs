@@ -111,7 +111,6 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import Data.Bits (setBit, testBit)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -377,8 +376,14 @@ bitsToBytes mBits positions = B.pack (emitByte 0)
     emitByte i
       | i >= nBytes = []
       | otherwise = setByte i : emitByte (i + 1)
-    setByte bi = Data.List.foldl' setIf 0 ([0 .. 7] :: [Int])
+    setByte bi = goBit 0 ([0 .. 7] :: [Int])
       where
+        -- Total strict tail recursion over the eight bit positions:
+        -- the accumulator is forced at every step, byte-identical
+        -- output.
+        goBit acc [] = acc
+        goBit acc (bit : rest) =
+          let acc' = setIf acc bit in acc' `seq` goBit acc' rest
         setIf acc bit
           | (bi * 8 + bit) `Set.member` posSet = setBit acc bit
           | otherwise = acc

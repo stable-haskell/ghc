@@ -85,7 +85,6 @@ module PkgCasUnitLoader
 import qualified Data.ByteString as B
 import Data.Bits (complement, (.&.))
 import Data.List (sortBy)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -120,8 +119,9 @@ data UnitAbi = UnitAbi
 -- attributed @"epoch drift: <field>"@ diagnostic), never a stale-artefact
 -- reuse. Shard GC may only collect a shard after its epoch misses: a
 -- drifted shard is unreachable by key, so collection is safe without
--- invalidating live shards. The Kahn indegree fold below uses strict
--- 'Data.List.foldl'' so hostile shard fan-in cannot pile thunks.
+-- invalidating live shards. The Kahn indegree traversal below is
+-- total strict tail recursion (every accumulator forced per step) so
+-- hostile shard fan-in cannot pile thunks.
 --
 -- | True when two opened packs share the full INV-COMP-008 epoch.
 -- Any single-component drift is a deterministic cache miss, never a
@@ -270,7 +270,11 @@ resolveWayViewByCode pack code = case wayFromCode code of
             , wvIface = upIface pack
             }
         )
-    _ -> Left (pkgCasCorrupt "mem-way" 0 0 ("way not projected: " ++ show code))
+    -- Total shape enumeration over the candidate row list: the empty
+    -- list is a miss and two or more rows are a corrupt duplicate
+    -- projection (was a silent catch-all).
+    [] -> Left (pkgCasCorrupt "mem-way" 0 0 ("way not projected: " ++ show code))
+    (_ : _ : _) -> Left (pkgCasCorrupt "mem-way" 0 0 ("way not projected: " ++ show code))
 
 -- | Parsed TOC row (offsets absolute from pack start).
 data MemToc = MemToc
@@ -463,7 +467,9 @@ findMemToc :: Word32 -> [MemToc] -> Either PkgCasError MemToc
 findMemToc tag tocs = case [t | t <- tocs, mtTag t == tag] of
   [t] -> Right t
   [] -> Left (pkgCasCorrupt "mem-toc" 0 0 "missing section")
-  _ -> Left (pkgCasCorrupt "mem-toc" 0 0 "duplicate section")
+  -- Total shape enumeration: two or more rows are a corrupt duplicate
+  -- (was a silent catch-all).
+  (_ : _ : _) -> Left (pkgCasCorrupt "mem-toc" 0 0 "duplicate section")
 
 -- | Parse the UNIT payload: interface hash, unit id, and hash agreement.
 parseMemUnit
@@ -640,7 +646,10 @@ parseMemStr bytes tocs selfH = do
         else Right ()
       case (Map.lookup p strs, Map.lookup n strs) of
         (Just pbs, Just nbs) -> Right (pbs, nbs, baseRec, cnt)
-        _ -> Left (pkgCasCorrupt "mem-STR.mod" base 20 "string missing")
+        -- Total pair enumeration: every missing-string shape fails
+        -- closed (was a silent catch-all).
+        (Nothing, _) -> Left (pkgCasCorrupt "mem-STR.mod" base 20 "string missing")
+        (_, Nothing) -> Left (pkgCasCorrupt "mem-STR.mod" base 20 "string missing")
     parseAvail body strCount64 availBase i = do
       let base = availBase + fromIntegral i * 52
       fm <- getU32le body base
@@ -868,8 +877,14 @@ kahn depUids = go initialReady indeg []
           else Left (pkgCasCorrupt "mem-resolve" 0 0 "cyclic unit dependency")
       (u : us) ->
         let ds = Map.findWithDefault [] u rdepMap
-            (indegM2, newly) = Data.List.foldl' dec (indegM, []) ds
+            (indegM2, newly) = goDec (indegM, []) ds
          in go (mergeSorted us (sortBy compare newly)) indegM2 (u : emitted)
+    -- Total strict tail recursion over the dependent spine (was a
+    -- strict left fold): the indegree pair is forced at every step,
+    -- byte-identical output.
+    goDec acc [] = acc
+    goDec acc (d : rest) =
+      let acc' = dec acc d in acc' `seq` goDec acc' rest
     dec (m, ns) d = case Map.lookup d m of
       Nothing -> (m, ns)
       Just n ->
@@ -889,7 +904,9 @@ lookupUnitSymbol pack pkg modStr occ ns = do
   case findModules pkgB modB (upMods pack) 0 [] of
     [] -> Right Nothing
     [mi] -> lookupInModule pack mi modB occB ns
-    _ -> Left (pkgCasCorrupt "mem-lookup" 0 0 "ambiguous module")
+    -- Total shape enumeration: two or more candidate modules are an
+    -- ambiguous (corrupt) resolution (was a silent catch-all).
+    (_ : _ : _) -> Left (pkgCasCorrupt "mem-lookup" 0 0 "ambiguous module")
   where
     -- Single scan that stops after two matches: full ambiguity
     -- detection without zipping an index list or materializing the

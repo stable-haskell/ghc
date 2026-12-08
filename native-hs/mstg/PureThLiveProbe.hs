@@ -38,7 +38,6 @@ import Control.Exception (SomeException, try)
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (isSpace)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Numeric (showHex)
@@ -112,7 +111,11 @@ parseArgs = go defaultOpts
     go o ("--outdir" : v : rest) = go (o { optOutdir = v }) rest
     go o ("--expect" : v : rest) = case reads v of
       [(n, "")] -> go (o { optExpect = n }) rest
-      _ -> Left ("bad --expect: " ++ v)
+      -- Total shape enumeration over the unbounded parse-result
+      -- list: empty, trailing junk, and multiple parses all fail
+      -- closed with the same refusal (was a silent catch-all).
+      [] -> Left ("bad --expect: " ++ v)
+      (_ : _) -> Left ("bad --expect: " ++ v)
     go o ("--java" : v : rest) = go (o { optJava = v }) rest
     go o ("--java-alt" : v : rest) = go (o { optJavaAlt = v }) rest
     go o ("--java2" : v : rest) = go (o { optJava2 = v }) rest
@@ -556,13 +559,13 @@ a32BuildSimProg bs entryOff slide = do
         Map.fromList
           [(a32Vma rx + slide + fromIntegral (4 * i), w) | (i, w) <- zip ([0 ..] :: [Int]) words_]
       -- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': the
-      -- accumulator is strict (was lazy 'foldl' over thousands of
-      -- GOT slots).
-      mem =
-        Data.List.foldl'
-          (\m (i, v) -> a32WriteWord m (a32Vma got + slide + fromIntegral (4 * i)) (v + slide))
-          a32PatMem
-          (zip ([0 ..] :: [Int]) slotVals)
+      -- accumulator is forced at every step of explicit strict tail
+      -- recursion over thousands of GOT slots (never a lazy fold).
+      goMem m [] = m
+      goMem m ((i, v) : rest) =
+        let m' = a32WriteWord m (a32Vma got + slide + fromIntegral (4 * i)) (v + slide)
+        in m' `seq` goMem m' rest
+      mem = goMem a32PatMem (zip ([0 ..] :: [Int]) slotVals)
       syms =
         Map.fromList
           [ ("sim_entry", SymInfo (a32Vma rx + slide + entryOff) False)

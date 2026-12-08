@@ -89,13 +89,19 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
             [ if j == i then VarE xv else AppE (VarE fn) (VarE rv)
             | (j, (fn, _)) <- zip [0 ..] fs
             ]
+          -- Total strict tail recursion over the rebuild spine (was
+          -- a lazy left fold): the application accumulator is forced
+          -- at every step, byte-identical output.
+          goApp acc [] = acc
+          goApp acc (e : rest) =
+            let acc' = AppE acc e in acc' `seq` goApp acc' rest
           -- The record type applied to its declared parameters, so
           -- polymorphic records keep their kinds: @Box a@, not @Box@.
           recT = appliedTyCon env tyName
       in [ SigD viewN (arrowT recT fieldType)
          , FunD viewN [Clause [VarP r] (NormalB (AppE (VarE fieldName) (VarE r))) []]
          , SigD setN (arrowT fieldType (arrowT recT recT))
-         , FunD setN [Clause [VarP x, VarP r] (NormalB (foldl AppE (ConE con) (rebuild x r))) []]
+         , FunD setN [Clause [VarP x, VarP r] (NormalB (goApp (ConE con) (rebuild x r))) []]
          , SigD overN (arrowT (arrowT fieldType fieldType) (arrowT recT recT))
          , FunD overN [Clause [VarP f, VarP r] (NormalB overE) []]
          ]
@@ -106,7 +112,31 @@ recordCon :: Dec -> Maybe (Name, [(Name, Type)])
 recordCon d = case d of
   DataD _ _ _ _ [RecC con fs] _ -> Just (con, [(n, t) | (n, _, t) <- fs])
   NewtypeD _ _ _ _ (RecC con fs) _ -> Just (con, [(n, t) | (n, _, t) <- fs])
-  _ -> Nothing
+  -- Total 'Dec' enumeration: every non-single-record shape is not a
+  -- record (was a silent catch-all, now compiler-checked against
+  -- future 'Dec' extensions).
+  DataD _ _ _ _ _ _ -> Nothing
+  NewtypeD _ _ _ _ _ _ -> Nothing
+  FunD _ _ -> Nothing
+  ValD _ _ _ -> Nothing
+  TySynD _ _ _ -> Nothing
+  ClassD _ _ _ _ _ -> Nothing
+  InstanceD _ _ _ _ -> Nothing
+  SigD _ _ -> Nothing
+  KiSigD _ _ -> Nothing
+  ForeignD _ -> Nothing
+  InfixD _ _ _ -> Nothing
+  DefaultD _ -> Nothing
+  PragmaD _ -> Nothing
+  DataFamilyD _ _ _ -> Nothing
+  OpenTypeFamilyD _ -> Nothing
+  ClosedTypeFamilyD _ _ -> Nothing
+  PatSynD _ _ _ -> Nothing
+  PatSynSigD _ _ -> Nothing
+  RoleAnnotD _ _ -> Nothing
+  StandaloneDerivD _ _ _ -> Nothing
+  DefaultSigD _ _ -> Nothing
+  TySynEqn _ _ _ -> Nothing
 
 -- | The type constructor applied to its declared parameters
 -- (@Box a@ for @data Box a = ...@, @Payment@ for a monomorphic
@@ -114,8 +144,15 @@ recordCon d = case d of
 -- byte-identically to the old bare 'ConT' form.
 appliedTyCon :: ReifyEnv -> Name -> Type
 appliedTyCon env tyName = case lookupTyCon env tyName of
-  Just e -> foldl AppT (ConT tyName) (map VarT (tyConParams (tyConDec e)))
+  Just e -> goApp (ConT tyName) (map VarT (tyConParams (tyConDec e)))
   Nothing -> ConT tyName
+  where
+    -- Total strict tail recursion over the parameter spine (was a
+    -- lazy left fold): the accumulator is forced at every step,
+    -- byte-identical output.
+    goApp acc [] = acc
+    goApp acc (t : rest) =
+      let acc' = AppT acc t in acc' `seq` goApp acc' rest
 
 -- | Declared type parameters of a data or newtype declaration:
 -- one traversal collecting plain and kinded binders into two
@@ -125,7 +162,29 @@ tyConParams :: Dec -> [Name]
 tyConParams d = case d of
   DataD _ _ bs _ _ _ -> splitBinders bs
   NewtypeD _ _ bs _ _ _ -> splitBinders bs
-  _ -> []
+  -- Total 'Dec' enumeration: every non-data declaration declares no
+  -- parameters (was a silent catch-all, now compiler-checked against
+  -- future 'Dec' extensions).
+  FunD _ _ -> []
+  ValD _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ _ -> []
+  InstanceD _ _ _ _ -> []
+  SigD _ _ -> []
+  KiSigD _ _ -> []
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD _ _ _ -> []
+  PatSynSigD _ _ -> []
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD _ _ -> []
+  TySynEqn _ _ _ -> []
   where
     splitBinders bs = let (ps, ks) = foldr split ([], []) bs in ps ++ ks
     split (PlainTV n) (ps, ks) = (n : ps, ks)
@@ -161,8 +220,31 @@ deriveJSON env tyName = case lookupTyCon env tyName of
   Just e -> case tyConDec e of
     DataD _ _ _ _ cons _ -> deriveFor cons
     NewtypeD _ _ _ _ c _ -> deriveFor [c]
-    _ -> Left (NotDerivable tyName "only data and newtype declarations are supported")
+    -- Total 'Dec' enumeration: every non-data declaration is not
+    -- derivable (was a silent catch-all, now compiler-checked
+    -- against future 'Dec' extensions).
+    FunD _ _ -> notData
+    ValD _ _ _ -> notData
+    TySynD _ _ _ -> notData
+    ClassD _ _ _ _ _ -> notData
+    InstanceD _ _ _ _ -> notData
+    SigD _ _ -> notData
+    KiSigD _ _ -> notData
+    ForeignD _ -> notData
+    InfixD _ _ _ -> notData
+    DefaultD _ -> notData
+    PragmaD _ -> notData
+    DataFamilyD _ _ _ -> notData
+    OpenTypeFamilyD _ -> notData
+    ClosedTypeFamilyD _ _ -> notData
+    PatSynD _ _ _ -> notData
+    PatSynSigD _ _ -> notData
+    RoleAnnotD _ _ -> notData
+    StandaloneDerivD _ _ _ -> notData
+    DefaultSigD _ _ -> notData
+    TySynEqn _ _ _ -> notData
   where
+    notData = Left (NotDerivable tyName "only data and newtype declarations are supported")
     deriveFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
       | otherwise = Right [toJSONDec cons, parseJSONDec cons]
@@ -173,7 +255,15 @@ deriveJSON env tyName = case lookupTyCon env tyName of
     toJSONMatch c = case c of
       NormalC cn _ -> Match (ConP cn []) (NormalB (LitE (StringL (nameBase cn)))) []
       RecC cn fs -> Match (ConP cn (map (VarP . (\(a, _, _) -> a)) fs)) (NormalB (LitE (StringL (nameBase cn)))) []
-      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+      -- Total 'Con' enumeration: exotic constructors encode to the
+      -- explicit unknown tag (was a silent catch-all, now
+      -- compiler-checked against future 'Con' extensions).
+      InfixC _ _ _ -> unknownMatch
+      ForallC _ _ _ -> unknownMatch
+      GadtC _ _ _ -> unknownMatch
+      RecGadtC _ _ _ -> unknownMatch
+      where
+        unknownMatch = Match WildP (NormalB (LitE (StringL "unknown"))) []
     parseJSONDec cons =
       let n = mkNameQ Nothing "parseJSON"
           x = newName 7 "y" 2
@@ -181,7 +271,15 @@ deriveJSON env tyName = case lookupTyCon env tyName of
     parseJSONMatch c = case c of
       NormalC cn _ -> Match (LitP (StringL (nameBase cn))) (NormalB (ConE cn)) []
       RecC cn _ -> Match (LitP (StringL (nameBase cn))) (NormalB (ConE cn)) []
-      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+      -- Total 'Con' enumeration: exotic constructors decode to the
+      -- explicit unknown tag (was a silent catch-all, now
+      -- compiler-checked against future 'Con' extensions).
+      InfixC _ _ _ -> unknownMatch
+      ForallC _ _ _ -> unknownMatch
+      GadtC _ _ _ -> unknownMatch
+      RecGadtC _ _ _ -> unknownMatch
+      where
+        unknownMatch = Match WildP (NormalB (LitE (StringL "unknown"))) []
 
 -- | Compile-time lookup table expansion: @(key, value)@ pairs become a
 -- case function @lookupK k = ...@ over integer keys with a default.
@@ -208,7 +306,10 @@ expandQuasiQuoter q raw = case q of
   "regex" -> Right (AppE (VarE (mkNameQ (Just "Text.Regex") "compile")) (LitE (StringL raw)))
   "uri" -> Right (AppE (VarE (mkNameQ (Just "Network.URI") "parseURI")) (LitE (StringL raw)))
   "fmt" -> Right (AppE (VarE (mkNameQ (Just "Text.Fmt") "format")) (LitE (StringL raw)))
-  _ -> Left ("unknown quasi-quoter: " ++ q ++ " (use one of sql, regex, uri, fmt)")
+  -- Named fallthrough: the quoter-name domain is the unbounded
+  -- 'String' space, so no finite enumeration exists; the value is
+  -- forwarded to the fail-closed refusal unchanged.
+  other -> Left ("unknown quasi-quoter: " ++ other ++ " (use one of sql, regex, uri, fmt)")
 
 -- | Expand a blessed quasi-quoter body in pattern position (the
 -- @quotePat@ direction of 'QuasiQuoter'): the pattern matches the
@@ -475,7 +576,10 @@ applyFieldModifier IdModifier s = s
 applyFieldModifier LowerFirst s = lowerFirst s
 applyFieldModifier (DropPrefix p) s = case stripPrefix p s of
   Just (c : rest) -> lowerChar c : rest
-  _ -> s
+  -- Total 'Maybe [Char]' enumeration: a missing prefix or an empty
+  -- remainder leaves the label unchanged (was a silent catch-all).
+  Just [] -> s
+  Nothing -> s
 
 -- | The JSON key for one record field under a modifier.
 fieldLabelFor :: FieldModifier -> Name -> String
@@ -506,8 +610,31 @@ deriveJSONWith opts env tyName = case lookupTyCon env tyName of
   Just e -> case tyConDec e of
     DataD _ _ _ _ cons _ -> deriveFor cons
     NewtypeD _ _ _ _ c _ -> deriveFor [c]
-    _ -> Left (NotDerivable tyName "only data and newtype declarations are supported")
+    -- Total 'Dec' enumeration: every non-data declaration is not
+    -- derivable (was a silent catch-all, now compiler-checked
+    -- against future 'Dec' extensions).
+    FunD _ _ -> notData
+    ValD _ _ _ -> notData
+    TySynD _ _ _ -> notData
+    ClassD _ _ _ _ _ -> notData
+    InstanceD _ _ _ _ -> notData
+    SigD _ _ -> notData
+    KiSigD _ _ -> notData
+    ForeignD _ -> notData
+    InfixD _ _ _ -> notData
+    DefaultD _ -> notData
+    PragmaD _ -> notData
+    DataFamilyD _ _ _ -> notData
+    OpenTypeFamilyD _ -> notData
+    ClosedTypeFamilyD _ _ -> notData
+    PatSynD _ _ _ -> notData
+    PatSynSigD _ _ -> notData
+    RoleAnnotD _ _ -> notData
+    StandaloneDerivD _ _ _ -> notData
+    DefaultSigD _ _ -> notData
+    TySynEqn _ _ _ -> notData
   where
+    notData = Left (NotDerivable tyName "only data and newtype declarations are supported")
     fmod = optFieldModifier opts
     cmod = optConModifier opts
     deriveFor cons
@@ -521,7 +648,15 @@ deriveJSONWith opts env tyName = case lookupTyCon env tyName of
       NormalC cn _ -> Match (ConP cn []) (NormalB (LitE (StringL (conTagFor cmod cn)))) []
       RecC cn fs -> Match (ConP cn (map (VarP . (\(a, _, _) -> a)) fs))
         (NormalB (LitE (StringL (conTagFor cmod cn ++ "{" ++ joinWith "," [fieldLabelFor fmod n | (n, _, _) <- fs] ++ "}")))) []
-      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+      -- Total 'Con' enumeration: exotic constructors encode to the
+      -- explicit unknown tag (was a silent catch-all, now
+      -- compiler-checked against future 'Con' extensions).
+      InfixC _ _ _ -> unknownMatch
+      ForallC _ _ _ -> unknownMatch
+      GadtC _ _ _ -> unknownMatch
+      RecGadtC _ _ _ -> unknownMatch
+      where
+        unknownMatch = Match WildP (NormalB (LitE (StringL "unknown"))) []
     parseJSONDec cons =
       let n = mkNameQ Nothing "parseJSON"
           x = newName 7 "y" 2
@@ -529,7 +664,15 @@ deriveJSONWith opts env tyName = case lookupTyCon env tyName of
     parseJSONMatch c = case c of
       NormalC cn _ -> Match (LitP (StringL (conTagFor cmod cn))) (NormalB (ConE cn)) []
       RecC cn fs -> Match (LitP (StringL (conTagFor cmod cn ++ "{" ++ joinWith "," [fieldLabelFor fmod n | (n, _, _) <- fs] ++ "}"))) (NormalB (ConE cn)) []
-      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+      -- Total 'Con' enumeration: exotic constructors decode to the
+      -- explicit unknown tag (was a silent catch-all, now
+      -- compiler-checked against future 'Con' extensions).
+      InfixC _ _ _ -> unknownMatch
+      ForallC _ _ _ -> unknownMatch
+      GadtC _ _ _ -> unknownMatch
+      RecGadtC _ _ _ -> unknownMatch
+      where
+        unknownMatch = Match WildP (NormalB (LitE (StringL "unknown"))) []
     encodingDec =
       let n = mkNameQ Nothing ("jsonEncoding" ++ nameBase tyName)
       in FunD n [Clause [] (NormalB (LitE (StringL (sumEncodingKey (optSumEncoding opts) (optOmitNothingFields opts))))) []]
@@ -552,22 +695,58 @@ makePrisms env seed tyName = case lookupTyCon env tyName of
   Just e -> case tyConDec e of
     DataD _ _ _ _ cons _ -> prismsFor cons
     NewtypeD _ _ _ _ c _ -> prismsFor [c]
-    _ -> Left (NotDerivable tyName "only data and newtype declarations are supported")
+    -- Total 'Dec' enumeration: every non-data declaration is not
+    -- prism-shaped (was a silent catch-all, now compiler-checked
+    -- against future 'Dec' extensions).
+    FunD _ _ -> notData
+    ValD _ _ _ -> notData
+    TySynD _ _ _ -> notData
+    ClassD _ _ _ _ _ -> notData
+    InstanceD _ _ _ _ -> notData
+    SigD _ _ -> notData
+    KiSigD _ _ -> notData
+    ForeignD _ -> notData
+    InfixD _ _ _ -> notData
+    DefaultD _ -> notData
+    PragmaD _ -> notData
+    DataFamilyD _ _ _ -> notData
+    OpenTypeFamilyD _ -> notData
+    ClosedTypeFamilyD _ _ -> notData
+    PatSynD _ _ _ -> notData
+    PatSynSigD _ _ -> notData
+    RoleAnnotD _ _ -> notData
+    StandaloneDerivD _ _ _ -> notData
+    DefaultSigD _ _ -> notData
+    TySynEqn _ _ _ -> notData
   where
     recT = appliedTyCon env tyName
+    notData = Left (NotDerivable tyName "only data and newtype declarations are supported")
+    notSimple = Left (NotDerivable tyName "prisms require simple constructors")
     prismsFor cons
       | null cons = Left (NotDerivable tyName "empty constructor list")
       | otherwise = fmap concat (mapM (prismFor (length cons)) (zip [(0 :: Int) ..] cons))
     prismFor _ (i, c) = case c of
       NormalC cn fs -> Right (mkPrism i cn (length fs))
       RecC cn fs -> Right (mkPrism i cn (length fs))
-      _ -> Left (NotDerivable tyName "prisms require simple constructors")
+      -- Total 'Con' enumeration: exotic constructors have no
+      -- prism-shaped review (was a silent catch-all, now
+      -- compiler-checked against future 'Con' extensions).
+      InfixC _ _ _ -> notSimple
+      ForallC _ _ _ -> notSimple
+      GadtC _ _ _ -> notSimple
+      RecGadtC _ _ _ -> notSimple
     mkPrism i cn arity =
       let pN = prismNameFor cn
           base = nameBase cn
           s = newName seed ("s" ++ base ++ show i) 1
           vars = [newName seed ("a" ++ base ++ show i ++ "_" ++ show j) (2 + j) | j <- [0 .. arity - 1]]
-          rebuilt = foldl AppE (ConE cn) (map VarE vars)
+          -- Total strict tail recursion over the variable spine
+          -- (was a lazy left fold): the application accumulator is
+          -- forced at every step, byte-identical output.
+          goApp acc [] = acc
+          goApp acc (e : rest) =
+            let acc' = AppE acc e in acc' `seq` goApp acc' rest
+          rebuilt = goApp (ConE cn) (map VarE vars)
       in [ SigD pN (arrowT recT recT)
          , FunD pN [Clause [VarP s]
              (NormalB (CaseE (VarE s)
