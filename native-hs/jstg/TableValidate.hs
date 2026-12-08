@@ -18,11 +18,10 @@
 -- Malformed walk/table prerequisites yield Uncovered. Pass is never full
 -- schema, V5, V6.6, feature, representation or production admission.
 -- Only base and existing read-only Jstg.Json/Validate.Verdict dependencies.
-module TableValidate (validateTables) where
+module TableValidate (validateTables, strictLeft) where
 
 import Data.Char (ord)
 import Data.List (intercalate, sortBy)
-import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Numeric (showHex)
 import Validate (Verdict (..), hasDuplicateKeys)
@@ -344,10 +343,21 @@ natural path minimumValue (JNum raw) = do
     first : rest -> first `elem` ['1' .. '9'] && all (`elem` ['0' .. '9']) rest
     [] -> False) (path ++ ": malformed natural")
   ensure (length raw <= 10) (path ++ ": natural out of range")
-  let n = Data.List.foldl' (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 raw
+  let n = strictLeft (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 raw
   ensure (n >= minimumValue && n <= 2147483647) (path ++ ": natural out of range")
   pure n
 natural path _ _ = uncovered (path ++ ": expected natural")
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 -- See Note [W169 strict key-scan scale] in Validate.
 object :: String -> JVal -> Check [(String, JVal)]

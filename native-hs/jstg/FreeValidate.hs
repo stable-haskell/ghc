@@ -16,10 +16,9 @@
 -- key order alone is ignored. Persistent scopes implement lexical entry
 -- and exit, including duplicate outer/inner identities, without leaks.
 -- Only base-4.22.0.0, existing Jstg.Json and Validate.Verdict are used.
-module FreeValidate (validateFree) where
+module FreeValidate (validateFree, strictLeft) where
 
 import Data.List (sort, sortOn)
-import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..), hasDuplicateKeys)
 
@@ -225,8 +224,19 @@ natural :: String -> Bool
 natural "0" = True
 natural raw@(first : rest) = length raw <= 10 && first `elem` ['1' .. '9']
   && all (`elem` ['0' .. '9']) rest
-  && Data.List.foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
+  && strictLeft (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
 natural [] = False
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do

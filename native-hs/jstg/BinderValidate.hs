@@ -9,11 +9,10 @@
 -- Full identity equality preserves every field while ignoring object-key
 -- order. Counters use (ns,parent,name), reset for EACH top-level RHS;
 -- global identities without ord do not consume an internal ordinal.
-module BinderValidate (validateBinders) where
+module BinderValidate (validateBinders, strictLeft) where
 
 import Data.Char (ord)
 import Data.List (sort, sortOn)
-import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -292,13 +291,24 @@ binder top path value = do
 
 natural :: String -> JVal -> Check Integer
 natural _ (JNum raw)
-  | valid raw = pure (Data.List.foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
+  | valid raw = pure (strictLeft (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
   where
     valid "0" = True
     valid s@(first : rest) = length s <= 10 && first `elem` ['1' .. '9']
       && all (`elem` ['0' .. '9']) rest && (length s < 10 || s <= "2147483647")
     valid [] = False
 natural path _ = uncovered (path ++ ": malformed ordinal")
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 modulePair :: String -> JVal -> Check (String, String)
 modulePair path value = do

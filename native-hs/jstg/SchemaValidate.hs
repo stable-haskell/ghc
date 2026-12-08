@@ -27,11 +27,11 @@ module SchemaValidate
   , validateBootSchemaWithStats
   , SchemaStats (..)
   , SchemaPhase (..)
+  , strictLeft
   ) where
 
 import Data.Char (ord)
 import Data.List (isPrefixOf, nub, sortOn)
-import qualified Data.List (foldl')
 import Data.Ratio ((%), denominator)
 import Jstg.Json (JVal (..))
 import Text.Read (readMaybe)
@@ -1328,7 +1328,18 @@ number raw
           else Right ((sign * decimal whole) % 1)
   where
     decimal :: String -> Integer
-    decimal = Data.List.foldl' (\n c -> 10 * n + fromIntegral (ord c - ord '0')) 0
+    decimal = strictLeft (\n c -> 10 * n + fromIntegral (ord c - ord '0')) 0
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 equal :: JVal -> JVal -> Bool
 equal (JNum a) (JNum b) = number a == number b

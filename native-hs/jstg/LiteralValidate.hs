@@ -13,11 +13,10 @@
 -- more than 20 digits excluding '-' and chars with more than 7 digits
 -- fail before Integer parsing, exactly as the reference. Surrogates are
 -- accepted code points here: no additional Unicode scalar-value policy.
-module LiteralValidate (validateLiterals) where
+module LiteralValidate (validateLiterals, strictLeft) where
 
 import Data.Char (isDigit)
 import Data.List (intercalate)
-import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..), hasDuplicateKeys)
 
@@ -188,8 +187,19 @@ ranges = [("int", signed 63), ("int64", signed 63), ("int8", signed 7),
 readDecimal :: String -> Maybe Integer
 readDecimal ('-' : ds) = negate <$> readDecimal ds
 readDecimal ds
-  | not (null ds) && all isDigit ds = Just (Data.List.foldl' (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  | not (null ds) && all isDigit ds = Just (strictLeft (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
   | otherwise = Nothing
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 decimal :: Bool -> String -> Bool
 decimal _ "0" = True

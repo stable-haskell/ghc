@@ -35,6 +35,7 @@ module MstgCasHasher
     numLit,
     primop,
     mkDoc,
+    strictLeft,
   )
 where
 
@@ -45,7 +46,6 @@ import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (ord)
 import Data.List (elemIndex, intercalate, sort, sortBy)
-import qualified Data.List (foldl')
 import Data.Ord (comparing)
 import Data.Word (Word32, Word8)
 #ifdef darwin_HOST_OS
@@ -161,6 +161,17 @@ unsnoc = foldr step Nothing
   where
     step x Nothing = Just ([], x)
     step x (Just (ys, l)) = Just (x : ys, l)
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 -- | Unsigned LEB128 of a non-negative Int.
 leb128 :: Int -> BB.Builder
@@ -372,7 +383,7 @@ enterBinder :: String -> Bound -> Bound
 enterBinder k m = Map.insertWith (+) k 1 m
 
 enterBinders :: [Binder] -> Bound -> Bound
-enterBinders bs m = Data.List.foldl' (flip (enterBinder . identKey . binderId)) m bs
+enterBinders bs m = strictLeft (flip (enterBinder . identKey . binderId)) m bs
 
 -- | Free top-level references of a right-hand side. Mirrors
 -- @collectRefs@: only free identifiers land in the set, and non-node
@@ -475,7 +486,7 @@ tarjan keyedSuccs = (comps, compOf)
     strong v (idx, low, onS, stack, next, cs) =
       let me = next
           st0 = (Map.insert v me idx, Map.insert v me low, Set.insert v onS, v : stack, next + 1, cs)
-          st1 = Data.List.foldl' (visit v) st0 (succAt v)
+          st1 = strictLeft (visit v) st0 (succAt v)
        in if getLow st1 v == getIdx st1 v
             then popComp v st1
             else st1
@@ -488,7 +499,7 @@ tarjan keyedSuccs = (comps, compOf)
     popComp v (idx, low, onS, stack, next, cs) =
       let (above, rest) = break (== v) stack
           comp = sortBy (comparing (keyBytes . keyAt)) (v : above)
-       in (idx, low, Data.List.foldl' (flip Set.delete) onS comp, drop 1 rest, next, comp : cs)
+       in (idx, low, strictLeft (flip Set.delete) onS comp, drop 1 rest, next, comp : cs)
     getIdxMap (idx, _, _, _, _, _) = idx
     getIdx (idx, _, _, _, _, _) v = idx `mget` v
     getLow (_, low, _, _, _, _) v = low `mget` v
@@ -503,7 +514,7 @@ tarjan keyedSuccs = (comps, compOf)
 -- | First-occurrence partition class ids.
 partitionClasses :: [Hash256] -> [Int]
 partitionClasses colors =
-  reverse (snd (Data.List.foldl' step (Map.empty, []) colors))
+  reverse (snd (strictLeft step (Map.empty, []) colors))
   where
     step (seen, acc) c =
       case Map.lookup c seen of
@@ -538,7 +549,7 @@ canonicalOrder pres outTargets
           let h0 = newHasher tagWL,
           let h1 = mixHash h0 (color `at` i),
           let h2 = mixInt h1 (length tgts),
-          let h = Data.List.foldl' mixHash h2 tcols
+          let h = strictLeft mixHash h2 tcols
       ]
     wlLoop r color cls
       | r >= rounds = finish color
@@ -677,12 +688,12 @@ encodeLit lit h =
     DoubleLit bits -> mixString (mixInt h 34) bits
     StringLit bytes -> mixBytes (mixInt h 35) bytes
     NullAddr -> mixInt h 36
-    Rubbish reps -> Data.List.foldl' mixString (mixInt (mixInt h 37) (length reps)) reps
+    Rubbish reps -> strictLeft mixString (mixInt (mixInt h 37) (length reps)) reps
     LabelLit name what -> mixString (mixString (mixInt h 38) name) what
     OtherLit kind -> mixString (mixInt h 39) kind
 
 encodeBinder :: Binder -> Hasher -> Hasher
-encodeBinder b h = Data.List.foldl' mixString (mixInt h (length (binderReps b))) (binderReps b)
+encodeBinder b h = strictLeft mixString (mixInt h (length (binderReps b))) (binderReps b)
 
 encodeArg :: Env -> Scope -> Open -> Ctx -> Arg -> Hasher -> (Hasher, Open, [String])
 encodeArg env scope open ctx arg h =
@@ -695,11 +706,11 @@ encodeClosure env scope open ctx (Closure upd deadEnd free args body treps) h =
   let h1 = mixBool (mixString (mixInt h hClosure) upd) deadEnd
       h2 = case treps of
         Nothing -> mixBool h1 False
-        Just reps -> Data.List.foldl' mixString (mixInt (mixBool h1 True) (length reps)) reps
+        Just reps -> strictLeft mixString (mixInt (mixBool h1 True) (length reps)) reps
       -- Free identifiers encode in original order (open/visit effects),
       -- then their digests sort canonically before mixing.
       (freeDigests, open1, es1) =
-        Data.List.foldl'
+        strictLeft
           ( \(ds, o, es) f ->
               let fh = newHasher tagFree
                   (fh1, o1, es') = encodeIdentRef env scope o ctx f fh
@@ -707,10 +718,10 @@ encodeClosure env scope open ctx (Closure upd deadEnd free args body treps) h =
           )
           ([], open, [])
           free
-      h3 = Data.List.foldl' mixBytes (mixInt h2 (length freeDigests)) (sortBy compare freeDigests)
+      h3 = strictLeft mixBytes (mixInt h2 (length freeDigests)) (sortBy compare freeDigests)
       frame = map (identKey . binderId) args
       scope1 = pushFrame frame scope
-      h4 = Data.List.foldl' (\hh b -> encodeBinder b hh) (mixInt h3 (length args)) args
+      h4 = strictLeft (\hh b -> encodeBinder b hh) (mixInt h3 (length args)) args
       (h5, open2, es2) = encodeExpr env scope1 open1 ctx body h4
    in (h5, open2, es1 ++ es2)
 encodeClosure _ _ _ _ _ h = (h, [], [])
@@ -718,8 +729,8 @@ encodeClosure _ _ _ _ _ h = (h, [], [])
 encodeConRhs :: Env -> Scope -> Open -> Ctx -> Rhs -> Hasher -> (Hasher, Open, [String])
 encodeConRhs env scope open ctx (ConRhs _ con args ticks) h =
   let h1 = encodeConRefLeaf con (mixInt h hConRhs)
-      (h2, open1, es1) = Data.List.foldl' (\(hh, o, es) a -> let (hh1, o1, es') = encodeArg env scope o ctx a hh in (hh1, o1, es ++ es')) (mixInt h1 (length args), open, []) args
-      h3 = Data.List.foldl' mixString (mixInt h2 (length ticks)) ticks
+      (h2, open1, es1) = strictLeft (\(hh, o, es) a -> let (hh1, o1, es') = encodeArg env scope o ctx a hh in (hh1, o1, es ++ es')) (mixInt h1 (length args), open, []) args
+      h3 = strictLeft mixString (mixInt h2 (length ticks)) ticks
    in (h3, open1, es1)
 encodeConRhs _ _ _ _ _ h = (h, [], [])
 
@@ -735,7 +746,7 @@ encodeExpr env scope open ctx expr h =
     App fun args ->
       let (h1, open1, es1) = encodeIdentRef env scope open ctx fun (mixInt h tApp)
           (h2, open2, es2) =
-            Data.List.foldl'
+            strictLeft
               (\(hh, o, es) a -> let (hh1, o1, es') = encodeArg env scope o ctx a hh in (hh1, o1, es ++ es'))
               (mixInt h1 (length args), open1, es1)
               args
@@ -744,7 +755,7 @@ encodeExpr env scope open ctx expr h =
     ConE con args argReps ->
       let h1 = encodeConRefLeaf con (mixInt h tCon)
           (h2, open1, es1) =
-            Data.List.foldl'
+            strictLeft
               (\(hh, o, es) a -> let (hh1, o1, es') = encodeArg env scope o ctx a hh in (hh1, o1, es ++ es'))
               (mixInt h1 (length args), open, [])
               args
@@ -767,11 +778,11 @@ encodeExpr env scope open ctx expr h =
               )
               (opIsFunction op)
           (h2, open1, es1) =
-            Data.List.foldl'
+            strictLeft
               (\(hh, o, es) a -> let (hh1, o1, es') = encodeArg env scope o ctx a hh in (hh1, o1, es ++ es'))
               (mixInt h1 (length args), open, [])
               args
-          h3 = Data.List.foldl' mixString (mixInt h2 (length resultReps)) resultReps
+          h3 = strictLeft mixString (mixInt h2 (length resultReps)) resultReps
        in case resultTycon of
             Nothing -> (mixBool h3 False, open1, es1)
             Just tycon -> (encodeTyconRefLeaf tycon (mixBool h3 True), open1, es1)
@@ -787,11 +798,11 @@ encodeExpr env scope open ctx expr h =
           discs = map (altDisc env) alts
           idx = sortBy (comparingAlt discs alts) [0 .. length alts - 1]
           (h6, open2, es2) =
-            Data.List.foldl'
+            strictLeft
               (\(hh, o, es) i ->
                 let (Alt _ _ _ binders rhs) = alts `at` i
                     hh1 = mixInt (mixBytes hh (discs `at` i)) (length binders)
-                    (scope2, hh2) = Data.List.foldl' (\(sc, hhb) b -> (pushSingle (identKey (binderId b)) sc, encodeBinder b hhb)) (scope1, hh1) binders
+                    (scope2, hh2) = strictLeft (\(sc, hhb) b -> (pushSingle (identKey (binderId b)) sc, encodeBinder b hhb)) (scope1, hh1) binders
                     (hh3, o1, es') = encodeExpr env scope2 o ctx rhs hh2
                  in (hh3, o1, es ++ es'))
               (mixInt h5 (length alts), open1, es1)
@@ -861,7 +872,7 @@ encodeRecLet env scope open ctx binds body h =
                     targets = [declIndex `mget` gk | gk <- groupLog, Map.member gk declIndex]
                  in (unHash (hashRaw (byteStream ph1)), targets, outer1)
               (pres, visitLogs, outerF) =
-                Data.List.foldl'
+                strictLeft
                   (\(ps, ls, o) b -> let (p, t, o1) = probeMember o b in (ps ++ [p], ls ++ [t], o1))
                   ([], [], open)
                   binds
@@ -870,7 +881,7 @@ encodeRecLet env scope open ctx binds body h =
               frame = [declKeys `at` (slotOrder `at` s) | s <- [0 .. k - 1]]
               scope1 = pushFrame frame scope
               (h1, open1, es1) =
-                Data.List.foldl'
+                strictLeft
                   (\(hh, o, es) s ->
                     let (Bind b rhs) = binds `at` (slotOrder `at` s)
                         hhb = encodeBinder b hh
@@ -896,7 +907,7 @@ tiedBlocks pres colors =
   where
     tieKey i = hashToHex (colors `at` i) ++ "/" ++ hexLower (pres `at` i)
     byTie =
-      Data.List.foldl'
+      strictLeft
         ( \acc i ->
             let tk = tieKey i
              in case lookup tk acc of
@@ -938,7 +949,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
                                           then search combo' cand cb
                                           else search combo' best bestBytes
                               applyCombo combo =
-                                Data.List.foldl'
+                                strictLeft
                                   ( \cand (j, sl, arr) ->
                                       let chosen = arr `at` (combo `at` j)
                                        in updateList cand (zip sl chosen)
@@ -973,7 +984,7 @@ evalLetOrder env decl scope open ctx slotOrder body =
       Ctx mode slots sccKeys _ = ctx
       cand = Ctx mode slots sccKeys Nothing
       (h1, open1, _) =
-        Data.List.foldl'
+        strictLeft
           ( \(hh, o, _) s ->
               let (Bind b rhs) = decl `at` (slotOrder `at` s)
                   hhb = encodeBinder b hh
@@ -1031,13 +1042,13 @@ buildJob doc =
 
 collectNodes :: Doc -> ([Node], Map.Map String Int)
 collectNodes doc =
-  finish (Data.List.foldl' step ([], Map.empty) (docBindings doc))
+  finish (strictLeft step ([], Map.empty) (docBindings doc))
   where
     finish (nsRev, idx) = (reverse nsRev, idx)
     step (ns, idx) item =
       case item of
         BindGroup _ binds ->
-          Data.List.foldl' (\(ns1, idx1) (Bind b rhs) -> addNode ns1 idx1 (nodeOf b (Just rhs) Nothing)) (ns, idx) binds
+          strictLeft (\(ns1, idx1) (Bind b rhs) -> addNode ns1 idx1 (nodeOf b (Just rhs) Nothing)) (ns, idx) binds
         StringItem b bs -> addNode ns idx (nodeOf b Nothing (Just bs))
     nodeOf b rhs bs = Node (identKey (binderId b)) b rhs bs
     addNode ns idx n
@@ -1061,7 +1072,7 @@ hashComponent job memo comp =
                       jobCompOf job `mget` w /= comp
                   ]
               )
-          memo1 = Data.List.foldl' (\m d -> fst (hashComponent job m d)) memo deps
+          memo1 = strictLeft (\m d -> fst (hashComponent job m d)) memo deps
           env =
             Env
               (jobNodeIdx job)
@@ -1102,7 +1113,7 @@ hashComponent job memo comp =
           slots = Map.fromList [(keys `at` (perm `at` slot), slot) | slot <- [0 .. k - 1]]
           nodeByKey key = jobNodes job `at` (jobNodeIdx job `mget` key)
           hF =
-            Data.List.foldl'
+            strictLeft
               ( \hh slot ->
                   let key = keys `at` (perm `at` slot)
                       ctx = Ctx Mutual slots sccKeys Nothing
@@ -1124,7 +1135,7 @@ hashDoc :: Doc -> Result
 hashDoc doc =
   let job = buildJob doc
       memo =
-        Data.List.foldl' (\m c -> fst (hashComponent job m c)) Map.empty [0 .. length (jobComps job) - 1]
+        strictLeft (\m c -> fst (hashComponent job m c)) Map.empty [0 .. length (jobComps job) - 1]
       addrs =
         concatMap
           (\(_, (hsh, slots)) -> [(k, Addr hsh s) | (k, s) <- Map.toList slots])

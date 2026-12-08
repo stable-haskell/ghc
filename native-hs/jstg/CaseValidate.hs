@@ -37,9 +37,9 @@ module CaseValidate
   , validateAlt
   , validateAltCon
   , validateAltType
+  , strictLeft
   ) where
 
-import qualified Data.List (foldl')
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -89,7 +89,18 @@ isNatText (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 isNatText _ = False
 
 natValue :: String -> Integer
-natValue = Data.List.foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+natValue = strictLeft (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+
+-- | Total strict left fold (replaces the former bare qualified strict fold).
+-- Explicit strict recursion with complete '[]' / '(:)' patterns;
+-- values are byte-identical on every input.
+strictLeft :: (b -> a -> b) -> b -> [a] -> b
+strictLeft f = go
+  where
+    go acc [] = acc
+    go acc (x : rest) =
+      let acc' = f acc x
+      in acc' `seq` go acc' rest
 
 -- | Schema @$defs\/rep@ pattern, including @vec:N:T@ (mirrors the
 -- R-REPS vocabulary of the envelope slice).
