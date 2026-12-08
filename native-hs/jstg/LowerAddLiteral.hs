@@ -143,7 +143,7 @@ parseCanonicalInt64 text =
          '0' : _ : _ ->
            Left ("rhs.body.args[1].lit.value has leading zeros: " ++ text)
          _ ->
-          let mag = foldl (\a c -> a * 10 + toInteger (fromEnum c - fromEnum '0')) 0 digs
+          let mag = parseMag 0 digs
               val = if neg then negate mag else mag
           in if neg && mag == 0
                then Left ("rhs.body.args[1].lit.value is not canonical int64 text: "
@@ -152,6 +152,14 @@ parseCanonicalInt64 text =
                  then Left ("rhs.body.args[1].lit.value out of int64 range: "
                             ++ text)
                  else Right val
+
+-- | Total strict decimal magnitude (replaces 'foldl' digit accumulation).
+-- Explicit '[]' / '(:)' recursion with identical values on every input.
+parseMag :: Integer -> String -> Integer
+parseMag acc [] = acc
+parseMag acc (c : cs) =
+  let acc' = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+  in acc' `seq` parseMag acc' cs
 
 asObj :: JVal -> String -> Either String [(String, JVal)]
 asObj (JObj kvs) _ = Right kvs

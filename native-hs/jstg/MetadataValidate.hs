@@ -227,10 +227,18 @@ natural path minimumValue (JNum raw) = do
     first : rest -> first `elem` ['1' .. '9'] && all (`elem` ['0' .. '9']) rest
     [] -> False) (path ++ ": malformed natural")
   ensure (length raw <= 10) (path ++ ": natural out of range")
-  let n = foldl (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 raw
+  let n = strictDec 0 raw
   ensure (n >= minimumValue && n <= 2147483647) (path ++ ": natural out of range")
   pure n
 natural path _ _ = uncovered (path ++ ": expected natural")
+
+-- | Total strict decimal value (replaces 'foldl' digit accumulation).
+-- Explicit '[]' / '(:)' recursion with identical values on every input.
+strictDec :: Integer -> String -> Integer
+strictDec acc [] = acc
+strictDec acc (c : cs) =
+  let acc' = acc * 10 + toInteger (ord c - ord '0')
+  in acc' `seq` strictDec acc' cs
 
 -- See Note [W169 strict key-scan scale] in Validate.
 object :: String -> JVal -> Check [(String, JVal)]

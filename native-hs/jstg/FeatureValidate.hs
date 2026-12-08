@@ -57,11 +57,19 @@ walk :: [Hit] -> [Task] -> Check [Hit]
 walk found [] = Right found
 walk found (task : rest) = do
   (hits, more) <- inspect task
-  walk (foldl first found hits) (more ++ rest)
+  let seen = addHits found hits
+  seen `seq` walk seen (more ++ rest)
   where
     first seen hit@(name, _)
       | name `elem` map fst seen = seen
       | otherwise = seen ++ [hit]
+    -- | Total strict left fold over first-use hits (replaces 'foldl first').
+    -- Explicit '[]' / '(:)' recursion with identical dedup values.
+    addHits :: [Hit] -> [Hit] -> [Hit]
+    addHits seen [] = seen
+    addHits seen (hit : moreHits) =
+      let seen' = first seen hit
+      in seen' `seq` addHits seen' moreHits
 
 inspect :: Task -> Check ([Hit], [Task])
 inspect (Item, path, value) = do
