@@ -1147,8 +1147,13 @@ expr_to_type earg =
       where
         unwrap_sig :: LHsSigType GhcRn -> TcM (LHsType GhcRn)
         unwrap_sig (L _ (HsSig _ HsOuterImplicit{hso_ximplicit=bndrs} body))
-          | null bndrs = return body
-          | otherwise  = illegal_implicit_tvs bndrs
+          -- XHsOuterImplicit GhcRn is [Name]. MicroHs will not search
+          -- Foldable on the unreduced family. Same pin as unwrap_wc.
+          | null implicit_tvs = return body
+          | otherwise  = illegal_implicit_tvs implicit_tvs
+          where
+            implicit_tvs :: [Name]
+            implicit_tvs = bndrs
         unwrap_sig (L l (HsSig _ HsOuterExplicit{hso_bndrs=bndrs} body)) =
           return $ L l (HsForAllTy noExtField (HsForAllInvis noAnn bndrs) body)
     go (L l (HsPar _ e)) =
