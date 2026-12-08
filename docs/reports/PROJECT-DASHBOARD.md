@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `eee1a231f` - master - Generated 2026-12-08 17:29 UTC.
+HEAD `b3642f678` - master - Generated 2026-12-08 21:28 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 131 permanent, 268 slated for retirement
-- Fleet: 276 commits / 24h; 48 worktrees tracked
+- Fleet: 256 commits / 24h; 34 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 276 commits; 7d: 1332; 14d: 2580; 28d: 3433; 56d: 6883; Since 2026-08-20: 9,724 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 256 commits; 7d: 1361; 14d: 2609; 28d: 3462; 56d: 6912; Since 2026-08-20: 9,753 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -129,6 +129,35 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `b3642f678` 2026-12-09 06:18 [GEN] fix(w252-07): silence quiet-mode [N of M] Compiling progress on compile stderr
+- `f094b95d3` 2026-12-09 05:31 [GEN] w250-01: admit/link/run withFile fcntl+open legs (__hscore_f_getfl P0) + triad
+- `cc0b44a38` 2026-12-09 06:18 [MULTIBACKEND] w252: fix ghcd SHA256 link, clr-batch2 transitive lcrypto, and wasmgc-live marker (job-1688)
+- `06e0ca250` 2026-12-09 05:36 [GEN] w251-03: INV-QUAL-004 strict totality for tail-b mstg checks + triad
+- `5ecc78265` 2026-12-09 05:26 [CONSOLIDATION] fix(w251-02): strict total recursion for MSTG tail-A folds + triad
+- `0f7d33982` 2026-12-09 05:31 [GEN] w249-04: complete native-CLI totality triad with B10 O3-clamp parity
+- `d25910a4c` 2026-12-09 05:40 [GEN] w248: MSTG core strict totality (Goal 0005 / INV-QUAL-004)
+- `2690cc68f` 2026-12-09 05:23 [GEN] w248: unified driver core slice strict totality (Goal 0005 / INV-QUAL-004)
+- `30cc620cf` 2026-12-09 05:32 [GEN] w247: unified MSTG pipeline tail strict totality (Goal 0005 / INV-QUAL-004)
+- `9201c4772` 2026-12-09 05:39 [GEN] w247-02: strict-totality triad hardened for Linux-9 portability
+- `96434257a` 2026-12-09 05:18 [GEN] w251: fix ghcd transitive -optl-lcrypto and pin w238 diff ceiling (job-1687)
+- `b8c320965` 2026-12-09 05:05 [PERF] Wave 251 slot w251-01: strict totality over driver checks triad
+- `ec9a7a570` 2026-12-09 05:05 [PERF] Wave 250 slot w250-06: Codegen Check.hs strict totality + INV-QUAL-007 triad
+- `a0fefcfed` 2026-12-09 04:50 [PERF] Wave 250 slot w250-03: INV-QUAL-004 strict totality + INV-QUAL-007 triad for WasmGC batch 2
+- `eec8b4c6e` 2026-12-09 04:52 [MULTIBACKEND] w250-02: INV-QUAL-004 totality for WasmGC batch 1 + triad
+- `4d9f75adb` 2026-12-09 05:03 [GEN] w248: codegen partials slice A totality plus triad (slot-08)
+- `ced3d8002` 2026-12-09 05:05 [CONSOLIDATION] w248: codegen fold totality triad plus strict totality for owned slice
+- `59c3916cb` 2026-12-09 05:07 [GEN] w248-01: Linux-9 non-darwin 9.14 portability for w242 omni-phase triad
+- `e4835a94b` 2026-12-09 04:37 [GEN] w250-05: INV-QUAL-004 strict totality for ppc64/s390x sim oracles + triad
+- `25faa8f89` 2026-12-09 04:38 [GEN] w249-08: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `cb7d42b74` 2026-12-09 04:40 [GEN] w249-07: totality batch 1 — strict tail-recursive appendB3 in Tier1-4 plus triad
+- `9a78b680d` 2026-12-09 04:47 [CONSOLIDATION] w250: use _safe_isfile/_safe_glob and native-hs/tests artifact scan (job-1686)
+- `70f6d14e8` 2026-12-09 04:27 [PERF] Wave 250 slot w250-04: INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `01f2b3444` 2026-12-09 04:34 [MULTIBACKEND] w249-06: complete LLVM batch-2 strict totality + INV-QUAL-007 triad
+- `93b2cc231` 2026-12-09 04:33 [CONSOLIDATION] w249-03: strict-totality port of ghcd fold sites + INV-QUAL-007 triad
+- `c2ac2817f` 2026-12-09 02:50 [MULTIBACKEND] w249-05: INV-QUAL-004 totality for LLVM batch 1 + triad
+- `bf8e32e62` 2026-12-09 02:50 [CONSOLIDATION] w249-02: strict totality for JSTG folds (addHits/parseMag/strictDec) + triad
+- `ece6e3725` 2026-12-09 02:58 [PERF] Wave 249 slot w249-01: INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `5d4954f05` 2026-12-09 02:30 [PIXEL] reports: ingest temurin-jar opt@0b032d521 pixel sweep (6266 PASS, +5285)
 - `eee1a231f` 2026-12-09 02:11 [GEN] w247-05: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
 - `b6120e959` 2026-12-09 01:41 [GEN] Fix linux-9 SHA256 probe link with -optl-lcrypto (job-1681, w248-06)
 - `0bb194330` 2026-12-09 01:29 [PIXEL] reports: ingest temurin-jar normal@602014ea7 pixel sweep (6223 PASS, +63)
@@ -136,35 +165,6 @@ Capacity and priority: P0 unblockers: 9 slices (8 IN_FLIGHT, 1 READY_PARALLEL); 
 - `424500ddf` 2026-12-09 00:44 [GEN] w247: X86_64/S390x/Rv64/Jar/MachO/GotInfo strict totality (Goal 0005 / INV-QUAL-004)
 - `d7524dedd` 2026-12-09 00:30 [STACKAGE] w247: Driver StagePolicy/Stackage tail & MstgJsFfiSites strict totality (Goal 0005 / INV-QUAL-004)
 - `bbf4fc82f` 2026-12-09 00:35 [GEN] w245: dual-GHC portability triad; 9.8.4 baseline required across owned triads
-- `8ad505a53` 2026-12-09 00:22 [CONSOLIDATION] W238 CLR live-corpus totality: replace qualified foldl' with total strict recursion
-- `9d073245b` 2026-12-09 00:01 [GEN] w246: Frontend tools + MSTG/JVM lowering strict totality (Goal 0005 / INV-QUAL-004)
-- `020ddfc1e` 2026-12-08 23:54 [GEN] w246: Driver Boot validation/census/native-mint/sandbox strict totality (Goal 0005 / INV-QUAL-004)
-- `77c89158e` 2026-12-08 23:09 [CONSOLIDATION] w245: total strict recursion replaces foldl prime; LLVM pin probe skips cleanly on linux-9
-- `8761a1f8e` 2026-12-08 23:14 [CAS/IR] w244: LLVM Ast/Linter and DeclScc oracle/bundle tail strict totality (Goal 0005 / INV-QUAL-004)
-- `65adf9462` 2026-12-08 23:07 [GEN] w244: Arm32 AST/Elf/Dwarf/Peephole/Unwind tail strict totality (Goal 0005 / INV-QUAL-004)
-- `41607ba60` 2026-12-08 23:06 [GEN] w244: ByteArray, Char, Equal & Int16/32/64 family strict totality (Goal 0005 / INV-QUAL-004)
-- `3a250b207` 2026-12-08 22:43 [GEN] w244: Driver Bundle/Capture/Incremental strict totality (Goal 0005 / INV-QUAL-004)
-- `8400358cd` 2026-12-08 23:01 [GEN] w242: strict totality + GHC 9.8.4/9.14.1 omni/ABI/phase/bisector audit triad
-- `a6fd91087` 2026-12-08 22:35 [CAS/IR] w244: GHC.Driver.Backend.* + Core/CAS SemHash + JvmRtsAbi strict totality (Goal 0005 / INV-QUAL-004)
-- `250395714` 2026-12-08 22:29 [MULTIBACKEND] w244: OS-gate MstgLlvmDriver dead-strip linker flags (w242-04 follow-up)
-- `1873cb2ac` 2026-12-08 21:51 [MULTIBACKEND] w239 follow-up: OS-gated LLVM dead-strip linker flags (job-1677)
-- `73ccf7aef` 2026-12-08 22:12 [GEN] w242: Codegen S390x/Rv64/AArch64-JIT/Arm32 strict totality (Goal 0005 / INV-QUAL-004)
-- `fdda52ab7` 2026-12-08 21:44 [GEN] w242: Double/Float/FP plan strict totality (Goal 0005 / INV-QUAL-004)
-- `40ab7339b` 2026-12-08 22:06 [CONSOLIDATION] w241: port WasmGC bridge/WIT fold survivors to strict tail recursion plus totality triad
-- `3dbe053e8` 2026-12-08 21:52 [CAS/IR] w241: PkgCasWriter module-range totality via minMaxRec + triad gate (Goal 0005)
-- `add303d4d` 2026-12-08 22:15 [PERF] Wave 239: Linux-9 RCA fixes across Arm32 strict helpers and triad guards (Goal 0005 / INV-QUAL-007) + triad
-- `c31e5000c` 2026-12-08 22:13 [PERF] Wave 237: driver boot-policy strict-totality port with shared-outputdir triad
-- `ad1f52e1c` 2026-12-08 21:34 [PERF] Wave 239: explicit strict tail recursion across driver tail slice (Goal 0005 / INV-QUAL-004) + triad
-- `0b032d521` 2026-12-08 21:09 [GEN] w241: AArch64 NCG module suite strict totality triad (Goal 0005)
-- `998ebcb58` 2026-12-08 20:58 [MULTIBACKEND] llvm-bitcode: propagate dead-strip SKIP on absent clang (w239)
-- `2553c4303` 2026-12-08 20:38 [PERF] Wave 238: totalize WasmGC core folds and signature min/max (Goal 0005 / INV-QUAL-004) + triad
-- `82e9fba30` 2026-12-08 20:52 [CONSOLIDATION] fix(clr-cil): total strict recursion replacing foldl' across 4 CLR modules (INV-QUAL-004) + triad
-- `602014ea7` 2026-12-08 20:20 [CAS/IR] w239: DeclScc/native-cli tail totality triad (Goal 0005)
-- `4e2354b24` 2026-12-08 20:32 [GEN] fix(w238): MSTG JVM probes totality triad — name all sum arms, total topSlotOf
-- `700ce8e0d` 2026-12-08 20:00 [PERF] Wave 237: strict totality audit across AArch64/ARMv6 codegen (Goal 0005 / INV-QUAL-004) + triad
-- `bdfac8f26` 2026-12-08 19:57 [GEN] fix(adapter): quiet resident-daemon cold fallback off compiler stderr + w239 triad
-- `1eab5bec5` 2026-12-08 19:56 [PERF] Wave 237: CLR telemetry/CIL strict totality audit (Goal 0005 / INV-QUAL-004) + triad
-- `a35d13b04` 2026-12-08 19:42 [PERF] Wave 238: strict totality audit across w238 codegen arch tail (Goal 0005 / INV-QUAL-004) + triad
 
 ## Dependency Graph
 
@@ -247,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.7h (done ~2026-12-10 12:13 UTC); total work: 102.6h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 42.7h (done ~2026-12-10 16:12 UTC); total work: 102.6h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); calibrated ETA ~26.5h; P50 (nominal) ETA ~42.7h / P80 (conservative) ETA ~73.6h (80th-pct ratio 1.07x).
 
-- testsuite-pixel/pixel:temurin-jar: -164h29m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -163h59m -> +0h05m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -163h59m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -163h59m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -153h59m -> +0h05m on Local-2 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -154h29m -> +0h05m on Local-3 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -163h59m -> +0h05m on Local-4 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -163h59m -> +0h05m on Local-5 [P2 M 20m (raw 35m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -168h28m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -167h58m -> +0h05m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -167h58m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -167h58m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -157h58m -> +0h05m on Local-2 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -158h28m -> +0h05m on Local-3 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -167h58m -> +0h05m on Local-4 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -167h58m -> +0h05m on Local-5 [P2 M 20m (raw 35m · M 0.58x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h52m on Local-6 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h52m on Local-7 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h52m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-flake-nix-source-builds: +0h00m -> +1h07m on Local-9 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -158h29m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -158h29m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -171h29m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -162h28m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -162h28m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -175h28m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +0h20m -> +1h12m on Local-5 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +0h23m -> +0h58m on Local-4 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h52m -> +1h27m on Local-6 [P2 M 35m (raw 60m · M 0.58x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -171h29m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -175h28m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-10 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -163h59m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -153h59m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -153h59m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -167h58m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -157h58m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -157h58m -> +0h05m on Remote-1 [P2 X 120m]
 - testsuite-pixel/pixel:clr: +3h30m -> +7h30m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:graal-jar: +4h30m -> +7h30m on Remote-1 [P0 X 180m]
@@ -296,6 +296,35 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 
 ## Recent master Landings
 
+- `b3642f678` 2026-12-09 06:18 [GEN] fix(w252-07): silence quiet-mode [N of M] Compiling progress on compile stderr
+- `f094b95d3` 2026-12-09 05:31 [GEN] w250-01: admit/link/run withFile fcntl+open legs (__hscore_f_getfl P0) + triad
+- `cc0b44a38` 2026-12-09 06:18 [MULTIBACKEND] w252: fix ghcd SHA256 link, clr-batch2 transitive lcrypto, and wasmgc-live marker (job-1688)
+- `06e0ca250` 2026-12-09 05:36 [GEN] w251-03: INV-QUAL-004 strict totality for tail-b mstg checks + triad
+- `5ecc78265` 2026-12-09 05:26 [CONSOLIDATION] fix(w251-02): strict total recursion for MSTG tail-A folds + triad
+- `0f7d33982` 2026-12-09 05:31 [GEN] w249-04: complete native-CLI totality triad with B10 O3-clamp parity
+- `d25910a4c` 2026-12-09 05:40 [GEN] w248: MSTG core strict totality (Goal 0005 / INV-QUAL-004)
+- `2690cc68f` 2026-12-09 05:23 [GEN] w248: unified driver core slice strict totality (Goal 0005 / INV-QUAL-004)
+- `30cc620cf` 2026-12-09 05:32 [GEN] w247: unified MSTG pipeline tail strict totality (Goal 0005 / INV-QUAL-004)
+- `9201c4772` 2026-12-09 05:39 [GEN] w247-02: strict-totality triad hardened for Linux-9 portability
+- `96434257a` 2026-12-09 05:18 [GEN] w251: fix ghcd transitive -optl-lcrypto and pin w238 diff ceiling (job-1687)
+- `b8c320965` 2026-12-09 05:05 [PERF] Wave 251 slot w251-01: strict totality over driver checks triad
+- `ec9a7a570` 2026-12-09 05:05 [PERF] Wave 250 slot w250-06: Codegen Check.hs strict totality + INV-QUAL-007 triad
+- `a0fefcfed` 2026-12-09 04:50 [PERF] Wave 250 slot w250-03: INV-QUAL-004 strict totality + INV-QUAL-007 triad for WasmGC batch 2
+- `eec8b4c6e` 2026-12-09 04:52 [MULTIBACKEND] w250-02: INV-QUAL-004 totality for WasmGC batch 1 + triad
+- `4d9f75adb` 2026-12-09 05:03 [GEN] w248: codegen partials slice A totality plus triad (slot-08)
+- `ced3d8002` 2026-12-09 05:05 [CONSOLIDATION] w248: codegen fold totality triad plus strict totality for owned slice
+- `59c3916cb` 2026-12-09 05:07 [GEN] w248-01: Linux-9 non-darwin 9.14 portability for w242 omni-phase triad
+- `e4835a94b` 2026-12-09 04:37 [GEN] w250-05: INV-QUAL-004 strict totality for ppc64/s390x sim oracles + triad
+- `25faa8f89` 2026-12-09 04:38 [GEN] w249-08: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `cb7d42b74` 2026-12-09 04:40 [GEN] w249-07: totality batch 1 — strict tail-recursive appendB3 in Tier1-4 plus triad
+- `9a78b680d` 2026-12-09 04:47 [CONSOLIDATION] w250: use _safe_isfile/_safe_glob and native-hs/tests artifact scan (job-1686)
+- `70f6d14e8` 2026-12-09 04:27 [PERF] Wave 250 slot w250-04: INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `01f2b3444` 2026-12-09 04:34 [MULTIBACKEND] w249-06: complete LLVM batch-2 strict totality + INV-QUAL-007 triad
+- `93b2cc231` 2026-12-09 04:33 [CONSOLIDATION] w249-03: strict-totality port of ghcd fold sites + INV-QUAL-007 triad
+- `c2ac2817f` 2026-12-09 02:50 [MULTIBACKEND] w249-05: INV-QUAL-004 totality for LLVM batch 1 + triad
+- `bf8e32e62` 2026-12-09 02:50 [CONSOLIDATION] w249-02: strict totality for JSTG folds (addHits/parseMag/strictDec) + triad
+- `ece6e3725` 2026-12-09 02:58 [PERF] Wave 249 slot w249-01: INV-QUAL-004 strict totality + INV-QUAL-007 triad
+- `5d4954f05` 2026-12-09 02:30 [PIXEL] reports: ingest temurin-jar opt@0b032d521 pixel sweep (6266 PASS, +5285)
 - `eee1a231f` 2026-12-09 02:11 [GEN] w247-05: complete INV-QUAL-004 strict totality + INV-QUAL-007 triad
 - `b6120e959` 2026-12-09 01:41 [GEN] Fix linux-9 SHA256 probe link with -optl-lcrypto (job-1681, w248-06)
 - `0bb194330` 2026-12-09 01:29 [PIXEL] reports: ingest temurin-jar normal@602014ea7 pixel sweep (6223 PASS, +63)
@@ -303,46 +332,18 @@ Estimate calibration: 0.62x median actual/est over 276 samples (MAE 25.6m); cali
 - `424500ddf` 2026-12-09 00:44 [GEN] w247: X86_64/S390x/Rv64/Jar/MachO/GotInfo strict totality (Goal 0005 / INV-QUAL-004)
 - `d7524dedd` 2026-12-09 00:30 [STACKAGE] w247: Driver StagePolicy/Stackage tail & MstgJsFfiSites strict totality (Goal 0005 / INV-QUAL-004)
 - `bbf4fc82f` 2026-12-09 00:35 [GEN] w245: dual-GHC portability triad; 9.8.4 baseline required across owned triads
-- `8ad505a53` 2026-12-09 00:22 [CONSOLIDATION] W238 CLR live-corpus totality: replace qualified foldl' with total strict recursion
-- `9d073245b` 2026-12-09 00:01 [GEN] w246: Frontend tools + MSTG/JVM lowering strict totality (Goal 0005 / INV-QUAL-004)
-- `020ddfc1e` 2026-12-08 23:54 [GEN] w246: Driver Boot validation/census/native-mint/sandbox strict totality (Goal 0005 / INV-QUAL-004)
-- `77c89158e` 2026-12-08 23:09 [CONSOLIDATION] w245: total strict recursion replaces foldl prime; LLVM pin probe skips cleanly on linux-9
-- `8761a1f8e` 2026-12-08 23:14 [CAS/IR] w244: LLVM Ast/Linter and DeclScc oracle/bundle tail strict totality (Goal 0005 / INV-QUAL-004)
-- `65adf9462` 2026-12-08 23:07 [GEN] w244: Arm32 AST/Elf/Dwarf/Peephole/Unwind tail strict totality (Goal 0005 / INV-QUAL-004)
-- `41607ba60` 2026-12-08 23:06 [GEN] w244: ByteArray, Char, Equal & Int16/32/64 family strict totality (Goal 0005 / INV-QUAL-004)
-- `3a250b207` 2026-12-08 22:43 [GEN] w244: Driver Bundle/Capture/Incremental strict totality (Goal 0005 / INV-QUAL-004)
-- `8400358cd` 2026-12-08 23:01 [GEN] w242: strict totality + GHC 9.8.4/9.14.1 omni/ABI/phase/bisector audit triad
-- `a6fd91087` 2026-12-08 22:35 [CAS/IR] w244: GHC.Driver.Backend.* + Core/CAS SemHash + JvmRtsAbi strict totality (Goal 0005 / INV-QUAL-004)
-- `250395714` 2026-12-08 22:29 [MULTIBACKEND] w244: OS-gate MstgLlvmDriver dead-strip linker flags (w242-04 follow-up)
-- `1873cb2ac` 2026-12-08 21:51 [MULTIBACKEND] w239 follow-up: OS-gated LLVM dead-strip linker flags (job-1677)
-- `73ccf7aef` 2026-12-08 22:12 [GEN] w242: Codegen S390x/Rv64/AArch64-JIT/Arm32 strict totality (Goal 0005 / INV-QUAL-004)
-- `fdda52ab7` 2026-12-08 21:44 [GEN] w242: Double/Float/FP plan strict totality (Goal 0005 / INV-QUAL-004)
-- `40ab7339b` 2026-12-08 22:06 [CONSOLIDATION] w241: port WasmGC bridge/WIT fold survivors to strict tail recursion plus totality triad
-- `3dbe053e8` 2026-12-08 21:52 [CAS/IR] w241: PkgCasWriter module-range totality via minMaxRec + triad gate (Goal 0005)
-- `add303d4d` 2026-12-08 22:15 [PERF] Wave 239: Linux-9 RCA fixes across Arm32 strict helpers and triad guards (Goal 0005 / INV-QUAL-007) + triad
-- `c31e5000c` 2026-12-08 22:13 [PERF] Wave 237: driver boot-policy strict-totality port with shared-outputdir triad
-- `ad1f52e1c` 2026-12-08 21:34 [PERF] Wave 239: explicit strict tail recursion across driver tail slice (Goal 0005 / INV-QUAL-004) + triad
-- `0b032d521` 2026-12-08 21:09 [GEN] w241: AArch64 NCG module suite strict totality triad (Goal 0005)
-- `998ebcb58` 2026-12-08 20:58 [MULTIBACKEND] llvm-bitcode: propagate dead-strip SKIP on absent clang (w239)
-- `2553c4303` 2026-12-08 20:38 [PERF] Wave 238: totalize WasmGC core folds and signature min/max (Goal 0005 / INV-QUAL-004) + triad
-- `82e9fba30` 2026-12-08 20:52 [CONSOLIDATION] fix(clr-cil): total strict recursion replacing foldl' across 4 CLR modules (INV-QUAL-004) + triad
-- `602014ea7` 2026-12-08 20:20 [CAS/IR] w239: DeclScc/native-cli tail totality triad (Goal 0005)
-- `4e2354b24` 2026-12-08 20:32 [GEN] fix(w238): MSTG JVM probes totality triad — name all sum arms, total topSlotOf
-- `700ce8e0d` 2026-12-08 20:00 [PERF] Wave 237: strict totality audit across AArch64/ARMv6 codegen (Goal 0005 / INV-QUAL-004) + triad
-- `bdfac8f26` 2026-12-08 19:57 [GEN] fix(adapter): quiet resident-daemon cold fallback off compiler stderr + w239 triad
-- `1eab5bec5` 2026-12-08 19:56 [PERF] Wave 237: CLR telemetry/CIL strict totality audit (Goal 0005 / INV-QUAL-004) + triad
-- `a35d13b04` 2026-12-08 19:42 [PERF] Wave 238: strict totality audit across w238 codegen arch tail (Goal 0005 / INV-QUAL-004) + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - -B /private/tmp/jvm-ghc-d4-clean/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/cl4yyabnr48mw07ys
+- aarch64-darwin-5.lan: active - /private/tmp/jvm-ghc-d5-clean/scripts/run_upstream_runtests.py --ghc-src /tmp/ghc-9.14.1-src --hc /tmp/ghc-jvm-install-t
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 2, failed 16, cancelled 2.
-- job-1670: [P0] pixel-graal-normal-6a30cb2fc on aarch64-darwin-4.lan: running
-- job-1682: [P0] pixel-temurin-normal-0bb194330 on aarch64-darwin-3.lan: running
+Running 3, queued 0, done 1, failed 15, cancelled 4.
+- job-1684: [P0] pixel-temurin-O2-5d4954f05 on aarch64-darwin-5.lan: running
+- job-1685: [P0] pixel-graal-normal-5d4954f05 on aarch64-darwin-4.lan: running
+- job-1691: [P0] linux9-p0-w252-b3642f678 on x86_64-linux-9: running
 

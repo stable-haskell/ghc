@@ -16011,13 +16011,13 @@
       "title": "Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave)"
     },
     {
-      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 135,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "backpack/reexport:bkpreex01",
           "backpack/reexport:bkpreex02",
@@ -16038,13 +16038,13 @@
       "title": "Gap cluster: backpack FAIL (135 tests, temurin-jar/normal)"
     },
     {
-      "detail": "72 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "72 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 72,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "codeGen/should_compile:T10518",
           "codeGen/should_compile:T10667",
@@ -16065,13 +16065,13 @@
       "title": "Gap cluster: codeGen FAIL (72 tests, temurin-jar/normal)"
     },
     {
-      "detail": "66 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "66 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 66,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "driver/T12062:T12062",
           "driver/T20030/test1:T20030_test1",
@@ -16092,13 +16092,13 @@
       "title": "Gap cluster: driver FAIL (66 tests, temurin-jar/normal)"
     },
     {
-      "detail": "49 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "49 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 49,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "ffi/should_compile:T11983",
           "ffi/should_fail:UnsafeReenter",
@@ -16119,13 +16119,13 @@
       "title": "Gap cluster: ffi FAIL (49 tests, temurin-jar/normal)"
     },
     {
-      "detail": "58 stock-PASS tests in testsuite subdir rename are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "58 stock-PASS tests in testsuite subdir rename are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 58,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "rename/prog001:rename.prog001",
           "rename/prog004:rename.prog004",
@@ -16146,13 +16146,13 @@
       "title": "Gap cluster: rename FAIL (58 tests, temurin-jar/normal)"
     },
     {
-      "detail": "68 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "68 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 68,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "rts/T25198:T25198",
           "rts/continuations:T23513",
@@ -16173,13 +16173,13 @@
       "title": "Gap cluster: rts FAIL (68 tests, temurin-jar/normal)"
     },
     {
-      "detail": "41 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "41 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 41,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "safeHaskell/check/pkg01:ImpSafe01",
           "safeHaskell/check/pkg01:ImpSafe02",
@@ -16200,13 +16200,13 @@
       "title": "Gap cluster: safeHaskell FAIL (41 tests, temurin-jar/normal)"
     },
     {
-      "detail": "41 stock-PASS tests in testsuite subdir simplCore are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "41 stock-PASS tests in testsuite subdir simplCore are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 41,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "simplCore/T9646:T9646",
           "simplCore/prog001:simplCore.prog001",
@@ -16227,13 +16227,13 @@
       "title": "Gap cluster: simplCore FAIL (41 tests, temurin-jar/normal)"
     },
     {
-      "detail": "364 stock-PASS tests in testsuite subdir th are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "364 stock-PASS tests in testsuite subdir th are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 364,
         "facet": "temurin-jar/normal",
         "failure_status": "UNEXPECTED_PASS",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "th/overloaded:TH_overloaded_constraints",
           "th/overloaded:TH_overloaded_constraints_fail",
@@ -16254,13 +16254,13 @@
       "title": "Gap cluster: th UNEXPECTED_PASS (364 tests, temurin-jar/normal)"
     },
     {
-      "detail": "53 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "53 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 53,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "typecheck/T12441:T12441",
           "typecheck/T16127:T16127",
@@ -16301,13 +16301,13 @@
       "title": "NoFib outlier: simple (58.75x)"
     },
     {
-      "detail": "28 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "28 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 28,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "warnings/should_compile/T10637:T10637",
           "warnings/should_compile/T10890:T10890",
@@ -16348,13 +16348,13 @@
       "title": "NoFib outlier: fluid (53.45x)"
     },
     {
-      "detail": "25 stock-PASS tests in testsuite subdir overloadedrecflds are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "25 stock-PASS tests in testsuite subdir overloadedrecflds are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 25,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "overloadedrecflds/should_compile:NFSImport",
           "overloadedrecflds/should_compile:NoDRFModuleExport",
@@ -16395,13 +16395,13 @@
       "title": "NoFib outlier: anna (49.03x)"
     },
     {
-      "detail": "23 stock-PASS tests in testsuite subdir module are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "23 stock-PASS tests in testsuite subdir module are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 23,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "module:T10233",
           "module:T11970A",
@@ -16482,13 +16482,13 @@
       "title": "NoFib outlier: mate (39.72x)"
     },
     {
-      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 19,
         "facet": "temurin-jar/normal",
         "failure_status": "UNEXPECTED_PASS",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "annotations/should_compile:T14129",
           "annotations/should_compile:T19374a",
@@ -16509,13 +16509,13 @@
       "title": "Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal)"
     },
     {
-      "detail": "19 stock-PASS tests in testsuite subdir ghc-api are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "19 stock-PASS tests in testsuite subdir ghc-api are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 19,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "ghc-api/downsweep:OldModLocation",
           "ghc-api/downsweep:PartialDownsweep",
@@ -16656,13 +16656,13 @@
       "title": "NoFib outlier: exact-reals (36.04x)"
     },
     {
-      "detail": "18 stock-PASS tests in testsuite subdir indexed-types are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "18 stock-PASS tests in testsuite subdir indexed-types are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 18,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "indexed-types/should_compile:ATLoop",
           "indexed-types/should_compile:ClosedFam1",
@@ -16743,13 +16743,13 @@
       "title": "NoFib outlier: hpg (35.50x)"
     },
     {
-      "detail": "17 stock-PASS tests in testsuite subdir concurrent are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "17 stock-PASS tests in testsuite subdir concurrent are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 17,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "concurrent/should_run:AtomicPrimops",
           "concurrent/should_run:T5866",
@@ -16770,13 +16770,13 @@
       "title": "Gap cluster: concurrent FAIL (17 tests, temurin-jar/normal)"
     },
     {
-      "detail": "17 stock-PASS tests in testsuite subdir numeric are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "17 stock-PASS tests in testsuite subdir numeric are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 17,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "numeric/should_run:CarryOverflow",
           "numeric/should_run:T15301",
@@ -16797,13 +16797,13 @@
       "title": "Gap cluster: numeric FAIL (17 tests, temurin-jar/normal)"
     },
     {
-      "detail": "15 stock-PASS tests in testsuite subdir cmm are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "15 stock-PASS tests in testsuite subdir cmm are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 15,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "cmm/should_compile:T24224",
           "cmm/should_compile:T24474",
@@ -16824,13 +16824,13 @@
       "title": "Gap cluster: cmm FAIL (15 tests, temurin-jar/normal)"
     },
     {
-      "detail": "15 stock-PASS tests in testsuite subdir lib are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:602014ea7).",
+      "detail": "15 stock-PASS tests in testsuite subdir lib are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:0bb194330).",
       "est_min": 30,
       "evidence": {
         "affected_count": 15,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
+        "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
         "sample_tests": [
           "lib/base:CompareLength",
           "lib/base:First-Semigroup-sconcat",
@@ -24101,106 +24101,21 @@
     },
     {
       "counts": {
-        "fixed": 63,
-        "net": 63,
+        "fixed": 0,
+        "net": 0,
         "regressed": 0,
         "timeout_eliminated": 0,
         "unblocked": 0
       },
       "facet": "temurin-jar/normal",
-      "fixed": [
-        "arityanal/should_compile:T24296b",
-        "cmm/should_compile:T20725",
-        "codeGen/should_run:CopySmallArray",
-        "codeGen/should_run:T3677",
-        "codeGen/should_run:cgrun049",
-        "codeGen/should_run:cgrun056",
-        "codeGen/should_run:cgrun060",
-        "codeGen/should_run:cgrun064",
-        "concurrent/should_run:conc027",
-        "concurrent/should_run:conc030",
-        "concurrent/should_run:conc032",
-        "deSugar/should_compile:ds046",
-        "deSugar/should_fail:T21701",
-        "default:DefaultImport05",
-        "deriving/should_run:drvrun016",
-        "driver/T24196:T24196",
-        "driver/T24275:T24275",
-        "driver/dynamic_flags_002:dynamic_flags_002Many",
-        "driver:T20459",
-        "driver:json_warn",
-        "generics:T5884",
-        "libraries/base/tests:assert",
-        "libraries/base/tests:dynamic003",
-        "libraries/base/tests:foldableArray",
-        "libraries/base/tests:inits",
-        "libraries/base/tests:ioref001",
-        "libraries/base/tests:stableptr001",
-        "libraries/base/tests:stableptr004",
-        "module:mod178",
-        "numeric/should_run:T7233",
-        "numeric/should_run:arith003",
-        "overloadedrecflds/should_compile:T13352_hard",
-        "pmcheck/should_compile:T24824",
-        "pmcheck/should_compile:pmc009",
-        "primops/should_run:ArithInt16",
-        "primops/should_run:ArithInt32",
-        "primops/should_run:ArithInt8",
-        "primops/should_run:ArithWord16",
-        "primops/should_run:ArithWord32",
-        "primops/should_run:ArithWord8",
-        "primops/should_run:CmpInt16",
-        "primops/should_run:CmpInt32",
-        "primops/should_run:CmpInt8",
-        "primops/should_run:CmpWord16",
-        "primops/should_run:CmpWord32",
-        "primops/should_run:CmpWord8",
-        "rename/should_compile:T17244A",
-        "rts:stack001",
-        "simplCore/should_compile:T17366_AR",
-        "simplCore/should_compile:T21851",
-        "simplCore/should_compile:T21851_2",
-        "simplCore/should_compile:T22097",
-        "simplCore/should_compile:T23864",
-        "simplCore/should_compile:T24625",
-        "splice-imports:SI02",
-        "splice-imports:SI13",
-        "splice-imports:SI34",
-        "splice-imports:T26087",
-        "typecheck/should_compile:constraint_hole_fits",
-        "typecheck/should_compile:free_monad_hole_fits",
-        "typecheck/should_compile:refinement_hole_fits",
-        "typecheck/should_run:tcrun013",
-        "warnings/should_compile:T23212"
-      ],
-      "latest_commit": "602014ea7",
-      "latest_run_id": "runtests:temurin-jar:normal:602014ea7",
-      "prev_commit": "f50d3407a",
-      "prev_run_id": "runtests:temurin-jar:normal:f50d3407a",
+      "fixed": [],
+      "latest_commit": "0bb194330",
+      "latest_run_id": "runtests:temurin-jar:normal:0bb194330",
+      "prev_commit": "602014ea7",
+      "prev_run_id": "runtests:temurin-jar:normal:602014ea7",
       "regressed": [],
       "timeout_eliminated": [],
-      "top_improved_suites": [
-        {
-          "fixed": 12,
-          "suite": "primops"
-        },
-        {
-          "fixed": 7,
-          "suite": "libraries"
-        },
-        {
-          "fixed": 6,
-          "suite": "codeGen"
-        },
-        {
-          "fixed": 6,
-          "suite": "simplCore"
-        },
-        {
-          "fixed": 5,
-          "suite": "driver"
-        }
-      ],
+      "top_improved_suites": [],
       "top_regressed_suites": [],
       "unblocked": []
     },
