@@ -15,7 +15,7 @@
 -- and schema stay read-only references.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall -Werror@, base only.
-module Main where
+module Main (main) where
 
 import FullValidation (validatePipeline, validatePipelineStages)
 import Jstg.Json (JVal (..), parseJson)

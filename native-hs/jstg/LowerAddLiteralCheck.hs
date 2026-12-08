@@ -12,7 +12,7 @@
 -- every negative must refuse with no emission, and the literal,
 -- identity, and shape refusal messages must be pairwise distinct.
 -- Exit non-zero on any unexpected verdict.
-module Main where
+module Main (main) where
 
 import Data.List (isPrefixOf)
 import LowerAddLiteral (int64Max, int64Min, lowerAddLiteralWorker)

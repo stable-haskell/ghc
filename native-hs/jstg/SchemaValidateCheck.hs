@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Bound schema, actual producer document and corpus are mandatory arguments.
 -- check_oracle.py supplies and binds the additional real producer fixtures.
-module Main where
+module Main (main) where
 
 import Jstg.Json (JVal (..), parseJson)
 import SchemaValidate (validateSchema)

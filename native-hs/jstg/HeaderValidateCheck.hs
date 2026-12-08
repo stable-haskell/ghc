@@ -9,7 +9,7 @@
 -- Compare verdict classes AND owned-rule finding counts with the independent
 -- protected header.py oracle. Canonical bytes/full schema/program semantics
 -- are separate prerequisites, deliberately not claimed by these checks.
-module Main where
+module Main (main) where
 
 import Control.Monad (forM, unless)
 import Data.List (group, intercalate, sort)

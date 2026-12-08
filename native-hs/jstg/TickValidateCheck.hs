@@ -19,7 +19,7 @@
 -- cites the oracle fixture or schema definition it mirrors.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall@, base-4.22.0.0 only.
-module Main where
+module Main (main) where
 
 import System.Environment (getArgs)
 import System.Exit (exitFailure)

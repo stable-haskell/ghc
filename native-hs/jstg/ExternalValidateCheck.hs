@@ -3,7 +3,7 @@
 -- The original actual document and pinned real fixture are mandatory.
 -- fixtures/externals/check_oracle.py binds their bytes and the protected
 -- Python oracle, then runs this executable in the maintained native sandbox.
-module Main where
+module Main (main) where
 
 import Data.List (isPrefixOf)
 import ExternalValidate (validateExternals)

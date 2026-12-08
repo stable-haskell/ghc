@@ -7,7 +7,7 @@
 -- SHA-256, full baseline admission and independent V4.1 mutant/vector counts.
 -- This executable must consume that actual document, not only model vectors.
 -- No-argument invocation fails rather than claiming a fixture-only pass.
-module Main where
+module Main (main) where
 
 import Data.List (isInfixOf)
 import Jstg.Json (JVal (..), parseJson)

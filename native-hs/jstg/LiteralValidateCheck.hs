@@ -8,7 +8,7 @@
 -- check ACTUAL_AE554.json native-hs/jstg/fixtures/literals
 -- Companion check_oracle.py binds all protected references and byte-identical
 -- real captures; this executable checks their same fixed V7.2 expectations.
-module Main where
+module Main (main) where
 
 import Control.Monad (forM, unless)
 import Jstg.Json (JVal (..), parseJson)

@@ -7,7 +7,7 @@
 -- unexpected verdict. The embedded base worker mirrors the captured O1
 -- body field-for-field; the real file remains the acceptance anchor
 -- and is never modified here.
-module Main where
+module Main (main) where
 
 import Jstg.Gate (requirePlusOneWorker)
 import Jstg.Json (JVal (..), parseJson)

@@ -16,7 +16,7 @@
 -- unless every document passes every slice (only 'Pass' admits).
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall@, base-4.22.0.0 only.
-module Main where
+module Main (main) where
 
 import qualified BinderValidate
 import qualified CanonicalValidate

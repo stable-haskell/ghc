@@ -11,7 +11,7 @@
 -- V2.5 counts in oracle.tsv. This executable checks those same immutable
 -- vectors and dynamically removes/adds known feature declarations in the
 -- actual producer document. No frontend/producer/full-validator claim.
-module Main where
+module Main (main) where
 
 import Control.Monad (forM, unless)
 import Data.List (sort)

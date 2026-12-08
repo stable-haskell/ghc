@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Tiny driver: parse each JSTG document path on the command line and
 -- print its header plus one worker-shape line per top-level binding.
-module Main where
+module Main (main) where
 
 import Jstg.Json (parseJson)
 import Jstg.Model (Doc (..), docWorkerShapes, readDoc)

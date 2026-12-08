@@ -10,7 +10,7 @@
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall@, base-4.22.0.0 only.
 -- The JSON layer is the committed 'Jstg.Json' module (imported
 -- read-only); this slice owns no parser fork.
-module Main where
+module Main (main) where
 
 import System.Environment (getArgs)
 import System.Exit (exitFailure)

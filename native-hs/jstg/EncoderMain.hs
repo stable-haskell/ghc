@@ -22,7 +22,7 @@
 -- array with distinct missing/ambiguous refusal). This CLI
 -- intentionally stays a TEST-ONLY short-name harness ('findBinding'
 -- below) and must NOT be promoted to a production selection rule.
-module Main where
+module Main (main) where
 
 import Jstg.Json (JVal (..), parseJson)
 import Lowerer (lowerPlusOneWorker)

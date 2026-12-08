@@ -17,7 +17,7 @@
 --
 -- > timeout 60 ./scripts/remote_ssh.sh --rsync -r native-hs/declscc aarch64-darwin-3.lan:/private/tmp/declscc-wo12-src/ && \
 -- > timeout 180 ./scripts/remote_ssh.sh --timeout 160 aarch64-darwin-3.lan '...'
-module Main where
+module Main (main) where
 
 import Data.IORef (IORef, newIORef, modifyIORef', readIORef)
 import Data.List (isInfixOf, nub, sort)

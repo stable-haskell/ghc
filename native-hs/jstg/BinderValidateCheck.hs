@@ -3,7 +3,7 @@
 -- The actual document is mandatory. Run via fixtures/binders/check_oracle.py
 -- --actual ACTUAL --native BINARY to bind inputs, recheck the protected
 -- Python V3 counts, and execute this checker in the maintained native sandbox.
-module Main where
+module Main (main) where
 
 import BinderValidate (validateBinders)
 import Jstg.Json (JVal (..), parseJson)

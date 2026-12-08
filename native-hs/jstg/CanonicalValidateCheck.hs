@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Native V1.1 String checker. Byte decoding failures are caller-owned and
 -- explicitly skipped rather than counted as native acceptance evidence.
-module Main where
+module Main (main) where
 
 import CanonicalValidate (validateCanonical)
 import Data.List (isPrefixOf)

@@ -8,7 +8,7 @@
 -- acceptance is claimed here -- the integrator runs that leg at
 -- intake. Each of the six mutated negatives must refuse with no
 -- emission. Exit non-zero on any unexpected verdict.
-module Main where
+module Main (main) where
 
 import Data.List (isPrefixOf)
 import Lowerer (IrNode (..), lowerPlusOneWorker, renderIr)

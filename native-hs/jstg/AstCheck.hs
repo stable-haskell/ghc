@@ -4,7 +4,7 @@
 -- Optional --actual PATH reads an externally hash-bound retained document via
 -- BoundedInput; canonical admission protects the existing recursive parser.
 -- Compilation and execution are UNRUN until an admitted resource window.
-module Main where
+module Main (main) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import CanonicalValidate (validateCanonical)
