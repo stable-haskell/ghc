@@ -43,7 +43,6 @@ import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Array (Array, accumArray, bounds, inRange, listArray, (//), (!))
 import Data.Bits ((.&.))
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -780,9 +779,16 @@ dominators n preds
       [if i == 0 then Set.singleton 0 else allNodes | i <- [0 .. n - 1]]
     fixpoint :: Array Int (Set Int) -> Array Int (Set Int)
     fixpoint ds =
-      let (dsNext, changed) = Data.List.foldl' apply (ds, False) order
+      let (dsNext, changed) = foldOrder (ds, False) order
       in if changed then fixpoint dsNext else dsNext
       where
+        -- Strict left-to-right pass over the block order (total
+        -- explicit recursion replacing 'Data.List.foldl'').
+        foldOrder :: (Array Int (Set Int), Bool) -> [Int]
+                  -> (Array Int (Set Int), Bool)
+        foldOrder acc [] = acc
+        foldOrder acc (i : is) =
+          let !accNext = apply acc i in foldOrder accNext is
         apply :: (Array Int (Set Int), Bool) -> Int
               -> (Array Int (Set Int), Bool)
         apply (arr, chg) i =
@@ -793,10 +799,14 @@ dominators n preds
         step arr i = case predsArr ! i of
           (p : ps) ->
             -- Strict left fold so long predecessor lists cannot
-            -- stack intersection suspensions.
-            Set.insert i (Data.List.foldl' Set.intersection (arr ! p)
-                            [arr ! q | q <- ps])
+            -- stack intersection suspensions (total explicit
+            -- recursion replacing 'Data.List.foldl'').
+            Set.insert i (foldInter (arr ! p) [arr ! q | q <- ps])
           _ -> Set.singleton i
+        foldInter :: Set Int -> [Set Int] -> Set Int
+        foldInter acc [] = acc
+        foldInter acc (s : ss) =
+          let !accNext = Set.intersection acc s in foldInter accNext ss
 
 -- ---------------------------------------------------------------------------
 -- * Terminators and labels
