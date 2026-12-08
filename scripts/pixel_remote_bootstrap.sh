@@ -578,6 +578,34 @@ if [[ "${DAEMON_MODE}" == "on" ]]; then
   export GHC_JVM_USE_DAEMON="${GHC_JVM_USE_DAEMON:-1}"
   export GHC_JVM_USE_GHCD="${GHC_JVM_USE_GHCD:-1}"
 fi
+# ---- Caller-owned chmod-600 seatbelt profiles for jar lanes (job-1632 RCA) ----
+# pixel.sh jar lanes fail closed unless GHC_JVM_TEST_{COMPILER,RUNTIME}_PROFILE
+# point to absolute, caller-owned, mode-600 .sb files outside the writable
+# pixel-out work-root. Preserve caller-supplied paths untouched (so invalid
+# overrides still fail closed in pixel.sh); otherwise provision them under
+# ${INSTALL_PREFIX}/seatbelt/ (canonicalized via pwd -P).
+if [[ "${VARIANT}" == *-jar ]]; then
+  _sb_dir="${INSTALL_PREFIX}/seatbelt"
+  mkdir -p "${_sb_dir}" || fail "cannot create seatbelt profile dir '${_sb_dir}'"
+  _sb_dir_real="$(cd "${_sb_dir}" && pwd -P)"
+  if [[ -z "${GHC_JVM_TEST_COMPILER_PROFILE:-}" ]]; then
+    _sb_c="${_sb_dir_real}/compiler.sb"
+    if [[ ! -f "${_sb_c}" ]]; then
+      printf '(version 1)\n(allow default)\n' > "${_sb_c}"
+    fi
+    chmod 600 "${_sb_c}" || fail "cannot chmod 600 '${_sb_c}'"
+    export GHC_JVM_TEST_COMPILER_PROFILE="${_sb_c}"
+  fi
+  if [[ -z "${GHC_JVM_TEST_RUNTIME_PROFILE:-}" ]]; then
+    _sb_r="${_sb_dir_real}/runtime.sb"
+    if [[ ! -f "${_sb_r}" ]]; then
+      printf '(version 1)\n(allow default)\n' > "${_sb_r}"
+    fi
+    chmod 600 "${_sb_r}" || fail "cannot chmod 600 '${_sb_r}'"
+    export GHC_JVM_TEST_RUNTIME_PROFILE="${_sb_r}"
+  fi
+  unset _sb_dir _sb_dir_real _sb_c _sb_r
+fi
 mkdir -p "${OUT_DIR}"
 log "handing off: timeout ${TIMEOUT_S} ${PIXEL_CMD}"
 if [[ -n "${IN_NIX_SHELL:-}" ]]; then

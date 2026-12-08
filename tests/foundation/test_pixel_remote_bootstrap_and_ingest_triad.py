@@ -1241,6 +1241,141 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertIn("install-native-command-mint-receipt",
                       make_log.read_text(encoding="utf-8"))
 
+    def test_regression_jar_lane_provisions_chmod600_seatbelt_profiles(self) -> None:
+        """Regression (job-1632): jar lanes must provision & export canonical
+        caller-owned chmod-600 seatbelt profiles when unset by the caller."""
+        prefix = self.tmp / "prefix-sb"
+        install_prefix = self.tmp / "inst-sb"
+        stubbin = self.tmp / "stubbin-sb"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        env_dump = self.tmp / "pixel-sb-env.txt"
+        write_exe(
+            self.tmp / "stub-pixel-sb.sh",
+            f"#!/bin/sh\n"
+            f"printf 'C=%s\\nR=%s\\n' \"$GHC_JVM_TEST_COMPILER_PROFILE\" \"$GHC_JVM_TEST_RUNTIME_PROFILE\" > {env_dump}\n"
+            f"exit 0\n",
+        )
+        env = self.base_env()
+        env.pop("GHC_JVM_TEST_COMPILER_PROFILE", None)
+        env.pop("GHC_JVM_TEST_RUNTIME_PROFILE", None)
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-sb.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar",
+            "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/sb",
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        dumped = dict(
+            line.split("=", 1)
+            for line in env_dump.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        for key, fname in (("C", "compiler.sb"), ("R", "runtime.sb")):
+            raw = dumped.get(key, "")
+            self.assertTrue(raw.startswith("/"), f"{key} not absolute: {raw!r}")
+            p = Path(raw)
+            self.assertEqual(str(p), str(p.resolve()), f"{key} not canonical: {raw!r}")
+            self.assertTrue(p.is_file(), f"{key} missing: {raw!r}")
+            self.assertEqual(p.name, fname)
+            self.assertEqual(p.stat().st_uid, os.geteuid())
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+            self.assertIn("(version 1)", p.read_text(encoding="utf-8"))
+            self.assertFalse(p.is_relative_to(self.repo / "pixel-out"))
+
+    def test_positive_caller_supplied_seatbelt_profiles_preserved(self) -> None:
+        """Positive (+): explicit caller seatbelt profiles are forwarded unchanged."""
+        prefix = self.tmp / "prefix-sb-pos"
+        install_prefix = self.tmp / "inst-sb-pos"
+        stubbin = self.tmp / "stubbin-sb-pos"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        custom_c = (self.tmp / "custom-c.sb").resolve()
+        custom_r = (self.tmp / "custom-r.sb").resolve()
+        for p in (custom_c, custom_r):
+            p.write_text("(version 1)\n(allow default)\n; custom\n", encoding="utf-8")
+            p.chmod(0o600)
+        env_dump = self.tmp / "pixel-sb-pos-env.txt"
+        write_exe(
+            self.tmp / "stub-pixel-sb-pos.sh",
+            f"#!/bin/sh\n"
+            f"printf 'C=%s\\nR=%s\\n' \"$GHC_JVM_TEST_COMPILER_PROFILE\" \"$GHC_JVM_TEST_RUNTIME_PROFILE\" > {env_dump}\n"
+            f"exit 0\n",
+        )
+        env = self.base_env()
+        env["GHC_JVM_TEST_COMPILER_PROFILE"] = str(custom_c)
+        env["GHC_JVM_TEST_RUNTIME_PROFILE"] = str(custom_r)
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-sb-pos.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar",
+            "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/sb-pos",
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        dumped = dict(
+            line.split("=", 1)
+            for line in env_dump.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        self.assertEqual(dumped["C"], str(custom_c))
+        self.assertEqual(dumped["R"], str(custom_r))
+        self.assertIn("; custom", custom_c.read_text(encoding="utf-8"))
+
+    def test_negative_unwritable_seatbelt_dir_fails_closed(self) -> None:
+        """Negative (-): if ${INSTALL_PREFIX}/seatbelt cannot be created,
+        bootstrap fails closed before invoking pixel.sh."""
+        prefix = self.tmp / "prefix-sb-neg"
+        install_prefix = self.tmp / "inst-sb-neg"
+        install_prefix.mkdir(parents=True)
+        (install_prefix / "seatbelt").write_text("blocker-file\n", encoding="utf-8")
+        stubbin = self.tmp / "stubbin-sb-neg"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        marker = self.tmp / "pixel-sb-neg-ran"
+        write_exe(
+            self.tmp / "stub-pixel-sb-neg.sh",
+            f"#!/bin/sh\ntouch {marker}\nexit 0\n",
+        )
+        env = self.base_env()
+        env.pop("GHC_JVM_TEST_COMPILER_PROFILE", None)
+        env.pop("GHC_JVM_TEST_RUNTIME_PROFILE", None)
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-sb-neg.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar",
+            "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/sb-neg",
+            env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("seatbelt profile dir", proc.stderr)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
