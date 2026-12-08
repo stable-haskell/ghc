@@ -244,7 +244,6 @@ module Main (main) where
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
 import Data.Either (isRight)
 import Data.Int (Int64)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
 import qualified Data.ByteString as B
@@ -1510,12 +1509,17 @@ gAbi =
 -- ELF writer/verifier checks.
 -- ---------------------------------------------------------------------------
 
--- | Little-endian 64-bit load from a strict 'B.ByteString'.
+-- | Little-endian 64-bit load from a strict 'B.ByteString'
+-- (strict total recursion; INV-QUAL-004: explicit @go@ replaces
+-- the old 'Data.List.foldl'').
 getU64LE :: B.ByteString -> Int -> Word64
-getU64LE bs off = Data.List.foldl' step 0 [0 .. 7]
+getU64LE bs off = go 0 (0 :: Int)
   where
-    step :: Word64 -> Int -> Word64
-    step acc k = acc .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+    go acc k
+      | k > 7 = acc
+      | otherwise =
+          let acc' = acc .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+          in acc' `seq` go acc' (k + 1)
 
 -- | Little-endian 16-bit load from a strict 'B.ByteString'.
 getU16LE :: B.ByteString -> Int -> Word16
@@ -3434,11 +3438,17 @@ gotImage7 prog gotBase n =
    , gotWord (gotBase + fromIntegral (8 * i)))
   | i <- [0 .. n - 1]]
   where
-    gotWord a = Data.List.foldl'
-      (\acc k -> acc .|.
-        (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
-          (progCode prog)) `shiftL` (8 * k)))
-      0 [0 .. 7 :: Int]
+    -- Strict total recursion; INV-QUAL-004: explicit @go@ replaces
+    -- the old 'Data.List.foldl''.
+    gotWord a = go 0 (0 :: Int)
+      where
+        go acc k
+          | k > 7 = acc
+          | otherwise =
+              let acc' = acc .|.
+                    (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
+                      (progCode prog)) `shiftL` (8 * k))
+              in acc' `seq` go acc' (k + 1)
 
 -- | Load the shared object at @base@ with @externs@, together with its
 -- post-relocation @.got@ data image for 'runProcFMem'.
@@ -6214,13 +6224,18 @@ gLink11 =
     pltFileOff11 :: B.ByteString -> Int
     pltFileOff11 img = fromIntegral
       (u64le11 img (fromIntegral (u64le11 img 40) + 3 * 64 + 24))
-    -- | Little-endian 64-bit word at a byte offset.
+    -- | Little-endian 64-bit word at a byte offset (strict total
+    -- recursion; INV-QUAL-004: explicit @go@ replaces the old
+    -- 'Data.List.foldl'').
     u64le11 :: B.ByteString -> Int -> Word64
-    u64le11 image off = Data.List.foldl' step 0 [0 .. 7]
+    u64le11 image off = go 0 (0 :: Int)
       where
-        step :: Word64 -> Int -> Word64
-        step acc k = acc
-          .|. (fromIntegral (B.index image (off + k)) `shiftL` (8 * k))
+        go acc k
+          | k > 7 = acc
+          | otherwise =
+              let acc' = acc
+                    .|. (fromIntegral (B.index image (off + k)) `shiftL` (8 * k))
+              in acc' `seq` go acc' (k + 1)
     -- | The bound IFUNC slot value: @base + resolver@.
     ifuncSlot11 :: Either String Word64
     ifuncSlot11 = do
@@ -6228,13 +6243,19 @@ gLink11 =
       lay <- dynLayout11A
       let slot = dynBase11A + dynGotAddr lay + 16
       Right (gotWord11 prog slot)
-    -- | Little-endian 64-bit word from a loaded program image.
+    -- | Little-endian 64-bit word from a loaded program image
+    -- (strict total recursion; INV-QUAL-004: explicit @go@ replaces
+    -- the old 'Data.List.foldl'').
     gotWord11 :: Prog -> Word64 -> Word64
-    gotWord11 prog a = Data.List.foldl'
-      (\acc k -> acc .|.
-        (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
-          (progCode prog)) `shiftL` (8 * k)))
-      0 [0 .. 7 :: Int]
+    gotWord11 prog a = go 0 (0 :: Int)
+      where
+        go acc k
+          | k > 7 = acc
+          | otherwise =
+              let acc' = acc .|.
+                    (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
+                      (progCode prog)) `shiftL` (8 * k))
+              in acc' `seq` go acc' (k + 1)
     -- | The link-base-0 resolver offset of the provider IFUNC entry.
     resOff11 :: Word64
     resOff11 = fromIntegral (dynOff11A "resolver11")
@@ -6393,16 +6414,22 @@ gNeg11 =
     fullNeg11ABytes = either (const B.empty) id fullObj11A
     fullNegExec11Bytes :: B.ByteString
     fullNegExec11Bytes = either (const B.empty) id fullObjExec11
-    -- | File offset of the @.rela.plt@ @sh_info@ field.
+    -- | File offset of the @.rela.plt@ @sh_info@ field (strict total
+    -- recursion; INV-QUAL-004: explicit @go@ replaces the old
+    -- 'Data.List.foldl'').
     shinfoOff11 :: Int
     shinfoOff11 = fromIntegral (u64 imaging 40) + 5 * 64 + 44
       where
         imaging = fullNeg11ABytes
-        u64 bs off = Data.List.foldl' step 0 [0 .. 7 :: Int]
+        u64 :: B.ByteString -> Int -> Word64
+        u64 bs off = go 0 (0 :: Int)
           where
-            step :: Word64 -> Int -> Word64
-            step acc k = acc
-              .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+            go acc k
+              | k > 7 = acc
+              | otherwise =
+                  let acc' = acc
+                        .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+                  in acc' `seq` go acc' (k + 1)
     -- | File offset of the @.rela.plt@ entry type field.
     relaTypeOff11 :: Int
     relaTypeOff11 = relaPltFileOff11 + 8
@@ -6414,11 +6441,17 @@ gNeg11 =
       where
         imaging = fullNeg11ABytes
         shoffField = 40
-        u64 bs off = Data.List.foldl' step 0 [0 .. 7 :: Int]
+        -- Strict total recursion; INV-QUAL-004: explicit @go@ replaces
+        -- the old 'Data.List.foldl''.
+        u64 :: B.ByteString -> Int -> Word64
+        u64 bs off = go 0 (0 :: Int)
           where
-            step :: Word64 -> Int -> Word64
-            step acc k = acc
-              .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+            go acc k
+              | k > 7 = acc
+              | otherwise =
+                  let acc' = acc
+                        .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+                  in acc' `seq` go acc' (k + 1)
 
 -- ---------------------------------------------------------------------------
 -- Slice 11 regression pins.

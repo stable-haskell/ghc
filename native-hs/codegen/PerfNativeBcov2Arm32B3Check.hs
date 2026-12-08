@@ -81,7 +81,6 @@ import Data.Bits ((.&.), shiftR)
 import Data.Char (toUpper)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
@@ -133,11 +132,26 @@ checkEq ref want got label =
 -- Shared references
 -- ---------------------------------------------------------------
 
--- | Apply emitted moves to a symbolic slot file.
+-- | Apply emitted moves to a symbolic slot file (strict total recursion;
+-- INV-QUAL-004: explicit @go@ replaces the old 'Data.List.foldl'').
 applyMoves :: Map.Map Int Int -> [SlotMove] -> Map.Map Int Int
-applyMoves = Data.List.foldl' step
+applyMoves env moves = go env moves
   where
-    step env (SlotMove d s) = Map.insert d (Map.findWithDefault (-1) s env) env
+    go acc [] = acc
+    go acc (SlotMove d s : rest) =
+      let acc' = Map.insert d (Map.findWithDefault (-1) s acc) acc
+      in acc' `seq` go acc' rest
+
+-- | Maximum slot mentioned in a move list (strict total recursion;
+-- INV-QUAL-004: explicit @go@ replaces the old 'Data.List.foldl'' 'max').
+maxSlotBound :: [(Int, Int)] -> Int
+maxSlotBound pairs = go 0 pairs
+  where
+    go acc [] = acc
+    go acc ((d, s) : rest) =
+      let acc1 = if d > acc then d else acc
+          acc2 = if s > acc1 then s else acc1
+      in acc2 `seq` go acc2 rest
 
 -- | Symbolic slot file covering every mentioned slot.
 symSlots :: [(Int, Int)] -> Map.Map Int Int
@@ -224,7 +238,7 @@ agreementMoves ref = do
           -- destination; every real destination is written once.
           realDsts = [d | d <- dsts, d /= t]
       in do
-        check r (1 + Data.List.foldl' max 0 (concatMap (\(d, s) -> [d, s]) p) == t) "P1 tmp slot"
+        check r (1 + maxSlotBound p == t) "P1 tmp slot"
         check r (length realDsts == Set.size (Set.fromList realDsts)) "P1 single writer"
         check r (not (t `elem` [d | (d, _) <- dedupB3 p])) "P1 tmp distinct"
 

@@ -27,7 +27,6 @@ import Data.Bits (complement, shiftL, shiftR, (.&.), (.|.))
 import Data.Either (isLeft)
 import Data.Int (Int32, Int64)
 import Data.List (isInfixOf)
-import qualified Data.List as List
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
@@ -1058,9 +1057,14 @@ gDivMod =
 -- Atomics: LDREX\/STREX and LDREXD\/STREXD retry loops on the oracle.
 -- ---------------------------------------------------------------------------
 
--- | Build RAM from (address, word) pairs.
+-- | Build RAM from (address, word) pairs (strict total recursion;
+-- INV-QUAL-004: explicit @go@ replaces the old 'List.foldl'').
 memWith32 :: [(Word32, Word32)] -> Mem
-memWith32 kvs = cpuMem (List.foldl' (\c (a, v) -> writeMem32 c a v) initCpu kvs)
+memWith32 kvs = cpuMem (go initCpu kvs)
+  where
+    go acc [] = acc
+    go acc ((a, v) : rest) =
+      let acc' = writeMem32 acc a v in acc' `seq` go acc' rest
 
 -- | Build RAM from (address, doubleword) pairs (little-endian).
 memWith64 :: [(Word32, Word64)] -> Mem
