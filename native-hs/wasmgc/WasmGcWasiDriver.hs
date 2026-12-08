@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | WASI paired-CLI driver synthesis for the WasmGC backend.
 --
@@ -75,7 +76,6 @@ module WasmGcWasiDriver
 
 import Data.Char (ord)
 import Data.List (findIndex, isInfixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word8)
@@ -2453,8 +2453,13 @@ addSig groups sig = case findIndex isSig (flattenTypes groups) of
 -- first occurrences kept in order.  Output is identical to
 -- @nub@ on the same input (See Note [B3 WasmGC Host FFI Perf]).
 orderedNubB3 :: Ord a => [a] -> [a]
-orderedNubB3 = reverse . snd . Data.List.foldl' step (Set.empty, [])
+orderedNubB3 xs = reverse (snd (goNub (Set.empty, []) xs))
   where
+    -- | Total strict dedup replacing the former 'Data.List.foldl''
+    -- site; identical order-preserving output on every input.
+    goNub :: Ord a => (Set.Set a, [a]) -> [a] -> (Set.Set a, [a])
+    goNub !acc [] = acc
+    goNub !acc (x : rest) = goNub (step acc x) rest
     step (seen, kept) x
       | Set.member x seen = (seen, kept)
       | otherwise = (Set.insert x seen, x : kept)
@@ -2477,7 +2482,15 @@ addSigsB3 groups sigs = (groups ++ appended, reverse idxRev)
       | (sub, i) <- zip (flattenTypes groups) [(0 :: Int) ..]
       , CT_Func sig' <- [stComp sub]
       ]
-    (_, _, appDL, idxRev) = Data.List.foldl' step (seed, flatLen, id, []) sigs
+    (_, _, appDL, idxRev) = goSig (seed, flatLen, id, []) sigs
+    -- | Total strict signature interning replacing the former
+    -- 'Data.List.foldl'' site; identical groups and indices.
+    goSig
+      :: (Map.Map String Word32, Int, [RecGroup] -> [RecGroup], [Word32])
+      -> [FuncType]
+      -> (Map.Map String Word32, Int, [RecGroup] -> [RecGroup], [Word32])
+    goSig !acc [] = acc
+    goSig !acc (sig : rest) = goSig (step acc sig) rest
     appended :: [RecGroup]
     appended = appDL []
     step

@@ -5,7 +5,7 @@
 --
 -- Every counted assertion prints only on failure; the suite exits 0
 -- with @>= 500@ assertions and @0@ failures when green.
-module Main where
+module Main (main) where
 
 import Control.Monad (forM_, unless, when)
 import Data.Char (isHexDigit)

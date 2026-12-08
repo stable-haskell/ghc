@@ -7,7 +7,7 @@
 -- bench/NoFib cell resolves to a kernel; every JSON renderer emits
 -- its exact schema keys in canonical order. Prints the assertion
 -- total and the failure list; exits non-zero on any failure.
-module Main where
+module Main (main) where
 
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, tails)
 import Data.Word (Word8)

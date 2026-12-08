@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | LEB128 and related binary codecs for the W3C WebAssembly binary format.
@@ -46,13 +47,6 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl')
 import Data.Word (Word8, Word32, Word64)
 
 -- | Encode an unsigned integer as unsigned LEB128.
@@ -477,10 +471,16 @@ word64ToLeBytes w = [fromIntegral (w `shiftR` (8 * i)) | i <- ([0 .. 7] :: [Int]
 
 -- | 8 little-endian bytes as a 'Word64'.
 leBytesToWord64 :: [Word8] -> Word64
-leBytesToWord64 bytes =
-  -- Strict left fold: the lazy 'foldl' would build a thunk chain over
-  -- the byte lanes; 'foldl'' keeps the accumulator in WHNF.
-  foldl' (.|.) 0 [fromIntegral b `shiftL` (8 * i) | (i, b) <- zip ([0 ..] :: [Int]) bytes]
+leBytesToWord64 bytes = goOr 0 lanes
+  where
+    lanes :: [Word64]
+    lanes = [fromIntegral b `shiftL` (8 * i) | (i, b) <- zip ([0 ..] :: [Int]) bytes]
+    -- | Total strict lane merge replacing the former 'Data.List.foldl''
+    -- site: a pattern-matched tail recursion with a strict accumulator,
+    -- identical values on every input.
+    goOr :: Word64 -> [Word64] -> Word64
+    goOr !acc [] = acc
+    goOr !acc (w : rest) = goOr (acc .|. w) rest
 
 -- | Encode a 'Double' as 8 little-endian IEEE-754 bytes.
 encodeF64 :: Double -> [Word8]

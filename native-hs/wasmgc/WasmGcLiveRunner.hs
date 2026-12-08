@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Live wasmtime-47 campaign runner for the WasmGC WASI kernels.
 --
@@ -52,7 +53,6 @@ import qualified Data.ByteString as BS
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket_, catch, evaluate, try)
 import Control.Monad (replicateM)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory (createDirectory, createDirectoryIfMissing, removeDirectory)
@@ -130,7 +130,7 @@ allKernels = [minBound .. maxBound]
 -- 'lines' (two passes), and averages blocks with 'sum'/'length' (two
 -- passes). The B3 twins pin the same outcomes with one strict
 -- 'Map.Map' probe ('kernelIndexB3', 'kernelByProgramNameB3'), one
--- strict 'foldl'' pass ('meanDoubleB3'), a single-character-scan
+-- strict total-recursion pass ('meanDoubleB3'), a single-character-scan
 -- stdout parser ('parseLiveStdoutB3'), and a single-cons interleave
 -- ('interleavePairsB3') — O(N log N) worst case, O(N) on the hot
 -- paths (See Note [B3 WasmGC Runner Perf]).
@@ -226,16 +226,19 @@ meanDouble :: [Double] -> Double
 meanDouble [] = 0
 meanDouble xs = sum xs / fromIntegral (length xs)
 
--- | B3 twin of 'meanDouble': one strict 'foldl'' pass, identical
--- outcomes including the empty-input 0
+-- | B3 twin of 'meanDouble': one total strict recursion pass,
+-- identical outcomes including the empty-input 0
 -- (See Note [B3 WasmGC Runner Perf]).
 meanDoubleB3 :: [Double] -> Double
-meanDoubleB3 xs = case Data.List.foldl' step (0 :: Double, 0 :: Int) xs of
+meanDoubleB3 xs = case goMean (0 :: Double, 0 :: Int) xs of
   (_, 0) -> 0
   (total, n) -> total / fromIntegral n
   where
-    step :: (Double, Int) -> Double -> (Double, Int)
-    step (s, n) x = (s + x, n + 1)
+    -- | Total strict mean accumulation replacing the former
+    -- 'Data.List.foldl'' site; identical means on every input.
+    goMean :: (Double, Int) -> [Double] -> (Double, Int)
+    goMean !acc [] = acc
+    goMean !(s, n) (x : rest) = goMean (s + x, n + 1) rest
 
 -- | B3 twin of 'parseLiveStdout': the same six-line protocol parsed in
 -- a single character scan (strips @\\r@ while splitting lines, no

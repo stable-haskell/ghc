@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Phase-2 structural parser and verifier.
 --
@@ -24,7 +25,6 @@ module WasmGcPhase2Verifier
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-import qualified Data.List as List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -828,7 +828,7 @@ verifyPhase2Bytes bs = do
 
 -- | Count @(return_call, return_call_ref)@ over a phase-2 base
 -- module in one fused strict pass: function bodies and global
--- initialisers are folded separately and combined, so no
+-- initialisers are traversed separately and combined, so no
 -- intermediate concatenated body list is allocated.  Counts are
 -- identical to 'countTailCalls'
 -- (See Note [B3 WasmGC Host FFI Perf]).
@@ -837,10 +837,15 @@ countTailCallsB3 mod_ = combine funcCalls globalCalls
   where
     funcCalls :: (Int, Int)
     funcCalls =
-      List.foldl' add (0, 0) (map (countInstrs . wfBody) (wmFuncs mod_))
+      goAdd (0, 0) (map (countInstrs . wfBody) (wmFuncs mod_))
     globalCalls :: (Int, Int)
     globalCalls =
-      List.foldl' add (0, 0) (map (countInstrs . wgInit) (wmGlobals mod_))
+      goAdd (0, 0) (map (countInstrs . wgInit) (wmGlobals mod_))
+    -- | Total strict census merge replacing the former
+    -- 'Data.List.foldl'' site; identical counts on every module.
+    goAdd :: (Int, Int) -> [(Int, Int)] -> (Int, Int)
+    goAdd !acc [] = acc
+    goAdd !acc (pair : rest) = goAdd (add acc pair) rest
     add :: (Int, Int) -> (Int, Int) -> (Int, Int)
     add (a, b) (c, d) = (a + c, b + d)
     combine :: (Int, Int) -> (Int, Int) -> (Int, Int)

@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Phase-2 WasmGC AST layer: Wasm 3.0 tail-call helpers and the
@@ -49,13 +50,6 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -282,8 +276,13 @@ countTailCalls mod_ = countInstrs topInstrs
 -- | Count @(return_call, return_call_ref)@ over instruction lists,
 -- descending into structured bodies.
 countInstrs :: [Instr] -> (Int, Int)
-countInstrs = foldl' add (0, 0)
+countInstrs = goCount (0, 0)
   where
+    -- | Total strict tail recursion replacing the former
+    -- 'Data.List.foldl'' site; identical counts on every input.
+    goCount :: (Int, Int) -> [Instr] -> (Int, Int)
+    goCount !acc [] = acc
+    goCount !acc (instr : rest) = goCount (add acc instr) rest
     add (calls, refs) instr = case instr of
       I_ReturnCall _ -> (calls + 1, refs)
       I_ReturnCallRef _ -> (calls, refs + 1)
@@ -295,8 +294,9 @@ countInstrs = foldl' add (0, 0)
 
 -- Note [B3 WasmGC Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
--- Both 'countInstrs' and 'countInstrsB3' fold with the strict
--- 'foldl'', threading strict accumulators through one fused pass
+-- Both 'countInstrs' and 'countInstrsB3' traverse with a total
+-- strict tail recursion, threading strict accumulators through one
+-- fused pass
 -- (identical counts), and 'encodeMemorySection' splices one fresh
 -- list per memory with '(++)'. The B3 twin 'putMemorySectionB3'
 -- renders the whole
@@ -308,8 +308,13 @@ countInstrs = foldl' add (0, 0)
 -- identical counts to 'countInstrs'
 -- (See Note [B3 WasmGC Emit Perf]).
 countInstrsB3 :: [Instr] -> (Int, Int)
-countInstrsB3 = foldl' add (0, 0)
+countInstrsB3 = goCount (0, 0)
   where
+    -- | Total strict tail recursion replacing the former
+    -- 'Data.List.foldl'' site; identical counts on every input.
+    goCount :: (Int, Int) -> [Instr] -> (Int, Int)
+    goCount !acc [] = acc
+    goCount !acc (instr : rest) = goCount (add acc instr) rest
     add (calls, refs) instr = case instr of
       I_ReturnCall _ -> (calls + 1, refs)
       I_ReturnCallRef _ -> (calls, refs + 1)

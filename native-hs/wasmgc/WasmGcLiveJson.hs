@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Minimal JSON emitters for the WasmGC live-timing differential.
 --
@@ -36,7 +37,6 @@ module WasmGcLiveJson
   ) where
 
 import Data.List (intercalate)
-import qualified Data.List (foldl')
 
 -- Note [B3 WasmGC Runner Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -422,7 +422,7 @@ renderNofibResultB3 nm =
     ] ""
 
 -- | B3 twin of 'renderNofibPayload': byte-identical; the geomean uses
--- one strict fold instead of 'sum (map log good)' plus 'length'.
+-- one total strict traversal instead of 'sum (map log good)' plus 'length'.
 renderNofibPayloadB3 :: String -> [String] -> [Double] -> String
 renderNofibPayloadB3 host resultJsons ratios =
   objS
@@ -432,8 +432,15 @@ renderNofibPayloadB3 host resultJsons ratios =
     , fieldRaw "summary" (showString "{\"passed\":" . shows count . showString ",\"total\":" . shows count . showString ",\"geomean_ratio\":" . showString (showNum geo) . showChar '}')
     ] ""
   where
-    (total :: Double, countLog :: Int) =
-      Data.List.foldl' (\(s, n) r -> if not (isNaN r) && not (isInfinite r) && r > 0 then (s + log r, n + 1) else (s, n)) (0, 0) ratios
+    (total :: Double, countLog :: Int) = goGeo (0, 0) ratios
+    -- | Total strict geomean accumulation replacing the former
+    -- 'Data.List.foldl'' site; identical summaries on every input.
+    goGeo :: (Double, Int) -> [Double] -> (Double, Int)
+    goGeo !acc [] = acc
+    goGeo !(s, n) (r : rest)
+      | not (isNaN r) && not (isInfinite r) && r > 0 =
+          goGeo (s + log r, n + 1) rest
+      | otherwise = goGeo (s, n) rest
     geo :: Double
     geo
       | countLog == 0 = 0
