@@ -588,8 +588,10 @@ filterDecls = filter (isHandled . unLoc . fst)
 
 -- | Go through all class declarations and filter their sub-declarations
 filterClasses :: [(LHsDecl GhcRn, doc)] -> [(LHsDecl GhcRn, doc)]
-filterClasses = map (first (fmap filterClass))
+-- XRec (GhcPass 'Renamed) does not reduce far enough for Functor.
+filterClasses = map (first mapDecl)
   where
+    mapDecl (L l d) = L l (filterClass d)
     filterClass (TyClD x c@(ClassDecl {})) =
       TyClD x $ c { tcdSigs =
         filter (liftA2 (||) (isUserSig . unLoc) isMinimalLSig) (tcdSigs c) }
