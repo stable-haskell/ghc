@@ -871,17 +871,18 @@ addTickApplicativeArg isGuard (op, arg) =
         <*> pure isBody
   addTickArg (ApplicativeArgMany x stmts ret pat ctxt) =
 #if defined(__MHS__)
-    -- ApplicativeArgMany's pass stays SyntaxExprTc, so its LPat does not
-    -- match addTickLPat. Tick the pattern at GhcTc and coerce it back.
-    let pat' = unsafeCoerce pat :: LPat GhcTc
-    in bindLocals pat' $
-         (unsafeCoerce <$>
-           (ApplicativeArgMany x
-             <$> addTickLStmts isGuard stmts
-             <*> (unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret))
-             <*> (unsafeCoerce <$> addTickLPat pat')
-             <*> pure ctxt)
-           :: TM (ApplicativeArg GhcTc))
+    -- MicroHs instantiates this constructor's pass as SyntaxExprTc, so
+    -- `ret` is not HsExpr GhcTc and `pat` is not LPat GhcTc. Pin every
+    -- payload, then rebuild the argument at GhcTc.
+    let pat'   = unsafeCoerce pat   :: LPat GhcTc
+        stmts' = unsafeCoerce stmts :: [ExprLStmt GhcTc]
+        ret'   = unsafeCoerce ret   :: HsExpr GhcTc
+    in bindLocals pat' $ do
+         stmts'' <- addTickLStmts isGuard stmts'
+         expr'   <- unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret')
+         pat''   <- addTickLPat pat'
+         return (ApplicativeArgMany (unsafeCoerce x) stmts'' expr' pat'' ctxt
+                   :: ApplicativeArg GhcTc)
 #else
     bindLocals pat $
       ApplicativeArgMany x
