@@ -119,6 +119,7 @@ pureFuncModule groups sig body fname =
     , wmExports = [ExpFunc "main" 0]
     , wmStart = Nothing
     , wmElems = []
+    , wmMems = []
     }
 
 extT :: Bool -> ValType
@@ -218,6 +219,7 @@ sectionEncoding ref = do
         , wmExports = []
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   expectLeft ref "br_on_cast 2-result label rejected" (verifyWasmModule brBad)
   expectLeft ref "br_on_cast 2-result label bytes rejected"
@@ -246,6 +248,7 @@ sectionEncoding ref = do
         , wmExports = [ExpFunc "main" 0]
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "extern global verifies" (verifyWasmModule globMod)
   _ <- expectRight ref "extern global bytes verify" (verifyWasmGcBytes (writeWasm globMod))
@@ -288,6 +291,7 @@ sectionSubtyping ref = do
           , wmExports = []
           , wmStart = Nothing
           , wmElems = []
+          , wmMems = []
           }
   expectLeft ref "null extern as non-null extern arg rejected"
     (verifyWasmModule (mkBody [I_RefNull HT_Extern, I_Call 1]))
@@ -324,6 +328,7 @@ sectionSubtyping ref = do
         , wmExports = []
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   expectLeft ref "externref without any.convert_extern rejected" (verifyWasmModule badAny)
   -- Negative: any passed directly where extern is expected.
@@ -342,6 +347,7 @@ sectionSubtyping ref = do
         , wmExports = []
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   expectLeft ref "anyref without extern.convert_any rejected" (verifyWasmModule badExt)
   -- Negative: func passed where extern expected (disjoint hierarchies).
@@ -381,6 +387,7 @@ sectionSubtyping ref = do
           , wmExports = []
           , wmStart = Nothing
           , wmElems = []
+          , wmMems = []
           }
       cases =
         [ ("extern passed where func expected", funcT, extT True)
@@ -406,6 +413,7 @@ sectionSubtyping ref = do
         , wmExports = []
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "extern identity verifies" (verifyWasmModule identExt)
   _ <- expectRight ref "extern identity bytes verify" (verifyWasmGcBytes (writeWasm identExt))
@@ -424,6 +432,7 @@ sectionSubtyping ref = do
         , wmExports = []
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "i31 passed where any expected verifies" (verifyWasmModule i31toAny)
   _ <- expectRight ref "i31-to-any bytes verify" (verifyWasmGcBytes (writeWasm i31toAny))
@@ -486,6 +495,7 @@ sectionSim ref = do
         , wmExports = [ExpFunc "main" 0]
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "boxRt verifies" (verifyWasmModule boxMod)
   _ <- expectRight ref "boxRt bytes verify" (verifyWasmGcBytes (writeWasm boxMod))
@@ -506,6 +516,7 @@ sectionSim ref = do
         , wmExports = [ExpFunc "main" 0]
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "boxNull verifies" (verifyWasmModule boxNull)
   _ <- expectRight ref "boxNull bytes verify" (verifyWasmGcBytes (writeWasm boxNull))
@@ -589,6 +600,7 @@ sectionSim ref = do
         , wmExports = [ExpFunc "main" 0]
         , wmStart = Nothing
         , wmElems = []
+        , wmMems = []
         }
   _ <- expectRight ref "globSim verifies" (verifyWasmModule globSim)
   checkSimEq ref "extern global reads null" globSim [] [1]
@@ -1218,6 +1230,7 @@ fixtureF7 =
     , wmExports = [ExpFunc "main" 0, ExpFunc "nullCheck" 1]
     , wmStart = Nothing
     , wmElems = []
+    , wmMems = []
     }
 
 -- | Fixture F8: cyclic JS object graphs, arrays and closures through

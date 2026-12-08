@@ -143,7 +143,6 @@
 -- deduplicated in first-use order, and every table uses ordered maps.
 module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10, dedupElemB3, exportNamesUniqueB3) where
 
-import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -3771,8 +3770,8 @@ data Env = Env
 -- results up to heap subtyping (See Note [Lifted heap references in
 -- WasmGC]).
 checkTail :: TypeEnv -> Env -> [ValType] -> Bool -> Either String ()
-checkTail te env sorts tail
-  | not tail = Right ()
+checkTail te env sorts isTail
+  | not isTail = Right ()
   | length sorts == length (envResults env)
   , and (zipWith (heapSubtypeOf te) sorts (envResults env)) = Right ()
   | otherwise = refuse "tail produces sorts different from function results"
@@ -3956,9 +3955,9 @@ cmpCallArg ctx env expected arg = case expected of
 -- (See Note [Standard output in WasmGC]), so they bypass target
 -- resolution.
 cmpCall :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpCall ctx env fun args tail
-  | isItosIdent fun = cmpItos ctx env args tail
-  | isHPutStr2Ident fun = cmpPutStr ctx env args tail
+cmpCall ctx env fun args isTail
+  | isItosIdent fun = cmpItos ctx env args isTail
+  | isHPutStr2Ident fun = cmpPutStr ctx env args isTail
   | otherwise = do
   target <- resolveCallTarget ctx env fun
   case target of
@@ -3968,50 +3967,50 @@ cmpCall ctx env fun args tail
       fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
       _ <- checkArity params
       argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip params args)
-      return (finish tail results argCode [I_Call fidx] (I_ReturnCall fidx))
+      return (finish isTail results argCode [I_Call fidx] (I_ReturnCall fidx))
     CTLocal sigIdx sig -> do
       let params = ftParams sig
           results = ftResults sig
       _ <- checkArity params
       argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip params args)
       (funCode, _) <- cmpVar ctx env fun
-      return (finish tail results (argCode ++ funCode) [I_CallRef sigIdx] (I_ReturnCallRef sigIdx))
+      return (finish isTail results (argCode ++ funCode) [I_CallRef sigIdx] (I_ReturnCallRef sigIdx))
   where
     checkArity params = case length args == length params of
       True -> Right ()
       False -> refuse "call argument count disagrees with parameter count"
-    finish isTail results argCode plain ret
-      | not isTail = (argCode ++ plain, results)
+    finish doTail results argCode plain ret
+      | not doTail = (argCode ++ plain, results)
       | results == envResults env = (argCode ++ [ret], results)
       | otherwise = (argCode ++ plain ++ [I_Return], results)
 
 -- | Compile a Tier-3 primop (See Note [Tier-3 primop families]) or an
 -- effect intrinsic.
 cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> Bool -> Either String ([Instr], [ValType])
-cmpOp ctx env op args resReps mTycon tail = case op of
+cmpOp ctx env op args resReps mTycon isTail = case op of
   MPrimOp name -> case primSpec name of
     Just spec -> do
       _ <- checkCount (psArity spec)
       frags <- mapM (uncurry (cmpPrimLane ctx env)) (zip (psLanes spec) args)
-      _ <- checkTail (cxTe ctx) env [psResult spec] tail
+      _ <- checkTail (cxTe ctx) env [psResult spec] isTail
       return (psEmit spec frags, [psResult spec])
     Nothing
       -- See Note [Tier-3 primop families]: the dual-lane
       -- quotient\/remainder primops lower to the guarded single-lane
       -- fragments, so they bypass the fixed-arity table.
-      | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args tail
+      | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args isTail
       -- See Note [Carry and overflow pairs in WasmGC].
-      | Just pair <- carryPair name -> cmpCarryPair ctx env pair args tail
+      | Just pair <- carryPair name -> cmpCarryPair ctx env pair args isTail
       -- See Note [Tag conversions in WasmGC]: the tag-conversion
       -- pair bypasses the table (and the intrinsics below) with its
       -- own enumeration-annotated lowering.
-      | name == "tagToEnum#" -> cmpTagToEnum ctx env args resReps mTycon tail
-      | name == "dataToTag#" -> cmpDataToTag ctx env args resReps tail
+      | name == "tagToEnum#" -> cmpTagToEnum ctx env args resReps mTycon isTail
+      | name == "dataToTag#" -> cmpDataToTag ctx env args resReps isTail
       -- See Note [Action closures through state primops in WasmGC]:
       -- action applications carry their captures, so they bypass
       -- the fixed-arity table even though they stay listed there
       -- for thunk classification ('isIntrinsicOp').
-      | name `elem` actionPrimops -> cmpActionPrimop ctx env name args tail
+      | name `elem` actionPrimops -> cmpActionPrimop ctx env name args isTail
       | otherwise -> case lookup name intrinsicArgCounts of
           Just arity -> do
             -- See Note [Sequential synchronisation cells in WasmGC]:
@@ -4022,14 +4021,14 @@ cmpOp ctx env op args resReps mTycon tail = case op of
             _ <- case length args' == arity of
               True -> Right ()
               False -> refuse "primop arity disagrees with operand count"
-            cmpIntrinsic ctx env name args' tail
+            cmpIntrinsic ctx env name args' isTail
           Nothing -> refusePrimop name
   MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
   MForeignDynamic _ _
-    | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
+    | isJavascriptOp op -> cmpJsCall ctx env op args resReps isTail
     | otherwise -> refuse "foreign calls and primcalls are unsupported"
   MForeignStatic _ _ _ _
-    | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
+    | isJavascriptOp op -> cmpJsCall ctx env op args resReps isTail
     | otherwise -> refuse "foreign calls and primcalls are unsupported"
   where
     checkCount arity = case length args == arity of
@@ -4042,13 +4041,13 @@ cmpOp ctx env op args resReps mTycon tail = case op of
 -- Operand fragments re-evaluate once per lane: int-lane argument code
 -- is pure, so the duplication cannot change the value.
 cmpQuotRem :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpQuotRem ctx env name args tail = do
+cmpQuotRem ctx env name args isTail = do
   (num, den) <- case args of
     [n, d] -> Right (n, d)
     _ -> refuse "primop arity disagrees with operand count"
   nCode <- cmpPrimLane ctx env LaneI64 num
   dCode <- cmpPrimLane ctx env LaneI64 den
-  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] tail
+  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] isTail
   let (quotFrag, remFrag) = case name of
         "quotRemWord#" -> (binI64 I_I64DivU, binI64 I_I64RemU)
         _ -> (quotS, remS)
@@ -4058,13 +4057,13 @@ cmpQuotRem ctx env name args tail = do
 -- pairs in WasmGC]): both lanes are recomputed from the pure operand
 -- fragments, exactly like 'cmpQuotRem'.
 cmpCarryPair :: Ctx -> Env -> ([Instr] -> [Instr] -> [Instr], [Instr] -> [Instr] -> [Instr]) -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpCarryPair ctx env (lane0, lane1) args tail = do
+cmpCarryPair ctx env (lane0, lane1) args isTail = do
   (a, b) <- case args of
     [x, y] -> Right (x, y)
     _ -> refuse "primop arity disagrees with operand count"
   aCode <- cmpPrimLane ctx env LaneI64 a
   bCode <- cmpPrimLane ctx env LaneI64 b
-  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] tail
+  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] isTail
   return (lane0 aCode bCode ++ lane1 aCode bCode, [VT_I64, VT_I64])
 
 -- Note [Tag conversions in WasmGC]
@@ -4114,7 +4113,7 @@ cmpCarryPair ctx env (lane0, lane1) args tail = do
 -- WasmGC]): the 0-based tag becomes the constructor whose stored
 -- 1-based tag is one higher; out-of-range tags trap.
 cmpTagToEnum :: Ctx -> Env -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> Bool -> Either String ([Instr], [ValType])
-cmpTagToEnum ctx env args resReps mTycon tail = do
+cmpTagToEnum ctx env args resReps mTycon isTail = do
   _ <- case resReps of
     [MstgRep "lifted"] -> Right ()
     _ -> refuse "tagToEnum# result must be a single lifted value"
@@ -4131,7 +4130,7 @@ cmpTagToEnum ctx env args resReps mTycon tail = do
     [single] -> cmpPrimLane ctx env LaneI64 single
     _ -> refuse "primop arity disagrees with operand count"
   let parentSort = VT_Ref (RefType True (HT_Var tyIdx))
-  _ <- checkTail te env [parentSort] tail
+  _ <- checkTail te env [parentSort] isTail
   let base = [I_Unreachable]
       chain = foldr (wrapArm tagCode parentSort) base (sortOn snd tagged)
   return (chain, [parentSort])
@@ -4165,7 +4164,7 @@ tyconCons te tycon =
 -- | Constructor tag read (See Note [Tag conversions in WasmGC]): the
 -- stored 1-based tag word minus one.
 cmpDataToTag :: Ctx -> Env -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
-cmpDataToTag ctx env args resReps tail = do
+cmpDataToTag ctx env args resReps isTail = do
   _ <- case resReps of
     [rep] | isIntRep rep -> Right ()
     _ -> refuse "dataToTag# result must be a single int lane"
@@ -4182,7 +4181,7 @@ cmpDataToTag ctx env args resReps tail = do
       | idx `elem` Map.elems (teTyIdx te) -> Right idx
       | otherwise -> refuse "dataToTag# scrutinee must be a heap reference"
     _ -> refuse "dataToTag# scrutinee must be a reference"
-  _ <- checkTail te env [VT_I64] tail
+  _ <- checkTail te env [VT_I64] isTail
   return (argCode ++ [I_StructGet structIdx 0, I_I64ExtendI32U, I_I64Const 1, I_I64Sub], [VT_I64])
 
 -- | Compile a @javascript@ foreign call to a host import call. The
@@ -4192,7 +4191,7 @@ cmpDataToTag ctx env args resReps tail = do
 -- their boundary lanes (@i64@ integers, @(ref null extern)@
 -- references); results are checked against the enclosing tail.
 cmpJsCall :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
-cmpJsCall ctx env op args resReps tail = do
+cmpJsCall ctx env op args resReps isTail = do
   argLanes <- mapM (laneOfArg ctx env) args
   resLanes <- mapM jsLaneOfRep resReps
   (snippet, safety, dyn, sig) <- siteKeyOf op argLanes resReps
@@ -4203,7 +4202,7 @@ cmpJsCall ctx env op args resReps tail = do
     True -> Right ()
     False -> refuse "mstg-jsffi: internal: signature disagrees with call site"
   fidx <- lookupSiteIndex (cxJsPlan ctx) (snippet, safety, dyn, sig)
-  _ <- checkTail (cxTe ctx) env resLanes tail
+  _ <- checkTail (cxTe ctx) env resLanes isTail
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip argLanes args)
   return (argCode ++ [I_Call fidx], resLanes)
 
@@ -4551,7 +4550,7 @@ byteCompareLoop ctx env ti tmp src soff dst doff n = do
 -- @ByteArray#@\/@MutableByteArray#@ spellings
 -- (See Note [Heap byte arrays in WasmGC]).
 cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpIntrinsic ctx env name args tail = do
+cmpIntrinsic ctx env name args isTail = do
   let te = cxTe ctx
       byteRef = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
       mutRef = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
@@ -4850,7 +4849,7 @@ cmpIntrinsic ctx env name args tail = do
       [] -> return ([I_Unreachable], [valSort])
       _ -> refuse "intrinsic arity disagrees"
     _ -> refuse ("unsupported primop: " ++ name)
-  _ <- checkTail (cxTe ctx) env sorts tail
+  _ <- checkTail (cxTe ctx) env sorts isTail
   return (code, sorts)
 
 -- | Compile an action primop (See Note [Action closures through
@@ -4860,7 +4859,7 @@ cmpIntrinsic ctx env name args tail = do
 -- erased void parameter, with a legacy null token passing constant
 -- zero for word parameters.
 cmpActionPrimop :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpActionPrimop ctx env name args tail = do
+cmpActionPrimop ctx env name args isTail = do
   (funIdent, callArgs) <- case args of
     MVarArg fun : rest | not (null rest) -> Right (fun, rest)
     _ -> refuse (name ++ " needs a function argument and a state token")
@@ -4879,7 +4878,7 @@ cmpActionPrimop ctx env name args tail = do
     False -> refuse "action argument count disagrees with parameter count"
   argCode <- concat <$> mapM (uncurry cmpActionArg) (zip params callArgs)
   code <- case name of
-    "atomically#" -> Right (finish tail results argCode funCode callOp retOp)
+    "atomically#" -> Right (finish isTail results argCode funCode callOp retOp)
     _ -> do
       tmp <- maskTmpOf ctx env
       newMask <- case name of
@@ -4895,11 +4894,11 @@ cmpActionPrimop ctx env name args tail = do
             ++ callOp
             ++ [I_LocalGet tmp, I_GlobalSet mIdx]
         )
-  _ <- checkTail (cxTe ctx) env results tail
+  _ <- checkTail (cxTe ctx) env results isTail
   return (code, results)
   where
-    finish isTail res acode fcode cop rop
-      | not isTail = acode ++ fcode ++ cop
+    finish doTail res acode fcode cop rop
+      | not doTail = acode ++ fcode ++ cop
       | res == envResults env = acode ++ fcode ++ rop
       | otherwise = acode ++ fcode ++ cop ++ [I_Return]
     cmpActionArg param arg = case (param, arg) of
@@ -4910,7 +4909,7 @@ cmpActionPrimop ctx env name args tail = do
 -- WasmGC]): an unboxed integer plus a '[Char]' tail to the
 -- decimal-digit spine consed onto the tail.
 cmpItos :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpItos ctx env args tail = do
+cmpItos ctx env args isTail = do
   let te = cxTe ctx
   (numCode, spineCode) <- case args of
     [num, spine] -> do
@@ -4948,7 +4947,7 @@ cmpItos ctx env args tail = do
     True -> Right ()
     False -> refuse "print (:) tail is not a heap spine"
   (work, acc) <- itosTmpOf ctx env
-  _ <- checkTail (cxTe ctx) env [closureSort te] tail
+  _ <- checkTail (cxTe ctx) env [closureSort te] isTail
   let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
       consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
   return
@@ -4983,7 +4982,7 @@ cmpItos ctx env args tail = do
 -- WasmGC]): walk the '[Char]' spine into linear memory, append the
 -- newline byte for a 'True' flag, and issue one 'fd_write'.
 cmpPutStr :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpPutStr ctx env args tail = do
+cmpPutStr ctx env args isTail = do
   let te = cxTe ctx
   (fdCode, spineCode, newline) <- case args of
     [hdl, str, nl, _st] -> do
@@ -5026,7 +5025,7 @@ cmpPutStr ctx env args tail = do
     Just _ -> Right ()
     Nothing -> refuse ("unknown constructor: " ++ show printCharCon)
   (cur, cnt) <- putStrTmpOf ctx env
-  _ <- checkTail (cxTe ctx) env [VT_I64] tail
+  _ <- checkTail (cxTe ctx) env [VT_I64] isTail
   let nonNull idx = RefType False (HT_Var idx)
       headPayload =
         [ I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx 1
@@ -5082,7 +5081,7 @@ cmpPutStr ctx env args tail = do
 
 -- | Compile constructor construction (@struct.new@ with tag first).
 cmpCon :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpCon ctx env con args tail = do
+cmpCon ctx env con args isTail = do
   let te = cxTe ctx
   fields <- heapFieldsOf te con
   cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
@@ -5095,12 +5094,12 @@ cmpCon ctx env con args tail = do
   parentIdx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
   let parentSort = VT_Ref (RefType True (HT_Var parentIdx))
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip fieldSorts args)
-  _ <- checkTail (cxTe ctx) env [parentSort] tail
+  _ <- checkTail (cxTe ctx) env [parentSort] isTail
   return ([I_I32Const tag] ++ argCode ++ [I_StructNew cidx], [parentSort])
 
 -- | Compile field projection through a checked downcast.
 cmpSel :: Ctx -> Env -> Int -> MstgIdent -> MstgArg -> Bool -> Either String ([Instr], [ValType])
-cmpSel ctx env field con scrut tail = do
+cmpSel ctx env field con scrut isTail = do
   let te = cxTe ctx
   fields <- heapFieldsOf te con
   cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
@@ -5119,7 +5118,7 @@ cmpSel ctx env field con scrut tail = do
       pidx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
       Right [I_RefNull (HT_Var pidx)]
     MLitArg _ -> refuse "selector scrutinee must be a reference"
-  _ <- checkTail (cxTe ctx) env [fieldSort] tail
+  _ <- checkTail (cxTe ctx) env [fieldSort] isTail
   let cast = I_RefCast (RefType False (HT_Var cidx))
   return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
 
@@ -5129,7 +5128,7 @@ cmpSel ctx env field con scrut tail = do
 -- @i64@ (integer) and @f64@ (double, See Note [Float widening])
 -- scrutinees are supported with lane-matching literals.
 cmpPrimCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
-cmpPrimCase ctx env scrut binder alts tail = do
+cmpPrimCase ctx env scrut binder alts isTail = do
   (litAlts, mDef) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
   lane <- case scrutSorts of
@@ -5143,13 +5142,13 @@ cmpPrimCase ctx env scrut binder alts tail = do
   binderIdx <- stackIdxOf ctx env binder (laneSort lane)
   (defCode, defSorts, defBinders) <- case mDef of
     Just d -> do
-      (c, s) <- cmpExpr ctx env (altRhs d) tail
+      (c, s) <- cmpExpr ctx env (altRhs d) isTail
       return (c, s, altBinders d)
     -- No trailing default: the case is exhaustive
     -- (See Note [Exhaustive cases without a default in WasmGC]),
     -- so the fallthrough traps.
     Nothing -> Right ([I_Unreachable], [], [])
-  resultT <- case tail of
+  resultT <- case isTail of
     True -> singleResult env True
     False -> case defSorts of
       [sort] -> Right sort
@@ -5207,7 +5206,7 @@ cmpPrimCase ctx env scrut binder alts tail = do
     wrapLit _ _ _ _ _ = refuse "literal alternative sort disagrees with scrutinee"
     wrapEq binderIdx resultT test rhs restM = do
       rest <- restM
-      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
       _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
       return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
 
@@ -5225,8 +5224,8 @@ checkArmSort ctx env resultT (rhsCode, rhsSorts) = case rhsCode of
 -- | Compile the default arm: optionally bind the scrutinee value,
 -- then the right-hand side.
 cmpDefaultArm :: Ctx -> Env -> MstgAlt -> Word32 -> ValType -> ValType -> Bool -> Either String [Instr]
-cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort resultT tail = do
-  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort resultT isTail = do
+  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
   cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts)
 
 -- | Bind the default alternative around already-compiled code (used
@@ -5253,7 +5252,7 @@ stackIdxOf _ctx env binder expected = case Map.lookup (binderIdent binder) (envV
 
 -- | The single result sort for value and tail positions.
 singleResult :: Env -> Bool -> Either String ValType
-singleResult env tail = case tail of
+singleResult env isTail = case isTail of
   False -> Right VT_I64
   True -> case envResults env of
     [sort] -> Right sort
@@ -5262,7 +5261,7 @@ singleResult env tail = case tail of
 -- | Compile an algebraic case: the scrutinee is bound, then tag
 -- dispatch over the bound reference with per-arm field projections.
 cmpAlgCase :: Ctx -> Env -> MstgExpr -> MstgIdent -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
-cmpAlgCase ctx env scrut tycon binder alts tail = do
+cmpAlgCase ctx env scrut tycon binder alts isTail = do
   let te = cxTe ctx
   tyIdx <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
   let tySort = VT_Ref (RefType True (HT_Var tyIdx))
@@ -5278,9 +5277,9 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
     [sort] | isClosureSort (cxTe ctx) sort ->
       Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
-  resultT <- singleResult env tail
+  resultT <- singleResult env isTail
   base <- case mDef of
-    Just d -> cmpDefaultArm ctx env d binderIdx tySort resultT tail
+    Just d -> cmpDefaultArm ctx env d binderIdx tySort resultT isTail
     -- No trailing default: the case is exhaustive
     -- (See Note [Exhaustive cases without a default in WasmGC]),
     -- so the fallthrough traps.
@@ -5317,7 +5316,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
         True -> Right ()
         False -> refuse "alt binder count disagrees with constructor field count"
       fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
-      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
       _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
       let getTag = [I_LocalGet binderIdx, I_StructGet tyIdx 0, I_I32Const tag, I_I32Eq]
       return (getTag ++ [I_If (BT_Val resultT) (fieldSets ++ rhsCode) rest])
@@ -5332,7 +5331,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
 -- in WasmGC]). Anything but exactly one 'MDefaultAlt' stays refused,
 -- as do scrutinees with no bindable value or no plain local.
 cmpPolyCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
-cmpPolyCase ctx env scrut binder alts tail = do
+cmpPolyCase ctx env scrut binder alts isTail = do
   alt <- case alts of
     [single@(MstgAlt MDefaultAlt _ _)] -> Right single
     _ -> refuse "MPolyAlt is unsupported without exactly one default alternative"
@@ -5347,13 +5346,13 @@ cmpPolyCase ctx env scrut binder alts tail = do
     _ -> Right ()
   _ <- checkBinderRep binder scrutRaw
   binderIdx <- stackIdxOf ctx env binder scrutSort
-  resultT <- singleResult env tail
-  base <- cmpDefaultArm ctx env alt binderIdx scrutSort resultT tail
+  resultT <- singleResult env isTail
+  base <- cmpDefaultArm ctx env alt binderIdx scrutSort resultT isTail
   return (scrutCode ++ [I_LocalSet binderIdx] ++ base, [resultT])
 
 -- | Compile a multi-value case over an unboxed return or multi-value call.
 cmpMultiCase :: Ctx -> Env -> MstgBinder -> Integer -> MstgExpr -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
-cmpMultiCase ctx env binder arity scrut alts tail = do
+cmpMultiCase ctx env binder arity scrut alts isTail = do
   let te = cxTe ctx
       rawCallee ident = do
         sorts <- multiCallee ident
@@ -5396,8 +5395,8 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
         False -> refuse "multi-value binders must match lane count or be empty"
       idxs <- mapM (checkLane laneSorts) (zip binders laneSorts)
       return (map I_LocalSet (reverse idxs))
-  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
-  _ <- case tail of
+  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs isTail
+  _ <- case isTail of
     True -> checkTail (cxTe ctx) env rhsSorts True
     False -> Right ()
   return (pushCode ++ popCode ++ rhsCode, rhsSorts)
@@ -5427,15 +5426,15 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
 -- | Compile a single nonrecursive let: the binding, then the body
 -- (which inherits the tail position).
 cmpLet :: Ctx -> Env -> MstgBinder -> MstgRhs -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
-cmpLet ctx env binder rhs body tail = do
+cmpLet ctx env binder rhs body isTail = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   cls <- orRefuse (Map.lookup (binderIdent binder) (layLets layout)) "unclassified let binding"
   case cls of
-    LCMemo _ -> cmpExpr ctx env body tail
+    LCMemo _ -> cmpExpr ctx env body isTail
     _ -> do
       (bindCode, produced) <- cmpBinding cls
       idx <- bindingIdx cls produced
-      (bodyCode, bodySorts) <- cmpExpr ctx env body tail
+      (bodyCode, bodySorts) <- cmpExpr ctx env body isTail
       return (bindCode ++ [I_LocalSet idx] ++ bodyCode, bodySorts)
   where
     cmpBinding cls = case cls of
@@ -5486,10 +5485,10 @@ cmpLet ctx env binder rhs body tail = do
 -- | The expression compiler: value mode checks nothing by itself
 -- (parents verify), tail mode requires the enclosing results.
 cmpExpr :: Ctx -> Env -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
-cmpExpr ctx env expr tail = case expr of
+cmpExpr ctx env expr isTail = case expr of
   MLit lit -> do
     sort <- litSort lit
-    _ <- checkTail (cxTe ctx) env [sort] tail
+    _ <- checkTail (cxTe ctx) env [sort] isTail
     case sort of
       VT_I64 -> do
         n <- litInt lit
@@ -5500,55 +5499,55 @@ cmpExpr ctx env expr tail = case expr of
       VT_I32 -> refuse "literal sort is not a scalar lane"
       VT_Ref _ -> refuse "literal sort is not a scalar lane"
   MVar ident
-    | isWasmBottom ident -> case tail of
+    | isWasmBottom ident -> case isTail of
         True -> Right ([I_Unreachable], envResults env)
         False -> Right ([I_Unreachable], [VT_I64])
     | otherwise -> do
         (code, sort) <- cmpVar ctx env ident
-        _ <- checkTail (cxTe ctx) env [sort] tail
+        _ <- checkTail (cxTe ctx) env [sort] isTail
         return (code, [sort])
   MApp fun args
-    | isWasmBottom fun && (null args || isDiagnosticBottom fun) -> case tail of
+    | isWasmBottom fun && (null args || isDiagnosticBottom fun) -> case isTail of
         -- See Note [Diagnostic bottoms trap with arguments in
         -- WasmGC]: a message-carrying diagnostic bottom traps
         -- exactly like its nullary form.
         True -> Right ([I_Unreachable], envResults env)
         False -> Right ([I_Unreachable], [VT_I64])
     | isWasmBottom fun -> refuse "bottom callee takes no arguments"
-    | otherwise -> cmpCall ctx env fun args tail
-  MDirectCall fun args _ -> cmpCall ctx env fun args tail
-  MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
-  MOp op args resReps mTycon -> cmpOp ctx env op args resReps mTycon tail
+    | otherwise -> cmpCall ctx env fun args isTail
+  MDirectCall fun args _ -> cmpCall ctx env fun args isTail
+  MPureRecCall fun args _ _ -> cmpCall ctx env fun args isTail
+  MOp op args resReps mTycon -> cmpOp ctx env op args resReps mTycon isTail
   MCase scrut binder altType alts -> case altType of
-    MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts tail
-    MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts tail
-    MMultiAlt arity -> cmpMultiCase ctx env binder arity scrut alts tail
+    MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts isTail
+    MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts isTail
+    MMultiAlt arity -> cmpMultiCase ctx env binder arity scrut alts isTail
     -- Single-default polymorphic cases: evaluate, bind, run the
     -- default (See Note [Polymorphic default cases in WasmGC]).
-    MPolyAlt -> cmpPolyCase ctx env scrut binder alts tail
-  MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
+    MPolyAlt -> cmpPolyCase ctx env scrut binder alts isTail
+  MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body isTail
   MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
   MLetNoEscape False [MstgBind binder rhs] body -> do
     _ <- checkNoEscapeRhs rhs
-    cmpLet ctx env binder rhs body tail
+    cmpLet ctx env binder rhs body isTail
   MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
   MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-  MTick _ sub -> cmpExpr ctx env sub tail
-  MChargeBytes _ sub -> cmpExpr ctx env sub tail
-  MSpeculativeEval _ fast _ -> cmpExpr ctx env fast tail
-  MCon con args -> cmpCon ctx env con args tail
-  MAllocCon _ con args -> cmpCon ctx env con args tail
+  MTick _ sub -> cmpExpr ctx env sub isTail
+  MChargeBytes _ sub -> cmpExpr ctx env sub isTail
+  MSpeculativeEval _ fast _ -> cmpExpr ctx env fast isTail
+  MCon con args -> cmpCon ctx env con args isTail
+  MAllocCon _ con args -> cmpCon ctx env con args isTail
   MRegionVirtualCon con args -> do
     _ <- case length args <= tpVirtualConBudget (cxProfile ctx) of
       True -> Right ()
       False -> refuse "virtual constructor exceeds target field budget"
-    cmpCon ctx env con args tail
+    cmpCon ctx env con args isTail
   MAllocSelector field con scrut -> do
     (code, sorts) <- cmpSel ctx env field con scrut False
-    _ <- checkTail (cxTe ctx) env sorts tail
+    _ <- checkTail (cxTe ctx) env sorts isTail
     return (code, sorts)
   MUnboxedReturn con args
-    | tail -> do
+    | isTail -> do
         let te = cxTe ctx
         laneArity <- conLaneArity te con
         _ <- case fromIntegral (length args) == laneArity of
