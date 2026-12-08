@@ -234,7 +234,11 @@ def _which_all(*names: str) -> list[str]:
     ghcup = Path.home() / ".ghcup" / "bin"
     for name in names:
         cand = ghcup / name
-        if cand.is_file() and os.access(cand, os.X_OK):
+        try:
+            ok = cand.is_file() and os.access(cand, os.X_OK)
+        except OSError:
+            continue
+        if ok:
             cand_s = str(cand)
             if cand_s not in found:
                 found.append(cand_s)

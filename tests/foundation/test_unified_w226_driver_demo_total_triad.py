@@ -143,7 +143,11 @@ def find_ghc(version: str) -> str | None:
     if env and _is_file(Path(env)):
         return env
     store = Path("/nix/store")
-    if store.is_dir():
+    try:
+        is_store_dir = store.is_dir()
+    except OSError:
+        is_store_dir = False
+    if is_store_dir:
         try:
             found = sorted(store.glob(f"*ghc-{version}*/bin/ghc*"))
         except OSError:
