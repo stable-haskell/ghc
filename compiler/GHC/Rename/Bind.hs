@@ -88,6 +88,22 @@ import Unsafe.Coerce ( unsafeCoerce )
 import Data.List          ( partition )
 import Data.List.NonEmpty ( NonEmpty(..) )
 
+#if defined(__MHS__)
+-- MicroHs leaves LIdP as a stuck XRec/IdP application. The payload is
+-- already the located RdrName or Name, so pin the pass at each use.
+psLId :: a -> LocatedN RdrName
+psLId = unsafeCoerce
+
+rnLIdP :: a -> LIdP GhcRn
+rnLIdP = unsafeCoerce
+#else
+psLId :: LIdP GhcPs -> LocatedN RdrName
+psLId x = x
+
+rnLIdP :: LIdP GhcRn -> LIdP GhcRn
+rnLIdP x = x
+#endif
+
 {-
 -- ToDo: Put the annotations into the monad, so that they arrive in the proper
 -- place and can be used when complaining.
@@ -1000,7 +1016,7 @@ rnMethodBinds is_cls_decl cls ktv_names binds sigs
        -- Annoyingly the type variables /are/ in scope for signatures, but
        -- /are not/ in scope in SPECIALISE and SPECIALISE instance pragmas.
        -- See Note [Type variable scoping in SPECIALISE pragmas].
-       ; let (spec_prags, other_sigs) = partition (isSpecLSig <||> isSpecInstLSig) sigs
+       ; let (spec_prags, other_sigs) = partition ((isSpecLSig @GhcPs) <||> (isSpecInstLSig @GhcPs)) sigs
              bound_nms = mkNameSet (collectHsBindsBinders @GhcRn @GhcPs CollNoDictBinders binds')
              sig_ctxt | is_cls_decl = ClsDeclCtxt cls
                       | otherwise   = InstDeclCtxt (mkOccEnv [ (nameOccName n, n)
@@ -1132,7 +1148,7 @@ renameSig ctxt sig@(TypeSig _ vs ty)
   = do  { new_vs <- mapM (lookupSigOccRn ctxt sig) vs
         ; let doc = TypeSigCtx vs
         ; (new_ty, fvs) <- rnHsSigWcType doc ty
-        ; return (TypeSig noAnn new_vs new_ty, fvs) }
+        ; return (TypeSig noAnn (map rnLIdP new_vs) new_ty, fvs) }
 
 renameSig ctxt sig@(ClassOpSig _ is_deflt vs ty)
   = do  { defaultSigs_on <- xoptM LangExt.DefaultSignatures
@@ -1140,7 +1156,7 @@ renameSig ctxt sig@(ClassOpSig _ is_deflt vs ty)
           addErr (TcRnUnexpectedDefaultSig sig)
         ; new_v <- mapM (lookupSigOccRn ctxt sig) vs
         ; (new_ty, fvs) <- rnHsSigType ty_ctxt TypeLevel ty
-        ; return (ClassOpSig noAnn is_deflt new_v new_ty, fvs) }
+        ; return (ClassOpSig noAnn is_deflt (map rnLIdP new_v) new_ty, fvs) }
   where
     v1:|_ = expectNonEmpty vs
     ty_ctxt = ClassMethodSigCtx v1
@@ -1167,7 +1183,7 @@ renameSig ctxt sig@(SpecSig _ v tys inl)
                      TopSigCtxt {} -> lookupLocatedOccRn WL_TermVariable v
                      _             -> lookupSigOccRn ctxt sig v
         ; (new_ty, fvs) <- foldM do_one ([],emptyFVs) tys
-        ; return (SpecSig noAnn new_v new_ty inl, fvs) }
+        ; return (SpecSig noAnn (rnLIdP new_v) new_ty inl, fvs) }
   where
     do_one (tys,fvs) ty
       = do { (new_ty, fvs_ty) <- rnHsSigType (SpecialiseSigCtx v) TypeLevel ty
@@ -1182,26 +1198,26 @@ renameSig _ctxt (SpecSigE _ bndrs spec_e inl)
 
 renameSig ctxt sig@(InlineSig _ v s)
   = do  { new_v <- lookupSigOccRn ctxt sig v
-        ; return (InlineSig noAnn new_v s, emptyFVs) }
+        ; return (InlineSig noAnn (rnLIdP new_v) s, emptyFVs) }
 
 renameSig ctxt (FixSig _ fsig)
   = do  { new_fsig <- rnSrcFixityDecl ctxt fsig
         ; return (FixSig noAnn new_fsig, emptyFVs) }
 
 renameSig ctxt sig@(MinimalSig (_, s) (L l bf))
-  = do new_bf <- bfTraverse (lookupSigOccRn ctxt sig) bf
+  = do new_bf <- bfTraverse (\v -> rnLIdP <$> lookupSigOccRn ctxt sig (psLId v)) bf
        return (MinimalSig (noAnn, s) (L l new_bf), emptyFVs)
 
 renameSig ctxt sig@(PatSynSig _ vs ty)
   = do  { new_vs <- mapM (lookupSigOccRn ctxt sig) vs
         ; (ty', fvs) <- rnHsSigType ty_ctxt TypeLevel ty
-        ; return (PatSynSig noAnn new_vs ty', fvs) }
+        ; return (PatSynSig noAnn (map rnLIdP new_vs) ty', fvs) }
   where
     ty_ctxt = PatSynSigCtx vs
 
 renameSig ctxt sig@(SCCFunSig (_, st) v s)
   = do  { new_v <- lookupSigOccRn ctxt sig v
-        ; return (SCCFunSig (noAnn, st) new_v s, emptyFVs) }
+        ; return (SCCFunSig (noAnn, st) (rnLIdP new_v) s, emptyFVs) }
 
 -- COMPLETE Sigs can refer to imported IDs which is why we use
 -- lookupLocatedOccRn rather than lookupSigOccRn
@@ -1210,7 +1226,7 @@ renameSig _ctxt (CompleteMatchSig (_, s) bf mty)
        new_mty  <- traverse (lookupLocatedOccRn WL_TyCon) mty
 
        this_mod <- fmap tcg_mod getGblEnv
-       let rn_sig = CompleteMatchSig (noAnn, s) new_bf new_mty
+       let rn_sig = CompleteMatchSig (noAnn, s) (map rnLIdP new_bf) (fmap rnLIdP new_mty)
        unless (any (nameIsLocalOrFrom this_mod . unLoc) new_bf) $
          -- Why 'any'? See Note [Orphan COMPLETE pragmas]
          addErrCtxt (SigCtxt rn_sig) $ failWithTc TcRnOrphanCompletePragma
@@ -1336,7 +1352,7 @@ findDupSigs sigs
 -- Warn about multiple MINIMAL signatures
 checkDupMinimalSigs :: [LSig GhcPs] -> RnM ()
 checkDupMinimalSigs sigs
-  = case filter isMinimalLSig sigs of
+  = case filter (isMinimalLSig @GhcPs) sigs of
       sig1 : sig2 : otherSigs -> dupMinimalSigErr sig1 sig2 otherSigs
       _ -> return ()
 
@@ -1365,8 +1381,8 @@ bindRuleBndrs doc (RuleBndrs { rb_tyvs = tyvs, rb_tmvs = tmvs }) thing_inside
                                        , rb_tyvs = tyvs', rb_tmvs = tmvs' }) }
   where
     get_var :: RuleBndr GhcPs -> LocatedN RdrName
-    get_var (RuleBndrSig _ v _) = v
-    get_var (RuleBndr _ v)      = v
+    get_var (RuleBndrSig _ v _) = psLId v
+    get_var (RuleBndr _ v)      = psLId v
 
 
 bindRuleTmVars :: HsDocContext -> Maybe ty_bndrs
@@ -1379,13 +1395,13 @@ bindRuleTmVars doc tyvs vars names thing_inside
   where
     go ((L l (RuleBndr _ (L loc _))) : vars) (n : ns) thing_inside
       = go vars ns $ \ vars' ->
-        thing_inside (L l (RuleBndr noAnn (L loc n)) : vars')
+        thing_inside (L l (RuleBndr noAnn (rnLIdP (L loc n))) : vars')
 
     go ((L l (RuleBndrSig _ (L loc _) bsig)) : vars)
        (n : ns) thing_inside
       = rnHsPatSigType bind_free_tvs doc bsig $ \ bsig' ->
         go vars ns $ \ vars' ->
-        thing_inside (L l (RuleBndrSig noAnn (L loc n) bsig') : vars')
+        thing_inside (L l (RuleBndrSig noAnn (rnLIdP (L loc n)) bsig') : vars')
 
     go [] [] thing_inside = thing_inside []
     go vars names _ = pprPanic "bindRuleVars" (ppr vars $$ ppr names)
@@ -1496,9 +1512,17 @@ rnMatch' ctxt rnBody (Match { m_ctxt = mf, m_pats = L l pats, m_grhss = grhss })
   = rnPats ctxt pats $ \ pats' -> do
         { (grhss', grhss_fvs) <- rnGRHSs ctxt rnBody grhss
         ; let mf' = case (ctxt, mf) of
-                      (FunRhs { mc_fun = L _ funid }, FunRhs { mc_fun = L lf _ })
-                                            -> mf { mc_fun = L lf funid }
-                      _                     -> ctxt
+                      (FunRhs { mc_fun = L _ funid }
+                       , FunRhs { mc_fun = L lf _
+                                , mc_fixity = fixity
+                                , mc_strictness = strictness
+                                , mc_an = an })
+                        -- Rebuild: MicroHs record update does not retarget fn.
+                        -> FunRhs { mc_fun = rnLIdP (L lf funid)
+                                  , mc_fixity = fixity
+                                  , mc_strictness = strictness
+                                  , mc_an = an }
+                      _ -> ctxt
         ; return (Match { m_ext = noExtField, m_ctxt = mf', m_pats = L l pats'
                         , m_grhss = grhss'}, grhss_fvs ) }
 
