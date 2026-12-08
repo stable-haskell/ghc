@@ -4,6 +4,7 @@
 {-# LANGUAGE GADTs            #-}
 {-# LANGUAGE MultiWayIf       #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections    #-}
 
 {-
@@ -1652,11 +1653,14 @@ lookupRecUpdFields flds
 
 getUpdFieldLbls :: forall p q. IsPass p
                 => [LHsRecUpdField (GhcPass p) q] -> [RdrName]
+-- Pin unXRec. MicroHs cannot decompose an XRec application, so the
+-- bare method is instantiated at HsExpr instead of the field type.
 getUpdFieldLbls
   = map $ fieldOccRdrName
-        . unXRec @(GhcPass p)
+        . (unXRec @(GhcPass p) :: LFieldOcc (GhcPass p) -> FieldOcc (GhcPass p))
         . hfbLHS
-        . unXRec @(GhcPass p)
+        . (unXRec @(GhcPass p) :: LHsRecUpdField (GhcPass p) q
+                               -> HsRecUpdField (GhcPass p) q)
 
 getUpdFieldLblsPs :: [LHsRecUpdField GhcPs GhcPs] -> [RdrName]
 getUpdFieldLblsPs = map (unLoc . getFieldUpdLblPs)
