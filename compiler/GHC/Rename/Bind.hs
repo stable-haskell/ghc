@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
 {-
@@ -319,7 +320,9 @@ rnValBindsLHS topP (ValBinds x mbinds sigs)
   = do { mbinds' <- mapM (wrapLocMA (rnBindLHS topP doc)) mbinds
        ; return $ ValBinds x mbinds' sigs }
   where
-    bndrs = collectHsBindsBinders CollNoDictBinders mbinds
+    -- LHsBinds GhcPs is a reduced GenLocated list. CollectPass stays
+    -- ambiguous until both pass parameters are concrete.
+    bndrs = collectHsBindsBinders @GhcPs @GhcPs CollNoDictBinders mbinds
     doc   = text "In the binding group for:" <+> pprWithCommas ppr bndrs
 
 rnValBindsLHS _ b = pprPanic "rnValBindsLHSFromDoc" (ppr b)
@@ -512,7 +515,7 @@ rnBind _ bind@(PatBind { pat_lhs = pat
                 -- Keep locally-defined Names
                 -- As well as dependency analysis, we need these for the
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
-              bndrs = collectPatBinders CollNoDictBinders pat
+              bndrs = collectPatBinders @GhcRn CollNoDictBinders pat
               bind' = bind { pat_rhs  = grhss'
                            , pat_ext = fvs' }
 
@@ -927,7 +930,7 @@ rnMethodBinds :: Bool                   -- True <=> is a class declaration
 --   * the default method bindings in a class decl
 --   * the method bindings in an instance decl
 rnMethodBinds is_cls_decl cls ktv_names binds sigs
-  = do { checkDupRdrNames (collectMethodBinders binds)
+  = do { checkDupRdrNames (collectMethodBinders @GhcPs @GhcPs binds)
              -- Check that the same method is not given twice in the
              -- same instance decl      instance C T where
              --                       f x = ...
@@ -946,7 +949,7 @@ rnMethodBinds is_cls_decl cls ktv_names binds sigs
        -- /are not/ in scope in SPECIALISE and SPECIALISE instance pragmas.
        -- See Note [Type variable scoping in SPECIALISE pragmas].
        ; let (spec_prags, other_sigs) = partition (isSpecLSig <||> isSpecInstLSig) sigs
-             bound_nms = mkNameSet (collectHsBindsBinders CollNoDictBinders binds')
+             bound_nms = mkNameSet (collectHsBindsBinders @GhcRn @GhcPs CollNoDictBinders binds')
              sig_ctxt | is_cls_decl = ClsDeclCtxt cls
                       | otherwise   = InstDeclCtxt (mkOccEnv [ (nameOccName n, n)
                                                              | n <- nonDetEltsUniqSet bound_nms ])
