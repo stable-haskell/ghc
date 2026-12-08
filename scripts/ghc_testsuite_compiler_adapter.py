@@ -2542,6 +2542,66 @@ _STDOUT_SECTION_MARKER = b"\n--- stdout ---\n"
 _SUPERVISOR_TRAILER_RE = re.compile(
     rb"supervisor: tool-terminal si_code si_status 1 [0-9]+\n?\Z")
 
+# Note [Adapter compile-mode make-progress stderr silence]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Live Pixel (job-1676/job-1678): single-test compile rows (``pkg02``,
+# ``T3286``, ...) fail ``stderr mismatch`` because the compiler prints
+# GHC's own ``--make`` progress lines on success::
+#
+#     [1 of 2] Compiling T3286b ( T3286b.hs, .../T3286.jar.stage/c0/ghc/T3286b.o )
+#     [2 of 2] Compiling T3286 ( T3286.hs, .../T3286.jar.stage/c0/ghc/T3286.o )
+#
+# Upstream expects zero stderr from a clean ``ghc -c``-style compile,
+# and ``testlib`` merges the compiler stdout into ``.comp.stderr``
+# for the golden compare -- so progress on EITHER stream fails the
+# golden, whether the frontend wrote it to stdout (stock ``ghc``
+# sends ``[N of M] Compiling`` to stdout unless redirected) or to
+# stderr. ``-v0`` suppresses ``--make`` progress at the source, but
+# the adapter must not rewrite quiet invocations into ``-v0`` (the
+# forwarded argv shape is pinned by the entry-less/``-v0``/``-v1``
+# triads). Instead the forwarding seam drops exactly these progress
+# lines from BOTH streams when no explicit verbosity asked for them,
+# preserving every other byte (warnings, errors, ``-ddump-*`` output,
+# which never match the anchored ``[N of M]`` shape) per INV-TEST-003.
+# An explicit ``-v1`` (or any ``-v<n>`` with ``n > 0``, last-wins
+# like GHC) keeps every progress byte for the verbose goldens
+# (``driver/T20030``) that pin them.
+_MAKE_PROGRESS_RE = re.compile(
+    rb"(?m)^\[\d+ of \d+\] (?:Compiling|Linking)\b[^\r\n]*\r?\n?")
+
+_VERBOSE_LEVEL_RE = re.compile(r"-v[0-9]+")
+
+
+def _keep_make_progress(argv: list[str]) -> bool:
+    """True when ``argv`` explicitly requests verbose progress.
+
+    Last ``-v<n>`` wins like GHC (bare ``-v`` counts as verbose);
+    no verbosity flag means quiet (do not keep progress).
+    """
+    level: int | None = None
+    for arg in argv:
+        if arg == "-v":
+            level = 1
+        elif _VERBOSE_LEVEL_RE.fullmatch(arg) is not None:
+            try:
+                level = int(arg[2:])
+            except ValueError:
+                continue
+    return level is not None and level > 0
+
+
+def strip_make_progress(data: bytes) -> bytes:
+    """Drop ``[N of M] Compiling/Linking`` progress lines; identity otherwise.
+
+    Removes whole lines anchored at ``^[N of M] Compiling`` or
+    ``Linking`` (including the line ending), leaving every other byte
+    -- diagnostics, warnings, dumps -- byte-identical for the golden
+    compare. Inputs without that anchored shape return byte-identical.
+    """
+    if b"[" not in data:
+        return data
+    return _MAKE_PROGRESS_RE.sub(b"", data)
+
 
 def normalize_cli_stderr(data: bytes) -> bytes:
     """Strip the installed-CLI frontend-failure envelope; identity otherwise.
@@ -2572,18 +2632,28 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
 
     ``argv[0]`` is the bound executable (sandbox or leased route from
     :func:`compiler_exec`). Stdin is inherited; stdout is forwarded
-    byte-verbatim and stderr through :func:`normalize_cli_stderr` so
-    the fixed CLI wrapper is stripped before the upstream driver
-    compares it against golden ``.stderr`` files. The compiler's exit
-    code is preserved exactly; a signal death re-raises the same signal
-    on this process so the caller (driver/timeout) observes it exactly
+    through :func:`strip_make_progress` and stderr through
+    :func:`normalize_cli_stderr` plus :func:`strip_make_progress` so
+    the fixed CLI wrapper and the quiet-mode ``[N of M]
+    Compiling/Linking`` progress lines are stripped before the
+    upstream driver compares against golden ``.stderr`` files (see
+    Note [Adapter compile-mode make-progress stderr silence]).
+    Explicit verbosity (``-v1`` and friends) keeps progress on both
+    streams for the verbose goldens. The compiler's exit code is
+    preserved exactly; a signal death re-raises the same signal on
+    this process so the caller (driver/timeout) observes it exactly
     as with ``execve``.
     """
     proc = subprocess.run(argv, stdin=sys.stdin, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, env=env, check=False)
-    sys.stdout.buffer.write(proc.stdout)
+    keep = _keep_make_progress(argv)
+    out = proc.stdout if keep else strip_make_progress(proc.stdout)
+    err = normalize_cli_stderr(proc.stderr)
+    if not keep:
+        err = strip_make_progress(err)
+    sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
-    sys.stderr.buffer.write(normalize_cli_stderr(proc.stderr))
+    sys.stderr.buffer.write(err)
     sys.stderr.buffer.flush()
     if proc.returncode < 0:
         signum = -proc.returncode
