@@ -1329,21 +1329,28 @@ can apply it explicitly. In this case it stays negative zero.  #13211
 
 rnOverLit :: (XXOverLit t ~ DataConCantHappen) => HsOverLit t ->
              RnM ((HsOverLit GhcRn, Maybe (HsExpr GhcRn)), FreeVars)
-rnOverLit origLit
+rnOverLit (OverLit { ol_val = orig_val })
   = do  { opt_NumDecimals <- xoptM LangExt.NumDecimals
-        ; let { lit@(OverLit {ol_val=val})
-            | opt_NumDecimals = origLit {ol_val = generalizeOverLitVal (ol_val origLit)}
-            | otherwise       = origLit
-          }
+        ; let val | opt_NumDecimals = generalizeOverLitVal orig_val
+                  | otherwise       = orig_val
         ; let std_name = hsOverLitName val
         ; (from_thing_name, fvs1) <- lookupSyntaxName std_name
         ; loc <- getSrcSpanM -- See Note [Source locations for implicit function calls] in GHC.Iface.Ext.Ast
         ; let rebindable = from_thing_name /= std_name
-              lit' = lit { ol_ext = OverLitRn { ol_rebindable = rebindable
-                                              , ol_from_fun = L (noAnnSrcSpan loc) from_thing_name } }
+              -- MicroHs keeps the original pass on a record update, so
+              -- build the renamed literal. Same meaning as
+              -- @lit { ol_ext = OverLitRn ... }@ and
+              -- @lit' { ol_val = negateOverLitVal val }@.
+              ext = OverLitRn { ol_rebindable = rebindable
+                              , ol_from_fun = L (noAnnSrcSpan loc) from_thing_name }
+              lit' :: HsOverLit GhcRn
+              lit' = OverLit { ol_val = val, ol_ext = ext }
         ; if isNegativeZeroOverLit lit'
           then do { (negate_expr, fvs2) <- lookupSyntaxExpr negateName
-                  ; return ((lit' { ol_val = negateOverLitVal val }, Just negate_expr)
+                  ; let lit'' :: HsOverLit GhcRn
+                        lit'' = OverLit { ol_val = negateOverLitVal val
+                                        , ol_ext = ext }
+                  ; return ((lit'', Just negate_expr)
                            , fvs1 `plusFV` fvs2) }
           else return ((lit', Nothing), fvs1) }
 
@@ -1452,7 +1459,11 @@ rn_ty_pat tv@(HsTyVar an prom lrdr) = do
     -- exempted by isKindName) is illegal without the use of DataKinds.
     -- See Note [Checking for DataKinds] in GHC.Tc.Validity.
     check_data_kinds tv
-  pure (HsTyVar an prom (L l $ WithUserRdr (unLoc lrdr) name))
+  -- fmap/rebuild without a signature leaves this as GenLocated, and
+  -- MicroHs then will not reduce LIdOccP. Same value as the L expression.
+  let occ :: LIdOccP GhcRn
+      occ = L l (WithUserRdr (unLoc lrdr) name)
+  pure (HsTyVar an prom occ)
 
 rn_ty_pat (HsForAllTy an tele body) = liftTPRnRaw $ \ctxt locals thing_inside ->
   bindHsForAllTelescope ctxt tele $ \tele' -> do
