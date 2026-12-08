@@ -8,6 +8,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -87,39 +88,134 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
       Shape shape = SHAPES[s];
       String vector = shape.element() + "X" + shape.lanes();
       for (int v = 0; v < FUSED_VERBS.length; v++) {
-        out.put(FUSED_VERBS[v] + vector + "#", fused(shape.kind(), FUSED_OPS[v]));
+        String name = FUSED_VERBS[v] + vector + "#";
+        out.put(name, fused(name, shape.kind(), FUSED_OPS[v]));
       }
     }
     for (Shape shape : SHAPES) {
       String vector = shape.element() + "X" + shape.lanes();
-      out.put("min" + vector + "#", minMax(shape.kind(), false));
-      out.put("max" + vector + "#", minMax(shape.kind(), true));
+      out.put("min" + vector + "#", minMax("min" + vector + "#", shape.kind(), false));
+      out.put("max" + vector + "#", minMax("max" + vector + "#", shape.kind(), true));
     }
     return Map.copyOf(out);
   }
 
   /**
    * B3: cold arity-refusal builders. Each hot emitter keeps only the
-   * length tests plus the throw; the {@code IllegalArgumentException}
+   * slot-count tests plus the throw; the {@code IllegalArgumentException}
    * construction lives here so every hot entry stays well under the
-   * 325 B C2 inline budget. Messages are byte-identical to the pre-slice
-   * inline throws.
+   * 325 B C2 inline budget. The template marker leads the message (pinned
+   * by the PerfCodegenSimdVecB3Check arity legs); the op follows so the
+   * refusal names the exact external primop.
    */
-  private static IllegalArgumentException refuseFmaArity() {
-    return new IllegalArgumentException("vector FMA emitter physical slot arity");
+  private static IllegalArgumentException refuseFmaArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "vector FMA emitter physical slot arity: ".concat(op).concat(" saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  private static IllegalArgumentException refuseMinMaxArity() {
-    return new IllegalArgumentException("vector min/max emitter physical slot arity");
+  private static IllegalArgumentException refuseMinMaxArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "vector min/max emitter physical slot arity: ".concat(op).concat(" saw (")
+            .concat(Integer.toString(args)).concat(",")
+            .concat(Integer.toString(results)).concat("), want (")
+            .concat(Integer.toString(wantArgs)).concat(",")
+            .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  private static Primops.Emitter fused(String kind, String op) {
-    return (cb, args, results) -> {
-      if (args.length != 3 || results.length != 1) {
-        throw refuseFmaArity();
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /**
+   * B3 cold null-builder refusal: a null {@code CodeBuilder} refuses with
+   * an attributed {@code IllegalArgumentException} naming the op instead
+   * of escaping as a raw {@code NullPointerException} inside the classfile
+   * API. Outlined so hot entries carry no error-string materialization.
+   */
+  private static IllegalArgumentException refuseBuilder(String op) {
+    return new IllegalArgumentException(
+        "vecfmaminmax ".concat(op).concat(" emitter null CodeBuilder"));
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site.
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "vecfmaminmax ".concat(op).concat(" emitter slot index out of bounds: ")
+            .concat(lane).concat(" ").concat(Integer.toString(position))
+            .concat(" saw ").concat(Integer.toString(slot))
+            .concat(", want [0, 65535]"));
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] args, int[] results) {
+    for (int i = 0; i < args.length; i++) {
+      if (args[i] < 0 || args[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, args[i]);
       }
+    }
+    for (int i = 0; i < results.length; i++) {
+      if (results[i] < 0 || results[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, results[i]);
+      }
+    }
+  }
+
+  /**
+   * Null/arity/slot-index guard: fail closed on malformed slots, delegate
+   * unchanged otherwise. The arity gate runs ahead of the null-builder
+   * gate on the null-hostile counts (a null side saws -1, never 0, so it
+   * cannot alias a valid shape), keeping the template-attributed arity
+   * diagnostic on every off-arity shape; a null builder with valid shapes
+   * refuses with the op-naming null-builder diagnostic. An exact-arity,
+   * in-bounds shape delegates unchanged, so valid arities emit
+   * byte-identical bodies.
+   */
+  private static Primops.Emitter checked(String op, boolean fused, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    Objects.requireNonNull(op, "vecfmaminmax emitter op must not be null");
+    Objects.requireNonNull(body,
+        "vecfmaminmax ".concat(op).concat(" emitter body must not be null"));
+    return (cb, args, results) -> {
+      int sawArgs = slotCount(args);
+      int sawResults = slotCount(results);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        if (fused) {
+          throw refuseFmaArity(op, sawArgs, sawResults, wantArgs, wantResults);
+        }
+        throw refuseMinMaxArity(op, sawArgs, sawResults, wantArgs, wantResults);
+      }
+      if (cb == null) {
+        throw refuseBuilder(op);
+      }
+      checkSlots(op, args, results);
+      body.emit(cb, args, results);
+    };
+  }
+
+  private static Primops.Emitter fused(String op, String kind, String fmaOp) {
+    return checked(op, true, 3, 1, (cb, args, results) -> {
       cb.getstatic(CD_KIND, kind, CD_KIND);
-      cb.getstatic(CD_FMAOP, op, CD_FMAOP);
+      cb.getstatic(CD_FMAOP, fmaOp, CD_FMAOP);
       cb.aload(args[0]);
       cb.checkcast(CD_VEC);
       cb.aload(args[1]);
@@ -128,14 +224,11 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
       cb.checkcast(CD_VEC);
       cb.invokestatic(CD_FMAOPS, "fma", FMA);
       cb.astore(results[0]);
-    };
+    });
   }
 
-  private static Primops.Emitter minMax(String kind, boolean maximum) {
-    return (cb, args, results) -> {
-      if (args.length != 2 || results.length != 1) {
-        throw refuseMinMaxArity();
-      }
+  private static Primops.Emitter minMax(String op, String kind, boolean maximum) {
+    return checked(op, false, 2, 1, (cb, args, results) -> {
       cb.getstatic(CD_KIND, kind, CD_KIND);
       if (maximum) {
         cb.iconst_1();
@@ -148,7 +241,7 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
       cb.checkcast(CD_VEC);
       cb.invokestatic(CD_MMOPS, "minMax", MINMAX);
       cb.astore(results[0]);
-    };
+    });
   }
 
   @Override public String id() { return "vecfmaminmax"; }

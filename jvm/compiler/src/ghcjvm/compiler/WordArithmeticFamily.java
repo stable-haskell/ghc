@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_Long;
 import java.lang.classfile.CodeBuilder;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -66,16 +67,62 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
         "wordarithmetic " + op + " emitter null slot: refusing null builder or slot array");
   }
 
-  /** Arity and null guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /** Slot count with a null-hostile sentinel: a null array saws -1, never 0. */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
+
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * B3 cold slot-refusal builder: a negative or past-limit slot value
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile far from
+   * the offending primop site. Outlined so hot entries carry no
+   * error-string materialization.
+   */
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
+    return new IllegalArgumentException(
+        "wordarithmetic " + op + " emitter slot index out of bounds: "
+            + lane + " " + position + " saw " + slot + ", want [0, 65535]");
+  }
+
+  /**
+   * Slot-index bounds gate: every physical slot must name a plausible
+   * method local. Runs after the arity gate, so refused shapes keep their
+   * arity diagnostic and only exact-arity calls reach the value scan.
+   */
+  private static void checkSlots(String op, int[] a, int[] r) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, a[i]);
+      }
+    }
+    for (int i = 0; i < r.length; i++) {
+      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, r[i]);
+      }
+    }
+  }
+
+  /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    Objects.requireNonNull(op, "wordarithmetic emitter op must not be null");
+    Objects.requireNonNull(body,
+        "wordarithmetic " + op + " emitter body must not be null");
     return (cb, a, r) -> {
-      if (cb == null || a == null || r == null) {
+      int sawArgs = slotCount(a);
+      int sawResults = slotCount(r);
+      if (cb == null || sawArgs < 0 || sawResults < 0) {
         throw refuseNull(op);
       }
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      if (sawArgs != wantArgs || sawResults != wantResults) {
+        throw refuseArity(op, sawArgs, sawResults, wantArgs, wantResults);
       }
+      checkSlots(op, a, r);
       body.emit(cb, a, r);
     };
   }

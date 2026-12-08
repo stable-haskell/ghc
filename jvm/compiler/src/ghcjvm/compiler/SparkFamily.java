@@ -8,6 +8,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -123,7 +124,9 @@ public final class SparkFamily implements PrimopFamilySpi {
    * attributed null diagnostic and an off-arity array with an
    * IllegalArgumentException naming the op and the saw/want shapes, and a
    * negative or past-limit (> 0xFFFF, JVMS max_locals is u2) slot value
-   * refuses with the op-attributed slot diagnostic. An exact-arity,
+   * refuses with the op-attributed slot diagnostic. A null op or body
+   * refuses at registration time via {@code Objects.requireNonNull}
+   * naming the op/family. An exact-arity,
    * in-bounds call delegates unchanged. Valid arities emit byte-identical
    * bodies. Pool/capability selection stays inside the RTS seam (every
    * site uses the calling fiber's shared pool and capId); each lane pins
@@ -202,13 +205,12 @@ public final class SparkFamily implements PrimopFamilySpi {
     }
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
-    if (body == null) {
-      throw new IllegalArgumentException(
-          "spark ".concat(op).concat(" emitter body must not be null"));
-    }
+    Objects.requireNonNull(op, "spark emitter op must not be null");
+    Objects.requireNonNull(body,
+        "spark ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null || a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);

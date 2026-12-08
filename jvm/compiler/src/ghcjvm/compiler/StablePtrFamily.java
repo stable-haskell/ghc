@@ -7,6 +7,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -89,28 +90,35 @@ public final class StablePtrFamily implements PrimopFamilySpi {
         "stableptr ".concat(op).concat(" emitter null CodeBuilder"));
   }
 
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
   /**
-   * B3 cold slot-bounds refusal: a negative physical slot would otherwise
-   * emit a corrupt classfile (or a verifier refusal far from this site)
-   * instead of a fail-closed diagnostic at the offending primop. Outlined
-   * so hot entries carry no error-string materialization.
+   * B3 cold slot-bounds refusal: a negative or past-limit physical slot
+   * names no allocated method local, so it refuses with the op, the lane,
+   * and the saw value instead of emitting a corrupt classfile (or a
+   * verifier refusal far from this site). Outlined so hot entries carry
+   * no error-string materialization.
    */
-  private static IllegalArgumentException refuseSlot(String op, int slot) {
+  private static IllegalArgumentException refuseSlot(
+      String op, String lane, int position, int slot) {
     return new IllegalArgumentException(
         "stableptr ".concat(op).concat(" emitter bad physical slot: saw ")
-            .concat(Integer.toString(slot)));
+            .concat(Integer.toString(slot)).concat(" at ").concat(lane)
+            .concat(" ").concat(Integer.toString(position))
+            .concat(", want [0, 65535]"));
   }
 
   /** Slot-bounds guard: every physical slot must name an allocated local. */
   private static void requireSlots(String op, int[] args, int[] results) {
-    for (int s : args) {
-      if (s < 0) {
-        throw refuseSlot(op, s);
+    for (int i = 0; i < args.length; i++) {
+      if (args[i] < 0 || args[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", i, args[i]);
       }
     }
-    for (int s : results) {
-      if (s < 0) {
-        throw refuseSlot(op, s);
+    for (int i = 0; i < results.length; i++) {
+      if (results[i] < 0 || results[i] > MAX_LOCAL) {
+        throw refuseSlot(op, "result", i, results[i]);
       }
     }
   }
@@ -125,6 +133,9 @@ public final class StablePtrFamily implements PrimopFamilySpi {
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    Objects.requireNonNull(op, "stableptr emitter op must not be null");
+    Objects.requireNonNull(body,
+        "stableptr ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null) {
         throw refuseBuilder(op);
