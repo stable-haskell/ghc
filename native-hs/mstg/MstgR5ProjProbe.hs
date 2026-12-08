@@ -117,12 +117,49 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
         rest (MSimdCountedLoop _ _ _ body) = countExpr body
         rest (MChargeBytes _ body) = countExpr body
-        rest _ = 0
+        -- INV-QUAL-004: every leaf 'MstgExpr' constructor is named, so
+        -- a new variant fails the build (-Wincomplete-uni-patterns)
+        -- instead of silently scoring 0 here.
+        rest (MApp _ _) = 0
+        rest (MVar _) = 0
+        rest (MLit _) = 0
+        rest (MCon _ _) = 0
+        rest (MOp _ _ _ _) = 0
+        rest (MDirectCall _ _ _) = 0
+        rest (MPureRecCall _ _ _ _) = 0
+        rest (MUnboxedReturn _ _) = 0
+        rest (MAllocCon _ _ _) = 0
+        rest (MAllocSelector _ _ _) = 0
+        rest (MRegionVirtualCon _ _) = 0
+        rest (MManagedSlice _ _ _) = 0
+        rest (MMakeHaskellWeak _ _ _) = 0
         addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
         addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+    -- INV-QUAL-004: every 'MstgExpr' constructor is named, so a new
+    -- variant fails the build (-Wincomplete-uni-patterns) instead of
+    -- silently scoring 0 here.
     here e = case e of
       MCase _ _ _ _ -> 1
-      _ -> 0
+      MLet _ _ _ -> 0
+      MLetNoEscape _ _ _ -> 0
+      MTick _ _ -> 0
+      MSpeculativeEval _ _ _ -> 0
+      MTmcLoop _ _ _ _ _ _ -> 0
+      MSimdCountedLoop _ _ _ _ -> 0
+      MChargeBytes _ _ -> 0
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ _ -> 0
+      MOp _ _ _ _ -> 0
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ _ -> 0
+      MAllocSelector _ _ _ -> 0
+      MRegionVirtualCon _ _ -> 0
+      MManagedSlice _ _ _ -> 0
+      MMakeHaskellWeak _ _ _ -> 0
 
 -- Positive P1: pair projection with a dead second field and a dead
 -- default. The projection binds only the live field; the cell and the

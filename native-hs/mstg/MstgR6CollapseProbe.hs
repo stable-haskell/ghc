@@ -365,9 +365,31 @@ countMLet mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MMakeHaskellWeak _ _ _) = 0
         addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
         addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+    -- INV-QUAL-004: every 'MstgExpr' constructor is named, so a new
+    -- variant fails the build (-Wincomplete-uni-patterns) instead of
+    -- silently scoring 0 here.
     here e = case e of
       MLet _ _ _ -> 1
-      _ -> 0
+      MCase _ _ _ _ -> 0
+      MLetNoEscape _ _ _ -> 0
+      MTick _ _ -> 0
+      MSpeculativeEval _ _ _ -> 0
+      MTmcLoop _ _ _ _ _ _ -> 0
+      MSimdCountedLoop _ _ _ _ -> 0
+      MChargeBytes _ _ -> 0
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ _ -> 0
+      MOp _ _ _ _ -> 0
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ _ -> 0
+      MAllocSelector _ _ _ -> 0
+      MRegionVirtualCon _ _ -> 0
+      MManagedSlice _ _ _ -> 0
+      MMakeHaskellWeak _ _ _ -> 0
 
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
@@ -412,9 +434,31 @@ countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
         rest (MMakeHaskellWeak _ _ _) = 0
         addAlt acc (MstgAlt _ _ rhs) = acc + countExpr rhs
         addBindRhs acc (MstgBind _ rhs2) = acc + countRhs rhs2
+    -- INV-QUAL-004: every 'MstgExpr' constructor is named, so a new
+    -- variant fails the build (-Wincomplete-uni-patterns) instead of
+    -- silently scoring 0 here.
     here e = case e of
       MCase _ _ _ _ -> 1
-      _ -> 0
+      MLet _ _ _ -> 0
+      MLetNoEscape _ _ _ -> 0
+      MTick _ _ -> 0
+      MSpeculativeEval _ _ _ -> 0
+      MTmcLoop _ _ _ _ _ _ -> 0
+      MSimdCountedLoop _ _ _ _ -> 0
+      MChargeBytes _ _ -> 0
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ _ -> 0
+      MOp _ _ _ _ -> 0
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ _ -> 0
+      MAllocSelector _ _ _ -> 0
+      MRegionVirtualCon _ _ -> 0
+      MManagedSlice _ _ _ -> 0
+      MMakeHaskellWeak _ _ _ -> 0
 
 -- Normal-form outcomes: WHNF would keep field thunks behind
 -- address-tagged 'VThunkRef's whose allocation order shifts when the

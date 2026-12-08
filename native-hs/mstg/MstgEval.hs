@@ -464,7 +464,14 @@ evalLet _ binds body env = do
       MThunk thunkBody -> Unevaluated thunkBody fullEnv
       MSingleEntry singleBody -> Unevaluated singleBody fullEnv
       MSelector field con scrut -> SelectorThunk field con scrut fullEnv
-      _ -> Evaluating
+      -- INV-QUAL-004: the remaining 'MstgRhs' shapes are named, so
+      -- a new variant fails the build (-Wincomplete-uni-patterns)
+      -- instead of silently installing a blackhole. Neither arm is
+      -- reachable through 'installThunk' (see 'thunkBinds': only
+      -- nullary closures, thunks, single-entry code, and selectors
+      -- install states), so both stay blackhole markers.
+      MClosure _ _ _ (_ : _) _ _ _ -> Evaluating
+      MConRhs _ _ _ _ -> Evaluating
     evalConEntry midEnv (name, con, args) = do
       vals <- mapM (evalArg midEnv) args
       return (name, BVal (VCon con vals))

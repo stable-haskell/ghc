@@ -1281,6 +1281,10 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       | name `Set.member` refSet = op : sweep True refSet rest
       | otherwise = sweep False refSet rest
     sweep False refSet (_ : rest) = sweep False refSet rest
+    -- INV-QUAL-004: every 'Op' constructor is named, so a new
+    -- opcode fails the build (-Wincomplete-uni-patterns) instead of
+    -- silently classifying as fall-through (which would keep dead
+    -- code the layout pass must not see).
     isTerminator op = case op of
       OGoto _ -> True
       OGotoW _ -> True
@@ -1292,7 +1296,96 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OLReturn -> True
       ODReturn -> True
       OReturn -> True
-      _ -> False
+      OLabel _ -> False
+      OIfNe _ -> False
+      OIfEq _ -> False
+      OIfNull _ -> False
+      OIfNonNull _ -> False
+      OIfAcmpEq _ -> False
+      OIfAcmpNe _ -> False
+      OIfIcmp _ _ -> False
+      OLoadInt _ -> False
+      OStoreInt _ -> False
+      OLoadLong _ -> False
+      OStoreLong _ -> False
+      OLoadDouble _ -> False
+      OStoreDouble _ -> False
+      OLoadRef _ -> False
+      OStoreRef _ -> False
+      OConstInt _ -> False
+      OLdcInt _ -> False
+      OLdcString _ -> False
+      OLdcLong _ -> False
+      OLdcDouble _ -> False
+      OIAdd -> False
+      OISub -> False
+      OIMul -> False
+      OIDiv -> False
+      OIRem -> False
+      OINeg -> False
+      OIAnd -> False
+      OIOr -> False
+      OIXor -> False
+      OIShl -> False
+      OIShr -> False
+      OIUshr -> False
+      OLongAdd -> False
+      OLongSub -> False
+      OLongMul -> False
+      OLongDiv -> False
+      OLongRem -> False
+      OLongAnd -> False
+      OLongOr -> False
+      OLongXor -> False
+      OLongNeg -> False
+      OLongCmp -> False
+      OLongShl -> False
+      OLongShr -> False
+      OLongUshr -> False
+      ODoubleAdd -> False
+      ODoubleSub -> False
+      ODoubleMul -> False
+      ODoubleDiv -> False
+      ODoubleCmpG -> False
+      ODoubleNeg -> False
+      OIntToLong -> False
+      OIntToDouble -> False
+      OIntToChar -> False
+      OLongToInt -> False
+      OLongToDouble -> False
+      ODoubleToInt -> False
+      ODoubleToLong -> False
+      OSwap -> False
+      OPop -> False
+      OPop2 -> False
+      ODup -> False
+      ODupX1 -> False
+      ODup2 -> False
+      OGetStatic _ _ _ -> False
+      OInvokeStatic _ _ _ -> False
+      OInvokeVirtual _ _ _ -> False
+      OInvokeSpecial _ _ _ -> False
+      OInvokeInterface _ _ _ -> False
+      OGetField _ _ _ -> False
+      OPutField _ _ _ -> False
+      OPutFieldChecked _ _ _ -> False
+      ONew _ -> False
+      OCheckCast _ -> False
+      OInstanceOf _ -> False
+      ONewArray _ -> False
+      OANewArray _ -> False
+      OArrayLength -> False
+      OBALoad -> False
+      OBAStore -> False
+      OAALoad -> False
+      OAAStore -> False
+      OIALoad -> False
+      OIAStore -> False
+      ONull -> False
+    -- INV-QUAL-004: every 'Op' constructor is named, so a new
+    -- branch opcode fails the build (-Wincomplete-uni-patterns)
+    -- instead of silently reporting no targets (which would let the
+    -- dead-code sweep drop a live label).
     opTargets op = case op of
       OGoto t -> [t]
       OGotoW t -> [t]
@@ -1305,7 +1398,91 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       OIfIcmp _ t -> [t]
       OTableSwitch def _ _ ts -> def : ts
       OLookupSwitch def ps -> def : map snd ps
-      _ -> []
+      OLabel _ -> []
+      OLoadInt _ -> []
+      OStoreInt _ -> []
+      OLoadLong _ -> []
+      OStoreLong _ -> []
+      OLoadDouble _ -> []
+      OStoreDouble _ -> []
+      OLoadRef _ -> []
+      OStoreRef _ -> []
+      OConstInt _ -> []
+      OLdcInt _ -> []
+      OLdcString _ -> []
+      OLdcLong _ -> []
+      OLdcDouble _ -> []
+      OIAdd -> []
+      OISub -> []
+      OIMul -> []
+      OIDiv -> []
+      OIRem -> []
+      OINeg -> []
+      OIAnd -> []
+      OIOr -> []
+      OIXor -> []
+      OIShl -> []
+      OIShr -> []
+      OIUshr -> []
+      OLongAdd -> []
+      OLongSub -> []
+      OLongMul -> []
+      OLongDiv -> []
+      OLongRem -> []
+      OLongAnd -> []
+      OLongOr -> []
+      OLongXor -> []
+      OLongNeg -> []
+      OLongCmp -> []
+      OLongShl -> []
+      OLongShr -> []
+      OLongUshr -> []
+      ODoubleAdd -> []
+      ODoubleSub -> []
+      ODoubleMul -> []
+      ODoubleDiv -> []
+      ODoubleCmpG -> []
+      ODoubleNeg -> []
+      OIntToLong -> []
+      OIntToDouble -> []
+      OIntToChar -> []
+      OLongToInt -> []
+      OLongToDouble -> []
+      ODoubleToInt -> []
+      ODoubleToLong -> []
+      OSwap -> []
+      OPop -> []
+      OPop2 -> []
+      ODup -> []
+      ODupX1 -> []
+      ODup2 -> []
+      OGetStatic _ _ _ -> []
+      OInvokeStatic _ _ _ -> []
+      OInvokeVirtual _ _ _ -> []
+      OInvokeSpecial _ _ _ -> []
+      OInvokeInterface _ _ _ -> []
+      OGetField _ _ _ -> []
+      OPutField _ _ _ -> []
+      OPutFieldChecked _ _ _ -> []
+      ONew _ -> []
+      OCheckCast _ -> []
+      OInstanceOf _ -> []
+      ONewArray _ -> []
+      OANewArray _ -> []
+      OArrayLength -> []
+      OBALoad -> []
+      OBAStore -> []
+      OAALoad -> []
+      OAAStore -> []
+      OIALoad -> []
+      OIAStore -> []
+      ONull -> []
+      OAThrow -> []
+      OAReturn -> []
+      OIReturn -> []
+      OLReturn -> []
+      ODReturn -> []
+      OReturn -> []
 
 -- | Assemble one method into a @method_info@: access, name, descriptor,
 -- and one @Code@ attribute with max stack, max locals, code, and a
@@ -1437,6 +1614,20 @@ encodeHandlers labelOff (handler : rest) pool = do
   (tailBytes, pool2) <- encodeHandlers labelOff rest pool1
   Right (putU2 start ++ putU2 end ++ putU2 target ++ putU2 catchIdx ++ tailBytes, pool2)
 
+-- | Highest assigned slot in a frame liveness set, or @-1@ when no
+-- local is live: explicit strict recursion over the slot list, total
+-- on empty and non-empty inputs alike (INV-QUAL-004: no partial
+-- 'maximum'; the value agrees with @maximum@ on every non-empty
+-- input, and @-1@ is the empty-set sentinel the frame walk expects).
+topSlotOf :: [(Int, VType)] -> Int
+topSlotOf [] = -1
+topSlotOf ((slot, _) : rest) = go slot rest
+  where
+    -- The accumulator is forced by the comparison on every step, so
+    -- no thunk chain builds up across long live sets.
+    go acc [] = acc
+    go acc ((s, _) : more) = go (if s > acc then s else acc) more
+
 -- | Encode @full_frame@ entries sorted by offset. Locals stamping
 -- uses the per-target liveness from layout: assigned slots carry
 -- their static type, unassigned slots @top@ (tag @0x00@). Claiming a
@@ -1482,7 +1673,7 @@ encodeFrames objCls frames = do
           -- association-list scan (identical bytes: frame locals
           -- carry unique slots; see Note [B3 Mstg Driver Perf] in
           -- 'MstgAst').
-          let topSlot = if null live then -1 else maximum (map fst live)
+          let topSlot = topSlotOf live
               liveMap = Map.fromList live
               localEncs = walkLocals liveMap 0 topSlot
           Right (fullFrame delta localEncs stack ++ tailBytes)

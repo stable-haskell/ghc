@@ -277,7 +277,13 @@ decodeDriverDoc profile format bytes = case format of
     doc <- readAstDocWithEnvelope bootArchiveAstEnvelope val
     mm <- fromJstgDoc profile doc
     Right (mm, Just doc)
-  _ -> do
+  -- INV-QUAL-004: both non-JSTG formats are named, so a new
+  -- 'InputFormat' variant fails the build (-Wincomplete-uni-patterns)
+  -- instead of silently routing through the non-JSTG decoder.
+  InMstg -> do
+    mm <- decodeDriverInput profile format bytes
+    Right (mm, Nothing)
+  InBmstg -> do
     mm <- decodeDriverInput profile format bytes
     Right (mm, Nothing)
 
