@@ -324,11 +324,19 @@ decodeEntryJSON bs = do
       mstg <- case lookup "mstg" fs of
         Just JNull -> Right Nothing
         Just (JStr s) -> fmap Just (hash256FromHex s)
-        Just _ -> Left "mstg: need string or null"
+        Just (JNum _) -> Left "mstg: need string or null"
+        Just (JBool _) -> Left "mstg: need string or null"
+        Just (JArr _) -> Left "mstg: need string or null"
+        Just (JObj _) -> Left "mstg: need string or null"
         Nothing -> Left "missing field: mstg"
       recs <- case lookup "receipts" fs of
         Just (JArr rs) -> mapM parseReceipt rs
-        _ -> Left "receipts: need array"
+        Just (JStr _) -> Left "receipts: need array"
+        Just (JNum _) -> Left "receipts: need array"
+        Just (JBool _) -> Left "receipts: need array"
+        Just JNull -> Left "receipts: need array"
+        Just (JObj _) -> Left "receipts: need array"
+        Nothing -> Left "receipts: need array"
       return SemSummaryEntry
         { semHash = h
         , semProjIdx = proj
@@ -337,7 +345,11 @@ decodeEntryJSON bs = do
         , semMstg = mstg
         , semReceipts = recs
         }
-    _ -> Left "entry: need object"
+    JStr _ -> Left "entry: need object"
+    JNum _ -> Left "entry: need object"
+    JBool _ -> Left "entry: need object"
+    JNull -> Left "entry: need object"
+    JArr _ -> Left "entry: need object"
   where
     parseReceipt (JObj rfs) = do
       p <- reqStr rfs "propertyId"
@@ -345,14 +357,22 @@ decodeEntryJSON bs = do
       n <- reqInt rfs "numTests"
       b <- reqBool rfs "passed"
       return (PropertyReceipt p s n b)
-    parseReceipt _ = Left "receipt: need object"
+    parseReceipt (JStr _) = Left "receipt: need object"
+    parseReceipt (JNum _) = Left "receipt: need object"
+    parseReceipt (JBool _) = Left "receipt: need object"
+    parseReceipt JNull = Left "receipt: need object"
+    parseReceipt (JArr _) = Left "receipt: need object"
 
 decodeSymbolsJSON :: BS.ByteString -> Either String [SymbolEntry]
 decodeSymbolsJSON bs = do
   v <- parseJson (bytesToStr bs)
   case v of
     JArr xs -> mapM one xs
-    _ -> Left "symbols: need array"
+    JStr _ -> Left "symbols: need array"
+    JNum _ -> Left "symbols: need array"
+    JBool _ -> Left "symbols: need array"
+    JNull -> Left "symbols: need array"
+    JObj _ -> Left "symbols: need array"
   where
     one (JObj fs) = do
       cc <- reqWord64 fs "costCenterId"
@@ -368,54 +388,96 @@ decodeSymbolsJSON bs = do
       h <- reqStr fs "sem" >>= hash256FromHex
       p <- reqInt fs "proj"
       return (SymbolEntry cc u m o ns f l1 c1 l2 c2 h p)
-    one _ = Left "symbol: need object"
+    one (JStr _) = Left "symbol: need object"
+    one (JNum _) = Left "symbol: need object"
+    one (JBool _) = Left "symbol: need object"
+    one JNull = Left "symbol: need object"
+    one (JArr _) = Left "symbol: need object"
+
+-- | 'reads' yields a list of parses: exactly one parse consuming the
+-- whole input succeeds; anything else (no parse, a partial parse, or
+-- ambiguity) fails closed. The three list shapes are exhaustive, so
+-- no whole-pattern wildcard is needed.
+readsInt :: String -> Either String Int
+readsInt s = case reads s of
+  [(n, rest)] -> if null rest then Right n else Left "bad number"
+  [] -> Left "bad number"
+  (_ : _ : _) -> Left "bad number"
 
 reqStr :: [(String, JVal)] -> String -> Either String String
 reqStr fs k = case lookup k fs of
   Just (JStr s) -> Right s
-  Just _ -> Left (k ++ ": need string")
+  Just (JNum _) -> Left (k ++ ": need string")
+  Just (JBool _) -> Left (k ++ ": need string")
+  Just JNull -> Left (k ++ ": need string")
+  Just (JArr _) -> Left (k ++ ": need string")
+  Just (JObj _) -> Left (k ++ ": need string")
   Nothing -> Left ("missing field: " ++ k)
 
 reqInt :: [(String, JVal)] -> String -> Either String Int
 reqInt fs k = case lookup k fs of
-  Just (JNum s) -> case reads s of
-    [(n, "")] -> Right n
-    _ -> Left (k ++ ": bad number")
-  Just _ -> Left (k ++ ": need number")
+  Just (JNum s) -> case readsInt s of
+    Right n -> Right n
+    Left _ -> Left (k ++ ": bad number")
+  Just (JStr _) -> Left (k ++ ": need number")
+  Just (JBool _) -> Left (k ++ ": need number")
+  Just JNull -> Left (k ++ ": need number")
+  Just (JArr _) -> Left (k ++ ": need number")
+  Just (JObj _) -> Left (k ++ ": need number")
   Nothing -> Left ("missing field: " ++ k)
 
 reqWord64 :: [(String, JVal)] -> String -> Either String Word64
 reqWord64 fs k = case lookup k fs of
   Just (JNum s) -> case reads s of
-    [(n, "")] -> Right n
-    _ -> Left (k ++ ": bad number")
-  Just _ -> Left (k ++ ": need number")
+    [(n, rest)] -> if null rest then Right n else Left (k ++ ": bad number")
+    [] -> Left (k ++ ": bad number")
+    (_ : _ : _) -> Left (k ++ ": bad number")
+  Just (JStr _) -> Left (k ++ ": need number")
+  Just (JBool _) -> Left (k ++ ": need number")
+  Just JNull -> Left (k ++ ": need number")
+  Just (JArr _) -> Left (k ++ ": need number")
+  Just (JObj _) -> Left (k ++ ": need number")
   Nothing -> Left ("missing field: " ++ k)
 
 reqBool :: [(String, JVal)] -> String -> Either String Bool
 reqBool fs k = case lookup k fs of
   Just (JBool b) -> Right b
-  Just _ -> Left (k ++ ": need bool")
+  Just (JStr _) -> Left (k ++ ": need bool")
+  Just (JNum _) -> Left (k ++ ": need bool")
+  Just JNull -> Left (k ++ ": need bool")
+  Just (JArr _) -> Left (k ++ ": need bool")
+  Just (JObj _) -> Left (k ++ ": need bool")
   Nothing -> Left ("missing field: " ++ k)
 
 reqInts :: [(String, JVal)] -> String -> Either String [Int]
 reqInts fs k = case lookup k fs of
   Just (JArr xs) -> mapM num xs
-  Just _ -> Left (k ++ ": need array")
+  Just (JStr _) -> Left (k ++ ": need array")
+  Just (JNum _) -> Left (k ++ ": need array")
+  Just (JBool _) -> Left (k ++ ": need array")
+  Just JNull -> Left (k ++ ": need array")
+  Just (JObj _) -> Left (k ++ ": need array")
   Nothing -> Left ("missing field: " ++ k)
   where
-    num (JNum s) = case reads s of
-      [(n, "")] -> Right n
-      _ -> Left (k ++ ": bad number")
-    num _ = Left (k ++ ": need numbers")
+    num (JNum s) = case readsInt s of
+      Right n -> Right n
+      Left _ -> Left (k ++ ": bad number")
+    num (JStr _) = Left (k ++ ": need numbers")
+    num (JBool _) = Left (k ++ ": need numbers")
+    num JNull = Left (k ++ ": need numbers")
+    num (JArr _) = Left (k ++ ": need numbers")
+    num (JObj _) = Left (k ++ ": need numbers")
 
 reqMaybeInt :: [(String, JVal)] -> String -> Either String (Maybe Int)
 reqMaybeInt fs k = case lookup k fs of
   Just JNull -> Right Nothing
-  Just (JNum s) -> case reads s of
-    [(n, "")] -> Right (Just n)
-    _ -> Left (k ++ ": bad number")
-  Just _ -> Left (k ++ ": need number or null")
+  Just (JNum s) -> case readsInt s of
+    Right n -> Right (Just n)
+    Left _ -> Left (k ++ ": bad number")
+  Just (JStr _) -> Left (k ++ ": need number or null")
+  Just (JBool _) -> Left (k ++ ": need number or null")
+  Just (JArr _) -> Left (k ++ ": need number or null")
+  Just (JObj _) -> Left (k ++ ": need number or null")
   Nothing -> Left ("missing field: " ++ k)
 
 parseJson :: String -> Either String JVal
@@ -452,10 +514,17 @@ parseJson s = case pValue (skipWs s) of
           't' -> go rest ('\t' : acc)
           'u' -> case rest of
             a : b : c : d : more -> case reads ("0x" ++ [a, b, c, d]) of
-              [(n, "")] -> go more (toEnum (n :: Int) : acc)
-              _ -> Left "bad \\u escape"
-            _ -> Left "truncated \\u escape"
-          _ -> Left ("bad escape: \\" ++ [e])
+              [(n, okRest)] ->
+                if null okRest
+                  then go more (toEnum (n :: Int) : acc)
+                  else Left "bad \\u escape"
+              [] -> Left "bad \\u escape"
+              (_ : _ : _) -> Left "bad \\u escape"
+            [] -> Left "truncated \\u escape"
+            [_] -> Left "truncated \\u escape"
+            [_, _] -> Left "truncated \\u escape"
+            [_, _, _] -> Left "truncated \\u escape"
+          other -> Left ("bad escape: \\" ++ [other])
         go (c : rest) acc = go rest (c : acc)
         go [] _ = Left "unterminated string"
     pNum s' =
@@ -474,19 +543,22 @@ parseJson s = case pValue (skipWs s) of
         Left e -> Left e
       r2 <- case skipWs r1 of
         (':' : r) -> Right r
-        _ -> Left "object: need ':'"
+        [] -> Left "object: need ':'"
+        (_ : _) -> Left "object: need ':'"
       (v, r3) <- pValue (skipWs r2)
       case skipWs r3 of
         (',' : r) -> pObj (skipWs r) ((k, v) : acc)
         ('}' : r) -> Right (JObj (reverse ((k, v) : acc)), r)
-        _ -> Left "object: need ',' or '}'"
+        [] -> Left "object: need ',' or '}'"
+        (_ : _) -> Left "object: need ',' or '}'"
     pArr (']' : rest) acc = Right (JArr (reverse acc), rest)
     pArr s' acc = do
       (v, r1) <- pValue s'
       case skipWs r1 of
         (',' : r) -> pArr (skipWs r) (v : acc)
         (']' : r) -> Right (JArr (reverse (v : acc)), r)
-        _ -> Left "array: need ',' or ']'"
+        [] -> Left "array: need ',' or ']'"
+        (_ : _) -> Left "array: need ',' or ']'"
 
 -- ------------------------------------------------------------ cache
 

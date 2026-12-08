@@ -225,8 +225,13 @@ isDirectWorkerName name = case stripBLabel name of
       let (ds, rest) = span isDigitChar digits
       in case rest of
         ('$' : _) | not (null ds) -> Just rest
-        _ -> Nothing
-    stripBLabel _ = Nothing
+        -- Remaining 'String' shapes ('[]' and non-@'$'@ heads, plus the
+        -- empty-digit-label guard fallthrough) all refuse: the domain is
+        -- unbounded, so the two list shapes are exhaustive here.
+        [] -> Nothing
+        (_ : _) -> Nothing
+    stripBLabel [] = Nothing
+    stripBLabel (_ : _) = Nothing
     isDigitChar c = c >= '0' && c <= '9'
 
 -- | True for the Fibre-led worker descriptors the 'Loader' admits for
