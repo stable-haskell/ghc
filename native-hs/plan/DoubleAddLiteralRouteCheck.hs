@@ -3,7 +3,6 @@
 -- | PlanRoute integration controls; UNRUN until Muse registers the lane.
 module Main (main) where
 
-import Control.Monad (unless)
 import Data.Either (isLeft)
 import DoubleAdd (projectDoubleAddPlan)
 import DoubleAddLiteral (projectDoubleAddLiteralPlan)
@@ -69,17 +68,17 @@ unique :: String -> String -> String -> Bool -> Integer -> Bool
 unique name label bits literalFirst expected =
   let raw = rawDocument name bits literalFirst
   in case (readAstDoc raw, route name label raw) of
-    (Right ast, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
+    (Right _, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
       && projectDoubleAddLiteralPlan (worker name) (method label) hashA hashB raw == Right plan
       && pAdmission plan == Admission (pWorker plan) hashA hashB planGateV110
       && pCode plan == expectedCode literalFirst expected
     _ -> False
 
 expectedCode :: Bool -> Integer -> [Op]
-expectedCode literalFirst literal =
+expectedCode literalFirst litBits =
   [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-  ++ (if literalFirst then [OLdcLong literal, OLongBitsToDouble, OLLoad 2, OLongBitsToDouble]
-      else [OLLoad 2, OLongBitsToDouble, OLdcLong literal, OLongBitsToDouble])
+  ++ (if literalFirst then [OLdcLong litBits, OLongBitsToDouble, OLLoad 2, OLongBitsToDouble]
+      else [OLLoad 2, OLongBitsToDouble, OLdcLong litBits, OLongBitsToDouble])
   ++ [ODAdd, ODoubleToRawLongBits, OLStore 4, OALoad 1, OGetField, OLdcInt 0
      , OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
 

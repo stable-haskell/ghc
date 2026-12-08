@@ -76,11 +76,11 @@ unique name label bits literalFirst expected =
     _ -> False
 
 expectedCode :: Bool -> Integer -> [Op]
-expectedCode literalFirst literal =
+expectedCode literalFirst litBits =
   [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-  ++ (if literalFirst then [OLLoad 2, OLStore 4] else [OLdcLong literal, OLStore 4])
+  ++ (if literalFirst then [OLLoad 2, OLStore 4] else [OLdcLong litBits, OLStore 4])
   ++ [OLLoad 4, OLdcLong (-9223372036854775808), OLXor, OLStore 4]
-  ++ (if literalFirst then [OLdcLong literal, OLongBitsToDouble, OLLoad 4, OLongBitsToDouble]
+  ++ (if literalFirst then [OLdcLong litBits, OLongBitsToDouble, OLLoad 4, OLongBitsToDouble]
       else [OLLoad 2, OLongBitsToDouble, OLLoad 4, OLongBitsToDouble])
   ++ [ODAdd, ODoubleToRawLongBits, OLStore 6, OALoad 1, OGetField, OLdcInt 0
      , OLLoad 6, OLAStore, OLdcInt 2, OIReturn]

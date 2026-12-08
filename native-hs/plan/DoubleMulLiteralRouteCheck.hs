@@ -3,7 +3,6 @@
 -- | PlanRoute integration controls; UNRUN until Muse registers the lane.
 module Main (main) where
 
-import Control.Monad (unless)
 import Data.Either (isLeft)
 import DoubleMul (projectDoubleMulPlan)
 import DoubleMulLiteral (projectDoubleMulLiteralPlan)
@@ -77,10 +76,10 @@ unique name label bits literalFirst expected =
     _ -> False
 
 expectedCode :: Bool -> Integer -> [Op]
-expectedCode literalFirst literal =
+expectedCode literalFirst litBits =
   [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-  ++ (if literalFirst then [OLdcLong literal, OLongBitsToDouble, OLLoad 2, OLongBitsToDouble]
-      else [OLLoad 2, OLongBitsToDouble, OLdcLong literal, OLongBitsToDouble])
+  ++ (if literalFirst then [OLdcLong litBits, OLongBitsToDouble, OLLoad 2, OLongBitsToDouble]
+      else [OLLoad 2, OLongBitsToDouble, OLdcLong litBits, OLongBitsToDouble])
   ++ [ODMul, ODoubleToRawLongBits, OLStore 4, OALoad 1, OGetField, OLdcInt 0
      , OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
 

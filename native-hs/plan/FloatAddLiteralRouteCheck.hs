@@ -4,7 +4,6 @@
 -- registration; they are intentionally UNRUN until that wiring lands.
 module Main (main) where
 
-import Control.Monad (unless)
 import Data.Either (isLeft)
 import FloatAdd (projectFloatAddPlan)
 import FloatAddLiteral (projectFloatAddLiteralPlan)
@@ -69,7 +68,7 @@ unique :: String -> String -> String -> Bool
 unique name label bits =
   let raw = rawDocument name bits
   in case (readAstDoc raw, route name label raw) of
-    (Right ast, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
+    (Right _, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
       && projectFloatAddLiteralPlan (worker name) (method label) hashA hashB raw == Right plan
       && pAdmission plan == Admission (pWorker plan) hashA hashB planGateV110
       && pCode plan == expectedCode bits
