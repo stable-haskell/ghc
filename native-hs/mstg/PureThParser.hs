@@ -17,6 +17,7 @@ module PureThParser
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import qualified Data.List (foldl')
 import MstgTotal (snocView)
 import PureThAst
 
@@ -138,7 +139,7 @@ lexSrc = go 1 1
       in fmap (Tok l c (TIdent w) :) (go l (c + length w) rest)
     lexNum l c s =
       let (w, rest) = span isDigit s
-          n = foldl (\a d -> a * 10 + toInteger (fromEnum d - fromEnum '0')) 0 w
+          n = Data.List.foldl' (\a d -> a * 10 + toInteger (fromEnum d - fromEnum '0')) 0 w
           self = Tok l c (TInt n)
       in case rest of
         ('#' : '#' : r) -> fmap ((self :) . (Tok l (c + length w) (TSym "##") :)) (go l (c + length w + 2) r)
@@ -1208,19 +1209,27 @@ pOptCxt p = case peekK p of
           Right (Just [t], q2)
           where _ = s
         _ -> Right (Nothing, q)
-    tryTupleCxt q = do
-      (_, q1) <- nextT q
-      (t, q2) <- pType q1
-      (ts, q3) <- moreCxt q2 [t]
-      case peekK q3 of
-        Just (TSym ")") -> do
-          (_, q4) <- nextT q3
-          case peekK q4 of
-            Just (TSym "=>") -> do
-              (_, q5) <- nextT q4
-              Right (Just ts, q5)
+    -- A failed speculation is not a constraint: restore the entry
+    -- position and let the tuple/paren path report. The old shape
+    -- propagated the inner failure, so @()@ never reached its
+    -- 'TupleT 0' branch.
+    tryTupleCxt q = case spec q of
+      Right (Just cx, q') -> Right (Just cx, q')
+      _ -> Right (Nothing, q)
+      where
+        spec r = do
+          (_, q1) <- nextT r
+          (t, q2) <- pType q1
+          (ts, q3) <- moreCxt q2 [t]
+          case peekK q3 of
+            Just (TSym ")") -> do
+              (_, q4) <- nextT q3
+              case peekK q4 of
+                Just (TSym "=>") -> do
+                  (_, q5) <- nextT q4
+                  Right (Just ts, q5)
+                _ -> Right (Nothing, q)
             _ -> Right (Nothing, q)
-        _ -> Right (Nothing, q)
     moreCxt q acc = case peekK q of
       Just (TSym ",") -> do
         (_, q1) <- nextT q
@@ -1335,10 +1344,13 @@ pParenType p = case peekK p of
     (x, p1) <- pType p
     case peekK p1 of
       Just (TSym ",") -> do
+        -- 'pCommaTypes' consumes the leading comma, each element, and
+        -- the closing @)@, so no 'eatSym' follows here: the old shape
+        -- ate @)@ twice and rejected every tuple type, leaving the
+        -- strict spine fold below unreachable.
         (xs, p2) <- pCommaTypes p1
-        (_, p3) <- eatSym ")" p2
         let n = 1 + length xs
-        Right (foldl AppT (TupleT n) (x : xs), p3)
+        Right (Data.List.foldl' AppT (TupleT n) (x : xs), p2)
       Just (TSym ")") -> do
         (_, p2) <- nextT p1
         Right (ParensT x, p2)
@@ -1349,7 +1361,8 @@ pParenType p = case peekK p of
         Right (SigT x k, p4)
       _ -> pfail p1 "expected , ) or :: in type"
 
--- | Comma-separated type tail (the leading comma is consumed here).
+-- | Comma-separated type tail: the leading comma, each element, and the
+-- closing @)@ are consumed here; the caller must not eat @)@ again.
 pCommaTypes :: P -> Either ParseError ([Type], P)
 pCommaTypes p = do
   (_, p1) <- nextT p
