@@ -51,7 +51,6 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.Int (Int64)
 import Data.List (sortOn)
-import qualified Data.List (foldl')
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
@@ -3484,10 +3483,10 @@ encodeCMethod :: Pool -> String -> CMethod
 encodeCMethod pool _owner cm = do
   let placed = layoutOps (cmOps cm)
   let labelAt = Map.fromList [(name, off) | (off, CLabel name) <- placed]
-  -- Total end offset in one strict left pass: the fold carries the end
-  -- of each op, so the accumulator after the final op is exactly what
-  -- 'last placed' used to project (0 on the empty layout, no partial).
-  let endOff = Data.List.foldl' (\_ (off, op) -> off + opSize off op) 0 placed
+  -- Total end offset in one strict pass: the accumulator after the
+  -- final op is exactly what 'last placed' used to project (0 on the
+  -- empty layout, no partial, no lazy fold).
+  let endOff = endOffset placed
   mapM_ (checkLabel labelAt endOff) (concatMap (opTargets . snd) placed)
   let initSt = WalkSt 0 0 (-1) False [] pool []
   (bytes, st1) <- walk cm placed labelAt endOff initSt
@@ -3498,6 +3497,17 @@ encodeCMethod pool _owner cm = do
       Just off ->
         if off >= 0 && off <= endOff then Right ()
         else Left ("production-rts: label out of range " ++ name)
+    -- Total strict end offset over a laid-out op stream: 0 on the
+    -- empty layout, else the end of the final op (the layout is
+    -- contiguous, so the last op's end is the code size). The
+    -- accumulator is forced at every step (INV-QUAL-004: total strict
+    -- explicit recursion, identical values on every input).
+    endOffset :: [(Int, COp)] -> Int
+    endOffset = go 0
+      where
+        go acc [] = acc
+        go _ ((off, op) : rest) =
+          let acc' = off + opSize off op in acc' `seq` go acc' rest
 
 -- | Encode collected frame specs with the final pool.
 encodeFrames :: Pool -> CMethod -> [(Int, Int, Bool)]

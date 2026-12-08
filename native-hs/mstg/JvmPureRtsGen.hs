@@ -896,7 +896,7 @@ encodeFrames objClsIdx frames pool0 = do
       if delta < 0 || delta > 65535
         then Left "rts-gen: frame offset out of range"
         else do
-          let topSlot = if null live then -1 else maximum (map fst live)
+          let topSlot = maxSlot (map fst live)
           (localEncs, p1) <- encodeList [lookup slot live | slot <- [0 .. topSlot]] p0
           (stackEncs, p2) <- encodeList (map Just stack) p1
           (tailBytes, p3) <- encodeEach rest off p2
@@ -913,6 +913,15 @@ encodeFrames objClsIdx frames pool0 = do
       let (enc, p1) = encodeVType vt p0
       (more, p2) <- encodeList rest p1
       Right (enc ++ more, p2)
+    -- Total strict maximum over slot numbers: -1 on the empty live
+    -- set, else the greatest slot (INV-QUAL-004: total strict
+    -- explicit recursion replaces the partial 'maximum'; identical
+    -- values on every input, accumulator forced at every step).
+    maxSlot :: [Int] -> Int
+    maxSlot = go (-1)
+      where
+        go acc [] = acc
+        go acc (s : rest) = let acc' = max acc s in acc' `seq` go acc' rest
     encodeVType VInt p = ([0x01], p)
     encodeVType VRef p = ([0x07] ++ putU2 objClsIdx, p)
     encodeVType (VCls cls) p =
