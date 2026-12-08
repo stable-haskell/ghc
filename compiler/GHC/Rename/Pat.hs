@@ -767,7 +767,9 @@ rnHsRecPatsAndThen mk (L _ con)
        ; return (HsRecFields { rec_ext = noExtField, rec_flds = flds', rec_dotdot = dd }) }
   where
 #if defined(__MHS__)
-    mkVarPat l n = VarPat noExtField (L (noAnnSrcSpan l :: SrcSpanAnnA) n)
+    -- A renamed variable pattern is LocatedN, so the annotation is
+    -- SrcSpanAnnN. SrcSpanAnnA is AnnListItem and does not match.
+    mkVarPat l n = VarPat noExtField (L (noAnnSrcSpan l :: SrcSpanAnnN) n)
 #else
     mkVarPat l n = VarPat noExtField (L (noAnnSrcSpan l) n)
 #endif
