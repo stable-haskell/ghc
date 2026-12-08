@@ -87,11 +87,9 @@ def owned_text(name: str) -> str:
 
 
 def find_probe_ghc() -> str | None:
-    """GHC for the full-codegen probe: prefer a 9.14 provider (only 9.14
-    accepts the full closure — the excluded `WasmGcLiveJson` bare
-    `foldl'` is out of scope on 9.8 — and a nix-provided 9.14 carries
-    a working assembler, while a ghcup GHC cannot find `gcc` under a
-    scrubbed devshell PATH)."""
+    """GHC for the full-codegen probe: prefer a 9.14 provider (a
+    nix-provided 9.14 carries a working assembler, while a ghcup GHC
+    cannot find `gcc` under a scrubbed devshell PATH)."""
     env = os.environ.get("PINNED_GHC", "")
     if env and Path(env).is_file():
         return env
@@ -462,15 +460,15 @@ class StrictBuildBothGhcsTest(unittest.TestCase):
     """Strict -Wall -Werror build of the five owned modules on both GHCs.
 
     GHC 9.14 accepts the full five-module closure. On GHC 9.8.4 the
-    closure is blocked by a pre-existing defect in the explicitly
+    closure was blocked by a pre-existing defect in the explicitly
     excluded (do-not-modify) `WasmGcLiveJson.hs:418`: a bare `foldl'`
-    behind only `import Data.List (intercalate)`. That identifier
-    happens to resolve on GHC 9.14 (Prelude exports `foldl'` there)
-    but is out of scope on GHC 9.8.4. The 9.8.4 legs below therefore
-    pin the blocker precisely instead of asserting a closure that an
-    excluded file breaks: the four owned modules whose closures avoid
-    the excluded file must build clean, and the full five-target run
-    must fail ONLY inside the excluded file.
+    behind only `import Data.List (intercalate)`. Wave 207 repaired
+    that file (qualified `Data.List.foldl'`), so GHC 9.8.4 now
+    compiles the full closure too. The 9.8.4 legs below therefore
+    pin the repaired closure: the four owned modules whose closures
+    avoid the excluded file must build clean, and the full
+    five-target run must build clean as well, with the repaired
+    qualified-fold shape pinned against regression.
     """
 
     # Owned modules whose transitive closures avoid the excluded
@@ -534,18 +532,33 @@ class StrictBuildBothGhcsTest(unittest.TestCase):
             proc.returncode, 0,
             msg="strict build failed on GHC 9.14.1:\n" + proc.stdout[-4000:])
 
-    def test_984_full_closure_blocked_only_by_excluded_module(self) -> None:
-        """Pin the pre-existing 9.8.4-only blocker: the full five-target
-        run must fail, the failure must name the excluded
-        `WasmGcLiveJson.hs` bare `foldl'`, and no error line may name
-        any of the five owned files."""
+    def test_984_full_closure_resolved_and_clean(self) -> None:
+        """Pin the repaired 9.8.4 closure: the full five-target run
+        must now compile clean (Wave 207 qualified the excluded
+        `WasmGcLiveJson.hs` bare `foldl'`), and the repaired
+        qualified-fold shape must persist -- a syntax/fold regression
+        in `WasmGcLiveJson.hs` fails this leg at the strict build or
+        at the shape pin below. No error line may name any of the
+        five owned files."""
         proc = self.results.get("984-full")
         self.assertIsNotNone(proc, "GHC 9.8.4 full build did not run")
         assert proc is not None
-        self.assertNotEqual(proc.returncode, 0,
-                            "expected the excluded-dep blocker on GHC 9.8.4")
-        self.assertIn("WasmGcLiveJson.hs", proc.stdout)
-        self.assertIn("foldl'", proc.stdout)
+        self.assertEqual(
+            proc.returncode, 0,
+            msg="strict build failed on GHC 9.8.4:\n" + proc.stdout[-4000:])
+        # Regression pin on the repaired excluded dep: the qualified
+        # import and use stay, and no bare foldl' returns to code
+        # (the 9.8.4-only breaker).
+        live_json = (WASMG / "WasmGcLiveJson.hs").read_text(encoding="utf-8")
+        self.assertIn("import qualified Data.List (foldl')", live_json)
+        self.assertIn("Data.List.foldl'", live_json)
+        stripped = strip_noise(live_json).replace("Data.List.foldl'", "")
+        for i, line in enumerate(stripped.splitlines(), 1):
+            if line.strip().startswith("import"):
+                continue
+            self.assertNotIn(
+                "foldl'", line,
+                "bare foldl' at WasmGcLiveJson.hs:%d" % i)
         # Attribute every reported error location: all must live in
         # files outside the five owned modules.
         for name in OWNED:

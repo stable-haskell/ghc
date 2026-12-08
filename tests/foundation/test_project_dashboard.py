@@ -1734,7 +1734,12 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
                         <= {p["id"] for p in past})
         for p in past:
             if p["id"] not in {r["slice_id"] for r in calib}:
-                self.assertEqual(p.get("source"), "git-log-fallback")
+                # Either a git-log fallback bar or a finished
+                # remote-queue job not yet ingested into calibration.
+                self.assertTrue(
+                    p.get("source") == "git-log-fallback"
+                    or p.get("track_id") == "remote-queue-live",
+                    f"undocumented extra past bar: {p.get('id')}")
         self.assertEqual(gantt.get("lookback_min"),
                          max(-p["start_min"] for p in past))
         for p in past:
@@ -1960,10 +1965,22 @@ class FullHistoryGanttLane45Test(unittest.TestCase):
         extras = [p for pid, p in by.items()
                   if pid not in {r["slice_id"] for r in calib}]
         self.assertTrue(extras)
-        self.assertLessEqual(len(extras), 40)
-        for p in extras:
-            self.assertEqual(p.get("source"), "git-log-fallback")
+        # Two documented extra kinds: git-log fallback bars (capped at
+        # 40) and finished remote-queue jobs not yet ingested into the
+        # calibration file. Anything else is an undocumented past bar.
+        gitlog = [p for p in extras
+                  if p.get("source") == "git-log-fallback"]
+        live = [p for p in extras
+                if p.get("track_id") == "remote-queue-live"]
+        self.assertEqual(len(gitlog) + len(live), len(extras))
+        self.assertLessEqual(len(gitlog), 40)
+        for p in gitlog:
             self.assertTrue(p["id"].startswith("gitlog-"))
+        for p in live:
+            self.assertEqual(p["state"], "DONE")
+            self.assertTrue(p["is_past"])
+            self.assertLess(p["start_min"], 0)
+            self.assertLessEqual(p["end_min"], 0)
         # Date-only stamps pack chronologically (file order) on their day.
         # All live records currently carry full timestamps, so this pins
         # that shape and keeps the packing check for any date-only rows.
@@ -1994,15 +2011,23 @@ class FullHistoryGanttLane45Test(unittest.TestCase):
         # DONE tracks with past bars head the By Track waterfall.
         labels = WaterfallAndMicroHeatmapTest._track_labels(html)
         self.assertIn("pure-th", labels)
-        # UNSTARTED release-distribution schedules right of its upstreams.
+        # release-distribution still schedules behind its upstreams: every
+        # DEP_GATED slice inherits the track-level barrier (Note [Gantt
+        # honest dependencies]), while its READY_PARALLEL dep=none head
+        # honestly runs from t=0 in parallel with the upstreams -- so the
+        # barrier is pinned on the gated tail, not on min(rel start).
         rel = [i for i in gantt["items"]
                if i["track_id"] == "release-distribution"]
         self.assertTrue(rel)
         up = [i for i in gantt["items"] if i["track_id"] in (
             "stackage-conformance", "flagship-apps", "qual-consolidation")]
         self.assertTrue(up)
+        rel_gated = [i for i in rel if i["state"] == "DEP_GATED"]
+        rel_par = [i for i in rel if i["state"] == "READY_PARALLEL"]
+        self.assertTrue(rel_gated)
+        self.assertTrue(rel_par)
         self.assertGreaterEqual(
-            min(i["start_min"] for i in rel),
+            min(i["start_min"] for i in rel_gated),
             max(i["end_min"] for i in up))
         # ISOLATED tracks stay out of the delivery schedule.
         iso = [t for t in ctx["tracks"]
@@ -2169,10 +2194,15 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
                               f"connector start y has no bar: {d}")
             testcase.assertIn(round(y1, 1), centers,
                               f"connector end y has no bar: {d}")
-            testcase.assertIn(round(x0, 1), rights,
-                              f"connector start x is no bar edge: {d}")
-            testcase.assertIn(round(x1, 1), lefts,
-                              f"connector end x is no bar edge: {d}")
+            # Bar edges round (x + w) while connector paths round x: a
+            # 0.1px rounding flake is not a misalignment, so compare
+            # within 0.15px (a real detachment is off by lane widths).
+            testcase.assertTrue(
+                any(abs(rx - x0) <= 0.15 for rx in rights),
+                f"connector start x is no bar edge: {d}")
+            testcase.assertTrue(
+                any(abs(lx - x1) <= 0.15 for lx in lefts),
+                f"connector end x is no bar edge: {d}")
             if abs(y1 - y0) < 2.0:
                 testcase.assertEqual(
                     d.count("L"), 1,
