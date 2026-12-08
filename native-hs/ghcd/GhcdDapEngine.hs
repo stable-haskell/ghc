@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | @ghcd --dap@ protocol engine (Slices 4-6): DAP request dispatcher over
@@ -2317,11 +2318,18 @@ findContentLength (l : ls) = case B.stripPrefix "Content-Length:" l of
 parseDecimal :: B.ByteString -> Maybe Int
 parseDecimal v
   | B.null v = Nothing
-  | otherwise = B.foldl' step (Just 0) v
+  | otherwise = go (Just 0) v
   where
     -- Total and overflow-closed: a digit run longer than 'maxBound'
     -- refuses ('Nothing', reported as a framing violation) instead of
     -- wrapping 'Int' arithmetic into a small accepted length.
+    -- Strict tail recursion over 'B.uncons' (no 'B.foldl''): the
+    -- accumulator is forced at every byte, so a long digit run cannot
+    -- build a thunk chain.
+    go :: Maybe Int -> B.ByteString -> Maybe Int
+    go !acc bs = case B.uncons bs of
+      Nothing -> acc
+      Just (w, rest) -> go (step acc w) rest
     step Nothing _ = Nothing
     step (Just a) w
       | w >= 0x30 && w <= 0x39 =

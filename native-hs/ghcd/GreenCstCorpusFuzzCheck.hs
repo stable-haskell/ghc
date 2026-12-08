@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Corpus round-trip + edit-script commutation fuzz + corrupt-input
 -- refusal for 'GreenCst'.
@@ -510,7 +511,14 @@ main = do
   let files = sort (frontend ++ native ++ suite)
   putStrLn ("corpus files found: " ++ show (length files))
   rtResults <- mapM checkRoundTrip files
-  let (passed, skipped, rtFailed) = foldl' tally (0 :: Int, 0 :: Int, 0 :: Int) rtResults
+  -- Strict tail recursion over the round-trip outcomes (no 'foldl''):
+  -- 'tally' classifies one outcome exactly as the old fold step did,
+  -- and 'go' forces the counters at every element.
+  let (passed, skipped, rtFailed) = go 0 0 0 rtResults
+      go :: Int -> Int -> Int -> [Either String (Maybe String)] -> (Int, Int, Int)
+      go !a !b !c [] = (a, b, c)
+      go !a !b !c (r : rs) = case tally (a, b, c) r of
+        (!a2, !b2, !c2) -> go a2 b2 c2 rs
       tally (a, b, c) r = case r of
         Right (Just _) -> (a + 1, b, c)
         Right Nothing -> (a, b + 1, c)

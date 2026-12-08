@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE GHC2021 #-}
 -- | Minimal JSON model, parser, and canonical printer for @ghcd --mcp@.
 --
@@ -201,7 +202,10 @@ parseNumber s =
   in case digits of
     [] -> Nothing
     _digits ->
-      let n = foldl (\a c -> a * 10 + toInteger (fromEnum c - fromEnum '0')) 0 digits
+      let n = go 0 digits
+          go :: Integer -> String -> Integer
+          go !a [] = a
+          go !a (c : cs) = go (a * 10 + toInteger (fromEnum c - fromEnum '0')) cs
       in Just (JNumber (if neg then negate n else n), rest)
 
 -- | Field lookup on an object.

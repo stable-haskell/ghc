@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | In-memory @SymId@-keyed @SidecarShard@ inverted index (PRD Part I
 -- Slice 3). No @.hie@ files are ever written on the hot path (@0 B@ disk
@@ -49,7 +50,6 @@ import qualified Data.Sequence as Seq
 import Data.Char (digitToInt, isDigit, ord)
 import Data.Foldable (toList)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
@@ -403,9 +403,13 @@ summaryCounts sh =
 -- | Checksum over the summary body: a @31@-fold modulo a prime, seeded
 -- so the empty body still checks.
 summaryChecksum :: String -> Int
-summaryChecksum s = Data.List.foldl' step 7 s
+summaryChecksum s = go 7 s
   where
-    step acc c = (acc * 31 + ord c) `mod` 1000000007
+    -- Strict tail recursion (no 'Data.List.foldl''): identical
+    -- accumulation with the accumulator forced per character.
+    go :: Int -> String -> Int
+    go !acc [] = acc
+    go !acc (c : cs) = go ((acc * 31 + ord c) `mod` 1000000007) cs
 
 -- | Longest accepted decimal run: 19 digits cover every 'Int' on
 -- 64-bit platforms, so anything longer refuses without scanning.
@@ -423,11 +427,14 @@ readNat s = case s of
   [] -> Nothing
   _chars
     | length s <= maxNatDigits && all isDigit s ->
-        let n = Data.List.foldl' step 0 s :: Integer
+        let n = go 0 s
+            -- Strict tail recursion (no 'Data.List.foldl''): identical
+            -- decimal accumulation over the checked digit run.
+            go :: Integer -> String -> Integer
+            go !acc [] = acc
+            go !acc (c : cs) = go (acc * 10 + fromIntegral (digitToInt c)) cs
         in if n <= fromIntegral (maxBound :: Int) then Just (fromIntegral n) else Nothing
     | otherwise -> Nothing
-  where
-    step acc c = acc * 10 + fromIntegral (digitToInt c)
 
 -- | Split on one delimiter char; never returns @[]@.
 splitPipe :: String -> [String]

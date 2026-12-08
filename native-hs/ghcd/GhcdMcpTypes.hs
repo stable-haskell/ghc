@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE GHC2021 #-}
 -- | Shared stable identities for @ghcd --mcp@: 'SymId', 'Span', 'FileId'.
 --
@@ -82,8 +83,14 @@ data Severity = SevError | SevWarning | SevInfo | SevHint
 -- in the miniature checking core; determinism across runs is what matters,
 -- not cryptographic strength.
 fnv1a64 :: String -> Word64
-fnv1a64 = foldl step 14695981039346656037 . map (fromIntegral . ord)
+fnv1a64 s = go 14695981039346656037 s
   where
+    -- Strict tail recursion over the input (no 'foldl'): each 'Char'
+    -- folds exactly as the old @map (fromIntegral . ord)@ element did,
+    -- so the hash is byte-identical while no intermediate list is built.
+    go :: Word64 -> String -> Word64
+    go !h [] = h
+    go !h (c : cs) = go (step h (fromIntegral (ord c))) cs
     step :: Word64 -> Word64 -> Word64
     step h b = (h `xor` b) * 1099511628211
 
