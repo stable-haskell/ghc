@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE ScopedTypeVariables #-}
 -- | Freeze/thaw/opt-pipe oracle suite for the LLVM bitcode backend.
 --
 -- Covers the Phase B thaw-and-opt-pipe slice: 'LlvmBitcodeWriter'
@@ -125,7 +126,7 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
-import Control.Exception (SomeException, evaluate, try)
+import Control.Exception (ErrorCall, IOException, evaluate, try)
 import Control.Monad (unless, when)
 import Data.Either (isLeft)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
@@ -194,10 +195,30 @@ check ctx label ok = do
   putStrLn ((if ok then "PASS " else "FAIL ") ++ label)
   unless ok (hPutStrLn stderr ("FAILED: " ++ label))
 
+-- Note [Narrowed exception gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- These gates used to catch 'SomeException', which also swallows
+-- asynchronous exceptions. They now catch exactly the two synchronous
+-- failure modes they guard: 'IOException' for external IO (files,
+-- directories, spawned tools) and 'ErrorCall' for forced pure code
+-- ('error' refusals in the writer, incomplete patterns under
+-- 'evaluate'). Async exceptions propagate instead of becoming a
+-- silent @False@. 'trySync' reports either mode as @Left@ with the
+-- rendered exception; 'tryBool' and 'isLeftIO' fold both modes to
+-- @False@.
+trySync :: forall a. IO a -> IO (Either String a)
+trySync act = do
+  r <- try (try act :: IO (Either ErrorCall a))
+    :: IO (Either IOException (Either ErrorCall a))
+  case r of
+    Right (Right a) -> return (Right a)
+    Right (Left e) -> return (Left (show e))
+    Left e -> return (Left (show e))
+
 -- | Total assertion: exceptions become @False@ (still loud).
 tryBool :: IO Bool -> IO Bool
 tryBool act = do
-  r <- try act :: IO (Either SomeException Bool)
+  r <- trySync act
   case r of
     Right b -> return b
     Left _ -> return False
@@ -206,7 +227,7 @@ tryBool act = do
 -- @False@, never as vacuous success).
 isLeftIO :: IO (Either e a) -> IO Bool
 isLeftIO act = do
-  r <- try (fmap isLeft act) :: IO (Either SomeException Bool)
+  r <- trySync (fmap isLeft act)
   case r of
     Right True -> return True
     _ -> return False
@@ -317,7 +338,7 @@ freshDir base stem = do
   where
     go n = do
       let dir = base </> (stem ++ "-" ++ show n)
-      r <- try (createDirectory dir) :: IO (Either SomeException ())
+      r <- try (createDirectory dir) :: IO (Either IOException ())
       case r of
         Right () -> return dir
         Left _ ->
@@ -997,7 +1018,7 @@ roundtripModule ctx name m = do
   ebs <- try (do
       let bs = encodeModule m
       _ <- evaluate (BS.length bs)
-      return bs) :: IO (Either SomeException BS.ByteString)
+      return bs) :: IO (Either ErrorCall BS.ByteString)
   case ebs of
     Left err -> do
       hPutStrLn stderr ("encode failed for " ++ name ++ ": " ++ show err)
@@ -1005,7 +1026,7 @@ roundtripModule ctx name m = do
       return Nothing
     Right bs -> do
       em <- try (evaluate (thawBitcode bs))
-        :: IO (Either SomeException (Either String LlvmModule))
+        :: IO (Either ErrorCall (Either String LlvmModule))
       case em of
         Left err -> do
           hPutStrLn stderr ("thaw crashed on " ++ name ++ ": " ++ show err)
@@ -1035,7 +1056,7 @@ sexprModule ctx name m = do
   es <- try (do
       let s = freezeBcSexpr m
       _ <- evaluate (BS.length s)
-      return s) :: IO (Either SomeException BS.ByteString)
+      return s) :: IO (Either ErrorCall BS.ByteString)
   case es of
     Left err -> do
       hPutStrLn stderr ("freeze failed for " ++ name ++ ": " ++ show err)
@@ -1052,7 +1073,7 @@ sexprModule ctx name m = do
 -- modules must be flagged.
 lintBattery :: Ctx -> String -> LlvmModule -> Bool -> IO ()
 lintBattery ctx name m expectClean = do
-  r <- try (evaluate (lintModule m)) :: IO (Either SomeException [LintIssue])
+  r <- try (evaluate (lintModule m)) :: IO (Either ErrorCall [LintIssue])
   case r of
     Left err -> do
       hPutStrLn stderr ("lint crashed on " ++ name ++ ": " ++ show err)
@@ -1070,10 +1091,10 @@ lintBattery ctx name m expectClean = do
 extBattery :: Ctx -> String -> LlvmModule -> IO ()
 extBattery ctx name m = do
   let bc = ctxTmp ctx </> ("syn-" ++ name ++ ".bc")
-  w <- try (writeBitcodeFile bc m) :: IO (Either SomeException ())
+  w <- trySync (writeBitcodeFile bc m)
   case w of
     Left err -> do
-      hPutStrLn stderr ("write failed for " ++ name ++ ": " ++ show err)
+      hPutStrLn stderr ("write failed for " ++ name ++ ": " ++ err)
       check ctx (name ++ ": llvm-bcanalyzer") False
       check ctx (name ++ ": opt verify+O2") False
     Right () -> do
@@ -1347,14 +1368,14 @@ producerLibdir = do
 -- follows, never a silent pass).
 lowerMstg :: FilePath -> FilePath -> IO (Either String ())
 lowerMstg mstgDir bc = do
-  entries <- try (listDirectory mstgDir) :: IO (Either SomeException [FilePath])
+  entries <- try (listDirectory mstgDir) :: IO (Either IOException [FilePath])
   case entries of
     Left ioErr ->
       shout ("cannot list producer output dir: " ++ show ioErr)
     Right files -> case [f | f <- files, takeExtension f == ".mstg"] of
       [single] -> do
         ebs <- try (BS.readFile (mstgDir </> single))
-          :: IO (Either SomeException BS.ByteString)
+          :: IO (Either IOException BS.ByteString)
         case ebs of
           Left ioErr -> shout ("cannot read " ++ single ++ ": " ++ show ioErr)
           Right blob -> case thawText blob of
@@ -1374,7 +1395,7 @@ lowerMstg mstgDir bc = do
                       let out = encodeModule modul
                       _ <- evaluate (BS.length out)
                       eWrite <- try (BS.writeFile bc out)
-                        :: IO (Either SomeException ())
+                        :: IO (Either IOException ())
                       case eWrite of
                         Left ioErr ->
                           shout ("cannot write .bc: " ++ show ioErr)
@@ -1437,7 +1458,7 @@ buildRealProgram ctx (name, src) = do
       return Nothing
     Right () -> do
       check ctx ("real " ++ name ++ ": info-layout=got .bc builds") True
-      ebs <- try (BS.readFile bc) :: IO (Either SomeException BS.ByteString)
+      ebs <- try (BS.readFile bc) :: IO (Either IOException BS.ByteString)
       case ebs of
         Left ioErr -> do
           hPutStrLn stderr ("read failed for " ++ bc ++ ": " ++ show ioErr)
@@ -1494,7 +1515,7 @@ sectionC ctx = do
 runPipe :: Ctx -> String -> [String] -> LlvmModule -> IO (Maybe (LlvmModule, OptStats))
 runPipe _ctx label passes m = do
   r <- try (evaluate (runBitcodePipeline passes m))
-    :: IO (Either SomeException (Either String (LlvmModule, OptStats)))
+    :: IO (Either ErrorCall (Either String (LlvmModule, OptStats)))
   case r of
     Left err -> do
       hPutStrLn stderr ("pipeline " ++ label ++ " crashed: " ++ show err)
@@ -1507,14 +1528,14 @@ runPipe _ctx label passes m = do
 -- | Write a module and return its byte size (0 on failure, loudly).
 writeSized :: Ctx -> FilePath -> LlvmModule -> IO Int
 writeSized _ctx path m = do
-  w <- try (do
+  w <- trySync (do
       let bs = encodeModule m
       _ <- evaluate (BS.length bs)
       BS.writeFile path bs
-      return (BS.length bs)) :: IO (Either SomeException Int)
+      return (BS.length bs))
   case w of
     Left err -> do
-      hPutStrLn stderr ("write failed for " ++ path ++ ": " ++ show err)
+      hPutStrLn stderr ("write failed for " ++ path ++ ": " ++ err)
       return 0
     Right n -> return n
 
@@ -1676,7 +1697,7 @@ sectionF ctx = do
       (ctxLlvmBin ctx </> "llvm-bcanalyzer") [outBc]
     check ctx (label ++ ": output bcanalyzer") (c1 == ExitSuccess)
     when (c1 /= ExitSuccess) (hPutStrLn stderr (take 500 e1))
-    ebs <- try (BS.readFile outBc) :: IO (Either SomeException BS.ByteString)
+    ebs <- try (BS.readFile outBc) :: IO (Either IOException BS.ByteString)
     case ebs of
       Left ioErr -> do
         hPutStrLn stderr ("read failed for " ++ outBc ++ ": " ++ show ioErr)
@@ -1836,7 +1857,7 @@ plantUnknownLabel = mkMod "plant-unknown-label" [] []
 -- | A linter plant must be detected (non-empty diagnostics).
 lintDetects :: Ctx -> String -> LlvmModule -> IO ()
 lintDetects ctx name m = do
-  r <- try (evaluate (lintModule m)) :: IO (Either SomeException [LintIssue])
+  r <- try (evaluate (lintModule m)) :: IO (Either ErrorCall [LintIssue])
   case r of
     Left err -> do
       hPutStrLn stderr ("lint crashed on plant " ++ name ++ ": " ++ show err)
@@ -1869,7 +1890,7 @@ sectionH ctx realMods = do
   egood <- try (do
       let bs = encodeModule gotDemoModule
       _ <- evaluate (BS.length bs)
-      return bs) :: IO (Either SomeException BS.ByteString)
+      return bs) :: IO (Either ErrorCall BS.ByteString)
   case egood of
     Left err -> do
       hPutStrLn stderr ("encode failed for negatives: " ++ show err)

@@ -43,7 +43,7 @@
 -- worktree. Exit @0@ iff every assertion holds.
 module Main (main) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Control.Monad (when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf)
@@ -980,7 +980,7 @@ pureChecks totalRef failedRef = do
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
   r <- try (readProcessWithExitCode cmd args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right (ExitSuccess, _, _) -> return True
     Right (ExitFailure n, _, err) -> do

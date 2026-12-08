@@ -42,7 +42,7 @@
 -- Exit @0@ iff every check passes.
 module Main (main) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Control.Monad (unless, when)
 import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf, isPrefixOf)
@@ -303,7 +303,7 @@ requireFile label path = do
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
   r <- try (readProcessWithExitCode cmd args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right (ExitSuccess, _, _) -> return True
     Right (ExitFailure n, _, err) -> do
@@ -321,7 +321,7 @@ runTool cmd args = do
 runCapture :: FilePath -> [String] -> IO (ExitCode, String, String)
 runCapture cmd args = do
   r <- try (readProcessWithExitCode cmd args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right triple -> return triple
     Left e -> return (ExitFailure 127, "", show e)

@@ -42,7 +42,7 @@ import LlvmCastEliminator
 import LlvmTypedClosureBuilder
 import LlvmIrQualityAudit
 
-import Control.Exception (SomeException, try)
+import Control.Exception (ErrorCall, IOException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf)
@@ -1028,7 +1028,7 @@ data Tools = Tools
 probeTool :: FilePath -> [String] -> IO (Maybe FilePath)
 probeTool bin args = do
   r <- try (readProcessWithExitCode bin args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right (ExitSuccess, _, _) -> return (Just bin)
     _ -> return Nothing
@@ -1056,7 +1056,7 @@ reportExt name (Just _) act = do
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
   r <- try (readProcessWithExitCode cmd args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right (ExitSuccess, _, _) -> return True
     Right (_, _, err) -> do
@@ -1158,7 +1158,7 @@ checkDirtyExt out tools = do
                   ["-passes=default<O2>", "-o", out ++ "/f1-solo-dirty-opt.bc"
                   , out ++ "/f1-solo-dirty.bc"]
                   "")
-        :: IO (Either SomeException (ExitCode, String, String))
+        :: IO (Either IOException (ExitCode, String, String))
       case r of
         Right (ExitSuccess, _, _) -> do
           _ <- runTool disBin
@@ -1194,10 +1194,17 @@ checkDirtyExt out tools = do
     _ -> do
       putStrLn "SKIP f2-dirty GVN blocked (tool absent)"
       return True
+  -- Narrowed refusal gate: the writer refuses dirty modules with
+  -- 'error' ('ErrorCall') while the file write itself can raise
+  -- 'IOException'; async exceptions propagate. Either mode is a
+  -- successful refusal.
   f4rej <- do
-    r <- try (writeBitcodeFile (out ++ "/f4-dirty.bc") f4Dirty)
-      :: IO (Either SomeException ())
-    report "f4-dirty refused by writer" (isLeft r)
+    r <- try (try (writeBitcodeFile (out ++ "/f4-dirty.bc") f4Dirty)
+      :: IO (Either ErrorCall ()))
+      :: IO (Either IOException (Either ErrorCall ()))
+    case r of
+      Right (Right ()) -> report "f4-dirty refused by writer" False
+      _ -> report "f4-dirty refused by writer" True
   return (dis && blocked && f2blocked && f4rej)
   where
     mustTool (Just t) = t

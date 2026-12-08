@@ -26,7 +26,7 @@ import Bitstream
 import LlvmBitcodeAst
 import LlvmBitcodeWriter
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import Control.Monad (unless)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.List (isInfixOf, isPrefixOf)
@@ -812,7 +812,7 @@ data ExtTools = ExtTools
 runTool :: String -> [String] -> IO Bool
 runTool cmd args = do
   r <- try (readProcessWithExitCode cmd args "")
-    :: IO (Either SomeException (ExitCode, String, String))
+    :: IO (Either IOException (ExitCode, String, String))
   case r of
     Right (ExitSuccess, _, _) -> return True
     Right (ExitFailure n, _, err) -> do
@@ -976,7 +976,7 @@ checkDeadStrip (Just _) (Just nmBin) name sym = do
       report (name ++ " dead-strip " ++ sym) False
     else do
       r <- try (readProcessWithExitCode nmBin [exe] "")
-        :: IO (Either SomeException (ExitCode, String, String))
+        :: IO (Either IOException (ExitCode, String, String))
       case r of
         Right (code, out, _err) ->
           report (name ++ " dead-strip " ++ sym)

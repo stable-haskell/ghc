@@ -42,7 +42,7 @@ import BitcodeSexpr (freezeBcSexpr, thawBcSexpr)
 import LlvmIrQualityAudit (auditModuleQuality)
 
 import qualified Data.ByteString as BS
-import Control.Exception (SomeException, evaluate, try)
+import Control.Exception (ErrorCall, evaluate, try)
 import Control.Monad (unless)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory (createDirectoryIfMissing)
@@ -231,7 +231,7 @@ legUnknownGlobal = do
   let bad = (mkFunc "main" ["missing_callee"]) { funLinkage = LExternal }
       badMod = LlvmModule "" "" "bad" [] [] [bad] False
   res <- try (evaluate (BS.length (encodeModule badMod)))
-    :: IO (Either SomeException Int)
+    :: IO (Either ErrorCall Int)
   pure (case res of
     Left _ -> True
     Right _ -> False)
