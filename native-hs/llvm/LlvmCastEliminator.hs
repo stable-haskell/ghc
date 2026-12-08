@@ -58,10 +58,6 @@ module LlvmCastEliminator
 
 import LlvmBitcodeAst
 
--- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
--- also re-exports it from the Prelude, so the qualified use is the
--- spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -480,9 +476,15 @@ phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
               Nothing -> (fmAcc, rwAcc, chg)
           -- Strict left fold: the accumulator triple is forced every
           -- instruction, so a long body cannot stack (insert, insert,
-          -- ...) suspensions behind a lazy 'foldl'.
-          (fm', rw', changed) =
-            Data.List.foldl' step (fm, rw, False) (zip [0 ..] flat)
+          -- ...) suspensions behind a lazy 'foldl' (total explicit
+          -- recursion replacing 'Data.List.foldl'').
+          (fm', rw', changed) = foldStep (fm, rw, False) (zip [0 ..] flat)
+          foldStep :: (Map Int LlvmValue, Map Int LlvmInst, Bool)
+                   -> [(Int, LlvmInst)]
+                   -> (Map Int LlvmValue, Map Int LlvmInst, Bool)
+          foldStep acc [] = acc
+          foldStep acc (x : xs) =
+            let !accNext = step acc x in foldStep accNext xs
       in if changed then go (fuel - 1) fm' rw' else (fm', rw')
 
 -- | Follow a same-typed @bitcast@ chain to its target: from @v0@,
@@ -970,9 +972,16 @@ narrowFunc funcNames f = case funBody f of
           -- scan.
           im = linearInstMap flat ridOf
           -- Strict left fold so the map pair cannot stack suspensions
-          -- over a long body.
-          stepped = Data.List.foldl' (narrowStep ctx tys im ridOf)
-                            (Map.empty, Map.empty) (zip [0 ..] flat)
+          -- over a long body (total explicit recursion replacing
+          -- 'Data.List.foldl'').
+          stepped = foldNarrow (Map.empty, Map.empty) (zip [0 ..] flat)
+          foldNarrow :: (Map Int LlvmValue, Map Int LlvmInst)
+                     -> [(Int, LlvmInst)]
+                     -> (Map Int LlvmValue, Map Int LlvmInst)
+          foldNarrow st [] = st
+          foldNarrow st (x : xs) =
+            let !stNext = narrowStep ctx tys im ridOf st x
+            in foldNarrow stNext xs
           (fm, rw) = stepped
       in if Map.null fm && Map.null rw
            then (blks, acc)

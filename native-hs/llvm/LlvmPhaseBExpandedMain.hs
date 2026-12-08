@@ -19,6 +19,7 @@ import LlvmPhaseBExpandedRunner
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStrLn, stderr)
+import Text.Read (readMaybe)
 
 data Phase = Build | Timing | All
 
@@ -30,9 +31,9 @@ parseArgs = go (All, 5, wo60WorkDir)
       "build" -> go (Build, blocks, work) rest
       "timing" -> go (Timing, blocks, work) rest
       _ -> go (All, blocks, work) rest
-    go (phase, _, work) ("--blocks" : n : rest) = case reads n of
-      [(k, "")] -> go (phase, k, work) rest
-      _ -> go (phase, 5, work) rest
+    go (phase, _, work) ("--blocks" : n : rest) = case readMaybe n of
+      Just k -> go (phase, k, work) rest
+      Nothing -> go (phase, 5, work) rest
     go (phase, blocks, _) ("--workdir" : dir : rest) =
       go (phase, blocks, dir) rest
     go acc (_ : rest) = go acc rest

@@ -70,7 +70,6 @@ import Control.Concurrent (threadDelay)
 import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -89,6 +88,7 @@ import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
 import System.Timeout (timeout)
 import Text.Printf (printf)
+import Text.Read (readMaybe)
 
 -- ---------------------------------------------------------------------------
 -- * Uptime clock (CLOCK_UPTIME_RAW, nanoseconds)
@@ -249,7 +249,17 @@ isColdOnly wi = wiKind wi == "bench"
 -- once instead of once per preceding @(++)@.
 -- See Note [B3 LLVM Corpus Perf].
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = go id chunks
+  where
+    -- Total strict splice (explicit recursion replacing
+    -- 'Data.List.foldl''): the difference-list composition is still
+    -- applied once, so every chunk is copied exactly once.
+    go :: ([a] -> [a]) -> [[a]] -> [a]
+    go acc [] = acc []
+    go acc (xs : xss) =
+      let !accNext = acc . (xs ++)
+      in accNext `seq` go accNext xss
+
 
 -- | All 39 benchmark cells plus all 12 NoFib programs.
 allWorkItems :: [WorkItem]
@@ -267,7 +277,13 @@ allWorkItems = appendB3
 -- 'length' traversals by tooling).
 -- See Note [B3 LLVM Corpus Perf].
 workItemCountB3 :: Int
-workItemCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 allWorkItems
+workItemCountB3 = go 0 allWorkItems
+  where
+    -- Total strict census (explicit recursion replacing
+    -- 'Data.List.foldl'').
+    go :: Int -> [WorkItem] -> Int
+    go !n [] = n
+    go !n (_ : rest) = go (n + 1) rest
 
 -- | Strict single-pass index from @(kind, key, variant)@ to the
 -- work item: O(log N) probes for campaign tooling instead of
@@ -276,9 +292,17 @@ workItemCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 allWorkItems
 -- pins their agreement on the duplicate-free campaign lists.
 -- See Note [B3 LLVM Corpus Perf].
 workItemIndexB3 :: Map.Map (String, String, String) WorkItem
-workItemIndexB3 =
-  Data.List.foldl' (\m wi -> Map.insert (wiKind wi, wiKey wi, wiVariant wi) wi m)
-    Map.empty allWorkItems
+workItemIndexB3 = go Map.empty allWorkItems
+  where
+    -- Total strict index build (explicit recursion replacing
+    -- 'Data.List.foldl'').
+    go :: Map.Map (String, String, String) WorkItem -> [WorkItem]
+       -> Map.Map (String, String, String) WorkItem
+    go acc [] = acc
+    go acc (wi : rest) =
+      let !accNext =
+            Map.insert (wiKind wi, wiKey wi, wiVariant wi) wi acc
+      in go accNext rest
 
 -- | O(log N) work-item probe. 'Nothing' on unknown triples.
 -- See Note [B3 LLVM Corpus Perf].
@@ -337,13 +361,19 @@ resetDir dir = do
 -- all three counters, instead of three 'filter' traversals.
 -- See Note [B3 LLVM Corpus Perf].
 countCasts :: String -> (Int, Int, Int)
-countCasts ll = Data.List.foldl' step (0, 0, 0) (lines ll)
+countCasts ll = go (0, 0, 0) (lines ll)
   where
-    step (!p, !i, !b) l =
-      ( p + fromEnum ("ptrtoint" `isInfixOf` l)
-      , i + fromEnum ("inttoptr" `isInfixOf` l)
-      , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
-      )
+    -- Total strict single-pass count (explicit recursion replacing
+    -- 'Data.List.foldl'').
+    go :: (Int, Int, Int) -> [String] -> (Int, Int, Int)
+    go acc [] = acc
+    go (!p, !i, !b) (l : rest) =
+      let !accNext =
+            ( p + fromEnum ("ptrtoint" `isInfixOf` l)
+            , i + fromEnum ("inttoptr" `isInfixOf` l)
+            , b + fromEnum ("bitcast" `isInfixOf` l && "ptr" `isInfixOf` l)
+            )
+      in go accNext rest
 
 -- | Run a binary once with a 300 s cap, returning its stdout.
 runOnce :: FilePath -> IO (Either String String)
@@ -767,9 +797,9 @@ splitTimedOutput out = case break (== timingDelimiter) (lines out) of
   _ -> Left "missing ---TIMING--- section"
   where
     parseInt :: Read a => String -> Either String a
-    parseInt s = case reads s of
-      [(n, "")] -> Right n
-      _ -> Left ("non-integer timing line: " ++ show (take 60 s))
+    parseInt s = case readMaybe s of
+      Just n -> Right n
+      Nothing -> Left ("non-integer timing line: " ++ show (take 60 s))
 
 -- | Time one binary @n@ times with the @CLOCK_UPTIME_RAW@ clock.
 -- The first call is an untimed warmup when @warmup@ is set; every timed

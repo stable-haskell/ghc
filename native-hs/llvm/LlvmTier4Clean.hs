@@ -227,13 +227,25 @@ cseFunc blocks =
 -- same-block earlier always dominates same-block later). Result
 -- numbers follow 'layout' order exactly.
 cseFold :: [LlvmBlock] -> Map Int LlvmValue
-cseFold blocks = fst (foldl goBlock (Map.empty, 0) blocks)
+cseFold blocks = fst (foldBlocks (Map.empty, 0) blocks)
   where
+    -- Total strict left folds (explicit recursion replacing lazy
+    -- 'foldl', which would stack suspensions over long bodies).
+    foldBlocks :: (Map Int LlvmValue, Int) -> [LlvmBlock]
+               -> (Map Int LlvmValue, Int)
+    foldBlocks acc [] = acc
+    foldBlocks acc (b : bs) =
+      let !accNext = goBlock acc b in foldBlocks accNext bs
+    foldInsts :: (Map Int LlvmValue, Map String Int, Int) -> [LlvmInst]
+              -> (Map Int LlvmValue, Map String Int, Int)
+    foldInsts acc [] = acc
+    foldInsts acc (i : is) =
+      let !accNext = goInst acc i in foldInsts accNext is
     goBlock :: (Map Int LlvmValue, Int) -> LlvmBlock
             -> (Map Int LlvmValue, Int)
     goBlock (fm, cur) (LlvmBlock _ insts) =
       let triple :: (Map Int LlvmValue, Map String Int, Int)
-          triple = foldl goInst (fm, Map.empty, cur) insts
+          triple = foldInsts (fm, Map.empty, cur) insts
           (fmNext, _, curNext) = triple
       in (fmNext, curNext)
     goInst :: (Map Int LlvmValue, Map String Int, Int) -> LlvmInst
@@ -470,9 +482,13 @@ collectInfo blocks = FuncInfo
                   above = case ps of
                     [] -> Set.empty
                     (p : rest) ->
-                      foldl Set.intersection
-                        (Map.findWithDefault reach p dm)
+                      foldInter (Map.findWithDefault reach p dm)
                         [Map.findWithDefault reach q dm | q <- rest]
+                  foldInter :: Set String -> [Set String] -> Set String
+                  foldInter acc [] = acc
+                  foldInter acc (s : ss) =
+                    let !accNext = Set.intersection acc s
+                    in foldInter accNext ss
               in Set.insert n above
 
 -- | True when the first position always executes before the second:

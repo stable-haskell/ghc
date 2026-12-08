@@ -97,10 +97,6 @@ import LlvmCastEliminator (pruneNarrowingCasts, producesResult)
 import LlvmProtoTable (canonicalizeModule, emptyInterface, pruneDeadProtos)
 
 import Data.Bits ((.&.), (.|.), shiftL, xor)
--- Qualified-only 'Data.List.foldl'': GHC 9.8 needs the import while
--- GHC 9.14 also re-exports it from the Prelude, so the qualified use
--- is the spelling that compiles -Werror-clean on both.
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -135,7 +131,15 @@ runBitcodePipeline :: [String] -> LlvmModule
                    -> Either String (LlvmModule, OptStats)
 runBitcodePipeline names m = case checkPipelinePasses names of
   Left err -> Left err
-  Right groups -> Right (Data.List.foldl' applyPass (m, emptyStats) groups)
+  Right groups -> Right (foldPasses (m, emptyStats) groups)
+  where
+    -- Total strict left fold over pass names (explicit recursion
+    -- replacing 'Data.List.foldl'' so no list import is needed on
+    -- either GHC 9.8.4 or GHC 9.14).
+    foldPasses :: (LlvmModule, OptStats) -> [String] -> (LlvmModule, OptStats)
+    foldPasses acc [] = acc
+    foldPasses acc (g : gs) =
+      let !accNext = applyPass acc g in foldPasses accNext gs
 
 -- | Expand one pass name (@all@ becomes the four passes in order).
 expandPass :: String -> Either String [String]
@@ -343,12 +347,19 @@ runBitcodePipelineChecked names m = do
     Right () -> case checkCallConvs m of
       Left err -> Left ("pipeline input malformed: " ++ err)
       Right () ->
-        let (mNext, st) = Data.List.foldl' applyPass (m, emptyStats) groups
+        let (mNext, st) = foldPasses (m, emptyStats) groups
         in case checkSsaOperands mNext of
           Left err -> Left ("pipeline corrupted module: " ++ err)
           Right () -> case checkCallConvs mNext of
             Left err -> Left ("pipeline corrupted module: " ++ err)
             Right () -> Right (mNext, st)
+  where
+    -- Total strict left fold over pass names (explicit recursion
+    -- replacing 'Data.List.foldl'').
+    foldPasses :: (LlvmModule, OptStats) -> [String] -> (LlvmModule, OptStats)
+    foldPasses acc [] = acc
+    foldPasses acc (g : gs) =
+      let !accNext = applyPass acc g in foldPasses accNext gs
 
 -- ---------------------------------------------------------------------------
 -- * Constant propagation
@@ -1705,10 +1716,14 @@ ridBlockOf blocks ridOf = go blocks 0 Map.empty
     go [] _ acc = acc
     go (blk : rest) start acc =
       let len = length (blockInsts blk)
-          accNext = Data.List.foldl' insert acc [start .. start + len - 1]
-          insert m fi = case Map.lookup fi ridOf of
-            Just r -> Map.insert r (blockName blk) m
-            Nothing -> m
+          accNext = foldRange acc [start .. start + len - 1]
+          foldRange :: Map Int String -> [Int] -> Map Int String
+          foldRange m [] = m
+          foldRange m (fi : fis) =
+            let !mNext = case Map.lookup fi ridOf of
+                  Just r -> Map.insert r (blockName blk) m
+                  Nothing -> m
+            in foldRange mNext fis
       in go rest (start + len) accNext
 
 -- | Successor labels of a block, read off every branch in it.
@@ -1803,9 +1818,16 @@ blockDominators blocks@(entryBlk : _) = fixpoint initial
       ]
     fixpoint :: Map String (Set String) -> Map String (Set String)
     fixpoint doms =
-      let (domsNext, changed) = Data.List.foldl' apply (doms, False) rpo
+      let (domsNext, changed) = foldApply (doms, False) rpo
       in if changed then fixpoint domsNext else domsNext
       where
+        -- Total strict left fold over RPO order (explicit recursion
+        -- replacing 'Data.List.foldl'').
+        foldApply :: (Map String (Set String), Bool) -> [String]
+                  -> (Map String (Set String), Bool)
+        foldApply acc [] = acc
+        foldApply acc (n : ns) =
+          let !accNext = apply acc n in foldApply accNext ns
         apply :: (Map String (Set String), Bool) -> String
               -> (Map String (Set String), Bool)
         apply (d, chg) n =
@@ -1823,10 +1845,15 @@ blockDominators blocks@(entryBlk : _) = fixpoint initial
           | n == entry = Set.singleton entry
           | otherwise = case Map.lookup n preds of
               -- Strict left fold so long predecessor lists cannot
-              -- stack intersection suspensions.
-              Just ps -> Set.insert n (Data.List.foldl' Set.intersection reach
+              -- stack intersection suspensions (total explicit
+              -- recursion replacing 'Data.List.foldl'').
+              Just ps -> Set.insert n (foldInter reach
                 [Map.findWithDefault reach p d | p <- ps])
               Nothing -> Set.singleton n
+        foldInter :: Set String -> [Set String] -> Set String
+        foldInter acc [] = acc
+        foldInter acc (s : ss) =
+          let !accNext = Set.intersection acc s in foldInter accNext ss
 
 -- ---------------------------------------------------------------------------
 -- * Dead store and stack-cell pruning (B3 Tier-5)
