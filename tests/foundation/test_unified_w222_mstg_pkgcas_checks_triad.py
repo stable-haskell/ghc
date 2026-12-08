@@ -269,11 +269,19 @@ def _all_ghc_binaries() -> list[str]:
     """Every usable GHC on the box: pins, PATH, nix-store, ghcup."""
     cands: list[str] = []
     pinned = os.environ.get("PINNED_GHC")
-    if pinned and Path(pinned).exists():
-        cands.append(pinned)
+    # job-1646: exists() raises PermissionError when a candidate's parent
+    # dir is unreadable; fail closed to the next candidate.
+    try:
+        if pinned and Path(pinned).exists():
+            cands.append(pinned)
+    except OSError:
+        pass
     pinned984 = os.environ.get("PINNED_GHC_984")
-    if pinned984 and Path(pinned984).exists():
-        cands.append(pinned984)
+    try:
+        if pinned984 and Path(pinned984).exists():
+            cands.append(pinned984)
+    except OSError:
+        pass
     for name in ("ghc", "ghc-9.14.1", "ghc-9.14", "ghc-9.8.4", "ghc-9.8"):
         found = shutil.which(name)
         if found:
@@ -286,7 +294,13 @@ def _all_ghc_binaries() -> list[str]:
             if os.path.isfile(hit) and os.access(hit, os.X_OK):
                 cands.append(hit)
     home = Path.home() / ".ghcup" / "ghc"
-    if home.is_dir():
+    # job-1646: is_dir() raises PermissionError when a parent dir is
+    # unreadable; fail closed to the PATH/nix candidates.
+    try:
+        home_ok = home.is_dir()
+    except OSError:
+        home_ok = False
+    if home_ok:
         for hit in sorted(glob.glob(str(home / "*" / "bin" / "ghc-*"))):
             if os.path.isfile(hit) and os.access(hit, os.X_OK):
                 cands.append(hit)

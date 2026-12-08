@@ -296,20 +296,33 @@ def _all_ghc_binaries() -> list[str]:
     """Every usable GHC on the box: env pins, PATH names, ghcup fallbacks."""
     cands: list[str] = []
     pinned = os.environ.get("PINNED_GHC")
-    if pinned and Path(pinned).exists():
-        cands.append(pinned)
+    # job-1646: exists() raises PermissionError when a candidate's parent
+    # dir is unreadable; fail closed to the next candidate.
+    try:
+        if pinned and Path(pinned).exists():
+            cands.append(pinned)
+    except OSError:
+        pass
     for name in ("ghc", "ghc-9.14.1", "ghc-9.14", "ghc-9.8.4"):
         found = shutil.which(name)
         if found:
             cands.append(found)
     pinned984 = os.environ.get("PINNED_GHC_984")
-    if pinned984 and Path(pinned984).exists():
-        cands.append(pinned984)
+    try:
+        if pinned984 and Path(pinned984).exists():
+            cands.append(pinned984)
+    except OSError:
+        pass
     home = Path.home() / ".ghcup" / "ghc"
     for ver in ("9.14.1", "9.14.0", "9.8.4"):
         probe = home / ver / "bin" / ("ghc-" + ver)
-        if probe.is_file():
-            cands.append(str(probe))
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable; fail closed to the next candidate.
+        try:
+            if probe.is_file():
+                cands.append(str(probe))
+        except OSError:
+            continue
     seen: list[str] = []
     for cand in cands:
         try:

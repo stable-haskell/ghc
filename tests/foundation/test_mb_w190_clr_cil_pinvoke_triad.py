@@ -59,8 +59,13 @@ def _find_ghc() -> str | None:
                  PINNED_GHC_DEFAULT,
                  str(Path.home() / ".ghcup" / "bin" / "ghc"),
                  "/usr/local/bin/ghc", "/opt/homebrew/bin/ghc"):
-        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
-            return cand
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable (e.g. /root/.ghcup for non-root).
+        try:
+            if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+                return cand
+        except OSError:
+            continue
     return None
 
 

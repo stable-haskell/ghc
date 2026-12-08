@@ -146,12 +146,29 @@ def find_ghc(version: str) -> str | None:
     it even under ``-fno-code``; the ``-O1`` probe needs it too).
     """
     env = os.environ.get(f"PINNED_GHC{version.replace('.', '')}", "")
-    if env and Path(env).is_file():
-        return env
+    # job-1646: pathlib stat probes raise PermissionError when a
+    # candidate's parent dir is unreadable (e.g. /root/.ghcup for
+    # non-root); fail closed to the next probe.
+    try:
+        if env and Path(env).is_file():
+            return env
+    except OSError:
+        pass
     store = Path("/nix/store")
-    if store.is_dir():
+    try:
+        store_ok = store.is_dir()
+    except OSError:
+        store_ok = False
+    if store_ok:
         found = sorted(store.glob(f"*ghc-{version}/bin/ghc-{version}"))
-        found = [c for c in found if c.is_file() and os.access(c, os.X_OK)]
+        live: list[Path] = []
+        for cand in found:
+            try:
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    live.append(cand)
+            except OSError:
+                continue
+        found = live
         if found:
             return str(found[0])
         if version.startswith("9.14"):
@@ -163,8 +180,11 @@ def find_ghc(version: str) -> str | None:
         Path(f"/opt/ghc/{version}/bin/ghc-{version}"),
     ]
     for cand in cands:
-        if cand.is_file():
-            return str(cand)
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
     return shutil.which(f"ghc-{version}") or shutil.which("ghc")
 
 

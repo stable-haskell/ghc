@@ -228,10 +228,15 @@ def _which_all(*names: str) -> list[str]:
     ghcup = Path.home() / ".ghcup" / "bin"
     for name in names:
         cand = ghcup / name
-        if cand.is_file() and os.access(cand, os.X_OK):
-            cand_s = str(cand)
-            if cand_s not in found:
-                found.append(cand_s)
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable; fail closed to the PATH results.
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                cand_s = str(cand)
+                if cand_s not in found:
+                    found.append(cand_s)
+        except OSError:
+            continue
     return found
 
 

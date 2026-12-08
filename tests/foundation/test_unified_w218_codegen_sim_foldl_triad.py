@@ -95,8 +95,13 @@ def find_ghc(version: str) -> str:
         Path("/root/.ghcup/bin") / ("ghc-" + version),
     ]
     for cand in cands:
-        if cand.is_file():
-            return str(cand)
+        # job-1646: Path("/root/.ghcup/...").is_file() raises PermissionError
+        # for non-root users (/root is 0700); fail closed to the PATH probe.
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
     which = shutil.which("ghc-" + version) or shutil.which("ghc")
     return which or "ghc"
 

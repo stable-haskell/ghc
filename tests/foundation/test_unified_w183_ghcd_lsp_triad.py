@@ -85,8 +85,13 @@ def _ghc() -> str:
         os.path.expanduser("~/.ghcup/bin/ghc"),
         "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
     ):
-        if cand and Path(cand).exists():
-            return cand
+        # job-1646: exists() raises PermissionError when a candidate's
+        # parent dir is unreadable; fail closed to the next candidate.
+        try:
+            if cand and Path(cand).exists():
+                return cand
+        except OSError:
+            continue
     return "ghc"
 
 

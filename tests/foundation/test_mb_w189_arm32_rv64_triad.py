@@ -82,8 +82,13 @@ def find_ghc() -> str:
         shutil.which("ghc"),
     ]
     for cand in candidates:
-        if cand and Path(cand).is_file():
-            return cand
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable (e.g. /root/.ghcup for non-root).
+        try:
+            if cand and Path(cand).is_file():
+                return cand
+        except OSError:
+            continue
     raise unittest.SkipTest("no GHC available for the w189 probe build")
 
 

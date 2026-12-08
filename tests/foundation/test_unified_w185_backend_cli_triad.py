@@ -155,8 +155,13 @@ def _ghc() -> str | None:
     if found is not None:
         return found
     cand = Path.home() / ".ghcup" / "bin" / "ghc"
-    if cand.is_file():
-        return str(cand)
+    # job-1646: is_file() raises PermissionError when a candidate's
+    # parent dir is unreadable; fail closed to the PATH result.
+    try:
+        if cand.is_file():
+            return str(cand)
+    except OSError:
+        pass
     return None
 
 

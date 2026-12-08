@@ -167,17 +167,25 @@ def _show_at(base: str, rel: str) -> str:
 
 
 def ghc_binary() -> str:
+    # job-1646: pathlib stat probes raise PermissionError when a
+    # candidate's parent dir is unreadable; fail closed to the next probe.
     pinned = os.environ.get("PINNED_GHC")
-    if pinned and Path(pinned).exists():
-        return pinned
-    if Path(PINNED_STORE_GHC).exists():
-        return PINNED_STORE_GHC
+    try:
+        if pinned and Path(pinned).exists():
+            return pinned
+        if Path(PINNED_STORE_GHC).exists():
+            return PINNED_STORE_GHC
+    except OSError:
+        pass
     found = shutil.which("ghc")
     if found is not None:
         return found
     ghcup = Path(os.path.expanduser("~/.ghcup/bin/ghc"))
-    if ghcup.exists():
-        return str(ghcup)
+    try:
+        if ghcup.exists():
+            return str(ghcup)
+    except OSError:
+        pass
     raise unittest.SkipTest("no GHC available (PINNED_GHC/store/PATH/ghcup)")
 
 

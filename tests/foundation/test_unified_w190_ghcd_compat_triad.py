@@ -246,9 +246,14 @@ def _find_alt_ghc(primary: str, primary_ver: tuple[int, ...]) -> str | None:
     cands: list[str] = []
     ghcup = Path.home() / ".ghcup" / "bin"
     for name in ("ghc-9.8.4", "ghc-9.14.1"):
-        p = ghcup / name
-        if p.is_file() and os.access(p, os.X_OK):
-            cands.append(str(p))
+        probe = ghcup / name
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable; fail closed to the PATH candidate.
+        try:
+            if probe.is_file() and os.access(probe, os.X_OK):
+                cands.append(str(probe))
+        except OSError:
+            pass
         w = shutil.which(name)
         if w:
             cands.append(w)

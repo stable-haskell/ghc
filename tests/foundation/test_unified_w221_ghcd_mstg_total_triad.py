@@ -319,8 +319,13 @@ def _all_ghc_binaries() -> list[str]:
     cands: list[str] = []
     for env in ("PINNED_GHC", "PINNED_GHC914", "PINNED_GHC984"):
         pinned = os.environ.get(env)
-        if pinned and Path(pinned).exists():
-            cands.append(pinned)
+        # job-1646: exists() raises PermissionError when a candidate's
+        # parent dir is unreadable; fail closed to the next candidate.
+        try:
+            if pinned and Path(pinned).exists():
+                cands.append(pinned)
+        except OSError:
+            continue
     for name in ("ghc", "ghc-9.14.1", "ghc-9.14", "ghc-9.8.4"):
         found = shutil.which(name)
         if found:
@@ -328,8 +333,11 @@ def _all_ghc_binaries() -> list[str]:
     home = Path.home() / ".ghcup" / "ghc"
     for ver in ("9.14.1", "9.14.0", "9.8.4"):
         probe = home / ver / "bin" / ("ghc-" + ver)
-        if probe.is_file():
-            cands.append(str(probe))
+        try:
+            if probe.is_file():
+                cands.append(str(probe))
+        except OSError:
+            continue
     seen: list[str] = []
     for cand in cands:
         try:

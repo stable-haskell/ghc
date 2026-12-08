@@ -98,10 +98,15 @@ def _first_with_prefix(cands: list[str | None], prefix: str) -> str | None:
     for cand in cands:
         if not cand:
             continue
-        if Path(cand).is_file() and os.access(cand, os.X_OK):
-            ver = _numeric_version(cand)
-            if ver is not None and ver.startswith(prefix):
-                return cand
+        # job-1646: is_file() raises PermissionError when a candidate's
+        # parent dir is unreadable (ghcup candidates); fail closed.
+        try:
+            if Path(cand).is_file() and os.access(cand, os.X_OK):
+                ver = _numeric_version(cand)
+                if ver is not None and ver.startswith(prefix):
+                    return cand
+        except OSError:
+            continue
     return None
 
 
