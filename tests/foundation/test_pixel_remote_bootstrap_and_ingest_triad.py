@@ -39,6 +39,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -136,6 +137,11 @@ class BootstrapBase(unittest.TestCase):
         env["PATH"] = str(self.bindir) + os.pathsep + env.get("PATH", "")
         env["GHC_SRC"] = str(self.src)
         env.pop("GHC_PKG", None)
+        # Hermetic tests start OUTSIDE any Nix shell: a parent
+        # `nix develop` exports IN_NIX_SHELL, which would make the script
+        # skip PYTHONPATH sanitization and nix re-entry. Pop it unless a
+        # test explicitly opts in by setting it after base_env().
+        env.pop("IN_NIX_SHELL", None)
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
         return env
@@ -148,6 +154,24 @@ class BootstrapBase(unittest.TestCase):
             ["bash", str(BOOTSTRAP_SH), *argv],
             cwd=str(cwd or self.repo), env=env,
             capture_output=True, text=True, timeout=120)
+
+    def git_shim_dir(self, name: str) -> Path:
+        """Working `git` for a restricted bare-SSH `PATH`.
+
+        Inside `nix develop` on macOS, `PATH=/usr/bin:/bin` exposes only
+        Apple `/usr/bin/git`, which dies via `xcrun`
+        (`error: tool 'git' not found`). Symlink the working `git` into
+        an isolated dir carrying nothing else (never a `ghc-pkg`) so
+        `git rev-parse --git-dir` succeeds inside and outside Nix.
+        """
+        d = self.tmp / name
+        d.mkdir(exist_ok=True)
+        real_git = shutil.which("git")
+        self.assertTrue(real_git, "need a working git for the shim")
+        link = d / "git"
+        if not link.exists():
+            os.symlink(real_git, link)
+        return d
 
 
 class BootstrapPositiveTest(BootstrapBase):
@@ -1049,7 +1073,8 @@ class BootstrapRegressionTest(BootstrapBase):
         bundle.write_text("stub\n", encoding="utf-8")
         env = self.base_env()
         # Strip fakebin containing ghc-pkg so PATH mimics bare SSH
-        env["PATH"] = "/usr/bin:/bin"
+        env["PATH"] = (str(self.git_shim_dir("gitbin-store"))
+                        + os.pathsep + "/usr/bin:/bin")
         env.pop("GHC_PKG", None)
         env.pop("GHC_SRC", None)
         env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
@@ -1080,7 +1105,8 @@ class BootstrapRegressionTest(BootstrapBase):
         bundle = self.tmp / "sync984.bundle"
         bundle.write_text("stub\n", encoding="utf-8")
         env = self.base_env()
-        env["PATH"] = f"{path_984}:/usr/bin:/bin"
+        env["PATH"] = (str(self.git_shim_dir("gitbin-984"))
+                        + os.pathsep + f"{path_984}:/usr/bin:/bin")
         env.pop("GHC_PKG", None)
         env.pop("GHC_SRC", None)
         env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
@@ -1187,7 +1213,14 @@ class BootstrapRegressionTest(BootstrapBase):
         make_log = self.tmp / "make-env.log"
         write_exe(stubbin / "make",
                   f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
-                  "if [ \"${FAIL_ENVELOPE:-0}\" = \"1\" ] && [ \"$1\" = \"install-native-envelope\" ]; then exit 2; fi\n"
+                  # run_stage_make always passes PYTHON=... as $1, so the
+                  # target must be matched anywhere in "$@" (job-1639 RCA:
+                  # matching $1 alone never fired and FAIL_ENVELOPE=1
+                  # wrongly exited 0).
+                  "for _a in \"$@\"; do\n"
+                  "  if [ \"$_a\" = \"install-native-envelope\" ] && "
+                  "[ \"${FAIL_ENVELOPE:-0}\" = \"1\" ]; then exit 2; fi\n"
+                  "done\n"
                   "exit 0\n")
         write_exe(stubbin / "nix",
                   "#!/bin/sh\n"
@@ -1230,7 +1263,9 @@ class BootstrapRegressionTest(BootstrapBase):
         make_log.write_text("", encoding="utf-8")
         write_exe(stubbin / "make",
                   f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
-                  "if [ \"$1\" = \"install-native-command-mint-receipt\" ]; then exit 3; fi\n"
+                  "for _a in \"$@\"; do\n"
+                  "  if [ \"$_a\" = \"install-native-command-mint-receipt\" ]; then exit 3; fi\n"
+                  "done\n"
                   "exit 0\n")
         bad_mint = self.run_bootstrap("--variant", "temurin-jar",
                                       "--way", "opt",
@@ -1375,6 +1410,283 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("seatbelt profile dir", proc.stderr)
         self.assertFalse(marker.exists())
+
+
+class BootstrapCoreutilsAutoDiscoverTest(BootstrapBase):
+    """Triad for job-1638 (Nix coreutils PATH preemption) and job-1639
+    (`PIXEL_AUTO_STORE_DISCOVER=1` Nix wrapping without a bundle).
+
+    * regression: a `/sbin`-shaped `sha256sum` preceding the Nix
+      coreutils bin is preempted (the exact job-1638 order), and a bare
+      `PIXEL_AUTO_STORE_DISCOVER=1` run without `--repo-sync-bundle`
+      stages through `nix develop --offline --command` (the exact
+      job-1639 skip).
+    * positive (+): a store-glob coreutils candidate is discovered when
+      no coreutils dir is on `PATH`, and an in-shell auto-discover run
+      stages directly without re-entering Nix.
+    * negative (-): with no Nix candidate the run proceeds unrewritten
+      (never fails closed at preflight), and without bundle or discover
+      flag staging stays direct with no Nix calls.
+    """
+
+    def _stub_path_handoff(self, tag: str):
+        """Stub toolchain reporting the exec'd `PATH`; hermetic snaps."""
+        prefix = self.tmp / ("prefix-%s" % tag)
+        install_prefix = self.tmp / ("inst-%s" % tag)
+        stubbin = self.tmp / ("stubbin-%s" % tag)
+        stubbin.mkdir(exist_ok=True)
+        make_log = self.tmp / ("make-%s.log" % tag)
+        write_exe(stubbin / "make",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\nexit 0\n" % make_log)
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        seen = self.tmp / ("seen-path-%s.txt" % tag)
+        write_exe(self.tmp / ("stub-pixel-%s.sh" % tag),
+                  "#!/bin/sh\necho \"${PATH}\" > '%s'\nexit 0\n" % seen)
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / ("stub-pixel-%s.sh" % tag))
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(
+            self.tmp / ("no-snap-%s" % tag))
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / ("no-fe-%s" % tag) / "*-ghc-jvm-frontend-0.1")
+        return env, prefix, install_prefix, make_log, seen
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_sbin_sha256sum_preempted_by_nix_coreutils(self) -> None:
+        """Pre-fix `command -v sha256sum` picked the `/sbin`-shaped shim
+        and `make prepare-boot-archive` refused it; post-fix the Nix
+        coreutils `bin/` moves ahead of `/sbin` on the handed-off PATH."""
+        sbin = self.tmp / "fake-sbin-cu"
+        sbin.mkdir()
+        write_exe(sbin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        cudir = self.tmp / "aaa-coreutils-9.99" / "bin"
+        cudir.mkdir(parents=True)
+        write_exe(cudir / "sha256sum", "#!/bin/sh\nexit 0\n")
+        env, prefix, install_prefix, _, seen = self._stub_path_handoff(
+            "cu-reg")
+        env["PATH"] = os.pathsep.join(
+            [str(sbin), str(cudir), env["PATH"]])
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "no-cu-store" / "*-coreutils-*")
+        probe = subprocess.run(
+            ["bash", "-c", "command -v sha256sum"],
+            env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(probe.stdout.strip(), str(sbin / "sha256sum"),
+                         "test setup must reproduce the job-1638 order")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/cu-reg", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("selected Nix sha256sum=", proc.stderr)
+        seen_dirs = seen.read_text(encoding="utf-8").strip().split(
+            os.pathsep)
+        self.assertLess(seen_dirs.index(str(cudir)),
+                        seen_dirs.index(str(sbin)))
+
+    def test_regression_auto_discover_wraps_nix_develop_without_bundle(
+            self) -> None:
+        """Pre-fix a bare `PIXEL_AUTO_STORE_DISCOVER=1` run without
+        `--repo-sync-bundle` staged directly (Apple Make, no JAVA_HOME);
+        post-fix every stage make re-enters `nix develop` and the store
+        still supplies the 9.14 toolchain."""
+        store = self.tmp / "fake-nix-store-ad"
+        real_bin = store / "bbb-ghc-9.14.1" / "bin"
+        real_bin.mkdir(parents=True)
+        write_exe(real_bin / "ghc-pkg",
+                  "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
+        real_src = store / "ccc-ghc-9.14.1-source"
+        real_src.mkdir(parents=True)
+        (real_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        toolbin = self.tmp / "toolbin-ad"
+        toolbin.mkdir()
+        real_git = shutil.which("git")
+        self.assertTrue(real_git, "need a working git for the shim")
+        os.symlink(real_git, toolbin / "git")
+        write_exe(toolbin / "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+        nix_log = self.tmp / "nix-ad.log"
+        stubbin = self.tmp / "stubbin-ad"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n" % nix_log)
+        write_exe(self.tmp / "stub-pixel-ad.sh", "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = os.pathsep.join(
+            [str(stubbin), str(toolbin), "/usr/bin:/bin"])
+        env.pop("GHC_PKG", None)
+        env.pop("GHC_SRC", None)
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-ad.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        env["PIXEL_AUTO_STORE_DISCOVER"] = "1"
+        env["PIXEL_GHC_PKG_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*/bin/ghc-pkg")
+        env["PIXEL_GHC_SRC_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*-source")
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "no-snap-ad")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "no-fe-ad" / "*-ghc-jvm-frontend-0.1")
+        dry = self.run_bootstrap("--variant", "temurin-jar",
+                                 "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("GHC_PKG=%s" % (real_bin / "ghc-pkg"), dry.stdout)
+        self.assertIn("GHC_SRC=%s" % real_src, dry.stdout)
+        prefix = self.tmp / "prefix-ad"
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(self.tmp / "inst-ad"),
+            "--out-dir", "pixel-out/ad", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        logged = nix_log.read_text(encoding="utf-8")
+        self.assertIn("develop --offline --command", logged)
+        self.assertIn("prepare-demo-stage", logged)
+        self.assertIn("prepare-boot-archive", logged)
+
+    # -- positive (+) ----------------------------------------------------
+
+    def test_positive_coreutils_store_glob_discovery(self) -> None:
+        """With no coreutils dir on `PATH`, the
+        `PIXEL_COREUTILS_STORE_GLOB` candidate is selected and moved
+        ahead of the `/sbin`-shaped default."""
+        sbin = self.tmp / "fake-sbin-cu-pos"
+        sbin.mkdir()
+        write_exe(sbin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        store = self.tmp / "cu-store" / "zzz-coreutils-9.99" / "bin"
+        store.mkdir(parents=True)
+        write_exe(store / "sha256sum", "#!/bin/sh\nexit 0\n")
+        env, prefix, install_prefix, _, seen = self._stub_path_handoff(
+            "cu-pos")
+        # Isolate from host coreutils dirs (inside `nix develop` the shell
+        # PATH already carries a real Nix coreutils bin, which the PATH
+        # scan would rightly prefer over the store glob under test).
+        rest = [p for p in env["PATH"].split(os.pathsep)
+                if "coreutils" not in p]
+        env["PATH"] = os.pathsep.join([str(sbin)] + rest)
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "cu-store" / "*-coreutils-*/bin/sha256sum")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/cu-pos", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("selected Nix sha256sum='%s'" % (store / "sha256sum"),
+                      proc.stderr)
+        seen_dirs = seen.read_text(encoding="utf-8").strip().split(
+            os.pathsep)
+        self.assertLess(seen_dirs.index(str(store)),
+                        seen_dirs.index(str(sbin)))
+
+    def test_positive_auto_discover_in_shell_runs_make_directly(self) -> None:
+        """Inside `nix develop`, auto-discover staging stays direct: no
+        nested `nix develop` re-entry."""
+        nix_log = self.tmp / "nix-ad-shell.log"
+        stubbin = self.tmp / "stubbin-ad-shell"
+        stubbin.mkdir()
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n" % nix_log)
+        write_exe(self.tmp / "stub-pixel-ad-shell.sh",
+                  "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["IN_NIX_SHELL"] = "impure"
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-ad-shell.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        env["PIXEL_AUTO_STORE_DISCOVER"] = "1"
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(
+            self.tmp / "no-snap-ad-shell")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "no-fe-ad-shell" / "*-ghc-jvm-frontend-0.1")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(self.tmp / "prefix-ad-shell"),
+            "--install-prefix", str(self.tmp / "inst-ad-shell"),
+            "--out-dir", "pixel-out/ad-shell", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(nix_log.exists(),
+                         "in-shell staging must not re-enter nix develop")
+
+    # -- negative (-) ----------------------------------------------------
+
+    def test_negative_coreutils_without_candidate_proceeds_unrewritten(
+            self) -> None:
+        """A non-Nix `sha256sum` with an empty store glob never fails
+        closed at preflight: the run proceeds with the default untouched."""
+        sbin = self.tmp / "fake-sbin-cu-neg"
+        sbin.mkdir()
+        write_exe(sbin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        # Isolate from host coreutils dirs so NEITHER the PATH scan (which
+        # inside `nix develop` would find the shell's real Nix bin) NOR
+        # the store glob yields a candidate.
+        rest = [p for p in env["PATH"].split(os.pathsep)
+                if "coreutils" not in p]
+        env["PATH"] = os.pathsep.join([str(sbin)] + rest)
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "no-cu-neg" / "*-coreutils-*")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal", "--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("selected Nix sha256sum", proc.stderr)
+
+    def test_negative_no_discover_no_bundle_runs_make_directly(self) -> None:
+        """Without bundle or discover flag, staging stays direct even
+        with `nix` on `PATH`: no Nix calls are made."""
+        nix_log = self.tmp / "nix-direct.log"
+        make_log = self.tmp / "make-direct.log"
+        stubbin = self.tmp / "stubbin-direct"
+        stubbin.mkdir()
+        write_exe(stubbin / "make",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\nexit 0\n" % make_log)
+        write_exe(stubbin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n" % nix_log)
+        write_exe(self.tmp / "stub-pixel-direct.sh",
+                  "#!/bin/sh\nexit 0\n")
+        env = self.base_env()
+        env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-direct.sh")
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        env.pop("PIXEL_AUTO_STORE_DISCOVER", None)
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(
+            self.tmp / "no-snap-direct")
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / "no-fe-direct" / "*-ghc-jvm-frontend-0.1")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(self.tmp / "prefix-direct"),
+            "--install-prefix", str(self.tmp / "inst-direct"),
+            "--out-dir", "pixel-out/direct", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # Stage makes ran directly ...
+        staged = make_log.read_text(encoding="utf-8")
+        self.assertIn("prepare-demo-stage", staged)
+        self.assertIn("prepare-boot-archive", staged)
+        # ... and never through `nix develop` (the final pixel.sh handoff
+        # alone still re-enters nix outside a shell, per contract).
+        nix_calls = (nix_log.read_text(encoding="utf-8")
+                     if nix_log.exists() else "")
+        self.assertNotIn("prepare-demo-stage", nix_calls,
+                         "plain staging must not route stage makes via nix")
+        self.assertNotIn("prepare-boot-archive", nix_calls,
+                         "plain staging must not route stage makes via nix")
 
 
 class BootstrapResyncTimeoutTriadTest(BootstrapBase):
@@ -1608,6 +1920,8 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "no-snap-delegate")
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / "no-fe-delegate" / "*-ghc-jvm-frontend-0.1")
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "no-cu-delegate" / "*-coreutils-*")
         env.pop("IN_NIX_SHELL", None)
         prefix = self.tmp / "prefix-delegate"
         install_prefix = self.tmp / "inst-delegate"
@@ -1672,6 +1986,8 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "no-snap-noexec")
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / "no-fe-noexec" / "*-ghc-jvm-frontend-0.1")
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "no-cu-noexec" / "*-coreutils-*")
         env.pop("IN_NIX_SHELL", None)
         prefix = self.tmp / "prefix-noexec"
         proc = self.run_bootstrap(

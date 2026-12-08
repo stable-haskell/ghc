@@ -278,6 +278,70 @@ if [[ ! -f "${GHC_SRC_DIR}/configure.ac" && ! -f "${GHC_SRC_DIR}/VERSION" ]]; th
   fail "GHC_SRC='${GHC_SRC_DIR}' has no configure.ac or VERSION (not a GHC source tree)"
 fi
 
+# ---- Pinned Nix coreutils sha256sum (job-1638 RCA) ----
+# login `bash -lc` invokes macOS /etc/profile path_helper, moving
+# /sbin:/usr/bin ahead of /nix/store/*-coreutils-*/bin on PATH, so plain
+# `command -v sha256sum` picks /sbin/sha256sum and
+# `make prepare-boot-archive` fails closed ("not the pinned Nix coreutils").
+# When sha256sum resolves outside /nix/store/*, prefer the Nix coreutils
+# binary (PATH scan for *coreutils*, else store glob) and move its bin/ to
+# the FRONT of PATH so validator and make subprocesses inherit it.
+# Runs BEFORE the PYTHON fix so the Nix python bin/ still leads PATH.
+# Seam: PIXEL_COREUTILS_STORE_GLOB (default store glob).
+_sha_default="$(command -v sha256sum 2>/dev/null || true)"
+case "${_sha_default}" in
+  /nix/store/*) ;;
+  *)
+    _cu_nix=""
+    IFS=':' read -ra _cu_dirs <<< "${PATH:-}" || true
+    for _d in ${_cu_dirs[@]+"${_cu_dirs[@]}"}; do
+      [[ -n "${_d:-}" ]] || continue
+      case "${_d}" in
+        *coreutils*)
+          if [[ -x "${_d}/sha256sum" ]]; then
+            _cu_nix="${_d}/sha256sum"
+            break
+          fi
+          ;;
+      esac
+    done
+    unset _d
+    if [[ -z "${_cu_nix}" ]]; then
+      _cu_glob="${PIXEL_COREUTILS_STORE_GLOB:-/nix/store/*-coreutils-*/bin/sha256sum}"
+      # shellcheck disable=SC2086
+      for _cand in ${_cu_glob}; do
+        if [[ -x "${_cand}" ]]; then
+          _cu_nix="${_cand}"
+          break
+        fi
+      done
+      unset _cand _cu_glob
+    fi
+    if [[ -n "${_cu_nix}" ]]; then
+      log "selected Nix sha256sum='${_cu_nix}' over default '${_sha_default:-<missing>}' (job-1638 PATH-order fix)"
+      _cu_bindir="$(dirname "${_cu_nix}")"
+      _cu_rest=""
+      IFS=':' read -ra _cu_path <<< "${PATH:-}" || true
+      for _p in ${_cu_path[@]+"${_cu_path[@]}"}; do
+        [[ -n "${_p:-}" && "${_p}" != "${_cu_bindir}" ]] || continue
+        if [[ -z "${_cu_rest}" ]]; then
+          _cu_rest="${_p}"
+        else
+          _cu_rest="${_cu_rest}:${_p}"
+        fi
+      done
+      if [[ -z "${_cu_rest}" ]]; then
+        export PATH="${_cu_bindir}"
+      else
+        export PATH="${_cu_bindir}:${_cu_rest}"
+      fi
+      unset _cu_bindir _cu_rest _cu_path _p
+    fi
+    unset _cu_dirs _cu_nix
+    ;;
+esac
+unset _sha_default
+
 # ---- PYTHON that will run under nix develop (job-1631 RCA) ----
 # macOS /etc/profile (path_helper) puts /usr/bin ahead of Nix store bins on
 # PATH while PYTHONPATH points at /nix/store/*-python3.12-*/site-packages
@@ -436,9 +500,19 @@ ensure_frontend_link() {
 # ---- Idempotent boot-archive + bound native receipt staging ----
 # Read-only receipt prefixes fail cleanup with `Permission denied`, so grant
 # owner-write before any re-staging (chmod -R u+w is a no-op when absent).
+# Bare-SSH staging (job-1639 RCA) must re-enter `nix develop`: outside a Nix
+# shell, both `--repo-sync-bundle` AND bare `PIXEL_AUTO_STORE_DISCOVER=1`
+# runs lack JAVA_HOME and inherit Apple Make 3.81, so every stage make goes
+# through `nix develop --offline --command` when either is set (and `nix`
+# is available; otherwise fall back to a direct make with a warning).
 run_stage_make() {
-  if [[ -z "${IN_NIX_SHELL:-}" && -n "${REPO_SYNC_BUNDLE}" ]]; then
-    env -u PYTHONPATH nix develop --offline --command "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
+  if [[ -z "${IN_NIX_SHELL:-}" ]] && [[ -n "${REPO_SYNC_BUNDLE}" || "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; then
+    if command -v nix >/dev/null 2>&1; then
+      env -u PYTHONPATH nix develop --offline --command "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
+    else
+      log "warning: nix not on PATH; running stage make directly without nix develop"
+      "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
+    fi
   else
     "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
   fi
