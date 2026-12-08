@@ -19,7 +19,6 @@ module MetadataReachability
   ) where
 
 import Control.Monad (foldM)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import LinkMetadata (JVal (..), renderCanonical)
@@ -179,8 +178,11 @@ staticDefinitions :: Map.Map String Fields -> Definitions
 staticDefinitions = Map.map definitions
   where
     definitions fields = case lookup "static_defs" fields of
-      Just (JArr rows) -> Data.List.foldl' add Map.empty rows
+      Just (JArr rows) -> addAll Map.empty rows
       _ -> Map.empty
+    -- Total: explicit strict recursion over rows (no bare 'foldl'').
+    addAll !defs [] = defs
+    addAll !defs (row : rest) = addAll (add defs row) rest
     add defs (JObj fields) = case identityKey "static definition" (lookup "id" fields) of
       Right key -> Map.insert key fields defs
       Left _ -> defs

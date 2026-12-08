@@ -66,8 +66,6 @@ module LinkMetadata
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
 import Data.List (sort, sortOn)
 
-import qualified Data.List (foldl')
-
 -- ------------------------------------------------------------ constants
 
 -- | Manifest @format@ discriminator, pinned by @Codegen.manifest@.
@@ -144,8 +142,12 @@ parseNumber s =
                then Left "V1.1: number out of range"
                else
                  -- B3: strict accumulation so a long digit run cannot
-                 -- retain a chain of suspended additions.
-                 let n = Data.List.foldl' (\a d -> a * 10 + toInteger (ord d - ord '0')) 0 digits
+                 -- retain a chain of suspended additions (total explicit
+                 -- recursion; no bare 'foldl'').
+                 let n = accumulate 0 digits
+                     accumulate !total [] = total
+                     accumulate !total (digit : remaining) =
+                       accumulate (total * 10 + toInteger (ord digit - ord '0')) remaining
                  in if n >= 2 ^ (31 :: Integer)
                       then Left "V1.1: number out of range"
                       else Right (fromInteger n, rest)

@@ -41,7 +41,6 @@ module MetadataPruneCompact
 import Control.Monad (foldM, unless)
 import Data.Char (chr, intToDigit, isDigit, ord)
 import Data.List (intersperse, sortBy)
-import qualified Data.List (foldl')
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -473,8 +472,11 @@ staticDefinitionsCompact :: CLinkTable -> CDefinitions
 staticDefinitionsCompact = Map.map definitions
   where
     definitions fields = case lookup "static_defs" fields of
-      Just (CArr rows) -> Data.List.foldl' add Map.empty rows
+      Just (CArr rows) -> addAll Map.empty rows
       _ -> Map.empty
+    -- Total: explicit strict recursion over rows (no bare 'foldl'').
+    addAll !defs [] = defs
+    addAll !defs (row : rest) = addAll (add defs row) rest
     add defs (CObj rowFields) =
       case compactIdentityKey "static definition" (lookup "id" rowFields) of
         Right key -> Map.insert key rowFields defs
@@ -1145,8 +1147,11 @@ walkRef _ elemText elemOff = case Text.uncons elemText of
 extractStaticRows :: ValRange -> Either String (Map.Map Text.Text (Maybe [ProjStaticArg]))
 extractStaticRows range = do
   (rows, _, _) <- arrayElements (rangeText range) 0 2 extractStaticRow
-  pure (Data.List.foldl' insertRow Map.empty rows)
+  pure (insertAll Map.empty rows)
   where
+    -- Total: explicit strict recursion over rows (no bare 'foldl'').
+    insertAll !acc [] = acc
+    insertAll !acc (row : rest) = insertAll (insertRow acc row) rest
     insertRow acc (Just key, args) = Map.insert key args acc
     insertRow acc (Nothing, _) = acc
 
@@ -1310,13 +1315,16 @@ indexDeferredLinks items = foldM add (Map.empty, Set.empty, Map.empty) items
           then Left ("duplicate manifest for module " ++ Text.unpack name)
           else pure ()
         bindingsNext <- foldM (addBinding name) bindings (plBindings link)
-        let constructorsNext = Data.List.foldl' (flip Set.insert) constructors (plConstructors link)
+        let constructorsNext = insertAll constructors (plConstructors link)
         pure (bindingsNext, constructorsNext, Map.insert name (plStatics link) statics)
 
     addBinding name acc (key, binding) =
       if Map.member key acc
         then Left (Text.unpack name ++ ": duplicate binding identity " ++ Text.unpack key)
         else Right (Map.insert key (name, binding) acc)
+    -- Total: explicit strict recursion over keys (no bare 'foldl'').
+    insertAll !acc [] = acc
+    insertAll !acc (key : rest) = insertAll (Set.insert key acc) rest
 
 -- | Entry record plus deferred per-link outcomes in archive order. Roots,
 -- traversal and diagnostics mirror 'rootsForCompact' and 'reachCompact'
