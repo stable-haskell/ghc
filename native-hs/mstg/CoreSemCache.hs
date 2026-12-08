@@ -210,7 +210,7 @@ jsonStr s = '"' : concatMap esc s ++ "\""
     esc c
       | c < ' ' = "\\u" ++ hex4 (ord c)
       | otherwise = [c]
-    hex4 n = map (hexDig . fromIntegral) [(n `div` 4096) `mod` 16, (n `div` 256) `mod` 16, (n `div` 16) `mod` 16, n `mod` 16 :: Int]
+    hex4 n = map hexDig [(n `div` 4096) `mod` 16, (n `div` 256) `mod` 16, (n `div` 16) `mod` 16, n `mod` 16 :: Int]
     hexDig :: Int -> Char
     hexDig d
       | d < 10 = toEnum (ord '0' + d)
@@ -230,7 +230,7 @@ bytesOfHex s
       lo <- hv b
       more <- go rest
       return (fromIntegral (hi * 16 + lo) : more)
-    go [_] = Left "odd-length hex tail"
+    go [_] = Left "odd-length hex input"
     hv c
       | c >= '0' && c <= '9' = Right (ord c - ord '0')
       | c >= 'a' && c <= 'f' = Right (ord c - ord 'a' + 10)
