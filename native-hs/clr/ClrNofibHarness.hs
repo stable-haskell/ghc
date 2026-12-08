@@ -92,7 +92,6 @@ import ClrAotSingleCapOpt (optimizeCilForAotSingleCap)
 import qualified Data.ByteString as BS
 import Data.Int (Int32)
 import Data.List (isInfixOf, permutations, sort)
-import qualified Data.List (foldl')
 import Data.Word (Word32)
 import qualified Jstg.Ast as Ast
 import JstgToCil (lowerDocWithName)
@@ -849,7 +848,7 @@ modexpRef b e m = go e 1 b
       | otherwise = go (k `div` 2) r ((x * x) `rem` m)
 
 rpnRef :: Integer
-rpnRef = case foldl step [] [3, 4, -1, 5, -3, 2, -2] of
+rpnRef = case runStack step [] [3, 4, -1, 5, -3, 2, -2] of
   [v] -> v
   _ -> 0
   where
@@ -857,6 +856,20 @@ rpnRef = case foldl step [] [3, 4, -1, 5, -3, 2, -2] of
     step (b : a : rest) (-2) = (a - b) : rest
     step (b : a : rest) _ = (a * b) : rest
     step st t = t : st
+    -- Total: strict left fold over stack tokens (no lazy 'foldl').
+    runStack :: ([Integer] -> Integer -> [Integer])
+      -> [Integer] -> [Integer] -> [Integer]
+    runStack _ acc [] = acc
+    runStack f acc (t : ts) =
+      let acc' = f acc t
+      in acc' `seq` runStack f acc' ts
+
+-- | Total strict gcd census over array elements (no lazy 'foldl').
+gcdAll :: Integer -> [Integer] -> Integer
+gcdAll acc [] = acc
+gcdAll acc (x : xs) =
+  let acc' = gcd acc x
+  in acc' `seq` gcdAll acc' xs
 
 -- ------------------------------------------------------------ broad corpus asms
 
@@ -1591,7 +1604,7 @@ nofibKernels =
         , "        step (b : a : rest) _ = (a * b) : rest"
         , "        step st t = t : st"]
         "rpn")
-  , NofibKernel "gcdArray" [] (VInt (foldl gcd 48 [180, 252, 300])) gcdArrayAsm
+  , NofibKernel "gcdArray" [] (VInt (gcdAll 48 [180, 252, 300])) gcdArrayAsm
       "real" "12\n"
       (nativeProg "Int" [] "foldl gcd 48 [180, 252, 300]")
   ]
@@ -1746,13 +1759,15 @@ nofibReportJsonB10 results =
 -- one walk replaces the @length@ plus @length . filter nrPass@
 -- pair (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
 reportCountsB3 :: [NofibResult] -> (Int, Int)
-reportCountsB3 = Data.List.foldl' step (0, 0)
+reportCountsB3 = go 0 0
   where
-    step :: (Int, Int) -> NofibResult -> (Int, Int)
-    step (total, passed) r =
+    -- Total: explicit strict recursion over result rows (no bare 'foldl'').
+    go :: Int -> Int -> [NofibResult] -> (Int, Int)
+    go total passed [] = (total, passed)
+    go total passed (r : rest) =
       let total' = total + 1
           passed' = if nrPass r then passed + 1 else passed
-      in total' `seq` passed' `seq` (total', passed')
+      in total' `seq` passed' `seq` go total' passed' rest
 
 -- | One report row as a difference-list composition, value-identical
 -- to the legacy @rowJson@ @(++)@ chain
