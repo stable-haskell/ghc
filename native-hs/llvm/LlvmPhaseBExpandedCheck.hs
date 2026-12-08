@@ -41,6 +41,7 @@ import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
+import Text.Read (readMaybe)
 
 -- ---------------------------------------------------------------------------
 -- * Expected campaign shape (independent oracle of the request)
@@ -417,9 +418,9 @@ parseArgs :: [String] -> (Int, FilePath)
 parseArgs = go (5, wo60WorkDir)
   where
     go acc [] = acc
-    go (_, work) ("--blocks" : n : rest) = case reads n of
-      [(k, "")] -> go (k, work) rest
-      _ -> go (5, work) rest
+    go (_, work) ("--blocks" : n : rest) = case readMaybe n of
+      Just k -> go (k, work) rest
+      Nothing -> go (5, work) rest
     go (blocks, _) ("--workdir" : dir : rest) = go (blocks, dir) rest
     go acc (_ : rest) = go acc rest
 

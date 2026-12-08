@@ -17,7 +17,6 @@ module LlvmPhaseBExpandedCorpus
   , memberBenchB3
   ) where
 
-import qualified Data.List (foldl')
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -1467,18 +1466,28 @@ c12Module = mkGhcModule "c12-word-bitops-wrap"
 -- ---------------------------------------------------------------------------
 
 -- | Strict single-pass cell census over any corpus slice: one
--- 'foldl'' instead of repeated 'length' traversals by tooling.
--- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+-- traversal instead of repeated 'length' traversals by tooling.
+-- Explicit recursion keeps the count total with no qualified-list
+-- fold import (See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner').
 benchCellCountB3 :: [BenchCell] -> Int
-benchCellCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0
+benchCellCountB3 = go 0
+  where
+    go :: Int -> [BenchCell] -> Int
+    go !n [] = n
+    go !n (_ : rest) = go (n + 1) rest
 
 -- | Strict single-pass @(benchmark, variant)@ name set over any
 -- corpus slice: O(log N) membership probes instead of repeated
 -- list 'elem' scans. Shared by all three corpus slices.
--- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+-- Explicit recursion keeps the set-build total with no
+-- qualified-list fold import
+-- (See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner').
 benchCellNameSetB3 :: [BenchCell] -> Set (String, String)
-benchCellNameSetB3 =
-  Data.List.foldl' (\s c -> Set.insert (bcBench c, bcVariant c) s) Set.empty
+benchCellNameSetB3 = go Set.empty
+  where
+    go :: Set (String, String) -> [BenchCell] -> Set (String, String)
+    go !s [] = s
+    go !s (c : rest) = go (Set.insert (bcBench c, bcVariant c) s) rest
 
 -- | O(log N) membership probe over a prebuilt 'benchCellNameSetB3'
 -- set (the set is built once by the caller, never per probe).
