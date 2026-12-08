@@ -520,7 +520,7 @@ tcGuardStmt _ (BodyStmt _ guard _ _) res_ty thing_inside
         ; thing  <- thing_inside res_ty
           -- MicroHs instantiates noSyntaxExpr before the expected pass is
           -- known, so every typechecked statement pins @'Typechecked.
-        ; return (BodyStmt boolTy guard' noSyntaxExpr @'Typechecked noSyntaxExpr @'Typechecked, thing) }
+        ; return (BodyStmt boolTy guard' (noSyntaxExpr @'Typechecked) (noSyntaxExpr @'Typechecked), thing) }
 
 tcGuardStmt ctxt (BindStmt _ pat rhs) res_ty thing_inside
   = do  { -- The Many on the next line and the unrestricted on the line after
@@ -587,7 +587,7 @@ tcLcStmt :: TyCon       -- The list type constructor ([])
 tcLcStmt _ _ (LastStmt x body noret _) elt_ty thing_inside
   = do { body' <- tcMonoExprNC body elt_ty
        ; thing <- thing_inside (panic "tcLcStmt: thing_inside")
-       ; return (LastStmt x body' noret noSyntaxExpr @'Typechecked, thing) }
+       ; return (LastStmt x body' noret (noSyntaxExpr @'Typechecked), thing) }
 
 -- A generator, pat <- rhs
 tcLcStmt m_tc ctxt (BindStmt _ pat rhs) elt_ty thing_inside
@@ -604,14 +604,14 @@ tcLcStmt m_tc ctxt (BindStmt _ pat rhs) elt_ty thing_inside
 tcLcStmt _ _ (BodyStmt _ rhs _ _) elt_ty thing_inside
   = do  { rhs'  <- tcCheckMonoExpr rhs boolTy
         ; thing <- tcScalingUsage ManyTy $ thing_inside elt_ty
-        ; return (BodyStmt boolTy rhs' noSyntaxExpr @'Typechecked noSyntaxExpr @'Typechecked, thing) }
+        ; return (BodyStmt boolTy rhs' (noSyntaxExpr @'Typechecked) (noSyntaxExpr @'Typechecked), thing) }
 
 -- ParStmt: See notes with tcMcStmt and Note [Scoping in parallel list comprehensions]
 tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
   = tcScalingUsage ManyTy $ -- parallel list comprehension never desugars to something linear.
     do  { env <- getLocalRdrEnv
         ; (pairs', thing) <- loop env [] bndr_stmts_s
-        ; return (ParStmt unitTy pairs' noExpr noSyntaxExpr @'Typechecked, thing) }
+        ; return (ParStmt unitTy pairs' noExpr (noSyntaxExpr @'Typechecked), thing) }
   where
     loop
      :: LocalRdrEnv -> [Name] -> NonEmpty (ParStmtBlock GhcRn GhcRn)
@@ -625,7 +625,7 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
                       ; (pairs', thing) <- setLocalRdrEnv origEnv $
                             loop1 origEnv (names ++ priorBinds) pairs
                       ; return (ids, pairs', thing) }
-           ; return ( ParStmtBlock x stmts' ids noSyntaxExpr @'Typechecked :| pairs', thing ) }
+           ; return ( ParStmtBlock x stmts' ids (noSyntaxExpr @'Typechecked) :| pairs', thing ) }
 
     loop1
      :: LocalRdrEnv -> [Name] -> [ParStmtBlock GhcRn GhcRn]
@@ -692,8 +692,8 @@ tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
 
        ; return (TransStmt { trS_stmts = stmts', trS_bndrs = bindersMap'
                            , trS_by = fmap fst by', trS_using = final_using
-                           , trS_ret = noSyntaxExpr @'Typechecked
-                           , trS_bind = noSyntaxExpr @'Typechecked
+                           , trS_ret = (noSyntaxExpr @'Typechecked)
+                           , trS_bind = (noSyntaxExpr @'Typechecked)
                            , trS_fmap = noExpr
                            , trS_ext = unitTy
                            , trS_form = form }, thing) }
@@ -990,7 +990,7 @@ tcDoStmt :: TcExprStmtChecker
 tcDoStmt _ (LastStmt x body noret _) res_ty thing_inside
   = do { body' <- tcMonoExprNC body res_ty
        ; thing <- thing_inside (panic "tcDoStmt: thing_inside")
-       ; return (LastStmt x body' noret noSyntaxExpr @'Typechecked, thing) }
+       ; return (LastStmt x body' noret (noSyntaxExpr @'Typechecked), thing) }
 tcDoStmt ctxt (BindStmt xbsrn pat rhs) res_ty thing_inside
   = do  {       -- Deal with rebindable syntax:
                 --       (>>=) :: rhs_ty ->_rhs_mult (pat_ty ->_pat_mult new_res_ty) ->_fun_mult res_ty
@@ -1029,7 +1029,7 @@ tcDoStmt _ (BodyStmt _ rhs then_op _) res_ty thing_inside
                   ; return (rhs', rhs_ty, new_res_ty, thing) }
         ; hasFixedRuntimeRep_syntactic (FRRBodyStmt DoNotation 1) rhs_ty
         ; hasFixedRuntimeRep_syntactic (FRRBodyStmt DoNotation 2) new_res_ty
-        ; return (BodyStmt rhs_ty rhs' then_op' noSyntaxExpr @'Typechecked, thing) }
+        ; return (BodyStmt rhs_ty rhs' then_op' (noSyntaxExpr @'Typechecked), thing) }
 tcDoStmt ctxt (RecStmt { recS_stmts = L l stmts, recS_later_ids = later_names
                        , recS_rec_ids = rec_names, recS_ret_fn = ret_op
                        , recS_mfix_fn = mfix_op, recS_bind_fn = bind_op })
