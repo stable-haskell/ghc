@@ -69,6 +69,7 @@ import System.Directory (createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName, takeDirectory)
+import System.Info (os)
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
 
@@ -327,6 +328,31 @@ compileObj opts bcPath objPath = do
     ExitFailure n ->
       fail ("clang -c failed (exit " ++ show n ++ "):\n" ++ err)
 
+-- Note [OS-specific dead-strip link flags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Mach-O @ld64@ dead-strips unreachable atoms with @-dead_strip@, but
+-- GNU @ld@ rejects that spelling outright (x86_64-linux-9 job-1677):
+--
+-- @
+-- ld: Error: unable to disambiguate: -dead_strip (did you mean --dead_strip ?)
+-- @
+--
+-- so an unconditional @-Wl,-dead_strip@ fails every link leg on ELF.
+-- ELF links therefore use @-Wl,--gc-sections@, which can only collect
+-- what lives in its own section, so the ELF leg also passes
+-- @-ffunction-sections@ and @-fdata-sections@: the @.bc@ inputs are
+-- compiled by the same @clang@ invocation, so the flags apply to their
+-- codegen and unreferenced sections stay collectable. 'linkFlagsFor'
+-- keeps the selection pure so tests pin the mapping (@darwin@ goes to
+-- @-Wl,-dead_strip@, every other host OS goes to @-Wl,--gc-sections@).
+--
+-- | Dead-strip link flags for a host OS (@System.Info.os@).
+-- See Note [OS-specific dead-strip link flags].
+linkFlagsFor :: String -> [String]
+linkFlagsFor hostOs
+  | hostOs == "darwin" = ["-O2", "-Wl,-dead_strip"]
+  | otherwise = ["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]
+
 linkExe :: Opts -> [FilePath] -> FilePath -> IO ()
 linkExe opts inputs exePath = do
   let lto = ["-flto=thin" | optThinLTO opts]
@@ -334,9 +360,11 @@ linkExe opts inputs exePath = do
   -- libm calls ('tan', 'asinhf', ...) and LLVM float intrinsics
   -- expand to the same calls at @-O2@. Darwin bundles libm in
   -- libSystem (a no-op there); the GNU driver needs it explicitly.
+  -- The dead-strip linker flag follows the host OS (GNU @ld@ rejects
+  -- the Mach-O spelling). See Note [OS-specific dead-strip link flags].
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      (["-O2"] ++ lto ++ targetArgs opts ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-lm", "-o", exePath]) ""
+      (linkFlagsFor os ++ lto ++ targetArgs opts ++ inputs ++ ["-lm", "-o", exePath]) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->
