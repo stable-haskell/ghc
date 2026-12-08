@@ -1537,8 +1537,9 @@ getFieldUpdLbl = fieldOccLRdrName . unLoc . hfbLHS . unLoc
 getFieldUpdLblPs :: LHsRecUpdField GhcPs GhcPs -> LocatedN RdrName
 #if defined(__MHS__)
 getFieldUpdLblPs =
-  unsafeCoerce (getFieldUpdLbl @'Parsed
-                  :: LHsRecUpdField (GhcPass 'Parsed) GhcPs -> LocatedN RdrName)
+  unsafeCoerce (getFieldUpdLbl
+                  :: LHsRecUpdField (GhcPass 'Parsed) (GhcPass 'Parsed)
+                  -> LocatedN RdrName)
 #else
 getFieldUpdLblPs = getFieldUpdLbl
 #endif

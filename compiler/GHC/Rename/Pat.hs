@@ -1029,12 +1029,14 @@ rnHsRecUpdFields flds
 
 getFieldIds :: forall arg. [LHsRecField GhcRn arg] -> [Name]
 #if defined(__MHS__)
-getFieldIds = map (hsRecFieldSel @'Renamed . rnRecBind)
+getFieldIds = map (hsRecFieldSelRn . rnRecBind)
   where
     rnRecBind :: LHsRecField GhcRn arg -> HsRecField (GhcPass 'Renamed) arg
     rnRecBind fld =
       let L _ bind = unsafeCoerce fld :: LocatedA (HsRecField GhcRn arg)
       in unsafeCoerce bind
+    hsRecFieldSelRn :: HsRecField (GhcPass 'Renamed) arg -> Name
+    hsRecFieldSelRn = hsRecFieldSel
 #else
 getFieldIds flds = map (hsRecFieldSel . unLoc) flds
 #endif
@@ -1059,7 +1061,7 @@ getFieldLbls flds
 getFieldLblsPs :: forall arg. [LHsRecField GhcPs arg] -> [RdrName]
 #if defined(__MHS__)
 getFieldLblsPs =
-  unsafeCoerce (getFieldLbls @'Parsed
+  unsafeCoerce (getFieldLbls
                   :: [LHsRecField (GhcPass 'Parsed) arg] -> [RdrName])
 #else
 getFieldLblsPs = getFieldLbls
