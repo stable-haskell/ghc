@@ -407,7 +407,7 @@ checkCanonicalInt64 text =
        else case digs of
          ('0' : _ : _) -> Left ("value has leading zeros: " ++ text)
          _ ->
-          let mag = foldl (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 digs
+          let mag = decimalValue digs
               val = if neg then negate mag else mag
           in if neg && mag == 0
                then Left ("value is not canonical int64 text: " ++ text)
@@ -467,7 +467,27 @@ escapeCharBuilder c
 hex4 :: Int -> String
 hex4 n = map (hexDigitAt n) ([12, 8, 4, 0] :: [Int])
   where
-    hexDigitAt v shift = "0123456789abcdef" !! ((v `div` (2 ^ shift)) `mod` 16)
+    -- Total nibble lookup: the index is masked to 0..15 by
+    -- construction; the fallback arm closes 'Int' totality and is
+    -- unreachable. No partial ('!!') indexing.
+    hexDigitAt v shift = case ((v `div` (2 ^ shift)) `mod` 16) of
+      0 -> '0'
+      1 -> '1'
+      2 -> '2'
+      3 -> '3'
+      4 -> '4'
+      5 -> '5'
+      6 -> '6'
+      7 -> '7'
+      8 -> '8'
+      9 -> '9'
+      10 -> 'a'
+      11 -> 'b'
+      12 -> 'c'
+      13 -> 'd'
+      14 -> 'e'
+      15 -> 'f'
+      _ -> '0'
 
 -- ------------------------------------------------------------------
 -- Exact-key JSON encoding (keys sorted by construction)
@@ -677,9 +697,24 @@ asStr ctx _ = Left ("expected string at " ++ ctx)
 -- zeros): @-?(0|[1-9][0-9]*)@.
 asInt :: String -> JVal -> Either String Integer
 asInt _ (JNum raw)
-  | validIntText raw = Right (read raw)
+  | validIntText raw = Right (parseDecimal raw)
 asInt ctx (JNum raw) = Left ("malformed integer at " ++ ctx ++ ": " ++ raw)
 asInt ctx _ = Left ("expected integer at " ++ ctx)
+
+-- | Total decimal parse for 'validIntText'-checked syntax: an
+-- optional leading '-', then canonical digits. Strict
+-- explicit recursion ('decimalValue'), never partial ('read').
+parseDecimal :: String -> Integer
+parseDecimal ('-' : digs) = negate (decimalValue digs)
+parseDecimal digs = decimalValue digs
+
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` go acc' rest
 
 validIntText :: String -> Bool
 validIntText [] = False

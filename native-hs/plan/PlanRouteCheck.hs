@@ -222,7 +222,7 @@
 -- no shared @.build@ writes); the lane-21 legs below are added
 -- UNRUN for the Root batch, and the leased qualification batch is
 -- still owed to a Root strict window.
-module Main where
+module Main (main) where
 
 import Data.List (isInfixOf, isPrefixOf)
 import EqualProject (projectEqualWorker)

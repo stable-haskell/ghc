@@ -555,10 +555,10 @@ nestedAstNames ast = Set.toList (Set.fromList (concatMap itemNames (Ast.astItems
 -- derived worker and keeps the historical GhostRow refusal. Total:
 -- names without the tag, or with only a malformed tag, yield Nothing.
 hofSpecBase :: String -> Maybe String
-hofSpecBase name = case splits of
+hofSpecBase name = case reverse splits of
   [] -> Nothing
-  _ -> let (base, suffix) = last splits
-       in if not (null base) && canonicalNat suffix then Just base else Nothing
+  (base, suffix) : _ ->
+    if not (null base) && canonicalNat suffix then Just base else Nothing
   where
     tag = "$hofspec"
     splits =
@@ -592,10 +592,10 @@ hofSpecBase name = case splits of
 -- ('AmbiguousLanes') lane for a non-document worker still refuses GhostRow
 -- fail-closed.
 liftedBase :: String -> Maybe String
-liftedBase name = case splits of
+liftedBase name = case reverse splits of
   [] -> Nothing
-  _ -> let (base, suffix) = last splits
-       in if not (null base) && canonicalNat suffix then Just base else Nothing
+  (base, suffix) : _ ->
+    if not (null base) && canonicalNat suffix then Just base else Nothing
   where
     tag = "$lifted"
     splits =
@@ -756,10 +756,10 @@ liberateBase _ = Nothing
 -- splits the name, and both sides must be non-empty. Total: names
 -- without either infix, or with an empty side, yield Nothing.
 specCloneAnchor :: String -> Maybe (String, String)
-specCloneAnchor name = case splits of
+specCloneAnchor name = case reverse splits of
   [] -> Nothing
-  _ -> let (anchor, rest) = last splits
-       in if not (null anchor) && not (null rest) then Just (anchor, rest) else Nothing
+  (anchor, rest) : _ ->
+    if not (null anchor) && not (null rest) then Just (anchor, rest) else Nothing
   where
     -- Both tags share one length, so a single position-ordered scan
     -- strips the rightmost layer first.
@@ -821,9 +821,9 @@ specCloneAnchor name = case splits of
 
 -- | Split the rightmost occurrence of @tag@, returning (before, after).
 splitLast :: String -> String -> Maybe (String, String)
-splitLast tag name = case splits of
+splitLast tag name = case reverse splits of
   [] -> Nothing
-  _ -> Just (last splits)
+  pair : _ -> Just pair
   where
     splits =
       [(take i name, drop (i + length tag) name)
@@ -857,8 +857,8 @@ satBase name = case splitLast "_sat" name of
 satLoopSplits :: String -> [(String, String)]
 satLoopSplits remainder =
   [(take i remainder, drop (i + 1) remainder)
-  | i <- [0 .. length remainder - 1]
-  , remainder !! i == '_'
+  | (i, c) <- zip [0 ..] remainder
+  , c == '_'
   , i > 0
   , i < length remainder - 1]
 

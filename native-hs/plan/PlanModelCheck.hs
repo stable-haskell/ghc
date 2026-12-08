@@ -13,7 +13,7 @@
 -- mutations, lowering refusals, and the two refuse fixtures) must
 -- each refuse with no valid plan. Exit non-zero on any
 -- unexpected verdict.
-module Main where
+module Main (main) where
 
 import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf, isPrefixOf)
