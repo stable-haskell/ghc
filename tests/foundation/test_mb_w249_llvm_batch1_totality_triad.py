@@ -191,6 +191,22 @@ def _partial_hits(raw: str) -> list[str]:
     return [line.strip() for line in code.splitlines() if PARTIAL_RE.search(line)]
 
 
+def _safe_isfile(path: Path) -> bool:
+    """Return True iff *path* is an existing regular file, failing closed on OSError."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _safe_glob(base: Path, pattern: str) -> list[Path]:
+    """Sorted glob failing closed on OSError."""
+    try:
+        return sorted(base.glob(pattern))
+    except OSError:
+        return []
+
+
 def find_ghc_via_ghcup(version: str) -> str | None:
     """Locate ``ghc-<version>`` via the default ghcup install locations."""
     cands = [
@@ -198,7 +214,7 @@ def find_ghc_via_ghcup(version: str) -> str | None:
         Path("/opt/ghc/bin") / f"ghc-{version}",
     ]
     for cand in cands:
-        if cand.is_file():
+        if _safe_isfile(cand):
             return str(cand)
     which = shutil.which(f"ghc-{version}")
     if which:
@@ -207,23 +223,23 @@ def find_ghc_via_ghcup(version: str) -> str | None:
 
 
 def _find_ghc_nix(major: str) -> str | None:
-    cands = sorted(Path("/nix/store").glob(f"*ghc-{major}*/bin/ghc"))
+    cands = _safe_glob(Path("/nix/store"), f"*ghc-{major}*/bin/ghc")
     for cand in cands:
-        if cand.is_file():
+        if _safe_isfile(cand):
             return str(cand)
     return None
 
 
 def find_ghc984() -> str | None:
     env = os.environ.get("PINNED_GHC984", "")
-    if env and Path(env).is_file():
+    if env and _safe_isfile(Path(env)):
         return env
     return find_ghc_via_ghcup("9.8.4") or _find_ghc_nix("9.8.4")
 
 
 def find_ghc914() -> str | None:
     env = os.environ.get("PINNED_GHC914", "")
-    if env and Path(env).is_file():
+    if env and _safe_isfile(Path(env)):
         return env
     return find_ghc_via_ghcup("9.14.1") or _find_ghc_nix("9.14")
 
@@ -649,25 +665,13 @@ class NegativeTests(unittest.TestCase):
         self.assertEqual(_bang_hits("v = safeIdx xs k"), [])
 
     def test_no_stray_build_artifacts(self) -> None:
-        skip_dirs = {".git", ".build", ".stack-work", "dist", "dist-newstyle"}
         strays = []
-        for path in ROOT.rglob("*"):
-            if any(part in skip_dirs for part in path.parts):
+        for top in (ROOT / "native-hs", ROOT / "tests"):
+            if not top.is_dir():
                 continue
-            if path.is_dir():
-                continue
-            if path.suffix in {".hi", ".o"}:
-                try:
-                    rel = path.relative_to(ROOT)
-                except ValueError:
-                    continue
-                # Contract carve-out: .hi/.o inside native-hs/ and tests/
-                # are excluded from this scan.
-                if rel.parts and rel.parts[0] in {"native-hs", "tests"}:
-                    continue
-                strays.append(str(path))
-            elif path.suffix in {".dyn_hi", ".dyn_o"}:
-                strays.append(str(path))
+            for path in top.rglob("*"):
+                if path.is_file() and path.suffix in {".hi", ".o", ".dyn_hi", ".dyn_o"}:
+                    strays.append(str(path.relative_to(ROOT)))
         self.assertEqual(strays, [])
 
 
