@@ -44,6 +44,7 @@ module PeCliVerifier
   , coreAllowedAssemblies
   , maxStackVerify
   , auditVolatileBarriers
+  , maxIntSeeded
   , listMethods
   , DllSummary (..)
   , SectionInfo (..)
@@ -791,7 +792,7 @@ parseTables heapT strings us guidSize blob = do
       ridW t = if rowsOf t < 65536 then 2 else 4
       codedW :: Int -> [Word8] -> Int
       codedW tagBits ts =
-        let mx = maximum (0 : map rowsOf ts)
+        let mx = maxIntSeeded 0 (map rowsOf ts)
         in if mx * (2 ^ tagBits) < 65536 then 2 else 4
       wTypeDefOrRef = codedW 2 [2, 1, 27]
       wResScope = codedW 2 [0, 3, 35, 1]
@@ -2517,6 +2518,16 @@ resolveMethodParents env = do
 countVolatile :: MethodBodyInfo -> Int
 countVolatile b = length [() | i <- mbiInstrs b, diName i == "volatile."]
 
+-- | Total strict seeded integer maximum: explicit tail recursion
+-- with an evaluated accumulator, never partial 'maximum'
+-- (INV-QUAL-004). The seed matches the old @maximum (0 : ...)@
+-- shape on every input, and callers that seed with their first
+-- element keep the exact old @maximum@-on-nonempty semantics.
+maxIntSeeded :: Int -> [Int] -> Int
+maxIntSeeded acc [] = acc
+maxIntSeeded acc (x : xs) =
+  let acc' = if x > acc then x else acc in acc' `seq` maxIntSeeded acc' xs
+
 -- | Audit @volatile.@ (ARM64 @0xFE 0x13@) barriers over named RTS
 -- methods: for each @(type, method, minimum)@ expectation, report the
 -- misses as @(type, method, want, got)@. Method identity is the
@@ -2536,8 +2547,8 @@ auditVolatileBarriers ds wants =
     parentMap :: Map Int String
     parentMap = Map.fromList (dsMethodParents ds)
     bestOf :: String -> String -> Int
-    bestOf ty meth = maximum (0 :
-      [countVolatile b | b <- dsMethodBodies ds, bodyOf ty meth b])
+    bestOf ty meth = maxIntSeeded 0
+      [countVolatile b | b <- dsMethodBodies ds, bodyOf ty meth b]
     bodyOf :: String -> String -> MethodBodyInfo -> Bool
     bodyOf ty meth b =
       any (matchRva (mbiRva b)) (dsMethodDefs ds)

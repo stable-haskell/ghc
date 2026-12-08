@@ -142,6 +142,7 @@ import PeCliVerifier
   ( DecodedInstr (..)
   , MethodBodyInfo (..)
   , OpEffect (..)
+  , maxIntSeeded
   )
 
 -- ---------------------------------------------------------------------------
@@ -214,13 +215,21 @@ legacyBodyCensus bodies =
   , length instrs
   , length (filter isTail instrs)
   , length (filter isVol instrs)
-  , if null stacks then 0 else maximum stacks
+  , stackMaximum stacks
   )
   where
     instrs = concatMap mbiInstrs bodies
     isTail i = diName i == "tail."
     isVol i = diName i == "volatile."
     stacks = map mbiMaxStack bodies
+    -- | Total strict stack ceiling: explicit recursion seeded with
+    -- the first element, never partial 'maximum' on the raw spine
+    -- (INV-QUAL-004). The empty case keeps the exact old @0@; the
+    -- nonempty case folds from the head, matching old @maximum@ on
+    -- every input including all-negative spines.
+    stackMaximum :: [Int] -> Int
+    stackMaximum [] = 0
+    stackMaximum (s : ss) = maxIntSeeded s ss
 
 -- | Legacy JSTG entry search: @filter@-then-head.
 legacyFindJstg :: [(String, a)] -> Maybe String

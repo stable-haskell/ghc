@@ -72,7 +72,7 @@ import ClrNofibLiveExe (LiveBundle (lbDll), emitLiveBundle)
 import ClrTargetInfo (clrIsFixedSingleCap)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isSuffixOf, sort)
-import PeCliVerifier (maxStackVerify, verifyDll)
+import PeCliVerifier (maxIntSeeded, maxStackVerify, verifyDll)
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (hPutStrLn, stderr)
 
@@ -215,7 +215,7 @@ optChecks =
     optRows = eitherToMaybe (writeDll optAotN1 >>= maxStackVerify)
     maxOf :: [(a, Int, b)] -> Maybe Int
     maxOf [] = Nothing
-    maxOf ((_, c, _) : rest) = Just (foldl max c (map (\(_, x, _) -> x) rest))
+    maxOf ((_, c, _) : rest) = Just (maxIntSeeded c (map (\(_, x, _) -> x) rest))
     maxstackRowsPlusOne :: Bool
     maxstackRowsPlusOne = case (origRows, optRows) of
       (Just orig, Just opt) -> length opt == length orig + 1

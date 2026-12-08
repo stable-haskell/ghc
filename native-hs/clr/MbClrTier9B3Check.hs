@@ -622,9 +622,19 @@ oracleAot path =
 oracleNat :: String -> Maybe Int
 oracleNat s
   | null s = Nothing
-  | all isDigit s =
-      Just (foldl (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 s)
+  | all isDigit s = Just (parseNatDigits 0 s)
   | otherwise = Nothing
+  where
+    -- | Total strict decimal accumulation: explicit tail recursion
+    -- with an evaluated accumulator, never lazy 'foldl'
+    -- (INV-QUAL-004). The 'all isDigit' guard above restricts inputs
+    -- to @0-9@, so the recurrence matches the old fold exactly,
+    -- including two's-complement wrap on overlong digit runs.
+    parseNatDigits :: Int -> String -> Int
+    parseNatDigits acc [] = acc
+    parseNatDigits acc (c : rest) =
+      let acc' = acc * 10 + fromEnum c - fromEnum '0'
+      in acc' `seq` parseNatDigits acc' rest
 
 -- | Target leg: regression (B9 probes agree with the legacy probes
 -- on program-name, fold-case, and digit corpora), positive (exact
