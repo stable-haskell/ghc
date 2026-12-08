@@ -4609,7 +4609,11 @@ tyPatToBndr HsTP{hstp_body = (L _ hs_ty)} = go hs_ty where
   go_bvar :: HsType GhcRn -> Maybe (HsBndrVar GhcRn)
   go_bvar (HsTyVar _ _ tv)
     | isTyVarName (getName tv)
-    = Just (HsBndrVar noExtField (fmap getName tv))
+    = Just (HsBndrVar noExtField (occToBndr tv))
+    where
+      -- LIdOccP is XRec. MicroHs has no Functor instance for that family.
+      occToBndr :: LIdOccP GhcRn -> LIdP GhcRn
+      occToBndr (L l occ) = L l (getName occ)
   go_bvar (HsWildCardTy _)
     = Just (HsBndrWildCard noExtField)
   go_bvar _ = Nothing
