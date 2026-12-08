@@ -46,7 +46,7 @@ fixtureDoc operation worker formalRep closureRep resultRep = JObj
         ,("body",JObj [("e",JStr "op")
           ,("op",JObj [("k",JStr "primop"),("name",JStr operation)])
           ,("args",JArr [JObj [("var",localFor worker)]])
-          ,("result_reps",JArr [JStr resultRep])])]])]])])]
+          ,("result_reps",JArr [JStr resultRep])])])]])]])]
 
 exact :: JVal
 exact = fixtureDoc "bitReverse#" "rawBitReverse" "word" "word" "word"

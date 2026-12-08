@@ -12,6 +12,7 @@ module Main (main) where
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Either (isLeft)
 import Data.Int (Int64)
+import qualified Data.List (foldl')
 import Data.Word (Word64)
 import WordBitReverse (projectWordBitReversePlan)
 import Jstg.Ast
@@ -129,7 +130,7 @@ positiveChecks = concatMap checks lanes
           (changeBothIDs (\i -> i {identName = "different_local"}) doc) roundTrip)
       ,(show lane ++ " exported true", accepted (mapTop (\b -> b {binderExported = Just True}) doc) roundTrip)
       ,(show lane ++ " current nonprofiling marker", accepted
-          (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}; _ -> error "closure mutation expected AstClosure") doc) roundTrip)
+          (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}; other -> other) doc) roundTrip)
       ,(show lane ++ " maximum canonical method", case projectWordBitReversePlan wanted
           (method {msName = "b2147483647"}) docHash sourceHash doc of
           Right plan -> roundTrip plan; Left _ -> False)
@@ -181,20 +182,20 @@ refusalChecks = concatMap checks lanes
         ,("formal name bound", changeBothIDs (\i -> i {identName = replicate 1048577 'x'}) doc)
         ,("qualified formal alias", changeBothIDs (\i -> i {identUnit = Just "main", identModule = Just "Main"}) doc)
         ,("matching but wrong row reps", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep otherRep] Nothing)
-            (mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep otherRep]}; _ -> error "closure mutation expected AstClosure")
+            (mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep otherRep]}; other -> other)
               (mapFormal (\b -> b {binderReps = [AstRep otherRep]}) doc)))
         ,("formal wrong rep", mapFormal (\b -> b {binderReps = [AstRep "int"]}) doc)
-        ,("closure wrong rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "int"]}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("closure missing rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("zero arguments", mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("dummy second argument", mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane, formal lane]}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("capture", mapRhs (\case r@AstClosure {} -> r {closureFree = [formalID]}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("updatable", mapRhs (\case r@AstClosure {} -> r {closureUpdate = "updatable"}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("dead end", mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just True}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("malformed false dead end", mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just False}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("profile CAF", mapRhs (\case r@AstClosure {} -> r {closureCcs = "caf"}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("profile singleton", mapRhs (\case r@AstClosure {} -> r {closureCcs = "singleton"}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("unknown context", mapRhs (\case r@AstClosure {} -> r {closureCcs = "unknown"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("closure wrong rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "int"]}; other -> other) doc)
+        ,("closure missing rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; other -> other) doc)
+        ,("zero arguments", mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; other -> other) doc)
+        ,("dummy second argument", mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane, formal lane]}; other -> other) doc)
+        ,("capture", mapRhs (\case r@AstClosure {} -> r {closureFree = [formalID]}; other -> other) doc)
+        ,("updatable", mapRhs (\case r@AstClosure {} -> r {closureUpdate = "updatable"}; other -> other) doc)
+        ,("dead end", mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just True}; other -> other) doc)
+        ,("malformed false dead end", mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just False}; other -> other) doc)
+        ,("profile CAF", mapRhs (\case r@AstClosure {} -> r {closureCcs = "caf"}; other -> other) doc)
+        ,("profile singleton", mapRhs (\case r@AstClosure {} -> r {closureCcs = "singleton"}; other -> other) doc)
+        ,("unknown context", mapRhs (\case r@AstClosure {} -> r {closureCcs = "unknown"}; other -> other) doc)
         ,("tick", setBody (AstTick "source" (body lane)) doc)
         ,("call", setBody (AstApp topID [AstVar formalID]) doc)
         ,("let", setBody (AstLet False [] (body lane)) doc)
@@ -254,7 +255,7 @@ physical plan input = fromIntegral <$> go (pCode plan) [] [] (fromIntegral input
 -- Independent integer bit codec: extract least-significant base-2
 -- digits, then read that digit list in the opposite bit order.
 reference :: Lane -> Word64 -> Word64
-reference lane word = fromInteger (foldl (\acc bit -> acc*2+bit) 0 (digits (width lane) (toInteger word)))
+reference lane word = fromInteger (Data.List.foldl' (\acc bit -> acc*2+bit) 0 (digits (width lane) (toInteger word)))
   where
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []

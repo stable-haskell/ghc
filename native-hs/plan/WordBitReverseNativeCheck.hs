@@ -7,6 +7,7 @@ module Main (main) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Either (isLeft)
+import qualified Data.List (foldl')
 import Data.Word (Word64)
 import Jstg.Ast
 import Jstg.Json (parseJson)
@@ -120,13 +121,13 @@ physical plan input = go (pCode plan) [] [] input
     go _ _ _ _ = Nothing
 
 reversePhysical :: Word64 -> Word64
-reversePhysical value = foldl step 0 [0 .. 63]
+reversePhysical value = Data.List.foldl' step 0 [0 .. 63]
   where
     step result bit = shiftL result 1 .|. ((shiftR value bit) .&. 1)
 
 -- Independent oracle: build the reversed value from extracted base-2 digits.
 reference :: Word64 -> Word64
-reference value = fromInteger (foldl (\acc bit -> acc * 2 + bit) 0 (digits 64 (toInteger value)))
+reference value = fromInteger (Data.List.foldl' (\acc bit -> acc * 2 + bit) 0 (digits 64 (toInteger value)))
   where
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
@@ -158,8 +159,7 @@ positiveChecks =
       (mapTop (\b -> b {binderIdent = topID {identOrdinal = Just 0}}) document)
       roundTrip)
   , ("current unprofiled closure marker remains valid", accepted
-      (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}
-                    other -> other) document) roundTrip)
+      (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}; other -> other) document) roundTrip)
   , ("slots, reserved pair, and unchanged instruction cap", accepted document (\p ->
       pSlots p == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
         && pReserved p == exactReserved && limitMaxInstructions == 64
@@ -192,8 +192,7 @@ refusalChecks =
   , ("non-Word formal", isLeft (project (mapFormal
       (\b -> b {binderReps = [AstRep "word64"]}) document)))
   , ("non-Word closure result", isLeft (project (mapRhs
-      (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word64"]}
-             other -> other) document)))
+      (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word64"]}; other -> other) document)))
   , ("non-Word body result", isLeft (project (setBody
       (AstOp (PrimOp "bitReverse#") [AstVar formalID] [AstRep "word64"] Nothing)
       document)))

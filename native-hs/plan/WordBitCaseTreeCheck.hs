@@ -224,7 +224,7 @@ physicalResult :: Plan -> Word64 -> Word64 -> Either String Word64
 physicalResult = physicalResultWith compare
 
 physicalResultWith :: (Int64 -> Int64 -> Ordering) -> Plan -> Word64 -> Word64 -> Either String Word64
-physicalResultWith compareValues plan x y = fromIntegral . fst <$> go (length code + 1) 0 [] [] (x, y)
+physicalResultWith compareValues plan x y = fst <$> go (length code + 1) 0 [] [] (x, y)
   where
     code = pCode plan
     toLong :: Integer -> Int64
