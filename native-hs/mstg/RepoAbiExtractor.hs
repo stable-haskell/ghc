@@ -236,8 +236,14 @@ parseDecimal text = case filter (/= '_') text of
   where
     parseUnsigned digits
       | not (null digits) && all isDigit digits =
-          Just (foldl (\acc digit -> acc * 10 + (fromEnum digit - fromEnum '0')) 0 digits)
+          Just (parseDigits 0 digits)
       | otherwise = Nothing
+    -- Explicit strict tail recursion over the decimal digits
+    -- (was a lazy left fold): seq-forced accumulator, identical value.
+    parseDigits acc [] = acc
+    parseDigits acc (digit : rest) =
+      let acc' = acc * 10 + (fromEnum digit - fromEnum '0')
+       in acc' `seq` parseDigits acc' rest
 
 -- | Unquote a Java string literal (no escapes needed for ABI identifiers).
 unquoteJava :: String -> Maybe String

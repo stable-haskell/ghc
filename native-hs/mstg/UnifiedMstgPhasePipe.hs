@@ -76,7 +76,6 @@ module UnifiedMstgPhasePipe
 import qualified Data.ByteString as BS
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (isPrefixOf, isSuffixOf, sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
@@ -458,7 +457,17 @@ topoModules mms = map (map (byKey Map.!)) layerKeys
        in if next == current then current else relax next
     depthStep current idx = case sccDeps idx of
       [] -> 0
-      ds -> 1 + maximum (map (current Map.!) ds)
+      (d : ds) -> 1 + maxDepthOn current d ds
+    -- Total strict maximum over the non-empty dependency depth list:
+    -- the head seeds the accumulator and the tail folds with a
+    -- seq-forced strict comparison, so no partial maximum remains.
+    maxDepthOn current d ds = goMax (current Map.! d) ds
+      where
+        goMax acc [] = acc
+        goMax acc (x : xs) =
+          let v = current Map.! x
+              acc' = if v > acc then v else acc
+           in acc' `seq` goMax acc' xs
     keyDepth key = depths Map.! (idxOf Map.! key)
     ordered = sort [(keyDepth key, key) | key <- keys]
     layerKeys = groupLayers ordered
@@ -520,9 +529,13 @@ casProbe store mms = (misses, CasStats hits (length misses))
     misses = [mm | mm <- mms, casLookup store mm == Nothing]
     hits = length mms - length misses
 
--- | Insert a batch of freshly emitted modules.
+-- | Insert a batch of freshly emitted modules: explicit strict tail
+-- recursion with a seq-forced store (was a lazy left fold).
 casStoreModules :: CasStore -> [MstgModule] -> CasStore
-casStoreModules = foldl casInsert
+casStoreModules store [] = store
+casStoreModules store (mm : rest) =
+  let store' = casInsert store mm
+   in store' `seq` casStoreModules store' rest
 
 -- | Digest of one topo layer: OS SHA-256 over the member canonical
 -- bytes concatenated in ascending digest order, so layer order and file
@@ -535,8 +548,11 @@ sccLayerDigest mms = hashToHex (hashRaw (BS.concat orderedBytes))
     -- per-key order @Map.fromListWith (++)@ produces (later members
     -- first), in @O(N log N)@ total with no per-step '(++)'
     -- (see Note [B3 PkgCas Slices Perf]).
-    byDigest =
-      Data.List.foldl' insertOne Map.empty mms
+    byDigest = insertMany Map.empty mms
+    insertMany acc [] = acc
+    insertMany acc (mm : rest) =
+      let acc' = insertOne acc mm
+       in acc' `seq` insertMany acc' rest
     insertOne acc mm =
       let key = casDigestModule mm
           bytes = freezeBinary mm

@@ -55,13 +55,12 @@ module UnifiedInTreePipeline
   ) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
 
-import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>), takeBaseName, takeFileName)
@@ -479,17 +478,23 @@ writeInTreeOutputs opts workdir mods = do
   let outDir = case itoMstgOut opts of
         Just dir -> dir
         Nothing -> workdir
-  created <- try (createDirectoryIfMissing True outDir) :: IO (Either SomeException ())
+  created <- try (createDirectoryIfMissing True outDir) :: IO (Either IOException ())
   case created of
     Left ex -> pure (Left ("cannot create output directory " ++ outDir ++ ": " ++ show ex))
     Right () -> do
       results <- mapM (writeOne outDir) mods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        -- See Note [B3 Mstg Omni Perf]: strict fold (was lazy 'foldl').
-        [] -> Right (Data.List.foldl' add emptyReuseReport [rep | Right rep <- results]))
+        -- See Note [B3 Mstg Omni Perf]: strict accumulation.
+        [] -> Right (sumReports emptyReuseReport [rep | Right rep <- results]))
   where
     add (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
+    -- Explicit strict tail recursion over the reuse counts (total,
+    -- seq-forced accumulator).
+    sumReports acc [] = acc
+    sumReports acc (r : rs) =
+      let acc' = add acc r
+       in acc' `seq` sumReports acc' rs
     writeOne outDir (name, pre, post) = do
       let base = inTreeObjectName name
           wantOut = itoMstgOut opts /= Nothing
@@ -734,8 +739,8 @@ diagnostics and zero new flags (INV-QUAL-006):
 * 'finishLoad' builds one 'Set' of held module names and filters
   the wanted list once (was @w `notElem` map fst held@ per wanted
   module: O(W*H)).
-* The 'ReuseReport' accumulation is strict ('Data.List.foldl'', was lazy
-  'Data.List.foldl').
+* The 'ReuseReport' accumulation is strict left accumulation with a
+  seq-forced counter pair (was a lazy left accumulation).
 * Flag/input accumulation was already newest-first with one
   reversal at each exit and is untouched.
 -}

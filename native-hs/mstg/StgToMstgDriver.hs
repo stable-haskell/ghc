@@ -2,6 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE PackageImports #-}
 
 -- | ghc-stg-to-mstg: the pinned-GHC STG to MSTG 3.0 export driver.
 --
@@ -50,7 +51,8 @@ import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
-import GHC.Driver.Backend (backendName)
+-- See Note [Oracle BackendName under the in-tree Backend shadow].
+import "ghc" GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
 import qualified GHC.Driver.Make as Make
@@ -366,6 +368,33 @@ withInterfaceF h deps (FJ.JObj kvs) =
     )
 withInterfaceF _ _ other = other
 
+-- Note [Oracle BackendName under the in-tree Backend shadow]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The in-tree @GHC.Driver.Backend@ registry
+-- (see Note [Unified Backend Registration] there) shadows the oracle
+-- @ghc@ package module of the same name on every @-i@ path that
+-- includes @native-hs/mstg@, including this driver's own build. The
+-- effective-backend boundary below needs the ORACLE binding
+-- @backendName :: Backend -> BackendName@ applied to the oracle
+-- @DynFlags@ selector @backend :: DynFlags -> Backend@: resolving the
+-- plain import would instead fetch the registry's
+-- @backendName :: UnifiedBackend -> String@ and fail to typecheck.
+-- The import is therefore package-qualified to @ghc@ (which needs
+-- @PackageImports@); the oracle @GHC.Driver.Backend.Internal@ faces
+-- no shadow and stays a plain import.
+-- Note [Total last-wins resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Applies to the @-link@/@-no-link@ and @-O<n>@ flag resolution here:
+-- the final element wins, an absent @-O@ defaults to @-O0@, and an
+-- absent or trailing @-link@ is refused with the canonical diagnostic.
+-- Partial list indexing is banned (INV-QUAL-004) because its
+-- emptiness/bounds preconditions live in a distant guard that a later
+-- edit can silently detach. Every site is resolved by pattern matching
+-- on the reversed list (final element decides) with an explicit
+-- empty/out-of-range arm, so the failure mode is the documented
+-- diagnostic or default, never a Prelude empty-list error.
+-- Behaviour is unchanged on every previously reachable input.
+--
 -- Note [B3 StgToMstgDriver Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Batch 133 keeps driver-side aggregation linear:
@@ -495,8 +524,10 @@ main = do
   when (isNothing (optMstgOut opts) && isNothing (optBmstgOut opts) && not (optDump opts)) $
     usage "at least one of --mstg-out, --bmstg-out or -ddump-mstg-core is required"
   let linkFlags = filter (`elem` ["-link", "-no-link"]) (optRest opts)
-  when (null linkFlags || last linkFlags /= "-no-link") $
-    usage "stg-to-mstg requires explicit -no-link"
+  -- See Note [Total last-wins resolution]
+  case reverse linkFlags of
+    ("-no-link" : _) -> pure ()
+    _ -> usage "stg-to-mstg requires explicit -no-link"
   when ("-fno-code" `elem` optRest opts) $
     usage "stg-to-mstg is incompatible with -fno-code"
   libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
@@ -522,7 +553,12 @@ main = do
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     dfIsolated <- liftIO (isolateArtifacts isoRoot df1)
     _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
-    let optArg = last ("-O0" : filter isOptArg (optRest opts))
+    -- See Note [Total last-wins resolution]: the seed keeps the
+    -- reversed list non-empty, so the empty arm is unreachable but
+    -- keeps the function total.
+    let optArg = case reverse ("-O0" : filter isOptArg (optRest opts)) of
+          (o : _) -> o
+          [] -> "-O0"
     forM_ (maybeToList (optMstgOut opts) ++ maybeToList (optBmstgOut opts)) $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
     missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc files)))

@@ -91,7 +91,6 @@ import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (group, isInfixOf, isSuffixOf, sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Maybe (maybeToList)
 import qualified Data.Set as Set
@@ -614,8 +613,14 @@ nubSort = concatMap (take 1) . group . sort
 -- See Note [B3 PkgCas Slices Perf].
 groupSummaries :: [ModSummary] -> Map.Map Module [ModSummary]
 groupSummaries summaries =
-  Map.map reverse (Data.List.foldl' insertOne Map.empty summaries)
+  Map.map reverse (insertMany Map.empty summaries)
   where
+    -- Explicit strict tail recursion (was a strict left fold):
+    -- seq-forced accumulator, byte-identical grouping.
+    insertMany acc [] = acc
+    insertMany acc (ms : rest) =
+      let acc' = insertOne acc ms
+       in acc' `seq` insertMany acc' rest
     insertOne acc ms =
       Map.insert (ms_mod ms) (ms : Map.findWithDefault [] (ms_mod ms) acc) acc
 

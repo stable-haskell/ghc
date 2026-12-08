@@ -17,7 +17,7 @@ module UnifiedReuse
   , writeBytesReuse
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import qualified Data.ByteString as BS
 import System.Directory (doesFileExist)
 
@@ -63,19 +63,19 @@ zero new flags (INV-QUAL-006):
 
 * 'reuseReportText' is right-nested 'ShowS' composition: the old
   left-associated @(++)@ chain rebuilt its prefix per segment.
-* 'writeBytesReuse' stays one stat plus at most one read and one
+* 'writeBytesReuse' stays one stat plus at most one load and one
   write; the equality is a single 'ByteString' comparison.
 -}
 writeBytesReuse :: Bool -> FilePath -> BS.ByteString -> IO (Either String Bool)
 writeBytesReuse reuse path bytes
   | not reuse = write
   | otherwise = do
-      haveResult <- try (doesFileExist path) :: IO (Either SomeException Bool)
+      haveResult <- try (doesFileExist path) :: IO (Either IOException Bool)
       case haveResult of
         Left ex -> return (Left ("cannot stat " ++ path ++ ": " ++ show ex))
         Right False -> write
         Right True -> do
-          oldResult <- try (BS.readFile path) :: IO (Either SomeException BS.ByteString)
+          oldResult <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
           case oldResult of
             Left ex -> return (Left ("cannot read " ++ path ++ ": " ++ show ex))
             Right old
@@ -83,7 +83,7 @@ writeBytesReuse reuse path bytes
               | otherwise -> write
   where
     write = do
-      result <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+      result <- try (BS.writeFile path bytes) :: IO (Either IOException ())
       case result of
         Left ex -> return (Left ("cannot write " ++ path ++ ": " ++ show ex))
         Right () -> return (Right True)

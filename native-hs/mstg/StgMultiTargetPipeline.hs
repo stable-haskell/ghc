@@ -220,11 +220,22 @@ mergeMstgModules mms@(first : _) = do
 -- seen lists (identical keep\/drop decisions and order; see Note
 -- [B3 Mstg Driver Perf] in 'MstgAst').
 dedupeTopItems :: [MstgItem] -> [MstgItem]
-dedupeTopItems items = reverse (fst (foldl step ([], (Set.empty, Set.empty)) items))
+dedupeTopItems items = reverse (fst (goTop ([], (Set.empty, Set.empty)) items))
   where
+    -- Explicit strict tail recursion over items and binders
+    -- (was two lazy left folds): seq-forced accumulators, identical
+    -- keep/drop decisions and order.
+    goTop acc [] = acc
+    goTop acc (item : rest) =
+      let acc' = step acc item
+       in acc' `seq` goTop acc' rest
+    goBind acc [] = acc
+    goBind acc (b : rest) =
+      let acc' = dropBind acc b
+       in acc' `seq` goBind acc' rest
     step (kept, seen) item = case item of
       MBindGroup rec binds ->
-        let (binds', seen') = foldl dropBind ([], seen) binds
+        let (binds', seen') = goBind ([], seen) binds
          in case reverse binds' of
               [] -> (kept, seen')
               keptBinds -> (MBindGroup rec keptBinds : kept, seen')
@@ -1174,4 +1185,14 @@ lowerNativeUnboxedTuples mm = mm {mstgItems = map goTopItem (mstgItems mm)}
       MChargeBytes n body ->
         let (k1, body') = goExpr k body
          in (k1, MChargeBytes n body')
-      e -> (k, e)
+      -- Total: the remaining constructors need no lowering (a bare
+      -- variable that is not a top-level 0-argument CAF, a literal, a
+      -- managed slice, or a weak-pointer edge passes through
+      -- unchanged). Every 'MstgExpr' constructor is named explicitly;
+      -- no wildcard remains (INV-QUAL-004). ('MSelector' is an
+      -- 'MstgRhs' constructor, not an 'MstgExpr' one, so it has no arm
+      -- here.)
+      MVar ident -> (k, MVar ident)
+      MLit lit -> (k, MLit lit)
+      MManagedSlice owner off len -> (k, MManagedSlice owner off len)
+      MMakeHaskellWeak key val fin -> (k, MMakeHaskellWeak key val fin)
