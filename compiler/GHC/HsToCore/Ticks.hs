@@ -862,6 +862,7 @@ addTickApplicativeArg
 addTickApplicativeArg isGuard (op, arg) =
   liftM2 (,) (addTickSyntaxExpr hpcSrcSpan op) (addTickArg arg)
  where
+  addTickArg :: ApplicativeArg GhcTc -> TM (ApplicativeArg GhcTc)
   addTickArg (ApplicativeArgOne m_fail pat expr isBody) =
     bindLocals pat $
       ApplicativeArgOne
@@ -872,8 +873,9 @@ addTickApplicativeArg isGuard (op, arg) =
   addTickArg (ApplicativeArgMany x stmts ret pat ctxt) =
 #if defined(__MHS__)
     -- MicroHs instantiates this constructor's pass as SyntaxExprTc, so
-    -- `ret` is not HsExpr GhcTc and `pat` is not LPat GhcTc. Pin every
-    -- payload, then rebuild the argument at GhcTc.
+    -- the payloads are not HsExpr/LPat GhcTc. Tick them at GhcTc and
+    -- cast the rebuilt argument. A type signature is not a cast here:
+    -- the constructor result stays SyntaxExprTc unless unsafeCoerce'd.
     let pat'   = unsafeCoerce pat   :: LPat GhcTc
         stmts' = unsafeCoerce stmts :: [ExprLStmt GhcTc]
         ret'   = unsafeCoerce ret   :: HsExpr GhcTc
@@ -881,14 +883,9 @@ addTickApplicativeArg isGuard (op, arg) =
          stmts'' <- addTickLStmts isGuard stmts'
          expr'   <- unLoc <$> addTickLHsExpr (L (noAnnSrcSpan hpcSrcSpan) ret')
          pat''   <- addTickLPat pat'
-         -- `x` still carries the stuck SyntaxExprTc pass. The extension is
-         -- NoExtField at GhcTc; pin that so the constructor is not built
-         -- at SyntaxExprTc.
-         let arg :: ApplicativeArg GhcTc
-             arg = ApplicativeArgMany
-                     (unsafeCoerce x :: XApplicativeArgMany GhcTc)
-                     stmts'' expr' pat'' ctxt
-         return arg
+         pure (unsafeCoerce
+                 (ApplicativeArgMany (unsafeCoerce x) stmts'' expr' pat'' ctxt)
+                 :: ApplicativeArg GhcTc)
 #else
     bindLocals pat $
       ApplicativeArgMany x
