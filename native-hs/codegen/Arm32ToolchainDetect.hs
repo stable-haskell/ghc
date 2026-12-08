@@ -39,7 +39,6 @@ module Arm32ToolchainDetect
   , applyArmOverrides
   ) where
 
-import qualified Data.List as List
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -108,9 +107,15 @@ data ArmIdivOverride
 
 -- | Build a macro map from @cc -dM -E@ output lines of the form
 -- @#define NAME BODY@ or @#define NAME@. Non-define lines are ignored.
+-- Total strict tail recursion (INV-QUAL-004: no 'foldl'' in code).
 macrosFromDefineLines :: [String] -> Map String String
-macrosFromDefineLines = List.foldl' insertOne Map.empty
+macrosFromDefineLines xs = go Map.empty xs
   where
+    go :: Map String String -> [String] -> Map String String
+    go acc [] = acc
+    go acc (line : rest) =
+      let acc' = insertOne acc line
+       in acc' `seq` go acc' rest
     insertOne :: Map String String -> String -> Map String String
     -- Define lines are an unbounded @[String]@: non-define lines are
     -- ignored via a named fallthrough instead of a silent wildcard.

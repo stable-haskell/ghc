@@ -36,7 +36,8 @@ module Arm32Thumb2GotEval
   , showsHexAddrB3
   ) where
 
-import qualified Data.List as List
+-- No 'Data.List' import: batch folds are explicit strict recursion
+-- (INV-QUAL-004), so the qualified-fold idiom is gone entirely.
 
 -- Note [B3 Arch Elf Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
@@ -110,13 +111,27 @@ compareIsas p =
 -- | Compare a batch of procedures in one strict pass: reports are
 -- consed onto a reversed accumulator and reversed once, never
 -- @(++)@-appended per element. See Note [B3 Arch Elf Perf].
+-- Total strict tail recursion (INV-QUAL-004: no 'foldl'' in code).
 compareManyB3 :: [Proc] -> [DensityReport]
-compareManyB3 ps = reverse (List.foldl' (\acc p -> compareIsas p : acc) [] ps)
+compareManyB3 ps = reverse (go [] ps)
+  where
+    go :: [DensityReport] -> [Proc] -> [DensityReport]
+    go acc [] = acc
+    go acc (p : rest) =
+      let acc' = compareIsas p : acc
+       in acc' `seq` go acc' rest
 
 -- | Total @.text@ bytes of a batch under an ISA, in one strict pass
 -- (no @sum . map@ double traversal). See Note [B3 Arch Elf Perf].
+-- Total strict tail recursion (INV-QUAL-004: no 'foldl'' in code).
 totalTextBytesB3 :: Isa -> [Proc] -> Int
-totalTextBytesB3 isa = List.foldl' (\acc p -> acc + procTextBytes isa p) 0
+totalTextBytesB3 isa ps = go 0 ps
+  where
+    go :: Int -> [Proc] -> Int
+    go acc [] = acc
+    go acc (p : rest) =
+      let acc' = acc + procTextBytes isa p
+       in acc' `seq` go acc' rest
 
 -- | Which bit-0 convention an entry address follows.
 data TagBit

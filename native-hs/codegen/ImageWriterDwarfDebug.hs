@@ -1284,11 +1284,17 @@ auditSymtab symtab strtab nlocals nextdef nundef = do
 -- ------------------------------------------------------------ ELF .dynsym / .gnu.hash
 
 -- | @djb2@ name hash used by @.gnu.hash@; See Note [ELF dynamic symbols].
+-- Total strict tail recursion over 'B.uncons' (INV-QUAL-004: no 'foldl''
+-- in code, including 'B.foldl''); byte-identical to the old left fold.
 gnuHash :: B.ByteString -> Word32
-gnuHash bs = B.foldl' step 5381 bs
+gnuHash bs = go 5381 bs
   where
-    step :: Word32 -> Word8 -> Word32
-    step h c = h * 33 + fromIntegral c
+    go :: Word32 -> B.ByteString -> Word32
+    go h rest = case B.uncons rest of
+      Nothing -> h
+      Just (c, rest') ->
+        let h' = h * 33 + fromIntegral c
+         in h' `seq` go h' rest'
 
 gnuBuckets, gnuSymOffset, gnuBloomSize, gnuBloomShift :: Word32
 gnuBuckets = 4
