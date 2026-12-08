@@ -24,7 +24,6 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (chr, ord)
 import Data.List (intersperse)
 
-import qualified Data.List (foldl')
 import Data.Word (Word8)
 
 -- Note [DAP JSON codec]
@@ -235,13 +234,19 @@ matchLit bs o lit v
   | B.isPrefixOf lit (B.drop o bs) = Just (v, o + B.length lit)
   | otherwise = Nothing
 
--- | One digit run: value, count, and offset past the run ('foldl''
+-- | One digit run: value, count, and offset past the run (strict
 -- accumulation over the taken digit prefix; total).
 spanDigits :: B.ByteString -> Int -> (Integer, Int, Int)
 spanDigits bs o =
   let digs = B.unpack (B.takeWhile isDigitW (B.drop o bs))
-      val = Data.List.foldl' (\a w -> a * 10 + fromIntegral (w - 0x30)) 0 digs
+      val = goDigits 0 digs
   in (val, length digs, o + length digs)
+  where
+    goDigits :: Integer -> [Word8] -> Integer
+    goDigits acc [] = acc
+    goDigits acc (w : ws) =
+      let acc' = acc * 10 + fromIntegral (w - 0x30)
+      in acc' `seq` goDigits acc' ws
 
 parseNum :: B.ByteString -> Int -> Maybe (Json, Int)
 parseNum bs o =

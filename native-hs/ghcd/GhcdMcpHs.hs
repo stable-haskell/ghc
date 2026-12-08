@@ -30,7 +30,6 @@ module GhcdMcpHs
 
 import Control.Exception (SomeException, try)
 import Data.List (intercalate, isInfixOf, sort, sortOn)
-import qualified Data.List (foldl')
 import Data.Maybe (mapMaybe)
 #if __GLASGOW_HASKELL__ >= 913
 import qualified Data.List.NonEmpty as NE
@@ -546,7 +545,7 @@ patchHoles fname src holes
           ordered = sortOn (\sp -> (spanStartLine sp, spanStartCol sp, spanEndLine sp, spanEndCol sp)) holes
       offs <- mapM (spanOffsetsE starts) ordered
       let repls = zip offs [0 :: Int ..]
-          patched = Data.List.foldl' apply src (reverse repls)
+          patched = applyAll src (reverse repls)
       Right (patched, ordered)
   where
     spanOffsetsE starts sp = case spanOffsets starts sp of
@@ -558,6 +557,10 @@ patchHoles fname src holes
       if s <= e then Just (s, e) else Nothing
     apply acc ((s, e), i) =
       take s acc ++ sentinelName i ++ drop e acc
+    applyAll acc [] = acc
+    applyAll acc (r : rest) =
+      let acc' = apply acc r
+      in acc' `seq` applyAll acc' rest
 
 -- | Map sentinel variables back to typed holes.
 restoreHoles :: Expr -> Expr

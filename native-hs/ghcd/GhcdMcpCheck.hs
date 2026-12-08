@@ -23,7 +23,6 @@ import Control.Exception (SomeException, evaluate, try)
 import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, hsHoleInfoAt, hsSccGroups, loadHsWorkspace, renderHsExpr, renderHsLoadError)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef')
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import System.CPUTime (getCPUTime)
 import System.Directory (listDirectory)
@@ -86,12 +85,27 @@ fixtureLines =
 symOf :: String -> SymId
 symOf n = symIdOf "main" "Main" n NsValue
 
+-- | Total strict minimum over a non-empty epoch list (replaces the
+-- qualified strict fold; the head element is the explicit seed).
+minOfList :: EpochId -> [EpochId] -> EpochId
+minOfList acc [] = acc
+minOfList acc (y : ys) =
+  let acc' = min acc y
+  in acc' `seq` minOfList acc' ys
+
+-- | Total strict pair insertion (replaces the qualified strict fold).
+insertPairsCheck :: Map.Map SymId DeclRecord -> [(SymId, DeclRecord)] -> Map.Map SymId DeclRecord
+insertPairsCheck acc [] = acc
+insertPairsCheck acc ((k, v) : rest) =
+  let acc' = Map.insert k v acc
+  in acc' `seq` insertPairsCheck acc' rest
+
 newFixtureStore :: IO (MVar EpochStore)
 newFixtureStore = do
   store <- newStore
   let wf = WorkspaceFile fixturePath fixtureLines
       fresh = parseWorkspaceFile wf Map.empty
-      m0 = Data.List.foldl' (\acc (k, v) -> Map.insert k v acc) Map.empty fresh
+      m0 = insertPairsCheck Map.empty fresh
   _ <- baseEpoch store [(fixturePath, fixtureLines)] (Map.toList m0)
   pure store
 
@@ -463,7 +477,7 @@ testEviction ctx = do
   case filter (> 0) eids of
     [] -> check ctx False "branches created"
     (x : xs) -> do
-      let oldest = Data.List.foldl' min x xs
+      let oldest = minOfList x xs
       mOld <- lookupEpoch store oldest
       check ctx (mOld == Nothing) "oldest branch evicted (LRU)"
   -- Committed branches survive TTL expiry.

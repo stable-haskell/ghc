@@ -86,7 +86,7 @@ module GhcdMcpTools
 import Control.Concurrent.MVar (MVar, readMVar)
 import Data.Char (isAlphaNum)
 import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
-import qualified Data.List (foldl')
+-- (Total strict recursion replaces the qualified strict fold; see below.)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
@@ -514,13 +514,24 @@ collectHoles env e want = snd (go 0 env e want)
       let (n1, h1) = go n g a TInt
           (n2, h2) = go n1 g b TInt
       in (n2, h1 ++ h2)
-    foldArgs n g as = Data.List.foldl' (\(m, hs) a -> let (m2, h2) = go m g a (TVar "?") in (m2, hs ++ h2)) (n, []) as
+    foldArgs n g as = goUnknown n [] as
+      where
+        goUnknown m hs [] = (m, hs)
+        goUnknown m hs (a : rest) =
+          let (m2, h2) = go m g a (TVar "?")
+              hs' = hs ++ h2
+          in hs' `seq` m2 `seq` goUnknown m2 hs' rest
     goApp n g _ as ft w =
       let wantArgs = take (length as) (argTypes ft)
-          (n1, hs) = Data.List.foldl' (\(m, acc) (a, t) -> let (m2, h2) = go m g a t in (m2, acc ++ h2))
-            (n, []) (zip as (wantArgs ++ repeat (TVar "?")))
+          (n1, hs) = goPairs n [] (zip as (wantArgs ++ repeat (TVar "?")))
           _ = w
       in (n1, hs)
+      where
+        goPairs m acc [] = (m, acc)
+        goPairs m acc ((a, t) : rest) =
+          let (m2, h2) = go m g a t
+              acc' = acc ++ h2
+          in acc' `seq` m2 `seq` goPairs m2 acc' rest
     argTypes (TFun a r) = a : argTypes r
     argTypes _ = []
 

@@ -45,7 +45,6 @@ module GhcdMcpCore
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -180,7 +179,12 @@ exprHoles = snd . go 0
             (n3, h3) = go n2 f
         in (n3, h1 ++ h2 ++ h3)
       Lam _ b -> go n b
-      App _ as -> Data.List.foldl' (\(m, hs) a -> let (m2, h2) = go m a in (m2, hs ++ h2)) (n, []) as
+      App _ as -> goHoles n [] as
+    goHoles m hs [] = (m, hs)
+    goHoles m hs (a : rest) =
+      let (m2, h2) = go m a
+          hs' = hs ++ h2
+      in hs' `seq` m2 `seq` goHoles m2 hs' rest
     seq2 n a b =
       let (n1, h1) = go n a
           (n2, h2) = go n1 b
@@ -207,8 +211,13 @@ substHole e k sub = snd (go 0 e)
         in (n3, If0 c1 t1 f1)
       Lam v b -> let (n1, b1) = go n b in (n1, Lam v b1)
       App f as ->
-        let (n1, as1) = Data.List.foldl' (\(m, acc) a -> let (m2, a2) = go m a in (m2, acc ++ [a2])) (n, []) as
+        let (n1, as1) = goArgs n [] as
         in (n1, App f as1)
+    goArgs m acc [] = (m, acc)
+    goArgs m acc (a : rest) =
+      let (m2, a2) = go m a
+          acc' = acc ++ [a2]
+      in acc' `seq` m2 `seq` goArgs m2 acc' rest
     pair n a b con =
       let (n1, a1) = go n a
           (n2, b1) = go n1 b

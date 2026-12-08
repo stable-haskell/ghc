@@ -136,7 +136,6 @@ import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sort)
-import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import Data.Word (Word8, Word32, Word64)
 import Foreign (Ptr)
@@ -262,7 +261,11 @@ bytesToHash256 bs =
       (w2, w3) = splitAt 8 r1
   in Hash256 (beWord64 w0) (beWord64 w1) (beWord64 w2) (beWord64 w3)
   where
-    beWord64 = Data.List.foldl' (\acc b -> acc * 256 + fromIntegral b) 0
+    beWord64 = goBe 0
+    goBe acc [] = acc
+    goBe acc (b : rest) =
+      let acc' = acc * 256 + fromIntegral b
+      in acc' `seq` goBe acc' rest
 
 -- | Single-shot SHA-256 digest of a 'String'. See Note [SHA-256 OS crypto].
 sha256String :: String -> Hash256
@@ -379,9 +382,9 @@ hashSccSet dm cm members deps base ids =
         (i Seq.:< rest) ->
           let ns = Map.findWithDefault [] i members
               midx = Map.fromList (zip ns ([0 ..] :: [Int]))
-              acc' = Data.List.foldl' (insertDecl midx) acc ns
+              acc' = insertAll midx acc ns
               released = Map.findWithDefault [] i dependents
-              (queue', indeg') = Data.List.foldl' release (rest, indeg) released
+              (queue', indeg') = releaseAll (rest, indeg) released
           in go acc' indeg' queue'
       insertDecl midx acc n =
         case Map.lookup n dm of
@@ -392,6 +395,14 @@ hashSccSet dm cm members deps base ids =
       release (q, ig) k =
         let v = Map.findWithDefault 0 k ig - 1
         in (if v == 0 then q Seq.|> k else q, Map.insert k v ig)
+      insertAll _m a [] = a
+      insertAll m a (x : xs) =
+        let a' = insertDecl m a x
+        in a' `seq` insertAll m a' xs
+      releaseAll st [] = st
+      releaseAll st (k : ks) =
+        let st' = release st k
+        in st' `seq` releaseAll st' ks
   in go base indeg0 queue0
 
 -- | Transitive reverse closure over the condensation: the SCC holding
@@ -409,9 +420,13 @@ callerConeSccs dependents nameToScc name =
           (i Seq.:< rest) ->
             let fresh = filter (`Set.notMember` seen)
                   (Map.findWithDefault [] i dependents)
-                seen' = Data.List.foldl' (flip Set.insert) seen fresh
+                seen' = insertFresh seen fresh
                 queue' = rest Seq.>< Seq.fromList fresh
             in go queue' seen'
+        insertFresh s [] = s
+        insertFresh s (x : xs) =
+          let s' = Set.insert x s
+          in s' `seq` insertFresh s' xs
 
 -- | Build and seal a world: compute every 'HSig' and 'HSem' up front,
 -- bottom-up over the condensation DAG. See Note [SCC hashing].

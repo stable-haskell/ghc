@@ -22,7 +22,6 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
-import qualified Data.List (foldl')
 
 import Data.Word (Word8)
 import System.Environment (getArgs)
@@ -633,6 +632,15 @@ applyCondBp file sess (l, me, mh) = case (me, mh) of
     (sess2, RespOk _body) -> sess2
     (sess2, RespError _msg) -> sess2
 
+-- | Apply validated gates left to right (total strict recursion over
+-- the gate list; replaces the qualified strict fold). See Note
+-- [Unified CLI dispatch].
+applyCondBps :: String -> Session -> [(Int, Maybe String, Maybe Int)] -> Session
+applyCondBps _file sess [] = sess
+applyCondBps file sess (c : cs) =
+  let sess' = applyCondBp file sess c
+  in sess' `seq` applyCondBps file sess' cs
+
 -- | A @condition@ field: absent is @""@ (no gate), a string is the
 -- gate, anything else refuses fail-closed. See Note [Unified CLI
 -- dispatch].
@@ -827,7 +835,7 @@ answerDap sess req = case dapMethod req of
           in case dispatch sess (ReqSetBreakpoints file ls) of
             (sess2, RespError msg) -> (sess2, RespError msg)
             (sess2, resp) ->
-              let sess3 = Data.List.foldl' (applyCondBp file) sess2 conds
+              let sess3 = applyCondBps file sess2 conds
               in (if null ls then sess3 else parkLiveThread sess3, resp)
   Just "setCondBp" ->
     let args = reqArgs req
@@ -1074,10 +1082,7 @@ initStore seeds = do
   let files = [(f, lines t) | (f, t) <- texts]
       (hsTexts, wsTexts) =
         partition (\p -> ".hs" `isSuffixOf` fst p) texts
-      step m (p, t) =
-        Data.List.foldl' (\acc (k, v) -> Map.insert k v acc) m
-          (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
-      mWs = Data.List.foldl' step Map.empty wsTexts
+      mWs = applySteps step Map.empty wsTexts
   eHs <- loadHsWorkspace Nothing hsTexts
   mHs <- case eHs of
     Left err -> do
@@ -1087,6 +1092,16 @@ initStore seeds = do
   let m0 = Map.union mWs mHs
   _ <- baseEpoch store files (Map.toList m0)
   pure (RpcEnv store)
+  where
+    step m (p, t) = insertPairs m (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
+    insertPairs acc [] = acc
+    insertPairs acc ((k, v) : rest) =
+      let acc' = Map.insert k v acc
+      in acc' `seq` insertPairs acc' rest
+    applySteps _step acc [] = acc
+    applySteps go acc (x : xs) =
+      let acc' = go acc x
+      in acc' `seq` applySteps go acc' xs
 
 -- | Strictly read one seed file. The length forces the lazy read, so a
 -- missing or unreadable file raises here, inside 'try', and is

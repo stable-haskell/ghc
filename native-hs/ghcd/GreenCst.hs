@@ -56,7 +56,6 @@ import qualified Data.Set as Set
 import Data.Bits (xor)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isHexDigit, isOctDigit, isSpace, ord)
 import Data.List (isInfixOf, isPrefixOf, partition)
-import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 
@@ -276,7 +275,12 @@ hashStep :: Word64 -> Char -> Word64
 hashStep h c = (h `xor` fromIntegral (ord c)) * fnvPrime
 
 hashStr :: String -> Word64
-hashStr = Data.List.foldl' hashStep fnvOffset
+hashStr s = goHash fnvOffset s
+  where
+    goHash h [] = h
+    goHash h (c : cs) =
+      let h' = hashStep h c
+      in h' `seq` goHash h' cs
 
 hashCombine :: Word64 -> Word64 -> Word64
 hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
@@ -285,7 +289,12 @@ hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
 -- trivia]): comment-only edits disturb the digest, while leading gap
 -- lines stay excluded via 'gapLeading'.
 hashToks :: [Tok] -> Word64
-hashToks = Data.List.foldl' (\h t -> hashCombine h (hashStr (tokText t))) fnvOffset
+hashToks toks = goToks fnvOffset toks
+  where
+    goToks h [] = h
+    goToks h (t : ts) =
+      let h' = hashCombine h (hashStr (tokText t))
+      in h' `seq` goToks h' ts
 
 -- | Insertion-ordered deduplication backed by a 'Set': @O(n log n)@.
 -- See Note [Line indexing].
@@ -1428,7 +1437,11 @@ mkNode :: GKind -> [Green] -> String -> Green
 mkNode k kids note = Green k w h kids note
   where
     w = sum (map gWidth kids)
-    h = Data.List.foldl' hashCombine (hashStr (show k ++ "\0" ++ note)) (map gHash kids)
+    h = combineAll (hashStr (show k ++ "\0" ++ note)) (map gHash kids)
+    combineAll acc [] = acc
+    combineAll acc (x : xs) =
+      let acc' = hashCombine acc x
+      in acc' `seq` combineAll acc' xs
 
 qqIsland :: String -> Bool -> Green
 qqIsland q unclosed = Green GQQIsland (length q + 3)
@@ -1491,8 +1504,12 @@ parseToks _ls c toks
 
 -- | Net bracket balance over @()[]{}@, ignoring islands and strings.
 bracketBalance :: [Tok] -> Int
-bracketBalance = Data.List.foldl' step 0 . map tokKind
+bracketBalance toks = goBal 0 toks
   where
+    goBal n [] = n
+    goBal n (t : ts) =
+      let n' = step n (tokKind t)
+      in n' `seq` goBal n' ts
     step :: Int -> TokKind -> Int
     step n TkLParen = n + 1
     step n TkRParen = n - 1

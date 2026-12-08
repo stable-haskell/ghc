@@ -59,7 +59,6 @@ module GhcdMcpEpoch
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
@@ -270,9 +269,13 @@ data TextEdit = TextEdit
 -- loading]).
 applyEditsToFile :: WorkspaceFile -> [TextEdit] -> WorkspaceFile
 applyEditsToFile wf edits =
-  wf { wfLines = Data.List.foldl' apply (wfLines wf) relevant }
+  wf { wfLines = applyAll (wfLines wf) relevant }
   where
     relevant = [e | e <- edits, editFile e == wfPath wf]
+    applyAll ls [] = ls
+    applyAll ls (e : rest) =
+      let ls' = apply ls e
+      in ls' `seq` applyAll ls' rest
     apply ls e =
       let pre = take (max 0 (editStartLine e - 1)) ls
           post = drop (max 0 (editEndLine e)) ls
@@ -312,9 +315,9 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
       case mapM_ (\e -> gate (unlines (editReplacement e)) (editStartLine e)) edits of
         Left rej -> pure (st1, Left (ImpureEdit rej))
         Right () ->
-          let files1 = Data.List.foldl' applyEdit (epFiles parent) edits
+          let files1 = applyEdits (epFiles parent) edits
               damaged = [f | e <- edits, let f = editFile e]
-              decls1 = Data.List.foldl' (refreshFile files1) (epDecls parent) damaged
+              decls1 = refreshDamaged files1 (epDecls parent) damaged
               eid = stNext st1
               ep = WorkspaceEpoch
                 { epId = eid
@@ -337,7 +340,19 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
       Just wf ->
         let without = Map.filter (\d -> declFile d /= path) decls
             fresh = reparse wf decls
-        in Data.List.foldl' (\m (k, v) -> Map.insert k v m) without fresh
+        in insertFresh without fresh
+    insertFresh m [] = m
+    insertFresh m ((k, v) : rest) =
+      let m' = Map.insert k v m
+      in m' `seq` insertFresh m' rest
+    applyEdits files [] = files
+    applyEdits files (e : rest) =
+      let files' = applyEdit files e
+      in files' `seq` applyEdits files' rest
+    refreshDamaged _files decls [] = decls
+    refreshDamaged files decls (p : rest) =
+      let decls' = refreshFile files decls p
+      in decls' `seq` refreshDamaged files decls' rest
 
 -- Note [Total ghcd sources]
 -- Every @native-hs/ghcd/*.hs@ production module is free of the partial
@@ -364,8 +379,12 @@ evict now brs =
            oldestFirst = map fst (sortOnAccess byAge)
            dropN = Map.size live - maxLiveBranches
            dropSet = take dropN oldestFirst
-       in Data.List.foldl' (flip Map.delete) ttlDropped dropSet
+       in deleteAll ttlDropped dropSet
   where
+    deleteAll m [] = m
+    deleteAll m (eid : rest) =
+      let m' = Map.delete eid m
+      in m' `seq` deleteAll m' rest
     sortOnAccess = foldr insertAge []
     insertAge (eid, br) acc =
       let t = epLastAccess (brEpoch br)
