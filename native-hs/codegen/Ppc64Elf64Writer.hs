@@ -139,6 +139,7 @@ module Ppc64Elf64Writer
   , assembleText
   , labelIndexB3
   , strTabIndexB3
+  , gotMaxEndB3
   , strOff
   ) where
 
@@ -273,6 +274,19 @@ strTabIndexB3 names = snd (goInsert (1, Map.empty) names)
       ( off + length n + 1
       , if Map.member n m then m else Map.insert n (fromIntegral off) m
       )
+
+-- | Total @.got@ byte size: one past the highest slot end. The callers
+-- refuse an empty 'gotSpecs' before reaching this, but the explicit
+-- recursion is total on '[]' (returning 0) so the partial 'maximum'
+-- can never fire; identical sizes on every non-empty input.
+-- See Note [B3 Arch Elf Perf].
+gotMaxEndB3 :: [(String, Int, GotKind)] -> Int
+gotMaxEndB3 = go 0
+  where
+    go :: Int -> [(String, Int, GotKind)] -> Int
+    go acc [] = acc
+    go acc ((_, off, _) : rest) =
+      let acc' = max acc (off + 8) in acc' `seq` go acc' rest
 
 -- | Assemble all functions into one @.text@ image starting at offset 0.
 -- Returns the raw bytes, the function extents @(name, offset, size)@ and
@@ -2748,7 +2762,9 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
     then Left "emitPpc64Obj: shared object needs a .plt stub"
     else Right ()
   let gotLink = alignUp textLen 8
-      gotSize = maximum [off + 8 | (_, off, _) <- gotSpecs]
+      -- Total strict fold replacing the former partial 'maximum'
+      -- site; identical bytes on every input.
+      gotSize = gotMaxEndB3 gotSpecs
       pltLink = alignUp (gotLink + gotSize) 8
       pltAddrs = [(s, pltLink + i * 16) | (s, i) <- zip pltSyms [0 :: Int ..]]
       gotOffs = [(n, off) | (n, off, _) <- gotSpecs]
@@ -3511,7 +3527,9 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
     else Right ()
   ifuncEntries <- checkIfuncSpecs funcOffs gotSpecs textLen ifuncs
   let gotLink = alignUp textLen 8
-      gotSize = maximum [off + 8 | (_, off, _) <- gotSpecs]
+      -- Total strict fold replacing the former partial 'maximum'
+      -- site; identical bytes on every input.
+      gotSize = gotMaxEndB3 gotSpecs
       pltLink = alignUp (gotLink + gotSize) 8
       pltAddrs = [(s, pltLink + i * 16) | (s, i) <- zip pltSyms [0 :: Int ..]]
       gotOffs = [(n, off) | (n, off, _) <- gotSpecs]

@@ -83,6 +83,7 @@ module MstgToRv64Atoms
   , nubLastB3
   , sortNubB3
   , reachSetB3
+  , foldStrictB3
   ) where
 
 import qualified Data.ByteString as B
@@ -412,6 +413,20 @@ mapE_ f = foldE step ()
     step _ x = case f x of
       Left err -> Left err
       Right _ -> Right ()
+
+-- Note [B3 Rv64 strict total folds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Builder threading is a strict left fold over small vectors (register
+-- restores, spills, payload stores). The sites below used lazy 'foldl',
+-- which builds one thunk per element and space-leaks on wider vectors;
+-- 'foldStrictB3' is the total strict equivalent: identical output on
+-- every input, with the accumulator forced at each step. Index ranges
+-- use the visibly-total 'take n [0 ..]' spelling (identical indices on
+-- every input, empty case visibly '[]').
+-- See Note [B3 Codegen Atoms Perf].
+foldStrictB3 :: (b -> a -> b) -> b -> [a] -> b
+foldStrictB3 _ z [] = z
+foldStrictB3 f z (x : xs) = let z' = f z x in z' `seq` foldStrictB3 f z' xs
 
 -- ------------------------------------------------------------ frame layout
 
@@ -746,7 +761,8 @@ emitCallArgs env ctx args b0 = do
   b1 <- stageArgs "call arity exceeds 8 arguments" 8 env ctx args b0
   let n = length args
   regs <- mapM (indexReg "call argument" argRegs) [0 .. n - 1]
-  let b2 = foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs)
+  -- See Note [B3 Rv64 strict total folds].
+  let b2 = foldStrictB3 (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs)
   Right b2
 
 -- | Emit a direct call; tail self-calls become a loop jump.
@@ -785,7 +801,8 @@ emitApply env ctx cloIdent args b = do
   let n = length args
       b2 = emitVarMove A0 loc b1
   regs <- mapM (indexReg "closure-apply argument" applyRegs) [0 .. n - 1]
-  let b3 = foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b2 (zip [(0 :: Int) ..] regs)
+  -- See Note [B3 Rv64 strict total folds].
+  let b3 = foldStrictB3 (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b2 (zip [(0 :: Int) ..] regs)
       b4 = emitW (encLd T1 A0 0) b3
       b5 = emitW (encSrli T1 T1 32) b4
       b6 = emitFixupR (encAuipc T2 0) Rv64GotAuipc (ctxGotBase ctx) 0 b5
@@ -847,7 +864,8 @@ emitTupleArgs env ctx args b0 = do
   b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
   let n = length args
   regs <- mapM (indexReg "tuple lane" laneRegs) [0 .. n - 1]
-  Right (foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs))
+  -- See Note [B3 Rv64 strict total folds].
+  Right (foldStrictB3 (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs))
 
 -- | Selector-index bound: the field load is @encLd A0,T0,#8*(n+1)@
 -- and 'encLd' keeps only the low 12 bits of its offset, so an
@@ -1072,7 +1090,8 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = foldl (\a (off, r) -> emitW (encSd r FP off) a) acc (zip offs regs)
+          -- See Note [B3 Rv64 strict total folds].
+          acc1 = foldStrictB3 (\a (off, r) -> emitW (encSd r FP off) a) acc (zip offs regs)
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
 -- | Lower @case@ on an unboxed scalar: fused comparison branches when
@@ -1210,7 +1229,8 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           emitLoad a (bd, off) =
             emitW (encSd T1 FP off)
               (emitW (encLd T1 T0 (8 * (fieldIndex bd binders + 1))) a)
-      Right (e2, foldl emitLoad acc pairs)
+      -- See Note [B3 Rv64 strict total folds].
+      Right (e2, foldStrictB3 emitLoad acc pairs)
 
 -- | Position of a binder in its alternative's binder list.
 fieldIndex :: MstgBinder -> [MstgBinder] -> Int
@@ -1257,7 +1277,8 @@ emitFunction ctx binder rhs = case rhs of
     argRs <- mapM (indexReg "function argument" argRegs) (take (length offs) [(0 :: Int) ..])
     let (lLoop, b1a) = newLabelR b0
         b2 = defLabelR lLoop b1a
-        b4 = foldl (\acc (off, r) -> emitW (encSd r FP off) acc) b2 (zip offs argRs)
+        -- See Note [B3 Rv64 strict total folds].
+        b4 = foldStrictB3 (\acc (off, r) -> emitW (encSd r FP off) acc) b2 (zip offs argRs)
         env1 =
           env0
             { envSlots =
@@ -1284,7 +1305,8 @@ buildEntryAtom entryStr arity = do
     else Right ()
   let b0 = emitPrologue emptyAsmR
       b1 = buildMmapPreludeR b0
-      b2 = foldl (\acc r -> emitW (encAddi r RZero 0) acc) b1 (take arity argRegs)
+      -- See Note [B3 Rv64 strict total folds].
+      b2 = foldStrictB3 (\acc r -> emitW (encAddi r RZero 0) acc) b1 (take arity argRegs)
       b3 = emitFixupR (encJal RA 0) Rv64Jal ("fn." ++ entryStr) 0 b2
       b4 = emitPrintAndExit b3
   (code, rawFix) <- finishAsmR b4
@@ -1655,11 +1677,13 @@ emitAllocCon env ctx con args b = do
   let hdr = packClosureHeader iid tag kind
       b2 = emitWs (li64 T0 hdr) b1
       b3 = emitW (encSd T0 S11 0) b2
+      -- See Note [B3 Rv64 strict total folds]: the visibly-total
+      -- 'take' spelling (identical indices on every input).
       b4 =
-        foldl
+        foldStrictB3
           (\acc i -> emitW (encSd T1 S11 (8 * (i + 1))) (emitW (encLd T1 FP (scratchOff i)) acc))
           b3
-          [0 .. length args - 1]
+          (take (length args) [(0 :: Int) ..])
       n = 1 + length args
       b5 = emitW (encAddi A0 S11 0) b4
   Right (emitW (encAddi S11 S11 (8 * n)) b5)
