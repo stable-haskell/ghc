@@ -209,6 +209,10 @@ import qualified Data.ByteString as BS
 import Data.Char (isAlpha, isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, sortBy)
+-- 'foldl'' goes through 'Data.List.foldl'' (qualified) so both GHC 9.8.4
+-- (whose 'Prelude' lacks it) and GHC 9.14 (whose 'Prelude' re-exports
+-- it, which would make a bare import redundant) compile '-Werror' clean.
+import qualified Data.List (foldl')
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -7696,12 +7700,12 @@ lowerRecGroup ctx binds = do
       memberSet :: Set.Set String
       memberSet = identSet [binderIdent b | AstBind b _ <- binds]
       expandRecFree :: [AstIdent] -> [AstIdent]
-      expandRecFree roots = reverse (snd (foldl step (Set.empty, []) roots))
+      expandRecFree roots = reverse (snd (Data.List.foldl' step (Set.empty, []) roots))
         where
           step (!seen, acc) ident
             | Set.member key seen = (seen, acc)
             | Just subFree <- Map.lookup key funMap =
-                foldl step (Set.insert key seen, acc) subFree
+                Data.List.foldl' step (Set.insert key seen, acc) subFree
             | Set.member key memberSet = (Set.insert key seen, acc)
             | otherwise = (Set.insert key seen, ident : acc)
             where
