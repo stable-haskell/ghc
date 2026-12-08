@@ -18,7 +18,6 @@ module LlvmPhaseBNofibSuite
   , memberNofibB3
   ) where
 
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -1647,18 +1646,27 @@ nofibProgs =
   , pow2Prog
   ]
 
--- | Strict single-pass program census: one 'foldl'' instead of
--- repeated 'length' traversals by campaign tooling.
+-- | Strict single-pass program census: explicit total recursion
+-- instead of repeated 'length' traversals by campaign tooling.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgCountB3 :: Int
-nofibProgCountB3 = Data.List.foldl' (\(!n) _ -> n + 1) 0 nofibProgs
+nofibProgCountB3 = go 0 nofibProgs
+  where
+    go :: Int -> [NofibProg] -> Int
+    go !n [] = n
+    go !n (_ : rest) = go (n + 1) rest
 
 -- | Strict single-pass name set: O(log N) membership probes for
 -- campaign tooling instead of repeated list 'elem' scans.
+-- Explicit recursion keeps the set-build total with no
+-- qualified-list fold import.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgNameSetB3 :: Set String
-nofibProgNameSetB3 =
-  Data.List.foldl' (\s p -> Set.insert (npName p) s) Set.empty nofibProgs
+nofibProgNameSetB3 = go Set.empty nofibProgs
+  where
+    go :: Set String -> [NofibProg] -> Set String
+    go !s [] = s
+    go !s (p : rest) = go (Set.insert (npName p) s) rest
 
 -- | O(log N) membership probe over 'nofibProgNameSetB3'.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
@@ -1671,8 +1679,11 @@ memberNofibB3 name = Set.member name nofibProgNameSetB3
 -- the check pins their agreement on the duplicate-free suite list.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
 nofibProgIndexB3 :: Map.Map String NofibProg
-nofibProgIndexB3 =
-  Data.List.foldl' (\m p -> Map.insert (npName p) p m) Map.empty nofibProgs
+nofibProgIndexB3 = go Map.empty nofibProgs
+  where
+    go :: Map.Map String NofibProg -> [NofibProg] -> Map.Map String NofibProg
+    go !m [] = m
+    go !m (p : rest) = go (Map.insert (npName p) p m) rest
 
 -- | O(log N) program probe. 'Nothing' on unknown names.
 -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
