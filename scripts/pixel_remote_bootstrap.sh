@@ -258,12 +258,84 @@ if [[ ! -f "${GHC_SRC_DIR}/configure.ac" && ! -f "${GHC_SRC_DIR}/VERSION" ]]; th
   fail "GHC_SRC='${GHC_SRC_DIR}' has no configure.ac or VERSION (not a GHC source tree)"
 fi
 
-# ---- PYTHON that will run under nix develop ----
-if command -v python3 >/dev/null 2>&1; then
-  PYTHON="$(command -v python3)"
+# ---- PYTHON that will run under nix develop (job-1631 RCA) ----
+# macOS /etc/profile (path_helper) puts /usr/bin ahead of Nix store bins on
+# PATH while PYTHONPATH points at /nix/store/*-python3.12-*/site-packages
+# (Python 3.12 binary C-extensions like rpds.rpds). Plain
+# `command -v python3` then picks Apple /usr/bin/python3 (3.9), which cannot
+# import them: `prepare-demo: validator python cannot import jsonschema`.
+# Prefer the Nix python3.12 binary whenever the default is not one, pin it
+# via exported PYTHON, and pass PYTHON= explicitly to every stage make so
+# `make prepare-demo-stage` (Makefile `PYTHON ?= python3`) cannot fall back
+# to the Apple python. Seams: PIXEL_PYTHON (explicit override, wins over
+# everything), PIXEL_PYTHON_STORE_GLOB (default store glob).
+if [[ -n "${PIXEL_PYTHON:-}" ]]; then
+  [[ -f "${PIXEL_PYTHON}" && -x "${PIXEL_PYTHON}" ]] || fail "PIXEL_PYTHON='${PIXEL_PYTHON}' is missing or not executable"
+  PYTHON="${PIXEL_PYTHON}"
 else
-  fail "no python3 on PATH"
+  _py_default="$(command -v python3 2>/dev/null || true)"
+  [[ -n "${_py_default}" ]] || fail "no python3 on PATH"
+  case "${_py_default}" in
+    /nix/store/*) PYTHON="${_py_default}" ;;
+    *)
+      _py_nix=""
+      IFS=':' read -ra _py_dirs <<< "${PATH:-}" || true
+      for _d in ${_py_dirs[@]+"${_py_dirs[@]}"}; do
+        [[ -n "${_d:-}" ]] || continue
+        case "${_d}" in
+          *python3*/bin | *python3*)
+            if [[ -x "${_d}/python3" ]]; then
+              _py_nix="${_d}/python3"
+              break
+            fi
+            ;;
+        esac
+      done
+      unset _d
+      if [[ -z "${_py_nix}" ]]; then
+        _py_glob="${PIXEL_PYTHON_STORE_GLOB:-/nix/store/*-python3-3.12*/bin/python3}"
+        # shellcheck disable=SC2086
+        for _cand in ${_py_glob}; do
+          if [[ -x "${_cand}" ]]; then
+            _py_nix="${_cand}"
+            break
+          fi
+        done
+        unset _cand _py_glob
+      fi
+      if [[ -n "${_py_nix}" ]]; then
+        PYTHON="${_py_nix}"
+        log "selected Nix PYTHON='${PYTHON}' over default '${_py_default}' (job-1631 PATH-order fix)"
+      else
+        PYTHON="${_py_default}"
+      fi
+      unset _py_nix _py_dirs
+      ;;
+  esac
+  unset _py_default
 fi
+export PYTHON
+# Move the selected python's bin/ to the FRONT of PATH (not merely
+# present): in the job-1631 shape the Nix bin dir is already on PATH but
+# behind /usr/bin, so an absent-only prepend would leave the Apple python
+# first for every validator subprocess.
+_py_bindir="$(dirname "${PYTHON}")"
+_py_rest=""
+IFS=':' read -ra _py_path <<< "${PATH:-}" || true
+for _p in ${_py_path[@]+"${_py_path[@]}"}; do
+  [[ -n "${_p:-}" && "${_p}" != "${_py_bindir}" ]] || continue
+  if [[ -z "${_py_rest}" ]]; then
+    _py_rest="${_p}"
+  else
+    _py_rest="${_py_rest}:${_p}"
+  fi
+done
+if [[ -z "${_py_rest}" ]]; then
+  export PATH="${_py_bindir}"
+else
+  export PATH="${_py_bindir}:${_py_rest}"
+fi
+unset _py_bindir _py_rest _py_path _p
 
 # ---- Host-agnostic snapshot auto-detect (S1): never hardcode d3/d4/d5 ----
 # When --snapshot-from is omitted, probe the per-host boot snapshots and take
@@ -346,9 +418,9 @@ ensure_frontend_link() {
 # owner-write before any re-staging (chmod -R u+w is a no-op when absent).
 run_stage_make() {
   if [[ -z "${IN_NIX_SHELL:-}" && -n "${REPO_SYNC_BUNDLE}" ]]; then
-    env -u PYTHONPATH nix develop --offline --command "${MAKE_BIN}" "$@"
+    env -u PYTHONPATH nix develop --offline --command "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
   else
-    "${MAKE_BIN}" "$@"
+    "${MAKE_BIN}" "PYTHON=${PYTHON}" "$@"
   fi
 }
 

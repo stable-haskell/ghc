@@ -53,11 +53,41 @@ JAVA_HOME to a graal-jar pixel run.
   deterministically in both modes, while ``--dry-run`` stays hermetic
   (exit 0, no ``pixel.sh`` exec, no fail-closed).
 
+w195-03 triad: ``PYTHON`` resolution under macOS ``path_helper``
+reordering (job-1631 RCA).
+
+Root cause (job-1631): ``remote_queue.py`` enters
+``nix develop --offline . -c bash -lc``; macOS ``/etc/profile``
+(``path_helper``) puts ``/usr/bin`` ahead of Nix store bins on
+``PATH`` while ``PYTHONPATH`` points at ``/nix/store/*-python3.12-*/``
+site-packages (Python 3.12 binary C-extensions like ``rpds.rpds``).
+``pixel_remote_bootstrap.sh`` resolved ``PYTHON`` via a bare
+``command -v python3``, picked Apple ``/usr/bin/python3`` (3.9), and
+never passed ``PYTHON=`` to ``make prepare-demo-stage``
+(``Makefile`` ``PYTHON ?= python3``), crashing with
+``ModuleNotFoundError: No module named 'rpds.rpds'`` ->
+``prepare-demo: validator python cannot import jsonschema``.
+
+* regression: with a ``/usr/bin``-shaped ``python3`` preceding the Nix
+  ``python3-3.12`` bin on ``PATH`` (the exact job-1631 order), the
+  pre-fix lookup (``command -v python3``) selects ``/usr/bin`` while
+  the fixed script selects the Nix ``python3``, prepends its ``bin/``
+  to ``PATH``, exports ``PYTHON``, and passes ``PYTHON=<nix>`` to
+  every stage ``make``.
+* positive (+): an explicit ``PIXEL_PYTHON`` override wins over the
+  Nix candidate, ``--dry-run`` reports the pinned ``PYTHON``, and
+  with no Nix candidate the default is retained yet still pinned and
+  passed to every stage ``make``.
+* negative (-): a missing/non-executable ``PIXEL_PYTHON`` and a
+  ``PATH`` with no ``python3`` at all fail closed deterministically.
+
 Zero live SSH, zero live daemon, zero live JDK: the bootstrap script
 runs for real against stub ``ghc-pkg``/``make``/``nix``/``timeout``
 shims on ``PATH`` plus a stub ``pixel.sh`` that reports the env it was
 exec'd with; ``PIXEL_GRAAL_JDK_STORE_GLOB`` points at fake
-``*graalvm*25*``/``*temurin*`` store trees under ``tempfile``. The
+``*graalvm*25*``/``*temurin*`` store trees under ``tempfile``, and
+``PIXEL_PYTHON_STORE_GLOB`` points at fake
+``*python3-3.12*/bin/python3`` trees. The
 lifecycle/adapter predicates are pure stdlib calls. Portable macOS +
 Linux (tempfile repos, ``os.devnull`` git config, no platform
 branches).
@@ -66,6 +96,7 @@ branches).
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -166,6 +197,7 @@ class DaemonWiringBase(unittest.TestCase):
                   "echo \"SEEN_USE_GHCD=${GHC_JVM_USE_GHCD-unset}\"\n"
                   "echo \"SEEN_JAVA_HOME=${JAVA_HOME-unset}\"\n"
                   "echo \"SEEN_PATH=${PATH}\"\n"
+                  "echo \"SEEN_PYTHON=${PYTHON-unset}\"\n"
                   "exit 0\n")
         env = self.base_env()
         env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
@@ -205,6 +237,8 @@ class DaemonWiringBase(unittest.TestCase):
                 seen["JAVA_HOME"] = line.split("=", 1)[1]
             elif line.startswith("SEEN_PATH="):
                 seen["PATH"] = line.split("=", 1)[1]
+            elif line.startswith("SEEN_PYTHON="):
+                seen["PYTHON"] = line.split("=", 1)[1]
         return seen
 
 
@@ -445,6 +479,229 @@ class GraalJarNegativeTest(GraalJarBase):
                 proc = self.run_graal_raw(env, "--dry-run")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("graal-jar@", proc.stdout)
+
+
+class PythonResolutionBase(DaemonWiringBase):
+    """Shared fake-Apple/fake-Nix python scaffolding (job-1631)."""
+
+    def make_pythons(self) -> tuple:
+        """Create a ``/usr/bin``-shaped python3 and a Nix python3.12.
+
+        The Apple-shaped dir is deliberately named without ``python3``
+        (``fake-usrbin``) so the fixed PATH scan skips it exactly as it
+        skips the real ``/usr/bin``; the Nix dir carries a
+        ``*python3-3.12*/bin`` shape. Both are ``exit 0`` shims: the
+        bootstrap only probes ``-x`` and ``-c`` (tolerated via
+        ``|| true``) before the stubbed handoff.
+        """
+        usrbin = self.tmp / "fake-usrbin"
+        usrbin.mkdir(parents=True, exist_ok=True)
+        write_exe(usrbin / "python3", "#!/bin/sh\nexit 0\n")
+        nixbindir = (self.tmp / "fake-nix-store"
+                     / "abc-python3-3.12" / "bin")
+        nixbindir.mkdir(parents=True, exist_ok=True)
+        write_exe(nixbindir / "python3", "#!/bin/sh\nexit 0\n")
+        return usrbin, nixbindir
+
+    def python_env(self, *, in_nix_shell: bool = True,
+                   include_nix: bool = True,
+                   store_glob: str | None = "default",
+                   pixel_python: str | None = None,
+                   scrub_real_pythons: bool = True) -> tuple:
+        """Hermetic job-1631 env: ``usrbin`` precedes Nix on ``PATH``.
+
+        Returns ``(env, usr_py, nix_py, capture)`` where ``capture``
+        records every stub-``make`` argv line. Real ``*python3*``
+        ``PATH`` entries are scrubbed so the fake Nix candidate (or
+        its absence) decides deterministically under any outer env.
+        """
+        usrbin, nixbindir = self.make_pythons()
+        usr_py = usrbin / "python3"
+        nix_py = nixbindir / "python3"
+        capture = self.tmp / "make-capture.txt"
+        capture.write_text("", encoding="utf-8")
+        env = self._stub_handoff()
+        stubbin = self.tmp / "stubbin"
+        write_exe(stubbin / "make",
+                  "#!/bin/sh\n"
+                  "echo \"$@\" >> \"${MAKE_CAPTURE}\"\n"
+                  "exit 0\n")
+        env["MAKE_CAPTURE"] = str(capture)
+        rest = [p for p in env["PATH"].split(os.pathsep)
+                if p != str(stubbin)]
+        if scrub_real_pythons:
+            rest = [p for p in rest if "python3" not in p]
+        path = [str(stubbin), str(usrbin)]
+        if include_nix:
+            path.append(str(nixbindir))
+        env["PATH"] = os.pathsep.join(path + rest)
+        if in_nix_shell:
+            env["IN_NIX_SHELL"] = "impure"
+        else:
+            env.pop("IN_NIX_SHELL", None)
+        if store_glob == "default":
+            env["PIXEL_PYTHON_STORE_GLOB"] = str(nix_py)
+        elif store_glob is not None:
+            env["PIXEL_PYTHON_STORE_GLOB"] = store_glob
+        else:
+            env.pop("PIXEL_PYTHON_STORE_GLOB", None)
+        if pixel_python is not None:
+            env["PIXEL_PYTHON"] = pixel_python
+        else:
+            env.pop("PIXEL_PYTHON", None)
+        return env, usr_py, nix_py, capture
+
+    def captured_make_lines(self, capture) -> list:
+        return [ln for ln in capture.read_text(encoding="utf-8")
+                .splitlines() if ln.strip()]
+
+    def assert_all_makes_pinned(self, capture, python: str) -> list:
+        """Every stage ``make`` must carry the explicit ``PYTHON=`` pin
+        (``prepare-demo-stage``, ``prepare-boot-archive``,
+        ``install-demo``, ...)."""
+        lines = self.captured_make_lines(capture)
+        self.assertGreaterEqual(
+            len(lines), 5,
+            "expected all stage makes (prepare-demo-stage, "
+            "prepare-boot-archive, install-demo, ...) to run; got %r"
+            % (lines,))
+        for line in lines:
+            self.assertIn("PYTHON=%s" % python, line,
+                          "stage make lost the PYTHON pin: %r" % (line,))
+        return lines
+
+
+class PythonResolutionRegressionTest(PythonResolutionBase):
+    """regression: the exact job-1631 ``/usr/bin``-before-nix order."""
+
+    def test_usrbin_before_nix_selects_nix_python(self) -> None:
+        """Pre-fix ``command -v python3`` picks the Apple-shaped shim;
+        post-fix the script selects Nix, prepends its ``bin/`` to
+        ``PATH``, exports ``PYTHON``, and pins every stage ``make``."""
+        env, usr_py, nix_py, capture = self.python_env()
+        probe = subprocess.run(
+            ["bash", "-c", "command -v python3"],
+            env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(probe.stdout.strip(), str(usr_py),
+                         "test setup must reproduce the job-1631 order: "
+                         "plain lookup hits /usr/bin first")
+        proc = self.run_handoff_raw(env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("selected Nix PYTHON=", proc.stderr)
+        seen = self.seen_env(proc.stdout)
+        self.assertEqual(seen.get("PYTHON"), str(nix_py))
+        first = seen.get("PATH", "").split(os.pathsep)[0]
+        self.assertEqual(first, str(nix_py.parent),
+                         "Nix python bin/ must lead PATH for validator "
+                         "subprocesses")
+        self.assert_all_makes_pinned(capture, str(nix_py))
+
+
+class PythonResolutionPositiveTest(PythonResolutionBase):
+    """+ explicit override, dry-run report, and no-candidate fallback."""
+
+    def test_pixel_python_override_wins_over_nix(self) -> None:
+        """A deliberate ``PIXEL_PYTHON`` wins even when the Nix
+        candidate exists (boundary: operator override, store present),
+        and its ``bin/`` leads ``PATH``."""
+        override_bindir = self.tmp / "operator-python" / "bin"
+        override_bindir.mkdir(parents=True, exist_ok=True)
+        write_exe(override_bindir / "python3", "#!/bin/sh\nexit 0\n")
+        env, _, _, capture = self.python_env(
+            pixel_python=str(override_bindir / "python3"))
+        proc = self.run_handoff_raw(env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        seen = self.seen_env(proc.stdout)
+        self.assertEqual(seen.get("PYTHON"),
+                         str(override_bindir / "python3"))
+        first = seen.get("PATH", "").split(os.pathsep)[0]
+        self.assertEqual(first, str(override_bindir))
+        self.assert_all_makes_pinned(
+            capture, str(override_bindir / "python3"))
+
+    def test_dry_run_reports_pinned_python(self) -> None:
+        """``--dry-run`` stays hermetic (exit 0, no ``pixel.sh`` exec)
+        and reports the pinned Nix ``PYTHON=`` line."""
+        env, _, nix_py, _ = self.python_env()
+        proc = self.run_handoff_raw("--dry-run", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PYTHON=%s" % nix_py, proc.stdout)
+
+    def test_no_nix_candidate_retains_default_pinned(self) -> None:
+        """With no Nix candidate anywhere (empty store glob), the
+        ``/usr/bin``-shaped default is retained yet still exported and
+        passed to every stage ``make`` (no silent unpinned call)."""
+        empty = self.tmp / "empty-store"
+        empty.mkdir(parents=True, exist_ok=True)
+        env, usr_py, _, capture = self.python_env(
+            include_nix=False,
+            store_glob=str(empty / "*python3-3.12*"))
+        proc = self.run_handoff_raw(env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        seen = self.seen_env(proc.stdout)
+        self.assertEqual(seen.get("PYTHON"), str(usr_py))
+        self.assert_all_makes_pinned(capture, str(usr_py))
+
+
+class PythonResolutionNegativeTest(PythonResolutionBase):
+    """- corrupt/missing interpreter inputs fail closed, never silently."""
+
+    def test_missing_pixel_python_fails_closed(self) -> None:
+        """``PIXEL_PYTHON`` at a missing path refuses deterministically
+        instead of running stages under the wrong interpreter."""
+        env, _, _, _ = self.python_env(
+            pixel_python=str(self.tmp / "no-such-python3"))
+        proc = self.run_handoff_raw(env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("PIXEL_PYTHON", proc.stderr)
+
+    def test_non_executable_pixel_python_fails_closed(self) -> None:
+        """Adversarial: a non-executable ``PIXEL_PYTHON`` file (or a
+        directory, which ``-x`` alone would accept) is refused."""
+        plain = self.tmp / "not-executable-python3"
+        plain.write_text("not an interpreter\n", encoding="utf-8")
+        for bad in (str(plain), str(self.tmp)):
+            with self.subTest(bad=bad):
+                env, _, _, _ = self.python_env(pixel_python=bad)
+                proc = self.run_handoff_raw(env=env)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("PIXEL_PYTHON", proc.stderr)
+
+    def test_no_python3_anywhere_fails_closed(self) -> None:
+        """With no ``python3`` on ``PATH`` and an empty store glob, the
+        script fails ``no python3 on PATH`` instead of staging."""
+        env, _, _, _ = self.python_env(include_nix=False,
+                                       store_glob=None)
+        tools = self.tmp / "tools"
+        tools.mkdir(parents=True, exist_ok=True)
+        for name in ("git", "bash", "mkdir", "chmod", "ln", "dirname",
+                     "cat", "rm", "sh"):
+            target = shutil.which(name)
+            if target and target != str(tools / name):
+                try:
+                    os.symlink(target, tools / name)
+                except FileExistsError:
+                    pass
+        stubbin = self.tmp / "stubbin"
+        bindir = self.tmp / "fakebin"
+        sep = os.pathsep
+        env["PATH"] = sep.join([str(stubbin), str(tools), str(bindir)])
+        empty = self.tmp / "empty-store-no-py"
+        empty.mkdir(parents=True, exist_ok=True)
+        env["PIXEL_PYTHON_STORE_GLOB"] = (
+            str(empty / "*python3-3.12*"))
+        env.pop("PIXEL_PYTHON", None)
+        bash_bin = shutil.which("bash") or "bash"
+        proc = subprocess.run(
+            [bash_bin, str(BOOTSTRAP_SH),
+             "--variant", "temurin-jar", "--way", "normal",
+             "--prefix", str(self.prefix),
+             "--install-prefix", str(self.install_prefix),
+             "--out-dir", "pixel-out/t"],
+            cwd=str(self.repo), env=env,
+            capture_output=True, text=True, timeout=180)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no python3 on PATH", proc.stderr)
 
 
 if __name__ == "__main__":
