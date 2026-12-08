@@ -2612,6 +2612,62 @@ GHCD_USE_VARS = ("GHC_JVM_USE_GHCD",)
 #: env is never mutated).
 GHCD_EXTRA_STRIP_VARS = GHCD_USE_VARS
 
+#: Opt-in diagnostic sink for the resident-daemon cold fallback.
+#: Upstream ``runtests.py`` captures this process's stderr byte-for-byte
+#: as the GHC compilation stderr and compares it against ``.stderr``
+#: goldens, so the fallback MUST stay silent on stderr by default.
+#: When ``GHC_TESTSUITE_ADAPTER_DIAG_LOG`` names a file, each fallback
+#: appends one line there (best effort; a bad path never fails the
+#: compile). ``GHC_TESTSUITE_ADAPTER_VERBOSE`` (1/true/yes/on) re-emits
+#: the line on stderr for interactive debugging only. Both keys pass
+#: through :func:`compiler_environment` untouched.
+ADAPTER_DIAG_LOG_VARS = ("GHC_TESTSUITE_ADAPTER_DIAG_LOG",)
+ADAPTER_VERBOSE_VARS = ("GHC_TESTSUITE_ADAPTER_VERBOSE",)
+
+#: Per-process count of quiet cold fallbacks (see
+#: :func:`_emit_daemon_fallback_diag`). The adapter is one shot per
+#: compile, so this is almost always 0/1; the durable cross-compile
+#: counter is the line count of the diag log file itself.
+_DAEMON_FALLBACK_COUNT = 0
+
+
+def _adapter_verbose(clean: dict[str, str]) -> bool:
+    """True when the env opts into adapter stderr diagnostics."""
+    for key in ADAPTER_VERBOSE_VARS:
+        raw = clean.get(key, "")
+        if isinstance(raw, str) and raw.strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def _emit_daemon_fallback_diag(clean: dict[str, str], message: str) -> int:
+    """Record a quiet daemon-to-cold fallback off the compiler streams.
+
+    Never writes to stdout, and writes to stderr only under the
+    ``GHC_TESTSUITE_ADAPTER_VERBOSE`` opt-in. Otherwise the message is
+    appended to ``GHC_TESTSUITE_ADAPTER_DIAG_LOG`` when set (best
+    effort: filesystem errors are swallowed so logging can never fail
+    a compile). Returns the per-process fallback count. Genuine
+    compiler diagnostics and real adapter failures still use stderr;
+    only this non-fatal fallback stays quiet.
+    """
+    global _DAEMON_FALLBACK_COUNT
+    _DAEMON_FALLBACK_COUNT += 1
+    line = '%s (fallback #%d)\n' % (message, _DAEMON_FALLBACK_COUNT)
+    for key in ADAPTER_DIAG_LOG_VARS:
+        raw = clean.get(key, "")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                with open(raw.strip(), "a", encoding="utf-8") as handle:
+                    handle.write(line)
+            except (OSError, UnicodeError):
+                pass
+            break
+    if _adapter_verbose(clean):
+        sys.stderr.write(line)
+        sys.stderr.flush()
+    return _DAEMON_FALLBACK_COUNT
+
 
 def _ghcd_client_requested(clean: dict[str, str]) -> bool:
     """True when the pixel flow opts into the embedded daemon client.
@@ -2645,8 +2701,10 @@ def _ghcd_client_requested(clean: dict[str, str]) -> bool:
 # driver kills the test, i.e. job-1584/job-1585), and (2) probes
 # daemon readiness over the exact exec route on a bound (30 s); a
 # dead or unreachable daemon falls back to the deterministic cold
-# compile with one stderr line, stripping every daemon key including
-# the pixel opt-in, never a hang and never altered artifacts.
+# compile QUIETLY (no stdout/stderr bytes -- upstream compares the
+# adapter stderr byte-for-byte against goldens, i.e. job-1669/job-1670;
+# opt-in diag log / verbose gate only), stripping every daemon key
+# including the pixel opt-in, never a hang and never altered artifacts.
 # Epoch binding on socket reuse is the daemon's own gate
 # (ghcd.serve refuses/takes over on fingerprint mismatch, INV-COMP-008);
 # the adapter only probes liveness. Native-cross routes (stock GHC, no
@@ -2658,10 +2716,11 @@ def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
     Returns the env to exec the compiler with: ``clean`` unchanged
     when the daemon is disabled, unrequested, or answers the bounded
     readiness probe; a daemon-stripped copy (see
-    ``ghc_daemon_lifecycle.strip_daemon_env``) plus one stderr
-    diagnostic when the daemon is enabled but unreachable. Invalid
-    pinned sockets raise :class:`AdapterError`. Only jar routes probe;
-    native routes pass through untouched.
+    ``ghc_daemon_lifecycle.strip_daemon_env``) recorded via the opt-in
+    diag log / verbose gate (never stderr by default) when the daemon
+    is enabled but unreachable. Invalid pinned sockets raise
+    :class:`AdapterError`. Only jar routes probe; native routes pass
+    through untouched.
     """
     if not isinstance(target, InstalledTarget):
         return clean
@@ -2692,10 +2751,22 @@ def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
                 raise AdapterError('resident daemon misconfigured: %s' % (problem,))
     if _daemon.probe_daemon(prefix, clean):
         return clean
-    sys.stderr.write(
+    # Quiet cold fallback: upstream runtests.py captures this process's
+    # stderr as the GHC compilation stderr and compares it byte-for-byte
+    # against .stderr goldens, so NOTHING may be written to stderr here
+    # (job-1669/job-1670: hundreds of simplCore stderr mismatches from
+    # the old unconditional line). Diagnostics ride the opt-in diag log
+    # / verbose gate (see _emit_daemon_fallback_diag) instead.
+    # No per-invocation restart/revive is attempted by design: serving a
+    # fresh daemon here would add up to SERVE_START_TIMEOUT_S per
+    # compile and could take over an operator-pinned socket; daemon
+    # ownership stays with the runner scope (ghc_daemon_lifecycle
+    # ManagedDaemon / maybe_start_managed_daemon). The bounded probe
+    # fails fast, so the intentionally-down case costs one quick probe.
+    _emit_daemon_fallback_diag(
+        clean,
         'ghc-testsuite compiler adapter: resident daemon unreachable; '
-        'falling back to the cold compile\n')
-    sys.stderr.flush()
+        'falling back to the cold compile')
     fallback = _daemon.strip_daemon_env(clean)
     for key in GHCD_EXTRA_STRIP_VARS:
         fallback.pop(key, None)
