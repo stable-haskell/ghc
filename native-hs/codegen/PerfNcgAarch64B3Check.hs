@@ -126,8 +126,16 @@ peepholeLegs :: Counts -> IO Counts
 peepholeLegs ref = do
   let corpora = map peepholeCorpus [0, 1, 2, 7, 100, 1000]
   r1 <- ok ref "b3-agr-peephole-corpus-nonempty" (all (not . null) (drop 1 corpora))
-  r2 <- foldl (\acc ws -> acc >>= \c -> okEq c ("b3-agr-peephole-savings-" ++ show (length ws)) (length ws - length (Peephole.peepholeWords ws)) (Peephole.peepholeSavings ws)) (return r1) corpora
-  r3 <- foldl (\acc ws -> acc >>= \c -> okEq c ("b3-agr-peephole-idempotent-" ++ show (length ws)) (Peephole.peepholeWords ws) (Peephole.peepholeWords (Peephole.peepholeWords ws))) (return r2) corpora
+  let goSave acc [] = acc
+      goSave acc (ws : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-peephole-savings-" ++ show (length ws)) (length ws - length (Peephole.peepholeWords ws)) (Peephole.peepholeSavings ws)
+        in acc2 `seq` goSave acc2 rest
+      goIdem acc [] = acc
+      goIdem acc (ws : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-peephole-idempotent-" ++ show (length ws)) (Peephole.peepholeWords ws) (Peephole.peepholeWords (Peephole.peepholeWords ws))
+        in acc2 `seq` goIdem acc2 rest
+  r2 <- goSave (return r1) corpora
+  r3 <- goIdem (return r2) corpora
   -- The fused pair decisions agree with the direct two-word fusers.
   r4 <- case (Reloc.encStrU64 0 31 16, Reloc.encStrU64 1 31 24) of
     (Right strA, Right strB) ->
@@ -154,9 +162,21 @@ movValues = [0, 1, 0xFFFF, 0x10000, 0xFFFFFFFF, 0x123456789ABCDEF0, maxBound]
 
 movLegs :: Counts -> IO Counts
 movLegs ref = do
-  r1 <- foldl (\acc v -> acc >>= \c -> okEq c ("b3-agr-movopt-count-" ++ show v) (length (Mov.movU64Words 0 v)) (Mov.movU64WordCount v)) (return ref) movValues
-  r2 <- foldl (\acc v -> acc >>= \c -> okEq c ("b3-agr-movopt-decode-" ++ show v) (Right v) (Mov.decodeMovU64 (Mov.movU64Words 5 v))) (return r1) movValues
-  r3 <- foldl (\acc v -> acc >>= \c -> okEq c ("b3-agr-movopt-legacy-decode-" ++ show v) (Right v) (Mov.decodeMovU64 (Mov.legacyMovU64Words 5 v))) (return r2) movValues
+  let goCount acc [] = acc
+      goCount acc (v : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-movopt-count-" ++ show v) (length (Mov.movU64Words 0 v)) (Mov.movU64WordCount v)
+        in acc2 `seq` goCount acc2 rest
+      goDecode acc [] = acc
+      goDecode acc (v : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-movopt-decode-" ++ show v) (Right v) (Mov.decodeMovU64 (Mov.movU64Words 5 v))
+        in acc2 `seq` goDecode acc2 rest
+      goLegacy acc [] = acc
+      goLegacy acc (v : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-movopt-legacy-decode-" ++ show v) (Right v) (Mov.decodeMovU64 (Mov.legacyMovU64Words 5 v))
+        in acc2 `seq` goLegacy acc2 rest
+  r1 <- goCount (return ref) movValues
+  r2 <- goDecode (return r1) movValues
+  r3 <- goLegacy (return r2) movValues
   r4 <- ok r3 "b3-agr-movopt-minimal-beats-legacy" (all (\v -> Mov.movU64WordCount v <= 4) movValues && Mov.movU64WordCount 1 == 1 && Mov.movU64WordCount 0 == 1)
   r5 <- okFails r4 "b3-neg-movopt-decode-empty" (Mov.decodeMovU64 [])
   r6 <- okFails r5 "b3-neg-movopt-decode-leading-movk" (Mov.decodeMovU64 (drop 1 (Mov.legacyMovU64Words 5 0x1234)))
@@ -180,7 +200,7 @@ frameLegs ref = do
   r1 <- okEq ref "b3-agr-frame-desc-small-ok" (Frame.checkFrameDesc frameDescSmall) (Right ())
   r2 <- okEq r1 "b3-agr-frame-prologue-count" (fmap length (Frame.emitPrologue frameDescSmall)) (Right 5)
   r3 <- okEq r2 "b3-agr-frame-epilogue-count" (fmap length (Frame.emitEpilogue frameDescSmall)) (Right 5)
-  r4 <- okEq r3 "b3-agr-frame-epilogue-ret" (fmap last (Frame.emitEpilogue frameDescSmall)) (Right 0xD65F03C0)
+  r4 <- okEq r3 "b3-agr-frame-epilogue-ret" (lastEpilogueWord (Frame.emitEpilogue frameDescSmall)) (Right 0xD65F03C0)
   r5 <- okEq r4 "b3-agr-frame-prologue-length" (Frame.prologueLength frameDescSmall) (Right 20)
   r6 <- okEq r5 "b3-agr-frame-cfa-saves" (Frame.frameCfaSaves frameDescSmall) [(29, -64), (30, -56), (19, -48), (20, -40), (21, -32), (22, -24), (8, -16), (9, -8)]
   r7 <- okEq r6 "b3-agr-frame-large-ok" (Frame.checkFrameDesc frameDescLarge) (Right ())
@@ -207,7 +227,11 @@ denseArms n = [JT.JumpArm k (fromIntegral (0x10000 + k * 0x1000)) | k <- [0 .. n
 
 jumpLegs :: Counts -> IO Counts
 jumpLegs ref = do
-  r1 <- foldl (\acc n -> acc >>= \c -> okEq c ("b3-agr-jumptable-count-" ++ show n) n (JT.countArms (denseArms n))) (return ref) [1, 2, 100, 4095]
+  let goArm acc [] = acc
+      goArm acc (n : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-jumptable-count-" ++ show n) n (JT.countArms (denseArms n))
+        in acc2 `seq` goArm acc2 rest
+  r1 <- goArm (return ref) [1, 2, 100, 4095]
   r2 <- okEq r1 "b3-agr-jumptable-dense-ok" (fmap (map JT.armKey) (JT.checkJumpArms (denseArms 100))) (Right [0 .. 99])
   r3 <- okEq r2 "b3-agr-jumptable-simulate-hit" (JT.simulateJump 0x10000 [0x1000, 0x2000, 0x3000] 1 0xDEAD) (Right 0x12000)
   r4 <- okEq r3 "b3-agr-jumptable-simulate-miss" (JT.simulateJump 0x10000 [0x1000] 7 0xDEAD) (Right 0xDEAD)
@@ -351,7 +375,11 @@ abiLegs ref = do
 atomLegs :: Counts -> IO Counts
 atomLegs ref = do
   r1 <- okEq ref "b3-agr-atomics-dmb-table" [Atom.checkDmbCrm r == Right r | r <- [0 .. 31]] [(r `elem'` Atom.validDmbCrms) | r <- [0 .. 31]]
-  r2 <- foldl (\acc t -> acc >>= \c -> okEq c ("b3-agr-atomics-type-" ++ show t) (Atom.checkPicRelocType t) (Right t)) (return r1) Atom.knownTypes
+  let goType acc [] = acc
+      goType acc (t : rest) =
+        let acc2 = acc >>= \c -> okEq c ("b3-agr-atomics-type-" ++ show t) (Atom.checkPicRelocType t) (Right t)
+        in acc2 `seq` goType acc2 rest
+  r2 <- goType (return r1) Atom.knownTypes
   r3 <- case Atom.emitGotStub 0x1000 0x2000 of
     Right ws -> okEq r2 "b3-agr-atomics-stub-roundtrip" (Atom.verifyGotStub ws 0x1000 0x2000) (Right ())
     Left _ -> ok r2 "b3-agr-atomics-stub-roundtrip" False
@@ -367,6 +395,17 @@ atomLegs ref = do
 elem' :: (Eq a) => a -> [a] -> Bool
 elem' _ [] = False
 elem' x (y : ys) = x == y || elem' x ys
+
+-- | Total last-word projection for the epilogue return check: agrees
+-- with 'fmap last' on the non-empty epilogue and fails closed with a
+-- 'Left' on an empty word list instead of throwing.
+lastEpilogueWord :: Either String [Word32] -> Either String Word32
+lastEpilogueWord (Left e) = Left e
+lastEpilogueWord (Right []) = Left "b3-agr-frame-epilogue-ret: empty epilogue"
+lastEpilogueWord (Right (w : ws)) = Right (goLast w ws)
+  where
+    goLast acc [] = acc
+    goLast _ (v : vs) = goLast v vs
 
 -- ------------------------------------------------------------ jitwx agreement
 

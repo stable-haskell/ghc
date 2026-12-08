@@ -324,11 +324,11 @@ applyRelocs _bs img base segs mem =
       _ <- expectEq "DT_RELSZ multiple" 0 (relsz `mod` 8)
       let table = relAddr + base
           n = fromIntegral relsz `div` 8 :: Int
-      foldl'
-        ( \acc i -> acc >>= \m -> applyOne table (fromIntegral i * 8) m
-        )
-        (Right mem)
-        [0 .. n - 1]
+          go acc [] = acc
+          go acc (i : rest) =
+            let acc2 = acc >>= \m -> applyOne table (fromIntegral i * 8) m
+            in acc2 `seq` go acc2 rest
+      go (Right mem) [0 .. n - 1]
   where
     -- Each table entry is @(r_offset, r_info)@; the fixup applies at the
     -- slid @r_offset@, never at the table itself.
@@ -596,7 +596,10 @@ execLdm segs w isLoad b regs cpu
         then do
           mapM_ (\a -> checkR segs a 4) addrs
           vals <- mapM (loadWord segs (cpuMem cpu)) addrs
-          let cpu' = foldl' (\c (r, v) -> writeReg c r v) cpu (zip regs vals)
+          let go cpuA [] = cpuA
+              go cpuA ((r, v) : rest) =
+                let cpuB = writeReg cpuA r v in cpuB `seq` go cpuB rest
+              cpu' = go cpu (zip regs vals)
               cpu'' =
                 if wb
                   then
@@ -607,11 +610,10 @@ execLdm segs w isLoad b regs cpu
           Right (cpu'', if 15 `elem` regs then CJump else CNext, Nothing)
         else do
           mapM_ (\a -> checkW segs a 4) addrs
-          let mem' =
-                foldl'
-                  (\m (r, a) -> writeWord m a (readReg cpu r))
-                  (cpuMem cpu)
-                  (zip regs addrs)
+          let go memA [] = memA
+              go memA ((r, a) : rest) =
+                let memB = writeWord memA a (readReg cpu r) in memB `seq` go memB rest
+              mem' = go (cpuMem cpu) (zip regs addrs)
               cpu' = cpu {cpuMem = mem'}
               cpu'' =
                 if wb
@@ -738,7 +740,10 @@ loadWith cfg elfBytes heapBytes = do
   img <- parseImage elfBytes
   (segs0, mem0) <- mapImage elfBytes img base
   mem1 <- applyRelocs elfBytes img base segs0 mem0
-  let topEnd = foldl' (\acc s -> max acc (toInteger (segEnd s))) 0 segs0
+  let go acc [] = acc
+      go acc (s : rest) =
+        let acc2 = max acc (toInteger (segEnd s)) in acc2 `seq` go acc2 rest
+      topEnd = go 0 segs0
       heapStartI = ((topEnd + 15) `div` 16) * 16
       heapEndI = heapStartI + toInteger heapBytes
       stackBottomI = ((heapEndI + 15) `div` 16) * 16

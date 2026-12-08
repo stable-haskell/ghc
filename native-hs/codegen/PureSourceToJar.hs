@@ -86,7 +86,7 @@ module PureSourceToJar
   ) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (IOException, SomeException, bracket, try)
+import Control.Exception (IOException, bracket, try)
 import Control.Monad (foldM, forM)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
@@ -2491,7 +2491,7 @@ readModuleArtifactDisk dir key = do
 -- rename). Any failure is swallowed: disk is best-effort only.
 writeModuleArtifactDisk :: FilePath -> String -> BS.ByteString -> IO ()
 writeModuleArtifactDisk dir key bytes = do
-  res <- try go :: IO (Either SomeException ())
+  res <- try go :: IO (Either IOException ())
   case res of
     Left _ -> return ()
     Right () -> return ()

@@ -159,7 +159,11 @@ refAllocRegs :: AllocConfig -> [LiveRange] -> AllocResult
 refAllocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
   where
     ordered = sortByStart ranges
-    (assigns, slots) = foldl' step ([], 0) ordered
+    (assigns, slots) = goAlloc ([], 0) ordered
+    goAlloc acc [] = acc
+    goAlloc acc (lr : rest) =
+      let acc2 = step acc lr
+      in acc2 `seq` goAlloc acc2 rest
     step (done, nSlots) lr =
       let live = [(v, e, p) | (v, e, p) <- activeAt done lr, e > lrStart lr]
           used = [p | (_, _, Just p) <- live]
@@ -184,7 +188,11 @@ refAllocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg
       VDbl _ -> map PDReg (acDRegs cfg)
     refSpillFurthest done nSlots live lr =
       let candidates = [(v, e) | (v, e, Just _) <- live] ++ [(lrVReg lr, lrEnd lr)]
-          furthest = maximum (map snd candidates)
+          furthest = goMax (lrEnd lr) (map snd candidates)
+          goMax best [] = best
+          goMax best (e : es) =
+            let best2 = max best e
+            in best2 `seq` goMax best2 es
       in if lrEnd lr >= furthest
          then ((lrVReg lr, Left nSlots) : done, nSlots + 1)
          else case [v | (v, e, Just _) <- live, e == furthest] of

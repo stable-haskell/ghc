@@ -74,7 +74,7 @@ import Control.Concurrent.MVar
   )
 import qualified Control.Concurrent.MVar as MVar
 import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
-import Control.Exception (IOException, SomeException, bracket_, catch, finally, try)
+import Control.Exception (IOException, bracket_, catch, finally, try)
 import Control.Monad (when)
 import Data.Bits (shiftL, shiftR, xor, (.&.))
 import qualified Data.ByteString as BS
@@ -775,7 +775,7 @@ jarCacheKeyWithExe exePath compilerId clientCwd argv stdinBytes = do
 -- unreadable input contributes a stable path marker instead.
 hashJstgInput :: FilePath -> IO Fingerprint
 hashJstgInput path = do
-  contentResult <- try (getFileHash path) :: IO (Either SomeException Fingerprint)
+  contentResult <- try (getFileHash path) :: IO (Either IOException Fingerprint)
   case contentResult of
     Right fp -> return fp
     Left _ -> return (fingerprintString ("w18-missing-input:" ++ path))
@@ -791,7 +791,7 @@ hashToolchainFile path
         mtime <- getModificationTime path
         size <- getFileSize path
         return ("w18-toolchain:" ++ path ++ "\x00" ++ show mtime ++ "\x00" ++ show size))
-        :: IO (Either SomeException String)
+        :: IO (Either IOException String)
       case statResult of
         Right tag -> return (fingerprintString tag)
         Left _ -> return (fingerprintString ("w18-missing-toolchain:" ++ path))
@@ -880,7 +880,7 @@ readJarCacheDisk dir key = do
 -- Any failure is swallowed: disk is best-effort only.
 writeJarCacheDisk :: FilePath -> String -> Int -> BS.ByteString -> BS.ByteString -> IO ()
 writeJarCacheDisk dir key code outBs errBs = do
-  res <- try go :: IO (Either SomeException ())
+  res <- try go :: IO (Either IOException ())
   case res of
     Left _ -> return ()
     Right () -> return ()
@@ -951,7 +951,7 @@ insertJarCache cacheVar key code outBs errBs = modifyMVar_ cacheVar $ \cache -> 
       res <- try (do
         let path = jarCacheDiskPath dir evictedKey
         exists <- doesFileExist path
-        when exists (removeFile path)) :: IO (Either SomeException ())
+        when exists (removeFile path)) :: IO (Either IOException ())
       case res of
         Left _ -> return ()
         Right () -> return ()
@@ -1060,9 +1060,9 @@ closeWorkerPool pool = do
   mapM_ closeWorker workers
   where
     closeWorker (hin, hout, ph) = do
-      _ <- try (hClose hin) :: IO (Either SomeException ())
-      _ <- try (hClose hout) :: IO (Either SomeException ())
-      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      _ <- try (hClose hin) :: IO (Either IOException ())
+      _ <- try (hClose hout) :: IO (Either IOException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either IOException ())
       return ()
 
 -- | Start one worker process with line-buffered pipes.
@@ -1073,13 +1073,13 @@ spawnWorker pool = do
     , Process.std_out = Process.CreatePipe
     , Process.std_err = Process.Inherit
     , Process.close_fds = True
-    }) :: IO (Either SomeException (Maybe Handle, Maybe Handle, Maybe Handle, Process.ProcessHandle))
+    }) :: IO (Either IOException (Maybe Handle, Maybe Handle, Maybe Handle, Process.ProcessHandle))
   case res of
     Left ex -> return (Left ("worker spawn failed: " ++ show ex))
     Right (mIn, mOut, _, ph) -> case (mIn, mOut) of
       (Just hin, Just hout) -> do
         bufRes <- try (hSetBuffering hin LineBuffering >> hSetBuffering hout LineBuffering)
-          :: IO (Either SomeException ())
+          :: IO (Either IOException ())
         case bufRes of
           Left ex -> do
             closeTriple (hin, hout, ph)
@@ -1088,9 +1088,9 @@ spawnWorker pool = do
       _ -> return (Left "worker pipes unavailable")
   where
     closeTriple (hin, hout, ph) = do
-      _ <- try (hClose hin) :: IO (Either SomeException ())
-      _ <- try (hClose hout) :: IO (Either SomeException ())
-      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      _ <- try (hClose hin) :: IO (Either IOException ())
+      _ <- try (hClose hout) :: IO (Either IOException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either IOException ())
       return ()
 
 -- | Check out one worker, run the action on its @(stdin, stdout)@
@@ -1109,7 +1109,7 @@ withPooledWorker pool action =
       Left why -> return (Left why)
       Right worker@(hin, hout, ph) -> do
         res <- (action hin hout)
-          `catch` (\ex -> return (Left ("worker action failed: " ++ show (ex :: SomeException))))
+          `catch` (\ex -> return (Left ("worker action failed: " ++ show (ex :: IOException))))
         case res of
           Left why -> do
             dropWorker worker
@@ -1125,9 +1125,9 @@ withPooledWorker pool action =
                 return (Right a)
   where
     dropWorker (hin, hout, ph) = do
-      _ <- try (hClose hin) :: IO (Either SomeException ())
-      _ <- try (hClose hout) :: IO (Either SomeException ())
-      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      _ <- try (hClose hin) :: IO (Either IOException ())
+      _ <- try (hClose hout) :: IO (Either IOException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either IOException ())
       return ()
 
 -- | Send one request line and read one response line over a pooled
@@ -1135,7 +1135,7 @@ withPooledWorker pool action =
 requestWorkerLine :: WorkerPool -> String -> IO (Either String String)
 requestWorkerLine pool line = withPooledWorker pool $ \hin hout -> do
   res <- try (hPutStrLn hin line >> hFlush hin >> hGetLine hout)
-    :: IO (Either SomeException String)
+    :: IO (Either IOException String)
   case res of
     Left ex -> return (Left ("worker round-trip failed: " ++ show ex))
     Right resp -> return (Right resp)
@@ -1518,7 +1518,7 @@ handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
                       , dsLastActivityNs = now
                       }
                   jobResult <- try (runner repo (Just bootCache) clientCwd0 normArgv0 stdinBytes0)
-                    :: IO (Either SomeException (Int, BS.ByteString, BS.ByteString, Bool))
+                    :: IO (Either IOException (Int, BS.ByteString, BS.ByteString, Bool))
                   case jobResult of
                     Left ex -> do
                       modifyMVar_ stateVar $ \st -> do

@@ -124,7 +124,12 @@ getU64 :: B.ByteString -> Int -> Either String Word64
 getU64 bs off
   | off < 0 || off + 8 > B.length bs = Left "cas: truncated u64"
   | otherwise =
-      Right (foldl (\a i -> a .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i))) 0 [0 .. 7])
+      Right (goU64 0 [0 .. 7])
+  where
+    goU64 acc [] = acc
+    goU64 acc (i : rest) =
+      let acc2 = acc .|. (fromIntegral (B.index bs (off + i)) `shiftL` (8 * i))
+      in acc2 `seq` goU64 acc2 rest
 
 getBytes :: B.ByteString -> Int -> Int -> Either String B.ByteString
 getBytes bs off len

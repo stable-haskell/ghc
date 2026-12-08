@@ -247,11 +247,11 @@ buildSimProg bs entryOff slide = do
   let code =
         Map.fromList
           [(srVma rx + slide + fromIntegral (4 * i), w) | (i, w) <- zip ([0 ..] :: [Int]) words_]
-      mem =
-        foldl'
-          (\m (i, v) -> writeWordM m (srVma got + slide + fromIntegral (4 * i)) (v + slide))
-          patMem
-          (zip ([0 ..] :: [Int]) slotVals)
+      mem = goMem patMem (zip ([0 ..] :: [Int]) slotVals)
+      goMem acc [] = acc
+      goMem acc ((i, v) : rest) =
+        let acc2 = writeWordM acc (srVma got + slide + fromIntegral (4 * i)) (v + slide)
+        in acc2 `seq` goMem acc2 rest
       syms =
         Map.fromList
           [ ("sim_entry", SymInfo (srVma rx + slide + entryOff) False)
@@ -1193,7 +1193,7 @@ hotswapSuite ref = do
       t2 <- getCPUTime
       (r3, _) <- expectRight r2 "hot-patch-3" (patchElf32GotSlot img slot val)
       t3 <- getCPUTime
-      let dt = minimum [t1 - t0, t2 - t1, t3 - t2]
+      let dt = min (t1 - t0) (min (t2 - t1) (t3 - t2))
       return (r3, (p1, dt))
 
 -- ------------------------------------------------------------ CLI suite
