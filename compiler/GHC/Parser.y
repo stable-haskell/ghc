@@ -3446,12 +3446,18 @@ flattenedpquals :: { Located [LStmt GhcPs (LHsExpr GhcPs)] }
 
                     qss -> sL1 $1 [sL1a $1 $ ParStmt noExtField
 #if defined(__MHS__)
-                                            (fmap (\qs -> ParStmtBlock noExtField qs [] noSyntaxExpr) qss)
+                                            -- SyntaxExpr GhcPs is NoExtField.
+                                            -- noSyntaxExpr stays at SyntaxExprGhc a.
+                                            (fmap (\qs -> ParStmtBlock noExtField qs [] noExtField) qss)
 #else
                                             [ParStmtBlock noExtField qs [] noSyntaxExpr |
                                             qs <- qss]
 #endif
+#if defined(__MHS__)
+                                            noExpr noExtField]
+#else
                                             noExpr noSyntaxExpr]
+#endif
                     -- We actually found some actual parallel lists so
                     -- we wrap them into as a ParStmt
                 }
@@ -3709,7 +3715,7 @@ qual  :: { forall b. DisambECP b => PV (LStmt GhcPs (LocatedA b)) }
     | exp                                { unECP $1 >>= \ $1 ->
                                            return $ sL1a $1 $
 #if defined(__MHS__)
-                                             BodyStmt noExtField $1 noSyntaxExpr noSyntaxExpr
+                                             BodyStmt noExtField $1 noExtField noExtField
 #else
                                              mkBodyStmt $1
 #endif
