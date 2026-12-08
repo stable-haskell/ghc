@@ -28,7 +28,7 @@
 -- special-casing anywhere; these probes never inspect benchmark
 -- inputs at all):
 --
--- * 'clrLeakedHostMacrosB11': one strict 'foldl'' pass over the
+-- * 'clrLeakedHostMacrosB11': one explicit strict-recursion pass over the
 --   definitions maintains one hit flag per hostile macro (the legacy
 --   @filter (`elem` defs)@ re-scanned the definitions once per
 --   hostile macro); emission stays in canonical hostile-macro
@@ -58,7 +58,8 @@ module ClrTargetInfo
   ) where
 
 import Data.Char (isDigit, toLower)
-import qualified Data.List (foldl')
+-- No Data.List fold import: the hostile-macro census below is a
+-- total explicit strict recursion (INV-QUAL-004).
 import System.FilePath (takeFileName)
 
 -- | Canonical target triple for the CoreCLR JIT bindist.
@@ -161,7 +162,13 @@ clrLeakedHostMacrosB11 defs =
   [macro | (macro, hit) <- zip hostileHostMacros hits, hit]
   where
     hits :: [Bool]
-    hits = Data.List.foldl' mark [False, False, False, False, False] defs
+    hits = foldDefs [False, False, False, False, False] defs
+    -- Total: explicit strict recursion over the definitions replacing
+    -- the former 'Data.List.foldl'' site (INV-QUAL-004).
+    foldDefs :: [Bool] -> [String] -> [Bool]
+    foldDefs acc [] = acc
+    foldDefs acc (def : rest) =
+      let acc' = mark acc def in acc' `seq` foldDefs acc' rest
     mark :: [Bool] -> String -> [Bool]
     mark [seenX86, seenAarch64, seenDarwin, seenLinux, seenMingw] def =
       [ seenX86 || def == "x86_64_HOST_ARCH"

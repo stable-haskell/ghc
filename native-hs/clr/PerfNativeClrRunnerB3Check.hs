@@ -18,7 +18,7 @@
 --   the @sum@\/@length@\/@filter@ traversals in 'staticMetricsIn';
 -- * 'ClrTelemetryProfiler.resolveEntryB3': one 'foldr' pass with a
 --   single per-method lowering behind 'resolveEntryMethodIn';
--- * 'ClrTelemetryProfiler.countNodes': strict 'foldl'' throughout;
+-- * 'ClrTelemetryProfiler.countNodes': explicit strict recursion throughout;
 -- * 'ClrNofibHarness.reportCountsB3': one strict @(total, passed)@
 --   fold behind 'nofibReportJsonB10';
 -- * 'ClrNofibHarness.findJstgEntryB3': first-hit walk in
@@ -60,7 +60,8 @@ module Main (main) where
 import Data.Char (toLower)
 import Data.Either (isRight)
 import Data.List (isInfixOf, isSuffixOf)
-import qualified Data.List (foldl)
+-- No Data.List fold import: every fold below is a total explicit
+-- strict recursion (INV-QUAL-004).
 import Data.Word (Word32)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
@@ -246,11 +247,17 @@ legacyOneLine (ks, t0, t6) =
         && ktOracle t6 == ksExpected ks
     verdict = if ok then "OK" else "MISMATCH"
 
--- | Legacy node census: lazy left folds throughout.
+-- | Legacy node census: value-identical to the legacy lazy left
+-- folds, threaded through total explicit strict recursion
+-- (INV-QUAL-004).
 legacyCountNodes :: MstgModule -> NodeCounts
-legacyCountNodes mm = Data.List.foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
+legacyCountNodes mm = foldLegacy zeroNodes (map nodesItem (mstgItems mm))
   where
-    nodesItem (MBindGroup _ binds) = Data.List.foldl addNodes zeroNodes (map nodesBind binds)
+    foldLegacy :: NodeCounts -> [NodeCounts] -> NodeCounts
+    foldLegacy acc [] = acc
+    foldLegacy acc (n : rest) =
+      let acc' = addNodes acc n in acc' `seq` foldLegacy acc' rest
+    nodesItem (MBindGroup _ binds) = foldLegacy zeroNodes (map nodesBind binds)
     nodesItem (MStringItem _ _) = zeroNodes
     nodesBind (MstgBind _ rhs) = nodesRhs rhs
     nodesRhs (MClosure _ _ _ _ body _ _) = nodesExpr body
@@ -265,11 +272,11 @@ legacyCountNodes mm = Data.List.foldl addNodes zeroNodes (map nodesItem (mstgIte
       MCon _ _ -> zeroNodes {ncCon = 1}
       MOp _ _ _ _ -> zeroNodes
       MCase scrut _ _ alts ->
-        Data.List.foldl addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
+        foldLegacy (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
       MLet _ binds body ->
-        Data.List.foldl addNodes (nodesExpr body) (map nodesBind binds)
+        foldLegacy (nodesExpr body) (map nodesBind binds)
       MLetNoEscape _ binds body ->
-        Data.List.foldl addNodes (nodesExpr body) (map nodesBind binds)
+        foldLegacy (nodesExpr body) (map nodesBind binds)
       MTick _ body -> nodesExpr body
       MDirectCall _ _ _ -> zeroNodes {ncDirectCall = 1}
       MPureRecCall _ _ _ _ -> zeroNodes {ncPureRec = 1}

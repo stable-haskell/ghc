@@ -147,10 +147,6 @@ import Control.Monad (foldM, when)
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
 import Data.List (isPrefixOf, isSuffixOf, partition, sortOn, stripPrefix)
--- Qualified-only: 'Data.List.foldl'' compiles '-Werror'-clean on both
--- GHC 9.8.4 (needs the import) and GHC 9.14 (unqualified would clash
--- with the 'Prelude' re-export).
-import qualified Data.List (foldl')
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble, float2Double)
 import qualified Data.Map.Strict as Map
@@ -641,7 +637,12 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
                   [identKey (Ast.binderIdent b) | b <- binders])
                 (_, nn', fs') = goExpr topName e (armScope, nn, fs)
             in (sc, nn', fs')
-      in Data.List.foldl' go (base, nS, funsS) alts
+          -- Total: explicit strict recursion over case arms
+          -- (no bare 'foldl'').
+          foldAlts acc [] = acc
+          foldAlts acc (a : rest) =
+            let acc' = go acc a in acc' `seq` foldAlts acc' rest
+      in foldAlts (base, nS, funsS) alts
     goExpr topName (Ast.AstTick _ e) sc = goExpr topName e sc
     goExpr topName (Ast.AstLet _ binds body) sc =
       goLet topName binds body sc
@@ -654,7 +655,13 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
       let scope1 = Set.union scope (Set.fromList
             [identKey (Ast.binderIdent b) | Ast.AstBind b _ <- binds])
           (_, n1, funs1) =
-            Data.List.foldl' (goLocal topName scope1) (scope1, n, funs) binds
+            foldBinds (scope1, n, funs) binds
+          -- Total: explicit strict recursion over let bindings
+          -- (no bare 'foldl'').
+          foldBinds acc [] = acc
+          foldBinds acc (b : rest) =
+            let acc' = goLocal topName scope1 acc b
+            in acc' `seq` foldBinds acc' rest
       in goExpr topName body (scope1, n1, funs1)
     goLocal :: String -> Set.Set String
       -> (Set.Set String, Int, [LocalFun])
@@ -919,7 +926,9 @@ conDataTagSite = FieldRefSite conDataRef "tag" TInt32
 -- 'head', 'tail', 'init', 'last', 'fromJust', 'read', and '(!!)' are
 -- banned in this module (INV-QUAL-004): every list lookup goes through
 -- 'indexList' (fail-closed 'Maybe') or 'totalLast', and every fold
--- through strict qualified 'Data.List.foldl''. The hot 'ConData'
+-- through total explicit strict recursion (complete '[]' \/ '(:)'
+-- patterns with a 'seq'-forced accumulator, no bare 'foldl''). The hot
+-- 'ConData'
 -- lanes are named once ('conDataR0', 'conDataR1', 'conDataX0') and
 -- the lane lists are built from them, so no call site indexes at
 -- all; variable lane projections ('laneSite' in 'dataArm') resolve
@@ -936,11 +945,14 @@ indexList xs i
     go (_ : ys) n = go ys (n - 1)
 
 -- | Total tail element: 'Nothing' on empty input, replacing 'last'.
+-- Total: explicit strict recursion over the spine (no bare 'foldl'').
 totalLast :: [a] -> Maybe a
-totalLast = Data.List.foldl' step Nothing
+totalLast = goLast Nothing
   where
-    step :: Maybe a -> a -> Maybe a
-    step _ y = Just y
+    goLast :: Maybe a -> [a] -> Maybe a
+    goLast acc [] = acc
+    goLast _ (y : rest) =
+      let acc' = Just y in acc' `seq` goLast acc' rest
 
 -- | The hot @r0@ object lane, named once so call sites never index.
 conDataR0 :: FieldRefSite
@@ -2058,12 +2070,17 @@ parseDec ('-' : rest) = negate <$> parseDigits rest
 parseDec text = parseDigits text
 
 -- | Parse a nonempty all-digit string.
+-- Total: explicit strict recursion over the digits (no bare 'foldl'').
 parseDigits :: String -> Maybe Integer
 parseDigits text
   | null text = Nothing
-  | all isDigit text = Just (Data.List.foldl' step 0 text)
+  | all isDigit text = Just (goDigits 0 text)
   | otherwise = Nothing
   where
+    goDigits :: Integer -> String -> Integer
+    goDigits acc [] = acc
+    goDigits acc (c : rest) =
+      let acc' = step acc c in acc' `seq` goDigits acc' rest
     step :: Integer -> Char -> Integer
     step acc c = acc * 10 + toInteger (fromEnum c - fromEnum '0')
     isDigit :: Char -> Bool
@@ -2077,6 +2094,17 @@ hexBytes (hi : lo : rest) = do
   b <- hexPair hi lo
   more <- hexBytes rest
   Just (b : more)
+
+-- | Total strict big-endian byte accumulation replacing the former
+-- 'Data.List.foldl'' sites (INV-QUAL-004): complete '[]' \/ '(:)'
+-- patterns with a 'seq'-forced accumulator.
+bytesValueBE :: [Int] -> Integer
+bytesValueBE = goBytes 0
+  where
+    goBytes :: Integer -> [Int] -> Integer
+    goBytes acc [] = acc
+    goBytes acc (b : rest) =
+      let acc' = acc * 256 + toInteger b in acc' `seq` goBytes acc' rest
 
 -- | Value of one lowercase hex pair.
 hexPair :: Char -> Char -> Maybe Int
@@ -2106,12 +2134,12 @@ lowerLiteral lit = case lit of
   Ast.FloatBits bits -> do
     bytes <- maybe (Left "bad float literal bits") Right (hexBytes bits)
     when (length bytes /= 4) (Left "bad float literal width")
-    let w = Data.List.foldl' (\acc b -> acc * 256 + toInteger b) 0 bytes
+    let w = bytesValueBE bytes
     Right (TFloat64, [ILdcR8 (float2Double (castWord32ToFloat (fromInteger w)))])
   Ast.DoubleBits bits -> do
     bytes <- maybe (Left "bad double literal bits") Right (hexBytes bits)
     when (length bytes /= 8) (Left "bad double literal width")
-    let w = Data.List.foldl' (\acc b -> acc * 256 + toInteger b) 0 bytes
+    let w = bytesValueBE bytes
     Right (TFloat64, [ILdcR8 (castWord64ToDouble (fromInteger w))])
   Ast.NullAddrLiteral -> Right (TObject, [ILdNull])
   Ast.RubbishLiteral reps -> case reps of
@@ -3290,6 +3318,14 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
         bump Nothing = Just (ParamUse False True)
         bump (Just u) = Just (u { puOther = True })
     isTracked key = Set.member key tracked
+    -- Total: one explicit strict recursion replacing every former
+    -- 'Data.List.foldl'' site in this scan (INV-QUAL-004): complete
+    -- '[]' \/ '(:)' patterns with a 'seq'-forced accumulator.
+    foldScanStrict :: (UnitScan -> a -> UnitScan) -> UnitScan -> [a]
+      -> UnitScan
+    foldScanStrict _ s [] = s
+    foldScanStrict f s (x : rest) =
+      let s' = f s x in s' `seq` foldScanStrict f s' rest
     -- go scrutinee expr scan
     go :: Bool -> Ast.AstExpr -> UnitScan -> UnitScan
     go _ (Ast.AstLit _) s = s
@@ -3307,7 +3343,7 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     go scrut (Ast.AstCase scrutE binder _ alts) s =
       let sScrut = go True scrutE s
           sBind = shadowBinder binder sScrut
-      in Data.List.foldl' (goAlt scrut) sBind alts
+      in foldScanStrict (goAlt scrut) sBind alts
     go scrut (Ast.AstTick _ e) s = go scrut e s
     go scrut (Ast.AstLet _ binds body') s =
       goLets scrut binds body' s
@@ -3318,7 +3354,7 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     -- tracked argument occurrence is a value use.
     foldCallArgs fkey args s
       | fkey == selfKey =
-          Data.List.foldl' selfArg s (zip [0 :: Int ..] args)
+          foldScanStrict selfArg s (zip [0 :: Int ..] args)
       | otherwise = foldArgs args s
       where
         selfArg s' (i, Ast.AstVar v)
@@ -3331,12 +3367,12 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
         selfArg s' _ = s'
     goAlt :: Bool -> UnitScan -> Ast.AstAlt -> UnitScan
     goAlt scrut s (Ast.AstAlt _ binders e) =
-      go scrut e (Data.List.foldl' (flip shadowBinder) s binders)
+      go scrut e (foldScanStrict (flip shadowBinder) s binders)
     goLets :: Bool -> [Ast.AstBind] -> Ast.AstExpr -> UnitScan
       -> UnitScan
     goLets scrut binds body' s =
-      let sBinds = Data.List.foldl' shadowBind s binds
-      in go scrut body' (Data.List.foldl' (goRhs scrut) sBinds binds)
+      let sBinds = foldScanStrict shadowBind s binds
+      in go scrut body' (foldScanStrict (goRhs scrut) sBinds binds)
     -- Right-hand sides: lifted closures lower (and analyze) as their
     -- own units, so occurrences inside them veto the outer reading;
     -- every other shape lowers inline and shares the outer scope.
@@ -3358,12 +3394,12 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
         veto _ (Ast.AstApp f args) s' =
           foldArgs args (vetoFun f s')
         veto _ (Ast.AstCase scrutE _ _ alts) s' =
-          Data.List.foldl' vetoAlt (veto True scrutE s') alts
+          foldScanStrict vetoAlt (veto True scrutE s') alts
         veto _ (Ast.AstTick _ e') s' = veto True e' s'
         veto _ (Ast.AstLet _ binds body') s' =
-          veto True body' (Data.List.foldl' vetoBind s' binds)
+          veto True body' (foldScanStrict vetoBind s' binds)
         veto _ (Ast.AstLetNoEscape _ binds body') s' =
-          veto True body' (Data.List.foldl' vetoBind s' binds)
+          veto True body' (foldScanStrict vetoBind s' binds)
         veto _ _ s' = s'
         vetoFun f s'
           | isTracked (identKey f) = markOther (identKey f) s'
@@ -3386,7 +3422,7 @@ scanUnit tracked selfKey paramOrder body = go False body emptyScan
     shadowBind :: UnitScan -> Ast.AstBind -> UnitScan
     shadowBind s (Ast.AstBind binder _) = shadowBinder binder s
     foldArgs :: [Ast.AstArg] -> UnitScan -> UnitScan
-    foldArgs args s = Data.List.foldl' arg s args
+    foldArgs args s = foldScanStrict arg s args
       where
         arg s' (Ast.AstVar v) =
           let key = identKey v
@@ -11592,8 +11628,14 @@ lowerCase scrut binder altType alts =
 unifyCaseTypes :: [CilType] -> CilType
 unifyCaseTypes raw = case filter (/= TVoid) raw of
   [] -> TVoid
-  (t : ts) -> Data.List.foldl' step t ts
+  -- Total: explicit strict recursion over the case types
+  -- (no bare 'foldl'').
+  (t : ts) -> goUnify t ts
   where
+    goUnify :: CilType -> [CilType] -> CilType
+    goUnify acc [] = acc
+    goUnify acc (b : rest) =
+      let acc' = step acc b in acc' `seq` goUnify acc' rest
     step a b
       | a == b = a
       | (a == TInt32 && b == TInt64) || (a == TInt64 && b == TInt32) = TInt64

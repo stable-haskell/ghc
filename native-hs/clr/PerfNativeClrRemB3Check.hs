@@ -64,7 +64,8 @@ import qualified ClrLiveNofibCorpus as Corpus
 import qualified ClrLiveNofibKernels as Kernels
 import qualified ClrNofibHarness as Harness
 import qualified ClrNofibLiveExe as LiveExe
-import qualified Data.List (foldl')
+-- No Data.List fold import: the one census below is a total explicit
+-- strict recursion (INV-QUAL-004).
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.CPUTime (getCPUTime)
@@ -395,10 +396,16 @@ liveExeChecks =
 timeLookups :: [Corpus.LiveProgram] -> Int -> IO (Integer, Int)
 timeLookups progs reps = do
   t0 <- getCPUTime
-  let total = Data.List.foldl' (\acc _ ->
-        case Corpus.lookupProgramB3 "zzz-no-such-bench" progs of
-          Just _ -> acc + 1000000
-          Nothing -> acc + 1) 0 [1 .. reps]
+  let total = goProbes 0 [1 .. reps]
+      -- Total: explicit strict recursion over the miss probes
+      -- (no bare 'foldl'').
+      goProbes :: Int -> [Int] -> Int
+      goProbes acc [] = acc
+      goProbes acc (_ : rest) =
+        let acc' = case Corpus.lookupProgramB3 "zzz-no-such-bench" progs of
+              Just _ -> acc + 1000000
+              Nothing -> acc + 1
+        in acc' `seq` goProbes acc' rest
   total `seq` do
     t1 <- getCPUTime
     return (t1 - t0, total)

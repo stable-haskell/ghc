@@ -32,7 +32,7 @@
 --   'jsonEscape' delegates with a byte-identical literal;
 -- * 'intercalateB11': single-pass 'ShowS' separator join (the legacy
 --   local @join@ re-appended on every element);
--- * 'totalsB11': one strict 'foldl'' pass accumulates all ten corpus
+-- * 'totalsB11': one explicit strict-recursion pass accumulates all ten corpus
 --   totals (the legacy totals ran one 'sum' traversal per metric);
 --   'renderTotals' delegates with a byte-identical object;
 -- * 'renderKernelRowB11'\/'renderCellB11': single-pass 'ShowS' row
@@ -63,7 +63,8 @@ module ClrPerfJsonEmitter
   ) where
 
 import ClrBenchCorpus (KernelSpec (..), kernelModules)
-import qualified Data.List (foldl')
+-- No Data.List fold import: the totals census below is a total
+-- explicit strict recursion (INV-QUAL-004).
 import MstgAst (miName, mstgName)
 import ClrTelemetryProfiler
   ( KernelTelemetry (..)
@@ -249,8 +250,15 @@ data TotalsB11 = TotalsB11
 -- one 'sum' traversal per metric; this runs one traversal total
 -- with the same arithmetic on every row.
 totalsB11 :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> TotalsB11
-totalsB11 = Data.List.foldl' step zero
+totalsB11 = foldTotals zero
   where
+    -- Total: explicit strict recursion over the kernel rows replacing
+    -- the former 'Data.List.foldl'' site (INV-QUAL-004).
+    foldTotals :: TotalsB11
+      -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> TotalsB11
+    foldTotals acc [] = acc
+    foldTotals acc (row : rest) =
+      let acc' = step acc row in acc' `seq` foldTotals acc' rest
     zero :: TotalsB11
     zero = TotalsB11 0 0 0 0 0 0 0 0 0 0
     step :: TotalsB11 -> (KernelSpec, KernelTelemetry, KernelTelemetry) -> TotalsB11

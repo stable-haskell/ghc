@@ -71,7 +71,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (toLower)
 import Data.List (isInfixOf)
-import qualified Data.List (foldl')
 import Data.Word (Word32)
 import MstgAst
 import MstgEval (EvalError (..), evalModuleCount)
@@ -219,7 +218,14 @@ bodyCensusB3 :: [MethodBodyInfo] -> (Int, Int, Int, Int, Int)
 bodyCensusB3 bodies = (bytes, nin, ntail, nvol, if seen then mx else 0)
   where
     (bytes, nin, ntail, nvol, mx, seen) =
-      Data.List.foldl' step (0, 0, 0, 0, 0, False) bodies
+      foldBodies (0, 0, 0, 0, 0, False) bodies
+    -- Total: explicit strict recursion over method bodies
+    -- (no bare 'foldl'').
+    foldBodies :: (Int, Int, Int, Int, Int, Bool) -> [MethodBodyInfo]
+      -> (Int, Int, Int, Int, Int, Bool)
+    foldBodies acc [] = acc
+    foldBodies acc (body : rest) =
+      let acc' = step acc body in acc' `seq` foldBodies acc' rest
     step :: (Int, Int, Int, Int, Int, Bool)
          -> MethodBodyInfo
          -> (Int, Int, Int, Int, Int, Bool)
@@ -233,7 +239,13 @@ bodyCensusB3 bodies = (bytes, nin, ntail, nvol, if seen then mx else 0)
           m'' = if s then max m m' else m'
       in b' `seq` n' `seq` t' `seq` v' `seq` m'' `seq` (b', n', t', v', m'', True)
     instrCensus :: [DecodedInstr] -> (Int, Int, Int)
-    instrCensus = Data.List.foldl' imstep (0, 0, 0)
+    instrCensus = foldInstrs (0, 0, 0)
+    -- Total: explicit strict recursion over decoded instructions
+    -- (no bare 'foldl'').
+    foldInstrs :: (Int, Int, Int) -> [DecodedInstr] -> (Int, Int, Int)
+    foldInstrs acc [] = acc
+    foldInstrs acc (i : rest) =
+      let acc' = imstep acc i in acc' `seq` foldInstrs acc' rest
     imstep :: (Int, Int, Int) -> DecodedInstr -> (Int, Int, Int)
     imstep (n, t, v) i =
       let n' = n + 1
@@ -285,9 +297,15 @@ heapAllocSites nc = ncCon nc + ncAllocCon nc
 -- deeply-nested modules cannot pile up pending @addNodes@
 -- applications (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
 countNodes :: MstgModule -> NodeCounts
-countNodes mm = Data.List.foldl' addNodes zeroNodes (map nodesItem (mstgItems mm))
+countNodes mm = foldCounts zeroNodes (map nodesItem (mstgItems mm))
   where
-    nodesItem (MBindGroup _ binds) = Data.List.foldl' addNodes zeroNodes (map nodesBind binds)
+    -- Total: explicit strict recursion over census rows replacing the
+    -- former 'Data.List.foldl'' sites (INV-QUAL-004).
+    foldCounts :: NodeCounts -> [NodeCounts] -> NodeCounts
+    foldCounts acc [] = acc
+    foldCounts acc (n : rest) =
+      let acc' = addNodes acc n in acc' `seq` foldCounts acc' rest
+    nodesItem (MBindGroup _ binds) = foldCounts zeroNodes (map nodesBind binds)
     nodesItem (MStringItem _ _) = zeroNodes
     nodesBind (MstgBind _ rhs) = nodesRhs rhs
     nodesRhs (MClosure _ _ _ _ body _ _) = nodesExpr body
@@ -302,11 +320,11 @@ countNodes mm = Data.List.foldl' addNodes zeroNodes (map nodesItem (mstgItems mm
       MCon _ _ -> zeroNodes {ncCon = 1}
       MOp _ _ _ _ -> zeroNodes
       MCase scrut _ _ alts ->
-        Data.List.foldl' addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
+        foldCounts (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
       MLet _ binds body ->
-        Data.List.foldl' addNodes (nodesExpr body) (map nodesBind binds)
+        foldCounts (nodesExpr body) (map nodesBind binds)
       MLetNoEscape _ binds body ->
-        Data.List.foldl' addNodes (nodesExpr body) (map nodesBind binds)
+        foldCounts (nodesExpr body) (map nodesBind binds)
       MTick _ body -> nodesExpr body
       MDirectCall _ _ _ -> zeroNodes {ncDirectCall = 1}
       MPureRecCall _ _ _ _ -> zeroNodes {ncPureRec = 1}
