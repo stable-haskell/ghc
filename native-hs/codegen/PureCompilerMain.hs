@@ -925,10 +925,10 @@ defaultOutputJar sources = case reverse sources of
 -- | Ensure one JSTG document ends with a newline so multi-module
 -- output stays clean newline-delimited JSON on stdout.
 ensureNewline :: BS.ByteString -> BS.ByteString
-ensureNewline bs
-  | BS.null bs = bs
-  | BS.last bs == 10 = bs
-  | otherwise = BS.snoc bs 10
+ensureNewline bs = case BS.unsnoc bs of
+  Nothing -> bs
+  Just (_, 10) -> bs
+  Just _ -> BS.snoc bs 10
 
 -- | Read stdin bytes when @-@ is among the inputs.
 readStdinInput :: [FilePath] -> IO (Either String (Maybe BS.ByteString))

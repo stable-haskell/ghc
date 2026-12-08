@@ -51,6 +51,7 @@ module EnvelopePackager
 import qualified Data.ByteString as BS
 import Data.Char (isDigit)
 import Data.List (nub, sort, sortOn)
+import qualified Data.List (foldl')
 import Jstg.SrcLocRewrite (normalizeNixStoreLibraryPath, rewriteSrcLocFileArgs)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -246,7 +247,7 @@ checkTableWindows :: PackagedEnvelope -> [Int] -> FinishedMethod -> Either Strin
 checkTableWindows env placed m = go (fmCode m)
   where
     owner = peOwner env
-    infoSlots = foldl max 0 [i + 1 | i <- placed]
+    infoSlots = Data.List.foldl' max 0 [i + 1 | i <- placed]
     go [] = Right ()
     go (FGetField o name desc : FLdcInt idx : FArrayLoad : rest)
       | o == owner = do
