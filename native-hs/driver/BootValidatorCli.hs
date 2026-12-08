@@ -31,8 +31,6 @@ module BootValidatorCli
   , deadlineFits
   ) where
 
-import qualified Data.List (foldl')
-
 -- | Caller-owned invocation contract. The jar/classpath binding is NOT
 -- carried here: the future supervised caller binds the exact R5-built
 -- validator artifact and passes its launch path through 'cliJava'.
@@ -170,9 +168,9 @@ unescapeField = go []
     go acc (c : rest) = go (c : acc) rest
 
 -- B3: single-pass row classifier. The old shape ran up to three
--- separate 'all'/'any' scans over the rows per exit code; this fold
--- collects every flag in one left-to-right pass with strict fields so
--- no per-row thunk chain is retained. Meanings are unchanged.
+-- separate 'all'/'any' scans over the rows per exit code; this strict
+-- walk collects every flag in one left-to-right pass with strict
+-- fields so no per-row thunk chain is retained. Meanings are unchanged.
 data VerdictFlags = VerdictFlags
   { flagsAllValid :: !Bool
   , flagsAnyRefused :: !Bool
@@ -181,8 +179,13 @@ data VerdictFlags = VerdictFlags
   }
 
 classifyVerdicts :: [DocVerdict] -> VerdictFlags
-classifyVerdicts = Data.List.foldl' step (VerdictFlags True False False True)
+classifyVerdicts = go (VerdictFlags True False False True)
   where
+    go :: VerdictFlags -> [DocVerdict] -> VerdictFlags
+    go acc [] = acc
+    go acc (verdict : rest) =
+      let acc' = step acc verdict
+      in acc' `seq` go acc' rest
     step acc verdict = VerdictFlags
       (flagsAllValid acc && isValid verdict)
       (flagsAnyRefused acc || isRefused verdict)

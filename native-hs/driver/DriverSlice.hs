@@ -49,11 +49,14 @@ module DriverSlice
   , PublishEvent (..)
   , publishOrderOk
   , resolveVisibleArtifact
+    -- * Total path helpers (single strict pass each)
+  , hasHsSuffix
+  , breakLastSlash
+  , dropTrailingSlash
   ) where
 
 import Control.Exception (SomeException, try)
 import Data.List (isSuffixOf)
-import qualified Data.List (foldl')
 import System.Environment (lookupEnv)
 import System.Posix.Files (fileAccess)
 
@@ -247,15 +250,15 @@ parseTimeout raw = case reads raw of
 -- The input-size-dependent loops in this module are linearized
 -- without changing a single verdict, path, or event ordering:
 --
--- * 'hasHsSuffix' decides the suffix with one strict left fold
---   carrying the last three bytes (plus a length count) instead of
---   the 'length' plus 'drop' traversals.
+-- * 'hasHsSuffix' decides the suffix with one explicit strict
+--   recursion carrying the last three bytes (plus a length count)
+--   instead of the 'length' plus 'drop' traversals.
 -- * 'stripTrailingSlashes' (inside 'installToolsFor'),
 --   'dropTrailingSlash', and 'breakLastSlash' split at the last
---   slash with one strict left fold each (remembering the last
---   separator index or the end of the last non-slash run) instead of
---   the double-'reverse' plus repeated 'init'\/'last' copies. The
---   lone-@/@ and empty-path verdicts are unchanged.
+--   slash with one explicit strict recursion each (remembering the
+--   last separator index or the end of the last non-slash run)
+--   instead of the double-'reverse' plus repeated 'init'\/'last'
+--   copies. The lone-@/@ and empty-path verdicts are unchanged.
 -- * 'parseArgs' already accumulates sources on a reversed spine
 --   ('pSourcesRev'); 'publishOrderOk' is already a single pass.
 --   Neither is touched.
@@ -266,14 +269,19 @@ parseTimeout raw = case reads raw of
 -- | The driver fails closed on anything that is not an existing @.hs@
 -- file; the suffix half of that check is pure and lives here, while
 -- the existence half needs I/O and stays outside this slice. The
--- suffix is decided by one strict left fold carrying the element
--- count and the last three bytes instead of 'length' plus 'drop'.
--- See Note [B3 Driver Sub-B3 Slice Perf].
+-- suffix is decided by one explicit strict recursion carrying the
+-- element count and the last three bytes instead of 'length' plus
+-- 'drop'. See Note [B3 Driver Sub-B3 Slice Perf].
 hasHsSuffix :: FilePath -> Bool
 hasHsSuffix src =
-  let (n, last3) = Data.List.foldl' step (0 :: Int, []) src
+  let (n, last3) = go (0 :: Int, []) src
   in n > 3 && last3 == ".hs"
   where
+    go :: (Int, String) -> String -> (Int, String)
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = step acc c
+      in acc' `seq` go acc' rest
     step (n, kept) c =
       let n' = n + 1
           kept' = case kept of
@@ -578,28 +586,39 @@ dirNameOf p = case breakLastSlash (dropTrailingSlash p) of
   Just (dir, _) -> if null dir then "/" else dir
 
 -- | Split at the last @/@: @Just (dir, base)@, or 'Nothing' when
--- there is no slash. One strict left fold remembers the last
--- separator index instead of the double-'reverse' split.
+-- there is no slash. One explicit strict recursion remembers the
+-- last separator index instead of the double-'reverse' split.
 -- See Note [B3 Driver Sub-B3 Slice Perf].
 breakLastSlash :: FilePath -> Maybe (FilePath, FilePath)
-breakLastSlash s = case Data.List.foldl' step (Nothing, 0 :: Int) s of
+breakLastSlash s = case go (Nothing, 0 :: Int) s of
   (Nothing, _) -> Nothing
   (Just i, _) -> Just (take i s, drop (i + 1) s)
   where
+    go :: (Maybe Int, Int) -> String -> (Maybe Int, Int)
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = step acc c
+      in acc' `seq` go acc' rest
     step (acc, i) c =
       let i' = i + 1
       in i' `seq` (if c == '/' then Just i else acc, i')
 
--- | Strip trailing slashes, keeping a lone @"/"@ intact. One strict
--- left fold records the end of the last non-slash run; a fully
--- slashed nonempty path keeps a single slash. Byte-identical to the
--- old repeated-'init' loop. See Note [B3 Driver Sub-B3 Slice Perf].
+-- | Strip trailing slashes, keeping a lone @"/"@ intact. One
+-- explicit strict recursion records the end of the last non-slash
+-- run; a fully slashed nonempty path keeps a single slash.
+-- Byte-identical to the old repeated-'init' loop.
+-- See Note [B3 Driver Sub-B3 Slice Perf].
 dropTrailingSlash :: FilePath -> FilePath
 dropTrailingSlash p =
   let stripped = take kept p
   in if null stripped && not (null p) then "/" else stripped
   where
-    (kept, _) = Data.List.foldl' step (0 :: Int, 0 :: Int) p
+    (kept, _) = go (0 :: Int, 0 :: Int) p
+    go :: (Int, Int) -> String -> (Int, Int)
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = step acc c
+      in acc' `seq` go acc' rest
     step (lastKeep, i) c =
       let i' = i + 1
       in i' `seq` if c == '/' then (lastKeep, i') else (i', i')

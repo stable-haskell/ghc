@@ -61,6 +61,15 @@ isRefusal _ = False
 toW8 :: Char -> Word8
 toW8 = fromIntegral . fromEnum
 
+-- | Strict left walk feeding chunks in order. Total: complete
+-- @[]@\/@(:)@ patterns with a 'seq'-forced accumulator instead of
+-- the lazy 'Prelude.foldl', which would pile a thunk per chunk.
+feedAll :: CaptureState -> [[Word8]] -> CaptureState
+feedAll acc [] = acc
+feedAll acc (chunk : rest) =
+  let acc' = feedBytes acc chunk
+  in acc' `seq` feedAll acc' rest
+
 -- | Deterministic test stream of exactly n bytes.
 genStream :: Int -> [Word8]
 genStream n = map toW8 (take n (cycle ['A' .. 'Z']))
@@ -332,17 +341,17 @@ main = do
   let stExact = feedBytes (newCapture 5) [1 .. 5]
   check "feed-exact-cap-kept-all" (captureKept stExact == [1 .. 5])
   check "feed-exact-cap-not-capped" (not (captureCapped stExact))
-  let stChunks = foldl feedBytes (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
+  let stChunks = feedAll (newCapture 5) [[1, 2], [3, 4, 5], [6, 7, 8]]
   check "feed-multi-chunk-prefix" (captureKept stChunks == [1 .. 5])
   check "feed-multi-chunk-total" (captureTotal stChunks == 8)
   check "feed-multi-chunk-capped" (captureCapped stChunks)
   let stEmpty = feedBytes (newCapture 7) []
   check "feed-empty" (captureKept stEmpty == [] && captureTotal stEmpty == 0)
-  let stWide = foldl feedBytes (newCapture 7) (map (: []) [1 .. 200])
+  let stWide = feedAll (newCapture 7) (map (: []) [1 .. 200])
   check "kept-never-exceeds-cap" (length (captureKept stWide) == 7 && captureTotal stWide == 200)
   -- Pure: feeding past a full cap keeps the first-cap prefix and
   -- still counts every byte (surplus discarded, totals exact).
-  let stFull = foldl feedBytes (newCapture 3) [[1, 2, 3], [4, 5], [6, 7, 8, 9]]
+  let stFull = feedAll (newCapture 3) [[1, 2, 3], [4, 5], [6, 7, 8, 9]]
   check "feed-past-full-kept" (captureKept stFull == [1, 2, 3])
   check "feed-past-full-total" (captureTotal stFull == 9)
 

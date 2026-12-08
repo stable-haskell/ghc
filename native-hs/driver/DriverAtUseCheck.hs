@@ -67,7 +67,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck plus execution are owed to a Root strict window; no
 -- GHC\/JVM\/build launch happened here.
-module Main where
+module Main (main) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception (IOException, SomeException, throwIO, try)
@@ -75,7 +75,6 @@ import qualified Data.ByteString as BS
 import Data.Char (isHexDigit)
 import Data.Either (partitionEithers)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import qualified Data.List (foldl')
 import Data.List (isPrefixOf, tails)
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as Text
@@ -201,7 +200,6 @@ data LegSetup = LegSetup
   , lsF1 :: !String
   , lsF2 :: !String
   , lsDocs :: ![(FilePath, String)]
-  , lsDigestPaths :: ![FilePath]
   , lsOrigText :: !String
   , lsOrigBytes :: !BS.ByteString
   , lsLog :: !(IORef [ProbeEvent])
@@ -266,10 +264,10 @@ isMutateEvent event = case event of
 -- the total readers below make the exclusion explicit instead:
 -- 'startsWithSlash'/'startsWithSpace' match the leading constructor,
 -- 'firstPosition' reads the head through 'listToMaybe', 'lastPosition'
--- folds once strictly ('Data.List.foldl'') to the final element, and
--- each ordering guard matches on the 'Maybe' pair so the empty shape
--- refuses the comparison instead of throwing. Verdicts are identical
--- to the old guarded partial reads on every input.
+-- walks once strictly to the final element, and each ordering guard
+-- matches on the 'Maybe' pair so the empty shape refuses the
+-- comparison instead of throwing. Verdicts are identical to the old
+-- guarded partial reads on every input.
 -- See Note [Total At-Use Probes].
 startsWithSlash :: String -> Bool
 startsWithSlash ('/' : _) = True
@@ -283,7 +281,13 @@ firstPosition :: [Int] -> Maybe Int
 firstPosition = listToMaybe
 
 lastPosition :: [a] -> Maybe a
-lastPosition = Data.List.foldl' (\_ pos -> Just pos) Nothing
+lastPosition = go Nothing
+  where
+    go :: Maybe a -> [a] -> Maybe a
+    go acc [] = acc
+    go _ (pos : rest) =
+      let acc' = Just pos
+      in acc' `seq` go acc' rest
 
 -- | True when the reuse mutation did NOT fire strictly after the
 -- final bound document copy was hashed. Either side missing (the trap
@@ -489,7 +493,7 @@ setupDiscovered _leg root copy sup helper schemaVal initialTrap = do
                                   annRef <- newIORef []
                                   trapRef <- newIORef initialTrap
                                   trapErrRef <- newIORef []
-                                  pure (Right (LegSetup root copy schemaVal sup helper sourcePath outPath indexPath frontendPath (length docs) f1 f2 docs (map digestPath (digestRequests disco)) origText origBytes logRef annRef trapRef trapErrRef))
+                                  pure (Right (LegSetup root copy schemaVal sup helper sourcePath outPath indexPath frontendPath (length docs) f1 f2 docs origText origBytes logRef annRef trapRef trapErrRef))
 
 -- | Copy an install tree, preserving symlinks and executable bits.
 -- Anything that is not a directory, symlink, or regular file

@@ -46,7 +46,6 @@ module CliHelpAndCompletions
 import Data.Char (toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sortBy)
 
-import qualified Data.List (foldl')
 import Data.Ord (comparing)
 import qualified Data.Set as Set
 import System.Environment (lookupEnv)
@@ -95,8 +94,9 @@ data CompletionRequest
 -- * 'trimTopic' strips both ends with two one-sided passes and no
 --   'reverse' allocation; 'completeExtensionPath' locates the last dot
 --   with one left-to-right index scan and no 'reverse' copies.
--- * The Levenshtein row fold stays strict ('foldl''); 'trimTopic'
---   reuses the same strict fold instead of growing a new dependency.
+-- * The Levenshtein row walk stays an explicit strict recursion;
+--   'trimTopic' reuses the same strict-recursion shape instead of
+--   growing a new dependency.
 -- * 'suggestUnknownFlag' and 'suggestTopic' intentionally stay
 --   per-query sorts: they run only on the unknown-flag\/unknown-topic
 --   refusal paths, never on a successful render or completion.
@@ -985,14 +985,20 @@ renderTopicHelp kind prog color rawTopic
       s -> "\n" ++ drop 1 s
 
 -- | Trim surrounding spaces from a topic: two one-sided passes with
--- no 'reverse' allocation. The trailing pass is one strict left fold
--- recording the end of the last non-space run. Byte-identical to the
--- old double-'reverse' shape. See Note [B3 Driver Sub-B3 Help Perf].
+-- no 'reverse' allocation. The trailing pass is one explicit strict
+-- recursion recording the end of the last non-space run.
+-- Byte-identical to the old double-'reverse' shape.
+-- See Note [B3 Driver Sub-B3 Help Perf].
 trimTopic :: String -> String
 trimTopic input = take kept stripped
   where
     stripped = dropWhile (== ' ') input
-    kept = fst (Data.List.foldl' step (0 :: Int, 0 :: Int) stripped)
+    kept = fst (go (0 :: Int, 0 :: Int) stripped)
+    go :: (Int, Int) -> String -> (Int, Int)
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = step acc c
+      in acc' `seq` go acc' rest
     step (lastKeep, i) c =
       let i' = i + 1
       in i' `seq` if c == ' ' then (lastKeep, i') else (i', i')
@@ -1035,14 +1041,19 @@ renderAllHelp kind prog color =
 -- | Levenshtein edit distance over two strings. Quadratic time and
 -- linear space; vocabularies here are small. Total: no partial list
 -- operations, so it builds under @-Wx-partial -Werror@. The outer
--- fold is strict ('foldl''): each row is forced before the next
--- begins instead of piling up thunks over long inputs.
+-- walk is an explicit strict recursion: each row is forced before
+-- the next begins instead of piling up thunks over long inputs.
 levenshtein :: String -> String -> Int
-levenshtein xs ys = case Data.List.foldl' step [0 .. length ys] xs of
+levenshtein xs ys = case go [0 .. length ys] xs of
   row -> case reverse row of
     (dist : _) -> dist
     [] -> length xs
   where
+    go :: [Int] -> String -> [Int]
+    go row [] = row
+    go row (x : rest) =
+      let row' = step row x
+      in row' `seq` go row' rest
     step :: [Int] -> Char -> [Int]
     step prev x = case prev of
       [] -> []
@@ -1191,7 +1202,11 @@ completeContext kind prevs prefix = case prevs of
     -- Total last element; @prevs@ is non-empty here, the empty word
     -- keeps the function total without a partial 'last'.
     -- See Note [B20 Partial Function Elimination].
-    lastWord = Data.List.foldl' (\_ w -> w) ""
+    lastWord = walk ""
+      where
+        walk :: String -> [String] -> String
+        walk acc [] = acc
+        walk _ (w : rest) = walk w rest
 
 -- ------------------------------------------------------------ scripts
 

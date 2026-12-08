@@ -21,12 +21,14 @@ module CompilerPolicy
   , compilerPolicyWithDarwinFrontend
   , darwinRuntimeBaseline
   , wrapStageArgv
+    -- * Total path-list scanners (single strict pass each)
+  , scanPaths
+  , validPathList
   ) where
 
 import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (isControl, isAscii)
 import Data.List (isPrefixOf)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.FilePath (isAbsolute, normalise, splitDirectories)
@@ -108,12 +110,12 @@ validProfilePath path =
 -- refusal:
 --
 -- * 'validPathList' decides count, total bytes, and per-path
---   validity in one strict left fold ('scanPaths') instead of four
---   separate traversals ('length', 'sum'\/'map', 'all', plus the
---   'length' inside the probe); duplication stays with the
+--   validity in one explicit strict recursion ('scanPaths') instead
+--   of four separate traversals ('length', 'sum'\/'map', 'all', plus
+--   the 'length' inside the probe); duplication stays with the
 --   'hasNoDuplicates' set-insertion probe, so the whole verdict costs
 --   three traversals instead of six.
--- * 'validPinnedEnv' folds count, total bytes, name\/value validity,
+-- * 'validPinnedEnv' walks count, total bytes, name\/value validity,
 --   the LANG\/LC_ALL presence bit, and the name set in one strict
 --   pass instead of six traversals; the association map for the
 --   PATH\/HOME\/TMPDIR lookups is still built once, as before.
@@ -127,14 +129,20 @@ validProfilePath path =
 -- No flag, no toggle, no benchmark-name rule: every rule is keyed on
 -- list\/set shapes and literal spellings only.
 
--- | One strict left fold collecting the path-list statistics the
--- verdict shares: element count, total bytes, and the conjunction of
--- per-path validity. Duplication stays with the 'hasNoDuplicates'
--- set-insertion probe below, so the whole verdict costs three
--- traversals instead of six. See Note [B3 Driver Sub-B3 Policy Perf].
+-- | One explicit strict recursion collecting the path-list
+-- statistics the verdict shares: element count, total bytes, and the
+-- conjunction of per-path validity. Duplication stays with the
+-- 'hasNoDuplicates' set-insertion probe below, so the whole verdict
+-- costs three traversals instead of six.
+-- See Note [B3 Driver Sub-B3 Policy Perf].
 scanPaths :: [FilePath] -> (Int, Int, Bool)
-scanPaths = Data.List.foldl' step (0, 0, True)
+scanPaths = go (0, 0, True)
   where
+    go :: (Int, Int, Bool) -> [FilePath] -> (Int, Int, Bool)
+    go acc [] = acc
+    go acc (path : rest) =
+      let acc' = step acc path
+      in acc' `seq` go acc' rest
     step (count, total, ok) path =
       let count' = count + 1
           total' = total + length path
@@ -204,15 +212,22 @@ validTmpEnv inputs envMap = case Map.lookup "TMPDIR" envMap of
     validAbsolutePath tmp
       && any (withinRoot tmp) (writableRoots inputs)
 
--- | One strict left fold over the pinned environment: entry count,
--- total name\/value bytes, name\/value validity, the LANG\/LC_ALL
--- presence bit, and the name set for the duplicate probe, in a
--- single pass instead of six traversals. Verdicts are identical to
--- the old conjunction, including refusal on the empty environment.
--- See Note [B3 Driver Sub-B3 Policy Perf].
+-- | One explicit strict recursion over the pinned environment:
+-- entry count, total name\/value bytes, name\/value validity, the
+-- LANG\/LC_ALL presence bit, and the name set for the duplicate
+-- probe, in a single pass instead of six traversals. Verdicts are
+-- identical to the old conjunction, including refusal on the empty
+-- environment. See Note [B3 Driver Sub-B3 Policy Perf].
 scanEnv :: [(String, String)] -> (Int, Int, Bool, Bool, Bool, Set.Set String)
-scanEnv = Data.List.foldl' step (0, 0, True, True, False, Set.empty)
+scanEnv = go (0, 0, True, True, False, Set.empty)
   where
+    go :: (Int, Int, Bool, Bool, Bool, Set.Set String)
+       -> [(String, String)]
+       -> (Int, Int, Bool, Bool, Bool, Set.Set String)
+    go acc [] = acc
+    go acc (entry : rest) =
+      let acc' = step acc entry
+      in acc' `seq` go acc' rest
     step (count, total, namesOk, valuesOk, hasLang, nameSet) (name, value) =
       let count' = count + 1
           total' = total + length name + length value + 1
