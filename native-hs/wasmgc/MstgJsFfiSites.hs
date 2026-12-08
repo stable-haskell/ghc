@@ -341,11 +341,19 @@ planJsImportsB3 mod_ = do
     dedupB3
       :: [((String, String, Bool, FuncType), JsSiteCall)]
       -> [((String, String, Bool, FuncType), JsSiteCall)]
-    dedupB3 = reverse . snd . foldl step (Map.empty, [])
+    -- Explicit strict tail recursion: the lazy 'foldl' spelling would
+    -- pile a thunk per site instead of running in constant space.
+    -- Same first-occurrence order, same fields
+    -- (See Note [B3 WasmGC Host FFI Perf]).
+    dedupB3 pairs = reverse (go Map.empty [] pairs)
       where
-        step (seen, kept) pair
-          | Map.member (show pair) seen = (seen, kept)
-          | otherwise = (Map.insert (show pair) () seen, pair : kept)
+        go _ kept [] = kept
+        go seen kept (pair : rest)
+          | Map.member (show pair) seen = go seen kept rest
+          | otherwise =
+              let seen' = Map.insert (show pair) () seen
+                  kept' = pair : kept
+               in seen' `seq` kept' `seq` go seen' kept' rest
     assign keyed =
       [ JsImportEntry sn sf dyn (jscArgReps c) (jscResReps c) ("imp_" ++ show i) sig
       | (i, ((sn, sf, dyn, sig), c)) <- zip [0 :: Int ..] keyed

@@ -320,11 +320,14 @@ emitDiffComparisonJson pkg suite cmp = build ""
 -- | One pruned/kept stanza record. Pruned entries carry their reason so
 -- unsupported stanzas stay auditable instead of vanishing.
 -- Difference-list assembly (see Note [B3 Stackage Driver Perf]).
+-- The suite-name separator starts with @,@, never with a second @"@:
+-- 'qShowS' already closes the name quote, so a @\",\"@ continuation
+-- would emit a stray @\"\",\"@ pair and malformed JSON.
 emitDispositionJson :: StanzaDisposition -> String
 emitDispositionJson (StanzaKept name) =
-  (("{\"suite\":" ++) . qShowS name . ("\",\"disposition\":\"kept\",\"reason\":\"\"}" ++)) ""
+  (("{\"suite\":" ++) . qShowS name . (",\"disposition\":\"kept\",\"reason\":\"\"}" ++)) ""
 emitDispositionJson (StanzaPruned name reason) =
-  (("{\"suite\":" ++) . qShowS name . ("\",\"disposition\":\"pruned\",\"reason\":" ++) . qShowS reason . ("}" ++)) ""
+  (("{\"suite\":" ++) . qShowS name . (",\"disposition\":\"pruned\",\"reason\":" ++) . qShowS reason . ("}" ++)) ""
 
 -- | Deterministic Markdown report: PASS verdict line, the comparison
 -- tuple table, the reproducer (divergences only), and the explicit

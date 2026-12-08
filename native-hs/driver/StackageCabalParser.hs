@@ -237,9 +237,15 @@ parseVersion s = map readNum (splitDot s)
     splitDot x = case break (== '.') x of
       (a, '.':b) -> a : splitDot b
       (a, _) -> [a]
-    readNum w =
-      let ds = takeWhile isDigit w
-       in foldl (\acc d -> acc * 10 + (fromEnum d - fromEnum '0')) 0 ds
+    -- Explicit strict tail recursion: the lazy 'foldl' spelling would
+    -- pile a thunk per digit instead of running in constant space.
+    -- See Note [B20 Partial Function Elimination] in w245 siblings.
+    readNum w = go 0 (takeWhile isDigit w)
+    go :: Int -> String -> Int
+    go acc [] = acc
+    go acc (d : rest) =
+      let acc' = acc * 10 + (fromEnum d - fromEnum '0')
+       in acc' `seq` go acc' rest
 
 cmpVersion :: String -> String -> Ordering
 cmpVersion a b = compare (pad (parseVersion a)) (pad (parseVersion b))
@@ -655,7 +661,20 @@ runLines tp flags ls = reverse (finish finalCur finalAcc)
     active st = all frActive st
     push Nothing a = a
     push (Just r) a = r : a
-    (finalCur, finalAcc, _) = foldl step (Just (RawStanza "top" "" []), [], []) ls
+    -- Explicit strict tail recursion over the input lines: the lazy
+    -- 'foldl' spelling would pile a thunk per line instead of running
+    -- in constant space. Same visited order, same result.
+    (finalCur, finalAcc, _) =
+      runSteps (Just (RawStanza "top" "" []), [], []) ls
+    runSteps
+      :: (Maybe RawStanza, [RawStanza], [Frame])
+      -> [String]
+      -> (Maybe RawStanza, [RawStanza], [Frame])
+    runSteps state [] = state
+    runSteps (sCur, sAcc, sStack) (line : rest) =
+      let (sCur', sAcc', sStack') = step (sCur, sAcc, sStack) line
+       in sCur' `seq` sAcc' `seq` sStack' `seq`
+            runSteps (sCur', sAcc', sStack') rest
     finish Nothing a = a
     finish (Just r) a = r : a
     addField rs k v = rs { rsFields = rsFields rs ++ [(k, [v])] }
