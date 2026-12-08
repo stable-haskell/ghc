@@ -35,7 +35,38 @@ import java.lang.invoke.MethodHandle;
  *   {@code (int32..)->int32}; {@code ccall __hscore_ftruncate}, unsafe,
  *   {@code (int32,int64,void#)->int32} (the label is the {@code __hscore_}
  *   wrapper, HsBase.h:281, which calls {@code ftruncate(2)}).</li>
+ *   <li>W250 {@code open} row: {@code ccall __hscore_open}, safe and
+ *   interruptible, {@code (addr,int32,word32,void#)->int32} (the label is
+ *   the {@code __hscore_} wrapper, HsBase.h, which calls {@code
+ *   open(2)}).</li>
+ *   <li>W250 {@code fcntl} rows: {@code capi} wrappers {@code
+ *   ...ZC17...ZCfcntl} ({@code (int32,int32,void#)->int32}, read) and
+ *   {@code ...ZC16...ZCfcntl} ({@code (int32,int32,int64,void#)->int32},
+ *   write), plus the nullary {@code __hscore_f_getfl}/{@code
+ *   __hscore_f_setfl} command consts and the {@code __hscore_o_*}
+ *   open-flag consts. See Note [W250 Fcntl Open] below.</li>
  * </ul>
+ *
+ * <p>Note [W250 Fcntl Open]
+ *
+ * <p>The {@code setNonBlockingFD} chain ({@code c_fcntl_read}/{@code
+ * c_fcntl_write} over {@code F_GETFL}/{@code F_SETFL} with {@code
+ * O_NONBLOCK}) runs on real kernel flags: {@link #fcntlRead} and {@link
+ * #fcntlWrite} are direct {@code fcntl(2)} downcalls (errno captured on
+ * {@code -1}, like C), and {@link #open} is a direct {@code open(2)}
+ * downcall whose success is mirror-committed ({@code noteOpened}) under
+ * the owned lifecycle lock exactly like {@code dup}/{@code dup2}. The
+ * command and flag consts are pinned per-OS values (the {@code f_}
+ * commands agree on Darwin and Linux; the {@code o_} flags ride the same
+ * {@code PosixSignalOps} pins the interpreter path uses).
+ *
+ * <p>Both admitted {@code open} shapes (safe, interruptible) execute
+ * synchronously on the capability, exactly like the generic {@code
+ * MallocOps.invokeForeign} downcall path, which never parks: a slow open
+ * (NFS, FUSE, FIFO rendezvous) holds the capability until the kernel
+ * answers, and async exceptions are delivered at scheduler safe points. A
+ * worker-pool offload (the {@code SafeIoOps} shape) remains future work
+ * if slow-open blocking is ever demonstrated on this backend.
  * Safe and unsafe {@code read} share this implementation (the
  * {@code fdReady} precedent): the capability-release distinction of safe
  * calls lives in the emitter, not here.
@@ -116,6 +147,7 @@ public final class PosixFdOps {
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
     "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
+    "open", "fcntl", "fcntl",
   };
 
   private static final int READ = 0;
@@ -125,6 +157,12 @@ public final class PosixFdOps {
   private static final int DUP2 = 4;
   private static final int FTRUNCATE = 5;
   private static final int WRITE = 6;
+  // W250: open(2) plus the two fcntl(2) arities (two-arg read form,
+  // three-arg write form). Both fcntl rows resolve the same libc symbol
+  // with different descriptors.
+  private static final int OPEN = 7;
+  private static final int FCNTL2 = 8;
+  private static final int FCNTL3 = 9;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -146,6 +184,29 @@ public final class PosixFdOps {
     // ssize_t write(int, const void*, size_t)
     FunctionDescriptor.of(
         ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    // int open(const char*, int, int): the fixed three-arg use of the
+    // variadic libc entry (mode_t rides int, like C callers pass it).
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int fcntl(int, int): two-arg commands (F_GETFL, F_GETFD).
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int fcntl(int, int, ...): three-arg commands (F_SETFL, F_SETFD);
+    // the CLong arg rides long (LP64 long).
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
+  };
+
+  /**
+   * Per-row extra downcall options. The variadic libc entries ({@code
+   * open}, three-arg {@code fcntl}) take {@code firstVariadicArg(2)} (the
+   * MallocOps variadic-downcall precedent); every other row takes none.
+   * The errno-capture option rides every row (see {@link #linkHandle}).
+   */
+  private static final Linker.Option[][] EXTRA_OPTIONS = {
+    {}, {}, {}, {}, {}, {}, {},
+    {Linker.Option.firstVariadicArg(2)},
+    {},
+    {Linker.Option.firstVariadicArg(2)},
   };
 
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
@@ -316,11 +377,12 @@ public final class PosixFdOps {
   @SuppressWarnings("restricted")
   private static MethodHandle linkHandle(Binding binding, int index) {
     try {
+      Linker.Option[] extra = EXTRA_OPTIONS[index];
+      Linker.Option[] options = new Linker.Option[extra.length + 1];
+      options[0] = Linker.Option.captureCallState("errno");
+      System.arraycopy(extra, 0, options, 1, extra.length);
       return Linker.nativeLinker()
-          .downcallHandle(
-              binding.addresses[index],
-              DESCRIPTORS[index],
-              Linker.Option.captureCallState("errno"));
+          .downcallHandle(binding.addresses[index], DESCRIPTORS[index], options);
     } catch (IllegalCallerException e) {
       throw new IllegalStateException(
           "REFUSED: PosixFdOps native-profile selection denied while linking: " + e, e);
@@ -426,9 +488,10 @@ public final class PosixFdOps {
    *
    * <p>B3 Posix-IO (See Note [B3 Posix IO Inline Budget]): the probe label
    * is a precomputed constant per call site, not a per-call
-   * concatenation. The only call sites are the {@code read} (output) and
-   * {@code write} (input) facades below, so two constants cover every
-   * success path with zero transient allocation.
+   * concatenation. The only call sites are the {@code read} (output),
+   * {@code write} (input), and {@code open} (input path) facades, so
+   * three constants cover every success path with zero transient
+   * allocation.
    */
   private static void probeLifted(
       Addr buf, LiftedLabel label, NativeSegment seg, long offset, long count) {
@@ -452,7 +515,9 @@ public final class PosixFdOps {
     /** The {@code read} output-target probe label. */
     READ("PosixFdOps read"),
     /** The {@code write} input-source probe label. */
-    WRITE("PosixFdOps write");
+    WRITE("PosixFdOps write"),
+    /** The {@code open} input-source (path) probe label. */
+    OPEN("PosixFdOps open");
 
     final String text;
 
@@ -773,5 +838,230 @@ public final class PosixFdOps {
   /** {@code SEEK_END}: 2 on every profile. Pure constant, errno untouched. */
   public static int seekEnd() {
     return 2;
+  }
+
+  /**
+   * {@code int open(const char* path, int flags, int mode)} (the
+   * {@code __hscore_open} row body on POSIX): the fixed three-arg use of
+   * the variadic libc entry. The path is an input NATIVE {@code Addr}
+   * holding a NUL-terminated byte string (the {@code withFilePath} route);
+   * read-only storage is a legal source, and the NUL must land inside the
+   * owner's remaining span. Success records the fresh open description in
+   * {@link PosixFdTable} and preserves errno; {@code -1} sets the cell
+   * and records nothing. The syscall plus the mirror commit hold the owned
+   * lifecycle lock as one transaction (the dup2 discipline: a recycled
+   * number replaces any prior entry instead of aliasing it).
+   *
+   * <p>See Note [W250 Fcntl Open]: synchronous on the capability.
+   *
+   * @return the new fd, or -1 with errno set
+   */
+  public static int open(Addr path, long flags, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(OPEN, "open");
+    if (flags != (int) flags) {
+      throw refuseOpenFlags(flags);
+    }
+    if (mode != (int) mode) {
+      throw refuseOpenMode(mode);
+    }
+    MemorySegment cPath = openPathSlice(path);
+    synchronized (PosixFdTable.lifecycleLock()) {
+      MemorySegment state = ERRNO_STATE.get();
+      try {
+        int rc = (int) h.invokeExact(state, cPath, (int) flags, (int) mode);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        } else {
+          PosixFdTable.noteOpened(rc);
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("open", t);
+      }
+    }
+  }
+
+  /**
+   * {@code int fcntl(int fd, int cmd)}: two-arg commands ({@code F_GETFL},
+   * {@code F_GETFD}). No table interaction (flags are not identity), errno
+   * set on {@code -1} only, like C. See Note [W250 Fcntl Open].
+   *
+   * @return the command answer, or -1 with errno set
+   */
+  public static int fcntlRead(long fd, long cmd) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(FCNTL2, "fcntl");
+    int ifd = checkedFd(fd, "fcntl");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, ifd, (int) cmd);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("fcntl", t);
+    }
+  }
+
+  /**
+   * {@code int fcntl(int fd, int cmd, long arg)}: three-arg commands
+   * ({@code F_SETFL}, {@code F_SETFD}); the CLong arg rides long (LP64
+   * long, the MallocOps variadic-downcall precedent). No table
+   * interaction, errno set on {@code -1} only, like C. See Note [W250
+   * Fcntl Open].
+   *
+   * @return 0, or -1 with errno set
+   */
+  public static int fcntlWrite(long fd, long cmd, long arg) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(FCNTL3, "fcntl");
+    int ifd = checkedFd(fd, "fcntl");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, ifd, (int) cmd, arg);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("fcntl", t);
+    }
+  }
+
+  /**
+   * W250 fcntl/open const legs (pure, errno untouched, no park). The
+   * {@code f_} commands agree on Darwin and Linux; the {@code o_} flags
+   * ride the {@code PosixSignalOps} OS pins the interpreter path uses
+   * (see {@code MallocOps.invokeForeign}). The C int result returns via
+   * the established {@code i2l} convention at the call site. See Note
+   * [W250 Fcntl Open].
+   */
+  public static int fcntlGetfl() {
+    return 3;
+  }
+
+  /** {@code F_SETFL}: 4 on every profile. Pure constant, errno untouched. */
+  public static int fcntlSetfl() {
+    return 4;
+  }
+
+  /** {@code O_NONBLOCK}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oNonblock() {
+    return PosixSignalOps.oNonblock();
+  }
+
+  /** {@code O_RDONLY}: 0 on every profile. Pure constant, errno untouched. */
+  public static int oRdonly() {
+    return 0;
+  }
+
+  /** {@code O_WRONLY}: 1 on every profile. Pure constant, errno untouched. */
+  public static int oWronly() {
+    return 1;
+  }
+
+  /** {@code O_RDWR}: 2 on every profile. Pure constant, errno untouched. */
+  public static int oRdwr() {
+    return 2;
+  }
+
+  /** {@code O_APPEND}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oAppend() {
+    return PosixSignalOps.oAppend();
+  }
+
+  /** {@code O_CREAT}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oCreat() {
+    return PosixSignalOps.oCreat();
+  }
+
+  /** {@code O_NOCTTY}: the OS-pinned bit. Pure constant, errno untouched. */
+  public static int oNoctty() {
+    return PosixSignalOps.oNoctty();
+  }
+
+  /** B3 I/O hot-path cold outlining: cold out-of-int32-lane open-flags refusal. */
+  private static IllegalStateException refuseOpenFlags(long flags) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps open flags " + flags + " outside the int32 lane");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold out-of-int32-lane open-mode refusal. */
+  private static IllegalStateException refuseOpenMode(long mode) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps open mode " + mode + " outside the int32 lane");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold out-of-int32-lane fcntl-command refusal. */
+  private static IllegalStateException refuseFcntlCmd(long cmd) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps fcntl cmd " + cmd + " outside the int32 lane");
+  }
+
+  /**
+   * The NUL-terminated path slice for {@link #open}: direction-aware
+   * validation BEFORE any syscall. Refuses null, non-NATIVE profiles,
+   * closed/missing owners, negative offsets, and any FULL-range
+   * intersection of {@code [offset, nul]} with a registered lifted cell
+   * (an input source must not read lifted cells' non-authoritative
+   * bytes); a missing NUL inside the owner's remaining span refuses
+   * before any native call with errno untouched. On refusal there is no
+   * native call and errno is untouched.
+   */
+  private static MemorySegment openPathSlice(Addr path) {
+    // B3 I/O hot-path cold outlining: every refusal below rides a cold
+    // helper so this entry carries zero string concatenation.
+    if (path == null) {
+      throw refuseNullAddr("open");
+    }
+    if (path.profile() != Addr.Profile.NATIVE) {
+      throw refuseNonNative("open");
+    }
+    if (!(path.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refuseClosedOwner("open");
+    }
+    long offset = path.token;
+    long size = seg.byteSize();
+    if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
+      throw refuseOverrun("open", offset, 0L, size);
+    }
+    // Bounded NUL scan (the owner's remaining span is the bound): every
+    // byte is probed through the segment, never past it.
+    MemorySegment mem = seg.segment();
+    long remaining = size - offset;
+    long len = -1L;
+    for (long i = 0L; i < remaining; i++) {
+      if (mem.get(ValueLayout.JAVA_BYTE, offset + i) == 0) {
+        len = i;
+        break;
+      }
+    }
+    if (len < 0L) {
+      throw refuseOpenNoNul(remaining);
+    }
+    // Input-direction lifted probe over exactly the bytes the kernel
+    // reads (the NUL terminator rides along, never past it).
+    probeLifted(path, LiftedLabel.OPEN, seg, offset, len + 1);
+    return mem.asSlice(offset, len + 1);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold unterminated-path refusal. */
+  private static IllegalStateException refuseOpenNoNul(long remaining) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps open path has no NUL in " + remaining + " bytes");
   }
 }

@@ -147,4 +147,15 @@ public final class ThreadLabelOps {
   public static long rtsSupportsBoundThreads() {
     return 0L;
   }
+
+  /**
+   * {@code rts_isThreaded} (foreign, nullary over the state token):
+   * target-defined {@code 1} (true). Every Haskell thread runs on this
+   * threaded RTS (see {@code MallocOps.invokeForeign}, which answers the
+   * same row identically on the plan path). Pure, errno untouched, no
+   * park. See Note [W250 Fcntl Open] in PosixFdOps.
+   */
+  public static long rtsIsThreaded() {
+    return 1L;
+  }
 }

@@ -150,6 +150,27 @@ public final class PosixFdTable {
   }
 
   /**
+   * Record that {@code fd} is a freshly opened file description (after a
+   * successful {@code open(2)} via {@link PosixFdOps}). An open creates a
+   * new open file description, never an alias, so the entry takes a fresh
+   * description id. A recycled number replaces any prior entry (matching
+   * the kernel, which hands out the lowest free number), drops any stale
+   * lock hold for the old file (D-143: close releases locks), and bumps
+   * the epoch (the number's meaning changed). Trusted in-package callers
+   * only ({@link PosixFdOps}, under {@link #lifecycleLock}). See Note
+   * [W250 Fcntl Open] in PosixFdOps.
+   */
+  static void noteOpened(int fd) {
+    synchronized (LIFECYCLE) {
+      Integer key = Integer.valueOf(fd);
+      OPEN.put(key, Long.valueOf(NEXT_DESC.getAndIncrement()));
+      SEEN.put(key, Boolean.TRUE);
+      FD_TO_LOCK.remove(key);
+      bumpEpochLocked(fd);
+    }
+  }
+
+  /**
    * True only when {@code fd} was explicitly recorded closed and not
    * re-aliased since. Unknown fds (never recorded) answer false: the
    * caller must consult the kernel. This is the closed-bit read the

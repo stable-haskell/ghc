@@ -383,6 +383,44 @@ public final class Admission {
   static final String FD_DUP2_LABEL = "dup2";
 
   /**
+   * W250 fcntl/open rows: exact labels for the {@code setNonBlockingFD}
+   * and {@code openFile} chains observed in pinned base JSTG ({@code
+   * GHC.Internal.System.Posix.Internals}, {@code GHC.Internal.IO.FD}).
+   * The nullary {@code __hscore_f_getfl}/{@code __hscore_f_setfl}
+   * command consts and the seven {@code __hscore_o_*} open-flag consts
+   * are {@code foreign ccall unsafe static} functions {@code (void#)
+   * -> int32}; the fcntl wrappers are {@code foreign capi unsafe
+   * static} functions {@code (int32, int32, void#) -> int32} (read,
+   * ZC17) and {@code (int32, int32, int64, void#) -> int32} (write,
+   * ZC16); {@code __hscore_open} is {@code foreign ccall safe} or
+   * {@code interruptible static} {@code (addr, int32, word16, void#)
+   * -> int32} (the CMode lane is word16 in pinned JSTG); {@code
+   * lockFile} is {@code foreign ccall unsafe static}
+   * {@code (word64, word64, word64, int32, void#) -> int32}; {@code
+   * rts_isThreaded} is {@code foreign ccall unsafe static} {@code
+   * (void#) -> int}. Lower to the synchronous {@code PosixFdOps} /
+   * {@code PosixFdTable} / {@code ThreadLabelOps} legs (see Note [W250
+   * Fcntl Open] in PosixFdOps). Every other conv/safety/target/label/
+   * arity/rep stays refused.
+   */
+  static final String FCNTL_GETFL_LABEL = "__hscore_f_getfl";
+  static final String FCNTL_SETFL_LABEL = "__hscore_f_setfl";
+  static final String FCNTL_READ_LABEL =
+      "ghczuwrapperZC17ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl";
+  static final String FCNTL_WRITE_LABEL =
+      "ghczuwrapperZC16ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl";
+  static final String O_NONBLOCK_LABEL = "__hscore_o_nonblock";
+  static final String O_RDONLY_LABEL = "__hscore_o_rdonly";
+  static final String O_WRONLY_LABEL = "__hscore_o_wronly";
+  static final String O_RDWR_LABEL = "__hscore_o_rdwr";
+  static final String O_APPEND_LABEL = "__hscore_o_append";
+  static final String O_CREAT_LABEL = "__hscore_o_creat";
+  static final String O_NOCTTY_LABEL = "__hscore_o_noctty";
+  static final String FD_OPEN_LABEL = "__hscore_open";
+  static final String FD_LOCK_LABEL = "lockFile";
+  static final String RTS_ISTHREADED_LABEL = "rts_isThreaded";
+
+  /**
    * HELLO-FFI signal row: exact label for pinned {@code stg_sig_install}
    * (TopHandler installHandler, unsafe ccall static). Lowers to the
    * synchronous {@code PosixSignalOps.install} leg (NULL-mask path only:
@@ -2502,7 +2540,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
                 for (Arg a : op.args()) {
@@ -4413,6 +4451,172 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 fcntl flag/command const rows: exact {@code foreign ccall
+     * unsafe static} nullary {@code (void#) -> int32} functions under
+     * the nine pinned labels ({@code __hscore_f_getfl}, {@code
+     * __hscore_f_setfl}, and the seven {@code __hscore_o_*} open-flag
+     * consts). Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean fcntlFlagConst(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      if (!FCNTL_GETFL_LABEL.equals(name)
+          && !FCNTL_SETFL_LABEL.equals(name)
+          && !O_NONBLOCK_LABEL.equals(name)
+          && !O_RDONLY_LABEL.equals(name)
+          && !O_WRONLY_LABEL.equals(name)
+          && !O_RDWR_LABEL.equals(name)
+          && !O_APPEND_LABEL.equals(name)
+          && !O_CREAT_LABEL.equals(name)
+          && !O_NOCTTY_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 fcntl-read row: exact {@code foreign capi unsafe static}
+     * wrapper label {@code
+     * ghczuwrapperZC17ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl}
+     * with shape {@code (int32, int32, void#) -> int32}. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean fcntlRead(OpE op) {
+      Op o = op.op();
+      if (!FCNTL_READ_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 fcntl-write row: exact {@code foreign capi unsafe static}
+     * wrapper label {@code
+     * ghczuwrapperZC16ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl}
+     * with shape {@code (int32, int32, int64, void#) -> int32} (the
+     * third lane is the CLong arg). Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean fcntlWrite(OpE op) {
+      Op o = op.op();
+      if (!FCNTL_WRITE_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))
+          || !ONE_INT64.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 open row: exact {@code foreign ccall safe} or {@code
+     * interruptible static} function {@code __hscore_open(addr,
+     * int32, word32, void#) -> int32} (the path, flags, and mode lanes).
+     * The unsafe shape stays refused (unreached by the admitted call
+     * sites). Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean fdOpen(OpE op) {
+      Op o = op.op();
+      if (!FD_OPEN_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !("safe".equals(o.safety()) || "interruptible".equals(o.safety()))
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))
+          || !ONE_WORD16.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 file-lock row: exact {@code foreign ccall unsafe static}
+     * function {@code lockFile(word64, word64, word64, int32, void#)
+     * -> int32} (the GHC single-writer/multiple-reader lock over
+     * {@code (dev, ino)}). Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean fdLock(OpE op) {
+      Op o = op.op();
+      if (!FD_LOCK_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 5
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_WORD64.equals(argReps(op.args().get(0)))
+          || !ONE_WORD64.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))
+          || !ONE_INT32.equals(argReps(op.args().get(3)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(4));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W250 threaded-RTS row: exact {@code foreign ccall unsafe static}
+     * {@code rts_isThreaded} with the VOID token only and an INT
+     * result. Any other label, conv, safety, target, function flag,
+     * arity, or result rep stays refused.
+     */
+    boolean rtsIsThreaded(OpE op) {
+      Op o = op.op();
+      if (!RTS_ISTHREADED_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !ONE_INT.equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
