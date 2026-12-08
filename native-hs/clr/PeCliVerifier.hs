@@ -660,20 +660,35 @@ checkRid ctx env row t r =
       ++ show mx)
     else Right ()
 
+-- Note [Total List Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Partial list indexing ('Prelude.!!') is banned by INV-QUAL-004: on
+-- an out-of-range index it throws an imprecise bottom instead of a
+-- diagnostic. 'indexList' is the total replacement used by
+-- 'decodeCoded' below: out-of-range tags are 'Nothing' and fail
+-- closed with the same bad-tag diagnostic the bounds check produced.
+-- See Note [Total List Indexing].
+indexList :: [a] -> Int -> Maybe a
+indexList [] _ = Nothing
+indexList (x : _) 0 = Just x
+indexList (_ : xs) n
+  | n > 0 = indexList xs (n - 1)
+  | otherwise = Nothing
+
 -- | Decode a coded index; validates the tag target has enough rows.
 -- Returns (target table id, row id).
+-- See Note [Total List Indexing].
 decodeCoded :: String -> TablesEnv -> Int -> Int -> [Word8] -> Word32
   -> Either String (Word8, Word32)
 decodeCoded ctx env row tagBits targets v =
   let tagMask = ((1 :: Word32) `shiftL` tagBits) - 1
       tag = fromIntegral (v .&. tagMask) :: Int
       rid = v `shiftR` tagBits
-  in if tag < 0 || tag >= length targets
-    then Left (ctx ++ " row " ++ show row ++ ": coded index 0x"
+  in case indexList targets tag of
+    Nothing -> Left (ctx ++ " row " ++ show row ++ ": coded index 0x"
       ++ hex8 v ++ " has bad tag " ++ show tag)
-    else
-      let t = targets !! tag
-          mx = lookupRows env t
+    Just t ->
+      let mx = lookupRows env t
       in if rid /= 0 && fromIntegral rid > mx
         then Left (ctx ++ " row " ++ show row ++ ": coded index 0x"
           ++ hex8 v ++ " points at " ++ tableIdName t ++ " row "

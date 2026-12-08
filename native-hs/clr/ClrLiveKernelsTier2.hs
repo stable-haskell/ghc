@@ -87,6 +87,7 @@ import ClrLiveKernelCommon
   , writeI64Site
   )
 import Data.Int (Int64)
+import qualified Data.List (foldl')
 
 -- | The @Bench.Program@ shell: public abstract sealed, @System.Object@
 -- base, no fields.
@@ -125,7 +126,7 @@ snocB3 xs y = foldr (:) [y] xs
 -- instead of once per preceding @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- | Single-pass name tag: one left-to-right fill with no intermediate
 -- @(++)@ result, value-identical to @pre ++ suf@.

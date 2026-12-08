@@ -65,6 +65,7 @@ import ClrLiveKernelCommon
   , staticMethod
   , writeI64Site
   )
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 
 -- | The @Bench.Program@ type: public sealed abstract over
@@ -1395,7 +1396,7 @@ nofibKernels =
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 nofibKernelIndexB3 :: Map.Map String RealKernel
 nofibKernelIndexB3 =
-  foldl' (\m k -> Map.insert (rkBenchmark k) k m) Map.empty nofibKernels
+  Data.List.foldl' (\m k -> Map.insert (rkBenchmark k) k m) Map.empty nofibKernels
 
 -- | Single-probe kernel lookup through 'nofibKernelIndexB3'.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.

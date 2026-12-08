@@ -193,7 +193,7 @@ data OracleValue
 -- 1, @tailSum10000 = 50005000@, @diamond = 84@ (@let e = 21*2 in e+e@,
 -- strict local evaluated once), @deepRec50000 = 50000@,
 -- @nqueens 8 = 92@, @rb-treemap@ checksum @80@, @byteArraySieve@
--- primes @<= 1000 = 168@, @mutVarMVarAccum = 6247@.
+-- primes @<= 1000 = 168@, @mutVarMVarAccum = 6204@.
 expectedResults :: [(String, OracleValue)]
 expectedResults =
   [ ("hello", VStr "hello")
@@ -209,9 +209,27 @@ expectedResults =
   , ("mutVarMVarAccum", VInt accumRef)
   ]
 
+-- Note [Total List Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Partial list indexing ('Prelude.!!') is banned by INV-QUAL-004: on
+-- an out-of-range index it throws an imprecise bottom instead of a
+-- diagnostic. 'indexList' is the total replacement used throughout
+-- this module: out-of-range (including negative) indices are 'Nothing'
+-- and every call site fails closed with a @CilSimOracle:@ diagnostic
+-- (see Note [Total List Indexing] at each use).
+indexList :: [a] -> Integer -> Maybe a
+indexList [] _ = Nothing
+indexList (x : _) 0 = Just x
+indexList (_ : xs) n
+  | n > 0 = indexList xs (n - 1)
+  | otherwise = Nothing
+
 -- | Reference Fibonacci (0-based): @fibRef 20 = 6765@.
+-- See Note [Total List Indexing].
 fibRef :: Int -> Integer
-fibRef n = fibs !! n
+fibRef n = case indexList fibs (fromIntegral n) of
+  Just v -> v
+  Nothing -> error ("CilSimOracle: fibRef: negative index " ++ show n)
   where
     fibs :: [Integer]
     fibs = 0 : 1 : zipWith (+) fibs (drop 1 fibs)
@@ -2230,10 +2248,13 @@ stepOne env ds store heap fr rest fuel = do
     OBltUn t -> condJump2 (frPc fr) (frStack fr) (<) t isize True
     OBneUn t -> condJump2 (frPc fr) (frStack fr) (/=) t isize True
     OSwitch targets -> do
+      -- See Note [Total List Indexing]: the bounds check and the
+      -- partial indexing fuse into one total lookup; an out-of-range
+      -- selector falls through instead of throwing.
       (a, stack2) <- popInt (frStack fr) (frPc fr) "switch"
-      if a >= 0 && a < fromIntegral (length targets)
-        then jumpTo (targets !! fromIntegral a) stack2
-        else advance stack2
+      case indexList targets a of
+        Just t -> jumpTo t stack2
+        Nothing -> advance stack2
     ODup -> do
       (v, _) <- pop1 (frStack fr) (frPc fr) "dup"
       advance (v : frStack fr)

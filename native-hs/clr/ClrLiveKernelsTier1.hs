@@ -43,6 +43,7 @@ import ClrLiveKernelCommon
   , writeI64Site
   )
 import Data.Int (Int32)
+import qualified Data.List (foldl')
 
 -- | Narrow an 'Int' literal for 'ILdcI4' without numeric-defaulting noise.
 i32 :: Int -> Int32
@@ -85,7 +86,7 @@ snocB3 xs y = foldr (:) [y] xs
 -- instead of once per preceding @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- ---------------------------------------------------------------------------
 -- collatz/default: Int64 transition counting over 10000 starts.

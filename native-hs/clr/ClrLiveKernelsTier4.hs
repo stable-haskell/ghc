@@ -73,6 +73,7 @@ import ClrLiveKernelCommon
   , writeStrSite
   )
 import Data.Word (Word32)
+import qualified Data.List (foldl')
 
 -- | The @Bench.Program@ shell: public abstract sealed, @System.Object@
 -- base, no fields.
@@ -113,7 +114,7 @@ snocB3 xs y = foldr (:) [y] xs
 -- on every @(++)@.
 -- See Note [B3 Native Clr Rem Perf] in 'ClrNofibLiveExe'.
 appendB3 :: [[a]] -> [a]
-appendB3 chunks = foldl' (\d xs -> d . (xs ++)) id chunks []
+appendB3 chunks = Data.List.foldl' (\d xs -> d . (xs ++)) id chunks []
 
 -- | The frozen @Hello.jstg.json@ document (benchmark
 -- @stage2.backend@ input), embedded verbatim.
