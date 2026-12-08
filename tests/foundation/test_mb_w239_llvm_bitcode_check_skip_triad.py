@@ -29,6 +29,19 @@ Fix (owned files ``native-hs/llvm/`` only):
   present ``nm`` enforces ``unusedDead``/``hotAdd`` stripping unchanged.
   See Note [ThinLTO dead-strip nm gate].
 
+Follow-up (``x86_64-linux-9`` job-1677): GNU ``ld`` rejects the Mach-O
+``-dead_strip`` spelling (``unable to disambiguate: -dead_strip``), so
+``linkExe`` now selects flags by ``System.Info.os`` (``darwin`` keeps
+``-Wl,-dead_strip``; ELF uses ``-Wl,--gc-sections`` plus
+``-ffunction-sections``/``-fdata-sections`` so the unreferenced
+``dead_helper`` section is collectable), ``CmmLlvmToBitcodeCheck``
+thinlto ``ok6`` gates its ``-optl-Wl,...`` flag the same way, and the
+live ``PASS modB dead-strip`` assertion is OS-aware: ``darwin`` (or any
+clang-present run) still enforces ``PASS``, while a tool-absent
+non-Darwin run honestly reports ``SKIP modB dead-strip (tool absent)``.
+``MstgToLlvmBitcodeCheck`` needs no linker-flag change: it delegates
+linking to the driver binary and never passes ``-Wl,...`` itself.
+
 Triad layout (INV-QUAL-007), pre-fix material extracted from the pinned base
 commit below (never ``HEAD`` — ``HEAD`` advances when this slice lands):
 
@@ -50,6 +63,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,6 +101,24 @@ def run_capture(argv: list[str], timeout_s: int,
 
 def decode(out: bytes | None) -> str:
     return (out or b"").decode("utf-8", "replace")
+
+
+def dead_strip_outcome_ok(output: str, platform: str,
+                           clang_present: bool) -> bool:
+    """OS-aware dead-strip contract (x86_64-linux-9 job-1677 follow-up).
+
+    ``darwin`` always enforces: the link leg runs, so ``PASS modB
+    dead-strip dead_helper`` is required. Off-Darwin, ``PASS`` is
+    required when clang is present (the ``--gc-sections`` leg ran),
+    while a tool-absent run may honestly report ``SKIP modB dead-strip
+    (tool absent)`` instead. Anything else (FAIL, missing leg) is False.
+    """
+    if "PASS modB dead-strip dead_helper" in output:
+        return True
+    if platform == "darwin":
+        return False
+    return ((not clang_present)
+            and ("SKIP modB dead-strip (tool absent)" in output))
 
 
 def _safe_is_file(path: Path) -> bool:
@@ -254,6 +286,28 @@ class W239SkipTriad(unittest.TestCase):
         self.assertNotIn("missing link output for dead-strip", old)
         self.assertNotIn("checkDeadStrip clangBin nmBin", old)
 
+    def test_regression_base_linkexe_unconditional_dead_strip(self) -> None:
+        """Pre-fix linkExe passed -dead_strip on every OS (job-1677 ld)."""
+        old = show_at_base("native-hs/llvm/LlvmBitcodeWriterCheck.hs")
+        self.assertIn(
+            'runTool clangBin ["-O2", "-Wl,-dead_strip", bc, "-o", exe]',
+            old)
+        self.assertNotIn("linkFlagsFor", old)
+        self.assertNotIn('os == "darwin"', old)
+
+    def test_regression_old_assert_rejects_skip_transcript(self) -> None:
+        """The old unconditional assertIn(PASS) fails a tool-absent run."""
+        skip_transcript = "SKIP modB dead-strip (tool absent)\n"
+        with self.assertRaises(AssertionError):
+            self.assertIn("PASS modB dead-strip dead_helper",
+                          skip_transcript)
+        # ... while the OS-aware contract accepts it off-Darwin ...
+        self.assertTrue(
+            dead_strip_outcome_ok(skip_transcript, "linux", False))
+        # ... and still rejects it on darwin.
+        self.assertFalse(
+            dead_strip_outcome_ok(skip_transcript, "darwin", False))
+
     def test_regression_nm_on_absent_exe_fails(self) -> None:
         """Live mechanism of the job-1674 FAIL: nm on a never-linked exe."""
         nm = shutil.which("nm") or "/usr/bin/nm"
@@ -332,8 +386,52 @@ class W239SkipTriad(unittest.TestCase):
             proc.returncode, 0,
             "make check-llvm-bitcode must pass:\n%s\n%s"
             % (body, decode(proc.stderr)[-3000:]))
-        # macOS enforcement: the dead-strip leg really ran and enforced.
-        self.assertIn("PASS modB dead-strip dead_helper", decode(proc.stdout))
+        # OS-aware dead-strip enforcement (job-1677): darwin (or any
+        # clang-present run) requires the PASS leg; a tool-absent
+        # non-Darwin run honestly reports SKIP instead.
+        out = decode(proc.stdout)
+        self.assertTrue(
+            dead_strip_outcome_ok(
+                out, sys.platform, shutil.which("clang") is not None),
+            "dead-strip leg must be PASS (or an honest tool-absent SKIP "
+            "off-Darwin):\n%s" % out[-3000:])
+
+    def test_positive_linker_flag_selection_pins(self) -> None:
+        """linkFlagsFor: darwin -> -dead_strip, ELF -> --gc-sections."""
+        writer = WRITER_SRC.read_text(encoding="utf-8")
+        self.assertIn("Note [OS-specific dead-strip link flags]", writer)
+        self.assertIn("See Note [OS-specific dead-strip link flags]", writer)
+        self.assertIn("import System.Info (os)", writer)
+        self.assertIn("linkFlagsFor :: String -> [String]", writer)
+        self.assertRegex(
+            writer,
+            r'\|\s*hostOs\s*==\s*"darwin"\s*=\s*\["-O2",\s*"-Wl,-dead_strip"\]')
+        self.assertRegex(
+            writer,
+            r'\|\s*otherwise\s*=\s*\["-O2",\s*"-ffunction-sections",'
+            r'\s*"-fdata-sections",\s*"-Wl,--gc-sections"\]')
+        self.assertIn("runTool clangBin (linkFlagsFor os ++ [bc,", writer)
+
+    def test_positive_linker_flag_cmm_pins(self) -> None:
+        """Cmm thinlto ok6 gates its -optl-Wl flag on os, like linkExe."""
+        cmm = (LLVM / "CmmLlvmToBitcodeCheck.hs").read_text(encoding="utf-8")
+        self.assertIn("import System.Info (os)", cmm)
+        self.assertIn('os == "darwin"', cmm)
+        self.assertIn('"-Wl,--gc-sections"', cmm)
+        self.assertIn('"-optl" ++ stripFlag', cmm)
+        self.assertNotIn('"-optl-Wl,-dead_strip"', cmm)
+
+    def test_positive_dead_strip_outcome_matrix(self) -> None:
+        """OS-aware PASS/SKIP matrix for the dead-strip leg."""
+        good_pass = "PASS modB dead-strip dead_helper\n"
+        good_skip = "SKIP modB dead-strip (tool absent)\n"
+        # darwin always enforces PASS ...
+        self.assertTrue(dead_strip_outcome_ok(good_pass, "darwin", True))
+        self.assertFalse(dead_strip_outcome_ok(good_skip, "darwin", False))
+        # ... off-Darwin PASS-with-clang is enforced ...
+        self.assertTrue(dead_strip_outcome_ok(good_pass, "linux", True))
+        # ... while tool-absent SKIP is honest.
+        self.assertTrue(dead_strip_outcome_ok(good_skip, "linux", False))
 
     def test_positive_skip_simulated_no_clang(self) -> None:
         """(clangBin=Nothing, nmBin=Just _) on absent exe SKIPs cleanly."""
@@ -352,6 +450,28 @@ class W239SkipTriad(unittest.TestCase):
     def test_negative_missing_exe_fails_closed(self) -> None:
         """clangBin=Just + missing exe (link failure) is FAIL, never SKIP."""
         self.assertEqual(self._run_probe("fail-missing-exe"), "FAIL False")
+
+    def test_negative_no_unconditional_dead_strip_link(self) -> None:
+        """The unconditional GNU-ld-breaking link command is gone."""
+        writer = WRITER_SRC.read_text(encoding="utf-8")
+        self.assertNotIn(
+            'runTool clangBin ["-O2", "-Wl,-dead_strip", bc, "-o", exe]',
+            writer)
+        # MstgToLlvmBitcodeCheck.hs delegates linking to the driver binary:
+        # it must not gain its own unconditional dead-strip link flag.
+        mstg = MSTG_SRC.read_text(encoding="utf-8")
+        self.assertNotIn('"-optl-Wl,-dead_strip"', mstg)
+        self.assertNotIn("linkFlagsFor", mstg)
+
+    def test_negative_dead_strip_outcome_rejects(self) -> None:
+        """FAIL legs and dishonest SKIP claims stay failures."""
+        good_skip = "SKIP modB dead-strip (tool absent)\n"
+        self.assertFalse(dead_strip_outcome_ok(
+            "FAIL modB dead-strip dead_helper\n", "linux", True))
+        self.assertFalse(dead_strip_outcome_ok("", "linux", False))
+        # A SKIP transcript cannot vindicate a run where clang resolved.
+        self.assertFalse(dead_strip_outcome_ok(good_skip, "linux", True))
+        self.assertFalse(dead_strip_outcome_ok("", "darwin", True))
 
     def test_negative_surviving_symbol_fails_closed(self) -> None:
         """An exe keeping dead_helper is FAIL — proved with real clang/nm."""

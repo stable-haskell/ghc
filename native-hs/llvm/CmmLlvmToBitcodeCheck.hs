@@ -51,6 +51,7 @@ import System.Directory
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
+import System.Info (os)
 import System.IO (hPutStrLn, stderr)
 import System.Process
   ( CreateProcess (..)
@@ -516,9 +517,14 @@ thinTest drv l21 clang ghc = do
       ["-O2", "-flto=thin", "-Wno-override-module", "-c", mainBc, "-o", mainO]
   ok5 <- check "thinlto: clang -O2 -flto=thin -c helper.c" $
     runTool clang ["-O2", "-flto=thin", "-c", helperC, "-o", helperO]
-  ok6 <- check "thinlto: ghc -O2 -Wl,-dead_strip link" $ do
+  -- GNU ld rejects the Mach-O @-dead_strip@ spelling, so the linker
+  -- dead-strip flag follows the host OS (x86_64-linux-9 job-1677).
+  let stripFlag
+        | os == "darwin" = "-Wl,-dead_strip"
+        | otherwise = "-Wl,--gc-sections"
+  ok6 <- check ("thinlto: ghc -O2 " ++ stripFlag ++ " link") $ do
     code <- runWithEnv minimalPathEnv ghc
-      ["-O2", mainO, helperO, "-o", app, "-optl-Wl,-dead_strip"]
+      ["-O2", mainO, helperO, "-o", app, "-optl" ++ stripFlag]
     appExists <- doesFileExist app
     return (isOk code && appExists)
   ok7 <- check "thinlto: stdout is 653" $ do

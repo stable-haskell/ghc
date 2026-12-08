@@ -7,7 +7,8 @@
 -- modules covering the full Slice A1 instruction/type surface and
 -- validates every emitted @.bc@ against four external oracles:
 -- @llvm-bcanalyzer@, @llvm-dis@ 21, @opt -passes='verify,default<O2>'@,
--- @llvm-dis@ 16, and @clang -O2 -Wl,-dead_strip@ link/run tests
+-- @llvm-dis@ 16, and @clang -O2@ link/run tests with OS-specific
+-- dead-strip flags (@-dead_strip@ on Mach-O, @--gc-sections@ on ELF).
 -- (exit codes, stdout, and dead-stripping via @\/usr\/bin\/nm@).
 -- Also asserts deterministic byte-identity and compact binary size.
 --
@@ -36,6 +37,7 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeFileName, (</>))
+import System.Info (os)
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
 
@@ -881,7 +883,34 @@ checkModule tools name m wantCompact = do
 -- failure and must fail closed, never SKIP. The @nm@-absent SKIP is
 -- retained for the (present-clang, absent-@nm@) corner.
 --
--- | Link an emitted module with @clang -O2 -Wl,-dead_strip@.
+-- Note [OS-specific dead-strip link flags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Mach-O @ld64@ dead-strips unreachable atoms with @-dead_strip@, but
+-- GNU @ld@ rejects that spelling outright (x86_64-linux-9 job-1677):
+--
+-- @
+-- ld: Error: unable to disambiguate: -dead_strip (did you mean --dead_strip ?)
+-- @
+--
+-- so an unconditional @-Wl,-dead_strip@ fails every link leg on ELF
+-- (@check failed: modE exit=42@). ELF links therefore use
+-- @-Wl,--gc-sections@, which can only collect what lives in its own
+-- section, so the ELF leg also passes @-ffunction-sections@ and
+-- @-fdata-sections@: the @.bc@ is compiled by the same @clang@
+-- invocation, so the flags apply to its codegen and the unreferenced
+-- @dead_helper@ section is collected. @linkFlagsFor@ keeps the
+-- selection pure so the w239 triad pins the mapping (@darwin@ goes to
+-- @-Wl,-dead_strip@, every other host OS goes to @-Wl,--gc-sections@).
+-- See Note [Dead-strip skip propagation].
+--
+-- | Dead-strip link flags for a host OS (@System.Info.os@).
+linkFlagsFor :: String -> [String]
+linkFlagsFor hostOs
+  | hostOs == "darwin" = ["-O2", "-Wl,-dead_strip"]
+  | otherwise = ["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]
+
+-- | Link an emitted module with @clang -O2@ plus the OS-specific
+-- dead-strip flags. See Note [OS-specific dead-strip link flags].
 -- 'Nothing' means clang is absent: the link leg SKIPs.
 linkExe :: Maybe FilePath -> String -> IO (Bool, FilePath)
 linkExe Nothing name = do
@@ -890,7 +919,7 @@ linkExe Nothing name = do
 linkExe (Just clangBin) name = do
   let bc = tmpRoot ++ "/" ++ name ++ ".bc"
       exe = tmpRoot ++ "/" ++ name
-  ok <- runTool clangBin ["-O2", "-Wl,-dead_strip", bc, "-o", exe]
+  ok <- runTool clangBin (linkFlagsFor os ++ [bc, "-o", exe])
   return (ok, exe)
 
 -- | Linked program must exit with the expected code.
