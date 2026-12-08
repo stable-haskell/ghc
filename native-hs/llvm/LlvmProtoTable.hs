@@ -43,6 +43,10 @@ module LlvmProtoTable
 
 import LlvmBitcodeAst
 
+-- Qualified-only 'foldl'': GHC 9.8 needs the import while GHC 9.14
+-- also re-exports it from the Prelude, so the qualified use is the
+-- spelling that compiles -Werror-clean on both.
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -203,7 +207,7 @@ buildProtoTable iface m = (table, conflicts)
               []     -> (CanonicalFuncProto TyVoid [] False CCC, [])
               (p:ps) ->
                 let (merged, clashed) =
-                      foldl step (p, False) ps
+                      Data.List.foldl' step (p, False) ps
                     step (acc, c) q =
                       let (mrg, clash) = mergeProto acc q
                       in (mrg, c || clash)
@@ -296,7 +300,8 @@ canonicalizeModule iface m = (m', tableConflicts ++ dupConflicts)
     dedup :: [LlvmFunc] -> ([LlvmFunc], [ProtoConflict])
     dedup funcs = (ordered, confs)
       where
-        (byName, ordRev, confsRev) = foldl insert (Map.empty, [], []) funcs
+        (byName, ordRev, confsRev) =
+          Data.List.foldl' insert (Map.empty, [], []) funcs
         insert (mp, namesRev, errsRev) f =
           case Map.lookup (funName f) mp of
             Nothing ->
@@ -309,14 +314,9 @@ canonicalizeModule iface m = (m', tableConflicts ++ dupConflicts)
                         "two definitions share one symbol; keeping the first" ]
                     _ -> []
               in (Map.insert (funName f) winner mp, namesRev, conf ++ errsRev)
-        ordered = map (lookupWinner byName) (reverse ordRev)
+        ordered =
+          [ f | name <- reverse ordRev, Just f <- [Map.lookup name byName] ]
         confs = reverse confsRev
-        -- Total lookup: every name in the order list was inserted
-        -- above, so the lookup always succeeds; the fallback keeps an
-        -- unreachable mismatch total instead of throwing.
-        lookupWinner mp name = case Map.lookup name mp of
-          Just f -> f
-          Nothing -> error ("LlvmProtoTable: dedup order out of range: " ++ name)
 
 -- ---------------------------------------------------------------------------
 -- * Dead prototype pruning (B3 Tier-5)
