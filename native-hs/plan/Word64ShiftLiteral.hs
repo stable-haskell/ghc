@@ -21,13 +21,12 @@
 -- OLdcInt0..63 policy. LONG,INT->LONG preserves unsigned 64-bit bits;
 -- bank0->slot2, result4->bank0, explicit RETURN2,17ops. This module does not
 -- widen any shared validator.
-module Word64ShiftLiteral (projectWord64ShiftLiteralPlan, object, field, fieldsMap, assemble) where
+module Word64ShiftLiteral (projectWord64ShiftLiteralPlan, object, field, fieldsMap, assemble, decimalValue) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -157,13 +156,25 @@ shiftCount value = do
   digits <- text "value" literal
   unless (length digits <= 2 && canonical digits)
     (Left "shift count is not canonical bounded ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 63) (Left "shift count is outside0..63")
   Right number
   where
     canonical "0" = True
     canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
     canonical [] = False
+
+-- | Total strict decimal accumulator over canonical ASCII digits.
+-- Replaces the former bare strict left-fold site with explicit
+-- strict recursion; values are byte-identical on every input.
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` go acc' rest
 
 -- | Pure source admission and explicit v1.2 physical emission. MethodRef
 -- carries no bank mapping; the sole argument and result both occupy w[0].
