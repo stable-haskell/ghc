@@ -50,7 +50,10 @@ installToDos names installed = mapM pick names
       [] -> Left ("installToDos: unknown pass " ++ n)
 
 runToDos :: [IrToDo ir] -> ir -> ir
-runToDos passes ir = foldl (\x p -> todoPass p x) ir passes
+runToDos [] ir = ir
+runToDos (p : rest) ir =
+  let ir2 = todoPass p ir
+   in ir2 `seq` runToDos rest ir2
 
 -- ------------------------------------------------------------ Core utils
 
@@ -539,7 +542,13 @@ ustgSubst x with (UApp f args) =
     repUid v
       | uidName v == uidName x = case with of
           UVar v2 -> v2
-          _ -> v
+          ULit _ -> v
+          UApp _ _ -> v
+          UCon _ _ -> v
+          UOp _ _ -> v
+          ULet _ _ -> v
+          UCase _ _ _ -> v
+          UTick _ _ -> v
       | otherwise = v
 ustgSubst x with (UCon dc args) =
   UCon dc (map (repUArg x with) args)
@@ -1091,7 +1100,7 @@ cmmEval p = case findBlock (cpEntry p) (cpBlocks p) of
       [] -> Nothing
     goBlock :: Map.Map String Integer -> CmmBlock -> Maybe Integer
     goBlock env b =
-      let env2 = foldl execStmt env (cbStmts b)
+      let env2 = execStmts env (cbStmts b)
       in case cbExit b of
         CReturn (e : _) -> evalE env2 e
         CReturn [] -> Nothing
@@ -1108,6 +1117,11 @@ cmmEval p = case findBlock (cpEntry p) (cpBlocks p) of
                 Nothing -> Nothing
           Nothing -> Nothing
         CUnreachable -> Nothing
+    execStmts :: Map.Map String Integer -> [CmmStmt] -> Map.Map String Integer
+    execStmts acc [] = acc
+    execStmts acc (st : rest) =
+      let acc2 = execStmt acc st
+       in acc2 `seq` execStmts acc2 rest
     execStmt :: Map.Map String Integer -> CmmStmt -> Map.Map String Integer
     execStmt env (CAssign (CmmReg n _) e) = case evalE env e of
       Just v -> Map.insert n v env

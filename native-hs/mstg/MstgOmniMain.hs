@@ -48,7 +48,7 @@
 -- @--list-targets@ prints the known target names, one per line.
 module Main (main) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, try)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
 import MstgAst (MstgIdent (..))
@@ -223,11 +223,11 @@ atomicWrite out bytes = do
   createDirectoryIfMissing True (takeDirectory out)
   let tmp = out ++ ".tmp"
   BS.writeFile tmp bytes
-  renamed <- try (renameFile tmp out) :: IO (Either SomeException ())
+  renamed <- try (renameFile tmp out) :: IO (Either IOException ())
   case renamed of
     Right () -> return ()
     Left err -> do
-      _ <- try (removeFile tmp) :: IO (Either SomeException ())
+      _ <- try (removeFile tmp) :: IO (Either IOException ())
       failWith ("rename failed for " ++ out ++ ": " ++ show err)
 
 -- | Write the manifest file (text, LF terminated) atomically.

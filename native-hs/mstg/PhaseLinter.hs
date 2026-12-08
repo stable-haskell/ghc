@@ -164,7 +164,9 @@ lintCoreAlt tcs scope (CoreAlt c bs e) =
         | length bs /= length (dcArgTys dc) ->
             [LintError "core" ("alt " ++ dcName dc)
               "binder count differs from datacon arity"]
-      _ -> []
+        | otherwise -> []
+      LitAltCon _ -> []
+      DefaultAltCon -> []
 
 -- ------------------------------------------------------------ STG
 
