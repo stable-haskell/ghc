@@ -683,8 +683,12 @@ rnPatAndThen mk (SumPat _ pat alt arity)
 rnPatAndThen mk (SplicePat _ splice)
   = do { eith <- liftCpsFV $ rnSplicePat splice
        ; case eith of   -- See Note [rnSplicePat] in GHC.Rename.Splice
-           (rn_splice, HsUntypedSpliceTop mfs pat) -> -- Splice was top-level and thus run, creating Pat GhcPs
-               gParPat . (fmap (flip SplicePat rn_splice . HsUntypedSpliceTop mfs)) <$> rnLPatAndThen mk pat
+           (rn_splice, HsUntypedSpliceTop mfs pat) -> do -- Splice was top-level and thus run, creating Pat GhcPs
+               -- LPat is XRec, which has no Functor instance under MicroHs.
+               pat' <- rnLPatAndThen mk pat
+               let pat'' = case pat' of
+                     L l p -> L l (SplicePat (HsUntypedSpliceTop mfs p) rn_splice)
+               return (gParPat pat'')
            (rn_splice, HsUntypedSpliceNested splice_name) -> return (SplicePat (HsUntypedSpliceNested splice_name) rn_splice) -- Splice was nested and thus already renamed
        }
 

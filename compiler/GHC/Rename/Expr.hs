@@ -431,10 +431,10 @@ rnExpr (NegApp _ e _)
 rnExpr (HsGetField _ e f)
  = do { (getField, fv_getField) <- lookupSyntaxName getFieldName
       ; (e, fv_e) <- rnLExpr e
-      ; let f' = rnDotFieldOcc <$> f
+      ; let f' = rnLDotFieldOcc f
       ; return ( mkExpandedExpr
                    (HsGetField noExtField e f')
-                   (mkGetField getField e (fmap (unLoc . dfoLabel) f'))
+                   (mkGetField getField e (dotFieldLabel f'))
                , fv_e `plusFV` fv_getField ) }
 
 rnExpr (HsProjection _ fs)
@@ -903,8 +903,22 @@ However we can still defer this error completely, and we do defer it if
 rnDotFieldOcc :: DotFieldOcc GhcPs ->  DotFieldOcc GhcRn
 rnDotFieldOcc (DotFieldOcc x label) = DotFieldOcc x label
 
+-- XRec (GhcPass p) has no Functor instance under MicroHs. Anno of
+-- DotFieldOcc is EpAnnCO on every pass, so the location can be reused.
+rnLDotFieldOcc :: XRec GhcPs (DotFieldOcc GhcPs)
+               -> XRec GhcRn (DotFieldOcc GhcRn)
+rnLDotFieldOcc (L l x) = L l (rnDotFieldOcc x)
+
+-- fmap (unLoc . dfoLabel) keeps the DotFieldOcc annotation (EpAnnCO),
+-- which is what LocatedAn NoEpAnns FieldLabelString is. mapXRec cannot
+-- do that: Anno FieldLabelString is SrcSpanAnnN.
+dotFieldLabel :: XRec GhcRn (DotFieldOcc GhcRn)
+              -> LocatedAn NoEpAnns FieldLabelString
+dotFieldLabel (L l (DotFieldOcc _ lab)) = L l (unLoc lab)
+
 rnFieldLabelStrings :: FieldLabelStrings GhcPs -> FieldLabelStrings GhcRn
-rnFieldLabelStrings (FieldLabelStrings fls) = FieldLabelStrings (fmap (fmap rnDotFieldOcc) fls)
+rnFieldLabelStrings (FieldLabelStrings fls) =
+  FieldLabelStrings (NE.map rnLDotFieldOcc fls)
 
 {-
 ************************************************************************
@@ -2911,7 +2925,7 @@ mkProjection getFieldName circName (field :| fields) = foldl' f (proj field) fie
 mkProjUpdateSetField :: Name -> Name -> LHsRecProj GhcRn (LHsExpr GhcRn) -> (LHsExpr GhcRn -> LHsExpr GhcRn)
 mkProjUpdateSetField get_field set_field (L _ (HsFieldBind { hfbLHS = (L _ (FieldLabelStrings flds')), hfbRHS = arg } ))
   = let {
-      ; flds = NE.map (fmap (unLoc . dfoLabel)) flds'
+      ; flds = NE.map dotFieldLabel flds'
       ; final = last flds  -- quux
       ; fields = init flds   -- [foo, bar, baz]
       ; getters = \a -> foldl' (mkGet get_field) (a :| []) fields  -- Ordered from deep to shallow.

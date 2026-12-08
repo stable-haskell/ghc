@@ -1386,7 +1386,9 @@ rnHsConDeclRecFields ctxt fls fields
 rnField :: FastStringEnv FieldLabel -> RnTyKiEnv -> LHsConDeclRecField GhcPs
         -> RnM (LHsConDeclRecField GhcRn, FreeVars)
 rnField fl_env env (L l (HsConDeclRecField _ names ty))
-  = do { let new_names = map (fmap (lookupField fl_env)) names
+  = do { -- LFieldOcc is XRec, which has no Functor instance under MicroHs.
+         -- Anno (FieldOcc (GhcPass p)) is SrcSpanAnnA on every pass.
+         let new_names = map (\ (L ln n) -> L ln (lookupField fl_env n)) names
        ; (new_ty, fvs) <- rnHsConDeclFieldTyKi env ty
        ; return (L l (HsConDeclRecField noExtField new_names new_ty)
                 , fvs) }
