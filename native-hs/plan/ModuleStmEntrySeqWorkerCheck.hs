@@ -79,6 +79,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft (Right _) = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -210,7 +219,7 @@ positiveWriteWordLower = case lowerStmEntrySeqWorkerMethod synthDoc synthReq wwA
               ["CheckCast", "ghcjvm.rts.TVar", "statics", "writeTVar"])
     , assert "write-word forwards the incoming word and returns the dispatcher status"
         (all (`isInfixOf` concatMap show (fmCode method)) ["FArrayLoadLong", "FArrayStoreLong"]
-          && last (fmCode method) == FIReturn
+          && endsWithReturn (fmCode method)
           && FLdcInt 2 `elem` fmCode method)
     , assert "write-word loads no body Info and pushes no frame"
         (let code = concatMap show (fmCode method)
@@ -230,7 +239,7 @@ positiveWordForwardLower = case lowerStmEntrySeqWorkerMethod synthDoc synthReq w
             && not ("CheckCast" `isInfixOf` code))
     , assert "word-forward forwards the incoming word and returns the dispatcher status"
         (all (`isInfixOf` concatMap show (fmCode method)) ["FArrayLoadLong", "FArrayStoreLong"]
-          && last (fmCode method) == FIReturn
+          && endsWithReturn (fmCode method)
           && FLdcInt 2 `elem` fmCode method)
     ]
 

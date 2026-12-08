@@ -80,6 +80,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft (Right _) = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -258,7 +267,7 @@ positiveLower = case lowerStmEntrySeqMethods synthDoc synthReq entryAlt of
     , assert "terminal replays source arithmetic and publishes the word"
         (all (`isInfixOf` concatMap show (fmCode terminal)) ["FLMul", "FLAdd", "FArrayStoreLong"])
     , assert "terminal returns the dispatcher status"
-        (last (fmCode terminal) == FIReturn
+        (endsWithReturn (fmCode terminal)
           && FLdcInt 2 `elem` fmCode terminal)
     ]
   Right _ -> assert "entry-seq lowers exactly four methods" False

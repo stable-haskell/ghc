@@ -77,6 +77,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidPrim :: AstIdent
 voidPrim = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing
 
@@ -205,7 +214,7 @@ positiveLower =
           (not (any (`isInfixOf` concatMap show (fmCode entry))
             ["AtomicallyFrame", "enterNullaryAction", "applyWord", "newTVar"]))
       , assert "entry returns the void-transfer status"
-          (last (fmCode entry) == FIReturn)
+          (endsWithReturn (fmCode entry))
       , assert "resume stages the delivered word without casting"
           (let code = concatMap show (fmCode resume)
            in "FArrayLoadLong" `isInfixOf` code
@@ -216,7 +225,7 @@ positiveLower =
       , assert "resume roots the box and returns status 1"
           (all (`isInfixOf` concatMap show (fmCode resume))
             ["FArrayStore"]
-            && last (fmCode resume) == FIReturn
+            && endsWithReturn (fmCode resume)
             && FLdcInt 1 `elem` fmCode resume)
       ]
     Right _ -> assert "solo-rebox lowers exactly two methods" False

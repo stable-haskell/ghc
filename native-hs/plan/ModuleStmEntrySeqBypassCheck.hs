@@ -81,6 +81,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft (Right _) = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -216,7 +225,7 @@ positiveLower = case lowerStmEntrySeqBypassMethods synthDoc synthReq entryAlt of
     , assert "terminal carries no arithmetic"
         (not (any (`isInfixOf` concatMap show (fmCode terminal)) ["FLMul", "FLAdd"]))
     , assert "terminal returns the dispatcher status"
-        (last (fmCode terminal) == FIReturn
+        (endsWithReturn (fmCode terminal)
           && FLdcInt 2 `elem` fmCode terminal)
     ]
   Right _ -> assert "retry-bypass lowers exactly three methods" False
@@ -608,7 +617,7 @@ branchPositiveLower = case lowerBypassBranchMethods branchDoc branchReq branchAl
         (all (`isInfixOf` concatMap show (fmCode resume))
           ["Con$W1", "chargeAfterSuccess", "FArrayStore"])
     , assert "branch resume roots the box and returns the enter status"
-        (last (fmCode resume) == FIReturn
+        (endsWithReturn (fmCode resume)
           && FLdcInt 1 `elem` fmCode resume)
     ]
   Right _ -> assert "retry-bypass branch lowers exactly two methods" False

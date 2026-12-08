@@ -598,7 +598,17 @@ scalingTimings = do
       ratio = median [b / max s 0.001 | (s, b) <- rounds]
   return (smallMs, bigMs, ratio)
   where
-    median xs = sort xs !! (length xs `div` 2)
+    -- | Total median over a finite sample: empty input maps to 0 and
+    -- the middle element is selected by total pattern-matched strict
+    -- tail recursion. Replaces the partial @(sort xs !! ...)@.
+    median xs = case sort xs of
+      [] -> 0
+      sorted -> pick sorted (length sorted `div` 2)
+      where
+        pick [] _ = 0
+        pick (y : ys) n
+          | n <= 0 = y
+          | otherwise = let n' = n - 1 in n' `seq` pick ys n'
 
 main :: IO ()
 main = do

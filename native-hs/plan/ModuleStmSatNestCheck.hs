@@ -80,6 +80,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft (Right _) = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -223,7 +232,7 @@ positiveLower = case lowerCatchStmSatNestMethod synthDoc synthReq nestAlt of
     , assert "entry materializes the two-arg handler Pap"
         (FLdcInt 2 `elem` fmCode method)
     , assert "entry installs the boolean-push failure branch and returns the status"
-        (last (fmCode method) == FIReturn
+        (endsWithReturn (fmCode method)
           && "reserveFailed" `isInfixOf` concatMap show (fmCode method))
     ]
 

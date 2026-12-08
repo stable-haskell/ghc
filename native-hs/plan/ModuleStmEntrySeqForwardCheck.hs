@@ -71,6 +71,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft (Right _) = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -220,7 +229,7 @@ positiveLower = and <$> mapM lowerOne quads
           , assert ("resume publishes the word and returns the enter status for " ++ entryName)
               (all (`isInfixOf` concatMap show (fmCode resume))
                 ["FArrayStoreLong"]
-                && last (fmCode resume) == FIReturn
+                && endsWithReturn (fmCode resume)
                 && FLdcInt 2 `elem` fmCode resume)
           ]
         Right _ -> assert ("int-forward lowers exactly two methods for " ++ entryName) False

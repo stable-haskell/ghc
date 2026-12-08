@@ -66,6 +66,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- | Total final-op check: the method must end in @FIReturn@.
+-- Replaces the partial @last (fmCode ...) == FIReturn@.
+endsWithReturn :: [FinishedOp] -> Bool
+endsWithReturn [] = False
+endsWithReturn (x : xs) = go x xs
+  where
+    go cur [] = cur == FIReturn
+    go cur (y : ys) = cur `seq` go y ys
+
 voidFormal :: AstBinder
 voidFormal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
 
@@ -146,7 +155,7 @@ positiveLower =
           (all (`isInfixOf` concatMap show (fmCode entry))
             ["FLoadRef", "FGetField", "FLdcInt 0", "FLdcLong 11", "FArrayStoreLong"])
       , assert "entry returns the dispatcher enter status"
-          (last (fmCode entry) == FIReturn
+          (endsWithReturn (fmCode entry)
             && FLdcInt 2 `elem` fmCode entry)
       , assert "entry carries no frame, reserve or allocation"
           (not (any (`isInfixOf` concatMap show (fmCode entry))
