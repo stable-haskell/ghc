@@ -1404,7 +1404,14 @@ bindRuleTmVars doc tyvs vars names thing_inside
         thing_inside (L l (RuleBndrSig noAnn (rnLIdP (L loc n)) bsig') : vars')
 
     go [] [] thing_inside = thing_inside []
-    go vars names _ = pprPanic "bindRuleVars" (ppr vars $$ ppr names)
+    go vars names _ =
+#if defined(__MHS__)
+      -- OutputableBndrId demands LIdOcc at NoGhcTcPass, which MicroHs
+      -- does not reduce, so the panic text keeps the lengths only.
+      pprPanic "bindRuleVars" (ppr (length vars) $$ ppr (length names))
+#else
+      pprPanic "bindRuleVars" (ppr vars $$ ppr names)
+#endif
 
     bind_free_tvs = case tyvs of Nothing -> AlwaysBind
                                  Just _  -> NeverBind
