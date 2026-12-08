@@ -49,7 +49,6 @@ module FinishedBodyAdapter
   ) where
 
 import Control.Monad (unless)
-import qualified Data.List (foldl')
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
@@ -133,13 +132,14 @@ bodyMaxLocals = bodyMaxLocalsFold
 -- | Single-pass strict maximum over slot intervals: the same count
 -- as the old expand-then-maximum with no intermediate list.
 bodyMaxLocalsFold :: [SlotDecl] -> Int
-bodyMaxLocalsFold decls = Data.List.foldl' step 2 decls
+bodyMaxLocalsFold = go 2
   where
-    -- A degenerate zero-width interval occupies nothing, exactly as
-    -- the old expansion (which materialized no index for it).
-    step acc decl
-      | sCat decl <= 0 = acc
-      | otherwise = max acc (sStart decl + sCat decl)
+    go acc [] = acc
+    go acc (decl : decls) =
+      -- A degenerate zero-width interval occupies nothing, exactly as
+      -- the old expansion (which materialized no index for it).
+      let acc' = if sCat decl <= 0 then acc else max acc (sStart decl + sCat decl)
+      in acc' `seq` go acc' decls
 
 -- | Map one pure physical op to its finished carrier op. Structural
 -- loads, stores, constants, the Fiber word-bank triple, branches and

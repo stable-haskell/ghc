@@ -437,7 +437,7 @@ parseFinishedMethod text
       Right val -> decodeFinishedMethod "method" val
 
 utf8Length :: String -> Integer
-utf8Length = List.foldl' (\size c -> size + utf8CharLength c) 0
+utf8Length = strictFoldl (\size c -> size + utf8CharLength c) 0
 
 utf8CharLength :: Char -> Integer
 utf8CharLength c
@@ -661,6 +661,42 @@ decodeIdent ctx val = do
     Just _ -> Just <$> (planField "parent" kvs >>= asStr (ctx ++ ".parent"))
   pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
 
+-- Note [B3 Finished Total Indexing]
+-- Every former partial lookup ('!!', 'last', 'init', the selective
+-- 'foldl'' import) funnels through the total helpers below:
+-- out-of-range indices are 'Nothing' and every refusal site fails
+-- closed with 'Left' instead of crashing
+-- (See Note [B3 Finished Validate Perf]).
+
+-- | Total strict left fold: the same strict accumulator discipline as
+-- the former fold walks, with no partial import.
+strictFoldl :: (b -> a -> b) -> b -> [a] -> b
+strictFoldl f = go
+  where
+    go acc [] = acc
+    go acc (x : xs) = let acc' = f acc x in acc' `seq` go acc' xs
+
+-- | Total indexed lookup: negative and past-the-end indices are
+-- 'Nothing' instead of a crash.
+atIndex :: [a] -> Int -> Maybe a
+atIndex _ i | i < 0 = Nothing
+atIndex [] _ = Nothing
+atIndex (y : _) 0 = Just y
+atIndex (_ : ys) n = atIndex ys (n - 1)
+
+-- | Total last-element probe: 'Nothing' on empty.
+listLast :: [a] -> Maybe a
+listLast = strictFoldl (\_ x -> Just x) Nothing
+
+-- | Total init probe: 'Nothing' on empty.
+listInit :: [a] -> Maybe [a]
+listInit [] = Nothing
+listInit xs = Just (take (length xs - 1) xs)
+
+-- | Total trailing-element test.
+endsWith :: Eq a => a -> [a] -> Bool
+endsWith want xs = listLast xs == Just want
+
 -- | Key-shape check: no duplicates, no unknowns, all required present.
 checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
 checkKeys ctx required optional kvs = checkKeysSet ctx required optional kvs
@@ -673,7 +709,7 @@ checkKeysSet ctx required optional kvs = do
   -- One strict pass collects the key set, the key count and the first
   -- unknown key; the required-keys probe stays (required lists are tiny
   -- closed constants) (See Note [B3 Finished Validate Perf]).
-  let (keySet, keyCount, firstBad) = List.foldl' step (Set.empty, 0 :: Int, Nothing) kvs
+  let (keySet, keyCount, firstBad) = strictFoldl step (Set.empty, 0 :: Int, Nothing) kvs
   unless (Set.size keySet == keyCount) (Left (ctx ++ ": duplicated key"))
   case firstBad of
     Just bad -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
@@ -718,7 +754,7 @@ allDistinct4 a b c d = a /= b && a /= c && a /= d && b /= c && b /= d && c /= d
 -- (See Note [B3 Finished Validate Perf]).
 collectTargets :: [FinishedOp] -> ([String], [String], [String], [String])
 collectTargets ops =
-  let (gotos, ifnes, ifeqs, iflts) = List.foldl' step ([], [], [], []) ops
+  let (gotos, ifnes, ifeqs, iflts) = strictFoldl step ([], [], [], []) ops
   in (reverse gotos, reverse ifnes, reverse ifeqs, reverse iflts)
   where
     step (gotos, ifnes, ifeqs, iflts) op = case op of
@@ -736,7 +772,7 @@ sameMultiset actual expected = countOccurrences actual == countOccurrences expec
   where
     -- Strict per-key counts: no lazy @fromListWith (+)@ accumulator chain
     -- (See Note [B3 Finished Validate Perf]).
-    countOccurrences xs = List.foldl' bump Map.empty xs
+    countOccurrences xs = strictFoldl bump Map.empty xs
     bump :: Map.Map String Int -> (LM.Identity, Int, Int) -> Map.Map String Int
     bump counts x = Map.alter inc (show x) counts
     inc :: Maybe Int -> Maybe Int
@@ -1151,7 +1187,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   -- One pass over the recorded labels: presence and name agreement
   -- share the same traversal instead of a comprehension plus an 'any'
   -- scan (See Note [B3 Finished Validate Perf]).
-  let (hasRecord, nameAgrees) = List.foldl'
+  let (hasRecord, nameAgrees) = strictFoldl
         (\(found, agrees) (binding, label) ->
           if binding /= fmBinding m then (found, agrees)
           else (True, agrees || fmName m == "b" ++ show label))
@@ -1523,8 +1559,8 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     intArrayOwner = "[I"
     threadIdOwner = "ghcjvm.rts.ThreadId"
     statusCall = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
-    isSlotLoad j = case code !! j of
-      FLoadRef _ -> True
+    isSlotLoad j = case atIndex code j of
+      Just (FLoadRef _) -> True
       _ -> False
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
@@ -1552,10 +1588,10 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
           _ -> Left ("constructor cast lacks the exact Con.info/Info.tag read window at " ++ ctx)
       FGetField o n d : _
         | (o, n, d) == (castOwner, "info", "Lghcjvm/rts/Info;") ->
-            unless (i > 0 && code !! (i - 1) == FCheckCast castOwner)
+            unless (i > 0 && atIndex code (i - 1) == Just (FCheckCast castOwner))
               (Left ("Con.info read is not immediately preceded by checkcast Con at " ++ ctx))
         | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") ->
-            unless (i > 0 && code !! (i - 1) == conInfo)
+            unless (i > 0 && atIndex code (i - 1) == Just conInfo)
               (Left ("Info.tag read is not immediately preceded by Con.info at " ++ ctx))
       _ -> Right ()
     isIntStore (FStoreInt _) = True
@@ -1660,7 +1696,7 @@ checkR2ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
           _ -> Left ("R2 cast lacks the exact r0/r1 reference-local window at " ++ ctx)
       FGetField o n d : _
         | o == r2Owner && n `elem` ["r0", "r1"] && d == "Ljava/lang/Object;" ->
-            unless (i > 0 && code !! (i - 1) == FCheckCast r2Owner
+            unless (i > 0 && atIndex code (i - 1) == Just (FCheckCast r2Owner)
                 && case drop (i + 1) code of
                   FStoreRef slot : _ -> 2 <= slot && slot < maxLocals
                   _ -> False)
@@ -1693,7 +1729,7 @@ checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
           _ -> Left ("R1 cast lacks the exact r0 reference-local window at " ++ ctx)
       FGetField o n d : _
         | o == r1Owner && n == "r0" && d == "Ljava/lang/Object;" ->
-            unless (i > 0 && code !! (i - 1) == FCheckCast r1Owner
+            unless (i > 0 && atIndex code (i - 1) == Just (FCheckCast r1Owner)
                 && case drop (i + 1) code of
                   FStoreRef slot : _ -> 2 <= slot && slot < maxLocals
                   _ -> False)
@@ -1782,7 +1818,7 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
     firstPop : _ -> Right firstPop
     _ -> Left ("scheduling spine resume has no info pop at " ++ ctx)
   unless (infoPop > 0 && infoPop + 1 < length code
-      && code !! (infoPop - 1) == FLoadRef 1 && code !! (infoPop + 1) == FPop)
+      && atIndex code (infoPop - 1) == Just (FLoadRef 1) && atIndex code (infoPop + 1) == Just FPop)
     (Left ("scheduling spine resume does not begin with its exact Info pop at " ++ ctx))
   unless (off <= infoPop - 1)
     (Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx))
@@ -1814,30 +1850,30 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
     matchIncoming _ops _bank [] pos = Right (pos, [])
     matchIncoming ops bank (SpineRef _ : rest) pos
       | pos + 4 < length ops
-      , ops !! pos == FLoadRef 1
-      , ops !! (pos + 1) == bank
-      , ops !! (pos + 2) == FLdcInt 0
-      , ops !! (pos + 3) == FArrayLoad
-      , FStoreRef slot <- ops !! (pos + 4) = do
+      , atIndex ops pos == Just (FLoadRef 1)
+      , atIndex ops (pos + 1) == Just bank
+      , atIndex ops (pos + 2) == Just (FLdcInt 0)
+      , atIndex ops (pos + 3) == Just FArrayLoad
+      , Just (FStoreRef slot) <- atIndex ops (pos + 4) = do
         (end, parsed) <- matchIncoming ops bank rest (pos + 5)
         Right (end, ("ref", slot) : parsed)
     matchIncoming ops bank (SpineMVar _ : rest) pos
       | pos + 6 < length ops
-      , ops !! pos == FLoadRef 1
-      , ops !! (pos + 1) == bank
-      , ops !! (pos + 2) == FLdcInt 0
-      , ops !! (pos + 3) == FArrayLoad
-      , ops !! (pos + 4) == FCheckCast "ghcjvm.rts.Con$R1"
-      , ops !! (pos + 5) == FGetField "ghcjvm.rts.Con$R1" "r0" "Ljava/lang/Object;"
-      , FStoreRef slot <- ops !! (pos + 6) = do
+      , atIndex ops pos == Just (FLoadRef 1)
+      , atIndex ops (pos + 1) == Just bank
+      , atIndex ops (pos + 2) == Just (FLdcInt 0)
+      , atIndex ops (pos + 3) == Just FArrayLoad
+      , atIndex ops (pos + 4) == Just (FCheckCast "ghcjvm.rts.Con$R1")
+      , atIndex ops (pos + 5) == Just (FGetField "ghcjvm.rts.Con$R1" "r0" "Ljava/lang/Object;")
+      , Just (FStoreRef slot) <- atIndex ops (pos + 6) = do
         (end, parsed) <- matchIncoming ops bank rest (pos + 7)
         Right (end, ("mvar", slot) : parsed)
     matchIncoming _ _ _ _ =
       Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx)
     checkPayloadPop ops base (i, local) = do
       let p = base + 3 + 3 * i
-      unless (p + 1 < length ops && ops !! p == FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
-          && ops !! (p - 1) == FLoadRef 1 && ops !! (p + 1) == FStoreRef local)
+      unless (p + 1 < length ops && atIndex ops p == Just (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;")
+          && atIndex ops (p - 1) == Just (FLoadRef 1) && atIndex ops (p + 1) == Just (FStoreRef local))
         (Left ("scheduling spine payload pop is outside its dense window at " ++ ctx))
 
 -- | The optional exact reserve prefix abuts the incoming bind: the
@@ -1933,7 +1969,7 @@ spineMVarCastPositions spine code =
       offsets = take (length lens) (scanl (+) 0 lens)
       castsAt s = [s + k + 4 | (k, b) <- zip offsets (smsIncoming spine), isMVar b]
       casts = if start < 0 then [] else castsAt start
-  in if all (\p -> p < length code && code !! p == FCheckCast "ghcjvm.rts.Con$R1") casts
+  in if all (\p -> atIndex code p == Just (FCheckCast "ghcjvm.rts.Con$R1")) casts
     then casts
     else []
   where
@@ -1958,7 +1994,7 @@ checkW1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
           field : FStoreWord slot : _ | field == payload && wordSlot slot -> Right ()
           _ -> Left ("W1 cast lacks the exact word-local read window at " ++ ctx)
       field : rest | field == payload ->
-        unless (i > 0 && code !! (i - 1) == FCheckCast w1Owner
+        unless (i > 0 && atIndex code (i - 1) == Just (FCheckCast w1Owner)
             && case rest of FStoreWord slot : _ -> wordSlot slot; _ -> False)
           (Left ("W1 field read is outside the exact word-local window at " ++ ctx))
       _ -> Right ()
@@ -2003,8 +2039,8 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
       (firstPop : rest, stored) | rest == stored -> Right (firstPop, stored)
       _ -> Left ("saved REF resume pop order is invalid at " ++ ctx)
     unless (infoPop > 0 && infoPop + 1 < length code
-        && code !! (infoPop - 1) == FLoadRef 1
-        && code !! (infoPop + 1) == FPop)
+        && atIndex code (infoPop - 1) == Just (FLoadRef 1)
+        && atIndex code (infoPop + 1) == Just FPop)
       (Left ("saved REF resume does not begin with its exact Info pop at " ++ ctx))
     -- A wait/yield can return VOID while preserving one saved REF.
     -- It has no incoming reference to observe or force: admit only
@@ -2026,7 +2062,7 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
     let checkPayload isFirst payloadPop = do
           unless (not isFirst || payloadPop == infoPop + 3)
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
-          unless (code !! (payloadPop - 1) == FLoadRef 1)
+          unless (atIndex code (payloadPop - 1) == Just (FLoadRef 1))
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           case drop payloadPop code of
             FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
@@ -2508,7 +2544,7 @@ checkApplyFrameWindows ctx code = mapM_ checkAt [0 .. length code - 1]
       ]
     checkAt i = case drop i code of
       FInvokeStatic o n d : rest | (o, n, d) `elem` triples ->
-        unless (i > 0 && code !! (i - 1) == FLoadRef 1
+        unless (i > 0 && atIndex code (i - 1) == Just (FLoadRef 1)
             && case rest of
               FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V" : _ -> True
               _ -> False)
@@ -2578,7 +2614,7 @@ checkMVarAllocWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
         unless (isAllocWindow rest)
           (Left ("MVar allocation is outside the exact constructor window at " ++ ctx))
       FInvokeSpecial o n d : _ | (o, n, d) == (mvar, "<init>", "()V") ->
-        unless (i >= 2 && code !! (i - 2) == FNew mvar && isAllocWindow (drop (i - 1) code))
+        unless (i >= 2 && atIndex code (i - 2) == Just (FNew mvar) && isAllocWindow (drop (i - 1) code))
           (Left ("MVar constructor is outside the exact allocation window at " ++ ctx))
       _ -> Right ()
     isAllocWindow rest = case rest of
@@ -2668,8 +2704,8 @@ checkNextResumeWindows ctx code
     isTransferInvoke _ = False
     checkAt i = case drop i code of
       FPutField fo fn fd : _ | FPutField fo fn fd == nextPut ->
-        unless (i >= 2 && code !! (i - 2) == FLoadRef 1
-            && isResumeFrame (code !! (i - 1)))
+        unless (i >= 2 && atIndex code (i - 2) == Just (FLoadRef 1)
+            && case atIndex code (i - 1) of Just op -> isResumeFrame op; Nothing -> False)
           (Left ("Fiber.next write is outside the exact resume-frame window at " ++ ctx))
       _ -> Right ()
     isResumeFrame (FInvokeStatic o n d) = (o, n, d) `elem` resumes
@@ -3144,7 +3180,7 @@ checkOp ctx owner maxLocals op = case op of
   FPop2 -> Right ()
   FInvokeSpecial o n d -> do
     unless (n == "<init>") (Left ("invokespecial target is not <init> at " ++ ctx))
-    unless (not (null d) && last d == 'V')
+    unless (endsWith 'V' d)
       (Left ("invokespecial descriptor is not a void method at " ++ ctx))
     refuseAbstractPap ctx o
     checkRtsClass o
@@ -3310,7 +3346,7 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
         && w == pushW && r == pushR + pushInfo) (bad "reservation budget/prefix")
     _ -> bad "reservation prefix"
   unless (count (virtual "reserve" "(II)Z") + count (virtual "reserveCurrentSegment" "(II)Z") == 1
-    && not (null code) && last code == FIReturn) (bad "reservation count/tail")
+    && listLast code == Just FIReturn) (bad "reservation count/tail")
   if isResume then do
     unless (miIncomingW info == 0 && miIncomingR info == 1 && miFormalArity info == 1
       && not (miCaptureFullWidth info)) (bad "resume incoming geometry")
@@ -3486,14 +3522,14 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     matchArms compared gotoTarget arms
       | length compared >= 1
       , length arms == length compared + 1
-      , map snd compared == init (map fst arms)
-      , last (map fst arms) `notElem` map snd compared
+      , listInit (map fst arms) == Just (map snd compared)
+      , maybe False (`notElem` map snd compared) (listLast (map fst arms))
       , hasNoDupsOnSet id (map fst arms)
       , gotoTargetOk gotoTarget arms
       , not (any (hasTagLoad . snd) arms) =
         Just (map fst compared, arms)
       | otherwise = Nothing
-    gotoTargetOk (Just target) arms = target == last (map fst arms)
+    gotoTargetOk (Just target) arms = listLast (map fst arms) == Just target
     gotoTargetOk Nothing _ = True
     hasTagLoad segment = or [isTagLoadStart tail_ | tail_ <- List.tails segment]
     isTagLoadStart (FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
@@ -3503,11 +3539,11 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     straightSegment segment = not (null segment) && all straight segment
     isLabel (FLabel _) = True
     isLabel _ = False
-    endsTransfer segment = not (null segment) && last segment == FIReturn
+    endsTransfer segment = listLast segment == Just FIReturn
     allowedDispatch (i, op) = case op of
       FInvokeStatic owner name _
         | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef", "applyWord", "applyVoid"]
-          && i + 1 < length code && code !! (i + 1) == FIReturn
+          && i + 1 < length code && atIndex code (i + 1) == Just FIReturn
       _ -> allowedCall (i, op)
     prefix expected xs = if take (length expected) xs == expected then Right (drop (length expected) xs) else bad "saved prefix"
     popLocals _ 0 xs = Right ([],xs)
@@ -3630,8 +3666,9 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     -- stays under the unchanged straight-line and call gates.
     checkDirectCtor i cls = case drop (i+1) code of
       FDup : FLoadRef 0 : FGetField o "cons" "[Lghcjvm/rts/Info;" : FLdcInt target : FArrayLoad : rest
-        | o == fmOwner m && target >= 0 && target < length constructors ->
-          let reps = LM.ctorFieldReps (constructors !! target)
+        | o == fmOwner m
+        , Just ctor <- atIndex constructors target ->
+          let reps = LM.ctorFieldReps ctor
               want = directShape (length (filter (=="int") reps)) (length (filter (=="lifted") reps))
           in if all (`elem` ["int","lifted"]) reps && Set.member want directPairSet && fst want == cls
             then case break isCtorInit rest of
@@ -3656,8 +3693,11 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
               unless (table == "infos" && target > current && miIncomingW (lmsInfo targetRow) == w
                 && miIncomingR (lmsInfo targetRow) == r) (bad "capture prefix/forward target")
             else do
-              unless (table == "cons" && target >= 0 && target < length constructors) (bad "constructor index")
-              let reps = LM.ctorFieldReps (constructors !! target)
+              unless (table == "cons") (bad "constructor index")
+              ctor <- case atIndex constructors target of
+                Just found -> Right found
+                Nothing -> bad "constructor index"
+              let reps = LM.ctorFieldReps ctor
               unless (all (`elem` ["int","lifted"]) reps && length (filter (=="int") reps) == w
                 && length (filter (=="lifted") reps) == r) (bad "constructor prefix/layout")
             Right i
@@ -3774,8 +3814,7 @@ checkAlgebraicWindows profiles constructors methods method=do
      FLoadRef 0:FGetField owner "cons" "[Lghcjvm/rts/Info;":FLdcInt index:FArrayLoad:FLdcLong payload:
      FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V":FStoreRef target:rest
        | f==fiber_ && owner==fmOwner method && local target -> do
-         unless (index>=0 && index<length constructors && LM.ctorId (constructors !! index)==intCon
-           && LM.ctorTag (constructors !! index)==1 && LM.ctorFieldReps (constructors !! index)==["int"]
+         unless (index>=0 && isIntCtor (atIndex constructors index)
            && negate (2^(63::Int))<=payload && payload<2^(63::Int)) (bad "Leaf constructor descriptor/payload")
          let charge=[FLoadRef 1]++consLoad index++[FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I",FI2L,FLdcLong 8,FLMul
                ,FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"]
@@ -3785,3 +3824,6 @@ checkAlgebraicWindows profiles constructors methods method=do
          unless (local scratch && scratch/=target && rest==charge++clear++publish) (bad "Leaf must pop/box/charge/publish/RETURN without extra reserve")
    _->bad "Leaf allocation/return window"
  intCon=LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing
+ -- | Total pinned integer-constructor probe: only the exact I# row admits.
+ isIntCtor (Just c)=LM.ctorId c==intCon && LM.ctorTag c==1 && LM.ctorFieldReps c==["int"]
+ isIntCtor Nothing=False

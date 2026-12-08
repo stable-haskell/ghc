@@ -452,8 +452,10 @@ boundaryChecks =
       (\plan -> runPlan plan 0 == Right (1, 91)))
   ,("ASCII above NUL literal-left", accepted (document "ltChar#" [lit "0", var first])
       (\plan -> runPlan plan 65 == Right (1, 91)))
-  ,("non-BMP above BMP literal", accepted (document "ltChar#" [var first, lit "65535"])
-      (\plan -> runPlan plan 65536 == Right (1, 91)))
+  ,("non-BMP above BMP literal refuses", accepted (document "ltChar#" [var first, lit "65535"])
+      -- 65536 < 65535 is False: the biased lcmp agrees with unsigned order
+      -- here, matching the "model ltChar# 65535 left False input 65536" leg.
+      (\plan -> runPlan plan 65536 == Right (0, 91)))
   ,("BMP below non-BMP literal-left", accepted (document "ltChar#" [lit "65536", var first])
       (\plan -> runPlan plan 65535 == Right (0, 91)))
   ,("max scalar reflexive eq", accepted (document "eqChar#" [var first, lit "1114111"])
@@ -472,8 +474,10 @@ boundaryChecks =
       (\plan -> runPlan plan 0 == Right (1, 91)))
   ,("le max scalar reflexive", accepted (document "leChar#" [var first, lit "1114111"])
       (\plan -> runPlan plan 1114111 == Right (1, 91)))
-  ,("le above literal-left refuses", accepted (document "leChar#" [lit "65", var first])
-      (\plan -> runPlan plan 66 == Right (0, 91)))
+  ,("le above literal-left", accepted (document "leChar#" [lit "65", var first])
+      -- 65 <= 66 is True: source order compares the literal left operand
+      -- against the input, so the tight above-edge admits.
+      (\plan -> runPlan plan 66 == Right (1, 91)))
   ,("gt ASCII above NUL literal", accepted (document "gtChar#" [var first, lit "0"])
       (\plan -> runPlan plan 65 == Right (1, 91)))
   ,("gt reflexive refuses", accepted (document "gtChar#" [var first, lit "65"])

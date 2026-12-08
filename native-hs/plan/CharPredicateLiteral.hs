@@ -44,7 +44,6 @@ module CharPredicateLiteral (projectCharPredicateLiteralPlan) where
 import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -222,7 +221,13 @@ charLiteral value = do
   digits <- text "value" fields
   unless (canonical digits)
     (Left "char literal is not bounded canonical decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  -- Total strict decimal parse: one explicit pass with no partial fold.
+  let number = parseDecimal digits
+      parseDecimal = go 0
+      go n [] = n
+      go n (c : cs) =
+        let n' = n * 10 + toInteger (ord c - ord '0')
+        in n' `seq` go n' cs
   unless (number <= 1114111) (Left "char literal exceeds max Unicode scalar 0x10FFFF")
   unless (number < 55296 || number > 57343) (Left "char literal is a surrogate code point")
   Right number

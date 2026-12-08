@@ -397,7 +397,7 @@ crossLaneChecks =
           Right plan -> validatePlan plan == Right ())
      | name <- ["ltWord#", "leWord#", "gtWord#", "geWord#"]
      , let doc = document name [var first, var second]]
-  ++ [("signed Int# predicates stay separate " ++ name, refused (project doc)
+  ++ [("signed Int# predicates stay separate " ++ name, refused (project intDoc)
         && case projectPredicatePlan wanted method docHash sourceHash intDoc of
           Left _ -> False
           Right plan -> validatePlan plan == Right ())
