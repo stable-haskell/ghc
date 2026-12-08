@@ -108,6 +108,34 @@ def store_tool_dir(*names: str) -> Path | None:
     return None
 
 
+_PINNED_LLVM21_RE = re.compile(r'pinnedLLVM21Dir\s*=\s*"([^"]+)"')
+
+
+def pinned_llvm21_dir() -> str:
+    """Exact LLVM 21 store pin the writer check resolves before ``PATH``.
+
+    Read from ``LlvmBitcodeWriterCheck.hs`` (single source of truth) so
+    the test tracks the ``pinnedLLVM21Dir`` the binary consults
+    (task-87514). On ``x86_64-linux-9`` this Darwin path is absent and
+    the binary falls through to ``PATH`` by design.
+    """
+    match = _PINNED_LLVM21_RE.search(WRITER_MAIN.read_text(encoding="utf-8"))
+    return match.group(1) if match else ""
+
+
+def pinned_store_present(pinned_dir: str) -> bool:
+    """Guarded existence probe for the pinned Darwin store dir (job-1679).
+
+    ``pathlib`` lets ``EACCES`` propagate out of ``is_dir()``; fail
+    closed to ``False`` so an unreadable parent can never abort the
+    suite (``test_linux9_ghcup_perm_triad`` stays clean).
+    """
+    try:
+        return Path(pinned_dir).is_dir()
+    except OSError:
+        return False
+
+
 def store_clang() -> Path | None:
     """A real ``clang`` from the Nix store (auxiliary link legs).
 
@@ -423,9 +451,14 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         This is the same bug class as the reported ``ghc-9.8.4``/LLVM 21
         hijack: pre-fix ``PATH``-first resolution ran the stub and the
         leg failed; post-fix the existing store pin wins.
+
+        On hosts lacking the exact pinned Darwin store path
+        (``x86_64-linux-9``) the binary falls through to ``PATH`` by
+        design, so there is no pin to defend: skip instead of running
+        the hijack stub (job-1679).
         """
-        if store_tool_dir("llvm-bcanalyzer", "llvm-dis", "opt") is None:
-            self.skipTest("no pinned LLVM 21 store tools to defend")
+        if not pinned_store_present(pinned_llvm21_dir()):
+            self.skipTest("pinned LLVM 21 store path absent on this host")
         stub_dir = BUILD_ROOT / "stub-hijack-path"
         stub_dir.mkdir(parents=True, exist_ok=True)
         # Failing stub: proves whether the PATH copy ran (pinned is good).
@@ -441,6 +474,24 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, combined[-3000:])
         for marker in CRASH_MARKERS:
             self.assertNotIn(marker, combined)
+
+    def test_regression_absent_pin_fails_closed_and_no_fold(self) -> None:
+        """Regression (job-1679): absent pin fails closed; zero ``foldl'``.
+
+        Positive: the exact ``pinnedLLVM21Dir`` parses from the writer
+        check (single source of truth, never a stale copy).
+        Negative: the guarded probe fails closed (``False``, never a
+        raise) on a missing store path, so the hijack leg above skips
+        on ``x86_64-linux-9`` instead of running the ``PATH`` stub.
+        Regression: ``MstgToWasmGc.hs`` carries zero ``foldl'`` tokens
+        (total strict explicit tail recursion, byte-identical).
+        """
+        pinned = pinned_llvm21_dir()
+        self.assertTrue(pinned, "pinnedLLVM21Dir must parse from the writer check")
+        self.assertTrue(pinned.startswith("/nix/store/"))
+        self.assertFalse(pinned_store_present("/nonexistent-w235-llvm21/bin"))
+        wasmgc = ROOT / "native-hs" / "wasmgc" / "MstgToWasmGc.hs"
+        self.assertNotIn("foldl'", wasmgc.read_text(encoding="utf-8"))
 
     # -- Negative legs -----------------------------------------------------
 

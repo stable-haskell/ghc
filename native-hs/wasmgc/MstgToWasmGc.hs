@@ -149,13 +149,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
 import Data.Maybe (isJust)
-#if __GLASGOW_HASKELL__ >= 910
--- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
--- 'foldl'', so the explicit import below would be redundant there;
--- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
-import Prelude hiding (foldl')
-#endif
-import Data.List (foldl', nub, sortOn)
+import Data.List (nub, sortOn)
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import Numeric (readHex)
@@ -1968,11 +1962,20 @@ type TopInfo = ([MstgBinder], MstgExpr, Maybe [MstgRep])
 -- | Collect top-level closures; every other top-level right-hand side
 -- is inert data and ignored ('MStringItem' likewise).
 collectTops :: MstgModule -> Map.Map MstgIdent TopInfo
-collectTops mod_ = foldl' insertItem Map.empty (mstgItems mod_)
+collectTops mod_ = goItems Map.empty (mstgItems mod_)
   where
+    -- Total strict tail recursion over the module items: the
+    -- accumulator is forced at every step, exactly the evaluation
+    -- behaviour the strict fold had, byte-identical output.
+    goItems acc [] = acc
+    goItems acc (item : rest) =
+      let acc' = insertItem acc item in acc' `seq` goItems acc' rest
     insertItem acc item = case item of
-      MBindGroup _ binds -> foldl' insertBind acc binds
+      MBindGroup _ binds -> goBinds acc binds
       MStringItem _ _ -> acc
+    goBinds acc [] = acc
+    goBinds acc (bind : rest) =
+      let acc' = insertBind acc bind in acc' `seq` goBinds acc' rest
     insertBind acc (MstgBind binder rhs) = case rhs of
       MClosure _ _ _ args body tr _ ->
         case Map.lookup (binderIdent binder) acc of
@@ -3059,9 +3062,10 @@ resolveSigs te defs rawParams results funOrder cons = do
                 [] -> refuse "mutually recursive signatures are unsupported"
                 -- Total non-empty minimum: 'minimum' is partial on '[]',
                 -- so the head/root spine is matched explicitly and the
-                -- tail folds strictly ('foldl''), byte-identical output.
+                -- tail is consumed by strict tail recursion,
+                -- byte-identical output.
                 (r : rs) ->
-                  let pick = foldl' min r rs
+                  let pick = goMin r rs
                    in case [entry | entry <- ready, entryRoot entry == pick] of
                         [] -> refuse "internal: ready class vanished"
                         (chosen : _) ->
@@ -3069,6 +3073,9 @@ resolveSigs te defs rawParams results funOrder cons = do
                            in kahn (chosen : done) rest
           where
             entryRoot (root, _) = root
+            goMin acc [] = acc
+            goMin acc (x : xs) =
+              let acc' = min acc x in acc' `seq` goMin acc' xs
     emitClasses [] sigIdx groups sigTypes canon _ = Right (sigIdx, groups, sigTypes, canon)
     emitClasses ((root, (params, resultsOf)) : rest) sigIdx groups sigTypes canon next = do
       let canonSelf = Map.insert root next canon
@@ -3104,11 +3111,17 @@ resolveSigs te defs rawParams results funOrder cons = do
                 [] -> Right (recLen te)
                 -- Total non-empty maximum: 'maximum' is partial on '[]',
                 -- so the head spine is matched explicitly and the tail
-                -- folds strictly ('foldl''), byte-identical output.
-                (i : is) -> Right (foldl' max i is + 1)
+                -- is consumed by strict tail recursion,
+                -- byte-identical output.
+                (i : is) -> Right (goMax i is + 1)
               let sigIdx2 = (sigKey, next) : sigIdx0
                   groups2 = groups0 ++ [RecGroup [SubType True [] (CT_Func (FuncType params resultsOf))]]
               go groups2 sigIdx2 (Map.insert next (FuncType params resultsOf) sigTypes0) (Map.insert key next funTypes) rest
+        -- Total strict tail recursion over the index spine: the running
+        -- maximum is forced at every step, byte-identical output.
+        goMax acc [] = acc
+        goMax acc (x : xs) =
+          let acc' = max acc x in acc' `seq` goMax acc' xs
     funParam classOf canon key (idx, raw) = case raw of
       RRawFun -> resolveNode canon (classOf (key, idx))
       _ -> concreteSort te raw
@@ -3442,7 +3455,13 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       _ -> st
     useArg st (MVarArg ident) = useVar st ident
     useArg st (MLitArg _) = st
-    foldArgs st args = foldl' useArg st args
+    -- Total strict tail recursion over the argument list: the layout
+    -- state is forced at every step, byte-identical output.
+    foldArgs st args = goArgs st args
+      where
+        goArgs s [] = s
+        goArgs s (a : as) =
+          let s' = useArg s a in s' `seq` goArgs s' as
     walkLay st expr = case expr of
       MVar ident -> Right (useVar st ident)
       MLit _ -> Right st
