@@ -9,6 +9,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -22,6 +23,13 @@ import java.util.Set;
  * collection allocation); the registries are static instances; and the
  * physical-slot arity refusal is a shared cold builder so every hot entry
  * stays well under the C2 {@code FreqInlineSize} (325 B) budget.
+ *
+ * <p>W208 hardening: the {@code checked} prologue additionally fails fast
+ * with {@code Objects.requireNonNull} naming the op when the emitter body
+ * (a wiring-time programming error) is absent, and the slot gate now
+ * refuses past-limit values ({@code > 0xFFFF}, JVMS max_locals is u2) as
+ * well as negatives. The {@code (null, [], [])} audit probe refuses
+ * closed through the null-builder gate on every row.
  */
 public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
   private static final ClassDesc OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
@@ -91,26 +99,35 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
   }
 
   /**
-   * B3 cold slot-bounds refusal builder: a negative physical slot would
-   * otherwise emit a corrupt classfile (or a verifier refusal far from this
-   * site) instead of a fail-closed diagnostic at the offending primop.
-   * Outlined so hot entries carry no error-string materialization.
+   * B3 cold slot-bounds refusal builder: a negative or past-limit slot
+   * value would otherwise emit a corrupt classfile (or a verifier refusal
+   * far from this site) instead of a fail-closed diagnostic at the
+   * offending primop. Outlined so hot entries carry no error-string
+   * materialization. The upper bound is JVMS max_locals (u2); the method
+   * frame itself stays the verifier's domain.
    */
   private static IllegalArgumentException refuseSlot(String op, int slot) {
     return new IllegalArgumentException(
         "bytearrayatomic ".concat(op).concat(" emitter bad physical slot: saw ")
-            .concat(Integer.toString(slot)));
+            .concat(Integer.toString(slot)).concat(", want [0, 65535]"));
   }
 
-  /** Slot-bounds guard: every physical slot must name an allocated local. */
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * Slot-bounds guard: every physical slot must name a plausible method
+   * local. Runs after the arity gate, so refused shapes keep their arity
+   * diagnostic and only exact-arity calls reach the value scan.
+   */
   private static void requireSlots(String op, int[] args, int[] results) {
     for (int s : args) {
-      if (s < 0) {
+      if (s < 0 || s > MAX_LOCAL) {
         throw refuseSlot(op, s);
       }
     }
     for (int s : results) {
-      if (s < 0) {
+      if (s < 0 || s > MAX_LOCAL) {
         throw refuseSlot(op, s);
       }
     }
@@ -126,6 +143,9 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
    */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
+    Objects.requireNonNull(op, "bytearrayatomic emitter op must not be null");
+    Objects.requireNonNull(body,
+        "bytearrayatomic ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null) {
         throw refuseBuilder(op);

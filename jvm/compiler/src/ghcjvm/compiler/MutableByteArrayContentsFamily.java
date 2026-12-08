@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_Object;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -48,6 +49,14 @@ public final class MutableByteArrayContentsFamily implements PrimopFamilySpi {
    * the throws on the hot path; the message concat and the {@code
    * IllegalArgumentException} construction live here so the hot entry
    * stays well under the C2 {@code FreqInlineSize} (325 B) budget.
+   *
+   * <p>W208 hardening: the {@code checked} prologue additionally fails
+   * fast with {@code Objects.requireNonNull} naming the op when the
+   * emitter body (a wiring-time programming error) is absent, and {@code
+   * slotCount} states the null-hostile normalization (a null side saws
+   * -1, never 0) the explicit null gate implements inline. The
+   * {@code (null, [], [])} audit probe refuses closed through the null
+   * gate.
    */
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
@@ -77,6 +86,17 @@ public final class MutableByteArrayContentsFamily implements PrimopFamilySpi {
 
   /** Largest admittable method-local index (JVMS max_locals is u2). */
   private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * Slot count with a null-hostile sentinel: a null array saws -1, never 0.
+   * The explicit null gate in {@link #checked} refuses a null carrier or
+   * slot array before any length test, so a null side can never alias a
+   * valid shape (including an empty-slot shape); this counter states the
+   * same ArrayFamily normalization for the audit.
+   */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
 
   /**
    * B3 cold slot-refusal builder: a negative or past-limit slot value
@@ -115,10 +135,9 @@ public final class MutableByteArrayContentsFamily implements PrimopFamilySpi {
   /** Null/arity/slot-index guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
-    if (body == null) {
-      throw new IllegalArgumentException(
-          "mutablecontents ".concat(op).concat(" emitter body must not be null"));
-    }
+    Objects.requireNonNull(op, "mutablecontents emitter op must not be null");
+    Objects.requireNonNull(body,
+        "mutablecontents ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null || a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);

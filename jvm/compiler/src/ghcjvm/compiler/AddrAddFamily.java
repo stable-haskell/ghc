@@ -7,6 +7,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -77,6 +78,14 @@ public final class AddrAddFamily implements PrimopFamilySpi {
    * zero, static-profile arithmetic) stay refused inside Addr (the
    * pre-existing target-defined contract); the emitter pins the exact
    * entry targets so that audit stays bound.
+   *
+   * <p>W208 hardening: the {@code checked} prologue additionally fails
+   * fast with {@code Objects.requireNonNull} naming the op when the
+   * emitter body (a wiring-time programming error) is absent, and {@code
+   * slotCount} states the null-hostile normalization (a null side saws
+   * -1, never 0) the explicit null gate implements inline. The
+   * {@code (null, [], [])} audit probe refuses closed through the null
+   * gate on every row.
    */
   private static IllegalArgumentException refuseArity(
       String op, int args, int results, int wantArgs, int wantResults) {
@@ -106,6 +115,17 @@ public final class AddrAddFamily implements PrimopFamilySpi {
 
   /** Largest admittable method-local index (JVMS max_locals is u2). */
   private static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * Slot count with a null-hostile sentinel: a null array saws -1, never 0.
+   * The explicit null gate in {@link #checked} refuses a null carrier or
+   * slot array before any length test, so a null side can never alias a
+   * valid shape (including an empty-slot shape); this counter states the
+   * same ArrayFamily normalization for the audit.
+   */
+  private static int slotCount(int[] slots) {
+    return slots == null ? -1 : slots.length;
+  }
 
   /**
    * B3 cold slot-refusal builder: a negative or past-limit slot value
@@ -144,10 +164,9 @@ public final class AddrAddFamily implements PrimopFamilySpi {
   /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
-    if (body == null) {
-      throw new IllegalArgumentException(
-          "addradd ".concat(op).concat(" emitter body must not be null"));
-    }
+    Objects.requireNonNull(op, "addradd emitter op must not be null");
+    Objects.requireNonNull(body,
+        "addradd ".concat(op).concat(" emitter body must not be null"));
     return (cb, a, r) -> {
       if (cb == null || a == null || r == null) {
         throw refuseNullSlots(op, wantArgs, wantResults);
