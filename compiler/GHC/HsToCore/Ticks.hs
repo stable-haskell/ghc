@@ -622,7 +622,7 @@ addTickHsExpr (HsIf x e1 e2 e3) =
                 (addTickLHsExprOptAlt True e3)
 addTickHsExpr (HsMultiIf ty alts)
   = do { let isOneOfMany = case alts of { (_ :| []) -> False; _ -> True; }
-       ; alts' <- mapM (traverse $ addTickGRHS isOneOfMany False False) alts
+       ; alts' <- mapM (mhsTravL (addTickGRHS isOneOfMany False False)) alts
        ; return $ HsMultiIf ty alts' }
 addTickHsExpr (HsLet x binds e) =
         bindLocals binds $ do
@@ -676,7 +676,7 @@ addTickHsExpr (HsProc x pat cmdtop) =
       bindLocals pat $
         liftM2 (HsProc x)
                 (addTickLPat pat)
-                (traverse (addTickHsCmdTop) cmdtop)
+                (mhsTravL addTickHsCmdTop cmdtop)
 addTickHsExpr (XExpr (WrapExpr w e)) =
         liftM (XExpr . WrapExpr w) $
               (addTickHsExpr e)        -- Explicitly no tick on inside
@@ -733,7 +733,7 @@ addTickMatchGroup :: Bool{-is lambda-} -> MatchGroup GhcTc (LHsExpr GhcTc)
 addTickMatchGroup is_lam mg@(MG { mg_alts = L l matches, mg_ext = ctxt }) = do
   let isOneOfMany = matchesOneOfMany matches
       isDoExp     = isDoExpansionGenerated $ mg_origin ctxt
-  matches' <- mapM (traverse (addTickMatch isOneOfMany is_lam isDoExp)) matches
+  matches' <- mapM (mhsTravL (addTickMatch isOneOfMany is_lam isDoExp)) matches
   return $ mg { mg_alts = L l matches' }
 
 addTickMatch :: Bool -> Bool -> Bool {-Is this Do Expansion-} ->  Match GhcTc (LHsExpr GhcTc)
@@ -749,7 +749,7 @@ addTickGRHSs :: Bool -> Bool -> Bool -> GRHSs GhcTc (LHsExpr GhcTc)
 addTickGRHSs isOneOfMany isLambda isDoExp (GRHSs x guarded local_binds) =
   bindLocals local_binds $ do
     local_binds' <- addTickHsLocalBinds local_binds
-    guarded' <- mapM (traverse (addTickGRHS isOneOfMany isLambda isDoExp)) guarded
+    guarded' <- mapM (mhsTravL (addTickGRHS isOneOfMany isLambda isDoExp)) guarded
     return $ GRHSs x guarded' local_binds'
 
 addTickGRHS :: Bool -> Bool -> Bool -> GRHS GhcTc (LHsExpr GhcTc)
@@ -790,7 +790,7 @@ addTickLStmts' :: (Maybe (Bool -> BoxLabel)) -> [ExprLStmt GhcTc] -> TM a
                -> TM ([ExprLStmt GhcTc], a)
 addTickLStmts' isGuard lstmts res
   = bindLocals lstmts $
-    do { lstmts' <- mapM (traverse (addTickStmt isGuard)) lstmts
+    do { lstmts' <- mapM (mhsTravL (addTickStmt isGuard)) lstmts
        ; a <- res
        ; return (lstmts', a) }
 
@@ -911,7 +911,7 @@ addTickHsIPBinds :: HsIPBinds GhcTc -> TM (HsIPBinds GhcTc)
 addTickHsIPBinds (IPBinds dictbinds ipbinds) =
         liftM2 IPBinds
                 (return dictbinds)
-                (mapM (traverse (addTickIPBind)) ipbinds)
+                (mapM (mhsTravL addTickIPBind) ipbinds)
 
 addTickIPBind :: IPBind GhcTc -> TM (IPBind GhcTc)
 addTickIPBind (IPBind x nm e) =
@@ -985,7 +985,7 @@ addTickHsCmd (HsCmdArrForm x e f cmdtop) =
         liftM3 (HsCmdArrForm x)
                (addTickLHsExpr e)
                (return f)
-               (mapM (traverse (addTickHsCmdTop)) cmdtop)
+               (mapM (mhsTravL addTickHsCmdTop) cmdtop)
 
 addTickHsCmd (XCmd (HsWrap w cmd)) =
   liftM XCmd $
@@ -997,7 +997,7 @@ addTickHsCmd (XCmd (HsWrap w cmd)) =
 addTickCmdMatchGroup :: MatchGroup GhcTc (LHsCmd GhcTc)
                      -> TM (MatchGroup GhcTc (LHsCmd GhcTc))
 addTickCmdMatchGroup mg@(MG { mg_alts = (L l matches) }) = do
-  matches' <- mapM (traverse addTickCmdMatch) matches
+  matches' <- mapM (mhsTravL addTickCmdMatch) matches
   return $ mg { mg_alts = L l matches' }
 
 addTickCmdMatch :: Match GhcTc (LHsCmd GhcTc) -> TM (Match GhcTc (LHsCmd GhcTc))
@@ -1010,7 +1010,7 @@ addTickCmdGRHSs :: GRHSs GhcTc (LHsCmd GhcTc) -> TM (GRHSs GhcTc (LHsCmd GhcTc))
 addTickCmdGRHSs (GRHSs x guarded local_binds) =
   bindLocals local_binds $ do
     local_binds' <- addTickHsLocalBinds local_binds
-    guarded' <- mapM (traverse addTickCmdGRHS) guarded
+    guarded' <- mapM (mhsTravL addTickCmdGRHS) guarded
     return $ GRHSs x guarded' local_binds'
 
 addTickCmdGRHS :: GRHS GhcTc (LHsCmd GhcTc) -> TM (GRHS GhcTc (LHsCmd GhcTc))
@@ -1031,7 +1031,7 @@ addTickLCmdStmts' :: [LStmt GhcTc (LHsCmd GhcTc)] -> TM a
                   -> TM ([LStmt GhcTc (LHsCmd GhcTc)], a)
 addTickLCmdStmts' lstmts res
   = bindLocals lstmts $ do
-        lstmts' <- mapM (traverse addTickCmdStmt) lstmts
+        lstmts' <- mapM (mhsTravL addTickCmdStmt) lstmts
         a <- res
         return (lstmts', a)
 
@@ -1463,11 +1463,18 @@ mhsTcIds :: a -> [Id]
 mhsTcIds = unsafeCoerce
 mhsId :: a -> Id
 mhsId = unsafeCoerce
+-- XRec (GhcPass p) does not reduce to GenLocated, so Traversable is missing.
+mhsTravL :: (a -> TM b) -> XRec GhcTc a -> TM (XRec GhcTc b)
+mhsTravL f (L l x) = do
+  y <- f x
+  return (L l y)
 #else
 mhsTcIds :: [Id] -> [Id]
 mhsTcIds = Prelude.id
 mhsId :: Id -> Id
 mhsId = Prelude.id
+mhsTravL :: Traversable t => (a -> TM b) -> t a -> TM (t b)
+mhsTravL = traverse
 #endif
 
 instance (CollectFldBinders a) => CollectFldBinders [a] where
