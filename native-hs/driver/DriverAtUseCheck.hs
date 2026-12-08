@@ -75,7 +75,9 @@ import qualified Data.ByteString as BS
 import Data.Char (isHexDigit)
 import Data.Either (partitionEithers)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import qualified Data.List (foldl')
 import Data.List (isPrefixOf, tails)
+import Data.Maybe (listToMaybe)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import DriverBinding (bindSchemaFile, readToolRecord)
@@ -255,6 +257,60 @@ isMutateEvent event = case event of
   EvMutate _ -> True
   _ -> False
 
+-- Note [Total At-Use Probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The at-use legs assert event ORDER (positions in the probe log) and
+-- single-character lookahead, never bare list projections. The old
+-- 'head'/'last' reads over the position lists and the digest/child
+-- lookahead threw on the empty shape the guards already excluded;
+-- the total readers below make the exclusion explicit instead:
+-- 'startsWithSlash'/'startsWithSpace' match the leading constructor,
+-- 'firstPosition' reads the head through 'listToMaybe', 'lastPosition'
+-- folds once strictly ('Data.List.foldl'') to the final element, and
+-- each ordering guard matches on the 'Maybe' pair so the empty shape
+-- refuses the comparison instead of throwing. Verdicts are identical
+-- to the old guarded partial reads on every input.
+-- See Note [Total At-Use Probes].
+startsWithSlash :: String -> Bool
+startsWithSlash ('/' : _) = True
+startsWithSlash _ = False
+
+startsWithSpace :: String -> Bool
+startsWithSpace (' ' : _) = True
+startsWithSpace _ = False
+
+firstPosition :: [Int] -> Maybe Int
+firstPosition = listToMaybe
+
+lastPosition :: [a] -> Maybe a
+lastPosition = Data.List.foldl' (\_ pos -> Just pos) Nothing
+
+-- | True when the reuse mutation did NOT fire strictly after the
+-- final bound document copy was hashed. Either side missing (the trap
+-- never armed or never fired) is 'False'. See Note [Total At-Use Probes].
+docCopyOrderBroken :: [Int] -> [Int] -> Bool
+docCopyOrderBroken armPoss firePoss =
+  case (lastPosition armPoss, firstPosition firePoss) of
+    (Just arm, Just fire) -> not (arm < fire)
+    _ -> False
+
+-- | True when the frontend swap is mis-ordered against discovery and
+-- the gate index capture. Any side missing is 'False'.
+-- See Note [Total At-Use Probes].
+swapOrderBroken :: [Int] -> [Int] -> [Int] -> Bool
+swapOrderBroken swapPoss frontPoss indexPoss =
+  case (firstPosition swapPoss, firstPosition frontPoss, firstPosition indexPoss) of
+    (Just swap, Just front, Just index) -> not (swap == front + 1 && swap < index)
+    _ -> False
+
+-- | True when the swap fired outside the initial dependency snapshot
+-- batch. Any side missing is 'False'. See Note [Total At-Use Probes].
+swapOutsideBatch :: [Int] -> [Int] -> Bool
+swapOutsideBatch batchPoss swapPoss =
+  case (firstPosition batchPoss, firstPosition swapPoss) of
+    (Just batch, Just swap) -> not (batch < swap)
+    _ -> False
+
 -- | One-byte filesystem drift used by the reuse leg.
 driftByte :: BS.ByteString
 driftByte = BS.pack [0x41]
@@ -383,7 +439,7 @@ hashBytes helper path = do
     Right (exitCode, out, _) -> case exitCode of
       ExitSuccess -> case span isHexDigit out of
         (token, rest)
-          | length token == 64 && not (null rest) && head rest == ' ' -> pure (Right token)
+          | length token == 64 && startsWithSpace rest -> pure (Right token)
           | otherwise -> pure (Left ("digest helper returned unparsable output for " ++ path))
       ExitFailure code -> pure (Left ("digest helper exited " ++ show code ++ " for " ++ path))
 
@@ -552,10 +608,10 @@ requireOwnedIndexFile st = do
 -- string prefix.
 underCopy :: FilePath -> FilePath -> Bool
 underCopy parent child
-  | parent == "/" = not (null child) && head child == '/'
+  | parent == "/" = startsWithSlash child
   | otherwise =
       let rest = drop (length parent) child
-      in parent `isPrefixOf` child && not (null rest) && head rest == '/'
+      in parent `isPrefixOf` child && startsWithSlash rest
 
 -- | Negative-2 trigger: swap the installed index for the
 -- same-docs foreign-frontend index, then keep hashing real bytes.
@@ -668,7 +724,7 @@ runOneLeg leg initialTrap judge = do
           anns <- readIORef (lsAnn st)
           trapErrs <- readIORef (lsTrapErrors st)
           problems <- judge st outcome events anns outExists postBytes
-          mapM_ (putStrLn . ("  leg " ++ leg ++ ": " ++)) (legDiagnostics st outcome events anns outExists)
+          mapM_ (\diag -> putStrLn ("  leg " ++ leg ++ ": " ++ diag)) (legDiagnostics st outcome events anns outExists)
           check leg (["trap error: " ++ why | why <- trapErrs] ++ problems)
         (Left err, Left terr) ->
           check leg ["entry or observation read threw: " ++ show err, "teardown refused (owned scratch leaked): " ++ show terr]
@@ -685,7 +741,7 @@ runOneLeg leg initialTrap judge = do
       outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier Nothing noTiming (legVerifier st) (legAnnounce st) AutoTools (legRequest st)
       outExists <- doesFileExist (lsOutput st)
       postBytes <- BS.readFile (lsIndex st)
-      pure (fmap (\(success, _) -> (success, ())) outcome, outExists, postBytes)
+      pure (fmap (\(success, _) -> (success, Nothing)) outcome, outExists, postBytes)
 
 -- | Diagnostics printed per leg for Root iteration (never asserted).
 legDiagnostics :: LegSetup -> Either JarFailure (JarSuccess, Maybe ()) -> [ProbeEvent] -> [String] -> Bool -> [String]
@@ -751,7 +807,7 @@ judgeReuse st outcome events anns outExists postBytes =
     orderProblems =
       ["final bound doc copy was never hashed (the trap never armed)" | null armPoss]
         ++ ["reuse mutation never fired" | null firePoss]
-        ++ ["mutation did not follow the final bound doc copy" | not (null armPoss) && not (null firePoss) && not (last armPoss < head firePoss)]
+        ++ ["mutation did not follow the final bound doc copy" | docCopyOrderBroken armPoss firePoss]
     swapProblems = ["unexpected frontend swap in the reuse leg" | any isSwapEvent events]
     driftProblems
       | postBytes == BS.append (lsOrigBytes st) driftByte = []
@@ -795,9 +851,7 @@ judgeFrontend st outcome events anns outExists postBytes =
         ++ ["frontend was not observed exactly once before the refusal" | length frontPoss /= 1]
         ++ ["gate index capture was not observed exactly once" | length indexPoss /= 1]
         ++ ["swap is not ordered after discovery and before gate index capture"
-           | not (null swapPoss) && not (null frontPoss) && not (null indexPoss)
-               && not (head swapPoss == head frontPoss + 1 && head swapPoss < head indexPoss)]
+           | swapOrderBroken swapPoss frontPoss indexPoss]
         ++ ["swap is not inside the initial dependency snapshot batch"
-           | not (null batchPoss) && not (null swapPoss)
-               && not (head batchPoss < head swapPoss)]
+           | swapOutsideBatch batchPoss swapPoss]
     swapProblems = ["unexpected index mutation in the frontend leg" | any isMutateEvent events]
