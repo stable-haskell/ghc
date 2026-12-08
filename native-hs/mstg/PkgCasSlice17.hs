@@ -67,6 +67,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sort, sortBy)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -345,7 +346,7 @@ dictEntryCount17 = length . cdEntries
 -- whole training blobs).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
 countGrams :: [B.ByteString] -> Map B.ByteString Int
-countGrams blobs = foldl' countBlob Map.empty blobs
+countGrams blobs = Data.List.foldl' countBlob Map.empty blobs
   where
     countBlob acc blob = go acc 0
       where
@@ -360,9 +361,9 @@ countGrams blobs = foldl' countBlob Map.empty blobs
 -- Huffman code lengths).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
 countBytes :: [B.ByteString] -> Map Word8 Int
-countBytes blobs = foldl' countBlob Map.empty blobs
+countBytes blobs = Data.List.foldl' countBlob Map.empty blobs
   where
-    countBlob acc blob = foldl' (\grams w -> Map.insertWith (+) w 1 grams) acc (B.unpack blob)
+    countBlob acc blob = Data.List.foldl' (\grams w -> Map.insertWith (+) w 1 grams) acc (B.unpack blob)
 
 -- | One Huffman tree node (symbol leaves, ordered interior nodes).
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
@@ -489,7 +490,7 @@ packBits bits = B.pack (go bits)
     go pending = case pending of
       [] -> []
       _otherwise -> packByte (take 8 pending) : go (drop 8 pending)
-    packByte group = foldl' (\acc bit -> acc * 2 + (if bit then 1 else 0)) 0 (group ++ replicate (8 - length group) False)
+    packByte group = Data.List.foldl' (\acc bit -> acc * 2 + (if bit then 1 else 0)) 0 (group ++ replicate (8 - length group) False)
 
 -- | Unpack bytes into MSB-first bits, truncated to the exact bit length.
 -- See Note [PkgCas Slice 17 Canonical Dictionary Compression].
@@ -597,7 +598,7 @@ bestDictMatch dictBytes dictIdx payload pos
   | otherwise =
       let key = B.take minMatchLen17 (B.drop pos payload)
           cands = Map.findWithDefault [] key dictIdx
-      in foldl' improve (0, 0) (recentPositions cands)
+      in Data.List.foldl' improve (0, 0) (recentPositions cands)
   where
     cap = min maxMatchLen17 (B.length payload - pos)
     improve best@(_bestOff, bestLen) off
@@ -621,7 +622,7 @@ bestBackMatch outIdx payload pos
             , p < pos
             , pos - p <= dictWindow17
             ]
-      in foldl' improve (0, 0) cands
+      in Data.List.foldl' improve (0, 0) cands
   where
     cap = min maxMatchLen17 (B.length payload - pos)
     improve best@(_bestDist, bestLen) p

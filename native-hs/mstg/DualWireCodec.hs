@@ -26,6 +26,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
 import Data.List (intercalate)
+import qualified Data.List (foldl')
 import Data.Word (Word8, Word32)
 import PhaseIrs
 
@@ -63,7 +64,7 @@ putAtom str =
 -- | UTF-8 byte length of a 'String' in one strict pass (no
 -- intermediate byte list).
 utf8Length :: String -> Int
-utf8Length = foldl' (\n c -> n + utf8Width c) 0
+utf8Length = Data.List.foldl' (\n c -> n + utf8Width c) 0
   where
     utf8Width c
       | o < 0x80 = 1

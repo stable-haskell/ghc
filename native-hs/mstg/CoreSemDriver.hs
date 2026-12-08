@@ -63,6 +63,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.List (intercalate, partition, sortBy)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -447,7 +448,7 @@ topoOrder pairs = kahn Set.empty id tagged
       in case now of
         [] -> acc (sortedPs rest)
         _ ->
-          let done' = foldl' (\s (_, n, _) -> Set.insert n s) done now
+          let done' = Data.List.foldl' (\s (_, n, _) -> Set.insert n s) done now
           in kahn done' (acc . (sortedPs now ++)) later
     sortedPs xs = [p | (p, _, _) <- sortBy cmpSched xs]
 
@@ -503,19 +504,19 @@ hashModule hcfg home st (ms, guts) = do
   (shashes, _) <- case hashValueSccs hcfg valDeps tyMapThis dataDeps prog of
     Left e -> Left ("value " ++ modName ++ ": " ++ e)
     Right x -> Right x
-  let valEnv' = foldl' (\env sh -> foldl'
+  let valEnv' = Data.List.foldl' (\env sh -> Data.List.foldl'
         (\e (v, i) -> case extKeyOfVar v of
           Just k -> insertExportEnv k (shSem sh, i) e
           Nothing -> e)
         env (shMembers sh)) (psValEnv st) shashes
-      tyEnv' = foldl' (\env th -> foldl'
+      tyEnv' = Data.List.foldl' (\env th -> Data.List.foldl'
         (\e (tc, i) -> case extKeyOfTyCon tc of
           Just k -> Map.insert k (thAdt th, i) e
           Nothing -> e)
         env (thSlots th)) (psTyEnv st) thashes
-      dataEnv' = foldl' (\env th -> foldl'
-        (\e (tc, i) -> foldl'
-          (\e2 dc -> foldl'
+      dataEnv' = Data.List.foldl' (\env th -> Data.List.foldl'
+        (\e (tc, i) -> Data.List.foldl'
+          (\e2 dc -> Data.List.foldl'
             (\e3 w -> case extKeyOfVar w of
               Just k -> Map.insert k (thAdt th, i, DC.dataConTag dc) e3
               Nothing -> e3)

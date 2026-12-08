@@ -69,6 +69,7 @@ import CasBoot207
   , moduleSccs
   , sccLayers
   )
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -92,7 +93,7 @@ layerIndexOf layers = go layers 0 Map.empty
   where
     go [] _ acc = Just acc
     go (sccs : rest) n acc =
-      case foldl' (insertOne n) (Just acc) [f | scc <- sccs, f <- scc] of
+      case Data.List.foldl' (insertOne n) (Just acc) [f | scc <- sccs, f <- scc] of
         Nothing -> Nothing
         Just acc' -> go rest (n + 1) acc'
     insertOne _ Nothing _ = Nothing
@@ -104,8 +105,8 @@ layerIndexOf layers = go layers 0 Map.empty
 
 -- | Fold SCCs once into a strict membership set. See Note [B3 DeclScc Perf].
 sccMemberSet :: [[FilePath]] -> Set FilePath
-sccMemberSet = foldl' (\acc scc -> acc `seq` Set.union acc (Set.fromList scc)) Set.empty
+sccMemberSet = Data.List.foldl' (\acc scc -> acc `seq` Set.union acc (Set.fromList scc)) Set.empty
 
 -- | Count layered members in one strict pass. See Note [B3 DeclScc Perf].
 countLayerMembers :: [[[FilePath]]] -> Int
-countLayerMembers = foldl' (\acc sccs -> acc + foldl' (\n scc -> n + length scc) 0 sccs) 0
+countLayerMembers = Data.List.foldl' (\acc sccs -> acc + Data.List.foldl' (\n scc -> n + length scc) 0 sccs) 0

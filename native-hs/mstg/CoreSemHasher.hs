@@ -63,6 +63,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, minimumBy, partition, permutations, sortBy)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
@@ -315,7 +316,7 @@ bindVar v ee = ee
   }
 
 bindVars :: [Var] -> EncEnv -> EncEnv
-bindVars vs ee = foldl' (flip bindVar) ee vs
+bindVars vs ee = Data.List.foldl' (flip bindVar) ee vs
 
 -- ------------------------------------------------------------ expressions
 
@@ -756,7 +757,7 @@ hashTyConSccs cfg upstream tcs = do
             AcyclicSCC tc -> [tc]
             CyclicSCC ms -> ms
       th <- hashTyConScc cfg acc members
-      let acc' = foldl'
+      let acc' = Data.List.foldl'
             (\m (tc, i) -> Map.insert (getKey (TC.tyConUnique tc)) (thAdt th, i) m)
             acc (thSlots th)
       go acc' (th : out) rest
@@ -1139,8 +1140,8 @@ kahn cfg tyDeps dataDeps homeKeys acc out remaining =
     [] -> Left "hashValueSccs: SCC dependency cycle (impossible over SCC DAG)"
     _ -> do
       ths <- mapM (hashValueScc cfg acc tyDeps dataDeps . partOf) readyNow
-      let acc' = foldl'
-            (\m th -> foldl'
+      let acc' = Data.List.foldl'
+            (\m th -> Data.List.foldl'
               (\m2 (b, i) -> Map.insert (getKey (varUnique b)) (shSem th, i) m2)
               m (shMembers th))
             acc ths
