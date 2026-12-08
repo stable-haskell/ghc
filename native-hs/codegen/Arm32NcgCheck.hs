@@ -27,6 +27,7 @@ import Data.Bits (complement, shiftL, shiftR, (.&.), (.|.))
 import Data.Either (isLeft)
 import Data.Int (Int32, Int64)
 import Data.List (isInfixOf)
+import qualified Data.List as List
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
@@ -1059,7 +1060,7 @@ gDivMod =
 
 -- | Build RAM from (address, word) pairs.
 memWith32 :: [(Word32, Word32)] -> Mem
-memWith32 kvs = cpuMem (foldl (\c (a, v) -> writeMem32 c a v) initCpu kvs)
+memWith32 kvs = cpuMem (List.foldl' (\c (a, v) -> writeMem32 c a v) initCpu kvs)
 
 -- | Build RAM from (address, doubleword) pairs (little-endian).
 memWith64 :: [(Word32, Word64)] -> Mem

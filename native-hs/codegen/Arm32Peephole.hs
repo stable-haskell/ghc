@@ -10,7 +10,6 @@ module Arm32Peephole
 
 import Arm32Cond (Cond (..))
 import Arm32Instr
-import Arm32Regs
 
 -- | Run all passes to fixpoint (bounded: at most 5 rounds).
 --
