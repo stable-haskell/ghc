@@ -463,10 +463,12 @@ word32LE w =
     ]
 
 -- | Encode table offsets as consecutive little-endian 32-bit words.
--- Strict 'Builder' fold: one linear pass, no @[ByteString]@ chunk list.
+-- One strict 'Builder' fold: one linear pass, no @[ByteString]@ chunk
+-- list, no bare lazy Prelude fold (INV-QUAL-004; matches the strict
+-- fold discipline of 'encodeModInitFunc').
 encodeJumpTableBytes :: [Word32] -> B.ByteString
 encodeJumpTableBytes ws =
-  BL.toStrict (BB.toLazyByteString (foldr ((<>) . BB.word32LE) mempty ws))
+  BL.toStrict (BB.toLazyByteString (foldMap BB.word32LE ws))
 
 -- | Bounds-checked little-endian 32-bit read.
 readWord32LE :: String -> B.ByteString -> Int -> Either String Word32
