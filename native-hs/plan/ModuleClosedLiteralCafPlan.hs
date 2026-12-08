@@ -357,9 +357,9 @@ closedLiteralCafIndex doc table entry = do
   expectedTable <- mapM sourceConstructorRow (astConstructors doc)
   unless (table == expectedTable)
     (Left "request constructor rows or ordering disagree with all source constructors")
-  case [ix | (ix, row) <- zip [0..] table, LM.ctorId row == intConstructor] of
-    [ix] | ix <= 2147483647
-      , LM.ctorTag (table !! ix) == 1 && LM.ctorFieldReps (table !! ix) == ["int"] -> pure ix
+  case [(ix, row) | (ix, row) <- zip [0..] table, LM.ctorId row == intConstructor] of
+    [(ix, row)] | ix <= 2147483647
+      , LM.ctorTag row == 1 && LM.ctorFieldReps row == ["int"] -> pure ix
     _ -> Left "request I# constructor placement disagrees with source JSTG"
 
 -- | The single method row the consumer re-derives for a literal CAF: one

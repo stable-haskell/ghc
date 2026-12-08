@@ -11,7 +11,8 @@ module ModuleLexicalThunkMethods
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
  , ownInfo, local, load, store, slot, temps, reserve
  , resumeFieldReads, resumeFieldRead
- , lowerDispatchResume, splitDispatchAlts ) where
+ , lowerDispatchResume, splitDispatchAlts
+ , sumCosts, maxNextSlot, lexicalAltAt ) where
 import Control.Monad (unless)
 import qualified Data.Set as Set
 import Data.Maybe (isJust, isNothing)
@@ -314,8 +315,7 @@ lowerDispatchResume ctx row@(LexicalResumeInfo _ label entry path saved _) binde
     pure (arm, [FLabel arm]++storeBind++code)) defaultArm
   costs<-mapM (\(n, branch)->reservation ctx locals (path++[1,n]) branch)
     ([(n, branch) | (n, _, _, branch)<-dataArms]++[(m, branch) | Just (m, branch)<-[defaultArm]])
-  let (w, r)=foldl add (0, 0) costs
-      add (a, b) (c, d)=(a+c, b+d)
+  let (w, r)=sumCosts costs
   restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved, captureReps c==[AstRep "lifted"]]
     ++reverse [c | c<-saved, captureReps c==[AstRep "int"]])
   let (wordTemp, _, _)=temps locals
@@ -738,7 +738,40 @@ reserve helper (w,r)=[FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual fiber helper
 method :: Context -> Integer -> [Local] -> MethodInfo -> [FinishedOp] -> FinishedMethod
 method ctx label locals info code=let (_,_,scratch)=temps locals in FinishedMethod (rbaIdent (alternative ctx)) (owner ctx) (name label) "(Lghcjvm/rts/Fiber;)I" (mrDocHash (request ctx)) (mrSrcHash (request ctx)) (scratch+1) [info] (FLabel (name label):code)
 temps :: [Local] -> (Int,Int,Int)
-temps locals=let next=maximum (2:[slot l+if lane l==W then 2 else 1 | l<-locals]) in (next,next+1,next+2)
+temps locals=let next=maxNextSlot locals in (next,next+1,next+2)
+
+-- | Total strict cost sum over reservation pairs: explicit tail
+-- recursion with evaluated accumulators, never lazy 'foldl'
+-- (INV-QUAL-004; 'foldl\'' is absent from the GHC 9.8.4 Prelude).
+sumCosts :: [(Int, Int)] -> (Int, Int)
+sumCosts pairs = goCosts 0 0 pairs
+  where
+    goCosts a b [] = (a, b)
+    goCosts a b ((c, d) : rest) =
+      let a' = a + c
+          b' = b + d
+      in a' `seq` b' `seq` goCosts a' b' rest
+
+-- | Total next-temporary probe: explicit strict recursion over the
+-- live locals, never partial 'maximum' (INV-QUAL-004). The empty
+-- scope reserves from slot 2, matching the old @maximum (2 : ...)@
+-- seed on every input.
+maxNextSlot :: [Local] -> Int
+maxNextSlot locals = goSlots 2 locals
+  where
+    goSlots acc [] = acc
+    goSlots acc (l : ls) =
+      let v = slot l + (if lane l == W then 2 else 1)
+      in v `seq` goSlots (if v > acc then v else acc) ls
+
+-- | Total alternative index probe: explicit recursion, never partial
+-- '(!!)' (INV-QUAL-004). A negative or past-the-end index yields
+-- 'Nothing' so the source path refuses instead of crashing.
+lexicalAltAt :: Int -> [AstAlt] -> Maybe AstAlt
+lexicalAltAt _ [] = Nothing
+lexicalAltAt 0 (alt : _) = Just alt
+lexicalAltAt n (_ : rest) | n > 0 = lexicalAltAt (n - 1) rest
+lexicalAltAt _ _ = Nothing
 identity :: Local -> AstIdent
 identity (Local ident _ _)=ident
 lane :: Local -> Lane
@@ -756,7 +789,9 @@ atPath (AstLet False [AstBind _ AstClosure{closureBody=body}] _) (0:rest)=atPath
 atPath (AstLet False _ body) (1:rest)=atPath body rest
 atPath (AstLet True _ body) (1:rest)=atPath body rest
 atPath (AstCase scrut _ _ _) (0:rest)=atPath scrut rest
-atPath (AstCase _ _ _ alts) (1:n:rest) | n>=0 && n<length alts && length alts>1=atPath (altBody (alts!!n)) rest
+atPath (AstCase _ _ _ alts) (1:n:rest) | length alts>1 = case lexicalAltAt n alts of
+  Just alt -> atPath (altBody alt) rest
+  Nothing -> Left "lexical source path does not resolve"
 atPath (AstCase _ _ _ [AstAlt _ _ body]) (1:rest)=atPath body rest
 atPath _ _=Left "lexical source path does not resolve"
 

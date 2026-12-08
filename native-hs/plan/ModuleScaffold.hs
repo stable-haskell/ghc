@@ -82,6 +82,7 @@ module ModuleScaffold
   , joinCafRegistrationsWithLocalFunctions
   , continueOrRefuse
   , lowerContinue
+  , emittedMaxLocals
   , mainCapturedPairs
   , mainGroupDecls
   , isMainAssemblyShape
@@ -497,9 +498,18 @@ checkHashAgreement docHash srcHash methods = do
 -- sit exactly where the resolved position addresses it, so the method
 -- bodies' emitted @ldc@ indices stay bound to the actual same table
 -- layout. A negative index refuses instead of throwing on '(!!)'.
+-- | Total table position probe: explicit recursion, never partial
+-- '(!!)' (INV-QUAL-004). A negative or past-the-end index yields
+-- 'Nothing' so the layout refuses instead of crashing.
+tableAt :: [LM.Identity] -> Int -> Maybe LM.Identity
+tableAt [] _ = Nothing
+tableAt (ident : _) 0 = Just ident
+tableAt (_ : rest) n | n > 0 = tableAt rest (n - 1)
+tableAt _ _ = Nothing
+
 checkPos :: String -> [LM.Identity] -> Int -> LM.Identity -> Either String ()
 checkPos what table pos want =
-  unless (0 <= pos && pos < length table && table !! pos == want)
+  unless (0 <= pos && tableAt table pos == Just want)
     (Left ("scaffold statics layout disagrees at " ++ what))
 
 -- | Exact carrier hash grammar, mirroring the finished-method side:
@@ -1016,8 +1026,18 @@ tailTransferOps owner target =
 -- reference and int locals occupy one. The count derives from the
 -- emitted code itself, never from a second table, so the slot bound
 -- always agrees with what the method reads and writes.
+-- | Total strict slot bound: explicit tail recursion with an
+-- evaluated accumulator, never partial 'maximum' (INV-QUAL-004).
+-- The seed 2 keeps the receiver plus fiber live on empty code,
+-- matching the old @maximum (2 : ...)@ on every input.
+maxSlotBound :: Int -> [Int] -> Int
+maxSlotBound bound [] = bound
+maxSlotBound bound (need : rest) =
+  let bound' = if need > bound then need else bound
+  in bound' `seq` maxSlotBound bound' rest
+
 emittedMaxLocals :: [FinishedOp] -> Int
-emittedMaxLocals code = maximum (2 : concatMap opSlots code)
+emittedMaxLocals code = maxSlotBound 2 (concatMap opSlots code)
   where
     opSlots (FLoadWord slot) = [slot + 2]
     opSlots (FLoadRef slot) = [slot + 1]

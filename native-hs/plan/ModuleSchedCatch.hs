@@ -319,6 +319,20 @@ catchTrampolineOps tramp =
 --   documents, on @Left@ it reports the named error and emits nothing.
 -- * MethodInfo rows: none; the check only names the rows 'catchPushOps'
 --   references.
+-- | Total last-element probe over an op section: explicit recursion,
+-- never partial 'last' (INV-QUAL-004).
+opLast :: [FinishedOp] -> Maybe FinishedOp
+opLast [] = Nothing
+opLast [op] = Just op
+opLast (_ : ops) = opLast ops
+
+-- | Total init probe over an op section: explicit recursion, never
+-- partial 'init' (INV-QUAL-004).
+opInit :: [FinishedOp] -> Maybe [FinishedOp]
+opInit [] = Nothing
+opInit [_] = Just []
+opInit (op : ops) = fmap (op :) (opInit ops)
+
 checkCatchPush :: [FinishedOp] -> CatchPush -> Either String ()
 checkCatchPush ops push = case ops of
   FLoadRef 1 : body
@@ -327,15 +341,16 @@ checkCatchPush ops push = case ops of
     | otherwise ->
         let tailOps = drop (length body - 8) body
             middle = take (length body - 8) body
-        in case middle of
-          [] -> Left "catch# push must load the handler closure from its slot"
-          _ | last middle /= FLoadRef (catchHandlerSlot push) ->
+        in case (opLast middle, opInit middle) of
+          (Just handlerLoad, Just prefix)
+            | handlerLoad /= FLoadRef (catchHandlerSlot push) ->
                 Left ("catch# push must load the handler closure from slot "
                   ++ show (catchHandlerSlot push))
-              | FLdcInt (catchTrampolineIdx push) `notElem` init middle ->
+            | FLdcInt (catchTrampolineIdx push) `notElem` prefix ->
                 Left ("catch# trampoline prefix must load infos index "
                   ++ show (catchTrampolineIdx push))
-              | otherwise -> checkPushTail tailOps
+            | otherwise -> checkPushTail tailOps
+          _ -> Left "catch# push must load the handler closure from its slot"
   _ -> Left "catch# push must open with aload of the fiber (slot 1)"
   where
     ok = catchOkLabel push

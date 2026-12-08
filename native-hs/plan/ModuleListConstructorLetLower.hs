@@ -26,6 +26,7 @@ module ModuleListConstructorLetLower
   , listConstructorLetRefs
   , lowerListConstructorLet
   , emitListConstructorLet
+  , listLast
   ) where
 
 import Control.Monad (unless, when)
@@ -65,6 +66,14 @@ sourceConstructorRows doc = mapM row (astConstructors doc)
 deduplicate :: Eq a => [a] -> [a]
 deduplicate [] = []
 deduplicate (x:xs) = x : deduplicate (filter (/= x) xs)
+
+-- | Total last-element probe over a cell spine: explicit recursion,
+-- never the partial 'last' (INV-QUAL-004). An empty spine yields
+-- 'Nothing' so the call site refuses instead of crashing.
+listLast :: [a] -> Maybe a
+listLast [] = Nothing
+listLast [x] = Just x
+listLast (_ : xs) = listLast xs
 
 data ListCellField = CellWord Integer | CellLocal Int | CellNil
   deriving (Eq, Show)
@@ -168,7 +177,10 @@ lowerListConstructorLet doc constructors wanted = do
       AstApp fun [AstVar dict, AstVar finalList] -> do
         unless (finalList `elem` scope && maybe False (== finalList) (lastListLocal cells))
           (Left "list-let tail does not consume the final local list cell")
-        unless (length cells >= 2 && pendingCon (last cells) == listCon)
+        finalCon <- case listLast cells of
+          Just cell -> Right (pendingCon cell)
+          Nothing -> Left "list-let tail is not preceded by a complete cons cell"
+        unless (length cells >= 2 && finalCon == listCon)
           (Left "list-let tail is not preceded by a complete cons cell")
         pure (cells, fun, dict, finalList)
       AstLet True _ _ -> Left "recursive list-let group is outside the list-chain lane"
@@ -321,7 +333,10 @@ emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary resul
             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
         , FIReturn
         ]
-  unless (result == listCellLocal (last cells)) (Left "list-let final local changed after source proof")
+  finalCell <- case listLast cells of
+    Just cell -> Right cell
+    Nothing -> Left "list-let final local changed after source proof"
+  unless (result == listCellLocal finalCell) (Left "list-let final local changed after source proof")
   pure (reserve ++ allocations ++ tailCode)
   where
     staticSlot wanted kind = case

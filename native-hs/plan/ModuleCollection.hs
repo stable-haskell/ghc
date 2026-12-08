@@ -940,7 +940,15 @@ classifyEntry sibPool importPool plan
 resumeIndexFor :: CollectionGeometry -> Integer -> Integer
 resumeIndexFor geo entryLabel = resumeBase + entryLabel
   where
-    resumeBase = 1 + maximum (0 : map cmLabel (cgMethods geo))
+    resumeBase = 1 + labelMaximum 0 (map cmLabel (cgMethods geo))
+    -- | Total strict label maximum: explicit tail recursion with an
+    -- evaluated accumulator, never partial 'maximum'
+    -- (INV-QUAL-004). The seed 0 matches the old
+    -- @maximum (0 : ...)@ on every input.
+    labelMaximum acc [] = acc
+    labelMaximum acc (label : rest) =
+      let acc' = if label > acc then label else acc
+      in acc' `seq` labelMaximum acc' rest
 
 -- | A resolved tail-transfer target: a placed sibling method by its
 -- module-global label, or a declared import by its full identity.
@@ -1019,7 +1027,7 @@ checkSlotTable decls = do
   let ordered = sort [(sStart d, (sCat d, sType d)) | d <- decls]
   checkDisjoint ordered
   let occupied = [0, 1] ++ concatMap expand decls
-      usage = maximum (map (+ 1) occupied)
+      usage = slotMaximum 0 (map (+ 1) occupied)
   unless (usage <= limitMaxSlots)
     (Left ("slot usage exceeds max_slots of " ++ show limitMaxSlots))
   pure ([(0, TyRef), (1, TyRef)] ++ [(sStart d, sType d) | d <- decls])
@@ -1040,6 +1048,14 @@ checkSlotTable decls = do
     checkDisjoint ((s1, (c1, _)) : rest@((s2, _) : _))
       | s2 >= s1 + c1 = checkDisjoint rest
       | otherwise = Left "overlapping slot intervals"
+    -- | Total strict usage maximum: explicit tail recursion with an
+    -- evaluated accumulator, never partial 'maximum' (INV-QUAL-004).
+    -- The occupied spine always carries slots 0 and 1, so the seed 0
+    -- matches the old @maximum@ on every reachable input.
+    slotMaximum acc [] = acc
+    slotMaximum acc (need : rest) =
+      let acc' = if need > acc then need else acc
+      in acc' `seq` slotMaximum acc' rest
 
 -- | Operand-stack types for the continuation regions. The seam admits
 -- the v1.11 pure subset only (words, ints and references); float and
