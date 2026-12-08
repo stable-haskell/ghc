@@ -904,6 +904,31 @@ def _pick_job(queued: list[dict], host: str,
     return cands[0]
 
 
+# Note [Nix store PATH precedence over macOS path_helper (d4 job-1638)]:
+# ``nix develop --offline . -c bash -lc`` starts a login shell, so on macOS
+# ``/etc/profile`` runs ``/usr/libexec/path_helper -s``, which reorders
+# ``PATH`` with ``/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`` in front of
+# the devShell's ``/nix/store/*...*/bin`` entries. ``make
+# prepare-boot-archive`` then failed closed with ``sha256sum is not the pinned
+# Nix coreutils: /sbin/sha256sum``. The guard below runs as the first
+# statement of the inner login shell (after ``/etc/profile``), stable-
+# partitioning any ``/nix/store/*/bin`` entries already on ``PATH`` back to
+# the front. It is a pure no-op when no such entries exist (bare ``bash
+# -lc`` fallback), silent, and never masks the inner exit status.
+_NIX_STORE_PATH_GUARD = (
+    "__rq_nix=''; __rq_rest=''; __rq_rem=\"${PATH-}:\"; "
+    "while [ -n \"$__rq_rem\" ]; do "
+    "__rq_dir=\"${__rq_rem%%:*}\"; __rq_rem=\"${__rq_rem#*:}\"; "
+    "case \"$__rq_dir\" in "
+    "/nix/store/*/bin) __rq_nix=\"${__rq_nix:+$__rq_nix:}$__rq_dir\";; "
+    "*) __rq_rest=\"${__rq_rest:+$__rq_rest:}$__rq_dir\";; "
+    "esac; done; "
+    "if [ -n \"$__rq_nix\" ]; then "
+    "PATH=\"$__rq_nix${__rq_rest:+:$__rq_rest}\"; export PATH; fi; "
+    "unset __rq_nix __rq_rest __rq_rem __rq_dir"
+)
+
+
 def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     """Remote shell: Nix-wrapped run, timeout, DONE trailer.
 
@@ -937,10 +962,17 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
                  f"bash -lc {shlex.quote(inner)}")
     log_dir = posixpath.dirname(log) if "posixpath" in globals() else os.path.dirname(log)
     mkdir_stmt = f"mkdir -p {shlex.quote(log_dir)}; " if log_dir else ""
+    # See Note [Nix store PATH precedence over macOS path_helper
+    # (d4 job-1638)]: the guard runs first inside the inner login shell so
+    # devShell ``/nix/store/*/bin`` entries stay ahead of the system paths
+    # ``path_helper`` puts in front. Both the ``$_WRAP`` branch and the
+    # no-``timeout`` python3 fallback feed this same command string to
+    # ``bash -lc``; on the bare fallback the guard no-ops.
+    guarded = f"{_NIX_STORE_PATH_GUARD}; {inner}"
     timeout_exec = (
         "_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
         "/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
-        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s $_WRAP {shlex.quote(inner)}; '
+        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s $_WRAP {shlex.quote(guarded)}; '
         "else python3 -c \"import os,shutil,subprocess,sys\\n"
         "def _nix_ok():\\n "
         " try:\\n  "
@@ -958,7 +990,7 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
         "'-c','bash','-lc',sys.argv[1]]\\ntry:\\n "
         "sys.exit(subprocess.call(base,timeout=int(sys.argv[2])))\\n"
         'except subprocess.TimeoutExpired:\\n sys.exit(124)" '
-        f"{shlex.quote(inner)} {timeout_s}; fi"
+        f"{shlex.quote(guarded)} {timeout_s}; fi"
     )
     # Note [Live Python log streaming (Lane 85)]: export
     # ``PYTHONUNBUFFERED=1`` so Python benchmark/test logs stream live
@@ -967,7 +999,9 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     # unquoted split (``nix develop --offline . -c bash -lc`` vs bare
     # ``bash -lc``) while the inner command stays single-quoted, so preset
     # ``$(...)``/``${...}`` substitutions expand only in the inner Nix
-    # shell, never in the outer login shell.
+    # shell, never in the outer login shell. The guarded inner command
+    # additionally leads with the ``path_helper`` PATH-restore prelude (see
+    # Note [Nix store PATH precedence over macOS path_helper (d4 job-1638)]).
     # Note [Non-Nix host fallback (darwin-5)]: ``_WRAP`` is chosen only
     # after a bounded ``nix develop --offline . -c true`` probe (``timeout
     # 15s`` when ``timeout`` exists, plain otherwise); a failing offline
@@ -977,7 +1011,11 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     return (
         f"export PYTHONUNBUFFERED=1; "
         f'for _d in /build/jvm-ghc-linux9-clean '
-        f'/private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
+        f'/private/tmp/jvm-ghc-pixel '
+        f'/private/tmp/jvm-ghc-d3-clean /private/tmp/jvm-ghc-d4-clean '
+        f'/private/tmp/jvm-ghc-d5-clean '
+        f'/tmp/jvm-ghc-d3-clean /tmp/jvm-ghc-d4-clean /tmp/jvm-ghc-d5-clean '
+        f'"$HOME/jvm-ghc-builder" '
         f'"$HOME/Projects/zw3rk/jvm-ghc"; do '
         f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
         f'export PATH="/nix/var/nix/profiles/default/bin:'
