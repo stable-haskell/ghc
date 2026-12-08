@@ -432,6 +432,14 @@ final class Codegen {
       MethodTypeDesc.of(CD_ADDR, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_FREE =
       MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_MALLOCOPS_CALLOC =
+      MethodTypeDesc.of(CD_ADDR, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_REALLOC =
+      MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_FREE_HASKELL_FUN_PTR =
+      MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_MALLOCOPS_FINALIZER_FREE =
+      MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_MALLOCOPS_RESOLVE_LABEL =
       MethodTypeDesc.of(CD_ADDR, CD_String);
   static final MethodTypeDesc MT_MALLOCOPS_INVOKE_FOREIGN =
@@ -27278,6 +27286,16 @@ final class Codegen {
       m.cb.astore(out.slot());
       return new Val(out, null);
     }
+    // W252-09 finalizerFree row: the exact &free function label lowers to
+    // the pinned finalizerFreeAddress leg (Admission already refused every
+    // other label; the guard stays as a backstop).
+    if (Admission.FINALIZER_FREE_LABEL.equals(l.labelName())
+        && "function".equals(l.labelWhat())) {
+      Local out = m.alloc(true);
+      m.cb.invokestatic(CD_MALLOCOPS, "finalizerFreeAddress", MT_MALLOCOPS_FINALIZER_FREE);
+      m.cb.astore(out.slot());
+      return new Val(out, null);
+    }
     String method;
     if (Admission.LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
         && "function".equals(l.labelWhat())) {
@@ -28724,6 +28742,14 @@ final class Codegen {
       // interruptible malloc/free admitted via userForeign fall through
       // to emitUserForeign below.
       emitMallocFree(op, k, m);
+    } else if ((Admission.CALLOC_LABEL.equals(label)
+            || Admission.REALLOC_LABEL.equals(label)
+            || Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label))
+        && "unsafe".equals(op.op().safety())) {
+      // W252-09: only unsafe calloc/realloc/freeHaskellFunctionPtr take
+      // the pinned emitters; any safe/interruptible shape admitted via
+      // userForeign falls through to emitUserForeign below.
+      emitAllocExtended(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
     } else if (Admission.MEMCPY_LABEL.equals(label)) {
@@ -31043,6 +31069,71 @@ final class Codegen {
   }
 
   /**
+   * W252-09 pinned alloc-family rows: the exact {@code (word64|int64,
+   * word64|int64, void#) -> addr} calloc, {@code (addr, word64|int64,
+   * void#) -> addr} realloc, and {@code (addr, void#) -> []}
+   * freeHaskellFunctionPtr shapes into the synchronous {@code MallocOps}
+   * legs (owner-rooted segments, no park, no errno; negative/overflow
+   * sizes and unknown FunPtr handles refuse at runtime). Admission has
+   * already refused every other shape; the guards below stay as
+   * backstops. See Note [W252-09 Pinned alloc family] in MallocOps.
+   */
+  private void emitAllocExtended(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean isCalloc = Admission.CALLOC_LABEL.equals(label);
+    boolean isRealloc = Admission.REALLOC_LABEL.equals(label);
+    boolean isFreeHp = Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label);
+    if ((!isCalloc && !isRealloc && !isFreeHp)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (isFreeHp ? 2 : 3)
+        || !(isFreeHp ? List.of() : List.of(Rep.ADDR)).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    if (isFreeHp) {
+      Val fp = argVal(op.args().get(0), m);
+      Arg token = op.args().get(1);
+      if (!fp.ref() || !zeroWidthArg(token, m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(fp, cb);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_MALLOCOPS, "freeHaskellFunPtr", MT_MALLOCOPS_FREE_HASKELL_FUN_PTR);
+      deliver(List.of(), k, m);
+      return;
+    }
+    if (isCalloc) {
+      Val count = argVal(op.args().get(0), m);
+      Val each = argVal(op.args().get(1), m);
+      Arg token = op.args().get(2);
+      if (count.ref() || each.ref() || !zeroWidthArg(token, m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(count, cb);
+      load(each, cb);
+      cb.invokestatic(CD_MALLOCOPS, "calloc", MT_MALLOCOPS_CALLOC);
+    } else {
+      Val ptr = argVal(op.args().get(0), m);
+      Val size = argVal(op.args().get(1), m);
+      Arg token = op.args().get(2);
+      if (!ptr.ref() || size.ref() || !zeroWidthArg(token, m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(ptr, cb);
+      cb.checkcast(CD_ADDR);
+      load(size, cb);
+      cb.invokestatic(CD_MALLOCOPS, "realloc", MT_MALLOCOPS_REALLOC);
+    }
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
    * UTF8-HANDLES memmove row: the exact {@code (addr dst, addr src,
    * word64 len, void#) -> addr} shape into the synchronous {@code
    * MemMoveOps.move} leg (leased native spans, oversized-unsigned
@@ -33155,12 +33246,14 @@ final class Codegen {
           if ("label".equals(la.lit().kind())) {
             // ADR 0015 v5: function-label literals in static constructors
             // lower to direct token values (Admission already refused every
-            // other label; the guard stays as a backstop).
+            // other label; the guard stays as a backstop). W252-09: the
+            // &free finalizerFree label joins the pinned function set.
             String name = la.lit().labelName();
             boolean libdw =
                 "function".equals(la.lit().labelWhat())
                     && (Admission.LIBDW_POOL_RELEASE_LABEL.equals(name)
-                        || Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(name));
+                        || Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(name)
+                        || Admission.FINALIZER_FREE_LABEL.equals(name));
             boolean userLabel =
                 Boolean.getBoolean("ghcjvm.allowUserFfi")
                     && name != null

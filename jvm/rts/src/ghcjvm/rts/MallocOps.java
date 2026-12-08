@@ -95,6 +95,193 @@ public final class MallocOps {
     return new IllegalStateException("FFI libc free failed: " + t, t);
   }
 
+  /**
+   * Note [W252-09 Pinned alloc family]
+   *
+   * <p>Pinned (no {@code ghcjvm.allowUserFfi} needed) C {@code calloc} /
+   * {@code realloc} / {@code &free} / {@code freeHaskellFunctionPtr} legs for
+   * {@code GHC.Internal.Foreign.Marshal.Alloc} and {@code
+   * GHC.Internal.Foreign.Ptr} (Pixel {@code performGC001} needs all four to
+   * link in the default profile). Host-managed owner-rooted {@link
+   * NativeSegment} storage throughout (INV-HEAP-001): unfreed memory is
+   * reclaimed by the host, never leaked observably; use-after-free throws
+   * instead of corrupting memory. No errno on any leg (matching {@link
+   * #malloc}/{@link #free}).
+   *
+   * <ul>
+   *   <li>{@code calloc(count, each)}: the overflow-checked product, filled
+   *   with zero bytes. A negative {@code count} or {@code each} (a huge C
+   *   {@code size_t} that cannot be represented) or an overflowing product
+   *   is refused loudly, never wrapped. A zero total yields a legal empty
+   *   segment (target-defined; C leaves it implementation-defined).
+   *   <li>{@code realloc(ptr, size)}: C {@code realloc} semantics. A
+   *   negative {@code size} is refused loudly (the old segment stays open
+   *   and usable). A null {@code ptr} allocates fresh (like {@link
+   *   #malloc}); size zero frees {@code ptr} and answers {@code nullAddr}
+   *   (target-defined; C allows either NULL or a freeable minimum). Any
+   *   other resize copies {@code min(old, new)} bytes into a fresh segment
+   *   and frees the old owner. Interior pointers ({@code token != 0}),
+   *   closed (use-after-free) segments, and non-native carriers are
+   *   refused loudly. A libc-heap borrow (only reachable through opt-in
+   *   user FFI) takes a real libc {@code realloc} downcall so an unknown
+   *   (unbounded) borrow size can never over-read host memory; the old
+   *   borrow is marked closed-for-realloc exactly once (C already consumed
+   *   it) and the result is a fresh sized libc-heap borrow.
+   *   <li>{@code finalizerFreeAddress()}: the address of libc {@code free}
+   *   for the {@code &free} literal ({@code finalizerFree}). The existing
+   *   {@code cfinalizerLibcFree} leg recognizes this address and routes it
+   *   to {@link #free} instead of a raw downcall, so {@code
+   *   mallocForeignPtr} finalization frees host and libc owners alike.
+   *   <li>{@code freeHaskellFunPtr(fp)}: releases a wrapper-allocated
+   *   {@code FunPtr} (stable-pointer release plus arena close). Null is a
+   *   silent no-op. Any other unknown handle — never registered, already
+   *   released, or a non-address carrier — is refused loudly (fail closed
+   *   on invalid handles), never silently dropped and never freed twice.
+   * </ul>
+   */
+  public static Addr calloc(long count, long each) {
+    if (count < 0) {
+      throw coldNegativeCalloc("count", count);
+    }
+    if (each < 0) {
+      throw coldNegativeCalloc("each", each);
+    }
+    final long total;
+    try {
+      total = Math.multiplyExact(count, each);
+    } catch (ArithmeticException overflow) {
+      throw new IllegalStateException(
+          "REFUSED: calloc size overflow " + count + " * " + each);
+    }
+    NativeSegment seg = new NativeSegment(total);
+    if (total > 0) {
+      seg.fill(0, total, (byte) 0);
+    }
+    return seg.addr(0);
+  }
+
+  private static IllegalStateException coldNegativeCalloc(String which, long value) {
+    return new IllegalStateException("REFUSED: calloc of negative " + which + " " + value);
+  }
+
+  public static Addr realloc(Addr ptr, long newSize) {
+    if (newSize < 0) {
+      throw coldNegativeRealloc(newSize);
+    }
+    if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
+      return malloc(newSize);
+    }
+    if (!(ptr.owner instanceof NativeSegment seg)) {
+      throw new IllegalStateException("REFUSED: realloc of non-native Addr");
+    }
+    if (ptr.token != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: realloc of interior pointer at offset " + ptr.token);
+    }
+    if (seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: realloc of closed segment (use-after-free)");
+    }
+    if (newSize == 0L) {
+      free(ptr);
+      return Addr.nullAddr();
+    }
+    if (seg.isLibcHeapBorrow()) {
+      return libcReallocBorrow(seg, newSize);
+    }
+    long oldSize = seg.byteSize();
+    NativeSegment next = new NativeSegment(newSize);
+    long n = Math.min(oldSize, newSize);
+    if (n > 0) {
+      next.segment().asSlice(0, n).copyFrom(seg.segment().asSlice(0, n));
+    }
+    free(ptr);
+    return next.addr(0);
+  }
+
+  private static IllegalStateException coldNegativeRealloc(long newSize) {
+    return new IllegalStateException("REFUSED: realloc of negative size " + newSize);
+  }
+
+  /**
+   * Real-libc {@code realloc} for a libc-heap borrow (See Note [W252-09
+   * Pinned alloc family]): host-copying an unbounded borrow would over-read,
+   * so the C heap does the resize. A NULL result leaves the old borrow open
+   * (C guarantees it stays valid) and surfaces as {@link OutOfMemoryError}.
+   */
+  private static Addr libcReallocBorrow(NativeSegment seg, long newSize) {
+    if (MH_LIBC_REALLOC == null) {
+      throw new IllegalStateException(
+          "REFUSED: realloc of libc-heap Addr without native realloc");
+    }
+    final java.lang.foreign.MemorySegment oldSeg;
+    try {
+      oldSeg = seg.segment();
+    } catch (RuntimeException closed) {
+      throw new IllegalStateException(
+          "REFUSED: realloc of closed libc-heap segment (use-after-free)");
+    }
+    final java.lang.foreign.MemorySegment grown;
+    try {
+      grown =
+          (java.lang.foreign.MemorySegment) MH_LIBC_REALLOC.invokeExact(oldSeg, newSize);
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI libc realloc failed: " + t, t);
+    }
+    if (grown == null || grown.equals(java.lang.foreign.MemorySegment.NULL)) {
+      throw new OutOfMemoryError("realloc of " + newSize + " bytes failed");
+    }
+    try {
+      seg.markClosedForRealloc();
+    } catch (RuntimeException ignored) {
+      // Already closed concurrently: C already consumed the old buffer, so
+      // the mark is bookkeeping only; the fresh borrow below still owns.
+    }
+    java.lang.foreign.MemorySegment wide = grown.reinterpret(newSize);
+    return NativeSegment.borrowLibcHeap(wide).addr(0);
+  }
+
+  /**
+   * The {@code &free} literal address ({@code finalizerFree}).
+   * See Note [W252-09 Pinned alloc family].
+   */
+  public static Addr finalizerFreeAddress() {
+    return resolveLabel("free");
+  }
+
+  /**
+   * Release a wrapper-allocated {@code FunPtr}.
+   * See Note [W252-09 Pinned alloc family].
+   */
+  public static void freeHaskellFunPtr(Addr fp) {
+    if (fp == null || (fp.profile() == Addr.Profile.PURE && fp.token == 0L)) {
+      return;
+    }
+    final long rawAddr;
+    try {
+      rawAddr = toNativeAddress(fp).address();
+    } catch (RuntimeException badCarrier) {
+      throw new IllegalStateException(
+          "REFUSED: freeHaskellFunPtr of non-address FunPtr carrier", badCarrier);
+    }
+    if (rawAddr == 0L) {
+      return;
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.remove(rawAddr);
+    if (entry == null) {
+      throw new IllegalStateException("REFUSED: freeHaskellFunPtr of unknown FunPtr");
+    }
+    try {
+      StablePtrOps.free(entry.hptr());
+    } catch (RuntimeException ignored) {
+      // The stable entry is already gone: the arena close below still runs.
+    }
+    try {
+      entry.arena().close();
+    } catch (RuntimeException ignored) {
+      // Arena already closed: the release above is the observable effect.
+    }
+  }
+
   private static final java.util.List<java.lang.foreign.SymbolLookup> EMBEDDED_LOOKUPS =
       new java.util.concurrent.CopyOnWriteArrayList<>();
   private static volatile java.util.List<java.lang.foreign.SymbolLookup> cachedUserLookups;
@@ -215,6 +402,12 @@ public final class MallocOps {
   private static final long LIBC_FREE_ADDR = initLibcFreeAddr();
   /** D-083: cached libc free handle, resolved once at class init. */
   private static final java.lang.invoke.MethodHandle MH_LIBC_FREE = initLibcFree();
+  /**
+   * W252-09: cached libc realloc handle for the pinned {@link #realloc}
+   * libc-heap-borrow leg (See Note [W252-09 Pinned alloc family]).
+   * {@code (ADDRESS size_t)->ADDRESS}; null when libc exposes no realloc.
+   */
+  private static final java.lang.invoke.MethodHandle MH_LIBC_REALLOC = initLibcRealloc();
 
   private static java.lang.invoke.MethodHandle initFflush() {
     try {
@@ -255,6 +448,24 @@ public final class MallocOps {
                 sym.get(),
                 java.lang.foreign.FunctionDescriptor.ofVoid(
                     java.lang.foreign.ValueLayout.ADDRESS));
+      }
+    } catch (Throwable ignored) {
+    }
+    return null;
+  }
+
+  private static java.lang.invoke.MethodHandle initLibcRealloc() {
+    try {
+      java.util.Optional<java.lang.foreign.MemorySegment> sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("realloc");
+      if (sym.isPresent()) {
+        return java.lang.foreign.Linker.nativeLinker()
+            .downcallHandle(
+                sym.get(),
+                java.lang.foreign.FunctionDescriptor.of(
+                    java.lang.foreign.ValueLayout.ADDRESS,
+                    java.lang.foreign.ValueLayout.ADDRESS,
+                    java.lang.foreign.ValueLayout.JAVA_LONG));
       }
     } catch (Throwable ignored) {
     }

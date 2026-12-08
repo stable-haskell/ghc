@@ -740,6 +740,37 @@ public final class Admission {
   static final String FREE_LABEL = "free";
 
   /**
+   * W252-09 pinned alloc-family rows: exact {@code foreign ccall unsafe
+   * static} labels {@code calloc} with shape {@code (word64|int64,
+   * word64|int64, void#) -> addr}, {@code realloc} with shape {@code (addr,
+   * word64|int64, void#) -> addr}, and {@code freeHaskellFunctionPtr} with
+   * shape {@code (addr, void#) -> []} observed in pinned Pixel JSTG
+   * ({@code GHC.Internal.Foreign.Marshal.Alloc.$wcalloc/$wrealloc} and
+   * {@code GHC.Internal.Foreign.Ptr.freeHaskellFunPtr}). The size lanes
+   * accept word64 or int64 (both ride the long lane; negative int64 sizes
+   * refuse at runtime). Lower to the synchronous {@link
+   * ghcjvm.rts.MallocOps} {@code calloc}/{@code realloc}/
+   * {@code freeHaskellFunPtr} legs (host-managed owner-rooted segments, no
+   * park, no errno). Every other conv/safety/target/label/arity/rep stays
+   * refused. See Note [W252-09 Pinned alloc family] in MallocOps.
+   */
+  static final String CALLOC_LABEL = "calloc";
+  static final String REALLOC_LABEL = "realloc";
+  static final String FREE_HASKELL_FUN_PTR_LABEL = "freeHaskellFunctionPtr";
+
+  /**
+   * W252-09 {@code finalizerFree} row: the exact {@code &free} function
+   * label ({@code foreign import ccall unsafe "&free" finalizerFree} in
+   * {@code GHC.Internal.Foreign.Marshal.Alloc}, the {@code
+   * mallocForeignPtr} finalizer). Lowers to {@link
+   * ghcjvm.rts.MallocOps#finalizerFreeAddress} (the libc {@code free}
+   * address the existing C-finalizer leg routes to {@code free}). Every
+   * other function label stays refused. See Note [W252-09 Pinned alloc
+   * family] in MallocOps.
+   */
+  static final String FINALIZER_FREE_LABEL = "free";
+
+  /**
    * UTF8-HANDLES memmove row: the exact {@code foreign ccall unsafe
    * static} function {@code memmove} with shape {@code (addr, addr,
    * word64, void#) -> addr} observed in the pinned UTF8 closure JSTG
@@ -2293,7 +2324,8 @@ public final class Admission {
           // refused.
           if ("function".equals(l.labelWhat())
               && (LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
-                  || LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName()))) {
+                  || LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName())
+                  || FINALIZER_FREE_LABEL.equals(l.labelName()))) {
             return;
           }
           if ("data".equals(l.labelWhat()) && ENABLED_CAPABILITIES_LABEL.equals(l.labelName())) {
@@ -2540,7 +2572,8 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               // See Note [A8T-2 Spec anchor]: this arm must not call
               // Primops.spec (unchecked throw once ffi is supported).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
+          || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
                 for (Arg a : op.args()) {
@@ -3810,6 +3843,74 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W252-09 pinned alloc rows: exact {@code foreign ccall unsafe static}
+     * functions {@code (word64|int64, word64|int64, void#) -> addr}
+     * (calloc), {@code (addr, word64|int64, void#) -> addr} (realloc), and
+     * {@code (addr, void#) -> []} (freeHaskellFunctionPtr) under the pinned
+     * labels. Size lanes accept word64 or int64 (both ride the long lane;
+     * negative int64 sizes refuse at runtime in the leg). Any other label,
+     * conv, safety, target, function flag, arity, or rep stays refused.
+     * See Note [W252-09 Pinned alloc family] in MallocOps.
+     */
+    boolean callocForeign(OpE op) {
+      Op o = op.op();
+      if (!CALLOC_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!isWord64orInt64(argReps(op.args().get(0)))
+          || !isWord64orInt64(argReps(op.args().get(1)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(2)));
+    }
+
+    boolean reallocForeign(OpE op) {
+      Op o = op.op();
+      if (!REALLOC_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !isWord64orInt64(argReps(op.args().get(1)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(2)));
+    }
+
+    boolean freeHaskellFunPtrForeign(OpE op) {
+      Op o = op.op();
+      if (!FREE_HASKELL_FUN_PTR_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of().equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(1)));
+    }
+
+    /** Word64-or-Int64 size lane (both ride the long lane). */
+    boolean isWord64orInt64(List<Rep> reps) {
+      return ONE_WORD64.equals(reps) || ONE_INT64.equals(reps);
     }
 
     /**

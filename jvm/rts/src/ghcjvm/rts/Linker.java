@@ -6474,12 +6474,12 @@ public final class Linker {
       if (am.containsKey("label")) {
         // ADR 0015 v5: function-label literals in static constructors
         // materialize to their token addresses. Names match strictly
-        // (the two LibdwDisabled finalizer labels); anything else, or a
-        // label in a value field, is refused. D-090: the disabled stubs
-        // apply to function labels only (matching
-        // Codegen.loadLabelLiteral); a recorded data "what" routes to
-        // native resolution. Legacy manifests record no "what" and keep
-        // the stub behavior.
+        // (the two LibdwDisabled finalizer labels plus the W252-09 &free
+        // finalizerFree label); anything else, or a label in a value
+        // field, is refused. D-090: the disabled stubs apply to function
+        // labels only (matching Codegen.loadLabelLiteral); a recorded
+        // data "what" routes to native resolution. Legacy manifests
+        // record no "what" and keep the stub behavior.
         if (!ref) {
           throw refused("static ", prettyKey(k), " puts a label in a value field");
         }
@@ -6488,7 +6488,9 @@ public final class Linker {
         String what = whatObj instanceof String s ? s : null;
         boolean isFunction = what == null || "function".equals(what);
         if ((!isFunction
-                || (!"libdwPoolRelease".equals(name) && !"backtraceFree".equals(name)))
+                || (!"libdwPoolRelease".equals(name)
+                    && !"backtraceFree".equals(name)
+                    && !"free".equals(name)))
             && !(Boolean.getBoolean("ghcjvm.allowUserFfi")
                 && !name.isEmpty()
                 && !"enabled_capabilities".equals(name)
@@ -6801,6 +6803,12 @@ public final class Linker {
       }
       if ("backtraceFree".equals(name)) {
         return LibdwDisabled.backtraceFreeAddress();
+      }
+      // W252-09 finalizerFree row: the &free function label materializes
+      // to the pinned finalizer address (no allowUserFfi needed), matching
+      // Codegen.loadLabelLiteral.
+      if ("free".equals(name)) {
+        return MallocOps.finalizerFreeAddress();
       }
     }
     if (allowUserFfi && what == null && name != null && !name.isEmpty()) {
