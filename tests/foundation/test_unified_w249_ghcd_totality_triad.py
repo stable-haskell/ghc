@@ -452,7 +452,7 @@ def find_ghc984() -> str | None:
 
 
 def _closure_mentions_mstg() -> bool:
-    """Whether any module in the ghcd transitive closure names MstgCasHasher."""
+    """Whether any module in the ghcd transitive closure links MstgCasHasher/SHA256."""
     try:
         hs_files = sorted(GHCD.rglob("*.hs"))
     except OSError:
@@ -462,7 +462,7 @@ def _closure_mentions_mstg() -> bool:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if "MstgCasHasher" in text:
+        if any(tok in text for tok in ("MstgCasHasher", "SHA256", "MstgCasHash", "CoreSemCache")):
             return True
     return False
 

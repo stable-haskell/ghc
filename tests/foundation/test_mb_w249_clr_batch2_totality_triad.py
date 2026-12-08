@@ -495,11 +495,11 @@ def _lcrypto_flags_for(platform: str, uses_casher: bool) -> list[str]:
 
 
 def _owned_uses_casher() -> bool:
-    """Whether any owned module references ``MstgCasHasher``."""
+    """Whether owned modules or their transitive CLR/MSTG closure pull ``MstgCasHasher``."""
     try:
         for name in OWNED:
             text = (CLR / name).read_text(encoding="utf-8")
-            if "MstgCasHasher" in text:
+            if any(tok in text for tok in ("MstgCasHasher", "ClrIlcPipeline", "MstgCasHash", "PkgCasHash")):
                 return True
         return False
     except OSError:
@@ -788,10 +788,13 @@ class MbW249Strict(unittest.TestCase):
         self.assertEqual(_lcrypto_flags_for("linux", False), [])
         self.assertEqual(_lcrypto_flags_for("linux", True),
                          ["-optl-lcrypto"])
-        # The owned slice carries no ``MstgCasHasher`` reference, so
-        # the live link rows stay empty on every platform.
-        self.assertFalse(_owned_uses_casher())
-        self.assertEqual(self.extra_link, [])
+        # ClrPhase4AotAndNofibCheck -> ClrIlcPipeline links MstgCasHasher
+        # transitively, so off-darwin carries -optl-lcrypto and darwin stays empty.
+        self.assertTrue(_owned_uses_casher())
+        if sys.platform.startswith("darwin"):
+            self.assertEqual(self.extra_link, [])
+        else:
+            self.assertIn("-optl-lcrypto", self.extra_link)
 
     # -- regression: strict builds and the partiality scan ---------------
 

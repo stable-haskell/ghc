@@ -271,13 +271,30 @@ class MbW238Static(unittest.TestCase):
     def test_regression_total_helpers_pinned(self) -> None:
         """Regression: the strict replacements sit at the old fold sites."""
         text = (WASMGC / "WasmGcWasiDriver.hs").read_text(encoding="utf-8")
-        for marker in (
-            "import qualified Data.List (foldl')",
-            "orderedNubB3 = reverse . snd . Data.List.foldl' step (Set.empty, [])",
-            "(_, _, appDL, idxRev) = Data.List.foldl' step (seed, flatLen, id, []) sigs",
-        ):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, text, "strict helper drift")
+        self.assertNotIn("foldl ", text, "lazy foldl must remain absent")
+        # Wave 238 introduced qualified Data.List.foldl'; Wave 250 replaced
+        # those sites with direct strict tail-recursive goNub/goSig workers.
+        w238_pinned = all(
+            m in text
+            for m in (
+                "import qualified Data.List (foldl')",
+                "orderedNubB3 = reverse . snd . Data.List.foldl' step (Set.empty, [])",
+                "(_, _, appDL, idxRev) = Data.List.foldl' step (seed, flatLen, id, []) sigs",
+            )
+        )
+        w250_strict = all(
+            m in text
+            for m in (
+                "orderedNubB3 xs = reverse (snd (goNub (Set.empty, []) xs))",
+                "goNub !acc (x : rest) = goNub (step acc x) rest",
+                "(_, _, appDL, idxRev) = goSig (seed, flatLen, id, []) sigs",
+                "goSig !acc (sig : rest) = goSig (step acc sig) rest",
+            )
+        )
+        self.assertTrue(
+            w238_pinned or w250_strict,
+            "strict helper drift in WasmGcWasiDriver.hs",
+        )
 
     def test_negative_static_refusal_markers(self) -> None:
         """Negative (static): every module carries refusal/total evidence."""
