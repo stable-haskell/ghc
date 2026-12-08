@@ -287,6 +287,10 @@ collatzModule = mkMod "Collatz" [] [] [MBindGroup True [evenBind, halveABind, ha
     t3B = intB "t3" 7
     dB = intB "d" 8
     rB = intB "r" 9
+    -- Fresh odd-step accumulator: the else-branches below must not
+    -- rebind @t1:5@ (the @2*n@ lane), or 'MstgLint' rejects the
+    -- module for shadowing the enclosing binder (w218 RCA).
+    a1B = intB "a1" 10
     evenBind =
       MstgBind (topInt "Collatz" "evenC")
         (fun1 nB
@@ -327,8 +331,8 @@ collatzModule = mkMod "Collatz" [] [] [MBindGroup True [evenBind, halveABind, ha
                     (thunkLet t1B (op2 "+#" (varA nB) (varA nB))
                       (thunkLet t2B (op2 "+#" (varA t1B) (varA nB))
                         (thunkLet t3B (op2 "+#" (varA t2B) (intLit 1))
-                          (thunkLet t1B (op2 "+#" (varA aB) (intLit 1))
-                            (MApp collBI [varA t3B, varA t1B])))))))
+                          (thunkLet a1B (op2 "+#" (varA aB) (intLit 1))
+                            (MApp collBI [varA t3B, varA a1B])))))))
             ])
           Nothing Nothing)
     collBBind =
@@ -345,8 +349,8 @@ collatzModule = mkMod "Collatz" [] [] [MBindGroup True [evenBind, halveABind, ha
                     (thunkLet t1B (op2 "+#" (varA nB) (varA nB))
                       (thunkLet t2B (op2 "+#" (varA t1B) (varA nB))
                         (thunkLet t3B (op2 "+#" (varA t2B) (intLit 1))
-                          (thunkLet t1B (op2 "+#" (varA aB) (intLit 1))
-                            (MApp collAI [varA t3B, varA t1B])))))))
+                          (thunkLet a1B (op2 "+#" (varA aB) (intLit 1))
+                            (MApp collAI [varA t3B, varA a1B])))))))
             ])
           Nothing Nothing)
     entryBind =
@@ -644,9 +648,13 @@ tmcModule = mkMod "TmcMap" dcs tcs [MBindGroup True [dblB, mapB, sumB, enumB, en
 
 -- | @unboxedQuotRem (fst (qr 170 4)) = 42@: subtraction quotient loop
 -- returning an unboxed pair. The worker-tier pass classifies the
--- construction as 'MUnboxedReturn' (two-lane @ValueTuple2@ carrier in
+-- construction as 'MUnboxedReturn' (two-lane @Vt2II@ value carrier in
 -- CIL); the entry projects lane 0 with a 'MDataAlt' case, the only
 -- projection the lowerer admits over 'UnboxedLayout' constructors.
+-- Carrier agreement is load-bearing: int lanes canonicalize onto
+-- @Vt2II@ at construction, so the entry must case directly on the
+-- struct-typed call (never through a lifted thunk, which projects
+-- boxed @ValueTuple2@ tokens and fails in the oracle).
 qrModule :: MstgModule
 qrModule = mkMod "QuotRem" dcs tcs [MBindGroup True [qrBind, entryBind]]
   where
@@ -658,7 +666,7 @@ qrModule = mkMod "QuotRem" dcs tcs [MBindGroup True [qrBind, entryBind]]
     cB = intB "c" 3
     a1B = intB "a1" 4
     q1B = intB "q1" 5
-    pB = liftedB "p" 6
+    nB = intB "n" 9
     sB = liftedB "scrut" 100
     qqB = intB "qq" 7
     rrB = intB "rr" 8
@@ -671,12 +679,23 @@ qrModule = mkMod "QuotRem" dcs tcs [MBindGroup True [qrBind, entryBind]]
               (seqInt a1B (op2 "-#" (varA aB) (varA bB))
                 (seqInt q1B (op2 "+#" (varA qB) (intLit 1))
                   (MApp qrI [varA a1B, varA bB, varA q1B])))))
-          Nothing Nothing)
+          -- Two int result lanes: the planned CIL return is the @Vt2II@
+          -- value-type carrier, so construction and projection agree
+          -- (w218 RCA: a lifted return plans @TObject@ and the entry
+          -- would project boxed @ValueTuple2@ tokens off a @Vt2II@
+          -- object, which the oracle refuses as an uninitialized
+          -- field inside the allocating @.ctor@).
+          (Just [intR, intR]) Nothing)
     entryBind =
       MstgBind (topEntry "QuotRem" "runQuotRem")
         (entryRhs
-          (thunkLet pB (MApp qrI [intLit 170, intLit 4, intLit 0])
-            (MCase (varE pB) sB (MAlgAlt tupT)
+          -- The pair is cased directly on the struct-typed call: it
+          -- must never be suspended in a lifted thunk, whose
+          -- object-typed projection reads the wrong carrier's fields.
+          -- The thunked dividend keeps one genuine thunk force, which
+          -- the @forces0 >= 1@ accounting requires.
+          (thunkLet nB (MLit (NumberLit "int" "170"))
+            (MCase (MApp qrI [varA nB, intLit 4, intLit 0]) sB (MAlgAlt tupT)
               [MstgAlt (MDataAlt tupC) [qqB, rrB] (varE qqB)])))
 
 -- ---------------------------------------------------------------------------
