@@ -97,6 +97,7 @@ module Main
 
 import Data.Char (isAlpha, isAlphaNum)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, stripPrefix)
+import qualified Data.List (foldl')
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import UnifiedBackend
   ( allBackends
@@ -1088,13 +1089,27 @@ isWithRtsoptsEq arg =
 isPackageNameValue :: String -> Bool
 isPackageNameValue v = isUnitValue v && take 1 v /= "@"
 
+-- Note [W228 total folds]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- This module accumulates with the strict qualified fold only
+-- ('Data.List.foldl'' behind @import qualified Data.List (foldl')@):
+-- the old lazy @foldl@ in 'isJobsFlag' traversed the same digits in
+-- the same order with the same verdict, but built a thunk chain
+-- (INV-QUAL-004 bans lazy @foldl@). Path joins use total
+-- 'intercalate' instead of partial @foldr1@ (which throws
+-- @Prelude.foldr1: empty list@ on @[]@). Every other list walk here
+-- is already total ('map', 'filter', 'break', 'stripPrefix',
+-- 'isPrefixOf', 'drop', 'reverse', 'length', 'elem'); there are no
+-- @head@, @tail@, @init@, @last@, @fromJust@, @(!!)@ or @read@ call
+-- sites in this module -- only prose mentioning those names.
+--
 -- | Whether the token is @-j@ or @-j\<N\>@ with N in 1..1024
 -- (decimal digits only, no sign, no leading zero). See Note [Unified
 -- native-CLI package identity and parallelism].
 isJobsFlag :: String -> Bool
 isJobsFlag arg = case stripPrefix "-j" arg of
   Just "" -> True
-  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && foldl (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 ds <= (1024 :: Int)
+  Just ds@(d : _) -> all (`elem` ['0' .. '9']) ds && d /= '0' && length ds <= 4 && Data.List.foldl' (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 ds <= (1024 :: Int)
   Nothing -> False
 
 -- | Whether the token is a @-rtsopts=\<policy\>@ spelling with a
@@ -1118,7 +1133,11 @@ normalizeDir v = case (isAbs, segs) of
   where
     isAbs = "/" `isPrefixOf` v
     segs = filter (\x -> not (null x) && x /= ".") (splitSlash v)
-    joined = foldr1 (\a b -> a ++ "/" ++ b) segs
+    -- Total join: 'intercalate' agrees with the old 'foldr1' splice on
+    -- every non-empty segment list (the only shape the callers above
+    -- force) and answers @""@ on @[]@ instead of throwing
+    -- @Prelude.foldr1: empty list@. See Note [W228 total folds].
+    joined = intercalate "/" segs
     splitSlash str = case break (== '/') str of
       (a, []) -> [a]
       (a, _ : r) -> a : splitSlash r
