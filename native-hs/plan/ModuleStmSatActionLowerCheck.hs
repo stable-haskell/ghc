@@ -86,6 +86,14 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- Note [Total tamper prefix]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Join-tamper fixtures drop the terminal op without 'init' (partial
+-- on @[]@). 'totalInit' agrees with 'init' on every non-empty list
+-- and yields @[]@ on @[]@.
+totalInit :: [a] -> [a]
+totalInit xs = take (length xs - 1) xs
+
 lifted :: AstRep
 lifted = AstRep "lifted"
 
@@ -658,7 +666,7 @@ joinGate = and <$> sequence
   [ assert "sat action join re-derives the minted method"
       (checkSatActionJoin doc request fullAlt expectedAction == Right ())
   , assert "sat action join refuses a method with a retargeted status"
-      (isLeft (checkSatActionJoin doc request fullAlt (expectedAction { fmCode = init (fmCode expectedAction) ++ [FLdcInt 1, FIReturn] })))
+      (isLeft (checkSatActionJoin doc request fullAlt (expectedAction { fmCode = totalInit (fmCode expectedAction) ++ [FLdcInt 1, FIReturn] })))
   , assert "sat action join refuses a method under the wrong name"
       (isLeft (checkSatActionJoin doc request fullAlt (expectedAction { fmName = "b23" })))
   , assert "sat action join refuses a method with the box removed"

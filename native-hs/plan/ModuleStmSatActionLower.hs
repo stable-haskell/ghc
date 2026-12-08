@@ -549,8 +549,11 @@ checkConstructorRow req conKey =
     [ix] -> do
       unless (ix <= 2147483647)
         (Left (family ++ " sat constructor index exceeds the FinishedMethod int operand range"))
-      unless (LM.ctorFieldReps (mrConstructors req !! ix) == ["int"])
-        (Left (family ++ " request constructor row disagrees with the source single-int declaration"))
-      Right ix
+      case take 1 (drop ix (mrConstructors req)) of
+        [row] -> do
+          unless (LM.ctorFieldReps row == ["int"])
+            (Left (family ++ " request constructor row disagrees with the source single-int declaration"))
+          Right ix
+        _ -> Left (family ++ " request constructor row disagrees with the source single-int declaration")
     [] -> Left (family ++ " request constructor table lacks the sat body constructor identity")
     _ -> Left (family ++ " request constructor table duplicates the sat body constructor identity")

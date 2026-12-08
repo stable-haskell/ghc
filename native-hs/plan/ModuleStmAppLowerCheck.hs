@@ -145,6 +145,14 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- Note [Total tamper prefix]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Join-tamper fixtures drop the terminal op without 'init' (partial
+-- on @[]@). 'totalInit' agrees with 'init' on every non-empty list
+-- and yields @[]@ on @[]@.
+totalInit :: [a] -> [a]
+totalInit xs = take (length xs - 1) xs
+
 lifted :: AstRep
 lifted = AstRep "lifted"
 
@@ -373,7 +381,7 @@ positiveCatchRetry = do
       , assert "catchRetry join re-derives the minted method"
           (checkStmAppJoin doc request appAlt method == Right ())
       , assert "catchRetry join refuses a tampered method"
-          (isLeft (checkStmAppJoin doc request appAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmAppJoin doc request appAlt (method { fmCode = totalInit (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure refsOk

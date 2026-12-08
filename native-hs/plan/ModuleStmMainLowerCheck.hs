@@ -181,6 +181,27 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- Note [Total list projections]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Join-tamper and method-projection fixtures avoid partial 'init'
+-- and '(!!)'. 'totalInit' agrees with 'init' on every non-empty
+-- list and yields @[]@ on @[]@; 'codeAt'/'infosAt' project a
+-- method's code/infos with a @[]@ default on an out-of-range
+-- index; single-method tampers project through
+-- 'take 1 (drop n ...)' to a 'Maybe' (see 'staleHput1').
+totalInit :: [a] -> [a]
+totalInit xs = take (length xs - 1) xs
+
+codeAt :: Int -> [FinishedMethod] -> [FinishedOp]
+codeAt n ms = case take 1 (drop n ms) of
+  [m] -> fmCode m
+  _ -> []
+
+infosAt :: Int -> [FinishedMethod] -> [MethodInfo]
+infosAt n ms = case take 1 (drop n ms) of
+  [m] -> fmInfos m
+  _ -> []
+
 lifted :: AstRep
 lifted = AstRep "lifted"
 
@@ -1066,15 +1087,15 @@ positiveRunContImport = do
       [ assert "runSuccess1 mints the exact entry/outer/inner triple field-for-field"
           (methods == [expectedContEntry, expectedContOuter, expectedContInnerImport])
       , assert "entry reserves its frame slot before pushing the outer resume"
-          (FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" `elem` fmCode (methods !! 0))
+          (FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" `elem` codeAt 0 methods)
       , assert "entry enters the lifted formal with ENTER"
-          (drop (length (fmCode (methods !! 0)) - 2) (fmCode (methods !! 0)) == [FLdcInt 1, FIReturn])
+          (drop (length (codeAt 0 methods) - 2) (codeAt 0 methods) == [FLdcInt 1, FIReturn])
       , assert "outer resume pops its own frame before pushing the inner resume"
-          (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" `elem` fmCode (methods !! 1))
+          (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" `elem` codeAt 1 methods)
       , assert "outer resume enters the proven worker through the owned window"
-          (FLdcInt 21 `elem` fmCode (methods !! 1))
+          (FLdcInt 21 `elem` codeAt 1 methods)
       , assert "inner resume dispatches the proven import tail"
-          (FGetField owner "imports" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 2))
+          (FGetField owner "imports" "[Lghcjvm/rts/Info;" `elem` codeAt 2 methods)
       , assert "full dispatch agrees with the direct lowering"
           (lowerMainBindingMethod ctxContImport docHash srcHash docContImport runSuccess1ContImportItem
             == Right [expectedContEntry, expectedContOuter, expectedContInnerImport])
@@ -1083,7 +1104,7 @@ positiveRunContImport = do
                | m <- [expectedContEntry, expectedContOuter, expectedContInnerImport] ])
       , assert "join refuses a tampered resume"
           (checkStmMainJoin ctxContImport docHash srcHash docContImport runSuccess1ContImportItem
-            (expectedContOuter { fmCode = init (fmCode expectedContOuter) ++ [FLdcInt 1, FIReturn] })
+            (expectedContOuter { fmCode = totalInit (fmCode expectedContOuter) ++ [FLdcInt 1, FIReturn] })
             == Left "stm-main supplied method disagrees with the re-derived method")
       , pure shapeOk
       ]
@@ -1100,8 +1121,8 @@ positiveRunContOwned = do
       [ assert "runSuccess1 mints the exact entry/outer/inner triple field-for-field"
           (methods == [expectedContEntry, expectedContOuter, expectedContInnerOwned])
       , assert "inner resume jumps to the owned void-only target"
-          (FLdcInt 24 `elem` fmCode (methods !! 2)
-            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 2))
+          (FLdcInt 24 `elem` codeAt 2 methods
+            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` codeAt 2 methods)
       , assert "full dispatch agrees with the direct lowering"
           (lowerMainBindingMethod ctxContOwned docHash srcHash docContOwned runSuccess1ContOwnedItem
             == Right [expectedContEntry, expectedContOuter, expectedContInnerOwned])
@@ -1194,14 +1215,14 @@ positiveRunContRebox = do
             [ assert "rebox mints the exact entry/outer/inner triple field-for-field"
                 (methods == [expectedContEntry, expectedContOuter, expectedContInnerRebox])
             , assert "rebox inner allocates Con$W1 over the table-resolved cons window"
-                (FNew "ghcjvm.rts.Con$W1" `elem` fmCode (methods !! 2)
-                  && FGetField owner "cons" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 2))
+                (FNew "ghcjvm.rts.Con$W1" `elem` codeAt 2 methods
+                  && FGetField owner "cons" "[Lghcjvm/rts/Info;" `elem` codeAt 2 methods)
             , assert "rebox inner charges 16 B and roots r[0]"
-                (FLdcLong 16 `elem` fmCode (methods !! 2)
-                  && FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" `elem` fmCode (methods !! 2))
+                (FLdcLong 16 `elem` codeAt 2 methods
+                  && FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" `elem` codeAt 2 methods)
             , assert "rebox inner takes the word from w[0] and returns Abi.RETURN 2"
-                (FGetField "ghcjvm.rts.Fiber" "w" "[J" `elem` fmCode (methods !! 2)
-                  && drop (length (fmCode (methods !! 2)) - 2) (fmCode (methods !! 2)) == [FLdcInt 2, FIReturn])
+                (FGetField "ghcjvm.rts.Fiber" "w" "[J" `elem` codeAt 2 methods
+                  && drop (length (codeAt 2 methods) - 2) (codeAt 2 methods) == [FLdcInt 2, FIReturn])
             , assert "full With dispatch agrees with the direct lowering"
                 (lowerMainBindingMethodWith ctxContRebox mctx docHash srcHash docContOwed runSuccess1SatItem
                   == Right [expectedContEntry, expectedContOuter, expectedContInnerRebox])
@@ -1210,7 +1231,7 @@ positiveRunContRebox = do
                      | m <- [expectedContEntry, expectedContOuter, expectedContInnerRebox] ])
             , assert "With join refuses a tampered resume"
                 (checkStmMainJoinWith ctxContRebox mctx docHash srcHash docContOwed runSuccess1SatItem
-                  (expectedContInnerRebox { fmCode = init (fmCode expectedContInnerRebox) ++ [FLdcInt 0, FIReturn] })
+                  (expectedContInnerRebox { fmCode = totalInit (fmCode expectedContInnerRebox) ++ [FLdcInt 0, FIReturn] })
                   == Left "stm-main supplied method disagrees with the re-derived method")
             ]
       , assert "table-free entrypoint reports the tables message"
@@ -1557,19 +1578,19 @@ positiveDriverDirect = do
       [ assert "driver mints the exact entry/resume1/resume2 triple field-for-field"
           (methods == [expectedDrvEntry, expectedDrvResume1, expectedDrvResume2])
       , assert "entry enters the first worker through the owned window"
-          (FLdcInt 44 `elem` fmCode (methods !! 0)
-            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 0))
+          (FLdcInt 44 `elem` codeAt 0 methods
+            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` codeAt 0 methods)
       , assert "middle resume saves its word into bank lane 1"
-          (FGetField "ghcjvm.rts.Fiber" "w" "[J" `elem` fmCode (methods !! 1)
-            && FLdcInt 1 `elem` fmCode (methods !! 1))
+          (FGetField "ghcjvm.rts.Fiber" "w" "[J" `elem` codeAt 1 methods
+            && FLdcInt 1 `elem` codeAt 1 methods)
       , assert "final resume reloads both saved words into lanes 0 and 1"
-          (FStoreWord 2 `elem` fmCode (methods !! 2)
-            && FStoreWord 4 `elem` fmCode (methods !! 2)
-            && FLoadWord 2 `elem` fmCode (methods !! 2)
-            && FLoadWord 4 `elem` fmCode (methods !! 2))
+          (FStoreWord 2 `elem` codeAt 2 methods
+            && FStoreWord 4 `elem` codeAt 2 methods
+            && FLoadWord 2 `elem` codeAt 2 methods
+            && FLoadWord 4 `elem` codeAt 2 methods)
       , assert "final resume dispatches the proven import tail and returns CONTINUE"
-          (FGetField owner "imports" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 2)
-            && drop (length (fmCode (methods !! 2)) - 2) (fmCode (methods !! 2)) == [FLdcInt 0, FIReturn])
+          (FGetField owner "imports" "[Lghcjvm/rts/Info;" `elem` codeAt 2 methods
+            && drop (length (codeAt 2 methods) - 2) (codeAt 2 methods) == [FLdcInt 0, FIReturn])
       , assert "full dispatch agrees with the direct lowering"
           (lowerMainBindingMethod ctxDriver2 docHash srcHash docDriver2 drvItem
             == Right [expectedDrvEntry, expectedDrvResume1, expectedDrvResume2])
@@ -2232,10 +2253,10 @@ positiveDriverPrint = do
       [ assert "print driver mints the exact entry/resume/return/outer/inner chain field-for-field"
           (methods == [expectedPrintEntry, expectedPrintWorkerResume, expectedPrintHPut, expectedPrintOuter, expectedPrintInner])
       , assert "final hput resume returns Abi.RETURN with the last print result"
-          (drop (length (fmCode (methods !! 2)) - 2) (fmCode (methods !! 2)) == [FLdcInt 2, FIReturn])
+          (drop (length (codeAt 2 methods) - 2) (codeAt 2 methods) == [FLdcInt 2, FIReturn])
       , assert "private thunk bodies carry truthful capture rows"
-          (fmInfos (methods !! 3) == [MethodInfo 43 Thunk "b43" 1 1 0 1 0 True]
-            && fmInfos (methods !! 4) == [MethodInfo 44 Thunk "b44" 1 1 0 1 0 True])
+          (infosAt 3 methods == [MethodInfo 43 Thunk "b43" 1 1 0 1 0 True]
+            && infosAt 4 methods == [MethodInfo 44 Thunk "b44" 1 1 0 1 0 True])
       , assert "full dispatch agrees with the direct lowering"
           (lowerMainBindingMethod ctxPrint docHash srcHash docPrint drvPItem
             == Right [expectedPrintEntry, expectedPrintWorkerResume, expectedPrintHPut, expectedPrintOuter, expectedPrintInner])
@@ -2580,25 +2601,27 @@ positiveDriverPrintTwoLevel =
       , assert "two-level print mints entry, two resumes and three rows per level"
           (length methods == 9)
       , assert "non-last hput savedW counts the CURRENT frame words (N-i = 1)"
-          (fmInfos (methods !! 3) == [MethodInfo 66 ReturnPoint "b66" 1 0 1 1 0 False])
+          (infosAt 3 methods == [MethodInfo 66 ReturnPoint "b66" 1 0 1 1 0 False])
       , assert "worker-final resume savedW counts its incoming frame words"
-          (fmInfos (methods !! 2) == [MethodInfo 63 ReturnPoint "b63" 1 1 0 1 0 False])
+          (infosAt 2 methods == [MethodInfo 63 ReturnPoint "b63" 1 1 0 1 0 False])
       , assert "last hput resume carries no frame words"
-          (fmInfos (methods !! 6) == [MethodInfo 69 ReturnPoint "b69" 1 0 1 0 0 False])
+          (infosAt 6 methods == [MethodInfo 69 ReturnPoint "b69" 1 0 1 0 0 False])
       , assert "private thunk bodies carry truthful capture rows"
-          (fmInfos (methods !! 4) == [MethodInfo 64 Thunk "b64" 1 1 0 1 0 True]
-            && fmInfos (methods !! 5) == [MethodInfo 65 Thunk "b65" 1 1 0 1 0 True]
-            && fmInfos (methods !! 7) == [MethodInfo 67 Thunk "b67" 1 1 0 1 0 True]
-            && fmInfos (methods !! 8) == [MethodInfo 68 Thunk "b68" 1 1 0 1 0 True])
+          (infosAt 4 methods == [MethodInfo 64 Thunk "b64" 1 1 0 1 0 True]
+            && infosAt 5 methods == [MethodInfo 65 Thunk "b65" 1 1 0 1 0 True]
+            && infosAt 7 methods == [MethodInfo 67 Thunk "b67" 1 1 0 1 0 True]
+            && infosAt 8 methods == [MethodInfo 68 Thunk "b68" 1 1 0 1 0 True])
       , assert "non-last hput reserves only the NEXT frame (kept count 0)"
-          (take 5 (fmCode (methods !! 3))
+          (take 5 (codeAt 3 methods)
             == [ FLabel "b66", FLoadRef 1, FLdcInt 0, FLdcInt 1
                , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" ])
       , assert "non-last hput pops its one frame word and pushes none"
-          (countOp (FInvokeVirtual "ghcjvm.rts.Fiber" "popW" "()J") (fmCode (methods !! 3)) == 1
-            && not (FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V" `elem` fmCode (methods !! 3)))
+          (countOp (FInvokeVirtual "ghcjvm.rts.Fiber" "popW" "()J") (codeAt 3 methods) == 1
+            && not (FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V" `elem` codeAt 3 methods))
       , assert "stale next-frame savedW no longer joins"
-          (isLeft (checkStmMainJoin ctxPrint2 docHash srcHash docPrint2 drv2PItem (staleHput1 methods)))
+          (case staleHput1 methods of
+            Just sm -> isLeft (checkStmMainJoin ctxPrint2 docHash srcHash docPrint2 drv2PItem sm)
+            Nothing -> False)
       , assert "driver chain dispatches only hPutStr2, thunk bodies only their own import"
           (map importPositions methods == [[], [], [2], [2], [1], [0], [], [1], [0]])
       , assert "heap Thunks are born only at the source sat sites"
@@ -2617,7 +2640,9 @@ positiveDriverPrintTwoLevel =
                | m <- methods ])
       ]
   where
-    staleHput1 ms = (ms !! 3) { fmInfos = [MethodInfo 66 ReturnPoint "b66" 1 0 1 0 0 False] }
+    staleHput1 ms = case take 1 (drop 3 ms) of
+      [m] -> Just (m { fmInfos = [MethodInfo 66 ReturnPoint "b66" 1 0 1 0 0 False] })
+      _ -> Nothing
     importPositions method = collectOps (fmCode method)
       where
         collectOps (FGetField _ "imports" _ : FLdcInt pos : restOps) = pos : collectOps restOps
@@ -2854,11 +2879,11 @@ positiveMain1Direct = do
       [ assert "main1 mints the exact entry/resume pair field-for-field"
           (methods == [expectedMain1Entry, expectedMain1ResumeDirect])
       , assert "entry enters the proven driver through the owned window"
-          (FLdcInt 41 `elem` fmCode (methods !! 0)
-            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` fmCode (methods !! 0))
+          (FLdcInt 41 `elem` codeAt 0 methods
+            && FGetField owner "infos" "[Lghcjvm/rts/Info;" `elem` codeAt 0 methods)
       , assert "resume jumps to the owned void-only target and returns CONTINUE"
-          (FLdcInt 24 `elem` fmCode (methods !! 1)
-            && drop (length (fmCode (methods !! 1)) - 2) (fmCode (methods !! 1)) == [FLdcInt 0, FIReturn])
+          (FLdcInt 24 `elem` codeAt 1 methods
+            && drop (length (codeAt 1 methods) - 2) (codeAt 1 methods) == [FLdcInt 0, FIReturn])
       , assert "full dispatch agrees with the direct lowering"
           (lowerMainBindingMethod ctxMain1Direct docHash srcHash docMain1Direct main1DirectItem
             == Right [expectedMain1Entry, expectedMain1ResumeDirect])
@@ -3105,12 +3130,12 @@ positiveMain1Unit = do
             [ assert "main1 mints the exact entry/resume pair field-for-field"
                 (methods == [expectedMain1Entry, expectedMain1ResumeUnit])
             , assert "rebuild resume allocates Con$C0 over the table-resolved cons window"
-                (FNew "ghcjvm.rts.Con$C0" `elem` fmCode (methods !! 1)
-                  && FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V" `elem` fmCode (methods !! 1))
+                (FNew "ghcjvm.rts.Con$C0" `elem` codeAt 1 methods
+                  && FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V" `elem` codeAt 1 methods)
             , assert "rebuild resume charges 8 B, roots r[0] and returns Abi.RETURN 2"
-                (FLdcLong 8 `elem` fmCode (methods !! 1)
-                  && FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" `elem` fmCode (methods !! 1)
-                  && drop (length (fmCode (methods !! 1)) - 2) (fmCode (methods !! 1)) == [FLdcInt 2, FIReturn])
+                (FLdcLong 8 `elem` codeAt 1 methods
+                  && FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" `elem` codeAt 1 methods
+                  && drop (length (codeAt 1 methods) - 2) (codeAt 1 methods) == [FLdcInt 2, FIReturn])
             , assert "full With dispatch agrees with the direct lowering"
                 (lowerMainBindingMethodWith ctxMain1Unit mctx docHash srcHash docMain1Unit main1UnitItem
                   == Right [expectedMain1Entry, expectedMain1ResumeUnit])
@@ -3266,7 +3291,7 @@ joins = and <$> sequence
         == Left "stm-main supplied alternative matches no implemented main lowering")
   ]
   where
-    tampered = expectedMain { fmCode = init (fmCode expectedMain) ++ [FLdcInt 1, FIReturn] }
+    tampered = expectedMain { fmCode = totalInit (fmCode expectedMain) ++ [FLdcInt 1, FIReturn] }
 
 -- ----------------- remaining real wrappers: Discards/Writes/Bypass
 --
@@ -3956,7 +3981,7 @@ positiveRealTables =
       , assert "unboxed rows need no request rows: six boxed rows agree over eight source rows"
           (length realBoxedTable == 6)
       , assert "missing row refuses the real-table agreement"
-          (isLeft (mkMainTables docRealTables (init realBoxedTable)))
+          (isLeft (mkMainTables docRealTables (totalInit realBoxedTable)))
       , assert "mistagged row refuses the real-table agreement"
           (isLeft (mkMainTables docRealTables (map mistag realBoxedTable)))
       , assert "mislaid row refuses the real-table agreement"

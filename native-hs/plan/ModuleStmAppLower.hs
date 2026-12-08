@@ -632,8 +632,11 @@ lowerCatchRetryAppMethod doc req alt = do
     [] -> Left "stm catchRetry# request has no binding placement row"
     _ -> Left "stm catchRetry# request has duplicate binding placement rows"
   checkCatchRetryEntry shape alt operandRefs entryRow
-  leftLabel <- operandLabel "stm catchRetry# left" req (operandRefs !! 0)
-  rightLabel <- operandLabel "stm catchRetry# right" req (operandRefs !! 1)
+  (leftRef, rightRef) <- case operandRefs of
+    [first, second] -> Right (first, second)
+    _ -> Left "stm catchRetry# operand refs are not the left/right pair"
+  leftLabel <- operandLabel "stm catchRetry# left" req leftRef
+  rightLabel <- operandLabel "stm catchRetry# right" req rightRef
   let owner = ownerOf doc
       okLabel = "b" ++ show label ++ "ok"
       info = MethodInfo label Function ("b" ++ show label) 1 0 0 0 0 False
@@ -870,8 +873,11 @@ lowerCatchStmDirectMethod doc req alt = do
     [] -> Left "stm catchSTM# direct request has no binding placement row"
     _ -> Left "stm catchSTM# direct request has duplicate binding placement rows"
   checkDirectEntry shape alt operandRefs entryRow
-  childLabel <- operandLabel "stm catchSTM# direct child" req (operandRefs !! 0)
-  handlerLabel <- operandLabel "stm catchSTM# direct handler" req (operandRefs !! 1)
+  (childRef, handlerRef) <- case operandRefs of
+    [first, second] -> Right (first, second)
+    _ -> Left "stm catchSTM# direct operand refs are not the child/handler pair"
+  childLabel <- operandLabel "stm catchSTM# direct child" req childRef
+  handlerLabel <- operandLabel "stm catchSTM# direct handler" req handlerRef
   let owner = ownerOf doc
       okLabel = "b" ++ show label ++ "ok"
       info = MethodInfo label Function ("b" ++ show label) 1 0 0 0 0 False
