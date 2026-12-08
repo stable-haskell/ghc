@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE UnboxedTuples #-}
 -- SPDX-License-Identifier: Apache-2.0
@@ -58,10 +59,21 @@ module Data.ByteString
   , hostPruneLinksBa#
   ) where
 
+-- Note [Prelude.foldl' across GHC versions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @Prelude@ first exports 'foldl'' in base-4.20 (GHC 9.10), so hiding it
+-- is mandatory on GHC >= 9.10 (else the export list below is ambiguous)
+-- but a -Wdodgy-imports error on GHC 9.8.4 (whose 'Prelude' lacks it).
+-- Condition on '__GLASGOW_HASKELL__' (always defined by GHC, unlike the
+-- Cabal-only 'MIN_VERSION_base' family) so the shim builds strict-clean
+-- with bare 'ghc --make' on both pinned toolchains.
 import Prelude hiding
   ( concat
   , drop
+#if __GLASGOW_HASKELL__ >= 910
+  -- See Note [Prelude.foldl' across GHC versions].
   , foldl'
+#endif
   , getContents
   , head
   , length
