@@ -867,6 +867,11 @@ addTickApplicativeArg isGuard (op, arg) =
 #if defined(__MHS__)
     -- XApplicativeArgOne stays a type family, so mapM finds no
     -- Traversable instance. Tick the Maybe payload and cast it back.
+    -- The constructor itself must be checked at ApplicativeArg GhcTc.
+    -- Wrapping it in unsafeCoerce leaves the pass variable free, and
+    -- the expr field then stays the unreduced XRec a (HsExpr a), which
+    -- rejects the ticked GenLocated HsExpr. GHC.Tc.Gen.Match builds
+    -- this constructor the same way.
     let pat'  = unsafeCoerce pat    :: LPat GhcTc
         expr' = unsafeCoerce expr   :: LHsExpr GhcTc
         fail' = unsafeCoerce m_fail :: Maybe (SyntaxExpr GhcTc)
@@ -874,9 +879,14 @@ addTickApplicativeArg isGuard (op, arg) =
          fail'' <- mapM (addTickSyntaxExpr hpcSrcSpan) fail'
          pat''  <- addTickLPat pat'
          expr'' <- addTickLHsExpr expr'
-         pure (unsafeCoerce
-                 (ApplicativeArgOne (unsafeCoerce fail'') pat'' expr'' isBody)
-                 :: ApplicativeArg GhcTc)
+         let arg :: ApplicativeArg GhcTc
+             arg = ApplicativeArgOne
+                     { xarg_app_arg_one = unsafeCoerce fail''
+                     , app_arg_pattern  = pat''
+                     , arg_expr         = expr''
+                     , is_body_stmt     = isBody
+                     }
+         pure arg
 #else
     bindLocals pat $
       ApplicativeArgOne
