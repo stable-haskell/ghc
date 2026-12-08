@@ -42,7 +42,6 @@ module DeclSccGraph
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, sort)
 
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -290,19 +289,47 @@ sccLayers graph = go initialReady indeg0 (Set.fromList idxs)
     go :: Set Int -> Map Int Int -> Set Int -> [[[QName]]]
     go ready indeg left
       | Set.null ready =
+          -- Total fallback: the SCC condensation is acyclic by
+          -- construction ('sccsOf' over 'stronglyConnComp'), so a
+          -- non-empty leftover here is unreachable on real inputs.
+          -- Emitting it as one final sorted layer (instead of failing)
+          -- keeps the function total without dropping a node.
+          -- See Note [B3 DeclSCC Perf].
           if Set.null left then []
-          else error "sccLayers: cycle in condensation (impossible)"
+          else [map atSccMembers (Set.toAscList left)]
       | otherwise =
           let level = Set.toAscList ready
-              left' = Data.List.foldl' (flip Set.delete) left level
-              (newReady, indeg') = Data.List.foldl' release (Set.empty, indeg) level
-              release acc u = Data.List.foldl' releaseOne acc
-                (Set.toList (Map.findWithDefault Set.empty u dependents))
-              releaseOne (rq, im) m =
-                let c = Map.findWithDefault 0 m im - 1
-                    im' = Map.insert m c im
-                in if c == 0 then (Set.insert m rq, im') else (rq, im')
+              left' = deleteEach left level
+              (newReady, indeg') = releaseEach (Set.empty, indeg) level
           in map atSccMembers level : go newReady indeg' left'
+    release :: (Set Int, Map Int Int) -> Int -> (Set Int, Map Int Int)
+    release acc u = releaseDeps acc
+      (Set.toList (Map.findWithDefault Set.empty u dependents))
+    -- Total explicit strict recursion over one Kahn wave, replacing
+    -- the old strict left folds one site at a time: each step is
+    -- forced with 'seq' before recursing, so a deep graph seals the
+    -- same indegree map with no piled thunks. See Note [B3 DeclSCC
+    -- Perf].
+    deleteEach :: Set Int -> [Int] -> Set Int
+    deleteEach seen [] = seen
+    deleteEach seen (x : xs) =
+      let seenNext = Set.delete x seen
+      in seenNext `seq` deleteEach seenNext xs
+    releaseEach :: (Set Int, Map Int Int) -> [Int] -> (Set Int, Map Int Int)
+    releaseEach acc [] = acc
+    releaseEach acc (u : us) =
+      let accNext = release acc u
+      in accNext `seq` releaseEach accNext us
+    releaseDeps :: (Set Int, Map Int Int) -> [Int] -> (Set Int, Map Int Int)
+    releaseDeps acc [] = acc
+    releaseDeps acc (m : ms) =
+      let accNext = releaseOne acc m
+      in accNext `seq` releaseDeps accNext ms
+    releaseOne :: (Set Int, Map Int Int) -> Int -> (Set Int, Map Int Int)
+    releaseOne (rq, im) m =
+      let c = Map.findWithDefault 0 m im - 1
+          im' = Map.insert m c im
+      in if c == 0 then (Set.insert m rq, im') else (rq, im')
 
 -- | Longest path (in SCCs) through the condensation DAG of a
 -- dependency graph. A chain of @n@ singletons has depth @n@; @n@
