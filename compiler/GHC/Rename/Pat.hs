@@ -134,8 +134,17 @@ p1 scope over p2,p3.
 
 newtype CpsRn b = CpsRn { unCpsRn :: forall r. (b -> RnM (r, FreeVars))
                                             -> RnM (r, FreeVars) }
+#if !defined(__MHS__)
         deriving (Functor)
+#endif
         -- See Note [CpsRn monad]
+
+#if defined(__MHS__)
+-- MicroHs cannot derive Functor through the continuation arrow.
+-- Same meaning as @deriving (Functor)@.
+instance Functor CpsRn where
+  fmap f (CpsRn m) = CpsRn (\k -> m (k . f))
+#endif
 
 
 instance Applicative CpsRn where
