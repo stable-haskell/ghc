@@ -332,19 +332,16 @@ getMainDeclBinder _ _ = []
 -- AST.
 -- See also Note [default method Name] in GHC.Iface.Recomp
 sigNameNoLoc :: forall a . (UnXRec a, HasOccName (IdP a)) => OccEnv (IdP a) -> Sig a -> [IdP a]
-sigNameNoLoc _   (TypeSig    _   ns _)         = map unIdP ns
-sigNameNoLoc _   (ClassOpSig _ False ns _)     = map unIdP ns
-sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) $ map unIdP ns
-sigNameNoLoc _   (PatSynSig  _   ns _)         = map unIdP ns
-sigNameNoLoc _   (SpecSig    _   n _ _)        = [unIdP n]
-sigNameNoLoc _   (InlineSig  _   n _)          = [unIdP n]
-sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map unIdP ns
+-- Bare unXRec @a instantiates the payload at a fresh variable. A where
+-- after the last equation is not in scope for the earlier ones.
+sigNameNoLoc _   (TypeSig    _   ns _)         = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
+sigNameNoLoc _   (ClassOpSig _ False ns _)     = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
+sigNameNoLoc env (ClassOpSig _ True  ns _)     = mapMaybe (lookupOccEnv env . mkDefaultMethodOcc . occName) (map (unXRec @a :: XRec a (IdP a) -> IdP a) ns)
+sigNameNoLoc _   (PatSynSig  _   ns _)         = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
+sigNameNoLoc _   (SpecSig    _   n _ _)        = [(unXRec @a :: XRec a (IdP a) -> IdP a) n]
+sigNameNoLoc _   (InlineSig  _   n _)          = [(unXRec @a :: XRec a (IdP a) -> IdP a) n]
+sigNameNoLoc _   (FixSig _ (FixitySig _ ns _)) = map (unXRec @a :: XRec a (IdP a) -> IdP a) ns
 sigNameNoLoc _   _                             = []
-  where
-    -- Bare unXRec @a instantiates the payload at a fresh variable, so it
-    -- does not match XRec a (IdP a). Pin IdP.
-    unIdP :: XRec a (IdP a) -> IdP a
-    unIdP = unXRec @a :: XRec a (IdP a) -> IdP a
 
 -- Extract the source location where an instance is defined. This is used
 -- to correlate InstDecls with their Instance/CoAxiom Names, via the
@@ -560,7 +557,7 @@ collectDocs :: forall p. UnXRec p => [LHsDecl p] -> [(LHsDecl p, [HsDoc p])]
 -- ^ This is an example.
 collectDocs = go [] Nothing
   where
-    -- Same payload pin as unIdP above.
+    -- Bare unXRec @p instantiates the payload at a fresh variable.
     unDecl :: XRec p (HsDecl p) -> HsDecl p
     unDecl = unXRec @p :: XRec p (HsDecl p) -> HsDecl p
     go docs mprev decls = case (decls, mprev) of
