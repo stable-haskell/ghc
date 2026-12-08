@@ -61,6 +61,14 @@ Triad layout (INV-QUAL-007):
   deliberately clean pass chain reporting no divergence, and
   ``.ghcup``/``/nix/store`` ``is_file``/``is_dir`` probes failing
   closed (``False``, never raising) on ``OSError`` shapes.
+
+Portability (Linux-9 RCA, job-1680): GHC 9.8.4 is required on every
+host (every gate fails if it is absent). GHC 9.14.1 is required on
+``darwin`` (every gate fails if it is absent there) but optional
+elsewhere: when ``find_ghc914()`` returns ``None`` off-darwin, the
+version gate skips after 9.8.4 has passed (unittest exit 0) and the
+strict-compile/probe gates run the full 9.8.4 baseline and pass over
+the 9.14.1 leg without failing or skipping.
 """
 from __future__ import annotations
 
@@ -69,6 +77,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -482,12 +491,8 @@ def _ghcup_candidates(version: str, dirname: str) -> list[Path]:
 
 def _find_ghc(pinned_env: str, version: str, dirname: str, nix_glob: str) -> str | None:
     env = os.environ.get(pinned_env, "")
-    if env:
-        try:
-            if Path(env).is_file():
-                return env
-        except OSError:
-            pass
+    if env and _safe_isfile(Path(env)):
+        return env
     for cand in _ghcup_candidates(version, dirname):
         if _safe_isfile(cand):
             return str(cand)
@@ -624,38 +629,61 @@ class StrictCompilationTests(unittest.TestCase):
             _shared_outdir(tag)
 
     def test_both_ghcs_present_with_expected_versions(self) -> None:
-        ghc914 = find_ghc914()
+        # GHC 9.8.4 is required on every host (fails if absent).
         ghc984 = find_ghc984()
-        self.assertIsNotNone(ghc914, "no GHC 9.14 available for strict gate")
         self.assertIsNotNone(ghc984, "no GHC 9.8.4 available for strict gate")
-        assert ghc914 is not None and ghc984 is not None
-        self.assertTrue(
-            ghc_version(ghc914).startswith("9.14"),
-            "9.14 gate ran on %s" % ghc_version(ghc914),
-        )
+        assert ghc984 is not None
         self.assertTrue(
             ghc_version(ghc984).startswith("9.8"),
             "9.8 gate ran on %s" % ghc_version(ghc984),
         )
+        # GHC 9.14.1 is required on darwin but optional elsewhere
+        # (NixOS x86_64-linux-9 ships only 9.8.4): skip exactly its leg
+        # after 9.8.4 has passed, keeping unittest exit 0.
+        ghc914 = find_ghc914()
+        if ghc914 is None:
+            if sys.platform == "darwin":
+                self.fail("no GHC 9.14 available for strict gate "
+                          "(darwin requires 9.14.1)")
+            self.skipTest("GHC 9.14.1 unavailable on non-darwin host")
+        assert ghc914 is not None
+        self.assertTrue(
+            ghc_version(ghc914).startswith("9.14"),
+            "9.14 gate ran on %s" % ghc_version(ghc914),
+        )
 
     def test_all_eleven_real_closure_clean_both_ghcs(self) -> None:
-        for ghc, tag in ((find_ghc914(), "9.14"), (find_ghc984(), "9.8.4")):
-            self.assertIsNotNone(ghc, "no GHC %s available" % tag)
-            assert ghc is not None
-            outdir = _shared_outdir(tag)
-            proc = run_ghc_strict(ghc, outdir, LIBS)
+        # GHC 9.8.4 baseline runs unconditionally (fails if absent).
+        ghc984 = find_ghc984()
+        self.assertIsNotNone(ghc984, "no GHC 9.8.4 available")
+        assert ghc984 is not None
+        self._assert_closure_clean(ghc984, "9.8.4")
+        # GHC 9.14.1 leg runs only when present: required on darwin,
+        # passed over (exit 0, no failure, no skip) on other hosts
+        # once the 9.8.4 baseline is green.
+        ghc914 = find_ghc914()
+        if ghc914 is None:
+            if sys.platform == "darwin":
+                self.fail("no GHC 9.14 available "
+                          "(darwin requires 9.14.1)")
+            return
+        self._assert_closure_clean(ghc914, "9.14")
+
+    def _assert_closure_clean(self, ghc: str, tag: str) -> None:
+        outdir = _shared_outdir(tag)
+        proc = run_ghc_strict(ghc, outdir, LIBS)
+        self.assertEqual(
+            proc.returncode, 0,
+            "strict compile of library roots failed on GHC %s:\n%s"
+            % (tag, proc.stderr[-4000:]),
+        )
+        for main in MAINS:
+            proc = run_ghc_strict(ghc, outdir, [main])
             self.assertEqual(
                 proc.returncode, 0,
-                "strict compile of library roots failed on GHC %s:\n%s"
-                % (tag, proc.stderr[-4000:]),
+                "strict compile of %s failed on GHC %s:\n%s"
+                % (main, tag, proc.stderr[-4000:]),
             )
-            for main in MAINS:
-                proc = run_ghc_strict(ghc, outdir, [main])
-                self.assertEqual(
-                    proc.returncode, 0,
-                    "strict compile of %s failed on GHC %s:\n%s"
-                    % (main, tag, proc.stderr[-4000:]),
-                )
 
     def test_no_hi_o_under_native_hs_or_tests(self) -> None:
         strays = [str(p) for p in (ROOT / "native-hs").rglob("*.hi")]
@@ -805,35 +833,49 @@ class PositiveTests(unittest.TestCase):
         self.assertTrue(mirror_parse_hash_hex("ffffffffffffffff"))
 
     def test_probe_executes_27_of_27_both_ghcs(self) -> None:
-        for ghc, tag in ((find_ghc914(), "9.14"), (find_ghc984(), "9.8.4")):
-            self.assertIsNotNone(ghc, "no GHC %s for execution gate" % tag)
-            assert ghc is not None
-            tmp = _shared_tmp(tag)
-            outdir = _shared_outdir(tag)
-            src = str(Path(tmp) / "W242Probe.hs")
-            Path(src).write_text(PROBE_SRC, encoding="utf-8")
-            exe = str(Path(tmp) / ("probe-" + tag))
-            proc = build_exe(ghc, outdir, src, exe)
-            self.assertEqual(proc.returncode, 0,
-                             "probe build failed on GHC %s:\n%s"
-                             % (tag, proc.stderr[-4000:]))
-            run = subprocess.run([exe], stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, timeout=600)
-            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            self.assertIn("probe: 27/27 ok", run.stdout)
-            passes = [ln for ln in run.stdout.splitlines()
-                      if ln.startswith("PASS ")]
-            self.assertEqual(len(passes), PROBE_COUNT,
-                             "too few probe PASS lines on GHC %s: %d"
-                             % (tag, len(passes)))
-            for hexline, text in (("fnv-abc: ", "abc"),
-                                  ("fnv-uni: ", "h\u00e9llo")):
-                match = [ln for ln in run.stdout.splitlines()
-                         if ln.startswith(hexline)]
-                self.assertEqual(len(match), 1, hexline)
-                self.assertEqual(match[0][len(hexline):],
-                                 mirror_fnv1a64hex(text),
-                                 "FNV mirror disagrees on %r" % text)
+        # GHC 9.8.4 baseline runs unconditionally (fails if absent).
+        ghc984 = find_ghc984()
+        self.assertIsNotNone(ghc984, "no GHC 9.8.4 for execution gate")
+        assert ghc984 is not None
+        self._assert_probe_ok(ghc984, "9.8.4")
+        # GHC 9.14.1 leg runs only when present: required on darwin,
+        # passed over (exit 0, no failure, no skip) on other hosts
+        # once the 9.8.4 baseline is green.
+        ghc914 = find_ghc914()
+        if ghc914 is None:
+            if sys.platform == "darwin":
+                self.fail("no GHC 9.14 for execution gate "
+                          "(darwin requires 9.14.1)")
+            return
+        self._assert_probe_ok(ghc914, "9.14")
+
+    def _assert_probe_ok(self, ghc: str, tag: str) -> None:
+        tmp = _shared_tmp(tag)
+        outdir = _shared_outdir(tag)
+        src = str(Path(tmp) / "W242Probe.hs")
+        Path(src).write_text(PROBE_SRC, encoding="utf-8")
+        exe = str(Path(tmp) / ("probe-" + tag))
+        proc = build_exe(ghc, outdir, src, exe)
+        self.assertEqual(proc.returncode, 0,
+                         "probe build failed on GHC %s:\n%s"
+                         % (tag, proc.stderr[-4000:]))
+        run = subprocess.run([exe], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, timeout=600)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertIn("probe: 27/27 ok", run.stdout)
+        passes = [ln for ln in run.stdout.splitlines()
+                  if ln.startswith("PASS ")]
+        self.assertEqual(len(passes), PROBE_COUNT,
+                         "too few probe PASS lines on GHC %s: %d"
+                         % (tag, len(passes)))
+        for hexline, text in (("fnv-abc: ", "abc"),
+                              ("fnv-uni: ", "h\u00e9llo")):
+            match = [ln for ln in run.stdout.splitlines()
+                     if ln.startswith(hexline)]
+            self.assertEqual(len(match), 1, hexline)
+            self.assertEqual(match[0][len(hexline):],
+                             mirror_fnv1a64hex(text),
+                             "FNV mirror disagrees on %r" % text)
 
 
 class NegativeTests(unittest.TestCase):
