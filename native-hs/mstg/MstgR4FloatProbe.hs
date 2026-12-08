@@ -17,11 +17,12 @@
 -- Note [B3 Mstg Probe Perf]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~
 --  Probe-local tallies are O(N log N) single-pass: 'countMCase'
---  accumulates with strict 'foldl'' (replacing @sum (map ...)@
+--  accumulates with strict 'Data.List.foldl'' (replacing @sum (map ...)@
 --  traversals). All tallies and refusals are byte-identical to the
 --  naive scans. See Note [B3 Mstg Probe Perf].
 module Main (main) where
 
+import qualified Data.List (foldl')
 import MstgAst
 import MstgEval (evalModule, evalModuleNF)
 import MstgLint (lintErrors)
@@ -106,10 +107,10 @@ topFun ident reps body =
 -- | Count of 'MCase' nodes (dispatch sites) in a module.
 -- Strict single-pass accumulation. See Note [B3 Mstg Probe Perf].
 countMCase :: MstgModule -> Int
-countMCase mm = foldl' addItem 0 (mstgItems mm)
+countMCase mm = Data.List.foldl' addItem 0 (mstgItems mm)
   where
     addItem acc item = acc + countItem item
-    countItem (MBindGroup _ binds) = foldl' addBind 0 binds
+    countItem (MBindGroup _ binds) = Data.List.foldl' addBind 0 binds
     countItem (MStringItem _ _) = 0
     addBind acc (MstgBind _ rhs) = acc + countRhs rhs
     countRhs rhs = case rhs of
@@ -121,11 +122,11 @@ countMCase mm = foldl' addItem 0 (mstgItems mm)
     countExpr e = here e + rest e
       where
         rest (MCase scrut _ _ alts) =
-          countExpr scrut + foldl' addAlt 0 alts
+          countExpr scrut + Data.List.foldl' addAlt 0 alts
         rest (MLet _ binds body) =
-          foldl' addBindRhs 0 binds + countExpr body
+          Data.List.foldl' addBindRhs 0 binds + countExpr body
         rest (MLetNoEscape _ binds body) =
-          foldl' addBindRhs 0 binds + countExpr body
+          Data.List.foldl' addBindRhs 0 binds + countExpr body
         rest (MTick _ body) = countExpr body
         rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
         rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
