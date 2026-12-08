@@ -293,14 +293,17 @@ def _git_show(commit: str, rel: str) -> str:
 class MbW238CodegenArchTailTriad(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        # GHC 9.8.4 is the required baseline (the class errors when it is
+        # absent); GHC 9.14.1 is optional (its strict leg skips with
+        # "GHC 9.14.1 unavailable on this host").
         cls.ghc984 = _resolve_ghc("ghc-9.8.4")
         cls.ghc9141 = _resolve_ghc("ghc-9.14.1")
         assert cls.ghc984 is not None, "ghc-9.8.4 not found (PATH/~/.ghcup/bin)"
-        assert cls.ghc9141 is not None, "ghc-9.14.1 not found (PATH/~/.ghcup/bin)"
         cls.tmpdir = tempfile.TemporaryDirectory()
         tmp = Path(cls.tmpdir.name)
         cls.strict984 = _strict_compile(cls.ghc984, tmp / "s984")
-        cls.strict9141 = _strict_compile(cls.ghc9141, tmp / "s9141")
+        cls.strict9141 = (_strict_compile(cls.ghc9141, tmp / "s9141")
+                          if cls.ghc9141 is not None else None)
         cls.probe_build, cls.probe_run = _build_probe(cls.ghc984, tmp / "p")
         cls.probe_out = cls.probe_run.stdout + cls.probe_run.stderr
 
@@ -371,7 +374,14 @@ class MbW238CodegenArchTailTriad(unittest.TestCase):
             + (self.strict984.stdout + self.strict984.stderr)[-4000:],
         )
 
+    def test_ghc9141_present_or_skip(self) -> None:
+        """GHC 9.14.1 is optional: skip exactly its legs when absent."""
+        if self.ghc9141 is None:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
+
     def test_strict_compile_ghc_9141(self) -> None:
+        if self.strict9141 is None:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
         self.assertEqual(
             self.strict9141.returncode, 0,
             msg="ghc-9.14.1 strict build failed:\n"

@@ -583,11 +583,15 @@ class StrictBuildProbeTest(unittest.TestCase):
 
     # -- regression -----------------------------------------------
 
-    def test_both_ghcs_present(self) -> None:
-        for version in self.VERSIONS:
-            with self.subTest(version=version):
-                self.assertIn(version, self.ghcs,
-                              msg="GHC %s absent: 9.8.4 leg required" % version)
+    def test_ghc984_present(self) -> None:
+        """Baseline: GHC 9.8.4 is required on every host (fails if absent)."""
+        self.assertIn("9.8.4", self.ghcs,
+                      msg="GHC 9.8.4 absent: baseline leg required")
+
+    def test_ghc914_present_or_skip(self) -> None:
+        """GHC 9.14.1 is optional: skip exactly its legs when absent."""
+        if "9.14.1" not in self.ghcs:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
 
     def test_strict_gate_clean(self) -> None:
         for version, gate in self.gate.items():

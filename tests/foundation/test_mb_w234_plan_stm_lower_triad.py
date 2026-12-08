@@ -58,13 +58,22 @@ Live legs build in a ``tempfile.TemporaryDirectory`` closure
 owned files overlaid), so no ``.hi``/``.o`` artifacts can land
 under ``native-hs/``.
 
-Environment note: every GHC family present is exercised (a ``CPP``
-canary per binary). A compiler whose bundled ``gcc`` lookup is
-broken in the current environment transparently gets toolchain-program
-repair (``-pgmP``/``-pgmc``/``-pgma``/``-pgml`` plus
-``-optP-Qunused-arguments``); the strict warning set itself is
-identical everywhere, and a compiler that stays red even repaired
-is skipped as unusable.
+Environment note: GHC 9.8 is the required baseline (the presence
+leg fails when it is absent); GHC 9.14 is optional (its legs skip
+with ``GHC 9.14.1 unavailable on this host``). Every usable family
+present gets a ``CPP`` canary per binary. The Nix oracle
+``ghc-jvm-native-oracle-9.14`` (``PINNED_GHC`` or
+``/nix/store/*ghc-jvm-native-oracle-9.14*/bin/ghc``) is preferred
+over per-user ghcup layouts, because inside ``nix develop`` on
+macOS ``gcc`` is not on ``PATH`` (only ``clang``) and a ghcup
+``ghc-9.14.1`` fails with ``error: tool 'gcc' not found``. A
+compiler whose bundled ``gcc`` lookup is broken in the current
+environment transparently gets toolchain-program repair naming the
+host clang driver (``-pgmP``/``-pgmc``/``-pgma``/``-pgml`` plus
+``-optP-Qunused-arguments``); the per-binary canary builds *and
+links* (a compile-only probe would miss the link-time ``gcc``
+failure), the strict warning set itself is identical everywhere,
+and a compiler that stays red even repaired is skipped as unusable.
 """
 
 from __future__ import annotations
@@ -502,8 +511,37 @@ def _safe_glob(pattern: str) -> list[str]:
         return []
 
 
+ORACLE_914_GLOBS = (
+    "/nix/store/*ghc-jvm-native-oracle-9.14*/bin/ghc",
+)
+
+
+def _extend_from_glob(cands: list[str], pattern: str) -> None:
+    """Append ``_safe_is_file`` survivors of one store glob, failing closed."""
+    try:
+        hits = _safe_glob(pattern)
+    except OSError:
+        return
+    for hit in hits:
+        try:
+            if _safe_is_file(Path(hit)):
+                cands.append(hit)
+        except OSError:
+            continue
+
+
 def _all_ghc_binaries() -> list[str]:
-    """Every usable GHC on the box: env pins, PATH names, ghcup/nix fallbacks."""
+    """Every usable GHC on the box.
+
+    Search order: env pins, the Nix oracle ``ghc-jvm-native-oracle-9.14``,
+    PATH names, ghcup layouts, then the remaining nix-store globs. The
+    oracle sorts before ghcup because inside ``nix develop`` a ghcup
+    ``ghc-9.14.1`` hits ``error: tool 'gcc' not found`` (``gcc`` is not
+    on ``PATH`` there, only ``clang``) while the oracle carries a working
+    toolchain. ``_usable_families`` keeps the first canary-clean binary
+    per family, so a broken earlier candidate still falls through to the
+    next one.
+    """
     cands: list[str] = []
     for env in ("PINNED_GHC", "PINNED_GHC_984", "PINNED_GHC_914"):
         pinned = os.environ.get(env)
@@ -512,6 +550,8 @@ def _all_ghc_binaries() -> list[str]:
                 cands.append(pinned)
         except OSError:
             continue
+    for pattern in ORACLE_914_GLOBS:
+        _extend_from_glob(cands, pattern)
     for name in ("ghc", "ghc-9.14.1", "ghc-9.14", "ghc-9.8.4"):
         found = shutil.which(name)
         if found:
@@ -528,16 +568,7 @@ def _all_ghc_binaries() -> list[str]:
                     "/nix/store/*-ghc-9.8.4*/bin/ghc",
                     "/nix/store/*ghc-9.14*/bin/ghc-*",
                     "/nix/store/*ghc-9.14*/bin/ghc"):
-        try:
-            hits = _safe_glob(pattern)
-        except OSError:
-            continue
-        for hit in hits:
-            try:
-                if _safe_is_file(Path(hit)):
-                    cands.append(hit)
-            except OSError:
-                continue
+        _extend_from_glob(cands, pattern)
     seen: list[str] = []
     for cand in cands:
         try:
@@ -559,9 +590,9 @@ def _ghc_version(ghc: str) -> str:
     return match.group(0) if match else "unknown"
 
 
-_CANARY_SRC = ("module Canary (canary) where\n"
-               "canary :: Int\n"
-               "canary = 1\n")
+_CANARY_SRC = ("module Main (main) where\n"
+               "main :: IO ()\n"
+               "main = putStrLn \"w234-canary\"\n")
 
 
 _PGM_REPAIR = ["-pgmP", "cpp -traditional", "-optP-Qunused-arguments",
@@ -570,27 +601,72 @@ _PGM_REPAIR = ["-pgmP", "cpp -traditional", "-optP-Qunused-arguments",
 _repair_cache: dict[str, list[str]] = {}
 
 
+def _clang_driver() -> str | None:
+    """Host clang driver for toolchain repair when ``gcc`` is absent.
+
+    Inside ``nix develop`` on macOS ``gcc`` is not on ``PATH`` (only
+    ``clang``/``cc``), so this resolves the driver to name explicitly in
+    ``-pgmc``/``-pgma``/``-pgml``. ``shutil.which`` never raises; the
+    ``None`` case means no C toolchain at all (repair impossible).
+    """
+    for name in ("clang", "cc"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _toolchain_repair_flags() -> list[str]:
+    """Toolchain-program repair flags for the current ``PATH`` (no canary).
+
+    Pure in the repair choice (no subprocess): when ``gcc`` is on
+    ``PATH`` the legacy ``cpp``/``cc`` spelling is kept; when ``gcc``
+    is absent (``nix develop`` on macOS) the host clang driver is named
+    explicitly plus ``-optP-Qunused-arguments`` so clang stays quiet
+    about GHC's gcc-oriented preprocessor spill. ``["__unusable__"]``
+    when no C driver exists at all.
+    """
+    if shutil.which("gcc") is not None:
+        return list(_PGM_REPAIR)
+    clang = _clang_driver()
+    if clang is None:
+        return ["__unusable__"]
+    return ["-pgmP", clang + " -E", "-optP-Qunused-arguments",
+            "-pgmc", clang, "-pgma", clang, "-pgml", clang]
+
+
 def _repair_flags_for(ghc: str) -> list[str]:
-    """Extra toolchain-program flags iff this GHC needs them here."""
+    """Extra toolchain-program flags iff this GHC needs them here.
+
+    The canary builds *and links* a real executable: the bundled
+    ``gcc`` lookup also breaks at link time (``Assembler: could not
+    execute: gcc``), which a compile-only (``-c``/``-fno-code``) probe
+    would miss and leave the later executable builds red.
+    """
     if ghc in _repair_cache:
         return _repair_cache[ghc]
     workdir = Path(tempfile.mkdtemp(prefix="w234-ghc-canary-"))
-    src = workdir / "Canary.hs"
+    src = workdir / "CanaryMain.hs"
     src.write_text(_CANARY_SRC, encoding="utf-8")
     objdir = workdir / "obj"
     objdir.mkdir(parents=True, exist_ok=True)
-    plain = [ghc, "--make", "-fno-code", "-v0", "-c", str(src),
-             "-outputdir", str(objdir)]
+    exe = workdir / "canary"
+    plain = [ghc, "--make", "-v0", str(src),
+             "-outputdir", str(objdir), "-o", str(exe)]
     if subprocess.run(plain, cwd=str(ROOT), capture_output=True,
                        text=True, timeout=180).returncode == 0:
         _repair_cache[ghc] = []
         return []
-    retry = [ghc, "--make", "-fno-code", "-v0", *_PGM_REPAIR,
-             "-c", str(src), "-outputdir", str(objdir)]
+    repair = _toolchain_repair_flags()
+    if repair == ["__unusable__"]:
+        _repair_cache[ghc] = ["__unusable__"]
+        return ["__unusable__"]
+    retry = [ghc, "--make", "-v0", *repair, str(src),
+             "-outputdir", str(objdir), "-o", str(exe)]
     if subprocess.run(retry, cwd=str(ROOT), capture_output=True,
                        text=True, timeout=180).returncode == 0:
-        _repair_cache[ghc] = list(_PGM_REPAIR)
-        return list(_PGM_REPAIR)
+        _repair_cache[ghc] = list(repair)
+        return list(repair)
     _repair_cache[ghc] = ["__unusable__"]
     return ["__unusable__"]
 
@@ -652,17 +728,20 @@ class MbW234Strict(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.families = _usable_families()
-        for required in ("9.8", "9.14"):
-            if required not in cls.families:
-                raise unittest.SkipTest(
-                    "GHC %s unusable here: strict legs deferred" % required)
+        # GHC 9.8 is the required baseline (test_ghc984_family_present
+        # fails when it is absent); GHC 9.14 is optional and every leg
+        # below iterates only the families present here, so a host that
+        # ships only 9.8.4 (x86_64-linux-9) runs the 9.8 legs green and
+        # records exactly one 9.14 skip.
+        cls.present = [fam for fam in ("9.8", "9.14")
+                       if fam in cls.families]
         cls.tmp = Path(tempfile.mkdtemp(prefix="w234-plan-stm-lower-total-"))
         cls.closure = _materialize_closure(cls.tmp / "closure")
         cls.before = _native_artifacts()
         cls.strict: dict[str, dict[str, tuple[int, str, str]]] = {}
         cls.exec_build: dict[str, dict[str, tuple[int, str]]] = {}
         cls.runs: dict[str, dict[str, tuple[int, str, str]]] = {}
-        for family in ("9.8", "9.14"):
+        for family in cls.present:
             binary, repair = cls.families[family]
             inc = _include_flags(cls.closure)
             plan = cls.closure / "native-hs" / "plan"
@@ -749,9 +828,20 @@ class MbW234Strict(unittest.TestCase):
                                 proc.stderr or "")
             cls.runs[family] = runs
 
+    def test_ghc984_family_present(self) -> None:
+        """Baseline: GHC 9.8 is required on every host (fails if absent)."""
+        self.assertIn("9.8", self.families,
+                      "GHC 9.8 unusable here: baseline required")
+
+    def test_ghc914_family_present_or_skip(self) -> None:
+        """GHC 9.14 is optional: skip exactly its legs when absent."""
+        if "9.14" not in self.families:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
+        self.assertIn("9.14", self.families)
+
     def test_positive_strict_clean_three_closures(self) -> None:
-        """Positive: three check closures strict-clean on both GHCs."""
-        for family in ("9.8", "9.14"):
+        """Positive: three check closures strict-clean on every GHC present."""
+        for family in self.present:
             for target in [*STRICT_CHECKS, "ModuleStmMainLower"]:
                 with self.subTest(ghc_family=family, target=target):
                     rc, _out, err = self.strict[family][target]
@@ -763,7 +853,7 @@ class MbW234Strict(unittest.TestCase):
 
     def test_maincheck_diagnostic_fence(self) -> None:
         """The MainLowerCheck full-set closure admits only the fenced finding."""
-        for family in ("9.8", "9.14"):
+        for family in self.present:
             with self.subTest(ghc_family=family):
                 rc, out, err = self.strict[family]["ModuleStmMainLowerCheck"]
                 self.assertNotEqual(rc, 0,
@@ -789,7 +879,7 @@ class MbW234Strict(unittest.TestCase):
 
     def test_positive_maincheck_seven_flag_clean(self) -> None:
         """Positive: the Main closure is warning-free minus the fenced flag."""
-        for family in ("9.8", "9.14"):
+        for family in self.present:
             with self.subTest(ghc_family=family):
                 rc, _out, err = self.strict[family]["ModuleStmMainLowerCheck7"]
                 self.assertEqual(
@@ -820,7 +910,7 @@ class MbW234Strict(unittest.TestCase):
 
     def test_positive_executables_link_strict(self) -> None:
         """Positive: all four checks link (strict trio + repo-gate Main)."""
-        for family in ("9.8", "9.14"):
+        for family in self.present:
             for target in ["ModuleStmAppLowerCheck",
                            ENTRYSEQ_CHECK,
                            "ModuleStmSatActionLowerCheck",
@@ -834,7 +924,7 @@ class MbW234Strict(unittest.TestCase):
 
     def test_positive_green_runs(self) -> None:
         """Positive: the three scope-owned checks print their markers."""
-        for family in ("9.8", "9.14"):
+        for family in self.present:
             for target, marker in GREEN_RUNS:
                 with self.subTest(ghc_family=family, target=target):
                     rc, out, err = self.runs[family][target]
@@ -847,7 +937,7 @@ class MbW234Strict(unittest.TestCase):
 
     def test_negative_entryseq_failure_pinned(self) -> None:
         """Negative: the EntrySeq force failure is pre-existing, not a regression."""
-        for family in ("9.8", "9.14"):
+        for family in self.present:
             with self.subTest(ghc_family=family):
                 rc, out, err = self.runs[family][ENTRYSEQ_CHECK]
                 self.assertEqual(rc, 1,

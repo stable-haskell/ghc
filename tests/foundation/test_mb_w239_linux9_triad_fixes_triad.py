@@ -339,10 +339,14 @@ class Arm32StrictGateTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmpdir.cleanup()
 
-    def test_both_ghcs_resolved(self) -> None:
-        for version in VERSIONS:
-            with self.subTest(version=version):
-                self.assertIn(version, self.ghcs)
+    def test_ghc984_resolved(self) -> None:
+        """Baseline: GHC 9.8.4 is required on every host (fails if absent)."""
+        self.assertIn("9.8.4", self.ghcs)
+
+    def test_ghc914_resolved_or_skip(self) -> None:
+        """GHC 9.14.1 is optional: skip exactly its legs when absent."""
+        if "9.14.1" not in self.ghcs:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
 
     def test_gates_strict_clean(self) -> None:
         for version, gate in self.gates.items():
@@ -409,12 +413,15 @@ class ResolverPositiveTest(unittest.TestCase):
                 "test_mb_w238_llvm_mstg_totality_triad")
             self.assertEqual(w238._resolve_ghc("9.8.4"), str(target))
 
-    def test_real_host_binaries_resolve(self) -> None:
-        for version in VERSIONS:
-            with self.subTest(version=version):
-                self.assertIsNotNone(_resolve_ghc(version),
-                                     msg="GHC %s missing on this host"
-                                     % version)
+    def test_real_host_984_resolves(self) -> None:
+        """Baseline: the real GHC 9.8.4 binary resolves (fails if absent)."""
+        self.assertIsNotNone(_resolve_ghc("9.8.4"),
+                             msg="GHC 9.8.4 missing on this host")
+
+    def test_real_host_914_resolves_or_skip(self) -> None:
+        """GHC 9.14.1 is optional: skip exactly its legs when absent."""
+        if _resolve_ghc("9.14.1") is None:
+            raise unittest.SkipTest("GHC 9.14.1 unavailable on this host")
 
 
 class ResolverNegativeTest(unittest.TestCase):
