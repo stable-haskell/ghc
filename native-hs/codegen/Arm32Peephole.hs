@@ -10,6 +10,9 @@ module Arm32Peephole
 
 import Arm32Cond (Cond (..))
 import Arm32Instr
+-- 'MemAddr'/'MW_Word'/'OpReg' used below resolve through 'Arm32Instr'
+-- (explicit re-export); a direct 'Arm32Regs' import is redundant and
+-- trips -Wunused-imports under -Wall -Werror.
 
 -- | Run all passes to fixpoint (bounded: at most 5 rounds).
 --

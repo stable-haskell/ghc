@@ -31,6 +31,7 @@ module Arm32FloatPack
   ) where
 
 import Data.List (sortBy)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 
@@ -96,7 +97,7 @@ packFloats ranges = Packing assign (Map.keys usedD)
     -- sort with identical (stable) order, so pairing decisions match.
     ordered = sortBy (comparing lrStart) ranges
     -- half-occupancy: Dk -> [LiveRange] in each half (at most 2 entries)
-    (assign, usedD) = foldl place (Map.empty, Map.empty) ordered
+    (assign, usedD) = Data.List.foldl' place (Map.empty, Map.empty) ordered
     place (as, ds) r = case vKind (lrVirt r) of
       FF64 -> case freeD r ds of
         Nothing -> (as, ds)
@@ -142,7 +143,7 @@ packFloats ranges = Packing assign (Map.keys usedD)
     -- All Dks busy: reuse a Dk whose occupants are all dead at r's start
     -- (no spill); otherwise Nothing (r spills).
     findEvict r ds =
-      case filter (\k -> all (not . overlaps r) (ds Map.! k)) (Map.keys ds) of
+      case filter (\k -> all (not . overlaps r) (Map.findWithDefault [] k ds)) (Map.keys ds) of
         (k : _) -> Just k
         [] -> Nothing
 

@@ -11,6 +11,7 @@ module Arm32LinearRegAlloc
   ) where
 
 import Data.List (sortBy)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -85,7 +86,7 @@ allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
     -- matching the old linear 'endOf' (which returned the first match).
     ends :: Map VReg Int
     ends = foldr (\(LiveRange v _ e) m -> Map.insert v e m) Map.empty ranges
-    (assigns, slots) = foldl step ([], 0) ordered
+    (assigns, slots) = Data.List.foldl' step ([], 0) ordered
     step :: ([(VReg, Either Int PhysReg)], Int) -> LiveRange -> ([(VReg, Either Int PhysReg)], Int)
     step (done, nSlots) lr =
       let live = [(v, e, p) | (v, e, p) <- activeAt done lr, e > lrStart lr]
@@ -113,7 +114,12 @@ allocRegs cfg ranges = AllocResult (reverse assigns) (slots * acSlotBytes cfg)
     spillFurthest :: [(VReg, Either Int PhysReg)] -> Int -> [(VReg, Int, Maybe PhysReg)] -> LiveRange -> ([(VReg, Either Int PhysReg)], Int)
     spillFurthest done nSlots live lr =
       let candidates = [(v, e) | (v, e, Just _) <- live] ++ [(lrVReg lr, lrEnd lr)]
-          furthest = maximum (map snd candidates)
+          -- Total maximum: 'candidates' always carries the incoming
+          -- interval, so '[]' is unreachable and fails closed instead
+          -- of inheriting 'maximum's partiality.
+          maximumEnd [] = error "allocRegs: empty spill candidates (unreachable)"
+          maximumEnd (e : es) = Data.List.foldl' max e es
+          furthest = maximumEnd (map snd candidates)
       in if lrEnd lr >= furthest
          then ((lrVReg lr, Left nSlots) : done, nSlots + 1)
          else case [v | (v, e, Just _) <- live, e == furthest] of

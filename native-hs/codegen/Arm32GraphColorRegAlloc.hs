@@ -747,7 +747,11 @@ spillStep costs st
       in st { gSpillWL = Set.delete m (gSpillWL st)
             , gSimplify = m : gSimplify st }
   where
-    minimumByRatio = foldl1 pick
+    -- Total minimum: 'spillStep' only calls this on a non-empty
+    -- worklist (guarded by 'Set.null'), so '[]' is unreachable and
+    -- fails closed instead of inheriting 'foldl1's partiality.
+    minimumByRatio [] = error "spillStep: empty spill worklist (unreachable)"
+    minimumByRatio (x : xs) = Data.List.foldl' pick x xs
     pick best t = if ratio t < ratio best then t else best
     ratio t =
       let c = fromIntegral (Map.findWithDefault 1 t costs) :: Double
