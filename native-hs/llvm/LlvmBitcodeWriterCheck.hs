@@ -867,6 +867,20 @@ checkModule tools name m wantCompact = do
         (BS.length fileBs < BS.length llBs)
   return (and [det, ban, dis21, optOk, dis16, sizeOk])
 
+-- Note [Dead-strip skip propagation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'linkExe' is the only producer of @tmpRoot/<name>@ executables in this
+-- suite ('checkExit' and 'checkStdout' link through it). When clang is
+-- absent ('Nothing') no executable is ever produced, so downstream legs
+-- that inspect the executable ('checkDeadStrip') MUST gate on the clang
+-- resolution too and SKIP: gating on @nm@ alone runs @nm@ on a
+-- non-existent file and misreports a tool-absence SKIP as a dead-strip
+-- FAIL (x86_64-linux-9 job-1674: @SKIP modB exit@ followed by
+-- @FAIL modB dead-strip dead_helper@). Conversely, when clang is
+-- present the link was attempted, so a missing executable is a link
+-- failure and must fail closed, never SKIP. The @nm@-absent SKIP is
+-- retained for the (present-clang, absent-@nm@) corner.
+--
 -- | Link an emitted module with @clang -O2 -Wl,-dead_strip@.
 -- 'Nothing' means clang is absent: the link leg SKIPs.
 linkExe :: Maybe FilePath -> String -> IO (Bool, FilePath)
@@ -910,22 +924,37 @@ checkStdout (Just clangBin) name want = do
   report (name ++ " stdout") got
 
 -- | The unreferenced helper must be dead-stripped from the binary.
--- 'Nothing' means @nm@ is absent: the leg SKIPs.
-checkDeadStrip :: Maybe FilePath -> String -> String -> IO Bool
-checkDeadStrip Nothing name _ = do
+-- The link tool gates the leg: 'Nothing' clang means 'linkExe' was
+-- intentionally skipped (no @exe@ was ever produced), so the leg SKIPs
+-- even when @nm@ is present. When clang is present the link was
+-- attempted, so a missing @exe@ (link failure) or a surviving symbol
+-- fails closed. 'Nothing' @nm@ with present clang also SKIPs (tool
+-- absent); enforcement is unchanged when both tools are present.
+-- See Note [Dead-strip skip propagation].
+checkDeadStrip :: Maybe FilePath -> Maybe FilePath -> String -> String -> IO Bool
+checkDeadStrip Nothing _ name _ = do
   putStrLn ("SKIP " ++ name ++ " dead-strip (tool absent)")
   return True
-checkDeadStrip (Just nmBin) name sym = do
+checkDeadStrip (Just _) Nothing name _ = do
+  putStrLn ("SKIP " ++ name ++ " dead-strip (tool absent)")
+  return True
+checkDeadStrip (Just _) (Just nmBin) name sym = do
   let exe = tmpRoot ++ "/" ++ name
-  r <- try (readProcessWithExitCode nmBin [exe] "")
-    :: IO (Either SomeException (ExitCode, String, String))
-  case r of
-    Right (code, out, _err) ->
-      report (name ++ " dead-strip " ++ sym)
-        (code == ExitSuccess && not (sym `isInfixOf` out))
-    Left e -> do
-      hPutStrLn stderr ("FAILED: " ++ nmBin ++ " " ++ exe ++ "\n" ++ show e)
+  exeOk <- doesFileExist exe
+  if not exeOk
+    then do
+      hPutStrLn stderr ("FAILED: missing link output for dead-strip: " ++ exe)
       report (name ++ " dead-strip " ++ sym) False
+    else do
+      r <- try (readProcessWithExitCode nmBin [exe] "")
+        :: IO (Either SomeException (ExitCode, String, String))
+      case r of
+        Right (code, out, _err) ->
+          report (name ++ " dead-strip " ++ sym)
+            (code == ExitSuccess && not (sym `isInfixOf` out))
+        Left e -> do
+          hPutStrLn stderr ("FAILED: " ++ nmBin ++ " " ++ exe ++ "\n" ++ show e)
+          report (name ++ " dead-strip " ++ sym) False
 
 main :: IO ()
 main = do
@@ -944,7 +973,7 @@ main = do
   d <- checkModule tools "modD" modD False
   e <- checkModule tools "modE" modE False
   bRun <- checkExit clangBin "modB" 42
-  bStrip <- checkDeadStrip nmBin "modB" "dead_helper"
+  bStrip <- checkDeadStrip clangBin nmBin "modB" "dead_helper"
   cRun <- checkStdout clangBin "modC" "llvm-bitcode-ok\n"
   dRun <- checkExit clangBin "modD" 21
   eRun <- checkExit clangBin "modE" 42

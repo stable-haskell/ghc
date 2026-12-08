@@ -223,6 +223,21 @@ feBin = resolveToolFile "FE_BIN" pinnedFeFile
 nativeGhc :: IO (Maybe FilePath)
 nativeGhc = resolveToolFile "NATIVE_GHC" pinnedGhcFile
 
+-- Note [ThinLTO dead-strip nm gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @unusedDead@/@hotAdd@ dead-strip legs inspect the linked @app@
+-- with @nm -g@. The link is only attempted when @clang@ resolved (the
+-- suite SKIPs unless every tool resolved), so a missing @app@ is a link
+-- failure and fails closed, never SKIPs (See Note [Dead-strip skip
+-- propagation] in 'LlvmBitcodeWriterCheck': the same skip-propagation
+-- rule). @nm@ itself is resolved like every other tool: when @nm@ is
+-- absent the leg SKIPs cleanly instead of failing on a spawn error or
+-- on a hardcoded @\/usr\/bin\/nm@ that does not exist on NixOS. When
+-- both @app@ and @nm@ are present the dead-strip assertion is enforced
+-- unchanged (macOS behavior preserved).
+nmBin :: IO (Maybe FilePath)
+nmBin = resolveToolFile "NM_BIN" "/usr/bin/nm"
+
 driverFromArgs :: [String] -> IO FilePath
 driverFromArgs args = case args of
   (drv : _) -> return drv
@@ -1224,8 +1239,9 @@ declaresGlobal ll name = any isDecl (lines ll)
 
 multiThinLtoTest
   :: FilePath -> FilePath -> FilePath -> String -> FilePath -> FilePath
+  -> Maybe FilePath
   -> IO Bool
-multiThinLtoTest drv l21 l16 clang fe ghc = do
+multiThinLtoTest drv l21 l16 clang fe ghc mNm = do
   let name = "multi-thinlto"
       dir = tmpRoot </> name
       srcDir = dir </> "src"
@@ -1348,19 +1364,25 @@ multiThinLtoTest drv l21 l16 clang fe ghc = do
                 ("stdout mismatch: llvm=" ++ show outL
                   ++ " native=" ++ show outN)
               return False
-  okStrip <- check (name ++ ": nm shows unused export dead-stripped") $ do
+  okStrip <- do
     appOk <- doesFileExist app
     if not appOk
-      then return False
-      else do
-        (code, nmOut, _) <- runCapture "/usr/bin/nm" ["-g", app]
-        if not (isOk code)
-          then return False
-          else do
-            let gone = not ("unusedDead" `isInfixOf` nmOut)
-            unless gone $
-              hPutStrLn stderr "unusedDead survived -dead_strip"
-            return gone
+      then check (name ++ ": nm shows unused export dead-stripped")
+             (return False)
+      else case mNm of
+        Nothing -> do
+          putStrLn ("SKIP " ++ name
+            ++ ": nm shows unused export dead-stripped (tool absent)")
+          return True
+        Just nm -> check (name ++ ": nm shows unused export dead-stripped") $ do
+          (code, nmOut, _) <- runCapture nm ["-g", app]
+          if not (isOk code)
+            then return False
+            else do
+              let gone = not ("unusedDead" `isInfixOf` nmOut)
+              unless gone $
+                hPutStrLn stderr "unusedDead survived -dead_strip"
+              return gone
   okCrossCall <- check (name ++ ": cross-module call survives frontend") $ do
     mainExists <- doesFileExist mainLl
     if not mainExists
@@ -1398,19 +1420,25 @@ multiThinLtoTest drv l21 l16 clang fe ghc = do
               hPutStrLn stderr
                 ("inline remarks missing:\n" ++ take 2000 err)
             return (isOk code && not (null inlinedIntoMain))
-  okGone <- check (name ++ ": nm shows hot helper inlined away") $ do
+  okGone <- do
     appOk <- doesFileExist app
     if not appOk
-      then return False
-      else do
-        (code, nmOut, _) <- runCapture "/usr/bin/nm" ["-g", app]
-        if not (isOk code)
-          then return False
-          else do
-            let gone = not ("hotAdd" `isInfixOf` nmOut)
-            unless gone $
-              hPutStrLn stderr "hotAdd survived inlining + dead_strip"
-            return gone
+      then check (name ++ ": nm shows hot helper inlined away")
+             (return False)
+      else case mNm of
+        Nothing -> do
+          putStrLn ("SKIP " ++ name
+            ++ ": nm shows hot helper inlined away (tool absent)")
+          return True
+        Just nm -> check (name ++ ": nm shows hot helper inlined away") $ do
+          (code, nmOut, _) <- runCapture nm ["-g", app]
+          if not (isOk code)
+            then return False
+            else do
+              let gone = not ("hotAdd" `isInfixOf` nmOut)
+              unless gone $
+                hPutStrLn stderr "hotAdd survived inlining + dead_strip"
+              return gone
   return (and [ okFe, okBc, okNoLl, okVerify, okDis, okCasts, okTables
               , okNative, okLink, okCrossCall, okStdout, okStrip
               , okInline, okGone ])
@@ -1439,6 +1467,7 @@ main = do
   mClang <- clangBin
   mFe <- feBin
   mGhc <- nativeGhc
+  mNm <- nmBin
   createDirectoryIfMissing True tmpRoot
   okVer <- versionGateTest
   unless okVer exitFailure
@@ -1459,6 +1488,7 @@ main = do
   _ <- reportTool "clang" mClang
   _ <- reportTool "frontend" mFe
   _ <- reportTool "native ghc oracle" mGhc
+  _ <- reportTool "nm" mNm
   let toolsOkAll = prodOk && drvOk
   unless toolsOkAll exitFailure
   (okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti) <-
@@ -1477,7 +1507,7 @@ main = do
         okBench <- benchTest l21 llc
         okNursery <- nurseryCheck (l16 </> "llvm-dis")
           (tmpRoot </> "scalar" </> "out" </> "Main.bc")
-        okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc
+        okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc mNm
         return (okScalar, okLoops, okAdt, okUnboxed, okSharing
                , okBench, okNursery, okMulti)
       _ -> do
