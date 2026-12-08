@@ -550,6 +550,12 @@ rnHsTyKi env tv@(HsTyVar _ ip (L loc rdr_name))
        ; explicit_level_imports <- xoptM LangExt.ExplicitLevelImports
        ; let loc_gre_with_rdr = L loc $ WithUserRdr rdr_name gre
              name = greName gre
+             -- fmap fixes the occurrence as GenLocated, and MicroHs then
+             -- will not reduce LIdOccP (XRec (GhcPass 'Renamed)) back to
+             -- that. Rebuild it under the renamed-pass signature. Same value
+             -- as `fmap greName <$> loc_gre_with_rdr`.
+             occ :: LIdOccP GhcRn
+             occ = L loc (WithUserRdr rdr_name name)
        ; if  | explicit_level_imports
              -- See Note [Strict level checks with ExplicitLevelImports]
              -> checkThLocalNameNoLift loc_gre_with_rdr
@@ -567,7 +573,7 @@ rnHsTyKi env tv@(HsTyVar _ ip (L loc rdr_name))
        ; when (isDataConName name && not (isPromoted ip)) $
          -- NB: a prefix symbolic operator such as (:) is represented as HsTyVar.
             addDiagnostic (TcRnUntickedPromotedThing $ UntickedConstructor Prefix name)
-       ; return (HsTyVar noAnn ip $ fmap greName <$> loc_gre_with_rdr, unitFV name) }
+       ; return (HsTyVar noAnn ip occ, unitFV name) }
 
 rnHsTyKi env ty@(HsOpTy _ prom ty1 l_op ty2)
   = setSrcSpan (getLocA l_op) $
