@@ -135,8 +135,8 @@ class PositiveTest(unittest.TestCase):
 
     def test_stock_stable_ghc_env_override_executes_with_provenance(self):
         old = os.environ.get(ENV_NAME)
-        os.environ[ENV_NAME] = sys.executable
         try:
+            os.environ[ENV_NAME] = sys.executable
             self.assertEqual(
                 matrix.resolve_toolchain_prog(
                     "stock-stable-ghc", "ghc-stable"

@@ -165,7 +165,10 @@ def _probe(hc, env):
     """Run ``probe_compiler`` with a scrubbed environment plus fake data."""
     full = dict(os.environ)
     full.update(env)
-    old = os.environ
+    # NOTE: ``old`` must be a copy, never an alias of ``os.environ``:
+    # aliasing wipes the whole process environment (including PATH) in
+    # the ``finally`` below and breaks every later test in the process.
+    old = dict(os.environ)
     try:
         os.environ.clear()
         os.environ.update(full)
@@ -405,7 +408,8 @@ class ConfigFactNegativeTest(unittest.TestCase):
             self.assertIs(facts["compiler_debugged"], False)
             full = dict(os.environ)
             full.update(env)
-            old = os.environ
+            # NOTE: copy, never alias ``os.environ`` (see _probe).
+            old = dict(os.environ)
             try:
                 os.environ.clear()
                 os.environ.update(full)

@@ -222,6 +222,15 @@ class BuildqueueDispatchTest(unittest.TestCase):
 class QueueLogEndpointTest(unittest.TestCase):
     """Positive (+) and negative (-) for GET /api/queue/log."""
 
+    def _restore_test_env(self) -> None:
+        for key, old in (("JVM_GHC_BUILDER_LOGS", self.old_logs),
+                         ("JVM_GHC_REMOTE_QUEUE_FILE", self.old_rq),
+                         ("JVM_GHC_BUILDQUEUE_RUNTIME", self.old_rt)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="lane81-log-"))
         self.old_logs = os.environ.get("JVM_GHC_BUILDER_LOGS")
@@ -235,19 +244,16 @@ class QueueLogEndpointTest(unittest.TestCase):
         self.old_rt = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME")
         os.environ["JVM_GHC_BUILDQUEUE_RUNTIME"] = str(
             self.tmp / "runtime.json")
+        # File setup below can raise; restore even then (tearDown
+        # never runs when setUp fails).
+        self.addCleanup(self._restore_test_env)
         self.repo = self.tmp / "repo"
         (self.repo / "BUILDQUEUE.md").parent.mkdir(parents=True,
                                                    exist_ok=True)
         _write(self.repo / "BUILDQUEUE.md", MINI_QUEUE)
 
     def tearDown(self) -> None:
-        for key, old in (("JVM_GHC_BUILDER_LOGS", self.old_logs),
-                         ("JVM_GHC_REMOTE_QUEUE_FILE", self.old_rq),
-                         ("JVM_GHC_BUILDQUEUE_RUNTIME", self.old_rt)):
-            if old is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = old
+        self._restore_test_env()
         try:
             os.unlink(self.rq_path)
         except OSError:

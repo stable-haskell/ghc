@@ -205,15 +205,15 @@ class VariantSlicePositiveTest(unittest.TestCase):
     def test_toolchain_env_override_resolves_absolute_path(self):
         env = "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE"
         old = os.environ.get(env)
-        os.environ[env] = "  /abs/path/to/ghc-stable  "
         try:
+            os.environ[env] = "  /abs/path/to/ghc-stable  "
             self.assertEqual(
                 matrix.resolve_toolchain_prog(
                     "stock-stable-ghc", "ghc-stable"),
                 "/abs/path/to/ghc-stable")
         finally:
             if old is None:
-                del os.environ[env]
+                os.environ.pop(env, None)
             else:
                 os.environ[env] = old
 
@@ -249,15 +249,15 @@ class VariantSliceNegativeTest(unittest.TestCase):
     def test_blank_toolchain_override_is_ignored(self):
         env = "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE"
         old = os.environ.get(env)
-        os.environ[env] = "   "
         try:
+            os.environ[env] = "   "
             self.assertEqual(
                 matrix.resolve_toolchain_prog(
                     "stock-stable-ghc", "ghc-stable"),
                 "ghc-stable")
         finally:
             if old is None:
-                del os.environ[env]
+                os.environ.pop(env, None)
             else:
                 os.environ[env] = old
 
@@ -327,8 +327,8 @@ class LlvmBackendPositiveTest(unittest.TestCase):
                 exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
             old = os.environ.get("PATH", "")
-            os.environ["PATH"] = tmp + os.pathsep + old
             try:
+                os.environ["PATH"] = tmp + os.pathsep + old
                 self.assertEqual(matrix.missing_llvm_tools(), [])
             finally:
                 os.environ["PATH"] = old
@@ -364,8 +364,8 @@ class LlvmBackendNegativeTest(unittest.TestCase):
             self._path_with_fake_driver_only(tmp)
             old = os.environ.get("PATH", "")
             # Driver dir only: ``opt``/``llc`` resolve to nothing here.
-            os.environ["PATH"] = tmp
             try:
+                os.environ["PATH"] = tmp
                 missing = matrix.missing_llvm_tools()
                 self.assertEqual(sorted(missing), ["llc", "opt"])
                 cell = matrix.run_cell(

@@ -181,7 +181,6 @@ class Lane80PositiveTest(unittest.TestCase):
                                     suffix=".jsonl")
         os.close(fd)
         old = os.environ.get("JVM_GHC_FEEDBACK_JSONL")
-        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         calls: list[list[str]] = []
         real_run = subprocess.run
 
@@ -192,6 +191,9 @@ class Lane80PositiveTest(unittest.TestCase):
             return result
 
         server, stop, thread, port = _serve(no_tmux_feedback=False)
+        # Set only after the server is up: a raising _serve must not
+        # leave the var mutated with no try/finally entered yet.
+        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         try:
             long_sel = "s" * 300
             payload = {"page": "project-dashboard.html",
@@ -352,8 +354,9 @@ class Lane80NegativeTest(unittest.TestCase):
                                     suffix=".jsonl")
         os.close(fd)
         old = os.environ.get("JVM_GHC_FEEDBACK_JSONL")
-        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         server, stop, thread, port = _serve()
+        # Set only after the server is up (see positive test above).
+        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         try:
             for sel in ("   ", "", 123, None):
                 with self.subTest(selected_text=repr(sel)):

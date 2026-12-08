@@ -140,7 +140,6 @@ class AnnotatePositiveTest(unittest.TestCase):
         fd, sink = tempfile.mkstemp(prefix="feedback-test-", suffix=".jsonl")
         os.close(fd)
         old = os.environ.get("JVM_GHC_FEEDBACK_JSONL")
-        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         calls: list[list[str]] = []
         real_run = subprocess.run
 
@@ -151,6 +150,9 @@ class AnnotatePositiveTest(unittest.TestCase):
             return result
 
         server, stop, thread, port = _serve(no_tmux_feedback=False)
+        # Set only after the server is up: a raising _serve must not
+        # leave the var mutated with no try/finally entered yet.
+        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         try:
             payload = {"page": "project-dashboard.html",
                        "selector": "div#gantt-tip",
@@ -350,8 +352,9 @@ class AnnotateNegativeTest(unittest.TestCase):
                                     suffix=".jsonl")
         os.close(fd)
         old = os.environ.get("JVM_GHC_FEEDBACK_JSONL")
-        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         server, stop, thread, port = _serve(no_tmux_feedback=False)
+        # Set only after the server is up (see positive test above).
+        os.environ["JVM_GHC_FEEDBACK_JSONL"] = sink
         try:
             payload = {"page": "perf-dashboard.html",
                        "selector": "svg#loss-svg",

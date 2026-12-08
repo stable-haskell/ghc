@@ -182,7 +182,7 @@ class TestRealBuildsLive(unittest.TestCase):
         scratch = Path(tempfile.mkdtemp(prefix="triad-dep-"))
         home = scratch / "home"
         home.mkdir()
-        old_home = os.environ.get("HOME", "")
+        old_home = os.environ.get("HOME")
         os.environ["HOME"] = str(home)
         try:
             ok, detail = R._install_dep(
@@ -217,7 +217,10 @@ class TestRealBuildsLive(unittest.TestCase):
                 + (comp.stdout + comp.stderr).decode(
                     "utf-8", "replace")[-2000:])
         finally:
-            os.environ["HOME"] = old_home
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
             shutil.rmtree(scratch, ignore_errors=True)
 
     def test_default_setup_matches_cabal_generated_bytes(self) -> None:

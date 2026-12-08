@@ -283,8 +283,8 @@ def parse_in_stage(t, entry, stage):
     single-file entry never resolves and every replay refuses.
     """
     old = Path.cwd()
-    os.chdir(stage)
     try:
+        os.chdir(stage)
         return driver_parse(matrix_driver_argv(t, entry))
     finally:
         os.chdir(old)
@@ -452,8 +452,8 @@ def run_driver(home, argv, stage, env_extra=None, timeout=600):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         old = Path.cwd()
-        os.chdir(stage)
         try:
+            os.chdir(stage)
             rc = ghc_jvm.executable_command(
                 ["--home", str(home), *argv], prog="jvm-unknown-java25-ghc")
         finally:
@@ -669,8 +669,8 @@ class RedundantDuplicateTest(unittest.TestCase):
     def test_select_entry_and_extras(self):
         with tempfile.TemporaryDirectory(prefix="b19a-sel-") as tmp:
             cwd, old = Path(tmp), Path.cwd()
-            os.chdir(cwd)
             try:
+                os.chdir(cwd)
                 (cwd / "A.hs").write_text("module A where\n")
                 (cwd / "B.hs").write_text("module B where\n")
                 self.assertEqual(
@@ -796,8 +796,8 @@ class RedundantDuplicateTest(unittest.TestCase):
     def test_distinct_second_source_still_refused(self):
         with tempfile.TemporaryDirectory(prefix="b19a-neg-") as tmp:
             cwd, old = Path(tmp), Path.cwd()
-            os.chdir(cwd)
             try:
+                os.chdir(cwd)
                 (cwd / "Foo.hs").write_text("module Foo where\n")
                 (cwd / "Bar.hs").write_text("module Bar where\n")
                 _, _, err = ghc_jvm._select_source_spellings(["Foo.hs", "Bar.hs"])

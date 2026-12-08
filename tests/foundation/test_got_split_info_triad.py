@@ -261,17 +261,29 @@ def gate_verdict():
     if _gate_verdict is None:
         if GHC is None:
             raise unittest.SkipTest("no ghc on PATH: gate run deferred")
+        import os as _os
+        old_llvm16 = _os.environ.get("LLVM16_BIN")
         _ensure_llvm16_env()
-        tmp = Path(tempfile.mkdtemp(prefix="imggot-"))
-        exe = _build_gate(tmp)
-        proc = subprocess.run([str(exe)], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, timeout=300)
-        assert proc.returncode == 0, "gate failed:\n%s\n%s" % (proc.stdout,
-                                                               proc.stderr)
-        assert "0 failed" in proc.stdout, proc.stdout
-        match = re.search(r"(\d+) passed", proc.stdout)
-        assert match is not None and int(match.group(1)) >= 160, proc.stdout
-        _gate_verdict = {"passed": int(match.group(1)), "stdout": proc.stdout}
+        try:
+            tmp = Path(tempfile.mkdtemp(prefix="imggot-"))
+            exe = _build_gate(tmp)
+            proc = subprocess.run(
+                [str(exe)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=300)
+            assert proc.returncode == 0, "gate failed:\n%s\n%s" % (
+                proc.stdout, proc.stderr)
+            assert "0 failed" in proc.stdout, proc.stdout
+            match = re.search(r"(\d+) passed", proc.stdout)
+            assert match is not None and int(match.group(1)) >= 160, \
+                proc.stdout
+            _gate_verdict = {"passed": int(match.group(1)),
+                             "stdout": proc.stdout}
+        finally:
+            # Never leak the helper env override into later tests.
+            if old_llvm16 is None:
+                _os.environ.pop("LLVM16_BIN", None)
+            else:
+                _os.environ["LLVM16_BIN"] = old_llvm16
     return _gate_verdict
 
 

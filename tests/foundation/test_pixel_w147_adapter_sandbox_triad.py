@@ -150,8 +150,8 @@ def _drive(argv, cwd):
     ``argparse`` usage errors is normalized the same way).
     """
     prev = os.getcwd()
-    os.chdir(cwd)
     try:
+        os.chdir(cwd)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
@@ -200,8 +200,8 @@ class W147RegressionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             layout = _FixtureLayout(tmp).build()
             prev = os.getcwd()
-            os.chdir(layout.many)
             try:
+                os.chdir(layout.many)
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     try:
@@ -219,8 +219,8 @@ class W147RegressionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             layout = _FixtureLayout(tmp).build()
             prev = os.getcwd()
-            os.chdir(layout.mu)
             try:
+                os.chdir(layout.mu)
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     try:
@@ -241,8 +241,8 @@ class W147RegressionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             layout = _FixtureLayout(tmp).build()
             prev = os.getcwd()
-            os.chdir(layout.t)
             try:
+                os.chdir(layout.t)
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     try:
@@ -260,8 +260,8 @@ class W147RegressionTest(unittest.TestCase):
             src = Path(tmp) / "Foo.hs"
             src.write_text("module Foo where\nx = 1\n", encoding="utf-8")
             prev = os.getcwd()
-            os.chdir(tmp)
             try:
+                os.chdir(tmp)
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     try:

@@ -86,10 +86,10 @@ def isolated_activity_env():
     feedback_path = tmp / "cockpit-feedback.jsonl"
     old = {k: os.environ.get(k) for k in
            (QUEUE_ENV, RCA_ENV, FEEDBACK_ENV)}
-    os.environ[QUEUE_ENV] = str(queue_path)
-    os.environ[RCA_ENV] = str(rca_dir)
-    os.environ[FEEDBACK_ENV] = str(feedback_path)
     try:
+        os.environ[QUEUE_ENV] = str(queue_path)
+        os.environ[RCA_ENV] = str(rca_dir)
+        os.environ[FEEDBACK_ENV] = str(feedback_path)
         yield {"queue": queue_path, "rca": rca_dir,
                "feedback": feedback_path}
     finally:

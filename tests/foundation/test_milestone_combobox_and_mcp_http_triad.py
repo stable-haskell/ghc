@@ -92,6 +92,10 @@ class Lane78bTriad(unittest.TestCase):
             self.root / "remote-queue.json")
         os.environ["JVM_GHC_BUILDQUEUE_RUNTIME"] = str(
             self.root / "buildqueue-runtime.json")
+        # Restore even when the server setup below raises (tearDown
+        # never runs then): cleanups run LIFO, so clear() runs first.
+        self.addCleanup(os.environ.update, self._saved_env)
+        self.addCleanup(os.environ.clear)
         with open(self.root / "buildqueue-runtime.json", "w",
                   encoding="utf-8") as fh:
             json.dump({"running": {
@@ -116,12 +120,17 @@ class Lane78bTriad(unittest.TestCase):
         cockpit_server._refresh_queue_snapshot(self.state)
 
     def tearDown(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=10)
-        cockpit_server.request_refresh = self._real_refresh
-        os.environ.clear()
-        os.environ.update(self._saved_env)
+        try:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=10)
+            cockpit_server.request_refresh = self._real_refresh
+        finally:
+            # Env restore must run even when server teardown raises,
+            # or the stripped vars leak (and a cleared PATH breaks
+            # every later subprocess, e.g. ``git worktree list``).
+            os.environ.clear()
+            os.environ.update(self._saved_env)
         self.tmp.cleanup()
 
     # -- positive (+) --------------------------------------------------------

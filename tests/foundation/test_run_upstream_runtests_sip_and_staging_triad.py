@@ -381,8 +381,8 @@ class SipStagingPositiveTest(unittest.TestCase):
             runner.have_fast_bignum = lambda ghc_pkg, libdir: False
             runner.have_gdb_readelf = lambda: (False, False)
             prev_cwd = os.getcwd()
-            os.chdir(ro_cwd)
             try:
+                os.chdir(ro_cwd)
                 buf = io.StringIO()
                 with redirect_stdout(buf):
                     rc = runner.main([

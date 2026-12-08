@@ -82,8 +82,8 @@ def isolated_queue_file():
     except OSError:
         pass
     old = os.environ.get(STATE_ENV_VAR)
-    os.environ[STATE_ENV_VAR] = path
     try:
+        os.environ[STATE_ENV_VAR] = path
         yield path
     finally:
         if old is None:

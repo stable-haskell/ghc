@@ -508,8 +508,8 @@ class PathSpellingRegressionTest(unittest.TestCase):
                 opt="-O1", timeout=60)
             tools = {"frontend": stub}
             old = os.getcwd()
-            os.chdir(tmp)
             try:
+                os.chdir(tmp)
                 with mock.patch.object(
                         ghc_jvm, "frontend_env",
                         return_value=dict(os.environ)):

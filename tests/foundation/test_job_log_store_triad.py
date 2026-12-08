@@ -132,6 +132,15 @@ class RoundTripTest(unittest.TestCase):
 class QueueLogFullEndpointTest(unittest.TestCase):
     """Positive (+): ``?full=1`` vs default tail over the real endpoint."""
 
+    def _restore_test_env(self) -> None:
+        for key, old in (("JVM_GHC_BUILDER_LOGS", self.old_logs),
+                         ("JVM_GHC_REMOTE_QUEUE_FILE", self.old_rq),
+                         ("JVM_GHC_BUILDQUEUE_RUNTIME", self.old_rt)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="lane84-full-"))
         self.old_logs = os.environ.get("JVM_GHC_BUILDER_LOGS")
@@ -145,6 +154,9 @@ class QueueLogFullEndpointTest(unittest.TestCase):
         self.old_rt = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME")
         os.environ["JVM_GHC_BUILDQUEUE_RUNTIME"] = str(
             self.tmp / "runtime.json")
+        # File setup below can raise; restore even then (tearDown
+        # never runs when setUp fails).
+        self.addCleanup(self._restore_test_env)
         self.repo = self.tmp / "repo"
         self.repo.mkdir(parents=True, exist_ok=True)
         (self.repo / "BUILDQUEUE.md").write_text(
@@ -164,13 +176,7 @@ class QueueLogFullEndpointTest(unittest.TestCase):
                            Path(os.environ["JVM_GHC_BUILDER_LOGS"]))
 
     def tearDown(self) -> None:
-        for key, old in (("JVM_GHC_BUILDER_LOGS", self.old_logs),
-                         ("JVM_GHC_REMOTE_QUEUE_FILE", self.old_rq),
-                         ("JVM_GHC_BUILDQUEUE_RUNTIME", self.old_rt)):
-            if old is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = old
+        self._restore_test_env()
         try:
             os.unlink(self.rq_path)
         except OSError:

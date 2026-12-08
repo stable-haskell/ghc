@@ -435,6 +435,7 @@ class Tier5NativePlumbingTests(unittest.TestCase):
             fake_ghc = base / "fake-ghc"
             _write_fake_ghc(fake_ghc)
             argv_log = base / "ghc-argv.log"
+            old_argv_log = os.environ.get("FAKE_GHC_ARGV_LOG")
             os.environ["FAKE_GHC_ARGV_LOG"] = str(argv_log)
             try:
                 compiler = base / "fake-compiler"
@@ -443,7 +444,10 @@ class Tier5NativePlumbingTests(unittest.TestCase):
                 record = self._run(fx, cell, "clr", str(fake_ghc),
                                    compiler)
             finally:
-                del os.environ["FAKE_GHC_ARGV_LOG"]
+                if old_argv_log is None:
+                    os.environ.pop("FAKE_GHC_ARGV_LOG", None)
+                else:
+                    os.environ["FAKE_GHC_ARGV_LOG"] = old_argv_log
             self.assertEqual(record["status"], cmb.STATUS_GAP)
             # Companion paths are resolved (see Note [B3 resolved-path
             # dedup set] in the Slot 8 runner); resolve the expectation
@@ -480,6 +484,7 @@ class Tier5NativePlumbingTests(unittest.TestCase):
             fake_ghc = base / "fake-ghc"
             _write_fake_ghc(fake_ghc)
             argv_log = base / "ghc-argv.log"
+            old_argv_log = os.environ.get("FAKE_GHC_ARGV_LOG")
             os.environ["FAKE_GHC_ARGV_LOG"] = str(argv_log)
             try:
                 compiler = base / "fake-compiler"
@@ -488,7 +493,10 @@ class Tier5NativePlumbingTests(unittest.TestCase):
                 record = self._run(fx, cell, "clr", str(fake_ghc),
                                    compiler)
             finally:
-                del os.environ["FAKE_GHC_ARGV_LOG"]
+                if old_argv_log is None:
+                    os.environ.pop("FAKE_GHC_ARGV_LOG", None)
+                else:
+                    os.environ["FAKE_GHC_ARGV_LOG"] = old_argv_log
             self.assertEqual(record["status"], cmb.STATUS_GAP)
             self.assertEqual(record["verdict"], cmb.VERDICT_UNSUPPORTED)
             self.assertFalse(argv_log.exists())

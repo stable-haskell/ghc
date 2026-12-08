@@ -339,8 +339,8 @@ class RefusalNegativeTest(unittest.TestCase):
         spec.loader.exec_module(gj)
         with tempfile.TemporaryDirectory() as tmp:
             old = os.getcwd()
-            os.chdir(tmp)
             try:
+                os.chdir(tmp)
                 (Path(tmp) / "A.hs").write_text("module A where\n")
                 entry, extras, err = gj._select_source_spellings(
                     ["A.hs", "A\0x"])
