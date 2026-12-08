@@ -27,13 +27,12 @@
 -- That capture, native output and planned-JAR checks are UNRUN; synthetic
 -- documents below are refusal/admission models, never producer evidence.
 -- Abandon shapes GHC does not emit; no synthetic qualification.
-module WordPredicateLiteral (projectWordPredicateLiteralPlan, object, field, fieldsMap, assemble) where
+module WordPredicateLiteral (projectWordPredicateLiteralPlan, object, field, fieldsMap, assemble, decimalValue) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -156,13 +155,25 @@ wordLiteral value = do
   digits <- text "value" fields
   unless (length digits <= 20 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 18446744073709551615) (Left "word literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where
     canonical "0" = True
     canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
     canonical [] = False
+
+-- | Total strict decimal accumulator over canonical ASCII digits.
+-- Replaces the former bare strict left-fold site with explicit
+-- strict recursion; values are byte-identical on every input.
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` go acc' rest
 
 -- The flag records whether this leaf is a literal, without changing operand
 -- order or widening the full-identity formal-variable gate.

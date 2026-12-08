@@ -7,11 +7,10 @@
 -- Equality alone uses LONG zero/nonzero; no signed ordering or bias.
 -- DEFAULT-first is the frozen JSTG-V2 V6.4 source contract, not a guessed
 -- producer shape. Fresh pinned capture and native/JAR qualification are owed.
-module WordPrimitiveCase (projectWordPrimitiveCasePlan) where
+module WordPrimitiveCase (projectWordPrimitiveCasePlan, decimalValue) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import qualified Data.List (foldl')
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
@@ -107,7 +106,7 @@ wordLiteral :: AstLiteral -> Either String Integer
 wordLiteral (NumberLiteral "word" digits) = do
   unless (length (take 21 digits) <= 20 && canonical digits)
     (Left "literal must be bounded canonical unsigned ASCII word")
-  let number = Data.List.foldl' (\n c -> n*10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 18446744073709551615) (Left "word literal exceeds unsigned64")
   Right (if number < 9223372036854775808 then number else number - 18446744073709551616)
   where
@@ -116,6 +115,18 @@ wordLiteral (NumberLiteral "word" digits) = do
       && all (\c -> c >= '0' && c <= '9') rest
     canonical [] = False
 wordLiteral _ = Left "literal must have original word type"
+
+-- | Total strict decimal accumulator over canonical ASCII digits.
+-- Replaces the former bare strict left-fold site with explicit
+-- strict recursion; values are byte-identical on every input.
+decimalValue :: String -> Integer
+decimalValue = go 0
+  where
+    go :: Integer -> String -> Integer
+    go acc [] = acc
+    go acc (c : rest) =
+      let acc' = acc * 10 + toInteger (ord c - ord '0')
+      in acc' `seq` go acc' rest
 
 literalReturn :: AstExpr -> Either String Integer
 literalReturn (AstLit literal) = wordLiteral literal
