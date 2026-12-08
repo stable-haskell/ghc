@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Phase-2 WasmGC AST layer: Wasm 3.0 tail-call helpers and the
 -- WASI Preview 1 linear-memory bridge.
@@ -48,7 +49,13 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.List (foldl')
+#if __GLASGOW_HASKELL__ >= 910
+-- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
+-- 'foldl'', so the explicit import below would be redundant there;
+-- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
+import Prelude hiding (foldl')
+#endif
+import Data.List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -275,7 +282,7 @@ countTailCalls mod_ = countInstrs topInstrs
 -- | Count @(return_call, return_call_ref)@ over instruction lists,
 -- descending into structured bodies.
 countInstrs :: [Instr] -> (Int, Int)
-countInstrs = foldl add (0, 0)
+countInstrs = foldl' add (0, 0)
   where
     add (calls, refs) instr = case instr of
       I_ReturnCall _ -> (calls + 1, refs)
@@ -288,12 +295,11 @@ countInstrs = foldl add (0, 0)
 
 -- Note [B3 WasmGC Emit Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
--- 'countInstrs' folds with the lazy 'foldl', building one thunk
--- per instruction before any demand, and 'encodeMemorySection'
--- splices one fresh list per memory with '(++)'. The B3 twins
--- below thread strict accumulators through one fused pass:
--- 'countInstrsB3' uses the strict 'foldl'' with the same descent
--- (identical counts), and 'putMemorySectionB3' renders the whole
+-- Both 'countInstrs' and 'countInstrsB3' fold with the strict
+-- 'foldl'', threading strict accumulators through one fused pass
+-- (identical counts), and 'encodeMemorySection' splices one fresh
+-- list per memory with '(++)'. The B3 twin 'putMemorySectionB3'
+-- renders the whole
 -- memory section into a 'BB.Builder' with no intermediate list
 -- (byte-identical bytes). Section splicing itself is untouched.
 
@@ -302,7 +308,7 @@ countInstrs = foldl add (0, 0)
 -- identical counts to 'countInstrs'
 -- (See Note [B3 WasmGC Emit Perf]).
 countInstrsB3 :: [Instr] -> (Int, Int)
-countInstrsB3 = Data.List.foldl' add (0, 0)
+countInstrsB3 = foldl' add (0, 0)
   where
     add (calls, refs) instr = case instr of
       I_ReturnCall _ -> (calls + 1, refs)

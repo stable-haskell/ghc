@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Batch 40 Slot 5A (Class M): WasmGC indirect-call table bounds,
 -- re-entrant JS\/WASI callback trampoline and safepoint framing
@@ -79,8 +80,13 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (sortOn)
-import qualified Data.List (foldl')
+#if __GLASGOW_HASKELL__ >= 910
+-- Since base-4.20 (GHC 9.10, CLC proposal #167) 'Prelude' exports
+-- 'foldl'', so the explicit import below would be redundant there;
+-- hide it to keep one source strict-clean on GHC 9.8.4 and 9.14.
+import Prelude hiding (foldl')
+#endif
+import Data.List (foldl', sortOn)
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -359,7 +365,7 @@ canonCallbackTable table = do
 canonSigsB11 :: [CbSig] -> [CbSig]
 canonSigsB11 sigs = reverse keptRev
   where
-    (_, keptRev) = Data.List.foldl' step (Set.empty, []) sigs
+    (_, keptRev) = foldl' step (Set.empty, []) sigs
     step
       :: (Set.Set [Word8], [CbSig]) -> CbSig -> (Set.Set [Word8], [CbSig])
     step (seenAcc, keptAcc) sig
