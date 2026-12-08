@@ -305,7 +305,9 @@ import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
 import CompilerPolicy (StageInputs (..))
 import Control.Exception
-  ( IOException
+  ( Exception (..)
+  , IOException
+  , SomeAsyncException
   , bracket
   , catch
   , evaluate
@@ -319,7 +321,7 @@ import Data.Char (chr, isSpace, toLower)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
-import Data.Maybe (maybeToList)
+import Data.Maybe (isJust, maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
 import Foreign.Marshal.Alloc (allocaBytes)
@@ -1526,14 +1528,11 @@ assembleCommandWithBoot java layout programJar bootPrograms out =
         "--licenses", licensesDir layout,
         "--out", out])
 
--- | File-I/O failures ('IOException') are sync by construction and
--- become refusal values. Async cancels are never caught here: every
--- 'try' below is narrowed to 'IOException', so a killed caller stays
--- killed and propagates with owned cleanup, while only sync failures
--- become 'JarPublish'. Kept as a total predicate so call sites and
--- the triad pin the narrowed contract explicitly.
-isAsync :: IOException -> Bool
-isAsync _ = False
+-- | Async cancel predicate using 'SomeAsyncException' so async cancels
+-- propagate while synchronous 'IOException' values stay distinguishable
+-- without matching or importing @SomeException@.
+isAsync :: Exception e => e -> Bool
+isAsync err = isJust (fromException (toException err) :: Maybe SomeAsyncException)
 
 -- | 'try' narrowed to 'IOException': file-I/O failures become values
 -- for the refusal lanes, async cancels propagate uncaught, and

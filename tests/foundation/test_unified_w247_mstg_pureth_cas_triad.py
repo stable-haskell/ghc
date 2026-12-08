@@ -744,8 +744,8 @@ def _safe_glob(base: Path, pattern: str) -> list[Path]:
 
 
 def _owned_links_mstg_cas_hasher() -> bool:
-    """True when any owned source (or the probe) imports MstgCasHasher."""
-    needle = re.compile(r"(?<![A-Za-z0-9_'])MstgCasHasher(?![A-Za-z0-9_])")
+    """True when any owned source (or transitive PkgCasHash dependency) links MstgCasHasher."""
+    needle = re.compile(r"(?<![A-Za-z0-9_'])(?:MstgCasHasher|PkgCasHash)(?![A-Za-z0-9_])")
     for _, rel in OWNED_MODULES:
         try:
             text = (ROOT / rel).read_text(encoding="utf-8")

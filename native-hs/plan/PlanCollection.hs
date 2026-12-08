@@ -63,12 +63,19 @@ member plan = do
       && not (any tailOp (pCode plan))) (Left "collection member is not RETURN2")
   case mName (pMethod plan) of
     'b' : digits
-      | canonicalLabel digits -> Right (foldl digit 0 digits)
+      | canonicalLabel digits -> Right (parseLabel digits)
     _ -> Left "collection method is not a canonical bounded b<label>"
   where
     moduleChar '.' = '/'
     moduleChar c = c
     digit total c = total * 10 + toInteger (ord c - ord '0')
+    -- Total: explicit strict recursion over the label digits (no lazy 'foldl').
+    parseLabel = go 0
+      where
+        go acc [] = acc
+        go acc (c : rest) =
+          let acc' = digit acc c
+          in acc' `seq` go acc' rest
     tailOp (OGetOwnInfo _) = True
     tailOp OPutNext = True
     tailOp _ = False
@@ -108,11 +115,19 @@ quoteBuilder text = ('"' :) . go text . ('"' :)
 -- @reverse@ scan in one backward step
 -- (See Note [B3 Collection Single-Pass Encoding]).
 lastTwoIsReturn2 :: [Op] -> Bool
-lastTwoIsReturn2 ops = case foldl (flip (:)) [] ops of
+lastTwoIsReturn2 ops = case reverseStrict ops of
   -- Reversed suffix: the terminal pair reads back-to-front, so the
   -- old @reverse (take 2 (reverse ...))@ match is preserved exactly.
   (OIReturn : OLdcInt 2 : _) -> True
   _ -> False
+  where
+    -- Total: explicit strict recursion over the operations (no lazy 'foldl').
+    reverseStrict = go []
+      where
+        go acc [] = acc
+        go acc (op : rest) =
+          let acc' = op : acc
+          in acc' `seq` go acc' rest
 
 -- Count encoded bytes, rejecting non-scalar Haskell Chars before a PlanPair
 -- exists. Stop at the TOTAL wrapper cap; no per-member or character shortcut.

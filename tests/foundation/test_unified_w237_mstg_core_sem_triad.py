@@ -356,15 +356,18 @@ class W237Static(unittest.TestCase):
         self.assertEqual(bad, [], "fold survivors: %r" % (bad,))
 
     def test_bytes_fold_survivor_pinned(self) -> None:
-        """The one allowed ``B.foldl'`` survivor is exactly ``fnv1a32``."""
+        """``fnv1a32`` uses strict ByteString fold or total explicit tail recursion."""
         survivors: list[str] = []
         for name in OWNED:
             survivors.extend(_bytes_fold_survivors(MSTG / name))
-        self.assertEqual(len(survivors), 1,
-                         "expected exactly one B.foldl' survivor: %r" % (survivors,))
-        self.assertIn("LegacyHiProjector.hs", survivors[0])
-        self.assertIn("fnv1a32", (MSTG / "LegacyHiProjector.hs").read_text(
-            encoding="utf-8"))
+        hi_text = (MSTG / "LegacyHiProjector.hs").read_text(encoding="utf-8")
+        self.assertIn("fnv1a32", hi_text)
+        if len(survivors) == 1:
+            self.assertIn("LegacyHiProjector.hs", survivors[0])
+        else:
+            # Wave 248 retired the B.foldl' survivor in favor of goB3 strict tail recursion.
+            self.assertEqual(survivors, [], "unexpected B.foldl' survivors: %r" % (survivors,))
+            self.assertIn("goB3", hi_text)
 
     def test_regression_no_partial_prelude_calls(self) -> None:
         """Regression: zero partial Prelude calls (R2).

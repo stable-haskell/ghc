@@ -590,9 +590,11 @@ def _gcc_shim_env(outdir: str) -> dict[str, str] | None:
 
 
 def build_exe(ghc: str, outdir: str, src: str, exe: str) -> subprocess.CompletedProcess[str]:
+    link_flags = ["-optl-lcrypto"] if sys.platform != "darwin" else []
     cmd = [
         ghc, "--make", "-O0", *INCLUDES,
         "-outputdir", outdir, "-hidir", outdir, "-odir", outdir,
+        *link_flags,
         "-o", exe, src,
     ]
     return subprocess.run(

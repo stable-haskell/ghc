@@ -67,9 +67,15 @@ oldSortNub :: Ord a => [a] -> [a]
 oldSortNub xs = sort (nub xs)
 
 oldIntersectAll :: [[Int]] -> [Int]
-oldIntersectAll sets = sort (foldr1 intersectTwo sets)
+oldIntersectAll [] = []
+oldIntersectAll (first : rest) = sort (intersectAll (first : rest))
   where
     intersectTwo a b = filter (`elem` b) a
+    -- Total: the same right-nested verdict as the old partial 'foldr1',
+    -- with the empty input pinned to the empty intersection.
+    intersectAll [s] = s
+    intersectAll (s : ss) = intersectTwo s (intersectAll ss)
+    intersectAll [] = []
 
 oldIsSortedUnique :: [Int] -> Bool
 oldIsSortedUnique xs = sort xs == xs && length (nub xs) == length xs
@@ -115,10 +121,21 @@ oldLastTwoIsReturn2 ops =
   reverse (take 2 (reverse ops)) == [OLdcInt 2, OIReturn]
 
 oldMaxLocals :: [SlotDecl] -> Int
-oldMaxLocals decls = maximum (map (+ 1) occupied)
+oldMaxLocals decls = case occupied of
+  [] -> 0
+  (first : rest) -> strictMax first rest
   where
-    occupied = [0, 1] ++ concatMap expand decls
-    expand decl = [sStart decl .. sStart decl + sCat decl - 1]
+    -- Exclusive-end occupancy: the old 'map (+ 1)' shift is fused into
+    -- the expansion, so the verdict matches 'bodyMaxLocalsFold' exactly.
+    occupied = [1, 2] ++ concatMap expand decls
+    expand decl = [sStart decl + 1 .. sStart decl + sCat decl]
+    -- Total: explicit strict recursion over the occupied slots (no lazy
+    -- 'foldl'); the same verdict as the old partial 'maximum', with the
+    -- unreachable empty input pinned to zero.
+    strictMax acc [] = acc
+    strictMax acc (x : xs) =
+      let acc' = max acc x
+      in acc' `seq` strictMax acc' xs
 
 -- ------------------------------------------------------------------
 -- Fixtures
@@ -305,8 +322,15 @@ keyLegs =
   where
     checkInsert xs =
       let uniq = sortNubAsc xs
-          inserted = foldl (flip insertSortedUnique) [] uniq
+          inserted = insertAll uniq
       in inserted == uniq
+    -- Total: explicit strict recursion over the sorted uniques (no lazy 'foldl').
+    insertAll = go []
+      where
+        go acc [] = acc
+        go acc (y : ys) =
+          let acc' = insertSortedUnique y acc
+          in acc' `seq` go acc' ys
 
 lowerLegs :: [Leg]
 lowerLegs =

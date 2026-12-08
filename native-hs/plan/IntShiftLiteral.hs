@@ -31,7 +31,6 @@ import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
@@ -171,7 +170,7 @@ shiftCount value = do
   digits <- text "value" literal
   unless (canonical digits)
     (Left "shift count is not canonical bounded ASCII decimal")
-  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= 63) (Left "shift count is outside0..63")
   Right number
   where
@@ -183,6 +182,15 @@ shiftCount value = do
     canonical [first, second] =
       first >= '1' && first <= '9' && asciiDigit second
     canonical _ = False
+    -- Total: explicit strict recursion over decimal digits (no bare 'foldl'').
+    decimalValue :: String -> Integer
+    decimalValue = go 0
+      where
+        go :: Integer -> String -> Integer
+        go n [] = n
+        go n (c : rest) =
+          let n' = n * 10 + toInteger (ord c - ord '0')
+          in n' `seq` go n' rest
 
 -- | Pure source admission and explicit v1.2 physical emission. MethodRef
 -- carries no bank mapping; the sole argument and result both occupy w[0].

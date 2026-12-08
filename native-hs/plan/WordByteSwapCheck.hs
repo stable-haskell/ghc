@@ -272,8 +272,14 @@ physical plan input = fromIntegral <$> go (pCode plan) [] [] (fromIntegral input
 -- Independent integer byte codec: extract least-significant base-256
 -- digits, then read that digit list in the opposite byte order.
 reference :: Lane -> Word64 -> Word64
-reference lane word = fromInteger (foldl (\acc byte -> acc*256+byte) 0 (digits (div (width lane) 8) (toInteger word)))
+reference lane word = fromInteger (go 0 (digits (div (width lane) 8) (toInteger word)))
   where
+    -- Total: explicit strict recursion over the base-256 digits (no lazy 'foldl').
+    go :: Integer -> [Integer] -> Integer
+    go acc [] = acc
+    go acc (byte : rest) =
+      let acc' = acc * 256 + byte
+      in acc' `seq` go acc' rest
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
     digits n value = mod value 256 : digits (n-1) (div value 256)

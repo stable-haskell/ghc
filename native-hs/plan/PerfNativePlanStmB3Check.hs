@@ -26,7 +26,6 @@ module Main (main) where
 import Control.Exception (evaluate)
 import Control.Monad (unless)
 import Data.List (nub)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.CPUTime (getCPUTime)
@@ -273,8 +272,8 @@ timingLegs = do
   okCensus <- leg "censusBanks scales sub-quadratically" (c4 < 10 * c1 + 0.5)
   let singletonsT :: [([LexicalThunk], [LexicalCase], [LexicalLiteral])]
       singletonsT = [([mkThunk n], [], []) | n <- [1 .. 3000]]
-      oldFold = Data.List.foldl' appendFacts ([], [], [])
-      newFold = Data.List.foldl' (flip (.)) id (map factsD singletonsT)
+      oldFold = strictAppend ([], [], [])
+      newFold = strictCompose id (map factsD singletonsT)
       forceFacts (ts, cs, ls) = length ts + length cs + sum (map (length . literalHexBytes) ls)
   (_, tOld) <- timed (return (forceFacts (oldFold singletonsT)))
   (_, tNew) <- timed (return (forceFacts (newFold ([], [], []))))
@@ -283,6 +282,18 @@ timingLegs = do
   return (okScale && okCensus && okFacts)
  where
   appendFacts (a, b, c) (d, e, f) = (a ++ d, b ++ e, c ++ f)
+  -- Total: explicit strict recursion over the singleton facts, with the
+  -- same append verdict as the old bare 'foldl''.
+  strictAppend acc [] = acc
+  strictAppend acc (x : xs) =
+    let acc' = appendFacts acc x
+    in acc' `seq` strictAppend acc' xs
+  -- Total: explicit strict recursion over the fact transformers, with the
+  -- same left-to-right composition as the old flipped-(.) bare 'foldl''.
+  strictCompose acc [] = acc
+  strictCompose acc (f : fs) =
+    let acc' = f . acc
+    in acc' `seq` strictCompose acc' fs
 
 main :: IO ()
 main = do

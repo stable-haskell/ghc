@@ -270,19 +270,6 @@ import System.Process
   )
 import System.Timeout (timeout)
 
--- | Total strict left fold replacing every former bare 'Data.List.foldl''
--- site in this module (INV-QUAL-004): explicit @[]@ \/ @(:)@ recursion
--- with the accumulator forced at every step, so the result is identical
--- to the strict library fold on every input. Spelled out because no
--- single import list satisfies both compilers under @-Werror@: GHC 9.8.4
--- needs the explicit import (its Prelude lacks 'foldl''), while GHC 9.14
--- rejects that same import as redundant (its Prelude re-exports it).
-foldLeftStrict :: (b -> a -> b) -> b -> [a] -> b
-foldLeftStrict _ acc [] = acc
-foldLeftStrict f acc (x : xs) =
-  let acc' = f acc x
-  in acc' `seq` foldLeftStrict f acc' xs
-
 -- | Required envelope schema version. Version 1 is the first
 -- finished-module envelope the Java side consumes.
 envelopeSchema :: Integer
@@ -1566,8 +1553,14 @@ runLibraryJoin doc req placed methods = do
   placements <- collectionPlacements req
   -- See Note [Envelope resource limits].
   checkEnvelopeCountString "placed rows" (length placed) envMaxPlacedRows
-  let placedRows = foldLeftStrict insertPlacedRow Map.empty [(LM.identityKey i, infs) | (i,_,Nothing,infs) <- placed]
-      insertPlacedRow acc (k, v) = Map.insertWith (++) k [v] acc
+  let placedRows = buildPlacedRows [(LM.identityKey i, infs) | (i,_,Nothing,infs) <- placed]
+      -- Total: explicit strict recursion over the placement rows (no bare 'foldl'').
+      buildPlacedRows pairs = go Map.empty pairs
+        where
+          go acc [] = acc
+          go acc ((k, v) : rest) =
+            let acc' = Map.insertWith (++) k [v] acc
+            in acc' `seq` go acc' rest
       -- One entry per placed binding: exactly one plan-less row with
       -- several infos contributes its full indices, anything else the
       -- module-global label. Order plays no role here (only the
@@ -1590,8 +1583,14 @@ runLibraryJoin doc req placed methods = do
       -- Single entry-method index: one O(M) build plus O(1) probes
       -- instead of one O(M) scan per placement. Duplicates and gaps
       -- keep the exact refusal below (only singletons are read).
-      entryIndex = foldLeftStrict insertEntry Map.empty [((LM.identityKey (fmBinding m), fmName m), m) | m <- methods]
-      insertEntry acc (k, m) = Map.insertWith (++) k [m] acc
+      entryIndex = buildEntryIndex [((LM.identityKey (fmBinding m), fmName m), m) | m <- methods]
+      -- Total: explicit strict recursion over the lowered methods (no bare 'foldl'').
+      buildEntryIndex pairs = go Map.empty pairs
+        where
+          go acc [] = acc
+          go acc ((k, m) : rest) =
+            let acc' = Map.insertWith (++) k [m] acc
+            in acc' `seq` go acc' rest
   mapM_ (\cm -> case Map.findWithDefault [] (LM.identityKey (cmBinding cm), "b" ++ show (cmLabel cm)) entryIndex of
       [entry] -> checkOne staticIds (cm,entry)
       _ -> Left "library binding has no unique placed entry method") placements
@@ -1849,10 +1848,16 @@ checkGroupProvenance methods groups = do
     -- reversed once, so every probed label list keeps exact envelope
     -- order.
     labelIndex :: Map.Map String [Integer]
-    labelIndex = Map.map reverse (foldLeftStrict insertLabel Map.empty flattened)
+    labelIndex = Map.map reverse (buildLabels flattened)
       where
         flattened = [(LM.identityKey (fmBinding m), toInteger (miIndex info)) | m <- methods, info <- fmInfos m]
-        insertLabel acc (k, v) = Map.insertWith (++) k [v] acc
+        -- Total: explicit strict recursion over the flattened labels (no bare 'foldl'').
+        buildLabels pairs = go Map.empty pairs
+          where
+            go acc [] = acc
+            go acc ((k, v) : rest) =
+              let acc' = Map.insertWith (++) k [v] acc
+              in acc' `seq` go acc' rest
     lookupLabels ident = Map.findWithDefault [] (LM.identityKey ident) labelIndex
 
 -- | The complete CAF registration join validates each library cell:
@@ -1975,7 +1980,12 @@ pairBlockPlans placements planned = do
     -- placements keep the exact refusal below. See Note [Envelope
     -- resource limits].
     indexPlacements rows =
-      foldLeftStrict insertPlacement (Right Map.empty) [(LM.identityKey i, p) | p@(i, _, _, _) <- rows]
+      buildPlacements (Right Map.empty) [(LM.identityKey i, p) | p@(i, _, _, _) <- rows]
+    -- Total: explicit strict recursion over the placement rows (no bare 'foldl'').
+    buildPlacements acc [] = acc
+    buildPlacements acc (pair : rest) =
+      let acc' = insertPlacement acc pair
+      in acc' `seq` buildPlacements acc' rest
     insertPlacement (Left e) _ = Left e
     insertPlacement (Right m) (k, p) = case Map.lookup k m of
       Just _ -> Left ("envelope block plans without exactly one authoritative placement: " ++ k)

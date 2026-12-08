@@ -12,7 +12,6 @@ module Main (main) where
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Either (isLeft)
 import Data.Int (Int64)
-import qualified Data.List (foldl')
 import Data.Word (Word64)
 import WordBitReverse (projectWordBitReversePlan)
 import Jstg.Ast
@@ -255,8 +254,14 @@ physical plan input = fromIntegral <$> go (pCode plan) [] [] (fromIntegral input
 -- Independent integer bit codec: extract least-significant base-2
 -- digits, then read that digit list in the opposite bit order.
 reference :: Lane -> Word64 -> Word64
-reference lane word = fromInteger (Data.List.foldl' (\acc bit -> acc*2+bit) 0 (digits (width lane) (toInteger word)))
+reference lane word = fromInteger (go 0 (digits (width lane) (toInteger word)))
   where
+    -- Total: explicit strict recursion over the base-2 digits (no bare 'foldl'').
+    go :: Integer -> [Integer] -> Integer
+    go acc [] = acc
+    go acc (bit : rest) =
+      let acc' = acc * 2 + bit
+      in acc' `seq` go acc' rest
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
     digits n value = mod value 2 : digits (n-1) (div value 2)

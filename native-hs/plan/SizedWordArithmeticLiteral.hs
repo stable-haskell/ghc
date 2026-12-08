@@ -31,7 +31,6 @@ module SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan) where
 import Control.Monad (unless)
 import Data.Char (ord)
 import qualified Data.Set as Set
-import qualified Data.List as List
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -130,13 +129,22 @@ wordLiteral expectedRep upperBound value = do
   digits <- text "value" literalFields
   unless (length digits <= 10 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
-  let number = List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = decimalValue digits
   unless (number <= upperBound) (Left "word literal exceeds representation bound")
   Right number
   where
     canonical "0" = True
     canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
     canonical [] = False
+    -- Total: explicit strict recursion over decimal digits (no bare 'foldl'').
+    decimalValue :: String -> Integer
+    decimalValue = go 0
+      where
+        go :: Integer -> String -> Integer
+        go n [] = n
+        go n (c : rest) =
+          let n' = n * 10 + toInteger (ord c - ord '0')
+          in n' `seq` go n' rest
 
 -- Full identity equality includes ordinal, namespace and qualification;
 -- a same-short-name impostor cannot change either ordered source operand.

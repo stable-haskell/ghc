@@ -116,7 +116,7 @@ checkOtherPrimops = mapM_ checkOne
           assert (op ++ " retains W3/R0 and RETURN2")
             (case fmInfos method of
                [MethodInfo _ Function _ 3 3 0 0 0 False] ->
-                 verifyFmaMethod method == Right () && last (fmCode method) == FIReturn
+                 verifyFmaMethod method == Right () && endsReturn (fmCode method)
                _ -> False)
     toggle rep slot =
       [ FLoadWord slot
@@ -238,8 +238,14 @@ refusalChecks = case fixture "Worker" "fmaddFloat#" of
     let duplicateSource = doc { astItems = astItems doc ++ astItems doc }
     assert "duplicate full source binding identity refuses" (not (fpFmaShape duplicateSource (rbaIdent alt)))
   where
+    localArg :: Integer -> AstIdent
     localArg ordinal = AstIdent BindingEntity Nothing Nothing "v"
-      (["lhs", "factor", "addend"] !! ordinal) Nothing (Just (fromIntegral ordinal))
+      (argName ordinal) Nothing (Just ordinal)
+    -- Total: the only call sites pass 0..2, so the fallback never fires.
+    argName :: Integer -> String
+    argName 0 = "lhs"
+    argName 1 = "factor"
+    argName _ = "addend"
 
 replaceBody :: AstDoc -> AstExpr -> AstDoc
 replaceBody doc body = doc
@@ -251,6 +257,13 @@ replaceBody doc body = doc
 
 count :: Eq a => a -> [a] -> Int
 count target = length . filter (== target)
+
+-- | Total terminal-return probe: the same verdict as the old partial
+-- @last@ comparison, without crashing on empty code.
+endsReturn :: [FinishedOp] -> Bool
+endsReturn code = case reverse code of
+  FIReturn : _ -> True
+  _ -> False
 
 replaceReturn :: Int -> [FinishedOp] -> [FinishedOp]
 replaceReturn status code = case reverse code of
@@ -278,12 +291,19 @@ data StackType = IntValue | LongValue | RefValue | LongArrayValue | FloatValue |
 
 verifyFmaMethod :: FinishedMethod -> Either String ()
 verifyFmaMethod method = do
-  (stack, initialized) <- foldl step (Right ([], [])) (fmCode method)
+  (stack, initialized) <- runSteps (fmCode method)
   unlessEither (null stack) "FMA method leaves operands on the JVM stack"
   unlessEither (take 2 (reverse (fmCode method)) == [FIReturn, FLdcInt 2])
     "FMA method must return Abi.RETURN after writing W0"
   unlessEither (initialized == [2,4,6]) "FMA method did not initialize exactly its three W formals"
   where
+    -- Total: explicit strict recursion over the emitter operations (no lazy 'foldl').
+    runSteps = go (Right ([], []))
+      where
+        go acc [] = acc
+        go acc (op : rest) =
+          let acc' = step acc op
+          in acc' `seq` go acc' rest
     step prior op = do
       (stack, locals) <- prior
       case op of

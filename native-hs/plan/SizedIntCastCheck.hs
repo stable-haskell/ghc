@@ -183,11 +183,18 @@ sentinel = 0x76543210fedcba98
 
 execute :: Plan -> Word64 -> Either String (Word64, Word64)
 execute plan input = do
-  Machine stack _ bank returned <- foldl step (Right (Machine [] [] [(0, input), (1, sentinel)] False)) (pCode plan)
+  Machine stack _ bank returned <- runMachine (pCode plan)
   case (stack, lookup 0 bank, lookup 1 bank, returned) of
     ([], Just result, Just untouched, True) -> Right (result, untouched)
     _ -> Left "incomplete physical return"
   where
+    -- Total: explicit strict recursion over the plan operations (no lazy 'foldl').
+    runMachine = go (Right (Machine [] [] [(0, input), (1, sentinel)] False))
+      where
+        go acc [] = acc
+        go acc (instruction : rest) =
+          let acc' = step acc instruction
+          in acc' `seq` go acc' rest
     step (Left why) _ = Left why
     step (Right (Machine stack slots bank False)) instruction = case (instruction, stack) of
       (OLabel "entry" [0, 1], []) -> Right (Machine stack slots bank False)

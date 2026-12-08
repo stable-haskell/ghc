@@ -394,22 +394,39 @@ physical plan input = fromIntegral <$> go (pCode plan) [] [] (fromIntegral input
 
 -- Full 64-bit reversal over the integer bit codec, matching Long.reverse.
 reverseWord :: Int64 -> Int64
-reverseWord n = fromIntegral (foldl step 0 [0..63 :: Int])
+reverseWord n = fromIntegral (go 0 ([0 .. 63] :: [Int]))
   where
     bits = fromIntegral n :: Word64
-    step acc i = acc * 2 + ((bits `shiftR` i) .&. 1)
+    -- Total: explicit strict recursion over the bit positions (no lazy 'foldl').
+    go :: Word64 -> [Int] -> Word64
+    go acc [] = acc
+    go acc (i : rest) =
+      let acc' = acc * 2 + ((bits `shiftR` i) .&. 1)
+      in acc' `seq` go acc' rest
 
 -- Independent integer bit codec: extract least-significant base-2
 -- digits, then read that digit list in the opposite bit order.
 reference :: Word64 -> Word64
-reference word = fromInteger (foldl (\acc bit -> acc*2+bit) 0 (digits width (toInteger word)))
+reference word = fromInteger (go 0 (digits width (toInteger word)))
   where
+    -- Total: explicit strict recursion over the base-2 digits (no lazy 'foldl').
+    go :: Integer -> [Integer] -> Integer
+    go acc [] = acc
+    go acc (bit : rest) =
+      let acc' = acc * 2 + bit
+      in acc' `seq` go acc' rest
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
     digits n value = mod value 2 : digits (n-1) (div value 2)
 reference64 :: Word64 -> Word64
-reference64 word = fromInteger (foldl (\acc bit -> acc*2+bit) 0 (digits64 (toInteger word)))
+reference64 word = fromInteger (strictFold 0 (digits64 (toInteger word)))
   where
+    -- Total: explicit strict recursion over the base-2 digits (no lazy 'foldl').
+    strictFold :: Integer -> [Integer] -> Integer
+    strictFold acc [] = acc
+    strictFold acc (bit : rest) =
+      let acc' = acc * 2 + bit
+      in acc' `seq` strictFold acc' rest
     digits64 :: Integer -> [Integer]
     digits64 value = go 64 value
       where

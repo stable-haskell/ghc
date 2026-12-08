@@ -7,7 +7,6 @@ module Main (main) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Either (isLeft)
-import qualified Data.List (foldl')
 import Data.Word (Word64)
 import Jstg.Ast
 import Jstg.Json (parseJson)
@@ -121,14 +120,25 @@ physical plan input = go (pCode plan) [] [] input
     go _ _ _ _ = Nothing
 
 reversePhysical :: Word64 -> Word64
-reversePhysical value = Data.List.foldl' step 0 [0 .. 63]
+reversePhysical value = go 0 ([0 .. 63] :: [Int])
   where
-    step result bit = shiftL result 1 .|. ((shiftR value bit) .&. 1)
+    -- Total: explicit strict recursion over the bit positions (no bare 'foldl'').
+    go :: Word64 -> [Int] -> Word64
+    go acc [] = acc
+    go acc (bit : rest) =
+      let acc' = shiftL acc 1 .|. ((shiftR value bit) .&. 1)
+      in acc' `seq` go acc' rest
 
 -- Independent oracle: build the reversed value from extracted base-2 digits.
 reference :: Word64 -> Word64
-reference value = fromInteger (Data.List.foldl' (\acc bit -> acc * 2 + bit) 0 (digits 64 (toInteger value)))
+reference value = fromInteger (go 0 (digits 64 (toInteger value)))
   where
+    -- Total: explicit strict recursion over the base-2 digits (no bare 'foldl'').
+    go :: Integer -> [Integer] -> Integer
+    go acc [] = acc
+    go acc (bit : rest) =
+      let acc' = acc * 2 + bit
+      in acc' `seq` go acc' rest
     digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
     digits count n = mod n 2 : digits (count - 1) (div n 2)
