@@ -224,13 +224,17 @@ class PerfNoneTransportPositiveTest(_unittest.TestCase):
         cls.runner = _load_runner()
 
     def test_guard_pair_is_single_sourced(self):
-        # The documented pair is the pair the transport runs (no
+        # The documented pairs are the pairs the transport runs (no
         # drift between docs and behavior), and the transport
         # compiles standalone.
         runner = self.runner
         self.assertIn(runner.PERF_NOTES_NONE_GUARD_PATTERN,
                       runner.DRIVER_RUNNER_CODE)
         self.assertIn(runner.PERF_NOTES_NONE_GUARD_REPLACEMENT,
+                      runner.DRIVER_RUNNER_CODE)
+        self.assertIn(runner.PERF_NOTES_NONEMPTY_BASELINE_PATTERN,
+                      runner.DRIVER_RUNNER_CODE)
+        self.assertIn(runner.PERF_NOTES_NONEMPTY_BASELINE_REPLACEMENT,
                       runner.DRIVER_RUNNER_CODE)
         compile(runner.DRIVER_RUNNER_CODE, "<driver-runner>", "exec")
         # The pre-existing job-0119 pair is still the pair the
@@ -239,6 +243,107 @@ class PerfNoneTransportPositiveTest(_unittest.TestCase):
                       runner.DRIVER_RUNNER_CODE)
         self.assertIn(runner.DRIVER_NONE_GUARD_REPLACEMENT,
                       runner.DRIVER_RUNNER_CODE)
+
+    def test_nonempty_baseline_guard_prevents_zero_division(self):
+        # d4 job-1641 / d5 job-1642 regression + / - legs:
+        # 1. Exact upstream perf_notes.py:581-601 shape with ONLY 'None'
+        #    for key 'T_none' (so currentValues stays []) and honest
+        #    values for key 'T_ok'.
+        # 2. Direct launch raises ValueError; ONLY the None-append guard
+        #    without PERF_NOTES_NONEMPTY_BASELINE raises ZeroDivisionError;
+        #    full transport succeeds (rc=0), returns None baseline for
+        #    'T_none' (no bogus 0.0), and returns honest average for 'T_ok'.
+        # 3. Real empty-denominator bugs elsewhere in perf_notes remain
+        #    unguarded (fail closed with ZeroDivisionError).
+        runner = self.runner
+        upstream_shape_notes = (
+            "class PerfStat:\n"
+            "    def __init__(self, env, name, way, metric, value):\n"
+            "        self.test_env = env\n"
+            "        self.test = name\n"
+            "        self.way = way\n"
+            "        self.metric = metric\n"
+            "        self.value = value\n\n"
+            "def get_commit_metric(stats, wanted_key):\n"
+            "    values_by_cache_key_b = {}\n"
+            "    for perfStat in stats:\n"
+            "        currentCacheKey = (perfStat.test_env, perfStat.test, perfStat.metric, perfStat.way)\n"
+            "        currentValues = values_by_cache_key_b.setdefault(currentCacheKey, [])\n"
+            "        currentValues.append(float(perfStat.value))\n"
+            "    baseline_by_cache_key_b = {}\n"
+            "    for currentCacheKey, currentValues in values_by_cache_key_b.items():\n"
+            "        baseline_by_cache_key_b[currentCacheKey] = PerfStat(\n"
+            "            currentCacheKey[0], currentCacheKey[1], currentCacheKey[3], currentCacheKey[2],\n"
+            "            sum(currentValues) / len(currentValues))\n"
+            "    return baseline_by_cache_key_b.get(wanted_key)\n"
+            "\n"
+            "def unrelated_div(xs):\n"
+            "    return sum(xs) / len(xs)\n"
+        )
+        driver = (
+            "import sys\n"
+            "import perf_notes\n"
+            "stats = [\n"
+            "    perf_notes.PerfStat('e', 'T_none', 'normal', 'bytes', 'None'),\n"
+            "    perf_notes.PerfStat('e', 'T_none', 'normal', 'bytes', None),\n"
+            "    perf_notes.PerfStat('e', 'T_ok', 'normal', 'bytes', '10.0'),\n"
+            "    perf_notes.PerfStat('e', 'T_ok', 'normal', 'bytes', '20.0'),\n"
+            "]\n"
+            "none_res = perf_notes.get_commit_metric(stats, ('e', 'T_none', 'bytes', 'normal'))\n"
+            "ok_res = perf_notes.get_commit_metric(stats, ('e', 'T_ok', 'bytes', 'normal'))\n"
+            "print('NONE_RES=%r OK_VAL=%r' % (none_res, ok_res.value if ok_res else None))\n"
+            "if '--trigger-unrelated' in sys.argv:\n"
+            "    perf_notes.unrelated_div([])\n"
+            "junit = sys.argv[sys.argv.index('--junit') + 1]\n"
+            "summary = sys.argv[sys.argv.index('--summary-file') + 1]\n"
+            "with open(junit, 'w', encoding='utf-8') as fh:\n"
+            "    fh.write('<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n'\n"
+            "             '<testsuite name=\"fake\" tests=\"1\" failures=\"0\" errors=\"0\">\\n'\n"
+            "             '  <testcase classname=\"perf\" name=\"T1(normal)\"/>\\n'\n"
+            "             '</testsuite>\\n')\n"
+            "with open(summary, 'w', encoding='utf-8') as fh:\n"
+            "    fh.write('All 1 tests passed\\n')\n"
+        )
+        with _tempfile.TemporaryDirectory() as tmp:
+            tmp = _Path(tmp)
+            (tmp / "runtests.py").write_text(driver, encoding="utf-8")
+            (tmp / "perf_notes.py").write_text(upstream_shape_notes, encoding="utf-8")
+            fake = str(tmp / "runtests.py")
+            junit = str(tmp / "junit.xml")
+            summary = str(tmp / "summary.txt")
+
+            # Positive + Regression: full transport finishes rc=0, T_none -> None, T_ok -> 15.0
+            launch = runner.build_driver_launch_argv(
+                [_sys.executable, "-B", "-u", fake,
+                 "--junit", junit, "--summary-file", summary])
+            proc = _subprocess.run(launch, capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("NONE_RES=None OK_VAL=15.0", proc.stdout)
+            self.assertTrue(runner._is_usable_junit(junit))
+
+            # Negative: unrelated ZeroDivisionError is NOT masked
+            launch_bad = runner.build_driver_launch_argv(
+                [_sys.executable, "-B", "-u", fake,
+                 "--junit", junit, "--summary-file", summary, "--trigger-unrelated"])
+            proc_bad = _subprocess.run(launch_bad, capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(proc_bad.returncode, 0)
+            self.assertIn("ZeroDivisionError", proc_bad.stderr)
+
+            # Negative control (proves job-1641/1642 guard is load-bearing):
+            # Applying ONLY PERF_NOTES_NONE_GUARD without PERF_NOTES_NONEMPTY_BASELINE crashes.
+            half_patched = _re.sub(
+                runner.PERF_NOTES_NONE_GUARD_PATTERN,
+                runner.PERF_NOTES_NONE_GUARD_REPLACEMENT,
+                upstream_shape_notes,
+                flags=_re.M,
+            )
+            (tmp / "perf_notes.py").write_text(half_patched, encoding="utf-8")
+            direct = _subprocess.run(
+                [_sys.executable, "-B", "-u", fake,
+                 "--junit", junit, "--summary-file", summary],
+                capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(direct.returncode, 0)
+            self.assertIn("ZeroDivisionError", direct.stderr)
 
     def test_non_matching_statements_untouched(self):
         # The guard only touches ``<list>.append(float(<e>.value))``:

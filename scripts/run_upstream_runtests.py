@@ -3740,12 +3740,31 @@ DRIVER_NONE_GUARD_REPLACEMENT = (
 # real ``ValueError`` still surfaces exactly as upstream raises it.
 # ``builtins.float`` is never touched: the guard is purely a
 # source-level statement skip inside the imported ``perf_notes``
-# module, applied through the documented single-source pair below.
+# module, applied through the documented single-source pairs below.
+#
+# Additionally (d4 job-1641 / d5 job-1642 RCA), because upstream
+# calls ``values_by_cache_key_b.setdefault(currentCacheKey, [])``
+# BEFORE appending, a metric key whose stats were all ``'None'`` leaves
+# an empty ``[]`` value list, which crashes line 597 with
+# ``ZeroDivisionError: division by zero`` in
+# ``sum(currentValues) / len(currentValues)``.
+# ``PERF_NOTES_NONEMPTY_BASELINE_PATTERN`` skips empty value lists at
+# baseline calculation so ``baseline_by_cache_key_b.get(...)`` returns
+# ``None`` (standard upstream "no baseline available" contract) without
+# fabricating a ``0.0`` baseline or dividing by zero.
 PERF_NOTES_NONE_GUARD_PATTERN = (
     r"^([ \t]*)([A-Za-z_][A-Za-z0-9_\.]*)\.append\(\s*float\(\s*"
     r"([A-Za-z_][A-Za-z0-9_\.]*\.value)\s*\)\s*\)")
 PERF_NOTES_NONE_GUARD_REPLACEMENT = (
     r"\1if \3 not in (None, 'None'): \2.append(float(\3))")
+PERF_NOTES_NONEMPTY_BASELINE_PATTERN = (
+    r"^([ \t]*)for ([A-Za-z_][A-Za-z0-9_]*), ([A-Za-z_][A-Za-z0-9_]*) "
+    r"in ([A-Za-z_][A-Za-z0-9_]*)\.items\(\):\n"
+    r"(\1[ \t]+)([A-Za-z_][A-Za-z0-9_]*\[\2\] =)")
+PERF_NOTES_NONEMPTY_BASELINE_REPLACEMENT = (
+    r"\1for \2, \3 in \4.items():\n"
+    r"\5if not \3: continue\n"
+    r"\5\6")
 
 # Inline ``-c`` transport re-executing the upstream driver None-safely
 # (see Notes [None-safe driver launch] and [perf_notes None-stat
@@ -3782,6 +3801,9 @@ DRIVER_RUNNER_CODE = (
     "        src = open(module.__spec__.origin, encoding='utf-8').read()\n"
     "        src = re.sub(r'" + PERF_NOTES_NONE_GUARD_PATTERN + "',\n"
     "                     r\"" + PERF_NOTES_NONE_GUARD_REPLACEMENT + "\",\n"
+    "                     src, flags=re.M)\n"
+    "        src = re.sub(r'" + PERF_NOTES_NONEMPTY_BASELINE_PATTERN + "',\n"
+    "                     r\"" + PERF_NOTES_NONEMPTY_BASELINE_REPLACEMENT + "\",\n"
     "                     src, flags=re.M)\n"
     "        code = compile(src, module.__spec__.origin, 'exec')\n"
     "        exec(code, module.__dict__)\n"
