@@ -257,7 +257,7 @@ checkLeb128 ref = do
   checkEq ref "encodeVec empty" [0x00 :: Word8] (L.encodeVec [])
   checkEq ref "encodeName main" [0x04, 0x6D, 0x61, 0x69, 0x6E :: Word8] (L.encodeName "main")
   checkEq ref "encodeName empty" [0x00 :: Word8] (L.encodeName "")
-  checkEq ref "encodeName length prefix" (fromIntegral (BS.length (BS.pack (L.encodeName "abc"))) :: Int) 4
+  checkEq ref "encodeName length prefix" (BS.length (BS.pack (L.encodeName "abc"))) 4
 
 -- ---------------------------------------------------------------------------
 -- .wasm section splitter (independent of writer/verifier section code)
