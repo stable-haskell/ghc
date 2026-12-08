@@ -271,7 +271,7 @@ cancelPartialCheck =
             when started $ bounded "cancel sender cleanup" (readMVar cancelled)
       restore (do
         bounded "cancel-writer READY" $ do
-          threadWaitRead (fromIntegral readyR)
+          threadWaitRead readyR
           allocaBytes 1 $ \buf -> do
             got <- fdReadBuf readyR (castPtr buf) 1
             check "live-cancel-writer-ready" (got == 1)
