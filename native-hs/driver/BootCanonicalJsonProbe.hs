@@ -109,11 +109,17 @@ shape root = walk 0 0 0 [(0, root)]
       let (children, childKeys) = case value of
             JObj fields -> (map snd fields, toInteger (length fields))
             JArr values -> (values, 0)
-            _ -> ([], 0)
+            JNull -> ([], 0)
+            JBool _ -> ([], 0)
+            JNum _ -> ([], 0)
+            JStr _ -> ([], 0)
           container = case value of
             JObj _ -> True
             JArr _ -> True
-            _ -> False
+            JNull -> False
+            JBool _ -> False
+            JNum _ -> False
+            JStr _ -> False
           childDepth = if container then depth + 1 else depth
           maxDepth = if container then max deepest childDepth else deepest
           pushChildren = foldr (\child pending -> (childDepth, child) : pending) rest
