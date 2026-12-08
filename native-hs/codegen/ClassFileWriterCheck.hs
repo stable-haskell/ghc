@@ -57,7 +57,7 @@ module Main (main) where
 
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, bracket, evaluate, finally, try)
+import Control.Exception (IOException, bracket, evaluate, finally, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.Bits (shiftL)
 import Data.Char (chr, isSpace, ord)
@@ -2897,6 +2897,15 @@ testInMemoryAstHandoff spec expectedSourceJar = do
     assert "cached pruned assembly is byte-identical to disk pruned assembly"
       (prunedCached == prunedDisk)
 
+-- Note [B3 Narrowed Daemon Exceptions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The daemon-client 'try' sites below catch only 'IOException'
+-- (See Note [B3 Narrowed Daemon Exceptions]): 'runBoundCli' fails
+-- exclusively via 'ioError'/'userError' (an 'IOException') or the
+-- narrowed 'IOException' spawn guard, so a broad 'SomeException'
+-- catch would mask async and logic failures. Narrowing keeps the
+-- -Werror build honest and preserves the fail-closed 'ioError'
+-- behaviour on every caught path.
 -- | Run one CLI invocation, refusing non-zero exits.
 runBoundCli :: FilePath -> FilePath -> [String] -> IO ()
 runBoundCli cliExe cwd args = do
@@ -3290,8 +3299,9 @@ testZeroPythonNativeGhcdDaemon dir cliExe cliBytes = do
         srcHs = work </> "Main.hs"
     writeFile srcHs freshGreeting
     let stopDaemon = do
+          -- See Note [B3 Narrowed Daemon Exceptions].
           _ <- try (runBoundCli cliExe work ["--daemon-stop", "--socket", sockPath])
-            :: IO (Either SomeException ())
+            :: IO (Either IOException ())
           pure ()
     (`finally` stopDaemon) $ do
       let indices = [1 .. 6] :: [Int]
@@ -3299,6 +3309,7 @@ testZeroPythonNativeGhcdDaemon dir cliExe cliBytes = do
         mv <- newEmptyMVar
         let outJar = work </> ("Out" ++ show i ++ ".jar")
         _ <- forkIO $ do
+          -- See Note [B3 Narrowed Daemon Exceptions].
           res <- try (runBoundCli cliExe work
             [ "--daemon"
             , "--socket", sockPath
@@ -3306,7 +3317,7 @@ testZeroPythonNativeGhcdDaemon dir cliExe cliBytes = do
             , "-j8"
             , "-o", outJar
             , srcHs
-            ]) :: IO (Either SomeException ())
+            ]) :: IO (Either IOException ())
           putMVar mv (i, outJar, res)
         pure mv
       results <- forM mvars takeMVar

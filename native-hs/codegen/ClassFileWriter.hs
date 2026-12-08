@@ -890,14 +890,31 @@ emptyCP = CP Map.empty 1
 cpCount :: CP -> Int
 cpCount = cpNext
 
+-- Note [B3 Total CP Width]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Only @CONSTANT_Long@ consumes two constant-pool slots (JVMS
+-- §4.4.5); every other 'CPKey' constructor consumes exactly one.
+-- The width function enumerates all constructors explicitly
+-- (See Note [B3 Total CP Width]) so a future 'CPKey' constructor
+-- fails the build via -Wincomplete-uni-patterns instead of silently
+-- inheriting width 1.
 addKey :: CPKey -> CP -> (CP, Int)
 addKey key cp = case Map.lookup key (cpEntries cp) of
   Just idx -> (cp, idx)
   Nothing ->
     let idx = cpNext cp
         width = case key of
-          KLong _ -> 2
-          _ -> 1
+          KLong _ -> 2 -- See Note [B3 Total CP Width].
+          KUtf8 _ -> 1 -- See Note [B3 Total CP Width].
+          KInt _ -> 1 -- See Note [B3 Total CP Width].
+          KClass _ -> 1 -- See Note [B3 Total CP Width].
+          KStr _ -> 1 -- See Note [B3 Total CP Width].
+          KNT _ _ -> 1 -- See Note [B3 Total CP Width].
+          KField _ _ -> 1 -- See Note [B3 Total CP Width].
+          KMethod _ _ -> 1 -- See Note [B3 Total CP Width].
+          KMethodHandle _ _ -> 1 -- See Note [B3 Total CP Width].
+          KMethodType _ -> 1 -- See Note [B3 Total CP Width].
+          KInvokeDynamic _ _ -> 1 -- See Note [B3 Total CP Width].
     in (CP (Map.insert key idx (cpEntries cp)) (idx + width), idx)
 
 cpUtf8 :: String -> CP -> (CP, Int)
@@ -1883,10 +1900,10 @@ emitInfoEntry pubNames cp dep info =
             ])
 
 -- | Total strict left fold replacing every former qualified
--- 'Data.List.foldl'' site in this module (INV-QUAL-004): explicit
+-- Data.List strict-fold site in this module (INV-QUAL-004): explicit
 -- @[]@ \/ @(:)@ recursion with the accumulator forced at every step,
--- so the result is identical to 'foldl'' on every input with no
--- partial indexing and no lazy left-nest space leak.
+-- so the result is identical to the strict library fold on every
+-- input with no partial indexing and no lazy left-nest space leak.
 foldLeftStrict :: (b -> a -> b) -> b -> [a] -> b
 foldLeftStrict _ acc [] = acc
 foldLeftStrict f acc (x : xs) =

@@ -1573,7 +1573,7 @@ parseHex s digits what
   | otherwise = Right (goHex 0 s)
   where
     -- | Total strict hex accumulation replacing the former qualified
-    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- Data.List strict-fold site; identical output on every input, with
     -- the accumulator forced at every digit (no lazy left-nest leak).
     goHex :: Integer -> String -> Integer
     goHex acc [] = acc
@@ -1720,7 +1720,7 @@ parseHexB3 s digits what
   | otherwise = Right (goHexB3 0 s)
   where
     -- | Total strict hex accumulation replacing the former qualified
-    -- 'Data.List.foldl'' site; identical output on every input, with
+    -- Data.List strict-fold site; identical output on every input, with
     -- the accumulator forced at every digit (no lazy left-nest leak).
     goHexB3 :: Integer -> String -> Integer
     goHexB3 acc [] = acc

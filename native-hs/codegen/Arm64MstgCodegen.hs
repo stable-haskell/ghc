@@ -1096,30 +1096,48 @@ buildFibGotEntry arch = do
 -- and @fib(21)@ workers, a two-slot table atom, and the shared printer.
 -- Deliberately not a 'JstgScalarProg': the hot-swap suite drives it
 -- directly, so the scalar-program loops keep their exact coverage.
+-- Note [B3 Explicit Arm64 Arch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ArchABI' has exactly three constructors ('DarwinArm64',
+-- 'LinuxArm64', 'LinuxX86_64'). The ARM64 lowerers below enumerate the
+-- two ARM64 targets explicitly instead of a silent catch-all
+-- (See Note [B3 Explicit Arm64 Arch]): adding a fourth 'ArchABI'
+-- constructor fails the build via -Wincomplete-uni-patterns rather
+-- than silently sharing an ARM64 lowering.
 lowerFibGot :: ArchABI -> Either String [CodeAtom]
 lowerFibGot arch = case arch of
   LinuxX86_64 -> Left "lowerFibGot: x86_64 is not an ARM64 target"
-  _ -> do
-    printAtom <- lowerPrint arch
-    bEntry <- buildFibGotEntry arch
-    (entryCode, entryRelocs) <- finishBuilder bEntry
-    (w20Code, w20Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 20))
-    (w21Code, w21Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 21))
-    let entry = mkAtom arch "prog.fibgot.entry" entryCode B.empty 4 entryRelocs entryNames []
-        w20 = mkAtom arch "prog.fibgot.w20" w20Code B.empty 4 w20Relocs [fibGotW20Sym] []
-        w21 = mkAtom arch "prog.fibgot.w21" w21Code B.empty 4 w21Relocs [fibGotW21Sym] []
-        -- Slot image in link order (slot 0 the entry, slot 1 the @fib(20)@
-        -- worker); the @fib(21)@ worker stays out of the emitted table until
-        -- a hot-swap retargets slot 1 at its pre-linked VMA.
-        got = mkAtom arch "prog.fibgot.got" B.empty (B.replicate 16 0) 8 [RelocFixup 0 Abs64 "_main" 0, RelocFixup 8 Abs64 fibGotW20Sym 0] [ghcEntryGotSymbol] []
-    Right [entry, w20, w21, got, printAtom]
+  LinuxArm64 -> go arch -- See Note [B3 Explicit Arm64 Arch].
+  DarwinArm64 -> go arch -- See Note [B3 Explicit Arm64 Arch].
+  where
+    go a = do
+      printAtom <- lowerPrint a
+      bEntry <- buildFibGotEntry a
+      (entryCode, entryRelocs) <- finishBuilder bEntry
+      (w20Code, w20Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 20))
+      (w21Code, w21Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 21))
+      let entry = mkAtom a "prog.fibgot.entry" entryCode B.empty 4 entryRelocs entryNames []
+          w20 = mkAtom a "prog.fibgot.w20" w20Code B.empty 4 w20Relocs [fibGotW20Sym] []
+          w21 = mkAtom a "prog.fibgot.w21" w21Code B.empty 4 w21Relocs [fibGotW21Sym] []
+          -- Slot image in link order (slot 0 the entry, slot 1 the @fib(20)@
+          -- worker); the @fib(21)@ worker stays out of the emitted table until
+          -- a hot-swap retargets slot 1 at its pre-linked VMA.
+          got = mkAtom a "prog.fibgot.got" B.empty (B.replicate 16 0) 8 [RelocFixup 0 Abs64 "_main" 0, RelocFixup 8 Abs64 fibGotW20Sym 0] [ghcEntryGotSymbol] []
+      Right [entry, w20, w21, got, printAtom]
 
 -- | Lower one scalar program to its atoms (entry first, then helpers).
 lowerScalar :: ArchABI -> JstgScalarProg -> Either String [CodeAtom]
 lowerScalar arch prog = case arch of
   LinuxX86_64 -> Left "lowerScalar: x86_64 uses linuxX86_64ExitAtoms"
-  _ -> do
-    (_, wExit) <- sysNumbers arch
+  LinuxArm64 -> go arch prog -- See Note [B3 Explicit Arm64 Arch].
+  DarwinArm64 -> go arch prog -- See Note [B3 Explicit Arm64 Arch].
+  where
+    go a p = do
+      (_, wExit) <- sysNumbers a
+      lowerScalarArm64 a p wExit
+-- | ARM64-only scalar lowering (both 'LinuxArm64' and 'DarwinArm64').
+lowerScalarArm64 :: ArchABI -> JstgScalarProg -> Word32 -> Either String [CodeAtom]
+lowerScalarArm64 arch prog wExit = do
     let finishEntry aid b exports = do
           (code, relocs) <- finishBuilder b
           Right (mkAtom arch aid code B.empty 4 relocs exports [])

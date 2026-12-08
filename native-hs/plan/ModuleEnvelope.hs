@@ -270,6 +270,19 @@ import System.Process
   )
 import System.Timeout (timeout)
 
+-- | Total strict left fold replacing every former bare 'Data.List.foldl''
+-- site in this module (INV-QUAL-004): explicit @[]@ \/ @(:)@ recursion
+-- with the accumulator forced at every step, so the result is identical
+-- to the strict library fold on every input. Spelled out because no
+-- single import list satisfies both compilers under @-Werror@: GHC 9.8.4
+-- needs the explicit import (its Prelude lacks 'foldl''), while GHC 9.14
+-- rejects that same import as redundant (its Prelude re-exports it).
+foldLeftStrict :: (b -> a -> b) -> b -> [a] -> b
+foldLeftStrict _ acc [] = acc
+foldLeftStrict f acc (x : xs) =
+  let acc' = f acc x
+  in acc' `seq` foldLeftStrict f acc' xs
+
 -- | Required envelope schema version. Version 1 is the first
 -- finished-module envelope the Java side consumes.
 envelopeSchema :: Integer
@@ -1553,7 +1566,7 @@ runLibraryJoin doc req placed methods = do
   placements <- collectionPlacements req
   -- See Note [Envelope resource limits].
   checkEnvelopeCountString "placed rows" (length placed) envMaxPlacedRows
-  let placedRows = foldl' insertPlacedRow Map.empty [(LM.identityKey i, infs) | (i,_,Nothing,infs) <- placed]
+  let placedRows = foldLeftStrict insertPlacedRow Map.empty [(LM.identityKey i, infs) | (i,_,Nothing,infs) <- placed]
       insertPlacedRow acc (k, v) = Map.insertWith (++) k [v] acc
       -- One entry per placed binding: exactly one plan-less row with
       -- several infos contributes its full indices, anything else the
@@ -1577,7 +1590,7 @@ runLibraryJoin doc req placed methods = do
       -- Single entry-method index: one O(M) build plus O(1) probes
       -- instead of one O(M) scan per placement. Duplicates and gaps
       -- keep the exact refusal below (only singletons are read).
-      entryIndex = foldl' insertEntry Map.empty [((LM.identityKey (fmBinding m), fmName m), m) | m <- methods]
+      entryIndex = foldLeftStrict insertEntry Map.empty [((LM.identityKey (fmBinding m), fmName m), m) | m <- methods]
       insertEntry acc (k, m) = Map.insertWith (++) k [m] acc
   mapM_ (\cm -> case Map.findWithDefault [] (LM.identityKey (cmBinding cm), "b" ++ show (cmLabel cm)) entryIndex of
       [entry] -> checkOne staticIds (cm,entry)
@@ -1836,7 +1849,7 @@ checkGroupProvenance methods groups = do
     -- reversed once, so every probed label list keeps exact envelope
     -- order.
     labelIndex :: Map.Map String [Integer]
-    labelIndex = Map.map reverse (foldl' insertLabel Map.empty flattened)
+    labelIndex = Map.map reverse (foldLeftStrict insertLabel Map.empty flattened)
       where
         flattened = [(LM.identityKey (fmBinding m), toInteger (miIndex info)) | m <- methods, info <- fmInfos m]
         insertLabel acc (k, v) = Map.insertWith (++) k [v] acc
@@ -1962,7 +1975,7 @@ pairBlockPlans placements planned = do
     -- placements keep the exact refusal below. See Note [Envelope
     -- resource limits].
     indexPlacements rows =
-      foldl' insertPlacement (Right Map.empty) [(LM.identityKey i, p) | p@(i, _, _, _) <- rows]
+      foldLeftStrict insertPlacement (Right Map.empty) [(LM.identityKey i, p) | p@(i, _, _, _) <- rows]
     insertPlacement (Left e) _ = Left e
     insertPlacement (Right m) (k, p) = case Map.lookup k m of
       Just _ -> Left ("envelope block plans without exactly one authoritative placement: " ++ k)
