@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP                 #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE LambdaCase          #-}
 {-# LANGUAGE MultiWayIf          #-}
@@ -85,6 +86,33 @@ import Data.Foldable ( toList, for_ )
 import Data.List.NonEmpty ( NonEmpty(..), head, nonEmpty )
 import Data.Maybe ( isNothing, fromMaybe, mapMaybe, maybeToList )
 import qualified Data.Set as Set ( difference, fromList, toList, null )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
+
+#if defined(__MHS__)
+-- MicroHs leaves LIdP as a stuck XRec/IdP application. The payload is
+-- already the located RdrName or Name, so pin the pass at each use.
+psLId :: a -> LocatedN RdrName
+psLId = unsafeCoerce
+
+rnLIdP :: a -> LIdP GhcRn
+rnLIdP = unsafeCoerce
+#else
+psLId :: LIdP GhcPs -> LocatedN RdrName
+psLId x = x
+
+rnLIdP :: LIdP GhcRn -> LIdP GhcRn
+rnLIdP x = x
+#endif
+
+-- Name inside an LIdP. unLoc does not see through a stuck LIdP under MicroHs.
+lIdName :: LIdP GhcRn -> Name
+#if defined(__MHS__)
+lIdName = unLoc . (unsafeCoerce :: LIdP GhcRn -> LocatedN Name)
+#else
+lIdName = unLoc
+#endif
 
 {- | @rnSourceDecl@ "renames" declarations.
 It simultaneously performs dependency analysis and precedence parsing.
@@ -197,8 +225,9 @@ rnSrcDecls group@(HsGroup { hs_valds   = val_decls,
    let { all_bndrs = tc_bndrs `unionNameSet` val_bndr_set } ;
    traceRn "rnSrcDecls fixity" $
      vcat [ text "all_bndrs:" <+> ppr all_bndrs ] ;
-   rn_fix_decls <- mapM (mapM (rnSrcFixityDecl (TopSigCtxt all_bndrs)))
-                        fix_decls ;
+   -- mapM over XRec keeps the Parsed pass under MicroHs. Rebuild each
+   -- signature: Anno (FixitySig (GhcPass p)) is SrcSpanAnnA on every pass.
+   rn_fix_decls <- mapM (rnLFixitySig (TopSigCtxt all_bndrs)) fix_decls ;
 
    -- Rename deprec decls;
    -- check for duplicates and ensure that deprecated things are defined locally
@@ -266,6 +295,11 @@ addTcgDUs tcg_env dus = tcg_env { tcg_dus = tcg_dus tcg_env `plusDU` dus }
 
 rnList :: (a -> RnM (b, FreeVars)) -> [LocatedA a] -> RnM ([LocatedA b], FreeVars)
 rnList f xs = mapFvRn (wrapLocFstMA f) xs
+
+rnLFixitySig :: HsSigCtxt -> LFixitySig GhcPs -> RnM (LFixitySig GhcRn)
+rnLFixitySig ctxt (L l sig) = do
+  sig' <- rnSrcFixityDecl ctxt sig
+  return (L l sig')
 
 {-
 *********************************************************
@@ -2454,11 +2488,16 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
              bindLocalNames (maybeToList (hsLTyVarName resTv)) $
              -- The return type variable scopes over the injectivity annotation
              -- e.g.   type family F a = (r::*) | r -> a
-             do { injFrom' <- fmap greName <$> rnLTyVar injFrom
-                ; injTo'   <- mapM (fmap (fmap greName) . rnLTyVar) injTo
+             do { injFromGre <- rnLTyVar (psLId injFrom)
+                ; injToGre  <- mapM (rnLTyVar . psLId) injTo
+                ; let injFrom' = fmap greName injFromGre
+                      injTo'   = map (fmap greName) injToGre
                 -- Note: srcSpan is unchanged, but typechecker gets
-                -- confused, l2l call makes it happy
-                ; return $ L (l2l srcSpan) (InjectivityAnn x injFrom' injTo') }
+                -- confused, l2l call makes it happy.
+                -- rnLIdP pins LocatedN Name back to LIdP GhcRn; fmap
+                -- leaves that type family stuck under MicroHs.
+                ; return $ L (l2l srcSpan)
+                             (InjectivityAnn x (rnLIdP injFrom') (map rnLIdP injTo')) }
 
    ; let tvNames  = Set.fromList $ hsAllLTyVarNames tvBndrs
 
@@ -2466,8 +2505,8 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
                                 ; Just resName -> do {
 
    ; let -- See Note [Renaming injectivity annotation]
-         lhsValid = EQ == (stableNameCmp resName (unLoc injFrom'))
-         rhsValid = Set.fromList (map unLoc injTo') `Set.difference` tvNames
+         lhsValid = EQ == (stableNameCmp resName (lIdName injFrom'))
+         rhsValid = Set.fromList (map lIdName injTo') `Set.difference` tvNames
 
    -- if renaming of type variables ended with errors (eg. there were
    -- not-in-scope variables) don't check the validity of injectivity
@@ -2494,9 +2533,10 @@ rnInjectivityAnn tvBndrs (L _ (TyVarSig _ resTv))
 rnInjectivityAnn _ _ (L srcSpan (InjectivityAnn x injFrom injTo)) =
    setSrcSpanA srcSpan $ do
    (injDecl', _) <- askNoErrs $ do
-     injFrom' <- rnLTyVar injFrom
-     injTo'   <- mapM rnLTyVar injTo
-     return $ L srcSpan (InjectivityAnn x (fmap greName injFrom') (fmap (fmap greName) injTo'))
+     injFromGre <- rnLTyVar (psLId injFrom)
+     injToGre   <- mapM (rnLTyVar . psLId) injTo
+     return $ L srcSpan (InjectivityAnn x (rnLIdP (fmap greName injFromGre))
+                                          (map (rnLIdP . fmap greName) injToGre))
    return $ injDecl'
 
 {-
@@ -2715,9 +2755,9 @@ rnFds fds
   where
     rn_fds :: FunDep GhcPs -> RnM (FunDep GhcRn)
     rn_fds (FunDep x tys1 tys2)
-      = do { tys1' <- rnHsTyVars tys1
-           ; tys2' <- rnHsTyVars tys2
-           ; return (FunDep x tys1' tys2') }
+      = do { tys1n <- rnHsTyVars (map psLId tys1)
+           ; tys2n <- rnHsTyVars (map psLId tys2)
+           ; return (FunDep x (map rnLIdP tys1n) (map rnLIdP tys2n)) }
 
 rnHsTyVars :: [LocatedN RdrName] -> RnM [LocatedN Name]
 rnHsTyVars tvs  = mapM rnHsTyVar tvs
