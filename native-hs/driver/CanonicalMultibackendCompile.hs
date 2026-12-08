@@ -165,6 +165,7 @@ runCompile opts = do
       reportUnsupported "pipeline" "no home modules captured"
     Right mods -> do
       let bodies = map cmOptimized mods
+          -- See Note [Canonical Worker Disambiguation].
           disambiguated = disambiguateTopBinders (coEntry opts) bodies
           renamed = countRenamed bodies disambiguated
       case mergeForLink True (coEntry opts) disambiguated of

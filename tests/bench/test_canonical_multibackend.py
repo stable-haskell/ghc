@@ -35,6 +35,59 @@ import run_canonical_multibackend as cmb
 import perf_dashboard as dash
 
 
+# Honest non-paired vocabulary (WO-CANON-MB-RUNTIME-HONESTY): the runner's
+# terminal statuses that never pair a ratio. ``unsupported-canonical-gap``
+# is the honest compile refusal (``CANONICAL_COMPILE_UNSUPPORTED``); the
+# remaining legs are honest *runtime* outcomes -- the compiler emitted an
+# artifact that then failed, mismatched, timed out, or never ran. Every
+# such cell must carry no timings and no pairing proof (INV-TEST-003).
+HONEST_NONPAIRED_STATUSES = frozenset({
+    cmb.STATUS_GAP,
+    cmb.STATUS_TARGET_EXEC_FAILED,
+    cmb.STATUS_MISMATCH,
+    cmb.STATUS_TIMEOUT,
+    cmb.STATUS_NATIVE_FAILED,
+    cmb.STATUS_RUNTIME_UNAVAILABLE,
+    cmb.STATUS_WASM_INVOKE_OK,
+})
+
+
+def assert_honest_nonpaired_cell(testcase: unittest.TestCase,
+                                 cell: dict) -> None:
+    """Pin the honesty contract for one non-paired campaign cell.
+
+    Root-cause anchor (job-1668 / ``x86_64-linux-9``): several CLR cells
+    in the committed suite35 receipt (e.g. ``higher-order-pap``,
+    ``rb-tree-map``, ``carry-overflow``, ``rfib``) throw an unhandled
+    ``GhcClr.Rts.BounceException`` out of ``$lgo$fiber`` workers at
+    *execution* time, while the identical canonical source pairs on
+    ``llvm-pb``. That is a genuine CLR emitter/RTS fiber-bounce defect
+    (the bounce escapes instead of resolving), not a compile-gap
+    classification issue -- and the runner records it honestly as
+    ``target-execute-failed`` (verdict ``compile_error``) with no
+    timings. Demanding ``CANONICAL_COMPILE_UNSUPPORTED`` for such cells
+    would mislabel a runtime crash as a compile refusal (dishonest);
+    accepting them requires the strengthened structural checks below.
+    """
+    status = cell.get("status")
+    testcase.assertIn(
+        status, HONEST_NONPAIRED_STATUSES,
+        msg=f"unknown non-paired status fails closed: {status!r} "
+            f"({cell.get('benchmark')}/{cell.get('variant')}/"
+            f"{cell.get('target')})")
+    note = cell.get("note") or ""
+    testcase.assertTrue(note, msg="honest non-paired cells name the failure")
+    if status == cmb.STATUS_GAP:
+        testcase.assertIn("CANONICAL_COMPILE_UNSUPPORTED", note)
+    testcase.assertNotIn("byte-identical stdout", note)
+    for key in ("native_ms", "target_ms", "ratio_target_over_native"):
+        testcase.assertNotIn(
+            key, cell,
+            msg=f"non-paired {status} cell must not record {key}: "
+                f"{cell.get('benchmark')}/{cell.get('variant')}/"
+                f"{cell.get('target')}")
+
+
 FAKE_STDOUT = "1 42\n2 43\nchecksum 99\n"
 FAKE_SAMPLES = [1000000, 2000000, 3000000]  # ns -> mean 2.0 ms
 
@@ -189,14 +242,35 @@ class MetricsAndArgvTests(unittest.TestCase):
                 "clr", dll, _args(dotnet="/x/dotnet"), ["--seed=1"], work)
             self.assertEqual(cmd[0], "/x/dotnet")
             self.assertIn(str(dll), cmd)
-            wasm = work / "target.wasm"
-            wasm.write_bytes(b"fake-wasm")
-            cmd = cmb.target_exec_command(
-                "wasmgc", wasm, _args(wasmtime="/x/wasmtime"),
-                ["--seed=1"], work)
-            self.assertIn(str(wasm), cmd)
             self.assertNotIn("live-", " ".join(cmd))
             self.assertNotIn("mini", " ".join(cmd))
+
+    def test_regression_wasmgc_argv_leg_refused_fail_closed(self) -> None:
+        """Regression: ``wasmgc`` legs invoke worker entries via
+        ``resolve_wasm_executor``/``finish_wasmgc_cell`` (see Note
+        [WasmGC worker-entry live legs]), never via harness argv -- the
+        old ``target_exec_command("wasmgc", ...)`` path that wrapped the
+        artifact with ``wasmtime`` + argv is gone and must stay gone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            wasm = work / "target.wasm"
+            wasm.write_bytes(b"fake-wasm")
+            with self.assertRaises(ValueError) as ctx:
+                cmb.target_exec_command(
+                    "wasmgc", wasm, _args(wasmtime="/x/wasmtime"),
+                    ["--seed=1"], work)
+            self.assertIn("resolve_wasm_executor", str(ctx.exception))
+
+    def test_negative_unknown_target_refused(self) -> None:
+        """Negative (-): unknown targets fail closed instead of
+        fabricating an execution command."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            dll = work / "target.dll"
+            dll.write_bytes(b"fake-dll")
+            with self.assertRaises(ValueError):
+                cmb.target_exec_command(
+                    "jvm25", dll, _args(), ["--seed=1"], work)
 
 
 class ProtectedOutputTests(unittest.TestCase):
@@ -792,14 +866,17 @@ class ClosedGapEndToEndRegressionTests(unittest.TestCase):
 
     def test_negative_remaining_gaps_stay_honest(self) -> None:
         """Negative (-): no remaining gap may masquerade as a pair, and
-        no gap note may claim a pairing proof it does not carry."""
+        no gap note may claim a pairing proof it does not carry.
+
+        See ``assert_honest_nonpaired_cell`` for the job-1668
+        ``BounceException`` root-cause anchor: honest runtime failures
+        (``target-execute-failed`` et al.) are accepted with no timings
+        and no pairing proof, never as compile gaps."""
         for cell in self._cells():
             status = cell.get("status")
             if status == "paired":
                 continue
-            note = cell.get("note") or ""
-            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", note)
-            self.assertNotIn("byte-identical stdout", note)
+            assert_honest_nonpaired_cell(self, cell)
 
     def test_positive_paired_cells_prove_canary(self) -> None:
         """Positive (+): every paired cell carries the INV-TEST-004
@@ -817,6 +894,99 @@ class ClosedGapEndToEndRegressionTests(unittest.TestCase):
             self.assertTrue(cell.get("same_argv"))
             self.assertTrue(cell.get("seeded_canary_passed"),
                             cell.get("seeded_canary_note"))
+
+
+class RuntimeFailureHonestyTriadTests(unittest.TestCase):
+    """WO-CANON-MB-RUNTIME-HONESTY (+/-/regression triad, INV-QUAL-007):
+    honest runtime outcomes are not compile gaps.
+
+    Regression anchor: job-1668 (``x86_64-linux-9``) failed
+    ``test_negative_remaining_gaps_stay_honest`` with
+    ``'CANONICAL_COMPILE_UNSUPPORTED' not found in "target execution
+    failed: Unhandled exception. GhcClr.Rts.BounceException: ..."``.
+    The old test demanded a compile-gap note for every non-paired cell,
+    but the committed suite35 receipt honestly records CLR *runtime*
+    throws (``$lgo$fiber`` bounces escaping on ``higher-order-pap``,
+    ``rb-tree-map``, ``carry-overflow``, ``rfib`` -- shapes that pair
+    on ``llvm-pb`` from the identical source, i.e. a genuine CLR
+    emitter/RTS fiber-bounce defect) as ``target-execute-failed`` with
+    verdict ``compile_error`` and no timings.
+    """
+
+    RECEIPT = ModuleQualifiedDisambiguationTests.RECEIPT
+
+    @classmethod
+    def _cells(cls) -> list:
+        try:
+            receipt = json.loads(cls.RECEIPT.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise AssertionError(f"cannot parse committed campaign receipt: {exc}")
+        cells = receipt.get("cells")
+        if not isinstance(cells, list) or not cells:
+            raise AssertionError("committed campaign receipt carries no cells")
+        return cells
+
+    def test_regression_bounce_cells_are_execute_failed_not_gaps(self) -> None:
+        """Regression: the exact job-1668 ``BounceException`` signature
+        is present in the receipt and every such cell is classified
+        ``target-execute-failed`` (never paired, never a compile gap)
+        with no timings -- fails on any tree that relabels runtime
+        crashes as compile refusals or, worse, pairs them."""
+        bounced = [c for c in self._cells()
+                   if "BounceException" in str(c.get("note") or "")]
+        self.assertTrue(
+            bounced,
+            msg="job-1668 regression anchor gone: no BounceException "
+                "cell in the committed receipt")
+        for cell in bounced:
+            self.assertEqual(cell.get("status"),
+                             cmb.STATUS_TARGET_EXEC_FAILED)
+            self.assertNotIn("CANONICAL_COMPILE_UNSUPPORTED",
+                             str(cell.get("note") or ""))
+            assert_honest_nonpaired_cell(self, cell)
+
+    def test_positive_honest_runtime_cells_carry_no_timings(self) -> None:
+        """Positive (+): every honest runtime outcome in the committed
+        receipt (``target-execute-failed``, ``stdout-mismatch``) proves
+        the failure with no timings, no ratio, and no pairing-proof
+        claim; compile-gap cells keep the honest ``stage=`` prefix."""
+        seen: set = set()
+        for cell in self._cells():
+            status = cell.get("status")
+            if status == cmb.STATUS_PAIRED:
+                continue
+            assert_honest_nonpaired_cell(self, cell)
+            seen.add(status)
+        self.assertIn(cmb.STATUS_GAP, seen)
+        self.assertIn(cmb.STATUS_TARGET_EXEC_FAILED, seen)
+
+    def test_negative_fabricated_cells_fail_closed(self) -> None:
+        """Negative (-): the honesty helper itself fails closed --
+        unknown statuses, smuggled timings/ratios, and pairing-proof
+        claims on non-paired cells are refused, never silently
+        accepted."""
+        gap = {"benchmark": "fib", "variant": "default", "target": "clr",
+               "status": cmb.STATUS_GAP,
+               "note": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target "
+                       "reason=honest"}
+        assert_honest_nonpaired_cell(self, gap)
+        runtime = {"benchmark": "rfib", "variant": "default",
+                   "target": "clr", "status": cmb.STATUS_TARGET_EXEC_FAILED,
+                   "note": "target execution failed: BounceException"}
+        assert_honest_nonpaired_cell(self, runtime)
+        with self.assertRaises(AssertionError):
+            assert_honest_nonpaired_cell(
+                self, {**runtime, "status": "paired-by-fiat"})
+        with self.assertRaises(AssertionError):
+            assert_honest_nonpaired_cell(
+                self, {**runtime, "native_ms": 1.0, "target_ms": 2.0,
+                       "ratio_target_over_native": 2.0})
+        with self.assertRaises(AssertionError):
+            assert_honest_nonpaired_cell(
+                self, {**runtime,
+                       "note": "byte-identical stdout (64B); no failure"})
+        with self.assertRaises(AssertionError):
+            assert_honest_nonpaired_cell(self, {**runtime, "note": ""})
 
 
 class ForeignClockClrContractTests(unittest.TestCase):
@@ -1115,14 +1285,17 @@ class ClockGapEndToEndRegressionTests(unittest.TestCase):
 
     def test_negative_remaining_gaps_stay_honest(self) -> None:
         """Negative (-): no remaining gap may masquerade as a pair,
-        and no gap note may claim a pairing proof it does not carry."""
+        and no gap note may claim a pairing proof it does not carry.
+
+        See ``assert_honest_nonpaired_cell`` for the job-1668
+        ``BounceException`` root-cause anchor: honest runtime failures
+        (``target-execute-failed`` et al.) are accepted with no timings
+        and no pairing proof, never as compile gaps."""
         for cell in self._cells():
             status = cell.get("status")
             if status == "paired":
                 continue
-            note = cell.get("note") or ""
-            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", note)
-            self.assertNotIn("byte-identical stdout", note)
+            assert_honest_nonpaired_cell(self, cell)
 
     def test_positive_paired_cells_prove_canary(self) -> None:
         """Positive (+): every paired cell carries the INV-TEST-004
