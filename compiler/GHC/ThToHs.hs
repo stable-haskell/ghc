@@ -1391,10 +1391,13 @@ cvtStmt (TH.ParS dss)  = case nonEmpty dss of
     Nothing -> failWith EmptyParStmt
     Just dss -> do
       { dss' <- mapM cvt_one dss
-      ; returnLA $ ParStmt noExtField dss' noExpr noSyntaxExpr }
+      -- Parsed SyntaxExpr is NoExtField. MicroHs instantiates
+      -- polymorphic noSyntaxExpr as SyntaxExprGhc a before that
+      -- reduction, so use the Parsed value directly. Same value.
+      ; returnLA $ ParStmt noExtField dss' noExpr noExtField }
   where
     cvt_one ds = do { ds' <- cvtStmts ds
-                    ; return (ParStmtBlock noExtField ds' undefined noSyntaxExpr) }
+                    ; return (ParStmtBlock noExtField ds' undefined noExtField) }
 cvtStmt (TH.RecS ss) = do { ss' <- mapM cvtStmt ss
                           ; rec_stmt <- wrapParLA (mkRecStmt noAnn) ss'
                           ; returnLA rec_stmt }
