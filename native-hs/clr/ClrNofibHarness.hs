@@ -92,6 +92,7 @@ import ClrAotSingleCapOpt (optimizeCilForAotSingleCap)
 import qualified Data.ByteString as BS
 import Data.Int (Int32)
 import Data.List (isInfixOf, permutations, sort)
+import qualified Data.List (foldl')
 import Data.Word (Word32)
 import qualified Jstg.Ast as Ast
 import JstgToCil (lowerDocWithName)
@@ -1452,8 +1453,10 @@ nofibKernels =
         , "  where go c (0 : _) = c"
         , "        go c xs@(k : _) = go (c + 1) (reverse pre ++ post)"
         , "          where (pre, post) = splitAt (k + 1) xs"
-        , "        go _ [] = 0"]
-        "maximum (map flipsCount (permutations [0 .. 6]))")
+        , "        go _ [] = 0"
+        , "maxList (x : xs) = foldl max x xs"
+        , "maxList [] = 0"]
+        "maxList (map flipsCount (permutations [0 .. 6]))")
   , NofibKernel "pidigits" [] (VInt (bbpDigitRef 3)) pidigitsAsm
       "shootout" "15\n"
       (nativeProg "Int"
@@ -1582,7 +1585,7 @@ nofibKernels =
   , NofibKernel "rpnEval" [] (VInt rpnRef) rpnEvalAsm
       "real" "33\n"
       (nativeProg "Int"
-        ["rpn = head (foldl step [] [3, 4, -1, 5, -3, 2, -2])"
+        ["rpn = case foldl step [] [3, 4, -1, 5, -3, 2, -2] of [v] -> v; _ -> 0"
         , "  where step (b : a : rest) (-1) = (a + b) : rest"
         , "        step (b : a : rest) (-2) = (a - b) : rest"
         , "        step (b : a : rest) _ = (a * b) : rest"
@@ -1743,7 +1746,7 @@ nofibReportJsonB10 results =
 -- one walk replaces the @length@ plus @length . filter nrPass@
 -- pair (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
 reportCountsB3 :: [NofibResult] -> (Int, Int)
-reportCountsB3 = foldl' step (0, 0)
+reportCountsB3 = Data.List.foldl' step (0, 0)
   where
     step :: (Int, Int) -> NofibResult -> (Int, Int)
     step (total, passed) r =

@@ -93,6 +93,7 @@ import ClrLiveKernelsTier3 (tier3Kernels)
 import ClrLiveKernelsTier4 (tier4Kernels)
 import Data.Char (intToDigit, ord)
 import Data.List (stripPrefix)
+import qualified Data.List (foldl')
 
 -- ------------------------------------------------------------ kernel lists
 
@@ -229,7 +230,7 @@ checkSamplesB3 xs
   | hasNeg = Left "ClrLiveRunner: negative timing sample"
   | otherwise = Right ()
   where
-    (hasNaN, hasInf, hasNeg) = foldl' step (False, False, False) xs
+    (hasNaN, hasInf, hasNeg) = Data.List.foldl' step (False, False, False) xs
     step :: (Bool, Bool, Bool) -> Double -> (Bool, Bool, Bool)
     step (sawNaN, sawInf, sawNeg) x =
       let sawNaN' = sawNaN || isNaN x
@@ -242,7 +243,7 @@ checkSamplesB3 xs
 -- build plus the length traversal
 -- (see Note [B3 CLR Runner Perf]).
 countIfB3 :: (a -> Bool) -> [a] -> Int
-countIfB3 keep xs = foldl' step 0 xs
+countIfB3 keep xs = Data.List.foldl' step 0 xs
   where
     step acc x =
       let acc' = if keep x then acc + 1 else acc

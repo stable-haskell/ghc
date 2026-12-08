@@ -63,6 +63,7 @@ module ClrPerfJsonEmitter
   ) where
 
 import ClrBenchCorpus (KernelSpec (..), kernelModules)
+import qualified Data.List (foldl')
 import MstgAst (miName, mstgName)
 import ClrTelemetryProfiler
   ( KernelTelemetry (..)
@@ -248,7 +249,7 @@ data TotalsB11 = TotalsB11
 -- one 'sum' traversal per metric; this runs one traversal total
 -- with the same arithmetic on every row.
 totalsB11 :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> TotalsB11
-totalsB11 = foldl' step zero
+totalsB11 = Data.List.foldl' step zero
   where
     zero :: TotalsB11
     zero = TotalsB11 0 0 0 0 0 0 0 0 0 0
