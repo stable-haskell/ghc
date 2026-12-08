@@ -164,6 +164,15 @@ gReloc =
 -- Veneers + literal pools (positive: exact words; negative: misalignment).
 -- ---------------------------------------------------------------------------
 
+-- | Total second-word probe (no partial '(!!)'): the interworking
+-- veneer is exactly @[ldr pc, target .|. 1]@, so the address is
+-- preserved iff the second word masks back to the target.
+veneerTargetPreserved :: Word32 -> Bool
+veneerTargetPreserved target =
+  case genArmToThumbVeneerV6 target of
+    (_ : addrWord : _) -> (addrWord .&. 0xFFFFFFFE) == target
+    _ -> False
+
 gVeneer :: [Check]
 gVeneer =
   [ ("veneer: near branch needs none", not (needsVeneerV6 0x10000 0x10010))
@@ -171,7 +180,7 @@ gVeneer =
   , ("veneer: misaligned needs veneer", needsVeneerV6 0x10000 0x10011)
   , ("veneer: branch words", genArmV6BranchVeneer 0x20000 == [0xE51FF004, 0x20000])
   , ("veneer: interworking sets Thumb bit", genArmToThumbVeneerV6 0x20000 == [0xE51FF004, 0x20001])
-  , ("veneer: interworking preserves addr", genArmToThumbVeneerV6 0x20000 !! 1 .&. 0xFFFFFFFE == 0x20000)
+  , ("veneer: interworking preserves addr", veneerTargetPreserved 0x20000)
   , ("pool: word load in range", isRight (litPoolOffset LP_Word 0x10000 0x10008))
   , ("pool: word load PC+8 bias", litPoolOffset LP_Word 0x10000 0x10008 == Right 0)
   , ("pool: plan aligned", length (either (const []) id (planLiteralPool 0x11000 [1, 2, 3])) == 3)

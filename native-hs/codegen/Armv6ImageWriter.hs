@@ -121,8 +121,30 @@ hexWord w = pad 8 (go w "")
     go :: Word32 -> String -> String
     go 0 acc = if null acc then "0" else acc
     go n acc =
-      let d = "0123456789abcdef" !! fromIntegral (n .&. 0xF)
+      -- Total: explicit nibble-to-digit mapping (no partial '(!!)'
+      -- over the digit string; the mask keeps the index in 0..15).
+      let d = hexDigit (n .&. 0xF)
       in go (n `shiftR` 4) (d : acc)
+    -- | Total hex digit for a masked nibble; the fallback is
+    -- unreachable after the 4-bit mask and fails closed to '0'.
+    hexDigit :: Word32 -> Char
+    hexDigit 0 = '0'
+    hexDigit 1 = '1'
+    hexDigit 2 = '2'
+    hexDigit 3 = '3'
+    hexDigit 4 = '4'
+    hexDigit 5 = '5'
+    hexDigit 6 = '6'
+    hexDigit 7 = '7'
+    hexDigit 8 = '8'
+    hexDigit 9 = '9'
+    hexDigit 10 = 'a'
+    hexDigit 11 = 'b'
+    hexDigit 12 = 'c'
+    hexDigit 13 = 'd'
+    hexDigit 14 = 'e'
+    hexDigit 15 = 'f'
+    hexDigit _ = '0'
     pad :: Int -> String -> String
     pad n s = replicate (n - length s) '0' ++ s
 
