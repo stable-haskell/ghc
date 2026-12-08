@@ -163,7 +163,11 @@ isClockDowncall FfiUnsafe entry args ret =
   Set.member entry clockEntrySetB3
     && null args
     && (ret == FfiWord || ret == FfiInt)
-isClockDowncall _ _ _ _ = False
+-- Every blocking mode is named explicitly: a future 'FfiSafety'
+-- variant fails compilation here (via @-Wincomplete-uni-patterns@)
+-- instead of silently leaving the P/Invoke path.
+isClockDowncall FfiSafe _ _ _ = False
+isClockDowncall FfiInterruptible _ _ _ = False
 
 -- | Framework-call descriptor for an admitted monotonic-clock
 -- downcall (See Note [Foreign Clock Calls] in JstgToCil): direct

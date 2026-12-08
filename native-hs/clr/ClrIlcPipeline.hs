@@ -176,11 +176,17 @@ ridExeExt r
   | isWindowsRid r = ".exe"
   | otherwise = ""
 
--- | True for the Windows RIDs (PE32+ @.exe@ emission).
+-- | True for the Windows RIDs (PE32+ @.exe@ emission). Every
+-- constructor is named explicitly: a future 'TargetRid' variant
+-- fails compilation here (via @-Wincomplete-uni-patterns@) instead
+-- of silently classifying as non-Windows.
 isWindowsRid :: TargetRid -> Bool
 isWindowsRid RidWinX64 = True
 isWindowsRid RidWinArm64 = True
-isWindowsRid _ = False
+isWindowsRid RidOsxArm64 = False
+isWindowsRid RidOsxX64 = False
+isWindowsRid RidLinuxX64 = False
+isWindowsRid RidLinuxArm64 = False
 
 -- | Bare @ilc@ tool name: resolved via @PATH@, never an absolute path.
 ilcToolName :: String
