@@ -43,14 +43,15 @@
 -- worktree. Exit @0@ iff every assertion holds.
 module Main (main) where
 
+import Control.Exception (SomeException, try)
 import Control.Monad (when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
 import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode,
                        readProcessWithExitCode)
@@ -68,22 +69,79 @@ import MstgToLlvmBitcode
 tmpRoot :: FilePath
 tmpRoot = "/private/tmp/jvm-ghc-wo-adr0033/adr0033"
 
-envDefault :: String -> String -> IO String
-envDefault var def = do
-  found <- lookupEnv var
-  case found of
-    Just path -> return path
-    Nothing -> return def
+-- Note [LLVM tool discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
+-- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
+-- ONLY when the binary exists there. A missing store path is never invoked
+-- (no @posix_spawnp: does not exist@ crash); when a tool is absent
+-- everywhere the dependent legs report @SKIP ... (tool absent)@ and pass,
+-- so Linux runners without the macOS store paths stay green while macOS
+-- still runs every oracle leg.
+pinnedLLVM21Dir :: FilePath
+pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
-llvm21Bin :: IO FilePath
-llvm21Bin =
-  envDefault "LLVM21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
+pinnedClangS390xFile :: FilePath
+pinnedClangS390xFile =
+  "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang"
 
-clangS390xBin :: IO FilePath
-clangS390xBin =
-  envDefault "CLANG_S390X_BIN"
-    "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang"
+-- | Tools the s390x tool legs need from an LLVM 21 bin dir.
+llvm21Tools :: [String]
+llvm21Tools = ["llvm-bcanalyzer", "opt", "llvm-dis", "llvm-readobj"]
+
+-- | 'resolveToolDir envVar tools pinned': env dir first (when it carries
+-- every tool), then the @PATH@ dir of the first tool (when it carries every
+-- tool), then the pinned store dir (only when it exists with every tool).
+-- Never resolves to a missing dir.
+resolveToolDir :: String -> [String] -> FilePath -> IO (Maybe FilePath)
+resolveToolDir envVar tools pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just dir | not (null dir) -> do
+      ok <- dirHasTools dir
+      if ok then return (Just dir) else searchPath
+    _ -> searchPath
+  where
+    searchPath = case tools of
+      [] -> checkPinned
+      (firstTool : _) -> do
+        mFound <- findExecutable firstTool
+        case mFound of
+          Just p -> do
+            let dir = takeDirectory p
+            ok <- dirHasTools dir
+            if ok then return (Just dir) else checkPinned
+          Nothing -> checkPinned
+    checkPinned = do
+      ok <- dirHasTools pinned
+      return (if ok then Just pinned else Nothing)
+    dirHasTools dir =
+      fmap and (mapM (doesFileExist . (dir </>)) tools)
+
+-- | 'resolveToolFile envVar pinned': env file first, then @PATH@ by
+-- basename, then the pinned file (only when it exists). Never a missing path.
+resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
+resolveToolFile envVar pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just p | not (null p) -> do
+      ok <- doesFileExist p
+      if ok then return (Just p) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable (takeFileName pinned)
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          ok <- doesFileExist pinned
+          return (if ok then Just pinned else Nothing)
+
+llvm21Bin :: IO (Maybe FilePath)
+llvm21Bin = resolveToolDir "LLVM21_BIN" llvm21Tools pinnedLLVM21Dir
+
+clangS390xBin :: IO (Maybe FilePath)
+clangS390xBin = resolveToolFile "CLANG_S390X_BIN" pinnedClangS390xFile
 
 -- Note [ADR-0033 Shape-Table Fuel Contract]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -903,22 +961,29 @@ pureChecks totalRef failedRef = do
 -- * Tool-backed assertions (s390x cross-compile + object audit)
 -- ---------------------------------------------------------------------------
 
+-- | Exception-safe: a vanished binary reports failure instead of
+-- crashing the harness with @posix_spawnp: does not exist@.
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
-  (code, _out, err) <- readProcessWithExitCode cmd args ""
-  case code of
-    ExitSuccess -> return True
-    ExitFailure n -> do
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right (ExitSuccess, _, _) -> return True
+    Right (ExitFailure n, _, err) -> do
       hPutStrLn stderr
         ("command failed (" ++ show n ++ "): " ++ unwords (cmd : args))
       hPutStrLn stderr (take 2000 err)
+      return False
+    Left e -> do
+      hPutStrLn stderr
+        ("command failed (spawn): " ++ unwords (cmd : args) ++ "\n" ++ show e)
       return False
 
 toolChecks :: IORef Int -> IORef Int -> IO Bool
 toolChecks totalRef failedRef = do
   let ck = check totalRef failedRef
-  l21 <- llvm21Bin
-  clang <- clangS390xBin
+  mL21 <- llvm21Bin
+  mClang <- clangS390xBin
   let bcPath = tmpRoot </> "add2.s390x.bc"
       objPath = tmpRoot </> "add2.s390x.o"
   s390xMod <- case lowerS390x docAdd2 of
@@ -936,19 +1001,6 @@ toolChecks totalRef failedRef = do
       else do
         content <- BS.readFile bcPath
         return (BS.length content > 0)
-  okBcanalyzer <- ck "tool: llvm-bcanalyzer accepts s390x .bc" $
-    runTool (l21 </> "llvm-bcanalyzer") [bcPath]
-  okVerify <- ck "tool: opt verifies s390x .bc" $
-    runTool (l21 </> "opt") ["-passes=verify", "-disable-output", bcPath]
-  okDisLayout <- ck "tool: s390x disassembly carries E-m:e- datalayout" $ do
-    (code, out, _) <-
-      readProcessWithExitCode (l21 </> "llvm-dis") ["-o", "-", bcPath] ""
-    return (code == ExitSuccess && "E-m:e-i1:8:16" `isInfixOf` out)
-  okDisTriple <- ck "tool: s390x disassembly carries s390x triple" $ do
-    (code, out, _) <-
-      readProcessWithExitCode (l21 </> "llvm-dis") ["-o", "-", bcPath] ""
-    return (code == ExitSuccess
-      && "target triple = \"s390x-ibm-linux-gnu\"" `isInfixOf` out)
   okScrubDrops <- ck "tool: hardening scrub drops zerocallusedregs" $
     return (scrubS390xHardening [("NIX_HARDENING_ENABLE", "pic relro zerocallusedregs fortify")]
       == [("NIX_HARDENING_ENABLE", "pic relro fortify")])
@@ -957,36 +1009,54 @@ toolChecks totalRef failedRef = do
       == [("PATH", "/bin"), ("NIX_HARDENING_ENABLE", "pic relro")]
       && scrubS390xHardening [("OTHER", "zerocallusedregs")]
         == [("OTHER", "zerocallusedregs")])
-  okClang <- ck "tool: clang assembles s390x .bc (--target=s390x)" $ do
-    (code, _out, err) <- runClangS390x clang
-      ["--target=s390x-ibm-linux-gnu", "-c", bcPath, "-o", objPath]
-    when (code /= ExitSuccess) (hPutStrLn stderr (take 2000 err))
-    return (code == ExitSuccess)
-  okMachine <- ck "tool: object machine is EM_S390 (22)" $ do
-    (code, out, _) <- readProcessWithExitCode (l21 </> "llvm-readobj")
-      ["--file-headers", objPath] ""
-    return (code == ExitSuccess && "EM_S390" `isInfixOf` out)
-  okEndian <- ck "tool: object is big-endian ELF64 (ELFDATA2MSB)" $ do
-    (code, out, _) <- readProcessWithExitCode (l21 </> "llvm-readobj")
-      ["--file-headers", objPath] ""
-    return (code == ExitSuccess
-      && ("BigEndian (0x2)" `isInfixOf` out || "MSB" `isInfixOf` out || "elf64-big" `isInfixOf` out)
-      && ("Class: 64-bit" `isInfixOf` out || "ELF64" `isInfixOf` out || "elf64-" `isInfixOf` out))
-  okHostVerify <- ck "tool: opt verifies host .bc" $ do
-    case lowerHost docAdd2 of
-      Left err -> do
-        hPutStrLn stderr ("lowerHost docAdd2 failed: " ++ err)
-        return False
-      Right modul -> do
-        let hostBc = tmpRoot </> "add2.host.bc"
-        BS.writeFile hostBc (encodeModule modul)
-        runTool (l21 </> "opt")
-          ["-passes=verify", "-disable-output", hostBc]
-  return (and
-    [ okBc, okBcanalyzer, okVerify, okDisLayout, okDisTriple
-    , okScrubDrops, okScrubKeeps
-    , okClang, okMachine, okEndian, okHostVerify
-    ])
+  okTools <- case (mL21, mClang) of
+    (Just l21, Just clang) -> do
+      okBcanalyzer <- ck "tool: llvm-bcanalyzer accepts s390x .bc" $
+        runTool (l21 </> "llvm-bcanalyzer") [bcPath]
+      okVerify <- ck "tool: opt verifies s390x .bc" $
+        runTool (l21 </> "opt") ["-passes=verify", "-disable-output", bcPath]
+      okDisLayout <- ck "tool: s390x disassembly carries E-m:e- datalayout" $ do
+        (code, out, _) <-
+          readProcessWithExitCode (l21 </> "llvm-dis") ["-o", "-", bcPath] ""
+        return (code == ExitSuccess && "E-m:e-i1:8:16" `isInfixOf` out)
+      okDisTriple <- ck "tool: s390x disassembly carries s390x triple" $ do
+        (code, out, _) <-
+          readProcessWithExitCode (l21 </> "llvm-dis") ["-o", "-", bcPath] ""
+        return (code == ExitSuccess
+          && "target triple = \"s390x-ibm-linux-gnu\"" `isInfixOf` out)
+      okClang <- ck "tool: clang assembles s390x .bc (--target=s390x)" $ do
+        (code, _out, err) <- runClangS390x clang
+          ["--target=s390x-ibm-linux-gnu", "-c", bcPath, "-o", objPath]
+        when (code /= ExitSuccess) (hPutStrLn stderr (take 2000 err))
+        return (code == ExitSuccess)
+      okMachine <- ck "tool: object machine is EM_S390 (22)" $ do
+        (code, out, _) <- readProcessWithExitCode (l21 </> "llvm-readobj")
+          ["--file-headers", objPath] ""
+        return (code == ExitSuccess && "EM_S390" `isInfixOf` out)
+      okEndian <- ck "tool: object is big-endian ELF64 (ELFDATA2MSB)" $ do
+        (code, out, _) <- readProcessWithExitCode (l21 </> "llvm-readobj")
+          ["--file-headers", objPath] ""
+        return (code == ExitSuccess
+          && ("BigEndian (0x2)" `isInfixOf` out || "MSB" `isInfixOf` out || "elf64-big" `isInfixOf` out)
+          && ("Class: 64-bit" `isInfixOf` out || "ELF64" `isInfixOf` out || "elf64-" `isInfixOf` out))
+      okHostVerify <- ck "tool: opt verifies host .bc" $ do
+        case lowerHost docAdd2 of
+          Left err -> do
+            hPutStrLn stderr ("lowerHost docAdd2 failed: " ++ err)
+            return False
+          Right modul -> do
+            let hostBc = tmpRoot </> "add2.host.bc"
+            BS.writeFile hostBc (encodeModule modul)
+            runTool (l21 </> "opt")
+              ["-passes=verify", "-disable-output", hostBc]
+      return (and
+        [ okBcanalyzer, okVerify, okDisLayout, okDisTriple
+        , okClang, okMachine, okEndian, okHostVerify
+        ])
+    _ -> do
+      putStrLn "SKIP tool: s390x oracle legs (tool absent)"
+      return True
+  return (and [okBc, okScrubDrops, okScrubKeeps, okTools])
 
 -- ---------------------------------------------------------------------------
 -- * Main

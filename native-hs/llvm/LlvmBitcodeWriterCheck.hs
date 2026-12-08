@@ -25,15 +25,17 @@ import Bitstream
 import LlvmBitcodeAst
 import LlvmBitcodeWriter
 
+import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.List (isInfixOf)
 import Data.Word (Word64)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath (takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
 
@@ -725,22 +727,85 @@ modE = LlvmModule
 tmpRoot :: FilePath
 tmpRoot = "/tmp/wt-llvm-a1-oracle"
 
--- | Environment override with a pinned default.
-envDefault :: String -> String -> IO String
-envDefault var def = do
-  m <- lookupEnv var
-  return $ case m of
-    Just v -> v
-    Nothing -> def
+-- Note [LLVM tool discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- LLVM binaries resolve in priority order: the @*_BIN@ env dir wins, then
+-- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
+-- ONLY when the binary exists there. A missing store path is never invoked
+-- (no @posix_spawnp: does not exist@ crash); when a tool is absent
+-- everywhere the leg reports @SKIP ... (tool absent)@ and passes, so Linux
+-- runners without the macOS store paths stay green while macOS still runs
+-- every oracle leg.
+pinnedLLVM21Dir :: FilePath
+pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
--- | Run an external tool, reporting its stderr on failure.
+pinnedLLVM16Dir :: FilePath
+pinnedLLVM16Dir = "/nix/store/1hy3d8aydg0cvzzi8yvj976p7j9cbxpm-llvm-16.0.6/bin"
+
+-- | 'resolveBinIn envVar tool pinnedDir': env dir first, then @PATH@, then
+-- the pinned store dir when the binary exists there. Never a missing path.
+resolveBinIn :: String -> String -> FilePath -> IO (Maybe FilePath)
+resolveBinIn envVar tool pinnedDir = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just dir | not (null dir) -> do
+      ok <- doesFileExist (dir </> tool)
+      if ok then return (Just (dir </> tool)) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable tool
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          let cand = pinnedDir </> tool
+          ok <- doesFileExist cand
+          return (if ok then Just cand else Nothing)
+
+-- | 'resolveToolFile envVar pinnedFile': env file first, then @PATH@ by
+-- basename, then the pinned file when it exists. Never a missing path.
+resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
+resolveToolFile envVar pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just p | not (null p) -> do
+      ok <- doesFileExist p
+      if ok then return (Just p) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable (takeFileName pinned)
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          ok <- doesFileExist pinned
+          return (if ok then Just pinned else Nothing)
+
+-- | External oracle binaries; 'Nothing' means the tool is absent and its
+-- legs SKIP instead of failing.
+data ExtTools = ExtTools
+  { extBcanalyzer21 :: !(Maybe FilePath)
+  , extDis21 :: !(Maybe FilePath)
+  , extOpt21 :: !(Maybe FilePath)
+  , extDis16 :: !(Maybe FilePath)
+  }
+
+-- | Run an external tool, reporting its stderr on failure. Exception-safe:
+-- a vanished binary reports failure instead of crashing the harness with
+-- @posix_spawnp: does not exist@.
 runTool :: String -> [String] -> IO Bool
 runTool cmd args = do
-  (code, _out, err) <- readProcessWithExitCode cmd args ""
-  if code == ExitSuccess
-    then return True
-    else do
-      hPutStrLn stderr ("FAILED: " ++ unwords (cmd : args) ++ "\n" ++ err)
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right (ExitSuccess, _, _) -> return True
+    Right (ExitFailure n, _, err) -> do
+      hPutStrLn stderr ("FAILED: " ++ unwords (cmd : args)
+        ++ " (exit " ++ show n ++ ")\n" ++ err)
+      return False
+    Left e -> do
+      hPutStrLn stderr ("FAILED: " ++ unwords (cmd : args)
+        ++ "\n" ++ show e)
       return False
 
 -- | Report a named sub-result in @PASS/FAIL@ form.
@@ -750,12 +815,20 @@ report name ok = do
   putStrLn ((if ok' then "PASS " else "FAIL ") ++ name)
   return ok'
 
+-- | Report an external leg: @SKIP@ when the tool is absent (never a
+-- failure), @PASS\/FAIL@ otherwise.
+extLeg :: String -> Maybe FilePath -> [String] -> IO Bool
+extLeg name Nothing _ = do
+  putStrLn ("SKIP " ++ name ++ " (tool absent)")
+  return True
+extLeg name (Just bin) args = report name =<< runTool bin args
+
 -- | Full oracle battery for one emitted module: byte determinism,
 -- LLVM 21 @llvm-bcanalyzer@, @llvm-dis@ and
 -- @opt -passes='verify,default\<O2\>'@, LLVM 16 @llvm-dis@, and a
 -- compact-binary assertion against the LLVM 21 disassembly.
-checkModule :: FilePath -> FilePath -> String -> LlvmModule -> Bool -> IO Bool
-checkModule llvm21 llvm16 name m wantCompact = do
+checkModule :: ExtTools -> String -> LlvmModule -> Bool -> IO Bool
+checkModule tools name m wantCompact = do
   let bc = tmpRoot ++ "/" ++ name ++ ".bc"
       ll21 = tmpRoot ++ "/" ++ name ++ "-21.ll"
       ll16 = tmpRoot ++ "/" ++ name ++ "-16.ll"
@@ -764,15 +837,11 @@ checkModule llvm21 llvm16 name m wantCompact = do
   fileBs <- BS.readFile bc
   det <- report (name ++ " deterministic")
     (fileBs == encodeModule m)
-  ban <- report (name ++ " bcanalyzer-21")
-    =<< runTool (llvm21 ++ "/llvm-bcanalyzer") [bc]
-  dis21 <- report (name ++ " llvm-dis-21")
-    =<< runTool (llvm21 ++ "/llvm-dis") ["-o", ll21, bc]
-  optOk <- report (name ++ " opt-verify-O2")
-    =<< runTool (llvm21 ++ "/opt")
-          ["-passes=verify,default<O2>", "-o", optBc, bc]
-  dis16 <- report (name ++ " llvm-dis-16")
-    =<< runTool (llvm16 ++ "/llvm-dis") ["-o", ll16, bc]
+  ban <- extLeg (name ++ " bcanalyzer-21") (extBcanalyzer21 tools) [bc]
+  dis21 <- extLeg (name ++ " llvm-dis-21") (extDis21 tools) ["-o", ll21, bc]
+  optOk <- extLeg (name ++ " opt-verify-O2") (extOpt21 tools)
+    ["-passes=verify,default<O2>", "-o", optBc, bc]
+  dis16 <- extLeg (name ++ " llvm-dis-16") (extDis16 tools) ["-o", ll16, bc]
   -- Compactness is only meaningful for substantive modules: even
   -- @llvm-as@ emits 4-5x the textual size on tiny modules (fixed
   -- container overhead: ident, strtab, metadata-kind boilerplate).
@@ -785,17 +854,25 @@ checkModule llvm21 llvm16 name m wantCompact = do
   return (and [det, ban, dis21, optOk, dis16, sizeOk])
 
 -- | Link an emitted module with @clang -O2 -Wl,-dead_strip@.
-linkExe :: FilePath -> String -> IO (Bool, FilePath)
-linkExe clangBin name = do
+-- 'Nothing' means clang is absent: the link leg SKIPs.
+linkExe :: Maybe FilePath -> String -> IO (Bool, FilePath)
+linkExe Nothing name = do
+  putStrLn ("SKIP " ++ name ++ " link (tool absent)")
+  return (False, tmpRoot ++ "/" ++ name)
+linkExe (Just clangBin) name = do
   let bc = tmpRoot ++ "/" ++ name ++ ".bc"
       exe = tmpRoot ++ "/" ++ name
   ok <- runTool clangBin ["-O2", "-Wl,-dead_strip", bc, "-o", exe]
   return (ok, exe)
 
 -- | Linked program must exit with the expected code.
-checkExit :: FilePath -> String -> Int -> IO Bool
-checkExit clangBin name want = do
-  (linked, exe) <- linkExe clangBin name
+-- 'Nothing' means clang is absent: the leg SKIPs.
+checkExit :: Maybe FilePath -> String -> Int -> IO Bool
+checkExit Nothing name _ = do
+  putStrLn ("SKIP " ++ name ++ " exit (tool absent)")
+  return True
+checkExit (Just clangBin) name want = do
+  (linked, exe) <- linkExe (Just clangBin) name
   got <- if not linked
     then return False
     else do
@@ -804,9 +881,13 @@ checkExit clangBin name want = do
   report (name ++ " exit=" ++ show want) got
 
 -- | Linked program must print the expected stdout on success.
-checkStdout :: FilePath -> String -> String -> IO Bool
-checkStdout clangBin name want = do
-  (linked, exe) <- linkExe clangBin name
+-- 'Nothing' means clang is absent: the leg SKIPs.
+checkStdout :: Maybe FilePath -> String -> String -> IO Bool
+checkStdout Nothing name _ = do
+  putStrLn ("SKIP " ++ name ++ " stdout (tool absent)")
+  return True
+checkStdout (Just clangBin) name want = do
+  (linked, exe) <- linkExe (Just clangBin) name
   got <- if not linked
     then return False
     else do
@@ -815,28 +896,39 @@ checkStdout clangBin name want = do
   report (name ++ " stdout") got
 
 -- | The unreferenced helper must be dead-stripped from the binary.
-checkDeadStrip :: FilePath -> String -> String -> IO Bool
-checkDeadStrip nmBin name sym = do
+-- 'Nothing' means @nm@ is absent: the leg SKIPs.
+checkDeadStrip :: Maybe FilePath -> String -> String -> IO Bool
+checkDeadStrip Nothing name _ = do
+  putStrLn ("SKIP " ++ name ++ " dead-strip (tool absent)")
+  return True
+checkDeadStrip (Just nmBin) name sym = do
   let exe = tmpRoot ++ "/" ++ name
-  (code, out, _err) <- readProcessWithExitCode nmBin [exe] ""
-  report (name ++ " dead-strip " ++ sym)
-    (code == ExitSuccess && not (sym `isInfixOf` out))
+  r <- try (readProcessWithExitCode nmBin [exe] "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right (code, out, _err) ->
+      report (name ++ " dead-strip " ++ sym)
+        (code == ExitSuccess && not (sym `isInfixOf` out))
+    Left e -> do
+      hPutStrLn stderr ("FAILED: " ++ nmBin ++ " " ++ exe ++ "\n" ++ show e)
+      report (name ++ " dead-strip " ++ sym) False
 
 main :: IO ()
 main = do
-  llvm21 <- envDefault "LLVM21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
-  llvm16 <- envDefault "LLVM16_BIN"
-    "/nix/store/1hy3d8aydg0cvzzi8yvj976p7j9cbxpm-llvm-16.0.6/bin"
-  clangBin <- envDefault "CLANG_BIN" "/usr/bin/clang"
-  nmBin <- envDefault "NM_BIN" "/usr/bin/nm"
+  bcanalyzer <- resolveBinIn "LLVM21_BIN" "llvm-bcanalyzer" pinnedLLVM21Dir
+  dis21 <- resolveBinIn "LLVM21_BIN" "llvm-dis" pinnedLLVM21Dir
+  opt21 <- resolveBinIn "LLVM21_BIN" "opt" pinnedLLVM21Dir
+  dis16 <- resolveBinIn "LLVM16_BIN" "llvm-dis" pinnedLLVM16Dir
+  clangBin <- resolveToolFile "CLANG_BIN" "/usr/bin/clang"
+  nmBin <- resolveToolFile "NM_BIN" "/usr/bin/nm"
+  let tools = ExtTools bcanalyzer dis21 opt21 dis16
   createDirectoryIfMissing True tmpRoot
   unit <- mapM runCheck bitChecks
-  a <- checkModule llvm21 llvm16 "modA" modA True
-  b <- checkModule llvm21 llvm16 "modB" modB False
-  c <- checkModule llvm21 llvm16 "modC" modC False
-  d <- checkModule llvm21 llvm16 "modD" modD False
-  e <- checkModule llvm21 llvm16 "modE" modE False
+  a <- checkModule tools "modA" modA True
+  b <- checkModule tools "modB" modB False
+  c <- checkModule tools "modC" modC False
+  d <- checkModule tools "modD" modD False
+  e <- checkModule tools "modE" modE False
   bRun <- checkExit clangBin "modB" 42
   bStrip <- checkDeadStrip nmBin "modB" "dead_helper"
   cRun <- checkStdout clangBin "modC" "llvm-bitcode-ok\n"

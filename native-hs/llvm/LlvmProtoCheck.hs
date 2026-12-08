@@ -47,8 +47,9 @@ import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
 import System.Environment (lookupEnv)
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.Exit (ExitCode (..), exitFailure)
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
@@ -939,6 +940,65 @@ envDefault var def = do
     Just v | not (null v) -> return v
     _ -> return def
 
+-- Note [LLVM tool discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
+-- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
+-- ONLY when the binary exists there. A missing store path is never invoked
+-- (probes fail closed to @Nothing@ and the leg reports
+-- @SKIP ... (tool absent)@), so Linux runners without the macOS store paths
+-- stay green while macOS still runs every oracle leg.
+pinnedLLVM21Dir :: FilePath
+pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
+
+-- | 'resolveToolDir envVar tools pinned': env dir first (when it carries
+-- every tool), then the @PATH@ dir of the first tool (when it carries every
+-- tool), then the pinned store dir (only when it exists with every tool).
+-- Never resolves to a missing dir.
+resolveToolDir :: String -> [String] -> FilePath -> IO (Maybe FilePath)
+resolveToolDir envVar tools pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just dir | not (null dir) -> do
+      ok <- dirHasTools dir
+      if ok then return (Just dir) else searchPath
+    _ -> searchPath
+  where
+    searchPath = case tools of
+      [] -> checkPinned
+      (firstTool : _) -> do
+        mFound <- findExecutable firstTool
+        case mFound of
+          Just p -> do
+            let dir = takeDirectory p
+            ok <- dirHasTools dir
+            if ok then return (Just dir) else checkPinned
+          Nothing -> checkPinned
+    checkPinned = do
+      ok <- dirHasTools pinned
+      return (if ok then Just pinned else Nothing)
+    dirHasTools dir =
+      fmap and (mapM (doesFileExist . (dir </>)) tools)
+
+-- | 'resolveToolFile envVar pinned': env file first, then @PATH@ by
+-- basename, then the pinned file (only when it exists). Never a missing path.
+resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
+resolveToolFile envVar pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just p | not (null p) -> do
+      ok <- doesFileExist p
+      if ok then return (Just p) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable (takeFileName pinned)
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          ok <- doesFileExist pinned
+          return (if ok then Just pinned else Nothing)
+
 -- | External tools, probed at startup. 'Nothing' means "absent":
 -- the corresponding leg reports SKIP instead of failing.
 data Tools = Tools
@@ -1130,9 +1190,9 @@ checkDirtyExt out tools = do
 main :: IO ()
 main = do
   out <- envDefault "PROTO_OUT" "/tmp/llvm-proto-wo18"
-  llvm21 <- envDefault "LLVM21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
-  clangD <- envDefault "CLANG_BIN" "/usr/bin/clang"
+  mLlvm21 <- resolveToolDir "LLVM21_BIN"
+    ["llvm-bcanalyzer", "llvm-dis", "opt"] pinnedLLVM21Dir
+  mClang <- resolveToolFile "CLANG_BIN" "/usr/bin/clang"
   createDirectoryIfMissing True out
   putStrLn ("outdir: " ++ out)
   -- Pure battery: 120+ assertions.
@@ -1140,11 +1200,19 @@ main = do
   let nPass = length (filter id pureResults)
       nTot = length pureResults
   putStrLn ("pure: " ++ show nPass ++ "/" ++ show nTot ++ " assertions passed")
-  -- External battery (tools optional).
-  tBan <- probeTool (llvm21 ++ "/llvm-bcanalyzer") ["--version"]
-  tDis <- probeTool (llvm21 ++ "/llvm-dis") ["--version"]
-  tOpt <- probeTool (llvm21 ++ "/opt") ["--version"]
-  tClang <- probeTool clangD ["--version"]
+  -- External battery (tools optional; a missing tool SKIPs, never fails).
+  tBan <- case mLlvm21 of
+    Just llvm21 -> probeTool (llvm21 </> "llvm-bcanalyzer") ["--version"]
+    Nothing -> return Nothing
+  tDis <- case mLlvm21 of
+    Just llvm21 -> probeTool (llvm21 </> "llvm-dis") ["--version"]
+    Nothing -> return Nothing
+  tOpt <- case mLlvm21 of
+    Just llvm21 -> probeTool (llvm21 </> "opt") ["--version"]
+    Nothing -> return Nothing
+  tClang <- case mClang of
+    Just clangD -> probeTool clangD ["--version"]
+    Nothing -> return Nothing
   let tools = Tools tBan tDis tOpt tClang
   e1 <- checkCleanExt out tools "f1-clean" f1Clean (Just 42) firingGreps
   e2 <- checkCleanExt out tools "f2-clean" f2Clean Nothing firingGreps

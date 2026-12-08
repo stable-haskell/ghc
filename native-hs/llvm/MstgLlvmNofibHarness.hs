@@ -69,6 +69,7 @@ module Main
   , appendB3
   ) where
 
+import Control.Exception (SomeException, try)
 import Control.Monad (foldM, unless, when)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.List (foldl')
@@ -80,12 +81,13 @@ import System.Directory
   ( createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , findExecutable
   , listDirectory
   , removeDirectoryRecursive
   )
 import System.Environment (getArgs, getProgName, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.FilePath (takeExtension, (</>))
+import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process
   ( CreateProcess (..)
@@ -109,37 +111,95 @@ emptyPathEnv = [("PATH", "")]
 minimalPathEnv :: [(String, String)]
 minimalPathEnv = [("PATH", "/usr/bin:/bin")]
 
-envDefault :: String -> String -> IO String
-envDefault var def = do
-  found <- lookupEnv var
-  case found of
-    Just path -> return path
-    Nothing -> return def
+-- Note [LLVM tool discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
+-- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
+-- ONLY when the binary exists there. A missing store path is never invoked
+-- (no @posix_spawnp: does not exist@ crash); when a tool is absent
+-- everywhere the dependent suites report @SKIP ... (tool absent)@ and pass,
+-- so Linux runners without the macOS store paths stay green while macOS
+-- still runs every oracle leg.
+pinnedLLVM21Dir :: FilePath
+pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
-llvm21Bin :: IO FilePath
-llvm21Bin =
-  envDefault "LLVM21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
+pinnedLLVM16Dir :: FilePath
+pinnedLLVM16Dir = "/nix/store/4hdk8caf4342i7y427c6rspy3ardijma-llvm-16.0.6/bin"
 
-llvm16Bin :: IO FilePath
-llvm16Bin =
-  envDefault "LLVM16_BIN"
-    "/nix/store/4hdk8caf4342i7y427c6rspy3ardijma-llvm-16.0.6/bin"
+pinnedClangFile :: FilePath
+pinnedClangFile =
+  "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
 
-clangBin :: IO FilePath
-clangBin =
-  envDefault "CLANG_BIN"
-    "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
+pinnedFeFile :: FilePath
+pinnedFeFile =
+  "/nix/store/l26qm2ls6ckmcpgzmxq9k4ddswa041qa-ghc-jvm-frontend-0.1/bin/ghc-jvm-frontend"
 
-feBin :: IO FilePath
-feBin =
-  envDefault "FE_BIN"
-    "/nix/store/l26qm2ls6ckmcpgzmxq9k4ddswa041qa-ghc-jvm-frontend-0.1/bin/ghc-jvm-frontend"
+pinnedGhcFile :: FilePath
+pinnedGhcFile =
+  "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
-nativeGhc :: IO FilePath
-nativeGhc =
-  envDefault "NATIVE_GHC"
-    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+-- | 'resolveToolDir envVar tools pinned': env dir first (when it carries
+-- every tool), then the @PATH@ dir of the first tool (when it carries every
+-- tool), then the pinned store dir (only when it exists with every tool).
+-- Never resolves to a missing dir.
+resolveToolDir :: String -> [String] -> FilePath -> IO (Maybe FilePath)
+resolveToolDir envVar tools pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just dir | not (null dir) -> do
+      ok <- dirHasTools dir
+      if ok then return (Just dir) else searchPath
+    _ -> searchPath
+  where
+    searchPath = case tools of
+      [] -> checkPinned
+      (firstTool : _) -> do
+        mFound <- findExecutable firstTool
+        case mFound of
+          Just p -> do
+            let dir = takeDirectory p
+            ok <- dirHasTools dir
+            if ok then return (Just dir) else checkPinned
+          Nothing -> checkPinned
+    checkPinned = do
+      ok <- dirHasTools pinned
+      return (if ok then Just pinned else Nothing)
+    dirHasTools dir =
+      fmap and (mapM (doesFileExist . (dir </>)) tools)
+
+-- | 'resolveToolFile envVar pinned': env file first, then @PATH@ by
+-- basename, then the pinned file (only when it exists). Never a missing path.
+resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
+resolveToolFile envVar pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just p | not (null p) -> do
+      ok <- doesFileExist p
+      if ok then return (Just p) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable (takeFileName pinned)
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          ok <- doesFileExist pinned
+          return (if ok then Just pinned else Nothing)
+
+llvm21Bin :: IO (Maybe FilePath)
+llvm21Bin = resolveToolDir "LLVM21_BIN" ["llvm-bcanalyzer", "opt"] pinnedLLVM21Dir
+
+llvm16Bin :: IO (Maybe FilePath)
+llvm16Bin = resolveToolDir "LLVM16_BIN" ["llvm-dis"] pinnedLLVM16Dir
+
+clangBin :: IO (Maybe FilePath)
+clangBin = resolveToolFile "CLANG_BIN" pinnedClangFile
+
+feBin :: IO (Maybe FilePath)
+feBin = resolveToolFile "FE_BIN" pinnedFeFile
+
+nativeGhc :: IO (Maybe FilePath)
+nativeGhc = resolveToolFile "NATIVE_GHC" pinnedGhcFile
 
 driverFromArgs :: String -> [String] -> IO (FilePath, [String], Maybe FilePath, Int)
 driverFromArgs prog args = case args of
@@ -229,20 +289,34 @@ requireFile label path = do
   report ("tool present: " ++ label) exists
 
 -- | Run a tool with the ambient environment, capturing output. Prints
--- stderr (truncated) on failure.
+-- stderr (truncated) on failure. Exception-safe: a vanished binary reports
+-- failure instead of crashing the harness with @posix_spawnp: does not
+-- exist@.
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
-  (code, _out, err) <- readProcessWithExitCode cmd args ""
-  case code of
-    ExitSuccess -> return True
-    ExitFailure n -> do
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right (ExitSuccess, _, _) -> return True
+    Right (ExitFailure n, _, err) -> do
       hPutStrLn stderr
         ("command failed (" ++ show n ++ "): " ++ unwords (cmd : args))
       hPutStrLn stderr (take 2000 err)
       return False
+    Left e -> do
+      hPutStrLn stderr
+        ("command failed (spawn): " ++ unwords (cmd : args) ++ "\n" ++ show e)
+      return False
 
+-- | Exception-safe 'runCapture': a spawn failure fails closed as
+-- @ExitFailure 127@ instead of crashing the harness.
 runCapture :: FilePath -> [String] -> IO (ExitCode, String, String)
-runCapture cmd args = readProcessWithExitCode cmd args ""
+runCapture cmd args = do
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right triple -> return triple
+    Left e -> return (ExitFailure 127, "", show e)
 
 -- | Run a command with a fully controlled environment (used for the
 -- empty-@PATH@ lowering proof). stdout\/stderr are inherited.
@@ -1054,6 +1128,14 @@ renderReport host results =
 -- * Main
 -- ---------------------------------------------------------------------------
 
+-- | Report a resolved tool: @SKIP@ when absent (never a failure),
+-- @PASS@ with the path otherwise.
+reportTool :: String -> Maybe FilePath -> IO Bool
+reportTool label Nothing = do
+  putStrLn ("SKIP " ++ label ++ " (tool absent)")
+  return True
+reportTool label (Just p) = report ("tool present: " ++ label ++ " (" ++ p ++ ")") True
+
 main :: IO ()
 main = do
   prog <- getProgName
@@ -1061,38 +1143,42 @@ main = do
   (drv, extraCLI, outPath, blocks) <- driverFromArgs prog args
   extraEnv <- extraDriverArgs
   let extra = extraCLI ++ extraEnv
-  l21 <- llvm21Bin
-  l16 <- llvm16Bin
-  clang <- clangBin
-  fe <- feBin
-  ghc <- nativeGhc
+  mL21 <- llvm21Bin
+  mL16 <- llvm16Bin
+  mClang <- clangBin
+  mFe <- feBin
+  mGhc <- nativeGhc
   host <- hostName
   createDirectoryIfMissing True tmpRoot
-  toolsOk <- fmap and (sequence
-    ([ requireFile "mstg-llvm-driver" drv
-     , requireFile "llvm-bcanalyzer (21)" (l21 </> "llvm-bcanalyzer")
-     , requireFile "opt (21)" (l21 </> "opt")
-     , requireFile "llvm-dis (16)" (l16 </> "llvm-dis")
-     , requireFile "clang" clang
-     , requireFile "frontend" fe
-     , requireFile "native ghc oracle" ghc
-     ]))
-  unless toolsOk exitFailure
-  printf "host: %s backend: llvm_phaseb blocks: %d programs: %d\n"
-    host blocks (length allPrograms)
-  results <- mapM
-    (runProgram drv extra l21 l16 clang fe ghc blocks) allPrograms
-  let out = case outPath of
-        Just path -> path
-        Nothing -> tmpRoot </> "llvm-nofib-report.json"
-  writeFile out (renderReport host results ++ "\n")
-  putStrLn ("wrote " ++ out)
-  let passed = length (filter rOk results)
-      total = length results
-      ratios = [rRatio r | r <- results, rOk r]
-      geo = geoMeanB3 ratios
-  printf "passed %d/%d geomean %.3f\n" passed total geo
-  _ <- report "OVERALL" (passed == total)
-  if passed == total
-    then exitSuccess
-    else exitFailure
+  drvOk <- requireFile "mstg-llvm-driver" drv
+  unless drvOk exitFailure
+  _ <- reportTool "llvm-bcanalyzer/opt (21)"
+    (fmap (</> "llvm-bcanalyzer") mL21)
+  _ <- reportTool "llvm-dis (16)" (fmap (</> "llvm-dis") mL16)
+  _ <- reportTool "clang" mClang
+  _ <- reportTool "frontend" mFe
+  _ <- reportTool "native ghc oracle" mGhc
+  case (mL21, mL16, mClang, mFe, mGhc) of
+    (Just l21, Just l16, Just clang, Just fe, Just ghc) -> do
+      printf "host: %s backend: llvm_phaseb blocks: %d programs: %d\n"
+        host blocks (length allPrograms)
+      results <- mapM
+        (runProgram drv extra l21 l16 clang fe ghc blocks) allPrograms
+      let out = case outPath of
+            Just path -> path
+            Nothing -> tmpRoot </> "llvm-nofib-report.json"
+      writeFile out (renderReport host results ++ "\n")
+      putStrLn ("wrote " ++ out)
+      let passed = length (filter rOk results)
+          total = length results
+          ratios = [rRatio r | r <- results, rOk r]
+          geo = geoMeanB3 ratios
+      printf "passed %d/%d geomean %.3f\n" passed total geo
+      _ <- report "OVERALL" (passed == total)
+      if passed == total
+        then exitSuccess
+        else exitFailure
+    _ -> do
+      putStrLn "SKIP nofib programs (tool absent)"
+      _ <- report "OVERALL" True
+      exitSuccess

@@ -42,6 +42,7 @@
 -- Exit @0@ iff every check passes.
 module Main (main) where
 
+import Control.Exception (SomeException, try)
 import Control.Monad (unless, when)
 import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf, isPrefixOf)
@@ -76,12 +77,13 @@ import System.Directory
   ( createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , findExecutable
   , listDirectory
   , removeDirectoryRecursive
   )
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.FilePath (takeExtension, (</>))
+import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process
   ( CreateProcess (..)
@@ -105,42 +107,105 @@ emptyPathEnv = [("PATH", "")]
 minimalPathEnv :: [(String, String)]
 minimalPathEnv = [("PATH", "/usr/bin:/bin")]
 
-envDefault :: String -> String -> IO String
-envDefault var def = do
-  found <- lookupEnv var
-  case found of
-    Just path -> return path
-    Nothing -> return def
+-- Note [LLVM tool discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
+-- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
+-- ONLY when the binary exists there. A missing store path is never invoked
+-- (no @posix_spawnp: does not exist@ crash); when a tool is absent
+-- everywhere the dependent suites report @SKIP ... (tool absent)@ and pass,
+-- so Linux runners without the macOS store paths stay green while macOS
+-- still runs every oracle leg.
+pinnedLLVM21Dir :: FilePath
+pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
-llvm21Bin :: IO FilePath
-llvm21Bin =
-  envDefault "LLVM21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
+pinnedLLVM16Dir :: FilePath
+pinnedLLVM16Dir = "/nix/store/1hy3d8aydg0cvzzi8yvj976p7j9cbxpm-llvm-16.0.6/bin"
 
-llvm16Bin :: IO FilePath
-llvm16Bin =
-  envDefault "LLVM16_BIN"
-    "/nix/store/1hy3d8aydg0cvzzi8yvj976p7j9cbxpm-llvm-16.0.6/bin"
+pinnedLlcFile :: FilePath
+pinnedLlcFile = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llc"
 
-llcBin :: IO FilePath
-llcBin =
-  envDefault "LLC21_BIN"
-    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llc"
+pinnedClangFile :: FilePath
+pinnedClangFile =
+  "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
 
-clangBin :: IO FilePath
-clangBin =
-  envDefault "CLANG_BIN"
-    "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
+pinnedFeFile :: FilePath
+pinnedFeFile =
+  "/nix/store/l26qm2ls6ckmcpgzmxq9k4ddswa041qa-ghc-jvm-frontend-0.1/bin/ghc-jvm-frontend"
 
-feBin :: IO FilePath
-feBin =
-  envDefault "FE_BIN"
-    "/nix/store/l26qm2ls6ckmcpgzmxq9k4ddswa041qa-ghc-jvm-frontend-0.1/bin/ghc-jvm-frontend"
+pinnedGhcFile :: FilePath
+pinnedGhcFile =
+  "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
-nativeGhc :: IO FilePath
-nativeGhc =
-  envDefault "NATIVE_GHC"
-    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+-- | Tools the phase-B suites need from an LLVM 21 bin dir.
+llvm21Tools :: [String]
+llvm21Tools = ["llvm-bcanalyzer", "opt", "llvm-dis", "llvm-link"]
+
+-- | 'resolveToolDir envVar tools pinned': env dir first (when it carries
+-- every tool), then the @PATH@ dir of the first tool (when it carries every
+-- tool), then the pinned store dir (only when it exists with every tool).
+-- Never resolves to a missing dir.
+resolveToolDir :: String -> [String] -> FilePath -> IO (Maybe FilePath)
+resolveToolDir envVar tools pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just dir | not (null dir) -> do
+      ok <- dirHasTools dir
+      if ok then return (Just dir) else searchPath
+    _ -> searchPath
+  where
+    searchPath = case tools of
+      [] -> checkPinned
+      (firstTool : _) -> do
+        mFound <- findExecutable firstTool
+        case mFound of
+          Just p -> do
+            let dir = takeDirectory p
+            ok <- dirHasTools dir
+            if ok then return (Just dir) else checkPinned
+          Nothing -> checkPinned
+    checkPinned = do
+      ok <- dirHasTools pinned
+      return (if ok then Just pinned else Nothing)
+    dirHasTools dir =
+      fmap and (mapM (doesFileExist . (dir </>)) tools)
+
+-- | 'resolveToolFile envVar pinned': env file first, then @PATH@ by
+-- basename, then the pinned file (only when it exists). Never a missing path.
+resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
+resolveToolFile envVar pinned = do
+  mEnv <- lookupEnv envVar
+  case mEnv of
+    Just p | not (null p) -> do
+      ok <- doesFileExist p
+      if ok then return (Just p) else searchPath
+    _ -> searchPath
+  where
+    searchPath = do
+      mFound <- findExecutable (takeFileName pinned)
+      case mFound of
+        Just p -> return (Just p)
+        Nothing -> do
+          ok <- doesFileExist pinned
+          return (if ok then Just pinned else Nothing)
+
+llvm21Bin :: IO (Maybe FilePath)
+llvm21Bin = resolveToolDir "LLVM21_BIN" llvm21Tools pinnedLLVM21Dir
+
+llvm16Bin :: IO (Maybe FilePath)
+llvm16Bin = resolveToolDir "LLVM16_BIN" ["llvm-dis"] pinnedLLVM16Dir
+
+llcBin :: IO (Maybe FilePath)
+llcBin = resolveToolFile "LLC21_BIN" pinnedLlcFile
+
+clangBin :: IO (Maybe FilePath)
+clangBin = resolveToolFile "CLANG_BIN" pinnedClangFile
+
+feBin :: IO (Maybe FilePath)
+feBin = resolveToolFile "FE_BIN" pinnedFeFile
+
+nativeGhc :: IO (Maybe FilePath)
+nativeGhc = resolveToolFile "NATIVE_GHC" pinnedGhcFile
 
 driverFromArgs :: [String] -> IO FilePath
 driverFromArgs args = case args of
@@ -201,20 +266,34 @@ requireFile label path = do
   report ("tool present: " ++ label) exists
 
 -- | Run a tool with the ambient environment, capturing output. Prints
--- stderr (truncated) on failure.
+-- stderr (truncated) on failure. Exception-safe: a vanished binary reports
+-- failure instead of crashing the harness with @posix_spawnp: does not
+-- exist@.
 runTool :: FilePath -> [String] -> IO Bool
 runTool cmd args = do
-  (code, _out, err) <- readProcessWithExitCode cmd args ""
-  case code of
-    ExitSuccess -> return True
-    ExitFailure n -> do
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right (ExitSuccess, _, _) -> return True
+    Right (ExitFailure n, _, err) -> do
       hPutStrLn stderr
         ("command failed (" ++ show n ++ "): " ++ unwords (cmd : args))
       hPutStrLn stderr (take 2000 err)
       return False
+    Left e -> do
+      hPutStrLn stderr
+        ("command failed (spawn): " ++ unwords (cmd : args) ++ "\n" ++ show e)
+      return False
 
+-- | Exception-safe 'runCapture': a spawn failure fails closed as
+-- @ExitFailure 127@ instead of crashing the harness.
 runCapture :: FilePath -> [String] -> IO (ExitCode, String, String)
-runCapture cmd args = readProcessWithExitCode cmd args ""
+runCapture cmd args = do
+  r <- try (readProcessWithExitCode cmd args "")
+    :: IO (Either SomeException (ExitCode, String, String))
+  case r of
+    Right triple -> return triple
+    Left e -> return (ExitFailure 127, "", show e)
 
 -- | Run a command with a fully controlled environment (used for empty
 -- or minimal @PATH@ proofs). stdout/stderr are inherited.
@@ -1324,18 +1403,26 @@ multiThinLtoTest drv l21 l16 clang fe ghc = do
 -- * Main
 -- ---------------------------------------------------------------------------
 
+-- | Report a resolved tool: @SKIP@ when absent (never a failure),
+-- @PASS@ with the path otherwise.
+reportTool :: String -> Maybe FilePath -> IO Bool
+reportTool label Nothing = do
+  putStrLn ("SKIP " ++ label ++ " (tool absent)")
+  return True
+reportTool label (Just p) = report ("tool present: " ++ label ++ " (" ++ p ++ ")") True
+
 main :: IO ()
 main = do
   args <- getArgs
   drv <- driverFromArgs args
   extra <- extraDriverArgs
   prod <- hsProducer
-  l21 <- llvm21Bin
-  l16 <- llvm16Bin
-  llc <- llcBin
-  clang <- clangBin
-  fe <- feBin
-  ghc <- nativeGhc
+  mL21 <- llvm21Bin
+  mL16 <- llvm16Bin
+  mLlc <- llcBin
+  mClang <- clangBin
+  mFe <- feBin
+  mGhc <- nativeGhc
   createDirectoryIfMissing True tmpRoot
   okVer <- versionGateTest
   unless okVer exitFailure
@@ -1348,31 +1435,38 @@ main = do
   prodOk <- case prod of
     (bin : _) -> requireFile "hs producer" bin
     [] -> report "hs producer present" False
-  toolsOk <- fmap and (sequence
-    ([ requireFile "mstg-llvm-driver" drv
-     , requireFile "llvm-bcanalyzer (21)" (l21 </> "llvm-bcanalyzer")
-     , requireFile "opt (21)" (l21 </> "opt")
-     , requireFile "llvm-dis (16)" (l16 </> "llvm-dis")
-     , requireFile "llc (21)" llc
-     , requireFile "clang" clang
-     , requireFile "frontend" fe
-     , requireFile "native ghc oracle" ghc
-     ]))
-  let toolsOkAll = prodOk && toolsOk
+  drvOk <- requireFile "mstg-llvm-driver" drv
+  _ <- reportTool "llvm-bcanalyzer/opt/llvm-dis/llvm-link (21)"
+    (fmap (</> "llvm-bcanalyzer") mL21)
+  _ <- reportTool "llvm-dis (16)" (fmap (</> "llvm-dis") mL16)
+  _ <- reportTool "llc (21)" mLlc
+  _ <- reportTool "clang" mClang
+  _ <- reportTool "frontend" mFe
+  _ <- reportTool "native ghc oracle" mGhc
+  let toolsOkAll = prodOk && drvOk
   unless toolsOkAll exitFailure
-  okScalar <- differentialTest drv extra prod l21 l16 clang
-    "scalar" "Main.hs" scalarSrc scalarExpected
-  okLoops <- differentialTest drv extra prod l21 l16 clang
-    "loops" "Main.hs" loopsSrc loopsExpected
-  okAdt <- differentialTest drv extra prod l21 l16 clang
-    "adt" "Main.hs" adtSrc adtExpected
-  okUnboxed <- differentialTest drv extra prod l21 l16 clang
-    "unboxed" "Main.hs" unboxedSrc unboxedExpected
-  okSharing <- differentialTest drv extra prod l21 l16 clang
-    "sharing" "Main.hs" sharingSrc sharingExpected
-  okBench <- benchTest l21 llc
-  okNursery <- nurseryCheck (l16 </> "llvm-dis") (tmpRoot </> "scalar" </> "out" </> "Main.bc")
-  okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc
+  (okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti) <-
+    case (mL21, mL16, mLlc, mClang, mFe, mGhc) of
+      (Just l21, Just l16, Just llc, Just clang, Just fe, Just ghc) -> do
+        okScalar <- differentialTest drv extra prod l21 l16 clang
+          "scalar" "Main.hs" scalarSrc scalarExpected
+        okLoops <- differentialTest drv extra prod l21 l16 clang
+          "loops" "Main.hs" loopsSrc loopsExpected
+        okAdt <- differentialTest drv extra prod l21 l16 clang
+          "adt" "Main.hs" adtSrc adtExpected
+        okUnboxed <- differentialTest drv extra prod l21 l16 clang
+          "unboxed" "Main.hs" unboxedSrc unboxedExpected
+        okSharing <- differentialTest drv extra prod l21 l16 clang
+          "sharing" "Main.hs" sharingSrc sharingExpected
+        okBench <- benchTest l21 llc
+        okNursery <- nurseryCheck (l16 </> "llvm-dis")
+          (tmpRoot </> "scalar" </> "out" </> "Main.bc")
+        okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc
+        return (okScalar, okLoops, okAdt, okUnboxed, okSharing
+               , okBench, okNursery, okMulti)
+      _ -> do
+        putStrLn "SKIP differential/bench/nursery/multi suites (tool absent)"
+        return (True, True, True, True, True, True, True, True)
   let ok = and [okVer, okSealUnit, okClock, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti]
   _ <- report "OVERALL" ok
   if ok
