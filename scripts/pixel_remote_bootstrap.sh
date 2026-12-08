@@ -301,6 +301,113 @@ if [[ ! -f "${GHC_SRC_DIR}/configure.ac" && ! -f "${GHC_SRC_DIR}/VERSION" ]]; th
   fail "GHC_SRC='${GHC_SRC_DIR}' has no configure.ac or VERSION (not a GHC source tree)"
 fi
 
+# ---- Pinned Nix store nix PATH-order fix (job-1663/job-1666 RCA) ----
+# `remote_ssh.py` launches `bash -lc` even inside `nix develop`, so macOS
+# /etc/profile (`path_helper` + /etc/paths.d/nix) moves `/sbin` and
+# `/nix/var/nix/profiles/default/bin` AHEAD of the devShell `/nix/store/*`
+# bins on PATH. On d4 that profile nix is a standalone wrapper binary (not
+# a symlink into /nix/store), so plain `command -v nix` resolves non-store
+# and `make install-tool-runtime-roots` fails closed ("resolved nix is not
+# a Nix store binary"). Resolve the current nix through symlinks (readlink
+# loop mirroring `Makefile:5444-5450`); when it does NOT land in
+# /nix/store/*, prefer a store nix and move its bin/ to the FRONT of PATH
+# so stage makes and validators inherit it. Discovery is a PATH scan for
+# *nix* bins that themselves resolve to store, then PIXEL_NIX_STORE_GLOB
+# (skipping -dev/-doc/-man). The glob fallback runs when already inside
+# `nix develop` (the job-1663 shape: devShell store bins sit behind the
+# wrapper on PATH), when the caller pins PIXEL_NIX_STORE_GLOB explicitly
+# (hermetic tests), or when nix is missing entirely on a bundle/discover
+# run (bare-SSH staging, which must re-enter `nix develop`); otherwise a
+# foreign non-store nix already on PATH (e.g. a test stub) — and a missing
+# nix with neither timeout nor bundle/discover (the fail-closed contract) —
+# is left alone, and only a PATH-present store bin is promoted by reorder.
+# Seam: PIXEL_NIX_STORE_GLOB (default store glob).
+_nix_raw="$(command -v nix 2>/dev/null || true)"
+_nix_resolved="${_nix_raw}"
+if [[ -n "${_nix_raw}" ]]; then
+  _nix_depth=0
+  while [[ "${_nix_depth}" -lt 16 && -L "${_nix_resolved}" ]]; do
+    _nix_link="$(readlink "${_nix_resolved}" 2>/dev/null || true)"
+    [[ -n "${_nix_link:-}" ]] || break
+    case "${_nix_link}" in
+      /*) _nix_resolved="${_nix_link}" ;;
+      *) _nix_resolved="$(dirname "${_nix_resolved}")/${_nix_link}" ;;
+    esac
+    _nix_depth=$((_nix_depth + 1))
+  done
+  unset _nix_link _nix_depth
+fi
+case "${_nix_resolved}" in
+  /nix/store/*) ;;
+  *)
+    _nix_store=""
+    IFS=':' read -ra _nix_dirs <<< "${PATH:-}" || true
+    for _d in ${_nix_dirs[@]+"${_nix_dirs[@]}"}; do
+      [[ -n "${_d:-}" ]] || continue
+      case "${_d}" in
+        *nix*)
+          if [[ -x "${_d}/nix" ]]; then
+            _cand_res="${_d}/nix"; _cand_depth=0
+            while [[ "${_cand_depth}" -lt 16 && -L "${_cand_res}" ]]; do
+              _cand_link="$(readlink "${_cand_res}" 2>/dev/null || true)"
+              [[ -n "${_cand_link:-}" ]] || break
+              case "${_cand_link}" in
+                /*) _cand_res="${_cand_link}" ;;
+                *) _cand_res="$(dirname "${_cand_res}")/${_cand_link}" ;;
+              esac
+              _cand_depth=$((_cand_depth + 1))
+            done
+            case "${_cand_res}" in
+              /nix/store/*)
+                case "${_d}" in
+                  *-dev*|*-doc*|*-man*) ;;
+                  *) _nix_store="${_d}/nix"; break ;;
+                esac
+                ;;
+            esac
+            unset _cand_res _cand_depth _cand_link
+          fi
+          ;;
+      esac
+    done
+    unset _d
+    if [[ -z "${_nix_store}" ]] && { [[ -n "${IN_NIX_SHELL:-}" ]] || [[ -n "${PIXEL_NIX_STORE_GLOB:-}" ]] || { [[ -z "${_nix_raw}" ]] && { [[ -n "${REPO_SYNC_BUNDLE}" ]] || [[ "${PIXEL_AUTO_STORE_DISCOVER:-0}" == "1" ]]; }; }; }; then
+      _nix_glob="${PIXEL_NIX_STORE_GLOB:-/nix/store/*-nix-*/bin/nix}"
+      # shellcheck disable=SC2086
+      for _cand in ${_nix_glob}; do
+        case "${_cand}" in *-dev*|*-doc*|*-man*) continue ;; esac
+        if [[ -x "${_cand}" ]]; then
+          _nix_store="${_cand}"
+          break
+        fi
+      done
+      unset _cand _nix_glob
+    fi
+    if [[ -n "${_nix_store}" ]]; then
+      log "selected Nix store nix='${_nix_store}' over wrapper '${_nix_raw:-<missing>}' (job-1666 PATH-order fix)"
+      _nix_bindir="$(dirname "${_nix_store}")"
+      _nix_rest=""
+      IFS=':' read -ra _nix_path <<< "${PATH:-}" || true
+      for _p in ${_nix_path[@]+"${_nix_path[@]}"}; do
+        [[ -n "${_p:-}" && "${_p}" != "${_nix_bindir}" ]] || continue
+        if [[ -z "${_nix_rest}" ]]; then
+          _nix_rest="${_p}"
+        else
+          _nix_rest="${_nix_rest}:${_p}"
+        fi
+      done
+      if [[ -z "${_nix_rest}" ]]; then
+        export PATH="${_nix_bindir}"
+      else
+        export PATH="${_nix_bindir}:${_nix_rest}"
+      fi
+      unset _nix_bindir _nix_rest _nix_path _p
+    fi
+    unset _nix_dirs _nix_store
+    ;;
+esac
+unset _nix_raw _nix_resolved
+
 # ---- Pinned Nix coreutils sha256sum (job-1638 RCA) ----
 # login `bash -lc` invokes macOS /etc/profile path_helper, moving
 # /sbin:/usr/bin ahead of /nix/store/*-coreutils-*/bin on PATH, so plain
@@ -443,6 +550,107 @@ else
   export PATH="${_py_bindir}:${_py_rest}"
 fi
 unset _py_bindir _py_rest _py_path _p
+
+# ---- Explicit TIMEOUT_BIN resolution (job-1664 RCA) ----
+# Bare macOS PATH carries no GNU `timeout`, so a bare `exec timeout ...`
+# died with rc=127 (`exec: timeout: not found`). Resolve one explicit outer
+# timeout, in order: $TIMEOUT_BIN / $PIXEL_TIMEOUT_BIN override (must exist
+# and be executable), `command -v timeout`, a PATH scan for *coreutils*
+# bin/timeout, the $PIXEL_COREUTILS_STORE_GLOB candidate (default
+# /nix/store/*-coreutils-*/bin/timeout; a sha256sum-shaped custom glob
+# resolves its sibling timeout in the same bin/), then
+# /opt/homebrew/bin/timeout. A discovered store/homebrew candidate has its
+# bin/ moved to the FRONT of PATH so stage makes inherit it, and the handoff
+# runs "${TIMEOUT_BIN}" "${TIMEOUT_S}". When no timeout exists anywhere the
+# script keeps the job-1636 contract (HAVE_TIMEOUT=0 delegates inside
+# `nix develop`, failing closed only when neither timeout nor nix exists).
+# Seams: TIMEOUT_BIN, PIXEL_TIMEOUT_BIN (explicit override, wins),
+# PIXEL_COREUTILS_STORE_GLOB.
+if [[ -n "${TIMEOUT_BIN:-}" || -n "${PIXEL_TIMEOUT_BIN:-}" ]]; then
+  _to_want="${TIMEOUT_BIN:-${PIXEL_TIMEOUT_BIN:-}}"
+  [[ -f "${_to_want}" && -x "${_to_want}" ]] || fail "TIMEOUT_BIN='${_to_want}' is missing or not executable (explicit timeout override)"
+  TIMEOUT_BIN="${_to_want}"
+  unset _to_want
+  _to_bindir="$(dirname "${TIMEOUT_BIN}")"
+  case ":${PATH}:" in
+    "${_to_bindir}:"* | *":${_to_bindir}:"* | *":${_to_bindir}") ;;
+    *)
+      log "selected explicit timeout='${TIMEOUT_BIN}' (job-1664 override)"
+      export PATH="${_to_bindir}:${PATH}"
+      ;;
+  esac
+  unset _to_bindir
+else
+  TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
+  if [[ -z "${TIMEOUT_BIN}" ]]; then
+    _to_found=""
+    IFS=':' read -ra _to_dirs <<< "${PATH:-}" || true
+    for _d in ${_to_dirs[@]+"${_to_dirs[@]}"}; do
+      [[ -n "${_d:-}" ]] || continue
+      case "${_d}" in
+        *coreutils*)
+          if [[ -x "${_d}/timeout" ]]; then
+            _to_found="${_d}/timeout"
+            break
+          fi
+          ;;
+      esac
+    done
+    unset _d
+    if [[ -z "${_to_found}" ]]; then
+      _to_glob="${PIXEL_COREUTILS_STORE_GLOB:-/nix/store/*-coreutils-*/bin/timeout}"
+      # shellcheck disable=SC2086
+      for _cand in ${_to_glob}; do
+        if [[ "${_cand}" == */sha256sum ]]; then
+          _sib="$(dirname "${_cand}")/timeout"
+          if [[ -x "${_sib}" ]]; then
+            _to_found="${_sib}"
+            break
+          fi
+          continue
+        fi
+        case "${_cand}" in *-dev*|*-doc*|*-man*) continue ;; esac
+        if [[ "${_cand}" == */timeout && -x "${_cand}" ]]; then
+          _to_found="${_cand}"
+          break
+        fi
+      done
+      unset _cand _to_glob _sib
+    fi
+    if [[ -z "${_to_found}" && -x /opt/homebrew/bin/timeout ]]; then
+      _to_found="/opt/homebrew/bin/timeout"
+    fi
+    if [[ -n "${_to_found}" ]]; then
+      TIMEOUT_BIN="${_to_found}"
+      log "selected timeout='${TIMEOUT_BIN}' (job-1664 PATH-order fix)"
+      _to_bindir="$(dirname "${TIMEOUT_BIN}")"
+      _to_rest=""
+      IFS=':' read -ra _to_path <<< "${PATH:-}" || true
+      for _p in ${_to_path[@]+"${_to_path[@]}"}; do
+        [[ -n "${_p:-}" && "${_p}" != "${_to_bindir}" ]] || continue
+        if [[ -z "${_to_rest}" ]]; then
+          _to_rest="${_p}"
+        else
+          _to_rest="${_to_rest}:${_p}"
+        fi
+      done
+      if [[ -z "${_to_rest}" ]]; then
+        export PATH="${_to_bindir}"
+      else
+        export PATH="${_to_bindir}:${_to_rest}"
+      fi
+      unset _to_bindir _to_rest _to_path _p
+    else
+      TIMEOUT_BIN=""
+    fi
+    unset _to_dirs _to_found
+  fi
+fi
+if [[ -n "${TIMEOUT_BIN}" ]]; then
+  export TIMEOUT_BIN
+else
+  unset TIMEOUT_BIN || true
+fi
 
 # ---- Host-agnostic snapshot auto-detect (S1): never hardcode d3/d4/d5 ----
 # When --snapshot-from is omitted, probe the per-host boot snapshots and take
@@ -636,7 +844,8 @@ SNAPSHOT_FROM=${SNAPSHOT_FROM:-<seed>}
 REPO_SYNC_BUNDLE=${REPO_SYNC_BUNDLE:-<none>}
 DAEMON_MODE=${DAEMON_MODE}
 TIMEOUT_S=${TIMEOUT_S}
-CMD: timeout ${TIMEOUT_S} ${PIXEL_CMD}
+TIMEOUT_BIN=${TIMEOUT_BIN:-<none>}
+CMD: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}
 EOF
   exit 0
 fi
@@ -724,19 +933,22 @@ if [[ "${VARIANT}" == *-jar ]]; then
   unset _sb_dir _sb_dir_real _sb_c _sb_r
 fi
 mkdir -p "${OUT_DIR}"
-log "handing off: timeout ${TIMEOUT_S} ${PIXEL_CMD}"
+log "handing off: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}"
 if [[ -n "${IN_NIX_SHELL:-}" ]]; then
-  exec timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
+  exec "${TIMEOUT_BIN:-timeout}" "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
 fi
 unset PYTHONPATH || true
-# job-1636 RCA: bare macOS (/usr/bin:/bin, outside nix develop with
-# $IN_NIX_SHELL unset) has NO `timeout` on PATH, so `exec timeout ...` dies
-# with `exec: timeout: not found`. Nix coreutils inside `nix develop` always
-# provides `timeout`, so delegate it inside when the outer one is missing.
-if ! command -v timeout >/dev/null 2>&1 && [[ -x /opt/homebrew/bin/timeout ]]; then
-  export PATH="/opt/homebrew/bin:${PATH}"
+# job-1636/job-1664 RCA: bare macOS (/usr/bin:/bin, outside nix develop with
+# $IN_NIX_SHELL unset) has NO `timeout` on PATH, so a bare `exec timeout ...`
+# dies with `exec: timeout: not found` (job-1664 rc=127). The TIMEOUT_BIN
+# block above already resolved and promoted a store/homebrew timeout; Nix
+# coreutils inside `nix develop` always provides `timeout`, so delegate it
+# inside only when no outer timeout exists anywhere. Fail closed only when
+# neither an outer timeout nor nix exists (existing HAVE_TIMEOUT contract).
+if [[ -z "${TIMEOUT_BIN:-}" ]] && command -v timeout >/dev/null 2>&1; then
+  TIMEOUT_BIN="$(command -v timeout)"
 fi
-if command -v timeout >/dev/null 2>&1; then
+if [[ -n "${TIMEOUT_BIN:-}" ]]; then
   HAVE_TIMEOUT=1
 else
   HAVE_TIMEOUT=0
@@ -751,7 +963,7 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   # shape). `env`-style prefixing cannot work here: baking the outer PATH
   # would drop the shell's own bins, so prepend at runtime inside instead.
   if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
-    exec timeout "${TIMEOUT_S}" nix develop --offline --command bash -c \
+    exec "${TIMEOUT_BIN}" "${TIMEOUT_S}" nix develop --offline --command bash -c \
       'export JAVA_HOME="$1"; export PATH="$1/bin:$PATH"; shift; exec "$@"' \
       _ "${GRAAL_JDK_FOUND}" "${PIXEL_ARGS[@]}"
   else
@@ -761,7 +973,7 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   fi
 fi
 if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
-  exec timeout "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"
+  exec "${TIMEOUT_BIN}" "${TIMEOUT_S}" nix develop --offline --command "${PIXEL_ARGS[@]}"
 else
   exec nix develop --offline --command timeout "${TIMEOUT_S}" "${PIXEL_ARGS[@]}"
 fi

@@ -1778,6 +1778,11 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / ("no-snap-%s" % tag))
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / ("no-fe-%s" % tag) / "*-ghc-jvm-frontend-0.1")
+        # Hermetic: never pick up a host store coreutils/timeout (a real
+        # /nix/store match would shadow the stub timeout and break the
+        # TIMEOUT_SECS / delegation assertions below).
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / ("no-cu-%s" % tag) / "*-coreutils-*")
         env["PIXEL_CLEAN_REPO_CANDIDATES"] = str(self.repo)
         env.pop("IN_NIX_SHELL", None)
         env.pop("GHC_JVM_TEST_COMPILER_PROFILE", None)
@@ -2204,6 +2209,280 @@ class BootstrapGhcSrcRuntestsTriadTest(BootstrapBase):
                                   "--way", "normal", "--dry-run", env=env)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("testsuite/driver/runtests.py", proc.stderr)
+
+
+class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
+    """INV-QUAL-007 triad for the wave-220 job-1663/job-1664/job-1666 fixes.
+
+    * regression (job-1666 + job-1664): a non-symlink profile-wrapper nix
+      (`*/profiles/default/bin/nix`, resolving outside `/nix/store/*`) plus
+      a bare `PATH` with no `timeout` promotes the pinned
+      `PIXEL_NIX_STORE_GLOB` / `PIXEL_COREUTILS_STORE_GLOB` candidates onto
+      `PATH` / `TIMEOUT_BIN`, so `stage_receipt()` runs cleanly through the
+      store `nix develop` instead of failing closed in
+      `install-tool-runtime-roots` or dying with `exec: timeout: not found`.
+    * positive (+): a store `nix` (`*-nix-*/bin/nix`, `-dev` skipped) and a
+      store `timeout` (sibling of the `sha256sum`-shaped coreutils glob) are
+      discovered and moved ahead of the wrapper and `/sbin`, with the
+      `IN_NIX_SHELL` and bare-SSH shapes both covered.
+    * negative (-): a broken explicit `PIXEL_TIMEOUT_BIN` fails closed at
+      preflight before `pixel.sh` ever runs, and a `-dev`-only nix store
+      glob is skipped silently with the run falling back per the existing
+      `HAVE_TIMEOUT` contract.
+    """
+
+    def _nix_timeout_handoff(self, tag: str):
+        """Isolated bare-SSH-like toolchain; fakes control nix/timeout.
+
+        `PATH` carries the stub `make`, the fake `ghc-pkg`, a working `git`
+        shim, and `/usr/bin:/bin` (Apple `python3`, no GNU `timeout`, no
+        `nix`): the job-1664 bare shape. Callers prepend fake wrapper/`sbin`
+        dirs and pin `PIXEL_NIX_STORE_GLOB` / `PIXEL_COREUTILS_STORE_GLOB`
+        at fake store trees. The stub `pixel.sh` records its inherited
+        `PATH` and `TIMEOUT_BIN` for order assertions.
+        """
+        prefix = self.tmp / ("prefix-%s" % tag)
+        install_prefix = self.tmp / ("inst-%s" % tag)
+        stubbin = self.tmp / ("stubbin-%s" % tag)
+        stubbin.mkdir(exist_ok=True)
+        write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
+        seen = self.tmp / ("seen-path-%s.txt" % tag)
+        write_exe(self.tmp / ("stub-pixel-%s.sh" % tag),
+                  "#!/bin/sh\necho \"${PATH}\" > '%s'\n"
+                  "echo \"SEEN_TIMEOUT_BIN=${TIMEOUT_BIN-unset}\" >> '%s'\n"
+                  "exit 0\n" % (seen, seen))
+        env = self.base_env()
+        env["PATH"] = os.pathsep.join(
+            [str(stubbin), str(self.bindir),
+             str(self.git_shim_dir("gitbin-%s" % tag)), "/usr/bin:/bin"])
+        env["PIXEL_SH"] = str(self.tmp / ("stub-pixel-%s.sh" % tag))
+        env["MAKE_BIN"] = str(stubbin / "make")
+        env["TEST_HC"] = "/nonexistent/test-hc"
+        env["PIXEL_SNAPSHOT_CANDIDATES"] = str(
+            self.tmp / ("no-snap-%s" % tag))
+        env["PIXEL_FRONTEND_STORE_GLOB"] = str(
+            self.tmp / ("no-fe-%s" % tag) / "*-ghc-jvm-frontend-0.1")
+        # Hermetic store pins: each test opts into its fake trees below.
+        env["PIXEL_NIX_STORE_GLOB"] = str(
+            self.tmp / ("no-nix-%s" % tag) / "*-nix-*/bin/nix")
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / ("no-cu-%s" % tag) / "*-coreutils-*")
+        env["PIXEL_PYTHON_STORE_GLOB"] = str(
+            self.tmp / ("no-py-%s" % tag) / "*-python3-*")
+        env["PIXEL_GHC_PKG_STORE_GLOB"] = str(
+            self.tmp / ("no-pkg-%s" % tag) / "*-ghc-9.14*/bin/ghc-pkg")
+        env["PIXEL_GHC_SRC_STORE_GLOB"] = str(
+            self.tmp / ("no-ghcsrc-%s" % tag) / "*-ghc-9.14*-source")
+        return env, prefix, install_prefix, seen
+
+    # -- positive (+) ----------------------------------------------------
+
+    def test_positive_store_nix_and_store_timeout_promoted_ahead(self) -> None:
+        """Store `nix` + store `timeout` move ahead of the profile wrapper
+        and `/sbin`; a `*-dev*` nix candidate is skipped."""
+        # Fake profile wrapper (the job-1663 shape: a NON-SYMLINK nix that
+        # `command -v nix` finds first and that resolves outside /nix/store).
+        wrapper_bin = self.tmp / "fake-nixvar" / "profiles" / "default" / "bin"
+        wrapper_bin.mkdir(parents=True)
+        write_exe(wrapper_bin / "nix",
+                  "#!/bin/sh\necho WRAPPER-NIX-USED >&2\nexit 3\n")
+        # Fake /sbin carrying sha256sum but NO timeout (job-1664 bare shape).
+        sbin = self.tmp / "fake-sbin-nt"
+        sbin.mkdir()
+        write_exe(sbin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        # Fake store: a -dev decoy (must be skipped) plus the real nix;
+        # coreutils split across two bins so the timeout resolves as the
+        # sibling of a sha256sum-shaped PIXEL_COREUTILS_STORE_GLOB match.
+        dev_bin = self.tmp / "nt-store" / "aaa-nix-1.0-dev" / "bin"
+        dev_bin.mkdir(parents=True)
+        write_exe(dev_bin / "nix", "#!/bin/sh\nexit 0\n")
+        nix_bin = self.tmp / "nt-store" / "hhh-nix-2.36.0" / "bin"
+        nix_bin.mkdir(parents=True)
+        write_exe(nix_bin / "nix",
+                  "#!/bin/sh\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n")
+        cu_bin = self.tmp / "nt-store" / "ccc-coreutils-9.11" / "bin"
+        cu_bin.mkdir(parents=True)
+        write_exe(cu_bin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        tt_bin = self.tmp / "nt-store" / "ttt-coreutils-9.12" / "bin"
+        tt_bin.mkdir(parents=True)
+        write_exe(tt_bin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        write_exe(tt_bin / "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+        env, prefix, install_prefix, seen = self._nix_timeout_handoff("nt-pos")
+        env["PATH"] = os.pathsep.join(
+            [str(wrapper_bin), str(sbin), env["PATH"]])
+        env["IN_NIX_SHELL"] = "impure"
+        env["PIXEL_NIX_STORE_GLOB"] = str(
+            self.tmp / "nt-store" / "*-nix-*/bin/nix")
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            self.tmp / "nt-store" / "*-coreutils-*/bin/sha256sum")
+        # Setup reproduces the jobs: wrapper first and non-store, no timeout.
+        self.assertEqual(shutil.which("nix", path=env["PATH"]),
+                         str(wrapper_bin / "nix"))
+        self.assertFalse(os.path.islink(str(wrapper_bin / "nix")))
+        self.assertIsNone(shutil.which("timeout", path=env["PATH"]))
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/nt-pos", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("selected Nix store nix='%s'" % (nix_bin / "nix"),
+                      proc.stderr)
+        self.assertNotIn("aaa-nix-1.0-dev", proc.stderr)
+        self.assertNotIn("WRAPPER-NIX-USED", proc.stderr)
+        self.assertIn("selected timeout='%s'" % (tt_bin / "timeout"),
+                      proc.stderr)
+        lines = seen.read_text(encoding="utf-8").strip().splitlines()
+        seen_dirs = lines[0].split(os.pathsep)
+        self.assertLess(seen_dirs.index(str(nix_bin)),
+                        seen_dirs.index(str(wrapper_bin)))
+        self.assertLess(seen_dirs.index(str(tt_bin)),
+                        seen_dirs.index(str(sbin)))
+        self.assertLess(seen_dirs.index(str(cu_bin)),
+                        seen_dirs.index(str(sbin)))
+        timeout_line = [line for line in lines
+                        if line.startswith("SEEN_TIMEOUT_BIN=")]
+        self.assertEqual(timeout_line,
+                         ["SEEN_TIMEOUT_BIN=%s" % (tt_bin / "timeout")])
+
+    # -- regression ------------------------------------------------------
+
+    def test_regression_wrapper_nix_missing_timeout_promotes_store_globs(
+            self) -> None:
+        """Exact job-1666 + job-1664 shape: a non-symlink wrapper nix plus a
+        bare `PATH` with no `timeout` promotes the pinned store globs onto
+        `PATH` / `TIMEOUT_BIN`, and `stage_receipt()` runs cleanly through
+        the store `nix develop` (outside `IN_NIX_SHELL`, bare-SSH shape)."""
+        wrapper_bin = (self.tmp / "fake-nixvar-reg"
+                       / "profiles" / "default" / "bin")
+        wrapper_bin.mkdir(parents=True)
+        write_exe(wrapper_bin / "nix",
+                  "#!/bin/sh\necho WRAPPER-NIX-USED >&2\nexit 3\n")
+        store = self.tmp / "nt-reg-store"
+        nix_bin = store / "hhh-nix-2.36.0" / "bin"
+        nix_bin.mkdir(parents=True)
+        nix_log = self.tmp / "nix-nt-reg.log"
+        write_exe(nix_bin / "nix",
+                  "#!/bin/sh\necho \"$@\" >> '%s'\n"
+                  "while [ \"$1\" != \"--command\" ]; do shift; done\n"
+                  "shift\nexec \"$@\"\n" % nix_log)
+        cu_bin = store / "ccc-coreutils-9.11" / "bin"
+        cu_bin.mkdir(parents=True)
+        write_exe(cu_bin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        tt_bin = store / "ttt-coreutils-9.12" / "bin"
+        tt_bin.mkdir(parents=True)
+        write_exe(tt_bin / "sha256sum", "#!/bin/sh\nexit 0\n")
+        write_exe(tt_bin / "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+        pkg_bin = store / "ggg-ghc-9.14.1" / "bin"
+        pkg_bin.mkdir(parents=True)
+        write_exe(pkg_bin / "ghc-pkg",
+                  "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
+        ghc_src = store / "sss-ghc-9.14.1-source"
+        ghc_src.mkdir(parents=True)
+        (ghc_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        env, prefix, install_prefix, seen = self._nix_timeout_handoff("nt-reg")
+        env["PATH"] = os.pathsep.join([str(wrapper_bin), env["PATH"]])
+        env.pop("GHC_SRC", None)
+        env.pop("GHC_PKG", None)
+        env["PIXEL_AUTO_STORE_DISCOVER"] = "1"
+        env["PIXEL_NIX_STORE_GLOB"] = str(store / "*-nix-*/bin/nix")
+        env["PIXEL_COREUTILS_STORE_GLOB"] = str(
+            store / "*-coreutils-*/bin/sha256sum")
+        env["PIXEL_GHC_PKG_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*/bin/ghc-pkg")
+        env["PIXEL_GHC_SRC_STORE_GLOB"] = str(
+            store / "*-ghc-9.14*-source")
+        # Setup reproduces the jobs: wrapper resolves outside the store and
+        # is not a symlink; no timeout exists on the bare PATH.
+        nix_probe = shutil.which("nix", path=env["PATH"])
+        self.assertEqual(nix_probe, str(wrapper_bin / "nix"))
+        self.assertFalse(os.path.islink(nix_probe))
+        self.assertNotIn("/nix/store", os.path.realpath(nix_probe))
+        self.assertIsNone(shutil.which("timeout", path=env["PATH"]),
+                          "test setup must reproduce the job-1664 bare PATH")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/nt-reg", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("selected Nix store nix='%s'" % (nix_bin / "nix"),
+                      proc.stderr)
+        self.assertIn("selected timeout='%s'" % (tt_bin / "timeout"),
+                      proc.stderr)
+        self.assertNotIn("WRAPPER-NIX-USED", proc.stderr)
+        staged = nix_log.read_text(encoding="utf-8")
+        self.assertIn("develop --offline --command", staged)
+        self.assertIn("prepare-demo-stage", staged)
+        self.assertIn("prepare-boot-archive", staged)
+        lines = seen.read_text(encoding="utf-8").strip().splitlines()
+        seen_dirs = lines[0].split(os.pathsep)
+        self.assertLess(seen_dirs.index(str(nix_bin)),
+                        seen_dirs.index(str(wrapper_bin)))
+        self.assertIn(str(tt_bin), seen_dirs)
+        timeout_line = [line for line in lines
+                        if line.startswith("SEEN_TIMEOUT_BIN=")]
+        self.assertEqual(timeout_line,
+                         ["SEEN_TIMEOUT_BIN=%s" % (tt_bin / "timeout")])
+
+    # -- negative (-) ----------------------------------------------------
+
+    def test_negative_broken_timeout_override_fails_closed(self) -> None:
+        """A broken explicit `PIXEL_TIMEOUT_BIN` fails closed at preflight
+        with a clear diagnostic; `pixel.sh` never runs (no later rc=127)."""
+        env, prefix, _, _ = self._nix_timeout_handoff("nt-neg1")
+        env["PIXEL_TIMEOUT_BIN"] = str(self.tmp / "no-such-timeout")
+        marker = self.tmp / "pixel-nt-neg1-ran"
+        write_exe(self.tmp / "stub-pixel-nt-neg1.sh",
+                  "#!/bin/sh\ntouch '%s'\nexit 0\n" % marker)
+        env["PIXEL_SH"] = str(self.tmp / "stub-pixel-nt-neg1.sh")
+        proc = self.run_bootstrap("--variant", "temurin-jar",
+                                  "--way", "normal",
+                                  "--prefix", str(prefix),
+                                  "--out-dir", "pixel-out/nt-neg1", env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("TIMEOUT_BIN", proc.stderr)
+        self.assertIn("missing or not executable", proc.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_negative_dev_only_nix_glob_skipped_without_promotion(
+            self) -> None:
+        """A `PIXEL_NIX_STORE_GLOB` matching only `*-dev*` is skipped
+        silently: no store nix is promoted and the run still succeeds
+        through the working outer timeout per the `HAVE_TIMEOUT` contract."""
+        wrapper_bin = self.tmp / "fake-nixvar-neg2" / "bin"
+        wrapper_bin.mkdir(parents=True)
+        write_exe(wrapper_bin / "nix",
+                  "#!/bin/sh\necho MUST-NOT-RUN-NIX >&2\nexit 3\n")
+        toolbin = self.tmp / "toolbin-nt-neg2"
+        toolbin.mkdir()
+        write_exe(toolbin / "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+        dev_bin = self.tmp / "nt-neg2-store" / "aaa-nix-1.0-dev" / "bin"
+        dev_bin.mkdir(parents=True)
+        write_exe(dev_bin / "nix", "#!/bin/sh\nexit 0\n")
+        env, prefix, install_prefix, seen = self._nix_timeout_handoff(
+            "nt-neg2")
+        env["PATH"] = os.pathsep.join(
+            [str(wrapper_bin), str(toolbin), env["PATH"]])
+        env["IN_NIX_SHELL"] = "impure"
+        env["PIXEL_NIX_STORE_GLOB"] = str(
+            self.tmp / "nt-neg2-store" / "*-nix-*/bin/nix")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/nt-neg2", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("selected Nix store nix=", proc.stderr)
+        self.assertNotIn("MUST-NOT-RUN-NIX", proc.stderr)
+        lines = seen.read_text(encoding="utf-8").strip().splitlines()
+        self.assertIn(str(wrapper_bin), lines[0].split(os.pathsep))
+        timeout_line = [line for line in lines
+                        if line.startswith("SEEN_TIMEOUT_BIN=")]
+        self.assertEqual(timeout_line,
+                         ["SEEN_TIMEOUT_BIN=%s" % (toolbin / "timeout")])
 
 
 if __name__ == "__main__":
