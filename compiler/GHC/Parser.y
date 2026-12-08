@@ -3212,14 +3212,16 @@ aexp2   :: { ECP }
 
         -- Template Haskell Extension
         | splice_untyped { ECP $ mkHsSplicePV $1 }
-        | splice_typed   {
+        | splice_typed   { ecpFromExp $
 #if defined(__MHS__)
                              -- fmap (reLoc) leaves HasAnnotation ambiguous, and
                              -- LocatedA does not match the unreduced XRec that
                              -- ecpFromExp expects. Build the GenLocated directly.
-                             ecpFromExp $ mhsTypedSpliceE $1
+                             -- The #if stays on its own line: Happy glues the
+                             -- first action token onto '(' , which would hide it.
+                             mhsTypedSpliceE $1
 #else
-                             ecpFromExp $ fmap (HsTypedSplice noExtField) (reLoc $1)
+                             fmap (HsTypedSplice noExtField) (reLoc $1)
 #endif
                            }
 
@@ -3259,14 +3261,14 @@ projection
         | PREFIX_PROJ field  { sLL $1 $> ((sLLa $1 $> $ DotFieldOcc (AnnFieldLabel (Just $ epTok $1)) $2) :| [])}
 
 splice_exp :: { LHsExpr GhcPs }
-        : splice_untyped {
+        : splice_untyped { id $
 #if defined(__MHS__)
                              mhsUntypedSpliceE $1
 #else
                              fmap (HsUntypedSplice noExtField) (reLoc $1)
 #endif
                            }
-        | splice_typed   {
+        | splice_typed   { id $
 #if defined(__MHS__)
                              mhsTypedSpliceE $1
 #else
