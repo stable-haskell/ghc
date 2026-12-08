@@ -416,7 +416,10 @@ compileHsToMstg cfg files = do
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
     dfIso <- liftIO (isolateInTreeArtifacts (itcWorkDir cfg) df1)
     _ <- G.setSessionDynFlags (gopt_set dfIso Opt_ForceRecomp)
-    let optArg = last ("-O0" : filter isOptArg ghcArgs)
+    let optArg = case lastMay ("-O0" : filter isOptArg ghcArgs) of
+          Just a -> a
+          -- Unreachable: the list is non-empty by construction ("-O0" cons).
+          Nothing -> "-O0"
         popts = (itcPluginOpts cfg) {mpoOpt = optArg}
         profile = targetProfileOf (itcTarget cfg)
     missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc fileArgs)))
@@ -898,10 +901,8 @@ topOccNames mm =
 -- binder when every binder is generated.
 lastUserTop :: [String] -> Maybe String
 lastUserTop tops = case filter (not . isGen) tops of
-  (user : users) -> Just (last (user : users))
-  [] -> case tops of
-    [] -> Nothing
-    _ -> Just (last tops)
+  (user : users) -> lastMay (user : users)
+  [] -> lastMay tops
   where
     isGen ('$' : _) = True
     isGen _ = False
