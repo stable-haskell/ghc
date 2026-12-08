@@ -1,8 +1,8 @@
 {-# LANGUAGE CPP              #-}
+{-# LANGUAGE DataKinds        #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs            #-}
 {-# LANGUAGE MultiWayIf       #-}
-{-# LANGUAGE RankNTypes       #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TupleSections    #-}
 
@@ -1531,13 +1531,14 @@ lookupGlobalOccRn_overloaded rdr_name =
 getFieldUpdLbl :: IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName
 getFieldUpdLbl = fieldOccLRdrName . unLoc . hfbLHS . unLoc
 
--- Parsed fields. MicroHs reduces LHsExpr inside LHsRecUpdField (GhcPass p)
--- and leaves LHsRecUpdField GhcPs unreduced, so the two spellings do not
--- unify. The representation is the same.
+-- Parsed fields. MicroHs reduces XRec (GhcPass 'Parsed) and leaves
+-- XRec GhcPs stuck, so the polymorphic getter does not apply. Instantiate
+-- it at 'Parsed (IsPass 'Parsed holds) and coerce the function.
 getFieldUpdLblPs :: LHsRecUpdField GhcPs GhcPs -> LocatedN RdrName
 #if defined(__MHS__)
 getFieldUpdLblPs =
-  unsafeCoerce (getFieldUpdLbl :: forall p q. IsPass p => LHsRecUpdField (GhcPass p) q -> LocatedN RdrName)
+  unsafeCoerce (getFieldUpdLbl @'Parsed
+                  :: LHsRecUpdField (GhcPass 'Parsed) GhcPs -> LocatedN RdrName)
 #else
 getFieldUpdLblPs = getFieldUpdLbl
 #endif
@@ -1654,12 +1655,7 @@ getUpdFieldLbls
         . unXRec @(GhcPass p)
 
 getUpdFieldLblsPs :: [LHsRecUpdField GhcPs GhcPs] -> [RdrName]
-#if defined(__MHS__)
-getUpdFieldLblsPs =
-  unsafeCoerce (getUpdFieldLbls :: forall p q. IsPass p => [LHsRecUpdField (GhcPass p) q] -> [RdrName])
-#else
-getUpdFieldLblsPs = getUpdFieldLbls
-#endif
+getUpdFieldLblsPs = map (unLoc . getFieldUpdLblPs)
 
 -- | Create an error message when there is no single 'ConLike' which
 -- has all of the required fields for a record update.

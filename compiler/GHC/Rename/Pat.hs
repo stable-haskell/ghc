@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP                      #-}
+{-# LANGUAGE DataKinds                  #-}
 {-# LANGUAGE TypeApplications           #-}
 {-# LANGUAGE DeriveFunctor              #-}
 {-# LANGUAGE FlexibleContexts           #-}
@@ -98,6 +99,9 @@ import Control.Monad.Trans.Class
 import Control.Monad.Trans.Reader
 import Data.Functor ((<&>))
 import Data.Coerce
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 {-
 *********************************************************
@@ -754,9 +758,10 @@ rnHsRecPatsAndThen mk (L _ con)
 #else
     mkVarPat l n = VarPat noExtField (L (noAnnSrcSpan l) n)
 #endif
-    rn_field (L l fld, n') =
-      do { arg' <- rnLPatAndThen (nested_mk dd mk (RecFieldsDotDot n')) (hfbRHS fld)
-         ; return (L l (fld { hfbRHS = arg' })) }
+    rn_field (raw, n') =
+      do { let L l fld = matchRnField raw
+         ; arg' <- rnLPatAndThen (nested_mk dd mk (RecFieldsDotDot n')) (hfbRHS fld)
+         ; return (recPatOut (L l (fld { hfbRHS = arg' }))) }
 
     loc = maybe noSrcSpan getLocA dd
 
@@ -837,12 +842,14 @@ rnHsRecFields ctxt mk_arg (HsRecFields { rec_flds = flds, rec_dotdot = dotdot })
            -> Maybe (WithUserRdr Name)
            -> LHsRecField GhcPs (LocatedA arg)
            -> RnM (LHsRecField GhcRn (LocatedA arg))
-    rn_fld pun_ok parent (L l
-                           (HsFieldBind
-                              { hfbLHS = L loc (FieldOcc _ (L ll lbl))
-                              , hfbRHS = arg
-                              , hfbPun = pun }))
-      = do { sel <- setSrcSpanA loc $ lookupRecFieldOcc parent lbl
+    rn_fld pun_ok parent raw
+      = do { let L l (HsFieldBind
+                        { hfbLHS = L loc (FieldOcc _ lbl0)
+                        , hfbRHS = arg
+                        , hfbPun = pun })
+                   = matchRecField raw
+                 L ll lbl = fieldLbl lbl0
+           ; sel <- setSrcSpanA loc $ lookupRecFieldOcc parent lbl
            ; let arg_rdr = mkRdrUnqual $ recFieldToVarOcc $ occName sel
                  -- Discard any module qualifier (#11662)
            ; arg' <- if pun
@@ -851,10 +858,10 @@ rnHsRecFields ctxt mk_arg (HsRecFields { rec_flds = flds, rec_dotdot = dotdot })
                              ; return $ L (l2l loc) $
                                  mk_arg (locA loc) arg_rdr }
                      else return arg
-           ; return $ L l $
+           ; return $ recFieldOut $ L l $
                HsFieldBind
                  { hfbAnn = noAnn
-                 , hfbLHS = L loc (FieldOcc arg_rdr (L ll sel))
+                 , hfbLHS = L loc (FieldOcc arg_rdr (nameLbl (L ll sel)))
                  , hfbRHS = arg'
                  , hfbPun = pun } }
 
@@ -919,7 +926,7 @@ rnHsRecFields ctxt mk_arg (HsRecFields { rec_flds = flds, rec_dotdot = dotdot })
         -- Each list represents a RdrName that occurred more than once
         -- (the list contains all occurrences)
         -- Each list in dup_fields is non-empty
-    (_, dup_flds) = removeDups (uniqCompareFS `on` (occNameFS . rdrNameOcc)) (getFieldLbls flds)
+    (_, dup_flds) = removeDups (uniqCompareFS `on` (occNameFS . rdrNameOcc)) (getFieldLblsPs flds)
       -- See the same duplicate handling logic in rnHsRecUpdFields below for further context.
 
 -- | Rename a regular (non-overloaded) record field update,
@@ -989,11 +996,12 @@ rnHsRecUpdFields flds
               -> [LHsRecUpdField GhcPs GhcPs]
               -> RnM ([LHsRecUpdField GhcRn GhcRn], FreeVars)
       rn_flds _ _ [] = return ([], emptyFVs)
-      rn_flds pun_ok mb_unambig_lbls
-              ((L l (HsFieldBind { hfbLHS = L loc (FieldOcc _ f)
-                                 , hfbRHS = arg
-                                 , hfbPun = pun })):flds)
-        = do { let lbl = unLoc f
+      rn_flds pun_ok mb_unambig_lbls (raw : flds)
+        = do { let L l (HsFieldBind { hfbLHS = L loc (FieldOcc _ f0)
+                                    , hfbRHS = arg
+                                    , hfbPun = pun })
+                     = matchRecUpd raw
+                   lbl = unLoc (fieldLbl f0)
              ; (arg' :: LHsExpr GhcPs) <- if pun
                        then do { setSrcSpanA loc $
                                  checkErr pun_ok (TcRnIllegalFieldPunning (L (locA loc) lbl))
@@ -1006,28 +1014,118 @@ rnHsRecUpdFields flds
                    lbl' = case mb_unambig_lbls of
                             { Just (fl:_) ->
                                 let sel_name = flSelector fl
-                                in FieldOcc lbl (L (l2l loc) sel_name)
+                                in FieldOcc lbl (nameLbl (L (l2l loc) sel_name))
                                 -- We have one last chance to be disambiguated during type checking.
                                 -- At least, until type-directed disambiguation stops being supported.
                                 -- see note [Ambiguous FieldOcc in record updates] for more info.
-                            ; _ -> FieldOcc lbl (L (l2l loc) (mkUnboundName $ rdrNameOcc lbl)) }
+                            ; _ -> FieldOcc lbl (nameLbl (L (l2l loc) (mkUnboundName $ rdrNameOcc lbl))) }
                    fld' :: LHsRecUpdField GhcRn GhcRn
-                   fld' = L l (HsFieldBind { hfbAnn = noAnn
+                   fld' = updFieldOut (L l (HsFieldBind { hfbAnn = noAnn
                                            , hfbLHS = L (l2l loc) lbl'
                                            , hfbRHS = arg''
-                                           , hfbPun = pun })
+                                           , hfbPun = pun }))
              ; (flds', fvs') <- rn_flds pun_ok (tail <$> mb_unambig_lbls) flds
              ; return (fld' : flds', fvs `plusFV` fvs') }
 
-getFieldIds :: [LHsRecField GhcRn arg] -> [Name]
+getFieldIds :: forall arg. [LHsRecField GhcRn arg] -> [Name]
+#if defined(__MHS__)
+getFieldIds = map (hsRecFieldSel @'Renamed . rnRecBind)
+  where
+    rnRecBind :: LHsRecField GhcRn arg -> HsRecField (GhcPass 'Renamed) arg
+    rnRecBind fld =
+      let L _ bind = unsafeCoerce fld :: LocatedA (HsRecField GhcRn arg)
+      in unsafeCoerce bind
+#else
 getFieldIds flds = map (hsRecFieldSel . unLoc) flds
+#endif
 
-getFieldRdrs :: [LHsRecField GhcRn arg] -> [RdrName]
+getFieldRdrs :: forall arg. [LHsRecField GhcRn arg] -> [RdrName]
+#if defined(__MHS__)
+-- Outer XRec GhcRn stays stuck, so unwrap it before unLoc.
+getFieldRdrs = map (foExt . unXRec @GhcRn . hfbLHS . unLoc . asRnField)
+  where
+    asRnField :: LHsRecField GhcRn arg -> LocatedA (HsRecField GhcRn arg)
+    asRnField = unsafeCoerce
+#else
 getFieldRdrs flds = map (foExt . unXRec @GhcRn . hfbLHS . unLoc) flds
+#endif
 
 getFieldLbls :: [LHsRecField (GhcPass p) arg] -> [IdGhcP p]
 getFieldLbls flds
   = map (unLoc . foLabel . unLoc . hfbLHS . unLoc) flds
+
+-- Parsed record fields. MicroHs reduces LHsRecField (GhcPass 'Parsed)
+-- and leaves LHsRecField GhcPs stuck.
+getFieldLblsPs :: forall arg. [LHsRecField GhcPs arg] -> [RdrName]
+#if defined(__MHS__)
+getFieldLblsPs =
+  unsafeCoerce (getFieldLbls @'Parsed
+                  :: [LHsRecField (GhcPass 'Parsed) arg] -> [RdrName])
+#else
+getFieldLblsPs = getFieldLbls
+#endif
+
+matchRnField :: LHsRecField GhcRn (LPat GhcPs)
+             -> LocatedA (HsFieldBind (LocatedA (FieldOcc GhcRn)) (LPat GhcPs))
+#if defined(__MHS__)
+matchRnField = unsafeCoerce
+#else
+matchRnField = id
+#endif
+
+recPatOut :: LocatedA (HsFieldBind (LocatedA (FieldOcc GhcRn)) (LPat GhcRn))
+          -> LHsRecField GhcRn (LPat GhcRn)
+#if defined(__MHS__)
+recPatOut = unsafeCoerce
+#else
+recPatOut = id
+#endif
+
+matchRecField :: LHsRecField GhcPs (LocatedA arg)
+              -> LocatedA (HsFieldBind (LocatedA (FieldOcc GhcPs)) (LocatedA arg))
+#if defined(__MHS__)
+matchRecField = unsafeCoerce
+#else
+matchRecField = id
+#endif
+
+matchRecUpd :: LHsRecUpdField GhcPs GhcPs
+            -> LocatedA (HsFieldBind (LocatedA (FieldOcc GhcPs)) (LHsExpr GhcPs))
+#if defined(__MHS__)
+matchRecUpd = unsafeCoerce
+#else
+matchRecUpd = id
+#endif
+
+recFieldOut :: LocatedA (HsFieldBind (LocatedA (FieldOcc GhcRn)) (LocatedA arg))
+            -> LHsRecField GhcRn (LocatedA arg)
+#if defined(__MHS__)
+recFieldOut = unsafeCoerce
+#else
+recFieldOut = id
+#endif
+
+updFieldOut :: LocatedA (HsFieldBind (LocatedA (FieldOcc GhcRn)) (LHsExpr GhcRn))
+            -> LHsRecUpdField GhcRn GhcRn
+#if defined(__MHS__)
+updFieldOut = unsafeCoerce
+#else
+updFieldOut = id
+#endif
+
+fieldLbl :: LIdP GhcPs -> LocatedN RdrName
+#if defined(__MHS__)
+fieldLbl = unsafeCoerce
+#else
+fieldLbl = id
+#endif
+
+nameLbl :: LocatedN Name -> LIdP GhcRn
+#if defined(__MHS__)
+nameLbl = unsafeCoerce
+#else
+nameLbl = id
+#endif
 
 needFlagDotDot :: HsRecFieldContext -> TcRnMessage
 needFlagDotDot = TcRnIllegalWildcardsInRecord . toRecordFieldPart
