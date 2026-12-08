@@ -307,6 +307,21 @@ data Section = Section
 
 -- ------------------------------------------------------------ pure build
 
+-- | Strict total minimum/maximum over a non-empty record list.
+-- Explicit strict tail recursion instead of the partial 'minimum' /
+-- 'maximum' (which throw on @[]@): the @(lo, hi)@ accumulator stays
+-- evaluated, so long record runs cannot build a thunk chain. The
+-- @(r0 : rs)@ split at the call site keeps the empty case a
+-- fail-closed 'Left'.
+minMaxRec :: Int -> [Int] -> (Int, Int)
+minMaxRec lo0 = go lo0 lo0
+  where
+    go lo hi [] = (lo, hi)
+    go lo hi (r : rs) =
+      let lo' = min lo r
+          hi' = max hi r
+       in lo' `seq` hi' `seq` go lo' hi' rs
+
 -- | Deterministically build the exact pack bytes plus a build report.
 buildPkgCas :: PkgCasUnit -> Either PkgCasError (B.ByteString, BuildReport)
 buildPkgCas unit = do
@@ -425,10 +440,13 @@ buildPkgCas unit = do
   modRanges <- mapM
     ( \mKey -> case Map.lookup mKey grouped of
         Nothing -> Right (0xFFFFFFFF, 0 :: Word32)
-        Just recs ->
-          if recs == [minimum recs .. maximum recs]
-            then Right (fromIntegral (minimum recs), fromIntegral (length recs))
-            else Left (pkgCasCorrupt "build" 0 0 "module records not contiguous")
+        Just recs -> case recs of
+          [] -> Left (pkgCasCorrupt "build" 0 0 "module records empty")
+          (r0 : rs) ->
+            let (lo, hi) = minMaxRec r0 rs
+             in if recs == [lo .. hi]
+                  then Right (fromIntegral lo, fromIntegral (length recs))
+                  else Left (pkgCasCorrupt "build" 0 0 "module records not contiguous")
     )
     modSorted
   -- Sections: placeholder-base pass first (sizes are base-independent),
