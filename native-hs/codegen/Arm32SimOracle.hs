@@ -43,7 +43,6 @@ module Arm32SimOracle
 
 import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, shiftL, shiftR, xor)
 import Data.Int (Int16, Int32, Int64, Int8)
-import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word16, Word32, Word64, Word8, byteSwap32)
@@ -199,7 +198,7 @@ loadProc base is externs hooks = do
                   Right (Map.insert waddr 0xE1A00000 code, Map.insert waddr sym veneers)
                 Nothing -> Left ("Thumb target without hook: " ++ sym)
               RelocError e -> Left e
-  (code, veneers) <- Data.List.foldl' (\acc x -> acc >>= \st -> step st x) (Right (Map.empty, Map.empty)) enc
+  (code, veneers) <- foldl' (\acc x -> acc >>= \st -> step st x) (Right (Map.empty, Map.empty)) enc
   Right (Prog code syms hooks veneers)
   where
     -- Assembler-equivalent addend carried by our placeholders. MOVW\/MOVT
@@ -894,12 +893,12 @@ execLdm cpu isLoad base regs _addr =
   let b = readReg cpu base
       addrs = ldmAddrsB3 b (length regs)
       cpu' =
-        Data.List.foldl'
+        foldl'
           (\c (r, a) -> writeReg c r (readMem32 c a))
           cpu
           (zip regs addrs)
       cpu'' =
-        Data.List.foldl'
+        foldl'
           (\c (r, a) -> writeMem32 c a (readReg c r))
           cpu
           (zip regs addrs)
@@ -1048,7 +1047,7 @@ execMulMisc cpu op = case op of
       | (v .&. signBit b) /= 0 = v .|. complement b
       | otherwise = v .&. b
     signBit b = (b + 1) `shiftR` 1
-    bitRev v = Data.List.foldl' (\a k -> (a `shiftL` 1) .|. ((v `shiftR` k) .&. 1)) 0 [0 .. 31]
+    bitRev v = foldl' (\a k -> (a `shiftL` 1) .|. ((v `shiftR` k) .&. 1)) 0 [0 .. 31]
 
 -- VFP execution (IEEE-754 via Haskell Double\/Float).
 

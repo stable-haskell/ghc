@@ -49,7 +49,6 @@ module Arm32GraphColorRegAlloc
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.List (sortBy)
-import qualified Data.List (foldl')
 import Data.Maybe (mapMaybe)
 import Data.Ord (comparing)
 
@@ -320,7 +319,7 @@ data Block = Block
 splitBlocks :: [Instr] -> [Block]
 splitBlocks is = map Block (reverse final)
   where
-    (openBlk, doneBlks) = Data.List.foldl' step ([], []) (zip [0 ..] is)
+    (openBlk, doneBlks) = foldl' step ([], []) (zip [0 ..] is)
     final
       | null openBlk = doneBlks
       | otherwise = reverse openBlk : doneBlks
@@ -372,7 +371,7 @@ blockSuccs blocks = Map.fromList [(b, succOf b blk) | (b, blk) <- zip [0 ..] blo
 
 -- | Per-block uses (read before any local definition) and definitions.
 blockUseDef :: GraphConfig -> Block -> (Set.Set Temp, Set.Set Temp)
-blockUseDef cfg blk = Data.List.foldl' step (Set.empty, Set.empty) (bInstrs blk)
+blockUseDef cfg blk = foldl' step (Set.empty, Set.empty) (bInstrs blk)
   where
     step (uses, defs) (_, i) =
       let (u, d) = useDef cfg i
@@ -393,7 +392,7 @@ livenessFixpoint blocks succs ud cfg = go initIn initOut
     initIn = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     initOut = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     go liveIn liveOut =
-      let (liveIn', liveOut', changed) = Data.List.foldl' step (liveIn, liveOut, False) [0 .. n - 1]
+      let (liveIn', liveOut', changed) = foldl' step (liveIn, liveOut, False) [0 .. n - 1]
       in if changed then go liveIn' liveOut' else (liveIn', liveOut')
     step (li, lo, ch) b =
       let out = Set.unions [Map.findWithDefault Set.empty s li | s <- Map.findWithDefault [] b succs]
@@ -414,7 +413,7 @@ liveAfterSets cfg _ blocks liveOut = concatMap perBlock (zip [0 ..] blocks)
     perBlock (b, blk) = kesinss
       where
         -- Walking the block backwards while consing yields forward order.
-        (_, kesinss) = Data.List.foldl' step (Map.findWithDefault Set.empty b liveOut, []) (reverse (bInstrs blk))
+        (_, kesinss) = foldl' step (Map.findWithDefault Set.empty b liveOut, []) (reverse (bInstrs blk))
         step (live, acc) (_, i) =
           let (u, d) = useDef cfg i
               live' = (live `Set.difference` Set.fromList d) `Set.union` Set.fromList u
@@ -466,7 +465,7 @@ buildInterference cfg is env = (adjFinal, moves)
     -- Single fused annotation pass: each instruction is decoded once.
     annotated :: [(Instr, ([Temp], [Temp]), Maybe (Temp, Temp))]
     annotated = [(i, useDef cfg i, moveTemps cfg i) | i <- is]
-    moves = Data.List.foldl' collectMoves [] annotated
+    moves = foldl' collectMoves [] annotated
     collectMoves acc (_, _, mv) = case mv of
       Just p -> p : acc
       Nothing -> acc
@@ -486,10 +485,10 @@ buildInterference cfg is env = (adjFinal, moves)
       (\a t -> Set.foldl' (\a' u -> addEdge t u a') a (Set.delete t nodes0))
       adjSeed
       nodes0
-    adjFinal = Data.List.foldl' addInstr adjEntry (zip annotated (leAfter env))
+    adjFinal = foldl' addInstr adjEntry (zip annotated (leAfter env))
     addInstr adj ((_, (_, d), mv), liveAfter) =
       let live = Set.filter (isGraphTemp cfg) liveAfter
-      in Data.List.foldl' (addDef live mv) adj d
+      in foldl' (addDef live mv) adj d
     addDef live mv adj dd
       | not (isGraphTemp cfg dd) = adj
       | otherwise =
@@ -502,11 +501,11 @@ buildInterference cfg is env = (adjFinal, moves)
 
 -- | Degree-normalized spill costs: occurrence counts (uses plus defs).
 spillCosts :: GraphConfig -> [Instr] -> Map.Map Temp Int
-spillCosts cfg = Data.List.foldl' step Map.empty
+spillCosts cfg = foldl' step Map.empty
   where
     step acc i =
       let (u, d) = useDef cfg i
-      in Data.List.foldl' (\m t -> Map.insertWith (+) t 1 m) acc (u ++ d)
+      in foldl' (\m t -> Map.insertWith (+) t 1 m) acc (u ++ d)
 
 -- ---------------------------------------------------------------------------
 -- Iterated coalescing (Chaitin-Briggs simplify plus George\/Briggs).
@@ -562,7 +561,7 @@ initState cfg adj moves = st0 { gSimplify = sim, gFreeze = frz, gSpillWL = spl }
     pre = Set.difference allNodes virtNodes
     deg = Map.mapWithKey (\t ns -> if Set.member t pre then maxBound else Set.size ns) adj
     movesById = Map.fromList (zip [0 ..] moves)
-    moveList = Data.List.foldl' insertMove Map.empty (Map.toList movesById)
+    moveList = foldl' insertMove Map.empty (Map.toList movesById)
     insertMove m (mid, (a, b)) =
       Map.insertWith Set.union a (Set.singleton mid)
         (Map.insertWith Set.union b (Set.singleton mid) m)
@@ -603,7 +602,7 @@ coalesceOk cfg st a b
 -- of @b@ loses @b@, and gains @a@ only when the edge is new (net
 -- degree change of zero in that case, minus one otherwise).
 combine :: GraphConfig -> GState -> Temp -> Temp -> GState
-combine cfg st a b = fixup (Data.List.foldl' addB st0 adjB)
+combine cfg st a b = fixup (foldl' addB st0 adjB)
   where
     mlB = Map.findWithDefault Set.empty b (gMoveList st)
     mlA = Map.findWithDefault Set.empty a (gMoveList st)
@@ -667,7 +666,7 @@ simplifyStep cfg st = case gSimplify st of
   (t : rest) ->
     let st0 = st { gSimplify = rest, gStack = t : gStack st }
         removed = removedSet st0
-    in Data.List.foldl' (decrementDegree cfg) st0 (Set.toList (adjacent st0 removed t))
+    in foldl' (decrementDegree cfg) st0 (Set.toList (adjacent st0 removed t))
 
 -- | Try one active move: already-joined moves count as coalesced;
 -- two distinct precolored ends or an existing edge make it
@@ -729,7 +728,7 @@ freezeStep cfg st = case Set.minView (gFreeze st) of
     checkNeighbours s u =
       let removed = removedSet s
           ns = Set.toList (adjacent s removed u)
-      in Data.List.foldl' (\s' v -> if not (moveRelated s' v)
+      in foldl' (\s' v -> if not (moveRelated s' v)
                              && Map.findWithDefault 0 v (gDegree s') < classK cfg v
                              && Set.member v (gFreeze s')
                           then s' { gFreeze = Set.delete v (gFreeze s')
@@ -751,7 +750,7 @@ spillStep costs st
     -- worklist (guarded by 'Set.null'), so '[]' is unreachable and
     -- fails closed instead of inheriting 'foldl1's partiality.
     minimumByRatio [] = error "spillStep: empty spill worklist (unreachable)"
-    minimumByRatio (x : xs) = Data.List.foldl' pick x xs
+    minimumByRatio (x : xs) = foldl' pick x xs
     pick best t = if ratio t < ratio best then t else best
     ratio t =
       let c = fromIntegral (Map.findWithDefault 1 t costs) :: Double

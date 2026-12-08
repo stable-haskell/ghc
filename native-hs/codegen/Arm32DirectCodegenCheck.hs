@@ -32,7 +32,6 @@ module Main (main) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 import System.CPUTime (getCPUTime)
@@ -249,7 +248,7 @@ buildSimProg bs entryOff slide = do
         Map.fromList
           [(srVma rx + slide + fromIntegral (4 * i), w) | (i, w) <- zip ([0 ..] :: [Int]) words_]
       mem =
-        Data.List.foldl'
+        foldl'
           (\m (i, v) -> writeWordM m (srVma got + slide + fromIntegral (4 * i)) (v + slide))
           patMem
           (zip ([0 ..] :: [Int]) slotVals)

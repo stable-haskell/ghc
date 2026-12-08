@@ -45,7 +45,6 @@ module Arm32ElfSimRunner
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Int (Int32)
-import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 
@@ -325,7 +324,7 @@ applyRelocs _bs img base segs mem =
       _ <- expectEq "DT_RELSZ multiple" 0 (relsz `mod` 8)
       let table = relAddr + base
           n = fromIntegral relsz `div` 8 :: Int
-      Data.List.foldl'
+      foldl'
         ( \acc i -> acc >>= \m -> applyOne table (fromIntegral i * 8) m
         )
         (Right mem)
@@ -597,7 +596,7 @@ execLdm segs w isLoad b regs cpu
         then do
           mapM_ (\a -> checkR segs a 4) addrs
           vals <- mapM (loadWord segs (cpuMem cpu)) addrs
-          let cpu' = Data.List.foldl' (\c (r, v) -> writeReg c r v) cpu (zip regs vals)
+          let cpu' = foldl' (\c (r, v) -> writeReg c r v) cpu (zip regs vals)
               cpu'' =
                 if wb
                   then
@@ -609,7 +608,7 @@ execLdm segs w isLoad b regs cpu
         else do
           mapM_ (\a -> checkW segs a 4) addrs
           let mem' =
-                Data.List.foldl'
+                foldl'
                   (\m (r, a) -> writeWord m a (readReg cpu r))
                   (cpuMem cpu)
                   (zip regs addrs)
@@ -739,7 +738,7 @@ loadWith cfg elfBytes heapBytes = do
   img <- parseImage elfBytes
   (segs0, mem0) <- mapImage elfBytes img base
   mem1 <- applyRelocs elfBytes img base segs0 mem0
-  let topEnd = Data.List.foldl' (\acc s -> max acc (toInteger (segEnd s))) 0 segs0
+  let topEnd = foldl' (\acc s -> max acc (toInteger (segEnd s))) 0 segs0
       heapStartI = ((topEnd + 15) `div` 16) * 16
       heapEndI = heapStartI + toInteger heapBytes
       stackBottomI = ((heapEndI + 15) `div` 16) * 16
