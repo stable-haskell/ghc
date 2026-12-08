@@ -114,12 +114,15 @@ minimalPathEnv = [("PATH", "/usr/bin:/bin")]
 -- Note [LLVM tool discovery]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
--- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
--- ONLY when the binary exists there. A missing store path is never invoked
--- (no @posix_spawnp: does not exist@ crash); when a tool is absent
--- everywhere the dependent suites report @SKIP ... (tool absent)@ and pass,
--- so Linux runners without the macOS store paths stay green while macOS
--- still runs every oracle leg.
+-- the pinned @/nix/store@ toolchain (exact versioned pin, checked with
+-- 'doesFileExist'), then @PATH@ via 'findExecutable', then a non-store
+-- system fallback (also existence-checked), else @Nothing@ (clean
+-- @SKIP ... (tool absent)@). Store pins resolve BEFORE @PATH@ so a stray
+-- @ghc-9.8.4@ or LLVM 21 on @PATH@ can never hijack the pinned @ghc-9.14@
+-- / LLVM 16 oracle (task-87514); non-store system defaults resolve AFTER
+-- @PATH@ so a Nix toolchain wins, and Linux runners without the macOS
+-- store hash fall through to @PATH@ cleanly. A missing tool is never
+-- invoked (no @posix_spawnp: does not exist@ crash).
 pinnedLLVM21Dir :: FilePath
 pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
@@ -139,52 +142,65 @@ pinnedGhcFile =
   "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
 -- | 'resolveToolDir envVar tools pinned': env dir first (when it carries
--- every tool), then the @PATH@ dir of the first tool (when it carries every
--- tool), then the pinned store dir (only when it exists with every tool).
--- Never resolves to a missing dir.
+-- every tool), then the pinned store dir (only when it exists with every
+-- tool), then the @PATH@ dir of the first tool (when it carries every
+-- tool). Never resolves to a missing dir. Pinned-before-@PATH@ keeps a
+-- stray LLVM 21 on @PATH@ from hijacking the pinned LLVM 16 oracle
+-- (task-87514).
 resolveToolDir :: String -> [String] -> FilePath -> IO (Maybe FilePath)
 resolveToolDir envVar tools pinned = do
   mEnv <- lookupEnv envVar
   case mEnv of
     Just dir | not (null dir) -> do
       ok <- dirHasTools dir
-      if ok then return (Just dir) else searchPath
-    _ -> searchPath
+      if ok then return (Just dir) else checkPinned
+    _ -> checkPinned
   where
-    searchPath = case tools of
-      [] -> checkPinned
+    checkPinned = do
+      ok <- dirHasTools pinned
+      if ok then return (Just pinned) else checkPath
+    checkPath = case tools of
+      [] -> return Nothing
       (firstTool : _) -> do
         mFound <- findExecutable firstTool
         case mFound of
           Just p -> do
             let dir = takeDirectory p
             ok <- dirHasTools dir
-            if ok then return (Just dir) else checkPinned
-          Nothing -> checkPinned
-    checkPinned = do
-      ok <- dirHasTools pinned
-      return (if ok then Just pinned else Nothing)
+            return (if ok then Just dir else Nothing)
+          Nothing -> return Nothing
     dirHasTools dir =
       fmap and (mapM (doesFileExist . (dir </>)) tools)
 
--- | 'resolveToolFile envVar pinned': env file first, then @PATH@ by
--- basename, then the pinned file (only when it exists). Never a missing path.
+-- | 'resolveToolFile envVar pinned': env file first, then the pinned file
+-- when it is a @/nix/store@ pin and exists, then @PATH@ by basename, then
+-- a non-store system fallback (only when it exists). Never a missing path.
+-- Store pins resolve BEFORE @PATH@ (task-87514: pinned @ghc-9.14@ beats a
+-- @ghc-9.8.4@ on @PATH@); system defaults resolve AFTER @PATH@.
 resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
 resolveToolFile envVar pinned = do
   mEnv <- lookupEnv envVar
   case mEnv of
     Just p | not (null p) -> do
       ok <- doesFileExist p
-      if ok then return (Just p) else searchPath
-    _ -> searchPath
+      if ok then return (Just p) else checkPinned
+    _ -> checkPinned
   where
-    searchPath = do
+    isStore = "/nix/store/" `isPrefixOf` pinned
+    checkPinned
+      | isStore = do
+          ok <- doesFileExist pinned
+          if ok then return (Just pinned) else checkPath
+      | otherwise = checkPath
+    checkPath = do
       mFound <- findExecutable (takeFileName pinned)
       case mFound of
         Just p -> return (Just p)
-        Nothing -> do
-          ok <- doesFileExist pinned
-          return (if ok then Just pinned else Nothing)
+        Nothing
+          | isStore -> return Nothing
+          | otherwise -> do
+              ok <- doesFileExist pinned
+              return (if ok then Just pinned else Nothing)
 
 llvm21Bin :: IO (Maybe FilePath)
 llvm21Bin = resolveToolDir "LLVM21_BIN" ["llvm-bcanalyzer", "opt"] pinnedLLVM21Dir

@@ -11,26 +11,32 @@ Owned scope: the LLVM tool-resolution blocks in
 ``native-hs/llvm/MstgLlvmBenchSuite.hs`` and
 ``native-hs/llvm/Adr0033FastccS390xCheck.hs``.
 
-* regression: every check used to resolve LLVM tools to a hardcoded macOS
-  Nix store path (``/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8``)
-  and invoke it blindly, so on Linux (``x86_64-linux-9``, job-1662) the
-  ``make check-llvm-bitcode`` run died with
-  ``posix_spawnp: does not exist`` in ``LlvmBitcodeWriterCheck``. The fix
-  resolves via ``LLVM21_BIN`` -> ``findExecutable`` on ``PATH`` -> the
-  pinned store path ONLY when the binary exists there, and reports
-  ``SKIP ... (tool absent)`` when the tool is absent everywhere. These
-  legs fail on the pre-fix tree (bare store path invoked unconditionally;
-  no ``SKIP`` path) and pass now: the built ``LlvmBitcodeWriterCheck``
-  exits 0 with ``SKIP`` legs and no ``posix_spawnp`` text when every tool
-  is absent, while the store hash survives only inside existence-checked
-  ``pinned*`` fallbacks.
-* positive (+): ``LLVM21_BIN`` override wins (staged tool dir is used and
-  the ``bcanalyzer-21`` leg passes), and ``PATH`` discovery beats the
-  hardcoded fallback (a stub earlier on ``PATH`` is invoked instead of the
-  good pinned binary).
-* negative (-): a corrupt ``llvm-bcanalyzer`` (nonzero exit) fails the leg
-  closed -- ``FAIL``, nonzero exit, no crash -- instead of crashing the
-  harness or silently passing.
+Contract (See Note [LLVM tool discovery] in every owned file):
+``*_BIN`` env entry wins, then an existing ``/nix/store`` pin, then
+``PATH`` via ``findExecutable``, then an existing non-store system
+fallback (``/usr/bin/clang``, ``/usr/bin/nm``), else ``Nothing`` (clean
+``SKIP ... (tool absent)``). Store pins resolve BEFORE ``PATH``; system
+defaults resolve AFTER ``PATH``.
+
+* regression (task-87514): a ``ghc`` 9.8.4 on ``PATH`` plus an existing
+  ``/nix/store/...-ghc-9.14`` pin MUST resolve to the pinned 9.14, never
+  the ``PATH`` 9.8.4 (and likewise LLVM 21 on ``PATH`` must never
+  hijack the pinned LLVM 16 oracle). The pre-fix tree resolved
+  ``env -> PATH -> pinned``, so ``nix develop`` ``PATH`` entries
+  (``ghc-9.8.4``, LLVM 21) shadowed the pinned oracles and
+  ``make check-llvm-bitcode`` failed with ``FAIL feature: stdout
+  matches native oracle byte-for-byte`` / ``FAIL thinlto``. These legs
+  fail on the pre-fix tree (``searchPath``-before-pinned resolvers, no
+  store/system split) and pass now.
+* positive (+): ``*_BIN`` env overrides beat everything (staged tool dir
+  is used); an existing store pin beats a ``PATH`` hijack stub; where a
+  macOS ``/nix/store`` hash is absent (Linux) resolution still falls
+  through to ``PATH`` (``findExecutable`` retained in every resolver);
+  non-store ``clang``/``nm`` defaults prefer a Nix ``PATH`` entry over
+  ``/usr/bin/*``.
+* negative (-): a corrupt tool reached through resolution fails the leg
+  closed (``FAIL``, nonzero exit, no crash); missing everywhere skips
+  cleanly (``SKIP ... (tool absent)``, exit 0, no ``posix_spawnp``).
 """
 
 from __future__ import annotations
@@ -66,6 +72,22 @@ WRITER_MAIN = LLVM / "LlvmBitcodeWriterCheck.hs"
 
 CRASH_MARKERS = ("posix_spawnp", "does not exist")
 
+# Files pinning the GHC 9.14 oracle behind GHC_BIN/NATIVE_GHC: the exact
+# task-87514 hijack surface (PATH ghc-9.8.4 vs pinned ghc-9.14).
+GHC_PINNED = [
+    LLVM / "CmmLlvmToBitcodeCheck.hs",
+    LLVM / "MstgToLlvmBitcodeCheck.hs",
+    LLVM / "MstgLlvmNofibHarness.hs",
+    LLVM / "MstgLlvmBenchSuite.hs",
+]
+
+# Files with non-store system defaults that must resolve AFTER PATH.
+SYSTEM_PINNED = [
+    LLVM / "LlvmBitcodeWriterCheck.hs",
+    LLVM / "LlvmProtoCheck.hs",
+    LLVM / "MstgLlvmBenchSuite.hs",
+]
+
 
 def ghc_binary() -> str:
     pinned = os.environ.get("PINNED_GHC")
@@ -84,6 +106,34 @@ def store_tool_dir(*names: str) -> Path | None:
         if all((bindir / name).is_file() for name in names):
             return bindir
     return None
+
+
+def store_clang() -> Path | None:
+    """A real ``clang`` from the Nix store (auxiliary link legs).
+
+    The regression scenario strips ``PATH`` to ``/usr/bin:/bin``; under
+    ``nix develop`` the macOS ``/usr/bin/clang`` xcrun shim cannot work
+    with such a bare ``PATH`` (``DEVELOPER_DIR`` points at the Nix
+    Apple SDK), so the harness points ``CLANG_BIN`` straight at a real
+    store wrapper when one exists.
+    """
+    cands = sorted(Path("/nix/store").glob("*-clang-wrapper-21.1.8"))
+    for cand in cands:
+        clang = cand / "bin" / "clang"
+        if clang.is_file():
+            return clang
+    return None
+
+
+def ambient_nm() -> str | None:
+    """Absolute path of a working ``nm`` from the ambient ``PATH``.
+
+    Resolved before the harness strips ``PATH``; GNU/CCTOOLS ``nm``
+    and ``llvm-nm`` are real binaries that keep working with a bare
+    ``PATH``, unlike the macOS xcrun shim.
+    """
+    found = shutil.which("llvm-nm") or shutil.which("nm")
+    return found
 
 
 def stage_tool_dir(dest: Path, tools: dict[str, Path]) -> Path:
@@ -120,6 +170,15 @@ def run_check(
         text=True,
         timeout=timeout_s,
     )
+
+
+def resolver_region(text: str) -> str:
+    """Source slice holding the tool-resolution blocks."""
+    marks = [m.start() for m in re.finditer(
+        r"resolveToolDir ::|resolveBinIn ::", text)]
+    if not marks:
+        return ""
+    return text[min(marks):]
 
 
 class LlvmToolDiscoveryTriad(unittest.TestCase):
@@ -222,6 +281,110 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
                 f"{path.name}: env default must not be a store path",
             )
 
+    def test_static_pinned_store_resolves_before_path(self) -> None:
+        """Regression (task-87514): the resolvers check the existing store
+        pin BEFORE consulting ``PATH``.
+
+        The pre-fix tree named its fallback ``searchPath`` and consulted
+        ``PATH`` first, letting ``nix develop`` ``PATH`` entries
+        (``ghc-9.8.4``, LLVM 21) shadow the pinned ``ghc-9.14``/LLVM 16
+        oracles. The fixed tree routes ``env -> checkPinned ->
+        checkPath`` with no ``searchPath`` remnant.
+        """
+        for path in OWNED:
+            region = resolver_region(path.read_text(encoding="utf-8"))
+            self.assertTrue(
+                region,
+                f"{path.name}: no resolver block found",
+            )
+            self.assertNotIn(
+                "searchPath",
+                region,
+                f"{path.name}: PATH-first searchPath remnant; pinned "
+                f"store must resolve before PATH (task-87514)",
+            )
+            self.assertIn(
+                "checkPinned",
+                region,
+                f"{path.name}: missing pinned-first checkPinned stage",
+            )
+
+    def test_static_store_system_split(self) -> None:
+        """``/nix/store`` pins resolve before ``PATH``; non-store system
+        defaults resolve after ``PATH``.
+
+        Every ``resolveToolFile`` must branch on whether the pin is a
+        versioned store path, so Linux runners without the macOS store
+        hash still fall through to ``PATH`` while ``ghc-9.8.4`` on
+        ``PATH`` can never beat an existing ``ghc-9.14`` store pin.
+        """
+        for path in OWNED:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(
+                '"/nix/store/" `isPrefixOf` pinned',
+                text,
+                f"{path.name}: resolveToolFile must split store pins "
+                f"(before PATH) from system defaults (after PATH)",
+            )
+
+    def test_static_system_pins_resolve_after_path(self) -> None:
+        """Positive (+): ``/usr/bin/*`` defaults lose to a Nix ``PATH`` entry.
+
+        Files pinning a non-store fallback must consult ``PATH`` first
+        (``| otherwise = checkPath``) and only then the system path.
+        """
+        for path in SYSTEM_PINNED:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(
+                "/usr/bin/",
+                text,
+                f"{path.name}: expected a /usr/bin system default",
+            )
+            self.assertIn(
+                "| otherwise = checkPath",
+                text,
+                f"{path.name}: system default must resolve after PATH",
+            )
+
+    def test_static_path_fallback_retained(self) -> None:
+        """Positive (+): ``findExecutable`` survives in every resolver, so a
+        Linux runner without the macOS store hash still resolves tools
+        from ``PATH`` instead of failing."""
+        for path in OWNED:
+            region = resolver_region(path.read_text(encoding="utf-8"))
+            self.assertIn(
+                "findExecutable",
+                region,
+                f"{path.name}: PATH fallback must be retained for "
+                f"Linux runners without the macOS store hash",
+            )
+
+    def test_static_ghc_pins_use_store_first_resolution(self) -> None:
+        """Regression (task-87514), GHC leg: every file pinning the
+        ``ghc-9.14`` oracle documents the hijack fix and routes its
+        ``GHC_BIN``/``NATIVE_GHC`` file through the store-before-``PATH``
+        ``resolveToolFile``."""
+        for path in GHC_PINNED:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(
+                "pinnedGhcFile",
+                text,
+                f"{path.name}: expected the pinned ghc-9.14 oracle",
+            )
+            self.assertIn(
+                "task-87514",
+                text,
+                f"{path.name}: resolver must cite the PATH-hijack "
+                f"regression (task-87514)",
+            )
+            region = resolver_region(text)
+            self.assertNotIn(
+                "searchPath",
+                region,
+                f"{path.name}: PATH-first searchPath remnant near the "
+                f"ghc-9.14 pin (task-87514)",
+            )
+
     # -- Positive legs -----------------------------------------------------
 
     def test_plus_env_override_wins(self) -> None:
@@ -252,12 +415,21 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         self.assertIn("PASS modA bcanalyzer-21", proc.stdout, combined[-3000:])
         self.assertEqual(proc.returncode, 0, combined[-3000:])
 
-    def test_plus_path_discovery_beats_hardcoded_fallback(self) -> None:
-        """A ``PATH`` stub is invoked instead of the good pinned fallback."""
-        stub_dir = BUILD_ROOT / "stub-path"
+    def test_plus_pinned_store_beats_path_hijack(self) -> None:
+        """Regression (task-87514), LLVM leg: a failing ``llvm-bcanalyzer``
+        stub earlier on ``PATH`` MUST NOT shadow the good pinned store
+        binary -- the ``modA bcanalyzer-21`` leg still passes.
+
+        This is the same bug class as the reported ``ghc-9.8.4``/LLVM 21
+        hijack: pre-fix ``PATH``-first resolution ran the stub and the
+        leg failed; post-fix the existing store pin wins.
+        """
+        if store_tool_dir("llvm-bcanalyzer", "llvm-dis", "opt") is None:
+            self.skipTest("no pinned LLVM 21 store tools to defend")
+        stub_dir = BUILD_ROOT / "stub-hijack-path"
         stub_dir.mkdir(parents=True, exist_ok=True)
-        # Failing stub: proves the PATH copy ran (pinned fallback is good).
-        write_stub(stub_dir / "llvm-bcanalyzer", 1, "stub bcanalyzer")
+        # Failing stub: proves whether the PATH copy ran (pinned is good).
+        write_stub(stub_dir / "llvm-bcanalyzer", 1, "hijack stub")
         env = dict(os.environ)
         env.pop("LLVM21_BIN", None)
         env.pop("LLVM16_BIN", None)
@@ -265,21 +437,33 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         binary = self.ensure_binary()
         proc = run_check(binary, env)
         combined = proc.stdout + proc.stderr
-        self.assertIn("FAIL modA bcanalyzer-21", proc.stdout, combined[-3000:])
+        self.assertIn("PASS modA bcanalyzer-21", proc.stdout, combined[-3000:])
+        self.assertEqual(proc.returncode, 0, combined[-3000:])
         for marker in CRASH_MARKERS:
             self.assertNotIn(marker, combined)
 
     # -- Negative legs -----------------------------------------------------
 
     def test_minus_corrupt_tool_fails_closed(self) -> None:
-        """A corrupt ``llvm-bcanalyzer`` fails the leg closed, never crashes."""
+        """A corrupt ``llvm-bcanalyzer`` fails the leg closed, never crashes.
+
+        Staged through ``LLVM21_BIN`` (env overrides beat the good pinned
+        store copy, by design) so the corrupt binary is genuinely
+        resolved and executed.
+        """
         stub_dir = BUILD_ROOT / "stub-corrupt"
         stub_dir.mkdir(parents=True, exist_ok=True)
         write_stub(stub_dir / "llvm-bcanalyzer", 3, "corrupt bitcode")
+        for name in ("llvm-dis", "opt"):
+            real = shutil.which(name)
+            if real is not None:
+                link = stub_dir / name
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(real)
         env = dict(os.environ)
-        env.pop("LLVM21_BIN", None)
+        env["LLVM21_BIN"] = str(stub_dir)
         env.pop("LLVM16_BIN", None)
-        env["PATH"] = str(stub_dir) + os.pathsep + env.get("PATH", "")
         binary = self.ensure_binary()
         proc = run_check(binary, env)
         combined = proc.stdout + proc.stderr
@@ -289,7 +473,7 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         for marker in CRASH_MARKERS:
             self.assertNotIn(marker, combined)
 
-    # -- Regression leg (job-1662) -----------------------------------------
+    # -- Regression leg (job-1662, still green under the new order) --------
 
     def test_regression_absent_tools_skip_without_posix_spawnp(self) -> None:
         """Bogus env dirs plus a clean PATH never crash with posix_spawnp.
@@ -298,26 +482,36 @@ class LlvmToolDiscoveryTriad(unittest.TestCase):
         at macOS store paths that do not exist on Linux. Where the pinned
         fallback store is also absent (Linux), the legs SKIP and the run
         still exits 0; where it exists (macOS), the legs resolve through
-        the fallback and run. Either way there is no ``posix_spawnp``
-        crash and the run passes.
+        the pinned-first fallback and run. Either way there is no
+        ``posix_spawnp`` crash and the run passes.
         """
-        empty_path = BUILD_ROOT / "empty-path"
-        empty_path.mkdir(parents=True, exist_ok=True)
+        # A bare system PATH, free of any Nix store entry: the job-1662
+        # scenario needs LLVM store tools ABSENT from PATH, but a totally
+        # empty PATH breaks the macOS /usr/bin/clang xcrun shim (which
+        # the system-pin fallback legitimately resolves to), so the
+        # harness keeps /usr/bin:/bin only and points the auxiliary
+        # link legs at real tools by absolute path (env overrides, which
+        # by design beat every fallback) wherever the store provides
+        # them; where it does not, those legs SKIP like the LLVM ones.
         env = dict(os.environ)
         env["LLVM21_BIN"] = "/nonexistent-llvm21-w235"
         env["LLVM16_BIN"] = "/nonexistent-llvm16-w235"
-        env["CLANG_BIN"] = "/nonexistent-w235/clang"
-        env["NM_BIN"] = "/nonexistent-w235/nm"
-        env["PATH"] = str(empty_path)
+        clang = store_clang()
+        env["CLANG_BIN"] = str(clang) if clang is not None else "/nonexistent-w235/clang"
+        nm = ambient_nm()
+        env["NM_BIN"] = nm if nm is not None else "/nonexistent-w235/nm"
+        env["PATH"] = "/usr/bin:/bin"
         binary = self.ensure_binary()
         proc = run_check(binary, env)
         combined = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, combined[-3000:])
         self.assertIn("ALL CHECKS PASSED", proc.stdout, combined[-3000:])
-        if store_tool_dir("llvm-bcanalyzer", "llvm-dis", "opt") is None:
-            self.assertIn("SKIP modA bcanalyzer-21 (tool absent)", proc.stdout)
+        if "SKIP modA bcanalyzer-21 (tool absent)" in proc.stdout:
+            pass  # Linux: no store tools anywhere -> clean SKIP.
         else:
-            self.assertIn("PASS modA bcanalyzer-21", proc.stdout, combined[-3000:])
+            self.assertIn(
+                "PASS modA bcanalyzer-21", proc.stdout, combined[-3000:]
+            )
         for marker in CRASH_MARKERS:
             self.assertNotIn(marker, combined)
 

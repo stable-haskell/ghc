@@ -28,7 +28,7 @@ import LlvmBitcodeWriter
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Data.Word (Word64)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -729,57 +729,71 @@ tmpRoot = "/tmp/wt-llvm-a1-oracle"
 
 -- Note [LLVM tool discovery]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
--- LLVM binaries resolve in priority order: the @*_BIN@ env dir wins, then
--- @PATH@ via 'findExecutable', then the pinned @/nix/store@ fallback -- but
--- ONLY when the binary exists there. A missing store path is never invoked
--- (no @posix_spawnp: does not exist@ crash); when a tool is absent
--- everywhere the leg reports @SKIP ... (tool absent)@ and passes, so Linux
--- runners without the macOS store paths stay green while macOS still runs
--- every oracle leg.
+-- Tool binaries resolve in priority order: the @*_BIN@ env entry wins, then
+-- the pinned @/nix/store@ toolchain (exact versioned pin, checked with
+-- 'doesFileExist'), then @PATH@ via 'findExecutable', then a non-store
+-- system fallback (e.g. @/usr/bin/clang@, also existence-checked), else
+-- @Nothing@ (clean @SKIP ... (tool absent)@). Store pins resolve BEFORE
+-- @PATH@ so a stray LLVM 21 on @PATH@ can never hijack the pinned LLVM 16
+-- oracle (task-87514); non-store system defaults such as @/usr/bin/clang@
+-- and @/usr/bin/nm@ resolve AFTER @PATH@ so a Nix toolchain wins, and
+-- Linux runners without the macOS store hash fall through to @PATH@
+-- cleanly. A missing tool is never invoked (no @posix_spawnp: does not
+-- exist@ crash). This is the shared contract; every LLVM check below and
+-- in the sibling check modules implements the same order.
 pinnedLLVM21Dir :: FilePath
 pinnedLLVM21Dir = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
 
 pinnedLLVM16Dir :: FilePath
 pinnedLLVM16Dir = "/nix/store/1hy3d8aydg0cvzzi8yvj976p7j9cbxpm-llvm-16.0.6/bin"
 
--- | 'resolveBinIn envVar tool pinnedDir': env dir first, then @PATH@, then
--- the pinned store dir when the binary exists there. Never a missing path.
+-- | 'resolveBinIn envVar tool pinnedDir': env dir first (when the tool
+-- exists there), then the pinned store dir, then @PATH@. Never a missing
+-- path. Pinned-before-@PATH@ keeps a stray LLVM 21 on @PATH@ from
+-- hijacking the pinned LLVM 16 oracle (task-87514).
 resolveBinIn :: String -> String -> FilePath -> IO (Maybe FilePath)
 resolveBinIn envVar tool pinnedDir = do
   mEnv <- lookupEnv envVar
   case mEnv of
     Just dir | not (null dir) -> do
       ok <- doesFileExist (dir </> tool)
-      if ok then return (Just (dir </> tool)) else searchPath
-    _ -> searchPath
+      if ok then return (Just (dir </> tool)) else checkPinned
+    _ -> checkPinned
   where
-    searchPath = do
-      mFound <- findExecutable tool
-      case mFound of
-        Just p -> return (Just p)
-        Nothing -> do
-          let cand = pinnedDir </> tool
-          ok <- doesFileExist cand
-          return (if ok then Just cand else Nothing)
+    checkPinned = do
+      let cand = pinnedDir </> tool
+      ok <- doesFileExist cand
+      if ok then return (Just cand) else findExecutable tool
 
--- | 'resolveToolFile envVar pinnedFile': env file first, then @PATH@ by
--- basename, then the pinned file when it exists. Never a missing path.
+-- | 'resolveToolFile envVar pinnedFile': env file first, then the pinned
+-- file when it is a @/nix/store@ pin and exists, then @PATH@ by basename,
+-- then a non-store system fallback (only when it exists). Never a missing
+-- path. System defaults such as @/usr/bin/clang@ and @/usr/bin/nm@
+-- resolve AFTER @PATH@ so a Nix toolchain wins.
 resolveToolFile :: String -> FilePath -> IO (Maybe FilePath)
 resolveToolFile envVar pinned = do
   mEnv <- lookupEnv envVar
   case mEnv of
     Just p | not (null p) -> do
       ok <- doesFileExist p
-      if ok then return (Just p) else searchPath
-    _ -> searchPath
+      if ok then return (Just p) else checkPinned
+    _ -> checkPinned
   where
-    searchPath = do
+    isStore = "/nix/store/" `isPrefixOf` pinned
+    checkPinned
+      | isStore = do
+          ok <- doesFileExist pinned
+          if ok then return (Just pinned) else checkPath
+      | otherwise = checkPath
+    checkPath = do
       mFound <- findExecutable (takeFileName pinned)
       case mFound of
         Just p -> return (Just p)
-        Nothing -> do
-          ok <- doesFileExist pinned
-          return (if ok then Just pinned else Nothing)
+        Nothing
+          | isStore -> return Nothing
+          | otherwise -> do
+              ok <- doesFileExist pinned
+              return (if ok then Just pinned else Nothing)
 
 -- | External oracle binaries; 'Nothing' means the tool is absent and its
 -- legs SKIP instead of failing.
