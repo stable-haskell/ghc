@@ -226,11 +226,33 @@ def _jdk() -> tuple[str, str]:
     raise unittest.SkipTest("no runnable JDK (need Temurin 25 javac+java)")
 
 
+def _pre_fix_ref(rel: str) -> str:
+    """Pre-slice base ref for this lane (parent of ``w257-01`` commit).
+
+    When running before the slice commits, ``-S CD_PIXEL_FDOPS`` has no
+    commit history yet so ``HEAD`` itself is the pre-slice baseline.
+    """
+    log = subprocess.run(
+        ["git", "log", "--reverse", "--format=%H %P", "-S", "W257-01",
+         "--", rel],
+        cwd=str(ROOT), env=_env(),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, timeout=60, check=False,
+    )
+    if log.returncode == 0:
+        for line in log.stdout.splitlines():
+            fields = line.strip().split()
+            if len(fields) >= 2:
+                return fields[1]
+    return "HEAD"
+
+
 def _head_text(path: Path) -> str:
-    """Committed ``HEAD`` bytes of ``path`` (empty when absent)."""
+    """Pre-slice baseline bytes of ``path`` (empty when absent)."""
     rel = str(path.relative_to(ROOT))
+    ref = _pre_fix_ref(rel)
     proc = subprocess.run(
-        ["git", "show", "HEAD:" + rel], cwd=str(ROOT), env=_env(),
+        ["git", "show", ref + ":" + rel], cwd=str(ROOT), env=_env(),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, timeout=120, check=False)
     if proc.returncode != 0:

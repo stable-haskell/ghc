@@ -66,6 +66,13 @@ def _make_tarball(path: Path, stem: str) -> str:
     top = path / stem
     (top / "tests").mkdir(parents=True)
     (top / "README").write_text("fixture", encoding="utf-8")
+    pkg = stem.rsplit("-", 1)[0]
+    (top / f"{pkg}.cabal").write_text(
+        f"name: {pkg}\nversion: 0.1.0.0\n\nexecutable {pkg}\n"
+        "  main-is: Main.hs\n  default-language: Haskell2010\n",
+        encoding="utf-8",
+    )
+    (top / "Main.hs").write_text("main :: IO ()\nmain = return ()\n", encoding="utf-8")
     tb = path / f"{stem}.tar.gz"
     with tarfile.open(tb, "w:gz") as tf:
         tf.add(top, arcname=stem)

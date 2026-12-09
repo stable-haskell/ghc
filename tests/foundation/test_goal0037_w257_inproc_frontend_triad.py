@@ -602,13 +602,11 @@ class TestGoal0037W257Positive(ProbeBuild):
         if cabal is None:
             raise unittest.SkipTest("no cabal available on PATH")
         ghcs = available_ghcs()
-        if not ghcs:
+        path_ghc = shutil.which("ghc")
+        ghc_path = path_ghc if path_ghc else (ghcs[0][1] if ghcs else None)
+        if not ghc_path:
             raise unittest.SkipTest("no GHC available on PATH")
-        ghc_path = ghcs[0][1]
         env = dict(os.environ)
-        env["PATH"] = (os.path.dirname(ghc_path) + os.pathsep
-                       + str(Path.home() / ".ghcup" / "bin") + os.pathsep
-                       + env.get("PATH", ""))
         with tempfile.TemporaryDirectory(prefix="w257-09-cabal-") as tmp:
             proc = subprocess.run(
                 [cabal, "build", "--offline", "--builddir", tmp,
