@@ -71,7 +71,7 @@ DEFAULT_SYNC_TIMEOUT_SECS = 600
 RSYNC_EXCLUDES = (
     ".git/", ".build/", "dist-newstyle/", "agent-scratch/", "oracle/",
     ".worktrees/", ".muse/", ".cas/", "spikes/", "pixel-out/", "reports/",
-    ".cache/",
+    ".cache/", ".gcroots/",
 )
 
 # Note [Hadrian-free refusal guard]: the forbidden-token pattern below
@@ -260,7 +260,7 @@ def run_cmd(argv: list[str], timeout_s: float) -> subprocess.CompletedProcess:
 def sync_tree(host: str, repo_root: Path, remote_dir: str,
               timeout_s: float) -> subprocess.CompletedProcess:
     """Rsync the checkout to the builder (additive: never --delete)."""
-    args: list[str] = ["--rsync", "-az"]
+    args: list[str] = ["--rsync", "-az", "--no-perms"]
     for pattern in RSYNC_EXCLUDES:
         args += ["--exclude", pattern]
     args += [f"{str(repo_root)}/", f"{host}:{remote_dir}/"]
