@@ -14971,7 +14971,12 @@ final class Codegen {
   private void app(App app, Cont k, Method m) throws Failure {
     Ident f = app.fun();
     List<Arg> args = app.args();
-    if (f.isLocal()) {
+    // Key-scoped callees first (see Admission.valueVar): a knot localized
+    // from a top-level recursive group keeps module-bearing internal-top
+    // binder idents (Signal.$czerO#0) bound in slots/functions here, and
+    // the global path would misemit them as program bindings.
+    if (f.isLocal() || m.locals.containsKey(f.key()) || m.fns.containsKey(f.key())
+        || m.joins.containsKey(f.key()) || m.zeroWidth.contains(f.key())) {
       LocalFn fn = m.fns.get(f.key());
       if (fn != null) {
         if (args.size() < fn.args().size()) {
@@ -27012,7 +27017,111 @@ final class Codegen {
    * of the expression.
    */
   private Set<Ident> freeExpr(Expr e, Method m, Set<String> innerJoins) throws Failure {
-    return FreeExpr.collect(e, innerJoins, m.joins, m.fns);
+    Set<Ident> out = FreeExpr.collect(e, innerJoins, m.joins, m.fns);
+    // Localized top-level recursive groups keep module-bearing
+    // internal-top binder idents (Signal.$czerO#0); FreeExpr's locality
+    // filter drops their scoped uses, so re-add every use whose key
+    // names a slot in scope (shadowing-aware; keys are identity-unique).
+    // Known-function/join callees expand to their scoped lifted/free vars.
+    scopedRefs(e, m, new HashSet<>(), innerJoins, out);
+    return out;
+  }
+
+  private void scopedRefs(Expr e, Method m, Set<String> bound, Set<String> innerJoins,
+      Set<Ident> out) {
+    switch (e) {
+      case App app -> {
+        Ident f = app.fun();
+        if (f != null && !f.isLocal() && !bound.contains(f.key()) && !innerJoins.contains(f.key())) {
+          LocalFn fn = m.fns.get(f.key());
+          if (fn != null) {
+            for (Ident v : fn.lifted()) {
+              scopedUse(v, m, bound, out);
+            }
+          } else {
+            Join j = m.joins.get(f.key());
+            if (j != null) {
+              for (Ident v : j.free()) {
+                scopedUse(v, m, bound, out);
+              }
+            } else {
+              scopedUse(f, m, bound, out);
+            }
+          }
+        }
+        for (Arg a : app.args()) {
+          scopedArg(a, m, bound, out);
+        }
+      }
+      case LitE ignored -> {}
+      case ConE c -> {
+        for (Arg a : c.args()) {
+          scopedArg(a, m, bound, out);
+        }
+      }
+      case OpE op -> {
+        for (Arg a : op.args()) {
+          scopedArg(a, m, bound, out);
+        }
+      }
+      case TickE t -> scopedRefs(t.body(), m, bound, innerJoins, out);
+      case LetE l -> {
+        Set<String> rhsBound = new HashSet<>(bound);
+        if (l.rec() || l.noEscape()) {
+          for (Bind b : l.binds()) {
+            rhsBound.add(b.binder().id().key());
+          }
+        }
+        Set<String> joins2 = new HashSet<>(innerJoins);
+        for (Bind b : l.binds()) {
+          if (l.noEscape() || b.rhs() instanceof Closure) {
+            joins2.add(b.binder().id().key());
+          }
+          switch (b.rhs()) {
+            case Closure cl -> {
+              Set<String> inner = new HashSet<>(rhsBound);
+              for (Binder a : cl.args()) {
+                inner.add(a.id().key());
+              }
+              scopedRefs(cl.body(), m, inner, joins2, out);
+            }
+            case ConRhs con -> {
+              for (Arg a : con.args()) {
+                scopedArg(a, m, rhsBound, out);
+              }
+            }
+          }
+        }
+        Set<String> bodyBound = new HashSet<>(bound);
+        for (Bind b : l.binds()) {
+          bodyBound.add(b.binder().id().key());
+        }
+        scopedRefs(l.body(), m, bodyBound, joins2, out);
+      }
+      case CaseE c -> {
+        scopedRefs(c.scrut(), m, bound, innerJoins, out);
+        for (Alt a : c.alts()) {
+          Set<String> inner = new HashSet<>(bound);
+          inner.add(c.binder().id().key());
+          for (Binder b : a.binders()) {
+            inner.add(b.id().key());
+          }
+          scopedRefs(a.rhs(), m, inner, innerJoins, out);
+        }
+      }
+    }
+  }
+
+  private void scopedArg(Arg a, Method m, Set<String> bound, Set<Ident> out) {
+    if (a instanceof VarArg va && !va.id().isLocal()) {
+      scopedUse(va.id(), m, bound, out);
+    }
+  }
+
+  private void scopedUse(Ident v, Method m, Set<String> bound, Set<Ident> out) {
+    if (!bound.contains(v.key()) && m.locals.containsKey(v.key())) {
+      out.add(v);
+    }
   }
 
   // ============================================================= helpers
@@ -27219,7 +27328,7 @@ final class Codegen {
     return switch (a) {
       case LitArg la -> litVal(la.lit(), m);
       case VarArg va -> {
-        if (va.id().isLocal()) {
+        if (va.id().isLocal() || m.locals.containsKey(va.id().key())) {
           // W20-5: a lane-carried key's boxed slot is dead (fail-loud);
           // value positions rebox the lanes on demand, exactly the unfused
           // behavior, allocated lazily. Lane fusion sites resolve lanes

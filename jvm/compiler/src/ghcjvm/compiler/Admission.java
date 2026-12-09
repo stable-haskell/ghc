@@ -2665,7 +2665,13 @@ public final class Admission {
      * it. Acyclic mixed groups keep the legacy refusal (they float apart
      * without a knot, and every existing pin on them stays identical),
      * as do groups with any unboxed constructor or any other closure
-     * shape. Codegen lowers an admitted mixed knot with the same phased
+     * shape. The cycle scan matches sibling references by identity key
+     * (never by locality): a knot localized from a top-level recursive
+     * group keeps module-bearing internal-top binder idents (stream
+     * CAFs such as {@code Signal.$czerO#0}), whose references are
+     * global-shaped and must still close the cycle, and a constructor
+     * descriptor defined in a sibling program module resolves through
+     * its owning document. Codegen lowers an admitted mixed knot with the same phased
      * allocation as a pure knot (see Note [Pure constructor knots]):
      * every slot is pre-registered, every thunk and Pap is allocated and
      * environment-filled before any constructor publishes, so sibling
@@ -2690,6 +2696,16 @@ public final class Admission {
         index.put(b.binder().id().key(), i);
         if (b.rhs() instanceof ConRhs cr) {
           Constructor c = doc.constructors().get(cr.con().key());
+          if (c == null && cr.con().module() != null) {
+            // A knot constructor defined in a sibling program module
+            // (e.g. GHC.Internal.Types.: inside a GHC.Internal.List
+            // group) resolves through its owning document; the
+            // per-member con() vetting below still referees it.
+            Doc owner = programDoc(cr.con().module());
+            if (owner != null) {
+              c = owner.constructors().get(cr.con().key());
+            }
+          }
           if (c == null || c.unboxed() != null) {
             return false;
           }
@@ -2754,7 +2770,14 @@ public final class Admission {
     }
 
     static void siblingRefsArg(Arg a, Set<String> bound, Set<String> out) {
-      if (a instanceof VarArg va && va.id().isLocal() && !bound.contains(va.id().key())) {
+      // Match by key only, never by Ident.isLocal(): a knot localized
+      // from a top-level recursive group (stream CAFs such as
+      // Signal.$czerO#0, repeat-style workers floated by a pass) keeps
+      // module-bearing internal-top binder idents, and a local-only
+      // filter dropped every cycle edge through them. The caller's
+      // group index decides membership; shadowing still excludes
+      // bound keys.
+      if (a instanceof VarArg va && !bound.contains(va.id().key())) {
         out.add(va.id().key());
       }
     }
@@ -2762,7 +2785,9 @@ public final class Admission {
     static void siblingRefsExpr(Expr e, Set<String> bound, Set<String> out) {
       switch (e) {
         case App app -> {
-          if (app.fun().isLocal() && !bound.contains(app.fun().key())) {
+          // Key-matched like siblingRefsArg: a global-shaped internal
+          // top used as the function still names a possible sibling.
+          if (app.fun() != null && !bound.contains(app.fun().key())) {
             out.add(app.fun().key());
           }
           for (Arg a : app.args()) {
@@ -2782,24 +2807,32 @@ public final class Admission {
         }
         case TickE t -> siblingRefsExpr(t.body(), bound, out);
         case LetE l -> {
+          // An inner recursive group's binders are in scope in its own
+          // right-hand sides too; a non-recursive group's are not.
+          Set<String> rhsBound = new HashSet<>(bound);
+          if (l.rec()) {
+            for (Bind b : l.binds()) {
+              rhsBound.add(b.binder().id().key());
+            }
+          }
           for (Bind b : l.binds()) {
             if (b.rhs() instanceof ConRhs cr) {
               for (Arg a : cr.args()) {
-                siblingRefsArg(a, bound, out);
+                siblingRefsArg(a, rhsBound, out);
               }
             } else if (b.rhs() instanceof Closure cl) {
-              Set<String> inner = new HashSet<>(bound);
+              Set<String> inner = new HashSet<>(rhsBound);
               for (Binder a : cl.args()) {
                 inner.add(a.id().key());
               }
               siblingRefsExpr(cl.body(), inner, out);
             }
           }
-          Set<String> inner = new HashSet<>(bound);
+          Set<String> bodyBound = new HashSet<>(bound);
           for (Bind b : l.binds()) {
-            inner.add(b.binder().id().key());
+            bodyBound.add(b.binder().id().key());
           }
-          siblingRefsExpr(l.body(), inner, out);
+          siblingRefsExpr(l.body(), bodyBound, out);
         }
         case CaseE c -> {
           siblingRefsExpr(c.scrut(), bound, out);
@@ -2818,7 +2851,12 @@ public final class Admission {
 
     /** A variable used as a value (an argument, or an app with no arguments). */
     void valueVar(Ident id, Map<String, Local> env) throws Refusal {
-      if (id.isLocal()) {
+      // Scope membership is by key, before locality: a knot localized
+      // from a top-level recursive group keeps module-bearing
+      // internal-top binder idents in scope here (Signal.$czerO#0), and
+      // the global path would refuse them as unknown program bindings.
+      // Keys are identity-unique, so a scoped key always names its binder.
+      if (id.isLocal() || env.containsKey(id.key())) {
         Local k = env.get(id.key());
         if (k == null) {
           refuse("unbound local " + id);
@@ -6750,7 +6788,9 @@ public final class Admission {
       for (Arg a : app.args()) {
         arg(a, env);
       }
-      if (f.isLocal()) {
+      // Key-scoped callees first (see valueVar): global-shaped internal
+      // tops bound by an enclosing let are local callees here.
+      if (f.isLocal() || env.containsKey(f.key())) {
         Local k = env.get(f.key());
         if (k == null) {
           refuse("unbound local " + f);

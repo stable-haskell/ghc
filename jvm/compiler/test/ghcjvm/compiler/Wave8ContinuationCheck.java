@@ -88,6 +88,8 @@ public final class Wave8ContinuationCheck {
       pureRepeatKnot();
       pureMutualKnot();
       mixedRecConStillRefused();
+      globalShapedStreamKnot();
+      labelTaintedKnotRefused();
       wideNestedSwitchMethodSize();
       wideNestedPrimSwitchMethodSize();
       wideNestedUnliftedPolyPrimSwitchMethodSize();
@@ -142,6 +144,19 @@ public final class Wave8ContinuationCheck {
     m.put("ns", "v");
     m.put("unit", "u");
     return new Ident(ghcjvm.rts.Json.render(m), "binding", "u", null, "v", name, null, 0);
+  }
+
+  /** Module-bearing internal-top ident ({@code module.name#ord}), as a
+   *  localized top-level recursive group (stream CAF) keeps. */
+  private static Ident iid(String module, String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    m.put("unit", "u");
+    return new Ident(ghcjvm.rts.Json.render(m), "binding", "u", module, "v", name, null, ord);
   }
 
   private static Ident conId(String module, String name) {
@@ -1209,6 +1224,117 @@ public final class Wave8ContinuationCheck {
       check("w8ln: mixed refusal is never a CCE", !msg.contains("ClassCastException"), msg);
     } catch (Throwable th) {
       check("w8ln: mixed refusal is never a CCE",
+          !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
+    }
+  }
+
+  /**
+   * Regression (w265, {@code Signal.$czerO#0} / {@code repeat} pixel
+   * blocker): a mixed stream knot whose let binders keep
+   * module-bearing internal-top idents, as a top-level recursive group
+   * localized into a {@code letrec} does:
+   * {@code xs = Cons(5, ys); ys = thunk(case xs of Cons h _ -> Cons(h+1, xs))}.
+   * Entry chases three cells around the real cycle:
+   * {@code W((5 +# 6) +# 5) = W(16)}. Before the fix the sibling scan
+   * dropped every global-shaped reference, found no cycle, and refused
+   * with {@code recursive let-bound constructors} (and value vetting
+   * refused the scoped binders as unknown program bindings).
+   */
+  private static void globalShapedStreamKnot() throws Exception {
+    String module = "W8S";
+    Ident xs = iid(module, "$czerO", 0);
+    Ident ys = iid(module, "$czerO1", 1);
+    Expr thunkTail = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(lid("h")), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        lid("s"), new ConE(conId(module, "Cons"),
+            List.of(new VarArg(lid("s")), new VarArg(xs)), List.of()));
+    Expr thunkBody = caseCons(module, xs, lid("wild"), lid("h"), lid("tt"), thunkTail);
+    Bind bindXs = new Bind(localBinder(xs, LIFTED),
+        new ConRhs("dont-care", conId(module, "Cons"),
+            List.of(new LitArg(intLit("5")), new VarArg(ys)), List.of()));
+    Bind bindYs = new Bind(localBinder(ys, LIFTED),
+        new Closure("updatable", "none", List.of(), List.of(), thunkBody, LIFTED, false));
+    Expr sum2 = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(lid("s1")), new VarArg(lid("h2"))),
+            List.of(Rep.INT), null),
+        lid("s2"), conW(module, new VarArg(lid("s2"))));
+    Expr sum1 = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(lid("h0")), new VarArg(lid("h1"))),
+            List.of(Rep.INT), null),
+        lid("s1"), sum2);
+    Expr third = caseCons(module, lid("t1"), lid("wild2"), lid("h2"), lid("t2"), sum1);
+    Expr second = caseCons(module, lid("t0"), lid("wild1"), lid("h1"), lid("t1"), third);
+    Expr outer = caseCons(module, xs, lid("wild0"), lid("h0"), lid("t0"), second);
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindXs, bindYs), outer));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, true, List.of(entry), consCtors(module)));
+    } catch (IllegalStateException refused) {
+      check("w8s: global-shaped stream knot admits without user FFI", false,
+          String.valueOf(refused.getMessage()));
+      return;
+    }
+    check("w8s: global-shaped stream knot admits without user FFI", true, "");
+    Info entryInfo;
+    try {
+      entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8s: stream knot links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo, new Object[0], null, 1000, true);
+    } catch (ClassCastException cce) {
+      check("w8s: stream knot never CCEs", false, String.valueOf(cce));
+      return;
+    }
+    check("w8s: stream knot never CCEs", true, "");
+    check("w8s: stream knot chases the cycle exactly",
+        out.status == Abi.DONE && isW(out.value, 16L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
+  /**
+   * Negative (w265): a genuine cycle smuggling a static data label
+   * (user FFI) through a constructor field still refuses fail-closed
+   * by the per-member label vetting, never a CCE, even though the knot
+   * gate itself steps aside.
+   */
+  private static void labelTaintedKnotRefused() throws Exception {
+    String module = "W8T";
+    Ident x = iid(module, "$tainted", 0);
+    Ident y = iid(module, "$tainted1", 1);
+    Constructor a = new Constructor(conId(module, "A"), null, 1, 2,
+        List.of(Rep.ADDR, Rep.LIFTED), null);
+    Lit label = new Lit("label", null, null, null, null, null, "w265_ffi_probe", "data");
+    Bind bindX = new Bind(localBinder(x, LIFTED),
+        new ConRhs("dont-care", conId(module, "A"),
+            List.of(new LitArg(label), new VarArg(y)), List.of()));
+    Expr thunkBody = new CaseE(new App(x, List.of()), localBinder(lid("wild"), LIFTED),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conId(module, "A"), null,
+            List.of(localBinder(lid("af"), List.of(Rep.ADDR)), localBinder(lid("al"), LIFTED)),
+            conW(module, new LitArg(intLit("1"))))));
+    Bind bindY = new Bind(localBinder(y, LIFTED),
+        new Closure("updatable", "none", List.of(), List.of(), thunkBody, LIFTED, false));
+    Expr outer = caseW(module, y, lid("wild2"), lid("r"), conW(module, new VarArg(lid("r"))));
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindX, bindY), outer));
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(wConstructor(module).id().key(), wConstructor(module));
+    ctors.put(a.id().key(), a);
+    try {
+      compileDoc(docMulti(module, true, List.of(entry), ctors));
+      check("w8t: label-tainted cyclic knot refuses", false, "compiled without ffi flag");
+    } catch (IllegalStateException refused) {
+      String msg = String.valueOf(refused.getMessage());
+      check("w8t: label-tainted cyclic knot refuses", msg.contains("label"), msg);
+      check("w8t: label refusal is never a CCE", !msg.contains("ClassCastException"), msg);
+    } catch (Throwable th) {
+      check("w8t: label refusal is never a CCE",
           !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
     }
   }
