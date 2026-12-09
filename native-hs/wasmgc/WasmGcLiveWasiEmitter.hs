@@ -305,9 +305,21 @@ mkLoc ts = u (toInteger (length groups)) ++ concatMap (\(n, t) -> n : t) groups
 
 -- | Assemble sections in ascending order. Functions: write=2, print=3,
 -- kernel=4, helpers=5.., _start last. Memory min=max=2, exported as
--- "memory"; _start exported and in the start section.
+-- "memory"; _start exported with no start section (See Note [No start
+-- section in WasmGC WASI commands]).
+--
+-- Note [No start section in WasmGC WASI commands]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- WASI command hosts (@wasmtime run@, @node --experimental-wasi@) invoke
+-- the exported @_start@ function after instantiation. A start section
+-- naming the same function runs it once more at instantiation, so a
+-- module carrying both executes its benchmark twice: doubled wall time
+-- and twelve stdout lines where the six-line protocol
+-- ('WasmGcLiveBenchCorpus') promises six. The canonical command shape
+-- is therefore the @_start@ export alone; every 'assemble' family
+-- member and 'multiModulePair' omits section 8.
 assemble :: [W] -> [(Int, [Word8], W)] -> Bool -> Integer -> BS.ByteString
-assemble tys fns hasTab eFunc = BS.pack (magic ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s7 ++ s8 ++ s9 ++ s10)
+assemble tys fns hasTab eFunc = BS.pack (magic ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s7 ++ s9 ++ s10)
  where
   magic = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
   s1 = sec 1 (u (toInteger (length tys)) ++ concat tys)
@@ -320,7 +332,6 @@ assemble tys fns hasTab eFunc = BS.pack (magic ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ 
   s5 = sec 5 (u 1 ++ [1] ++ u 2 ++ u 2)
   startI = 2 + length fns - 1
   s7 = sec 7 (u 2 ++ L.encodeName "memory" ++ [2] ++ u 0 ++ L.encodeName "_start" ++ [0] ++ u (toInteger startI))
-  s8 = sec 8 (u (toInteger startI))
   s9 = if hasTab then sec 9 ([1, 0, 0x41, 0, 0x0B, 1] ++ u eFunc) else []
   s10 = sec 10 (u (toInteger (length fns)) ++ concatMap (\(_, l, c) -> L.encodeVec (mkLoc l ++ c ++ [0x0B])) fns)
 
@@ -368,7 +379,7 @@ assembleB3 tys fns hasTab eFunc = BL.toStrict (BB.toLazyByteString out)
   where
     out :: BB.Builder
     out =
-      foldMap BB.word8 magic <> s1 <> s2 <> s3 <> s4 <> s5 <> s7 <> s8 <> s9 <> s10
+      foldMap BB.word8 magic <> s1 <> s2 <> s3 <> s4 <> s5 <> s7 <> s9 <> s10
     magic :: W
     magic = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
     secB :: Word8 -> BB.Builder -> BB.Builder
@@ -384,7 +395,6 @@ assembleB3 tys fns hasTab eFunc = BL.toStrict (BB.toLazyByteString out)
     s5 = secB 5 (w (u 1 ++ [1] ++ u 2 ++ u 2))
     startI = 2 + length fns - 1
     s7 = secB 7 (w (u 2) <> w (L.encodeName "memory") <> w [2] <> w (u 0) <> w (L.encodeName "_start") <> w ([0] ++ u (toInteger startI)))
-    s8 = secB 8 (w (u (toInteger startI)))
     s9 = if hasTab then secB 9 (w ([1, 0, 0x41, 0, 0x0B, 1] ++ u eFunc)) else mempty
     s10 = secB 10 (w (u (toInteger (length fns))) <> foldMap codeB3 fns)
     -- | One function body framed in a single 'BB.Builder' pass:
@@ -1626,7 +1636,6 @@ multiModulePair = (lib, app)
           ++ sec 3 (u 3 ++ u 3 ++ u 4 ++ u 5)
           ++ sec 5 (u 1 ++ [1] ++ u 2 ++ u 2)
           ++ sec 7 (u 2 ++ L.encodeName "memory" ++ [2] ++ u 0 ++ L.encodeName "_start" ++ [0] ++ u 5)
-          ++ sec 8 (u 5)
           ++ sec 10
             ( u 3 ++ L.encodeVec (mkLoc [] ++ wWrite 2 ++ [0x0B])
                 ++ L.encodeVec (mkLoc [0x7E, 0x7F, 0x7E] ++ wPrint 3 ++ [0x0B])
