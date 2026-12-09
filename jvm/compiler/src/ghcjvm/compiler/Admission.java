@@ -470,6 +470,75 @@ public final class Admission {
   static final String RTS_ISTHREADED_LABEL = "rts_isThreaded";
 
   /**
+   * W257 open/dir const rows: the five remaining pinned {@code foreign
+   * ccall unsafe static} nullary {@code (void#) -> int} functions of
+   * {@code GHC.Internal.System.Posix.Internals} whose values {@link
+   * ghcjvm.rts.PosixOpenFlags} pins per OS (the {@code WithFileIoOps}
+   * open path consumes them: {@code openNewFile}/{@code openTempFile}
+   * via {@code o_EXCL}/{@code o_BINARY}, {@code setCloseOnExec} via
+   * {@code const_f_setfd}/{@code const_fd_cloexec} over the admitted
+   * {@code fcntl} write wrapper). Shapes: the four {@code CInt} consts
+   * {@code (void#) -> int32}; the {@code CLong} close-on-exec bit
+   * {@code (void#) -> int64} (LP64: 64-bit Unix {@code long}). The
+   * pinned JSTG evidence is {@code GHC.Internal.System.Posix.Internals
+   * ::o_EXCL/o_TRUNC/o_BINARY/const_f_setfd/const_fd_cloexec}, {@code
+   * GHC.Internal.System.IO::openBinaryTempFile5} ({@code o_EXCL} +
+   * {@code o_BINARY}), {@code GHC.Internal.System.Posix.Internals::
+   * setCloseOnExec}, and {@code GHC.Internal.Event.Control::newControl1}.
+   * Codegen routes them through the plan path ({@code emitUserForeign}
+   * into {@code MallocOps.invokeForeign}), whose pre-plan switch
+   * answers all five from the same host-resolved tables without a
+   * native downcall. Every other conv, safety, target, label, function
+   * flag, arity, or rep stays refused.
+   */
+  static final String O_EXCL_LABEL = "__hscore_o_excl";
+  static final String O_TRUNC_LABEL = "__hscore_o_trunc";
+  static final String O_BINARY_LABEL = "__hscore_o_binary";
+  static final String F_SETFD_LABEL = "__hscore_f_setfd";
+  static final String FD_CLOEXEC_LABEL = "__hscore_fd_cloexec";
+
+  /**
+   * W257 dir rows: the two pinned {@code foreign ccall unsafe static}
+   * path functions of {@code GHC.Internal.System.Posix.Internals} /
+   * {@code GHC.Internal.System.Environment.ExecutablePath} backed by
+   * {@link ghcjvm.rts.DirectoryAndProcessOps}. {@code unlink} is
+   * {@code c_unlink :: CString -> IO CInt} ({@code (addr, void#) ->
+   * int32}); {@code realpath} is {@code c_realpath :: CString ->
+   * CString -> IO CString} ({@code (addr, addr, void#) -> addr}, the
+   * caller {@code allocaBytes 1024} buffer). Pinned JSTG evidence:
+   * {@code GHC.Internal.System.Posix.Internals::c_unlink} and {@code
+   * GHC.Internal.System.Environment.ExecutablePath::executablePath14}.
+   * No errno cell is published by these legs (pure-JDK {@code -1} /
+   * {@code null} fail-closed contract); {@code link}, {@code chmod},
+   * {@code access}, {@code creat}, {@code umask}, {@code mkfifo},
+   * {@code utime}, {@code pipe}, {@code fork}, and {@code waitpid} have
+   * no leg in {@code DirectoryAndProcessOps} and stay refused, as do
+   * {@code __hscore_stat}, {@code __hscore_lstat}, and {@code
+   * __hscore_st_mtime} (backed by {@code PosixTermOps}, not this lane).
+   * Every other conv, safety, target, label, function flag, arity, or
+   * rep stays refused.
+   */
+  static final String DIR_UNLINK_LABEL = "unlink";
+  static final String DIR_REALPATH_LABEL = "realpath";
+
+  /**
+   * W257 RTS-diagnostic row: the pinned {@code foreign ccall unsafe
+   * static} function {@code debugErrLn :: MutableByteArray# RealWorld
+   * -> IO ()} of {@code GHC.Internal.Debug} ({@code (unlifted, void#)
+   * -> []}, the NUL-terminated message built by {@code mkMBA}).
+   * Lowers to the synchronous {@link
+   * ghcjvm.rts.RtsErrorAndMonadOps#debugBelch2} leg (stderr message
+   * line, exactly like native {@code fprintf(stderr, "%s\n", s)}).
+   * {@code debugLn} stays refused: it writes to <em>stdout</em> and no
+   * stdout {@code String} leg exists in {@code RtsErrorAndMonadOps}
+   * (routing stdout diagnostics to the stderr leg would corrupt
+   * byte-identical stdout, so it fails closed per INV-FFI-003). Every
+   * other conv, safety, target, label, function flag, arity, or rep
+   * stays refused.
+   */
+  static final String DEBUG_ERR_LN_LABEL = "debugErrLn";
+
+  /**
    * HELLO-FFI signal row: exact label for pinned {@code stg_sig_install}
    * (TopHandler installHandler, unsafe ccall static). Lowers to the
    * synchronous {@code PosixSignalOps.install} leg (NULL-mask path only:
@@ -2797,7 +2866,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || debugErrLn(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -4896,6 +4965,118 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W257 open/dir const rows: the five remaining pinned {@code
+     * foreign ccall unsafe static} nullary consts ({@link #O_EXCL_LABEL},
+     * {@link #O_TRUNC_LABEL}, {@link #O_BINARY_LABEL}, {@link
+     * #F_SETFD_LABEL} with {@code (void#) -> int32}, {@link
+     * #FD_CLOEXEC_LABEL} with {@code (void#) -> int64}). The {@code
+     * CLong} close-on-exec bit rides the 64-bit lane on every Unix
+     * profile; every other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean openDirConst(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      boolean cloexec = FD_CLOEXEC_LABEL.equals(name);
+      if (!cloexec
+          && !O_EXCL_LABEL.equals(name)
+          && !O_TRUNC_LABEL.equals(name)
+          && !O_BINARY_LABEL.equals(name)
+          && !F_SETFD_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !(cloexec ? ONE_INT64.equals(op.resultReps()) : ONE_INT32.equals(op.resultReps()))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W257 dir-unlink row: the exact {@code foreign ccall unsafe
+     * static} function {@code unlink} ({@code c_unlink :: CString ->
+     * IO CInt}) with shape {@code (addr, void#) -> int32}. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean dirUnlink(OpE op) {
+      Op o = op.op();
+      if (!DIR_UNLINK_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W257 dir-realpath row: the exact {@code foreign ccall unsafe
+     * static} function {@code realpath} ({@code c_realpath :: CString
+     * -> CString -> IO CString}) with shape {@code (addr, addr, void#)
+     * -> addr} (path plus the caller {@code allocaBytes 1024} buffer).
+     * Any other label, conv, safety, target, function flag, arity, or
+     * rep stays refused.
+     */
+    boolean dirRealpath(OpE op) {
+      Op o = op.op();
+      if (!DIR_REALPATH_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !ONE_ADDR.equals(op.resultReps())) {
+        return false;
+      }
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * W257 RTS-diagnostic row: the exact {@code foreign ccall unsafe
+     * static} function {@code debugErrLn} ({@code c_debugErrLn ::
+     * MutableByteArray# RealWorld -> IO ()}) with shape {@code
+     * (unlifted, void#) -> []} (the NUL-terminated message built by
+     * {@code mkMBA}). Any other label, conv, safety, target, function
+     * flag, arity, or rep stays refused (in particular the stdout twin
+     * {@code debugLn} stays refused: no stdout leg exists).
+     */
+    boolean debugErrLn(OpE op) {
+      Op o = op.op();
+      if (!DEBUG_ERR_LN_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!ONE_UNLIFTED.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

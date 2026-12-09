@@ -665,6 +665,51 @@ final class Codegen {
   static final MethodTypeDesc MT_INIT_PAP_DESCS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
   static final MethodTypeDesc MT_INIT_PAP_REPS = MethodTypeDesc.of(CD_void, CD_BYTE_ARR_ARR);
   /**
+   * W257 open/dir descriptors. The five {@code PosixOpenFlags} consts
+   * need no method (the {@code public static final int} fields carry
+   * the host-resolved values, read with {@code getstatic}); the dir
+   * and RTS-diagnostic legs below ride the reference lanes with the
+   * CString/MBA decode in emitted code (public RTS + JDK APIs only).
+   */
+  static final ClassDesc CD_POSIXOPENFLAGS = ClassDesc.of("ghcjvm.rts.PosixOpenFlags");
+  static final ClassDesc CD_DIRECTORYANDPROCESSOPS =
+      ClassDesc.of("ghcjvm.rts.DirectoryAndProcessOps");
+  static final MethodTypeDesc MT_DIRECTORY_UNLINK =
+      MethodTypeDesc.of(CD_int, CD_String);
+  static final MethodTypeDesc MT_DIRECTORY_REALPATH =
+      MethodTypeDesc.of(CD_String, CD_String);
+  static final ClassDesc CD_RTSERRORANDMONADOPS =
+      ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
+  static final MethodTypeDesc MT_RTSERROR_DEBUGBELCH2 =
+      MethodTypeDesc.of(CD_void, CD_String, CD_String);
+  static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
+  static final MethodTypeDesc MT_BYTEARRAY_PAYLOAD =
+      MethodTypeDesc.of(CD_BYTE_ARR);
+  static final ClassDesc CD_MEMORYSEGMENT = ClassDesc.of("java.lang.foreign.MemorySegment");
+  static final ClassDesc CD_NATIVESEGMENT = ClassDesc.of("ghcjvm.rts.NativeSegment");
+  static final MethodTypeDesc MT_NATIVESEGMENT_SEGMENT =
+      MethodTypeDesc.of(CD_MEMORYSEGMENT);
+  static final ClassDesc CD_CHARSET = ClassDesc.of("java.nio.charset.Charset");
+  static final ClassDesc CD_STANDARD_CHARSETS =
+      ClassDesc.of("java.nio.charset.StandardCharsets");
+  static final MethodTypeDesc MT_SEGMENT_GETSTRING =
+      MethodTypeDesc.of(CD_String, CD_long, CD_CHARSET);
+  static final MethodTypeDesc MT_SEGMENT_SETSTRING =
+      MethodTypeDesc.of(CD_void, CD_long, CD_String, CD_CHARSET);
+  static final MethodTypeDesc MT_SEGMENT_BYTESIZE = MethodTypeDesc.of(CD_long);
+  static final MethodTypeDesc MT_STRING_INIT_BYTES =
+      MethodTypeDesc.of(CD_void, CD_BYTE_ARR, CD_int, CD_int, CD_CHARSET);
+  static final MethodTypeDesc MT_STRING_GETBYTES =
+      MethodTypeDesc.of(CD_BYTE_ARR, CD_CHARSET);
+  static final MethodTypeDesc MT_STRING_INDEXOF = MethodTypeDesc.of(CD_int, CD_int);
+  static final MethodTypeDesc MT_STRING_SUBSTRING =
+      MethodTypeDesc.of(CD_String, CD_int, CD_int);
+  static final MethodTypeDesc MT_STRING_INIT_BYTEARR =
+      MethodTypeDesc.of(CD_void, CD_BYTE_ARR, CD_CHARSET);
+  static final ClassDesc CD_ADDR_PROFILE = ClassDesc.of("ghcjvm.rts.Addr$Profile");
+  static final MethodTypeDesc MT_ADDR_PROFILE = MethodTypeDesc.of(CD_ADDR_PROFILE);
+  static final MethodTypeDesc MT_ADDR_STATICPAYLOAD = MethodTypeDesc.of(CD_BYTE_ARR);
+  /**
    * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
    * helper is bounded by the cumulative worst-case byte budget below (well
    * under {@link ClassLimits#SHARD_CODE_MAX}), with the legacy 256-entry cap
@@ -28677,6 +28722,18 @@ final class Codegen {
         || Admission.O_CREAT_LABEL.equals(label)
         || Admission.O_NOCTTY_LABEL.equals(label)) {
       emitFcntlConst(op, k, m);
+    } else if (Admission.O_EXCL_LABEL.equals(label)
+        || Admission.O_TRUNC_LABEL.equals(label)
+        || Admission.O_BINARY_LABEL.equals(label)
+        || Admission.F_SETFD_LABEL.equals(label)
+        || Admission.FD_CLOEXEC_LABEL.equals(label)) {
+      emitOpenDirConst(op, k, m);
+    } else if (Admission.DIR_UNLINK_LABEL.equals(label)) {
+      emitDirUnlink(op, k, m);
+    } else if (Admission.DIR_REALPATH_LABEL.equals(label)) {
+      emitDirRealpath(op, k, m);
+    } else if (Admission.DEBUG_ERR_LN_LABEL.equals(label)) {
+      emitDebugErrLn(op, k, m);
     } else if (Admission.FCNTL_READ_LABEL.equals(label)) {
       emitFcntlRead(op, k, m);
     } else if (Admission.FCNTL_WRITE_LABEL.equals(label)) {
@@ -30213,6 +30270,304 @@ final class Codegen {
     cb.i2l();
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W257 open/dir const rows: the five remaining pinned nullary consts
+   * into the synchronous host-resolved {@code PosixOpenFlags} fields
+   * (pure, errno untouched, no park). The {@code CInt} const
+   * ({@code __hscore_o_excl}, {@code __hscore_o_trunc}, {@code
+   * __hscore_o_binary}, {@code __hscore_f_setfd}) results ride the
+   * established i2l convention; the {@code CLong} close-on-exec bit
+   * ({@code __hscore_fd_cloexec}) rides the long lane directly. The
+   * field values agree with the {@code MallocOps.invokeForeign}
+   * pre-plan intercepts ({@code oExcl}/{@code oTrunc} via {@code
+   * PosixSignalOps}, {@code oBinary} 0, {@code f_setfd} 2, {@code
+   * fd_cloexec} 1) and with {@link ghcjvm.rts.PosixOpenFlags} host
+   * resolution. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitOpenDirConst(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String field;
+    boolean cloexec = Admission.FD_CLOEXEC_LABEL.equals(label);
+    if (Admission.O_EXCL_LABEL.equals(label)) {
+      field = "O_EXCL";
+    } else if (Admission.O_TRUNC_LABEL.equals(label)) {
+      field = "O_TRUNC";
+    } else if (Admission.O_BINARY_LABEL.equals(label)) {
+      field = "O_BINARY";
+    } else if (Admission.F_SETFD_LABEL.equals(label)) {
+      field = "F_SETFD";
+    } else if (cloexec) {
+      field = "FD_CLOEXEC";
+    } else {
+      throw refuseForeignReached(label);
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !(cloexec
+            ? List.of(Rep.INT64).equals(op.resultReps())
+            : List.of(Rep.INT32).equals(op.resultReps()))) {
+      throw refuseForeignReached(label);
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.getstatic(CD_POSIXOPENFLAGS, field, CD_int);
+    if (!cloexec) {
+      // INT32 results ride long lanes (i2l convention, as in the families).
+      cb.i2l();
+    }
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W257 CString decode for the dir legs below. Leaves the strict-UTF-8
+   * {@code String} for the {@code Addr} in {@code addrSlot} on the
+   * stack. The length comes from the synchronous {@code
+   * CStringOps.strlen} leg, which refuses loudly on bad carriers and on
+   * a missing in-span NUL exactly like the direct callers, so only
+   * STATIC and NATIVE carriers (the two profiles {@code withFilePath} /
+   * {@code allocaBytes} produce) reach the branch: STATIC payloads
+   * decode from the payload suffix at the token, NATIVE segments via
+   * one FFM {@code getString} (the NUL {@code strlen} observed bounds
+   * it). Public RTS + JDK APIs only, no park, errno untouched.
+   */
+  private void emitDecodeCString(Local addrSlot, Local lenSlot, Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(addrSlot.slot());
+    cb.invokestatic(CD_CSTRINGOPS, "strlen", MT_CSTRINGOPS_STRLEN);
+    cb.lstore(lenSlot.slot());
+    cb.aload(addrSlot.slot());
+    cb.invokevirtual(CD_ADDR, "profile", MT_ADDR_PROFILE);
+    cb.getstatic(CD_ADDR_PROFILE, "STATIC", CD_ADDR_PROFILE);
+    Label nativePath = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.if_acmpne(nativePath);
+    cb.new_(CD_String);
+    cb.dup();
+    cb.aload(addrSlot.slot());
+    cb.invokevirtual(CD_ADDR, "staticPayload", MT_ADDR_STATICPAYLOAD);
+    cb.aload(addrSlot.slot());
+    cb.getfield(CD_ADDR, "token", CD_long);
+    cb.l2i();
+    cb.lload(lenSlot.slot());
+    cb.l2i();
+    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
+    cb.invokespecial(CD_String, "<init>", MT_STRING_INIT_BYTES);
+    cb.goto_(done);
+    cb.labelBinding(nativePath);
+    cb.aload(addrSlot.slot());
+    cb.getfield(CD_ADDR, "owner", CD_Object);
+    cb.checkcast(CD_NATIVESEGMENT);
+    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
+    cb.aload(addrSlot.slot());
+    cb.getfield(CD_ADDR, "token", CD_long);
+    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
+    cb.invokeinterface(CD_MEMORYSEGMENT, "getString", MT_SEGMENT_GETSTRING);
+    cb.labelBinding(done);
+  }
+
+  /**
+   * W257 dir-unlink row: the exact {@code unlink(addr, void#) ->
+   * int32} shape into the synchronous {@code
+   * DirectoryAndProcessOps.unlinkPath} leg (fail-closed {@code -1}
+   * without throwing, like the native error path minus the errno
+   * cell). The C int result returns via the i2l convention. Admission
+   * has already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitDirUnlink(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.DIR_UNLINK_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val path = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!path.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 160);
+    CodeBuilder cb = m.cb;
+    load(path, cb);
+    cb.checkcast(CD_ADDR);
+    Local addrSlot = m.alloc(true);
+    cb.astore(addrSlot.slot());
+    Local lenSlot = m.alloc(false);
+    emitDecodeCString(addrSlot, lenSlot, m);
+    cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "unlinkPath", MT_DIRECTORY_UNLINK);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W257 dir-realpath row: the exact {@code realpath(addr, addr,
+   * void#) -> addr} shape around the synchronous {@code
+   * DirectoryAndProcessOps.realpath} leg. The caller {@code allocaBytes
+   * 1024} buffer is written back with the resolved bytes plus NUL and
+   * returned (C returns the caller buffer); a {@code null} resolution
+   * answers {@code nullAddr#} (the Haskell {@code throwErrnoIfNull}
+   * path), as does a buffer too small for the resolved bytes plus NUL
+   * (the C {@code ENAMETOOLONG} failure, likewise {@code NULL}). The
+   * caller buffer must be a live NATIVE segment (what {@code
+   * allocaBytes} produces): any other carrier refuses loudly at the
+   * cast, never faulting memory silently. Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitDirRealpath(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.DIR_REALPATH_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val path = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!path.ref() || !buf.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 256);
+    CodeBuilder cb = m.cb;
+    load(path, cb);
+    cb.checkcast(CD_ADDR);
+    Local pathSlot = m.alloc(true);
+    cb.astore(pathSlot.slot());
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    Local bufSlot = m.alloc(true);
+    cb.astore(bufSlot.slot());
+    Local lenSlot = m.alloc(false);
+    emitDecodeCString(pathSlot, lenSlot, m);
+    cb.invokestatic(CD_DIRECTORYANDPROCESSOPS, "realpath", MT_DIRECTORY_REALPATH);
+    Label hasResult = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.dup();
+    cb.ifnonnull(hasResult);
+    cb.pop();
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
+    cb.goto_(done);
+    cb.labelBinding(hasResult);
+    Local resSlot = m.alloc(true);
+    cb.astore(resSlot.slot());
+    cb.aload(resSlot.slot());
+    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
+    cb.invokevirtual(CD_String, "getBytes", MT_STRING_GETBYTES);
+    Local bytesSlot = m.alloc(true);
+    cb.astore(bytesSlot.slot());
+    // remaining = segment.byteSize - buf.token; need = bytes.length + 1 (NUL).
+    cb.aload(bufSlot.slot());
+    cb.getfield(CD_ADDR, "owner", CD_Object);
+    cb.checkcast(CD_NATIVESEGMENT);
+    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
+    cb.invokeinterface(CD_MEMORYSEGMENT, "byteSize", MT_SEGMENT_BYTESIZE);
+    cb.aload(bufSlot.slot());
+    cb.getfield(CD_ADDR, "token", CD_long);
+    cb.lsub();
+    cb.aload(bytesSlot.slot());
+    cb.arraylength();
+    cb.i2l();
+    ldcInt(cb, 1);
+    cb.i2l();
+    cb.ladd();
+    cb.lcmp();
+    Label fits = cb.newLabel();
+    cb.ifge(fits);
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
+    cb.goto_(done);
+    cb.labelBinding(fits);
+    cb.aload(bufSlot.slot());
+    cb.getfield(CD_ADDR, "owner", CD_Object);
+    cb.checkcast(CD_NATIVESEGMENT);
+    cb.invokevirtual(CD_NATIVESEGMENT, "segment", MT_NATIVESEGMENT_SEGMENT);
+    cb.aload(bufSlot.slot());
+    cb.getfield(CD_ADDR, "token", CD_long);
+    cb.aload(resSlot.slot());
+    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
+    cb.invokeinterface(CD_MEMORYSEGMENT, "setString", MT_SEGMENT_SETSTRING);
+    cb.aload(bufSlot.slot());
+    cb.labelBinding(done);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * W257 RTS-diagnostic row: the exact {@code debugErrLn(unlifted,
+   * void#) -> []} shape into the synchronous {@code
+   * RtsErrorAndMonadOps.debugBelch2} leg (stderr message line plus one
+   * unconditional LF, exactly like native {@code fprintf(stderr,
+   * "%s\n", s)}). The message trims at the first NUL (C {@code "%s"}
+   * semantics); a payload with no in-copy NUL decodes whole (bounded
+   * copy, never OOB). Admission has already refused every other shape;
+   * the guards below stay as backstops.
+   */
+  private void emitDebugErrLn(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.DEBUG_ERR_LN_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw refuseForeignReached(label);
+    }
+    Val mba = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!mba.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    CodeBuilder cb = m.cb;
+    load(mba, cb);
+    cb.checkcast(CD_BYTEARRAY);
+    cb.invokevirtual(CD_BYTEARRAY, "payload", MT_BYTEARRAY_PAYLOAD);
+    Local bytesSlot = m.alloc(true);
+    cb.astore(bytesSlot.slot());
+    cb.new_(CD_String);
+    cb.dup();
+    cb.aload(bytesSlot.slot());
+    cb.getstatic(CD_STANDARD_CHARSETS, "UTF_8", CD_CHARSET);
+    cb.invokespecial(CD_String, "<init>", MT_STRING_INIT_BYTEARR);
+    cb.dup();
+    ldcInt(cb, 0);
+    cb.invokevirtual(CD_String, "indexOf", MT_STRING_INDEXOF);
+    cb.dup();
+    Label hasNul = cb.newLabel();
+    Label trimmed = cb.newLabel();
+    cb.ifge(hasNul);
+    cb.pop();
+    cb.goto_(trimmed);
+    cb.labelBinding(hasNul);
+    cb.invokevirtual(CD_String, "substring", MT_STRING_SUBSTRING);
+    cb.labelBinding(trimmed);
+    cb.ldc("");
+    cb.invokestatic(
+        CD_RTSERRORANDMONADOPS, "debugBelch2", MT_RTSERROR_DEBUGBELCH2);
+    deliver(List.of(), k, m);
   }
 
   /**
