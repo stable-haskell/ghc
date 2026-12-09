@@ -100,6 +100,10 @@ import Control.Monad
 import Data.Tuple
 import GHC.Data.Maybe
 import Data.List( mapAccumL )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+import GHC.Unit.Module.Warnings ( WarningTxt )
+#endif
 
 
 {-
@@ -558,7 +562,14 @@ tcClsInstDecl (L loc (ClsInstDecl { cid_ext = lwarn
         ; dfun_name <- newDFunName clas inst_tys (getLocA hs_ty)
                 -- Dfun location is that of instance *header*
 
+#if defined(__MHS__)
+        -- XCClsInstDecl is keyed on the GhcRn synonym. MicroHs looks the
+        -- family up at GhcPass 'Renamed and leaves it stuck, so fmap cannot
+        -- see Maybe (LocatedP WarningTxt).
+        ; let warn = fmap unLoc (unsafeCoerce lwarn :: Maybe (LocatedP (WarningTxt GhcRn)))
+#else
         ; let warn = fmap unLoc lwarn
+#endif
         ; ispec <- newClsInst (fmap unLoc overlap_mode) dfun_name
                               tyvars theta clas inst_tys warn
 
