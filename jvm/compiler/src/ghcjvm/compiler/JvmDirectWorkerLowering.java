@@ -3685,6 +3685,15 @@ final class JvmDirectWorkerLowering {
    * {@code MutableByteArray#} CAS lowering (graduate, committed on). */
 
   /**
+   * W261: the {@code createAdjustor} C label (see the W261 predicates
+   * below; Admission has no pinned row, the generic user-FFI row routes
+   * it into {@code MallocOps.invokeForeign}'s pre-plan switch). Declared
+   * ahead of {@link #DEDICATED_FOREIGN_LABELS} so the set initializer can
+   * reference it.
+   */
+  static final String CREATE_ADJUSTOR_LABEL = "createAdjustor";
+
+  /**
    * W29V: labels owned by dedicated {@code Codegen.emitForeign} branches
    * (every {@code Admission.*_LABEL} matched before the {@code
    * ghcjvm.allowUserFfi} fallthrough to {@code emitUserForeign}, plus the
@@ -3696,6 +3705,10 @@ final class JvmDirectWorkerLowering {
    * W259: the pinned alloc/event/fd rows stay in this set (they never
    * take the generic indy downcall) and lower through the dedicated
    * W259 worker emitters instead, into the same RTS legs Codegen calls.
+   * W261: the environment-write ({@code setenv} / {@code
+   * __hsbase_unsetenv}), IO-manager control-fd, and {@code
+   * createAdjustor} rows join the set and lower through the dedicated
+   * W261 worker emitters instead.
    */
   static final Set<String> DEDICATED_FOREIGN_LABELS = Set.of(
       Admission.H1_WRITE_LABEL,
@@ -3743,6 +3756,8 @@ final class JvmDirectWorkerLowering {
       Admission.SAVED_TERMIOS_GET_LABEL, Admission.SAVED_TERMIOS_SET_LABEL,
       Admission.MALLOC_LABEL, Admission.FREE_LABEL, Admission.MEMMOVE_LABEL,
       Admission.MEMCPY_LABEL, Admission.GETENV_LABEL,
+      Admission.SETENV_LABEL, Admission.UNSETENV_LABEL,
+      Admission.IO_MANAGER_CONTROL_FD_LABEL, CREATE_ADJUSTOR_LABEL,
       Admission.STRLEN_LABEL,
       Admission.FLOAT_NAN_LABEL, Admission.FLOAT_INFINITE_LABEL,
       Admission.FLOAT_DENORMAL_LABEL, Admission.FLOAT_NEGZERO_LABEL,
@@ -4560,6 +4575,115 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W261: whether {@code op} is the admitted {@code setenv} shape
+   * ({@code foreign ccall unsafe static} {@code (addr, addr, int32,
+   * void#) -> int32}, mirroring {@link Admission#setenvForeign}: the
+   * overwrite lane is INT32 (CInt), never WORD64). Lowers inline to
+   * {@code EnvOps.setenv} (guest overlay; 0 on success, -1 on an empty
+   * or {@code '='}-bearing name). Replay is idempotent (a replayed
+   * zero-overwrite store observes the existing guest value and leaves
+   * it), so this stays out of the sequencing firewall.
+   */
+  static boolean isW261SetenvOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.SETENV_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259AddrLane(lanes.apply(op.args().get(0)))
+        || !isW259AddrLane(lanes.apply(op.args().get(1)))
+        || !isW259Int32Lane(lanes.apply(op.args().get(2)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(3));
+  }
+
+  /**
+   * W261: whether {@code op} is the admitted {@code __hsbase_unsetenv}
+   * shape ({@code foreign ccall unsafe static} {@code (addr, void#) ->
+   * int32}, mirroring {@link Admission#unsetenvForeign}; the plain
+   * {@code unsetenv} label stays refused). Lowers inline to {@code
+   * EnvOps.unsetenv} (guest tombstone; replay re-tombstones idempotently).
+   */
+  static boolean isW261UnsetenvOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.UNSETENV_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (lanes == null || !isW259AddrLane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W261: whether {@code op} is the admitted IO-manager control-fd shape
+   * ({@code foreign ccall unsafe static} {@code (int32, void#) -> []}
+   * under {@code setIOManagerControlFd}, mirroring {@link
+   * Admission#ioManagerControlFd}). Sequences through a void {@code
+   * multi} case into {@code EventManagerStore.setIOManagerControlFd}
+   * (record-only publish; replay publishes the same value).
+   */
+  static boolean isW261IoControlFdOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, Admission.IO_MANAGER_CONTROL_FD_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().isEmpty()) {
+      return false;
+    }
+    if (lanes == null || !isW259Int32Lane(lanes.apply(op.args().get(0)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(1));
+  }
+
+  /**
+   * W261: whether {@code op} is the admitted {@code createAdjustor}
+   * shape ({@code foreign ccall unsafe static} {@code (addr, addr, addr,
+   * void#) -> addr}: stable-pointer handle, function label, C
+   * type-string, token; the exact pinned fixture shape Admission admits
+   * through the generic user-FFI row). Lowers inline through {@code
+   * MallocOps.invokeForeign} into the private {@code
+   * MallocOps.createAdjustorStub} leg (shared-arena upcall stub).
+   * Replay-divergent (each execution mints a fresh stub segment), so
+   * this is a firewall-tracked dirty op.
+   */
+  static boolean isW261CreateAdjustorOp(OpE op, Function<Arg, Rep> lanes) {
+    if (!isW259CcallUnsafeStatic(op, CREATE_ADJUSTOR_LABEL)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || !ONE_ADDR_EQUALS(op.resultReps())) {
+      return false;
+    }
+    if (lanes == null
+        || !isW259AddrLane(lanes.apply(op.args().get(0)))
+        || !isW259AddrLane(lanes.apply(op.args().get(1)))
+        || !isW259AddrLane(lanes.apply(op.args().get(2)))) {
+      return false;
+    }
+    return isW257VoidToken(op.args().get(3));
+  }
+
+  /**
+   * W261: whether {@code op} is a W261 single-result leg sequencing
+   * through a {@code MkSolo#} multi case or evaluating in value position
+   * (the environment-write and adjustor rows above).
+   */
+  static boolean isW261ValueMultiOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW261SetenvOp(op, lanes)
+        || isW261UnsetenvOp(op, lanes)
+        || isW261CreateAdjustorOp(op, lanes);
+  }
+
+  /**
    * W259: whether {@code op} is a firewall-tracked dirty foreign op
    * (an inline leg whose eager re-execution after an abort would
    * diverge: {@code realloc} may close the caller's segment, {@code
@@ -4579,7 +4703,8 @@ final class JvmDirectWorkerLowering {
         || Admission.REALLOC_LABEL.equals(label)
         || Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label)
         || Admission.FD_LOCK_LABEL.equals(label)
-        || Admission.FD_UNLOCK_LABEL.equals(label);
+        || Admission.FD_UNLOCK_LABEL.equals(label)
+        || CREATE_ADJUSTOR_LABEL.equals(label);
   }
 
   /**
@@ -4604,7 +4729,8 @@ final class JvmDirectWorkerLowering {
   static boolean isW259VoidMultiOp(OpE op, Function<Arg, Rep> lanes) {
     return isW259FreeHaskellFunPtrOp(op, lanes)
         || isW259TimerControlFdOp(op, lanes)
-        || isW259IoWakeupFdOp(op, lanes);
+        || isW259IoWakeupFdOp(op, lanes)
+        || isW261IoControlFdOp(op, lanes);
   }
 
   /**
@@ -4620,7 +4746,8 @@ final class JvmDirectWorkerLowering {
         || isW259FcntlReadOp(op, lanes)
         || isW259FcntlWriteOp(op, lanes)
         || isW259EventManagerStoreOp(op, lanes)
-        || isW259IOManagerThreadStoreOp(op, lanes);
+        || isW259IOManagerThreadStoreOp(op, lanes)
+        || isW261ValueMultiOp(op, lanes);
   }
 
   /**
@@ -4644,7 +4771,10 @@ final class JvmDirectWorkerLowering {
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
         || Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)
         || Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
-        || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label);
+        || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
+        || Admission.SETENV_LABEL.equals(label)
+        || Admission.UNSETENV_LABEL.equals(label)
+        || CREATE_ADJUSTOR_LABEL.equals(label);
   }
 
   /**
@@ -5636,6 +5766,9 @@ final class JvmDirectWorkerLowering {
             || isW259FcntlWriteOp(op, lanes)
             || isW259EventManagerStoreOp(op, lanes)
             || isW259IOManagerThreadStoreOp(op, lanes)
+            || isW261SetenvOp(op, lanes)
+            || isW261UnsetenvOp(op, lanes)
+            || isW261CreateAdjustorOp(op, lanes)
             || (isW257DeoptForeignOp(op)
                 && op.resultReps() != null && op.resultReps().size() == 1)
             || isW259FcntlOfdLockOp(op, lanes);
@@ -10233,6 +10366,27 @@ final class JvmDirectWorkerLowering {
   /** W259: {@code getOrSet*(Object)} descriptor (both manager stores). */
   private static final MethodTypeDesc MT_W259_GETORSET =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  /**
+   * W261: {@code EnvOps} legs reachable from generated {@code $jvmDirect}
+   * bodies (mirrors {@code Codegen}'s W260 pinned emitters).
+   */
+  private static final ClassDesc CD_W261_ENVOPS =
+      ClassDesc.of("ghcjvm.rts.EnvOps");
+  /** W261: {@code EnvOps.setenv(Addr, Addr, long)} descriptor. */
+  private static final MethodTypeDesc MT_W261_SETENV =
+      MethodTypeDesc.of(CD_int, CD_W258_ADDR, CD_W258_ADDR, CD_long);
+  /** W261: {@code EnvOps.unsetenv(Addr)} descriptor. */
+  private static final MethodTypeDesc MT_W261_UNSETENV =
+      MethodTypeDesc.of(CD_int, CD_W258_ADDR);
+  /** W261: {@code setIOManagerControlFd(int)} descriptor. */
+  private static final MethodTypeDesc MT_W261_SET_IO_CONTROL_FD =
+      MethodTypeDesc.of(CD_void, CD_int);
+  /** W261: {@code MallocOps.invokeForeign(String, String, Object[])} descriptor. */
+  private static final MethodTypeDesc MT_W261_INVOKE_FOREIGN = MethodTypeDesc.of(CD_Object,
+      CD_String, CD_String, ClassDesc.ofDescriptor("[Ljava/lang/Object;"));
+  /** W261: {@code MallocOps.resolveLabel(String)} descriptor. */
+  private static final MethodTypeDesc MT_W261_RESOLVE_LABEL =
+      MethodTypeDesc.of(CD_W258_ADDR, CD_String);
   /** Wave 34A: the ephemeral unboxed pair carrier. */
   private static final ClassDesc CD_UNBOXED_RR =
       ClassDesc.of("ghcjvm.rts.UnboxedRet$RetRR");
@@ -13494,6 +13648,38 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W261: load the middle {@code createAdjustor} lane (the function-label
+     * argument the stub ignores): a scope-bound reference local via
+     * {@link #loadArg}, or a function/data label literal resolved through
+     * {@code MallocOps.resolveLabel} (the generic eager loading). Anything
+     * else fails loudly.
+     */
+    void w261AdjustorMiddle(Arg a) throws Codegen.Failure {
+      if (a instanceof VarArg va) {
+        Codegen.Local l = env.get(va.id().key());
+        if (l == null || !l.ref()) {
+          if (!tryLoadStaticOrNullaryRef(va.id())) {
+            throw refuseDetail("bad w261 createAdjustor middle",
+                va.id() == null ? "<null>" : va.id().name());
+          }
+          return;
+        }
+        loadLocal(l);
+        return;
+      }
+      if (a instanceof LitArg la && la.lit() != null
+          && "label".equals(la.lit().kind())
+          && la.lit().labelName() != null && !la.lit().labelName().isEmpty()
+          && ("function".equals(la.lit().labelWhat())
+              || "data".equals(la.lit().labelWhat()))) {
+        m.cb.ldc(la.lit().labelName());
+        m.cb.invokestatic(CD_W259_MALLOC, "resolveLabel", MT_W261_RESOLVE_LABEL);
+        return;
+      }
+      throw refuseDetail("bad w261 createAdjustor middle", CREATE_ADJUSTOR_LABEL);
+    }
+
+    /**
      * W259: evaluate an admitted pinned single-result alloc/event/fd
      * leg inline, leaving the canonical answer on the stack. {@code
      * calloc}/{@code realloc} run the {@code MallocOps} owner-rooted
@@ -13610,6 +13796,53 @@ final class JvmDirectWorkerLowering {
         loadArg(op.args().get(0));
         m.cb.checkcast(CD_Object);
         m.cb.invokestatic(CD_W259_IOSTORE, method, MT_W259_GETORSET);
+        return;
+      }
+      if (Admission.SETENV_LABEL.equals(label)) {
+        if (!isW261SetenvOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w261 setenv", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(1));
+        m.cb.checkcast(CD_W258_ADDR);
+        loadArg(op.args().get(2));
+        m.cb.invokestatic(CD_W261_ENVOPS, "setenv", MT_W261_SETENV);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.UNSETENV_LABEL.equals(label)) {
+        if (!isW261UnsetenvOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w261 unsetenv", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.checkcast(CD_W258_ADDR);
+        m.cb.invokestatic(CD_W261_ENVOPS, "unsetenv", MT_W261_UNSETENV);
+        m.cb.i2l();
+        return;
+      }
+      if (CREATE_ADJUSTOR_LABEL.equals(label)) {
+        if (!isW261CreateAdjustorOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w261 createAdjustor", label);
+        }
+        m.cb.ldc(CREATE_ADJUSTOR_LABEL);
+        m.cb.ldc("addr,addr,addr->addr");
+        m.cb.iconst_3();
+        m.cb.anewarray(CD_Object);
+        m.cb.dup();
+        m.cb.iconst_0();
+        loadArg(op.args().get(0));
+        m.cb.aastore();
+        m.cb.dup();
+        m.cb.iconst_1();
+        w261AdjustorMiddle(op.args().get(1));
+        m.cb.aastore();
+        m.cb.dup();
+        m.cb.iconst_2();
+        loadArg(op.args().get(2));
+        m.cb.aastore();
+        m.cb.invokestatic(CD_W259_MALLOC, "invokeForeign", MT_W261_INVOKE_FOREIGN);
+        m.cb.checkcast(CD_W258_ADDR);
         return;
       }
       if (Admission.FCNTL_OFD_LOCK_LABEL.equals(label)) {
@@ -13767,6 +14000,14 @@ final class JvmDirectWorkerLowering {
         }
         loadArg(op.args().get(0));
         m.cb.invokestatic(CD_PIXEL_FDOPS, "setIOManagerWakeupFd", MT_PIXEL_SET_ERRNO);
+      } else if (Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+        if (!isW261IoControlFdOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad w261 io control fd", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.l2i();
+        m.cb.invokestatic(CD_W259_EVTSTORE, "setIOManagerControlFd",
+            MT_W261_SET_IO_CONTROL_FD);
       } else {
         throw refuseDetail("bad w259 void", label);
       }

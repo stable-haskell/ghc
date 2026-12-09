@@ -1063,11 +1063,15 @@ final class PureWorkerLowering {
    * mirroring {@code Admission#freeHaskellFunPtrForeign}) and {@code
    * __hscore_set_errno} ({@code foreign ccall unsafe static} function
    * of {@code (int32, void#)} with no results, mirroring {@code
-   * Admission#fdSetErrno}). Both sequence through a void {@code
+   * Admission#fdSetErrno}) and, since W261, {@code
+   * setIOManagerControlFd} ({@code foreign ccall unsafe static} function
+   * of {@code (int32, void#)} with no results, mirroring {@code
+   * Admission#ioManagerControlFd}). All sequence through a void {@code
    * multi} case (never value position); anything else is null.
    *
-   * @return the admitted label ({@code Admission#FREE_HASKELL_FUN_PTR_LABEL}
-   *     or {@code Admission#FD_SET_ERRNO_LABEL}), or null
+   * @return the admitted label ({@code Admission#FREE_HASKELL_FUN_PTR_LABEL},
+   *     {@code Admission#FD_SET_ERRNO_LABEL} or {@code
+   *     Admission#IO_MANAGER_CONTROL_FD_LABEL}), or null
    */
   static String voidForeignKind(OpE op, Map<String, Rep> scope) {
     if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
@@ -1102,7 +1106,123 @@ final class PureWorkerLowering {
       return isPixelVoidToken(op.args().get(1))
           ? Admission.FD_SET_ERRNO_LABEL : null;
     }
+    if (Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(op.op().name())) {
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (!Rep.INT32.equals(exactForeignArgRep(op.args().get(0), scope))) {
+        return null;
+      }
+      return isPixelVoidToken(op.args().get(1))
+          ? Admission.IO_MANAGER_CONTROL_FD_LABEL : null;
+    }
     return null;
+  }
+
+  /**
+   * W261: the {@code createAdjustor} C label (the RTS upcall-stub factory
+   * behind {@code foreign ccall unsafe static} {@code createAdjustor} in
+   * {@code GHC.Internal.Foreign.Ptr} / the FFI upcall fixture). Admission
+   * has no pinned row for it (it admits through the generic user-FFI row
+   * into {@code MallocOps.invokeForeign}, whose pre-plan switch routes
+   * the label to the private {@code MallocOps.createAdjustorStub} leg);
+   * the strict workers pin the label here and route through the same
+   * public {@code invokeForeign} entry, so a label rename in the RTS
+   * switch fails the parity triad instead of silently changing routing.
+   */
+  static final String CREATE_ADJUSTOR_LABEL = "createAdjustor";
+
+  /**
+   * W261: whether {@code op} is the admitted {@code setenv} shape
+   * ({@code foreign ccall unsafe static} function of {@code (addr, addr,
+   * int32, void#)} to {@code [INT32]}, mirroring {@code
+   * Admission#setenvForeign} exactly: the overwrite lane is INT32 (CInt),
+   * never WORD64). Lowers inline to {@code EnvOps.setenv} (guest overlay;
+   * 0 on success, -1 on an empty or {@code '='}-bearing name).
+   */
+  static boolean isEnvSetenvOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.SETENV_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (!Rep.ADDR.equals(exactForeignArgRep(op.args().get(0), scope))
+        || !Rep.ADDR.equals(exactForeignArgRep(op.args().get(1), scope))
+        || !Rep.INT32.equals(exactForeignArgRep(op.args().get(2), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(3));
+  }
+
+  /**
+   * W261: whether {@code op} is the admitted {@code __hsbase_unsetenv}
+   * shape ({@code foreign ccall unsafe static} function of {@code (addr,
+   * void#)} to {@code [INT32]}, mirroring {@code
+   * Admission#unsetenvForeign} exactly; the plain {@code unsetenv} label
+   * stays refused). Lowers inline to {@code EnvOps.unsetenv} (guest
+   * overlay tombstone; 0 whenever the name is well-formed).
+   */
+  static boolean isEnvUnsetenvOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.UNSETENV_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (!Rep.ADDR.equals(exactForeignArgRep(op.args().get(0), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(1));
+  }
+
+  /**
+   * W261: whether {@code op} is the admitted {@code createAdjustor}
+   * shape ({@code foreign ccall unsafe static} function of {@code (addr,
+   * addr, addr, void#)} to {@code [ADDR]}: stable-pointer handle, function
+   * label, C type-string, token; the exact pinned fixture shape). Lowers
+   * inline through {@code MallocOps.invokeForeign} into the private
+   * {@code MallocOps.createAdjustorStub} leg (shared-arena upcall stub;
+   * the middle label lane is carried for signature parity and ignored by
+   * the stub, exactly as on the generic eager path).
+   */
+  static boolean isCreateAdjustorOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!CREATE_ADJUSTOR_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 4
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+      return false;
+    }
+    if (!Rep.ADDR.equals(exactForeignArgRep(op.args().get(0), scope))
+        || !Rep.ADDR.equals(exactForeignArgRep(op.args().get(1), scope))
+        || !Rep.ADDR.equals(exactForeignArgRep(op.args().get(2), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(3));
   }
 
   /**
@@ -3276,7 +3396,10 @@ final class PureWorkerLowering {
             || isAllocCallocOp(op, scope)
             || isAllocReallocOp(op, scope)
             || isFdLockOp(op, scope)
-            || isFdUnlockOp(op, scope);
+            || isFdUnlockOp(op, scope)
+            || isEnvSetenvOp(op, scope)
+            || isEnvUnsetenvOp(op, scope)
+            || isCreateAdjustorOp(op, scope);
       }
       if ("reallyUnsafePtrEquality#".equals(op.op().name())
           || "reallyUnsafePtrEqualityUpToTag#".equals(op.op().name())) {
@@ -5847,6 +5970,31 @@ final class PureWorkerLowering {
   private static final MethodTypeDesc MT_PURE_SET_ERRNO =
       MethodTypeDesc.of(CD_void, CD_long);
   /**
+   * W261: {@code EnvOps} / {@code EventManagerStore} legs reachable from
+   * generated {@code $pure} bodies (mirrors {@code Codegen}'s W260 pinned
+   * emitters; referenced descriptors so a signature drift fails the build).
+   */
+  private static final ClassDesc CD_PURE_ENVOPS = ClassDesc.of("ghcjvm.rts.EnvOps");
+  /** W261: {@code EnvOps.setenv(Addr, Addr, long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_ENVOPS_SETENV =
+      MethodTypeDesc.of(CD_int, Codegen.CD_ADDR, Codegen.CD_ADDR, CD_long);
+  /** W261: {@code EnvOps.unsetenv(Addr)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_ENVOPS_UNSETENV =
+      MethodTypeDesc.of(CD_int, Codegen.CD_ADDR);
+  /** W261: {@code EventManagerStore} class for the IO-control fd leg. */
+  private static final ClassDesc CD_PURE_EVTSTORE =
+      ClassDesc.of("ghcjvm.rts.EventManagerStore");
+  /** W261: {@code setIOManagerControlFd(int)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_SET_IO_CONTROL_FD =
+      MethodTypeDesc.of(CD_void, CD_int);
+  /** W261: {@code MallocOps.invokeForeign(String, String, Object[])} descriptor. */
+  private static final MethodTypeDesc MT_PURE_INVOKE_FOREIGN = MethodTypeDesc.of(CD_Object,
+      ClassDesc.of("java.lang.String"), ClassDesc.of("java.lang.String"),
+      ClassDesc.ofDescriptor("[Ljava/lang/Object;"));
+  /** W261: {@code MallocOps.resolveLabel(String)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_RESOLVE_LABEL =
+      MethodTypeDesc.of(Codegen.CD_ADDR, ClassDesc.of("java.lang.String"));
+  /**
    * W34I: {@code $pureRec} cold-step refill and elision gate. {@code
    * JvmDirectSupport} is on the {@code Loader} runtime allowlist, so
    * generated workers may call these static probes directly.
@@ -7573,6 +7721,12 @@ final class PureWorkerLowering {
           fdForeign(op);
           return;
         }
+        if (Admission.SETENV_LABEL.equals(foreignLabel)
+            || Admission.UNSETENV_LABEL.equals(foreignLabel)
+            || CREATE_ADJUSTOR_LABEL.equals(foreignLabel)) {
+          envAdjustorForeign(op);
+          return;
+        }
         pixelForeign(op);
         return;
       }
@@ -7953,10 +8107,113 @@ final class PureWorkerLowering {
     }
 
     /**
+     * W261: load the middle {@code createAdjustor} lane (the function-label
+     * argument the stub ignores): a scope-bound ADDR local exactly like
+     * {@link #loadPureAddrArg}, or a function/data label literal resolved
+     * through {@code MallocOps.resolveLabel} (the generic eager loading).
+     * Anything else fails loudly.
+     */
+    void loadPureAdjustorMiddle(Arg a, String label) throws Codegen.Failure {
+      if (a instanceof VarArg va) {
+        Codegen.Local l = env.get(va.id().key());
+        if (l == null || !l.ref()) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        loadLocal(l);
+        return;
+      }
+      if (a instanceof LitArg la && la.lit() != null
+          && "label".equals(la.lit().kind())
+          && la.lit().labelName() != null && !la.lit().labelName().isEmpty()
+          && ("function".equals(la.lit().labelWhat())
+              || "data".equals(la.lit().labelWhat()))) {
+        m.cb.ldc(la.lit().labelName());
+        m.cb.invokestatic(CD_PURE_MALLOC, "resolveLabel", MT_PURE_RESOLVE_LABEL);
+        return;
+      }
+      throw new Codegen.Failure(label + " argument lanes");
+    }
+
+    /**
+     * W261: evaluate an admitted {@code setenv} / {@code
+     * __hsbase_unsetenv} / {@code createAdjustor} value leg, leaving the
+     * canonical answer on the stack (INT32 answers on the long lane via
+     * {@code i2l}; the adjustor answer on the reference lane). Routes to
+     * the synchronous {@code EnvOps} guest-overlay legs and, for the
+     * adjustor, through {@code MallocOps.invokeForeign} into the private
+     * {@code createAdjustorStub} leg with the exact generic eager
+     * signature {@code addr,addr,addr->addr} (the stub reads slots 0 and
+     * 2 of the three-value array; the middle label lane rides for parity).
+     * Scan admitted the exact Admission/generic shapes; every guard below
+     * stays as a backstop.
+     */
+    void envAdjustorForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (Admission.SETENV_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 4);
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+          throw refuseDetail("bad pixel foreign result", label);
+        }
+        loadPureAddrArg(op.args().get(0), label);
+        loadPureAddrArg(op.args().get(1), label);
+        loadPureWordArg(op.args().get(2), label);
+        if (!isVoidActual(op.args().get(3))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_ENVOPS, "setenv", MT_PURE_ENVOPS_SETENV);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.UNSETENV_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+          throw refuseDetail("bad pixel foreign result", label);
+        }
+        loadPureAddrArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_ENVOPS, "unsetenv", MT_PURE_ENVOPS_UNSETENV);
+        m.cb.i2l();
+        return;
+      }
+      if (CREATE_ADJUSTOR_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 4);
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+          throw refuseDetail("bad pixel foreign result", label);
+        }
+        if (!isVoidActual(op.args().get(3))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.ldc(CREATE_ADJUSTOR_LABEL);
+        m.cb.ldc("addr,addr,addr->addr");
+        m.cb.iconst_3();
+        m.cb.anewarray(CD_Object);
+        m.cb.dup();
+        m.cb.iconst_0();
+        loadPureAddrArg(op.args().get(0), label);
+        m.cb.aastore();
+        m.cb.dup();
+        m.cb.iconst_1();
+        loadPureAdjustorMiddle(op.args().get(1), label);
+        m.cb.aastore();
+        m.cb.dup();
+        m.cb.iconst_2();
+        loadPureAddrArg(op.args().get(2), label);
+        m.cb.aastore();
+        m.cb.invokestatic(CD_PURE_MALLOC, "invokeForeign", MT_PURE_INVOKE_FOREIGN);
+        m.cb.checkcast(Codegen.CD_ADDR);
+        return;
+      }
+      throw refuseDetail("bad pixel foreign", label);
+    }
+
+    /**
      * W259-02: run one admitted void foreign effect ({@code
      * freeHaskellFunPtr} into {@code MallocOps}, {@code
-     * __hscore_set_errno} into {@code RtsErrorAndMonadOps}): both are
-     * synchronous, need no fiber, and fail closed at runtime (unknown
+     * __hscore_set_errno} into {@code RtsErrorAndMonadOps}, since W261
+     * {@code setIOManagerControlFd} into {@code EventManagerStore}): all
+     * are synchronous, need no fiber, and fail closed at runtime (unknown
      * FunPtr handles and out-of-lane errno values refuse loudly).
      * Scan admitted the exact Admission shapes; every guard below
      * stays as a backstop.
@@ -7985,6 +8242,20 @@ final class PureWorkerLowering {
           throw new Codegen.Failure(label + " argument lanes");
         }
         m.cb.invokestatic(CD_PURE_RTSERR, "__hscore_set_errno", MT_PURE_SET_ERRNO);
+        return;
+      }
+      if (Admission.IO_MANAGER_CONTROL_FD_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+          throw refuseDetail("bad pixel void foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        m.cb.l2i();
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_EVTSTORE, "setIOManagerControlFd",
+            MT_PURE_SET_IO_CONTROL_FD);
         return;
       }
       throw refuseDetail("bad pixel void foreign", label);
