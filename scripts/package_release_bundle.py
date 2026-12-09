@@ -13,13 +13,17 @@ SHA-256) and a sorted ``SHA256SUMS``.
 ``--verify`` audits a bundle directory without modifying it and fails
 closed (nonzero exit, diagnostics on stderr) on a missing or extra file,
 a size/SHA-256 mismatch against either the manifest or ``SHA256SUMS``,
-a failing per-archive ``build_relocatable_archive.py --verify``, a
-failing ``codesign --verify`` on any staged Mach-O binary, or a failing
+a ``python``/``.py``/placeholder hygiene hit inside any staged payload
+(``INV-COMP-006``), a failing per-archive
+``build_relocatable_archive.py --verify``, a rejected
+``llvm-readobj --file-headers`` run on a native member, a failing
+``codesign --verify`` on any staged Mach-O binary, or a failing
 ``--version`` smoke run on any staged native executable. The codesign leg
 runs only when a ``codesign`` tool is on ``PATH`` and Mach-O binaries are
 staged; otherwise it reports a skip reason on stdout. The smoke leg runs
 only staged native (Mach-O/ELF) executables; shell wrappers and JARs are
-never executed.
+never executed. ``--receipt PATH`` (both modes) emits a live JSON receipt
+(``INV-TEST-005``) with digests recomputed from disk at emission time.
 
 Usage::
 
@@ -36,9 +40,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+import time
 from pathlib import Path
 
 # Note [Bundle manifest self-exclusion]
@@ -62,8 +70,45 @@ _TARGETS_SET = frozenset(TARGETS)
 MANIFEST_NAME = "bundle-manifest.json"
 SUMS_NAME = "SHA256SUMS"
 MANIFEST_FORMAT = "release-bundle-manifest-v1"
+RECEIPT_FORMAT = "release-bundle-receipt-v1"
 VERIFY_TIMEOUT = 120
 SMOKE_TIMEOUT = 60
+
+# Note [Zero-Python shipped payload]
+# INV-COMP-006: no shipped byte may depend on a Python interpreter, and no
+# staged binary may be an unverified placeholder stand-in. Every staged
+# archive member and extra file is scanned for ``.py`` member names,
+# case-insensitive ``python`` references in names and contents, and the
+# deterministic ``ghc-jvm-placeholder`` marker emitted by
+# ``build_relocatable_archive.py`` when no real JVM jars are available.
+# Content matching mirrors the builder's own relocation audit: the
+# shebang (first) line and non-comment code lines must not name an
+# interpreter, while prose comments (``# ...``) mentioning Python are not
+# a dependency. Any hit fails closed at ``--collect`` time (refused
+# before binding) and again at ``--verify`` time (refused even if packed
+# by hand).
+# See Note [Zero-Python shipped payload].
+_PYTHON_RE = re.compile(rb"python", re.IGNORECASE)
+_PLACEHOLDER_MARKER = b"ghc-jvm-placeholder"
+
+
+def content_depends_on_python(data: bytes) -> bool:
+    """Whether ``data`` depends on a Python interpreter (INV-COMP-006).
+
+    See Note [Zero-Python shipped payload].
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return _PYTHON_RE.search(data) is not None
+    lines = text.splitlines()
+    if lines and "python" in lines[0].lower():
+        return True
+    code = "\n".join(
+        line for line in lines
+        if line.strip() and not line.strip().startswith("#")
+        and not line.strip().lower().startswith("rem "))
+    return "python" in code.lower()
 
 _MACHO_MAGICS = (
     b"\xcf\xfa\xed\xfe",
@@ -108,6 +153,45 @@ def is_native_executable(path: Path) -> bool:
     """Whether ``path`` is a native binary smoke candidate (Mach-O/ELF)."""
     head = magic_of(path)
     return head in _MACHO_MAGICS or head == _ELF_MAGIC
+
+
+def scan_payload_bytes(name: str, data: bytes, errors: list, where: str) -> None:
+    """Fail closed on Python or placeholder bytes (INV-COMP-006).
+
+    See Note [Zero-Python shipped payload].
+    """
+    if name.lower().endswith(".py"):
+        errors.append("%s: .py interpreter dependency refused: %s" % (where, name))
+    if _PYTHON_RE.search(name.encode("utf-8", "replace")):
+        errors.append("%s: python reference in member name: %r" % (where, name))
+    if data and content_depends_on_python(data):
+        errors.append("%s: python reference in contents of %r" % (where, name))
+    if data and _PLACEHOLDER_MARKER in data:
+        errors.append("%s: unverified placeholder binary refused: %s" % (where, name))
+
+
+def scan_archive_members(archive: Path, errors: list, where: str) -> None:
+    """Scan every member of a staged ``.tar.*`` archive for hygiene.
+
+    See Note [Zero-Python shipped payload].
+    """
+    try:
+        with tarfile.open(str(archive), "r:*") as tar:
+            for member in tar:
+                if member.issym() or member.islnk():
+                    scan_payload_bytes(
+                        member.name,
+                        (member.linkname or "").encode("utf-8", "replace"),
+                        errors, where)
+                    continue
+                if not member.isfile():
+                    continue
+                handle = tar.extractfile(member)
+                data = handle.read() if handle is not None else b""
+                scan_payload_bytes(member.name, data, errors, where)
+    except Exception as exc:
+        # Tar/gzip/zlib decode failures all fail closed, never propagate.
+        errors.append("%s: unreadable archive: %s" % (where, exc))
 
 
 def target_of_archive(name: str, version: str) -> str:
@@ -156,12 +240,18 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
                          % bundle_dir)
     bundle_dir.mkdir(parents=True, exist_ok=True)
     staged: list = []
+    hygiene: list = []
     for target in targets:
         if target not in _TARGETS_SET:
             raise ValueError("error: unknown target: %s" % target)
         src = dist_dir / archive_name(version, target)
         if not src.is_file():
             raise ValueError("error: missing dist archive: %s" % src)
+        # See Note [Zero-Python shipped payload]: refuse bad bytes before
+        # they are bound into the manifest.
+        scan_archive_members(src, hygiene, "collect %s" % src.name)
+        if hygiene:
+            raise ValueError("error: %s" % "; ".join(hygiene))
         dst = bundle_dir / src.name
         shutil.copyfile(src, dst)
         shutil.copymode(src, dst)
@@ -174,6 +264,12 @@ def collect_bundle(dist_dir: Path, bundle_dir: Path, version: str,
         if name in seen:
             raise ValueError("error: duplicate staged name: %s" % name)
         seen.add(name)
+        scan_payload_bytes(name, src.read_bytes(), hygiene,
+                           "collect extra %s" % name)
+        if src.suffix in (".gz", ".tgz", ".bz2", ".xz") or ".tar." in src.name:
+            scan_archive_members(src, hygiene, "collect extra %s" % name)
+        if hygiene:
+            raise ValueError("error: %s" % "; ".join(hygiene))
         dst = bundle_dir / name
         shutil.copyfile(src, dst)
         shutil.copymode(src, dst)
@@ -311,6 +407,116 @@ def verify_sums(bundle_dir: Path, manifest: dict, errors: list,
                  % len(sums))
 
 
+def verify_hygiene(bundle_dir: Path, manifest: dict, errors: list,
+                   notes: list) -> None:
+    """Re-scan every staged payload for Python/placeholder bytes.
+
+    Refuses hand-packed bundles that bypassed ``--collect`` hygiene.
+    See Note [Zero-Python shipped payload].
+    """
+    if manifest is None:
+        return
+    scanned = 0
+    for row in manifest.get("artifacts", []):
+        relpath = row.get("relpath", "")
+        if relpath in (SUMS_NAME, MANIFEST_NAME):
+            continue
+        path = bundle_dir / relpath
+        if not path.is_file():
+            continue
+        where = "hygiene %s" % relpath
+        if row.get("kind") == "archive" or path.suffix in (
+                ".gz", ".tgz", ".bz2", ".xz") or ".tar." in path.name:
+            before = len(errors)
+            scan_archive_members(path, errors, where)
+            if len(errors) == before:
+                scanned += 1
+        else:
+            before = len(errors)
+            scan_payload_bytes(relpath, path.read_bytes(), errors, where)
+            if len(errors) == before:
+                scanned += 1
+    notes.append("hygiene: %d staged payload(s) free of python/placeholder bytes"
+                 % scanned)
+
+
+def verify_native_headers(bundle_dir: Path, manifest: dict, errors: list,
+                          notes: list) -> None:
+    """Verify Mach-O/ELF headers of native members inside staged archives.
+
+    Every native (Mach-O/ELF magic) member found inside a staged archive
+    is classified by header magic; when ``llvm-readobj`` is on PATH each
+    member is additionally run through ``llvm-readobj --file-headers`` on
+    an extracted temp copy (never executed). Mach-O members remain covered
+    by the ``codesign`` leg below; this leg never passes silently -- with
+    no native members it reports the empty set, with no ``llvm-readobj``
+    it reports header magics only.
+    """
+    if manifest is None:
+        return
+    readobj = shutil.which("llvm-readobj")
+    elfs: list = []
+    machos: list = []
+    for row in manifest.get("artifacts", []):
+        if row.get("kind") != "archive":
+            continue
+        archive = bundle_dir / row.get("relpath", "")
+        if not archive.is_file():
+            continue
+        try:
+            with tarfile.open(str(archive), "r:*") as tar:
+                for member in tar:
+                    if not member.isfile():
+                        continue
+                    handle = tar.extractfile(member)
+                    head = handle.read(4) if handle is not None else b""
+                    if head in _MACHO_MAGICS:
+                        machos.append("%s:%s" % (archive.name, member.name))
+                    elif head == _ELF_MAGIC:
+                        elfs.append("%s:%s" % (archive.name, member.name))
+        except Exception as exc:
+            errors.append("headers %s: unreadable archive: %s"
+                          % (archive.name, exc))
+    if not elfs and not machos:
+        notes.append("headers: no native (Mach-O/ELF) members staged")
+        return
+    notes.append("headers: %d ELF + %d Mach-O member(s) classified by magic"
+                 % (len(elfs), len(machos)))
+    if readobj is None:
+        notes.append("headers: llvm-readobj not on PATH (magic-only)")
+        return
+    checked = 0
+    for label in elfs + machos:
+        archive_name, _, member_name = label.partition(":")
+        try:
+            with tarfile.open(str(bundle_dir / archive_name), "r:*") as tar:
+                member = tar.getmember(member_name)
+                handle = tar.extractfile(member)
+                data = handle.read() if handle is not None else b""
+            with tempfile.NamedTemporaryFile(
+                    prefix="w258-headers-", delete=False) as tmp:
+                tmp.write(data)
+                tmp_path = tmp.name
+            try:
+                proc = subprocess.run(
+                    [readobj, "--file-headers", tmp_path],
+                    capture_output=True, text=True, timeout=VERIFY_TIMEOUT)
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        except Exception as exc:
+            errors.append("headers %s: extraction failed: %s" % (label, exc))
+            continue
+        if proc.returncode != 0:
+            errors.append("headers %s: llvm-readobj rejected headers" % label)
+        else:
+            checked += 1
+    notes.append("headers: llvm-readobj accepted %d/%d native member(s)"
+                 % (checked, len(elfs) + len(machos)))
+
+
 def verify_archives(bundle_dir: Path, manifest: dict, errors: list,
                     notes: list) -> None:
     """Run each staged archive through its real builder ``--verify``."""
@@ -421,10 +627,56 @@ def verify_bundle(bundle_dir: Path, version: str) -> tuple:
         return ["bundle dir missing: %s" % bundle_dir], notes
     manifest = verify_manifest(bundle_dir, version, errors, notes)
     verify_sums(bundle_dir, manifest, errors, notes)
+    verify_hygiene(bundle_dir, manifest, errors, notes)
     verify_archives(bundle_dir, manifest, errors, notes)
+    verify_native_headers(bundle_dir, manifest, errors, notes)
     verify_codesign(bundle_dir, manifest, errors, notes)
     verify_smoke(bundle_dir, manifest, errors, notes)
     return errors, notes
+
+
+def live_digests(bundle_dir: Path, manifest: dict | None) -> list:
+    """Recompute every staged digest from disk for the live receipt."""
+    rows = []
+    if manifest is None:
+        return rows
+    for row in manifest.get("artifacts", []):
+        relpath = row.get("relpath", "")
+        path = bundle_dir / relpath
+        rows.append({
+            "relpath": relpath,
+            "size": path.stat().st_size if path.is_file() else -1,
+            "sha256": sha256_of(path) if path.is_file() else "missing",
+        })
+    rows.sort(key=lambda row: row["relpath"])
+    return rows
+
+
+def write_receipt(receipt_path: Path, version: str, bundle_dir: Path,
+                  manifest: dict | None, errors: list, notes: list) -> None:
+    """Emit a live verification receipt (INV-TEST-005 evidence).
+
+    Every digest is recomputed from disk at emission time; the receipt
+    records the live outcome plus tool availability, never a cached pass.
+    """
+    receipt = {
+        "format": RECEIPT_FORMAT,
+        "version": version,
+        "bundle_dir": str(bundle_dir),
+        "emitted_unix": int(time.time()),
+        "ok": len(errors) == 0,
+        "errors": list(errors),
+        "notes": list(notes),
+        "artifacts": live_digests(bundle_dir, manifest),
+        "tools": {
+            "codesign": shutil.which("codesign"),
+            "llvm-readobj": shutil.which("llvm-readobj"),
+        },
+    }
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(
+        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
 
 
 def parse_args(argv=None):
@@ -438,6 +690,8 @@ def parse_args(argv=None):
     parser.add_argument("--targets", nargs="*", default=list(TARGETS),
                         choices=list(TARGETS))
     parser.add_argument("--extra", action="append", default=[])
+    parser.add_argument("--receipt", default=None,
+                        help="write a live JSON verification receipt here")
     return parser.parse_args(argv)
 
 
@@ -469,8 +723,19 @@ def main(argv=None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print("bundle: %s" % manifest_path)
+        if args.receipt:
+            manifest = verify_manifest(bundle_dir, args.version, [], [])
+            write_receipt(Path(args.receipt), args.version, bundle_dir,
+                          manifest, [], ["collect: %s" % manifest_path])
+            print("receipt: %s" % args.receipt)
         return 0
     errors, notes = verify_bundle(bundle_dir, args.version)
+    manifest = None
+    if args.receipt:
+        manifest = verify_manifest(bundle_dir, args.version, [], [])
+        write_receipt(Path(args.receipt), args.version, bundle_dir,
+                      manifest, errors, notes)
+        print("receipt: %s" % args.receipt)
     for note in notes:
         print("verify: %s" % note)
     for error in errors:

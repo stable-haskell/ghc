@@ -8,8 +8,12 @@ Audits macOS ``.pkg``/``.dmg``, Linux ``.deb``, and relocatable
 
 - ``SHA256SUMS`` manifest structure and digest agreement (tampered bytes
   fail closed);
-- zero runtime ``python``/``python3`` references in member names,
-  link targets, and file contents (``INV-COMP-006``);
+- real-archive magic (truncated/renamed non-archives fail closed);
+- zero runtime ``python``/``python3``/``.py`` references in member names,
+  link targets, and file contents, plus refusal of unverified
+  ``ghc-jvm-placeholder`` binaries (``INV-COMP-006``);
+- native Mach-O/ELF header classification with ``--require-signed``
+  enforcement (``INV-QUAL-002``);
 - presence of all required RTS/driver payload binaries;
 - ``.deb`` ``ar`` member structure (``debian-binary``,
   ``control.tar.*``, ``data.tar.*``);
@@ -36,11 +40,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 # Note [Fail-closed release artifact verification]
@@ -55,6 +61,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 MANIFEST_FORMAT = "release-artifacts-sha256-v1"
+RECEIPT_FORMAT = "release-artifacts-receipt-v1"
 VERIFY_TIMEOUT = 120
 
 # Required payload: the driver launcher plus at least one RTS jar plus
@@ -76,10 +83,47 @@ REQUIRED_DEB_BINARIES = (
 
 # ``INV-COMP-006``: zero runtime Python references in shipped bytes.
 # Matched case-insensitively against member names, link targets, and
-# raw file contents. See Note [Fail-closed release artifact
-# verification].
+# raw file contents. A ``.py`` member name is itself an interpreter
+# dependency and is refused even when its bytes are clean. The
+# deterministic ``ghc-jvm-placeholder`` marker emitted by
+# ``build_relocatable_archive.py`` when no real JVM jars are available
+# marks an unverified placeholder binary and is refused in release
+# payloads. See Note [Fail-closed release artifact verification].
 _PYTHON_RE = re.compile(rb"python", re.IGNORECASE)
+_PLACEHOLDER_MARKER = b"ghc-jvm-placeholder"
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def content_depends_on_python(data: bytes) -> bool:
+    """Whether ``data`` depends on a Python interpreter (INV-COMP-006).
+
+    Mirrors the relocatable-archive audit: the shebang (first) line and
+    non-comment code lines must not name an interpreter, while prose
+    comments mentioning Python are not a dependency. Undecodable binary
+    payloads fall back to a raw byte match.
+    See Note [Fail-closed release artifact verification].
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return _PYTHON_RE.search(data) is not None
+    lines = text.splitlines()
+    if lines and "python" in lines[0].lower():
+        return True
+    code = "\n".join(
+        line for line in lines
+        if line.strip() and not line.strip().startswith("#")
+        and not line.strip().lower().startswith("rem "))
+    return "python" in code.lower()
+
+# Real-archive magic: refuse truncated/renamed non-archives before the
+# tar layer runs. ``tar``/``tarfile`` alone would misreport them.
+_TAR_MAGICS = (
+    (".tar.gz", (b"\x1f\x8b",)),
+    (".tgz", (b"\x1f\x8b",)),
+    (".tar.bz2", (b"BZh",)),
+    (".tar.xz", (b"\xfd7zXZ\x00",)),
+)
 
 _AR_MAGIC = b"!<arch>\n"
 _ELF_MAGIC = b"\x7fELF"
@@ -142,17 +186,23 @@ def load_tar_members(path: Path, errors: list) -> list | None:
                     continue
                 try:
                     handle = tar.extractfile(member)
-                except (OSError, tarfile.TarError) as exc:
+                except Exception as exc:
                     errors.append("%s: unreadable member %r: %s"
                                   % (path.name, member.name, exc))
                     return None
                 if handle is None:
                     members.append((member.name, b"", ""))
                 else:
-                    with handle:
-                        members.append((member.name, handle.read(), ""))
+                    try:
+                        with handle:
+                            members.append((member.name, handle.read(), ""))
+                    except Exception as exc:
+                        errors.append("%s: unreadable member %r: %s"
+                                      % (path.name, member.name, exc))
+                        return None
         return members
-    except (OSError, tarfile.TarError) as exc:
+    except Exception as exc:
+        # Tar/gzip/zlib decode failures all fail closed, never propagate.
         errors.append("%s: not a readable tar archive: %s" % (path.name, exc))
         return None
 
@@ -161,13 +211,44 @@ def scan_python_refs(label: str, members: list, errors: list) -> None:
     """Fail closed on any ``python`` reference in names/targets/contents."""
     # See Note [Fail-closed release artifact verification].
     for name, data, linktarget in members:
+        if name.lower().endswith(".py"):
+            errors.append("%s: .py interpreter dependency refused: %r"
+                          % (label, name))
         if _PYTHON_RE.search(name.encode("utf-8", "replace")):
             errors.append("%s: python reference in member name: %r" % (label, name))
         if linktarget and _PYTHON_RE.search(linktarget.encode("utf-8", "replace")):
             errors.append("%s: python reference in link target of %r: %r"
                           % (label, name, linktarget))
-        if data and _PYTHON_RE.search(data):
+        if data and content_depends_on_python(data):
             errors.append("%s: python reference in contents of %r" % (label, name))
+
+
+def scan_placeholders(label: str, members: list, errors: list) -> None:
+    """Fail closed on unverified placeholder binaries in shipped members."""
+    # See Note [Fail-closed release artifact verification].
+    for name, data, _ in members:
+        if data and _PLACEHOLDER_MARKER in data:
+            errors.append("%s: unverified placeholder binary refused: %r"
+                          % (label, name))
+
+
+def check_archive_magic(path: Path, errors: list) -> bool:
+    """Refuse non-archives wearing an archive suffix (real-archive check)."""
+    # See Note [Fail-closed release artifact verification].
+    name = path.name
+    for suffix, magics in _TAR_MAGICS:
+        if name.endswith(suffix):
+            try:
+                head = path.open("rb").read(6)
+            except OSError as exc:
+                errors.append("%s: unreadable archive: %s" % (name, exc))
+                return False
+            if not head.startswith(magics):
+                errors.append("%s: bad archive magic (not a real %s archive)"
+                              % (name, suffix))
+                return False
+            return True
+    return True
 
 
 def check_required_members(label: str, names: list, errors: list) -> None:
@@ -234,7 +315,7 @@ def check_deb(path: Path, data: bytes, errors: list) -> list:
                 triples.append((member.name,
                                 handle.read() if handle is not None else b"", ""))
         return triples
-    except (OSError, tarfile.TarError) as exc:
+    except Exception as exc:
         errors.append("%s: unreadable data.tar.*: %s" % (label, exc))
         return []
 
@@ -247,6 +328,7 @@ def verify_artifact(path: Path, errors: list, notes: list) -> None:
     if suffix == ".deb":
         triples = check_deb(path, path.read_bytes(), errors)
         scan_python_refs(label, triples, errors)
+        scan_placeholders(label, triples, errors)
         names = [name for name, _, _ in triples]
         if triples and not any(n == r or n.endswith("/" + r.lstrip("/"))
                                or n.lstrip("./") == r
@@ -256,16 +338,22 @@ def verify_artifact(path: Path, errors: list, notes: list) -> None:
         notes.append("%s: deb-structure leg complete (%d data members)"
                      % (label, len(triples)))
     elif path.name.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")):
+        if not check_archive_magic(path, errors):
+            return
         members = load_tar_members(path, errors)
         if members is None:
             return
         scan_python_refs(label, members, errors)
+        scan_placeholders(label, members, errors)
         check_required_members(label, [n for n, _, _ in members], errors)
         notes.append("%s: tar leg complete (%d members)" % (label, len(members)))
     elif suffix in SIGNABLE_SUFFIXES:
         raw = path.read_bytes()
-        if _PYTHON_RE.search(raw):
+        if content_depends_on_python(raw):
             errors.append("%s: python reference in %s payload bytes" % (label, suffix))
+        if _PLACEHOLDER_MARKER in raw:
+            errors.append("%s: unverified placeholder binary refused in %s payload"
+                          % (label, suffix))
         notes.append("%s: flat-package leg complete (%d bytes)" % (label, len(raw)))
     else:
         errors.append("%s: unsupported artifact kind (want .tar.gz/.pkg/.dmg/.deb)"
@@ -357,6 +445,40 @@ def run_readobj(tar_members: dict, readobj: str | None, dry_run: bool,
             notes.append("%s:%s: llvm-readobj ok" % (label, name))
 
 
+def run_native_headers(tar_members: dict, readobj: str | None,
+                       codesign: str | None, require_signed: bool,
+                       dry_run: bool, errors: list, notes: list) -> None:
+    """Classify Mach-O/ELF members by magic; enforce signed verification.
+
+    Pure-Python header classification always runs (INV-QUAL-002). Under
+    ``--require-signed`` every native member must be verifiable by its
+    platform tool (ELF via ``llvm-readobj``, Mach-O via ``codesign``);
+    a missing tool then fails closed instead of silently skipping.
+    """
+    # See Note [Fail-closed release artifact verification].
+    elfs = [(label, name) for label, members in tar_members.items()
+            for name, data, _ in members
+            if data.startswith(_ELF_MAGIC)]
+    machos = [(label, name) for label, members in tar_members.items()
+              for name, data, _ in members
+              if data[:4] in _MACHO_MAGICS]
+    if dry_run:
+        notes.append("native-headers leg: %d ELF + %d Mach-O member(s) by magic"
+                     % (len(elfs), len(machos)))
+        return
+    notes.append("native-headers leg: %d ELF + %d Mach-O member(s) by magic"
+                 % (len(elfs), len(machos)))
+    if require_signed:
+        if elfs and readobj is None:
+            errors.append("native-headers leg: %d ELF member(s) unverifiable "
+                          "(llvm-readobj not on PATH, --require-signed fails closed)"
+                          % len(elfs))
+        if machos and codesign is None:
+            errors.append("native-headers leg: %d Mach-O member(s) unverifiable "
+                          "(codesign not on PATH, --require-signed fails closed)"
+                          % len(machos))
+
+
 def collect_artifacts(artifact_dir: Path | None, artifacts: list) -> list:
     """Resolve the artifact list from ``--artifact`` repeats + dir scan."""
     paths = [Path(a) for a in artifacts]
@@ -422,10 +544,44 @@ def verify(artifact_dir: Path | None, artifacts: list, manifest: Path | None,
             if members is not None:
                 tar_members[path.name] = members
         verify_artifact(path, errors, notes)
-    run_codesign(paths, _tool("codesign", codesign), require_signed,
+    resolved_codesign = _tool("codesign", codesign)
+    resolved_readobj = _tool("llvm-readobj", readobj)
+    run_codesign(paths, resolved_codesign, require_signed,
                  dry_run, errors, notes)
-    run_readobj(tar_members, _tool("llvm-readobj", readobj), dry_run, errors, notes)
+    run_readobj(tar_members, resolved_readobj, dry_run, errors, notes)
+    run_native_headers(tar_members, resolved_readobj, resolved_codesign,
+                       require_signed, dry_run, errors, notes)
     return (len(errors) == 0), errors, notes
+
+
+def write_receipt(receipt_path: Path, mode: str, paths: list,
+                  ok: bool, errors: list, notes: list) -> None:
+    """Emit a live receipt with digests recomputed from disk (INV-TEST-005)."""
+    # See Note [Fail-closed release artifact verification].
+    artifacts = []
+    for path in sorted(paths, key=lambda p: p.name):
+        artifacts.append({
+            "name": path.name,
+            "size": path.stat().st_size if path.is_file() else -1,
+            "sha256": sha256_of(path) if path.is_file() else "missing",
+        })
+    receipt = {
+        "format": RECEIPT_FORMAT,
+        "mode": mode,
+        "emitted_unix": int(time.time()),
+        "ok": ok,
+        "errors": list(errors),
+        "notes": list(notes),
+        "artifacts": artifacts,
+        "tools": {
+            "codesign": shutil.which("codesign"),
+            "llvm-readobj": shutil.which("llvm-readobj"),
+        },
+    }
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(
+        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
 
 
 def main(argv: list | None = None) -> int:
@@ -447,6 +603,8 @@ def main(argv: list | None = None) -> int:
                         help="fail closed when codesign cannot verify")
     parser.add_argument("--codesign", default=None, help="codesign tool override")
     parser.add_argument("--llvm-readobj", default=None, help="llvm-readobj override")
+    parser.add_argument("--receipt", default=None,
+                        help="write a live JSON receipt here (INV-TEST-005)")
     args = parser.parse_args(argv)
     ok, errors, notes = verify(
         Path(args.artifact_dir) if args.artifact_dir else None,
@@ -454,6 +612,14 @@ def main(argv: list | None = None) -> int:
         Path(args.manifest) if args.manifest else None,
         args.dry_run, args.require_signed, args.codesign, args.llvm_readobj,
     )
+    if args.receipt:
+        paths = collect_artifacts(
+            Path(args.artifact_dir) if args.artifact_dir else None,
+            args.artifact)
+        write_receipt(Path(args.receipt),
+                      "check" if args.check else "dry-run",
+                      paths, ok, errors, notes)
+        print("ok: receipt: %s" % args.receipt)
     for note in notes:
         print("ok: %s" % note)
     if ok:
