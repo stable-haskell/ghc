@@ -38,7 +38,8 @@ import Control.Exception (IOException, evaluate, try)
 import Control.Monad (replicateM)
 import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.Either (isLeft)
-import Data.List (foldl', isPrefixOf, isSuffixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, sort)
+import qualified Data.List as List (foldl')
 import GHC.Driver.UnifiedFlags
   ( emptyUnifiedFlags
   , parseUnifiedFlags
@@ -630,7 +631,7 @@ parseContentLength raw =
   in if null token || length token > 9 || any (not . isDigit) token
        then Nothing
        else
-         let value = foldl' accumulate 0 token
+         let value = List.foldl' accumulate 0 token
          in if value < 1 || value > maxFrameBytes
               then Nothing
               else Just value
