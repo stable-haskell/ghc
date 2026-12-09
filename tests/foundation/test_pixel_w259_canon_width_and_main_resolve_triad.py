@@ -266,7 +266,6 @@ class CanonicalFuelTest(unittest.TestCase):
         probe = (
             "import CanonicalValidate (validateCanonical)\n"
             "import Data.List (intercalate)\n"
-            "import Validate (Verdict (..))\n"
             "inner :: String\n"
             "inner = \"[\" ++ intercalate \",\" (replicate 128 \"0\") ++ \"]\"\n"
             "doc :: String\n"
