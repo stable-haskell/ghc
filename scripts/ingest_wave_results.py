@@ -83,6 +83,40 @@ _SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 # fail-closed (``ValueError`` here, non-zero exit in ``main``).
 _CANONICAL_PLATFORMS = ("aarch64-darwin", "x86_64-linux")
 
+# Note [Linux-9 canonical pair targets]: the stratified Linux-9 sweep
+# pairs the shared native denominator against these five variants on
+# ``x86_64-linux``. Wave receipts may also carry the multibackend
+# runner targets (``clr``/``wasmgc``/``llvm-pb``), so membership here
+# is documentation/stratification, not an allowlist: every target
+# faces the identical INV-TEST-004 same-source SHA-256 gate below.
+CANONICAL_PAIR_TARGETS = ("stock", "ghc-ng-ncg", "ghc-ng-llvm",
+                          "temurin-jar", "graal-jar")
+
+_RATIO_TOLERANCE = 1e-6
+
+
+def receipt_platform(receipt: object) -> str | None:
+    """Canonical platform a receipt itself declares, else None.
+
+    Explicit ``platform`` wins; otherwise the platform is derived
+    from ``host`` via :func:`normalize_platform`. Returns None when
+    neither yields a canonical platform. Raises ``ValueError`` for an
+    explicit malformed ``platform`` or an explicit-platform/host
+    derivation conflict (callers fail closed).
+    """
+    if not isinstance(receipt, dict):
+        return None
+    explicit = receipt.get("platform")
+    host_derived = normalize_platform(None, receipt.get("host"))
+    if explicit is None:
+        return host_derived if host_derived in _CANONICAL_PLATFORMS else None
+    declared = normalize_platform(explicit, None)  # raises if malformed
+    if host_derived in _CANONICAL_PLATFORMS and host_derived != declared:
+        raise ValueError(
+            f"receipt platform {declared!r} conflicts with host-derived "
+            f"platform {host_derived!r}; refusing ingest")
+    return declared
+
 
 def normalize_platform(platform: object, host: object) -> str:
     """Canonical platform derivation (see Note [Platform stratification]).
@@ -158,6 +192,10 @@ def ingest_receipt(receipt: object, suite_root: Path,
         return _refuse(
             f"receipt schema {receipt.get('schema')!r} is not "
             f"{RECEIPT_SCHEMA!r}; refusing ingest")
+    try:
+        declared_platform = receipt_platform(receipt)
+    except ValueError as exc:
+        return _refuse(str(exc))
     markers = dash.payload_has_synthetic_markers(receipt)
     if markers:
         return _refuse(
@@ -226,6 +264,12 @@ def ingest_receipt(receipt: object, suite_root: Path,
             return _refuse(
                 f"{where} ({key}/{target}): on-disk canonical source no "
                 "longer matches the committed suite hash; refusing ingest")
+        claimed_sha = cell.get("canonical_source_sha256")
+        if claimed_sha is not None and claimed_sha != observed:
+            return _refuse(
+                f"{where} ({key}/{target}): canonical_source_sha256 "
+                f"{claimed_sha!r} does not match the verified canonical "
+                "source SHA-256; refusing ingest")
         entry: dict = {
             "benchmark": benchmark,
             "variant": variant,
@@ -311,6 +355,8 @@ def ingest_receipt(receipt: object, suite_root: Path,
                  "compile_error cells carry no ratio."),
         "cells": verdict_cells,
     }
+    if declared_platform is not None:
+        doc["platform"] = declared_platform
     return doc, (f"ingested {len(verdict_cells)} verified cell(s): "
                  f"{verdict_counts[cmb.VERDICT_OK]} ok, "
                  f"{verdict_counts[cmb.VERDICT_UNSUPPORTED]} unsupported, "
@@ -349,11 +395,22 @@ def _check_paired_cell(cell: dict, observed: str) -> str | None:
                     "differ between native and target; refusing ingest")
     for metric in ("native_ms", "target_ms"):
         value = cell.get(metric)
-        if not isinstance(value, (int, float)) or value < 0:
+        if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                or value < 0:
             return (f"{metric} is not a valid timing; refusing ingest")
+    if cell["native_ms"] == 0:
+        return ("native_ms is zero: no ratio can be proven; "
+                "refusing ingest")
     ratio = cell.get("ratio_target_over_native")
-    if not isinstance(ratio, (int, float)) or ratio < 0:
+    if not isinstance(ratio, (int, float)) or isinstance(ratio, bool) \
+            or ratio < 0:
         return "ratio_target_over_native is not a valid ratio; refusing ingest"
+    expected_ratio = float(cell["target_ms"]) / float(cell["native_ms"])
+    if abs(float(ratio) - expected_ratio) > _RATIO_TOLERANCE * max(
+            1.0, expected_ratio):
+        return ("ratio_target_over_native disagrees with "
+                "target_ms/native_ms: mismatched outputs or fabricated "
+                "timings suspected; refusing ingest")
     return None
 
 
@@ -424,8 +481,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        stamped_platform = normalize_platform(
-            args.platform, args.host or _local_platform_hint())
+        cli_platform = (normalize_platform(args.platform, None)
+                        if args.platform is not None else None)
     except ValueError as exc:
         print(f"ingest_wave_results: {exc}; refusing ingest",
               file=sys.stderr)
@@ -442,6 +499,35 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ingest_wave_results: cannot read receipt: {exc}",
               file=sys.stderr)
         return 2
+    try:
+        declared_platform = receipt_platform(receipt)
+    except ValueError as exc:
+        print(f"ingest_wave_results: {exc}; refusing ingest",
+              file=sys.stderr)
+        return 2
+    if cli_platform is not None and declared_platform is not None \
+            and cli_platform != declared_platform:
+        print(f"ingest_wave_results: --platform {cli_platform!r} conflicts "
+              f"with receipt platform {declared_platform!r}; refusing "
+              "ingest (stratification would mix platforms)",
+              file=sys.stderr)
+        return 2
+    host_hint = (normalize_platform(None, args.host)
+                 if args.host is not None else None)
+    if (host_hint in _CANONICAL_PLATFORMS
+            and declared_platform is not None
+            and host_hint != declared_platform):
+        print(f"ingest_wave_results: --host {args.host!r} implies platform "
+              f"{host_hint!r}, conflicting with receipt platform "
+              f"{declared_platform!r}; refusing ingest", file=sys.stderr)
+        return 2
+    if cli_platform is not None:
+        stamped_platform = cli_platform
+    elif declared_platform is not None:
+        stamped_platform = declared_platform
+    else:
+        stamped_platform = normalize_platform(
+            None, args.host or _local_platform_hint())
     doc, reason = ingest_receipt(
         receipt, Path(args.suite), Path(args.manifest))
     if doc is None:

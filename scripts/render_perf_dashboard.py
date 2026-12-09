@@ -378,6 +378,96 @@ def _snapshot_canary_problem(snap: dict) -> str | None:
     return None
 
 
+# Note [Linux-9 canonical pair cells]: stratified Linux-9 snapshots
+# carry per-cell pair provenance (``canonical_source_sha256`` plus
+# native/target timings and ratio) keyed ``benchmark:tier:variant``
+# (dict form) or as list cells with ``target=<variant>``, with NO
+# snapshot-level provenance claim. ``_canonical_pair_cells`` scans
+# both shapes total-order; a cell claiming a pairing (timings, ratio,
+# or a source digest) for a matrix variant must prove it: well-formed
+# SHA-256, divergent-SHA-free per benchmark+variant, and a ratio
+# consistent with its timings. Unproven pair claims are refused here,
+# never downgraded to ``legacy`` or rendered as an honest ``gap``.
+_PAIR_RATIO_TOLERANCE = 1e-6
+
+
+def _pair_cell_variant(cell_id: object, cell: dict) -> str | None:
+    variant = cell.get("variant") or cell.get("target")
+    if isinstance(variant, str) and variant:
+        return variant
+    if isinstance(cell_id, str) and ":" in cell_id:
+        return cell_id.rsplit(":", 1)[-1]
+    return None
+
+
+def _canonical_pair_cells(snap: dict) -> list[tuple[str, dict]]:
+    """(variant, cell) pairs claiming canonical pairing (never raises)."""
+    out: list[tuple[str, dict]] = []
+    cells = snap.get("cells")
+    entries: list[tuple[object, object]] = []
+    if isinstance(cells, dict):
+        entries = list(cells.items())
+    elif isinstance(cells, list):
+        entries = [(entry.get("benchmark") if isinstance(entry, dict)
+                    else None, entry) for entry in cells]
+    for cell_id, entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        variant = _pair_cell_variant(cell_id, entry)
+        if variant is None or variant not in CANONICAL_MATRIX_VARIANTS:
+            continue
+        is_claim = (
+            "canonical_source_sha256" in entry
+            or "ratio_target_over_native" in entry
+            or ("native_ms" in entry and "target_ms" in entry))
+        if is_claim:
+            out.append((variant, entry))
+    return out
+
+
+def _canonical_pair_problem(snap: dict) -> str | None:
+    """Refusal for unproven canonical-pair claims (never raises)."""
+    seen: dict[tuple[object, str], str] = {}
+    for variant, cell in _canonical_pair_cells(snap):
+        benchmark = cell.get("benchmark")
+        digest = cell.get("canonical_source_sha256")
+        if not (isinstance(digest, str) and _SHA256_HEX_RE.match(digest)):
+            return (f"INV-TEST-004: canonical pair cell for {variant!r} "
+                    "is missing a well-formed canonical_source_sha256: "
+                    "unproven pair claim; refusing")
+        key = (benchmark, variant)
+        prior = seen.get(key)
+        if prior is not None and prior != digest:
+            return (f"INV-TEST-004: canonical pair cells for "
+                    f"{benchmark!r}:{variant} carry divergent "
+                    "canonical_source_sha256 digests; refusing")
+        seen[key] = digest
+        ratio = cell.get("ratio_target_over_native")
+        native_ms = cell.get("native_ms")
+        target_ms = cell.get("target_ms")
+        if ratio is not None and native_ms is not None \
+                and target_ms is not None:
+            if (isinstance(native_ms, bool) or isinstance(target_ms, bool)
+                    or not isinstance(native_ms, (int, float))
+                    or not isinstance(target_ms, (int, float))
+                    or not isinstance(ratio, (int, float))
+                    or isinstance(ratio, bool)):
+                return (f"INV-TEST-004: canonical pair cell for "
+                        f"{variant!r} carries a non-numeric ratio/timing; "
+                        "refusing")
+            if float(native_ms) == 0:
+                return (f"INV-TEST-004: canonical pair cell for "
+                        f"{variant!r} has native_ms=0: no ratio can be "
+                        "proven; refusing")
+            expected = float(target_ms) / float(native_ms)
+            if abs(float(ratio) - expected) > _PAIR_RATIO_TOLERANCE * max(
+                    1.0, expected):
+                return (f"INV-TEST-004: canonical pair cell for "
+                        f"{variant!r} ratio_target_over_native disagrees "
+                        "with target_ms/native_ms; refusing")
+    return None
+
+
 def snapshot_provenance_verdict(snap: object) -> dict:
     """INV-TEST-004 verdict for one ledger snapshot (never raises)."""
     snap_id = snap.get("id") if isinstance(snap, dict) else None
@@ -419,6 +509,10 @@ def snapshot_provenance_verdict(snap: object) -> dict:
     if problem is not None:
         return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
                 "live_backends": live}
+    problem = _canonical_pair_problem(snap)
+    if problem is not None:
+        return {**base, "verdict": VERDICT_REFUSED, "reason": problem,
+                "live_backends": live}
     claim = dash.extract_ingest_provenance(snap)
     if claim is not None:
         problem = _snapshot_claim_shape_problem(claim)
@@ -435,6 +529,14 @@ def snapshot_provenance_verdict(snap: object) -> dict:
                 "reason": ("INV-TEST-004: live non-JVM backends "
                            f"{sorted(live)} each carry canonical "
                            "accept provenance"),
+                "live_backends": live}
+    pair_cells = _canonical_pair_cells(snap)
+    if pair_cells:
+        variants = sorted({variant for variant, _cell in pair_cells})
+        return {**base, "verdict": VERDICT_VERIFIED,
+                "reason": ("INV-TEST-004: per-cell canonical pair "
+                           "provenance verified (SHA-256 digests + "
+                           f"ratio/timing consistency) for {variants}"),
                 "live_backends": live}
     return {**base, "verdict": VERDICT_LEGACY,
             "reason": ("JVM-only head-to-head data with no provenance "
@@ -554,8 +656,35 @@ def variant_evidence_for_snapshot(snap: dict) -> dict[str, dict[str, str]]:
                if isinstance(summary, dict) else None)
     native_cells = _native_baseline_cells(snap)
     graal = _graalvm_summary(snap)
+    pair_by_variant: dict[str, list[dict]] = {}
+    for pair_variant, pair_cell in _canonical_pair_cells(snap):
+        pair_by_variant.setdefault(pair_variant, []).append(pair_cell)
     for variant in CANONICAL_MATRIX_VARIANTS:
-        if variant == "temurin-jar":
+        pair_cells = pair_by_variant.get(variant, [])
+        if pair_cells:
+            ratios = [_finite_positive(c.get("ratio_target_over_native"))
+                      for c in pair_cells]
+            ratios = [r for r in ratios if r is not None]
+            if variant == "stock":
+                evidence[variant] = {
+                    "status": "baseline",
+                    "detail": (f"shared native denominator in "
+                               f"{len(pair_cells)} canonical pair "
+                               "cell(s) (SHA-256 verified)")}
+            elif ratios:
+                geo = math.exp(sum(math.log(r) for r in ratios)
+                               / len(ratios))
+                evidence[variant] = {
+                    "status": "measured",
+                    "detail": (f"{len(pair_cells)} canonical pair "
+                               f"cell(s), SHA-256 verified, geomean "
+                               f"{geo:.3f}x")}
+            else:
+                evidence[variant] = {
+                    "status": "measured",
+                    "detail": (f"{len(pair_cells)} canonical pair "
+                               "cell(s), SHA-256 verified")}
+        elif variant == "temurin-jar":
             if (isinstance(paired, int) and paired > 0
                     and geomean is not None):
                 evidence[variant] = {
