@@ -58,6 +58,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   setIOManagerWakeupFd} ({@code (int32,void#)->[]} each) and {@code
  *   __hscore_set_errno} ({@code (int32,void#)->[]}). See Note [W254
  *   Timer Wakeup Errno] below.</li>
+ * <li>W257 fd/fcntl/dup row: the unified {@code c_fcntl} command
+ *   dispatcher ({@code F_DUPFD}/{@code F_GETFD}/{@code F_SETFD}/
+ *   {@code F_GETFL}/{@code F_SETFL}, fail-closed with {@code EINVAL}
+ *   on unknown commands), the {@code dup}/{@code dup2} alias legs,
+ *   the direct libc {@code isatty(2)} probe, and the {@code lseek64}
+ *   alias over the 64-bit {@code lseek} handle. See Note [W257 Fcntl
+ *   Dup Tty Seek] below.</li>
  * </ul>
  *
  * <p>Note [W250 Fcntl Open]
@@ -210,7 +217,7 @@ public final class PosixFdOps {
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
     "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
-    "open", "fcntl", "fcntl",
+    "open", "fcntl", "fcntl", "isatty",
   };
 
   private static final int READ = 0;
@@ -226,6 +233,8 @@ public final class PosixFdOps {
   private static final int OPEN = 7;
   private static final int FCNTL2 = 8;
   private static final int FCNTL3 = 9;
+  // W257: libc isatty(2) (int isatty(int)).
+  private static final int ISATTY = 10;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -257,6 +266,8 @@ public final class PosixFdOps {
     // the CLong arg rides long (LP64 long).
     FunctionDescriptor.of(
         ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
+    // int isatty(int)
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
   };
 
   /**
@@ -270,6 +281,7 @@ public final class PosixFdOps {
     {Linker.Option.firstVariadicArg(2)},
     {},
     {Linker.Option.firstVariadicArg(2)},
+    {},
   };
 
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
@@ -1012,6 +1024,210 @@ public final class PosixFdOps {
       throw e;
     } catch (Throwable t) {
       throw failed("fcntl", t);
+    }
+  }
+
+  /**
+   * Note [W257 Fcntl Dup Tty Seek]
+   *
+   * <p>The {@code withFile} fd row that died 15+ times in job-1692 ran
+   * through the two narrow {@code fcntl} arities plus ad-hoc
+   * {@code dup}/{@code dup2} call sites with no single command
+   * envelope: an unknown command reached the kernel instead of failing
+   * closed, and {@code dup}-family, {@code isatty}, and large-offset
+   * seek legs had no {@code PosixFdOps} home at all. This note owns the
+   * single envelope:
+   *
+   * <ul>
+   *   <li>{@link #c_fcntl} is the only multi-command entry: {@code
+   *   F_DUPFD}/{@code F_GETFD}/{@code F_SETFD}/{@code F_GETFL}/
+   *   {@code F_SETFL} (0/1/2/3/4 on every profile: POSIX.1, Darwin
+   *   {@code sys/fcntl.h}, Linux asm-generic {@code fcntl.h})
+   *   dispatch to the frozen two-arg (get) or three-arg (set/dup)
+   *   downcall; any other command answers {@code -1} with {@code
+   *   EINVAL} before any syscall. Bad fds stay a kernel question
+   *   ({@code EBADF} on {@code -1}), like C. The narrow {@link
+   *   #fcntlRead}/{@link #fcntlWrite} legs stay intact underneath.</li>
+   *   <li>{@code dup}/{@code dup2} ({@link #dup}/{@link #dup2}) and the
+   *   {@code F_DUPFD} arm record the fresh number via {@code
+   *   noteAlias} under the owned lifecycle lock and drop its stale
+   *   OFD past, exactly like the kernel, which installs a fresh
+   *   description; every other arm leaves the tables alone (flags
+   *   are not identity).</li>
+   *   <li>{@link #isatty} is the direct libc {@code isatty(2)}
+   *   downcall over every fd (unlike the stdio-only {@code
+   *   DeviceTty} heuristic): {@code 1} preserves errno, {@code 0}
+   *   publishes the kernel errno ({@code ENOTTY} for a non-terminal,
+   *   {@code EBADF} for a bad fd).</li>
+   *   <li>{@link #lseek64} rides the same 64-bit {@code lseek} handle:
+   *   on every 64-bit profile {@code off_t} is 64 bits, so {@code
+   *   lseek64} and {@code lseek} are the same kernel call (there is
+   *   no separate {@code lseek64} symbol on Darwin).</li>
+   * </ul>
+   */
+
+  /**
+   * {@code F_DUPFD}: 0 on every profile. Pure constant, errno untouched.
+   * See Note [W257 Fcntl Dup Tty Seek].
+   */
+  public static int fcntlDupfd() {
+    return 0;
+  }
+
+  /**
+   * {@code F_GETFD}: 1 on every profile. Pure constant, errno untouched.
+   * See Note [W257 Fcntl Dup Tty Seek].
+   */
+  public static int fcntlGetfd() {
+    return 1;
+  }
+
+  /**
+   * {@code F_SETFD}: 2 on every profile. Pure constant, errno untouched.
+   * See Note [W257 Fcntl Dup Tty Seek].
+   */
+  public static int fcntlSetfd() {
+    return 2;
+  }
+
+  /**
+   * {@code FD_CLOEXEC}: 1 on every profile. Pure constant, errno untouched.
+   * See Note [W257 Fcntl Dup Tty Seek].
+   */
+  public static int fdCloexec() {
+    return 1;
+  }
+
+  /**
+   * The unified {@code int fcntl(int fd, int cmd, ...)} dispatcher (the
+   * job-1692 {@code c_fcntl} row): admitted commands ride the frozen
+   * two-arg ({@code F_GETFD}, {@code F_GETFL}) or three-arg
+   * ({@code F_SETFD}, {@code F_SETFL}, {@code F_DUPFD}) downcall with
+   * errno set on {@code -1} only, like C; any other command answers
+   * {@code -1} with {@code EINVAL} before any syscall. A successful
+   * {@code F_DUPFD} records the fresh number exactly like {@link #dup}.
+   * See Note [W257 Fcntl Dup Tty Seek].
+   *
+   * @param fd file descriptor (int32 lane)
+   * @param cmd one of {@code F_DUPFD}/{@code F_GETFD}/{@code F_SETFD}/
+   *     {@code F_GETFL}/{@code F_SETFL}
+   * @param arg the three-arg command argument (ignored by the get form)
+   * @return the command answer, or -1 with errno set
+   */
+  public static int c_fcntl(long fd, long cmd, long arg) {
+    MallocOps.flushCStdioIfNeeded();
+    int ifd = checkedFd(fd, "fcntl");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    int icmd = (int) cmd;
+    if (icmd == fcntlGetfd() || icmd == fcntlGetfl()) {
+      MethodHandle h = handle(FCNTL2, "fcntl");
+      MemorySegment state = ERRNO_STATE.get();
+      try {
+        int rc = (int) h.invokeExact(state, ifd, icmd);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("fcntl", t);
+      }
+    }
+    if (icmd == fcntlSetfd() || icmd == fcntlSetfl() || icmd == fcntlDupfd()) {
+      MethodHandle h = handle(FCNTL3, "fcntl");
+      if (icmd == fcntlDupfd()) {
+        synchronized (PosixFdTable.lifecycleLock()) {
+          MemorySegment state = ERRNO_STATE.get();
+          try {
+            int rc = (int) h.invokeExact(state, ifd, icmd, arg);
+            if (rc < 0) {
+              DeviceErrno.set(capturedErrno(state));
+            } else {
+              PosixFdTable.noteAlias(rc, ifd);
+              ofdReleaseLocked(rc);
+            }
+            return rc;
+          } catch (IllegalStateException e) {
+            throw e;
+          } catch (Throwable t) {
+            throw failed("fcntl", t);
+          }
+        }
+      }
+      MemorySegment state = ERRNO_STATE.get();
+      try {
+        int rc = (int) h.invokeExact(state, ifd, icmd, arg);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("fcntl", t);
+      }
+    }
+    DeviceErrno.set(DeviceErrno.EINVAL);
+    return -1;
+  }
+
+  /**
+   * {@code int isatty(int fd)}: the direct libc probe over every fd
+   * (unlike the stdio-only {@code DeviceTty} heuristic). {@code 1}
+   * preserves errno; {@code 0} publishes the kernel errno ({@code
+   * ENOTTY} for a non-terminal, {@code EBADF} for a bad fd). See Note
+   * [W257 Fcntl Dup Tty Seek].
+   *
+   * @return 1 on a terminal, else 0 with errno set
+   */
+  public static int isatty(long fd) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(ISATTY, "isatty");
+    int ifd = checkedFd(fd, "isatty");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, ifd);
+      if (rc == 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("isatty", t);
+    }
+  }
+
+  /**
+   * {@code off_t lseek64(int fd, off_t offset, int whence)}: rides the
+   * same 64-bit {@code lseek} handle (on every 64-bit profile {@code
+   * off_t} is 64 bits, so this is the same kernel call; Darwin exposes
+   * no separate {@code lseek64} symbol). Errno set on {@code -1} only,
+   * like C. See Note [W257 Fcntl Dup Tty Seek].
+   *
+   * @return new offset, or -1 with errno set
+   */
+  public static long lseek64(long fd, long offset, long whence) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(LSEEK, "lseek");
+    int ifd = checkedFd(fd, "lseek64");
+    if (whence != (int) whence) {
+      throw refuseWhence(whence);
+    }
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      long rc = (long) h.invokeExact(state, ifd, offset, (int) whence);
+      if (rc < 0L) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("lseek", t);
     }
   }
 
