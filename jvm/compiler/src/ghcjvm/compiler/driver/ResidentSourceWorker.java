@@ -5,7 +5,15 @@ import ghcjvm.compiler.SourceDriver;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
+import java.io.BufferedOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Persistent line-delimited JSON (JSONL) resident compiler worker.
@@ -54,12 +63,31 @@ import java.util.concurrent.TimeoutException;
  * (the supervisor respawns a clean JVM); the stale compile task can
  * therefore never bleed into a later response.
  *
+ * <p>Socket mode ({@code --socket <path>}): the identical JSONL
+ * protocol is served over a persistent Unix-domain socket
+ * ({@code ServerSocketChannel.open(StandardProtocolFamily.UNIX)} bound
+ * to {@code UnixDomainSocketAddress.of(path)}) instead of stdio, so one
+ * daemon JVM ({@code -Xmx4g} friendly) can serve many concurrent client
+ * connections — one handler thread per connection from a cached pool,
+ * compiles still serialized single-flight (they rebind
+ * {@code System.out}/{@code System.err}, which is process-global).
+ * {@code {"op":"shutdown"}} replies {@code {"ok":true,...}} and closes
+ * the listener; EOF on a connection closes only that connection.
+ * SIGTERM/EOF cleanup deletes the socket file. A stale socket file
+ * from a dead daemon is unlinked before bind; a non-socket path or a
+ * relative path is refused fail-closed (exit 2). Request timeouts keep
+ * the stdio semantics exactly: emit {@code rc 124}, then halt so the
+ * supervisor respawns a clean JVM.
+ *
  * <p>Run: {@code java -cp <compiler>:<rts>:<validator>
- * ghcjvm.compiler.driver.ResidentSourceWorker}.
+ * ghcjvm.compiler.driver.ResidentSourceWorker [--socket <path>]}.
  */
 public final class ResidentSourceWorker {
   /** Default per-request bound in milliseconds. */
   public static final long DEFAULT_TIMEOUT_MS = 60_000;
+
+  /** Serializes compiles: they rebind process-global System streams. */
+  private static final Object COMPILE_LOCK = new Object();
 
   private ResidentSourceWorker() {}
 
@@ -71,28 +99,150 @@ public final class ResidentSourceWorker {
     // cold CLI path keeps its subprocess route byte-identical.
     System.setProperty(
         DriverPipeline.IN_PROCESS_BUILD_JVM_PROPERTY, "true");
-    PrintStream protocolOut = System.out;
-    BufferedReader in = new BufferedReader(
-        new InputStreamReader(System.in, StandardCharsets.UTF_8));
-    ExecutorService exec = Executors.newSingleThreadExecutor(task -> {
+    if (args.length == 0) {
+      serveStdio();
+      return;
+    }
+    if (args.length == 2 && "--socket".equals(args[0])) {
+      serveSocket(Path.of(args[1]));
+      return;
+    }
+    System.err.println("usage: ResidentSourceWorker [--socket <abs-path>]");
+    System.exit(2);
+  }
+
+  private static ExecutorService newCompileExecutor() {
+    return Executors.newSingleThreadExecutor(task -> {
       Thread thread = new Thread(task, "resident-compile");
       thread.setDaemon(true);
       return thread;
     });
+  }
+
+  private static void serveStdio() throws Exception {
+    PrintStream protocolOut = System.out;
+    BufferedReader in = new BufferedReader(
+        new InputStreamReader(System.in, StandardCharsets.UTF_8));
+    ExecutorService exec = newCompileExecutor();
     try {
       String line;
       while ((line = in.readLine()) != null) {
         if (line.isEmpty()) {
           continue;
         }
-        handle(line, protocolOut, exec);
+        if (handle(line, protocolOut, exec)) {
+          break;
+        }
       }
     } finally {
       exec.shutdownNow();
     }
   }
 
-  private static void handle(
+  private static void serveSocket(Path socketPath) throws Exception {
+    if (!socketPath.isAbsolute()) {
+      System.err.println("resident worker: --socket path must be absolute: "
+          + socketPath);
+      System.exit(2);
+    }
+    Path parent = socketPath.getParent();
+    if (parent == null || !Files.isDirectory(parent)) {
+      System.err.println("resident worker: --socket parent is not a directory: "
+          + socketPath);
+      System.exit(2);
+    }
+    if (Files.exists(socketPath)) {
+      // No Files.isSocket in the JDK: a stale socket file reports as
+      // "other" (not regular/directory/link), which is exactly the
+      // deletable-stale case; regular files and directories refuse.
+      boolean staleSocket = Files.readAttributes(socketPath,
+          java.nio.file.attribute.BasicFileAttributes.class).isOther();
+      if (!staleSocket) {
+        System.err.println("resident worker: --socket path exists and is not "
+            + "a socket, refusing: " + socketPath);
+        System.exit(2);
+      }
+      // Stale socket from a dead daemon: unlink before bind.
+      Files.delete(socketPath);
+    }
+    ExecutorService exec = newCompileExecutor();
+    ExecutorService connections = Executors.newCachedThreadPool(task -> {
+      Thread thread = new Thread(task, "resident-socket-client");
+      thread.setDaemon(true);
+      return thread;
+    });
+    AtomicBoolean shutdown = new AtomicBoolean(false);
+    ServerSocketChannel server = ServerSocketChannel.open(
+        StandardProtocolFamily.UNIX);
+    try {
+      server.bind(UnixDomainSocketAddress.of(socketPath));
+      Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        shutdown.set(true);
+        try {
+          server.close();
+        } catch (IOException ignored) {
+          // Hook cleanup is best-effort; unlink below still runs.
+        }
+        try {
+          Files.deleteIfExists(socketPath);
+        } catch (IOException ignored) {
+          // Nothing more can be done during JVM teardown.
+        }
+      }, "resident-socket-cleanup"));
+      while (!shutdown.get()) {
+        SocketChannel channel;
+        try {
+          channel = server.accept();
+        } catch (ClosedChannelException e) {
+          break;
+        }
+        SocketChannel accepted = channel;
+        connections.execute(() -> serveConnection(accepted, exec, shutdown, server));
+      }
+    } finally {
+      shutdown.set(true);
+      try {
+        server.close();
+      } catch (IOException ignored) {
+        // Listener cleanup is best-effort on the already-closing path.
+      }
+      connections.shutdownNow();
+      exec.shutdownNow();
+      Files.deleteIfExists(socketPath);
+    }
+  }
+
+  private static void serveConnection(
+      SocketChannel channel, ExecutorService exec, AtomicBoolean shutdown,
+      ServerSocketChannel server) {
+    try (channel) {
+      BufferedReader in = new BufferedReader(new InputStreamReader(
+          Channels.newInputStream(channel), StandardCharsets.UTF_8));
+      PrintStream protocolOut = new PrintStream(
+          new BufferedOutputStream(Channels.newOutputStream(channel)),
+          true, StandardCharsets.UTF_8);
+      String line;
+      while ((line = in.readLine()) != null) {
+        if (line.isEmpty()) {
+          continue;
+        }
+        if (handle(line, protocolOut, exec)) {
+          shutdown.set(true);
+          try {
+            server.close();
+          } catch (IOException ignored) {
+            // Closing the listener is the shutdown signal itself.
+          }
+          break;
+        }
+      }
+    } catch (IOException ignored) {
+      // Client disconnect / EOF ends only this connection.
+    }
+  }
+
+  /** Returns true when the request asked this worker to shut down. */
+  private static boolean handle(
       String line, PrintStream protocolOut, ExecutorService exec) {
     Object id = null;
     Map<String, Object> req;
@@ -101,18 +251,22 @@ public final class ResidentSourceWorker {
     } catch (Exception e) {
       emit(protocolOut, "{\"id\":null,\"rc\":2,\"stdout\":\"\",\"stderr\":"
           + quote("malformed request: " + message(e)) + ",\"elapsed_ms\":0}");
-      return;
+      return false;
     }
     id = req.get("id");
     Object op = req.get("op");
     if (op != null) {
       if ("ping".equals(op)) {
         emit(protocolOut, "{\"ok\":true" + idField(id) + "}");
+      } else if ("shutdown".equals(op)) {
+        emit(protocolOut, "{\"ok\":true,\"shutdown\":true" + idField(id) + "}");
+        protocolOut.flush();
+        return true;
       } else {
         emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":2,\"stdout\":\"\","
             + "\"stderr\":" + quote("unknown op: " + op) + ",\"elapsed_ms\":0}");
       }
-      return;
+      return false;
     }
     List<String> argv;
     String cwd;
@@ -134,24 +288,36 @@ public final class ResidentSourceWorker {
     } catch (Exception e) {
       emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":2,\"stdout\":\"\","
           + "\"stderr\":" + quote("bad request: " + message(e)) + ",\"elapsed_ms\":0}");
-      return;
+      return false;
     }
     if (argv.isEmpty()) {
       emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":2,\"stdout\":\"\","
           + "\"stderr\":\"argv must not be empty\",\"elapsed_ms\":0}");
-      return;
+      return false;
     }
     Path cwdPath = Path.of(cwd);
     if (!cwdPath.isAbsolute() || !Files.isDirectory(cwdPath)) {
       emit(protocolOut, "{\"id\":" + jsonOf(id) + ",\"rc\":2,\"stdout\":\"\","
           + "\"stderr\":" + quote("cwd is not an absolute directory: " + cwd)
           + ",\"elapsed_ms\":0}");
-      return;
+      return false;
     }
     runCompile(id, argv, cwd, timeoutMs, protocolOut, exec);
+    return false;
   }
 
   private static void runCompile(
+      Object id, List<String> argv, String cwd, long timeoutMs,
+      PrintStream protocolOut, ExecutorService exec) {
+    // Socket mode serves concurrent connections, but compiles rebind
+    // process-global System streams and user.dir: serialize them
+    // single-flight exactly as stdio mode always did.
+    synchronized (COMPILE_LOCK) {
+      runCompileLocked(id, argv, cwd, timeoutMs, protocolOut, exec);
+    }
+  }
+
+  private static void runCompileLocked(
       Object id, List<String> argv, String cwd, long timeoutMs,
       PrintStream protocolOut, ExecutorService exec) {
     long start = System.nanoTime();

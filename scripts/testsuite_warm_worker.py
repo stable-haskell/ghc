@@ -35,9 +35,12 @@ from __future__ import annotations
 import json
 import os
 import select
+import socket
+import stat
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -265,6 +268,448 @@ class WarmWorkerTimeout(WarmWorkerError):
     """A resident worker gave no response line within the bound."""
 
 
+class SocketWarmTimeout(WarmWorkerTimeout):
+    """A socket worker gave no response line within the bound."""
+
+
+#: Default heap for the persistent socket daemon JVM (spec: ``-Xmx4g``
+#: friendly); ``start_socket_worker`` accepts an explicit override.
+SOCKET_WORKER_DEFAULT_HEAP = "-Xmx4g"
+
+#: Upper bound on one socket response line. A larger line is wire
+#: corruption by definition here (compile stdout is captured in the
+#: JSON object, and real driver output is orders of magnitude below
+#: this); exceeding it fails closed instead of buffering unboundedly.
+SOCKET_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
+
+class SocketWarmClient:
+    """One persistent Unix-socket connection to a ``--socket`` worker.
+
+    Framing is the worker's existing JSONL protocol: one JSON object
+    per line, UTF-8, {@code \\n}-terminated, in each direction. A
+    per-client lock serializes requests so concurrent callers on one
+    client cannot interleave a second request before the first
+    response (the daemon itself serves many connections from a thread
+    pool; independent concurrency wants one client per thread).
+
+    Fail-closed semantics mirror :class:`WarmCompilerPool`:
+
+    * :meth:`request` raises :class:`WarmWorkerError` (or
+      :class:`SocketWarmTimeout`) on connect failure, EOF, malformed
+      or oversized response, or expiry of the wait bound — and closes
+      the connection, because a partially-read line desynchronizes
+      the stream; the next request reconnects lazily.
+    * :meth:`compile` retries a transport failure exactly once on a
+      fresh connection, then returns ``(None, "", <diagnosis>)`` —
+      never a fabricated verdict. A worker ``rc == 124`` response is
+      returned as-is (the worker halted itself; the caller respawns
+      the daemon) and is never retried.
+    """
+
+    def __init__(self, socket_path: str | Path,
+                 connect_timeout_s: float = 10.0,
+                 default_request_timeout_s: float = 120.0) -> None:
+        path = str(socket_path)
+        if not path:
+            raise ValueError("socket_path must not be empty")
+        if connect_timeout_s <= 0:
+            raise ValueError("connect_timeout_s must be positive")
+        if default_request_timeout_s <= 0:
+            raise ValueError("default_request_timeout_s must be positive")
+        self.socket_path = path
+        self._connect_timeout_s = float(connect_timeout_s)
+        self._default_request_timeout_s = float(default_request_timeout_s)
+        self._sock: socket.socket | None = None
+        self._buffer = bytearray()
+        self._lock = threading.Lock()
+        self._id = 0
+        self.served = 0
+
+    # -- connection lifecycle -------------------------------------------
+
+    def _connect_locked(self) -> socket.socket:
+        if self._sock is not None:
+            return self._sock
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self._connect_timeout_s)
+        try:
+            sock.connect(self.socket_path)
+        except OSError as exc:
+            sock.close()
+            raise WarmWorkerError(
+                f"socket connect to {self.socket_path!r} failed: {exc}"
+            ) from exc
+        self._sock = sock
+        self._buffer = bytearray()
+        return sock
+
+    def _close_locked(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        self._buffer = bytearray()
+
+    def close(self) -> None:
+        """Close the connection (the daemon keeps serving others)."""
+        with self._lock:
+            self._close_locked()
+
+    def shutdown_server(self, wait_s: float = 10.0) -> dict:
+        """Ask the daemon to shut down via its ``shutdown`` op."""
+        return self.request({"op": "shutdown"}, wait_s)
+
+    def __enter__(self) -> "SocketWarmClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # -- framing ---------------------------------------------------------
+
+    def _readline_locked(self, sock: socket.socket,
+                         deadline: float) -> bytes:
+        while True:
+            nl = self._buffer.find(b"\n")
+            if nl >= 0:
+                line = bytes(self._buffer[:nl])
+                del self._buffer[:nl + 1]
+                return line
+            if len(self._buffer) > SOCKET_MAX_RESPONSE_BYTES:
+                self._close_locked()
+                raise WarmWorkerError(
+                    "socket worker response exceeded "
+                    f"{SOCKET_MAX_RESPONSE_BYTES} bytes without a newline")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._close_locked()
+                raise SocketWarmTimeout(
+                    "no socket worker response within the bound")
+            sock.settimeout(remaining)
+            try:
+                chunk = sock.recv(65536)
+            except socket.timeout as exc:
+                self._close_locked()
+                raise SocketWarmTimeout(
+                    "no socket worker response within the bound") from exc
+            except OSError as exc:
+                self._close_locked()
+                raise WarmWorkerError(
+                    f"socket worker read failed: {exc}") from exc
+            if not chunk:
+                self._close_locked()
+                raise WarmWorkerError("socket worker closed the connection")
+            self._buffer.extend(chunk)
+
+    def request(self, payload: dict,
+                wait_s: float | None = None) -> dict:
+        """Send one JSONL request; return the parsed response object.
+
+        Raises :class:`WarmWorkerError`/:class:`SocketWarmTimeout`
+        fail-closed on any transport or framing failure (no retry at
+        this layer; see :meth:`compile` for the retrying surface).
+        """
+        if wait_s is None:
+            wait_s = self._default_request_timeout_s
+        if wait_s <= 0:
+            raise ValueError("wait_s must be positive")
+        line = json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n"
+        with self._lock:
+            sock = self._connect_locked()
+            try:
+                sock.settimeout(self._connect_timeout_s)
+                sock.sendall(line)
+            except OSError as exc:
+                self._close_locked()
+                raise WarmWorkerError(
+                    f"socket worker write failed: {exc}") from exc
+            raw = self._readline_locked(
+                sock, time.monotonic() + float(wait_s))
+        text = raw.decode("utf-8", errors="replace").strip()
+        if not text:
+            raise WarmWorkerError("socket worker sent an empty response line")
+        try:
+            response = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise WarmWorkerError(
+                f"socket worker sent a non-JSON line: {text[:200]!r}") from exc
+        if not isinstance(response, dict):
+            raise WarmWorkerError(
+                f"socket worker response is not an object: {text[:200]!r}")
+        return response
+
+    def ping(self, wait_s: float | None = None) -> dict:
+        """Return the daemon's ping response or raise fail-closed."""
+        response = self.request({"op": "ping"}, wait_s)
+        if response.get("ok") is not True:
+            raise WarmWorkerError(
+                f"socket worker ping refused: {response!r}")
+        return response
+
+    def _next_id(self) -> int:
+        with self._lock:
+            self._id += 1
+            return self._id
+
+    def compile(self, argv: list[str], cwd: str | Path,
+                timeout_ms: int = 60000,
+                _retries: int = 1) -> tuple[int | None, str, str]:
+        """Run one driver argv through the socket daemon.
+
+        Returns ``(rc, stdout, stderr)`` exactly as the cold
+        subprocess would (mirroring :meth:`WarmCompilerPool.compile`
+        incl. ``rc == 124`` and ``rc is None``); a transport failure
+        retries once on a fresh connection and only then fails closed
+        as ``(None, "", ...)``.
+        """
+        if timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
+        payload = {"id": self._next_id(), "argv": list(argv),
+                   "cwd": str(cwd), "timeout_ms": int(timeout_ms)}
+        wait_s = max(1.0, int(timeout_ms) / 1000.0 + RESPONSE_SLACK_S)
+        attempts_left = _retries
+        while True:
+            try:
+                response = self.request(payload, wait_s)
+                break
+            except WarmWorkerError as exc:
+                if attempts_left <= 0:
+                    return None, "", f"socket warm worker failed: {exc}"
+                attempts_left -= 1
+                self.close()
+        try:
+            rc = response["rc"]
+            stdout = response.get("stdout", "")
+            stderr = response.get("stderr", "")
+            if not isinstance(rc, int) or isinstance(rc, bool):
+                raise WarmWorkerError(f"socket worker rc is not an int: {rc!r}")
+            if not isinstance(stdout, str) or not isinstance(stderr, str):
+                raise WarmWorkerError("socket worker stdio is not a string")
+        except WarmWorkerError as exc:
+            return None, "", f"socket warm worker failed: {exc}"
+        if rc == TIMEOUT_RC:
+            # The daemon halts itself after a request timeout; drop
+            # the dead connection so the next request reconnects to a
+            # respawned daemon instead of dialing a corpse.
+            self.close()
+        else:
+            self.served += 1
+        return rc, stdout, stderr
+
+
+def socket_worker_argv(java: str = "java", classpath: str | None = None,
+                       socket_path: str | Path | None = None,
+                       heap: str = SOCKET_WORKER_DEFAULT_HEAP) -> list[str]:
+    """Build the ``--socket`` daemon spawn argv; fails closed on shape.
+
+    ``heap`` must be a plain ``-Xmx``/``-Xms`` flag (never a shell
+    fragment): a value like ``-Xmx4g; rm ...`` is refused before any
+    process exists.
+    """
+    if not classpath:
+        raise ValueError("classpath is required to spawn the socket worker JVM")
+    if not socket_path:
+        raise ValueError("socket_path is required for --socket mode")
+    if not (heap.startswith("-Xmx") or heap.startswith("-Xms")) \
+            or any(ch.isspace() for ch in heap) or ";" in heap:
+        raise ValueError(f"heap must be a plain -Xmx/-Xms flag, got {heap!r}")
+    return [java, heap, "-cp", classpath, RESIDENT_WORKER_MAIN,
+            "--socket", str(socket_path)]
+
+
+class SocketWarmDaemon:
+    """A persistent ``--socket`` ResidentSourceWorker daemon process.
+
+    :meth:`start` spawns the JVM, waits (bounded by
+    ``startup_timeout_s``) for the socket file to appear, then proves
+    liveness with a real ping before returning — a stillborn JVM is a
+    spawn error with its stderr tail, never a silent hang. :meth:`stop`
+    asks the daemon to shut down over the socket, escalates
+    SIGTERM → SIGKILL on the owned process group, and unlinks a
+    leftover socket file; it is idempotent.
+    """
+
+    def __init__(self, socket_path: str | Path, java: str = "java",
+                 classpath: str | None = None,
+                 heap: str = SOCKET_WORKER_DEFAULT_HEAP,
+                 env: dict[str, str] | None = None,
+                 startup_timeout_s: float = 120.0,
+                 worker_argv: list[str] | None = None) -> None:
+        path = Path(socket_path)
+        if not socket_path or not path.is_absolute():
+            raise ValueError(
+                f"socket_path must be a non-empty absolute path, got {socket_path!r}")
+        if startup_timeout_s <= 0:
+            raise ValueError("startup_timeout_s must be positive")
+        self.socket_path = str(path)
+        self._env = dict(env) if env is not None else None
+        self._startup_timeout_s = float(startup_timeout_s)
+        if worker_argv is None:
+            worker_argv = socket_worker_argv(java, classpath, path, heap)
+        self._argv = list(worker_argv)
+        self._proc: subprocess.Popen | None = None
+        self._client: SocketWarmClient | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=32)
+        self._drain: threading.Thread | None = None
+
+    @property
+    def proc(self) -> subprocess.Popen | None:
+        return self._proc
+
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def stderr_tail(self) -> str:
+        return " | ".join(self._stderr_tail)
+
+    def _drain_stderr(self, proc: subprocess.Popen) -> None:
+        try:
+            assert proc.stderr is not None
+            for line in proc.stderr:
+                self._stderr_tail.append(line.rstrip("\n")[:500])
+        except Exception:  # noqa: BLE001 -- drain must never kill the caller
+            pass
+
+    def start(self) -> "SocketWarmDaemon":
+        """Spawn the daemon and prove it answers ping (bounded)."""
+        if self.alive():
+            return self
+        sock_path = Path(self.socket_path)
+        parent = sock_path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        if sock_path.exists() or sock_path.is_symlink():
+            if stat.S_ISSOCK(sock_path.lstat().st_mode):
+                sock_path.unlink()
+            else:
+                raise WarmWorkerError(
+                    f"socket path exists and is not a socket, refusing: "
+                    f"{sock_path}")
+        spawn_env: dict[str, str] | None = None
+        if self._env is not None:
+            spawn_env = dict(os.environ)
+            spawn_env.update(self._env)
+        try:
+            proc = subprocess.Popen(
+                self._argv, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+                start_new_session=True, env=spawn_env)
+        except OSError as exc:
+            raise WarmWorkerError(f"socket worker spawn failed: {exc}") from exc
+        self._proc = proc
+        self._stderr_tail = deque(maxlen=32)
+        self._drain = threading.Thread(
+            target=self._drain_stderr, args=(proc,),
+            name="socket-worker-stderr", daemon=True)
+        self._drain.start()
+        deadline = time.monotonic() + self._startup_timeout_s
+        client = SocketWarmClient(
+            self.socket_path,
+            connect_timeout_s=min(5.0, self._startup_timeout_s))
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self._reap()
+                raise WarmWorkerError(
+                    f"socket worker exited early rc={proc.returncode} "
+                    f"(stderr tail: {self.stderr_tail()!r})")
+            try:
+                client.ping(wait_s=max(0.1, deadline - time.monotonic()))
+                break
+            except WarmWorkerError:
+                client.close()
+                time.sleep(0.05)
+        else:
+            self.stop()
+            raise WarmWorkerError(
+                f"socket worker did not answer ping within "
+                f"{self._startup_timeout_s:.1f}s "
+                f"(stderr tail: {self.stderr_tail()!r})")
+        self._client = client
+        return self
+
+    def client(self) -> SocketWarmClient:
+        """The daemon's persistent client (started lazily if needed)."""
+        if not self.alive():
+            self.start()
+        assert self._client is not None
+        return self._client
+
+    def compile(self, argv: list[str], cwd: str | Path,
+                timeout_ms: int = 60000) -> tuple[int | None, str, str]:
+        """Shortcut for ``daemon.client().compile(...)``."""
+        return self.client().compile(argv, cwd, timeout_ms)
+
+    def _reap(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except (OSError, ValueError):
+                pass
+
+    def stop(self) -> None:
+        """Shut the daemon down (socket op, then TERM, then KILL)."""
+        if self._client is not None:
+            try:
+                self._client.shutdown_server(wait_s=5.0)
+            except WarmWorkerError:
+                pass
+            self._client.close()
+            self._client = None
+        proc = self._proc
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=10)
+                        except Exception:  # noqa: BLE001 -- kill delivered
+                            pass
+            else:
+                try:
+                    proc.wait(timeout=10)
+                except Exception:  # noqa: BLE001 -- already exited
+                    pass
+            self._reap()
+            self._proc = None
+        sock_path = Path(self.socket_path)
+        try:
+            if sock_path.is_symlink() or sock_path.exists():
+                if stat.S_ISSOCK(sock_path.lstat().st_mode):
+                    sock_path.unlink()
+        except OSError:
+            pass
+
+    def __enter__(self) -> "SocketWarmDaemon":
+        return self.start()
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+
+def start_socket_worker(socket_path: str | Path, **kwargs: object) -> SocketWarmDaemon:
+    """Start a :class:`SocketWarmDaemon` and return it (see ``stop``)."""
+    daemon = SocketWarmDaemon(socket_path, **kwargs)  # type: ignore[arg-type]
+    return daemon.start()
+
+
+def stop_socket_worker(daemon: SocketWarmDaemon) -> None:
+    """Idempotent stop helper for a daemon from :func:`start_socket_worker`."""
+    daemon.stop()
+
+
 class WarmCompilerPool:
     """One persistent resident-worker JVM per calling thread.
 
@@ -449,6 +894,37 @@ class WarmCompilerPool:
         self.close()
 
 
+def _main_socket(parsed: object) -> int:
+    """Smoke the ``--socket`` daemon: start, ping, ``--help``, stop."""
+    env: dict[str, str] = {}
+    for item in getattr(parsed, "env", []) or []:
+        if "=" not in item:
+            print(f"testsuite_warm_worker: --env needs KEY=VALUE, got {item!r}",
+                  file=sys.stderr)
+            return 2
+        key, value = item.split("=", 1)
+        env[key] = value
+    try:
+        daemon = SocketWarmDaemon(
+            parsed.socket, java=parsed.java,  # type: ignore[attr-defined]
+            classpath=parsed.classpath, heap=parsed.heap,  # type: ignore[attr-defined]
+            env=env or None)
+    except ValueError as exc:
+        print(f"testsuite_warm_worker: {exc}", file=sys.stderr)
+        return 2
+    try:
+        daemon.start()
+        rc, out, err = daemon.compile(["--help"], os.getcwd(), 60000)
+    except WarmWorkerError as exc:
+        print(f"testsuite_warm_worker: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        daemon.stop()
+    print(f"socket warm worker smoke: rc={rc} stdout={len(out)}B "
+          f"stderr={len(err)}B")
+    return 0 if rc == 0 else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Smoke the pool: spawn, ping every worker thread, report."""
     import argparse
@@ -462,7 +938,14 @@ def main(argv: list[str] | None = None) -> int:
                     metavar="KEY=VALUE",
                     help="extra worker-subprocess environment entry "
                     "(repeatable; notably GHC_JVM_HOME)")
+    ap.add_argument("--socket", default=None, metavar="PATH",
+                    help="serve via a persistent --socket daemon at PATH "
+                    "instead of the stdio pool (absolute path required)")
+    ap.add_argument("--heap", default=SOCKET_WORKER_DEFAULT_HEAP,
+                    help="socket daemon heap flag (default -Xmx4g)")
     parsed = ap.parse_args(argv)
+    if parsed.socket:
+        return _main_socket(parsed)
     worker_argv = parsed.worker_argv or None
     env: dict[str, str] = {}
     for item in parsed.env:
