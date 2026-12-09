@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -304,6 +305,36 @@ public final class PapSpecializer {
    */
   private static volatile Specialization LAST_SPEC;
 
+  /*
+   * Note [W263c Direct-Mapped Spec Cache]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * LAST_SPEC alone thrashes under alternating hot shapes: every call
+   * then allocates a ClassKey record and does a ConcurrentHashMap lookup
+   * (plus a volatile LAST_SPEC ping-pong write), the allocation +
+   * megamorphic-table shape GraalVM penalises far more than HotSpot
+   * escape analysis does. SPEC_CACHE is a 16-slot direct-mapped cache
+   * keyed by identity hash of (fun, cw, cr): slot hits are zero-alloc
+   * identity compares, slot misses fall back to SPECS and refill the
+   * slot. Benign races only (AtomicReferenceArray, last write wins),
+   * exactly like LAST_SPEC; a stale slot entry is revalidated by
+   * identity on every hit, and releaseShape/resetForTests clear slots.
+   */
+  private static final AtomicReferenceArray<Specialization> SPEC_CACHE =
+      new AtomicReferenceArray<>(16);
+
+  private static int specSlot(Info fun, int cw, int cr) {
+    int h = System.identityHashCode(fun);
+    h ^= h >>> 16;
+    h = h * 31 + cw;
+    h = h * 31 + cr;
+    return h & (SPEC_CACHE.length() - 1);
+  }
+
+  private static void cacheSpec(Specialization s) {
+    LAST_SPEC = s;
+    SPEC_CACHE.set(specSlot(s.key.fun(), s.key.cw(), s.key.cr()), s);
+  }
+
   /**
    * Overflow-miss counter throttling {@link #purgeClearedDicts} past
    * {@link #MAX_TRACKED_SHAPES}: the O(n) sweep runs at most once per 4096
@@ -410,8 +441,20 @@ public final class PapSpecializer {
     if (fun == null) {
       return;
     }
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
+    observeKnown(pap, fun, wordCountOf(pap), refCountOf(pap), false);
+  }
+
+  /**
+   * Single-pass twin of {@link #observe} (See Note [W263c Direct-Mapped
+   * Spec Cache]): the capture image arrives precomputed, so a
+   * {@code tryEnter*} miss neither re-reads {@code (cw, cr)} nor
+   * re-derives the dictionary twice. {@code specAbsent} skips the
+   * redundant {@link #specFor} re-resolution the caller just performed.
+   */
+  private static void observeKnown(Pap pap, Info fun, int cw, int cr, boolean specAbsent) {
+    if (capExhausted) {
+      return;
+    }
     Object dict = dictionaryOf(pap);
     // W16-2: stabilized hot-shape fast path: a repeat observation of the
     // fully hot shape returns here with zero map/atomic profiler ops (one
@@ -432,7 +475,7 @@ public final class PapSpecializer {
     if (CombinatorSpecializer.isCombinatorShape(pap)) {
       CombinatorSpecializer.observePap(pap);
     }
-    if (dict == null && specFor(fun, cw, cr) != null) {
+    if (!specAbsent && dict == null && specFor(fun, cw, cr) != null) {
       // Already specialized on (fun, cw, cr): nothing left to count.
       return;
     }
@@ -479,18 +522,27 @@ public final class PapSpecializer {
   }
 
   /**
-   * Cached specialization lookup: the single-entry {@link #LAST_SPEC} fast
-   * path serves repeat observations of one hot shape with zero allocation;
-   * misses fall back to the table (and refresh the cache on hit).
+   * Cached specialization lookup (See Note [W263c Direct-Mapped Spec
+   * Cache]): {@link #LAST_SPEC} serves the monomorphic loop case, then
+   * the zero-alloc {@link #SPEC_CACHE} slot serves alternating shapes;
+   * only a slot miss allocates a {@link ClassKey} for the table lookup
+   * (and refills the slot on hit).
    */
   private static Specialization specFor(Info fun, int cw, int cr) {
+    if (fun == null) {
+      return null;
+    }
     Specialization s = LAST_SPEC;
+    if (s != null && s.key.fun() == fun && s.key.cw() == cw && s.key.cr() == cr) {
+      return s;
+    }
+    s = SPEC_CACHE.get(specSlot(fun, cw, cr));
     if (s != null && s.key.fun() == fun && s.key.cw() == cw && s.key.cr() == cr) {
       return s;
     }
     s = SPECS.get(new ClassKey(fun, cw, cr));
     if (s != null) {
-      LAST_SPEC = s;
+      cacheSpec(s);
     }
     return s;
   }
@@ -531,7 +583,7 @@ public final class PapSpecializer {
       try {
         Specialization s = synthesize(ck);
         SPECS.put(ck, s);
-        LAST_SPEC = s;
+        cacheSpec(s);
       } catch (Throwable t) {
         REFUSED.add(refusedKey);
       }
@@ -1002,7 +1054,7 @@ public final class PapSpecializer {
     Info fun = pap.fun;
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1014,7 +1066,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_VOID, cw, cr)) {
@@ -1058,7 +1110,7 @@ public final class PapSpecializer {
     }
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1070,7 +1122,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_REF, cw, cr)) {
@@ -1101,7 +1153,7 @@ public final class PapSpecializer {
     Info fun = pap.fun;
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1113,7 +1165,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_WORD, cw, cr)) {
@@ -1137,7 +1189,7 @@ public final class PapSpecializer {
     int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1149,7 +1201,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_RR, cw, cr)) {
@@ -1173,7 +1225,7 @@ public final class PapSpecializer {
     int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1185,7 +1237,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_RW, cw, cr)) {
@@ -1209,7 +1261,7 @@ public final class PapSpecializer {
     int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1221,7 +1273,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_WR, cw, cr)) {
@@ -1245,7 +1297,7 @@ public final class PapSpecializer {
     int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
-      observe(pap);
+      observeKnown(pap, fun, cw, cr, true);
       s = specFor(fun, cw, cr);
       if (s == null) {
         return MISS;
@@ -1257,7 +1309,7 @@ public final class PapSpecializer {
       // here (zero map/atomic profiler ops); dictionary-free shapes are done.
       Object dict = dictionaryOf(pap);
       if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
-        observe(pap);
+        observeKnown(pap, fun, cw, cr, false);
       }
     }
     if (!usableSite(pap, fun, SITE_WW, cw, cr)) {
@@ -1382,7 +1434,7 @@ public final class PapSpecializer {
     if (tw > Abi.REGISTER_CAPACITY || tr > Abi.REGISTER_CAPACITY) {
       return null;
     }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       return null;
     }
@@ -1441,7 +1493,7 @@ public final class PapSpecializer {
     if (fun == null) {
       return false;
     }
-    return SPECS.containsKey(new ClassKey(fun, cw, cr));
+    return specFor(fun, cw, cr) != null;
   }
 
   /**
@@ -1452,7 +1504,7 @@ public final class PapSpecializer {
     if (fun == null) {
       return false;
     }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     return s != null && s.directEntry != null;
   }
 
@@ -1461,7 +1513,7 @@ public final class PapSpecializer {
     if (fun == null) {
       return null;
     }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     return s == null ? null : s.clazz;
   }
 
@@ -1505,6 +1557,11 @@ public final class PapSpecializer {
     if (cached != null && cached.key.equals(ck)) {
       LAST_SPEC = null;
     }
+    int slot = specSlot(fun, cw, cr);
+    Specialization slotted = SPEC_CACHE.get(slot);
+    if (slotted != null && slotted.key.equals(ck)) {
+      SPEC_CACHE.compareAndSet(slot, slotted, null);
+    }
     REFUSED.remove(new HotKey(fun, cw, cr, dict));
     purgeClearedDicts();
   }
@@ -1518,6 +1575,9 @@ public final class PapSpecializer {
       SPECIALIZED_INVOCATIONS.reset();
       OVERFLOW_MISSES.set(0);
       LAST_SPEC = null;
+      for (int i = 0; i < SPEC_CACHE.length(); i++) {
+        SPEC_CACHE.set(i, null);
+      }
       HOT_SHAPE = null;
       capExhausted = false;
     }
