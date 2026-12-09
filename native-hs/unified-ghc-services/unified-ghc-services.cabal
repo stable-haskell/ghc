@@ -1,7 +1,7 @@
 cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
 -- Build description for the unified-ghc in-process service leg.
--- Goal 0037 Phase B3a: a Hadrian-free Cabal library serving the
+-- Goal 0037 Phase B3a/E2: a Hadrian-free Cabal library serving the
 -- resident @--daemon@ / @--lsp@ surfaces in-process inside the
 -- unified @ghc@ binary (no @ghcd@ subprocess, no scripting-language
 -- runtime in the built artifact).
@@ -11,10 +11,10 @@ name:               unified-ghc-services
 version:            0.1.0.0
 synopsis:           In-process --daemon/--lsp service leg for unified ghc
 description:
-  Phase B3a service leg for the unified single-binary @ghc@
+  Phase B3a/E2 service leg for the unified single-binary @ghc@
   (Goal 0037, INV-COMP-007): @Content-Length@-framed LSP 3.17
-  JSON-RPC (@initialize@ / @shutdown@ / @exit@ / hover /
-  pull and push diagnostics) plus daemon epoch binding with
+  JSON-RPC (@initialize@ / @textDocument/didOpen@ / @shutdown@ /
+  @exit@ / hover / pull and push diagnostics) plus daemon epoch binding with
   SHA-256 fingerprint validation failing closed on stale epochs
   (INV-COMP-008). Served strictly in-process over stdio; every
   malformed frame or stale epoch fails closed with zero extra

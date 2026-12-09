@@ -1,25 +1,28 @@
 cabal-version:      2.4
 -- SPDX-License-Identifier: Apache-2.0
--- Build description for the Phase B3b in-process @--dap@ and @--mcp@
+-- Build description for the Phase B3b/E2 in-process @--dap@ and @--mcp@
 -- service legs (Goal 0037, INV-COMP-007): the deterministic DAP
--- (@initialize@, @launch@, @evaluate@, @disconnect@) and MCP
+-- (@initialize@, @launch@, @threads@, @evaluate@, @disconnect@) and MCP
 -- (@initialize@, @tools/list@, @tools/call@, @shutdown@) protocol
--- state machines behind 'GHC.Driver.UnifiedDapMcp', served in-process
--- by the unified @ghc@ binary with fail-closed refusal on invalid
--- capabilities or uninitialized requests.
+-- state machines behind 'GHC.Driver.UnifiedDapMcp', plus the Phase E2
+-- @Content-Length@ JSON-RPC framing behind
+-- 'GHC.Driver.UnifiedDapMcpRpc', served in-process by the unified @ghc@
+-- binary with fail-closed refusal on invalid capabilities or
+-- uninitialized requests.
 -- Compiled with the pinned GHC 9.14 toolchain, e.g.:
---   ghc --make -O1 -Wall -Werror -isrc src/GHC/Driver/UnifiedDapMcp.hs
+--   ghc --make -O1 -Wall -Werror -isrc src/GHC/Driver/UnifiedDapMcpRpc.hs
 name:               unified-ghc-mcp
 version:            0.1.0.0
 synopsis:           Hadrian-free in-process DAP and MCP legs (Goal 0037 Phase B3b)
 description:
   Deterministic in-process service legs for the unified single binary
-  (INV-COMP-007 Phase B3b): the DAP session machine (initialize,
-  launch, evaluate, disconnect) and the MCP session machine
-  (initialize, tools/list, tools/call, shutdown), both refusing
-  fail-closed on invalid capabilities, unknown methods, or requests
-  ahead of their enabling state. The library needs only base: no
-  Python, no subprocesses, no build-description evaluation.
+  (INV-COMP-007 Phase B3b/E2): the DAP session machine (initialize,
+  launch, threads, evaluate, disconnect) and the MCP session machine
+  (initialize, tools/list, tools/call, shutdown), plus Content-Length
+  JSON-RPC framing, both refusing fail-closed on invalid capabilities,
+  unknown methods, or requests ahead of their enabling state. The
+  library needs only base: no Python, no subprocesses, no
+  build-description evaluation.
 license:            Apache-2.0
 author:             Moritz Angermann
 maintainer:         moritz@zw3rk.com
@@ -40,5 +43,6 @@ library
   hs-source-dirs:   src
   exposed-modules:
       GHC.Driver.UnifiedDapMcp
+      GHC.Driver.UnifiedDapMcpRpc
   build-depends:
       base >= 4.18 && < 5

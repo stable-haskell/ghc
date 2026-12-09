@@ -3,7 +3,7 @@
 -- single binary (Goal 0037 Phase B3b, @INV-COMP-007@).
 --
 -- 'DapState' with 'dapHandleCommand' is the deterministic Debug Adapter
--- Protocol state machine (@initialize@, @launch@, @evaluate@,
+-- Protocol state machine (@initialize@, @launch@, @threads@, @evaluate@,
 -- @disconnect@); 'McpState' with 'mcpHandleRequest' is the deterministic
 -- Model Context Protocol state machine (@initialize@, @tools/list@,
 -- @tools/call@, @shutdown@). Both legs run in linked-in Haskell with no
@@ -24,6 +24,7 @@ module GHC.Driver.UnifiedDapMcp
   , parseDapCommand
   , dapHandleCommand
   , renderDapResponse
+  , dapThreadList
   , supportedDapCapabilities
   , McpState (..)
   , McpRequest (..)
@@ -57,12 +58,14 @@ import Data.List (intercalate, sort)
 --   ends at @DapDisconnected@. @initialize@ is accepted exactly once
 --   and only when every named capability is honoured
 --   ('supportedDapCapabilities'); @launch@ needs an initialized
---   session and a well-formed program path; @evaluate@ needs a
---   launched session and a non-empty expression; @disconnect@ closes
---   the session from any live state. Anything else -- commands before
---   their enabling state, repeated @initialize@\/@launch@, unknown
---   commands, traffic after @disconnect@ -- is refused fail-closed
---   with the pre-transition state preserved.
+--   session and a well-formed program path; @threads@ needs a launched
+--   session and answers the pinned single-thread list
+--   ('dapThreadList'); @evaluate@ needs a launched session and a
+--   non-empty expression; @disconnect@ closes the session from any
+--   live state. Anything else -- commands before their enabling state,
+--   repeated @initialize@\/@launch@, unknown commands, traffic after
+--   @disconnect@ -- is refused fail-closed with the pre-transition
+--   state preserved.
 -- * MCP walks @McpUninitialized -> McpReady@ and ends at @McpClosed@.
 --   @initialize@ is accepted exactly once and only when the client
 --   names 'mcpProtocolVersion' exactly (prefixes and suffixed drafts
@@ -103,6 +106,12 @@ mcpProtocolVersion = "2024-11-05"
 supportedDapCapabilities :: [String]
 supportedDapCapabilities = ["supportsEvaluateForHovers"]
 
+-- | Pinned @threads@ answer for a launched session: exactly one
+-- deterministic thread, so two runs emit byte-identical bytes.
+-- See Note [Unified DAP MCP services].
+dapThreadList :: String
+dapThreadList = "threads: 1: main"
+
 -- | Tool names the in-process MCP leg dispatches. Anything else --
 -- including longer names sharing a pinned prefix -- is refused.
 -- See Note [Unified DAP MCP services].
@@ -125,6 +134,7 @@ data DapState
 data DapCommand
   = DapInitialize [String]
   | DapLaunch String
+  | DapThreads
   | DapEvaluate String
   | DapDisconnect
   | DapUnknown String
@@ -231,6 +241,7 @@ dapInitialState = DapUninitialized
 dapCommandName :: DapCommand -> String
 dapCommandName (DapInitialize _) = "initialize"
 dapCommandName (DapLaunch _) = "launch"
+dapCommandName DapThreads = "threads"
 dapCommandName (DapEvaluate _) = "evaluate"
 dapCommandName DapDisconnect = "disconnect"
 dapCommandName (DapUnknown name) = name
@@ -243,6 +254,7 @@ parseDapCommand :: String -> [String] -> DapCommand
 parseDapCommand "initialize" caps = DapInitialize caps
 parseDapCommand "launch" (program : _) = DapLaunch program
 parseDapCommand "launch" [] = DapLaunch ""
+parseDapCommand "threads" _ = DapThreads
 parseDapCommand "evaluate" (expr : _) = DapEvaluate expr
 parseDapCommand "evaluate" [] = DapEvaluate ""
 parseDapCommand "disconnect" _ = DapDisconnect
@@ -263,6 +275,8 @@ dapHandleCommand DapUninitialized (DapInitialize caps) =
     Left reason -> (DapUninitialized, DapRefused reason)
 dapHandleCommand DapUninitialized (DapLaunch _) =
   (DapUninitialized, DapRefused "dap refused: initialize first (got launch)")
+dapHandleCommand DapUninitialized DapThreads =
+  (DapUninitialized, DapRefused "dap refused: initialize first (got threads)")
 dapHandleCommand DapUninitialized (DapEvaluate _) =
   (DapUninitialized, DapRefused "dap refused: initialize first (got evaluate)")
 dapHandleCommand DapUninitialized DapDisconnect =
@@ -279,6 +293,8 @@ dapHandleCommand DapInitialized (DapLaunch program)
       )
 dapHandleCommand DapInitialized (DapEvaluate _) =
   (DapInitialized, DapRefused "dap refused: launch first (got evaluate)")
+dapHandleCommand DapInitialized DapThreads =
+  (DapInitialized, DapRefused "dap refused: launch first (got threads)")
 dapHandleCommand DapInitialized DapDisconnect =
   (DapDisconnected, DapOk "disconnected")
 dapHandleCommand DapInitialized (DapUnknown name) =
@@ -287,6 +303,8 @@ dapHandleCommand DapLaunched (DapInitialize _) =
   (DapLaunched, DapRefused "dap-initialize refused: already initialized")
 dapHandleCommand DapLaunched (DapLaunch _) =
   (DapLaunched, DapRefused "dap-launch refused: already launched")
+dapHandleCommand DapLaunched DapThreads =
+  (DapLaunched, DapOk dapThreadList)
 dapHandleCommand DapLaunched (DapEvaluate expr)
   | null expr = (DapLaunched, DapRefused "dap-evaluate refused: empty expression")
   | otherwise = (DapLaunched, DapOk ("evaluated: " ++ expr))

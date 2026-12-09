@@ -12,8 +12,8 @@
 --
 -- * LSP framing and dispatch (See Note [Unified LSP framing]):
 --   @Content-Length@-framed JSON-RPC over stdio with @initialize@,
---   @shutdown@, @exit@, @textDocument\/hover@, and pull
---   @textDocument\/diagnostic@, plus a push
+--   @textDocument\/didOpen@, @shutdown@, @exit@, @textDocument\/hover@,
+--   and pull @textDocument\/diagnostic@, plus a push
 --   @textDocument\/publishDiagnostics@ builder.
 -- * Daemon epoch binding (See Note [Daemon epoch binding]): every
 --   session first validates the presenting SHA-256 fingerprint against
@@ -43,6 +43,8 @@ module GHC.Driver.UnifiedLsp
   , newLspService
   , diagnosticsFor
   , hoverAt
+  , didOpenDocument
+  , upsertDoc
   , renderPublishDiagnostics
   , handleLspBody
   , isExitRequest
@@ -78,7 +80,11 @@ import Numeric (showHex)
 -- @-32601@ when they carry an @id@ and stay silent otherwise (they are
 -- notifications); malformed JSON answers @-32700@ without dropping the
 -- session; @exit@ before @shutdown@ exits nonzero; anything after
--- @shutdown@ except @exit@ answers @-32600@.
+-- @shutdown@ except @exit@ answers @-32600@. Phase E2 deepens the
+-- document leg: @textDocument\/didOpen@ upserts @(uri, text)@ into the
+-- session via 'upsertDoc' (extracted by 'didOpenDocument'), stays
+-- silent like @initialized@ even when it carries an @id@, and later
+-- @hover@ and pull diagnostics read the opened text.
 --
 -- Note [Daemon epoch binding]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -719,6 +725,31 @@ assocLookup _ [] = Nothing
 assocLookup key ((name, val) : rest) =
   if key == name then Just val else assocLookup key rest
 
+-- | Extract @(uri, text)@ from a @textDocument\/didOpen@ body:
+-- @params.textDocument.uri@ and @params.textDocument.text@, both
+-- strings. Anything else is 'Nothing' and the notification is dropped
+-- without touching the session.
+-- See Note [Unified LSP framing].
+didOpenDocument :: JVal -> Maybe (String, String)
+didOpenDocument val =
+  case
+    ( jPath ["params", "textDocument", "uri"] val
+    , jPath ["params", "textDocument", "text"] val
+    )
+  of
+    (Just (JStr uri), Just (JStr text)) -> Just (uri, text)
+    _ -> Nothing
+
+-- | Upsert @(uri, text)@ into the open-document list: a matching @uri@
+-- is replaced in place, otherwise the pair is appended. Total.
+-- See Note [Unified LSP framing].
+upsertDoc :: [(String, String)] -> String -> String -> [(String, String)]
+upsertDoc [] uri text = [(uri, text)]
+upsertDoc ((name, old) : rest) uri text =
+  if name == uri
+    then (uri, text) : rest
+    else (name, old) : upsertDoc rest uri text
+
 -- | Render one diagnostic item (LSP 3.17 shape).
 renderDiagItem :: DiagItem -> String
 renderDiagItem (DiagItem line char message severity) =
@@ -781,7 +812,8 @@ replyOpt mid build =
 -- bodies (notifications never reply). Malformed JSON answers
 -- @-32700@; unknown methods answer @-32601@; requests before
 -- @initialize@ answer @-32002@; anything but @exit@ after @shutdown@
--- answers @-32600@.
+-- answers @-32600@. @textDocument\/didOpen@ upserts the document and
+-- stays silent.
 -- See Note [Unified LSP framing].
 handleLspBody :: LspService -> String -> (LspService, [String])
 handleLspBody svc body =
@@ -807,6 +839,7 @@ handleLspBody svc body =
     dispatch "exit" _ _ = (svc, [])
     dispatch "textDocument/hover" mid val = gated mid (hoverReply mid val)
     dispatch "textDocument/diagnostic" mid val = gated mid (diagReply mid val)
+    dispatch "textDocument/didOpen" mid val = gated mid (didOpenSilent val)
     dispatch _ mid _ =
       case mid of
         Nothing -> (svc, [])
@@ -848,6 +881,11 @@ handleLspBody svc body =
       case mid of
         Nothing -> (svc, [])
         Just i -> (svc, [renderDiagnosticPull i (diagItems val)])
+    didOpenSilent val =
+      case didOpenDocument val of
+        Nothing -> (svc, [])
+        Just (uri, text) ->
+          (LspService initialized shutdown (upsertDoc docs uri text) facts, [])
     hoverResult val =
       case
         ( jPath ["params", "textDocument", "uri"] val
