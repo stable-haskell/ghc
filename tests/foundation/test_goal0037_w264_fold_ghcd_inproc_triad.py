@@ -23,7 +23,7 @@ GHCDMAIN = ROOT / "native-hs/ghcd/GhcdMain.hs"
 PINNED = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 BIN = ROOT / ".build/w264-fold/bin/jvm-unknown-java25-ghc"
 OBJ = ROOT / ".build/native-cli/canonical-drv-obj"
-DIRS = "mstg codegen clr jstg declscc driver wasmgc ghcd frontend-tools".split()
+DIRS = "mstg codegen clr jstg declscc driver wasmgc llvm ghcd frontend-tools".split()
 PKGS = [x for p in "base bytestring containers directory filepath process unix ghc ghc-boot time".split()
         for x in ("-package", p)]
 
