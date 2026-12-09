@@ -97,10 +97,26 @@ CMC_BINARY = "canonical-multibackend-compile"
 # env, then the in-tree ``.build/native-cli`` build, then PATH).
 COMPILER_ENV = "LINUX9_COMPILER"
 
-# Canonical multibackend target spelling per jar variant. A compiler
-# that refuses the target (exit 3 / CANONICAL_COMPILE_UNSUPPORTED)
-# closes the cell as an honest gap -- never a fabricated pairing.
-JAR_CANONICAL_TARGET = {"temurin-jar": "jvm", "graal-jar": "jvm"}
+# Real ghc-style JAR compiler (``.hs -> .jar``): ``--jar-compiler``
+# wins, then this env, then in-tree install/native-cli builds, then
+# PATH. Set-but-unresolvable fails closed (ValueError -> exit 2).
+JAR_COMPILER_ENV = "LINUX9_JAR_COMPILER"
+JAR_COMPILER_BINARY = "jvm-unknown-java25-ghc"
+
+# In-tree JAR driver locations, in precedence order (relative to the
+# repo root): installed prefix first, then the native-cli builds.
+JAR_COMPILER_CANDIDATES = (
+    Path(".build") / "install" / "bin" / JAR_COMPILER_BINARY,
+    Path(".build") / "native-cli" / "bin" / JAR_COMPILER_BINARY,
+    Path(".build") / "native-cli" / "bin" / (JAR_COMPILER_BINARY
+                                             + "-native"),
+)
+
+# Targets ``canonical-multibackend-compile`` actually supports. It
+# has NO ``jvm`` target (job-1710 emitted 78 spurious ``unknown
+# --target: jvm`` compile errors by invoking it for jar variants);
+# it must never be fed to a jar cell. Kept for honest diagnostics.
+CANONICAL_MULTIBACKEND_TARGETS = ("clr", "wasmgc", "llvm-pb")
 
 _FORBIDDEN_OUT = ("perf-history.json",)
 
@@ -237,49 +253,135 @@ def resolve_target_run_cmd(binary: Path, argv: list[str],
     return [str(binary), *argv]
 
 
-def _canonical_compiler_cmd(compiler: str, variant: str, src: Path,
-                            out: Path, *, libdir: str | None,
-                            harness_dir: Path | None,
-                            workdir: Path | None) -> list[str]:
-    """Canonical ``canonical-multibackend-compile`` invocation.
+def discover_jar_compiler(explicit: str | None = None) -> str | None:
+    """Resolve a ghc-style JAR compiler or ``None`` (honest gap).
 
-    Mirrors ``run_canonical_multibackend``: ``--target/--source/
-    --harness-dir/--out/--workdir`` (+ ``--libdir`` only when pinned).
+    Precedence: ``--jar-compiler`` > ``LINUX9_JAR_COMPILER`` env >
+    in-tree ``.build/install/bin/jvm-unknown-java25-ghc`` >
+    ``.build/native-cli/bin/jvm-unknown-java25-ghc[-native]`` >
+    PATH. An explicit/env value that does not resolve raises
+    ``ValueError`` (fail-closed, mirrors ``discover_compiler``).
+    ``canonical-multibackend-compile`` is NEVER a candidate: it
+    supports only ``clr|wasmgc|llvm-pb``, not ``jvm`` (job-1710).
     """
-    argv = [compiler, "--target",
-            JAR_CANONICAL_TARGET.get(variant, variant),
-            "--source", str(src)]
+    candidate = explicit or os.environ.get(JAR_COMPILER_ENV)
+    if candidate:
+        resolved = shutil.which(candidate) or (
+            candidate if Path(candidate).is_file() else None)
+        if resolved is None:
+            raise ValueError(
+                f"jar compiler {candidate!r} does not resolve "
+                f"(want --jar-compiler / {JAR_COMPILER_ENV} naming a "
+                f"ghc-style {JAR_COMPILER_BINARY} driver)")
+        return resolved
+    root = DRIVER_DIR.parent
+    for rel in JAR_COMPILER_CANDIDATES:
+        in_tree = root / rel
+        if in_tree.is_file() and os.access(in_tree, os.X_OK):
+            return str(in_tree)
+    return shutil.which(JAR_COMPILER_BINARY)
+
+
+def _ghc_style_jar_cmd(compiler: str, src: Path, out: Path, *,
+                       harness_dir: Path | None,
+                       companions: list[Path] | None) -> list[str]:
+    """Ghc-style ``.hs -> .jar`` invocation for the JVM driver:
+    ``<driver> -O2 <src> [companions] -i<harness> -i<srcdir> -o
+    <out>.jar`` (mirrors the native leg; no ``--target`` flag --
+    the JVM driver does not speak canonical-multibackend syntax).
+    """
+    argv = [compiler, "-O2", str(src)]
+    argv += [str(p) for p in (companions or [])]
     if harness_dir is not None:
-        argv += ["--harness-dir", str(harness_dir)]
-    argv += ["--out", str(out)]
-    if workdir is not None:
-        argv += ["--workdir", str(workdir)]
-    if libdir is not None:
-        argv += ["--libdir", libdir]
+        argv.append("-i" + str(harness_dir))
+    argv += ["-i" + str(src.parent), "-o", str(out)]
     return argv
+
+
+_LIBDIR_CACHE: dict[str, str] = {}
+
+
+def _ghc_libdir(ghc: str, libdir: str | None, *,
+                timeout: int = 30) -> str | None:
+    """Effective GHC libdir: pinned ``libdir``, else ``ghc
+    --print-libdir`` (cached per ghc), else ``None`` (undetermined
+    -- callers must not fabricate a gap from an unknown libdir).
+    """
+    if libdir:
+        return libdir
+    if ghc in _LIBDIR_CACHE:
+        return _LIBDIR_CACHE[ghc] or None
+    try:
+        proc = subprocess.run([ghc, "--print-libdir"],
+                              capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    value = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+    _LIBDIR_CACHE[ghc] = value
+    return value or None
+
+
+def llvm_toolchain_gap(variant: str, ghc: str,
+                       libdir: str | None) -> str | None:
+    """Honest gap note when the ``-fllvm`` toolchain is incomplete.
+
+    Only ``ghc-ng-llvm`` needs it: GHC reads ``<libdir>/llvm-
+    targets`` at compile time (job-1710: oracle shipped without it)
+    and discovers ``llc``/``opt`` on PATH. Returns ``None`` when
+    ready (or the variant needs no LLVM backend); otherwise a
+    note naming the first missing piece. An undeterminable libdir
+    (no ``--print-libdir``) is NOT a gap -- ghc itself will judge.
+    """
+    if variant != "ghc-ng-llvm":
+        return None
+    effective = _ghc_libdir(ghc, libdir)
+    if effective is not None and not (Path(effective)
+                                      / "llvm-targets").is_file():
+        return ("unsupported-canonical-gap: ghc-ng-llvm toolchain "
+                f"incomplete (missing {effective}/llvm-targets; "
+                "the native-ghc oracle must install llvm-targets "
+                "alongside settings into $out/lib); "
+                "no compile attempted, no ratio recorded")
+    for tool in ("llc", "opt"):
+        if shutil.which(tool) is None:
+            return ("unsupported-canonical-gap: ghc-ng-llvm "
+                    f"toolchain incomplete (missing {tool} on PATH; "
+                    "GHC -fllvm discovers llc/opt via PATH); "
+                    "no compile attempted, no ratio recorded")
+    return None
 
 
 def resolve_jar_cmd(variant: str, src: Path, out: Path,
                     *, libdir: str | None = None,
                     compiler: str | None = None,
+                    jar_compiler: str | None = None,
                     harness_dir: Path | None = None,
-                    workdir: Path | None = None) -> list[str] | None:
+                    workdir: Path | None = None,
+                    companions: list[Path] | None = None) -> list[str] | None:
     """Compile argv for a jar variant, or ``None`` when honestly gapped.
 
     Resolution precedence: (1) the ``LINUX9_JAR_COMPILE`` argv-template
     hook (``{src}``/``{out}``, plus ``{libdir}``/``{harness}``/
-    ``{workdir}``/``{target}``/``{variant}`` placeholders); a bare
-    hook naming ``canonical-multibackend-compile`` without
-    ``--source`` expands to the canonical invocation. (2) A resolved
-    canonical compiler (``--compiler``/``LINUX9_COMPILER``/in-tree/
-    PATH) invoked canonically. Absent both, the cell reports
-    ``unsupported-canonical-gap`` -- never a fabricated timing.
+    ``{workdir}``/``{target}``/``{variant}`` placeholders), returned
+    verbatim -- except a bare ``canonical-multibackend-compile`` hook
+    without ``--source``, which would expand to the unsupported
+    ``--target jvm`` invocation and therefore gaps (``None``).
+    (2) A resolved ghc-style JAR compiler (``jar_compiler``, e.g.
+    ``--jar-compiler``/``LINUX9_JAR_COMPILER``/in-tree/PATH via
+    ``discover_jar_compiler``), invoked ghc-style (``-O2``,
+    ``-i<harness>``, ``-o <out>.jar``). The legacy ``compiler``
+    parameter is accepted as a ghc-style jar driver only when it is
+    NOT ``canonical-multibackend-compile`` (which supports only
+    ``clr|wasmgc|llvm-pb`` -- never ``jvm``; job-1710). Absent both,
+    the cell reports ``unsupported-canonical-gap``.
 
-    A pinned ``libdir`` reaches ``canonical-multibackend-compile``
-    only (placeholder substitution or appended ``--libdir``); foreign
-    hooks are returned untouched. The default (``libdir=None``) omits
-    the flag everywhere (INV-COMP-001).
+    A pinned ``libdir`` reaches an explicit CMC hook only
+    (placeholder substitution or appended ``--libdir``); foreign
+    hooks and ghc-style drivers are returned untouched. The default
+    (``libdir=None``) omits the flag everywhere (INV-COMP-001).
     """
+    variant_kind(variant)  # raise on unknown variants (fail-closed)
     template = os.environ.get(JAR_COMPILE_ENV)
     if template:
         argv: list[str] = []
@@ -292,26 +394,25 @@ def resolve_jar_cmd(variant: str, src: Path, out: Path,
                     .replace("{libdir}", libdir or "")
                     .replace("{harness}", str(harness_dir or ""))
                     .replace("{workdir}", str(workdir or ""))
-                    .replace("{target}",
-                             JAR_CANONICAL_TARGET.get(variant, variant))
+                    .replace("{target}", "jar")
                     .replace("{variant}", variant))
         if not argv:
             return None
         if Path(argv[0]).name == CMC_BINARY and "--source" not in argv:
-            argv = _canonical_compiler_cmd(argv[0], variant, src, out,
-                                           libdir=libdir,
-                                           harness_dir=harness_dir,
-                                           workdir=workdir)
-        elif (libdir is not None and "{libdir}" not in template
-              and Path(argv[0]).name == CMC_BINARY
-              and "--libdir" not in argv):
+            return None
+        if (libdir is not None and "{libdir}" not in template
+                and Path(argv[0]).name == CMC_BINARY
+                and "--libdir" not in argv):
             argv += ["--libdir", libdir]
         return argv
-    if compiler:
-        return _canonical_compiler_cmd(compiler, variant, src, out,
-                                       libdir=libdir,
-                                       harness_dir=harness_dir,
-                                       workdir=workdir)
+    effective = jar_compiler
+    if effective is None and compiler \
+            and Path(compiler).name != CMC_BINARY:
+        effective = compiler
+    if effective:
+        return _ghc_style_jar_cmd(effective, src, out,
+                                  harness_dir=harness_dir,
+                                  companions=companions)
     return None
 
 
@@ -417,8 +518,19 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         record["note"] = (proc.stderr or "")[-2000:]
         return record
 
-    target_out = work / f"{stem}-target"
+    if kind == "jar":
+        # Jar artifacts carry the .jar suffix so execution resolves
+        # to `java -jar` (see resolve_target_run_cmd) and hooks /
+        # ghc-style drivers receive `-o <out>.jar`.
+        target_out = work / f"{stem}-target.jar"
+    else:
+        target_out = work / f"{stem}-target"
     if kind == "ghc-native":
+        gap_note = llvm_toolchain_gap(variant, args.ghc, args.libdir)
+        if gap_note is not None:
+            record["status"] = cmb.STATUS_GAP
+            record["note"] = gap_note
+            return record
         target_cmd: list[str] | None = resolve_ghc_native_cmd(
             variant, args.ghc, source, target_out,
             harness_dir=harness_dir, companions=companions,
@@ -426,16 +538,19 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
     else:
         target_cmd = resolve_jar_cmd(
             variant, source, target_out, libdir=args.libdir,
-            compiler=getattr(args, "compiler_resolved", None),
+            jar_compiler=getattr(args, "jar_compiler_resolved", None),
             harness_dir=harness_dir,
-            workdir=work / f"{stem}-target-work")
+            workdir=work / f"{stem}-target-work",
+            companions=companions)
     if target_cmd is None:
         record["status"] = cmb.STATUS_GAP
         record["note"] = (
             f"unsupported-canonical-gap: {variant} toolchain unavailable "
-            f"(no {JAR_COMPILE_ENV} hook, no resolved "
-            f"{CMC_BINARY} via --compiler/{COMPILER_ENV}); "
-            "no mini-kernel substituted")
+            f"(no {JAR_COMPILE_ENV} hook, no resolved ghc-style "
+            f"{JAR_COMPILER_BINARY} via --jar-compiler/"
+            f"{JAR_COMPILER_ENV}/in-tree/PATH; {CMC_BINARY} supports "
+            f"only {'|'.join(CANONICAL_MULTIBACKEND_TARGETS)}, "
+            "not jvm); no mini-kernel substituted")
         return record
     record["target_cmd"] = target_cmd
     try:
@@ -451,7 +566,9 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         return record
     if kind == "jar" and (proc.returncode == 3
                           or "CANONICAL_COMPILE_UNSUPPORTED"
-                          in (proc.stdout or "")):
+                          in (proc.stdout or "")
+                          or "unknown --target"
+                          in ((proc.stdout or "") + (proc.stderr or ""))):
         record["status"] = cmb.STATUS_GAP
         record["note"] = (proc.stdout or "").strip().splitlines()[0] \
             if (proc.stdout or "").strip() else \
@@ -581,6 +698,7 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             "ghc": _tool_version([args.ghc, "--version"], args.timeout),
             "libdir": args.libdir or "pinned-default",
             "compiler": getattr(args, "compiler_resolved", None),
+            "jar_compiler": getattr(args, "jar_compiler_resolved", None),
             "harness_dir": getattr(args, "harness_dir", None),
         },
         "invocation": {
@@ -680,9 +798,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="single-variant filter (e.g. ghc-ng-llvm); "
                          "refused when it conflicts with --variants")
     ap.add_argument("--compiler", default=None,
-                    help=f"{CMC_BINARY} binary for jar variants "
-                         f"(default: {COMPILER_ENV} env, in-tree "
-                         ".build/native-cli build, then PATH; "
+                    help=f"{CMC_BINARY} binary (recorded in the "
+                         "receipt toolchain only; it supports only "
+                         f"{'|'.join(CANONICAL_MULTIBACKEND_TARGETS)}, "
+                         "never jvm, so it is NOT used for jar cells; "
+                         f"default: {COMPILER_ENV} env, in-tree "
+                         ".build/native-cli build, then PATH)")
+    ap.add_argument("--jar-compiler", default=None,
+                    help=f"ghc-style JAR compiler for jar variants "
+                         f"(default: {JAR_COMPILER_ENV} env, in-tree "
+                         f".build/install/bin/{JAR_COMPILER_BINARY}, "
+                         ".build/native-cli builds, then PATH; "
                          "unresolved means jar cells gap honestly)")
     ap.add_argument("--harness-dir", default="benchmarks/harness",
                     help="BenchmarkHarness.hs directory added to the "
@@ -758,6 +884,13 @@ def main(argv: list[str] | None = None) -> int:
         args.compiler_resolved = discover_compiler(args.compiler)
     except ValueError as exc:
         print(f"refusing unresolved target compiler: {exc}",
+              file=sys.stderr)
+        return 2
+    try:
+        args.jar_compiler_resolved = discover_jar_compiler(
+            args.jar_compiler)
+    except ValueError as exc:
+        print(f"refusing unresolved jar compiler: {exc}",
               file=sys.stderr)
         return 2
     if args.iterations <= 0 or args.warmup < 0:

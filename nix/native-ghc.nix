@@ -204,6 +204,34 @@ stdenv.mkDerivation {
       mkdir -p $out/lib
       cp -a _build/dist/lib/. $out/lib/
     fi
+    # w262 (job-1710): GHC -fllvm reads <libdir>/llvm-targets at
+    # compile time (openFile ENOENT when absent), but the dist
+    # install above does not ship llvm-targets/llvm-passes into
+    # $out/lib alongside settings. Copy both from the pinned GHC
+    # source root (falling back to any dist lib layout); fail the
+    # build closed when neither exists so a broken LLVM oracle is
+    # never installed silently. llc/opt are discovered by GHC on
+    # PATH at -fllvm time (settings programs); callers preflight
+    # them (run_linux9_stratified_perf.llvm_toolchain_gap).
+    mkdir -p $out/lib
+    for f in llvm-targets llvm-passes; do
+      if [ -e "$PWD/$f" ]; then
+        cp "$PWD/$f" $out/lib/$f
+      elif [ -e "_build/dist/lib/$f" ]; then
+        cp "_build/dist/lib/$f" $out/lib/$f
+      else
+        found=""
+        for cand in _build/dist/lib/*/$f; do
+          if [ -e "$cand" ]; then found="$cand"; break; fi
+        done
+        if [ -n "$found" ]; then
+          cp "$found" $out/lib/$f
+        else
+          echo "native-ghc: $f not found in the pinned GHC source or dist install; refusing to install an oracle whose -fllvm backend cannot read \$out/lib/$f" >&2
+          exit 1
+        fi
+      fi
+    done
     cp ${cabalInstall317}/share/cabal-install-317/source.json $out/share/native-ghc/cabal-input.json
     cat > $out/share/native-ghc/source.json <<EOF
     {
