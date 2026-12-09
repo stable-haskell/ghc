@@ -2447,6 +2447,179 @@ public final class Admission {
       }
     }
 
+    /*
+     * Note [Mixed pure constructor knots]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A recursive {@code let} that mixes boxed constructor allocations
+     * with pure closures (heap thunks, heap function values, local known
+     * functions) is a pure Haskell knot exactly when its members form a
+     * genuine cycle through a constructor AND every member is otherwise
+     * clean: each constructor is boxed (no unboxed sum or tuple, which
+     * have no heap object to knot-tie), each closure is a heap thunk, a
+     * heap function value, or a local known function (exactly the shapes
+     * the classifier below accepts without refusal), and every argument
+     * and closure body is still vetted member-by-member below ({@code
+     * arg} rejects unbound locals, unknown program bindings, and
+     * non-scheduler static labels; {@code lit} rejects labels outright
+     * unless user FFI is enabled; {@code heapThunkResult} rejects thunks
+     * with known non-lifted results; {@code boxedConstructorArgs}
+     * rejects wrong-bank fields). The flag contributes no further
+     * information about such a group: no member can smuggle an arbitrary
+     * user-FFI payload past its own vetting, so the group admits without
+     * it. Acyclic mixed groups keep the legacy refusal (they float apart
+     * without a knot, and every existing pin on them stays identical),
+     * as do groups with any unboxed constructor or any other closure
+     * shape. Codegen lowers an admitted mixed knot with the same phased
+     * allocation as a pure knot (see Note [Pure constructor knots]):
+     * every slot is pre-registered, every thunk and Pap is allocated and
+     * environment-filled before any constructor publishes, so sibling
+     * references always name live slots or holders that the release
+     * publish resolves to the tied constructors (INV-RTS-004), the Java
+     * stack never carries unique live Haskell state (INV-STACK), and the
+     * verifier only ever sees reference-typed field and environment
+     * stores.
+     */
+    /**
+     * True when {@code let} is an escaping recursive group mixing boxed
+     * constructors with pure closures around a genuine constructor knot.
+     */
+    boolean mixedPureKnot(LetE let) {
+      if (let.noEscape() || !let.rec() || let.binds().isEmpty()) {
+        return false;
+      }
+      Map<String, Integer> index = new HashMap<>();
+      List<Integer> conIndexes = new ArrayList<>();
+      for (int i = 0; i < let.binds().size(); i++) {
+        Bind b = let.binds().get(i);
+        index.put(b.binder().id().key(), i);
+        if (b.rhs() instanceof ConRhs cr) {
+          Constructor c = doc.constructors().get(cr.con().key());
+          if (c == null || c.unboxed() != null) {
+            return false;
+          }
+          conIndexes.add(i);
+        } else if (b.rhs() instanceof Closure cl) {
+          if (known.contains(b.binder().id()) || isThunkShape(cl) || isFunValueShape(cl)) {
+            continue;
+          }
+          return false;
+        } else {
+          return false;
+        }
+      }
+      if (conIndexes.isEmpty()) {
+        return false;
+      }
+      int n = let.binds().size();
+      List<Set<Integer>> edges = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) {
+        edges.add(new HashSet<>());
+      }
+      for (int i = 0; i < n; i++) {
+        Set<String> refs = new HashSet<>();
+        siblingRefs(let.binds().get(i).rhs(), refs);
+        for (String key : refs) {
+          Integer j = index.get(key);
+          if (j != null) {
+            edges.get(i).add(j);
+          }
+        }
+      }
+      for (int s : conIndexes) {
+        List<Integer> stack = new ArrayList<>(edges.get(s));
+        Set<Integer> seen = new HashSet<>();
+        while (!stack.isEmpty()) {
+          int cur = stack.remove(stack.size() - 1);
+          if (cur == s) {
+            return true;
+          }
+          if (seen.add(cur)) {
+            stack.addAll(edges.get(cur));
+          }
+        }
+      }
+      return false;
+    }
+
+    /** Sibling-local keys a right-hand side mentions (shadowing-aware). */
+    static void siblingRefs(Rhs rhs, Set<String> out) {
+      if (rhs instanceof ConRhs cr) {
+        for (Arg a : cr.args()) {
+          siblingRefsArg(a, Set.of(), out);
+        }
+        return;
+      }
+      Closure cl = (Closure) rhs;
+      Set<String> bound = new HashSet<>();
+      for (Binder a : cl.args()) {
+        bound.add(a.id().key());
+      }
+      siblingRefsExpr(cl.body(), bound, out);
+    }
+
+    static void siblingRefsArg(Arg a, Set<String> bound, Set<String> out) {
+      if (a instanceof VarArg va && va.id().isLocal() && !bound.contains(va.id().key())) {
+        out.add(va.id().key());
+      }
+    }
+
+    static void siblingRefsExpr(Expr e, Set<String> bound, Set<String> out) {
+      switch (e) {
+        case App app -> {
+          if (app.fun().isLocal() && !bound.contains(app.fun().key())) {
+            out.add(app.fun().key());
+          }
+          for (Arg a : app.args()) {
+            siblingRefsArg(a, bound, out);
+          }
+        }
+        case LitE ignored -> {}
+        case ConE c -> {
+          for (Arg a : c.args()) {
+            siblingRefsArg(a, bound, out);
+          }
+        }
+        case OpE op -> {
+          for (Arg a : op.args()) {
+            siblingRefsArg(a, bound, out);
+          }
+        }
+        case TickE t -> siblingRefsExpr(t.body(), bound, out);
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof ConRhs cr) {
+              for (Arg a : cr.args()) {
+                siblingRefsArg(a, bound, out);
+              }
+            } else if (b.rhs() instanceof Closure cl) {
+              Set<String> inner = new HashSet<>(bound);
+              for (Binder a : cl.args()) {
+                inner.add(a.id().key());
+              }
+              siblingRefsExpr(cl.body(), inner, out);
+            }
+          }
+          Set<String> inner = new HashSet<>(bound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          siblingRefsExpr(l.body(), inner, out);
+        }
+        case CaseE c -> {
+          siblingRefsExpr(c.scrut(), bound, out);
+          Set<String> inner = new HashSet<>(bound);
+          inner.add(c.binder().id().key());
+          for (Alt alt : c.alts()) {
+            Set<String> altScope = new HashSet<>(inner);
+            for (Binder bk : alt.binders()) {
+              altScope.add(bk.id().key());
+            }
+            siblingRefsExpr(alt.rhs(), altScope, out);
+          }
+        }
+      }
+    }
+
     /** A variable used as a value (an argument, or an app with no arguments). */
     void valueVar(Ident id, Map<String, Local> env) throws Refusal {
       if (id.isLocal()) {
@@ -2858,16 +3031,24 @@ public final class Admission {
           // See Note [Pure constructor knots]: one scan per group, not one
           // per constructor binding.
           boolean pureKnot = pureConKnot(let);
+          // See Note [Mixed pure constructor knots]: one scan per group,
+          // evaluated only when the pure-knot scan missed on a recursive
+          // group without user FFI.
+          boolean mixedKnot =
+              !pureKnot && let.rec() && !allowUserFfi && mixedPureKnot(let);
           for (Bind b : let.binds()) {
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
               kinds.add(Local.JOIN);
               putJoinArity(repLog, b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
-              // See Note [Pure constructor knots]: an all-constructor
-              // recursive group is a pure Haskell knot whose members are
-              // each vetted below, so it admits without user FFI. Mixed
-              // recursive groups keep the legacy gate.
-              if (let.rec() && !allowUserFfi && !pureKnot) {
+              // See Notes [Pure constructor knots] and [Mixed pure
+              // constructor knots]: an all-constructor recursive group,
+              // or a mixed constructor/pure-closure group tied through a
+              // genuine constructor knot, is a pure Haskell knot whose
+              // members are each vetted below, so it admits without user
+              // FFI. Any other mixed recursive group keeps the legacy
+              // gate.
+              if (let.rec() && !allowUserFfi && !pureKnot && !mixedKnot) {
                 refuse("recursive let-bound constructors");
               }
               kinds.add(Local.CON_VALUE);
