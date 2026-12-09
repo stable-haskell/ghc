@@ -841,6 +841,14 @@ def probe_remotes(state: CockpitState) -> None:
             pass
     if getattr(state, "dispatch_queue", False):
         _watchdog_check_running_jobs(state)
+    # Note [Remote linux-9 fleet tick (w254-12)]: refresh the reconciled
+    # fleet snapshot when stale (background tick only, bounded, never
+    # raises) so ``/api/live`` + ``/api/remote-fleet`` stay fresh without
+    # SSH on the HTTP request path.
+    try:
+        refresh_remote_fleet_linux9(state.repo)
+    except Exception:
+        pass
 
 
 def _watchdog_check_running_jobs(state: CockpitState) -> None:
@@ -970,15 +978,25 @@ def probe_quotas(state: CockpitState) -> None:
     """Refresh the cached agent-quota snapshot (never raises, never blocks).
 
     Delegates to ``scripts/agent_quotas.probe_agent_quotas`` (parallel
-    CodexBarCLI probes, ``timeout_s=15``). The normalized snapshot is
-    PII-free by construction (See ``agent_quotas`` Note on privacy).
+    CodexBarCLI probes, ``timeout_s=15``) across all five providers
+    (``muse``, ``antigravity``, ``claude``, ``codex``, ``grok``). The
+    normalized snapshot is PII-free by construction (See ``agent_quotas``
+    Note on privacy). ``grok`` is consumed cleanly: when the installed
+    ``agent_quotas`` predates the provider (absent ``PROVIDER_LABELS``
+    entry or rejected ``providers`` kwarg), the probe falls back to the
+    default provider set and ``normalize_entry``'s capitalized fallback
+    label, so the Grok card still renders instead of failing the probe.
     """
     try:
         try:
             from scripts import agent_quotas as _aq
         except ImportError:
             import agent_quotas as _aq  # type: ignore[no-redef]
-        snap = _aq.probe_agent_quotas()
+        try:
+            snap = _aq.probe_agent_quotas(
+                providers=("muse", "antigravity", "claude", "codex", "grok"))
+        except TypeError:
+            snap = _aq.probe_agent_quotas()
     except Exception:
         return
     if not isinstance(snap, dict):
@@ -1013,6 +1031,104 @@ def quota_snapshot(state: CockpitState) -> dict:
         return json.loads(json.dumps(quotas)) if quotas else {}
     except Exception:
         return {}
+
+
+# Note [Remote linux-9 fleet visibility (w254-12)]: the 16-lane
+# ``x86_64-linux-9`` fleet snapshot written by
+# ``scripts/fleet_remote_reconcile.py status`` is ingested read-only here.
+# ``remote_fleet_snapshot`` fails closed to zero lanes; ``live_payload``
+# and ``GET /api/remote-fleet`` surface it; the background ``probe_remotes``
+# tick refreshes a stale snapshot via the reconciler (bounded, never
+# raises, never on the HTTP request path).
+REMOTE_FLEET_LINUX9_HOST = "x86_64-linux-9"
+REMOTE_FLEET_LINUX9_PATH = Path("/tmp/jvm-ghc-events/remote-fleet-linux9.json")
+REMOTE_FLEET_MAX_LANES = 16
+REMOTE_FLEET_STALE_AFTER_S = 300.0
+
+
+def remote_fleet_snapshot(path: object = None) -> dict:
+    """Read-only linux-9 remote-fleet snapshot (never raises).
+
+    Returns ``{"host": ..., "lanes": [...], "updated_at": ...,
+    "stale": bool}``; missing/corrupt content yields zero lanes.
+    """
+    empty: dict = {"host": REMOTE_FLEET_LINUX9_HOST, "lanes": [],
+                   "updated_at": "", "stale": True}
+    try:
+        src = Path(path) if path is not None else REMOTE_FLEET_LINUX9_PATH
+        raw = src.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError, TypeError):
+        return dict(empty)
+    if not isinstance(data, dict):
+        return dict(empty)
+    lanes_raw = data.get("lanes")
+    if not isinstance(lanes_raw, list):
+        lanes_raw = []
+    lanes: list[dict] = []
+    for entry in lanes_raw[:REMOTE_FLEET_MAX_LANES]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            slot = int(entry.get("slot", len(lanes)))
+        except (TypeError, ValueError):
+            continue
+        if slot < 0 or slot >= REMOTE_FLEET_MAX_LANES:
+            continue
+        try:
+            elapsed = float(entry.get("elapsed_s", 0.0))
+        except (TypeError, ValueError):
+            elapsed = 0.0
+        lanes.append({
+            "slot": slot,
+            "task": str(entry.get("task", "") or "")[:160],
+            "branch": str(entry.get("branch", "") or "")[:160],
+            "elapsed_s": max(0.0, elapsed),
+            "state": str(entry.get("state", "") or "")[:32],
+        })
+    lanes.sort(key=lambda lane: lane["slot"])
+    stale = True
+    try:
+        src_path = Path(path) if path is not None \
+            else REMOTE_FLEET_LINUX9_PATH
+        stale = (time.time() - src_path.stat().st_mtime) > \
+            REMOTE_FLEET_STALE_AFTER_S
+    except OSError:
+        stale = True
+    try:
+        updated_at = str(data.get("updated_at", "") or "")
+    except Exception:
+        updated_at = ""
+    return {"host": REMOTE_FLEET_LINUX9_HOST, "lanes": lanes,
+            "updated_at": updated_at, "stale": stale}
+
+
+def refresh_remote_fleet_linux9(repo: Path,
+                                max_age_s: float = REMOTE_FLEET_STALE_AFTER_S,
+                                timeout_s: int = 120) -> None:
+    """Refresh a stale linux-9 snapshot via the reconciler (never raises).
+
+    Background-tick only: skips when the snapshot is fresh, otherwise runs
+    ``fleet_remote_reconcile.py status --json`` bounded by ``timeout_s``.
+    """
+    try:
+        try:
+            age = time.time() - REMOTE_FLEET_LINUX9_PATH.stat().st_mtime
+        except OSError:
+            age = float("inf")
+        if age <= max_age_s:
+            return
+        script = Path(repo) / "scripts" / "fleet_remote_reconcile.py"
+        if not script.exists():
+            return
+        subprocess.run(
+            ["python3", str(script), "status", "--json"],
+            cwd=str(repo), capture_output=True, text=True,
+            timeout=timeout_s)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    except Exception:
+        pass
 
 
 def run_refresh(state: CockpitState) -> None:
@@ -1812,6 +1928,7 @@ def live_payload(state: CockpitState) -> dict:
         "live_muse_count": _live_muse_count(),
         "worktree_count": _worktree_count(),
         "remotes": remotes,
+        "remote_fleet": remote_fleet_snapshot(),
         "queue": queue,
         "quotas": quota_snapshot(state),
         "dashboard_mtimes": _dashboard_mtimes(state.repo),
@@ -2076,6 +2193,23 @@ class CockpitHandler(BaseHTTPRequestHandler):
             if query.get("refresh") == "1":
                 probe_quotas(self.state)
             self._send_json(quota_snapshot(self.state))
+            return
+        if path == "/api/remote-fleet":
+            self._send_json(remote_fleet_snapshot())
+            return
+        if path == "/partials/remote-fleet":
+            try:
+                from scripts import render_project_dashboard as _rpd
+            except ImportError:
+                import render_project_dashboard as _rpd  # type: ignore[no-redef]
+            try:
+                html = _rpd.render_remote_fleet_lanes(
+                    remote_fleet_snapshot())
+            except Exception:
+                html = ("<div id=\"remote-fleet-linux9-panel\">"
+                        "<p class=\"k-sub\">Remote fleet unavailable.</p>"
+                        "</div>")
+            self._send_html(html)
             return
         if path == "/static/htmx.min.js":
             try:
