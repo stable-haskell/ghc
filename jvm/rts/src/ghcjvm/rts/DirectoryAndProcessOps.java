@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Directory iteration snapshots and sorts entry names at
  * {@link #opendir}, so {@link #readdir} order is deterministic.
+ * {@link #fileStatus} reports POSIX stat fields for path legs.
  * Spawned processes never block the RTS on output: stdout/stderr are
  * discarded, and the stdin pipe is closed at spawn so a child
  * reading stdin observes EOF.
@@ -142,7 +143,9 @@ public final class DirectoryAndProcessOps {
   /**
    * Delete a file. Returns {@code 0} on success, {@code -1} when
    * the path is empty, traverses, missing, or cannot be deleted
-   * (directories refuse here; use {@link #rmdir}).
+   * (directories refuse here; use {@link #rmdir}). A dangling
+   * symlink is deletable (native {@code unlink} removes the link
+   * itself), so links are accepted even when their target is gone.
    */
   public static int unlinkPath(String path) {
     Path p = checkedPath(path);
@@ -150,7 +153,7 @@ public final class DirectoryAndProcessOps {
       return OP_FAILED;
     }
     try {
-      if (!Files.isRegularFile(p)) {
+      if (!Files.isRegularFile(p) && !Files.isSymbolicLink(p)) {
         return OP_FAILED;
       }
       Files.delete(p);
@@ -158,6 +161,193 @@ public final class DirectoryAndProcessOps {
     } catch (IOException | RuntimeException e) {
       return OP_FAILED;
     }
+  }
+
+  /**
+   * POSIX stat fields for {@code path} (the {@code System.Posix.Files
+   * #fileStatus} leg Pixel directory tests need: device, inode, mode,
+   * link count, owner, group, size, and access/modification times).
+   * Follows symlinks like {@code stat(2)}. Returns {@code null} when
+   * the path is empty, traverses, missing, or unreadable; only a
+   * {@code null} argument refuses with {@link NullPointerException}.
+   */
+  public static final class FileStatus {
+    private final long device;
+    private final long inode;
+    private final int mode;
+    private final int linkCount;
+    private final int uid;
+    private final int gid;
+    private final long size;
+    private final long accessedMillis;
+    private final long modifiedMillis;
+    private final long statusChangedMillis;
+    private final boolean directory;
+    private final boolean regularFile;
+    private final boolean symlink;
+
+    FileStatus(
+        long device,
+        long inode,
+        int mode,
+        int linkCount,
+        int uid,
+        int gid,
+        long size,
+        long accessedMillis,
+        long modifiedMillis,
+        long statusChangedMillis,
+        boolean directory,
+        boolean regularFile,
+        boolean symlink) {
+      this.device = device;
+      this.inode = inode;
+      this.mode = mode;
+      this.linkCount = linkCount;
+      this.uid = uid;
+      this.gid = gid;
+      this.size = size;
+      this.accessedMillis = accessedMillis;
+      this.modifiedMillis = modifiedMillis;
+      this.statusChangedMillis = statusChangedMillis;
+      this.directory = directory;
+      this.regularFile = regularFile;
+      this.symlink = symlink;
+    }
+
+    /** Filesystem id ({@code st_dev}); {@code -1} when unavailable. */
+    public long device() {
+      return device;
+    }
+
+    /** Inode number ({@code st_ino}); {@code -1} when unavailable. */
+    public long inode() {
+      return inode;
+    }
+
+    /** Type + permission bits ({@code st_mode}); {@code 0} when unavailable. */
+    public int mode() {
+      return mode;
+    }
+
+    /** Hard link count ({@code st_nlink}). */
+    public int linkCount() {
+      return linkCount;
+    }
+
+    /** Owner id ({@code st_uid}); {@code -1} when unavailable. */
+    public int uid() {
+      return uid;
+    }
+
+    /** Group id ({@code st_gid}); {@code -1} when unavailable. */
+    public int gid() {
+      return gid;
+    }
+
+    /** Size in bytes ({@code st_size}). */
+    public long size() {
+      return size;
+    }
+
+    /** Last access, epoch millis ({@code st_atime}). */
+    public long accessedMillis() {
+      return accessedMillis;
+    }
+
+    /** Last modification, epoch millis ({@code st_mtime}). */
+    public long modifiedMillis() {
+      return modifiedMillis;
+    }
+
+    /** Last status change, epoch millis ({@code st_ctime}); {@code -1} when unavailable. */
+    public long statusChangedMillis() {
+      return statusChangedMillis;
+    }
+
+    /** True for directories. */
+    public boolean isDirectory() {
+      return directory;
+    }
+
+    /** True for regular files. */
+    public boolean isRegularFile() {
+      return regularFile;
+    }
+
+    /** True when the path itself is a symlink (target type in the rest). */
+    public boolean isSymlink() {
+      return symlink;
+    }
+  }
+
+  /**
+   * Read the {@link FileStatus} of {@code path}, following symlinks.
+   * The {@code unix} attribute view supplies device/inode/mode/link
+   * count/owner/group/times where the platform supports it; elsewhere
+   * the basic view supplies size/times/type with {@code -1}/{@code 0}
+   * sentinels for the missing numeric fields. Never throws on a bad
+   * path: every refusal answers {@code null}.
+   */
+  public static FileStatus fileStatus(String path) {
+    Path p = checkedPath(path);
+    if (p == null) {
+      return null;
+    }
+    try {
+      boolean symlink = Files.isSymbolicLink(p);
+      try {
+        java.util.Map<String, Object> unix = Files.readAttributes(p, "unix:*");
+        return new FileStatus(
+            longField(unix.get("dev"), -1L),
+            longField(unix.get("ino"), -1L),
+            (int) longField(unix.get("mode"), 0L),
+            (int) longField(unix.get("nlink"), 1L),
+            (int) longField(unix.get("uid"), -1L),
+            (int) longField(unix.get("gid"), -1L),
+            longField(unix.get("size"), -1L),
+            timeField(unix.get("lastAccessTime")),
+            timeField(unix.get("lastModifiedTime")),
+            timeField(unix.get("ctime")),
+            boolField(unix.get("isDirectory")),
+            boolField(unix.get("isRegularFile")),
+            symlink);
+      } catch (UnsupportedOperationException | IllegalArgumentException e) {
+        java.nio.file.attribute.BasicFileAttributes basic =
+            Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class);
+        return new FileStatus(
+            -1L,
+            -1L,
+            0,
+            1,
+            -1,
+            -1,
+            basic.size(),
+            basic.lastAccessTime().toMillis(),
+            basic.lastModifiedTime().toMillis(),
+            -1L,
+            basic.isDirectory(),
+            basic.isRegularFile(),
+            symlink);
+      }
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static long longField(Object value, long missing) {
+    return value instanceof Number n ? n.longValue() : missing;
+  }
+
+  private static boolean boolField(Object value) {
+    return Boolean.TRUE.equals(value);
+  }
+
+  private static long timeField(Object value) {
+    if (value instanceof java.nio.file.attribute.FileTime t) {
+      return t.toMillis();
+    }
+    return -1L;
   }
 
   /**

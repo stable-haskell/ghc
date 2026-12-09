@@ -94,6 +94,20 @@ public final class WithFileIoOps {
     READ_WRITE
   }
 
+  /** GHC {@code SeekMode}: {@code AbsoluteSeek} / {@code RelativeSeek} / {@code SeekFromEnd}. */
+  public enum SeekMode {
+    ABSOLUTE,
+    RELATIVE,
+    FROM_END
+  }
+
+  /** GHC {@code BufferMode} (files default to block buffering, as on native). */
+  public enum BufferMode {
+    NO_BUFFERING,
+    LINE_BUFFERING,
+    BLOCK_BUFFERING
+  }
+
   /**
    * Structured handle failure: the only checked failure any entry in this
    * class throws. Carries the GHC operation name, the path, and a POSIX
@@ -107,6 +121,11 @@ public final class WithFileIoOps {
     private final int errno;
 
     IoError(String operation, String path, int errno, String message, Throwable cause) {
+      // C errno semantics (mirrors DeviceWrite/PosixFdOps): a failing call
+      // records the platform errno in the calling Haskell thread's cell; a
+      // successful call never touches it (no IoError is constructed then).
+      // Publishing here covers every present and future throw site at once.
+      publishErrno(errno);
       super(renderMessage(operation, path, errno, message), cause);
       this.operation = operation;
       this.path = path;
@@ -142,7 +161,7 @@ public final class WithFileIoOps {
       String who = path == null || path.isEmpty() ? "<handle>" : path;
       String what = operation == null || operation.isEmpty() ? "IO" : operation;
       String why = message == null || message.isEmpty() ? "IO error" : message;
-      return who + ": " + what + ": " + why + " (errno=" + errno + ")";
+      return who + ": " + what + ": " + why + " (" + strerror(errno) + "; errno=" + errno + ")";
     }
   }
 
@@ -166,6 +185,8 @@ public final class WithFileIoOps {
   public static final int ENOSPC = 28;
   /** Broken pipe. */
   public static final int EPIPE = 32;
+  /** Illegal seek (29 on Linux and Darwin). */
+  public static final int ESPIPE = 29;
 
   /** One open handle: the channel plus its declared mode bits. */
   public static final class Handle implements AutoCloseable {
@@ -225,6 +246,7 @@ public final class WithFileIoOps {
     final Mode mode;
     final boolean binary;
     volatile boolean blocking;
+    volatile BufferMode buffering;
     volatile boolean closed;
 
     Entry(FileChannel channel, String path, Mode mode, boolean binary, boolean blocking) {
@@ -233,6 +255,7 @@ public final class WithFileIoOps {
       this.mode = mode;
       this.binary = binary;
       this.blocking = blocking;
+      this.buffering = BufferMode.BLOCK_BUFFERING;
     }
   }
 
@@ -424,6 +447,142 @@ public final class WithFileIoOps {
   }
 
   /**
+   * Parse a GHC {@code SeekMode} spelling ({@code AbsoluteSeek},
+   * {@code RelativeSeek}, {@code SeekFromEnd}). Anything else fails closed
+   * with {@link IoError}/{@code EINVAL}.
+   */
+  public static SeekMode parseSeekMode(String mode) throws IoError {
+    if (mode == null) {
+      throw new IoError("hSeek", "", EINVAL, "null seek mode", null);
+    }
+    String m = mode.trim();
+    if (m.equalsIgnoreCase("AbsoluteSeek")) {
+      return SeekMode.ABSOLUTE;
+    }
+    if (m.equalsIgnoreCase("RelativeSeek")) {
+      return SeekMode.RELATIVE;
+    }
+    if (m.equalsIgnoreCase("SeekFromEnd")) {
+      return SeekMode.FROM_END;
+    }
+    throw new IoError("hSeek", "", EINVAL, "unknown SeekMode: " + mode, null);
+  }
+
+  /**
+   * Parse a GHC {@code BufferMode} spelling ({@code NoBuffering},
+   * {@code LineBuffering}, {@code BlockBuffering}). Anything else fails
+   * closed with {@link IoError}/{@code EINVAL}.
+   */
+  public static BufferMode parseBufferMode(String mode) throws IoError {
+    if (mode == null) {
+      throw new IoError("hSetBuffering", "", EINVAL, "null BufferMode", null);
+    }
+    String m = mode.trim();
+    if (m.equalsIgnoreCase("NoBuffering")) {
+      return BufferMode.NO_BUFFERING;
+    }
+    if (m.equalsIgnoreCase("LineBuffering")) {
+      return BufferMode.LINE_BUFFERING;
+    }
+    if (m.equalsIgnoreCase("BlockBuffering")) {
+      return BufferMode.BLOCK_BUFFERING;
+    }
+    throw new IoError("hSetBuffering", "", EINVAL, "unknown BufferMode: " + mode, null);
+  }
+
+  /**
+   * Reposition a handle (GHC {@code hSeek}). A negative target faults
+   * closed with {@code EINVAL}; a closed handle with {@code EBADF}; a
+   * channel-level failure with its mapped errno (a channel closed under a
+   * live handle reports {@code EBADF} via {@link #errnoFor}, never
+   * {@code EIO}).
+   */
+  public static void seek(Handle handle, SeekMode whence, long offset) throws IoError {
+    Entry entry = liveEntry(handle, "hSeek");
+    if (whence == null) {
+      throw new IoError("hSeek", entry.path, EINVAL, "null seek mode", null);
+    }
+    try {
+      long target;
+      switch (whence) {
+        case ABSOLUTE -> target = offset;
+        case RELATIVE -> target = Math.addExact(entry.channel.position(), offset);
+        case FROM_END -> target = Math.addExact(entry.channel.size(), offset);
+        default -> throw new IoError("hSeek", entry.path, EINVAL, "unknown seek mode", null);
+      }
+      if (target < 0) {
+        throw new IoError("hSeek", entry.path, EINVAL, "negative seek position", null);
+      }
+      entry.channel.position(target);
+    } catch (IoError e) {
+      throw e;
+    } catch (ArithmeticException | IllegalArgumentException e) {
+      throw new IoError("hSeek", entry.path, EINVAL, e.getMessage(), e);
+    } catch (IOException e) {
+      throw new IoError("hSeek", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hSeek", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Current handle offset (GHC {@code hTell}); fails closed on a closed handle. */
+  public static long tell(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hTell");
+    try {
+      return entry.channel.position();
+    } catch (IOException e) {
+      throw new IoError("hTell", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hTell", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** File size in bytes (GHC {@code hFileSize}); valid in any open mode. */
+  public static long fileSize(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hFileSize");
+    try {
+      return entry.channel.size();
+    } catch (IOException e) {
+      throw new IoError("hFileSize", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hFileSize", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /**
+   * End-of-file probe (GHC {@code hIsEOF}): true when the position has
+   * reached the size. Requires a readable handle, like {@code hGetContents};
+   * write-only handles refuse with {@code EBADF}.
+   */
+  public static boolean isEof(Handle handle) throws IoError {
+    Entry entry = liveEntry(handle, "hIsEOF");
+    if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
+      throw new IoError("hIsEOF", entry.path, EBADF, "handle is not readable", null);
+    }
+    try {
+      return entry.channel.position() >= entry.channel.size();
+    } catch (IOException e) {
+      throw new IoError("hIsEOF", entry.path, errnoFor(e), e.getMessage(), e);
+    } catch (RuntimeException e) {
+      throw new IoError("hIsEOF", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /** Set the handle's buffering mode (GHC {@code hSetBuffering}). */
+  public static void setBuffering(Handle handle, BufferMode mode) throws IoError {
+    Entry entry = liveEntry(handle, "hSetBuffering");
+    if (mode == null) {
+      throw new IoError("hSetBuffering", entry.path, EINVAL, "null BufferMode", null);
+    }
+    entry.buffering = mode;
+  }
+
+  /** Query the handle's buffering mode (files default to block buffering). */
+  public static BufferMode getBuffering(Handle handle) throws IoError {
+    return liveEntry(handle, "hGetBuffering").buffering;
+  }
+
+  /**
    * Read-side newline translation: binary handles pass text through
    * unchanged; text handles map {@code CRLF} and lone {@code CR} to
    * {@code LF} (universal newlines).
@@ -537,7 +696,56 @@ public final class WithFileIoOps {
     }
   }
 
-  /** Map a failure to its POSIX errno for the structured report. */
+  /*
+   * Note [DeviceErrno publish without a compile-time seam]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every IoError records its errno in the calling Haskell thread's
+   * DeviceErrno cell (the C rule: failure sets errno, success preserves
+   * it). The publish is reflective and best-effort: this file must still
+   * compile standalone under a bare javac of this file plus a probe (the
+   * w256 triad does exactly that, with no --source-path), so it cannot
+   * name DeviceErrno. When the full RTS is on the runtime classpath the
+   * cell is present and every failure lands there (See Note [WithFile
+   * structured errors]); when it is absent (a standalone probe) the
+   * publish is a silent no-op and the structured IoError still carries
+   * the code. The lookup is resolved once per process; failures are cold
+   * paths, so no steady-state cost is paid.
+   */
+
+  /** Best-effort {@code DeviceErrno.set(errno)} (see the Note above). */
+  private static void publishErrno(int errno) {
+    try {
+      java.lang.reflect.Method set = ErrnoPublish.SET;
+      if (set != null) {
+        set.invoke(null, errno);
+      }
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+      // Best-effort only: the IoError itself is the report.
+    }
+  }
+
+  /** One-time reflective resolution of the errno cell (see the Note above). */
+  private static final class ErrnoPublish {
+    static final java.lang.reflect.Method SET = resolve();
+
+    private static java.lang.reflect.Method resolve() {
+      try {
+        return Class.forName("ghcjvm.rts.DeviceErrno").getMethod("set", int.class);
+      } catch (ReflectiveOperationException | LinkageError | SecurityException e) {
+        return null;
+      }
+    }
+  }
+
+  /**
+   * Map a failure to its POSIX errno for the structured report (and the
+   * DeviceErrno cell, via {@link #publishErrno}). Class checks come first; the message table
+   * mirrors {@code DeviceWrite.errnoFor} over the C-locale strerror text
+   * (the JVM never sets {@code LC_MESSAGES}, so it is English on every
+   * host locale). EPIPE is the one errno with a silent-exit side effect in
+   * GHC's TopHandler, so only an explicit broken-pipe signal maps to it;
+   * anything unrecognized defaults to EIO, which is always reported.
+   */
   public static int errnoFor(Throwable failure) {
     if (failure instanceof NoSuchFileException) {
       return ENOENT;
@@ -550,6 +758,12 @@ public final class WithFileIoOps {
     }
     if (failure instanceof NotDirectoryException) {
       return ENOTDIR;
+    }
+    // A channel closed under a live handle (null message) is EBADF, never
+    // EIO: it answers the same use-after-close question as a removed table
+    // entry. Covers AsynchronousCloseException/ClosedByInterruptException.
+    if (failure instanceof java.nio.channels.ClosedChannelException) {
+      return EBADF;
     }
     if (failure instanceof java.nio.file.FileSystemException e) {
       String reason = e.getReason();
@@ -564,21 +778,101 @@ public final class WithFileIoOps {
           return EPIPE;
         }
       }
-      return EIO;
     }
     if (failure instanceof java.io.FileNotFoundException) {
       return ENOENT;
     }
-    if (failure instanceof IOException) {
+    if (failure instanceof IOException e) {
+      String m = e.getMessage();
+      if (m != null) {
+        if (m.equals("Broken pipe") || m.contains("Broken pipe")) {
+          return EPIPE;
+        }
+        if (m.equals("No space left on device") || m.contains("No space left")) {
+          return ENOSPC;
+        }
+        if (m.equals("Stream Closed")
+            || m.equals("Closed")
+            || m.equals("Bad file descriptor")
+            || m.equals("Channel closed")) {
+          return EBADF;
+        }
+        if (m.equals("Is a directory") || m.contains("Is a directory")) {
+          return EISDIR;
+        }
+        if (m.equals("No such file or directory")) {
+          return ENOENT;
+        }
+        if (m.equals("Permission denied")) {
+          return EACCES;
+        }
+        if (m.equals("Invalid argument")) {
+          return EINVAL;
+        }
+        if (m.equals("Not a directory")) {
+          return ENOTDIR;
+        }
+        if (m.equals("File exists")) {
+          return EEXIST;
+        }
+      }
       return EIO;
     }
     if (failure instanceof SecurityException) {
       return EACCES;
     }
+    // A channel that refuses the direction (NonReadable/NonWritableChannel)
+    // reports the handle-state violation, like the mode pre-checks below.
+    if (failure instanceof IllegalStateException) {
+      return EBADF;
+    }
     if (failure instanceof IllegalArgumentException) {
       return EINVAL;
     }
     return EIO;
+  }
+
+  /**
+   * C-locale strerror text for a {@link #errnoFor} code, rendered into the
+   * {@link IoError} message so the top handler shows both the POSIX name
+   * and the numeric code (GHC native shape: {@code does not exist (No such
+   * file or directory)}). Unknown codes stay explicit, never blank.
+   */
+  public static String strerror(int errno) {
+    if (errno == ENOENT) {
+      return "No such file or directory";
+    }
+    if (errno == EACCES) {
+      return "Permission denied";
+    }
+    if (errno == EBADF) {
+      return "Bad file descriptor";
+    }
+    if (errno == EEXIST) {
+      return "File exists";
+    }
+    if (errno == EINVAL) {
+      return "Invalid argument";
+    }
+    if (errno == EISDIR) {
+      return "Is a directory";
+    }
+    if (errno == ENOTDIR) {
+      return "Not a directory";
+    }
+    if (errno == EIO) {
+      return "Input/output error";
+    }
+    if (errno == ENOSPC) {
+      return "No space left on device";
+    }
+    if (errno == EPIPE) {
+      return "Broken pipe";
+    }
+    if (errno == ESPIPE) {
+      return "Illegal seek";
+    }
+    return "Unknown error";
   }
 
   /** Live table entry or a structured EBADF (never null, never NPE). */
