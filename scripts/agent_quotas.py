@@ -27,7 +27,7 @@ and never raise: missing binaries, timeouts, malformed JSON and provider
 
 Usage::
 
-    python3 scripts/agent_quotas.py [--json]
+    python3 scripts/agent_quotas.py [--json | --self-test]
 """
 
 from __future__ import annotations
@@ -552,6 +552,30 @@ def parse_codexbar_payload(raw_json: str,
 _PTY_TIMEOUT_S = 9.0
 _PTY_MAX_BYTES = 256 * 1024
 _PTY_SEND_DELAY_S = 1.5
+# Note [w259 grok/codex PTY tolerance]: the ``grok`` and ``codex`` TUIs start
+# noticeably slower than ``muse``/``claude``/``agy`` and swallow a single
+# early ``/usage`` keystroke while their splash screen is still painting
+# (live ``stale: true, stale_reason: 'pty probe failed or timed out'`` cards
+# for grok/codex while the other three providers succeed). Each provider
+# therefore gets its own budget/send-delay below; ``grok``/``codex`` tolerate
+# a slower boot and re-send ``/usage`` until output settles (See
+# _run_headless_pty). Caps stay small so the 180s Cockpit quota daemon never
+# stalls: worst case ~14s for one grok probe, still bounded and parallel.
+_PTY_PROVIDER_TIMEOUT_S = {
+    "grok": 14.0,
+    "codex": 12.0,
+}
+_PTY_PROVIDER_SEND_DELAY_S = {
+    "grok": 2.5,
+    "codex": 2.0,
+}
+# Re-send ``/usage`` while the TUI has shown no ``%`` yet (slow-boot splash
+# swallowed the first keystrokes); stops resending once output settles or
+# less than this many seconds of budget remain.
+_PTY_RESEND_INTERVAL_S = 2.5
+_PTY_RESEND_TAIL_S = 2.0
+# Grace between SIGTERM and SIGKILL when reaping a lingering PTY child.
+_PTY_TERM_GRACE_S = 0.5
 _PTY_FALLBACK_BIN_DIRS = (
     "/etc/profiles/per-user/angerman/bin",
     "~/.nix-profile/bin",
@@ -627,10 +651,12 @@ def _pty_enabled() -> bool:
         return True
 
 
-def _pty_budget_s(timeout_s: object) -> float:
-    """Per-provider PTY budget: min(caller timeout, 6s), >= 1s (never raises).
+def _pty_budget_s(timeout_s: object, provider: str = "") -> float:
+    """Per-provider PTY budget in seconds (never raises).
 
-    Overridable via ``AGENT_QUOTAS_PTY_TIMEOUT_S`` for tests.
+    ``min(caller timeout, provider cap)`` clamped to ``[1.0, 30.0]``;
+    ``grok``/``codex`` get the roomier w259 caps, the rest share the
+    default. Overridable via ``AGENT_QUOTAS_PTY_TIMEOUT_S`` for tests.
     """
     try:
         override = _os.environ.get("AGENT_QUOTAS_PTY_TIMEOUT_S", "")
@@ -639,9 +665,23 @@ def _pty_budget_s(timeout_s: object) -> float:
     except (TypeError, ValueError):
         pass
     try:
-        return max(1.0, min(float(timeout_s), _PTY_TIMEOUT_S))  # type: ignore[arg-type]
+        cap = _PTY_PROVIDER_TIMEOUT_S.get(str(provider or "").lower(),
+                                          _PTY_TIMEOUT_S)
+    except Exception:
+        cap = _PTY_TIMEOUT_S
+    try:
+        return max(1.0, min(float(timeout_s), cap))  # type: ignore[arg-type]
     except (TypeError, ValueError):
-        return _PTY_TIMEOUT_S
+        return cap
+
+
+def _pty_send_delay_s(provider: str = "") -> float:
+    """Initial ``/usage`` keystroke delay for a provider (never raises)."""
+    try:
+        return max(0.0, float(_PTY_PROVIDER_SEND_DELAY_S.get(
+            str(provider or "").lower(), _PTY_SEND_DELAY_S)))
+    except (TypeError, ValueError):
+        return _PTY_SEND_DELAY_S
 
 
 def _resolve_pty_cmd(provider: str,
@@ -656,14 +696,25 @@ def _resolve_pty_cmd(provider: str,
                + _re.sub(r"[^A-Za-z0-9]", "_", provider).upper())
         override = _os.environ.get(key, "").strip()
         if override:
+            override = _expand_headless_path(override)
             if _os.path.isfile(override) and _os.access(override, _os.X_OK):
                 return (override,) + tuple(cmd[1:])
             return None
         found = _shutil.which(cmd[0])
         if not found:
+            # Note [w259 launchd fallback bindirs]: launchd/headless
+            # daemons run with a minimal ``PATH`` (and sometimes no
+            # ``HOME`` at all, which makes ``~`` expansion a no-op), so
+            # resolve the per-user profile bindirs explicitly with a
+            # headless-safe home lookup instead of bare ``expanduser``.
             for bindir in _PTY_FALLBACK_BIN_DIRS:
-                cand = _Path(bindir).expanduser() / cmd[0]
-                if cand.is_file() and _os.access(str(cand), _os.X_OK):
+                cand = _Path(_expand_headless_path(bindir)) / cmd[0]
+                try:
+                    usable = cand.is_file() and _os.access(
+                        str(cand), _os.X_OK)
+                except (OSError, ValueError):
+                    usable = False
+                if usable:
                     found = str(cand)
                     break
         if not found:
@@ -673,8 +724,66 @@ def _resolve_pty_cmd(provider: str,
         return None
 
 
+def _expand_headless_path(path: str) -> str:
+    """Expand ``~`` without relying on ``HOME`` (never raises).
+
+    ``Path.expanduser`` is a no-op when ``HOME`` is unset (typical for
+    launchd agents), which silently disables the per-user profile fallback
+    bindirs. Fall back to the password database, then the well-known
+    macOS home for this fleet, so
+    ``/etc/profiles/per-user/angerman/bin/...`` and
+    ``~/.nix-profile/bin`` resolve cleanly in headless environments.
+    """
+    try:
+        text = str(path or "")
+    except Exception:
+        return ""
+    if not text.startswith("~"):
+        return text
+    try:
+        expanded = _os.path.expanduser(text)
+    except Exception:
+        expanded = text
+    if not expanded.startswith("~"):
+        return expanded
+    home = ""
+    try:
+        home = (_os.environ.get("HOME") or "").strip()
+    except Exception:
+        home = ""
+    if not home:
+        try:
+            import pwd as _pwd
+            home = str(_pwd.getpwuid(_os.getuid()).pw_dir or "")
+        except Exception:
+            home = ""
+    if not home:
+        home = "/Users/angerman"
+    try:
+        if text == "~":
+            return home
+        if text.startswith("~/"):
+            return home + text[1:]
+    except Exception:
+        pass
+    return text
+
+
+# Lone ESC charset selects (``ESC ( B`` / ``ESC ) 0``), ``ESC 7/8/M/E``
+# save/restore/cursor motions and single-character CSI (``\x9b``) are not
+# ``ESC [`` sequences but show up in slow TUI dumps (grok/codex splash).
+_ANSI_ESC_SIMPLE_RE = _re.compile(r"\x1b[()][0-9A-B]|\x1b[=>MEH789c]")
+_ANSI_C1_CSI_RE = _re.compile(r"\x9b[0-9;?]*[a-zA-Z]")
+
+
 def _strip_pty_text(raw: bytes) -> str:
-    """Decode PTY bytes and strip ANSI/OSC/control sequences (never raises)."""
+    """Decode PTY bytes and strip ANSI/OSC/control sequences (never raises).
+
+    Carriage returns become newlines first so ``\\r``-overwritten progress
+    bars (``39%\\r40%``) survive as separate parseable lines instead of one
+    fused blob; braille spinners and box-drawing residue are kept (the
+    weekly parsers already skip them) while ESC/CSI/OSC/C1 noise goes.
+    """
     try:
         text = raw.decode("utf-8", "replace")
     except Exception:
@@ -682,27 +791,92 @@ def _strip_pty_text(raw: bytes) -> str:
     try:
         text = _ANSI_OSC_RE.sub("", text)
         text = _ANSI_CSI_RE.sub("", text)
+        text = _ANSI_C1_CSI_RE.sub("", text)
+        text = _ANSI_ESC_SIMPLE_RE.sub("", text)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         text = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
     except Exception:
         pass
     return text
 
 
+def _reap_pty_child(proc: object) -> None:
+    """Terminate and reap a PTY child process (never raises, no zombies).
+
+    Sends ``SIGTERM`` to the child's process group first so slow TUIs
+    (grok/codex) exit gracefully, escalates to ``SIGKILL`` after a short
+    grace, and always ``wait()``s so no zombie PTY child lingers — even
+    when the child already exited on its own (``poll``/``wait`` reaps it).
+    File descriptors are owned by the caller.
+    """
+    try:
+        poll = getattr(proc, "poll", None)
+        if not callable(poll):
+            return
+        try:
+            alive = proc.poll() is None  # type: ignore[union-attr]
+        except Exception:
+            alive = True
+        if alive:
+            try:
+                _os.killpg(int(proc.pid), _signal.SIGTERM)  # type: ignore[union-attr]
+            except (OSError, ProcessLookupError, TypeError, ValueError):
+                try:
+                    proc.terminate()  # type: ignore[union-attr]
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=_PTY_TERM_GRACE_S)  # type: ignore[union-attr]
+            except Exception:
+                try:
+                    try:
+                        _os.killpg(int(proc.pid),  # type: ignore[union-attr]
+                                   _signal.SIGKILL)
+                    except (OSError, ProcessLookupError,
+                            TypeError, ValueError):
+                        proc.kill()  # type: ignore[union-attr]
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=2.0)  # type: ignore[union-attr]
+                except Exception:
+                    pass
+        else:
+            try:
+                proc.wait(timeout=2.0)  # type: ignore[union-attr]
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def _run_headless_pty(argv: tuple[str, ...] | list[str],
                      send_text: str | None = None,
-                     timeout_s: float = _PTY_TIMEOUT_S) -> str:
+                     timeout_s: float = _PTY_TIMEOUT_S,
+                     send_delay_s: float | None = None) -> str:
     """Run *argv* under a headless pty and capture output (never raises).
 
     Uses ``pty.openpty`` with an 80x24 window, non-blocking ``select`` reads,
     and an absolute deadline; the child runs in its own session and is
-    SIGKILLed + reaped on timeout so this returns cleanly in ~5s. Returns
-    ``""`` on any failure (missing pty, spawn error, timeout with no
-    output). Raw output is ANSI-stripped; callers must parse, never echo.
+    SIGTERMed, then SIGKILLed, and reaped (See _reap_pty_child) so this
+    returns cleanly within budget and leaves no zombie PTY children and no
+    open fds behind. The ``send_text`` keystrokes (``/usage``) go out after
+    *send_delay_s* and are re-sent while the TUI shows no ``%`` yet, so a
+    slow-boot splash that swallows the first keystrokes (grok/codex) still
+    settles. Returns ``""`` on any failure (missing pty, spawn error,
+    timeout with no output). Raw output is ANSI-stripped; callers must
+    parse, never echo.
     """
     try:
         budget = max(0.5, min(30.0, float(timeout_s)))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         budget = _PTY_TIMEOUT_S
+    try:
+        first_delay = max(0.0, float(send_delay_s)
+                          if send_delay_s is not None
+                          else _PTY_SEND_DELAY_S)
+    except (TypeError, ValueError):
+        first_delay = _PTY_SEND_DELAY_S
     try:
         master, slave = _pty.openpty()
     except Exception:
@@ -733,20 +907,31 @@ def _run_headless_pty(argv: tuple[str, ...] | list[str],
             pass
         chunks: list[bytes] = []
         total = 0
+        saw_percent = send_text is None
         deadline = _time.monotonic() + budget
-        send_at = _time.monotonic() + _PTY_SEND_DELAY_S
-        sent = send_text is None
+        next_send_at = _time.monotonic() + first_delay
+        # Settle break: once a ``%`` reading arrived and the child goes
+        # quiet for a moment, the TUI has settled — no need to hold the
+        # full budget while a lingering TUI idles (keeps the 180s daemon
+        # snappy and responders reaped promptly).
+        last_data_at = _time.monotonic()
         while True:
             now = _time.monotonic()
             if now >= deadline:
                 break
-            if not sent and now >= send_at:
+            # (Re-)send ``/usage`` once the TUI had time to boot, and keep
+            # re-sending while it shows no ``%`` yet: slow grok/codex
+            # splashes swallow the first keystrokes. Stop resending in the
+            # tail so the last output can settle before the deadline.
+            if (send_text is not None and now >= next_send_at
+                    and now + _PTY_RESEND_TAIL_S < deadline
+                    and not saw_percent):
                 try:
                     _os.write(master, send_text.encode(  # type: ignore[union-attr]
                         "utf-8", "replace"))
                 except OSError:
                     pass
-                sent = True
+                next_send_at = now + _PTY_RESEND_INTERVAL_S
             wait = min(0.25, max(0.0, deadline - now))
             try:
                 ready, _, _ = _select.select([master], [], [], wait)
@@ -758,6 +943,8 @@ def _run_headless_pty(argv: tuple[str, ...] | list[str],
                 except Exception:
                     alive = True
                 if not alive:
+                    break
+                if saw_percent and (now - last_data_at) > 1.0:
                     break
                 continue
             try:
@@ -780,32 +967,20 @@ def _run_headless_pty(argv: tuple[str, ...] | list[str],
                 continue
             chunks.append(chunk)
             total += len(chunk)
+            last_data_at = _time.monotonic()
+            if not saw_percent and b"%" in chunk:
+                saw_percent = True
             if total >= _PTY_MAX_BYTES:
                 break
         return _strip_pty_text(b"".join(chunks))
     except Exception:
         return ""
     finally:
+        # Graceful SIGTERM first, SIGKILL escalation, always reaped; then
+        # the master fd is closed so neither zombies nor fds linger.
         try:
-            if proc is not None and proc.poll() is None:
-                try:
-                    _os.killpg(proc.pid, _signal.SIGKILL)
-                except (OSError, ProcessLookupError):
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-                try:
-                    proc.wait(timeout=2.0)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-                    try:
-                        proc.wait(timeout=2.0)
-                    except Exception:
-                        pass
+            if proc is not None:
+                _reap_pty_child(proc)
         except Exception:
             pass
         try:
@@ -847,16 +1022,36 @@ def parse_pty_usage(provider: str, text: object) -> dict:
     except Exception:
         scrubbed = ""
     windows: list[dict] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
     plan = ""
 
+    def _clean_reset(text: str) -> str:
+        """Collapse whitespace, trim spinner residue (never raises)."""
+        try:
+            collapsed = " ".join(str(text or "").split())
+            return _re.sub(r"[\u2800-\u28ff\u2500-\u259f\s]+$", "",
+                           collapsed).strip()
+        except Exception:
+            try:
+                return " ".join(str(text or "").split())
+            except Exception:
+                return ""
+
     def _add(entry: dict | None) -> None:
+        # Last match wins per window name: TUIs repaint the same line as
+        # output settles (``39%`` splash, then the real ``40%``), so the
+        # later (settled) reading replaces the earlier one in place.
         if not isinstance(entry, dict):
             return
         key = str(entry.get("name", ""))
         if key in seen:
+            try:
+                windows[seen[key]] = entry
+            except (IndexError, KeyError):
+                windows.append(entry)
+                seen[key] = len(windows) - 1
             return
-        seen.add(key)
+        seen[key] = len(windows)
         windows.append(entry)
 
     try:
@@ -866,9 +1061,13 @@ def parse_pty_usage(provider: str, text: object) -> dict:
             except (TypeError, ValueError):
                 continue
             title = " ".join(str(match.group("window")).split())
-            resets = str(match.group("resets")).strip()
+            resets = _clean_reset(match.group("resets"))
             if resets.startswith("1970-"):
-                resets = ""
+                # Epoch-zero reset clock = no live quota data behind this
+                # row (e.g. the ``Claude and GPT models`` filler); emitting
+                # it as ``used 0.0%`` would fake a full quota and clobber
+                # the genuine window under last-wins settling. Skip it.
+                continue
             lowered = title.lower()
             if "weekly" in lowered or "week" in lowered:
                 minutes = 10080.0
@@ -892,7 +1091,7 @@ def parse_pty_usage(provider: str, text: object) -> dict:
             scope = " ".join(str(match.group("scope")).split()).lower()
             name = "Weekly" if scope == "all models" else (scope.title()
                                                            or "Weekly")
-            reset = " ".join(str(match.group("reset")).split())
+            reset = _clean_reset(match.group("reset"))
             _add(_pty_window(used, reset, "", name, 10080.0))
         for match in _PTY_WEEKLY_PAREN_PLAN_RE.finditer(scrubbed):
             raw_plan = " ".join(str(match.group("plan")).split())
@@ -902,7 +1101,7 @@ def parse_pty_usage(provider: str, text: object) -> dict:
                 used = max(0.0, min(100.0, float(match.group("used"))))
             except (TypeError, ValueError):
                 continue
-            reset = " ".join(str(match.group("reset")).split())
+            reset = _clean_reset(match.group("reset"))
             _add(_pty_window(used, reset, "", "Weekly", 10080.0))
             if not plan:
                 plan = _clean_str(raw_plan, 80)
@@ -919,7 +1118,7 @@ def parse_pty_usage(provider: str, text: object) -> dict:
             prefix = scrubbed[line_start:match.start()]
             if "Current week" in prefix:
                 continue
-            reset = " ".join(str(match.group("reset")).split())
+            reset = _clean_reset(match.group("reset"))
             lowered_plan = raw_plan.lower()
             name = ("Weekly" if "weekly" in lowered_plan
                     else raw_plan[:60] or "Usage")
@@ -969,10 +1168,12 @@ def _probe_pty(provider: str, timeout_s: float = 15.0) -> dict | None:
     """Probe one provider via native headless PTY ``/usage`` (never raises).
 
     Tries fast print mode first (``claude``/``antigravity``), then the
-    interactive TUI with ``/usage`` keystrokes. Returns the normalized
-    ``ok`` card, or ``None`` when PTY probing is disabled, the binary is
-    missing, the child times out silently, or nothing parses — callers
-    then keep the codexbar card (and the LKG fallback below it).
+    interactive TUI with ``/usage`` keystrokes. ``grok``/``codex`` get a
+    roomier budget and later, repeated keystrokes for their slow-boot TUIs
+    (See _pty_budget_s). Returns the normalized ``ok`` card, or ``None``
+    when PTY probing is disabled, the binary is missing, the child times
+    out silently, or nothing parses — callers then keep the codexbar card
+    (and the LKG fallback below it).
     """
     try:
         prov = str(provider or "").strip().lower()
@@ -981,9 +1182,13 @@ def _probe_pty(provider: str, timeout_s: float = 15.0) -> dict | None:
     if not prov or not _pty_enabled():
         return None
     try:
-        budget = _pty_budget_s(timeout_s)
+        budget = _pty_budget_s(timeout_s, prov)
     except Exception:
         budget = _PTY_TIMEOUT_S
+    try:
+        send_delay = _pty_send_delay_s(prov)
+    except Exception:
+        send_delay = _PTY_SEND_DELAY_S
     candidates: list[tuple[bool, tuple[str, ...]]] = []
     try:
         if prov in _PTY_PRINT_COMMANDS:
@@ -1001,7 +1206,8 @@ def _probe_pty(provider: str, timeout_s: float = 15.0) -> dict | None:
             continue
         try:
             text = _run_headless_pty(
-                resolved, _PTY_TUI_SEND if interactive else None, budget)
+                resolved, _PTY_TUI_SEND if interactive else None, budget,
+                send_delay if interactive else 0.0)
         except Exception:
             continue
         if not text or not text.strip():
@@ -1368,10 +1574,67 @@ def probe_agent_quotas(providers: tuple[str, ...] | list[str]
     return result
 
 
+def self_test(timeout_s: float = 10.0) -> dict:
+    """Probe all providers and summarize health as JSON (never raises).
+
+    Emits the exact ``cockpit_server`` quota-snapshot schema (``probed``,
+    ``probed_at``, ``cli_found``, ``providers`` with per-provider
+    ``provider``/``label``/``status``/``error``/``plan``/``windows``/
+    ``pace``/``updated_at``/``stale``/``weekly`` cards) plus a ``self_test``
+    summary (``ok`` + per-provider statuses). Powers ``--self-test`` and
+    stays byte-shape compatible with the snapshot ``cockpit_server``
+    consumes, so Cockpit never chokes on a missing/timed-out CLI.
+    """
+    try:
+        result = probe_agent_quotas(timeout_s=timeout_s)
+    except Exception:
+        result = {"probed": False, "probed_at": _utc_now_iso(),
+                  "cli_found": False, "providers": []}
+    if not isinstance(result, dict):
+        result = {"probed": False, "probed_at": _utc_now_iso(),
+                  "cli_found": False, "providers": []}
+    try:
+        providers = result.get("providers")
+        if not isinstance(providers, list):
+            providers = []
+        by_status = {}
+        for card in providers:
+            if isinstance(card, dict):
+                by_status[str(card.get("provider") or "?")] = str(
+                    card.get("status") or "?")
+        summary = {"ok": bool(result.get("probed")),
+                   "cli_found": bool(result.get("cli_found")),
+                   "providers": by_status}
+    except Exception:
+        summary = {"ok": False, "cli_found": False, "providers": {}}
+    try:
+        result = dict(result)
+        result["self_test"] = summary
+    except Exception:
+        pass
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for manual testing (never raises)."""
     args = list(_sys.argv[1:] if argv is None else argv)
     as_json = "--json" in args
+    want_self_test = "--self-test" in args
+    if want_self_test:
+        try:
+            result = self_test()
+        except Exception:
+            result = {"probed": False, "probed_at": _utc_now_iso(),
+                      "cli_found": False, "providers": [],
+                      "self_test": {"ok": False}}
+        try:
+            print(_json.dumps(result, indent=2, sort_keys=True))
+        except Exception:
+            print("{}")
+        try:
+            return 0 if result.get("self_test", {}).get("ok") else 1
+        except Exception:
+            return 1
     try:
         result = probe_agent_quotas()
     except Exception:
