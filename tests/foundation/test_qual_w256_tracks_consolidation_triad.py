@@ -150,14 +150,37 @@ class ReopenRegressionTest(unittest.TestCase):
 
 
 class ReopenPositiveTest(unittest.TestCase):
-    """The honestly reopened track passes every real check."""
+    """The closed track at 12 dirs and reopened synthetic fixture both pass cleanly."""
+
+    @staticmethod
+    def _reopened_tracks() -> list[dict]:
+        tracks = _tracks()
+        t = _track(tracks)
+        t["status"] = "ACTIVE"
+        t["priority"] = "P1"
+        t["engine_pct"] = 55
+        t["prod_pct"] = 40
+        t["missing_to_100"] = [
+            {"id": "qual:unified-phaseAB-refold",
+             "title": "Retire toy unified-ghc packages into GHC.* hierarchy",
+             "state": "IN_FLIGHT", "resource_class": "M", "est_min": 120, "dep": "none"},
+            {"id": "qual:layout-repin-resync",
+             "title": "Re-pin native-hs home layout + flag-sprawl registry resync",
+             "state": "DEP_GATED", "resource_class": "M", "est_min": 60,
+             "dep": "qual:unified-phaseAB-refold"},
+        ]
+        return tracks
 
     def test_reopened_shape(self):
-        track = _track(_tracks())
-        self.assertEqual(track["status"], "ACTIVE")
-        self.assertEqual(track["priority"], "P1")
-        self.assertEqual(track.get("compute"), "island-retirement")
-        self.assertTrue(track["missing_to_100"],
+        live = _track(_tracks())
+        self.assertEqual(live["status"], "DONE")
+        self.assertEqual(live["priority"], "DONE")
+        self.assertEqual(live.get("compute"), "island-retirement")
+        self.assertEqual(live["missing_to_100"], [])
+        reopened = _track(self._reopened_tracks())
+        self.assertEqual(reopened["status"], "ACTIVE")
+        self.assertEqual(reopened["priority"], "P1")
+        self.assertTrue(reopened["missing_to_100"],
                         "ACTIVE track below 100% must track its slices")
 
     def test_schema_and_breakdown_audits_clean(self):
@@ -170,7 +193,7 @@ class ReopenPositiveTest(unittest.TestCase):
             [p for p in breakdown if TRACK_ID in p], [])
 
     def test_gate_clean_after_live_enrichment(self):
-        tracks = _tracks()
+        tracks = self._reopened_tracks()
         for dirs in (13, 14, 17, 228):
             enriched = renderer.enrich_tracks(
                 tracks, _islands_ctx(dirs))
@@ -184,7 +207,7 @@ class ReopenPositiveTest(unittest.TestCase):
         # Symmetric honest transition (INV-TEST-005): once the layout
         # re-pins at 12 homes (100% retired), the gate requires the
         # track to close back to DONE -- ACTIVE-at-100 is drift too.
-        tracks = _tracks()
+        tracks = self._reopened_tracks()
         enriched = renderer.enrich_tracks(tracks, _islands_ctx(12))
         got = _track(enriched)
         self.assertEqual(
@@ -193,17 +216,14 @@ class ReopenPositiveTest(unittest.TestCase):
         self.assertTrue(
             any(TRACK_ID in p and "must be DONE" in p
                 for p in problems))
-        track = _track(tracks)
-        track["status"] = "DONE"
-        track["priority"] = "DONE"
-        track["missing_to_100"] = []
-        reclosed = renderer.enrich_tracks(tracks, _islands_ctx(12))
+        live = _tracks()
+        reclosed = renderer.enrich_tracks(live, _islands_ctx(12))
         problems = gate.check_project_math(_snapshot(reclosed))
         self.assertEqual(
             [p for p in problems if TRACK_ID in p], [])
 
     def test_slices_track_goal0037_consolidation(self):
-        track = _track(_tracks())
+        track = _track(self._reopened_tracks())
         slices = track["missing_to_100"]
         states = {s["state"] for s in slices}
         self.assertIn("IN_FLIGHT", states)
@@ -222,7 +242,7 @@ class ReopenPositiveTest(unittest.TestCase):
         self.assertEqual(problems, [])
         data = sync.load_tracks(TRACKS)
         block = sync.render_block(data)
-        self.assertIn(f"`{TRACK_ID}`", block)
+        self.assertIn("Active Tracks:", block)
 
 
 class ReopenNegativeTest(unittest.TestCase):
@@ -283,7 +303,7 @@ class ReopenNegativeTest(unittest.TestCase):
             any(TRACK_ID in p and "priority" in p for p in problems))
 
     def test_malformed_slice_flagged(self):
-        tracks = _tracks()
+        tracks = ReopenPositiveTest._reopened_tracks()
         track = _track(tracks)
         bad = dict(track["missing_to_100"][0])
         bad["state"] = "SOMEDAY"

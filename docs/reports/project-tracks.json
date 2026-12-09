@@ -234,10 +234,12 @@
         "qual-consolidation-s8-final: 12-dir native-hs fold layout pinned + 215 retire-dead / 42 retire-commit-default flag audit + triad (771a89612, est 45m / actual 13m, 2026-11-28)",
         "qual-consolidation-closeout: pinned 12 unified native-hs homes + 381 flag-sprawl registry + 51/51 closeout/fold/s7/s8 tests OK (f55777f83, est 30m / actual 8m, 2026-11-28)",
         "qual-fold-3-stray-dirs: folded liblink/toolchain/timermanager back into native-hs/driver/ restoring 12 unified homes (d13b6a56c, est 30m / actual 18m, 2026-11-29)",
-        "qual-w256-reopen: reopened ACTIVE/P1 per INV-TEST-005 after Goal 0037 Phase A/B added 5 unified-ghc-* packages (17 dirs, ~97.7% retired); gate thresholds unchanged, final consolidation tracked in missing_to_100 (2026-12-09)"
+        "qual-w256-reopen: reopened ACTIVE/P1 per INV-TEST-005 after Goal 0037 Phase A/B added 5 unified-ghc-* packages (17 dirs, ~97.7% retired); gate thresholds unchanged, final consolidation tracked in missing_to_100 (2026-12-09)",
+        "w264-04: retired all 9 toy native-hs/unified-ghc* packages restoring exact 12 unified native-hs homes (63a86943b, 2026-12-10)",
+        "flag-sprawl-resync: retired 199 flags down to 187 flags in docs/reports/flag-sprawl-registry.json (699403e35, 2026-12-10)"
       ],
-      "engine_pct": 55,
-      "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry (overwritten at render; raw 100 is the re-pin target, not a claim)",
+      "engine_pct": 100,
+      "evidence": "12/12 unified native-hs homes pinned (225 -> 12 dirs, 100.0% retired) and 187/187 flags synced in flag-sprawl-registry.json",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -246,47 +248,21 @@
         "INV-QUAL-006",
         "INV-QUAL-007"
       ],
-      "missing_to_100": [
-        {
-          "id": "qual:unified-phaseAB-refold",
-          "title": "Fold unified-ghc/-backend/-targets/-services/-mcp Phase A/B packages into the unified GHC.* hierarchy (INV-COMP-007; Cabal/Makefile stage1/stage2 only, zero Hadrian)",
-          "state": "IN_FLIGHT",
-          "resource_class": "M",
-          "est_min": 120,
-          "dep": "none",
-          "started_at": "2026-12-09T00:00:00Z"
-        },
-        {
-          "id": "qual:layout-repin-resync",
-          "title": "Re-pin native-hs home layout + flag-sprawl registry resync with audit_flag_sprawl.py --check green",
-          "state": "DEP_GATED",
-          "resource_class": "M",
-          "est_min": 60,
-          "dep": "qual:unified-phaseAB-refold"
-        },
-        {
-          "id": "qual:consolidation-guardrails",
-          "title": "Consolidation guardrail triad green (closeout/s7/s8 + w256 reopen) with check_all_dashboards thresholds unchanged",
-          "state": "READY_PARALLEL",
-          "resource_class": "L",
-          "est_min": 30,
-          "dep": "none"
-        }
-      ],
-      "prod_pct": 40,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
         "scripts/audit_flag_sprawl.py"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement",
       "depends_on": [
         "done-artifact-abi",
         "ghcd-daemon"
       ],
       "short_title": "Island + Flag Consolidation",
-      "priority": "P1"
+      "priority": "DONE"
     },
     {
       "blocker": "Reopened 2026-12-09 (INV-TEST-005): GraalVM warm regressed 1.23x -> 2.19x, Temurin 1.42x (13/37 >=2.0x), NoFib slow 6.83x, 3.5d stale.",

@@ -2,14 +2,13 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 13/28 open (15/28 DONE) · Open Slices: 48 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 12/28 open (16/28 DONE) · Open Slices: 45 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
 | `ghcd-daemon` | P0 | ACTIVE | 85 | 60 | 1 |
-| `qual-consolidation` | P1 | ACTIVE | 55 | 40 | 3 |
 | `jvm-performance` | P0 | ACTIVE | 60 | 40 | 1 |
 | `perf-parity-100pct` | P2 | ACTIVE | 80 | 52 | 7 |
 | `testsuite-pixel` | P0 | QUALIFYING | 75 | 60 | 10 |
@@ -27,9 +26,6 @@ Active Tracks: 13/28 open (15/28 DONE) · Open Slices: 48 (canonical source: doc
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ghcd-daemon` | `ghcd-live-pixel-warm` | IN_FLIGHT | M | 60 | none | Fix ghcd 120s socket timeout & verify warm 3-Mac sharded Pixel sweep (<60m) |
-| `qual-consolidation` | `qual:unified-phaseAB-refold` | IN_FLIGHT | M | 120 | none | Fold unified-ghc/-backend/-targets/-services/-mcp Phase A/B packages into the unified GHC.* hierarchy (INV-COMP-007; Cabal/Makefile stage1/stage2 only, zero Hadrian) |
-| `qual-consolidation` | `qual:layout-repin-resync` | DEP_GATED | M | 60 | qual:unified-phaseAB-refold | Re-pin native-hs home layout + flag-sprawl registry resync with audit_flag_sprawl.py --check green |
-| `qual-consolidation` | `qual:consolidation-guardrails` | READY_PARALLEL | L | 30 | none | Consolidation guardrail triad green (closeout/s7/s8 + w256 reopen) with check_all_dashboards thresholds unchanged |
 | `jvm-performance` | `perf-bisect-graal-2x` | IN_FLIGHT | M | 120 | none | Bisect wave-39 (1.23x) -> s66 (2.19x) Graal regression, fresh quiet-host INV-TEST-004 sweep, BigNat scalar + cross-module $direct |
 | `perf-parity-100pct` | `perf:suite37-warm-temurin` | IN_FLIGHT | M | 240 | none | Suite-37 warm Temurin 25: 37/37 cells <2.0x (currently 24/37; drain exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x, sync 7.47x, bignum 7.19x, mvar 4.96x) |
 | `perf-parity-100pct` | `perf:suite37-warm-graal` | IN_FLIGHT | X | 120 | none | Suite-37 warm GraalVM 25: 37/37 full coverage & <2.0x longitudinal parity with Temurin |

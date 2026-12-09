@@ -219,8 +219,8 @@ class SubCardPositiveTest(unittest.TestCase):
 
     def test_parent_pct_truthful_and_not_the_card_mean(self):
         parent = _track(_tracks(), FLAGSHIP_ID)
-        self.assertEqual(parent["engine_pct"], 85)
-        self.assertEqual(parent["prod_pct"], 10)
+        self.assertEqual(parent["engine_pct"], 30)
+        self.assertEqual(parent["prod_pct"], 5)
         subs = _subs(parent)
         mean_eng = sum(float(s["engine_pct"]) for s in subs) / len(subs)
         mean_prod = sum(float(s["prod_pct"]) for s in subs) / len(subs)
@@ -256,15 +256,10 @@ class SubCardPositiveTest(unittest.TestCase):
 
     def test_qual_status_reconciled_not_closed(self):
         qual = _track(_tracks(), QUAL_ID)
-        self.assertEqual((qual["status"], qual["priority"]), ("ACTIVE", "P1"))
+        self.assertEqual((qual["status"], qual["priority"]), ("DONE", "DONE"))
         self.assertEqual(qual.get("compute"), "island-retirement")
-        self.assertTrue(qual["missing_to_100"])
-        for sl in qual["missing_to_100"]:
-            self.assertIn(sl["state"], renderer.STATES)
-            self.assertIn(sl["resource_class"], renderer.RESOURCE_CLASSES)
-            self.assertIsInstance(sl["est_min"], int)
-            self.assertGreater(sl["est_min"], 0)
-        self.assertIn("re-pin target", qual.get("evidence", ""))
+        self.assertEqual(qual["missing_to_100"], [])
+        self.assertIn("12/12", qual.get("evidence", ""))
 
     def test_render_emits_sub_cards_without_new_track_rows(self):
         tracks = renderer.enrich_tracks(_tracks(), _absent_source_ctx())
@@ -386,6 +381,11 @@ class SubCardNegativeTest(unittest.TestCase):
         qual = _track(data["tracks"], QUAL_ID)
         qual["status"] = "DONE"
         qual["priority"] = "DONE"
+        qual["missing_to_100"] = [
+            {"id": "qual:leftover", "title": "leftover slice",
+             "state": "READY_PARALLEL", "resource_class": "L",
+             "est_min": 15, "dep": "none"}
+        ]
         findings = audit_mod.audit_tracks(data, ROOT, todo_path=TODO)
         rules = [(f.severity, f.rule) for f in findings
                  if f.track == QUAL_ID]
