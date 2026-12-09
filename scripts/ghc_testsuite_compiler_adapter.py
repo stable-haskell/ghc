@@ -742,6 +742,38 @@ _DISCOVERABLE_BOOT_PACKAGES = frozenset(_PROFILE_BOOT_PACKAGES | {
     "ghc-boot", "exceptions", "directory", "parsec",
 })
 
+# Note [W263 full GHC 9.14 boot-package allowlist]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel P0 live rows (``GMapAssoc(normal)``, ``stm050(normal)``,
+# ``FullGHCVersion(normal)``) died with ``unsupported -package
+# value "stm"; only -package template-haskell, -package
+# bytestring, -package ghc-prim, -package ghc, -package
+# ghc-bignum ride``: the native CLI's exact-match allowlist held
+# only the original five boot units and this adapter's refusal
+# message (and discoverable universe) had not caught up with the
+# boot set. The remaining genuine boot units missing from this
+# seam's universe -- ``filepath`` / ``ghc-heap`` / ``time`` /
+# ``unix`` -- join the evidence-gated discoverable universe
+# below, and the ``-package`` refusal messages now name the
+# adapter's full discoverable set instead of only the five
+# blessed units. Evidence gating is unchanged: profile units
+# ride unevidenced, discoverable units ride only with
+# package-db / snapshot evidence threaded through
+# :func:`installed_package_units`, and evidence still fabricates
+# nothing outside this universe (``bogus-pkg-xyz`` and malformed
+# renaming/Backpack-shaped values keep refusing fail-closed;
+# valid renaming suffixes keep their w259/w261/w262 grammar on
+# this seam, while the exact-match CLI refuses them there).
+# ``base`` / ``process`` are admitted by the native CLI's
+# exact-match ``bootPackages`` list (w263); on this seam they
+# keep their w261/w262 pinned refusal (the compat seam likewise
+# refuses them, and ``base`` is default-exposed by GHC anyway).
+_W263_DISCOVERABLE_BOOT_PACKAGES = frozenset({
+    "filepath", "ghc-heap", "time", "unix",
+})
+_DISCOVERABLE_BOOT_PACKAGES = frozenset(
+    _DISCOVERABLE_BOOT_PACKAGES | _W263_DISCOVERABLE_BOOT_PACKAGES)
+
 # Output-normalization spellings the cluster's ``compile`` goldens are
 # recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
 # ``deriving/should_compile`` members), ``-dsuppress-idinfo`` /
@@ -2791,7 +2823,8 @@ def compile_arguments(argv: list[str],
                     'unsupported -package value %r; only %s ride'
                     % (argv[index] if index < len(argv) else None,
                        ', '.join('-package ' + unit
-                                 for unit in sorted(_BLESSED_PACKAGES))))
+                                 for unit in sorted(
+                                     _DISCOVERABLE_BOOT_PACKAGES))))
             forwarded.extend([arg, argv[index]])
         elif arg.startswith("-package="):
             # The ``=``-joined spelling rides whole under the same
@@ -2806,7 +2839,8 @@ def compile_arguments(argv: list[str],
                 raise AdapterError(
                     'unsupported -package= value %r; only %s ride'
                     % (payload, ', '.join('-package=' + unit
-                                          for unit in sorted(_BLESSED_PACKAGES))))
+                                          for unit in sorted(
+                                              _DISCOVERABLE_BOOT_PACKAGES))))
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == "-working-dir":
             # Note [Adapter working-directory value flag]

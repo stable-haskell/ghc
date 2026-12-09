@@ -796,20 +796,29 @@ blessedPackage = "template-haskell"
 
 -- Note [Unified native-CLI boot-package allowlist]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The upstream testsuite adapter (@_BLESSED_PACKAGES@) forwards five boot
--- units that the pinned frontend resolves from the boot archive:
--- @template-haskell@, @bytestring@, @ghc-prim@, @ghc@ and @ghc-bignum@.
--- Pixel job-1460 showed this CLI refusing the other four with
--- "unsupported -package value", so the demand and supply sides disagreed.
--- Both the space form and GHC's @=@-joined @-package=<unit>@ form ride, and
--- the @=@ form is normalised to the space form before forwarding. Anything
--- else (@base@, @containers@, @stm@, @text@, empty or invalid values) still
--- fails closed, as do @-fhpc@ and the package-stack flags. 'blessedPackage'
--- stays the single unit advertised by @--info@.
+-- The pinned frontend resolves the full GHC 9.14 boot library set
+-- from the boot archive. Pixel job-1460 showed this CLI refusing
+-- boot units beyond the original five with "unsupported -package
+-- value", so the demand and supply sides disagreed; w263 live rows
+-- (@GMapAssoc@, @stm050@, @FullGHCVersion@) showed the same refusal
+-- for @stm@. Both the space form and GHC's @=@-joined
+-- @-package=<unit>@ form ride, and the @=@ form is normalised to
+-- the space form before forwarding. Admission is exact bare-unit
+-- matching only: anything else (non-boot units such as
+-- @bogus-pkg-xyz@, Backpack/renaming expressions such as
+-- @containers (Data.Map as Map)@, empty or invalid values) still
+-- fails closed, as do @-fhpc@ and the package-stack flags.
+-- 'blessedPackage' stays the single unit advertised by @--info@.
 
 -- | Boot units admitted by @-package@ \/ @-package=@.
 bootPackages :: [String]
-bootPackages = [blessedPackage, "bytestring", "ghc-prim", "ghc", "ghc-bignum"]
+bootPackages =
+  [ blessedPackage, "bytestring", "ghc-prim", "ghc", "ghc-bignum"
+  , "stm", "containers", "array", "binary", "deepseq", "directory"
+  , "exceptions", "filepath", "ghc-boot", "ghc-boot-th", "ghc-heap"
+  , "ghc-internal", "mtl", "parsec", "pretty", "process", "text"
+  , "time", "transformers", "unix", "base"
+  ]
 
 -- | Exact single-token GHC spellings forwarded verbatim to the real
 -- frontend. Mirrors the adapter's validated tables
