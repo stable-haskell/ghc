@@ -35,14 +35,28 @@ module GHC.Driver.InProcFrontend
   , mstgSchemaVersion
   , supportedTargets
   , renderMstgModule
+  , IfaceDep (..)
+  , MstgIface (..)
+  , ifaceMagic
+  , maxIfaceFieldBytes
+  , maxIfaceEntries
+  , mkMstgIface
+  , mstgIfaceOf
+  , encodeMstgIface
+  , decodeMstgIface
+  , renderMstgIface
+  , ifaceFingerprint
+  , verifyIfaceClosure
   , FrontendConfig (..)
   , defaultFrontendConfig
   , frontendPipelineVersion
   , runInProcFrontend
   ) where
 
+import Data.Bits (shiftR, xor)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import Data.List (intercalate)
+import Data.Word (Word64)
 
 -- Note [In-process frontend pipeline]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -977,3 +991,460 @@ runInProcFrontend cfg source =
                   case runStgLint (fcLint cfg) stg of
                     Left err -> Left err
                     Right _ -> stgToMstg (fcTarget cfg) stg
+
+-- ---------------------------------------------------------------------------
+-- Binary .hi interface headers (INV-QUAL-002)
+-- ---------------------------------------------------------------------------
+
+-- Note [Binary interface headers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-QUAL-002 binary hygiene for managed-backend interface files:
+-- 'encodeMstgIface' serialises one module summary as
+--
+--   magic(8) schema(4BE+n) module(4BE+n) target(4BE+n)
+--   binds(count4BE (name4BE+name arity4BE)*)
+--   deps(count4BE (name4BE+name fp16)*)
+--
+-- 'decodeMstgIface' fails closed on short headers (truncated input),
+-- magic mismatches, version drift (only 'mstgSchemaVersion' decodes),
+-- corrupt lengths, ill-formed names, non-hex dependency fingerprints,
+-- and trailing bytes -- the same header discipline as upstream
+-- @GHC.Iface.Binary@.  Length and count caps ('maxIfaceFieldBytes',
+-- 'maxIfaceEntries') bound allocation before any buffer is taken.
+-- Bytes travel as 'Char' codes @0..255@; anything wider is refused.
+-- See Note [Interface fingerprints] for the dependency digests and
+-- Note [Interface dependency closure] for closure verification.
+
+-- | Binary interface magic: MSTG 3.0 header generation 1.
+-- See Note [Binary interface headers].
+ifaceMagic :: String
+ifaceMagic = "MSTGHI01"
+
+-- | Maximum bytes accepted for any length-prefixed header field.
+-- See Note [Binary interface headers].
+maxIfaceFieldBytes :: Int
+maxIfaceFieldBytes = 65536
+
+-- | Maximum bind/dep entries (and call arities) accepted by the
+-- header codec.  See Note [Binary interface headers].
+maxIfaceEntries :: Int
+maxIfaceEntries = 100000
+
+-- | One recorded dependency: the module name plus the expected
+-- structural fingerprint (see Note [Interface fingerprints]).
+data IfaceDep = IfaceDep
+  { depModule :: String
+  , depFingerprint :: String
+  } deriving (Eq, Show)
+
+-- | Binary interface summary for one MSTG 3.0 module: its identity,
+-- its top-level binders with arities, and its recorded dependency
+-- fingerprints.  See Note [Binary interface headers].
+data MstgIface = MstgIface
+  { ifaceModule :: String
+  , ifaceTarget :: String
+  , ifaceBinds :: [(String, Int)]
+  , ifaceDeps :: [IfaceDep]
+  } deriving (Eq, Show)
+
+-- | True for exactly 16 lowercase hex characters (an
+-- 'ifaceFingerprint' in canonical form).
+isHexDigest :: String -> Bool
+isHexDigest fp = length fp == 16 && all isHexLower16 fp
+  where
+    isHexLower16 :: Char -> Bool
+    isHexLower16 c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Build an interface summary, validating the module name, the
+-- target profile, binder shapes, and dependency fingerprints
+-- fail-closed (no summary is returned for ill-formed inputs).
+-- See Note [Binary interface headers].
+mkMstgIface :: String -> String -> [(String, Int)] -> [(String, String)] -> Either FrontendError MstgIface
+mkMstgIface modName target binds deps =
+  case isModuleName modName of
+    False -> Left (FrontendError StageMstg ("bad interface module name: " ++ modName))
+    True ->
+      case elem target supportedTargets of
+        False -> Left (FrontendError StageMstg ("unknown target profile '" ++ target ++ "' (want one of: jvm25, clr10, llvm-phase-b, wasmgc)"))
+        True ->
+          case checkIfaceBinds modName binds of
+            Left err -> Left err
+            Right _ ->
+              case checkIfaceDeps modName deps of
+                Left err -> Left err
+                Right depList -> Right (MstgIface modName target binds depList)
+
+-- | Check binder shapes: well-formed names, in-range arities, and no
+-- duplicate binder names.
+checkIfaceBinds :: String -> [(String, Int)] -> Either FrontendError ()
+checkIfaceBinds modName binds =
+  case findDuplicate (map fst binds) of
+    Just dup -> Left (FrontendError StageMstg ("duplicate interface binding '" ++ dup ++ "' in module '" ++ modName ++ "'"))
+    Nothing -> checkEach binds
+  where
+    checkEach :: [(String, Int)] -> Either FrontendError ()
+    checkEach [] = Right ()
+    checkEach ((name, arity) : rest)
+      | not (isVarName name) = Left (FrontendError StageMstg ("bad interface binding name '" ++ name ++ "' in module '" ++ modName ++ "'"))
+      | arity < 0 || arity > maxIfaceEntries = Left (FrontendError StageMstg ("bad interface arity for '" ++ name ++ "' in module '" ++ modName ++ "'"))
+      | otherwise = checkEach rest
+
+-- | Check dependency shapes and build the dependency list: qualified
+-- module names, canonical hex fingerprints, no duplicates, and no
+-- self-dependency.
+checkIfaceDeps :: String -> [(String, String)] -> Either FrontendError [IfaceDep]
+checkIfaceDeps modName deps =
+  case findDuplicate (map fst deps) of
+    Just dup -> Left (FrontendError StageMstg ("duplicate interface dependency '" ++ dup ++ "' in module '" ++ modName ++ "'"))
+    Nothing -> buildDeps deps
+  where
+    buildDeps :: [(String, String)] -> Either FrontendError [IfaceDep]
+    buildDeps [] = Right []
+    buildDeps ((depMod, depFp) : rest)
+      | not (isModuleName depMod) = Left (FrontendError StageMstg ("bad interface dependency name '" ++ depMod ++ "' in module '" ++ modName ++ "'"))
+      | depMod == modName = Left (FrontendError StageMstg ("interface depends on itself: '" ++ modName ++ "'"))
+      | not (isHexDigest depFp) = Left (FrontendError StageMstg ("bad dependency fingerprint for '" ++ depMod ++ "' in module '" ++ modName ++ "'"))
+      | otherwise =
+          case buildDeps rest of
+            Left err -> Left err
+            Right built -> Right (IfaceDep depMod depFp : built)
+
+-- | Summarise a pipeline 'MstgModule' with its recorded dependency
+-- fingerprints (the pipeline path into the interface codec).
+-- See Note [Binary interface headers].
+mstgIfaceOf :: MstgModule -> [(String, String)] -> Either FrontendError MstgIface
+mstgIfaceOf mstg deps =
+  mkMstgIface (mmModuleName mstg) (mmTarget mstg) (map bindArity (mmBinds mstg)) deps
+  where
+    bindArity :: MstgBind -> (String, Int)
+    bindArity bind = (mbName bind, length (mbArgs bind))
+
+-- | One byte as a 'Char' code (total: masked into @0..255@).
+ifaceByte :: Int -> Char
+ifaceByte n = toEnum (n `mod` 256)
+
+-- | A 'Char' as a byte value; 'Nothing' outside @0..255@.
+ifaceCharByte :: Char -> Maybe Int
+ifaceCharByte c = case fromEnum c <= 255 of
+  True -> Just (fromEnum c)
+  False -> Nothing
+
+-- | True for byte-range 'Char's only.
+allIfaceBytes :: String -> Bool
+allIfaceBytes chars = case chars of
+  [] -> True
+  (c : rest) -> case ifaceCharByte c of
+    Nothing -> False
+    Just _ -> allIfaceBytes rest
+
+-- | Take @n@ bytes ('Nothing' when the input is short).
+takeIfaceBytes :: Int -> String -> Maybe (String, String)
+takeIfaceBytes n input = case length input >= n of
+  True -> Just (take n input, drop n input)
+  False -> Nothing
+
+-- | Big-endian 4-byte length prefix.
+putBE32 :: Int -> String
+putBE32 n =
+  [ ifaceByte (n `div` 16777216)
+  , ifaceByte (n `div` 65536)
+  , ifaceByte (n `div` 256)
+  , ifaceByte n
+  ]
+
+-- | Read a big-endian 4-byte length ('Nothing' on short or non-byte
+-- input; callers check the range).
+getBE32 :: String -> Maybe Int
+getBE32 bytes = case mapM ifaceCharByte bytes of
+  Just [b0, b1, b2, b3] ->
+    Just (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+  _ -> Nothing
+
+-- | Length-prefixed field framing.
+putIfaceField :: String -> String
+putIfaceField field = putBE32 (length field) ++ field
+
+-- | Serialise the binder table.
+putIfaceBinds :: [(String, Int)] -> String
+putIfaceBinds binds = putBE32 (length binds) ++ concatMap putOne binds
+  where
+    putOne :: (String, Int) -> String
+    putOne (name, arity) = putIfaceField name ++ putBE32 arity
+
+-- | Serialise the dependency table.
+putIfaceDeps :: [IfaceDep] -> String
+putIfaceDeps deps = putBE32 (length deps) ++ concatMap putOne deps
+  where
+    putOne :: IfaceDep -> String
+    putOne dep = putIfaceField (depModule dep) ++ depFingerprint dep
+
+-- | Serialise an interface summary to its binary header form (total:
+-- 'mkMstgIface' validates every input this function can observe).
+-- See Note [Binary interface headers].
+encodeMstgIface :: MstgIface -> String
+encodeMstgIface iface =
+  ifaceMagic
+    ++ putIfaceField mstgSchemaVersion
+    ++ putIfaceField (ifaceModule iface)
+    ++ putIfaceField (ifaceTarget iface)
+    ++ putIfaceBinds (ifaceBinds iface)
+    ++ putIfaceDeps (ifaceDeps iface)
+
+-- | Read one length-prefixed header field, failing closed on short,
+-- corrupt, over-cap, or non-byte input.
+getIfaceField :: String -> Either FrontendError (String, String)
+getIfaceField input =
+  case takeIfaceBytes 4 input of
+    Nothing -> Left (FrontendError StageMstg "truncated interface header")
+    Just (lenBytes, rest) ->
+      case getBE32 lenBytes of
+        Nothing -> Left (FrontendError StageMstg "malformed interface length")
+        Just n ->
+          case n < 0 || n > maxIfaceFieldBytes of
+            True -> Left (FrontendError StageMstg "bad interface field length")
+            False ->
+              case takeIfaceBytes n rest of
+                Nothing -> Left (FrontendError StageMstg "truncated interface header")
+                Just (field, restAfter) ->
+                  case allIfaceBytes field of
+                    False -> Left (FrontendError StageMstg "non-byte in interface header")
+                    True -> Right (field, restAfter)
+
+-- | Read one bounded entry count, failing closed on short, corrupt,
+-- or over-cap input.
+getIfaceCount :: String -> Either FrontendError (Int, String)
+getIfaceCount input =
+  case takeIfaceBytes 4 input of
+    Nothing -> Left (FrontendError StageMstg "truncated interface header")
+    Just (lenBytes, rest) ->
+      case getBE32 lenBytes of
+        Nothing -> Left (FrontendError StageMstg "malformed interface count")
+        Just n ->
+          case n < 0 || n > maxIfaceEntries of
+            True -> Left (FrontendError StageMstg "bad interface entry count")
+            False -> Right (n, rest)
+
+-- | Read the binder table.
+getIfaceBinds :: String -> Either FrontendError ([(String, Int)], String)
+getIfaceBinds input =
+  case getIfaceCount input of
+    Left err -> Left err
+    Right (count, rest) -> readBinds count rest
+  where
+    readBinds :: Int -> String -> Either FrontendError ([(String, Int)], String)
+    readBinds count remaining = case count == 0 of
+      True -> Right ([], remaining)
+      False ->
+        case getIfaceField remaining of
+          Left err -> Left err
+          Right (name, rest0) ->
+            case takeIfaceBytes 4 rest0 of
+              Nothing -> Left (FrontendError StageMstg "truncated interface header")
+              Just (arityBytes, rest1) ->
+                case getBE32 arityBytes of
+                  Nothing -> Left (FrontendError StageMstg "malformed interface arity")
+                  Just arity ->
+                    case arity < 0 || arity > maxIfaceEntries of
+                      True -> Left (FrontendError StageMstg "bad interface arity")
+                      False ->
+                        case readBinds (count - 1) rest1 of
+                          Left err -> Left err
+                          Right (binds, rest2) ->
+                            Right ((name, arity) : binds, rest2)
+
+-- | Read the dependency table (fingerprint shape is validated by
+-- 'mkMstgIface' after the full header parses).
+getIfaceDeps :: String -> Either FrontendError ([(String, String)], String)
+getIfaceDeps input =
+  case getIfaceCount input of
+    Left err -> Left err
+    Right (count, rest) -> readDeps count rest
+  where
+    readDeps :: Int -> String -> Either FrontendError ([(String, String)], String)
+    readDeps count remaining = case count == 0 of
+      True -> Right ([], remaining)
+      False ->
+        case getIfaceField remaining of
+          Left err -> Left err
+          Right (name, rest0) ->
+            case takeIfaceBytes 16 rest0 of
+              Nothing -> Left (FrontendError StageMstg "truncated interface header")
+              Just (fp, rest1) ->
+                case readDeps (count - 1) rest1 of
+                  Left err -> Left err
+                  Right (deps, rest2) ->
+                    Right ((name, fp) : deps, rest2)
+
+-- | Deserialise one binary interface header, failing closed on
+-- corrupt, truncated, magic-mismatched, version-drifted, or
+-- trailing-garbage input with no partial summary.
+-- See Note [Binary interface headers].
+decodeMstgIface :: String -> Either FrontendError MstgIface
+decodeMstgIface input =
+  case takeIfaceBytes 8 input of
+    Nothing -> Left (FrontendError StageMstg "truncated interface header")
+    Just (magic, rest0) ->
+      case magic == ifaceMagic of
+        False -> Left (FrontendError StageMstg "bad interface magic (want 'MSTGHI01')")
+        True ->
+          case getIfaceField rest0 of
+            Left err -> Left err
+            Right (schema, rest1) ->
+              case schema == mstgSchemaVersion of
+                False -> Left (FrontendError StageMstg ("unsupported interface version: '" ++ schema ++ "' (want '3.0')"))
+                True -> decodeIfaceBody rest1
+
+-- | Read the module, target, binder, and dependency sections after
+-- the magic and schema version have been accepted.
+decodeIfaceBody :: String -> Either FrontendError MstgIface
+decodeIfaceBody rest1 =
+  case getIfaceField rest1 of
+    Left err -> Left err
+    Right (modName, rest2) ->
+      case getIfaceField rest2 of
+        Left err -> Left err
+        Right (target, rest3) ->
+          case getIfaceBinds rest3 of
+            Left err -> Left err
+            Right (binds, rest4) ->
+              case getIfaceDeps rest4 of
+                Left err -> Left err
+                Right (deps, rest5) ->
+                  case null rest5 of
+                    False -> Left (FrontendError StageMstg "trailing bytes after interface header")
+                    True -> mkMstgIface modName target binds deps
+
+-- | Render an interface summary in canonical form (deterministic:
+-- header lines then bind lines in order, then dep lines in order).
+renderMstgIface :: MstgIface -> String
+renderMstgIface iface =
+  unlines
+    ( [ "iface-module: " ++ ifaceModule iface
+      , "iface-target: " ++ ifaceTarget iface
+      , "iface-schema: " ++ mstgSchemaVersion
+      ]
+      ++ map renderIfaceBind (ifaceBinds iface)
+      ++ map renderIfaceDep (ifaceDeps iface)
+    )
+
+-- | Render one binder line with its arity stamp.
+renderIfaceBind :: (String, Int) -> String
+renderIfaceBind (name, arity) = "iface-bind: " ++ name ++ " " ++ show arity
+
+-- | Render one dependency line with its expected fingerprint.
+renderIfaceDep :: IfaceDep -> String
+renderIfaceDep dep = "iface-dep: " ++ depModule dep ++ " " ++ depFingerprint dep
+
+-- Note [Interface fingerprints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ifaceFingerprint' is a 64-bit FNV-1a checksum over the canonical
+-- 'renderMstgIface' text.  It is deliberately not cryptographic: like
+-- GHC's own @Fingerprint@, it is a change-detection checksum compared
+-- for equality, so a flipped dependency byte yields a mismatch that
+-- fails closed in 'verifyIfaceClosure'.  Canonical rendering is
+-- ASCII-only by construction (validated names, decimal arities, hex
+-- digests), so the checksum folds one byte per character.  Anything
+-- needing cryptographic epoch isolation belongs in the CAS linker
+-- (@GHC.Driver.UnifiedCasLinker@), never here.
+
+-- | FNV-1a offset basis (64-bit).
+fnvOffsetBasis :: Word64
+fnvOffsetBasis = 14695981039346656037
+
+-- | FNV-1a prime (64-bit).
+fnvPrime :: Word64
+fnvPrime = 1099511628211
+
+-- | FNV-1a over the character codes of canonical interface text.
+fnv1a :: String -> Word64
+fnv1a text = fnvBytes fnvOffsetBasis text
+
+-- | Fold one byte per character into the FNV-1a accumulator.
+fnvBytes :: Word64 -> String -> Word64
+fnvBytes acc chars = case chars of
+  [] -> acc
+  (c : rest) ->
+    fnvBytes ((acc `xor` fromIntegral (fromEnum c `mod` 256)) * fnvPrime) rest
+
+-- | Sixteen lowercase hex characters for one 64-bit checksum word.
+word64Hex :: Word64 -> String
+word64Hex w =
+  map hexOf [60, 56, 52, 48, 44, 40, 36, 32, 28, 24, 20, 16, 12, 8, 4, 0]
+  where
+    hexOf :: Int -> Char
+    hexOf s = hexDigit (fromIntegral ((w `shiftR` s) `mod` 16))
+
+-- | One nibble as lowercase hex (total: out-of-range reads yield
+-- \'?\' so rendering never throws).
+hexDigit :: Int -> Char
+hexDigit n = case n of
+  0 -> '0'
+  1 -> '1'
+  2 -> '2'
+  3 -> '3'
+  4 -> '4'
+  5 -> '5'
+  6 -> '6'
+  7 -> '7'
+  8 -> '8'
+  9 -> '9'
+  10 -> 'a'
+  11 -> 'b'
+  12 -> 'c'
+  13 -> 'd'
+  14 -> 'e'
+  15 -> 'f'
+  _ -> '?'
+
+-- | Structural fingerprint of an interface summary: the FNV-1a
+-- checksum of its canonical rendering, in 16 lowercase hex
+-- characters.  See Note [Interface fingerprints].
+ifaceFingerprint :: MstgIface -> String
+ifaceFingerprint iface = word64Hex (fnv1a (renderMstgIface iface))
+
+-- Note [Interface dependency closure]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each 'IfaceDep' records the expected 'ifaceFingerprint' of a direct
+-- dependency; 'verifyIfaceClosure' requires every reachable
+-- dependency to be present with a matching recomputed fingerprint.
+-- Missing dependencies and fingerprint drift (bit-flips, stale
+-- builds) fail closed with no partial acceptance.  Cycles are
+-- permitted (mutually recursive modules): visited modules are
+-- checked once but every expectation is still compared, so a
+-- conflicting fingerprint on a second path still fails closed.  See
+-- Note [Interface fingerprints] for what the digests mean.
+
+-- | Verify the dependency closure of an interface summary: every
+-- reachable dependency must resolve to a provided summary whose
+-- recomputed fingerprint matches the recorded expectation.
+-- See Note [Interface dependency closure].
+verifyIfaceClosure :: MstgIface -> [MstgIface] -> Either FrontendError ()
+verifyIfaceClosure root known =
+  visitIfaceDeps [] (map toWanted (ifaceDeps root))
+  where
+    toWanted :: IfaceDep -> (String, String)
+    toWanted dep = (depModule dep, depFingerprint dep)
+    visitIfaceDeps :: [String] -> [(String, String)] -> Either FrontendError ()
+    visitIfaceDeps _ [] = Right ()
+    visitIfaceDeps visited ((name, expected) : rest) =
+      case findIface name of
+        Nothing -> Left (FrontendError StageMstg ("unknown interface dependency '" ++ name ++ "'"))
+        Just found ->
+          case ifaceFingerprint found == expected of
+            False -> Left (FrontendError StageMstg ("dependency fingerprint mismatch for '" ++ name ++ "'"))
+            True ->
+              case elem name visited of
+                True -> visitIfaceDeps visited rest
+                False ->
+                  visitIfaceDeps
+                    (name : visited)
+                    (map toWanted (ifaceDeps found) ++ rest)
+    findIface :: String -> Maybe MstgIface
+    findIface name =
+      case filter matches known of
+        (found : _) -> Just found
+        _ -> Nothing
+      where
+        matches :: MstgIface -> Bool
+        matches cand = ifaceModule cand == name

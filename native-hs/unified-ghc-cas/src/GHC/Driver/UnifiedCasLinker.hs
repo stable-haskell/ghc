@@ -7,8 +7,10 @@
 -- executable (see @INV-COMP-007@): it derives @.pkg-cas@ keys from the
 -- strict compiler+RTS+codegen+CAS-schema epoch fingerprint required by
 -- @INV-COMP-008@, stores objects in an atomic in-process CAS, and
--- verifies closed-world link order, failing closed on stale epochs,
--- missing home units, or absent CAS objects.
+-- verifies closed-world link order plus per-artifact digest closure,
+-- failing closed on stale epochs, missing home units, absent CAS
+-- objects, corrupt or truncated binary entries, magic mismatches, or
+-- digest drift.
 --
 -- The implementation is Hadrian-free and links only against @base@
 -- (see @INV-COMP-006@): the SHA-256 digest used for epoch
@@ -40,6 +42,12 @@ module GHC.Driver.UnifiedCasLinker
   , parseCasKey
   , casKeyMaterial
   , deriveCasKey
+  , pkgCasMagic
+  , maxCasUidBytes
+  , maxCasContentBytes
+  , encodeCasEntry
+  , decodeCasEntry
+  , verifyClosureDigests
   , HomeUnit (..)
   , parseHomeUnit
   , renderHomeUnit
@@ -49,7 +57,7 @@ module GHC.Driver.UnifiedCasLinker
   ) where
 
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
-import Data.Char (ord)
+import Data.Char (chr, ord)
 import Data.List (intercalate, sort)
 import Data.Word (Word32, Word8)
 
@@ -80,6 +88,9 @@ data CasError
   | CasEmptyContent String
   | CasBadKey String
   | CasDuplicateUnitId String
+  | CasBadMagic String
+  | CasTruncated String
+  | CasDigestMismatch String
   | CasMissingHomeUnit String String
   | CasMissingObject String String
   | CasUnknownKey String
@@ -95,6 +106,9 @@ renderCasError err = case err of
   CasEmptyContent uid -> "empty cas content for unit: " ++ uid
   CasBadKey key -> "bad cas key: " ++ key
   CasDuplicateUnitId uid -> "duplicate home-unit id: " ++ uid
+  CasBadMagic seen -> "bad pkg-cas magic: " ++ seen
+  CasTruncated what -> "truncated pkg-cas entry: " ++ what
+  CasDigestMismatch uid -> "cas digest mismatch for unit: " ++ uid
   CasMissingHomeUnit uid dep ->
     "missing home unit: " ++ uid ++ " depends on " ++ dep
   CasMissingObject uid art ->
@@ -518,6 +532,229 @@ deriveCasKey epoch uid content =
   CasKey (sha256Hex (casKeyMaterial epoch uid content))
 
 -- ---------------------------------------------------------------------------
+-- Binary .pkg-cas entries (INV-COMP-008 / INV-QUAL-002)
+-- ---------------------------------------------------------------------------
+
+-- Note [Binary pkg-cas entries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008 epoch isolation and INV-QUAL-002 binary hygiene meet in
+-- the binary entry codec.  'encodeCasEntry' serialises one CAS object
+-- under an epoch as
+--
+--   magic(8) epoch-fp(64) uid-len(4BE) uid content-len(8BE) content key(64)
+--
+-- where @magic@ is 'pkgCasMagic', @epoch-fp@ is the expected
+-- 'epochFingerprint', and @key@ is 'deriveCasKey' of the same triple.
+-- 'decodeCasEntry' fails closed on short headers ('CasTruncated'),
+-- magic mismatches ('CasBadMagic'), corrupt lengths, non-token unit
+-- ids, epoch drift ('EpochStale': a rotated compiler, RTS, codegen, or
+-- CAS-schema fingerprint never reuses a stale entry), and key drift
+-- ('CasDigestMismatch': flipping any unit-id or content byte changes
+-- the recomputed key).  Length caps ('maxCasUidBytes',
+-- 'maxCasContentBytes') bound allocation before any buffer is taken.
+-- Bytes travel as 'Char' codes @0..255@; anything wider is refused.
+-- See Note [CAS key derivation] for the digest and
+-- Note [Closed-world link order] for closure use.
+
+-- | Binary entry magic: @pkg-cas@ format generation 1.
+-- See Note [Binary pkg-cas entries].
+pkgCasMagic :: String
+pkgCasMagic = "PCAS0001"
+
+-- | Maximum unit-id bytes accepted by the binary entry codec.
+-- See Note [Binary pkg-cas entries].
+maxCasUidBytes :: Int
+maxCasUidBytes = 1024
+
+-- | Maximum content bytes accepted by the binary entry codec.
+-- See Note [Binary pkg-cas entries].
+maxCasContentBytes :: Int
+maxCasContentBytes = 16777216
+
+-- | One byte as a 'Char' code (total: masked into @0..255@).
+byteChar :: Int -> Char
+byteChar n = chr (n `mod` 256)
+
+-- | A 'Char' as a byte value; 'Nothing' outside @0..255@.
+charByte :: Char -> Maybe Int
+charByte c = case ord c <= 255 of
+  True -> Just (ord c)
+  False -> Nothing
+
+-- | True for byte-range 'Char's only (the entry codec never hashes or
+-- stores wider codes).
+allBytes :: String -> Bool
+allBytes chars = case chars of
+  [] -> True
+  (c : rest) -> case charByte c of
+    Nothing -> False
+    Just _ -> allBytes rest
+
+-- | Take @n@ bytes ('Nothing' when the input is short).
+takeBytes :: Int -> String -> Maybe (String, String)
+takeBytes n input = case length input >= n of
+  True -> Just (take n input, drop n input)
+  False -> Nothing
+
+-- | Big-endian 4-byte length prefix.
+putWord32BE :: Int -> String
+putWord32BE n =
+  [ byteChar (n `div` 16777216)
+  , byteChar (n `div` 65536)
+  , byteChar (n `div` 256)
+  , byteChar n
+  ]
+
+-- | Big-endian 8-byte length prefix.
+putWord64BE :: Int -> String
+putWord64BE n =
+  [ byteChar (n `div` 72057594037927936)
+  , byteChar (n `div` 281474976710656)
+  , byteChar (n `div` 1099511627776)
+  , byteChar (n `div` 4294967296)
+  , byteChar (n `div` 16777216)
+  , byteChar (n `div` 65536)
+  , byteChar (n `div` 256)
+  , byteChar n
+  ]
+
+-- | Read a big-endian 4-byte length ('Nothing' on short or non-byte
+-- input; callers check the range).
+bytesWord32 :: String -> Maybe Int
+bytesWord32 bytes = case mapM charByte bytes of
+  Just [b0, b1, b2, b3] ->
+    Just (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+  _ -> Nothing
+
+-- | Read a big-endian 8-byte length ('Nothing' on short or non-byte
+-- input; callers check the range).
+bytesWord64 :: String -> Maybe Int
+bytesWord64 bytes = case mapM charByte bytes of
+  Just [b0, b1, b2, b3, b4, b5, b6, b7] ->
+    Just
+      ( b0 * 72057594037927936 + b1 * 281474976710656
+          + b2 * 1099511627776 + b3 * 4294967296
+          + b4 * 16777216 + b5 * 65536 + b6 * 256 + b7
+      )
+  _ -> Nothing
+
+-- | Serialise one CAS object under an epoch (total on valid objects;
+-- invalid unit ids, empty contents, non-byte codes, and over-cap
+-- inputs fail closed with no bytes emitted).
+-- See Note [Binary pkg-cas entries].
+encodeCasEntry :: CasEpoch -> CasObject -> Either CasError String
+encodeCasEntry epoch object
+  | not (isToken uid) = Left (CasBadUnitId uid)
+  | null content = Left (CasEmptyContent uid)
+  | not (allBytes uid) = Left (CasParseError "non-byte in pkg-cas unit id")
+  | length uid > maxCasUidBytes = Left (CasBadUnitId uid)
+  | not (allBytes content) = Left (CasParseError "non-byte in pkg-cas content")
+  | length content > maxCasContentBytes =
+      Left (CasParseError "pkg-cas content too long")
+  | otherwise =
+      Right
+        ( pkgCasMagic
+            ++ epochFingerprint epoch
+            ++ putWord32BE (length uid)
+            ++ uid
+            ++ putWord64BE (length content)
+            ++ content
+            ++ renderCasKey (deriveCasKey epoch uid content)
+        )
+  where
+    uid :: String
+    uid = objectUnit object
+    content :: String
+    content = objectBytes object
+
+-- | Deserialise one binary entry under an epoch, failing closed on
+-- corrupt, truncated, magic-mismatched, stale, or digest-drifted
+-- input with no partial object.
+-- See Note [Binary pkg-cas entries].
+decodeCasEntry :: CasEpoch -> String -> Either CasError CasObject
+decodeCasEntry epoch input =
+  case takeBytes 8 input of
+    Nothing -> Left (CasTruncated "short pkg-cas header")
+    Just (magic, rest0) ->
+      case magic == pkgCasMagic of
+        False -> Left (CasBadMagic magic)
+        True -> decodeEpochField epoch rest0
+
+-- | Check the entry epoch binding: malformed epoch fields are corrupt
+-- input, and a rotated epoch fingerprint is stale input.
+-- See Note [Binary pkg-cas entries].
+decodeEpochField :: CasEpoch -> String -> Either CasError CasObject
+decodeEpochField epoch rest0 =
+  case takeBytes 64 rest0 of
+    Nothing -> Left (CasTruncated "short pkg-cas epoch")
+    Just (epochField, rest1)
+      | not (isHexFingerprint epochField) ->
+          Left (CasParseError "bad pkg-cas epoch field")
+      | epochField /= epochFingerprint epoch ->
+          Left (CasEpochError EpochStale)
+      | otherwise -> decodeUidField epoch rest1
+
+-- | Check the unit-id framing: corrupt lengths, over-cap lengths,
+-- short buffers, non-byte codes, and non-token ids fail closed.
+-- See Note [Binary pkg-cas entries].
+decodeUidField :: CasEpoch -> String -> Either CasError CasObject
+decodeUidField epoch rest1 =
+  case takeBytes 4 rest1 of
+    Nothing -> Left (CasTruncated "short pkg-cas unit length")
+    Just (lenBytes, rest2) ->
+      case bytesWord32 lenBytes of
+        Nothing -> Left (CasParseError "non-byte in pkg-cas unit length")
+        Just uidLen
+          | uidLen < 1 || uidLen > maxCasUidBytes ->
+              Left (CasParseError "bad pkg-cas unit length")
+          | otherwise ->
+              case takeBytes uidLen rest2 of
+                Nothing -> Left (CasTruncated "short pkg-cas unit id")
+                Just (uid, rest3)
+                  | not (allBytes uid) ->
+                      Left (CasParseError "non-byte in pkg-cas unit id")
+                  | not (isToken uid) -> Left (CasBadUnitId uid)
+                  | otherwise -> decodeContentField epoch uid rest3
+
+-- | Check the content framing: empty contents, over-cap lengths,
+-- short buffers, and non-byte codes fail closed.
+-- See Note [Binary pkg-cas entries].
+decodeContentField :: CasEpoch -> String -> String -> Either CasError CasObject
+decodeContentField epoch uid rest3 =
+  case takeBytes 8 rest3 of
+    Nothing -> Left (CasTruncated "short pkg-cas content length")
+    Just (lenBytes, rest4) ->
+      case bytesWord64 lenBytes of
+        Nothing ->
+          Left (CasParseError "non-byte in pkg-cas content length")
+        Just contentLen
+          | contentLen == 0 -> Left (CasEmptyContent uid)
+          | contentLen > maxCasContentBytes ->
+              Left (CasParseError "pkg-cas content too long")
+          | otherwise ->
+              case takeBytes contentLen rest4 of
+                Nothing -> Left (CasTruncated "short pkg-cas content")
+                Just (content, rest5)
+                  | not (allBytes content) ->
+                      Left (CasParseError "non-byte in pkg-cas content")
+                  | otherwise -> decodeKeyField epoch uid content rest5
+
+-- | Check the trailing key digest: malformed keys, key drift (any
+-- flipped unit-id or content byte), and trailing garbage fail closed.
+-- See Note [Binary pkg-cas entries].
+decodeKeyField :: CasEpoch -> String -> String -> String -> Either CasError CasObject
+decodeKeyField epoch uid content rest5 =
+  case takeBytes 64 rest5 of
+    Nothing -> Left (CasTruncated "short pkg-cas key")
+    Just (keyField, rest6)
+      | not (isHexFingerprint keyField) -> Left (CasBadKey keyField)
+      | renderCasKey (deriveCasKey epoch uid content) /= keyField ->
+          Left (CasDigestMismatch uid)
+      | not (null rest6) ->
+          Left (CasParseError "trailing bytes after pkg-cas entry")
+      | otherwise -> Right (CasObject uid content)
+
+-- ---------------------------------------------------------------------------
 -- Atomic in-process CAS objects
 -- ---------------------------------------------------------------------------
 
@@ -704,15 +941,65 @@ verifyLinkOrder store units = do
       | otherwise =
           Left (CasMissingObject (homeId unit) (homeArtifact unit))
 
+-- Note [Dependency-closure digest verification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Membership ('verifyLinkOrder') proves an artifact is present; it
+-- does not prove the bytes still hash to the recorded key under the
+-- presenting epoch.  'verifyClosureDigests' re-derives every artifact
+-- key in topological order (see Note [Closed-world link order]) and
+-- requires the recomputed digest to equal the recorded artifact.  A
+-- rotated epoch therefore misses every stale entry deterministically
+-- instead of reusing an incompatible artifact (INV-COMP-008), and
+-- out-of-band corruption fails closed with 'CasDigestMismatch'.
+-- Absent or malformed artifacts keep the 'CasMissingObject' refusal
+-- that 'verifyLinkOrder' reports, so the combined gate never leaks a
+-- partial order.  See Note [Binary pkg-cas entries] for the entry
+-- codec that carries these digests.
+
+-- | Verify closed-world link order against the CAS and re-derive
+-- every artifact digest in order: ordering, membership, and digest
+-- failures all close the whole link with no partial order.
+-- See Note [Dependency-closure digest verification].
+verifyClosureDigests :: CasEpoch -> CasStore -> [HomeUnit] -> Either CasError [HomeUnit]
+verifyClosureDigests epoch store units =
+  case orderHomeUnits units of
+    Left err -> Left err
+    Right ordered ->
+      case checkAll ordered of
+        Left err -> Left err
+        Right () -> Right ordered
+  where
+    checkAll :: [HomeUnit] -> Either CasError ()
+    checkAll [] = Right ()
+    checkAll (unit : rest) =
+      case checkOne unit of
+        Left err -> Left err
+        Right () -> checkAll rest
+    checkOne :: HomeUnit -> Either CasError ()
+    checkOne unit =
+      case parseCasKey (homeArtifact unit) of
+        Left _ ->
+          Left (CasMissingObject (homeId unit) (homeArtifact unit))
+        Right key ->
+          case casGet store key of
+            Left _ ->
+              Left (CasMissingObject (homeId unit) (homeArtifact unit))
+            Right content
+              | renderCasKey (deriveCasKey epoch (homeId unit) content)
+                  == homeArtifact unit ->
+                  Right ()
+              | otherwise -> Left (CasDigestMismatch (homeId unit))
+
 -- | The combined INV-COMP-008 gate: validate the presenting epoch
--- fingerprint, then verify closed-world link order against the CAS.
--- Any failure closes the whole link with no partial unit list.
+-- fingerprint, then verify closed-world link order and re-derive
+-- every artifact digest against the CAS.  Any failure closes the
+-- whole link with no partial unit list.
 -- See Note [Cas epoch binding].
 -- See Note [Closed-world link order].
+-- See Note [Dependency-closure digest verification].
 linkAndVerify
   :: CasEpoch -> String -> CasStore -> [HomeUnit] -> Either CasError [HomeUnit]
-linkAndVerify epoch presenter store units = do
+linkAndVerify epoch presenter store units =
   case validateEpoch epoch presenter of
     Left e -> Left (CasEpochError e)
-    Right () -> Right ()
-  verifyLinkOrder store units
+    Right () -> verifyClosureDigests epoch store units
