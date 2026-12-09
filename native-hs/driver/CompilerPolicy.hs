@@ -21,6 +21,8 @@ module CompilerPolicy
   , compilerPolicyWithDarwinFrontend
   , darwinRuntimeBaseline
   , wrapStageArgv
+  , maxPathCount
+  , withinRoot
     -- * Total path-list scanners (single strict pass each)
   , scanPaths
   , validPathList

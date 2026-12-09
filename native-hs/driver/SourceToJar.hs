@@ -186,7 +186,13 @@ module SourceToJar
   , resolveExtraClosure
   , readExtraClosureGrants
   , pipelineRequest
+  , defaultFreshJstgBytes
+  , legacyDefaultJstgBytes
+  , effectiveMaxJstgBytes
+  , frontendIncludeDirs
+  , includeDirReadableRoots
   , compilerStageInputs
+  , compilerStageInputsResolved
   , entrySourceReadableRoots
   , canonicalEntrySource
   , runSourceToJar
@@ -303,7 +309,7 @@ import BootNativeReceipt
 import BootValidatorCli (pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
-import CompilerPolicy (StageInputs (..))
+import CompilerPolicy (StageInputs (..), maxPathCount, withinRoot)
 import Control.Exception
   ( Exception (..)
   , IOException
@@ -536,6 +542,26 @@ data JarRequest = JarRequest
   -- only and never receives bytes on this lane.
   , jrOutputExplicit :: !Bool
   }
+
+-- | Legacy 1 MiB fresh-JSTG cap formerly used as the CLI default
+-- (@JarMain@ @emptyOpts@, outside this module's owned files). Kept as
+-- the recognized legacy-default sentinel only.
+legacyDefaultJstgBytes :: Integer
+legacyDefaultJstgBytes = 1048576
+
+-- | Current default fresh-JSTG cap: 8 MiB. Real fresh documents
+-- routinely exceed 1 MiB (pixel temurin-jar @InputTooLarge ...
+-- 1048576 1048577@ refusals); 8 MiB admits them while over-cap
+-- inputs still fail closed.
+defaultFreshJstgBytes :: Integer
+defaultFreshJstgBytes = 8388608
+
+-- | Effective fresh-JSTG cap for one request: the legacy 1 MiB
+-- default sentinel upgrades to 'defaultFreshJstgBytes'; every other
+-- value -- notably an explicit tight @--max-jstg-bytes N@ -- is
+-- honored verbatim, so explicit caps still fail closed over-cap.
+effectiveMaxJstgBytes :: JarRequest -> Integer
+effectiveMaxJstgBytes req = if jrMaxJstgBytes req == legacyDefaultJstgBytes then defaultFreshJstgBytes else jrMaxJstgBytes req
 
 -- | Exactly which stage refused, with that stage's own evidence.
 data JarFailure
@@ -1184,7 +1210,7 @@ resolveExtraClosure resources req = do
                       ("optional library closure document " ++ dup
                         ++ " duplicates a boot module; refusing to override boot units")))
                     Nothing -> do
-                      valid <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) docs
+                      valid <- validateExtraDocs (jrSchema req) (effectiveMaxJstgBytes req) docs
                       case valid of
                         Left failure -> return (Left failure)
                         Right () -> do
@@ -1904,7 +1930,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                   return (Left (JarJSTG (JstgUnreadable (psPublish got) "expected module document missing")))
                               | otherwise -> do
                                   extra <- withPhase timing SiblingValidation $
-                                    validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                                    validateExtraDocs (jrSchema req) (effectiveMaxJstgBytes req) (filter (/= psPublish got) files)
                                   case extra of
                                     Left failure -> return (Left failure)
                                     Right () -> do
@@ -2436,7 +2462,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                   return (Left (JarJSTG (JstgUnreadable (psPublish got) "expected module document missing")))
                               | otherwise -> do
                                   extra <- withPhase timing SiblingValidation $
-                                    validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                                    validateExtraDocs (jrSchema req) (effectiveMaxJstgBytes req) (filter (/= psPublish got) files)
                                   case extra of
                                     Left failure -> return (Left failure)
                                     Right () -> case jrSaveMainJstg req of
@@ -2449,7 +2475,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                         -- document before emission; finish
                                         -- sites re-read and compare before
                                         -- any export.
-                                        boundDoc <- readBoundedInput (jrMaxJstgBytes req) effJstg
+                                        boundDoc <- readBoundedInput (effectiveMaxJstgBytes req) effJstg
                                         case boundDoc of
                                           Left why -> return (Left (JarJSTG (JstgUnreadable effJstg (show why))))
                                           Right gotDoc -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv effJstg (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
@@ -2720,7 +2746,7 @@ exportMainJstg req jstgFile bound buildingJar srcPre =
                       Left _ ->
                         return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
                       Right () -> do
-                        fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                        fresh <- readBoundedInput (effectiveMaxJstgBytes req) jstgFile
                         case fresh of
                           Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
                           Right got
@@ -3025,16 +3051,20 @@ digestDiscoveredHelpers req manifest =
 -- exclusively owns its tmp ('makeOwnedDir' refuses an existing
 -- directory), so sharing @stage/child-tmp@ would make the second
 -- creation fail -- or worse, reuse a non-empty tmp.
-discoveryStageInputs :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
+-- | Discovery variant with canonicalized @-i@ roots (see
+-- 'compilerStageInputsResolved'); discovery resolves the same
+-- multi-library imports as the compile, so it needs the same grants.
+discoveryStageInputsResolved :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
   -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
-  -> StageInputs
-discoveryStageInputs frontendInvocation frontendTarget supInvocation supTarget
-    req canonicalSrc ghcDir stage asmExecs env =
-  let base = compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
+  -> IO StageInputs
+discoveryStageInputsResolved frontendInvocation frontendTarget supInvocation supTarget
+    req canonicalSrc ghcDir stage asmExecs env = do
+  includeRoots <- includeDirReadableRoots req
+  let base = compilerStageInputsWithRoots includeRoots frontendInvocation frontendTarget supInvocation supTarget
         req canonicalSrc ghcDir ghcDir stage asmExecs env
       owned = stage </> "child-tmp"
       tmp = stage </> "discovery-tmp"
-  in base
+  pure base
     { readablePaths = dedupePaths (map (\p -> if p == owned then tmp else p) (readablePaths base))
     , writableRoots = dedupePaths (map (\p -> if p == owned then tmp else p) (writableRoots base))
     , pinnedEnv = map (\(k, v) -> if k == "TMPDIR" then (k, tmp) else (k, v)) (pinnedEnv base)
@@ -3079,9 +3109,9 @@ runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind = do
                   canonSrc <- canonicalEntrySource req
                   let feInvocation = frontendExe layout
                       supInvocation = jrSupervisor req
-                      inputs = discoveryStageInputs feInvocation fe supInvocation supTarget
-                        req canonSrc ghcDir stage asmExecs env
                       policyDir = stage </> "discovery-policy"
+                  inputs <- discoveryStageInputsResolved feInvocation fe supInvocation supTarget
+                        req canonSrc ghcDir stage asmExecs env
                   madeTmp <- makeOwnedDir (stage </> "discovery-tmp")
                   case madeTmp of
                     Left why -> return (Left why)
@@ -3107,7 +3137,7 @@ runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind = do
     Left why -> return (Left (JarJSTG (ToolUnbound (frontendExe layout) ("frontend discovery environment unavailable: " ++ why))))
     Right captured -> case coProc captured of
       ProcOk -> do
-        content <- readBoundedInput (jrMaxJstgBytes req) manifestPath
+        content <- readBoundedInput (effectiveMaxJstgBytes req) manifestPath
         case content of
           Left failure ->
             return (Left (JarJSTG (JstgUnreadable manifestPath ("discovery manifest unreadable: " ++ show failure))))
@@ -3176,7 +3206,7 @@ decideAutoForWith choose req expected recordFile entryDoc = do
           case Auto.decodeTargetRecord expected raw of
             Left why -> return (Left (JarAuto ("target record refused: " ++ show why)))
             Right decoded -> do
-              doc <- readBoundedInput (jrMaxJstgBytes req) entryDoc
+              doc <- readBoundedInput (effectiveMaxJstgBytes req) entryDoc
               case doc of
                 Left failure ->
                   return (Left (JarAuto ("entry document reread refused: " ++ show failure)))
@@ -3757,7 +3787,7 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
           (jrTimeoutSecs req)
     , plCaps = jrCaps req
     , plJstgOut = jstgFile
-    , plMaxJstgBytes = jrMaxJstgBytes req
+    , plMaxJstgBytes = effectiveMaxJstgBytes req
     , plSchema = jrSchema req
     , plPublish = jstgFile
     -- Staged by runStagedPipeline below; the pure constructor binds
@@ -4053,6 +4083,75 @@ canonicalEntrySource req = do
     Right actual -> pure actual
     Left _ -> pure (jrSource req)
 
+-- | Import directories named by joined @-i<dir>@ frontend flags, in
+-- CLI order, colon-separated payloads split (@-isrc-lib@ is the
+-- T13727\/T3103 multi-library shape). Bare @-i@ resets the list,
+-- exactly like GHC and the CLI parser; dash-led payloads never
+-- become directories.
+frontendIncludeDirs :: [String] -> [FilePath]
+frontendIncludeDirs = go []
+  where
+    go acc [] = reverse acc
+    go _ ("-i" : rest) = go [] rest
+    go acc (arg : rest)
+      | "-i" `isPrefixOf` arg && usablePayload (drop 2 arg) =
+          go (reverse (splitIncludePayload (drop 2 arg)) ++ acc) rest
+      | otherwise = go acc rest
+    usablePayload [] = False
+    usablePayload ('-' : _) = False
+    usablePayload _ = True
+    splitIncludePayload payload = case break (== ':') payload of
+      (root, _ : more) -> [root | not (null root)] ++ splitIncludePayload more
+      (root, []) -> [root | not (null root)]
+
+-- | Lexical @-i@ readable roots: each named directory resolved
+-- against 'jrDriverCwd' (the frontend cwd) and kept only when the
+-- normalised spelling stays inside that cwd. @..@ escapes,
+-- absolute dirs outside the cwd, @/@, and non-normal spellings get
+-- NO grant (fail closed: the frontend then refuses loudly rather
+-- than the sandbox widening). Write roots are never touched.
+lexicalIncludeRoots :: JarRequest -> [FilePath]
+lexicalIncludeRoots req =
+  take maxPathCount
+    (dedupePaths (filter insideCwd (map resolveDir (frontendIncludeDirs (jrFrontendArgs req)))))
+  where
+    cwd = normalise (jrDriverCwd req)
+    resolveDir dir
+      | isAbsolute dir = normalise dir
+      | otherwise = normalise (jrDriverCwd req </> dir)
+    insideCwd path =
+      not (null path)
+        && isAbsolute path
+        && normalise path == path
+        && path /= "/"
+        && ".." `notElem` splitDirectories path
+        && withinRoot path cwd
+
+-- | Canonical @-i@ readable roots for the staged lanes: a lexical
+-- candidate joins the grant only when it canonicalizes to an
+-- existing directory whose canonical path stays inside the
+-- canonical driver cwd. This covers symlinked layouts (@src-lib@
+-- under a symlinked run dir resolving to the real tree, the
+-- T13727 shape) while symlink escapes, @..@ tricks, and
+-- nonexistent dirs get no grant. Deduped, bounded by
+-- 'maxPathCount'. Any canonicalization failure grants nothing.
+includeDirReadableRoots :: JarRequest -> IO [FilePath]
+includeDirReadableRoots req = do
+  cwdResult <- try (canonicalizePath (jrDriverCwd req)) :: IO (Either IOException FilePath)
+  case cwdResult of
+    Left _ -> pure []
+    Right cwdCanon -> do
+      resolved <- mapM (resolveOne cwdCanon) (lexicalIncludeRoots req)
+      pure (take maxPathCount (dedupePaths [path | Just path <- resolved]))
+  where
+    resolveOne cwdCanon candidate = do
+      canonResult <- try (canonicalizePath candidate) :: IO (Either IOException FilePath)
+      case canonResult of
+        Left _ -> pure Nothing
+        Right canon -> do
+          exists <- doesDirectoryExist canon
+          pure (if exists && withinRoot canon cwdCanon then Just canon else Nothing)
+
 -- | Caller-bound per-stage inputs for the Pipeline frontend child.
 -- Roots come from request + layout fields only, never argv-derived
 -- (the frontend argv carries -i/-o flags that must not widen the
@@ -4070,6 +4169,31 @@ compilerStageInputs
   -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
   -> StageInputs
 compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
+    req canonicalSrc jstgDir ghcDir stage asmExecs env =
+  compilerStageInputsWithRoots (lexicalIncludeRoots req)
+    frontendInvocation frontendTarget supInvocation supTarget
+    req canonicalSrc jstgDir ghcDir stage asmExecs env
+
+-- | Staged-lane variant: @-i@ directories canonicalized against the
+-- driver cwd ('includeDirReadableRoots') join the readable grant,
+-- so symlinked multi-library layouts (T13727 @-isrc-lib@) read
+-- cleanly under the sandbox while escapes grant nothing.
+compilerStageInputsResolved
+  :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> IO StageInputs
+compilerStageInputsResolved frontendInvocation frontendTarget supInvocation supTarget
+    req canonicalSrc jstgDir ghcDir stage asmExecs env = do
+    includeRoots <- includeDirReadableRoots req
+    pure (compilerStageInputsWithRoots includeRoots
+      frontendInvocation frontendTarget supInvocation supTarget
+      req canonicalSrc jstgDir ghcDir stage asmExecs env)
+
+compilerStageInputsWithRoots
+  :: [FilePath] -> FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> StageInputs
+compilerStageInputsWithRoots includeRoots frontendInvocation frontendTarget supInvocation supTarget
     req canonicalSrc jstgDir ghcDir stage asmExecs (toolReads, pathVar) =
   StageInputs
     -- Reversible frontend candidate: the canonical fresh owned
@@ -4079,7 +4203,9 @@ compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
     -- added to readable or writable paths: the grant is the leaf
     -- only, never the parent. Source roots cover the symlinked
     -- entry (See Note [Symlinked entry source readable roots]).
-    { readablePaths = dedupePaths (entrySourceReadableRoots req canonicalSrc ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
+    -- @-i@ include roots are read-only additions, bounded by
+    -- 'maxPathCount' in their producers; writableRoots unchanged.
+    { readablePaths = dedupePaths (entrySourceReadableRoots req canonicalSrc ++ take maxPathCount includeRoots ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
     , allowedExecs = dedupePaths ([supInvocation, supTarget, frontendInvocation, frontendTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"] ++ asmExecs)
@@ -4161,9 +4287,9 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
           canonSrc <- canonicalEntrySource req
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
-              inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req canonSrc jstgDir ghcDir stage (dedupePaths (asmExecs ++ linkExecs)) env
               policyDir = stage </> "frontend-policy"
+          inputs <- compilerStageInputsResolved feInvocation fe supInvocation supTarget
+                req canonSrc jstgDir ghcDir stage (dedupePaths (asmExecs ++ linkExecs)) env
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
             Left why -> pure (Left (ToolUnbound fe why))
@@ -4386,7 +4512,7 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
           canonSrc <- canonicalEntrySource req
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
-              inputs = compilerStageInputs feInvocation fe supInvocation supTarget
+          inputs <- compilerStageInputsResolved feInvocation fe supInvocation supTarget
                 req canonSrc jstgDir ghcDir stage (dedupePaths (asmExecs ++ linkExecs)) env
           madeTmp <- ensureChildTmp stage
           case madeTmp of
@@ -5086,7 +5212,7 @@ runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile sta
           | otherwise -> case resolveDiscoveredEntry explicitDoc files of
               Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile why)))
               Right (ExecutableEntry entryDoc) -> do
-                valid <- validateDiscoveredDocs (jrSchema req) (jrMaxJstgBytes req) files
+                valid <- validateDiscoveredDocs (jrSchema req) (effectiveMaxJstgBytes req) files
                 case valid of
                   Left err -> return (Left err)
                   Right () -> do
@@ -5099,7 +5225,7 @@ runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile sta
                           Left failure2 -> return (Left (JarJSTG failure2))
                           Right got2 -> return (Right (EntryExecutable got2 entryDoc))
               Right (LibraryEntries libDocs) -> do
-                valid <- validateDiscoveredDocs (jrSchema req) (jrMaxJstgBytes req) files
+                valid <- validateDiscoveredDocs (jrSchema req) (effectiveMaxJstgBytes req) files
                 case valid of
                   Left err -> return (Left err)
                   Right () -> return (Right (EntryLibrary libDocs))
@@ -5306,7 +5432,7 @@ hashSnapshotBytes provider boundDir name bytes = do
 -- the bytes the fresh pass validated against.
 bindGateSchema :: DigestProvider -> FilePath -> JarRequest -> DiscoveredResources -> IO (Either JarFailure String)
 bindGateSchema provider boundDir req resources = do
-  input <- readBoundedInput (jrMaxJstgBytes req) (validatorSchema (layoutOf resources))
+  input <- readBoundedInput (effectiveMaxJstgBytes req) (validatorSchema (layoutOf resources))
   case input of
     Left failure -> return (Left (JarBootJava ("boot schema snapshot refused: " ++ show failure)))
     Right snapshot -> do
