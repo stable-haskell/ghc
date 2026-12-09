@@ -2949,6 +2949,45 @@ def normalize_cli_stderr(data: bytes) -> bytes:
     return body
 
 
+# Note [W256 stderr/diagnostic passthrough]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Top Pixel ``should_fail`` stderr mismatches cluster on real-GHC
+# diagnostic shapes (``File.hs:L:C:`` location lines, module-resolution
+# sentences, the ``[-Wmissing-home-modules]`` tag, GHC CLI banners)
+# whose bytes must reach the golden compare byte-identical with GHC's
+# own exit status (1) -- never the wrapper's exit 2, never seam chrome
+# (INV-TEST-001/003: genuine failures are never silenced, and no
+# testlib, golden, threshold, or adapter pin is touched here). The
+# classifiers live in :mod:`pixel_pkg_and_banner_compat` (w255-04:
+# ``is_real_ghc_diagnostic`` / ``passthrough_stderr``); this seam only
+# *wires* them into the forwarding path. :func:`forward_compiler_stderr`
+# unwraps exactly the owned chrome (the frontend-failure envelope via
+# :func:`normalize_cli_stderr`, quiet-mode ``[N of M]`` progress via
+# :func:`strip_make_progress`) and returns genuine GHC bytes through
+# the byte-identical identity, so a real diagnostic can never be
+# stripped, rewritten, or remapped here. Exit status stays the
+# compiler's own (see :func:`run_compiler_and_forward`); adapter
+# refusals (:class:`AdapterError`, exit 2) and GHC CLI banners
+# (:class:`GhcCliError`, exit 1) keep their own lanes unchanged.
+def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
+    """Forward one compiler stderr blob GHC-faithfully.
+
+    Unwrap the owned frontend-failure envelope, drop quiet-mode
+    ``[N of M] Compiling/Linking`` progress unless ``keep_progress``
+    (explicit ``-v1`` and friends), and return genuine GHC
+    diagnostics byte-identical via
+    :func:`pixel_pkg_and_banner_compat.passthrough_stderr`
+    (INV-TEST-001/003). Identity on every other input: only the
+    anchored chrome above is ever removed.
+    """
+    body = normalize_cli_stderr(data)
+    if not keep_progress:
+        body = strip_make_progress(body)
+    if pkg_compat.is_real_ghc_diagnostic(body):
+        return pkg_compat.passthrough_stderr(body)
+    return body
+
+
 def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
 
@@ -2970,9 +3009,7 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
                           stderr=subprocess.PIPE, env=env, check=False)
     keep = _keep_make_progress(argv)
     out = proc.stdout if keep else strip_make_progress(proc.stdout)
-    err = normalize_cli_stderr(proc.stderr)
-    if not keep:
-        err = strip_make_progress(err)
+    err = forward_compiler_stderr(proc.stderr, keep_progress=keep)
     sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err)
@@ -3364,9 +3401,7 @@ def forward_worker_result(result: tuple[int, str, str],
     keep = _keep_make_progress(argv)
     if not keep:
         out_b = strip_make_progress(out_b)
-        err_b = strip_make_progress(normalize_cli_stderr(err_b))
-    else:
-        err_b = normalize_cli_stderr(err_b)
+    err_b = forward_compiler_stderr(err_b, keep_progress=keep)
     sys.stdout.buffer.write(out_b)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(err_b)
