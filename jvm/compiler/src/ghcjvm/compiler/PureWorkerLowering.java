@@ -2756,9 +2756,45 @@ final class PureWorkerLowering {
       return true;
     }
 
+    /**
+     * W254-05: admit {@code reallyUnsafePtrEquality#} in {@code $pure}
+     * workers: two reference arguments ({@code LIFTED} or {@code UNLIFTED}
+     * lanes, mixed or matched; raw closure identity, so thunks compare by
+     * reference and are never entered or unwrapped) with a single {@code
+     * INT} result ({@code 1} for identical references, {@code 0}
+     * otherwise). Pure reference comparison (zero mutation, deterministic,
+     * total on every carrier including Java {@code null}), so it meets the
+     * {@code $pure} bar exactly like the word-lane comparisons; the eager
+     * path already admits the same shape via {@code Primops} plus the
+     * {@code $jvmDirect} {@code ptrEqOp} leg.
+     */
+    boolean ptrEqOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 2) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.INT) {
+        return false;
+      }
+      for (Arg a : op.args()) {
+        Rep r = argRep(a, scope);
+        if (r == null || !r.isRef()
+            || (r.kind() != Rep.Kind.LIFTED && r.kind() != Rep.Kind.UNLIFTED)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     boolean primOp(OpE op, Map<String, Rep> scope) {
       if (!"primop".equals(op.op().k())) {
         return false;
+      }
+      if ("reallyUnsafePtrEquality#".equals(op.op().name())) {
+        return ptrEqOp(op, scope);
       }
       PrimDef def = PURE_PRIMOPS.get(op.op().name());
       if (def == null) {
@@ -6918,6 +6954,10 @@ final class PureWorkerLowering {
         return;
       }
       String name = op.op().name();
+      if ("reallyUnsafePtrEquality#".equals(name)) {
+        ptrEq(op);
+        return;
+      }
       PrimDef def = PURE_PRIMOPS.get(name);
       if (def == null) {
         throw refuseBadPrimop(name);
@@ -7482,6 +7522,28 @@ final class PureWorkerLowering {
         m.cb.aconst_null();
         m.cb.areturn();
       }
+    }
+
+    /**
+     * W254-05: {@code reallyUnsafePtrEquality#} emission. Both operands ride
+     * reference locals and load raw (no WHNF peek, no unwrap: STG tests raw
+     * closure identity, so thunks compare by reference and are never
+     * entered). {@code if_acmpeq} pushes {@code 1L} for identical references
+     * and {@code 0L} otherwise, joining with the same {@code lconst}
+     * tail as {@link #cmpBranch} (the admission gate above proved two
+     * reference args and one {@code INT} result, so no lane re-checks).
+     */
+    void ptrEq(OpE op) throws Codegen.Failure {
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      Label isTrue = m.cb.newLabel();
+      Label end = m.cb.newLabel();
+      m.cb.if_acmpeq(isTrue);
+      m.cb.lconst_0();
+      m.cb.goto_(end);
+      m.cb.labelBinding(isTrue);
+      m.cb.lconst_1();
+      m.cb.labelBinding(end);
     }
 
     void cmpBranch(String name) throws Codegen.Failure {

@@ -361,4 +361,49 @@ public final class HeapClosureOps {
       f.r[i] = null;
     }
   }
+
+  /**
+   * Pointer identity ignoring GC tags ({@code
+   * reallyUnsafePtrEqualityUpToTag#} in {@code GHC.Internal.Heap.Closures},
+   * used by {@code areBoxesEqual}).
+   *
+   * <p>Native STG tests raw pointer identity after masking the tag bits the
+   * garbage collector steals for marking. The JVM object model has no
+   * tagged pointers, so masking is the identity: this is plain reference
+   * identity ({@code a == b}), exactly like the admitted {@code
+   * reallyUnsafePtrEquality#} eager/worker legs. Nothing is entered,
+   * forced, unwrapped, or read: thunks (including bottom) compare by
+   * reference and never run, equal-valued but distinct closures compare
+   * unequal, and Java {@code null} compares identical only to itself.
+   *
+   * @param a the first box; never entered
+   * @param b the second box; never entered
+   * @return {@code 1} when both operands are the identical reference,
+   *     {@code 0} otherwise
+   */
+  public static int pointerEqualityUpToTag(Object a, Object b) {
+    return a == b ? 1 : 0;
+  }
+
+  /**
+   * Status entry for {@code reallyUnsafePtrEqualityUpToTag#}: two lifted
+   * boxes in, one {@code Int#} out. The {@code 1}/{@code 0} verdict arrives
+   * in {@code f.w[0]} (stale reference registers cleared, the result
+   * carries no refs). Straight-line: never enters, never bounces, never
+   * parks.
+   *
+   * @param f the running fiber; non-null
+   * @param a the first box; never entered
+   * @param b the second box; never entered
+   * @return {@link Abi#RETURN}
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static int areBoxesEqual(Fiber f, Object a, Object b) {
+    if (f == null) {
+      throw new NullPointerException("HeapClosureOps.areBoxesEqual fiber");
+    }
+    f.w[0] = pointerEqualityUpToTag(a, b);
+    clearStaleRefs(f);
+    return Abi.RETURN;
+  }
 }

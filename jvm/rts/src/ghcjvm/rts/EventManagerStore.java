@@ -20,6 +20,77 @@ package ghcjvm.rts;
 public final class EventManagerStore {
   private EventManagerStore() {}
 
+  /**
+   * Event-manager control/wakeup file descriptors ({@code
+   * setTimerManagerControlFd}, {@code setIOManagerControlFd}, {@code
+   * setIOManagerWakeupFd} in {@code GHC.Internal.Event.Thread} /
+   * {@code GHC.Internal.Event.Control}: each {@code foreign ccall unsafe
+   * static} {@code (int32, void#) -> []}).
+   *
+   * <p>Native RTS parks the manager threads on these descriptors (eventfd
+   * or pipe) and the setters re-point them at runtime. The JVM scheduler
+   * never parks on a file descriptor, so there is no descriptor to
+   * re-point: the setters record the last-set value (volatile, one cell
+   * per role, so concurrent manager threads observe a coherent value)
+   * and every other behavior is a no-op. The unset value is {@code -1}
+   * (closed/absent, matching the pinned {@code setIOManagerWakeupFd(-1)}
+   * cleanup sites in the boot {@code Event.Control} / {@code
+   * Event.Manager} / {@code TimerManager} documents).
+   */
+  private static volatile int timerManagerControlFd = -1;
+  private static volatile int ioManagerControlFd = -1;
+  private static volatile int ioManagerWakeupFd = -1;
+
+  /**
+   * Record the timer-manager control descriptor ({@code
+   * setTimerManagerControlFd}). Record-only: no descriptor is re-pointed
+   * and no thread is woken (the JVM scheduler never parks on fds).
+   *
+   * @param fd the control descriptor to record (any int32; {@code -1}
+   *     means closed/absent)
+   */
+  public static void setTimerManagerControlFd(int fd) {
+    timerManagerControlFd = fd;
+  }
+
+  /** The last value recorded by {@link #setTimerManagerControlFd}. */
+  public static int timerManagerControlFd() {
+    return timerManagerControlFd;
+  }
+
+  /**
+   * Record the IO-manager control descriptor ({@code
+   * setIOManagerControlFd}). Record-only, same contract as {@link
+   * #setTimerManagerControlFd}.
+   *
+   * @param fd the control descriptor to record (any int32; {@code -1}
+   *     means closed/absent)
+   */
+  public static void setIOManagerControlFd(int fd) {
+    ioManagerControlFd = fd;
+  }
+
+  /** The last value recorded by {@link #setIOManagerControlFd}. */
+  public static int ioManagerControlFd() {
+    return ioManagerControlFd;
+  }
+
+  /**
+   * Record the IO-manager wakeup descriptor ({@code setIOManagerWakeupFd}).
+   * Record-only, same contract as {@link #setTimerManagerControlFd}.
+   *
+   * @param fd the wakeup descriptor to record (any int32; {@code -1}
+   *     means closed/absent)
+   */
+  public static void setIOManagerWakeupFd(int fd) {
+    ioManagerWakeupFd = fd;
+  }
+
+  /** The last value recorded by {@link #setIOManagerWakeupFd}. */
+  public static int ioManagerWakeupFd() {
+    return ioManagerWakeupFd;
+  }
+
   /** The system event-thread global (Globals.c event store). */
   public static Object getOrSetSystemEventThread(Object carrier) {
     return getOrSet(RuntimeGlobalStore.systemEventThread(), carrier,
