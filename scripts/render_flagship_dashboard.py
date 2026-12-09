@@ -126,8 +126,14 @@ _VARIANT_META: dict[str, dict[str, str]] = {
     v["key"]: v for v in _variant_dicts() if isinstance(v, dict)}
 
 # Display statuses for a per-(app, variant) target cell.
+# Note [No PASS promotion (INV-TEST-001/003)]: the real matrix
+# (``scripts/run_flagship_apps_matrix.py`` ``ALLOWED_TARGET_STATUS``)
+# only ever emits PROBED / FAIL / BLOCKED / PENDING — a toolchain
+# availability probe is the strongest per-cell claim, never a full
+# upstream executable build. ``PASS`` is therefore not a displayable
+# status: any raw ``PASS`` record is refused in ``_normalize_target``
+# (PENDING with empty samples plus a refusal note).
 TARGET_CLASSES = {
-    "PASS": "green",
     "PROBED": "blue",
     "FAIL": "red",
     "BLOCKED": "amber",
@@ -324,6 +330,14 @@ def _normalize_target(app_name: str, key: str, raw: object) -> dict:
         return pending
     status = str(raw.get("status", "PENDING")).upper()
     if status not in TARGET_CLASSES:
+        if status == "PASS":
+            # Refuse to promote a synthetic full-build PASS: the matrix
+            # never claims one (See Note [No PASS promotion]).
+            return dict(pending, note=(
+                "Recorded status 'PASS' is refused: the matrix never "
+                "claims a full upstream executable build (at most a "
+                "toolchain PROBE); shown as PENDING instead of "
+                "promoting a synthetic record."))
         return dict(pending, note=("Recorded status "
                                    f"{raw.get('status')!r} is not a known "
                                    "target status; shown as PENDING."))
@@ -519,6 +533,9 @@ def summarize(records: list[dict]) -> dict:
         "cli_probed_apps": cli_apps,
         "target_cells_total": len(cells),
         "target_probed": sum(1 for t in cells if t["status"] == "PROBED"),
+        # Always 0 by construction: PASS never survives _normalize_target
+        # (see Note [No PASS promotion]); kept so the snapshot schema and
+        # KPI arithmetic stay stable.
         "target_pass": sum(1 for t in cells if t["status"] == "PASS"),
         "target_fail": sum(1 for t in cells if t["status"] == "FAIL"),
         "target_blocked": sum(1 for t in cells
@@ -657,7 +674,8 @@ def render_kpi_strip(summary: dict) -> str:
     probed = summary["target_probed"] + summary["target_pass"]
     cards = (
         (str(summary["apps_total"]), "Flagship apps"),
-        (f"{summary['target_pass']}/{cells}", "Full target builds passing (PASS)"),
+        (f"{summary['target_pass']}/{cells}",
+         "Full upstream builds passing (none claimed)"),
         (f"{summary['target_probed']}/{cells} ({summary['target_pending']} pending)",
          "Variant target cells probed"),
         (f"{summary['probe_pass']}/{summary['probe_total']} ({rate_txt})",
@@ -1273,6 +1291,11 @@ def check_outputs(html_text: str, snapshot: dict,
         problems.append("HTML: missing honest empty-state box")
     for rec in records:
         for target in rec["targets"]:
+            if target["status"] == "PASS":
+                problems.append(
+                    f"{rec['name']}/{target['variant']}: PASS target "
+                    "status must never render (no full upstream build "
+                    "is claimed; see Note [No PASS promotion])")
             anchor = _target_anchor(rec["name"], target["variant"])
             if f'id="{anchor}"' not in html_text:
                 problems.append(f"HTML: missing dossier anchor #{anchor}")
