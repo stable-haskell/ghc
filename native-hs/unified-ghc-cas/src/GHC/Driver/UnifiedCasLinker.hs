@@ -54,6 +54,11 @@ module GHC.Driver.UnifiedCasLinker
   , orderHomeUnits
   , verifyLinkOrder
   , linkAndVerify
+  , UnitModule (..)
+  , mkUnitModule
+  , checkUnitModuleGraph
+  , unitModuleDeps
+  , verifyUnitClosure
   ) where
 
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
@@ -96,6 +101,12 @@ data CasError
   | CasUnknownKey String
   | CasCycle [String]
   | CasEpochError EpochError
+  | CasBadModule String
+  | CasDuplicateModule String
+  | CasMissingModule String String
+  | CasMissingUnitHome String String
+  | CasSpuriousHomeUnit String
+  | CasUnitDepMismatch String
   deriving (Eq, Show)
 
 -- | Render a 'CasError' for diagnostics (never on stdout).
@@ -117,6 +128,16 @@ renderCasError err = case err of
   CasCycle uids ->
     "cyclic home-unit dependencies: " ++ intercalate " " uids
   CasEpochError e -> renderEpochError e
+  CasBadModule modName -> "bad module name: " ++ modName
+  CasDuplicateModule modName -> "duplicate module: " ++ modName
+  CasMissingModule modName imp ->
+    "module " ++ modName ++ " imports unknown module: " ++ imp
+  CasMissingUnitHome uid modName ->
+    "missing home unit: " ++ uid ++ " needed by module " ++ modName
+  CasSpuriousHomeUnit uid -> "home unit with no modules: " ++ uid
+  CasUnitDepMismatch uid ->
+    "declared unit dependencies do not match module imports for unit: "
+      ++ uid
 
 -- | Epoch validation failures.  See Note [Cas epoch binding].
 data EpochError
@@ -1003,3 +1024,268 @@ linkAndVerify epoch presenter store units =
   case validateEpoch epoch presenter of
     Left e -> Left (CasEpochError e)
     Right () -> verifyClosureDigests epoch store units
+
+-- ---------------------------------------------------------------------------
+-- Module graph and .pkg-cas unit closure (Phase G2)
+-- ---------------------------------------------------------------------------
+
+-- Note [Unit-closure linking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'linkAndVerify' proves a set of home units links, but it cannot
+-- prove the units are the units the modules actually need.
+-- 'verifyUnitClosure' closes that gap: it first checks the module
+-- graph ('checkUnitModuleGraph': acyclic, every import known, no
+-- duplicate modules), then derives the cross-unit dependencies
+-- from the module imports ('unitModuleDeps') and requires them to
+-- match the declared 'HomeUnit' dependencies exactly.  The closure
+-- is closed in both directions: every unit a module belongs to
+-- must have a home unit, every home unit must own at least one
+-- module, and an undeclared cross-unit import or a spurious
+-- declared dependency both fail closed.  Only then does the
+-- existing epoch gate and digest-closure verification run, so a
+-- module import cycle can never yield a link order even when the
+-- declared unit graph happens to be acyclic.  See Note [Cas epoch
+-- binding], Note [Closed-world link order], and
+-- Note [Dependency-closure digest verification].
+
+-- Note [CAS module records]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'UnitModule' is the linker-side mirror of the frontend module
+-- node: module name, home unit, and imported module names as plain
+-- strings.  The records are deliberately string-based rather than
+-- imported from the frontend package, keeping each package
+-- base-only with no dependency cycle between them; equality of the
+-- two views is established by the callers that build both from the
+-- same graph and by the derived-edge comparison in
+-- 'verifyUnitClosure'.  See Note [Unit-closure linking].
+
+-- | One module from the linker-side view: its name, the home unit
+-- it belongs to, and the modules it imports (canonically sorted
+-- when built through 'mkUnitModule').
+-- See Note [CAS module records].
+data UnitModule = UnitModule
+  { umModule :: String
+  , umUnit :: String
+  , umImports :: [String]
+  } deriving (Eq, Show)
+
+-- | True for hierarchical module names (@Uppercase@ start, then
+-- alphanumerics, underscores, dots, or primes), mirroring
+-- the frontend rule.
+isCasModuleName :: String -> Bool
+isCasModuleName name =
+  case name of
+    (c : rest) -> isUpperChar c && all isModuleTail rest
+    [] -> False
+  where
+    isUpperChar :: Char -> Bool
+    isUpperChar c = c >= 'A' && c <= 'Z'
+    isModuleTail :: Char -> Bool
+    isModuleTail c =
+      (c >= 'A' && c <= 'Z')
+        || (c >= 'a' && c <= 'z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '.'
+        || c == '\''
+
+-- | First repeated name, or 'Nothing' when all names are distinct.
+findDuplicateName :: [String] -> Maybe String
+findDuplicateName names = go [] names
+  where
+    go :: [String] -> [String] -> Maybe String
+    go _ [] = Nothing
+    go seen (name : rest)
+      | elem name seen = Just name
+      | otherwise = go (name : seen) rest
+
+-- | First ill-formed module name in a list, if any.
+firstBadModule :: [String] -> Maybe String
+firstBadModule [] = Nothing
+firstBadModule (name : rest)
+  | isCasModuleName name = firstBadModule rest
+  | otherwise = Just name
+
+-- | Validate one module record shape.  A self-import is a
+-- one-module import cycle and fails closed here.
+checkUnitModule :: UnitModule -> Either CasError ()
+checkUnitModule modu
+  | not (isCasModuleName (umModule modu)) =
+      Left (CasBadModule (umModule modu))
+  | not (isToken (umUnit modu)) =
+      Left (CasBadUnitId (umUnit modu))
+  | elem (umModule modu) (umImports modu) =
+      Left (CasCycle [umModule modu])
+  | otherwise =
+      case firstBadModule (umImports modu) of
+        Just bad -> Left (CasBadModule bad)
+        Nothing ->
+          case findDuplicateName (umImports modu) of
+            Just _dup ->
+              Left
+                (CasParseError
+                   ("duplicate import in module: " ++ umModule modu))
+            Nothing -> Right ()
+
+-- | Build one module record, failing closed on bad module or unit
+-- shapes, duplicate imports, and self-imports (cycles).  Imports
+-- are stored sorted so ordering and rendering are canonical.
+-- See Note [CAS module records].
+mkUnitModule :: String -> String -> [String] -> Either CasError UnitModule
+mkUnitModule modName uid imports =
+  case checkUnitModule (UnitModule modName uid imports) of
+    Left err -> Left err
+    Right _ -> Right (UnitModule modName uid (sort imports))
+
+-- | Sort module records by module name (insertion sort).
+sortUnitModules :: [UnitModule] -> [UnitModule]
+sortUnitModules [] = []
+sortUnitModules (modu : rest) =
+  insertModule modu (sortUnitModules rest)
+  where
+    insertModule :: UnitModule -> [UnitModule] -> [UnitModule]
+    insertModule cand [] = [cand]
+    insertModule cand (headModu : restModus)
+      | umModule cand <= umModule headModu =
+          cand : headModu : restModus
+      | otherwise = headModu : insertModule cand restModus
+
+-- | Check a module graph and order it deterministically (smallest
+-- ready module name wins each Kahn step).  Empty graphs, duplicate
+-- modules, unknown imports, and import cycles all fail closed with
+-- no partial order; a cycle reports the sorted remaining modules.
+-- See Note [Unit-closure linking].
+checkUnitModuleGraph :: [UnitModule] -> Either CasError [UnitModule]
+checkUnitModuleGraph mods = do
+  checkNonEmpty
+  mapM_ checkUnitModule mods
+  checkDuplicates
+  checkImportsKnown
+  orderModules (sortUnitModules mods)
+  where
+    checkNonEmpty :: Either CasError ()
+    checkNonEmpty
+      | null mods = Left (CasParseError "empty unit module graph")
+      | otherwise = Right ()
+    checkDuplicates :: Either CasError ()
+    checkDuplicates =
+      case findDuplicateName (map umModule mods) of
+        Just dup -> Left (CasDuplicateModule dup)
+        Nothing -> Right ()
+    checkImportsKnown :: Either CasError ()
+    checkImportsKnown = mapM_ checkOne mods
+      where
+        checkOne :: UnitModule -> Either CasError ()
+        checkOne modu = checkEach (umImports modu)
+          where
+            checkEach :: [String] -> Either CasError ()
+            checkEach [] = Right ()
+            checkEach (imp : rest) =
+              case any matches mods of
+                True -> checkEach rest
+                False ->
+                  Left (CasMissingModule (umModule modu) imp)
+              where
+                matches :: UnitModule -> Bool
+                matches cand = umModule cand == imp
+    orderModules :: [UnitModule] -> Either CasError [UnitModule]
+    orderModules sorted = go [] sorted
+      where
+        go :: [UnitModule] -> [UnitModule] -> Either CasError [UnitModule]
+        go emitted [] = Right (reverse emitted)
+        go emitted remaining =
+          case filter (ready emitted) remaining of
+            [] ->
+              Left (CasCycle (sort (map umModule remaining)))
+            (next : _) ->
+              go (next : emitted)
+                 (filter (not . sameModule next) remaining)
+        ready :: [UnitModule] -> UnitModule -> Bool
+        ready emitted modu =
+          all (`elem` map umModule emitted) (umImports modu)
+        sameModule :: UnitModule -> UnitModule -> Bool
+        sameModule a b = umModule a == umModule b
+
+-- | Sorted-unique a string list (insertion sort plus dedup).
+sortedUniqueNames :: [String] -> [String]
+sortedUniqueNames [] = []
+sortedUniqueNames (name : rest) =
+  insertSortedName name (filter (/= name) (sortedUniqueNames rest))
+  where
+    insertSortedName :: String -> [String] -> [String]
+    insertSortedName cand [] = [cand]
+    insertSortedName cand (headName : restNames)
+      | cand <= headName = cand : headName : restNames
+      | otherwise = headName : insertSortedName cand restNames
+
+-- | Cross-unit edges of a module graph: for each home unit
+-- (sorted), the sorted home units of modules it imports from other
+-- units.  Unknown imports contribute nothing; pass a graph
+-- 'checkUnitModuleGraph' accepted.  See Note [Unit-closure linking].
+unitModuleDeps :: [UnitModule] -> [(String, [String])]
+unitModuleDeps mods = map depsOf (sortedUniqueNames (map umUnit mods))
+  where
+    depsOf :: String -> (String, [String])
+    depsOf uid =
+      ( uid
+      , sortedUniqueNames
+          [ unitOf imp
+          | modu <- mods
+          , umUnit modu == uid
+          , imp <- umImports modu
+          , not (null (unitOf imp))
+          , unitOf imp /= uid
+          ]
+      )
+    unitOf :: String -> String
+    unitOf name = case filter matches mods of
+      (found : _) -> umUnit found
+      [] -> ""
+      where
+        matches :: UnitModule -> Bool
+        matches cand = umModule cand == name
+
+-- | Link a module graph against its home-unit closure: validate
+-- the presenting epoch, check the module graph acyclic and closed,
+-- require the derived cross-unit dependencies to match the
+-- declared home-unit dependencies exactly (every module unit has a
+-- home unit; every home unit owns a module), then verify CAS
+-- membership and re-derived digests.  Any failure closes the whole
+-- link with no partial order.  See Note [Unit-closure linking].
+verifyUnitClosure
+  :: CasEpoch -> String -> CasStore -> [HomeUnit] -> [UnitModule]
+  -> Either CasError [HomeUnit]
+verifyUnitClosure epoch presenter store units mods = do
+  case validateEpoch epoch presenter of
+    Left e -> Left (CasEpochError e)
+    Right () -> Right ()
+  orderedMods <- checkUnitModuleGraph mods
+  mapM_ checkModuleHasHome orderedMods
+  mapM_ checkHomeHasModules units
+  mapM_ checkDeclaredMatches (unitModuleDeps orderedMods)
+  verifyClosureDigests epoch store units
+  where
+    homeIds :: [String]
+    homeIds = map homeId units
+    checkModuleHasHome :: UnitModule -> Either CasError ()
+    checkModuleHasHome modu =
+      case elem (umUnit modu) homeIds of
+        True -> Right ()
+        False ->
+          Left (CasMissingUnitHome (umUnit modu) (umModule modu))
+    checkHomeHasModules :: HomeUnit -> Either CasError ()
+    checkHomeHasModules unit =
+      case elem (homeId unit) (map umUnit mods) of
+        True -> Right ()
+        False -> Left (CasSpuriousHomeUnit (homeId unit))
+    checkDeclaredMatches :: (String, [String]) -> Either CasError ()
+    checkDeclaredMatches (uid, derived) =
+      case filter matches units of
+        [] -> Left (CasMissingUnitHome uid uid)
+        (found : _) ->
+          case sort (homeDepends found) == derived of
+            True -> Right ()
+            False -> Left (CasUnitDepMismatch uid)
+      where
+        matches :: HomeUnit -> Bool
+        matches cand = homeId cand == uid

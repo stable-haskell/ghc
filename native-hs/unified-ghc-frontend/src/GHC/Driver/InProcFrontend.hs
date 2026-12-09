@@ -51,11 +51,24 @@ module GHC.Driver.InProcFrontend
   , defaultFrontendConfig
   , frontendPipelineVersion
   , runInProcFrontend
+  , CompilationUnit (..)
+  , ModuleNode (..)
+  , MultiModulePlan (..)
+  , isUnitId
+  , mkCompilationUnit
+  , mkModuleNode
+  , parseUnitFlag
+  , renderCompilationUnit
+  , extractModuleImports
+  , moduleNodeFromSource
+  , resolveModuleGraph
+  , renderModulePlan
+  , moduleUnitDeps
   ) where
 
 import Data.Bits (shiftR, xor)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isLower, isSpace, isUpper)
-import Data.List (intercalate)
+import Data.List (intercalate, sort)
 import Data.Word (Word64)
 
 -- Note [In-process frontend pipeline]
@@ -95,6 +108,7 @@ data FrontendStage
   | StageStg
   | StageStgLint
   | StageMstg
+  | StageGraph
   deriving (Eq, Ord, Show)
 
 -- | Structured fail-closed pipeline error: the stage plus a diagnostic.
@@ -114,6 +128,7 @@ stageName StageCoreLint = "core-lint"
 stageName StageStg = "stg"
 stageName StageStgLint = "stg-lint"
 stageName StageMstg = "mstg"
+stageName StageGraph = "graph"
 
 -- | Surface-syntax expression (pinned-frontend @HsSyn@ subset).
 data HsExpr
@@ -395,22 +410,76 @@ parseDecls (ln : rest) =
         Left err -> Left err
         Right decls -> Right (decl : decls)
 
+-- | True for @import@ lines: the first word is @import@ and the line
+-- carries no @=@ (so a binding named @import@ stays a declaration).
+-- See Note [Multi-module topological resolution].
+isImportLine :: String -> Bool
+isImportLine ln =
+  case words ln of
+    ("import" : _) -> not (elem '=' ln)
+    _ -> False
+
+-- | Validate one @import <Module>@ line, returning the module name.
+-- Qualified, aliased, and explicit-list imports fail closed here
+-- rather than being silently dropped.  See Note [Multi-module
+-- topological resolution].
+checkImportLine :: String -> Either FrontendError String
+checkImportLine ln =
+  case words ln of
+    ["import", name] ->
+      case isModuleName name of
+        True -> Right name
+        False -> Left (FrontendError StageParse ("bad import module name: " ++ name))
+    _ -> Left (FrontendError StageParse ("bad import line (want 'import <Module>'): " ++ ln))
+
+-- | Split significant lines after the header into validated import
+-- module names (source order) and declaration lines (source order).
+-- See Note [Multi-module topological resolution].
+splitImportLines :: [String] -> Either FrontendError ([String], [String])
+splitImportLines [] = Right ([], [])
+splitImportLines (ln : rest)
+  | isImportLine ln =
+      case checkImportLine ln of
+        Left err -> Left err
+        Right name ->
+          case splitImportLines rest of
+            Left err -> Left err
+            Right (names, decls) -> Right (name : names, decls)
+  | otherwise =
+      case splitImportLines rest of
+        Left err -> Left err
+        Right (names, decls) -> Right (names, ln : decls)
+
+-- | Every validated @import@ module named by a source text, in
+-- source order.  See Note [Multi-module topological resolution].
+extractModuleImports :: FrontendSource -> Either FrontendError [String]
+extractModuleImports (FrontendSource text) =
+  case splitImportLines (codeLines text) of
+    Left err -> Left err
+    Right (names, _decls) -> Right names
+
 -- | Parse module source text into 'HsModule' (fail closed on empty
--- input, bad headers, and declaration or expression errors).
+-- input, bad headers, malformed imports, and declaration or
+-- expression errors).  Validated @import@ lines are consumed here
+-- and recovered for graph building through 'extractModuleImports';
+-- the single-module 'HsModule' shape is unchanged.
 parseFrontend :: FrontendSource -> Either FrontendError HsModule
 parseFrontend (FrontendSource text) =
   case codeLines text of
     [] -> Left (FrontendError StageParse "empty module source: no code lines")
-    (header : declLines) ->
+    (header : restLines) ->
       case parseModuleHeader header of
         Left err -> Left err
         Right modName ->
-          case parseDecls declLines of
+          case splitImportLines restLines of
             Left err -> Left err
-            Right decls ->
-              case decls of
-                [] -> Left (FrontendError StageParse ("module '" ++ modName ++ "' declares no bindings"))
-                _ -> Right (HsModule modName decls)
+            Right (_names, declLines) ->
+              case parseDecls declLines of
+                Left err -> Left err
+                Right decls ->
+                  case decls of
+                    [] -> Left (FrontendError StageParse ("module '" ++ modName ++ "' declares no bindings"))
+                    _ -> Right (HsModule modName decls)
 
 -- | Desugar configuration: optionally pin the expected module name.
 data TcConfig = TcConfig
@@ -1448,3 +1517,370 @@ verifyIfaceClosure root known =
       where
         matches :: MstgIface -> Bool
         matches cand = ifaceModule cand == name
+
+-- ---------------------------------------------------------------------------
+-- Multi-module topological resolution and multi-home-unit graph (Phase G2)
+-- ---------------------------------------------------------------------------
+
+-- Note [Multi-module topological resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A multi-module build is a set of 'ModuleNode's (one per module:
+-- its home unit plus the modules it imports) together with the
+-- 'CompilationUnit' assignments that place every module in exactly
+-- one home unit, mirroring upstream @-unit@ multi-home-unit
+-- compilation.  'resolveModuleGraph' checks the whole graph before
+-- emitting any order: unit ids are unique, no module is assigned to
+-- two units or given two nodes, every node belongs to its declared
+-- unit, every declared module has a node, and every import resolves
+-- to a node.  Ordering is Kahn's algorithm with the smallest ready
+-- module name winning each step, so permuting the inputs cannot
+-- change the plan.  When no node is ready but nodes remain, the
+-- remaining modules form (or hang below) an import cycle and the
+-- whole plan fails closed at 'StageGraph' with the sorted remaining
+-- names: a cyclic graph never yields a partial order.  A direct
+-- self-import is the one-module case of the same refusal and is
+-- rejected at 'mkModuleNode' construction time.
+-- See Note [Multi-home-unit compilation graph] for the unit view of
+-- the same plan and Note [In-process frontend pipeline] for where
+-- per-module compilation plugs in.
+
+-- Note [Multi-home-unit compilation graph]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'CompilationUnit' is one @-unit <unit-id> <modules>@ assignment:
+-- 'parseUnitFlag' parses that flag form (modules comma-separated,
+-- stored canonically sorted) and 'mkCompilationUnit' builds the same
+-- value programmatically.  'MultiModulePlan' carries both views of a
+-- resolved graph: 'mpOrderedModules' in dependency order and
+-- 'mpOrderedUnits' in order of first appearance in that order.
+-- 'moduleUnitDeps' derives the cross-unit edges of a resolved graph
+-- (sorted unit ids, sorted dependency lists, self-edges excluded):
+-- a module importing a module homed in another unit makes its unit
+-- depend on that unit.  The CAS linker re-derives the same edges
+-- from its own module records and requires them to match the
+-- declared home-unit dependencies exactly (closed world in both
+-- directions), so a plan the frontend accepts cannot link against a
+-- stale or under-declared unit closure.
+-- See Note [Multi-module topological resolution].
+
+-- | One @-unit@ home-unit assignment: a unit id plus the modules
+-- homed in it (canonically sorted when built through
+-- 'mkCompilationUnit').  See Note [Multi-home-unit compilation graph].
+data CompilationUnit = CompilationUnit
+  { cuUnitId :: String
+  , cuModules :: [String]
+  } deriving (Eq, Show)
+
+-- | One module in a multi-module graph: its name, its home unit,
+-- and the modules it imports (canonically sorted when built through
+-- 'mkModuleNode').  See Note [Multi-module topological resolution].
+data ModuleNode = ModuleNode
+  { mnModule :: String
+  , mnUnit :: String
+  , mnImports :: [String]
+  } deriving (Eq, Show)
+
+-- | A resolved compilation plan: modules in dependency order and
+-- unit ids in order of first appearance in that order.
+-- See Note [Multi-home-unit compilation graph].
+data MultiModulePlan = MultiModulePlan
+  { mpOrderedModules :: [ModuleNode]
+  , mpOrderedUnits :: [String]
+  } deriving (Eq, Show)
+
+-- | True for well-formed home-unit ids: non-empty, alphanumeric
+-- start, then alphanumerics or @-._/@/@ separators (the shape of
+-- upstream unit ids such as @base-4.20.0.0-xxxx@).
+-- See Note [Multi-home-unit compilation graph].
+isUnitId :: String -> Bool
+isUnitId uid =
+  case uid of
+    (c : rest) -> isAlphaNum c && all isUnitChar rest
+    [] -> False
+  where
+    isUnitChar :: Char -> Bool
+    isUnitChar c = isAlphaNum c || c == '-' || c == '.' || c == '_' || c == '/' || c == '@'
+
+-- | Validate a unit assignment shape (shared by construction and by
+-- 'resolveModuleGraph', which re-checks raw records fail-closed).
+checkCompilationUnit :: CompilationUnit -> Either FrontendError ()
+checkCompilationUnit unit
+  | not (isUnitId (cuUnitId unit)) =
+      Left (FrontendError StageGraph ("bad unit id: " ++ cuUnitId unit))
+  | null (cuModules unit) =
+      Left (FrontendError StageGraph ("unit '" ++ cuUnitId unit ++ "' declares no modules"))
+  | otherwise =
+      case findDuplicate (cuModules unit) of
+        Just dup -> Left (FrontendError StageGraph ("duplicate module '" ++ dup ++ "' in unit '" ++ cuUnitId unit ++ "'"))
+        Nothing -> checkUnitModules (cuModules unit)
+  where
+    checkUnitModules :: [String] -> Either FrontendError ()
+    checkUnitModules [] = Right ()
+    checkUnitModules (name : rest)
+      | not (isModuleName name) =
+          Left (FrontendError StageGraph ("bad module name: " ++ name))
+      | otherwise = checkUnitModules rest
+
+-- | Bind a home unit to its modules, failing closed on bad unit
+-- ids, empty or duplicated module lists, and ill-formed module
+-- names.  Modules are stored sorted so rendering is canonical.
+-- See Note [Multi-home-unit compilation graph].
+mkCompilationUnit :: String -> [String] -> Either FrontendError CompilationUnit
+mkCompilationUnit uid mods =
+  case checkCompilationUnit (CompilationUnit uid mods) of
+    Left err -> Left err
+    Right _ -> Right (CompilationUnit uid (sort mods))
+
+-- | Validate one module-node shape (shared by construction and by
+-- 'resolveModuleGraph').  A self-import is a one-module import
+-- cycle and fails closed with the cycle diagnostic.
+checkModuleNode :: ModuleNode -> Either FrontendError ()
+checkModuleNode node
+  | not (isModuleName (mnModule node)) =
+      Left (FrontendError StageGraph ("bad module name: " ++ mnModule node))
+  | not (isUnitId (mnUnit node)) =
+      Left (FrontendError StageGraph ("bad unit id: " ++ mnUnit node))
+  | elem (mnModule node) (mnImports node) =
+      Left (FrontendError StageGraph ("module import cycle involving: " ++ mnModule node))
+  | otherwise =
+      case findDuplicate (mnImports node) of
+        Just dup -> Left (FrontendError StageGraph ("duplicate import '" ++ dup ++ "' in module '" ++ mnModule node ++ "'"))
+        Nothing -> checkNodeImports (mnImports node)
+  where
+    checkNodeImports :: [String] -> Either FrontendError ()
+    checkNodeImports [] = Right ()
+    checkNodeImports (name : rest)
+      | not (isModuleName name) =
+          Left (FrontendError StageGraph ("bad module name: " ++ name))
+      | otherwise = checkNodeImports rest
+
+-- | Build one module node, failing closed on bad shapes, duplicate
+-- imports, and self-imports (cycles).  Imports are stored sorted so
+-- rendering and resolution are canonical.
+-- See Note [Multi-module topological resolution].
+mkModuleNode :: String -> String -> [String] -> Either FrontendError ModuleNode
+mkModuleNode modName uid imports =
+  case checkModuleNode (ModuleNode modName uid imports) of
+    Left err -> Left err
+    Right _ -> Right (ModuleNode modName uid (sort imports))
+
+-- | Split a comma-separated module list, rejecting empty parts
+-- (leading, trailing, or doubled commas fail closed).
+splitCommaList :: String -> [String]
+splitCommaList text = case break (== ',') text of
+  (part, []) -> [part]
+  (part, _ : more) -> part : splitCommaList more
+
+-- | Parse one @-unit <unit-id> <mod>[,<mod>...]@ flag value.
+-- Trailing junk, missing fields, empty module parts, and every
+-- 'mkCompilationUnit' refusal fail closed at 'StageGraph'.
+-- See Note [Multi-home-unit compilation graph].
+parseUnitFlag :: String -> Either FrontendError CompilationUnit
+parseUnitFlag input =
+  case words input of
+    ["-unit", uid, modsSpec] ->
+      case any null (splitCommaList modsSpec) of
+        True -> Left (FrontendError StageGraph ("bad -unit module list: " ++ modsSpec))
+        False -> mkCompilationUnit uid (splitCommaList modsSpec)
+    _ -> Left (FrontendError StageGraph ("bad -unit flag (want '-unit <unit-id> <mod>[,<mod>...]'): " ++ input))
+
+-- | Canonical rendering of one unit assignment.
+-- See Note [Multi-home-unit compilation graph].
+renderCompilationUnit :: CompilationUnit -> String
+renderCompilationUnit unit =
+  "unit: " ++ cuUnitId unit ++ " modules: " ++ unwords (cuModules unit) ++ "\n"
+
+-- | Build the graph node for one source text in one home unit:
+-- parse the module, recover its validated imports, and validate
+-- the node shape.  See Note [Multi-module topological resolution].
+moduleNodeFromSource :: String -> FrontendSource -> Either FrontendError ModuleNode
+moduleNodeFromSource uid source =
+  case parseFrontend source of
+    Left err -> Left err
+    Right hs ->
+      case extractModuleImports source of
+        Left err -> Left err
+        Right imports -> mkModuleNode (hsModuleName hs) uid imports
+
+-- | Sort module nodes by module name (insertion sort; graphs are
+-- build inputs, not hot paths).
+sortNodesByModule :: [ModuleNode] -> [ModuleNode]
+sortNodesByModule [] = []
+sortNodesByModule (node : rest) = insertNode node (sortNodesByModule rest)
+  where
+    insertNode :: ModuleNode -> [ModuleNode] -> [ModuleNode]
+    insertNode cand [] = [cand]
+    insertNode cand (headNode : restNodes)
+      | mnModule cand <= mnModule headNode = cand : headNode : restNodes
+      | otherwise = headNode : insertNode cand restNodes
+
+-- | Unit ids of a node list in first-appearance order.
+unitOrderOf :: [ModuleNode] -> [String]
+unitOrderOf nodes = go [] nodes
+  where
+    go :: [String] -> [ModuleNode] -> [String]
+    go _ [] = []
+    go seen (node : rest) =
+      case elem (mnUnit node) seen of
+        True -> go seen rest
+        False -> mnUnit node : go (mnUnit node : seen) rest
+
+-- | Kahn ordering with the smallest ready module winning each step;
+-- a stall with nodes remaining is an import cycle (the remaining
+-- modules are reported sorted, since the input here is sorted).
+-- See Note [Multi-module topological resolution].
+orderByKahn :: [ModuleNode] -> Either FrontendError [ModuleNode]
+orderByKahn nodes = go [] (sortNodesByModule nodes)
+  where
+    go :: [ModuleNode] -> [ModuleNode] -> Either FrontendError [ModuleNode]
+    go emitted [] = Right (reverse emitted)
+    go emitted remaining =
+      case filter (ready emitted) remaining of
+        [] -> Left (FrontendError StageGraph ("module import cycle involving: " ++ unwords (map mnModule remaining)))
+        (next : _) ->
+          go (next : emitted) (filter (not . sameModule next) remaining)
+    ready :: [ModuleNode] -> ModuleNode -> Bool
+    ready emitted node =
+      all (`elem` map mnModule emitted) (mnImports node)
+    sameModule :: ModuleNode -> ModuleNode -> Bool
+    sameModule a b = mnModule a == mnModule b
+
+-- | Resolve a multi-module, multi-home-unit compilation graph into
+-- a deterministic plan, failing closed (no partial plan) on empty
+-- or duplicated units/modules, unit-assignment mismatches, unknown
+-- imports, and import cycles.  See Note [Multi-module topological
+-- resolution] and Note [Multi-home-unit compilation graph].
+resolveModuleGraph :: [CompilationUnit] -> [ModuleNode] -> Either FrontendError MultiModulePlan
+resolveModuleGraph units nodes = do
+  checkNonEmpty
+  mapM_ checkCompilationUnit units
+  checkDuplicateUnits
+  checkDuplicateAssignments
+  mapM_ checkModuleNode nodes
+  checkDuplicateNodes
+  checkAssignments
+  checkImportsKnown
+  ordered <- orderByKahn nodes
+  Right (MultiModulePlan ordered (unitOrderOf ordered))
+  where
+    checkNonEmpty :: Either FrontendError ()
+    checkNonEmpty
+      | null units = Left (FrontendError StageGraph "empty unit assignment: no compilation units")
+      | null nodes = Left (FrontendError StageGraph "empty module graph: no modules")
+      | otherwise = Right ()
+    checkDuplicateUnits :: Either FrontendError ()
+    checkDuplicateUnits =
+      case findDuplicate (map cuUnitId units) of
+        Just dup -> Left (FrontendError StageGraph ("duplicate unit id: " ++ dup))
+        Nothing -> Right ()
+    checkDuplicateAssignments :: Either FrontendError ()
+    checkDuplicateAssignments =
+      case findDuplicate (concatMap cuModules units) of
+        Just dup -> Left (FrontendError StageGraph ("module '" ++ dup ++ "' assigned to multiple units"))
+        Nothing -> Right ()
+    checkDuplicateNodes :: Either FrontendError ()
+    checkDuplicateNodes =
+      case findDuplicate (map mnModule nodes) of
+        Just dup -> Left (FrontendError StageGraph ("duplicate module node '" ++ dup ++ "'"))
+        Nothing -> Right ()
+    checkAssignments :: Either FrontendError ()
+    checkAssignments = do
+      mapM_ checkNodeHasUnit nodes
+      mapM_ checkDeclaredHasNode units
+    checkNodeHasUnit :: ModuleNode -> Either FrontendError ()
+    checkNodeHasUnit node =
+      case lookupUnit (mnUnit node) of
+        Nothing -> Left (FrontendError StageGraph ("module '" ++ mnModule node ++ "' belongs to unknown unit '" ++ mnUnit node ++ "'"))
+        Just declared ->
+          case elem (mnModule node) (cuModules declared) of
+            True -> Right ()
+            False -> Left (FrontendError StageGraph ("module '" ++ mnModule node ++ "' is not declared in unit '" ++ mnUnit node ++ "'"))
+    checkDeclaredHasNode :: CompilationUnit -> Either FrontendError ()
+    checkDeclaredHasNode unit = checkEach (cuModules unit)
+      where
+        checkEach :: [String] -> Either FrontendError ()
+        checkEach [] = Right ()
+        checkEach (name : rest) =
+          case any matches nodes of
+            True -> checkEach rest
+            False -> Left (FrontendError StageGraph ("unit '" ++ cuUnitId unit ++ "' declares module '" ++ name ++ "' with no module node"))
+          where
+            matches :: ModuleNode -> Bool
+            matches cand = mnModule cand == name
+    checkImportsKnown :: Either FrontendError ()
+    checkImportsKnown = mapM_ checkNodeImports nodes
+      where
+        checkNodeImports :: ModuleNode -> Either FrontendError ()
+        checkNodeImports node = checkEach (mnImports node)
+          where
+            checkEach :: [String] -> Either FrontendError ()
+            checkEach [] = Right ()
+            checkEach (imp : rest) =
+              case any matches nodes of
+                True -> checkEach rest
+                False -> Left (FrontendError StageGraph ("module '" ++ mnModule node ++ "' imports unknown module '" ++ imp ++ "'"))
+              where
+                matches :: ModuleNode -> Bool
+                matches cand = mnModule cand == imp
+    lookupUnit :: String -> Maybe CompilationUnit
+    lookupUnit uid = case filter matches units of
+      (found : _) -> Just found
+      [] -> Nothing
+      where
+        matches :: CompilationUnit -> Bool
+        matches cand = cuUnitId cand == uid
+
+-- | Cross-unit edges of a resolved graph: for each home unit
+-- (sorted), the sorted home units of modules it imports from other
+-- units.  Unknown imports contribute nothing here; callers must
+-- pass a graph 'resolveModuleGraph' accepted.
+-- See Note [Multi-home-unit compilation graph].
+moduleUnitDeps :: [ModuleNode] -> [(String, [String])]
+moduleUnitDeps nodes = map depsOf (sortedUnique (map mnUnit nodes))
+  where
+    depsOf :: String -> (String, [String])
+    depsOf uid =
+      ( uid
+      , sortedUnique
+          [ unitOf imp
+          | node <- nodes
+          , mnUnit node == uid
+          , imp <- mnImports node
+          , not (null (unitOf imp))
+          , unitOf imp /= uid
+          ]
+      )
+    unitOf :: String -> String
+    unitOf name = case filter matches nodes of
+      (found : _) -> mnUnit found
+      [] -> ""
+      where
+        matches :: ModuleNode -> Bool
+        matches cand = mnModule cand == name
+    sortedUnique :: [String] -> [String]
+    sortedUnique [] = []
+    sortedUnique (name : rest) =
+      insertSorted name (filter (/= name) (sortedUnique rest))
+    insertSorted :: String -> [String] -> [String]
+    insertSorted cand [] = [cand]
+    insertSorted cand (headName : restNames)
+      | cand <= headName = cand : headName : restNames
+      | otherwise = headName : insertSorted cand restNames
+
+-- | Render a resolved plan canonically: one module-order line per
+-- module in plan order, then the unit-order line.
+-- See Note [Multi-module topological resolution].
+renderModulePlan :: MultiModulePlan -> String
+renderModulePlan plan =
+  unlines
+    ( map renderPlanLine (mpOrderedModules plan)
+        ++ ["unit-order: " ++ unwords (mpOrderedUnits plan)]
+    )
+  where
+    renderPlanLine :: ModuleNode -> String
+    renderPlanLine node =
+      "module-order: " ++ mnModule node
+        ++ " unit: " ++ mnUnit node
+        ++ " imports: " ++ importsText (mnImports node)
+    importsText :: [String] -> String
+    importsText [] = "-"
+    importsText imps = unwords imps
