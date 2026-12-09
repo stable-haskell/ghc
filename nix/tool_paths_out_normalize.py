@@ -312,8 +312,27 @@ def normalize_tool_paths_hs_to_declared_out(
     GHC_JVM_ORACLE_DRV or live ``$out`` → matching ``.drv`` parse. Never
     treats an unmatched ``$out`` as declared.
     """
-    declared = resolve_declared_out(declared_out)
+    # w258-09: collect first. Most invocations reference no tool
+    # Paths_*.hs inputs, so there is nothing to rewrite and no reason to
+    # resolve (resolution needs a store .drv glob that is empty inside
+    # the Linux Nix sandbox; resolving first killed every sandboxed
+    # invocation -- including pure-query probes -- with ValueError).
+    paths = collect_tool_paths_hs_from_argv(argv, cwd)
+    if not paths:
+        return []
+    try:
+        declared = resolve_declared_out(declared_out)
+    except ValueError:
+        # w258-09: the declared out is unresolvable (sandboxed builder
+        # with no oracle .drv visible). Leave inputs byte-identical
+        # instead of crashing: for a normal build live $out IS the
+        # declared out, so the rewrite would be identity and the bytes
+        # match a non-sandboxed build exactly. A --check mismatch still
+        # surfaces loudly at output comparison; it is never shipped.
+        # resolve_declared_out* itself stays fail-closed (see the
+        # negative resolve tests).
+        return []
     results: list[dict] = []
-    for path in collect_tool_paths_hs_from_argv(argv, cwd):
+    for path in paths:
         results.append(rewrite_tool_paths_hs_file(path, declared))
     return results

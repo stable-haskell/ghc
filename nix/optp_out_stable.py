@@ -5482,6 +5482,18 @@ def main(argv: list[str] | None = None) -> int:
             branch_name, branch_order = resolve_transform_branch(expanded_for_diag, out)
         except OptPOutStableError:
             expanded_for_diag = list(user)
+        # w258-09: pure-query probes (e.g. Cabal's `ghc --numeric-version`
+        # version check) exit before any compile and never read Paths_*.hs
+        # inputs. Skip both file-mutating steps for them: there is nothing
+        # to placeholderize or normalize, and drv discovery (store .drv
+        # glob) cannot resolve inside the Linux Nix sandbox, where an
+        # uncaught ValueError killed the probe with empty stdout
+        # (Cabal-1008). transform() below applies the same predicate, so
+        # the skip stays consistent with the passthrough branch.
+        try:
+            query_only_probe = is_pure_query_passthrough(expanded_for_diag)
+        except OptPOutStableError:
+            query_only_probe = False
         # Option A (043000Z AUTHORIZED; 045000Z FAIL closed): placeholderize
         # original Paths_*.hs BEFORE optp shadowing. Applying the placeholder
         # to the post-transform shadow breaks the byte-identity invariant on
@@ -5516,7 +5528,7 @@ def main(argv: list[str] | None = None) -> int:
                     assert _spec.loader is not None
                     _spec.loader.exec_module(_mod)
                     apply_paths_out_placeholder = _mod.apply_paths_out_placeholder
-        if apply_paths_out_placeholder is not None:
+        if apply_paths_out_placeholder is not None and not query_only_probe:
             apply_paths_out_placeholder(list(expanded_for_diag), cwd)
         # T1 (162500Z ACCEPT): tool Paths pre-compile normalize to drv-declared
         # out BEFORE shadowing. Separate from Option A; never eeee; never L1.
@@ -5552,8 +5564,10 @@ def main(argv: list[str] | None = None) -> int:
                     apply_tool_paths_normalize = (
                         _tmod.normalize_tool_paths_hs_to_declared_out
                     )
-        if apply_tool_paths_normalize is not None and (
-            os.environ.get("GHC_JVM_ORACLE_DRV") or os.environ.get("out")
+        if (
+            apply_tool_paths_normalize is not None
+            and not query_only_probe
+            and (os.environ.get("GHC_JVM_ORACLE_DRV") or os.environ.get("out"))
         ):
             # Resolve via optional ORACLE_DRV or live $out → .drv / scratch match.
             apply_tool_paths_normalize(list(expanded_for_diag), cwd)
