@@ -23,7 +23,7 @@ import qualified GHC.Driver.Backend.Registry as Registry
 import qualified GHC.Driver.Backend.WasmGC as WasmGC
 import qualified GHC.Driver.UnifiedDapMcp as DapMcp
 import qualified GHC.Driver.UnifiedLsp as Lsp
-import GHC.Driver.UnifiedCli (runUnified)
+import GHC.Driver.UnifiedCli (runUnified, serveResolvePkgs, serveShowFlags)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStrLn, stderr)
@@ -48,9 +48,27 @@ import System.IO (hPutStrLn, stderr)
 -- live linkage flags computed from the leg predicates (never
 -- hardcoded), so a leg-descriptor drift breaks the output
 -- instead of silently shipping a stale plan.
+--
+-- Note [D1 flags and package-db surfaces]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase D1 serves two more shapes in-process before the Phase-A
+-- fallback, reusing the serving functions from
+-- 'GHC.Driver.UnifiedCli' (see Note [D1 flags and package-db
+-- wiring] there for the full contract):
+--
+-- * @--show-flags [FLAG]...@ renders the closed Phase-C2 flag summary
+--   in-process (response-file expansion included).
+-- * @--resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]...@
+--   resolves package visibility over @.conf@ units under the
+--   @UNIFIED_GHC_PKG_EPOCH@ expected-epoch binding.
+--
+-- Both take operands, so they match here as head-plus-tail shapes
+-- (unlike the exact-match Phase-A probes and @--list-targets@); every
+-- other argv keeps its earlier meaning untouched.
 
 -- | Classify and serve; propagate the resident exit code.
 -- See Note [Single-binary target dispatch].
+-- See Note [D1 flags and package-db surfaces].
 main :: IO ()
 main = do
   args <- getArgs
@@ -59,6 +77,8 @@ main = do
     ["--list-backends"] -> serveListTargets
     "--target" : legs -> serveTargetDispatch "--target" legs
     "--backend" : legs -> serveTargetDispatch "--backend" legs
+    "--show-flags" : rest -> serveShowFlags rest >>= exitWith
+    "--resolve-pkgs" : rest -> serveResolvePkgs rest >>= exitWith
     _other -> runUnified args >>= exitWith
 
 -- | Serve @--list-targets@ (and @--list-backends@): render every

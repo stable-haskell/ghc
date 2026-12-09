@@ -13,20 +13,49 @@
 -- ('ghcdVersion', 'ghcdHealth', 'mcpProtocolVersion') render
 -- byte-identical bytes whichever binary spells them. The frozen
 -- @native-hs\/ghcd@ tree is compiled in unmodified.
+--
+-- Goal 0037 Phase D1 wires the closed Phase-C2 flag surface and the
+-- Phase-C3 package-db resolver into the driver: 'serveShowFlags'
+-- expands @@response-files and renders the Phase-C2 summary
+-- in-process, while 'serveResolvePkgs' resolves package visibility
+-- over @.conf@ units under the strict epoch binding. Both libraries
+-- compile straight into this executable (Hadrian-free, zero Python).
 -- See Note [Unified GHC dispatch].
+-- See Note [D1 flags and package-db wiring].
 module GHC.Driver.UnifiedCli
   ( UnifiedMode (..)
   , classifyUnifiedArgs
   , unifiedUsage
   , runUnified
+  , PkgResolveRequest (..)
+  , parseResolveArgs
+  , splitEpochTriple
+  , serveShowFlags
+  , serveResolvePkgs
   ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, evaluate, try)
 import Control.Monad (replicateM)
 import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.Either (isLeft)
-import Data.List (isPrefixOf)
-import System.Directory (findExecutable)
+import Data.List (isPrefixOf, isSuffixOf, sort)
+import GHC.Driver.UnifiedFlags
+  ( emptyUnifiedFlags
+  , parseUnifiedFlags
+  , renderFlagError
+  , renderUnifiedSummary
+  )
+import GHC.Driver.UnifiedPkgDb
+  ( EpochError (..)
+  , PkgEpoch
+  , mkPkgEpoch
+  , parseConf
+  , renderEpochError
+  , renderPkgDbError
+  , resolveAndValidate
+  , unitId
+  )
+import System.Directory (findExecutable, listDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.IO (Handle, IOMode (ReadMode), hFileSize, hFlush, hGetChar,
@@ -78,8 +107,9 @@ data UnifiedMode
 -- | Usage line for the unified binary: resident surfaces plus the
 -- compiler passthrough.
 -- See Note [Unified GHC dispatch].
+-- See Note [D1 flags and package-db wiring].
 unifiedUsage :: String
-unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check | <ghc-args>...)"
+unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | <ghc-args>...)"
 
 -- | Banner for the resident supervisor, printed once to stderr: it is
 -- machine-readable on stdout-safe stderr and never pollutes the line
@@ -173,6 +203,212 @@ forwardToGhc compilerArgs = do
         Left _err -> do
           hPutStrLn stderr ("unified-ghc: failed to run Haskell driver " ++ show realGhc)
           return (ExitFailure 1)
+
+-- D1 flags and package-db wiring: `--show-flags` / `--resolve-pkgs`.
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Note [D1 flags and package-db wiring]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase D1 serves two shapes in-process from the linked-in Phase-C2
+-- ('GHC.Driver.UnifiedFlags') and Phase-C3 ('GHC.Driver.UnifiedPkgDb')
+-- libraries, dispatched by the executable entry point before
+-- 'runUnified' so the Phase-A contract above stays byte-identical:
+--
+-- * @--show-flags [FLAG]...@ expands @\@response-files@ and parses the
+--   closed Phase-C2 surface ('parseUnifiedFlags'), rendering the
+--   stable @key=value@ summary ('renderUnifiedSummary') on stdout.
+--   Flag failures reuse the exact GHC diagnostics
+--   ('renderFlagError' with the @unified-ghc@ program name) on
+--   stderr with zero stdout bytes and exit 1.
+-- * @--resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]...@
+--   resolves package visibility ('resolveAndValidate') over every
+--   @.conf@ unit found directly under the @--db@ directories
+--   (directory entries sorted by file name so concurrent resolutions
+--   agree byte-for-byte) and prints one resolved unit id per line on
+--   stdout. Package flags after the single @--@ separator pass through
+--   to 'resolveAndValidate' (@-package@, @-package-id@,
+--   @-hide-all-packages@); anything else fails closed with a
+--   @unified-ghc:@ diagnostic on stderr, zero stdout bytes, exit 1.
+--
+-- The expected epoch triple comes from @UNIFIED_GHC_PKG_EPOCH@ as
+-- @compiler:rts:schema@ ('splitEpochTriple' plus 'mkPkgEpoch'); a
+-- missing or malformed binding, a presenting fingerprint that is not
+-- well-formed hex, and a stale epoch all fail closed before any unit
+-- is read. Missing @--db@ directories and unreadable @.conf@ files
+-- likewise fail closed. Everything runs in linked-in Haskell: no
+-- subprocess calls, Hadrian-free, zero Python.
+--
+-- | One @--resolve-pkgs@ request: the presenting epoch fingerprint,
+-- @--db@ directories of @.conf@ units, and the package flags from the
+-- part after @--@.
+-- See Note [D1 flags and package-db wiring].
+data PkgResolveRequest = PkgResolveRequest
+  { prqPresenter :: !String
+  , prqDbDirs :: ![FilePath]
+  , prqPkgFlags :: ![String]
+  } deriving (Eq, Show)
+
+-- | Name of the environment variable carrying the expected epoch
+-- triple (@compiler:rts:schema@).
+-- See Note [D1 flags and package-db wiring].
+pkgEpochEnv :: String
+pkgEpochEnv = "UNIFIED_GHC_PKG_EPOCH"
+
+-- | Split an expected-epoch binding @compiler:rts:schema@ into its
+-- triple. Anything else is 'Nothing' (callers fail closed with
+-- 'EpochBadExpected').
+-- See Note [D1 flags and package-db wiring].
+splitEpochTriple :: String -> Maybe (String, String, String)
+splitEpochTriple raw =
+  case break (== ':') raw of
+    (compiler, ':' : rest1) ->
+      case break (== ':') rest1 of
+        (rts, ':' : schema)
+          | not (null schema) && ':' `notElem` schema -> Just (compiler, rts, schema)
+        _other -> Nothing
+    _other -> Nothing
+
+-- | Parse @--resolve-pkgs@ operands: a presenting epoch fingerprint,
+-- then any number of @--db DIR@ pairs, then an optional @--@ separator
+-- followed by package flags. Anything else fails closed with the
+-- stderr diagnostic to print.
+-- See Note [D1 flags and package-db wiring].
+parseResolveArgs :: [String] -> Either String PkgResolveRequest
+parseResolveArgs [] =
+  Left "unified-ghc: --resolve-pkgs wants a presenting epoch fingerprint (64 hex characters)"
+parseResolveArgs (presenter : rest) = go [] [] False rest
+  where
+    go :: [FilePath] -> [String] -> Bool -> [String] -> Either String PkgResolveRequest
+    go dbs flags seenDash toks =
+      case toks of
+        [] -> Right (PkgResolveRequest presenter (reverse dbs) (reverse flags))
+        "--" : more
+          | not seenDash -> go dbs flags True more
+          | otherwise -> Left "unified-ghc: --resolve-pkgs takes at most one -- separator"
+        "--db" : more
+          | seenDash -> go dbs ("--db" : flags) True more
+          | otherwise ->
+              case more of
+                dir : more' -> go (dir : dbs) flags seenDash more'
+                [] -> Left "unified-ghc: --resolve-pkgs --db wants a directory"
+        tok : more
+          | seenDash -> go dbs (tok : flags) True more
+          | "-" `isPrefixOf` tok ->
+              Left ("unified-ghc: --resolve-pkgs: unexpected flag " ++ show tok ++ " (package flags go after --)")
+          | otherwise ->
+              Left ("unified-ghc: --resolve-pkgs: unexpected argument " ++ show tok ++ " (wants --db DIR or --)")
+
+-- | Serve @--show-flags ...@: expand @\@files@, parse the closed
+-- Phase-C2 surface, and render the stable @key=value@ summary on
+-- stdout. Flag failures print the exact GHC diagnostic on stderr with
+-- zero stdout bytes and exit 1.
+-- See Note [D1 flags and package-db wiring].
+serveShowFlags :: [String] -> IO ExitCode
+serveShowFlags flagArgs = do
+  parsed <- parseUnifiedFlags flagArgs
+  case parsed of
+    Left err -> do
+      hPutStrLn stderr (renderFlagError "unified-ghc" err)
+      return (ExitFailure 1)
+    Right flags -> do
+      putStr (renderUnifiedSummary flags)
+      return ExitSuccess
+
+-- | Serve @--resolve-pkgs ...@: read every @.conf@ unit under the
+-- @--db@ directories, parse package flags, and resolve visibility
+-- under the 'UNIFIED_GHC_PKG_EPOCH' expected-epoch binding. Resolved
+-- unit ids print one per line on stdout; every failure prints a
+-- diagnostic on stderr with zero stdout bytes and exits 1.
+-- See Note [D1 flags and package-db wiring].
+serveResolvePkgs :: [String] -> IO ExitCode
+serveResolvePkgs resolveArgs =
+  case parseResolveArgs resolveArgs of
+    Left diagnostic -> refuse diagnostic
+    Right request -> do
+      epochOutcome <- loadPkgEpoch
+      case epochOutcome of
+        Left diagnostic -> refuse diagnostic
+        Right epoch -> do
+          dbOutcome <- readPkgDbDirs (prqDbDirs request)
+          case dbOutcome of
+            Left diagnostic -> refuse diagnostic
+            Right confTexts ->
+              case mapM parseConf confTexts of
+                Left dbErr -> refuseDb dbErr
+                Right units ->
+                  case resolveAndValidate epoch (prqPresenter request) (prqPkgFlags request) units of
+                    Left dbErr -> refuseDb dbErr
+                    Right visible -> do
+                      putStr (unlines (map unitId visible))
+                      return ExitSuccess
+  where
+    refuse :: String -> IO ExitCode
+    refuse diagnostic = do
+      hPutStrLn stderr diagnostic
+      return (ExitFailure 1)
+    refuseDb dbErr = refuse ("unified-ghc: " ++ renderPkgDbError dbErr)
+
+-- | Load the expected epoch triple from 'UNIFIED_GHC_PKG_EPOCH'
+-- (@compiler:rts:schema@). A missing or malformed binding fails
+-- closed with the stderr diagnostic to print.
+-- See Note [D1 flags and package-db wiring].
+loadPkgEpoch :: IO (Either String PkgEpoch)
+loadPkgEpoch = do
+  wanted <- lookupEnv pkgEpochEnv
+  case wanted of
+    Just raw
+      | not (null raw) ->
+          case splitEpochTriple raw of
+            Just (compiler, rts, schema) ->
+              case mkPkgEpoch compiler rts schema of
+                Left epochErr -> return (Left ("unified-ghc: " ++ renderEpochError epochErr))
+                Right epoch -> return (Right epoch)
+            Nothing ->
+              return (Left ("unified-ghc: " ++ renderEpochError (EpochBadExpected (pkgEpochEnv ++ " must be compiler:rts:schema"))))
+    _missing ->
+      return (Left ("unified-ghc: " ++ pkgEpochEnv ++ " is not set (wants compiler:rts:schema)"))
+
+-- | Read every @.conf@ unit file directly under the given directories,
+-- entries sorted by file name for deterministic resolution. Missing
+-- directories and unreadable files fail closed with the stderr
+-- diagnostic to print.
+-- See Note [D1 flags and package-db wiring].
+readPkgDbDirs :: [FilePath] -> IO (Either String [String])
+readPkgDbDirs dirs = go dirs
+  where
+    go :: [FilePath] -> IO (Either String [String])
+    go [] = return (Right [])
+    go (dir : rest) = do
+      entriesOutcome <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+      case entriesOutcome of
+        Left _err ->
+          return (Left ("unified-ghc: cannot read package-db directory " ++ show dir))
+        Right entries -> do
+          textsOutcome <- readConfs dir (sort (filter (".conf" `isSuffixOf`) entries))
+          case textsOutcome of
+            Left diagnostic -> return (Left diagnostic)
+            Right texts -> do
+              restOutcome <- go rest
+              case restOutcome of
+                Left diagnostic -> return (Left diagnostic)
+                Right restTexts -> return (Right (texts ++ restTexts))
+    readConfs :: FilePath -> [FilePath] -> IO (Either String [String])
+    readConfs _dir [] = return (Right [])
+    readConfs dir (entry : more) = do
+      let path = dir ++ "/" ++ entry
+      contentOutcome <- try (readFile path) :: IO (Either IOException String)
+      case contentOutcome of
+        Left _err ->
+          return (Left ("unified-ghc: cannot read package-db file " ++ show path))
+        Right content -> do
+          forced <- try (evaluate (length content)) :: IO (Either IOException Int)
+          case forced of
+            Left _err ->
+              return (Left ("unified-ghc: cannot read package-db file " ++ show path))
+            Right _length -> do
+              moreOutcome <- readConfs dir more
+              case moreOutcome of
+                Left diagnostic -> return (Left diagnostic)
+                Right moreTexts -> return (Right (content : moreTexts))
 
 -- Resident supervisor: `--daemon` / `serve`.
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -715,6 +951,12 @@ selfChecks =
   , check "mcp parse error" (handleMcpLine "{{{" == Just "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}")
   , check "mcp notification silent" (handleMcpLine "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}" == Nothing)
   , check "identity strings" (not (null ghcdVersion) && not (null ghcdHealth) && mcpProtocolVersion == "2025-06-18")
+  , check "show-flags empty summary" (renderUnifiedSummary emptyUnifiedFlags == "make=no\nshow-iface=-\ninfo=no\nprint-libdir=no\nsupported-extensions=no\nnumeric-version=no\nbasedir=-\noutput=-\noutputdir=-\nodir=-\nhidir=-\nopt=none\n")
+  , check "resolve-pkgs refuses empty argv" (parseResolveArgs [] == Left "unified-ghc: --resolve-pkgs wants a presenting epoch fingerprint (64 hex characters)")
+  , check "resolve-pkgs parses db and flags" (parseResolveArgs ["fp", "--db", "d", "--", "-package", "base"] == Right (PkgResolveRequest "fp" ["d"] ["-package", "base"]))
+  , check "resolve-pkgs refuses stray flag" (parseResolveArgs ["fp", "-package"] /= Right (PkgResolveRequest "fp" [] ["-package"]))
+  , check "epoch triple splits" (splitEpochTriple "a:b:c" == Just ("a", "b", "c"))
+  , check "epoch triple rejects" (splitEpochTriple "a:b" == Nothing && splitEpochTriple "a:b:c:d" == Nothing && splitEpochTriple "a::" == Nothing)
   ]
   where
     check name ok = (name, ok)
