@@ -227,15 +227,23 @@ class TestW260ForeignOpsTriad(unittest.TestCase):
     # ---- regression: markers absent in the pre-fix parent tree ----
     def test_regression_markers_absent_at_parent(self) -> None:
         try:
-            parent = subprocess.run(
-                ["git", "rev-parse", "HEAD^"], cwd=str(ROOT), env=_env(),
+            intro = subprocess.run(
+                ["git", "log", "--diff-filter=A", "-n", "1", "--format=%P",
+                 "--", "tests/foundation/test_pixel_w260_top_boot_foreign_ops_triad.py"],
+                cwd=str(ROOT), env=_env(),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, timeout=60, check=False)
+            rev = (intro.stdout or "").strip().split()[0] if intro.stdout and intro.stdout.strip() else ""
+            if not rev:
+                parent = subprocess.run(
+                    ["git", "rev-parse", "HEAD^"], cwd=str(ROOT), env=_env(),
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, timeout=60, check=False)
+                if parent.returncode != 0:
+                    raise unittest.SkipTest("no parent commit to compare against")
+                rev = parent.stdout.strip()
         except OSError as exc:
             raise unittest.SkipTest(f"git unavailable: {exc}") from exc
-        if parent.returncode != 0:
-            raise unittest.SkipTest("no parent commit to compare against")
-        rev = parent.stdout.strip()
         for path, marker in MARKERS:
             rel = str(path.relative_to(ROOT))
             shown = subprocess.run(

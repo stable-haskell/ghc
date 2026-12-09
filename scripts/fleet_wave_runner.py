@@ -447,8 +447,19 @@ def recycle_pool_slot(
     if not is_pool_slot_valid(p, timeout_s=timeout_s, _run=_run):
         return False
     run = _run or subprocess.run
+    base_ref = "HEAD"
+    if _run is None:
+        try:
+            chk = run(
+                ["git", "-C", str(repo_root), "show-ref", "--verify", "--quiet", "refs/heads/master"],
+                capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+            if chk is not None and getattr(chk, "returncode", 1) == 0:
+                base_ref = "master"
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
     cmds: List[List[str]] = [
-        ["git", "-C", str(p), "checkout", "-f", "-B", branch.strip(), "HEAD"],
+        ["git", "-C", str(p), "checkout", "-f", "-B", branch.strip(), base_ref],
         ["git", "-C", str(p), "clean", "-fdx", "-e", ".build"],
     ]
     cone_dirs = [
