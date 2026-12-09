@@ -32,6 +32,19 @@ module MstgToLlvm
   , ForeignCall (..)
   , foreignDecl
   , foreignCall
+  , ffiCallClass
+  , downcallVariant
+  , lowerDowncall
+  , mallocForeign
+  , freeForeign
+  , lowerMalloc
+  , lowerFreeForeign
+  , CallbackSpec (..)
+  , callbackStub
+  , adjustorStub
+  , FpEvent (..)
+  , auditForeignPtrTrace
+  , validateCatchArity
   , checkForeignDrift
   , CallClass (..)
   , isSafePoint
@@ -117,6 +130,200 @@ checkForeignDrift old new
   | fcParams old /= fcParams new =
       Just ("MstgToLlvm: foreign parameter drift for " ++ fcLabel old)
   | otherwise = Nothing
+
+-- Note [Tier-3 Downcall and Callback Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lowerDowncall' is the validated SSA lowering for a general C
+-- downcall: it refuses an empty label, a non-value ABI type
+-- ('TyLabel'\/@TyMetadata@\/@TyFun@ anywhere in the prototype), and
+-- any argument-count disagreement with the pinned prototype, and
+-- otherwise emits exactly 'foreignCall' (plain @CCC@, never a tail
+-- marker -- a C frame cannot be tail-reused). Safety maps to the
+-- call class ('ffiCallClass') so safe points, async delivery and
+-- root crossing downstream see @safe-downcall@ and
+-- @unsafe-downcall@ (the corpus variant names, 'downcallVariant')
+-- through one total table. 'mallocForeign'\/@freeForeign@ pin the
+-- libc pair the allocator and finalizers use, with the same
+-- validation; a @void@ downcall result (e.g. @free@) must never be
+-- consumed as a 'ValTmp' by callers, which 'auditTier3' cannot see
+-- and the lowering contract forbids.
+--
+-- A callback\/adjustor is the mirror image: an external @CCC@
+-- definition ('callbackStub') whose body is one plain @CCC@ call to
+-- the Haskell target with every stub argument forwarded positionally
+-- ('ValArg'), returning the target result (or @ret void@). An
+-- adjustor ('adjustorStub') additionally threads the closure
+-- environment pointer as argument 0 of the target call, so the
+-- C-visible stub signature is @(ptr, params...)@ while the target
+-- sees @(ptr, params...)@ too. Both refuse empty or self-recursive
+-- names and non-value ABI types instead of emitting stubs the
+-- LLVM 21 verifier would reject or that would loop forever.
+--
+-- 'auditForeignPtrTrace' pins the finalization discipline of the
+-- LLVM lane (See Note [ForeignPtr Finalizers] in
+-- @MstgToLlvmBitcode@): allocation opens the trace, touching after
+-- finalization refuses, a second finalization refuses, and a
+-- finalization with no allocation refuses -- finalizers run
+-- exactly once. 'validateCatchArity' pins the @catch#@ probe shape
+-- (three arguments: state, action, handler; the handler itself is
+-- discarded by the LLVM lane, See Note [Exceptions Are
+-- Uncatchable] there) so arity drift refuses here, at the parity
+-- layer, rather than deep in the big lowering.
+
+-- | Total check: is this a value type an FFI prototype may spell?
+validAbiType :: LlvmType -> Bool
+validAbiType t = case t of
+  TyLabel -> False
+  TyMetadata -> False
+  TyFun {} -> False
+  TyArray _ e -> validAbiType e
+  TyVector _ e -> validAbiType e
+  TyStruct _ es -> all validAbiType es
+  _ -> True
+
+-- | Map FFI safety to the safe-point call class.
+ffiCallClass :: FfiSafety -> CallClass
+ffiCallClass FfiSafe = CcForeignSafe
+ffiCallClass FfiUnsafe = CcForeignUnsafe
+
+-- | Corpus variant name for a downcall safety class.
+downcallVariant :: FfiSafety -> String
+downcallVariant FfiSafe = "safe-downcall"
+downcallVariant FfiUnsafe = "unsafe-downcall"
+
+-- | Validate and lower one general C downcall to its plain @CCC@
+-- SSA call. Fail-closed on empty label, non-value ABI types and
+-- arity disagreement with the pinned prototype.
+lowerDowncall :: ForeignCall -> [LlvmValue] -> Either String LlvmInst
+lowerDowncall fc args
+  | null (fcLabel fc) =
+      Left "MstgToLlvm: foreign downcall with an empty label"
+  | not (all validAbiType (fcRet fc : fcParams fc)) =
+      Left ("MstgToLlvm: foreign downcall " ++ fcLabel fc
+        ++ " uses a non-value ABI type in its prototype")
+  | length args /= length (fcParams fc) =
+      Left ("MstgToLlvm: foreign downcall " ++ fcLabel fc
+        ++ " arity disagrees: prototype needs "
+        ++ show (length (fcParams fc)) ++ " args, got "
+        ++ show (length args))
+  | otherwise = Right (foreignCall fc args)
+
+-- | Pinned @malloc@ prototype (@ptr @malloc(i64)@, unsafe).
+mallocForeign :: ForeignCall
+mallocForeign = ForeignCall "malloc" FfiUnsafe TyPtr [TyInt 64]
+
+-- | Pinned @free@ prototype (@void @free(ptr)@, unsafe).
+freeForeign :: ForeignCall
+freeForeign = ForeignCall "free" FfiUnsafe TyVoid [TyPtr]
+
+-- | Validate and lower a @malloc(size)@ downcall.
+lowerMalloc :: LlvmValue -> Either String LlvmInst
+lowerMalloc size = lowerDowncall mallocForeign [size]
+
+-- | Validate and lower a @free(ptr)@ downcall (void result).
+lowerFreeForeign :: LlvmValue -> Either String LlvmInst
+lowerFreeForeign ptr = lowerDowncall freeForeign [ptr]
+
+-- | One C-visible callback\/adjustor stub: stub name, Haskell target
+-- label, return type and the C-visible parameter types (for an
+-- adjustor, excluding the leading environment pointer the stub
+-- itself adds).
+data CallbackSpec = CallbackSpec
+  { cbStubName :: !String
+  , cbTarget   :: !String
+  , cbRet      :: !LlvmType
+  , cbParams   :: ![LlvmType]
+  } deriving (Eq, Show)
+
+stubRefusal :: CallbackSpec -> String -> Either String ()
+stubRefusal spec what
+  | null (cbStubName spec) =
+      Left ("MstgToLlvm: " ++ what ++ " stub with an empty name")
+  | null (cbTarget spec) =
+      Left ("MstgToLlvm: " ++ what ++ " stub " ++ cbStubName spec
+        ++ " with an empty target label")
+  | cbStubName spec == cbTarget spec =
+      Left ("MstgToLlvm: " ++ what ++ " stub " ++ cbStubName spec
+        ++ " is self-recursive")
+  | not (all validAbiType (cbRet spec : cbParams spec)) =
+      Left ("MstgToLlvm: " ++ what ++ " stub " ++ cbStubName spec
+        ++ " uses a non-value ABI type in its prototype")
+  | otherwise = Right ()
+
+mkStub :: CallbackSpec -> [LlvmType] -> [LlvmType] -> [LlvmValue] -> LlvmFunc
+mkStub spec stubParams targetParams callArgs = LlvmFunc
+  { funName = cbStubName spec
+  , funLinkage = LExternal
+  , funVisibility = VDefault
+  , funCallConv = CCC
+  , funRetType = cbRet spec
+  , funParams = [(t, []) | t <- stubParams]
+  , funRetAttrs = []
+  , funAttrs = []
+  , funSection = Nothing
+  , funAlign = Nothing
+  , funUnnamedAddr = UANone
+  , funPrefixData = Nothing
+  , funBody = Just [LlvmBlock "entry" insts]
+  }
+  where
+    call = ICall TailNone CCC
+      (TyFun (cbRet spec) targetParams False)
+      (ValGlobal (cbTarget spec)) callArgs []
+    insts = case cbRet spec of
+      TyVoid -> [call, IRet Nothing]
+      ret -> [call, IRet (Just (ret, ValTmp 0))]
+
+-- | Lower a callback stub: external @CCC@ definition forwarding
+-- every argument to the Haskell target and returning its result.
+callbackStub :: CallbackSpec -> Either String LlvmFunc
+callbackStub spec = case stubRefusal spec "callback" of
+  Left err -> Left err
+  Right () -> Right (mkStub spec (cbParams spec) (cbParams spec)
+    [ValArg i | i <- [0 .. length (cbParams spec) - 1]])
+
+-- | Lower an adjustor stub: external @CCC@ definition whose first
+-- C argument is the closure environment pointer, forwarded to the
+-- Haskell target as its first argument ahead of the C arguments.
+adjustorStub :: CallbackSpec -> Either String LlvmFunc
+adjustorStub spec = case stubRefusal spec "adjustor" of
+  Left err -> Left err
+  Right () -> Right (mkStub spec (TyPtr : cbParams spec)
+    (TyPtr : cbParams spec)
+    [ValArg i | i <- [0 .. length (cbParams spec)]])
+
+-- | One event in a @ForeignPtr@ lifetime trace (LLVM lane).
+data FpEvent = FpAlloc | FpTouch | FpFinalize
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Audit a @ForeignPtr@ trace: finalizers run exactly once, no
+-- touch after finalization, no finalization without allocation.
+-- 'Nothing' when the trace respects the discipline.
+auditForeignPtrTrace :: [FpEvent] -> Maybe String
+auditForeignPtrTrace events = case foldl' step (False, False, Nothing) events of
+  (_, _, Just err) -> Just err
+  (_, _, Nothing) -> Nothing
+  where
+    step :: (Bool, Bool, Maybe String) -> FpEvent -> (Bool, Bool, Maybe String)
+    step (live, done, Just err) _ = (live, done, Just err)
+    step (_, _, Nothing) FpAlloc = (True, False, Nothing)
+    step (_, True, Nothing) FpTouch =
+      (False, True, Just "MstgToLlvm: ForeignPtr touched after finalization")
+    step (_, True, Nothing) FpFinalize =
+      (False, True, Just "MstgToLlvm: ForeignPtr finalized twice")
+    step (True, _, Nothing) FpTouch = (True, False, Nothing)
+    step (False, _, Nothing) FpTouch =
+      (False, False, Just "MstgToLlvm: ForeignPtr touched without allocation")
+    step (True, _, Nothing) FpFinalize = (False, True, Nothing)
+    step (False, _, Nothing) FpFinalize =
+      (False, False, Just "MstgToLlvm: ForeignPtr finalized without allocation")
+
+-- | Pin the @catch#@ probe arity (state, action, handler = 3):
+-- any other arity fails closed at the parity layer.
+validateCatchArity :: Int -> Either String ()
+validateCatchArity n
+  | n == 3 = Right ()
+  | otherwise = Left ("MstgToLlvm: catch# needs 3 args, got " ++ show n)
 
 -- Note [Safe Points and Roots]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -338,12 +545,20 @@ resolveRoots site cc = case selectRoots site cc of
 -- plain, and foreign callees never present as direct calls).
 auditTier3 :: TailSite -> CallClass -> [ForeignCall] -> LlvmInst -> Maybe String
 auditTier3 site cc foreigns inst = case inst of
-  ICall tk callCc ft callee _ _
+  ICall tk callCc ft callee args _
     | isForeignCallee callee && cc == CcDirect ->
         Just ("MstgToLlvm: foreign callee presented as a direct call: "
           ++ show callee)
+    | isForeignCallee callee && callCc /= CCC ->
+        Just ("MstgToLlvm: foreign callee must use ccc: " ++ show callee)
+    | foreignArityMismatch callee (length args) ->
+        Just ("MstgToLlvm: foreign callee arity disagrees with registry: "
+          ++ show callee)
+    | isForeignCallee callee && cc /= ffiCallClassOf callee ->
+        Just ("MstgToLlvm: foreign callee call class disagrees with safety: "
+          ++ show callee)
     | otherwise -> case ft of
-        TyFun r _ va
+        TyFun r ps va
           | tk == TailMustTail && va ->
               Just "MstgToLlvm: musttail call to a variadic function type"
           | tk == TailMustTail && callCc /= tsCallerCc site ->
@@ -363,6 +578,9 @@ auditTier3 site cc foreigns inst = case inst of
           | tk /= TailNone && isUnsafeCallee callee ->
               Just ("MstgToLlvm: unsafe foreign call must be plain: "
                 ++ show callee)
+          | isForeignCallee callee && foreignProtoMismatch callee r ps ->
+              Just ("MstgToLlvm: foreign callee prototype disagrees with registry: "
+                ++ show callee)
           | otherwise -> Nothing
         _ -> Just "MstgToLlvm: call with a non-function type"
   _ -> Nothing
@@ -375,3 +593,21 @@ auditTier3 site cc foreigns inst = case inst of
     isUnsafeCallee (ValGlobal g) =
       any (\f -> fcLabel f == g && fcSafety f == FfiUnsafe) foreigns
     isUnsafeCallee _ = False
+    lookupForeign :: LlvmValue -> Maybe ForeignCall
+    lookupForeign (ValGlobal g) =
+      case filter (\f -> fcLabel f == g) foreigns of
+        (f : _) -> Just f
+        [] -> Nothing
+    lookupForeign _ = Nothing
+    ffiCallClassOf :: LlvmValue -> CallClass
+    ffiCallClassOf callee = case lookupForeign callee of
+      Just f -> ffiCallClass (fcSafety f)
+      Nothing -> CcDirect
+    foreignArityMismatch :: LlvmValue -> Int -> Bool
+    foreignArityMismatch callee n = case lookupForeign callee of
+      Just f -> n /= length (fcParams f)
+      Nothing -> False
+    foreignProtoMismatch :: LlvmValue -> LlvmType -> [LlvmType] -> Bool
+    foreignProtoMismatch callee r ps = case lookupForeign callee of
+      Just f -> fcRet f /= r || fcParams f /= ps
+      Nothing -> False
