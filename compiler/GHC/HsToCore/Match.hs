@@ -2,6 +2,7 @@
 {-# LANGUAGE CPP #-}
 #if defined(__MHS__)
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE TypeApplications #-}
 #endif
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MonadComprehensions #-}
@@ -319,7 +320,14 @@ matchView (var :| vars) ty eqns@(eqn1 :| _)
 
 -- decompose the first pattern and leave the rest alone
 decomposeFirstPat :: (Pat GhcTc -> Pat GhcTc) -> EquationInfoNE -> EquationInfoNE
+#if defined(__MHS__)
+-- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
+-- The pass has to be written out. A naked variable leaves XRec stuck.
+decomposeFirstPat extract eqn@(EqnMatch { eqn_pat = pat }) =
+  eqn{eqn_pat = mapXRec @(GhcPass 'Typechecked) extract pat}
+#else
 decomposeFirstPat extract eqn@(EqnMatch { eqn_pat = pat }) = eqn{eqn_pat = fmap extract pat}
+#endif
 decomposeFirstPat _ (EqnDone {}) = panic "decomposeFirstPat"
 
 getCoPat, getBangPat, getViewPat :: Pat GhcTc -> Pat GhcTc
