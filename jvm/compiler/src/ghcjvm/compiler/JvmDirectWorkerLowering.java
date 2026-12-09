@@ -4055,6 +4055,127 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W258-05: Pixel fd/errno legs wired into {@code $jvmDirect} workers
+   * (job-1692: {@code dup}/{@code dup2}/{@code isatty}/{@code lseek64}
+   * had {@code PosixFdOps} homes but no worker lowering, and {@code
+   * __hscore_set_errno} had neither an RTS leg nor a lowering).
+   *
+   * <p>Routing mirrors the admitted eager shapes in {@link Admission}
+   * exactly (referenced, not copied, so a rename fails the build):
+   * <ul>
+   *   <li>{@code dup}/{@code isatty}: {@code foreign ccall unsafe
+   *   static} {@code (int32, void#) -> int32} into {@code
+   *   PosixFdOps.dup}/{@code .isatty} (the direct libc legs: dup
+   *   aliases the fd, isatty probes every fd unlike the stdio-only
+   *   {@code DeviceTty} heuristic the eager row uses).</li>
+   *   <li>{@code dup2}: {@code foreign ccall unsafe static} {@code
+   *   (int32, int32, void#) -> int32} into {@code PosixFdOps.dup2}.</li>
+   *   <li>{@code lseek64}: {@code foreign ccall unsafe static} {@code
+   *   (int32, int64, int32, void#) -> int64} into {@code
+   *   PosixFdOps.lseek64} (the 64-bit {@code lseek} handle; no
+   *   separate symbol on Darwin).</li>
+   *   <li>{@code __hscore_get_errno}: {@code foreign ccall unsafe
+   *   static} {@code (void#) -> int32} into {@code
+   *   RtsErrorAndMonadOps.__hscore_get_errno} (pure errno-cell read,
+   *   replay-safe: a re-read after an abort observes the current cell,
+   *   which is exactly the eager order).</li>
+   *   <li>{@code __hscore_set_errno}: {@code foreign ccall unsafe
+   *   static} {@code (int32, void#) -> []} into {@code
+   *   RtsErrorAndMonadOps.__hscore_set_errno}, sequenced through a
+   *   void {@code multi} case like the advisory GC hooks.</li>
+   * </ul>
+   *
+   * <p>Like the admitted fcntl legs, the syscall legs execute inline
+   * as synchronous downcalls (same replay caveat class as the inlined
+   * user-unsafe downcalls: speculation never parks mid-call and async
+   * delivery happens at the gates, but an abort after the call with an
+   * eager re-execution repeats it; the legs themselves stay
+   * fail-closed with errno on failure).
+   */
+  private static boolean isW258ForeignShape(OpE op, String label,
+      Function<Arg, Rep> lanes, int words, List<Rep> results) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!label.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != words + 1) {
+      return false;
+    }
+    if (lanes == null) {
+      return false;
+    }
+    for (int i = 0; i < words; i++) {
+      if (!isW257WordLane(lanes.apply(op.args().get(i)))) {
+        return false;
+      }
+    }
+    if (!isW257VoidToken(op.args().get(words))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(results);
+  }
+
+  /** W258-05: whether {@code op} is the admitted {@code dup} shape. */
+  static boolean isW258DupOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW258ForeignShape(op, "dup", lanes, 1, List.of(Rep.INT32));
+  }
+
+  /** W258-05: whether {@code op} is the admitted {@code dup2} shape. */
+  static boolean isW258Dup2Op(OpE op, Function<Arg, Rep> lanes) {
+    return isW258ForeignShape(op, "dup2", lanes, 2, List.of(Rep.INT32));
+  }
+
+  /** W258-05: whether {@code op} is the admitted {@code isatty} shape. */
+  static boolean isW258IsattyOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW258ForeignShape(op, "isatty", lanes, 1, List.of(Rep.INT32));
+  }
+
+  /** W258-05: whether {@code op} is the admitted {@code lseek64} shape. */
+  static boolean isW258Lseek64Op(OpE op, Function<Arg, Rep> lanes) {
+    return isW258ForeignShape(op, "lseek64", lanes, 3, List.of(Rep.INT64));
+  }
+
+  /**
+   * W258-05: whether {@code op} is the admitted {@code
+   * __hscore_get_errno} shape ({@code foreign ccall unsafe static}
+   * function of {@code (void#)} to {@code [INT32]}).
+   */
+  static boolean isW258GetErrnoOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!"__hscore_get_errno".equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 1
+        || !isW257VoidToken(op.args().get(0))) {
+      return false;
+    }
+    return op.resultReps() != null && op.resultReps().equals(List.of(Rep.INT32));
+  }
+
+  /**
+   * W258-05: whether {@code op} is the admitted {@code
+   * __hscore_set_errno} shape ({@code foreign ccall unsafe static}
+   * function of {@code (int32, void#)} with no results, sequenced
+   * through a void {@code multi} case).
+   */
+  static boolean isW258SetErrnoOp(OpE op, Function<Arg, Rep> lanes) {
+    return isW258ForeignShape(
+        op, "__hscore_set_errno", lanes, 1, List.of());
+  }
+
+  /**
    * W257-01: whether {@code fun} is the absent-sum-field panic. The
    * match is name-only (every GHC profile defines exactly one such
    * binding): the edge only ever deoptimizes to the eager path, so a
@@ -4999,11 +5120,20 @@ final class JvmDirectWorkerLowering {
         // predicates, fcntl shapes) evaluate inline; deopt labels
         // admit with an abort edge (single-result sites only; void
         // and multi-result sequencing uses the multi-case path).
+        // W258-05: the fd/errno value legs (dup/dup2/isatty/lseek64
+        // into PosixFdOps, get_errno into RtsErrorAndMonadOps)
+        // evaluate inline alongside them; set_errno sequences through
+        // the void multi-case path below.
         Function<Arg, Rep> lanes = a -> w257ArgLane(a, scope);
         return isW257PixelConstOp(op)
             || isW257PixelPredOp(op, lanes)
             || isW257FcntlReadOp(op, lanes)
             || isW257FcntlWriteOp(op, lanes)
+            || isW258DupOp(op, lanes)
+            || isW258Dup2Op(op, lanes)
+            || isW258IsattyOp(op, lanes)
+            || isW258Lseek64Op(op, lanes)
+            || isW258GetErrnoOp(op)
             || (isW257DeoptForeignOp(op)
                 && op.resultReps() != null && op.resultReps().size() == 1);
       }
@@ -5023,8 +5153,21 @@ final class JvmDirectWorkerLowering {
       if (isMbaContentsOp(name)) {
         return mbaContentsOp(op, scope);
       }
-      if ("reallyUnsafePtrEquality#".equals(name)) {
+      if ("reallyUnsafePtrEquality#".equals(name)
+          || "reallyUnsafePtrEqualityUpToTag#".equals(name)) {
+        // W258-05: the tag-ignoring twin shares the ptrEq gate exactly
+        // (the JVM has no GC tag bits, so masking is the identity; the
+        // emitter routes it through ClosurePtrOps).
         return ptrEqOp(op, scope);
+      }
+      if ("aToWord#".equals(name)) {
+        return ptrWordOp(op, scope);
+      }
+      if ("addrToWord#".equals(name)) {
+        return addrWordOp(op, scope);
+      }
+      if ("wordToAddr#".equals(name)) {
+        return wordAddrOp(op, scope);
       }
       if ("tagToEnum#".equals(name) || "dataToTagSmall#".equals(name)) {
         return tagOp(op, scope, name);
@@ -5086,6 +5229,77 @@ final class JvmDirectWorkerLowering {
         }
       }
       return true;
+    }
+
+    /**
+     * W258-05: admit {@code aToWord#}: one lifted/unlifted reference
+     * argument (never entered or unwrapped; the identity word is a
+     * property of the closure reference) with a single {@code WORD}
+     * result. Synchronous, non-suspending, errno-free; the RTS
+     * handle-table traffic is administrative (weak keys, bounded by
+     * the live set, INV-HEAP-005). Non-closure carriers throw the RTS
+     * {@code REFUSED} loudly (fail-closed).
+     */
+    boolean ptrWordOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.WORD) {
+        return false;
+      }
+      Rep r = argRep(op.args().get(0), scope);
+      if (r == null || !r.isRef()
+          || (r.kind() != Rep.Kind.LIFTED && r.kind() != Rep.Kind.UNLIFTED)) {
+        return false;
+      }
+      return true;
+    }
+
+    /**
+     * W258-05: admit {@code addrToWord#}: one {@code ADDR} reference
+     * argument with a single {@code WORD} result. The emitter
+     * checkcasts to {@code Addr} and routes through {@code
+     * ClosurePtrOps.addrToWord}: PURE answers its token, NATIVE its
+     * absolute address; MANAGED/STATIC carriers refuse loudly (no
+     * fabricated machine bits), fail-closed.
+     */
+    boolean addrWordOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.WORD) {
+        return false;
+      }
+      return argKind(op.args().get(0), scope) == Rep.Kind.ADDR;
+    }
+
+    /**
+     * W258-05: admit {@code wordToAddr#}: one long-carried word
+     * argument with a single {@code ADDR} result. Total: every word
+     * mints a PURE token address (never native, never managed), so the
+     * leg never faults and never conjures memory.
+     */
+    boolean wordAddrOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.ADDR) {
+        return false;
+      }
+      Rep r = argRep(op.args().get(0), scope);
+      return r != null && !r.isVoid() && !r.isRef();
     }
 
     /**
@@ -6214,6 +6428,34 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W258-05: admit a {@code multi} case sequencing {@code
+     * __hscore_set_errno}. The single arm is the void tuple ({@code
+     * (##)}) binding nothing; the arm body carries the case value.
+     * The setter writes the fiber/host errno cell and never throws on
+     * in-lane input, so sequencing it here is total exactly like
+     * {@link #pixelGcCase}; an abort followed by eager re-execution
+     * repeats the same idempotent cell write.
+     */
+    boolean pixelSetErrnoCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isW258SetErrnoOp(op, a2 -> w257ArgLane(a2, scope))) {
+        return false;
+      }
+      if (!"(##)".equals(a.con().name())) {
+        return false;
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
      * W257-01: admit a {@code multi} case over a Pixel deopt edge. A
      * void scrutinee sequences through {@code (##)} binding nothing;
      * a single-result scrutinee sequences through {@code MkSolo#}
@@ -6296,9 +6538,14 @@ final class JvmDirectWorkerLowering {
       }
       // W257-01: advisory GC hooks sequence through a void multi
       // case; Pixel deopt labels admit with an abort edge.
+      // W258-05: __hscore_set_errno sequences through a void multi
+      // case into the RtsErrorAndMonadOps leg.
       if (op.op() != null && "foreign".equals(op.op().k())) {
         if (isW257GcOp(op)) {
           return pixelGcCase(c, a, op, scope, eval);
+        }
+        if (isW258SetErrnoOp(op, a2 -> w257ArgLane(a2, scope))) {
+          return pixelSetErrnoCase(c, a, op, scope, eval);
         }
         if (isW257DeoptForeignOp(op)) {
           return pixelDeoptCase(c, a, op, scope, eval);
@@ -9250,6 +9497,48 @@ final class JvmDirectWorkerLowering {
   /** W257-01: advisory GC hook descriptor. */
   private static final MethodTypeDesc MT_PIXEL_GC =
       MethodTypeDesc.of(CD_void);
+  /**
+   * W258-05: pointer-identity legs reachable from generated {@code
+   * $jvmDirect} bodies. {@code ClosurePtrOps} is a pure-Java RTS class
+   * (no fiber, no park).
+   */
+  private static final ClassDesc CD_CLOSUREPTR =
+      ClassDesc.of("ghcjvm.rts.ClosurePtrOps");
+  /** W258-05: {@code aToWord(Object)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_WORD =
+      MethodTypeDesc.of(CD_long, CD_Object);
+  /** W258-05: {@code reallyUnsafePtrEqualityUpToTag(Object, Object)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_EQ_UPTOTAG =
+      MethodTypeDesc.of(CD_int, CD_Object, CD_Object);
+  /**
+   * W258-05: local {@code Addr} descriptor. The Emitter's {@code
+   * CD_ADDR} lives below this block, so the outer-class descriptors
+   * cannot reference it by simple name (JLS 8.3.3 forward reference);
+   * this names the same runtime class for the two Addr descriptors.
+   */
+  private static final ClassDesc CD_W258_ADDR =
+      ClassDesc.of("ghcjvm.rts.Addr");
+  /** W258-05: {@code addrToWord(Addr)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_ADDR_WORD =
+      MethodTypeDesc.of(CD_long, CD_W258_ADDR);
+  /** W258-05: {@code wordToAddr(long)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_WORD_ADDR =
+      MethodTypeDesc.of(CD_W258_ADDR, CD_long);
+  /** W258-05: {@code dup(long)}/{@code isatty(long)} descriptor (INT32 rides the long lane). */
+  private static final MethodTypeDesc MT_PIXEL_FD_1 =
+      MethodTypeDesc.of(CD_int, CD_long);
+  /** W258-05: {@code dup2(long, long)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_FD_2 =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long);
+  /** W258-05: {@code lseek64(long, long, long)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_LSEEK64 =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long);
+  /** W258-05: {@code __hscore_get_errno()} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_GET_ERRNO =
+      MethodTypeDesc.of(CD_int);
+  /** W258-05: {@code __hscore_set_errno(long)} descriptor. */
+  private static final MethodTypeDesc MT_PIXEL_SET_ERRNO =
+      MethodTypeDesc.of(CD_void, CD_long);
   /** Wave 34A: the ephemeral unboxed pair carrier. */
   private static final ClassDesc CD_UNBOXED_RR =
       ClassDesc.of("ghcjvm.rts.UnboxedRet$RetRR");
@@ -11516,6 +11805,19 @@ final class JvmDirectWorkerLowering {
           pixelValueForeign(op);
           return;
         }
+        // W258-05: fd/errno value legs (dup/dup2/isatty/lseek64 into
+        // PosixFdOps, get_errno into RtsErrorAndMonadOps) evaluate
+        // through the dedicated fd emitter below; set_errno sequences
+        // through the void multi-case path. Scan admitted exactly
+        // these shapes, re-validated fail-closed at the site.
+        if (isW258DupOp(op, this::foreignArgRep)
+            || isW258Dup2Op(op, this::foreignArgRep)
+            || isW258IsattyOp(op, this::foreignArgRep)
+            || isW258Lseek64Op(op, this::foreignArgRep)
+            || isW258GetErrnoOp(op)) {
+          fdValueForeign(op);
+          return;
+        }
         if (isThreadForeignOp(op)) {
           threadForeignOp(op);
         } else {
@@ -11542,6 +11844,25 @@ final class JvmDirectWorkerLowering {
       }
       if ("reallyUnsafePtrEquality#".equals(name)) {
         ptrEqOp(op);
+        return;
+      }
+      // W258-05: pointer-identity legs evaluate through the dedicated
+      // ClosurePtrOps emitter below (Scan admitted exactly these
+      // shapes, re-validated fail-closed at the site).
+      if ("reallyUnsafePtrEqualityUpToTag#".equals(name)) {
+        ptrEqUpToTagOp(op);
+        return;
+      }
+      if ("aToWord#".equals(name)) {
+        ptrWordOp(op);
+        return;
+      }
+      if ("addrToWord#".equals(name)) {
+        addrWordOp(op);
+        return;
+      }
+      if ("wordToAddr#".equals(name)) {
+        wordAddrOp(op);
         return;
       }
       if ("tagToEnum#".equals(name)) {
@@ -11923,6 +12244,81 @@ final class JvmDirectWorkerLowering {
       bind("ptrEq-true", isTrue, branchLive);
       m.cb.lconst_1();
       bind("ptrEq-end", end, branchLive);
+    }
+
+    /**
+     * W258-05: {@code reallyUnsafePtrEqualityUpToTag#} emission.
+     * Routes through {@link ClosurePtrOps#reallyUnsafePtrEqualityUpToTag}
+     * (the same reference-identity verdict {@link #ptrEqOp} inlines:
+     * the JVM has no GC tag bits, so masking is the identity). Both
+     * operands ride {@code Object} locals and load raw (never entered,
+     * never forced); the int answer widens to the long lane. Scan
+     * proved two reference args and one {@code INT} result; the guards
+     * below stay as backstops.
+     */
+    void ptrEqUpToTagOp(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 2
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad ptr equality", "reallyUnsafePtrEqualityUpToTag#");
+      }
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      m.cb.invokestatic(
+          CD_CLOSUREPTR, "reallyUnsafePtrEqualityUpToTag", MT_PTR_EQ_UPTOTAG);
+      m.cb.i2l();
+    }
+
+    /**
+     * W258-05: {@code aToWord#} emission. Routes through {@link
+     * ClosurePtrOps#aToWord} (deterministic process-stable identity
+     * word, never {@code 0}; the input is never entered). The gate
+     * proved one reference arg and one {@code WORD} result, so the
+     * long answer rides the lane directly. A non-closure carrier
+     * throws the RTS {@code REFUSED} loudly (fail-closed).
+     */
+    void ptrWordOp(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 1
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad ptr word", "aToWord#");
+      }
+      loadArg(op.args().get(0));
+      m.cb.invokestatic(CD_CLOSUREPTR, "aToWord", MT_PTR_WORD);
+    }
+
+    /**
+     * W258-05: {@code addrToWord#} emission. The operand rides an
+     * {@code Object} local holding an {@code Addr}; the checkcast
+     * refuses a non-Addr carrier loudly at the site, then {@link
+     * ClosurePtrOps#addrToWord} answers the machine word (PURE token,
+     * live NATIVE address) or throws its {@code REFUSED} on
+     * wordless profiles (MANAGED identity, STATIC literal, closed
+     * native) instead of fabricating native bits. The gate proved one
+     * {@code ADDR} arg and one {@code WORD} result.
+     */
+    void addrWordOp(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 1
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad addr word", "addrToWord#");
+      }
+      loadArg(op.args().get(0));
+      m.cb.checkcast(CD_ADDR);
+      m.cb.invokestatic(CD_CLOSUREPTR, "addrToWord", MT_PTR_ADDR_WORD);
+    }
+
+    /**
+     * W258-05: {@code wordToAddr#} emission. Routes through {@link
+     * ClosurePtrOps#wordToAddr}: every word mints a PURE token address
+     * (never native, never managed), so the leg is total and never
+     * faults. The gate proved one word arg and one {@code ADDR}
+     * result; the address rides an {@code Object} local downstream.
+     */
+    void wordAddrOp(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 1
+          || op.resultReps() == null || op.resultReps().size() != 1) {
+        throw refuseDetail("bad word addr", "wordToAddr#");
+      }
+      loadArg(op.args().get(0));
+      m.cb.invokestatic(CD_CLOSUREPTR, "wordToAddr", MT_PTR_WORD_ADDR);
     }
 
     /**
@@ -12312,6 +12708,73 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W258-05: evaluate an admitted fd/errno value leg inline, leaving
+     * the canonical answer on the stack. {@code dup}/{@code dup2} run
+     * the {@code PosixFdOps} alias legs (fd-table commit under the
+     * owned lifecycle lock, errno on {@code -1}); {@code isatty} runs
+     * the direct libc probe over every fd ({@code 1} preserves errno,
+     * {@code 0} publishes the kernel errno); {@code lseek64} rides the
+     * 64-bit {@code lseek} handle (the offset answers the long lane
+     * directly); {@code __hscore_get_errno} reads the fiber/host errno
+     * cell. INT32 results ride the long lane ({@code i2l} convention).
+     * Scan admitted exactly these shapes; every guard below stays as a
+     * backstop, so anything else fails loudly instead of mislinking.
+     */
+    void fdValueForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null) {
+        throw refuseDetail("bad pixel fd foreign", "<null>");
+      }
+      if ("dup".equals(label)) {
+        if (!isW258DupOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad pixel dup", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "dup", MT_PIXEL_FD_1);
+        m.cb.i2l();
+        return;
+      }
+      if ("dup2".equals(label)) {
+        if (!isW258Dup2Op(op, this::foreignArgRep)) {
+          throw refuseDetail("bad pixel dup2", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "dup2", MT_PIXEL_FD_2);
+        m.cb.i2l();
+        return;
+      }
+      if ("isatty".equals(label)) {
+        if (!isW258IsattyOp(op, this::foreignArgRep)) {
+          throw refuseDetail("bad pixel isatty", label);
+        }
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "isatty", MT_PIXEL_FD_1);
+        m.cb.i2l();
+        return;
+      }
+      if ("lseek64".equals(label)) {
+        if (!isW258Lseek64Op(op, this::foreignArgRep)) {
+          throw refuseDetail("bad pixel lseek64", label);
+        }
+        loadArg(op.args().get(0));
+        loadArg(op.args().get(1));
+        loadArg(op.args().get(2));
+        m.cb.invokestatic(CD_PIXEL_FDOPS, "lseek64", MT_PIXEL_LSEEK64);
+        return;
+      }
+      if ("__hscore_get_errno".equals(label)) {
+        if (!isW258GetErrnoOp(op)) {
+          throw refuseDetail("bad pixel get_errno", label);
+        }
+        m.cb.invokestatic(CD_PIXEL_RTSERR, "__hscore_get_errno", MT_PIXEL_GET_ERRNO);
+        m.cb.i2l();
+        return;
+      }
+      throw refuseDetail("bad pixel fd foreign", label);
+    }
+
+    /**
      * W257-01: sequence an admitted Pixel void {@code multi} case
      * through its {@code (##)} arm. Advisory GC hooks execute inline
      * via the matching {@code RtsErrorAndMonadOps} leg; deopt labels
@@ -12344,6 +12807,39 @@ final class JvmDirectWorkerLowering {
       } else {
         throw refuseDetail("bad pixel void", label);
       }
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W258-05: sequence an admitted {@code __hscore_set_errno} void
+     * {@code multi} case through its {@code (##)} arm. The setter
+     * executes inline via the matching {@code RtsErrorAndMonadOps}
+     * leg (int32 lane narrowed by the callee with an out-of-lane
+     * refusal backstop; the write itself is the errno effect: no
+     * park, no downcall, no capture). The arm then lowers in value or
+     * tail position exactly like {@link #pixelVoidMulti}.
+     */
+    void pixelSetErrnoMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: set_errno needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"(##)".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad set_errno alternative");
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad set_errno binders");
+      }
+      if (!isW258SetErrnoOp(op, this::foreignArgRep)) {
+        throw refuseDetail("bad set_errno", op.op() == null ? "<null>" : op.op().name());
+      }
+      loadArg(op.args().get(0));
+      m.cb.invokestatic(CD_PIXEL_RTSERR, "__hscore_set_errno", MT_PIXEL_SET_ERRNO);
       if (tail) {
         tail(a.rhs());
       } else {
@@ -13503,6 +13999,12 @@ final class JvmDirectWorkerLowering {
             || (isW257DeoptForeignOp(op)
                 && op.resultReps() != null && op.resultReps().isEmpty())) {
           pixelVoidMulti(c, op, tail);
+          return;
+        }
+        // W258-05: __hscore_set_errno sequences through (##) into the
+        // RtsErrorAndMonadOps leg (Scan admitted the shape above).
+        if (isW258SetErrnoOp(op, this::foreignArgRep)) {
+          pixelSetErrnoMulti(c, op, tail);
           return;
         }
         if (isW257DeoptForeignOp(op)) {

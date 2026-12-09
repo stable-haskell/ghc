@@ -158,6 +158,45 @@ public final class RtsErrorAndMonadOps {
   }
 
   /**
+   * W258-05: the {@code __hscore_set_errno} leg ({@code
+   * GHC.Internal.Foreign.C.Error.resetErrno}, job-1692: the missing
+   * worker-lowering target behind four {@code resetErrno1} failures).
+   * Writes the calling Haskell thread's device errno cell (the bound
+   * fiber's cell, else the calling host thread's cell), exactly like C
+   * sets {@code errno}. Synchronous, never parks, never throws on
+   * in-lane input; the write itself is the errno effect.
+   *
+   * @param value the errno to record; must fit the int32 lane
+   * @throws IllegalStateException with {@code REFUSED} when {@code
+   *     value} lies outside the int32 lane
+   */
+  public static void __hscore_set_errno(long value) {
+    if (value != (int) value) {
+      throw refuseSetErrno(value);
+    }
+    DeviceErrno.set((int) value);
+  }
+
+  /**
+   * W258-05: the {@code __hscore_get_errno} leg (the read twin of
+   * {@link #__hscore_set_errno}). Reads the calling Haskell thread's
+   * device errno cell without touching it. Total: never throws, never
+   * parks.
+   *
+   * @return the calling thread's errno as a C int
+   */
+  public static int __hscore_get_errno() {
+    return DeviceErrno.get();
+  }
+
+  /** W258-05: cold out-of-lane errno refusal (kept out of the hot setter). */
+  private static IllegalStateException refuseSetErrno(long value) {
+    return new IllegalStateException(
+        "REFUSED: RtsErrorAndMonadOps __hscore_set_errno value " + value
+            + " outside the int32 lane");
+  }
+
+  /**
    * Link leg for the otherwise link-refused {@code hs_tryPutMVar,} Pixel
    * closure: synchronous fast try-put, spec-faithful to
    * {@code tryPutMVar} (true when the value was installed, false on a

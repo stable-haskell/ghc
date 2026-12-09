@@ -766,6 +766,17 @@ final class PureWorkerLowering {
    * W257-01: Pixel labels explicitly refused in {@code $pure} workers
    * (effectful, throwing, fiber-coupled, or void-sequenced; the eager
    * path and the {@code $jvmDirect} worker own them instead).
+   *
+   * <p>W258-05: the W258 syscall/errno family joins the refused set. A
+   * {@code $pure} worker is effect-free by construction (no fiber, no
+   * abort edge, no async gates): the {@code dup}/{@code dup2} handle
+   * legs, the {@code isatty} probe, the {@code lseek64} seek leg, and
+   * the {@code __hscore_set_errno}/{@code __hscore_get_errno} errno
+   * legs all touch the errno cell or perform syscalls, so they stay
+   * refused here even though the {@code $jvmDirect} worker evaluates
+   * them inline. The {@code __hscore_get_errno} read twin is refused
+   * too: it observes mutable global state, which no {@code $pure}
+   * value leg may do (see the admission bar above).
    */
   private static final Set<String> PIXEL_REFUSED_FOREIGN = Set.of(
       "c_fcntl",
@@ -773,7 +784,9 @@ final class PureWorkerLowering {
       "debugBelch", "debugBelch2",
       "performGC", "performMajorGC",
       "hsTryPutMVar002C",
-      "__hscore_mkdir", "readdir", "opendir", "closedir", "realpath", "getcwd");
+      "__hscore_mkdir", "readdir", "opendir", "closedir", "realpath", "getcwd",
+      "dup", "dup2", "isatty", "lseek64",
+      "__hscore_set_errno", "__hscore_get_errno");
 
   /**
    * W257-01: whether {@code a} carries the erased state token a nullary
@@ -2941,6 +2954,38 @@ final class PureWorkerLowering {
       return true;
     }
 
+    /**
+     * W258-05: admit {@code aToWord#} in {@code $pure} workers: one
+     * reference argument ({@code LIFTED} or {@code UNLIFTED}, never
+     * entered or unwrapped: the identity word is a property of the
+     * closure reference, so thunks compare by reference and never run)
+     * with a single {@code WORD} result (the process-stable identity
+     * word; never {@code 0}). Synchronous, non-suspending, errno-free:
+     * the handle-table traffic is administrative (weak keys, bounded
+     * by the live set, INV-HEAP-005), exactly like the constructor
+     * allocation {@code $pure} already permits. Carriers outside the
+     * closure family refuse loudly at run time via the RTS leg
+     * (fail-closed, mirroring the eager link refusal).
+     */
+    boolean ptrWordOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.WORD) {
+        return false;
+      }
+      Rep r = argRep(op.args().get(0), scope);
+      if (r == null || !r.isRef()
+          || (r.kind() != Rep.Kind.LIFTED && r.kind() != Rep.Kind.UNLIFTED)) {
+        return false;
+      }
+      return true;
+    }
+
     boolean primOp(OpE op, Map<String, Rep> scope) {
       if (!"primop".equals(op.op().k())) {
         // W257-01: pure Pixel foreign legs (open-flag consts, stat-mode
@@ -2952,8 +2997,23 @@ final class PureWorkerLowering {
         }
         return isPixelConstOp(op) || isPixelPredOp(op, scope);
       }
-      if ("reallyUnsafePtrEquality#".equals(op.op().name())) {
+      if ("reallyUnsafePtrEquality#".equals(op.op().name())
+          || "reallyUnsafePtrEqualityUpToTag#".equals(op.op().name())) {
+        // W258-05: the tag-ignoring twin shares the ptrEq gate exactly
+        // (the JVM has no GC tag bits, so masking is the identity; the
+        // emitter routes it through ClosurePtrOps).
         return ptrEqOp(op, scope);
+      }
+      if ("aToWord#".equals(op.op().name())) {
+        return ptrWordOp(op, scope);
+      }
+      // W258-05: the ADDR-lane pointer words stay refused in $pure.
+      // addrToWord#/wordToAddr# need an Addr# carrier, and ADDR is not
+      // a $pure lane (no $pure signature, local, or case shape carries
+      // it); the $jvmDirect worker owns both legs instead.
+      if ("addrToWord#".equals(op.op().name())
+          || "wordToAddr#".equals(op.op().name())) {
+        return false;
       }
       PrimDef def = PURE_PRIMOPS.get(op.op().name());
       if (def == null) {
@@ -5435,6 +5495,19 @@ final class PureWorkerLowering {
   private static final MethodTypeDesc MT_PIXEL_PRED =
       MethodTypeDesc.of(CD_boolean, CD_int);
   /**
+   * W258-05: pointer-identity legs reachable from generated {@code
+   * $pure} bodies. {@code ClosurePtrOps} is a pure-Java RTS class (no
+   * fiber, no park); its identity legs link exactly like the {@code
+   * java.lang.Long} helpers above.
+   */
+  private static final ClassDesc CD_CLOSUREPTR = ClassDesc.of("ghcjvm.rts.ClosurePtrOps");
+  /** W258-05: {@code aToWord(Object)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_WORD =
+      MethodTypeDesc.of(CD_long, CD_Object);
+  /** W258-05: {@code reallyUnsafePtrEqualityUpToTag(Object, Object)} descriptor. */
+  private static final MethodTypeDesc MT_PTR_EQ_UPTOTAG =
+      MethodTypeDesc.of(CD_int, CD_Object, CD_Object);
+  /**
    * W34I: {@code $pureRec} cold-step refill and elision gate. {@code
    * JvmDirectSupport} is on the {@code Loader} runtime allowlist, so
    * generated workers may call these static probes directly.
@@ -7141,6 +7214,17 @@ final class PureWorkerLowering {
         ptrEq(op);
         return;
       }
+      // W258-05: pointer-identity legs evaluate through the dedicated
+      // ClosurePtrOps emitter below (Scan admitted exactly these
+      // shapes, re-validated fail-closed at the site).
+      if ("reallyUnsafePtrEqualityUpToTag#".equals(name)) {
+        ptrEqUpToTag(op);
+        return;
+      }
+      if ("aToWord#".equals(name)) {
+        ptrWord(op);
+        return;
+      }
       PrimDef def = PURE_PRIMOPS.get(name);
       if (def == null) {
         throw refuseBadPrimop(name);
@@ -7768,6 +7852,44 @@ final class PureWorkerLowering {
       m.cb.labelBinding(isTrue);
       m.cb.lconst_1();
       m.cb.labelBinding(end);
+    }
+
+    /**
+     * W258-05: {@code reallyUnsafePtrEqualityUpToTag#} emission.
+     * Routes through {@link ClosurePtrOps#reallyUnsafePtrEqualityUpToTag}
+     * (which delegates to the same reference-identity verdict the
+     * {@code if_acmpeq} leg above inlines: the JVM has no GC tag bits,
+     * so masking is the identity). The gate proved two reference args
+     * and one {@code INT} result; the int answer widens to the long
+     * lane. Never enters, never forces, never mutates.
+     */
+    void ptrEqUpToTag(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 2
+          || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT))) {
+        throw refuseDetail("bad ptr equality", "reallyUnsafePtrEqualityUpToTag#");
+      }
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      m.cb.invokestatic(CD_CLOSUREPTR, "reallyUnsafePtrEqualityUpToTag", MT_PTR_EQ_UPTOTAG);
+      m.cb.i2l();
+    }
+
+    /**
+     * W258-05: {@code aToWord#} emission. Routes through {@link
+     * ClosurePtrOps#aToWord} (deterministic process-stable identity
+     * word, never {@code 0}; the input is never entered). The gate
+     * proved one reference arg and one {@code WORD} result, so the
+     * long answer rides the lane directly. A non-closure carrier
+     * throws the RTS {@code REFUSED} loudly (fail-closed, mirroring
+     * the eager link refusal).
+     */
+    void ptrWord(OpE op) throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 1
+          || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.WORD))) {
+        throw refuseDetail("bad ptr word", "aToWord#");
+      }
+      loadArg(op.args().get(0));
+      m.cb.invokestatic(CD_CLOSUREPTR, "aToWord", MT_PTR_WORD);
     }
 
     void cmpBranch(String name) throws Codegen.Failure {
