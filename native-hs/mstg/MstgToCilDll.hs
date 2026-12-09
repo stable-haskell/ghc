@@ -29,14 +29,38 @@ module MstgToCilDll
   , maxStackBridgeDll
   , evalBridgeMethod
   , bridgeAssemblyName
+  , regionMethod
+  , mstgToDllWithRegions
   ) where
 
 import Data.Word (Word32)
 import qualified Data.ByteString as BS
-import CilAst (CilAssembly (..))
-import CilDllWriter (writeDll, writeDllAnyCpu)
+import CilAst
+  ( CilAssembly (..)
+  , CilInstr (..)
+  , CilMethod (..)
+  , CilType (..)
+  , CilTypeDef (..)
+  , Label (..)
+  , sysObject
+  )
+import CilDllWriter
+  ( EhRegion (..)
+  , PeFlavor (..)
+  , writeDll
+  , writeDllAnyCpu
+  , writeDllWithEh
+  )
 import CilSimOracle (OracleValue, evalMethod)
-import JstgToCil (lowerDocLenient, lowerDocWithEntry, lowerDocWithName)
+import GhcClrRtsGen (rtsTypeDefs)
+import JstgToCil
+  ( IlBody (..)
+  , IlTryCatch (..)
+  , checkIlTryCatch
+  , lowerDocLenient
+  , lowerDocWithEntry
+  , lowerDocWithName
+  )
 import MstgAst
 import MstgBridge (toJstgDoc)
 import MstgLint (LintError (..))
@@ -135,3 +159,87 @@ maxStackBridgeDll = maxStackVerify
 -- | Execute one bridged kernel method on the object-heap CIL oracle.
 evalBridgeMethod :: BS.ByteString -> String -> [Integer] -> Either String OracleValue
 evalBridgeMethod = evalMethod
+
+-- ------------------------------------------------- EH regions (w265-09)
+--
+-- Note [Structured Regions in the Binary Bridge]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The cooperative @catch#@\/@raise#@ lowering keeps Haskell
+-- exception state on the explicit fiber stack (INV-STACK-001..005);
+-- the structured 'IlTryCatch' regions of w264-07 are the binary
+-- spelling for fragments that genuinely throw CIL exceptions
+-- ('ilRaiseInstrs', atomic fragments under a handler). This bridge
+-- turns one top-level region into a static method whose labelled
+-- body ends try and handler with @IBr@ to the region end -- the
+-- writer encodes those as @leave@ and emits the clause (see Note
+-- [Binary EH Clauses] in "CilDllWriter") -- after 'checkIlTryCatch'
+-- proves the stack shape. Nested regions refuse closed here: the
+-- text renderer nests freely, but one binary clause per method
+-- keeps the label\/leave contract auditable. Fragment arguments
+-- (@ILdArg@) become object parameters; volatile\/Interlocked
+-- fragments lower unchanged, carrying their MemberRef\/MethodSpec
+-- tokens into the emitted metadata.
+
+-- | One structured region as a labelled method plus its
+-- 'EhRegion' clause (see Note [Structured Regions in the Binary
+-- Bridge]). The method name is @ehRegion<index>@.
+regionMethod :: Int -> IlTryCatch -> Either String (CilMethod, EhRegion)
+regionMethod idx region = do
+  _ <- checkIlTryCatch region
+  (tryInstrs, catchInstrs) <- case (iltcTry region, iltcCatch region) of
+    (IlInstrs t, IlInstrs c) -> Right (t, c)
+    _ -> Left ("mstgToDllWithRegions: nested IlTryCatch in region "
+      ++ show idx ++ " unsupported for binary EH emission")
+  let tryL = Label ("eh" ++ show idx ++ "$try")
+      handlerL = Label ("eh" ++ show idx ++ "$handler")
+      endL = Label ("eh" ++ show idx ++ "$end")
+      nargs = regionArity (tryInstrs ++ catchInstrs)
+      params = [("arg" ++ show i, TObject) | i <- [0 .. nargs - 1]]
+      body = [ILabel tryL] ++ tryInstrs
+        ++ [IBr endL, ILabel handlerL] ++ catchInstrs
+        ++ [IBr endL, ILabel endL, INop, IRet]
+  Right
+    ( CilMethod ("ehRegion" ++ show idx) (iltcResult region) params
+        True True False True [] Nothing body Nothing False
+    , EhRegion tryL handlerL endL (iltcCatchType region) 0 )
+
+-- | Highest argument index touched by a fragment (+1), through
+-- prefix wrappers; 0 when the fragment touches no argument.
+regionArity :: [CilInstr] -> Int
+regionArity instrs = maximum (0 : [n + 1 | i <- instrs, Just n <- [argOf i]])
+  where
+    argOf :: CilInstr -> Maybe Int
+    argOf instr = case instr of
+      ILdArg n -> Just (fromIntegral n)
+      ILdArgA n -> Just (fromIntegral n)
+      IStArg n -> Just (fromIntegral n)
+      IVolatile inner -> argOf inner
+      ITail inner -> argOf inner
+      _ -> Nothing
+
+-- | Lower a module and emit a verified @.dll@ carrying binary EH
+-- clauses for the given structured regions (see Note
+-- [Structured Regions in the Binary Bridge]). Region methods live
+-- in one appended @EhRegions@ type; RTS cell types referenced by
+-- atomic fragments are merged in when absent. Any region or
+-- region-shape refusal fails the whole emission closed.
+mstgToDllWithRegions
+  :: MstgModule -> [IlTryCatch] -> Either String BS.ByteString
+mstgToDllWithRegions mm regions = do
+  asm0 <- mstgToCilAssembly mm
+  built <- mapM (uncurry regionMethod) (zip [0 ..] regions)
+  let ns = bridgeAssemblyName mm
+      methods = map fst built
+      ehMap = [((ns, "EhRegions", metName m), [reg])
+              | (m, reg) <- built]
+      existing = [(tdNamespace td, tdName td) | td <- caTypes asm0]
+      extraRts = [td | td <- rtsTypeDefs
+                     , (tdNamespace td, tdName td) `notElem` existing]
+      regType = CilTypeDef ns "EhRegions" True True False sysObject []
+        methods
+      asm = asm0 { caTypes = caTypes asm0 ++ extraRts ++ [regType] }
+  dll <- writeDllWithEh Pe64 ehMap asm
+  case verifyBridgeDll dll of
+    Left why -> Left ("mstgToDllWithRegions: emitted dll failed verification: "
+      ++ why)
+    Right _ -> Right dll

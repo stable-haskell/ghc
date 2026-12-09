@@ -44,6 +44,10 @@ module CilDllWriter
   , dotnet10FrameworkAssembly
   , writeDllAnyCpuWithExts
   , writeDllWithPolicy
+  , EhRegion (..)
+  , writeDllWithEh
+  , writeDllAnyCpuWithEh
+  , writeDllWithPolicyEh
   ) where
 
 import CilAst
@@ -1540,9 +1544,9 @@ layoutSizes real defs = go Set.empty 0
 -- | Encode one instruction to bytes (offsets/sizes from 'layoutSizes').
 encodeInstr
   :: Link -> [CilInstr] -> Map.Map String Int -> Map.Map Int Int -> Map.Map Int Int
-  -> Set.Set Int -> Int -> CilInstr
+  -> Set.Set Int -> Set.Set Int -> Int -> CilInstr
   -> Either String [Word8]
-encodeInstr lk real defs offsets sizes longs idx instr = case instr of
+encodeInstr lk real defs offsets sizes longs leaves idx instr = case instr of
   ILabel _ -> Right []
   INop -> Right [0x00]
   ILdcI4 v
@@ -1598,7 +1602,9 @@ encodeInstr lk real defs offsets sizes longs idx instr = case instr of
   IClt -> Right [0xFE, 0x04]
   ICltUn -> Right [0xFE, 0x05]
   IConv c -> Right [encConv c]
-  IBr l -> encBranch 0x2B 0x38 l
+  IBr l
+    | Set.member idx leaves -> encBranch 0xDE 0xDD l
+    | otherwise -> encBranch 0x2B 0x38 l
   IBrTrue l -> encBranch 0x2D 0x3A l
   IBrFalse l -> encBranch 0x2C 0x39 l
   IBeq l -> encBranch 0x2E 0x3B l
@@ -1631,7 +1637,7 @@ encodeInstr lk real defs offsets sizes longs idx instr = case instr of
   where
     recurse :: CilInstr -> Either String [Word8]
     recurse inner =
-      encodeInstr lk real defs offsets sizes longs idx inner
+      encodeInstr lk real defs offsets sizes longs leaves idx inner
     encArg :: Word8 -> Word8 -> [Word8] -> Word32 -> [Word8]
     encArg base short full v
       | v <= 3 = [base + fromIntegral v]
@@ -1824,9 +1830,13 @@ stackEffect instr = case instr of
 -- maximum evaluation-stack depth and refuses underflow, unbalanced
 -- merges, bad @ret@ depth, and fall-through past the last
 -- instruction. Unreachable instructions still encode but are skipped.
-analyzeStack
-  :: CilMethod -> [CilInstr] -> Map.Map String Int -> Either String Int
-analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
+-- | Seeded variant: EH handler entries seed at depth 1 (the thrown
+-- exception, ECMA-335 III handler entry) alongside offset 0.
+analyzeStackSeeds
+  :: [(Int, Int)] -> CilMethod -> [CilInstr] -> Map.Map String Int
+  -> Either String Int
+analyzeStackSeeds seeds m real defs =
+  go (Map.fromList seeds) (map fst seeds) 0
   where
     n = length real
     realMap = Map.fromDistinctAscList (zip [0 ..] real)
@@ -1904,30 +1914,169 @@ analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
             | d0 == d -> Right (ds, w)
             | otherwise -> Left "CilDllWriter: unbalanced stack at merge"
 
+-- ------------------------------------------------- EH regions (w265-09)
+--
+-- Note [Binary EH Clauses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'CilAst' models no @leave@ instruction, so a binary EH clause is
+-- expressed label-wise by 'EhRegion': the try range runs from
+-- 'ehTryStart' to 'ehHandlerStart', the handler from there to
+-- 'ehEnd', and the unconditional @IBr ehEnd@ ending each range
+-- encodes as @leave[.s]@ (ECMA-335 III @leave@ 0xDD\/0xDE, same
+-- operand sizes as @br@). The clause rides in a fat header
+-- (@MoreSects@ flag 0x8, never Tiny) plus a small EH section
+-- (fat when an offset\/length overflows the small form). Ranges
+-- must be non-empty, in bounds, and properly nested-or-disjoint
+-- (handlers disjoint from every range); anything else refuses
+-- closed here and again in 'PeCliVerifier' (see Note [EH Clause
+-- Validation] there). Catch tokens resolve through 'refToken', so
+-- the catch type joins the external\/local rows before modelling.
+data EhRegion = EhRegion
+  { ehTryStart :: Label
+  , ehHandlerStart :: Label
+  , ehEnd :: Label
+  , ehCatchType :: CilTypeRef
+  , ehFlags :: Word32
+  } deriving (Eq, Show)
+
+-- | One resolved clause: @(flags, tryOff, tryLen, handlerOff,
+-- handlerLen, catchType)@ in post-layout code offsets.
+type EhResolved = (Word32, Int, Int, Int, Int, CilTypeRef)
+
+-- | Resolve region labels to code ranges, validating the leave
+-- shape, non-emptiness, ordering, and flags fail-closed.
+resolveEhRegion
+  :: [CilInstr] -> Map.Map String Int -> Int -> Map.Map Int Int
+  -> EhRegion -> Either String (EhResolved, [Int], [Int])
+resolveEhRegion real defs codeLen offsets reg = do
+  check (ehFlags reg == 0) "EH clause flags must be 0 (catch type) in CilDllWriter"
+  tryIdx <- labelIdx (ehTryStart reg)
+  handlerIdx <- labelIdx (ehHandlerStart reg)
+  endIdx <- labelIdx (ehEnd reg)
+  check (tryIdx < handlerIdx) "EH try range is empty or inverted"
+  check (handlerIdx < endIdx) "EH handler range is empty or inverted"
+  check (endIdx <= length real) "EH end label past method body"
+  checkLeave (handlerIdx - 1) "try"
+  checkLeave (endIdx - 1) "handler"
+  let tryOff = offsetAt tryIdx
+      tryLen = offsetAt handlerIdx - tryOff
+      handlerOff = offsetAt handlerIdx
+      handlerLen = offsetAt endIdx - handlerOff
+  check (tryLen > 0) "EH try range is empty"
+  check (handlerLen > 0) "EH handler range is empty"
+  check (tryOff + tryLen <= codeLen && handlerOff + handlerLen <= codeLen)
+    "EH range exceeds code size"
+  Right ((ehFlags reg, tryOff, tryLen, handlerOff, handlerLen
+    , ehCatchType reg), [handlerIdx - 1, endIdx - 1], [handlerIdx])
+  where
+    labelIdx :: Label -> Either String Int
+    labelIdx (Label n) = maybe
+      (Left ("CilDllWriter: EH region label not defined: " ++ n))
+      Right (Map.lookup n defs)
+    offsetAt :: Int -> Int
+    offsetAt idx
+      | idx >= length real = codeLen
+      | otherwise = offsets Map.! idx
+    checkLeave :: Int -> String -> Either String ()
+    checkLeave idx what
+      | idx < 0 || idx >= length real =
+          Left ("CilDllWriter: EH " ++ what ++ " leave index out of range")
+      | otherwise = case realAt idx of
+          IBr l
+            | l == ehEnd reg -> Right ()
+          _ -> Left ("CilDllWriter: EH " ++ what
+            ++ " block must end with IBr to the region end (encodes as leave)")
+    realAt :: Int -> CilInstr
+    realAt idx = go idx real
+      where
+        go 0 (x : _) = x
+        go k (_ : xs) = go (k - 1) xs
+        go _ [] = INop
+
+-- | Proper nesting-or-disjointness of clause ranges (ECMA-335
+-- II.25.4.9): try ranges nest or are disjoint; a handler range
+-- meets no other try\/handler range (its own try included).
+checkEhResolved :: [EhResolved] -> Either String ()
+checkEhResolved clauses = mapM_ (uncurry pair) pairs
+  where
+    pairs = [(a, b) | (i, a) <- zip [0 :: Int ..] clauses
+                    , (j, b) <- zip [0 :: Int ..] clauses, i < j]
+    range :: (Int, Int) -> (Int, Int) -> Bool
+    range (o1, l1) (o2, l2) = o1 < o2 + l2 && o2 < o1 + l1
+    nested :: (Int, Int) -> (Int, Int) -> Bool
+    nested (o1, l1) (o2, l2) =
+      (o1 <= o2 && o2 + l2 <= o1 + l1) || (o2 <= o1 && o1 + l1 <= o2 + l2)
+    pair (_, t1, tl1, h1, hl1, _) (_, t2, tl2, h2, hl2, _) = do
+      check (not (range (t1, tl1) (t2, tl2)) || nested (t1, tl1) (t2, tl2))
+        "CilDllWriter: EH try ranges partially overlap"
+      check (not (range (h1, hl1) (t2, tl2)) && not (range (t2, tl2) (h1, hl1)))
+        "CilDllWriter: EH handler range overlaps another try range"
+      check (not (range (h1, hl1) (h2, hl2)))
+        "CilDllWriter: EH handler ranges overlap"
+      check (not (range (t1, tl1) (h1, hl1)) && not (range (t2, tl2) (h2, hl2)))
+        "CilDllWriter: EH handler overlaps its own try range"
+
+-- | Encode the EH data section for resolved clauses (small form
+-- when every offset\/length fits, fat form otherwise).
+encodeEhSection :: Link -> [EhResolved] -> Either String [Word8]
+encodeEhSection lk clauses = do
+  toks <- mapM (refToken lk . ehCatchOf) clauses
+  let small = all fits clauses && 4 + 12 * length clauses <= 0xFF
+  if small
+    then Right ([0x01, fromIntegral (4 + 12 * length clauses), 0, 0]
+      ++ concatMap clauseSmall (zip clauses toks))
+    else Right ([0x41]
+      ++ [fromIntegral ((4 + 24 * length clauses) `mod` 256)
+        , fromIntegral ((4 + 24 * length clauses) `div` 256 `mod` 256)
+        , fromIntegral ((4 + 24 * length clauses) `div` 65536 `mod` 256)]
+      ++ concatMap clauseFat (zip clauses toks))
+  where
+    ehCatchOf (_, _, _, _, _, ct) = ct
+    fits (f, t, tl, h, hl, _) =
+      f <= 0xFFFF && t <= 0xFFFF && tl <= 0xFF && h <= 0xFFFF && hl <= 0xFF
+    clauseSmall ((f, t, tl, h, hl, _), tok) =
+      u16 f ++ u16 (fromIntegral t) ++ [fromIntegral tl]
+        ++ u16 (fromIntegral h) ++ [fromIntegral hl] ++ u32 tok
+    clauseFat ((f, t, tl, h, hl, _), tok) =
+      u32 f ++ u32 (fromIntegral t) ++ u32 (fromIntegral tl)
+        ++ u32 (fromIntegral h) ++ u32 (fromIntegral hl) ++ u32 tok
+
 -- | Encode one method: layout, bytes, computed maxStack (verified
--- against 'metMaxStack' when pinned).
-encodeBody :: Link -> CilMethod -> Either String (BS.ByteString, Int)
-encodeBody lk m = do
+-- against 'metMaxStack' when pinned); resolves 'EhRegion' labels
+-- against the
+-- final layout, seeds handlers at depth 1, and encodes region-end
+-- branches as @leave@ (see Note [Binary EH Clauses]).
+encodeBodyFull
+  :: Link -> CilMethod -> [EhRegion]
+  -> Either String (BS.ByteString, Int, [EhResolved], Set.Set Int)
+encodeBodyFull lk m regions = do
   let (defs, real) = stripLabels (metBody m)
   check (not (null real)) "empty method body"
   (offsets, sizes, longs) <- layoutSizes real defs
-  chunks <- mapM (encodeOne lk real defs offsets sizes longs)
+  let codeLen = sum [sizes Map.! i | i <- [0 .. length real - 1]]
+  resolved <- mapM (resolveEhRegion real defs codeLen offsets) regions
+  checkEhResolved (map thrResolved resolved)
+  let leaves = Set.fromList (concatMap thrLeaves resolved)
+      handlerSeeds = [(idx, 1) | (_, _, idxs) <- resolved, idx <- idxs]
+  chunks <- mapM (encodeOne lk real defs offsets sizes longs leaves)
     (zip [0 ..] real)
   -- Pack per-instruction chunks directly (See Note [B3 CLR Emit
   -- Perf]): no giant intermediate @[Word8]@ via @concat@.
   let packed = BS.concat (map BS.pack chunks)
-  peak <- packed `seq` analyzeStack m real defs
+  peak <- packed `seq` analyzeStackSeeds ((0, 0) : handlerSeeds) m real defs
   case metMaxStack m of
-    Nothing -> Right (packed, peak)
+    Nothing -> Right (packed, peak, map thrResolved resolved, leaves)
     Just h -> do
       check (h == peak) "maxStack mismatch"
-      Right (packed, peak)
+      Right (packed, peak, map thrResolved resolved, leaves)
   where
+    thrResolved (c, _, _) = c
+    thrLeaves (_, ls, _) = ls
     encodeOne
       :: Link -> [CilInstr] -> Map.Map String Int -> Map.Map Int Int -> Map.Map Int Int
-      -> Set.Set Int -> (Int, CilInstr) -> Either String [Word8]
-    encodeOne l realInstrs d o s ls (idx, instr) =
-      encodeInstr l realInstrs d o s ls idx instr
+      -> Set.Set Int -> Set.Set Int -> (Int, CilInstr) -> Either String [Word8]
+    encodeOne l realInstrs d o s ls lv (idx, instr) =
+      encodeInstr l realInstrs d o s ls lv idx instr
 
 -- ------------------------------------------------- model assembly
 
@@ -2965,10 +3114,48 @@ writeDllWith flavor asm = writeDllWithPolicy flavor defaultClrHostFfiPolicy asm
 -- byte-for-byte.
 writeDllWithPolicy
   :: PeFlavor -> ClrHostFfiPolicy -> CilAssembly -> Either String BS.ByteString
-writeDllWithPolicy flavor policy asm = do
+writeDllWithPolicy flavor policy asm =
+  writeDllWithPolicyEh flavor policy [] asm
+
+-- | Encode with binary EH clauses (see Note [Binary EH Clauses]):
+-- each @(namespace, type, method)@ key must name a managed method
+-- exactly once; catch types join the modelled references so their
+-- tokens resolve. Unknown or duplicate keys refuse closed.
+writeDllWithEh
+  :: PeFlavor -> [((String, String, String), [EhRegion])]
+  -> CilAssembly -> Either String BS.ByteString
+writeDllWithEh flavor ehMap asm =
+  writeDllWithPolicyEh flavor defaultClrHostFfiPolicy ehMap asm
+
+-- | AnyCPU flavour of 'writeDllWithEh'.
+writeDllAnyCpuWithEh
+  :: [((String, String, String), [EhRegion])]
+  -> CilAssembly -> Either String BS.ByteString
+writeDllAnyCpuWithEh = writeDllWithEh PeAnyCpu
+
+-- | Policy-parameterized EH-aware encoder (the engine behind
+-- 'writeDllWithPolicy', which passes no regions).
+writeDllWithPolicyEh
+  :: PeFlavor -> ClrHostFfiPolicy
+  -> [((String, String, String), [EhRegion])]
+  -> CilAssembly -> Either String BS.ByteString
+writeDllWithPolicyEh flavor policy ehMap asm = do
   typeMap <- checkAssembly policy asm
-  (refs, specTypes) <- collectRefs policy asm typeMap
+  (refs0, specTypes) <- collectRefs policy asm typeMap
+  let catchRefs = [ehCatchType r | (_, rs) <- ehMap, r <- rs]
+      localSet = Map.keysSet typeMap
+  check (all (\(r :: CilTypeRef) -> case ctrAssembly r of
+      Nothing -> Set.member (ctrNamespace r, ctrName r) localSet
+      Just _ -> supportedExt policy r) catchRefs)
+    "EH catch type reference unsupported or undefined"
+  let refs = dedup (refs0 ++ catchRefs
+        ++ [titleAttrFor policy (refs0 ++ catchRefs)])
+  check (length (dedup (map fst ehMap)) == length ehMap)
+    "duplicate EH region method key"
   model <- buildModel policy asm typeMap refs specTypes
+  check (all (\(k, _) -> any (\(td, m) -> methodKey td m == k)
+        (moAllMethods model)) ehMap)
+    "EH region key names no method in assembly"
   let lk = moLink model
       hb = moHeap model
       managed =
@@ -2977,7 +3164,10 @@ writeDllWithPolicy flavor policy asm = do
         , not (isPInvoke m)
         , not (isRuntimeManaged td m)
         ]
-  bodies <- mapM (encodeBody lk . snd) managed
+      regionsFor td m =
+        [rs | (k, rs) <- ehMap, k == methodKey td m]
+  bodies <- mapM (\(td, m) -> encodeBodyFull lk m
+    (concat (regionsFor td m))) managed
   headers <- mapM (bodyHeader lk) (zip managed bodies)
   let placed = layoutBodies headers
       rvaMap = Map.fromList
@@ -3026,20 +3216,31 @@ writeDllWithPolicy flavor policy asm = do
               next = alignUp (off + fromIntegral (BS.length bytes)) 4
           in bytes `seq` ((off, bytes) : go next rest)
     bodyHeader
-      :: Link -> ((CilTypeDef, CilMethod), (BS.ByteString, Int))
+      :: Link -> ((CilTypeDef, CilMethod)
+        , (BS.ByteString, Int, [EhResolved], Set.Set Int))
       -> Either String ([Word8], BS.ByteString)
-    bodyHeader l ((_, m), (code, peak)) = do
+    bodyHeader l ((_, m), (code, peak, clauses, _leaves)) = do
       let codeLen = BS.length code
       check (peak <= 0xFFFF) "maxstack overflow"
       check (codeLen <= 0x3FFFFFFF) "method body too large"
       tok <- localTokOf l m
-      let tiny = null (metLocals m)
+      let tiny = null clauses && null (metLocals m)
             && codeLen < 64 && peak <= 8
       if tiny
         then Right ([0x02 .|. fromIntegral (codeLen `shiftL` 2)], code)
-        else Right (u16 (0x3003 .|. (if metInitLocals m then 0x0010 else 0))
-          ++ u16 (fromIntegral peak)
-          ++ u32 (fromIntegral codeLen) ++ u32 tok, code)
+        else if null clauses
+          then Right (u16 (0x3003 .|. (if metInitLocals m then 0x0010 else 0))
+            ++ u16 (fromIntegral peak)
+            ++ u32 (fromIntegral codeLen) ++ u32 tok, code)
+          else do
+            ehBytes <- encodeEhSection l clauses
+            let padLen = (4 - codeLen `mod` 4) `mod` 4
+                hdr = u16 (0x3003 .|. 0x8
+                    .|. (if metInitLocals m then 0x0010 else 0))
+                  ++ u16 (fromIntegral peak)
+                  ++ u32 (fromIntegral codeLen) ++ u32 tok
+            Right (hdr, BS.append code
+              (BS.pack (replicate padLen 0x00 ++ ehBytes)))
     localTokOf :: Link -> CilMethod -> Either String Word32
     localTokOf l m
       | null (metLocals m) = Right 0

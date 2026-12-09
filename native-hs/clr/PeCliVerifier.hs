@@ -40,6 +40,8 @@ module PeCliVerifier
   ( verifyDll
   , verifyDllWithExts
   , checkTailCallRanges
+  , checkVolatilePrefixes
+  , checkEhRanges
   , dllAssemblyRefNames
   , coreAllowedAssemblies
   , maxStackVerify
@@ -63,7 +65,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (chr)
-import Data.List (sort)
+import Data.List (isPrefixOf, sort)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Word (Word8, Word16, Word32)
@@ -2004,6 +2006,142 @@ checkTailCallRanges rva protected = goTail
                   ++ diName nxt ++ " (need call/calli/callvirt)")
           [] -> Left (at (diOffset i) ++ " has no following call")
 
+-- | Fail-closed @volatile.@ shape gate (w265-09, see Note [EH
+-- Clause Validation]): ECMA-335 admits the prefix only on memory
+-- accesses (@ldfld@\/@stfld@\/@ldsfld@\/@stsfld@\/@ldind.*@\/
+-- @stind.*@); on a call or anything else it is unverifiable, and a
+-- trailing prefix with no following instruction is refused.
+checkVolatilePrefixes :: Word32 -> [DecodedInstr] -> Either String ()
+checkVolatilePrefixes rva = go
+  where
+    at :: Int -> String
+    at off = "volatile. prefix at body RVA 0x" ++ hex8 rva
+      ++ " offset " ++ show off
+    isMem :: String -> Bool
+    isMem n = n `elem` ["ldfld", "stfld", "ldsfld", "stsfld"]
+      || "ldind." `isPrefixOf` n || "stind." `isPrefixOf` n
+    go :: [DecodedInstr] -> Either String ()
+    go [] = Right ()
+    go (i : rest)
+      | diName i /= "volatile." = go rest
+      | otherwise = case rest of
+          (nxt : _)
+            | isMem (diName nxt) -> go rest
+            | otherwise -> Left (at (diOffset i)
+                ++ " is on non-memory-access instruction " ++ diName nxt)
+          [] -> Left (at (diOffset i)
+            ++ " has no following instruction (missing volatile. operand)")
+
+-- | EH clause range gate (w265-09, see Note [EH Clause
+-- Validation]): every try\/handler range is non-empty, inside the
+-- code, and starts\/ends on instruction boundaries (end may equal
+-- the code size); try ranges nest or are disjoint; handler ranges
+-- meet no other range. @(codeSize, boundaryOffsets, clauses)@.
+checkEhRanges :: Int -> [Int] -> [EhClauseInfo] -> Either String ()
+checkEhRanges codeSize boundaries clauses = do
+  mapM_ checkOne clauses
+  mapM_ (uncurry pair) pairs
+  where
+    bset = Map.fromList [(b, ()) | b <- boundaries]
+    pairs = [(a, b) | (i, a) <- zip [0 :: Int ..] clauses
+                    , (j, b) <- zip [0 :: Int ..] clauses, i < j]
+    isBnd :: Int -> Bool
+    isBnd off = off == codeSize || Map.member off bset
+    rangeOf :: EhClauseInfo -> (Int, Int)
+    rangeOf h = (ehcTryOff h, ehcTryLen h)
+    handlerOf :: EhClauseInfo -> (Int, Int)
+    handlerOf h = (ehcHandlerOff h, ehcHandlerLen h)
+    overlaps :: (Int, Int) -> (Int, Int) -> Bool
+    overlaps (o1, l1) (o2, l2) = o1 < o2 + l2 && o2 < o1 + l1
+    nested :: (Int, Int) -> (Int, Int) -> Bool
+    nested (o1, l1) (o2, l2) =
+      (o1 <= o2 && o2 + l2 <= o1 + l1) || (o2 <= o1 && o1 + l1 <= o2 + l2)
+    checkOne :: EhClauseInfo -> Either String ()
+    checkOne h = do
+      checkB "try" (ehcTryOff h) (ehcTryLen h)
+      checkB "handler" (ehcHandlerOff h) (ehcHandlerLen h)
+      if overlaps (rangeOf h) (handlerOf h)
+        then Left "EH handler range overlaps its own try range"
+        else Right ()
+      if ehcFlags h == 1
+        then if isBnd (fromIntegral (ehcClass h) :: Int)
+          then Right ()
+          else Left ("EH filter offset " ++ show (ehcClass h)
+            ++ " is not an instruction boundary (code size "
+            ++ show codeSize ++ ")")
+        else Right ()
+      where
+        checkB :: String -> Int -> Int -> Either String ()
+        checkB what off len
+          | len <= 0 = Left ("EH " ++ what ++ " range at offset " ++ show off
+              ++ " is empty")
+          | off < 0 || off + len > codeSize = Left ("EH " ++ what
+              ++ " range [" ++ show off ++ ",+" ++ show len
+              ++ ") is out of bounds (code size " ++ show codeSize ++ ")")
+          | not (isBnd off) = Left ("EH " ++ what ++ " offset " ++ show off
+              ++ " is not an instruction boundary (code size "
+              ++ show codeSize ++ ")")
+          | not (isBnd (off + len)) = Left ("EH " ++ what ++ " end offset "
+              ++ show (off + len)
+              ++ " is not an instruction boundary (code size "
+              ++ show codeSize ++ ")")
+          | otherwise = Right ()
+    pair :: EhClauseInfo -> EhClauseInfo -> Either String ()
+    pair a b = do
+      if overlaps (rangeOf a) (rangeOf b) && not (nested (rangeOf a) (rangeOf b))
+        then Left ("EH try ranges partially overlap: ["
+          ++ show (ehcTryOff a) ++ ",+" ++ show (ehcTryLen a) ++ ") vs ["
+          ++ show (ehcTryOff b) ++ ",+" ++ show (ehcTryLen b) ++ ")")
+        else Right ()
+      if overlaps (handlerOf a) (rangeOf b) || overlaps (rangeOf b) (handlerOf a)
+        then Left "EH handler range overlaps another try range"
+        else Right ()
+      if overlaps (handlerOf a) (handlerOf b)
+        then Left "EH handler ranges overlap"
+        else Right ()
+
+-- | Catch-token gate for one clause (w265-09): a type-catch
+-- (flags 0) class token must be a TypeRef (0x01) or TypeDef (0x02)
+-- row that exists; filter clauses carry an offset (checked by
+-- 'checkEhRanges'); finally\/fault carry no token (must be 0).
+checkEhCatchToken :: TablesEnv -> EhClauseInfo -> Either String ()
+checkEhCatchToken env h
+  | ehcFlags h == 0 =
+      let tag = ehcClass h `shiftR` 24
+          rid = fromIntegral (ehcClass h .&. 0x00FFFFFF) :: Int
+      in case tag of
+        0x01
+          | rid >= 1 && rid <= lookupRows env 0x01 -> Right ()
+          | otherwise -> Left ("EH catch class token 0x" ++ hex8 (ehcClass h)
+              ++ " names TypeRef row " ++ show rid ++ " which does not exist"
+              ++ " (rows " ++ show (lookupRows env 0x01) ++ ")")
+        0x02
+          | rid >= 1 && rid <= lookupRows env 0x02 -> Right ()
+          | otherwise -> Left ("EH catch class token 0x" ++ hex8 (ehcClass h)
+              ++ " names TypeDef row " ++ show rid ++ " which does not exist"
+              ++ " (rows " ++ show (lookupRows env 0x02) ++ ")")
+        _ -> Left ("EH catch class token 0x" ++ hex8 (ehcClass h)
+          ++ " is not a TypeRef/TypeDef token (missing signature token)")
+  | ehcFlags h == 1 = Right ()
+  | ehcClass h == 0 = Right ()
+  | otherwise = Left ("EH clause flags " ++ show (ehcFlags h)
+      ++ " must carry class token 0, got 0x" ++ hex8 (ehcClass h))
+
+-- Note [EH Clause Validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseEhClause' checks flags and raw bounds while decoding; the
+-- gates above run on the decoded body in 'parseFat' so
+-- 'verifyDll' itself (not only 'maxStackVerify') refuses: empty,
+-- out-of-bounds, or mid-instruction try\/handler ranges; partially
+-- overlapping try ranges (nesting and disjointness are the only
+-- legal relations, ECMA-335 II.25.4.9); handler ranges meeting any
+-- other range; and catch tokens naming no TypeRef\/TypeDef row.
+-- 'checkVolatilePrefixes' is the decoded-body twin of the
+-- writer-side @volatile.@ discipline: the prefix is refused on
+-- calls and every other non-memory instruction, so a patched or
+-- hand-built image fails closed instead of silently dropping the
+-- acquire\/release ordering the atomic lanes depend on.
+
 -- | Decode one full method body code range.
 decodeCode :: [(Int, Int)] -> TablesEnv -> Word32 -> ByteString -> Int
   -> Either String [DecodedInstr]
@@ -2015,6 +2153,7 @@ decodeCode protected env rva code size = go 0 []
           let instrs = reverse acc
           checkBoundaries instrs
           checkTailCallRanges rva protected instrs
+          checkVolatilePrefixes rva instrs
           Right instrs
       | off > size = Left "internal: decode offset overshoot"
       | otherwise = do
@@ -2342,6 +2481,8 @@ parseBody bs secs env (saCount, saMap) rva = do
           else Right ([], codeOff + codeSize)
       _ <- checkLocalsToken localsTok
       instrs <- decodeCode (ehRanges handlers) env rva code codeSize
+      checkEhRanges codeSize (map diOffset instrs) handlers
+      mapM_ (checkEhCatchToken env) handlers
       Right (MethodBodyInfo rva False codeSize maxStack localsTok
         instrs handlers)
 
