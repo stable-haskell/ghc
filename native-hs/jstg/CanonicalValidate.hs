@@ -49,38 +49,41 @@ validateCanonicalDoc source = case preflight source of
 -- Uncovered at the old 512 bound).
 -- The 2048 bound admits ~680 such statements (4x the observed live
 -- failure; the committed VecStructLaneEntry corpus peaks at 596)
--- while staying a hard fail-closed cap: fuel (65536 opens+commas)
--- and text (1MiB) are unchanged, per-container width is 32768
--- commas (see Note
--- [Canonical validation bounds]), and every deeper document is
--- still refused with the same Uncovered reason, never truncated.
+-- while staying a hard fail-closed cap: fuel (262144 opens+commas)
+-- and text (4MiB) are raised with width, per-container width is
+-- 131072 commas (see Note [Pixel JSTG bounds] in BoundedInput and
+-- Note [Canonical validation bounds] below), and every deeper
+-- document is still refused with the same Uncovered reason, never
+-- truncated.
 -- Note [Canonical validation bounds]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The preflight enforces four finite, fail-closed caps before the
--- existing recursive parser sees input: at most 1048576 source
--- characters (text), 65536 opens plus commas (fuel), 2048
--- simultaneously open containers (depth), and 32768 commas in any
--- single container (width). Exceeding any cap is refused with the
--- same Uncovered diagnostic the gate always reported -- never
--- truncation, never Pass.
--- The width cap is 32768 (not 2048) because valid pinned-frontend
--- output is wide as well as deep: large GHC switch/closure tables,
--- big STG binding lists and wide AST documents carry well above
--- 2048 elements per container while staying far below true
--- pathological DoS sizes (live P0: source-to-jar refused the valid
--- CmmSwitchTest64.hs document with Uncovered "canonical container
--- width/token bound exceeded" at the old 2048 bound). The 32768
--- figure mirrors the already-accepted finite width cap of the tree
--- decoder's envelopes (envMaxWidth = 32768 in both the default and
--- the boot-archive envelope in Jstg.Ast, sized for the real
+-- existing recursive parser sees input: at most 4194304 source
+-- characters (text), 262144 opens plus commas (fuel), 2048
+-- simultaneously open containers (depth), and 131072 commas in any
+-- single container (width); see Note [Pixel JSTG bounds] in
+-- BoundedInput for the shared values. Exceeding any cap is refused
+-- with the same Uncovered diagnostic the gate always reported --
+-- never truncation, never Pass.
+-- The width cap is 131072 (4x the retired 32768) because valid
+-- pinned-frontend output is wide as well as deep: large GHC
+-- switch/closure tables, big STG binding lists, wide Pixel/ASt
+-- documents and 7 live valid Pixel tests carry well above 32768
+-- elements per container while staying far below true pathological
+-- DoS sizes (live P0: source-to-jar refused valid Pixel documents
+-- with Uncovered "canonical container width/token bound exceeded"
+-- and InputTooLarge at the old 1 MiB / 32768 ceilings). The 131072
+-- figure mirrors the finite width cap of the tree decoder's
+-- envelopes (envMaxWidth = 131072 in both the default and the
+-- boot-archive envelope in Jstg.Ast, still covering the real
 -- 18,508-wide GHC.Internal.Classes boot module), so the text gate
--- and the tree decoder agree on what fits up to 32768 entries per
+-- and the tree decoder agree on what fits up to 131072 entries per
 -- container. Fuel still bounds the total: even a max-width
--- container costs at most 32769 fuel against the 65536 budget, and
+-- container costs at most 131073 fuel against the 262144 budget, and
 -- only multi-giant documents past the fuel budget -- still refused
 -- fail-closed with the same Uncovered needle -- route to the boot
 -- pipeline. The decoder counts entries where the preflight counts
--- commas, so a 32769-entry scalar container is the single
+-- commas, so a 131073-entry scalar container is the single
 -- documented edge the preflight admits and the decoder refuses
 -- fail-closed. Depth, escape, BOM, non-scalar and text checks are
 -- unchanged.
@@ -102,8 +105,8 @@ validateCanonicalDoc source = case preflight source of
 -- (see Note [W189 seam composer arity walk] in Composer).
 preflight :: String -> Either Verdict ()
 preflight source
-  | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
-  | otherwise = scan 65536 [] False 0 source
+  | length (take 4194305 source) > 4194304 = Left (Uncovered "canonical text length bound exceeded")
+  | otherwise = scan 262144 [] False 0 source
   where
     scan :: Int -> [(Char, Int)] -> Bool -> Int -> String -> Either Verdict ()
     scan _ _ True _ [] = bad "unterminated string"
@@ -129,7 +132,7 @@ preflight source
           _ -> bad "mismatched container delimiter"
       | char == ',' = case frames of
           (open, count) : more
-            | fuel <= 0 || count >= 32768 -> Left (Uncovered "canonical container width/token bound exceeded")
+            | fuel <= 0 || count >= 131072 -> Left (Uncovered "canonical container width/token bound exceeded")
             | otherwise -> scan (fuel - 1) ((open, count + 1) : more) False 0 rest
           _ -> bad "comma outside container"
       | asciiDigit char =

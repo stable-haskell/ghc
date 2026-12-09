@@ -97,40 +97,43 @@ data AstEnvelope = AstEnvelope
   } deriving (Eq, Show)
 
 -- | Default envelope: the canonical preflight bounds (see
--- Note [Sequential statement chains and container depth] and
--- Note [Canonical validation bounds] in CanonicalValidate), so
--- 'readAstDoc' admits whatever the preflight admits up to 32768
--- entries per container, and refuses whatever it refuses on depth.
--- The 32768 width mirrors the preflight's 32768-commas cap: a
--- 32768-entry all-scalar container costs 32768 fuel against the
--- 65536 budget, so width binds before fuel on single-container
--- extremes and no valid 32768-element container false-exhausts
+-- Note [Pixel JSTG bounds] in BoundedInput, Note [Sequential
+-- statement chains and container depth] and Note [Canonical
+-- validation bounds] in CanonicalValidate), so 'readAstDoc' admits
+-- whatever the preflight admits up to 131072 entries per container,
+-- and refuses whatever it refuses on depth.
+-- The 131072 width mirrors the preflight's 131072-commas cap: a
+-- 131072-entry all-scalar container costs 131072 fuel against the
+-- 262144 budget, so width binds before fuel on single-container
+-- extremes and no valid 131072-element container false-exhausts
 -- (a 64-arm @CmmSwitchTest64@-scale switch costs hundreds of fuel;
--- a 12.4 MB @GHC.Internal.Classes@-scale document exceeds the 1MiB
+-- a 12.4 MB @GHC.Internal.Classes@-scale document exceeds the 4MiB
 -- text cap first and routes to the boot-archive envelope below,
 -- never to fuel exhaustion here). The decoder counts entries where
--- the preflight counts commas: both caps are 32768, so they agree
--- on every document up to 32768 entries; a 32769-entry scalar
+-- the preflight counts commas: both caps are 131072, so they agree
+-- on every document up to 131072 entries; a 131073-entry scalar
 -- container is the single documented edge the preflight admits and
 -- the decoder refuses fail-closed. Wider or multi-giant documents
 -- stay fail-closed under this envelope.
 defaultAstEnvelope :: AstEnvelope
 defaultAstEnvelope = AstEnvelope
-  { envMaxNodes = 65537
-  , envMaxChars = 1048576
+  { envMaxNodes = 262145
+  , envMaxChars = 4194304
   , envMaxDepth = 2048
-  , envMaxWidth = 32768
+  , envMaxWidth = 131072
   }
 
 -- | Boot-archive envelope: admits all 207 pinned GHC-9.14
 -- @.jstg.json@ modules (largest is @GHC.Internal.Classes@ at ~12.4 MB
 -- source characters and 18,508 container width) while staying finite in every dimension.
+-- The width mirrors the default envelope (see Note [Pixel JSTG
+-- bounds] in BoundedInput) so both gates agree up to 131072 entries.
 bootArchiveAstEnvelope :: AstEnvelope
 bootArchiveAstEnvelope = AstEnvelope
   { envMaxNodes = 2097152
   , envMaxChars = 33554432
   , envMaxDepth = 1024
-  , envMaxWidth = 32768
+  , envMaxWidth = 131072
   }
 
 -- | Accepts 2.2-draft and 2.3-draft only. All root fields are retained,
@@ -176,12 +179,13 @@ readAstDocWithEnvelope envelope value = do
       , "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"]
 
 -- Defense before recursive conversion, not a replacement parser/validator.
--- Canonical admission permits <=2048 open containers, <=32768 commas
--- per container (see Note [Canonical validation bounds] in
--- CanonicalValidate), <=65536 container/comma tokens and <=1MiB
--- source characters. A finite tree then has <=65537 JVal nodes;
--- decoded key/string characters cannot exceed the source length.
--- These derived guards do not narrow that admitted envelope.
+-- Canonical admission permits <=2048 open containers, <=131072 commas
+-- per container (see Note [Pixel JSTG bounds] in BoundedInput and
+-- Note [Canonical validation bounds] in CanonicalValidate),
+-- <=262144 container/comma tokens and <=4MiB source characters. A
+-- finite tree then has <=262145 JVal nodes; decoded key/string
+-- characters cannot exceed the source length. These derived guards
+-- do not narrow that admitted envelope.
 preflight :: AstEnvelope -> JVal -> Either String ()
 preflight envelope root =
   walk (envMaxNodes envelope) (envMaxChars envelope) [(0 :: Int, root)]

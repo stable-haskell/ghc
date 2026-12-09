@@ -16,6 +16,8 @@
 module BoundedInput
   ( BoundedInput (..)
   , InputFailure (..)
+  , pixelMaxJstgBytes
+  , pixelMaxContainerWidth
   , readBoundedInput
   ) where
 
@@ -25,6 +27,25 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import Data.Text.Encoding.Error (UnicodeException)
 import System.IO (IOMode (ReadMode), withBinaryFile)
+
+-- Note [Pixel JSTG bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Valid pinned-frontend Pixel documents exceed the retired 1 MiB /
+-- 32768-width ceilings (live P0: 7 valid Pixel tests refused with
+-- 'InputTooLarge' at a 1048576 cap and the canonical width Uncovered
+-- needle). The three JSTG admission modules share these exact
+-- finite, fail-closed caps: 4194304 bytes (4 MiB) of source text and
+-- 131072 commas per container (4x the retired ceilings, still a hard
+-- cap enforced before any recursive parse, never truncation).
+-- 'CanonicalValidate' and 'Jstg.Ast' carry the same literals with a
+-- cross-reference to this Note; the numeric values must agree in all
+-- three modules. Fuel scales with width (262144 opens+commas, so one
+-- max-width container costs at most 131073 fuel) and stays finite.
+pixelMaxJstgBytes :: Integer
+pixelMaxJstgBytes = 4194304
+
+pixelMaxContainerWidth :: Int
+pixelMaxContainerWidth = 131072
 
 data BoundedInput = BoundedInput
   { rawBytes :: !BS.ByteString

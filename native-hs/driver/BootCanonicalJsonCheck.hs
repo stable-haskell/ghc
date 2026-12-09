@@ -57,6 +57,12 @@ main = do
             (JStr (replicate 65536 'x')))
         , ("value string plus one refuses", limitExactly "value_string_characters" 65537 65536
             (quoted (replicate 65537 'x')))
+        -- The boot decoder's own finite caps (raw 16 MiB, width
+        -- 32768, depth 512) live in BootCanonicalJson.hs, owned by
+        -- another lane, and are intentionally unchanged by the w257
+        -- Pixel JSTG bounds raise (4 MiB / 131072 in BoundedInput,
+        -- CanonicalValidate, Jstg.Ast): the boot corpus peaks at
+        -- 18,508 width, so these N/N+1 legs stay green as written.
         , ("container width exact boundary accepted", accepts wideInput
             (JArr (replicate 32768 (JNum "0"))))
         , ("container width plus one refuses", limitExactly "container_width" 32769 32768 widePlusOne)
