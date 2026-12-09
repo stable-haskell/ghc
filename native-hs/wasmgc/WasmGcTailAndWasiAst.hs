@@ -240,7 +240,7 @@ spliceMemorySection mems bs = do
       Right (prefix ++ [sid] ++ L.encodeU32 len ++ payload ++ suffix)
     takeByte [] = Left "phase2-emit: truncated section id"
     takeByte (w : ws) = Right (w, ws)
-    takeU32 ws = case L.decodeU32 (B.pack ws) 0 of
+    takeU32 ws = case L.decodeU32Canonical (B.pack ws) 0 of
       Left err -> Left ("phase2-emit: bad section length: " ++ err)
       Right (n, off) -> Right (n, drop off ws)
     checkLen want payload

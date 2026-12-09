@@ -7,11 +7,16 @@
 -- validates a module directly without touching bytes.
 --
 -- Parse-level rules: magic + version, then sections whose declared u32
--- length is consumed exactly; numeric section IDs strictly increasing,
--- custom sections (id 0) allowed only after all numeric sections;
--- unknown numeric sections are rejected.  The type section is decoded
--- into singleton 'RecGroup's (a @rec@ group becomes one 'RecGroup' with
--- several subtypes, preserving flattened indices).
+-- length is consumed exactly; every LEB128 immediate (section
+-- lengths, counts, indices, const payloads) must use minimal-width
+-- canonical encoding, otherwise it is refused as @non-canonical@
+-- (See Note [Canonical LEB128 in the WasmGC verifier] in
+-- 'WasmGcLeb128'; the spec @binary-leb128@ suite and @wasmtime
+-- compile@ enforce the same rule); numeric section IDs strictly
+-- increasing, custom sections (id 0) allowed only after all numeric
+-- sections; unknown numeric sections are rejected.  The type section
+-- is decoded into singleton 'RecGroup's (a @rec@ group becomes one
+-- 'RecGroup' with several subtypes, preserving flattened indices).
 --
 -- Checking rules ('checkModule', shared by both entry points):
 --
@@ -34,8 +39,8 @@
 -- * @struct.set@\/@array.set@ require a mutable field (and fail
 --   otherwise); @struct.get_s@\/@get_u@\/@array.get_s@\/@get_u@
 --   require packed fields while plain @get@ requires an unpacked
---   field; @return_call@ requires the callee signature to equal the
---   current function signature exactly;
+--   field; @return_call@\/@return_call_ref@ require the callee
+--   signature to equal the current function signature exactly;
 -- * @br_on_cast@ requires its label to have result arity 1 (of any
 --   single type); both heap immediates must be in scope, the target
 --   must narrow the source (@rt2 <: rt1@, mirroring
@@ -134,7 +139,7 @@ getBytes bs o n
 pVec :: (ByteString -> Off -> Either String (a, Off))
      -> ByteString -> Off -> Either String ([a], Off)
 pVec p bs o = do
-  (n, o1) <- L.decodeU32 bs o
+  (n, o1) <- L.decodeU32Canonical bs o
   go (fromIntegral n :: Int) o1
   where
     go 0 o' = Right ([], o')
@@ -146,7 +151,7 @@ pVec p bs o = do
 -- | Parse a length-prefixed name into a String (UTF-8).
 pName :: ByteString -> Off -> Either String (String, Off)
 pName bs o = do
-  (n, o1) <- L.decodeU32 bs o
+  (n, o1) <- L.decodeU32Canonical bs o
   (ws, o2) <- getBytes bs o1 (fromIntegral n)
   s <- utf8Decode ws
   Right (s, o2)
@@ -217,19 +222,19 @@ pValType bs o = do
     0x7E -> Right (VT_I64, o1)
     0x7C -> Right (VT_F64, o1)
     0x63 -> do
-      (v, o2) <- L.decodeS33 bs o1
+      (v, o2) <- L.decodeS33Canonical bs o1
       if v < 0
         then Left "negative concrete heap index"
         else Right (VT_Ref (RefType True (HT_Var (fromIntegral v))), o2)
     0x64 -> do
-      (v, o2) <- L.decodeS33 bs o1
+      (v, o2) <- L.decodeS33Canonical bs o1
       if v >= 0
         then Right (VT_Ref (RefType False (HT_Var (fromIntegral v))), o2)
         else do
           h <- absHeap v
           Right (VT_Ref (RefType False h), o2)
     _ -> do
-      (v, o2) <- L.decodeS33 bs o
+      (v, o2) <- L.decodeS33Canonical bs o
       if v >= 0 || o2 /= o1
         then Left ("invalid value type byte: " ++ show b)
         else do
@@ -240,7 +245,7 @@ pValType bs o = do
 -- negative is abstract).
 pHeapType :: ByteString -> Off -> Either String (HeapType, Off)
 pHeapType bs o = do
-  (v, o1) <- L.decodeS33 bs o
+  (v, o1) <- L.decodeS33Canonical bs o
   if v >= 0
     then Right (HT_Var (fromIntegral v), o1)
     else do
@@ -264,7 +269,7 @@ pBlockType bs o = do
       (v, o2) <- pValAfter bs o1 False
       Right (BT_Val v, o2)
     _ -> do
-      (v, o2) <- L.decodeS33 bs o
+      (v, o2) <- L.decodeS33Canonical bs o
       if v >= 0
         then Right (BT_Type (fromIntegral v), o2)
         else do
@@ -272,7 +277,7 @@ pBlockType bs o = do
           Right (BT_Val (VT_Ref (RefType True h)), o2)
   where
     pValAfter bs' o' nullable = do
-      (v, o'') <- L.decodeS33 bs' o'
+      (v, o'') <- L.decodeS33Canonical bs' o'
       if v >= 0
         then Right (VT_Ref (RefType nullable (HT_Var (fromIntegral v))), o'')
         else do
@@ -330,7 +335,7 @@ pSub bs o = do
       Right (SubType True [] c, o1)
   where
     pSubFinal fin o' = do
-      (ss, o'') <- pVec L.decodeU32 bs o'
+      (ss, o'') <- pVec L.decodeU32Canonical bs o'
       (c, o''') <- pComposite bs o''
       Right (SubType fin ss c, o''')
 
@@ -396,8 +401,8 @@ pInstr bs o = do
     0x0C -> pU I_Br o1
     0x0D -> pU I_BrIf o1
     0x0E -> do
-      (ls, o2) <- pVec L.decodeU32 bs o1
-      (d, o3) <- L.decodeU32 bs o2
+      (ls, o2) <- pVec L.decodeU32Canonical bs o1
+      (d, o3) <- L.decodeU32Canonical bs o2
       Right (I_BrTable ls d, o3)
     0x0F -> Right (I_Return, o1)
     0x10 -> pU I_Call o1
@@ -421,10 +426,10 @@ pInstr bs o = do
     0x23 -> pU I_GlobalGet o1
     0x24 -> pU I_GlobalSet o1
     0x41 -> do
-      (v, o2) <- L.decodeS32 bs o1
+      (v, o2) <- L.decodeS32Canonical bs o1
       Right (I_I32Const (toInteger v), o2)
     0x42 -> do
-      (v, o2) <- L.decodeS64 bs o1
+      (v, o2) <- L.decodeS64Canonical bs o1
       Right (I_I64Const (toInteger v), o2)
     0x44 -> do
       (v, o2) <- L.decodeF64 bs o1
@@ -520,13 +525,13 @@ pInstr bs o = do
     _ -> Left ("unsupported opcode: " ++ show b)
   where
     pU con o' = do
-      (v, o'') <- L.decodeU32 bs o'
+      (v, o'') <- L.decodeU32Canonical bs o'
       Right (con (fromIntegral v), o'')
     -- See Note [WASI linear-memory operators] in 'WasmGcAst': one
     -- MVP @memarg@ (@align@ then @offset@, both u32 LEB).
     pMemArg con o' = do
-      (align, o'') <- L.decodeU32 bs o'
-      (off, o''') <- L.decodeU32 bs o''
+      (align, o'') <- L.decodeU32Canonical bs o'
+      (off, o''') <- L.decodeU32Canonical bs o''
       Right (con align off, o''')
     -- @memory.size@\/@memory.grow@ carry a reserved @0x00@ byte.
     pReserved con o' = do
@@ -538,15 +543,15 @@ pInstr bs o = do
 -- | Parse a 0xFB-prefixed GC instruction.
 pGc :: ByteString -> Off -> Either String (Instr, Off)
 pGc bs o = do
-  (sub, o1) <- L.decodeU32 bs o
+  (sub, o1) <- L.decodeU32Canonical bs o
   pSubOp sub o1
   where
     pT con o' = do
-      (t, o'') <- L.decodeU32 bs o'
+      (t, o'') <- L.decodeU32Canonical bs o'
       Right (con (fromIntegral t), o'')
     pTF con o' = do
-      (t, o'') <- L.decodeU32 bs o'
-      (f, o''') <- L.decodeU32 bs o''
+      (t, o'') <- L.decodeU32Canonical bs o'
+      (f, o''') <- L.decodeU32Canonical bs o''
       Right (con (fromIntegral t) (fromIntegral f), o''')
     pH con o' = do
       (h, o'') <- pHeapType bs o'
@@ -572,7 +577,7 @@ pGc bs o = do
       | sub == gcRefCastNull = pH (I_RefCast . RefType True) o'
       | sub == gcBrOnCast = do
           (flags, o'') <- getByte bs o'
-          (l, o''') <- L.decodeU32 bs o''
+          (l, o''') <- L.decodeU32Canonical bs o''
           (h1, o4) <- pHeapType bs o'''
           (h2, o5) <- pHeapType bs o4
           if flags > 0x03
@@ -625,7 +630,7 @@ parseSections bs o lastNum seenCustom partial
   | o > B.length bs = Left "section offset past end of input"
   | otherwise = do
       (sid, o1) <- getByte bs o
-      (slen, o2) <- L.decodeU32 bs o1
+      (slen, o2) <- L.decodeU32Canonical bs o1
       let end = o2 + fromIntegral slen
       if end > B.length bs
         then Left "section length exceeds input"
@@ -656,7 +661,7 @@ parseSection slice sid o end partial = dispatch sid
           exact o'
           Right partial {partImports = partImports partial ++ is}
       | s == secFunction = do
-          (ts, o') <- pVec L.decodeU32 slice o
+          (ts, o') <- pVec L.decodeU32Canonical slice o
           exact o'
           case partFuncIdxs partial of
             Nothing ->
@@ -675,7 +680,7 @@ parseSection slice sid o end partial = dispatch sid
           exact o'
           Right partial {partExports = partExports partial ++ es}
       | s == secStart = do
-          (i, o') <- L.decodeU32 slice o
+          (i, o') <- L.decodeU32Canonical slice o
           exact o'
           case partStart partial of
             Nothing -> Right partial {partStart = Just i}
@@ -685,7 +690,7 @@ parseSection slice sid o end partial = dispatch sid
           exact o'
           Right partial {partElems = partElems partial ++ es}
       | s == secCode = do
-          (n, o') <- L.decodeU32 slice o
+          (n, o') <- L.decodeU32Canonical slice o
           (bodies, o'') <- pBodies slice o' (fromIntegral n)
           exact o''
           case partBodies partial of
@@ -711,7 +716,7 @@ pImport flat bs o = do
   if k /= 0x00
     then Left "only function imports are supported"
     else do
-      (t, o4) <- L.decodeU32 bs o3
+      (t, o4) <- L.decodeU32Canonical bs o3
       sig <- importSig flat (fromIntegral t)
       Right (WasmImport m f sig, o4)
 
@@ -745,8 +750,8 @@ pMem bs o = do
   if flags /= 0x01
     then Left "only closed memory limits are supported"
     else do
-      (mn, o2) <- L.decodeU32 bs o1
-      (mx, o3) <- L.decodeU32 bs o2
+      (mn, o2) <- L.decodeU32Canonical bs o1
+      (mx, o3) <- L.decodeU32Canonical bs o2
       Right (WasmMem mn mx, o3)
 
 -- | Parse an export: name, kind (func=@0x00@, memory=@0x02@,
@@ -756,7 +761,7 @@ pExport :: ByteString -> Off -> Either String (WasmExport, Off)
 pExport bs o = do
   (n, o1) <- pName bs o
   (k, o2) <- getByte bs o1
-  (i, o3) <- L.decodeU32 bs o2
+  (i, o3) <- L.decodeU32Canonical bs o2
   case k of
     0x00 -> Right (ExpFunc n i, o3)
     0x02 -> Right (ExpMem n i, o3)
@@ -767,7 +772,7 @@ pExport bs o = do
 -- 0x00, vec of function indices.
 pElem :: ByteString -> Off -> Either String (WasmElem, Off)
 pElem bs o = do
-  (flags, o1) <- L.decodeU32 bs o
+  (flags, o1) <- L.decodeU32Canonical bs o
   (kind, o2) <- getByte bs o1
   if flags /= 3
     then Left "only declarative element segments are supported"
@@ -775,7 +780,7 @@ pElem bs o = do
       if kind /= 0x00
         then Left "invalid element kind byte"
         else do
-          (fs, o3) <- pVec L.decodeU32 bs o2
+          (fs, o3) <- pVec L.decodeU32Canonical bs o2
           Right (WasmElem fs, o3)
 
 -- | Parse @n@ code bodies: @size + locals vec + instrs + 0x0B@, each
@@ -784,7 +789,7 @@ pBodies ::
   ByteString -> Off -> Int -> Either String ([([ValType], [Instr])], Off)
 pBodies _ o 0 = Right ([], o)
 pBodies bs o n = do
-  (size, o1) <- L.decodeU32 bs o
+  (size, o1) <- L.decodeU32Canonical bs o
   let end = o1 + fromIntegral size
   if end > B.length bs
     then Left "code entry exceeds section"
@@ -801,7 +806,7 @@ pBodies bs o n = do
               Right ((concatMap expandLocal locals, body) : rest, o4)
   where
     pLocal bs' o' = do
-      (c, o'') <- L.decodeU32 bs' o'
+      (c, o'') <- L.decodeU32Canonical bs' o'
       (t, o''') <- pValType bs' o''
       Right ((fromIntegral c, t), o''')
     expandLocal (c, t) = replicate c t
@@ -820,7 +825,7 @@ pCustom bs o = do
       | o' > end = Left "custom subsection exceeds section"
       | otherwise = do
           (sid, o'') <- getByte bs' o'
-          (slen, o''') <- L.decodeU32 bs' o''
+          (slen, o''') <- L.decodeU32Canonical bs' o''
           let send = o''' + fromIntegral slen
           if send > end
             then Left "custom subsection exceeds section"
@@ -836,7 +841,7 @@ pCustom bs o = do
               (rest, o5) <- pSubsections bs' send end
               Right (entries ++ rest, o5)
     pNameEntry bs' o' = do
-      (i, o'') <- L.decodeU32 bs' o'
+      (i, o'') <- L.decodeU32Canonical bs' o'
       (s, o''') <- pName bs' o''
       Right ((fromIntegral i, s), o''')
 

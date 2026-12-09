@@ -21,6 +21,11 @@ module WasmGcLeb128
   , decodeF64
   , encodeVec
   , encodeName
+  , decodeU32Canonical
+  , decodeU64Canonical
+  , decodeS32Canonical
+  , decodeS64Canonical
+  , decodeS33Canonical
   , lebByteLengthU32
   , lebByteLengthU64
   , encodeU32Fast
@@ -672,3 +677,75 @@ putVecB3 payload
 -- intermediate list (See Note [B3 WasmGC Emit Perf]).
 putNameB3 :: String -> BB.Builder
 putNameB3 s = putVecB3 (concatMap encodeCharUtf8 s)
+
+-- Note [Canonical LEB128 in the WasmGC verifier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The binary format requires minimal-width LEB128: the spec
+-- @binary-leb128@ suite rejects overlong immediates with @integer
+-- representation too long@, and @wasmtime compile@ enforces the
+-- same rule. The historic decoders above accept any width up to
+-- the byte cap (so @0x80 0x00@ decodes as @0@), which let
+-- non-canonical section lengths, counts, indices and const
+-- immediates verify clean here while every real engine refuses
+-- them. The @decode*Canonical@ entry points below close that
+-- gap: each runs the matching historic decoder (identical
+-- truncation and overflow refusals), then re-encodes the decoded
+-- value with the minimal-width reference encoder and demands
+-- byte identity with the consumed input. Re-encoding is exact
+-- because every reference encoder is minimal-width by
+-- construction ('encodeUnsigned' stops at the first zero rest,
+-- 'encodeSigned' at the first sign-terminating byte). Failing
+-- inputs are refused with a @non-canonical@ diagnostic naming
+-- the codec; truncated and overflowing inputs keep their
+-- existing diagnostics.
+--
+-- | Demand byte identity between the consumed input and the
+-- minimal-width re-encoding of the decoded value.
+requireCanonical :: String -> [Word8] -> [Word8] -> Either String ()
+requireCanonical what consumed minimal
+  | consumed == minimal = Right ()
+  | otherwise = Left ("leb128: non-canonical " ++ what)
+
+-- | Decode a 'Word32' like 'decodeU32', refusing non-minimal
+-- widths (See Note [Canonical LEB128 in the WasmGC verifier]).
+decodeU32Canonical :: BS.ByteString -> Int -> Either String (Word32, Int)
+decodeU32Canonical bs off = do
+  (v, next) <- decodeU32 bs off
+  requireCanonical "u32" (sliceBytes bs off next) (encodeU32 v)
+  Right (v, next)
+
+-- | Decode a 'Word64' like 'decodeU64', refusing non-minimal
+-- widths (See Note [Canonical LEB128 in the WasmGC verifier]).
+decodeU64Canonical :: BS.ByteString -> Int -> Either String (Word64, Int)
+decodeU64Canonical bs off = do
+  (v, next) <- decodeU64 bs off
+  requireCanonical "u64" (sliceBytes bs off next) (encodeU64 v)
+  Right (v, next)
+
+-- | Decode an 'Int32' like 'decodeS32', refusing non-minimal
+-- widths (See Note [Canonical LEB128 in the WasmGC verifier]).
+decodeS32Canonical :: BS.ByteString -> Int -> Either String (Int32, Int)
+decodeS32Canonical bs off = do
+  (v, next) <- decodeS32 bs off
+  requireCanonical "s32" (sliceBytes bs off next) (encodeS32 v)
+  Right (v, next)
+
+-- | Decode an 'Int64' like 'decodeS64', refusing non-minimal
+-- widths (See Note [Canonical LEB128 in the WasmGC verifier]).
+decodeS64Canonical :: BS.ByteString -> Int -> Either String (Int64, Int)
+decodeS64Canonical bs off = do
+  (v, next) <- decodeS64 bs off
+  requireCanonical "s64" (sliceBytes bs off next) (encodeS64 v)
+  Right (v, next)
+
+-- | Decode a type index like 'decodeS33', refusing non-minimal
+-- widths (See Note [Canonical LEB128 in the WasmGC verifier]).
+decodeS33Canonical :: BS.ByteString -> Int -> Either String (Integer, Int)
+decodeS33Canonical bs off = do
+  (v, next) <- decodeS33 bs off
+  requireCanonical "s33" (sliceBytes bs off next) (encodeS33 v)
+  Right (v, next)
+
+-- | The raw input bytes consumed by one decode.
+sliceBytes :: BS.ByteString -> Int -> Int -> [Word8]
+sliceBytes bs off next = BS.unpack (BS.take (next - off) (BS.drop off bs))
