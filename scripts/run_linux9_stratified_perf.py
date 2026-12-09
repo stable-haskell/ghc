@@ -42,6 +42,7 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,15 @@ JAR_COMPILE_ENV = "LINUX9_JAR_COMPILE"
 # libdir). Foreign hooks never get surprise flags.
 CMC_BINARY = "canonical-multibackend-compile"
 
+# Explicit canonical compiler override (``--compiler`` wins, then this
+# env, then the in-tree ``.build/native-cli`` build, then PATH).
+COMPILER_ENV = "LINUX9_COMPILER"
+
+# Canonical multibackend target spelling per jar variant. A compiler
+# that refuses the target (exit 3 / CANONICAL_COMPILE_UNSUPPORTED)
+# closes the cell as an honest gap -- never a fabricated pairing.
+JAR_CANONICAL_TARGET = {"temurin-jar": "jvm", "graal-jar": "jvm"}
+
 _FORBIDDEN_OUT = ("perf-history.json",)
 
 
@@ -139,53 +149,170 @@ def _tool_version(argv: list[str], timeout: int) -> str:
     try:
         proc = subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return "unavailable"
     line = (proc.stdout or "").strip().splitlines()
     return line[0].strip() if proc.returncode == 0 and line else "unavailable"
 
 
 def resolve_ghc_native_cmd(variant: str, ghc: str, src: Path,
-                           out: Path) -> list[str]:
-    """Compile argv for a GHC-native variant (baseline or backend)."""
-    return [ghc, "-O2", *_VARIANT_BACKEND_FLAGS[variant],
-            "-o", str(out), str(src)]
+                           out: Path, *,
+                           harness_dir: Path | None = None,
+                           companions: list[Path] | None = None,
+                           objdir: Path | None = None) -> list[str]:
+    """Compile argv for a GHC-native variant (baseline or backend).
+
+    Canonical ``benchmarks/suite/**`` programs import
+    ``BenchmarkHarness`` and may ship C companions: omitting
+    ``-i<harness>`` / ``-i<bench>`` / the companions made EVERY real
+    cell fail native compile (``paired=0`` with zero gaps -- the
+    failure fired before the target leg). Mirrors
+    ``run_canonical_multibackend``'s native leg exactly.
+    """
+    argv = [ghc, "-O2", *_VARIANT_BACKEND_FLAGS[variant], str(src)]
+    argv += [str(p) for p in (companions or [])]
+    if harness_dir is not None:
+        argv.append("-i" + str(harness_dir))
+    argv += ["-i" + str(src.parent), "-I" + str(src.parent)]
+    if objdir is not None:
+        objdir.mkdir(parents=True, exist_ok=True)
+        argv += ["-odir", str(objdir), "-hidir", str(objdir)]
+    argv += ["-o", str(out)]
+    return argv
+
+
+def is_harness_cell(cell: dict) -> bool:
+    """True when the canonical source drives ``BenchmarkHarness``.
+
+    Data-driven (source import), never benchmark-named: harness cells
+    take the canonical ``--warmup/--iterations/--seed/--<param>`` argv
+    plus a ``--metrics-out`` sidecar; standalone programs keep the
+    legacy bare-seed argv.
+    """
+    try:
+        text = Path(cell["source"]).read_text(encoding="utf-8",
+                                               errors="replace")
+    except OSError:
+        return False
+    return "BenchmarkHarness" in text
+
+
+def discover_compiler(explicit: str | None = None) -> str | None:
+    """Resolve ``canonical-multibackend-compile`` or ``None``.
+
+    Precedence: ``--compiler`` > ``LINUX9_COMPILER`` env > in-tree
+    ``.build/native-cli/bin/`` build > PATH. A resolved-but-missing
+    explicit path fails closed (``None`` with the path recorded by
+    the caller is worse than silently falling through -- so an
+    explicit/env value that does not resolve returns ``None`` only
+    when unset; set-but-unresolvable raises ``ValueError``).
+    """
+    candidate = explicit or os.environ.get(COMPILER_ENV)
+    if candidate:
+        resolved = shutil.which(candidate) or (
+            candidate if Path(candidate).is_file() else None)
+        if resolved is None:
+            raise ValueError(
+                f"target compiler {candidate!r} does not resolve "
+                f"(want --compiler / {COMPILER_ENV} naming an "
+                "executable canonical-multibackend-compile)")
+        return resolved
+    in_tree = (DRIVER_DIR.parent / ".build" / "native-cli" / "bin"
+               / CMC_BINARY)
+    if in_tree.is_file() and os.access(in_tree, os.X_OK):
+        return str(in_tree)
+    return shutil.which(CMC_BINARY)
+
+
+def resolve_target_run_cmd(binary: Path, argv: list[str],
+                           java: str = "java") -> list[str]:
+    """Execution argv for a produced target artifact.
+
+    A ``.jar`` artifact runs under ``java -jar``; anything else is
+    executed directly. (Previously a jar produced by a hook was
+    exec'd as a native binary and always failed.)
+    """
+    if binary.suffix == ".jar":
+        return [java, "-jar", str(binary), *argv]
+    return [str(binary), *argv]
+
+
+def _canonical_compiler_cmd(compiler: str, variant: str, src: Path,
+                            out: Path, *, libdir: str | None,
+                            harness_dir: Path | None,
+                            workdir: Path | None) -> list[str]:
+    """Canonical ``canonical-multibackend-compile`` invocation.
+
+    Mirrors ``run_canonical_multibackend``: ``--target/--source/
+    --harness-dir/--out/--workdir`` (+ ``--libdir`` only when pinned).
+    """
+    argv = [compiler, "--target",
+            JAR_CANONICAL_TARGET.get(variant, variant),
+            "--source", str(src)]
+    if harness_dir is not None:
+        argv += ["--harness-dir", str(harness_dir)]
+    argv += ["--out", str(out)]
+    if workdir is not None:
+        argv += ["--workdir", str(workdir)]
+    if libdir is not None:
+        argv += ["--libdir", libdir]
+    return argv
 
 
 def resolve_jar_cmd(variant: str, src: Path, out: Path,
-                    *, libdir: str | None = None) -> list[str] | None:
+                    *, libdir: str | None = None,
+                    compiler: str | None = None,
+                    harness_dir: Path | None = None,
+                    workdir: Path | None = None) -> list[str] | None:
     """Compile argv for a jar variant, or ``None`` when honestly gapped.
 
-    The JVM build chain is an environment hook (``LINUX9_JAR_COMPILE``
-    argv template with ``{src}``/``{out}``); absent means the variant
-    toolchain is unavailable here and the cell reports
-    ``unsupported-canonical-gap`` instead of a fabricated timing.
+    Resolution precedence: (1) the ``LINUX9_JAR_COMPILE`` argv-template
+    hook (``{src}``/``{out}``, plus ``{libdir}``/``{harness}``/
+    ``{workdir}``/``{target}``/``{variant}`` placeholders); a bare
+    hook naming ``canonical-multibackend-compile`` without
+    ``--source`` expands to the canonical invocation. (2) A resolved
+    canonical compiler (``--compiler``/``LINUX9_COMPILER``/in-tree/
+    PATH) invoked canonically. Absent both, the cell reports
+    ``unsupported-canonical-gap`` -- never a fabricated timing.
 
-    A pinned ``libdir`` is forwarded cleanly to
-    ``canonical-multibackend-compile`` only: a ``{libdir}``
-    placeholder in the template is substituted (dropped when no
-    libdir is pinned), and a hook naming that binary gains an
-    appended ``--libdir <dir>``. Foreign hooks are returned
-    untouched -- never decorated with surprise flags. The default
-    (``libdir=None``) omits the flag everywhere (INV-COMP-001).
+    A pinned ``libdir`` reaches ``canonical-multibackend-compile``
+    only (placeholder substitution or appended ``--libdir``); foreign
+    hooks are returned untouched. The default (``libdir=None``) omits
+    the flag everywhere (INV-COMP-001).
     """
-    del variant
     template = os.environ.get(JAR_COMPILE_ENV)
-    if not template:
-        return None
-    argv: list[str] = []
-    for part in template.split():
-        if "{libdir}" in part:
-            if libdir is None:
+    if template:
+        argv: list[str] = []
+        for part in template.split():
+            if "{libdir}" in part and libdir is None:
                 continue
-            part = part.replace("{libdir}", libdir)
-        argv.append(part.replace("{src}", str(src)).replace("{out}",
-                                                            str(out)))
-    if (libdir is not None and "{libdir}" not in template
-            and Path(argv[0]).name == CMC_BINARY
-            and "--libdir" not in argv):
-        argv += ["--libdir", libdir]
-    return argv
+            argv.append(
+                part.replace("{src}", str(src))
+                    .replace("{out}", str(out))
+                    .replace("{libdir}", libdir or "")
+                    .replace("{harness}", str(harness_dir or ""))
+                    .replace("{workdir}", str(workdir or ""))
+                    .replace("{target}",
+                             JAR_CANONICAL_TARGET.get(variant, variant))
+                    .replace("{variant}", variant))
+        if not argv:
+            return None
+        if Path(argv[0]).name == CMC_BINARY and "--source" not in argv:
+            argv = _canonical_compiler_cmd(argv[0], variant, src, out,
+                                           libdir=libdir,
+                                           harness_dir=harness_dir,
+                                           workdir=workdir)
+        elif (libdir is not None and "{libdir}" not in template
+              and Path(argv[0]).name == CMC_BINARY
+              and "--libdir" not in argv):
+            argv += ["--libdir", libdir]
+        return argv
+    if compiler:
+        return _canonical_compiler_cmd(compiler, variant, src, out,
+                                       libdir=libdir,
+                                       harness_dir=harness_dir,
+                                       workdir=workdir)
+    return None
 
 
 def stdout_digest(outputs: list[bytes]) -> str:
@@ -202,15 +329,34 @@ def stdout_digest(outputs: list[bytes]) -> str:
     return hasher.hexdigest()
 
 
-def _run_binary(binary: Path, seed: int, timeout: int) -> bytes | None:
+def _run_binary(binary: Path, argv: list[str], timeout: int,
+                *, java: str = "java",
+                is_target: bool = False) -> bytes | None:
+    """Run *binary* (or ``java -jar``) with *argv*; stdout or ``None``."""
+    cmd = (resolve_target_run_cmd(binary, argv, java) if is_target
+           else [str(binary), *argv])
     try:
-        proc = subprocess.run([str(binary), str(seed)],
-                              capture_output=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
         return None
     return proc.stdout
+
+
+def cell_argv(cell: dict, args: argparse.Namespace, seed: int,
+              *, harness: bool) -> list[str]:
+    """Identical CLI argv for native and target on one seed.
+
+    Harness cells take ``cmb.build_argv`` (warmup/iterations/seed +
+    every ``bench.json`` parameter); standalone cells keep the legacy
+    bare-seed positional argv.
+    """
+    if harness:
+        return cmb.build_argv(cell.get("parameters", {}),
+                              getattr(args, "iterations", 3),
+                              getattr(args, "warmup", 1), seed)
+    return [str(seed)]
 
 
 def run_cell(cell: dict, variant: str, args: argparse.Namespace,
@@ -241,39 +387,75 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         return record
     record["canonical_source_sha256"] = src_hash
 
-    native_out = work / f"{name}-native"
-    native_cmd = resolve_ghc_native_cmd("stock", args.ghc, source, native_out)
+    harness = is_harness_cell(cell)
+    harness_dir = Path(getattr(args, "harness_dir", "benchmarks/harness"))
+    record["harness_cell"] = harness
+    record["argv"] = cell_argv(cell, args, args.seed, harness=harness)
+    bench_variant = str(cell.get("variant", "default"))
+    stem = f"{name}-{bench_variant}-{variant.replace('/', '-')}"
+    companions = cmb.c_companion_sources(cell)
+    record["c_companions"] = [str(p) for p in companions]
+
+    native_out = work / f"{stem}-native"
+    native_cmd = resolve_ghc_native_cmd(
+        "stock", args.ghc, source, native_out,
+        harness_dir=harness_dir, companions=companions,
+        objdir=work / f"{stem}-native-obj")
     try:
         proc = subprocess.run(native_cmd, capture_output=True, text=True,
                               timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        record["status"] = cmb.STATUS_TIMEOUT
+        record["note"] = "native ghc -O2 compile timed out"
+        return record
     except OSError as exc:
         record["status"] = cmb.STATUS_NATIVE_FAILED
         record["note"] = f"native compile failed to start: {exc}"
         return record
-    if proc.returncode != 0:
+    if proc.returncode != 0 or not native_out.exists():
         record["status"] = cmb.STATUS_NATIVE_FAILED
         record["note"] = (proc.stderr or "")[-2000:]
         return record
 
-    target_out = work / f"{name}-{variant.replace('/', '-')}"
+    target_out = work / f"{stem}-target"
     if kind == "ghc-native":
         target_cmd: list[str] | None = resolve_ghc_native_cmd(
-            variant, args.ghc, source, target_out)
+            variant, args.ghc, source, target_out,
+            harness_dir=harness_dir, companions=companions,
+            objdir=work / f"{stem}-target-obj")
     else:
-        target_cmd = resolve_jar_cmd(variant, source, target_out,
-                                     libdir=args.libdir)
+        target_cmd = resolve_jar_cmd(
+            variant, source, target_out, libdir=args.libdir,
+            compiler=getattr(args, "compiler_resolved", None),
+            harness_dir=harness_dir,
+            workdir=work / f"{stem}-target-work")
     if target_cmd is None:
         record["status"] = cmb.STATUS_GAP
         record["note"] = (
             f"unsupported-canonical-gap: {variant} toolchain unavailable "
-            f"(no {JAR_COMPILE_ENV} hook); no mini-kernel substituted")
+            f"(no {JAR_COMPILE_ENV} hook, no resolved "
+            f"{CMC_BINARY} via --compiler/{COMPILER_ENV}); "
+            "no mini-kernel substituted")
         return record
+    record["target_cmd"] = target_cmd
     try:
         proc = subprocess.run(target_cmd, capture_output=True, text=True,
                               timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        record["status"] = cmb.STATUS_TIMEOUT
+        record["note"] = "target compile timed out"
+        return record
     except OSError as exc:
         record["status"] = cmb.STATUS_TARGET_EXEC_FAILED
         record["note"] = f"target compile failed to start: {exc}"
+        return record
+    if kind == "jar" and (proc.returncode == 3
+                          or "CANONICAL_COMPILE_UNSUPPORTED"
+                          in (proc.stdout or "")):
+        record["status"] = cmb.STATUS_GAP
+        record["note"] = (proc.stdout or "").strip().splitlines()[0] \
+            if (proc.stdout or "").strip() else \
+            "unsupported-canonical-gap: target compiler refused"
         return record
     if proc.returncode != 0 or not target_out.exists():
         record["status"] = cmb.STATUS_TARGET_EXEC_FAILED
@@ -286,17 +468,51 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
     target_by_seed: dict[int, bytes | None] = {}
     native_ms: dict[int, float] = {}
     target_ms: dict[int, float] = {}
+    java = getattr(args, "java", "java")
     for seed in (args.seed, seed2):
+        base_argv = cell_argv(cell, args, seed, harness=harness)
+        if harness:
+            native_argv = base_argv + [
+                f"--metrics-out={work / f'{stem}-native-{seed}.txt'}"]
+            target_argv = base_argv + [
+                f"--metrics-out={work / f'{stem}-target-{seed}.txt'}"]
+        else:
+            native_argv = target_argv = base_argv
         start = time.perf_counter()
-        native_by_seed[seed] = _run_binary(native_out, seed, args.timeout)
+        native_by_seed[seed] = _run_binary(native_out, native_argv,
+                                           args.timeout)
         native_ms[seed] = (time.perf_counter() - start) * 1000.0
         start = time.perf_counter()
-        target_by_seed[seed] = _run_binary(target_out, seed, args.timeout)
+        target_by_seed[seed] = _run_binary(target_out, target_argv,
+                                           args.timeout, java=java,
+                                           is_target=True)
         target_ms[seed] = (time.perf_counter() - start) * 1000.0
+        if harness:
+            # Sidecar timing (canonical): wall time of the whole
+            # process is not the kernel timing the harness reports.
+            try:
+                n_samples = cmb.parse_metrics_sidecar(
+                    work / f"{stem}-native-{seed}.txt")
+                t_samples = cmb.parse_metrics_sidecar(
+                    work / f"{stem}-target-{seed}.txt")
+            except OSError:
+                n_samples, t_samples = [], []
+            if n_samples:
+                native_ms[seed] = sum(n_samples) / len(n_samples)
+            if t_samples:
+                target_ms[seed] = sum(t_samples) / len(t_samples)
+            record.setdefault("native_samples", []).extend(n_samples)
+            record.setdefault("target_samples", []).extend(t_samples)
     if any(v is None for v in (*native_by_seed.values(),
                                *target_by_seed.values())):
         record["status"] = cmb.STATUS_TIMEOUT
         record["note"] = "execute-timeout: a seed run failed or timed out"
+        return record
+    if harness and (not record.get("native_samples")
+                    or not record.get("target_samples")):
+        record["status"] = cmb.STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("empty metrics sidecar(s); no ratio recorded "
+                          "(harness --metrics-out required)")
         return record
     seeds_ordered = [args.seed, seed2]
     record["seeded_canary_seeds"] = seeds_ordered
@@ -315,6 +531,13 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
     if record["native_ms"] > 0:
         record["ratio_target_over_native"] = (
             record["target_ms"] / record["native_ms"])
+    # INV-TEST-004 machine-checkable provenance (mirrors the canonical
+    # runner): identical argv and byte-identical stdout hold by
+    # construction on every paired cell.
+    record["provenance_mode"] = cmb.PROVENANCE_MODE_CANONICAL
+    record["same_argv"] = True
+    record["stdout_byte_identical"] = (
+        record["native_stdout_sha256"] == record["target_stdout_sha256"])
     record["status"] = cmb.STATUS_PAIRED
     return record
 
@@ -357,13 +580,19 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
         "toolchain": {
             "ghc": _tool_version([args.ghc, "--version"], args.timeout),
             "libdir": args.libdir or "pinned-default",
+            "compiler": getattr(args, "compiler_resolved", None),
+            "harness_dir": getattr(args, "harness_dir", None),
         },
         "invocation": {
             "tiers": args.tiers.split(","),
-            "variants": args.variants.split(","),
+            "variants": args.variants.split(",") if args.variants
+            else [args.variant] if getattr(args, "variant", None)
+            else list(MATRIX_VARIANTS),
             "seed": args.seed,
             "host": host_label or None,
             "libdir": args.libdir,
+            "iterations": getattr(args, "iterations", 3),
+            "warmup": getattr(args, "warmup", 1),
         },
         "counts": {
             "cells": len(results),
@@ -443,8 +672,27 @@ def build_parser() -> argparse.ArgumentParser:
                     help="canonical benchmark suite root")
     ap.add_argument("--tiers", default=",".join(STRATIFIED_TIERS),
                     help="comma-separated subset of tier1,tier2,tier3")
-    ap.add_argument("--variants", default=",".join(MATRIX_VARIANTS),
-                    help="comma-separated subset of the full matrix")
+    ap.add_argument("--variants", default=None,
+                    help="comma-separated subset of the full matrix "
+                         "(default: full matrix; --variant narrows to "
+                         "one variant and conflicts with --variants)")
+    ap.add_argument("--variant", default=None,
+                    help="single-variant filter (e.g. ghc-ng-llvm); "
+                         "refused when it conflicts with --variants")
+    ap.add_argument("--compiler", default=None,
+                    help=f"{CMC_BINARY} binary for jar variants "
+                         f"(default: {COMPILER_ENV} env, in-tree "
+                         ".build/native-cli build, then PATH; "
+                         "unresolved means jar cells gap honestly)")
+    ap.add_argument("--harness-dir", default="benchmarks/harness",
+                    help="BenchmarkHarness.hs directory added to the "
+                         "native compile search path")
+    ap.add_argument("--java", default="java",
+                    help="java launcher for .jar target artifacts")
+    ap.add_argument("--iterations", type=int, default=3,
+                    help="harness measured iterations per run")
+    ap.add_argument("--warmup", type=int, default=1,
+                    help="harness warmup iterations per run")
     ap.add_argument("--matrix", action="store_true",
                     help="sweep the full 5-variant x all-tier matrix")
     ap.add_argument("--out", default="",
@@ -491,7 +739,32 @@ def main(argv: list[str] | None = None) -> int:
               "directory", file=sys.stderr)
         return 2
 
-    variants = [v for v in args.variants.split(",") if v]
+    if args.variant and args.variants:
+        listed = [v for v in args.variants.split(",") if v]
+        if listed != [args.variant]:
+            print(f"refusing conflicting --variant {args.variant!r} "
+                  f"with --variants {args.variants!r}", file=sys.stderr)
+            return 2
+    if args.variant:
+        variants = [args.variant]
+    elif args.variants:
+        variants = [v for v in args.variants.split(",") if v]
+    else:
+        # --matrix (or the bare default) sweeps the full matrix.
+        variants = list(MATRIX_VARIANTS)
+    # Normalize for receipt/toolchain readers that expect the string.
+    args.variants = ",".join(variants)
+    try:
+        args.compiler_resolved = discover_compiler(args.compiler)
+    except ValueError as exc:
+        print(f"refusing unresolved target compiler: {exc}",
+              file=sys.stderr)
+        return 2
+    if args.iterations <= 0 or args.warmup < 0:
+        print("refusing --iterations <= 0 or --warmup < 0 "
+              "(harness requires iterations > 0, warmup >= 0)",
+              file=sys.stderr)
+        return 2
     tiers = [t for t in args.tiers.split(",") if t]
     try:
         matrix = plan_matrix(variants, tiers)
