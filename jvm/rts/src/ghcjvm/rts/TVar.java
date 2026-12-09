@@ -6,6 +6,7 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -143,6 +144,11 @@ public final class TVar {
    */
 
   public TVar(Object initial, List<String> trace) {
+    // W266-10: a null trace faults far from construction (identity-checked
+    // tracing dereferences it on the first note); refuse at the cell entry.
+    // A null payload stays admissible here (direct test fixtures use it as
+    // a sentinel); the primop entry points in Stm refuse null values.
+    Objects.requireNonNull(trace, "TVar trace must not be null");
     this.value = initial;
     this.trace = trace;
   }
@@ -929,6 +935,31 @@ public final class TVar {
     // No foreign blockedOn clear.
   }
 
+  /*
+   * Note [STM Retry Wake Promptness]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A retry wake is a scheduling hint, not an asynchronous delivery: the
+   * authoritative signals remain the capability inbox queue and its
+   * {@code inboxPending} volatile, drained at the next safe point. Posting
+   * through the inbox raises the mounted (running) fiber's
+   * {@code POLL_INBOX_BIT} summary bit, and generated backedges poll that
+   * word once per iteration — so a committing fiber that wakes a retry
+   * watcher on its own capability would preempt itself at the very next
+   * backedge, every commit. Upstream {@code UnliftedTVar2} depends on the
+   * non-preemptive reading: the forked increment fiber must run past the
+   * {@code retry} threshold before the woken reader observes the value
+   * (GHC wakes the reader without preempting the committer). The batch
+   * post therefore clears only the inbox bit on each touched capability's
+   * RUNNING mounted fiber (never the wake target, never the
+   * delivering/queued/limit legs that async delivery rides): the wake
+   * still drains at the next safe point, other posters re-raise the bit
+   * under the same {@code RtsLock} section, and the committer yields at
+   * its ordinary fuel/quantum boundary. Lock order unchanged
+   * (INV-RTS-001/002/004): the clear runs inside the existing post-batch
+   * {@code RtsLock} section; {@code pollFlags} is a hint word, so a racing
+   * foreign {@code markInboxPending} store can only re-raise promptly.
+   */
+
   /**
    * Post claimed retry wakes. Called AFTER the commit locks are released, so
    * owner wake delivery never runs under an object/commit lock.
@@ -959,6 +990,20 @@ public final class TVar {
         }
         if (m.target().scheduler != null) {
           m.target().scheduler.postToOwnerLocked(m.target(), m);
+        }
+      }
+      // See Note [STM Retry Wake Promptness]: defer only the promptness
+      // hint for these retry wakes; the queued wakes drain at the next
+      // safe point regardless.
+      for (int i = 0, n = pending.size(); i < n; i++) {
+        Fiber target = pending.get(i).target();
+        Scheduler s = target.scheduler;
+        if (s == null || target.capId < 0 || target.capId >= s.caps.size()) {
+          continue;
+        }
+        Fiber mounted = s.caps.get(target.capId).mountedFiber;
+        if (mounted != null && mounted != target && mounted.state == FiberState.RUNNING) {
+          mounted.pollFlags &= ~Fiber.POLL_INBOX_BIT;
         }
       }
     }

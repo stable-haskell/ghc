@@ -23565,6 +23565,45 @@ final class Codegen {
   }
 
   /**
+   * W266-10: boxed-levity backstop for TVar primops. Admission
+   * ({@code tvarBoxedShape}) is the primary narrowing; this re-checks the
+   * documented reps that reach emission so a word/addr payload coercion
+   * fails with the boxed expectation named instead of a generic lane
+   * mismatch (or, for ADDR, a silent store). Unknown binder reps (absent
+   * from {@code repEnv}) keep the generic lane check below as sole judge.
+   */
+  private static void tvarBoxedBackstop(OpE op, Method m) throws Failure {
+    String name = op.op().name();
+    int payloadArg = switch (name) {
+      case "newTVar#" -> 0;
+      case "writeTVar#" -> 1;
+      default -> -1;
+    };
+    if (payloadArg >= 0 && payloadArg < op.args().size()
+        && op.args().get(payloadArg) instanceof VarArg va) {
+      Rep documented = m.repEnv.get(va.id().key());
+      if (documented != null && !isBoxedKind(documented)) {
+        throw new Failure("primop " + name + " argument " + payloadArg
+            + " expects a lifted or unlifted (boxed) value, got " + documented.name());
+      }
+    }
+    if (("readTVar#".equals(name) || "readTVarIO#".equals(name))
+        && op.resultReps().size() == 1) {
+      Rep documented = op.resultReps().get(0);
+      if (!isBoxedKind(documented)) {
+        throw new Failure("primop " + name + " result 0 expects a lifted or unlifted"
+            + " (boxed) value, got " + documented.name());
+      }
+    }
+  }
+
+  /** BOXED levity incl. abstract BOXED; word/addr/vec lanes are not boxed. */
+  private static boolean isBoxedKind(Rep rep) {
+    return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED
+        || rep.kind() == Rep.Kind.BOXED;
+  }
+
+  /**
    * Primop lowering with otherwise-tail scheduling. The {@code h.lower}
    * handler path keeps the shared legacy context; only the direct lower
    * path threads {@code slot} to its terminal delivery. A {@code null}
@@ -23601,6 +23640,10 @@ final class Codegen {
     if (tryCountedLoopByteOp(op, k, m, slot)) {
       return;
     }
+    // W266-10 backstop (Admission tvarBoxedShape is primary): TVar levpoly
+    // payload positions must ride reference lanes; a word/addr documented
+    // rep refuses here with the boxed expectation named, never misemitted.
+    tvarBoxedBackstop(op, m);
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {

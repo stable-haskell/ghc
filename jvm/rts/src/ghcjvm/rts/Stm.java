@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -38,10 +39,15 @@ public final class Stm {
    * ArrayList}, so unobserved production cells allocate and format nothing.
    */
   public static TVar newTVar(Object initial) {
+    // W266-10: a Java null is never a Haskell value (bottom is a Thunk,
+    // unlifted payloads have no bottom); refuse at the primop entry instead
+    // of publishing a null cell that faults far from the write site.
+    Objects.requireNonNull(initial, "newTVar# of null value");
     return new TVar(initial, StmTxn.NO_TRACE);
   }
 
   public static TVar newTVar(Object initial, List<String> trace) {
+    Objects.requireNonNull(initial, "newTVar# of null value");
     note(trace, "stm-new");
     return new TVar(initial, trace);
   }
@@ -60,6 +66,7 @@ public final class Stm {
 
   /** {@code readTVarIO#}: acquire-read without a transaction. */
   public static Object readTVarIO(TVar tv) {
+    Objects.requireNonNull(tv, "readTVarIO# of null TVar");
     return tv.readRaw();
   }
 
@@ -79,19 +86,24 @@ public final class Stm {
 
   /** {@code readTVar#} against {@link Fiber#currentTxn}. */
   public static Object readTVar(Fiber fiber, TVar tv) {
+    Objects.requireNonNull(fiber, "readTVar# of null Fiber");
     StmTxn txn = fiber.currentTxn;
     if (txn == null) {
       throw failOutsideTxn("readTVar#");
     }
+    Objects.requireNonNull(tv, "readTVar# of null TVar");
     return txn.read(tv);
   }
 
   /** {@code writeTVar#} against {@link Fiber#currentTxn}. */
   public static void writeTVar(Fiber fiber, TVar tv, Object value) {
+    Objects.requireNonNull(fiber, "writeTVar# of null Fiber");
     StmTxn txn = fiber.currentTxn;
     if (txn == null) {
       throw failOutsideTxn("writeTVar#");
     }
+    Objects.requireNonNull(tv, "writeTVar# of null TVar");
+    Objects.requireNonNull(value, "writeTVar# of null value");
     txn.write(tv, value);
   }
 
@@ -102,6 +114,7 @@ public final class Stm {
    * payload, immutable — every consumer matches on the tag only).
    */
   public static int retry(Fiber fiber) {
+    Objects.requireNonNull(fiber, "retry# of null Fiber");
     StmTxn txn = fiber.currentTxn;
     if (txn == null) {
       // Fail closed: retry# outside atomically# faults here instead of

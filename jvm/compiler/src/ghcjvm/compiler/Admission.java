@@ -3092,6 +3092,10 @@ public final class Admission {
               // boxed (LIFTED/UNLIFTED/BOXED). Runs before the generic
               // poly acceptance.
               addrToAnyShape(op);
+              // W266-10: TVar levpoly payload positions narrow to boxed
+              // (LIFTED/UNLIFTED/BOXED); word/addr lanes refuse here instead
+              // of surfacing as a late Codegen lane failure/link refusal.
+              tvarBoxedShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               // D-119: control0# is bundle-aware (ContinuationFamily.emitControl):
@@ -6447,6 +6451,55 @@ public final class Admission {
               + " value, got " + old.name());
         }
       }
+    }
+
+    /**
+     * W266-10: {@code newTVar#} initial (arg 0), {@code writeTVar#} value
+     * (arg 1), and {@code readTVar#} / {@code readTVarIO#} results are
+     * pinned {@code a_levpoly} (BOXED levity): exactly LIFTED, UNLIFTED, or
+     * BOXED. The generic poly acceptance ({@link Primops#argRepPoly} /
+     * {@link Primops#resultRepPoly}) admits any non-void lane, so an INT or
+     * ADDR payload coercion would otherwise reach Codegen's lane check (or,
+     * for ADDR, silently store) far from the primop site. Only narrows full
+     * shapes; the generic checks report wrong sizes.
+     */
+    void tvarBoxedShape(OpE op) throws Refusal {
+      String name = op.op().name();
+      switch (name) {
+        case "newTVar#" -> tvarBoxedArg(name, op, 0, "initial");
+        case "writeTVar#" -> tvarBoxedArg(name, op, 1, "value");
+        case "readTVar#", "readTVarIO#" -> {
+          if (op.resultReps().size() == 1) {
+            Rep r = op.resultReps().get(0);
+            if (!isBoxedOrBoxedKind(r)) {
+              refuse("primop " + name + " result 0 expects a lifted or unlifted (boxed)"
+                  + " value, got " + r.name());
+            }
+          }
+        }
+        default -> {}
+      }
+    }
+
+    /** One TVar payload operand must be a single boxed lane. */
+    void tvarBoxedArg(String name, OpE op, int i, String what) throws Refusal {
+      if (op.args().size() <= i) {
+        return; // arity refusal reports the short shape generically
+      }
+      List<Rep> have = argReps(op.args().get(i));
+      if (have == null) {
+        return; // unknown shape: primopArgLane admits null (no false refusal)
+      }
+      if (have.size() != 1 || !isBoxedOrBoxedKind(have.get(0))) {
+        refuse("primop " + name + " argument " + i + " (" + what
+            + ") expects a lifted or unlifted (boxed) value, got " + repNames(have));
+      }
+    }
+
+    /** BOXED levity incl. the abstract BOXED kind; never word/addr/vec lanes. */
+    static boolean isBoxedOrBoxedKind(Rep rep) {
+      return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED
+          || rep.kind() == Rep.Kind.BOXED;
     }
 
     /** BOXED levity: LIFTED or UNLIFTED, never AddrRep or a word/float lane. */
