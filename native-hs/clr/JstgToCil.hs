@@ -113,21 +113,28 @@ module JstgToCil
   , dedupSortedB3
   , distinctCountB3
   , concatDiffB3
+  , renderIl
+  , checkIlAssembly
+  , ilStackPeak
   ) where
 
 import CilAst
   ( CallSite (..)
   , CilAssembly (..)
   , CilEntryPoint (..)
+  , CilField (..)
   , CilInstr (..)
   , CilLocal (..)
   , CilMethod (..)
   , CilType (..)
   , CilTypeDef (..)
   , CilTypeRef (..)
+  , CilVersion (..)
+  , CilPInvoke (..)
   , ConvKind (..)
   , ElemKind (..)
   , FieldRefSite (..)
+  , IndKind (..)
   , Label (..)
   , mscorlibRef
   , rtConsole
@@ -13309,4 +13316,1033 @@ distinctCountB3 = Set.size . Set.fromList
 -- output it is exactly @concat xss@.
 concatDiffB3 :: [[a]] -> [a] -> [a]
 concatDiffB3 xss rest = foldr (++) rest xss
+
+-- ------------------------------------------------- Ecma-335 .il text
+--
+-- Note [IL Text Emission and Stack Discipline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renderIl' renders a lowered assembly as ilasm source text
+-- (ECMA-335 partition VI, ilasm grammar): one @.assembly@ block
+-- carrying the four-part version, one @.assembly extern@ block per
+-- referenced external assembly, one @.class@ block per type
+-- definition (fields plus methods), and one @.method@ block per
+-- method carrying its computed @.maxstack@, typed @.locals init@,
+-- and labelled instruction stream. The renderer covers the whole
+-- Day-1 instruction set the binary writer accepts -- allocation,
+-- calls (including the per-assembly @PapApplyK@ dispatchers),
+-- branches, arithmetic, conversions, arrays, objects, @throw@, and
+-- the @volatile.@\/@tail.@ prefixes -- so every assembly 'writeDll'
+-- (from @CilDllWriter@) accepts also renders, and the rendered text
+-- carries the same runtime helpers the binary does: the @GhcMVar@
+-- blocking-take cell, the @CatchFrame@\/@Fault@ exception helpers,
+-- and the @Pap@ partial-application dispatchers.
+--
+-- Deliberate boundary (not hidden): 'CilAst' models no SEH
+-- protected regions (see the module header: handler state lives on
+-- the explicit Haskell @Fiber@ stack, never in CIL SEH), so the
+-- renderer emits no @.try@\/@catch@\/@finally@ blocks: exception
+-- flow renders as the @newobj@\/@throw@ sequences the model
+-- contains. Emitting protected regions the model cannot name would
+-- be fabrication, not fidelity.
+--
+-- Float text is shortest-round-trip decimal (@show@); the binary
+-- path carries exact bits. Non-finite (@NaN@\/infinite) float
+-- constants are refused: they have no ilasm spelling.
+--
+-- Failing closed: 'renderIl' runs 'checkIlAssembly' first and
+-- refuses (@Left@) on an empty assembly name, an unquotable
+-- identifier, an empty method body, an unknown or duplicate branch
+-- label, a stack underflow, an unbalanced merge (two predecessors
+-- joining with different depths), a @ret@ carrying the wrong
+-- height, a pinned @.maxstack@ disagreeing with the computed peak,
+-- a peak above @0xFFFF@, an out-of-range local or argument index,
+-- a native @pinvokeimpl@ method carrying a body, or a dangling
+-- @.entrypoint@. 'ilStackPeak' exposes the peak computation alone
+-- so tests can agree it with the binary writer and verifier
+-- independently of rendering.
+
+-- | Render a lowered assembly as ilasm source text (ECMA-335 VI).
+-- Runs the full 'checkIlAssembly' gate before producing any text.
+renderIl :: CilAssembly -> Either String String
+renderIl asm = do
+  checkIlAssembly asm
+  externs <- ilExternTexts asm
+  header <- ilAssemblyHeader asm
+  types <- mapM (ilTypeDefText asm) (caTypes asm)
+  return (unlines (header : externs ++ types))
+
+-- | Fail-closed structural gate for '.il' rendering: names,
+-- duplicate types, extern references, per-method bodies, branch
+-- targets, operand ranges, and stack discipline.
+checkIlAssembly :: CilAssembly -> Either String ()
+checkIlAssembly asm = do
+  case ilIdent (caName asm) of
+    Left err -> Left ("il: assembly name: " ++ err)
+    Right _ -> return ()
+  checkIlDupTypes (caTypes asm)
+  _ <- ilExternNames asm
+  mapM_ (checkIlTypeDef asm) (caTypes asm)
+  case caEntryPoint asm of
+    Nothing -> return ()
+    Just ep -> do
+      _ <- ilIdent (epNamespace ep)
+      _ <- ilIdent (epType ep)
+      _ <- ilIdent (epMethod ep)
+      case filter (ilTypeHasEntry ep) (caTypes asm) of
+        [] -> Left "il: dangling entrypoint"
+        _ -> return ()
+
+-- | Two type definitions may not share a namespace\/name pair: the
+-- text form could not name them distinctly.
+checkIlDupTypes :: [CilTypeDef] -> Either String ()
+checkIlDupTypes = go Set.empty
+  where
+    go :: Set.Set (String, String) -> [CilTypeDef] -> Either String ()
+    go _ [] = return ()
+    go seen (td : rest) =
+      let key = (tdNamespace td, tdName td)
+      in if Set.member key seen
+        then Left ("il: duplicate type name: " ++ tdNamespace td
+          ++ "." ++ tdName td)
+        else go (Set.insert key seen) rest
+
+-- | The entry method lives in the named type definition.
+ilTypeHasEntry :: CilEntryPoint -> CilTypeDef -> Bool
+ilTypeHasEntry ep td =
+  epNamespace ep == tdNamespace td
+  && epType ep == tdName td
+  && any ((== epMethod ep) . metName) (tdMethods td)
+
+-- | Structural gate for one type definition.
+checkIlTypeDef :: CilAssembly -> CilTypeDef -> Either String ()
+checkIlTypeDef asm td = do
+  case ilIdent (tdNamespace td) of
+    Left err -> Left ("il: type namespace: " ++ err)
+    Right _ -> return ()
+  case ilIdent (tdName td) of
+    Left err -> Left ("il: type name: " ++ err)
+    Right _ -> return ()
+  _ <- ilTypeRefText (tdExtends td)
+  mapM_ checkIlField (tdFields td)
+  mapM_ (checkIlMethod asm td) (tdMethods td)
+
+-- | Fields carry a name and a non-void type.
+checkIlField :: CilField -> Either String ()
+checkIlField f = do
+  when (null (fldName f)) (Left "il: empty field name")
+  _ <- ilIdent (fldName f)
+  case fldType f of
+    TVoid -> Left ("il: void field type: " ++ fldName f)
+    _ -> return ()
+  _ <- ilTypeText (fldType f)
+  return ()
+
+-- | Structural gate for one method: names, operand types, branch
+-- targets, operand ranges, and stack discipline. Native
+-- @pinvokeimpl@ leaves carry no body by construction.
+checkIlMethod :: CilAssembly -> CilTypeDef -> CilMethod -> Either String ()
+checkIlMethod asm td m = do
+  case ilIdent (metName m) of
+    Left err -> Left ("il: method name: " ++ err)
+    Right _ -> return ()
+  mapM_ checkIlParam (metParams m)
+  mapM_ checkIlLocal (metLocals m)
+  case metPInvoke m of
+    Just _ -> do
+      when (not (null (metBody m)))
+        (Left ("il: pinvoke method with body: " ++ metName m))
+      _ <- ilPInvokeText (metPInvoke m)
+      return ()
+    Nothing -> do
+      _ <- ilCheckedPeak m
+      lmap <- ilLabelMap (metBody m)
+      mapM_ (checkIlTargets lmap) (metBody m)
+      mapM_ (checkIlOperands m) (metBody m)
+      _ <- ilEntryHere asm td m
+      return ()
+
+-- | Method parameters carry a renderable type; empty names are
+-- replaced positionally at render time (the binary writer ignores
+-- them), so only the type is gated here.
+checkIlParam :: (String, CilType) -> Either String ()
+checkIlParam (nm, ty) = do
+  case ty of
+    TVoid -> Left "il: void parameter type"
+    _ -> return ()
+  case nm of
+    [] -> return ()
+    _ -> case ilIdent nm of
+      Left err -> Left ("il: parameter name: " ++ err)
+      Right _ -> return ()
+
+-- | Locals carry a non-void type; @pinned@ is only meaningful on
+-- by-reference carriers (see Note [IL Text Emission and Stack
+-- Discipline]).
+checkIlLocal :: CilLocal -> Either String ()
+checkIlLocal loc = case locType loc of
+  TVoid -> Left "il: void local type"
+  TByRef _ -> do
+    _ <- ilTypeText (locType loc)
+    return ()
+  _ -> do
+    when (locPinned loc) (Left "il: pinned non-byref local")
+    _ <- ilTypeText (locType loc)
+    return ()
+
+-- | Every branch target in the body (reachable or not) must be a
+-- defined label. Prefix wrappers are transparent to targeting.
+checkIlTargets :: Map.Map String Int -> CilInstr -> Either String ()
+checkIlTargets lmap instr = mapM_ require (ilTargets instr)
+  where
+    require :: String -> Either String ()
+    require t = case Map.lookup t lmap of
+      Just _ -> return ()
+      Nothing -> Left ("il: unknown label: " ++ t)
+
+-- | Branch targets of one instruction, through prefix wrappers.
+ilTargets :: CilInstr -> [String]
+ilTargets instr = case instr of
+  IBr (Label t) -> [t]
+  IBrTrue (Label t) -> [t]
+  IBrFalse (Label t) -> [t]
+  IBeq (Label t) -> [t]
+  IBge (Label t) -> [t]
+  IBgeUn (Label t) -> [t]
+  IBgt (Label t) -> [t]
+  IBgtUn (Label t) -> [t]
+  IBle (Label t) -> [t]
+  IBleUn (Label t) -> [t]
+  IBlt (Label t) -> [t]
+  IBltUn (Label t) -> [t]
+  IBneUn (Label t) -> [t]
+  ISwitch ls -> [t | Label t <- ls]
+  IVolatile inner -> ilTargets inner
+  ITail inner -> ilTargets inner
+  _ -> []
+
+-- | Local and argument operand ranges against the enclosing
+-- signature. Prefix wrappers carry the same operands.
+checkIlOperands :: CilMethod -> CilInstr -> Either String ()
+checkIlOperands m instr = case instr of
+  ILdLoc v -> checkLocal v
+  IStLoc v -> checkLocal v
+  ILdLocA v -> checkLocal v
+  ILdArg v -> checkArg v
+  IStArg v -> checkArg v
+  ILdArgA v -> checkArg v
+  IVolatile inner -> checkIlOperands m inner
+  ITail inner -> checkIlOperands m inner
+  _ -> return ()
+  where
+    nLocals = length (metLocals m)
+    nArgs = length (metParams m) + (if metStatic m then 0 else 1)
+    checkLocal v
+      | v < fromIntegral nLocals = return ()
+      | otherwise = Left ("il: local index out of range in " ++ metName m)
+    checkArg v
+      | v < fromIntegral nArgs = return ()
+      | otherwise = Left ("il: argument index out of range in " ++ metName m)
+
+-- | Whether the entry point resolves to this method (rendered as
+-- @.entrypoint@); the dangling case is refused in
+-- 'checkIlAssembly'.
+ilEntryHere :: CilAssembly -> CilTypeDef -> CilMethod -> Either String Bool
+ilEntryHere asm td m = case caEntryPoint asm of
+  Nothing -> return False
+  Just ep -> return (epNamespace ep == tdNamespace td
+    && epType ep == tdName td
+    && epMethod ep == metName m)
+
+-- | Validated identifier: bare when every character is ilasm-safe
+-- (and the first is not a digit), single-quoted otherwise.
+-- Control characters, DEL, and quotes are unquotable and refused.
+ilIdent :: String -> Either String String
+ilIdent s
+  | null s = Left "il: empty identifier"
+  | any ilBadChar s = Left ("il: unquotable identifier: " ++ s)
+  | ilBareFirst c0 && all ilBareChar cs = Right s
+  | otherwise = Right ("'" ++ s ++ "'")
+  where
+    c0 = case s of
+      [] -> '_'
+      (c : _) -> c
+    cs = case s of
+      [] -> []
+      (_ : rest) -> rest
+    ilBadChar c = c == '\'' || c == '\n' || c == '\r'
+      || ord c < 32 || ord c == 127
+    ilBareFirst c = ilAlpha c || c == '_' || c == '$'
+      || c == '.' || c == '<' || c == '>'
+    ilBareChar c = ilAlpha c || ilDigit c || c == '_'
+      || c == '.' || c == '$' || c == '`' || c == '<'
+      || c == '>' || c == '/' || c == '-'
+
+-- | ASCII letters.
+ilAlpha :: Char -> Bool
+ilAlpha c = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+
+-- | ASCII digits.
+ilDigit :: Char -> Bool
+ilDigit c = c >= '0' && c <= '9'
+
+-- | Double-quoted string literal with ECMA-335 escapes. Control
+-- characters without a short escape are refused; non-ASCII rides
+-- @\\u@ escapes so the output is pure ASCII.
+ilStringLit :: String -> Either String String
+ilStringLit s = do
+  parts <- mapM ilCharEscape s
+  return ("\"" ++ concat parts ++ "\"")
+
+-- | One character of a string literal.
+ilCharEscape :: Char -> Either String String
+ilCharEscape '"' = Right "\\\""
+ilCharEscape '\\' = Right "\\\\"
+ilCharEscape '\n' = Right "\\n"
+ilCharEscape '\r' = Right "\\r"
+ilCharEscape '\t' = Right "\\t"
+ilCharEscape c
+  | ord c < 32 || ord c == 127 =
+      Left "il: control character in string literal"
+  | ord c < 128 = Right [c]
+  | otherwise = Right (ilUnicodeEscape c)
+
+-- | @\\uXXXX@ (with a surrogate pair above the BMP).
+ilUnicodeEscape :: Char -> String
+ilUnicodeEscape c
+  | ord c < 65536 = "\\u" ++ ilHex4 (ord c)
+  | otherwise = "\\u" ++ ilHex4 hi ++ "\\u" ++ ilHex4 lo
+  where
+    n = ord c - 65536
+    hi = 55296 + (n `div` 1024)
+    lo = 56320 + (n `mod` 1024)
+
+-- | Four uppercase hex digits (low 16 bits).
+ilHex4 :: Int -> String
+ilHex4 n =
+  [ ilHexDigit ((n `div` 4096) `mod` 16)
+  , ilHexDigit ((n `div` 256) `mod` 16)
+  , ilHexDigit ((n `div` 16) `mod` 16)
+  , ilHexDigit (n `mod` 16)
+  ]
+
+-- | One uppercase hex digit.
+ilHexDigit :: Int -> Char
+ilHexDigit d
+  | d >= 0 && d <= 9 = toEnum (ord '0' + d)
+  | d >= 10 && d <= 15 = toEnum (ord 'A' + d - 10)
+  | otherwise = '?'
+
+-- | Comma-joined fragment list.
+ilJoin :: String -> [String] -> String
+ilJoin _ [] = ""
+ilJoin _ [x] = x
+ilJoin sep (x : xs) = x ++ sep ++ ilJoin sep xs
+
+-- | Render one CIL type in ilasm syntax.
+ilTypeText :: CilType -> Either String String
+ilTypeText TVoid = Right "void"
+ilTypeText TInt32 = Right "int32"
+ilTypeText TInt64 = Right "int64"
+ilTypeText TNativeInt = Right "native int"
+ilTypeText TFloat32 = Right "float32"
+ilTypeText TFloat64 = Right "float64"
+ilTypeText TBool = Right "bool"
+ilTypeText TChar = Right "char"
+ilTypeText TUInt8 = Right "unsigned int8"
+ilTypeText TString = Right "string"
+ilTypeText TObject = Right "object"
+ilTypeText (TClass r) = fmap ("class " ++) (ilTypeRefText r)
+ilTypeText (TValueType r) = fmap ("valuetype " ++) (ilTypeRefText r)
+ilTypeText (TSzArray t) = fmap (++ "[]") (ilTypeText t)
+ilTypeText (TByRef t) = fmap (++ "&") (ilTypeText t)
+ilTypeText (TGenericInst t args) = do
+  base <- ilGenericBase t
+  rendered <- mapM ilTypeText args
+  return (base ++ "<" ++ ilJoin ", " rendered ++ ">")
+ilTypeText (TMVar w) = Right ("!" ++ show w)
+
+-- | Generic instantiations apply to class and value types only.
+ilGenericBase :: CilType -> Either String String
+ilGenericBase (TClass r) = fmap ("class " ++) (ilTypeRefText r)
+ilGenericBase (TValueType r) = fmap ("valuetype " ++) (ilTypeRefText r)
+ilGenericBase _ = Left "il: generic instantiation of scalar type"
+
+-- | Render one type reference: external assemblies ride brackets.
+ilTypeRefText :: CilTypeRef -> Either String String
+ilTypeRefText r = do
+  asm <- case ctrAssembly r of
+    Nothing -> Right ""
+    Just a -> do
+      q <- ilIdent a
+      return ("[" ++ q ++ "]")
+  ns <- ilIdent (ctrNamespace r)
+  nm <- ilIdent (ctrName r)
+  case ctrNamespace r of
+    [] -> return (asm ++ nm)
+    _ -> return (asm ++ ns ++ "." ++ nm)
+
+-- | Every type reference mentioned anywhere in the assembly.
+ilTypeRefs :: CilAssembly -> [CilTypeRef]
+ilTypeRefs asm = concatMap ilTypeDefRefs (caTypes asm)
+  where
+    ilTypeDefRefs td =
+      tdExtends td : concatMap (ilTypeRefsOf . fldType) (tdFields td)
+      ++ concatMap ilMethodRefs (tdMethods td)
+    ilMethodRefs m = ilTypeRefsOf (metReturn m)
+      ++ concatMap (ilTypeRefsOf . snd) (metParams m)
+      ++ concatMap (ilTypeRefsOf . locType) (metLocals m)
+      ++ concatMap ilInstrRefs (metBody m)
+    ilInstrRefs instr = case instr of
+      INewObj site -> [csType site]
+      ICall site -> [csType site]
+      ICallVirt site -> [csType site]
+      ILdftn site -> [csType site]
+      ILdFld s -> [frType s]
+      ILdFldA s -> [frType s]
+      IStFld s -> [frType s]
+      ILdSFld s -> [frType s]
+      IStSFld s -> [frType s]
+      IBox t -> ilTypeRefsOf t
+      IUnboxAny t -> ilTypeRefsOf t
+      ICastClass t -> ilTypeRefsOf t
+      IIsInst t -> ilTypeRefsOf t
+      INewArr t -> ilTypeRefsOf t
+      ILdElemA t -> ilTypeRefsOf t
+      IVolatile inner -> ilInstrRefs inner
+      ITail inner -> ilInstrRefs inner
+      _ -> []
+
+-- | Type references nested in one CIL type.
+ilTypeRefsOf :: CilType -> [CilTypeRef]
+ilTypeRefsOf (TClass r) = [r]
+ilTypeRefsOf (TValueType r) = [r]
+ilTypeRefsOf (TSzArray t) = ilTypeRefsOf t
+ilTypeRefsOf (TByRef t) = ilTypeRefsOf t
+ilTypeRefsOf (TGenericInst t args) =
+  ilTypeRefsOf t ++ concatMap ilTypeRefsOf args
+ilTypeRefsOf _ = []
+
+-- | Sorted unique external assembly names referenced anywhere.
+ilExternNames :: CilAssembly -> Either String [String]
+ilExternNames asm = do
+  let names = dedupSortedB3 [a | Just a <- map ctrAssembly (ilTypeRefs asm)]
+  mapM_ ilIdent names
+  return names
+
+-- | @.assembly extern@ blocks for every referenced assembly.
+ilExternTexts :: CilAssembly -> Either String [String]
+ilExternTexts asm = do
+  names <- ilExternNames asm
+  quoted <- mapM ilIdent names
+  return (map (\q -> ".assembly extern " ++ q ++ "\n{\n}") quoted)
+
+-- | The @.assembly@ identity block with its four-part version.
+ilAssemblyHeader :: CilAssembly -> Either String String
+ilAssemblyHeader asm = do
+  name <- ilIdent (caName asm)
+  let ver = caVersion asm
+      comps = [verMajor ver, verMinor ver, verBuild ver, verRevision ver]
+  mapM_ ilVersionComp comps
+  return (".assembly " ++ name ++ "\n{\n  .ver "
+    ++ ilJoin ":" (map show comps) ++ "\n}")
+  where
+    ilVersionComp v
+      | v <= 65535 = return ()
+      | otherwise = Left "il: assembly version component out of range"
+
+-- | One @.class@ block with its fields and methods.
+ilTypeDefText :: CilAssembly -> CilTypeDef -> Either String String
+ilTypeDefText asm td = do
+  ns <- ilIdent (tdNamespace td)
+  nm <- ilIdent (tdName td)
+  base <- ilTypeRefText (tdExtends td)
+  fields <- mapM ilFieldText (tdFields td)
+  methods <- mapM (ilMethodText asm td) (tdMethods td)
+  let vis = if tdPublic td then "public" else "private"
+      seal = if tdSealed td then " sealed" else ""
+      abstr = if tdAbstract td then " abstract" else ""
+  return (unlines ([".class " ++ vis ++ " auto ansi" ++ seal ++ abstr
+    ++ " " ++ ns ++ "." ++ nm
+    , "       extends " ++ base
+    , "{"] ++ fields ++ methods ++ ["}"]))
+
+-- | One @.field@ declaration.
+ilFieldText :: CilField -> Either String String
+ilFieldText f = do
+  ty <- case fldType f of
+    TVoid -> Left ("il: void field type: " ++ fldName f)
+    t -> ilTypeText t
+  nm <- ilIdent (fldName f)
+  let vis = if fldPublic f then "public" else "private"
+      stat = if fldStatic f then " static" else ""
+      frozen = if fldInitOnly f then " initonly" else ""
+  return ("  .field " ++ vis ++ stat ++ frozen ++ " " ++ ty ++ " " ++ nm)
+
+-- | One @.method@ block with @.maxstack@, typed @.locals init@,
+-- and the labelled instruction stream. Native @pinvokeimpl@
+-- leaves render as declarations with an empty body.
+ilMethodText :: CilAssembly -> CilTypeDef -> CilMethod -> Either String String
+ilMethodText asm td m = do
+  ret <- ilTypeText (metReturn m)
+  name <- ilIdent (metName m)
+  params <- mapM ilParamRender (zip [0 ..] (metParams m))
+  isEntry <- ilEntryHere asm td m
+  let vis = if metPublic m then "public" else "private"
+      inst = if metStatic m then "static" else "instance"
+      virt = if metVirtual m then " virtual" else ""
+      sig = ".method " ++ vis ++ " hidebysig " ++ inst ++ virt ++ " "
+        ++ ret ++ " " ++ name ++ "(" ++ ilJoin ", " params ++ ")"
+  case metPInvoke m of
+    Just _ -> do
+      pinvoke <- ilPInvokeText (metPInvoke m)
+      case pinvoke of
+        Nothing -> Left "il: internal pinvoke rendering"
+        Just decl ->
+          return (unlines [sig ++ " " ++ decl ++ " cil managed", "{", "}"])
+    Nothing -> do
+      peak <- ilCheckedPeak m
+      lmap <- ilLabelMap (metBody m)
+      body <- mapM (ilBodyLine lmap) (metBody m)
+      locals <- ilLocalsLine (metLocals m)
+      let uco = if metUnmanagedCallersOnly m
+            then ["    // unmanagedcallersonly"] else []
+          entry = if isEntry then ["    .entrypoint"] else []
+          localLines = case locals of
+            Nothing -> []
+            Just line -> [line]
+      return (unlines ([sig ++ " cil managed", "{"]
+        ++ entry ++ (("    .maxstack " ++ show peak) : localLines)
+        ++ uco ++ body ++ ["}"]))
+
+-- | One rendered parameter; empty names become positional @A_i@.
+ilParamRender :: (Int, (String, CilType)) -> Either String String
+ilParamRender (i, (nm, ty)) = do
+  t <- case ty of
+    TVoid -> Left "il: void parameter type"
+    _ -> ilTypeText ty
+  n <- case nm of
+    [] -> Right ("A_" ++ show i)
+    _ -> ilIdent nm
+  return (t ++ " " ++ n)
+
+-- | The typed @.locals init@ line, or nothing for a locals-free body.
+ilLocalsLine :: [CilLocal] -> Either String (Maybe String)
+ilLocalsLine [] = return Nothing
+ilLocalsLine ls = do
+  rendered <- mapM ilLocalRender (zip [0 ..] ls)
+  return (Just ("    .locals init (" ++ ilJoin ", " rendered ++ ")"))
+
+-- | One typed local with its positional name.
+ilLocalRender :: (Int, CilLocal) -> Either String String
+ilLocalRender (i, loc) = do
+  t <- case locType loc of
+    TVoid -> Left "il: void local type"
+    _ -> ilTypeText (locType loc)
+  case locType loc of
+    TByRef _
+      | locPinned loc -> Right (t ++ " pinned V_" ++ show i)
+      | otherwise -> Right (t ++ " V_" ++ show i)
+    _
+      | locPinned loc -> Left "il: pinned non-byref local"
+      | otherwise -> Right (t ++ " V_" ++ show i)
+
+-- | Native leaf declaration: @pinvokeimpl("mod" as "entry" ...)@.
+-- Charset and calling convention decode from the ECMA-335 II.23.1.8
+-- @PInvokeMap@ bits without bit operations.
+ilPInvokeText :: Maybe CilPInvoke -> Either String (Maybe String)
+ilPInvokeText Nothing = return Nothing
+ilPInvokeText (Just decl) = do
+  lib <- ilStringLit (piModule decl)
+  entry <- ilStringLit (piEntry decl)
+  charset <- case ((fromIntegral (piFlags decl) :: Int) `div` 2) `mod` 4 of
+    0 -> Right ""
+    1 -> Right "ansi "
+    2 -> Right "unicode "
+    3 -> Right "auto "
+    _ -> Left "il: internal charset decoding"
+  conv <- case ((fromIntegral (piFlags decl) :: Int) `div` 256) `mod` 8 of
+    1 -> Right "winapi"
+    2 -> Right "cdecl"
+    3 -> Right "stdcall"
+    4 -> Right "thiscall"
+    5 -> Right "fastcall"
+    _ -> Left "il: unknown pinvoke calling convention"
+  return (Just ("pinvokeimpl(" ++ lib ++ " as " ++ entry
+    ++ " " ++ charset ++ conv ++ ")"))
+
+-- | One body line: labels at column zero, instructions indented.
+ilBodyLine :: Map.Map String Int -> CilInstr -> Either String String
+ilBodyLine lmap instr = case instr of
+  ILabel (Label n) -> case Map.lookup n lmap of
+    Nothing -> Left "il: internal label error"
+    Just i -> Right (ilLabelName i ++ ":")
+  _ -> do
+    text <- ilInstrText lmap instr
+    return ("    " ++ text)
+
+-- | Deterministic label spelling from definition order.
+ilLabelName :: Int -> String
+ilLabelName i = "L" ++ show i
+
+-- | Label definition order; duplicates are refused.
+ilLabelMap :: [CilInstr] -> Either String (Map.Map String Int)
+ilLabelMap = go 0 Map.empty
+  where
+    go :: Int -> Map.Map String Int -> [CilInstr] -> Either String (Map.Map String Int)
+    go _ acc [] = Right acc
+    go idx acc (ILabel (Label n) : rest)
+      | Map.member n acc = Left ("il: duplicate label: " ++ n)
+      | otherwise = go idx (Map.insert n idx acc) rest
+    go idx acc (_ : rest) = go (idx + 1) acc rest
+
+-- | Render one instruction (labels handled in 'ilBodyLine').
+ilInstrText :: Map.Map String Int -> CilInstr -> Either String String
+ilInstrText lmap instr = case instr of
+  ILabel (Label n) -> case Map.lookup n lmap of
+    Nothing -> Left "il: internal label error"
+    Just i -> Right (ilLabelName i ++ ":")
+  INop -> Right "nop"
+  ILdcI4 v -> Right ("ldc.i4 " ++ show v)
+  ILdcI8 v -> Right ("ldc.i8 " ++ show v)
+  ILdcR4 f
+    | isNaN f || isInfinite f -> Left "il: non-finite float32 constant"
+    | otherwise -> Right ("ldc.r4 " ++ show f)
+  ILdcR8 d
+    | isNaN d || isInfinite d -> Left "il: non-finite float64 constant"
+    | otherwise -> Right ("ldc.r8 " ++ show d)
+  ILdStr s -> fmap ("ldstr " ++) (ilStringLit s)
+  ILdNull -> Right "ldnull"
+  ILdArg v -> Right ("ldarg " ++ show v)
+  ILdLoc v -> Right ("ldloc " ++ show v)
+  IStLoc v -> Right ("stloc " ++ show v)
+  IStArg v -> Right ("starg " ++ show v)
+  ILdArgA v -> Right ("ldarga " ++ show v)
+  ILdLocA v -> Right ("ldloca " ++ show v)
+  ILdInd k -> Right (ilIndLoad k)
+  IStInd k -> Right (ilIndStore k)
+  ILdFld s -> fmap ("ldfld " ++) (ilFieldRefText s)
+  ILdFldA s -> fmap ("ldflda " ++) (ilFieldRefText s)
+  IStFld s -> fmap ("stfld " ++) (ilFieldRefText s)
+  ILdSFld s -> fmap ("ldsfld " ++) (ilFieldRefText s)
+  IStSFld s -> fmap ("stsfld " ++) (ilFieldRefText s)
+  INewObj site -> fmap ("newobj " ++) (ilCtorText site)
+  ICall site -> fmap ("call " ++) (ilMethodRefText site)
+  ICallVirt site -> fmap ("callvirt " ++) (ilMethodRefText site)
+  ILdftn site -> fmap ("ldftn " ++) (ilMethodRefText site)
+  IRet -> Right "ret"
+  IAdd -> Right "add"
+  ISub -> Right "sub"
+  IMul -> Right "mul"
+  IDiv -> Right "div"
+  IDivUn -> Right "div.un"
+  IRem -> Right "rem"
+  IRemUn -> Right "rem.un"
+  IAnd -> Right "and"
+  IOr -> Right "or"
+  IXor -> Right "xor"
+  IShl -> Right "shl"
+  IShr -> Right "shr"
+  IShrUn -> Right "shr.un"
+  INeg -> Right "neg"
+  INot -> Right "not"
+  ICeq -> Right "ceq"
+  ICgt -> Right "cgt"
+  ICgtUn -> Right "cgt.un"
+  IClt -> Right "clt"
+  ICltUn -> Right "clt.un"
+  IConv k -> Right (ilConvText k)
+  IBr t -> fmap ("br " ++) (ilBranch lmap t)
+  IBrTrue t -> fmap ("brtrue " ++) (ilBranch lmap t)
+  IBrFalse t -> fmap ("brfalse " ++) (ilBranch lmap t)
+  IBeq t -> fmap ("beq " ++) (ilBranch lmap t)
+  IBge t -> fmap ("bge " ++) (ilBranch lmap t)
+  IBgeUn t -> fmap ("bge.un " ++) (ilBranch lmap t)
+  IBgt t -> fmap ("bgt " ++) (ilBranch lmap t)
+  IBgtUn t -> fmap ("bgt.un " ++) (ilBranch lmap t)
+  IBle t -> fmap ("ble " ++) (ilBranch lmap t)
+  IBleUn t -> fmap ("ble.un " ++) (ilBranch lmap t)
+  IBlt t -> fmap ("blt " ++) (ilBranch lmap t)
+  IBltUn t -> fmap ("blt.un " ++) (ilBranch lmap t)
+  IBneUn t -> fmap ("bne.un " ++) (ilBranch lmap t)
+  ISwitch ls -> do
+    names <- mapM (ilBranch lmap) ls
+    return ("switch (" ++ ilJoin ", " names ++ ")")
+  IDup -> Right "dup"
+  IPop -> Right "pop"
+  IBox t -> do
+    _ <- ilBoxable t "box"
+    fmap ("box " ++) (ilTypeText t)
+  IUnboxAny t -> do
+    _ <- ilBoxable t "unbox.any"
+    fmap ("unbox.any " ++) (ilTypeText t)
+  ICastClass t -> do
+    _ <- ilBoxable t "castclass"
+    fmap ("castclass " ++) (ilTypeText t)
+  IIsInst t -> do
+    _ <- ilBoxable t "isinst"
+    fmap ("isinst " ++) (ilTypeText t)
+  INewArr t -> fmap ("newarr " ++) (ilArrElem t "newarr")
+  ILdLen -> Right "ldlen"
+  ILdElemA t -> fmap ("ldelema " ++) (ilArrElem t "ldelema")
+  ILdElem k -> Right (ilElemLoad k)
+  IStElem k -> Right (ilElemStore k)
+  IThrow -> Right "throw"
+  IVolatile inner -> fmap ("volatile.\n    " ++) (ilInstrText lmap inner)
+  ITail inner -> fmap ("tail.\n    " ++) (ilInstrText lmap inner)
+
+-- | Only object-like types convert through box\/cast\/isinst.
+ilBoxable :: CilType -> String -> Either String ()
+ilBoxable TVoid op = Left ("il: " ++ op ++ " of void")
+ilBoxable _ _ = return ()
+
+-- | Array creations address non-void element types.
+ilArrElem :: CilType -> String -> Either String String
+ilArrElem TVoid op = Left ("il: " ++ op ++ " of void")
+ilArrElem t _ = ilTypeText t
+
+-- | One branch target through the label map.
+ilBranch :: Map.Map String Int -> Label -> Either String String
+ilBranch lmap (Label t) = case Map.lookup t lmap of
+  Nothing -> Left ("il: unknown label: " ++ t)
+  Just i -> Right (ilLabelName i)
+
+-- | Indirect load spellings.
+ilIndLoad :: IndKind -> String
+ilIndLoad IndI1 = "ldind.i1"
+ilIndLoad IndU1 = "ldind.u1"
+ilIndLoad IndI2 = "ldind.i2"
+ilIndLoad IndU2 = "ldind.u2"
+ilIndLoad IndI4 = "ldind.i4"
+ilIndLoad IndU4 = "ldind.u4"
+ilIndLoad IndI8 = "ldind.i8"
+ilIndLoad IndI = "ldind.i"
+ilIndLoad IndR4 = "ldind.r4"
+ilIndLoad IndR8 = "ldind.r8"
+ilIndLoad IndRef = "ldind.ref"
+
+-- | Indirect store spellings.
+ilIndStore :: IndKind -> String
+ilIndStore IndI1 = "stind.i1"
+ilIndStore IndU1 = "stind.u1"
+ilIndStore IndI2 = "stind.i2"
+ilIndStore IndU2 = "stind.u2"
+ilIndStore IndI4 = "stind.i4"
+ilIndStore IndU4 = "stind.u4"
+ilIndStore IndI8 = "stind.i8"
+ilIndStore IndI = "stind.i"
+ilIndStore IndR4 = "stind.r4"
+ilIndStore IndR8 = "stind.r8"
+ilIndStore IndRef = "stind.ref"
+
+-- | Array element load spellings.
+ilElemLoad :: ElemKind -> String
+ilElemLoad ElemI1 = "ldelem.i1"
+ilElemLoad ElemU1 = "ldelem.u1"
+ilElemLoad ElemI2 = "ldelem.i2"
+ilElemLoad ElemU2 = "ldelem.u2"
+ilElemLoad ElemI4 = "ldelem.i4"
+ilElemLoad ElemU4 = "ldelem.u4"
+ilElemLoad ElemI8 = "ldelem.i8"
+ilElemLoad ElemR4 = "ldelem.r4"
+ilElemLoad ElemR8 = "ldelem.r8"
+ilElemLoad ElemRef = "ldelem.ref"
+ilElemLoad ElemI = "ldelem.i"
+
+-- | Array element store spellings.
+ilElemStore :: ElemKind -> String
+ilElemStore ElemI1 = "stelem.i1"
+ilElemStore ElemU1 = "stelem.u1"
+ilElemStore ElemI2 = "stelem.i2"
+ilElemStore ElemU2 = "stelem.u2"
+ilElemStore ElemI4 = "stelem.i4"
+ilElemStore ElemU4 = "stelem.u4"
+ilElemStore ElemI8 = "stelem.i8"
+ilElemStore ElemR4 = "stelem.r4"
+ilElemStore ElemR8 = "stelem.r8"
+ilElemStore ElemRef = "stelem.ref"
+ilElemStore ElemI = "stelem.i"
+
+-- | Conversion spellings (unchecked only, per the Day-1 model).
+ilConvText :: ConvKind -> String
+ilConvText ConvI1 = "conv.i1"
+ilConvText ConvU1 = "conv.u1"
+ilConvText ConvI2 = "conv.i2"
+ilConvText ConvU2 = "conv.u2"
+ilConvText ConvI4 = "conv.i4"
+ilConvText ConvU4 = "conv.u4"
+ilConvText ConvI8 = "conv.i8"
+ilConvText ConvU8 = "conv.u8"
+ilConvText ConvR4 = "conv.r4"
+ilConvText ConvR8 = "conv.r8"
+ilConvText ConvRUn = "conv.r.un"
+
+-- | Field reference: @type [asm]ns.T::name@.
+ilFieldRefText :: FieldRefSite -> Either String String
+ilFieldRefText s = do
+  ty <- case frFieldType s of
+    TVoid -> Left "il: void field reference type"
+    t -> ilTypeText t
+  tr <- ilTypeRefText (frType s)
+  nm <- ilIdent (frName s)
+  return (ty ++ " " ++ tr ++ "::" ++ nm)
+
+-- | Managed method reference with its full signature. Generic
+-- instantiations ride angle brackets on the name.
+ilMethodRefText :: CallSite -> Either String String
+ilMethodRefText site = do
+  ret <- ilTypeText (csReturn site)
+  typ <- ilTypeRefText (csType site)
+  name <- ilIdent (csMethod site)
+  params <- mapM ilTypeText (csParams site)
+  gen <- case csGenericArgs site of
+    [] -> Right ""
+    args -> do
+      rendered <- mapM ilTypeText args
+      return ("<" ++ ilJoin ", " rendered ++ ">")
+  let inst = if csHasThis site then "instance " else ""
+  return (inst ++ ret ++ " " ++ typ ++ "::" ++ name ++ gen
+    ++ "(" ++ ilJoin ", " params ++ ")")
+
+-- | Constructor reference for @newobj@: @instance void T::.ctor(...)@.
+ilCtorText :: CallSite -> Either String String
+ilCtorText site = do
+  case csReturn site of
+    TVoid -> return ()
+    _ -> Left "il: newobj with non-void return"
+  typ <- ilTypeRefText (csType site)
+  name <- ilIdent (csMethod site)
+  params <- mapM ilTypeText (csParams site)
+  gen <- case csGenericArgs site of
+    [] -> Right ""
+    _ -> Left "il: generic newobj"
+  return ("instance void " ++ typ ++ "::" ++ name ++ gen
+    ++ "(" ++ ilJoin ", " params ++ ")")
+
+-- | Checked peak for one method: computed height agrees with a
+-- pinned @.maxstack@ and fits the two-byte header field.
+ilCheckedPeak :: CilMethod -> Either String Int
+ilCheckedPeak m = do
+  peak <- ilStackPeak m
+  case metMaxStack m of
+    Just h
+      | h == peak -> return ()
+      | otherwise -> Left ("il: maxstack mismatch in " ++ metName m)
+    Nothing -> return ()
+  when (peak > 65535) (Left ("il: maxstack overflow in " ++ metName m))
+  return peak
+
+-- | Fail-closed evaluation-stack peak for one method body: stack
+-- underflow, a @ret@ carrying the wrong height, an unbalanced join,
+-- or a bad branch target is @Left@. Mirrors the binary writer's
+-- worklist discipline over the same per-instruction effects, so a
+-- peak computed here agrees with the encoded method header.
+ilStackPeak :: CilMethod -> Either String Int
+ilStackPeak m = do
+  let (defs, real) = ilStripLabels (metBody m)
+  when (null real) (Left "il: empty method body")
+  let n = length real
+      arr = Map.fromDistinctAscList (zip [0 ..] real)
+      hasRet = case metReturn m of
+        TVoid -> False
+        _ -> True
+  ilFlow arr defs n hasRet (Map.singleton 0 0) [0] 0
+  where
+    ilFlow :: Map.Map Int CilInstr -> Map.Map String Int -> Int -> Bool
+      -> Map.Map Int Int -> [Int] -> Int -> Either String Int
+    ilFlow arr defs n hasRet depths work peak = case work of
+      [] -> Right peak
+      (idx : rest)
+        | idx < 0 || idx >= n -> Left "il: bad branch target"
+        | otherwise -> case Map.lookup idx depths of
+            Nothing -> ilFlow arr defs n hasRet depths rest peak
+            Just depth -> case Map.lookup idx arr of
+              Nothing -> Left "il: internal instruction index"
+              Just instr -> do
+                let (pops, pushes, ends) = ilEffect instr
+                when (depth < pops) (Left "il: stack underflow")
+                let after = depth - pops
+                    peak' = max peak (after + pushes)
+                case instr of
+                  IRet
+                    | after == (if hasRet then 1 else 0) ->
+                        ilFlow arr defs n hasRet depths rest peak'
+                    | otherwise -> Left "il: stack mismatch at ret"
+                  IThrow -> ilFlow arr defs n hasRet depths rest peak'
+                  IBr (Label t) ->
+                    ilJump arr defs n hasRet depths rest peak' t after
+                  IBrTrue (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBrFalse (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBeq (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBge (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBgeUn (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBgt (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBgtUn (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBle (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBleUn (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBlt (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBltUn (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  IBneUn (Label t) ->
+                    ilBranch2 arr defs n hasRet depths rest peak' idx t after
+                  ISwitch ls -> do
+                    (d1, w1) <- ilMergeFall n (idx + 1) after depths rest
+                    (d2, w2) <- ilMergeLabels defs ls after d1 w1
+                    ilFlow arr defs n hasRet d2 w2 peak'
+                  _
+                    | ends -> ilFlow arr defs n hasRet depths rest peak'
+                    | otherwise -> do
+                        (d1, w1) <- ilMergeFall n (idx + 1) (after + pushes)
+                          depths rest
+                        ilFlow arr defs n hasRet d1 w1 peak'
+    ilJump arr defs n hasRet depths work peak' t d = do
+      (d1, w1) <- ilMergeTarget defs t d depths work
+      ilFlow arr defs n hasRet d1 w1 peak'
+    ilBranch2 arr defs n hasRet depths work peak' idx t d = do
+      (d1, w1) <- ilMergeFall n (idx + 1) d depths work
+      (d2, w2) <- ilMergeTarget defs t d d1 w1
+      ilFlow arr defs n hasRet d2 w2 peak'
+
+-- | Merge the fall-through edge: past-the-end is refused.
+ilMergeFall :: Int -> Int -> Int -> Map.Map Int Int -> [Int]
+  -> Either String (Map.Map Int Int, [Int])
+ilMergeFall n target d depths work
+  | target >= n = Left "il: fall-through past last instruction"
+  | otherwise = ilMergeAt target d depths work
+
+-- | Merge one named label edge: unknown labels are refused.
+ilMergeTarget :: Map.Map String Int -> String -> Int
+  -> Map.Map Int Int -> [Int]
+  -> Either String (Map.Map Int Int, [Int])
+ilMergeTarget defs t d depths work = case Map.lookup t defs of
+  Nothing -> Left "il: unknown label"
+  Just ti -> ilMergeAt ti d depths work
+
+-- | Merge a list of label edges (switch dispatch).
+ilMergeLabels :: Map.Map String Int -> [Label] -> Int
+  -> Map.Map Int Int -> [Int]
+  -> Either String (Map.Map Int Int, [Int])
+ilMergeLabels _ [] _ ds w = Right (ds, w)
+ilMergeLabels defs (Label t : ts) d ds w = do
+  (ds1, w1) <- ilMergeTarget defs t d ds w
+  ilMergeLabels defs ts d ds1 w1
+
+-- | Join one edge: a second arrival with a different depth is an
+-- unbalanced stack and is refused.
+ilMergeAt :: Int -> Int -> Map.Map Int Int -> [Int]
+  -> Either String (Map.Map Int Int, [Int])
+ilMergeAt target d ds w = case Map.lookup target ds of
+  Nothing -> Right (Map.insert target d ds, target : w)
+  Just d0
+    | d0 == d -> Right (ds, w)
+    | otherwise -> Left "il: unbalanced stack at merge"
+
+-- | Label-stripped body with definition order, mirroring the
+-- binary writer's layout pass.
+ilStripLabels :: [CilInstr] -> (Map.Map String Int, [CilInstr])
+ilStripLabels = go 0 Map.empty []
+  where
+    go :: Int -> Map.Map String Int -> [CilInstr] -> [CilInstr]
+      -> (Map.Map String Int, [CilInstr])
+    go _ defs acc [] = (defs, reverse acc)
+    go idx defs acc (ILabel (Label n) : rest) =
+      go idx (Map.insert n idx defs) acc rest
+    go idx defs acc (instr : rest) = go (idx + 1) defs (instr : acc) rest
+
+-- | Per-instruction stack effect @(pops, pushes, terminal)@,
+-- mirroring the binary writer over the same instruction set.
+ilEffect :: CilInstr -> (Int, Int, Bool)
+ilEffect instr = case instr of
+  ILabel _ -> (0, 0, False)
+  INop -> (0, 0, False)
+  ILdcI4 _ -> (0, 1, False)
+  ILdcI8 _ -> (0, 1, False)
+  ILdcR4 _ -> (0, 1, False)
+  ILdcR8 _ -> (0, 1, False)
+  ILdStr _ -> (0, 1, False)
+  ILdNull -> (0, 1, False)
+  ILdArg _ -> (0, 1, False)
+  ILdLoc _ -> (0, 1, False)
+  IStLoc _ -> (1, 0, False)
+  IStArg _ -> (1, 0, False)
+  ILdArgA _ -> (0, 1, False)
+  ILdLocA _ -> (0, 1, False)
+  ILdInd _ -> (1, 1, False)
+  IStInd _ -> (2, 0, False)
+  ILdFld _ -> (1, 1, False)
+  ILdFldA _ -> (1, 1, False)
+  IStFld _ -> (2, 0, False)
+  ILdSFld _ -> (0, 1, False)
+  IStSFld _ -> (1, 0, False)
+  INewObj site -> (length (csParams site), 1, False)
+  ICall site -> (ilCallPops site, ilCallPushes site, False)
+  ICallVirt site -> (ilCallPops site, ilCallPushes site, False)
+  ILdftn _ -> (0, 1, False)
+  IRet -> (0, 0, True)
+  IAdd -> (2, 1, False)
+  ISub -> (2, 1, False)
+  IMul -> (2, 1, False)
+  IDiv -> (2, 1, False)
+  IDivUn -> (2, 1, False)
+  IRem -> (2, 1, False)
+  IRemUn -> (2, 1, False)
+  IAnd -> (2, 1, False)
+  IOr -> (2, 1, False)
+  IXor -> (2, 1, False)
+  IShl -> (2, 1, False)
+  IShr -> (2, 1, False)
+  IShrUn -> (2, 1, False)
+  INeg -> (1, 1, False)
+  INot -> (1, 1, False)
+  ICeq -> (2, 1, False)
+  ICgt -> (2, 1, False)
+  ICgtUn -> (2, 1, False)
+  IClt -> (2, 1, False)
+  ICltUn -> (2, 1, False)
+  IConv _ -> (1, 1, False)
+  IBr _ -> (0, 0, True)
+  IBrTrue _ -> (1, 0, False)
+  IBrFalse _ -> (1, 0, False)
+  IBeq _ -> (2, 0, False)
+  IBge _ -> (2, 0, False)
+  IBgeUn _ -> (2, 0, False)
+  IBgt _ -> (2, 0, False)
+  IBgtUn _ -> (2, 0, False)
+  IBle _ -> (2, 0, False)
+  IBleUn _ -> (2, 0, False)
+  IBlt _ -> (2, 0, False)
+  IBltUn _ -> (2, 0, False)
+  IBneUn _ -> (2, 0, False)
+  ISwitch _ -> (1, 0, False)
+  IDup -> (1, 2, False)
+  IPop -> (1, 0, False)
+  IBox _ -> (1, 1, False)
+  IUnboxAny _ -> (1, 1, False)
+  ICastClass _ -> (1, 1, False)
+  IIsInst _ -> (1, 1, False)
+  INewArr _ -> (1, 1, False)
+  ILdLen -> (1, 1, False)
+  ILdElemA _ -> (2, 1, False)
+  ILdElem _ -> (2, 1, False)
+  IStElem _ -> (3, 0, False)
+  IThrow -> (1, 0, True)
+  IVolatile inner -> ilEffect inner
+  ITail inner -> ilEffect inner
+  where
+    ilCallPops :: CallSite -> Int
+    ilCallPops site = length (csParams site)
+      + (if csHasThis site then 1 else 0)
+    ilCallPushes :: CallSite -> Int
+    ilCallPushes site = case csReturn site of
+      TVoid -> 0
+      _ -> 1
 
