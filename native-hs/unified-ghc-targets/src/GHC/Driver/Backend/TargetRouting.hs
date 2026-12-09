@@ -10,9 +10,12 @@
 -- triple into one 'RoutedLowering', refusing unknown spellings,
 -- mismatched backend/target pairs, malformed triples, and arches
 -- the leg cannot lower; 'renderRoutedLowering' renders the
--- deterministic lowering bytes; 'routeNcgAsmTarget' routes one
--- @NCG@ assembly request at the real emitter
--- (@GHC.Driver.Backend.NcgEmitter@) triples and flavors.
+-- deterministic lowering bytes; 'routingCompileTriple' with
+-- 'routingFrontendTarget' and 'routeBackendCompile' agree a bare
+-- @--backend@ spelling (plus an optional explicit triple) into one
+-- routed lowering for the end-to-end compile path;
+-- 'routeNcgAsmTarget' routes one @NCG@ assembly request at the real
+-- emitter (@GHC.Driver.Backend.NcgEmitter@) triples and flavors.
 --
 -- Everything here runs in-process in linked-in Haskell: no Python
 -- (@INV-COMP-006@), no build-description evaluation at dispatch time,
@@ -26,6 +29,9 @@ module GHC.Driver.Backend.TargetRouting
   , routingObjectFormat
   , routingLinkerHook
   , routingProfileRow
+  , routingCompileTriple
+  , routingFrontendTarget
+  , routeBackendCompile
   , parseRoutingTarget
   , routeTargetLowering
   , renderRoutedLowering
@@ -222,6 +228,59 @@ routeNcgAsmTarget leg triple
         )
   | otherwise = routingNcgAsmFlavor triple
 
+-- | Canonical compile triple of a leg: a well-formed
+-- @arch-vendor-os@ triple 'routeTargetLowering' accepts for the
+-- leg. Native legs name their host assembly triple; managed legs
+-- name their recorded compatibility triple. This is deliberately
+-- distinct from 'routingTriple' (the @INV-COMP-003@ claim string,
+-- @llvm-bitcode@ for the LLVM leg), which is not a parseable triple.
+-- See Note [Target Routing].
+routingCompileTriple :: BackendLeg -> String
+routingCompileTriple NcgLeg = "aarch64-apple-darwin"
+routingCompileTriple LlvmLeg = "aarch64-apple-darwin"
+routingCompileTriple JvmLeg = "jvm-unknown-java25"
+routingCompileTriple ClrLeg = "clr-unknown-clr10"
+routingCompileTriple WasmGcLeg = "wasm32-unknown-wasmgc"
+
+-- | In-process frontend target profile ('GHC.Driver.InProcFrontend'
+-- @supportedTargets@) a leg lowers through: the managed legs map to
+-- @jvm25@, @clr10@, @llvm-phase-b@, and @wasmgc@. The native @NCG@
+-- leg has no MSTG profile (its lowering is native STG routed at the
+-- assembly emitter), so it fails closed here rather than silently
+-- borrowing a managed profile.
+-- See Note [Target Routing].
+routingFrontendTarget :: BackendLeg -> Either String String
+routingFrontendTarget JvmLeg = Right "jvm25"
+routingFrontendTarget ClrLeg = Right "clr10"
+routingFrontendTarget LlvmLeg = Right "llvm-phase-b"
+routingFrontendTarget WasmGcLeg = Right "wasmgc"
+routingFrontendTarget NcgLeg =
+  Left
+    ( "routing: leg ncg has no MSTG frontend target"
+        ++ " (refusing rather than lowering native STG under a managed profile)"
+    )
+
+-- | Agree a bare @--backend@ spelling, with an optional explicit
+-- target triple, into one routed lowering: the spelling parses,
+-- the target side names the same leg, and the triple (the leg's
+-- 'routingCompileTriple' when none is supplied) is well-formed with
+-- an arch the leg lowers. Unknown spellings, malformed triples, and
+-- unsupported arches fail closed before any byte is described.
+-- See Note [Target Routing].
+routeBackendCompile :: String -> Maybe String -> Either String RoutedLowering
+routeBackendCompile backendRaw tripleRaw =
+  case parseBackendLeg backendRaw of
+    Left err -> Left err
+    Right leg ->
+      case tripleRaw of
+        Nothing ->
+          routeTargetLowering
+            backendRaw
+            (backendLegName leg)
+            (routingCompileTriple leg)
+        Just triple ->
+          routeTargetLowering backendRaw (backendLegName leg) triple
+
 -- | 'False': the router negotiates in-process with no
 -- build-description evaluation at dispatch time.
 -- See Note [Target Routing].
@@ -244,5 +303,11 @@ targetRoutingUsesHadrian = False
 -- pairs, malformed triples on either side, out-of-set arches, and
 -- foreign legs or managed triples routed at the native emitter are
 -- 'Left', never a silent default, a silent drop, or a misrouted
--- emission.
+-- emission. The end-to-end compile helpers extend the same contract
+-- to a bare @--backend@ spelling: 'routingCompileTriple' names a
+-- parseable canonical triple per leg, 'routingFrontendTarget' names
+-- the MSTG profile per managed leg (refusing the native leg, whose
+-- lowering is STG at the assembly emitter), and 'routeBackendCompile'
+-- agrees spelling, leg, and triple (canonical or explicit) through
+-- 'routeTargetLowering' before any byte is described.
 -- See Note [Target Routing].

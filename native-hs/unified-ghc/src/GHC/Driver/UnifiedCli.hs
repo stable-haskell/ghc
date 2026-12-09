@@ -40,6 +40,10 @@
 -- See Note [E1 in-process compile and CAS link wiring].
 -- See Note [F daemon epoch and GHC compatibility wiring].
 -- See Note [Phase G driver probes].
+-- Goal 0037 Phase H wires the end-to-end backend compile shape
+-- (@--backend=\<leg\> -c FILE.hs -o OUT@) in-process through the
+-- frontend, target routing, and CAS linker; see
+-- Note [Phase H end-to-end backend compile].
 module GHC.Driver.UnifiedCli
   ( UnifiedMode (..)
   , DriverProbe (..)
@@ -57,21 +61,49 @@ module GHC.Driver.UnifiedCli
   , parseLinkArgs
   , splitCasEpochQuad
   , LinkRequest (..)
+  , BackendCompileRequest (..)
+  , parseBackendCompileArgs
+  , serveBackendCompile
   ) where
 
 import Control.Exception (IOException, evaluate, try)
 import Control.Monad (replicateM)
 import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.Either (isLeft)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort)
 import qualified Data.List as List (foldl')
+import GHC.Driver.Backend.Registry
+  ( BackendLeg (..)
+  , backendLegName
+  , renderBackendTriple
+  )
+import GHC.Driver.Backend.TargetRouting
+  ( RoutedLowering (..)
+  , renderRoutedLowering
+  , routeBackendCompile
+  , routeNcgAsmTarget
+  , routingFrontendTarget
+  )
 import GHC.Driver.InProcFrontend
   ( FrontendConfig (..)
+  , FrontendError
   , FrontendSource (..)
+  , MstgModule (..)
+  , StgArg (..)
+  , StgBind (..)
+  , StgExpr (..)
+  , StgModule (..)
+  , StgRhs (..)
+  , coreToStg
   , defaultFrontendConfig
+  , defaultTcConfig
+  , lintCoreModule
+  , lintStgModule
+  , parseFrontend
   , renderFrontendError
   , renderMstgModule
   , runInProcFrontend
+  , typecheckDesugar
   )
 import GHC.Driver.UnifiedCasLinker
   ( CasEpoch
@@ -87,6 +119,8 @@ import GHC.Driver.UnifiedCasLinker
   , renderCasError
   , renderCasKey
   , casPut
+  , casGet
+  , sha256Hex
   )
 import qualified GHC.Driver.UnifiedCasLinker as CasLinker
 import GHC.Driver.UnifiedDaemon
@@ -131,7 +165,7 @@ import GHC.Driver.UnifiedPkgDb
 import System.Directory (findExecutable, listDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
-import System.IO (Handle, IOMode (ReadMode), hFileSize, hFlush, hGetChar,
+import System.IO (Handle, IOMode (ReadMode, WriteMode), hFileSize, hFlush, hGetChar,
                   hPutStr, hPutStrLn, hSetBinaryMode, stdin, stdout, stderr,
                   withFile)
 import System.IO.Error (isEOFError)
@@ -184,6 +218,7 @@ data UnifiedMode
   | UnifiedServe
   | UnifiedCompileInproc [String]
   | UnifiedLinkCas [String]
+  | UnifiedBackendCompile [String]
   | UnifiedDaemonExt DaemonExt
   | UnifiedGhcCompat CompatProbe
   | UnifiedDriverProbe DriverProbe
@@ -208,7 +243,7 @@ data DriverProbe
 -- See Note [Unified GHC dispatch].
 -- See Note [D1 flags and package-db wiring].
 unifiedUsage :: String
-unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health [FINGERPRINT] | --stop-stale FINGERPRINT | --self-check | --help | --show-options | --supported-extensions | --supported-languages | --print-global-package-db | -v[N] | --info | --print-libdir | --show-iface FILE | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | <ghc-args>...)"
+unifiedUsage = "usage: unified-ghc (--daemon | serve | --lsp | --dap | --mcp [--seed FILE]... | --version | --health [FINGERPRINT] | --stop-stale FINGERPRINT | --self-check | --help | --show-options | --supported-extensions | --supported-languages | --print-global-package-db | -v[N] | --info | --print-libdir | --show-iface FILE | --show-flags [FLAG]... | --resolve-pkgs PRESENTER [--db DIR]... [-- PKGFLAG]... | --compile-inproc [--target TARGET] FILE | --link-cas PRESENTER [--put UID=CONTENT]... [--unit ID[:DEP1,DEP2]]... | --backend=LEG [--target TRIPLE] -c FILE.hs -o OUT | <ghc-args>...)"
 
 -- | Banner for the resident supervisor, printed once to stderr: it is
 -- machine-readable on stdout-safe stderr and never pollutes the line
@@ -251,6 +286,8 @@ classifyUnifiedArgs ["--daemon"] = Right UnifiedServe
 classifyUnifiedArgs ["serve"] = Right UnifiedServe
 classifyUnifiedArgs ("--compile-inproc" : rest) = Right (UnifiedCompileInproc rest)
 classifyUnifiedArgs ("--link-cas" : rest) = Right (UnifiedLinkCas rest)
+classifyUnifiedArgs args
+  | hasBackendToken args = Right (UnifiedBackendCompile args)
 classifyUnifiedArgs args =
   case classifyDaemonArgs args of
     Right daemonMode -> Right (UnifiedDaemon daemonMode)
@@ -359,6 +396,7 @@ serveUnified mode =
     UnifiedServe -> serveSupervisor
     UnifiedCompileInproc compileArgs -> serveCompileInproc compileArgs
     UnifiedLinkCas linkArgs -> serveLinkCas linkArgs
+    UnifiedBackendCompile backendArgs -> serveBackendCompile backendArgs
     UnifiedDaemonExt ext -> serveDaemonExt ext
     UnifiedGhcCompat probe -> serveGhcCompat probe
     UnifiedDriverProbe probe -> serveDriverProbe probe
@@ -1013,6 +1051,419 @@ serveLinkCas linkArgs =
       return (ExitFailure 1)
     refuseCas :: CasError -> IO ExitCode
     refuseCas casErr = refuse ("unified-ghc: " ++ renderCasError casErr)
+
+-- End-to-end backend compilation: `--backend=<leg> -c FILE.hs -o OUT`.
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Note [Phase H end-to-end backend compile]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Phase H claims exactly the argv shapes carrying a @--backend@
+-- token (@--backend=\<leg\>@ or @--backend \<leg\>@, in any operand
+-- position) and serves them in-process as one compile:
+--
+-- * 'GHC.Driver.Backend.TargetRouting.routeBackendCompile' agrees
+--   the backend spelling with the leg's canonical compile triple
+--   (or an explicit @--target@ triple) fail-closed: unknown legs,
+--   malformed triples, and architectures the leg cannot lower are
+--   refused before any source is read.
+-- * The managed legs (@jvm@, @clr@, @llvm@, @wasmgc@) lower through
+--   'runInProcFrontend' at the profile named by
+--   'GHC.Driver.Backend.TargetRouting.routingFrontendTarget'; the
+--   native @ncg@ leg lowers through the same frontend stages
+--   (parse, desugar, both lint hooks, STG) and is additionally
+--   routed at the assembly emitter by
+--   'GHC.Driver.Backend.TargetRouting.routeNcgAsmTarget'.
+-- * The object bytes -- the routed-lowering render followed by the
+--   MSTG 3.0 render (managed) or STG render (@ncg@) -- are stored
+--   in the in-process CAS under a deterministic epoch derived from
+--   the leg and triple (INV-COMP-008: rotating either rotates every
+--   key), read back with 'casGet', and verified closed-world with
+--   'linkAndVerify' before the @-o@ file is written with case and
+--   epoch receipts. Success is silent on stdout and stderr.
+--
+-- Every malformed shape (empty or duplicated @--backend@, missing
+-- @-c@, missing or duplicated @-o@, a missing, surplus, or
+-- non-@.hs@ source, unknown flags) and every pipeline or IO refusal
+-- fails closed: a diagnostic on stderr, zero stdout bytes, no output
+-- file, exit 1. Argv without a @--backend@ token is untouched, so
+-- the forwarded compiler passthrough (and with it the stage-2
+-- bootstrap fold, whose compiler invocations never carry the token)
+-- keeps its exact Phase-A meaning. Everything runs in linked-in
+-- Haskell: no subprocess, Hadrian-free, zero Python.
+--
+-- See Note [Phase H end-to-end backend compile].
+-- See Note [Target Routing].
+
+-- | One end-to-end backend-compile request: the backend spelling,
+-- the optional explicit target triple, the one @.hs@ source, and
+-- the output object path.
+-- See Note [Phase H end-to-end backend compile].
+data BackendCompileRequest = BackendCompileRequest
+  { bcrBackend :: !String
+  , bcrTriple :: !(Maybe String)
+  , bcrSource :: !FilePath
+  , bcrOutput :: !FilePath
+  } deriving (Eq, Show)
+
+-- | Scratch state while scanning backend-compile operands.
+-- See Note [Phase H end-to-end backend compile].
+data BackendTokens = BackendTokens
+  { btBackend :: !(Maybe String)
+  , btTriple :: !(Maybe String)
+  , btCompile :: !Bool
+  , btSources :: ![FilePath]
+  , btOutput :: !(Maybe FilePath)
+  }
+
+-- | True for a token carrying a backend selection (@--backend@ or
+-- @--backend=\<leg\>@). Only such argv is claimed by Phase H; every
+-- other argv keeps its earlier classification.
+-- See Note [Phase H end-to-end backend compile].
+hasBackendToken :: [String] -> Bool
+hasBackendToken tokens = any isBackendToken tokens
+
+-- | True for one backend-selection token.
+-- See Note [Phase H end-to-end backend compile].
+isBackendToken :: String -> Bool
+isBackendToken token =
+  token == "--backend" || "--backend=" `isPrefixOf` token
+
+-- | True for a flag-shaped operand (starts with @-@): such a token
+-- is never a leg, triple, source, or output value.
+-- See Note [Phase H end-to-end backend compile].
+isFlagToken :: String -> Bool
+isFlagToken token = "-" `isPrefixOf` token
+
+-- | Parse backend-compile operands in any order:
+-- @--backend=[=]LEG [--target[=]TRIPLE] -c FILE.hs -o OUT@ (with
+-- @-oOUT@ attached accepted). Anything else fails closed with the
+-- stderr diagnostic to print.
+-- See Note [Phase H end-to-end backend compile].
+parseBackendCompileArgs :: [String] -> Either String BackendCompileRequest
+parseBackendCompileArgs tokens =
+  case scanBackendTokens emptyBackendTokens tokens of
+    Left diagnostic -> Left diagnostic
+    Right state -> finishBackendTokens state
+
+-- | The empty operand scan.
+-- See Note [Phase H end-to-end backend compile].
+emptyBackendTokens :: BackendTokens
+emptyBackendTokens = BackendTokens Nothing Nothing False [] Nothing
+
+-- | Scan operands left to right, refusing duplicates, missing
+-- values, surplus sources, and unknown flags as they are seen.
+-- See Note [Phase H end-to-end backend compile].
+scanBackendTokens :: BackendTokens -> [String] -> Either String BackendTokens
+scanBackendTokens state [] = Right state
+scanBackendTokens state (tok : rest)
+  | "--backend=" `isPrefixOf` tok =
+      setBackendValue state (drop (length "--backend=") tok) rest
+  | tok == "--backend" =
+      case rest of
+        [] -> Left backendLegMissing
+        (value : more)
+          | isFlagToken value -> Left backendLegMissing
+          | otherwise -> setBackendValue state value more
+  | "--target=" `isPrefixOf` tok =
+      setTargetValue state (drop (length "--target=") tok) rest
+  | tok == "--target" =
+      case rest of
+        [] -> Left backendTripleMissing
+        (value : more)
+          | isFlagToken value -> Left backendTripleMissing
+          | otherwise -> setTargetValue state value more
+  | tok == "-c" =
+      case btCompile state of
+        True -> Left "unified-ghc: --backend compile takes at most one -c"
+        False -> scanBackendTokens state { btCompile = True } rest
+  | tok == "-o" =
+      case rest of
+        [] -> Left backendOutputMissing
+        (value : more)
+          | isFlagToken value || null value -> Left backendOutputMissing
+          | otherwise -> setOutputValue state value more
+  | "-outputdir" `isPrefixOf` tok =
+      Left ("unified-ghc: --backend compile: unexpected flag " ++ show tok)
+  | "-o" `isPrefixOf` tok && length tok > 2 =
+      setOutputValue state (drop 2 tok) rest
+  | isFlagToken tok =
+      Left ("unified-ghc: --backend compile: unexpected flag " ++ show tok)
+  | otherwise =
+      case btSources state of
+        [] -> scanBackendTokens state { btSources = [tok] } rest
+        _already ->
+          Left "unified-ghc: --backend compile takes at most one source file"
+
+-- | Diagnostic for a @--backend@ with no leg value.
+-- See Note [Phase H end-to-end backend compile].
+backendLegMissing :: String
+backendLegMissing =
+  "unified-ghc: --backend compile wants --backend=<leg> (want ncg|llvm|jvm|clr|wasmgc)"
+
+-- | Diagnostic for a @--target@ with no triple value.
+-- See Note [Phase H end-to-end backend compile].
+backendTripleMissing :: String
+backendTripleMissing =
+  "unified-ghc: --backend compile --target wants a target triple"
+
+-- | Diagnostic for an @-o@ with no output value.
+-- See Note [Phase H end-to-end backend compile].
+backendOutputMissing :: String
+backendOutputMissing =
+  "unified-ghc: --backend compile wants -o OUT"
+
+-- | Record one backend leg value; duplicates and empty values fail
+-- closed.
+-- See Note [Phase H end-to-end backend compile].
+setBackendValue :: BackendTokens -> String -> [String] -> Either String BackendTokens
+setBackendValue state value rest
+  | null value = Left backendLegMissing
+  | otherwise =
+      case btBackend state of
+        Just _seen ->
+          Left "unified-ghc: --backend compile takes at most one --backend"
+        Nothing -> scanBackendTokens state { btBackend = Just value } rest
+
+-- | Record one explicit target triple value; duplicates and empty
+-- values fail closed.
+-- See Note [Phase H end-to-end backend compile].
+setTargetValue :: BackendTokens -> String -> [String] -> Either String BackendTokens
+setTargetValue state value rest
+  | null value = Left backendTripleMissing
+  | otherwise =
+      case btTriple state of
+        Just _seen ->
+          Left "unified-ghc: --backend compile takes at most one --target"
+        Nothing -> scanBackendTokens state { btTriple = Just value } rest
+
+-- | Record the output path; duplicates fail closed.
+-- See Note [Phase H end-to-end backend compile].
+setOutputValue :: BackendTokens -> FilePath -> [String] -> Either String BackendTokens
+setOutputValue state value rest =
+  case btOutput state of
+    Just _seen ->
+      Left "unified-ghc: --backend compile takes at most one -o"
+    Nothing -> scanBackendTokens state { btOutput = Just value } rest
+
+-- | Close a completed operand scan into a request: a backend, one
+-- @.hs@ source, @-c@, and @-o@ are all required.
+-- See Note [Phase H end-to-end backend compile].
+finishBackendTokens :: BackendTokens -> Either String BackendCompileRequest
+finishBackendTokens state =
+  case btBackend state of
+    Nothing -> Left backendLegMissing
+    Just leg ->
+      case btSources state of
+        [] ->
+          Left "unified-ghc: --backend compile wants a source file (-c FILE.hs -o OUT)"
+        (source : [])
+          | null source || not (".hs" `isSuffixOf` source) ->
+              Left
+                ("unified-ghc: --backend compile wants a .hs source file, got "
+                  ++ show source)
+          | not (btCompile state) ->
+              Left
+                "unified-ghc: --backend compile wants -c (compile-only mode)"
+          | otherwise ->
+              case btOutput state of
+                Nothing -> Left backendOutputMissing
+                Just out
+                  | null out -> Left backendOutputMissing
+                  | otherwise ->
+                      Right
+                        (BackendCompileRequest leg (btTriple state) source out)
+        (_first : _second : _more) ->
+          Left "unified-ghc: --backend compile takes at most one source file"
+
+-- | Serve one end-to-end backend compile: parse the operands, agree
+-- the routing, read the one source, lower it in-process, store the
+-- object bytes in the CAS under a leg-and-triple epoch (verified by
+-- read-back and closed-world link check), and write the @-o@ file.
+-- Every failure prints a diagnostic on stderr with zero stdout
+-- bytes, writes no output file, and exits 1; success is silent.
+-- See Note [Phase H end-to-end backend compile].
+serveBackendCompile :: [String] -> IO ExitCode
+serveBackendCompile backendArgs =
+  case parseBackendCompileArgs backendArgs of
+    Left diagnostic -> refuseBackend diagnostic
+    Right request ->
+      case routeBackendCompile (bcrBackend request) (bcrTriple request) of
+        Left err -> refuseBackend ("unified-ghc: " ++ err)
+        Right routed -> do
+          contentOutcome <- try (readFile (bcrSource request)) :: IO (Either IOException String)
+          case contentOutcome of
+            Left _err -> refuseBackend ("unified-ghc: cannot read source file " ++ show (bcrSource request))
+            Right sourceText -> do
+              forced <- try (evaluate (length sourceText)) :: IO (Either IOException Int)
+              case forced of
+                Left _err -> refuseBackend ("unified-ghc: cannot read source file " ++ show (bcrSource request))
+                Right _length -> serveBackendPayload request routed sourceText
+  where
+    refuseBackend :: String -> IO ExitCode
+    refuseBackend diagnostic = do
+      hPutStrLn stderr diagnostic
+      return (ExitFailure 1)
+
+-- | Lower one source under an agreed routing, store the object
+-- bytes in the CAS, verify the store read-back and the closed-world
+-- link order, then write the output file.
+-- See Note [Phase H end-to-end backend compile].
+serveBackendPayload :: BackendCompileRequest -> RoutedLowering -> String -> IO ExitCode
+serveBackendPayload request routed sourceText =
+  case compileBackendPayload routed sourceText of
+    Left diagnostic -> refusePayload diagnostic
+    Right (uid, content) ->
+      let legName = backendLegName (routedLeg routed)
+          tripleText = renderBackendTriple (routedTriple routed)
+      in case mkCasEpoch
+              (sha256Hex ("unified-ghc-compile compiler " ++ legName))
+              (sha256Hex ("unified-ghc-compile rts " ++ legName ++ " " ++ tripleText))
+              (sha256Hex ("unified-ghc-compile codegen " ++ legName))
+              "cas-schema-1" of
+          Left epochErr ->
+            refusePayload ("unified-ghc: " ++ CasLinker.renderEpochError epochErr)
+          Right epoch ->
+            case casPut emptyCasStore epoch (CasObject uid content) of
+              Left casErr -> refusePayloadCas casErr
+              Right (store, key) ->
+                case casGet store key of
+                  Left casErr -> refusePayloadCas casErr
+                  Right stored
+                    | stored /= content ->
+                        refusePayload "unified-ghc: cas round-trip mismatch; refusing"
+                    | otherwise ->
+                        case linkAndVerify epoch (epochFingerprint epoch) store [HomeUnit uid [] (renderCasKey key)] of
+                          Left casErr -> refusePayloadCas casErr
+                          Right _ordered ->
+                            let finalBytes = content ++ "cas-key: " ++ renderCasKey key ++ "\ncas-epoch: " ++ epochFingerprint epoch ++ "\n"
+                            in writeBackendObject (bcrOutput request) finalBytes
+  where
+    refusePayload :: String -> IO ExitCode
+    refusePayload diagnostic = do
+      hPutStrLn stderr diagnostic
+      return (ExitFailure 1)
+    refusePayloadCas :: CasError -> IO ExitCode
+    refusePayloadCas casErr =
+      refusePayload ("unified-ghc: " ++ renderCasError casErr)
+
+-- | Lower one source text under an agreed routing to its CAS unit
+-- identity (the module name) and exact object bytes: the
+-- routed-lowering render followed by the managed MSTG 3.0 render
+-- or, for the native leg, the routed assembly flavor line followed
+-- by the STG render.
+-- See Note [Phase H end-to-end backend compile].
+compileBackendPayload :: RoutedLowering -> String -> Either String (String, String)
+compileBackendPayload routed sourceText
+  | routedLeg routed == NcgLeg =
+      case routeNcgAsmTarget (routedLeg routed) (renderBackendTriple (routedTriple routed)) of
+        Left err -> Left err
+        Right flavor ->
+          case runNcgFrontend sourceText of
+            Left ferr -> Left (renderFrontendError ferr)
+            Right stg ->
+              Right
+                ( smModuleName stg
+                , renderRoutedLowering routed
+                    ++ "ncg-flavor: " ++ flavor ++ "\n"
+                    ++ renderStgModuleText stg
+                )
+  | otherwise =
+      case routingFrontendTarget (routedLeg routed) of
+        Left err -> Left err
+        Right target ->
+          case runInProcFrontend (defaultFrontendConfig { fcTarget = target }) (FrontendSource sourceText) of
+            Left ferr -> Left (renderFrontendError ferr)
+            Right mstg ->
+              Right
+                ( mmModuleName mstg
+                , renderRoutedLowering routed ++ renderMstgModule mstg
+                )
+
+-- | Run the native-leg frontend stages: parse, desugar, both lint
+-- hooks, and STG lowering, exactly the pipeline
+-- 'runInProcFrontend' runs before its MSTG step.
+-- See Note [Phase H end-to-end backend compile].
+runNcgFrontend :: String -> Either FrontendError StgModule
+runNcgFrontend sourceText =
+  case parseFrontend (FrontendSource sourceText) of
+    Left err -> Left err
+    Right hs ->
+      case typecheckDesugar defaultTcConfig hs of
+        Left err -> Left err
+        Right core ->
+          case lintCoreModule core of
+            Left err -> Left err
+            Right () ->
+              case coreToStg core of
+                Left err -> Left err
+                Right stg ->
+                  case lintStgModule stg of
+                    Left err -> Left err
+                    Right () -> Right stg
+
+-- | Render one STG module as deterministic compile-object bytes:
+-- header lines then bindings in source order, one per line.
+-- See Note [Phase H end-to-end backend compile].
+renderStgModuleText :: StgModule -> String
+renderStgModuleText stg =
+  unlines
+    ( [ "stg-module: " ++ smModuleName stg
+      , "stg-binds: " ++ show (length (smBinds stg))
+      ]
+        ++ map renderStgBindText (smBinds stg)
+    )
+
+-- | Render one STG binding with its arity stamp.
+-- See Note [Phase H end-to-end backend compile].
+renderStgBindText :: StgBind -> String
+renderStgBindText bind =
+  "bind " ++ sbName bind ++ "/" ++ show (length (sbArgs bind))
+    ++ " = " ++ renderStgRhsText (sbRhs bind)
+
+-- | Render one STG right-hand side.
+-- See Note [Phase H end-to-end backend compile].
+renderStgRhsText :: StgRhs -> String
+renderStgRhsText rhs =
+  case rhs of
+    StgRhsCon name args -> name ++ "(" ++ renderStgArgsText args ++ ")"
+    StgRhsThunk body -> renderStgExprText body
+
+-- | Render one STG expression in canonical prefix form.
+-- See Note [Phase H end-to-end backend compile].
+renderStgExprText :: StgExpr -> String
+renderStgExprText expr =
+  case expr of
+    StgVar name -> name
+    StgLit n -> show n
+    StgApp headName args -> headName ++ "(" ++ renderStgArgsText args ++ ")"
+    StgLam params body -> "\\" ++ unwords params ++ " -> " ++ renderStgExprText body
+    StgLet name rhs inner ->
+      "let " ++ name ++ " = " ++ renderStgRhsText rhs ++ " in " ++ renderStgExprText inner
+
+-- | Render STG arguments as a comma-separated list.
+-- See Note [Phase H end-to-end backend compile].
+renderStgArgsText :: [StgArg] -> String
+renderStgArgsText args = intercalate ", " (map renderStgArgText args)
+
+-- | Render one STG argument.
+-- See Note [Phase H end-to-end backend compile].
+renderStgArgText :: StgArg -> String
+renderStgArgText arg =
+  case arg of
+    StgArgVar name -> name
+    StgArgLit n -> show n
+
+-- | Write the verified object bytes to the @-o@ path (the handle is
+-- flushed inside the guarded action, so a short write fails closed
+-- instead of leaving a silent truncation).
+-- See Note [Phase H end-to-end backend compile].
+writeBackendObject :: FilePath -> String -> IO ExitCode
+writeBackendObject out bytes = do
+  outcome <- try (withFile out WriteMode (\handle -> hPutStr handle bytes >> hFlush handle)) :: IO (Either IOException ())
+  case outcome of
+    Left _err -> do
+      hPutStrLn stderr ("unified-ghc: cannot write output file " ++ show out)
+      return (ExitFailure 1)
+    Right () -> return ExitSuccess
 
 -- Resident supervisor: `--daemon` / `serve`.
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1703,6 +2154,12 @@ selfChecks =
       && handleSupervisorEpoch ["handshake"] == Just "error: malformed epoch handshake (wants handshake FINGERPRINT)")
   , check "mcp stale epoch rejects" (handleMcpLine ("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\",\"epoch\":\"" ++ stalePeer activeDaemonEpochFingerprint ++ "\"}") == Just ("{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32000,\"message\":\"stale epoch; refusing\"}}"))
   , check "mcp epoch notification silent" (handleMcpLine ("{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"epoch\":\"" ++ stalePeer activeDaemonEpochFingerprint ++ "\"}") == Nothing)
+  , check "classify backend compile" (classifyUnifiedArgs ["--backend=jvm", "-c", "Foo.hs", "-o", "Foo.o"] == Right (UnifiedBackendCompile ["--backend=jvm", "-c", "Foo.hs", "-o", "Foo.o"]))
+  , check "classify backend compile reordered" (classifyUnifiedArgs ["-c", "Foo.hs", "--backend=clr", "-oFoo.o"] == Right (UnifiedBackendCompile ["-c", "Foo.hs", "--backend=clr", "-oFoo.o"]))
+  , check "parse backend compile" (parseBackendCompileArgs ["--backend=jvm", "-c", "Foo.hs", "-o", "Foo.o"] == Right (BackendCompileRequest "jvm" Nothing "Foo.hs" "Foo.o"))
+  , check "parse backend compile triple" (parseBackendCompileArgs ["--target=x86_64-unknown-linux", "--backend", "ncg", "-c", "Foo.hs", "-o", "Foo.o"] == Right (BackendCompileRequest "ncg" (Just "x86_64-unknown-linux") "Foo.hs" "Foo.o"))
+  , check "refuse backend compile shapes" (isLeft (parseBackendCompileArgs ["--backend=jvm", "Foo.hs", "-o", "Foo.o"]) && isLeft (parseBackendCompileArgs ["--backend=jvm", "-c", "Foo.hs"]) && isLeft (parseBackendCompileArgs ["--backend=", "-c", "Foo.hs", "-o", "Foo.o"]) && isLeft (parseBackendCompileArgs ["--backend=jvm", "--backend=clr", "-c", "Foo.hs", "-o", "Foo.o"]) && isLeft (parseBackendCompileArgs ["--backend=jvm", "-c", "Foo.txt", "-o", "Foo.o"]) && isLeft (parseBackendCompileArgs ["--backend=jvm", "-c", "Foo.hs", "-o", "Foo.o", "--frobnicate"]))
+  , check "route backend compile refusals" (isLeft (routeBackendCompile "bogus" Nothing) && isLeft (routeBackendCompile "llvm" (Just "riscv64-unknown-linux")) && isLeft (routeBackendCompile "ncg" (Just "riscv64-unknown-linux")) && isLeft (routingFrontendTarget NcgLeg))
   ]
   where
     check name ok = (name, ok)
