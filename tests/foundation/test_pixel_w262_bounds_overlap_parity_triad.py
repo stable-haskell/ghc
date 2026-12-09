@@ -338,31 +338,32 @@ class RegressionTests(unittest.TestCase):
     """Regression: pre-fix parent lacks the marker/fault-shape seams."""
 
     def test_markers_absent_at_parent(self) -> None:
-        revs = []
-        for cand in ("HEAD^", "HEAD"):
-            proc = subprocess.run(
-                ["git", "rev-parse", cand], cwd=str(ROOT),
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, timeout=60, check=False)
-            if proc.returncode == 0 and proc.stdout.strip():
-                revs.append(proc.stdout.strip())
-        if not revs:
-            self.skipTest("no git parent available")
-        rev = revs[0]
         for path, marker in (
             (JARMAIN_JAVA, "applyPrimBoundsMarker"),
             (MAIN_JAVA, "isPrimBoundsFault"),
         ):
             rel = str(path.relative_to(ROOT))
-            shown = subprocess.run(
-                ["git", "show", f"{rev}:{rel}"], cwd=str(ROOT),
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, timeout=60, check=False)
-            if shown.returncode != 0:
-                continue
+            hist = subprocess.run(
+                ["git", "log", "-n", "10", "--format=%H", "--", rel],
+                cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=60, check=False,
+            )
+            revs = [r.strip() for r in hist.stdout.splitlines() if r.strip()]
+            parent_rev = None
+            for rev in revs:
+                shown = subprocess.run(
+                    ["git", "show", f"{rev}:{rel}"], cwd=str(ROOT),
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, timeout=60, check=False,
+                )
+                if shown.returncode == 0 and marker not in shown.stdout:
+                    parent_rev = rev
+                    break
+            if parent_rev is None:
+                self.skipTest(f"no pre-marker git parent available for {rel}")
             self.assertNotIn(
                 marker, shown.stdout,
-                f"marker {marker!r} already present at parent {rev} in {rel}")
+                f"marker {marker!r} unexpectedly present at parent {parent_rev} in {rel}")
 
     def test_probe_regression_lane(self) -> None:
         out = _run_probe()

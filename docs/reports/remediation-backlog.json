@@ -102,926 +102,6 @@
       "title": "Perf wave regression: word-bitops:direct (+15.0% vs prev wave)"
     },
     {
-      "detail": "Test cmm/should_compile:T20725 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "cmm/should_compile:T20725"
-      },
-      "id": "ts-regression-temurin-jar-normal-cmm-should-compile-t20725",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: cmm/should_compile:T20725 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test pmcheck/should_compile:pmc009 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "pmcheck/should_compile:pmc009"
-      },
-      "id": "ts-regression-temurin-jar-normal-pmcheck-should-compile-pmc009",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: pmcheck/should_compile:pmc009 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test pmcheck/should_compile:T24824 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "pmcheck/should_compile:T24824"
-      },
-      "id": "ts-regression-temurin-jar-normal-pmcheck-should-compile-t24824",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: pmcheck/should_compile:T24824 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:LiftErrMsg was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsg.run/LiftErrMsg.stderr.normalised 2026-12-08 21:00:02.217882419 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsg.run/LiftErrMsg.comp.stderr.normalised 2026-12-08 21:00:02.217990755 -0800 @@ -1,40 +1,13 @@ -LiftErrMsg.hs:14:11: [GHC-28914] - Level \u2018id\u2019 is bound at level 0 but used at level 1 - Could not be r",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsg.run/LiftErrMsg.stderr.normalised 2026-12-08 21:00:02.217882419 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsg.run/LiftErrMsg.comp.stderr.normalised 2026-12-08 21:00:02.217990755 -0800 @@ -1,40 +1,13 @@ -LiftErrMsg.hs:14:11: [GHC-28914] - Level \u2018id\u2019 is bound at level 0 but used at level 1 - Could not be r",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:LiftErrMsg"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-lifterrmsg",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:LiftErrMsg [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:LiftErrMsgTyped was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsgTyped.run/LiftErrMsgTyped.stderr.normalised 2026-12-08 21:00:02.304487808 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsgTyped.run/LiftErrMsgTyped.comp.stderr.normalised 2026-12-08 21:00:02.304611645 -0800 @@ -1,35 +1,13 @@ -LiftErrMsgTyped.hs:14:12: [GHC-28914] - Level \u2018id\u2019 is bound at level 0 but used at",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsgTyped.run/LiftErrMsgTyped.stderr.normalised 2026-12-08 21:00:02.304487808 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/LiftErrMsgTyped.run/LiftErrMsgTyped.comp.stderr.normalised 2026-12-08 21:00:02.304611645 -0800 @@ -1,35 +1,13 @@ -LiftErrMsgTyped.hs:14:12: [GHC-28914] - Level \u2018id\u2019 is bound at level 0 but used at",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:LiftErrMsgTyped"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-lifterrmsgtyped",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:LiftErrMsgTyped [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:QQError was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/QQError.run/QQError.stderr.normalised 2026-12-08 21:00:02.211145633 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/QQError.run/QQError.comp.stderr.normalised 2026-12-08 21:00:02.211274137 -0800 @@ -1,19 +1,13 @@ -QQError.hs:5:12: [GHC-83865] - Couldn't match expected type \u2018GHC.Internal.TH.Quote.QuasiQuoter\u2019 - with actual type",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/QQError.run/QQError.stderr.normalised 2026-12-08 21:00:02.211145633 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/QQError.run/QQError.comp.stderr.normalised 2026-12-08 21:00:02.211274137 -0800 @@ -1,19 +1,13 @@ -QQError.hs:5:12: [GHC-83865] - Couldn't match expected type \u2018GHC.Internal.TH.Quote.QuasiQuoter\u2019 - with actual type",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:QQError"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-qqerror",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:QQError [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T10384 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/T10384.run/T10384.stderr.normalised 2026-12-08 21:00:00.015355014 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/T10384.run/T10384.comp.stderr.normalised 2026-12-08 21:00:00.015472142 -0800 @@ -1,7 +1,13 @@ -T10384.hs:3:37: [GHC-28914] - Level \u2018y\u2019 is bound at level 0 but used at level 1 - Could not be resolved by implicit lif",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/T10384.run/T10384.stderr.normalised 2026-12-08 21:00:00.015355014 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/T10384.run/T10384.comp.stderr.normalised 2026-12-08 21:00:00.015472142 -0800 @@ -1,7 +1,13 @@ -T10384.hs:3:37: [GHC-28914] - Level \u2018y\u2019 is bound at level 0 but used at level 1 - Could not be resolved by implicit lif",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T10384"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t10384",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T10384 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T17857 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T17857"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t17857",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T17857 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T18103 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T18103"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t18103",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T18103 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T18521 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T18521"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t18521",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T18521 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T20472_quotes was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T20472_quotes"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t20472-quotes",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T20472_quotes [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T20688 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T20688"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t20688",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T20688 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T21619 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T21619"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t21619",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T21619 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T2931 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T2931"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t2931",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T2931 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T4056 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T4056"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t4056",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T4056 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T4169 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T4169"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t4169",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T4169 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T4170 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T4170"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t4170",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T4170 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T5721 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T5721"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t5721",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T5721 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T6062 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T6062"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t6062",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T6062 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T8455 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T8455"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t8455",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T8455 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T8759a was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T8759a"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t8759a",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T8759a [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:T9824 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:T9824"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-t9824",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:T9824 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_abstractFamily was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_abstractFamily.run/TH_abstractFamily.stderr.normalised 2026-12-08 21:00:01.350817033 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_abstractFamily.run/TH_abstractFamily.comp.stderr.normalised 2026-12-08 21:00:01.351260047 -0800 @@ -1,5 +1,13 @@ - -TH_abstractFamily.hs:11:7: [GHC-65904] - abstract closed type family not ",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_abstractFamily.run/TH_abstractFamily.stderr.normalised 2026-12-08 21:00:01.350817033 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_abstractFamily.run/TH_abstractFamily.comp.stderr.normalised 2026-12-08 21:00:01.351260047 -0800 @@ -1,5 +1,13 @@ - -TH_abstractFamily.hs:11:7: [GHC-65904] - abstract closed type family not ",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_abstractFamily"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-abstractfamily",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_abstractFamily [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_bracket1 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_bracket1"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-bracket1",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_bracket1 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_bracket2 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_bracket2"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-bracket2",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_bracket2 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_bracket3 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_bracket3"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-bracket3",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_bracket3 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_double_splice was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_double_splice.run/TH_double_splice.stderr.normalised 2026-12-08 21:00:01.760155355 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_double_splice.run/TH_double_splice.comp.stderr.normalised 2026-12-08 21:00:01.760291484 -0800 @@ -1,8 +1,13 @@ -TH_double_splice.hs:6:12: [GHC-26759] - Unexpected top-level splice. - In the u",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_double_splice.run/TH_double_splice.stderr.normalised 2026-12-08 21:00:01.760155355 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_double_splice.run/TH_double_splice.comp.stderr.normalised 2026-12-08 21:00:01.760291484 -0800 @@ -1,8 +1,13 @@ -TH_double_splice.hs:6:12: [GHC-26759] - Unexpected top-level splice. - In the u",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_double_splice"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-double-splice",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_double_splice [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_localname was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_localname.run/TH_localname.stderr.normalised 2026-12-08 21:00:01.366958893 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_localname.run/TH_localname.comp.stderr.normalised 2026-12-08 21:00:01.367234817 -0800 @@ -1,7 +1,13 @@ -TH_localname.hs:3:14: [GHC-28914] - Level \u2018y\u2019 is bound at level 0 but used at level 1 - Could n",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_localname.run/TH_localname.stderr.normalised 2026-12-08 21:00:01.366958893 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_localname.run/TH_localname.comp.stderr.normalised 2026-12-08 21:00:01.367234817 -0800 @@ -1,7 +1,13 @@ -TH_localname.hs:3:14: [GHC-28914] - Level \u2018y\u2019 is bound at level 0 but used at level 1 - Could n",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_localname"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-localname",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_localname [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_nested_splice was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_nested_splice"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-nested-splice",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_nested_splice [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_reifyType1 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_reifyType1"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-reifytype1",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_reifyType1 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_reifyType2 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_reifyType2"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-reifytype2",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_reifyType2 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_repE1 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_repE1"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-repe1",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_repE1 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_repE3 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_repE3"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-repe3",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_repE3 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_scope was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_scope"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-scope",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_scope [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_tf2 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_tf2"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-tf2",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_tf2 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_top_splice was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_top_splice.run/TH_top_splice.stderr.normalised 2026-12-08 21:00:01.453777664 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_top_splice.run/TH_top_splice.comp.stderr.normalised 2026-12-08 21:00:01.453927460 -0800 @@ -1,6 +1,13 @@ - -TH_top_splice.hs:6:7: [GHC-26759] - Unexpected top-level splice. - In the untyped splice:",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_top_splice.run/TH_top_splice.stderr.normalised 2026-12-08 21:00:01.453777664 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TH_top_splice.run/TH_top_splice.comp.stderr.normalised 2026-12-08 21:00:01.453927460 -0800 @@ -1,6 +1,13 @@ - -TH_top_splice.hs:6:7: [GHC-26759] - Unexpected top-level splice. - In the untyped splice:",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_top_splice"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-top-splice",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_top_splice [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TH_typed_csp was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TH_typed_csp"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-th-typed-csp",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TH_typed_csp [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test quotes:TTH_top_splice was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.stderr.normalised 2026-12-08 21:00:01.730065369 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.comp.stderr.normalised 2026-12-08 21:00:01.730209290 -0800 @@ -1,5 +1,13 @@ -TTH_top_splice.hs:6:7: [GHC-26759] - Unexpected top-level splice. - In the typed Templa",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: stderr mismatch: stderr: ========== --- /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.stderr.normalised 2026-12-08 21:00:01.730065369 -0800 +++ /tmp/nix-shell.Gy668Z/jvm-ghc-runtests-top-92utyuhh/testsuite/tests/quotes/TTH_top_splice.run/TTH_top_splice.comp.stderr.normalised 2026-12-08 21:00:01.730209290 -0800 @@ -1,5 +1,13 @@ -TTH_top_splice.hs:6:7: [GHC-26759] - Unexpected top-level splice. - In the typed Templa",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "quotes:TTH_top_splice"
-      },
-      "id": "ts-regression-temurin-jar-normal-quotes-tth-top-splice",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: quotes:TTH_top_splice [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test simplCore/should_compile:T23864 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 199",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "simplCore/should_compile:T23864"
-      },
-      "id": "ts-regression-temurin-jar-normal-simplcore-should-compile-t23864",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: simplCore/should_compile:T23864 [temurin-jar/normal]"
-    },
-    {
-      "detail": "Test warnings/should_compile:T23212 was PASS in runtests:temurin-jar:normal:477d92864 (commit 477d92864) and became FAIL in runtests:temurin-jar:normal:ce75c261c (commit ce75c261c). Diagnostic: unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 202",
-      "est_min": 30,
-      "evidence": {
-        "detail_note": "unexpected failure: exit code non-0: stderr: ========== Traceback (most recent call last): File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3342, in <module> raise SystemExit(main()) ^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/ghc_testsuite_compiler_adapter.py\", line 3187, in main pkg_compat.parse_package_argv(forwarded), clean) ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ File \"/private/tmp/jvm-ghc-d3-clean/scripts/pixel_pkg_and_banner_compat.py\", line 202",
-        "facet": "temurin-jar/normal",
-        "latest_commit": "ce75c261c",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "latest_status": "FAIL",
-        "prev_commit": "477d92864",
-        "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-        "prev_status": "PASS",
-        "test": "warnings/should_compile:T23212"
-      },
-      "id": "ts-regression-temurin-jar-normal-warnings-should-compile-t23212",
-      "impact_score": 95.0,
-      "kind": "regression",
-      "priority": "P2",
-      "queue_role": "regression_alert",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Testsuite regression: warnings/should_compile:T23212 [temurin-jar/normal]"
-    },
-    {
       "detail": "Canonical warm cell rb-tree-map:default regressed from 1.813x to 1.983x (+9.4%) between 2026-12-02-post-527db397b-w94z and 2026-12-06-post-9ed229a39-s65.",
       "est_min": 35,
       "evidence": {
@@ -1062,13 +142,13 @@
       "title": "Perf wave regression: bignum-arith-show:arith (+9.1% vs prev wave)"
     },
     {
-      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 135,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "backpack/reexport:bkpreex01",
           "backpack/reexport:bkpreex02",
@@ -1089,13 +169,13 @@
       "title": "Gap cluster: backpack FAIL (135 tests, temurin-jar/normal)"
     },
     {
-      "detail": "71 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "71 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 71,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "codeGen/should_compile:T10518",
           "codeGen/should_compile:T10667",
@@ -1116,13 +196,13 @@
       "title": "Gap cluster: codeGen FAIL (71 tests, temurin-jar/normal)"
     },
     {
-      "detail": "60 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "60 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 60,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "driver/T12062:T12062",
           "driver/T20030/test1:T20030_test1",
@@ -1143,13 +223,13 @@
       "title": "Gap cluster: driver FAIL (60 tests, temurin-jar/normal)"
     },
     {
-      "detail": "49 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "49 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 49,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "ffi/should_compile:T11983",
           "ffi/should_fail:UnsafeReenter",
@@ -1170,40 +250,13 @@
       "title": "Gap cluster: ffi FAIL (49 tests, temurin-jar/normal)"
     },
     {
-      "detail": "40 stock-PASS tests in testsuite subdir quotes are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
-      "est_min": 30,
-      "evidence": {
-        "affected_count": 40,
-        "facet": "temurin-jar/normal",
-        "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-        "sample_tests": [
-          "quotes:LiftErrMsg",
-          "quotes:LiftErrMsgTyped",
-          "quotes:QQError",
-          "quotes:T10384",
-          "quotes:T17857"
-        ],
-        "suggested_slice_id": "rem-ts-quotes-fail",
-        "testsuite_subdir": "quotes"
-      },
-      "id": "ts-cluster-normal-quotes-fail",
-      "impact_score": 79.99,
-      "kind": "cluster",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Gap cluster: quotes FAIL (40 tests, temurin-jar/normal)"
-    },
-    {
-      "detail": "68 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "68 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 68,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "rts/T25198:T25198",
           "rts/continuations:T23513",
@@ -1224,13 +277,13 @@
       "title": "Gap cluster: rts FAIL (68 tests, temurin-jar/normal)"
     },
     {
-      "detail": "35 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "35 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 35,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "safeHaskell/check/pkg01:ImpSafe01",
           "safeHaskell/check/pkg01:ImpSafe02",
@@ -1249,6 +302,33 @@
       "resource_class": "M",
       "source": "testsuite",
       "title": "Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "374 stock-PASS tests in testsuite subdir th are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 374,
+        "facet": "temurin-jar/normal",
+        "failure_status": "UNEXPECTED_PASS",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
+        "sample_tests": [
+          "th/overloaded:TH_overloaded_constraints",
+          "th/overloaded:TH_overloaded_constraints_fail",
+          "th/overloaded:TH_overloaded_no_instance",
+          "th/should_compile/T13949:T13949",
+          "th/should_compile/T24081:T24081"
+        ],
+        "suggested_slice_id": "rem-ts-th-unexpected-pass",
+        "testsuite_subdir": "th"
+      },
+      "id": "ts-cluster-normal-th-unexpected-pass",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: th UNEXPECTED_PASS (374 tests, temurin-jar/normal)"
     },
     {
       "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
@@ -1427,7 +507,7 @@
           "th/should_compile/T13949:T13949",
           "th/should_compile/T24081:T24081"
         ],
-        "suggested_slice_id": "rem-ts-th-unexpected-pass",
+        "suggested_slice_id": "rem-ts-th-unexpected-pass-o2",
         "testsuite_subdir": "th"
       },
       "id": "ts-cluster-o2-th-unexpected-pass",
@@ -1487,13 +567,13 @@
       "title": "NoFib outlier: simple (58.75x)"
     },
     {
-      "detail": "28 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "28 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 28,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "typecheck/T12441:T12441",
           "typecheck/T16127:T16127",
@@ -1554,13 +634,13 @@
       "title": "NoFib outlier: anna (49.03x)"
     },
     {
-      "detail": "24 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "23 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
-        "affected_count": 24,
+        "affected_count": 23,
         "facet": "temurin-jar/normal",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "warnings/should_compile/T13727:T13727a",
           "warnings/should_compile/T13727:T13727b",
@@ -1568,17 +648,17 @@
           "warnings/should_compile/T13727:T13727d",
           "warnings/should_compile/T13727:T13727e"
         ],
-        "suggested_slice_id": "rem-ts-warnings-fail",
+        "suggested_slice_id": "rem-ts-warnings-fail-normal",
         "testsuite_subdir": "warnings"
       },
       "id": "ts-cluster-normal-warnings-fail",
-      "impact_score": 74.0,
+      "impact_score": 73.0,
       "kind": "cluster",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "testsuite",
-      "title": "Gap cluster: warnings FAIL (24 tests, temurin-jar/normal)"
+      "title": "Gap cluster: warnings FAIL (23 tests, temurin-jar/normal)"
     },
     {
       "detail": "23 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
@@ -1595,7 +675,7 @@
           "warnings/should_compile/T13727:T13727d",
           "warnings/should_compile/T13727:T13727e"
         ],
-        "suggested_slice_id": "rem-ts-warnings-fail-o2",
+        "suggested_slice_id": "rem-ts-warnings-fail",
         "testsuite_subdir": "warnings"
       },
       "id": "ts-cluster-o2-warnings-fail",
@@ -1668,13 +748,13 @@
       "title": "NoFib outlier: mate (39.72x)"
     },
     {
-      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:ce75c261c).",
+      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/normal (runtests:temurin-jar:normal:6c2517eb1).",
       "est_min": 30,
       "evidence": {
         "affected_count": 19,
         "facet": "temurin-jar/normal",
         "failure_status": "UNEXPECTED_PASS",
-        "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
+        "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
         "sample_tests": [
           "annotations/should_compile:T14129",
           "annotations/should_compile:T19374a",
@@ -2133,26 +1213,31 @@
   "remediation_delta": [
     {
       "counts": {
-        "fixed": 1,
-        "net": 1,
+        "fixed": 2,
+        "net": 2,
         "regressed": 0,
         "timeout_eliminated": 0,
         "unblocked": 0
       },
       "facet": "graal-jar/normal",
       "fixed": [
-        "driver:T12625"
+        "concurrent/should_run:conc012",
+        "primops/should_run:T6135"
       ],
-      "latest_commit": "3bbb4f3df",
-      "latest_run_id": "runtests:graal-jar:normal:3bbb4f3df",
-      "prev_commit": "9a69ddc67",
-      "prev_run_id": "runtests:graal-jar:normal:9a69ddc67",
+      "latest_commit": "9adb97167",
+      "latest_run_id": "runtests:graal-jar:normal:9adb97167",
+      "prev_commit": "3bbb4f3df",
+      "prev_run_id": "runtests:graal-jar:normal:3bbb4f3df",
       "regressed": [],
       "timeout_eliminated": [],
       "top_improved_suites": [
         {
           "fixed": 1,
-          "suite": "driver"
+          "suite": "concurrent"
+        },
+        {
+          "fixed": 1,
+          "suite": "primops"
         }
       ],
       "top_regressed_suites": [],
@@ -8169,24 +7254,19 @@
     },
     {
       "counts": {
-        "fixed": 1,
-        "net": -39,
-        "regressed": 40,
+        "fixed": 42,
+        "net": 42,
+        "regressed": 0,
         "timeout_eliminated": 0,
         "unblocked": 0
       },
       "facet": "temurin-jar/normal",
       "fixed": [
-        "driver:T12625"
-      ],
-      "latest_commit": "ce75c261c",
-      "latest_run_id": "runtests:temurin-jar:normal:ce75c261c",
-      "prev_commit": "477d92864",
-      "prev_run_id": "runtests:temurin-jar:normal:477d92864",
-      "regressed": [
         "cmm/should_compile:T20725",
+        "concurrent/should_run:conc012",
         "pmcheck/should_compile:T24824",
         "pmcheck/should_compile:pmc009",
+        "primops/should_run:T6135",
         "quotes:LiftErrMsg",
         "quotes:LiftErrMsgTyped",
         "quotes:QQError",
@@ -8225,35 +7305,35 @@
         "simplCore/should_compile:T23864",
         "warnings/should_compile:T23212"
       ],
+      "latest_commit": "6c2517eb1",
+      "latest_run_id": "runtests:temurin-jar:normal:6c2517eb1",
+      "prev_commit": "ce75c261c",
+      "prev_run_id": "runtests:temurin-jar:normal:ce75c261c",
+      "regressed": [],
       "timeout_eliminated": [],
       "top_improved_suites": [
         {
-          "fixed": 1,
-          "suite": "driver"
-        }
-      ],
-      "top_regressed_suites": [
-        {
-          "regressed": 35,
+          "fixed": 35,
           "suite": "quotes"
         },
         {
-          "regressed": 2,
+          "fixed": 2,
           "suite": "pmcheck"
         },
         {
-          "regressed": 1,
+          "fixed": 1,
           "suite": "cmm"
         },
         {
-          "regressed": 1,
-          "suite": "simplCore"
+          "fixed": 1,
+          "suite": "concurrent"
         },
         {
-          "regressed": 1,
-          "suite": "warnings"
+          "fixed": 1,
+          "suite": "primops"
         }
       ],
+      "top_regressed_suites": [],
       "unblocked": []
     },
     {
@@ -13589,15 +12669,15 @@
     "by_kind": {
       "cluster": 20,
       "outlier": 27,
-      "regression": 46
+      "regression": 6
     },
     "by_source": {
       "perf_nofib": 15,
       "perf_suite": 18,
-      "testsuite": 60
+      "testsuite": 20
     },
-    "p2_regression_alerts": 46,
+    "p2_regression_alerts": 6,
     "p3_idle_slot_fillers": 47,
-    "total": 93
+    "total": 53
   }
 }
