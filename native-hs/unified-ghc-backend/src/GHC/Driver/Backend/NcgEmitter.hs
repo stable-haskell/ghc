@@ -25,12 +25,15 @@ module GHC.Driver.Backend.NcgEmitter
   , ncgAsmFlavor
   , ncgAsmTargets
   , NcgOp (..)
+  , NcgCmp (..)
   , NcgValue (..)
   , NcgExpr (..)
   , NcgFunction (..)
   , maxNcgArgs
   , maxNcgDepth
   , maxNcgLets
+  , maxNcgCases
+  , ncgFrameBytes
   , checkNcgSymbol
   , validateNcgFunction
   , emitNcgAssembly
@@ -80,14 +83,45 @@ ncgAsmFlavor NcgMachoAarch64 = "macho-aapcs64"
 ncgAsmTargets :: [String]
 ncgAsmTargets = map ncgAsmTriple [NcgElfX86_64, NcgMachoAarch64]
 
--- | Closed pure integer-arithmetic operators. Division, remainder,
--- shifts, and floating point are absent on purpose: requesting them
--- must extend this type, never silently degrade to a wrong sequence.
+-- | Closed pure 64-bit integer operators. Division, remainder, and
+-- floating point are absent on purpose: requesting them must extend
+-- this type, never silently degrade to a wrong sequence. Shifts are
+-- logical-left (@NcgShl@), logical-right (@NcgShr@), and
+-- arithmetic-right (@NcgSar@); the shift count is masked modulo 64
+-- by both target ISAs (@%cl@ on @x86_64@, register operand on
+-- @aarch64@), and the emitter documents that masking rather than
+-- inventing a per-target divergence.
 -- See Note [NCG Emitter].
 data NcgOp
   = NcgAdd
   | NcgSub
   | NcgMul
+  | NcgAnd
+  | NcgOr
+  | NcgXor
+  | NcgShl
+  | NcgShr
+  | NcgSar
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Closed 64-bit comparison operators, signed and unsigned.
+-- Lowering materializes the 0\/1 result ('NcgCompare') or branches
+-- directly on the flags ('NcgCondCmp', 'NcgSwitch' dispatch uses
+-- 'NcgCEq'); signed\/unsigned confusion here would silently invert
+-- results for negative operands, so the two families are distinct
+-- constructors, never a boolean flag.
+-- See Note [NCG Emitter].
+data NcgCmp
+  = NcgCEq
+  | NcgCNe
+  | NcgCLt
+  | NcgCLe
+  | NcgCGt
+  | NcgCGe
+  | NcgCULT
+  | NcgCULE
+  | NcgCUGT
+  | NcgCUGE
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Leaf operands: a function parameter by name or a signed 64-bit
@@ -99,10 +133,16 @@ data NcgValue
   deriving (Eq, Ord, Show)
 
 -- | Canonical @MSTG@ function-body subset: a value, pure arithmetic
--- over nested expressions, a direct call with nested arguments, a
--- zero-tested conditional, or a let binding a nested right-hand side.
+-- and 64-bit comparisons over nested expressions, a direct call
+-- with nested arguments, a zero-tested conditional, a generalized
+-- compare-then-branch conditional, a multi-way switch, or a let
+-- binding a nested right-hand side.
 -- 'NcgCond' @cond then_ else_@ runs @then_@ when @cond@ evaluates to
 -- zero and @else_@ otherwise (the @MCase@-on-literal-zero shape).
+-- 'NcgCondCmp' runs its then-branch when the comparison is true
+-- (a flags branch, no 0/1 materialization); 'NcgSwitch' dispatches
+-- on equality against each case tag in order, falling through to
+-- the default expression.
 -- Every other @MSTG 3.0@ node (heap allocation, case on tags beyond
 -- zero-testing, foreign calls, unboxed returns) is outside this
 -- slice and must be handled by extending this type with its own
@@ -111,8 +151,11 @@ data NcgValue
 data NcgExpr
   = NcgVal NcgValue
   | NcgArith NcgOp NcgExpr NcgExpr
+  | NcgCompare NcgCmp NcgExpr NcgExpr
   | NcgCall String [NcgExpr]
   | NcgCond NcgExpr NcgExpr NcgExpr
+  | NcgCondCmp NcgCmp NcgExpr NcgExpr NcgExpr NcgExpr
+  | NcgSwitch NcgExpr [(Integer, NcgExpr)] NcgExpr
   | NcgLet String NcgExpr NcgExpr
   deriving (Eq, Show)
 
@@ -146,6 +189,24 @@ maxNcgDepth = 256
 -- See Note [NCG Emitter].
 maxNcgLets :: Int
 maxNcgLets = 1024
+
+-- | Switch-case budget of one 'NcgSwitch': dispatch is a linear
+-- compare chain, so an unbounded case list is refused rather than
+-- emitted as an unbounded instruction sequence.
+-- See Note [NCG Emitter].
+maxNcgCases :: Int
+maxNcgCases = 64
+
+-- | Reserved let-slot frame bytes for a slot count: @slots * 8@
+-- rounded up to a 16-byte multiple on both ABIs (a negative count
+-- reserves nothing). This is the exact reserve 'reserve' emits, so
+-- planners outside the emitter can size frames without re-deriving
+-- the rounding.
+-- See Note [NCG Emitter].
+ncgFrameBytes :: Int -> Int
+ncgFrameBytes slots
+  | slots <= 0 = 0
+  | otherwise = alignFrame (slots * 8)
 
 -- | Maximum exclusive bound of a signed 64-bit literal.
 -- See Note [NCG Emitter].
@@ -213,6 +274,44 @@ checkNoDupArgs (arg : rest)
       Left ("ncg-emitter: duplicated parameter refused: " ++ show arg)
   | otherwise = checkNoDupArgs rest
 
+-- | 'True' when a case tag occurs in a tag list.
+-- See Note [NCG Emitter].
+tagOccurs :: Integer -> [Integer] -> Bool
+tagOccurs _ [] = False
+tagOccurs want (have : rest)
+  | want == have = True
+  | otherwise = tagOccurs want rest
+
+-- | Refuse a duplicated switch tag: the second arm would be dead
+-- dispatch and almost certainly a miscompiled pattern match.
+-- See Note [NCG Emitter].
+checkNoDupTags :: [Integer] -> Either String ()
+checkNoDupTags [] = Right ()
+checkNoDupTags (tag : rest)
+  | tagOccurs tag rest =
+      Left ("ncg-emitter: duplicated switch case refused: " ++ show tag)
+  | otherwise = checkNoDupTags rest
+
+-- | Validate one switch head before lowering: at least one case, at
+-- most 'maxNcgCases', every tag a signed 64-bit literal, no
+-- duplicate tags. Body scope is checked during lowering.
+-- See Note [NCG Emitter].
+checkSwitchCases :: [(Integer, NcgExpr)] -> Either String ()
+checkSwitchCases [] =
+  Left "ncg-emitter: empty switch refused (refusing to emit a caseless dispatch)"
+checkSwitchCases cases
+  | length cases > maxNcgCases =
+      Left
+        ( "ncg-emitter: switch case count "
+            ++ show (length cases)
+            ++ " exceeds budget "
+            ++ show maxNcgCases
+            ++ " (refusing rather than emitting an unbounded dispatch)"
+        )
+  | otherwise = do
+      mapM_ (checkNcgConst . fst) cases
+      checkNoDupTags (map fst cases)
+
 -- | Count the 'NcgLet' nodes of a body: the frame-slot budget.
 -- Total over 'NcgExpr'.
 -- See Note [NCG Emitter].
@@ -220,12 +319,19 @@ countLets :: NcgExpr -> Int
 countLets expr = case expr of
   NcgVal _ -> 0
   NcgArith _ left right -> countLets left + countLets right
+  NcgCompare _ left right -> countLets left + countLets right
   NcgCall _ args -> sumCounts args
   NcgCond cond then_ else_ -> countLets cond + countLets then_ + countLets else_
+  NcgCondCmp _ left right then_ else_ ->
+    countLets left + countLets right + countLets then_ + countLets else_
+  NcgSwitch scrut cases fallback ->
+    countLets scrut + sumCaseCounts cases + countLets fallback
   NcgLet _ rhs body -> 1 + countLets rhs + countLets body
   where
     sumCounts [] = 0
     sumCounts (arg : rest) = countLets arg + sumCounts rest
+    sumCaseCounts [] = 0
+    sumCaseCounts ((_tag, body) : rest) = countLets body + sumCaseCounts rest
 
 -- | Nesting depth of a body: the recursion budget checked against
 -- 'maxNcgDepth'. Total over 'NcgExpr'.
@@ -234,13 +340,22 @@ exprDepth :: NcgExpr -> Int
 exprDepth expr = case expr of
   NcgVal _ -> 1
   NcgArith _ left right -> 1 + max (exprDepth left) (exprDepth right)
+  NcgCompare _ left right -> 1 + max (exprDepth left) (exprDepth right)
   NcgCall _ args -> 1 + maxCounts args
   NcgCond cond then_ else_ ->
     1 + max (exprDepth cond) (max (exprDepth then_) (exprDepth else_))
+  NcgCondCmp _ left right then_ else_ ->
+    1 + max (exprDepth left)
+          (max (exprDepth right) (max (exprDepth then_) (exprDepth else_)))
+  NcgSwitch scrut cases fallback ->
+    1 + max (exprDepth scrut) (max (maxCaseDepths cases) (exprDepth fallback))
   NcgLet _ rhs body -> 1 + max (exprDepth rhs) (exprDepth body)
   where
     maxCounts [] = 0
     maxCounts (arg : rest) = max (exprDepth arg) (maxCounts rest)
+    maxCaseDepths [] = 0
+    maxCaseDepths ((_tag, body) : rest) =
+      max (exprDepth body) (maxCaseDepths rest)
 
 -- | Validate one function head and body budget: the symbol, the
 -- parameter list (each name, at most 'maxNcgArgs', no duplicates),
@@ -460,19 +575,128 @@ storeSlot NcgMachoAarch64 src slot =
 -- 'scratchA'.
 -- See Note [NCG Emitter].
 arithInstr :: NcgAsmTarget -> NcgOp -> [String]
-arithInstr target op = ["  " ++ text]
-  where
-    tmpA = scratchA target
-    tmpB = scratchB target
-    text = case target of
-      NcgElfX86_64 -> case op of
-        NcgAdd -> "addq " ++ tmpB ++ ", " ++ tmpA
-        NcgSub -> "subq " ++ tmpB ++ ", " ++ tmpA
-        NcgMul -> "imulq " ++ tmpB ++ ", " ++ tmpA
-      NcgMachoAarch64 -> case op of
-        NcgAdd -> "add " ++ tmpA ++ ", " ++ tmpA ++ ", " ++ tmpB
-        NcgSub -> "sub " ++ tmpA ++ ", " ++ tmpA ++ ", " ++ tmpB
-        NcgMul -> "mul " ++ tmpA ++ ", " ++ tmpA ++ ", " ++ tmpB
+arithInstr target op = case target of
+  NcgElfX86_64 -> case op of
+    NcgAdd -> ["  addq %r11, %r10"]
+    NcgSub -> ["  subq %r11, %r10"]
+    NcgMul -> ["  imulq %r11, %r10"]
+    NcgAnd -> ["  andq %r11, %r10"]
+    NcgOr -> ["  orq %r11, %r10"]
+    NcgXor -> ["  xorq %r11, %r10"]
+    NcgShl -> ["  movq %r11, %rcx", "  shlq %cl, %r10"]
+    NcgShr -> ["  movq %r11, %rcx", "  shrq %cl, %r10"]
+    NcgSar -> ["  movq %r11, %rcx", "  sarq %cl, %r10"]
+  NcgMachoAarch64 -> case op of
+    NcgAdd -> ["  add x9, x9, x10"]
+    NcgSub -> ["  sub x9, x9, x10"]
+    NcgMul -> ["  mul x9, x9, x10"]
+    NcgAnd -> ["  and x9, x9, x10"]
+    NcgOr -> ["  orr x9, x9, x10"]
+    NcgXor -> ["  eor x9, x9, x10"]
+    NcgShl -> ["  lsl x9, x9, x10"]
+    NcgShr -> ["  lsr x9, x9, x10"]
+    NcgSar -> ["  asr x9, x9, x10"]
+
+-- | Flags-setting compare of the scratch pair (@left@ in
+-- 'scratchA', @right@ in 'scratchB'): @cmpq %r11, %r10@ computes
+-- @left - right@ on @x86_64@ (AT&T operand order), @cmp x9, x10@
+-- on @aarch64@. Every conditional mnemonic below reads these flags
+-- with exactly that operand order.
+-- See Note [NCG Emitter].
+cmpFlagsInstr :: NcgAsmTarget -> [String]
+cmpFlagsInstr NcgElfX86_64 = ["  cmpq %r11, %r10"]
+cmpFlagsInstr NcgMachoAarch64 = ["  cmp x9, x10"]
+
+-- | Condition mnemonic for a comparison: @setcc@ suffix on
+-- @x86_64@, condition-code suffix on @aarch64@. Total and explicit
+-- per constructor: a signed\/unsigned swap here is a silent
+-- miscompilation.
+-- See Note [NCG Emitter].
+cmpCondCode :: NcgAsmTarget -> NcgCmp -> String
+cmpCondCode NcgElfX86_64 cmp = case cmp of
+  NcgCEq -> "e"
+  NcgCNe -> "ne"
+  NcgCLt -> "l"
+  NcgCLe -> "le"
+  NcgCGt -> "g"
+  NcgCGe -> "ge"
+  NcgCULT -> "b"
+  NcgCULE -> "be"
+  NcgCUGT -> "a"
+  NcgCUGE -> "ae"
+cmpCondCode NcgMachoAarch64 cmp = case cmp of
+  NcgCEq -> "eq"
+  NcgCNe -> "ne"
+  NcgCLt -> "lt"
+  NcgCLe -> "le"
+  NcgCGt -> "gt"
+  NcgCGe -> "ge"
+  NcgCULT -> "lo"
+  NcgCULE -> "ls"
+  NcgCUGT -> "hi"
+  NcgCUGE -> "hs"
+
+-- | Materialize the comparison of the scratch pair as 0\/1 in
+-- 'scratchA' (left operand preserved until the flags are read).
+-- The zeroing move does not touch the flags on either ISA; on
+-- @aarch64@ @cset@ yields all-ones\/zero, so an @and #1@ normalizes
+-- to exactly 0\/1.
+-- See Note [NCG Emitter].
+cmpMaterializeInstr :: NcgAsmTarget -> NcgCmp -> [String]
+cmpMaterializeInstr target cmp =
+  cmpFlagsInstr target ++ case target of
+    NcgElfX86_64 ->
+      [ "  movq $0, %r10"
+      , "  set" ++ cmpCondCode target cmp ++ " %r10b"
+      ]
+    NcgMachoAarch64 ->
+      [ "  cset x9, " ++ cmpCondCode target cmp
+      , "  and x9, x9, #1"
+      ]
+
+-- | Conditional-jump mnemonic for a comparison, taken when the
+-- comparison is true.
+-- See Note [NCG Emitter].
+jumpCond :: NcgAsmTarget -> NcgCmp -> String
+jumpCond NcgElfX86_64 cmp = "j" ++ cmpCondCode NcgElfX86_64 cmp
+jumpCond NcgMachoAarch64 cmp = "b." ++ cmpCondCode NcgMachoAarch64 cmp
+
+-- | Static stack parity at an expression point: @%rsp@
+-- (or @sp@) modulo 16 relative to function-body entry (0 or 8).
+-- Function body entry is 0 on both ABIs here (SysV: entry @%rsp@
+-- at 8 mod 16, @pushq %rbp@ brings it to 0, the reserve is a
+-- multiple of 16; AAPCS64: prologue @stp@ pair plus the aligned
+-- reserve keeps @sp@ at 0). Only x86_64 single-word pushes flip
+-- the parity; @aarch64@ spills move 16 bytes at a time.
+-- See Note [NCG Emitter].
+flipSpParity :: NcgAsmTarget -> Int -> Int
+flipSpParity NcgElfX86_64 parity
+  | parity == 0 = 8
+  | otherwise = 0
+flipSpParity NcgMachoAarch64 parity = parity
+
+-- | Pad before a call so the call instruction itself obeys the
+-- ABI alignment: SysV requires @%rsp % 16 == 8@ at the @call@
+-- (after the return-address push the callee sees 16-byte
+-- alignment); AAPCS64 requires @sp % 16 == 0@ at @bl@, which the
+-- 16-byte spill pairs already guarantee, so no pad is emitted.
+-- 'callPadAfter' undoes the pad. Body-entry parity is 0, so a
+-- top-level call on x86_64 is padded by 8 -- without this a callee
+-- using aligned SSE spills would fault.
+-- See Note [NCG Emitter].
+callPadBefore :: NcgAsmTarget -> Int -> [String]
+callPadBefore NcgElfX86_64 parity
+  | parity == 0 = ["  subq $8, %rsp"]
+  | otherwise = []
+callPadBefore NcgMachoAarch64 _ = []
+
+-- | Undo 'callPadBefore'.
+-- See Note [NCG Emitter].
+callPadAfter :: NcgAsmTarget -> Int -> [String]
+callPadAfter NcgElfX86_64 parity
+  | parity == 0 = ["  addq $8, %rsp"]
+  | otherwise = []
+callPadAfter NcgMachoAarch64 _ = []
 
 -- | Lower an expression into a register, threading the else\/end
 -- label counter. Returns the instruction lines and the next free
@@ -481,8 +705,8 @@ arithInstr target op = ["  " ++ text]
 -- word, @aarch64@ spills in 16-byte pairs.
 -- See Note [NCG Emitter].
 genExpr ::
-  NcgCtx -> [String] -> Int -> String -> NcgExpr -> Int -> Either String ([String], Int)
-genExpr ctx params depth dest expr next =
+  NcgCtx -> [String] -> Int -> Int -> String -> NcgExpr -> Int -> Either String ([String], Int)
+genExpr ctx params depth parity dest expr next =
   if depth > maxNcgDepth
     then
       Left
@@ -496,14 +720,27 @@ genExpr ctx params depth dest expr next =
         Right (lines_, next)
       NcgArith op left right -> do
         let tmpA = scratchA (ctxTarget ctx)
-        (leftLines, next1) <- genExpr ctx params (depth + 1) tmpA left next
-        (rightLines, next2) <- genExpr ctx params (depth + 1) tmpA right next1
+        (leftLines, next1) <- genExpr ctx params (depth + 1) parity tmpA left next
+        (rightLines, next2) <- genExpr ctx params (depth + 1) parity tmpA right next1
         Right
           ( leftLines
               ++ pushScratch (ctxTarget ctx)
               ++ rightLines
               ++ unspillLeft (ctxTarget ctx)
               ++ arithInstr (ctxTarget ctx) op
+              ++ moveInstr (ctxTarget ctx) dest tmpA,
+            next2
+          )
+      NcgCompare cmp left right -> do
+        let tmpA = scratchA (ctxTarget ctx)
+        (leftLines, next1) <- genExpr ctx params (depth + 1) parity tmpA left next
+        (rightLines, next2) <- genExpr ctx params (depth + 1) parity tmpA right next1
+        Right
+          ( leftLines
+              ++ pushScratch (ctxTarget ctx)
+              ++ rightLines
+              ++ unspillLeft (ctxTarget ctx)
+              ++ cmpMaterializeInstr (ctxTarget ctx) cmp
               ++ moveInstr (ctxTarget ctx) dest tmpA,
             next2
           )
@@ -519,19 +756,21 @@ genExpr ctx params depth dest expr next =
                   ++ " (refusing rather than passing stack arguments silently)"
               )
           else do
-            (argLines, next1) <- genArgPushes ctx params (depth + 1) args next
+            (argLines, next1) <- genArgPushes ctx params (depth + 1) parity args next
             Right
               ( argLines
                   ++ popArgs (ctxTarget ctx) (length args)
+                  ++ callPadBefore (ctxTarget ctx) parity
                   ++ callInstr (ctxTarget ctx) callee
+                  ++ callPadAfter (ctxTarget ctx) parity
                   ++ moveInstr (ctxTarget ctx) dest (resultReg (ctxTarget ctx)),
                 next1
               )
       NcgCond cond then_ else_ -> do
         let tmpA = scratchA (ctxTarget ctx)
-        (condLines, next1) <- genExpr ctx params (depth + 1) tmpA cond next
-        (thenLines, next2) <- genExpr ctx params (depth + 1) dest then_ (next1 + 1)
-        (elseLines, next3) <- genExpr ctx params (depth + 1) dest else_ next2
+        (condLines, next1) <- genExpr ctx params (depth + 1) parity tmpA cond next
+        (thenLines, next2) <- genExpr ctx params (depth + 1) parity dest then_ (next1 + 1)
+        (elseLines, next3) <- genExpr ctx params (depth + 1) parity dest else_ next2
         Right
           ( condLines
               ++ testZero (ctxTarget ctx)
@@ -543,31 +782,117 @@ genExpr ctx params depth dest expr next =
               ++ [".Lncg_end_" ++ show next1 ++ ":"],
             next3
           )
+      NcgCondCmp cmp left right then_ else_ -> do
+        let tmpA = scratchA (ctxTarget ctx)
+        (leftLines, next1) <- genExpr ctx params (depth + 1) parity tmpA left next
+        let labelId = next1
+            thenLabel = ".Lncg_then_" ++ show labelId
+            elseLabel = ".Lncg_else_" ++ show labelId
+            endLabel = ".Lncg_end_" ++ show labelId
+        (rightLines, next2) <- genExpr ctx params (depth + 1) parity tmpA right (labelId + 1)
+        (thenLines, next3) <- genExpr ctx params (depth + 1) parity dest then_ next2
+        (elseLines, next4) <- genExpr ctx params (depth + 1) parity dest else_ next3
+        Right
+          ( leftLines
+              ++ pushScratch (ctxTarget ctx)
+              ++ rightLines
+              ++ unspillLeft (ctxTarget ctx)
+              ++ cmpFlagsInstr (ctxTarget ctx)
+              ++ [ "  " ++ jumpCond (ctxTarget ctx) cmp ++ " " ++ thenLabel
+                 , "  " ++ jumpEnd (ctxTarget ctx) ++ " " ++ elseLabel
+                 , elseLabel ++ ":"
+                 ]
+              ++ elseLines
+              ++ ["  " ++ jumpEnd (ctxTarget ctx) ++ " " ++ endLabel]
+              ++ [thenLabel ++ ":"]
+              ++ thenLines
+              ++ [endLabel ++ ":"],
+            next4
+          )
+      NcgSwitch scrut cases fallback -> do
+        _ <- checkSwitchCases cases
+        let tmpA = scratchA (ctxTarget ctx)
+            tmpB = scratchB (ctxTarget ctx)
+        (scrutLines, next1) <- genExpr ctx params (depth + 1) parity tmpA scrut next
+        let labelId = next1
+            caseLabel :: Int -> String
+            caseLabel i = ".Lncg_case_" ++ show labelId ++ "_" ++ show i
+            defaultLabel = ".Lncg_def_" ++ show labelId
+            endLabel = ".Lncg_end_" ++ show labelId
+        (bodyLines, next2) <-
+          genCaseBodies ctx params (depth + 1) parity dest labelId 0 cases (labelId + 1)
+        (fallbackLines, next3) <- genExpr ctx params (depth + 1) parity dest fallback next2
+        let dispatch =
+              concatMap
+                (\(i, (tag, _body)) ->
+                   genConst (ctxTarget ctx) tmpB tag
+                     ++ cmpFlagsInstr (ctxTarget ctx)
+                     ++ ["  " ++ jumpCond (ctxTarget ctx) NcgCEq ++ " " ++ caseLabel i])
+                (zip [0 ..] cases)
+        Right
+          ( scrutLines
+              ++ dispatch
+              ++ ["  " ++ jumpEnd (ctxTarget ctx) ++ " " ++ defaultLabel]
+              ++ bodyLines
+              ++ [defaultLabel ++ ":"]
+              ++ fallbackLines
+              ++ ["  " ++ jumpEnd (ctxTarget ctx) ++ " " ++ endLabel]
+              ++ [endLabel ++ ":"],
+            next3
+          )
       NcgLet binder rhs body -> do
         _ <- checkNcgBinder binder
         let tmpA = scratchA (ctxTarget ctx)
             slot = length (ctxEnv ctx)
-        (rhsLines, next1) <- genExpr ctx params (depth + 1) tmpA rhs next
+        (rhsLines, next1) <- genExpr ctx params (depth + 1) parity tmpA rhs next
         let ctx1 =
               NcgCtx
                 { ctxTarget = ctxTarget ctx
                 , ctxArgRegs = ctxArgRegs ctx
                 , ctxEnv = ctxEnv ctx ++ [(binder, slot)]
                 }
-        (bodyLines, next2) <- genExpr ctx1 params (depth + 1) dest body next1
+        (bodyLines, next2) <- genExpr ctx1 params (depth + 1) parity dest body next1
         Right (rhsLines ++ storeSlot (ctxTarget ctx) tmpA slot ++ bodyLines, next2)
+
+-- | Lower switch case bodies in order, each under its dispatch
+-- label and followed by a jump to the shared end label. The label
+-- base is the switch id allocated by the caller; body label-counter
+-- seeds thread monotonically so nested branches cannot collide
+-- with sibling case labels.
+-- See Note [NCG Emitter].
+genCaseBodies ::
+  NcgCtx -> [String] -> Int -> Int -> String -> Int -> Int ->
+  [(Integer, NcgExpr)] -> Int ->
+  Either String ([String], Int)
+genCaseBodies _ _ _ _ _ _ _ [] next = Right ([], next)
+genCaseBodies ctx params depth parity dest base index ((_tag, body) : rest) next = do
+  (bodyLines, next1) <- genExpr ctx params depth parity dest body next
+  (restLines, next2) <-
+    genCaseBodies ctx params depth parity dest base (index + 1) rest next1
+  let caseLabel = ".Lncg_case_" ++ show base ++ "_" ++ show index
+      endLabel = ".Lncg_end_" ++ show base
+  Right
+    ( [caseLabel ++ ":"]
+        ++ bodyLines
+        ++ ["  " ++ jumpEnd (ctxTarget ctx) ++ " " ++ endLabel]
+        ++ restLines,
+      next2
+    )
 
 -- | Evaluate call arguments left to right, pushing each onto the
 -- stack, so later evaluations cannot clobber earlier argument
--- values.
+-- values. The parity flips per x86_64 single-word push, so a call
+-- nested in a later argument still pads correctly; popping every
+-- argument restores the call-entry parity at the call itself.
 -- See Note [NCG Emitter].
 genArgPushes ::
-  NcgCtx -> [String] -> Int -> [NcgExpr] -> Int -> Either String ([String], Int)
-genArgPushes _ _ _ [] next = Right ([], next)
-genArgPushes ctx params depth (arg : rest) next = do
+  NcgCtx -> [String] -> Int -> Int -> [NcgExpr] -> Int -> Either String ([String], Int)
+genArgPushes _ _ _ _ [] next = Right ([], next)
+genArgPushes ctx params depth parity (arg : rest) next = do
   let tmpA = scratchA (ctxTarget ctx)
-  (headLines, next1) <- genExpr ctx params depth tmpA arg next
-  (tailLines, next2) <- genArgPushes ctx params depth rest next1
+  (headLines, next1) <- genExpr ctx params depth parity tmpA arg next
+  (tailLines, next2) <-
+    genArgPushes ctx params depth (flipSpParity (ctxTarget ctx) parity) rest next1
   Right (headLines ++ pushOne (ctxTarget ctx) tmpA ++ tailLines, next2)
 
 -- | Spill one scratch register for a binary operand or call
@@ -670,7 +995,7 @@ reserve target slots
       NcgElfX86_64 -> ["  subq $" ++ show aligned ++ ", %rsp"]
       NcgMachoAarch64 -> ["  sub sp, sp, #" ++ show aligned]
   where
-    aligned = alignFrame (slots * 8)
+    aligned = ncgFrameBytes slots
 
 -- | C-ABI epilogue: the result is already in the result register.
 -- See Note [NCG Emitter].
@@ -680,10 +1005,13 @@ genEpilogue NcgElfX86_64 name =
 genEpilogue NcgMachoAarch64 _ =
   ["  mov sp, x29", "  ldp x29, x30, [sp], #16", "  ret"]
 
--- | Lower one validated function to @.s@ lines.
+-- | Lower one validated function to @.s@ lines, threading the
+-- translation-unit label counter: local labels must be unique
+-- across the whole @.s@, not just within one function, or the
+-- assembler rejects the duplicate definitions.
 -- See Note [NCG Emitter].
-genFunction :: NcgFunction -> NcgAsmTarget -> Either String [String]
-genFunction func target = do
+genFunction :: Int -> NcgFunction -> NcgAsmTarget -> Either String ([String], Int)
+genFunction seed func target = do
   valid <- validateNcgFunction func
   let params = ncgFuncArgs valid
       regs = take (length params) (targetArgRegs target)
@@ -694,12 +1022,24 @@ genFunction func target = do
           , ctxEnv = []
           }
       slots = countLets (ncgFuncBody valid)
-  (bodyLines, _) <- genExpr ctx params 0 (resultReg target) (ncgFuncBody valid) 0
+  (bodyLines, next) <-
+    genExpr ctx params 0 0 (resultReg target) (ncgFuncBody valid) seed
   Right
     ( genPrologue target (ncgFuncName valid) slots
         ++ bodyLines
-        ++ genEpilogue target (ncgFuncName valid)
+        ++ genEpilogue target (ncgFuncName valid),
+      next
     )
+
+-- | Lower every function of a unit in order, threading the label
+-- counter from 'genFunction' so branch labels never repeat.
+-- See Note [NCG Emitter].
+genFunctions :: Int -> [NcgFunction] -> NcgAsmTarget -> Either String [String]
+genFunctions _ [] _ = Right []
+genFunctions seed (func : rest) target = do
+  (lines_, next) <- genFunction seed func target
+  restLines <- genFunctions next rest target
+  Right (lines_ ++ restLines)
 
 -- | Lower validated functions to one deterministic @.s@ translation
 -- unit: fixed header, functions in order, so the bytes depend only on
@@ -712,13 +1052,13 @@ emitNcgAssembly _ [] =
   Left "ncg-emitter: empty translation unit refused (refusing to emit an empty .s)"
 emitNcgAssembly triple funcs = do
   target <- parseNcgAsmTarget triple
-  lowered <- mapM (`genFunction` target) funcs
+  lowered <- genFunctions 0 funcs target
   Right
     ( unlines
         ( [ "# ncg-emitter triple=" ++ ncgAsmTriple target
           , "# ncg-emitter flavor=" ++ ncgAsmFlavor target
           ]
-            ++ concat lowered
+            ++ lowered
         )
     )
 
@@ -748,6 +1088,15 @@ ncgEmitterUsesHadrian = False
 -- fail-closed: unknown triples, bad symbols, over-arity heads and
 -- calls, duplicated parameters, unbound variables, out-of-range
 -- literals, empty units, and over-deep or over-let bodies are 'Left',
--- never a silent default or a miscompiled emission. Evaluation spills
+-- never a silent default or a miscompiled emission. The w261
+-- extension adds 64-bit bitwise/shift operators ('NcgAnd' to
+-- 'NcgSar', shift counts masked modulo 64 by both ISAs), signed and
+-- unsigned comparisons materialized as 0/1 ('NcgCompare') or
+-- branched on directly ('NcgCondCmp'), linear equality dispatch
+-- ('NcgSwitch', duplicate/empty/over-budget/out-of-range cases
+-- refused), and exact 16-byte frame alignment: 'ncgFrameBytes' is
+-- the reserve word size, and x86_64 call sites pad by 8 whenever
+-- the static spill parity would otherwise call at @%rsp % 16 == 0@.
+-- Evaluation spills
 -- keep the stack 16-byte aligned at every call on both ABIs, and
 -- label counters make output deterministic. See Note [NCG Emitter].
