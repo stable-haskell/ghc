@@ -331,13 +331,13 @@
       "title": "Gap cluster: th UNEXPECTED_PASS (374 tests, temurin-jar/normal)"
     },
     {
-      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 135,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "backpack/reexport:bkpreex01",
           "backpack/reexport:bkpreex02",
@@ -358,13 +358,13 @@
       "title": "Gap cluster: backpack FAIL (135 tests, temurin-jar/O2)"
     },
     {
-      "detail": "66 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "63 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
-        "affected_count": 66,
+        "affected_count": 63,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "codeGen/should_compile:T10518",
           "codeGen/should_compile:T10667",
@@ -382,16 +382,16 @@
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "testsuite",
-      "title": "Gap cluster: codeGen FAIL (66 tests, temurin-jar/O2)"
+      "title": "Gap cluster: codeGen FAIL (63 tests, temurin-jar/O2)"
     },
     {
-      "detail": "60 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "60 stock-PASS tests in testsuite subdir driver are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 60,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "driver/T12062:T12062",
           "driver/T20030/test1:T20030_test1",
@@ -412,13 +412,13 @@
       "title": "Gap cluster: driver FAIL (60 tests, temurin-jar/O2)"
     },
     {
-      "detail": "48 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "48 stock-PASS tests in testsuite subdir ffi are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 48,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "ffi/should_compile:T11983",
           "ffi/should_fail:UnsafeReenter",
@@ -439,13 +439,13 @@
       "title": "Gap cluster: ffi FAIL (48 tests, temurin-jar/O2)"
     },
     {
-      "detail": "35 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "35 stock-PASS tests in testsuite subdir rts are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 35,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "rts/T25198:T25198",
           "rts/continuations:cont_missing_prompt_err",
@@ -466,13 +466,13 @@
       "title": "Gap cluster: rts FAIL (35 tests, temurin-jar/O2)"
     },
     {
-      "detail": "35 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "35 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 35,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "safeHaskell/check/pkg01:ImpSafe01",
           "safeHaskell/check/pkg01:ImpSafe02",
@@ -493,13 +493,13 @@
       "title": "Gap cluster: safeHaskell FAIL (35 tests, temurin-jar/O2)"
     },
     {
-      "detail": "370 stock-PASS tests in testsuite subdir th are UNEXPECTED_PASS on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "370 stock-PASS tests in testsuite subdir th are UNEXPECTED_PASS on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 370,
         "facet": "temurin-jar/O2",
         "failure_status": "UNEXPECTED_PASS",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "th/overloaded:TH_overloaded_constraints",
           "th/overloaded:TH_overloaded_constraints_fail",
@@ -520,13 +520,13 @@
       "title": "Gap cluster: th UNEXPECTED_PASS (370 tests, temurin-jar/O2)"
     },
     {
-      "detail": "36 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "36 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 36,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "typecheck/T12441:T12441",
           "typecheck/T16127:T16127",
@@ -661,13 +661,13 @@
       "title": "Gap cluster: warnings FAIL (23 tests, temurin-jar/normal)"
     },
     {
-      "detail": "23 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "23 stock-PASS tests in testsuite subdir warnings are FAIL on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 23,
         "facet": "temurin-jar/O2",
         "failure_status": "FAIL",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "warnings/should_compile/T13727:T13727a",
           "warnings/should_compile/T13727:T13727b",
@@ -775,13 +775,13 @@
       "title": "Gap cluster: annotations UNEXPECTED_PASS (19 tests, temurin-jar/normal)"
     },
     {
-      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/O2 (runtests:temurin-jar:O2:9c4f5ddfd).",
+      "detail": "19 stock-PASS tests in testsuite subdir annotations are UNEXPECTED_PASS on latest temurin-jar/O2 (runtests:temurin-jar:O2:e2f0e1748).",
       "est_min": 30,
       "evidence": {
         "affected_count": 19,
         "facet": "temurin-jar/O2",
         "failure_status": "UNEXPECTED_PASS",
-        "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
+        "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
         "sample_tests": [
           "annotations/should_compile:T14129",
           "annotations/should_compile:T19374a",
@@ -7227,26 +7227,28 @@
     },
     {
       "counts": {
-        "fixed": 1,
-        "net": 1,
+        "fixed": 3,
+        "net": 3,
         "regressed": 0,
         "timeout_eliminated": 0,
         "unblocked": 0
       },
       "facet": "temurin-jar/O2",
       "fixed": [
-        "driver:T12625"
+        "codeGen/should_compile:T23002",
+        "codeGen/should_run:T24295a",
+        "codeGen/should_run:T24295b"
       ],
-      "latest_commit": "9c4f5ddfd",
-      "latest_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
-      "prev_commit": "9a69ddc67",
-      "prev_run_id": "runtests:temurin-jar:O2:9a69ddc67",
+      "latest_commit": "e2f0e1748",
+      "latest_run_id": "runtests:temurin-jar:O2:e2f0e1748",
+      "prev_commit": "9c4f5ddfd",
+      "prev_run_id": "runtests:temurin-jar:O2:9c4f5ddfd",
       "regressed": [],
       "timeout_eliminated": [],
       "top_improved_suites": [
         {
-          "fixed": 1,
-          "suite": "driver"
+          "fixed": 3,
+          "suite": "codeGen"
         }
       ],
       "top_regressed_suites": [],

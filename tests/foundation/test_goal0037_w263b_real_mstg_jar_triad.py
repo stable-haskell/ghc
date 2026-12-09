@@ -75,10 +75,11 @@ def build_harness(work: Path) -> tuple[Path, str]:
     dirs = [ROOT / "native-hs" / d for d in "mstg clr codegen declscc driver frontend-tools ghcd jstg llvm native-cli plan wasmgc".split()]
     harness = work / "Harness.hs"; harness.write_text(HARNESS, encoding="utf-8")
     BIN.parent.mkdir(parents=True, exist_ok=True)
-    proc = run([ghc, "--make", "-j4", "-O1", "-Wall", "-Werror", "-threaded", "-rtsopts",
+    objdir = BIN.parent / "obj"; objdir.mkdir(parents=True, exist_ok=True)
+    proc = run([ghc, "--make", "-j4", "-O0", "-Wall", "-Werror", "-threaded", "-rtsopts",
                 "-hide-all-packages", *pkgs, f"-i{frontend_include(work)}",
                 *[f"-i{d}" for d in dirs], "-main-is", "Main", str(harness),
-                "-outputdir", str(work / "obj"), "-o", str(BIN)], ROOT, timeout=2400)
+                "-outputdir", str(objdir), "-o", str(BIN)], ROOT, timeout=2400)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     return BIN, libdir
 

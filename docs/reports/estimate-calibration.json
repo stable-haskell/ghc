@@ -3675,6 +3675,48 @@
       "started_at": "2026-12-09T11:49:13+00:00",
       "status": "completed",
       "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 38.87,
+      "completed_at": "2026-12-09T13:09:27+00:00",
+      "delta_min": -6.13,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1713 (linux9-p0-native-llvm-perf-stackage-ng-a4695c7bf)",
+      "ratio": 0.8637,
+      "resource_class": "M",
+      "slice_id": "job-1713",
+      "started_at": "2026-12-09T12:30:35+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 6.99,
+      "completed_at": "2026-12-09T13:22:39+00:00",
+      "delta_min": -38.01,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1714 (linux9-p0-llvm-stratified-and-jar-check-1613d4d53)",
+      "ratio": 0.1553,
+      "resource_class": "M",
+      "slice_id": "job-1714",
+      "started_at": "2026-12-09T13:15:40+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 7.74,
+      "completed_at": "2026-12-09T14:02:56+00:00",
+      "delta_min": -37.26,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-1715 (linux9-p0-llvm-stratified-and-jar-wave1-bcb8686a7)",
+      "ratio": 0.1719,
+      "resource_class": "M",
+      "slice_id": "job-1715",
+      "started_at": "2026-12-09T13:55:12+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"
