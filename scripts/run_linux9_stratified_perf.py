@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Full-matrix stratified Linux perf runner for ``x86_64-linux-9`` (Wave 254).
+"""Full-matrix stratified Linux perf runner for ``x86_64-linux-9`` (Wave 257).
 
 Sweeps the full variant matrix (``stock``, ``ghc-ng-ncg``,
 ``ghc-ng-llvm``, ``temurin-jar``, ``graal-jar``) across stratified
@@ -13,13 +13,23 @@ sides (verified by SHA-256 via
 ``run_canonical_multibackend.check_source_pairing``), asserts
 byte-identical stdout on two distinct seeds (``verify_seeded_canary``,
 which additionally refuses constant stdout as prebaked-output
-cheating), and records both timings plus a ratio. Hand-emitted
-benchmark kernels are prohibited: any program a variant cannot build
-is recorded honestly as ``unsupported-canonical-gap`` -- never
-substituted, never paired across mismatched denominators.
+cheating), pins per-side stdout SHA-256 digests plus the two canary
+seeds on every executed cell, and records both timings plus a ratio.
+Hand-emitted benchmark kernels are prohibited: any program a variant
+cannot build is recorded honestly as ``unsupported-canonical-gap`` --
+never substituted, never paired across mismatched denominators.
+
+A pinned ``--libdir`` is forwarded cleanly to
+``canonical-multibackend-compile`` (appended as ``--libdir <dir>``
+when the jar-compile hook names that binary, or substituted into a
+``{libdir}`` hook placeholder); the default omits the flag so the
+compiler uses its own pinned matching GHC libdir (INV-COMP-001).
+Other jar hooks never receive surprise flags.
 
 Platform is normalized with ``ingest_wave_results.normalize_platform``
-and defaults to ``x86_64-linux``; running anywhere else requires
+from ``--platform`` (default: derived from ``--host`` or the local
+machine, so ``--host x86_64-linux-9`` lands on ``x86_64-linux``
+seamlessly); running anywhere else requires
 ``--allow-foreign-platform`` and is recorded honestly in the receipt.
 This script never touches ``perf-history.json`` or any
 ``*-summary.json``; it writes one NEW receipt file (``--out``).
@@ -29,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -71,7 +82,15 @@ _VARIANT_BACKEND_FLAGS: dict[str, tuple[str, ...]] = {
 # Optional external jar-compile hook: argv template naming
 # ``{src}`` and ``{out}``. Unset (the default) means jar variants
 # honestly report ``unsupported-canonical-gap`` -- no silent stub.
+# A ``{libdir}`` placeholder is substituted with the pinned
+# ``--libdir`` when one is configured (dropped when it is not).
 JAR_COMPILE_ENV = "LINUX9_JAR_COMPILE"
+
+# Basename of the in-tree pipeline compiler: the only jar hook that
+# ever receives an appended ``--libdir`` flag (INV-COMP-001 -- the
+# default omits it so the binary uses its own pinned matching GHC
+# libdir). Foreign hooks never get surprise flags.
+CMC_BINARY = "canonical-multibackend-compile"
 
 _FORBIDDEN_OUT = ("perf-history.json",)
 
@@ -133,20 +152,54 @@ def resolve_ghc_native_cmd(variant: str, ghc: str, src: Path,
             "-o", str(out), str(src)]
 
 
-def resolve_jar_cmd(variant: str, src: Path, out: Path) -> list[str] | None:
+def resolve_jar_cmd(variant: str, src: Path, out: Path,
+                    *, libdir: str | None = None) -> list[str] | None:
     """Compile argv for a jar variant, or ``None`` when honestly gapped.
 
     The JVM build chain is an environment hook (``LINUX9_JAR_COMPILE``
     argv template with ``{src}``/``{out}``); absent means the variant
     toolchain is unavailable here and the cell reports
     ``unsupported-canonical-gap`` instead of a fabricated timing.
+
+    A pinned ``libdir`` is forwarded cleanly to
+    ``canonical-multibackend-compile`` only: a ``{libdir}``
+    placeholder in the template is substituted (dropped when no
+    libdir is pinned), and a hook naming that binary gains an
+    appended ``--libdir <dir>``. Foreign hooks are returned
+    untouched -- never decorated with surprise flags. The default
+    (``libdir=None``) omits the flag everywhere (INV-COMP-001).
     """
     del variant
     template = os.environ.get(JAR_COMPILE_ENV)
     if not template:
         return None
-    return [part.replace("{src}", str(src)).replace("{out}", str(out))
-            for part in template.split()]
+    argv: list[str] = []
+    for part in template.split():
+        if "{libdir}" in part:
+            if libdir is None:
+                continue
+            part = part.replace("{libdir}", libdir)
+        argv.append(part.replace("{src}", str(src)).replace("{out}",
+                                                            str(out)))
+    if (libdir is not None and "{libdir}" not in template
+            and Path(argv[0]).name == CMC_BINARY
+            and "--libdir" not in argv):
+        argv += ["--libdir", libdir]
+    return argv
+
+
+def stdout_digest(outputs: list[bytes]) -> str:
+    """SHA-256 over per-seed stdout bytes in seed order (INV-TEST-004).
+
+    A ``\\x00`` separator keeps concatenations unambiguous; both sides
+    hash the same seed order, so paired cells pin identical digests
+    and any stdout divergence is machine-visible in the receipt.
+    """
+    hasher = hashlib.sha256()
+    for chunk in outputs:
+        hasher.update(chunk)
+        hasher.update(b"\x00")
+    return hasher.hexdigest()
 
 
 def _run_binary(binary: Path, seed: int, timeout: int) -> bytes | None:
@@ -172,6 +225,9 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         "variant": variant,
         "canonical_source_sha256": None,
         "seeded_canary_passed": False,
+        "seeded_canary_seeds": None,
+        "native_stdout_sha256": None,
+        "target_stdout_sha256": None,
         "native_ms": None,
         "target_ms": None,
         "ratio_target_over_native": None,
@@ -204,7 +260,8 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         target_cmd: list[str] | None = resolve_ghc_native_cmd(
             variant, args.ghc, source, target_out)
     else:
-        target_cmd = resolve_jar_cmd(variant, source, target_out)
+        target_cmd = resolve_jar_cmd(variant, source, target_out,
+                                     libdir=args.libdir)
     if target_cmd is None:
         record["status"] = cmb.STATUS_GAP
         record["note"] = (
@@ -241,6 +298,12 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         record["status"] = cmb.STATUS_TIMEOUT
         record["note"] = "execute-timeout: a seed run failed or timed out"
         return record
+    seeds_ordered = [args.seed, seed2]
+    record["seeded_canary_seeds"] = seeds_ordered
+    record["native_stdout_sha256"] = stdout_digest(
+        [native_by_seed[s] for s in seeds_ordered])  # type: ignore[list-item]
+    record["target_stdout_sha256"] = stdout_digest(
+        [target_by_seed[s] for s in seeds_ordered])  # type: ignore[list-item]
     passed, reason = cmb.verify_seeded_canary(native_by_seed, target_by_seed)
     record["seeded_canary_passed"] = passed
     record["note"] = reason
@@ -283,19 +346,24 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
             1 for r in results
             if cmb.cell_verdict(r.get("status")) == cmb.VERDICT_COMPILE_ERROR),
     }
+    host_label = getattr(args, "host", None) or ""
     receipt = {
         "schema": RECEIPT_SCHEMA,
         "timestamp": datetime.datetime.now(
             datetime.timezone.utc).isoformat(),
-        "host": os.uname().nodename if hasattr(os, "uname") else "unknown",
+        "host": host_label or (os.uname().nodename
+                               if hasattr(os, "uname") else "unknown"),
         "platform": platform,
         "toolchain": {
             "ghc": _tool_version([args.ghc, "--version"], args.timeout),
+            "libdir": args.libdir or "pinned-default",
         },
         "invocation": {
             "tiers": args.tiers.split(","),
             "variants": args.variants.split(","),
             "seed": args.seed,
+            "host": host_label or None,
+            "libdir": args.libdir,
         },
         "counts": {
             "cells": len(results),
@@ -329,6 +397,44 @@ def write_receipt(results: list[dict], args: argparse.Namespace,
     return receipt
 
 
+def _local_host_hint() -> str:
+    """Best-effort local host label for platform derivation (never raises)."""
+    try:
+        import platform as _platform_mod
+        machine = _platform_mod.machine().strip().lower()
+    except Exception:  # noqa: BLE001 -- hint only, never fail-closed
+        machine = ""
+    system = sys.platform.strip().lower()
+    if system == "darwin" and machine in ("arm64", "aarch64"):
+        return "aarch64-darwin-local"
+    if system.startswith("linux") and machine == "x86_64":
+        return "x86_64-linux-local"
+    return ""
+
+
+def normalize_requested_platform(platform: str | None,
+                                 host: str | None) -> str:
+    """Derive the canonical platform from ``--platform``/``--host``.
+
+    An explicit ``--platform`` wins; ``None`` derives from the
+    ``--host`` label (or the local machine). The ``x86_64-linux-9``
+    host label -- and an explicit ``x86_64-linux-9``/``linux-``-style
+    platform spelling -- lands on ``x86_64-linux`` seamlessly; the
+    receipt always records the canonical label. Anything else flows
+    through ``ingest_wave_results.normalize_platform`` (unknown
+    spellings raise ``ValueError`` and the caller refuses).
+    """
+    if platform is None:
+        return ingest.normalize_platform(None, host or _local_host_hint())
+    try:
+        return ingest.normalize_platform(platform, host or "")
+    except ValueError:
+        alias = platform.strip().lower()
+        if alias.startswith("x86_64-linux-") or alias.startswith("linux-"):
+            return CANONICAL_PLATFORM
+        raise
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Full-matrix stratified Linux perf sweep "
@@ -345,11 +451,21 @@ def build_parser() -> argparse.ArgumentParser:
                     help="receipt output path (required unless --dry-run)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the planned matrix without compiling")
-    ap.add_argument("--platform", default=CANONICAL_PLATFORM,
-                    help="canonical platform label")
+    ap.add_argument("--platform", default=None,
+                    help="canonical platform label (default: derived "
+                         "from --host or the local machine)")
+    ap.add_argument("--host", default=None,
+                    help="runner host label (e.g. x86_64-linux-9) used "
+                         "to derive --platform and recorded in the "
+                         "receipt")
     ap.add_argument("--allow-foreign-platform", action="store_true",
                     help="run off x86_64-linux (recorded honestly)")
     ap.add_argument("--ghc", default="ghc", help="baseline GHC binary")
+    ap.add_argument("--libdir", default=None,
+                    help="explicit pinned GHC libdir forwarded to "
+                         "canonical-multibackend-compile (default: "
+                         "omit --libdir so the compiler uses its own "
+                         "pinned matching GHC libdir)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--keep-work", action="store_true")
@@ -362,13 +478,17 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     try:
-        platform = ingest.normalize_platform(args.platform, os.uname())
+        platform = normalize_requested_platform(args.platform, args.host)
     except ValueError as exc:
         print(f"refusing malformed platform: {exc}", file=sys.stderr)
         return 2
     if platform != CANONICAL_PLATFORM and not args.allow_foreign_platform:
         print(f"refusing platform {platform!r} without "
               "--allow-foreign-platform", file=sys.stderr)
+        return 2
+    if args.libdir is not None and not Path(args.libdir).is_dir():
+        print(f"refusing unknown --libdir {args.libdir!r}: not a "
+              "directory", file=sys.stderr)
         return 2
 
     variants = [v for v in args.variants.split(",") if v]
@@ -390,7 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         for leg in matrix:
             print(f"{leg['variant']} x {leg['tier']}")
-        print(f"matrix={len(matrix)} platform={platform}")
+        host_shown = args.host or _local_host_hint() or "local"
+        print(f"matrix={len(matrix)} platform={platform} host={host_shown}")
         return 0
 
     if out_path is None:
