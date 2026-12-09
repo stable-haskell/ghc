@@ -18,7 +18,7 @@ to ``muse-spark-1.3`` once quota resets.
 Usage::
 
     python3 scripts/fleet_wave_runner.py
-    python3 scripts/fleet_wave_runner.py --max-slots 10 --dry-run
+    python3 scripts/fleet_wave_runner.py --max-slots 14 --dry-run
     python3 scripts/fleet_wave_runner.py --backlog .build/fleet/backlog.jsonl
 
 Backlog format (one JSON object per line)::
@@ -677,7 +677,7 @@ class FleetWaveRunner:
         worktree_root: str | Path,
         golden_build: str | Path,
         provider_state: str | Path,
-        max_slots: int = 10,
+        max_slots: int = 14,
         low_watermark: int = 6,
         harvest_batch: int = 4,
         auto_harvest: bool = False,
@@ -955,7 +955,7 @@ class FleetWaveRunner:
             task = self.pending.pop(idx)
             if not self.launch_task(task, provider, _spawn=_spawn):
                 # Requeue failed launches after checking remaining slots so
-                # one broken slot/task never starves the other 11 lanes.
+                # one broken slot/task never starves the other lanes.
                 failed_this_pass.append((idx, task))
                 continue
             launched += 1
@@ -1183,7 +1183,7 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     """Parse CLI flags (fail-closed on invalid values)."""
     ap = argparse.ArgumentParser(description="Sliding-window fleet wave runner.")
     ap.add_argument("--backlog", default=DEFAULT_BACKLOG)
-    ap.add_argument("--max-slots", "--slots", dest="max_slots", type=int, default=10)
+    ap.add_argument("--max-slots", "--slots", dest="max_slots", type=int, default=14)
     ap.add_argument("--golden-build", default=DEFAULT_GOLDEN_BUILD)
     ap.add_argument("--provider-state", default=DEFAULT_PROVIDER_STATE)
     ap.add_argument("--worktree-root", default=DEFAULT_WORKTREE_ROOT)

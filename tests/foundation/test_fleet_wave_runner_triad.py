@@ -276,6 +276,33 @@ class PositiveTests(unittest.TestCase):
                 else:
                     self.assertIn("notify-batch", events)
 
+    def test_max_slots_default_is_fourteen(self):
+        # Slice w254: the fleet runs 14 concurrent lanes by default.
+        # The constructor default and the CLI default must agree, and
+        # the valid range stays 1..16 (heavy ghc/make build-lock
+        # serialization is enforced by the pool lanes, not relaxed).
+        self.assertEqual(fwr.parse_args([]).max_slots, 14)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = fwr.FleetWaveRunner(
+                backlog_path=str(Path(tmp) / "backlog.jsonl"),
+                worktree_root=str(Path(tmp) / "worktrees"),
+                golden_build=str(Path(tmp) / "golden-build"),
+                provider_state=str(Path(tmp) / "provider_state.json"),
+            )
+            self.assertEqual(r.max_slots, 14)
+            self.assertEqual(len(r._free_slots), 14)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                make_runner(tmp, max_slots=0)
+            with self.assertRaises(ValueError):
+                make_runner(tmp, max_slots=17)
+        with self.assertRaises(SystemExit):
+            fwr.parse_args(["--max-slots", "0"])
+        with self.assertRaises(SystemExit):
+            fwr.parse_args(["--max-slots", "17"])
+        self.assertEqual(fwr.parse_args(["--max-slots", "16"]).max_slots, 16)
+        self.assertEqual(fwr.parse_args(["--max-slots", "1"]).max_slots, 1)
+
     def test_dry_run_main(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_backlog_lines(tmp, [
