@@ -67,19 +67,26 @@ module InTreeMstgPipeline
   , resolveEntryStrict
   , refuseLegacyIrInput
   , checkCompilerEpoch
+  , CasModuleReport (..)
+  , inTreeCasFingerprint
+  , compiledModuleUnit
+  , persistCompiledModules
+  , compileModulesWithCas
+  , linkCompiledJar
   ) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (newIORef, readIORef, modifyIORef')
-import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
+import Data.List (group, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BSC
 import UnifiedTargetSettings (BackendLeg (..), checkEpochAgreement, parseCompilerEpoch)
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeFileName)
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
@@ -162,7 +169,28 @@ import MstgAst
   , wasmGcProfile
   )
 import MstgBridge (fromJstgDoc, toJstgDoc)
-import MstgCodec (freezeBinary, freezeText)
+import MstgCodec (freezeBinary, freezeText, thawAny)
+import PkgCasFormat
+  ( ModuleSpec (..)
+  , NsTag (NsValue)
+  , PkgCasError (..)
+  , PkgCasUnit (..)
+  , SccKind (KindValue)
+  , SccSpec (..)
+  , utf8Encode
+  , visExported
+  )
+import PkgCasHash (sha256, toHexLower)
+import PkgCasWriter
+  ( CasFingerprint (..)
+  , CasLoaded (..)
+  , CasStoreResult (..)
+  , casSourceKey
+  , casKeyHex
+  , loadCasModule
+  , mkCasFingerprint
+  , storeCasModule
+  )
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
@@ -1293,3 +1321,286 @@ writeMstgOutputs mstgOut bmstgOut dump mods = do
     when dump (hPutStrLn stderr (show (cmOptimized m)))
     pure (tm ++ tb)
   pure (concat paths)
+
+-- ---------------------------------------------------------------------------
+-- .pkg-cas persistence and incremental reuse (INV-COMP-008)
+-- ---------------------------------------------------------------------------
+
+-- Note [W265 Multi-Module PkgCas Persistence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'compileModulesWithCas' is the multi-module CAS front door: every
+-- home module's key binds the INV-COMP-008 fingerprint triple
+-- (compiler epoch stamp, RTS identity, codegen identity), the
+-- CAS-schema tag/version, the exact source bytes, and the sorted
+-- keys of its in-store dependencies, so an unchanged dependency
+-- chain hits byte-identically while any source, dependency, or epoch
+-- drift derives a new key and misses. When every module hits, the
+-- verified '@.bmstg@' sidecars are thawed in memory and NO GHC
+-- session runs at all (unchanged dependencies are never recompiled);
+-- the thawed modules link in-process through 'linkCompiledJar'.
+-- On any miss the full graph compiles once through
+-- 'compileHsToMstg' and every module is persisted (deterministic
+-- '@.pkg-cas@' pack plus exact '@.bmstg@' and GHC '@.hi@' sidecars
+-- under its key; byte-identical existing entries are reused without
+-- rewrite). A present-but-corrupt entry refuses fail-closed
+-- (@cas-refuse@ from 'PkgCasWriter.loadCasModule') instead of being
+-- silently recompiled over, and a drifted epoch stamp derives
+-- unreachable keys, so stale bytecode can never be served.
+
+-- | Per-module CAS accounting for one 'compileModulesWithCas' run:
+-- the module name, its 64-hex store key, and whether the module was
+-- served from the store ('hit') rather than freshly compiled.
+data CasModuleReport = CasModuleReport
+  { cmrName :: String
+  , cmrKeyHex :: String
+  , cmrHit :: Bool
+  } deriving (Eq, Show)
+
+-- | The INV-COMP-008 fingerprint for an in-tree configuration: the
+-- compiler component binds the pinned target, the GHC argument set
+-- (optimization and @-i@ selection reach the STG producer), and the
+-- caller epoch stamp; the RTS and codegen components bind the
+-- target profile. Deterministic within one toolchain bundle.
+inTreeCasFingerprint :: InTreeConfig -> String -> CasFingerprint
+inTreeCasFingerprint cfg epoch = mkCasFingerprint
+  ("ghc-intree:" ++ show (itcTarget cfg) ++ ":" ++ unwords (itcGhcArgs cfg) ++ ":" ++ epoch)
+  ("rts-jvm:" ++ show (itcTarget cfg))
+  ("codegen-mstg-class69:" ++ show (itcTarget cfg))
+
+-- | The deterministic '@.pkg-cas@' unit for one compiled module: one
+-- SCC per top-level binder over the exact '@.bmstg@' bytes, header
+-- digests equal to the fingerprint triple, interface hash over the
+-- '@.bmstg@' sidecar (the load-time anchor 'PkgCasWriter' verifies).
+compiledModuleUnit :: CasFingerprint -> CompiledModule -> BS.ByteString -> PkgCasUnit
+compiledModuleUnit fp cm bmstg = PkgCasUnit
+  { puUnitId = cmName cm
+  , puWireHash = cfCompiler fp
+  , puCallHash = cfCodegen fp
+  , puRtsHash = cfRts fp
+  , puIfaceHash = sha256 bmstg
+  , puBackend = 1
+  , puBits = 8
+  , puPurity = 1
+  , puPureProfile = False
+  , puIndefinite = False
+  , puModules = [ModuleSpec "main" (cmName cm) 0 0 0]
+  , puSccs = map sccFor occs
+  , puReexports = []
+  , puCoh = []
+  , puFixities = []
+  , puCodes = []
+  , puHeaders = []
+  , puLibs = []
+  , puHoles = []
+  }
+  where
+    -- One SCC per symbol: generated binders can repeat an occurrence
+    -- spelling across groups, and the pack index refuses duplicates.
+    occs = case nub (topOccNames (cmOptimized cm)) of
+      [] -> [cmName cm]
+      xs -> xs
+    sccFor occ = SccSpec
+      { sccModPkg = "main"
+      , sccModName = cmName cm
+      , sccOcc = occ
+      , sccNs = NsValue
+      , sccKind = KindValue
+      , sccVis = visExported
+      , sccHole = False
+      , sccArity = 0
+      , sccInline = 0
+      , sccFixity = 0
+      , sccSafe = 0
+      , sccDemand = 0
+      , sccCprTag = 0
+      , sccRoles = []
+      , sccBangs = []
+      , sccPragFlags = 0
+      , sccPragRefs = []
+      , sccTypePayload = bmstg
+      , sccUnfolding = bmstg
+      , sccSem = sha256 (utf8Encode occ)
+      , sccMstg = sha256 bmstg
+      , sccDoc = Nothing
+      }
+
+-- | Module name of a source path (file base, extension stripped).
+casModuleOfFile :: FilePath -> String
+casModuleOfFile path = stripExt (takeFileName path)
+  where
+    stripExt name
+      | ".lhs" `isSuffixOf` name = take (length name - 4) name
+      | ".hs" `isSuffixOf` name = take (length name - 3) name
+      | otherwise = name
+
+-- | Home-module import names scanned from source lines (ASCII scan
+-- over @import@\/@import qualified@ heads; caller intersects with
+-- the in-store module set, so foreign imports never enter a key).
+casSourceImports :: BS.ByteString -> [String]
+casSourceImports bytes = concatMap importsOf (lines (BSC.unpack bytes))
+  where
+    importsOf line = case words (dropWhile (== ' ') line) of
+      ("import" : rest) -> case rest of
+        ("qualified" : (m : _)) -> [moduleToken m]
+        (m : _) -> [moduleToken m]
+        [] -> []
+      _ -> []
+    moduleToken tok = takeWhile (\c -> c /= '(' && c /= '{') tok
+
+-- | Deterministic topological CAS keys: rounds of modules whose
+-- in-store dependencies are all keyed in earlier rounds; each key
+-- binds the sorted dependency keys. Dependency names outside the
+-- source set (foreign imports such as @Prelude@) never enter a key.
+-- Duplicates and cycles fail closed.
+casKeysForSources
+  :: CasFingerprint -> [(String, BS.ByteString, [String])]
+  -> Either String [(String, BS.ByteString)]
+casKeysForSources fp sources
+  | dupName = Left "pkg-cas: duplicate module in source set"
+  | otherwise = go [] sources
+  where
+    allNames = map (\(n, _, _) -> n) sources
+    dupName = any (\n -> length (filter (== n) allNames) > 1) allNames
+    go _ [] = Right []
+    go done pending
+      | null ready =
+          Left ("pkg-cas: dependency cycle among: " ++ unwords (map (\(n, _, _) -> n) pending))
+      | otherwise = fmap (readyKeys ++) (go (done ++ readyKeys) rest)
+      where
+        doneNames = map fst done
+        inStore deps = filter (`elem` allNames) deps
+        ready = [src | src@(_, _, deps) <- pending, all (`elem` doneNames) (inStore deps)]
+        readyKeys =
+          [ (n, casSourceKey fp n src [k | (dn, k) <- done, dn `elem` inStore deps])
+          | (n, src, deps) <- ready
+          ]
+        rest = [src | src <- pending, not (src `elem` ready)]
+
+-- | Read the GHC @.hi@ for one home module from owned scratch.
+readHiFile :: InTreeConfig -> String -> IO (Either String BS.ByteString)
+readHiFile cfg name = do
+  let nested = intercalate "/" (splitOnDot name)
+      path = itcWorkDir cfg </> "ghc-artifacts" </> "hi" </> nested ++ ".hi"
+  exists <- doesFileExist path
+  if not exists
+    then pure (Left ("pkg-cas: missing .hi sidecar for " ++ name ++ " at " ++ path))
+    else Right <$> BS.readFile path
+  where
+    splitOnDot = splitOn '.'
+    splitOn _ [] = [[]]
+    splitOn sep (c : cs)
+      | c == sep = [] : splitOn sep cs
+      | otherwise = case splitOn sep cs of
+          (h : t) -> (c : h) : t
+          [] -> [[c]]
+
+-- | Persist every compiled module under its CAS key: deterministic
+-- pack plus exact @.bmstg@ and GHC @.hi@ sidecars. Sources are
+-- @(module, exact bytes, scanned dependencies)@ triples in any
+-- order; keys and reports follow topological\/input order as built.
+persistCompiledModules
+  :: InTreeConfig -> FilePath -> String
+  -> [(String, BS.ByteString, [String])]
+  -> [CompiledModule]
+  -> IO (Either String [CasModuleReport])
+persistCompiledModules cfg casDir epoch sources mods =
+  case parseCompilerEpoch epoch of
+    Left err -> pure (Left ("pkg-cas: " ++ err))
+    Right _ -> case casKeysForSources fp sources of
+      Left err -> pure (Left err)
+      Right keys -> fmap sequence (mapM (storeOne keys) mods)
+  where
+    fp = inTreeCasFingerprint cfg epoch
+    storeOne keys cm = case lookup (cmName cm) keys of
+      Nothing -> pure (Left ("pkg-cas: no source for compiled module " ++ cmName cm))
+      Just _key -> case [(s, ds) | (n, s, ds) <- sources, n == cmName cm] of
+        [] -> pure (Left ("pkg-cas: missing source bytes for " ++ cmName cm))
+        ((sourceBytes, depNames) : _) -> do
+          hiRes <- readHiFile cfg (cmName cm)
+          case hiRes of
+            Left err -> pure (Left err)
+            Right hiBytes -> do
+              let bmstg = freezeBinary (cmOptimized cm)
+                  unit = compiledModuleUnit fp cm bmstg
+                  depKeys = [k | dn <- depNames, Just k <- [lookup dn keys]]
+              stored <- storeCasModule casDir fp (cmName cm) sourceBytes depKeys bmstg hiBytes unit
+              pure (case stored of
+                Left err -> Left ("pkg-cas: store " ++ cmName cm ++ " failed: " ++ pceReason err)
+                Right res -> Right (CasModuleReport (cmName cm) (csrKeyHex res) False))
+
+-- | Compile multi-module @.hs@ sources through the CAS: all-hit
+-- loads thaw the verified @.bmstg@ sidecars with no GHC session;
+-- any miss compiles the graph once and persists every module. A
+-- corrupt present entry refuses fail-closed. Returns the compiled
+-- modules (in input order) and per-module hit accounting.
+compileModulesWithCas
+  :: InTreeConfig -> FilePath -> String -> [FilePath]
+  -> IO (Either String ([CompiledModule], [CasModuleReport]))
+compileModulesWithCas cfg casDir epoch files =
+  case parseCompilerEpoch epoch of
+    Left err -> pure (Left ("pkg-cas: " ++ err))
+    Right _ -> do
+      srcs <- fmap sequence (mapM readSource files)
+      case srcs of
+        Left err -> pure (Left err)
+        Right sources -> case casKeysForSources fp sources of
+          Left err -> pure (Left err)
+          Right keys -> do
+            loads <- mapM (loadOne keys) sources
+            case firstRefusal loads of
+              Just err -> pure (Left err)
+              Nothing
+                | allLoaded loads -> pure (thawLoaded sources keys loads)
+                | otherwise -> do
+                    compiled <- compileHsToMstg cfg files
+                    case compiled of
+                      Left err -> pure (Left err)
+                      Right mods -> do
+                        persisted <- persistCompiledModules cfg casDir epoch sources mods
+                        pure (fmap (\reps -> (orderedMods sources mods, reps)) persisted)
+  where
+    fp = inTreeCasFingerprint cfg epoch
+    readSource path = do
+      exists <- doesFileExist path
+      if not exists
+        then pure (Left ("pkg-cas: cannot read source " ++ path))
+        else do
+          bytes <- BS.readFile path
+          pure (Right (casModuleOfFile path, bytes, casSourceImports bytes))
+    loadOne keys (name, sourceBytes, depNames) = do
+      let depKeys = [k | dn <- depNames, Just k <- [lookup dn keys]]
+      loaded <- loadCasModule casDir fp name sourceBytes depKeys
+      pure (name, loaded)
+    firstRefusal loads =
+      case [err | (_, Left err) <- loads, not ("cas-miss:" `isPrefixOf` err)] of
+        (err : _) -> Just err
+        [] -> Nothing
+    allLoaded loads = all (\(_, res) -> case res of Right _ -> True; Left _ -> False) loads
+    orderedMods sources mods = [cm | (name, _, _) <- sources, cm <- mods, cmName cm == name]
+    thawLoaded sources keys loads = fmap unzip (mapM thawOne sources)
+      where
+        thawOne (name, _, depNames) = case lookup name loads of
+          Nothing -> Left ("pkg-cas: internal missing load for " ++ name)
+          Just (Left err) -> Left err
+          Just (Right loaded) -> case (lookup name keys, thawAny (clBmstg loaded)) of
+            (Just key, Right mm) -> Right
+              ( CompiledModule
+                  { cmName = name
+                  , cmIfaceHash = Just (toHexLower (sha256 (clBmstg loaded)))
+                  , cmImports = [(dn, casKeyHex dk) | dn <- depNames, Just dk <- [lookup dn keys]]
+                  , cmDirect = mm
+                  , cmOptimized = mm
+                  }
+              , CasModuleReport name (casKeyHex key) True
+              )
+            (Just _, Left err) -> Left ("pkg-cas: cannot thaw bmstg for " ++ name ++ ": " ++ err)
+            (Nothing, _) -> Left ("pkg-cas: internal missing key for " ++ name)
+
+-- | Link compiled multi-module units in-process and emit the
+-- verified runnable JVM @.jar@ (cross-module calls resolve through
+-- 'mergeForLink'; no external compiler or runtime tool runs).
+linkCompiledJar :: Bool -> String -> [CompiledModule] -> Either String BS.ByteString
+linkCompiledJar doLint entry mods = do
+  merged <- mergeForLink doLint entry (map cmOptimized mods)
+  emitJarBytes merged entry
+

@@ -10,6 +10,15 @@ module PkgCasWriter
   , buildPkgCas
   , writePkgCas
   , prefixOffsets
+  , CasFingerprint (..)
+  , mkCasFingerprint
+  , casFingerprintBytes
+  , casSourceKey
+  , casKeyHex
+  , CasStoreResult (..)
+  , CasLoaded (..)
+  , storeCasModule
+  , loadCasModule
   ) where
 
 import Control.Exception (IOException, try)
@@ -28,8 +37,9 @@ import Foreign.C.Error (throwErrnoIfMinus1_)
 import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
-import System.Directory (renameFile)
-import System.FilePath (takeDirectory)
+import PkgCasReader (MmapMode (ForcePRead), closePack, openPkgCas, packIface, verifyPackFull)
+import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, renameFile)
+import System.FilePath ((</>), takeDirectory)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
@@ -1202,5 +1212,261 @@ writePkgCas out unit
       closeFd dirFd
       renameFile tmp out
     fdNumber (Fd c) = c
+
+-- ------------------------------------------------------------ CAS store (INV-COMP-008)
+
+-- Note [PkgCas CAS Key Fingerprint]
+-- Every store key binds the full INV-COMP-008 epoch: the compiler,
+-- RTS, and codegen fingerprints (SHA-256 digests supplied by the
+-- caller, e.g. from the pinned GHC version, the RTS ABI selection,
+-- and the target/backend profile), the CAS-schema tag and version
+-- from 'PkgCasFormat', the unit id, the exact source bytes, and the
+-- sorted keys of the module's in-store dependencies. Any single
+-- component drift (a new compiler epoch, an RTS/codegen change, a
+-- schema revision, a source or dependency edit) derives a different
+-- key, so stale entries are unreachable by construction: a lookup
+-- under a drifted fingerprint is a miss, never a stale serve. An
+-- entry is a keyed pack ('\<hex\>.pkg-cas') plus its exact '@.bmstg@'
+-- and '@.hi@' sidecars and a '@.meta@' commit marker pinning the
+-- fingerprint and sidecar digests; 'loadCasModule' re-verifies all
+-- four files (meta digests, pack auth/section verification through
+-- 'PkgCasReader', and the pack interface hash against the '@.bmstg@'
+-- sidecar) and refuses fail-closed on any mismatch.
+
+-- | The INV-COMP-008 fingerprint triple: 32-byte SHA-256 digests of
+-- the compiler, RTS, and codegen identities (in that order).
+data CasFingerprint = CasFingerprint
+  { cfCompiler :: B.ByteString
+  , cfRts :: B.ByteString
+  , cfCodegen :: B.ByteString
+  } deriving (Eq, Show)
+
+-- | Fingerprint from caller-supplied identity strings (hashed here so
+-- every component is exactly 32 bytes by construction).
+mkCasFingerprint :: String -> String -> String -> CasFingerprint
+mkCasFingerprint compiler rts codegen = CasFingerprint
+  { cfCompiler = sha256 (utf8Encode compiler)
+  , cfRts = sha256 (utf8Encode rts)
+  , cfCodegen = sha256 (utf8Encode codegen)
+  }
+
+-- | The 96-byte fingerprint prefix of every store key.
+casFingerprintBytes :: CasFingerprint -> B.ByteString
+casFingerprintBytes fp =
+  cfCompiler fp `B.append` cfRts fp `B.append` cfCodegen fp
+
+-- | Length-prefixed (u64le) component: no concatenation ambiguity
+-- between adjacent key parts.
+lenPrefixed :: B.ByteString -> B.ByteString
+lenPrefixed bs =
+  BL.toStrict (BB.toLazyByteString (putU64le (fromIntegral (B.length bs)) <> BB.byteString bs))
+
+-- | The deterministic SHA-256 store key for one module: fingerprint,
+-- CAS schema, unit id, exact source bytes, and sorted dependency
+-- keys (each dependency key must itself be 32 bytes).
+casSourceKey :: CasFingerprint -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
+casSourceKey fp unitId source depKeys = sha256 $
+  B.concat
+    [ utf8Encode "pkg-cas-key/1"
+    , casFingerprintBytes fp
+    , pkgCasSchemaTag
+    , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+    , lenPrefixed (utf8Encode unitId)
+    , lenPrefixed source
+    , B.concat (map lenPrefixed (sortBy compare depKeys))
+    ]
+
+-- | Lowercase hex rendering of a store key (the on-disk entry name).
+casKeyHex :: B.ByteString -> String
+casKeyHex = toHexLower
+
+-- | The four entry paths under a CAS directory for one key.
+casEntryPaths :: FilePath -> B.ByteString -> (FilePath, FilePath, FilePath, FilePath)
+casEntryPaths dir key =
+  let base = dir </> casKeyHex key
+   in ( base ++ ".pkg-cas", base ++ ".bmstg", base ++ ".hi", base ++ ".meta" )
+
+-- | One stored (or reused) CAS entry.
+data CasStoreResult = CasStoreResult
+  { csrKey :: B.ByteString
+  , csrKeyHex :: String
+  , csrPkgCas :: FilePath
+  , csrReused :: Bool
+  } deriving (Eq, Show)
+
+-- | One verified loaded CAS entry: exact '@.bmstg@' and '@.hi@' bytes.
+data CasLoaded = CasLoaded
+  { clKey :: B.ByteString
+  , clKeyHex :: String
+  , clPkgCas :: FilePath
+  , clBmstg :: B.ByteString
+  , clHi :: B.ByteString
+  } deriving (Eq, Show)
+
+-- | @.meta@ commit-marker rendering: fingerprint and sidecar digests.
+renderMeta :: CasFingerprint -> String -> B.ByteString -> B.ByteString -> String
+renderMeta fp unitId bmstg hi = unlines
+  [ "compiler " ++ toHexLower (cfCompiler fp)
+  , "rts " ++ toHexLower (cfRts fp)
+  , "codegen " ++ toHexLower (cfCodegen fp)
+  , "bmstg " ++ toHexLower (sha256 bmstg)
+  , "hi " ++ toHexLower (sha256 hi)
+  , "unit " ++ unitId
+  ]
+
+-- | Strict '@.meta@' lookup: the value after @\<field\> @ on its line.
+metaField :: String -> String -> Maybe String
+metaField field content = go (lines content)
+  where
+    go [] = Nothing
+    go (line : rest) = case break (== ' ') line of
+      (k, ' ' : v) | k == field -> Just v
+      _ -> go rest
+
+-- | Write sidecar bytes atomically (temp plus rename, as packs).
+writeAtomic :: FilePath -> B.ByteString -> IO (Either PkgCasError ())
+writeAtomic out bytes = do
+  result <- try install :: IO (Either IOException ())
+  case result of
+    Left e -> pure (Left (pkgCasCorrupt "cas-write" 0 0 (show e)))
+    Right () -> pure (Right ())
+  where
+    install = do
+      pid <- getProcessID
+      let tmp = out ++ ".cas.tmp." ++ show pid
+      B.writeFile tmp bytes
+      renameFile tmp out
+
+-- | Read an entry sidecar, 'Left' (refuse) on any I\/O failure.
+readEntryFile :: String -> FilePath -> IO (Either String B.ByteString)
+readEntryFile label path = do
+  result <- try (B.readFile path) :: IO (Either IOException B.ByteString)
+  pure (case result of
+    Left e -> Left ("cas-refuse: cannot read " ++ label ++ " " ++ path ++ ": " ++ show e)
+    Right bytes -> Right bytes)
+
+-- | Store one module: deterministic pack plus '@.bmstg@'\/.hi@
+-- sidecars under the INV-COMP-008 key. An existing byte-identical
+-- entry is reused without rewriting ('csrReused'); an existing entry
+-- with different bytes under the same key is refused, never silently
+-- overwritten. The unit's header digests must equal the fingerprint
+-- triple (@wire@=compiler, @call@=codegen, @rts@=RTS).
+storeCasModule
+  :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> B.ByteString -> B.ByteString -> PkgCasUnit
+  -> IO (Either PkgCasError CasStoreResult)
+storeCasModule dir fp unitId source depKeys bmstg hi unit
+  | B.length (cfCompiler fp) /= 32 || B.length (cfRts fp) /= 32 || B.length (cfCodegen fp) /= 32 =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "fingerprint components must be 32 bytes"))
+  | puWireHash unit /= cfCompiler fp || puCallHash unit /= cfCodegen fp || puRtsHash unit /= cfRts fp =
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "unit header digests do not match fingerprint"))
+  | otherwise = case buildPkgCas unit of
+      Left err -> pure (Left err)
+      Right (packBytes, _) -> do
+        createDirectoryIfMissing True dir
+        let key = casSourceKey fp unitId source depKeys
+            (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
+            meta = utf8Encode (renderMeta fp unitId bmstg hi)
+        havePkg <- doesFileExist pkgPath
+        if havePkg
+          then reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstg hi meta
+          else do
+            wrote <- writePkgCas pkgPath unit
+            case wrote of
+              Left err -> pure (Left err)
+              Right () -> do
+                w1 <- writeAtomic bmstgPath bmstg
+                case w1 of
+                  Left err -> pure (Left err)
+                  Right () -> do
+                    w2 <- writeAtomic hiPath hi
+                    case w2 of
+                      Left err -> pure (Left err)
+                      Right () -> do
+                        w3 <- writeAtomic metaPath meta
+                        pure (case w3 of
+                          Left err -> Left err
+                          Right () -> Right (CasStoreResult key (casKeyHex key) pkgPath False))
+  where
+    reuseEntry key pkgPath bmstgPath hiPath metaPath packBytes bmstgBytes hiBytes metaBytes = do
+      existing <- readEntryFile "pack" pkgPath
+      case existing of
+        Left msg -> pure (Left (pkgCasCorrupt "cas-store" 0 0 msg))
+        Right old
+          | old /= packBytes ->
+              pure (Left (pkgCasCorrupt "cas-store" 0 0 "cas entry exists with different bytes (refusing overwrite)"))
+          | otherwise -> do
+              w1 <- writeAtomic bmstgPath bmstgBytes
+              case w1 of
+                Left err -> pure (Left err)
+                Right () -> do
+                  w2 <- writeAtomic hiPath hiBytes
+                  case w2 of
+                    Left err -> pure (Left err)
+                    Right () -> do
+                      w3 <- writeAtomic metaPath metaBytes
+                      pure (case w3 of
+                        Left err -> Left err
+                        Right () -> Right (CasStoreResult key (casKeyHex key) pkgPath True))
+
+-- | Load and fully verify one entry under the current fingerprint:
+-- the key is recomputed from fingerprint, schema, unit id, exact
+-- source bytes, and dependency keys, so a drifted epoch derives a
+-- different (missing) key. Missing entry: @cas-miss@. Any present
+-- but unverifiable entry (meta, sidecar digest, pack verification,
+-- or interface-hash mismatch): @cas-refuse@, fail-closed.
+loadCasModule
+  :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
+  -> IO (Either String CasLoaded)
+loadCasModule dir fp unitId source depKeys = do
+  let key = casSourceKey fp unitId source depKeys
+      (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
+  haveDir <- doesDirectoryExist dir
+  havePkg <- doesFileExist pkgPath
+  if not haveDir || not havePkg
+    then pure (Left ("cas-miss: " ++ casKeyHex key ++ " (" ++ unitId ++ ")"))
+    else do
+      metaBytes <- readEntryFile "meta" metaPath
+      case metaBytes of
+        Left msg -> pure (Left msg)
+        Right metaRaw -> case utf8Decode metaRaw of
+          Left _ -> pure (Left "cas-refuse: meta is not UTF-8")
+          Right metaText -> checkMeta metaText key pkgPath bmstgPath hiPath
+  where
+    checkMeta metaText key pkgPath bmstgPath hiPath
+      | metaField "compiler" metaText /= Just (toHexLower (cfCompiler fp))
+      || metaField "rts" metaText /= Just (toHexLower (cfRts fp))
+      || metaField "codegen" metaText /= Just (toHexLower (cfCodegen fp))
+      || metaField "unit" metaText /= Just unitId =
+          pure (Left "cas-refuse: meta fingerprint mismatch")
+      | otherwise = do
+          bmstgRes <- readEntryFile "bmstg" bmstgPath
+          case bmstgRes of
+            Left msg -> pure (Left msg)
+            Right bmstgBytes
+              | metaField "bmstg" metaText /= Just (toHexLower (sha256 bmstgBytes)) ->
+                  pure (Left "cas-refuse: bmstg sidecar digest mismatch")
+              | otherwise -> do
+                  hiRes <- readEntryFile "hi" hiPath
+                  case hiRes of
+                    Left msg -> pure (Left msg)
+                    Right hiBytes
+                      | metaField "hi" metaText /= Just (toHexLower (sha256 hiBytes)) ->
+                          pure (Left "cas-refuse: hi sidecar digest mismatch")
+                      | otherwise -> verifyPackEntry key pkgPath bmstgBytes hiBytes
+    verifyPackEntry key pkgPath bmstgBytes hiBytes = do
+      opened <- openPkgCas ForcePRead pkgPath
+      case opened of
+        Left err -> pure (Left ("cas-refuse: pack open failed: " ++ pceReason err))
+        Right pack -> do
+          verified <- verifyPackFull pack
+          closePack pack
+          pure (case verified of
+            Left err -> Left ("cas-refuse: pack verification failed: " ++ pceReason err)
+            Right _
+              | packIface pack /= sha256 bmstgBytes ->
+                  Left "cas-refuse: pack interface hash does not match bmstg sidecar"
+              | otherwise ->
+                  Right (CasLoaded key (casKeyHex key) pkgPath bmstgBytes hiBytes))
 
 

@@ -62,6 +62,9 @@ module UnifiedInTreePipeline
   , validatePipelineStages
   , refuseLegacyShims
   , inTreeFlagTable
+  , unifiedCasFingerprint
+  , persistUnifiedModules
+  , lookupUnifiedModule
   ) where
 
 import qualified Data.ByteString as BS
@@ -72,7 +75,8 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortBy)
 
 import qualified Data.Set as Set
-import System.Directory (createDirectoryIfMissing)
+import Data.Maybe (fromMaybe)
+import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.FilePath ((</>), takeBaseName, takeFileName)
 
 import qualified GHC as G
@@ -116,7 +120,17 @@ import MstgDriverPipeline (resolvePasses)
 import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
-import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg, parseJobsFlag)
+import UnifiedTargetSettings (BackendLeg (..), backendLegName, linkTargetLeg, parseCompilerEpoch, parseJobsFlag)
+import InTreeMstgPipeline (CompiledModule (..), compiledModuleUnit)
+import PkgCasFormat (PkgCasError (..))
+import PkgCasWriter
+  ( CasFingerprint (..)
+  , CasLoaded (..)
+  , CasStoreResult (..)
+  , loadCasModule
+  , mkCasFingerprint
+  , storeCasModule
+  )
 import StgToMstg (StgInput (..), exportMstgModule)
 import UnifiedMstgPhasePipe
   ( InputLang (..)
@@ -185,6 +199,12 @@ data InTreeOptions = InTreeOptions
   , itoDumpBmstg :: Bool
   -- ^ @-ddump-bmstg@ (and the @--dump-bmstg@ alias): dump the
   -- post-optimization module as a clean binary @.bmstg@ frame.
+  , itoPkgCasDir :: Maybe FilePath
+  -- ^ @--pkg-cas DIR@: '@.pkg-cas@' CAS directory for multi-module
+  -- persistence' ('persistUnifiedModules' \/ 'lookupUnifiedModule').
+  , itoCasEpoch :: Maybe String
+  -- ^ @--cas-epoch=STAMP@: INV-COMP-008 compiler epoch stamp mixed
+  -- into every CAS key (validated by 'parseCompilerEpoch').
   } deriving (Eq, Show)
 
 -- | Defaults: no dumps, no @--mstg-out@, default pipeline, lint on.
@@ -201,6 +221,8 @@ defaultInTreeOptions = InTreeOptions
   , itoRegenCodegen = False
   , itoFromMstg = Nothing
   , itoDumpBmstg = False
+  , itoPkgCasDir = Nothing
+  , itoCasEpoch = Nothing
   }
 
 -- | Parse in-tree driver flags plus input paths. Unknown flags are
@@ -233,6 +255,14 @@ parseInTreeFlags = go defaultInTreeOptions []
             else withFrom opts (Just val) paths rest
       | arg == "-dmstg-lint" = go (opts {itoLint = True}) paths rest
       | arg == "-fno-mstg-lint" = go (opts {itoLint = False}) paths rest
+      | arg == "--pkg-cas" = need1 "--pkg-cas" rest $ \val more ->
+          go (opts {itoPkgCasDir = Just val}) paths more
+      | "--pkg-cas=" `isPrefixOf` arg =
+          go (opts {itoPkgCasDir = Just (drop (length "--pkg-cas=") arg)}) paths rest
+      | arg == "--cas-epoch" = need1 "--cas-epoch" rest $ \val more ->
+          withEpoch opts val paths more
+      | "--cas-epoch=" `isPrefixOf` arg =
+          withEpoch opts (drop (length "--cas-epoch=") arg) paths rest
       | arg == "--reuse-abi" = go (opts {itoReuseAbi = True}) paths rest
       | arg == "--regen-codegen" = go (opts {itoRegenCodegen = True}) paths rest
       | "--rts-abi=" `isPrefixOf` arg = case parseRtsAbi (drop (length "--rts-abi=") arg) of
@@ -259,6 +289,11 @@ parseInTreeFlags = go defaultInTreeOptions []
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
+    -- CAS epoch stamps fail closed at parse time (INV-COMP-008):
+    -- a malformed stamp never reaches a key derivation.
+    withEpoch opts val paths more = case parseCompilerEpoch val of
+      Left err -> Left err
+      Right _ -> go (opts {itoCasEpoch = Just val}) paths more
     -- @--from-mstg@ records the resumable-IR source and selects the
     -- @auto@ decode door unless an explicit @-x@ was already given
     -- (a later @-x@ still wins by ordinary parse order). At most one
@@ -295,6 +330,8 @@ inTreeFlagTable =
   , ("-fno-mstg-lint", "skip the pre/post-pass lint boundary")
   , ("--opt-mstg[=PASSES]", "select the MstgOpt pass pipeline")
   , ("--rts-abi=bridge|production", "JVM runtime ABI (default: bridge)")
+  , ("--pkg-cas DIR", ".pkg-cas CAS directory (multi-module persistence)")
+  , ("--cas-epoch=STAMP", "INV-COMP-008 epoch stamp in every CAS key")
   , ("--reuse-abi", "reuse cached codegen entries on CAS hit")
   , ("--regen-codegen", "force re-emission and refresh cached entries")
   , ("-x mstg|bmstg", "MSTG input language override")
@@ -822,3 +859,98 @@ diagnostics and zero new flags (INV-QUAL-006):
 * Flag/input accumulation was already newest-first with one
   reversal at each exit and is untouched.
 -}
+
+-- ---------------------------------------------------------------------------
+-- .pkg-cas persistence (INV-COMP-008)
+-- ---------------------------------------------------------------------------
+
+-- Note [W265 Unified PkgCas Persistence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unified stage persists captured modules under INV-COMP-008
+-- keys derived by 'unifiedCasFingerprint' (pinned GHC version plus
+-- the @--cas-epoch@ stamp, the RTS ABI selection, and the MSTG JVM
+-- codegen identity) over the canonical text IR of each module:
+-- because the key content is the IR itself, any upstream module
+-- edit rekeys its dependents through their own IR change, while a
+-- fingerprint drift derives unreachable keys (miss, never stale
+-- reuse) and a corrupt present entry refuses fail-closed through
+-- 'PkgCasWriter.loadCasModule'. Source-addressed incremental keys
+-- over multi-module @.hs@ graphs live in
+-- 'InTreeMstgPipeline.compileModulesWithCas'; both doors store the
+-- same entry shape (deterministic pack plus @.bmstg@\/.hi@
+-- sidecars) through 'PkgCasWriter.storeCasModule'.
+
+-- | The INV-COMP-008 fingerprint for the unified stage.
+unifiedCasFingerprint :: InTreeOptions -> CasFingerprint
+unifiedCasFingerprint opts = mkCasFingerprint
+  ("ghc-unified:" ++ cProjectVersion ++ ":" ++ fromMaybe "" (itoCasEpoch opts))
+  ("rts-" ++ show (itoRtsAbi opts))
+  "codegen-unified-mstg-jvm25"
+
+-- | Validate the optional epoch stamp fail-closed (malformed
+-- stamps never derive a key).
+unifiedEpochOk :: InTreeOptions -> Either String ()
+unifiedEpochOk opts = case itoCasEpoch opts of
+  Nothing -> Right ()
+  Just stamp -> case parseCompilerEpoch stamp of
+    Left err -> Left ("pkg-cas: " ++ err)
+    Right _ -> Right ()
+
+-- | Persist captured modules to the @--pkg-cas@ directory: one
+-- deterministic '@.pkg-cas@' pack plus '@.bmstg@' and @.hi@
+-- sidecars per module (the @.hi@ bytes are read from @hiDir@, the
+-- capture session's owned scratch). Returns @(module, key-hex,
+-- reused)@ rows in input order.
+persistUnifiedModules
+  :: InTreeOptions -> FilePath -> [(String, MstgModule)]
+  -> IO (Either String [(String, String, Bool)])
+persistUnifiedModules opts hiDir mods = case itoPkgCasDir opts of
+  Nothing -> pure (Left "pkg-cas: --pkg-cas DIR not set (refusing unkeyed persistence)")
+  Just casDir -> case unifiedEpochOk opts of
+    Left err -> pure (Left err)
+    Right () -> fmap sequence (mapM (storeOne casDir) mods)
+  where
+    fp = unifiedCasFingerprint opts
+    storeOne casDir (name, mm) = do
+      let nested = inTreeHiPath name
+          hiPath = hiDir </> nested ++ ".hi"
+      exists <- doesFileExist hiPath
+      if not exists
+        then pure (Left ("pkg-cas: missing .hi sidecar for " ++ name ++ " at " ++ hiPath))
+        else do
+          hiBytes <- BS.readFile hiPath
+          let bmstg = freezeBinary mm
+              cm = CompiledModule
+                { cmName = name
+                , cmIfaceHash = Nothing
+                , cmImports = []
+                , cmDirect = mm
+                , cmOptimized = mm
+                }
+              unit = compiledModuleUnit fp cm bmstg
+          stored <- storeCasModule casDir fp name (freezeText mm) [] bmstg hiBytes unit
+          pure (case stored of
+            Left err -> Left ("pkg-cas: store " ++ name ++ " failed: " ++ pceReason err)
+            Right res -> Right (name, csrKeyHex res, csrReused res))
+
+-- | @.hi@ scratch relative path for a module name (dots to dirs).
+inTreeHiPath :: String -> String
+inTreeHiPath name = go name
+  where
+    go [] = []
+    go ('.' : rest) = '/' : go rest
+    go (c : rest) = c : go rest
+
+-- | Verified CAS lookup for one captured module under the current
+-- fingerprint: @Right (bmstg, hi)@ on a verified hit, @cas-miss@ on
+-- epoch\/content drift, @cas-refuse@ on a corrupt present entry.
+lookupUnifiedModule
+  :: InTreeOptions -> String -> MstgModule
+  -> IO (Either String (BS.ByteString, BS.ByteString))
+lookupUnifiedModule opts name mm = case itoPkgCasDir opts of
+  Nothing -> pure (Left "pkg-cas: --pkg-cas DIR not set")
+  Just casDir -> case unifiedEpochOk opts of
+    Left err -> pure (Left err)
+    Right () -> do
+      loaded <- loadCasModule casDir (unifiedCasFingerprint opts) name (freezeText mm) []
+      pure (fmap (\entry -> (clBmstg entry, clHi entry)) loaded)
