@@ -726,9 +726,20 @@ _BLESSED_PACKAGES = frozenset({
 _W261_BOOT_PACKAGES = frozenset({"ghc-boot-th", "ghc-internal"})
 _PROFILE_BOOT_PACKAGES = frozenset(
     _BLESSED_PACKAGES | _W261_BOOT_PACKAGES | pkg_compat.PKG_BOOT_UNITS)
+# Note [W262 more discoverable boot packages]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel P0 (temurin-jar junit): genuine boot units ``exceptions`` /
+# ``directory`` / ``parsec`` refused here (and on the compat seam)
+# even when the boot package-db evidences them, exactly like the
+# w261 ``array`` shape. They join the evidence-gated discoverable
+# universe below: they ride only with package-db / snapshot
+# evidence threaded through :func:`installed_package_units`, never
+# from the profile alone, and evidence still fabricates nothing
+# outside this universe (``base`` / ``process`` / unknown units
+# keep refusing). ``_PROFILE_BOOT_PACKAGES`` is unchanged.
 _DISCOVERABLE_BOOT_PACKAGES = frozenset(_PROFILE_BOOT_PACKAGES | {
     "array", "binary", "deepseq", "mtl", "pretty", "transformers",
-    "ghc-boot",
+    "ghc-boot", "exceptions", "directory", "parsec",
 })
 
 # Output-normalization spellings the cluster's ``compile`` goldens are
@@ -3941,6 +3952,14 @@ def render_cli_error(error: BaseException) -> tuple[int, str]:
     """
     if isinstance(error, GhcCliError):
         return 1, '%s\n' % (error,)
+    if isinstance(error, pkg_compat.PackageRefusal):
+        # Note [W262 PackageRefusal never tracebacks]: the compat
+        # seam's refusal (``cannot satisfy -package ghc``) is a
+        # plain ``ValueError``, not an ``AdapterError``; rendering
+        # it here (and catching it in :func:`main`) keeps the
+        # ~91 junit traceback rows as one clean adapter line.
+        return 2, 'ghc-testsuite compiler adapter: %s\n' % (
+            pkg_compat.single_line_refusal(error),)
     return 2, 'ghc-testsuite compiler adapter: %s\n' % (error,)
 
 
@@ -3994,7 +4013,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # refusing after validation.
         clean = pkg_compat.stage_package_env(
             [unit for unit in _staged_package_units(forwarded, evidence)
-             if pkg_compat.is_pinned_package(unit)], clean)
+             if pkg_compat.is_pinned_package(unit)], clean,
+            installed=evidence)
         _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
         # Resident daemon route (see Note [Adapter resident daemon
@@ -4018,7 +4038,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # files. Exit code and signal behavior are preserved by
         # run_compiler_and_forward.
         return run_compiler_and_forward([*prefix, *forwarded], clean)
-    except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (AdapterError, pkg_compat.PackageRefusal, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
         code, text = render_cli_error(error)
         sys.stderr.write(text)
         return code

@@ -194,6 +194,37 @@ ADAPTER_BLESSED_MODULES: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Note [W262 discoverable boot units]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pixel P0: genuine GHC boot units ``exceptions`` / ``directory`` /
+# ``parsec`` refused on this seam even with package-db evidence,
+# although the pinned toolchain resolves them from the boot
+# package-db exactly like the adapter-discovered ``array`` (w261).
+# They join the evidence-gated discoverable universe (mirrored by
+# name from the adapter's ``_DISCOVERABLE_BOOT_PACKAGES`` addition):
+# explicit evidence (snapshot mapping or unit iterable) naming one
+# resolves it; the ``None`` profile default does not, so they never
+# ride unevidenced, and forged evidence for any other unit still
+# fabricates nothing. Only genuine boot-library modules are listed
+# (the pinned frontend remains the loud validator).
+DISCOVERABLE_BOOT_UNITS = frozenset({
+    "array", "binary", "deepseq", "mtl", "pretty", "transformers",
+    "ghc-boot", "exceptions", "directory", "parsec",
+})
+DISCOVERABLE_BOOT_MODULES: dict[str, tuple[str, ...]] = {
+    "exceptions": (
+        "Control.Monad.Catch",
+    ),
+    "directory": (
+        "System.Directory",
+    ),
+    "parsec": (
+        "Text.ParserCombinators.Parsec",
+        "Text.ParserCombinators.Parsec.Char",
+        "Text.ParserCombinators.Parsec.Combinator",
+    ),
+}
+
 #: Reverse index: module -> owning pinned or blessed unit. Built
 #: once; a module naming two units would be a pin error, so the build
 #: below refuses duplicates loudly at import time.
@@ -207,6 +238,11 @@ for _unit, _mods in ADAPTER_BLESSED_MODULES.items():
     for _mod in _mods:
         if _mod in MODULE_OWNER:  # pragma: no cover - pin invariant
             raise AssertionError(f"duplicate blessed module {_mod!r}")
+        MODULE_OWNER[_mod] = _unit
+for _unit, _mods in DISCOVERABLE_BOOT_MODULES.items():
+    for _mod in _mods:
+        if _mod in MODULE_OWNER:  # pragma: no cover - pin invariant
+            raise AssertionError(f"duplicate discoverable module {_mod!r}")
         MODULE_OWNER[_mod] = _unit
 del _unit, _mods, _mod
 
@@ -257,6 +293,19 @@ class PackageRefusal(ValueError):
     """An unstaged package/flag: fail closed, never silently dropped."""
 
 
+def single_line_refusal(exc: BaseException) -> str:
+    """One-line rendering of a refusal (never a multi-line traceback).
+
+    Collapses every whitespace/NUL run in ``str(exc)`` to a single
+    space, so a refusal naming a renaming value (or smuggling a
+    newline) still renders as exactly one stderr line on the
+    adapter seam. An empty message falls back to GHC's own
+    ``cannot satisfy -package`` wording instead of a blank line.
+    """
+    text = " ".join(str(exc).replace("\0", " ").split())
+    return text or "cannot satisfy -package"
+
+
 def is_pinned_package(unit: str) -> bool:
     """True exactly for the pinned ``stm``/``containers``/``text`` unit ids.
 
@@ -289,8 +338,10 @@ def _evidence_units(installed: object) -> frozenset[str]:
       the colon-joined :data:`INSTALLED_PACKAGES_ENV` list;
     * any other iterable: explicit unit ids (a single string counts
       as one unit, never as characters).
-    Names outside the blessed mirror are dropped, never honored, so
-    evidence can narrow acceptance but never fabricate a unit.
+    Names outside the blessed mirror plus the w262 discoverable
+    boot universe are dropped, never honored, so evidence can
+    widen acceptance only to genuine boot units -- never fabricate
+    one. The ``None`` profile default stays blessed-only.
     """
     if installed is None:
         return frozenset(ADAPTER_BLESSED_UNITS)
@@ -306,7 +357,9 @@ def _evidence_units(installed: object) -> frozenset[str]:
             raise PackageRefusal(
                 f"cannot satisfy -package {installed!r}") from None
         items = [u for u in items if isinstance(u, str)]
-    return frozenset(u for u in items if u in ADAPTER_BLESSED_UNITS)
+    return frozenset(u for u in items
+                     if u in ADAPTER_BLESSED_UNITS
+                     or u in DISCOVERABLE_BOOT_UNITS)
 
 
 def is_resolvable_unit(unit: object, installed: object = None) -> bool:
@@ -482,6 +535,9 @@ def exposed_modules(unit: str, installed: object = None) -> tuple[str, ...]:
     if head in ADAPTER_BLESSED_MODULES \
             and head in _evidence_units(installed):
         return ADAPTER_BLESSED_MODULES[head]
+    if head in DISCOVERABLE_BOOT_MODULES \
+            and head in _evidence_units(installed):
+        return DISCOVERABLE_BOOT_MODULES[head]
     raise PackageRefusal(f"cannot satisfy -package {unit}") from None
 
 
