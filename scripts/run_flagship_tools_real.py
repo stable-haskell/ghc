@@ -144,6 +144,19 @@ WAVE1_REMOTE_WORKDIR = "/build/jvm-ghc-flagships"
 #: generation inputs.
 _HAPPY_E2E_DENYLIST = frozenset({"error001.y", "bogus-token.y"})
 
+#: Placeholder markers refused in a *generated product* (``INV-TEST-004`` /
+#: ``INV-TEST-005``). Deliberately narrower than the ingest-wide
+#: ``_SYNTHETIC_RE``: genuine Happy 2.1.7 codegen vocabulary tripped the
+#: broad scan on the Linux-9 leg (``happySimulateReduce``,
+#: "we need to simulate", "just some dummy",
+#: "Implemented in `pop_items`"), so product text only refuses words
+#: that never occur in real ``alex``/``happy``/``hscolour`` output
+#: (verified against live generated files on ``x86_64-linux-9``).
+_WAVE1_E2E_PRODUCT_RE = re.compile(
+    r"mock|synthetic|fake|stub|fabricat|placeholder|prebaked"
+    r"|hard-?coded-output",
+    re.IGNORECASE)
+
 #: Embedded fallback e2e inputs, used only when the unpacked sdist
 #: ships no suitable ``tests/*.x`` / ``tests/*.y`` / ``*.hs`` file.
 #: Each is a real minimal grammar/program for the tool at hand
@@ -946,26 +959,101 @@ def _cabal_exe_info(top: Path) -> tuple[str, str, str]:
     return cabals[0].name, main_is, flag
 
 
+def _cabal_exe_extra_flags(top: Path) -> tuple[list[str], list[str]]:
+    """``(-X`` extensions, ``cpp-options``)`` of the exe stanza.
+
+    Parsed from the sdist's own ``.cabal`` file so the ``ghc --make``
+    build honors the upstream stanza without hardcoding per-tool
+    knowledge. Only ``default-extensions`` (enabled globally, exactly
+    like the ``alex``/``happy`` recipes do) and ``cpp-options``
+    (defines the sources require, e.g. hscolour's ``-DMAJOR=1
+    -DMINOR=25`` without which its ``version`` binding fails to
+    compile) are honored; ``other-extensions`` stay per-module (see
+    Note [Cabal extension semantics]) and ``ghc-options`` are never
+    passed through. Both lists are empty when the stanza names
+    neither; anything else in the stanza is ignored, never invented.
+    """
+    cabals = sorted(top.glob("*.cabal"))
+    if not cabals:
+        raise SystemExit(f"error: no .cabal file in {top}")
+    lines = cabals[0].read_text(encoding="utf-8").splitlines()
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.strip().lower().startswith("executable "):
+            start = i
+            break
+    if start is None:
+        raise SystemExit(
+            f"error: no executable stanza in {cabals[0].name}")
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j] and not lines[j][0].isspace():
+            end = j
+            break
+    # Note [stanza field indentation]: in both old and new Cabal
+    # formats the stanza body fields share one indent level while
+    # continued values indent deeper, so a ``Key:`` line at or above
+    # the first field's indent starts a new field and deeper lines
+    # continue the current one.
+    ext_parts: list[str] = []
+    cpp_parts: list[str] = []
+    current: list[str] | None = None
+    base_indent: int | None = None
+    for line in lines[start + 1: end]:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        stripped = line.strip()
+        key, sep, value = stripped.partition(":")
+        is_field = (
+            bool(sep) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", key)
+            is not None
+            and (base_indent is None or indent <= base_indent))
+        if is_field:
+            if base_indent is None:
+                base_indent = indent
+            lowered = key.lower()
+            if lowered == "default-extensions":
+                current = ext_parts
+            elif lowered == "cpp-options":
+                current = cpp_parts
+            else:
+                current = None
+            if current is not None:
+                current.append(value.strip())
+        elif current is not None:
+            current.append(stripped)
+    ext_flags = [f"-X{name.strip()}"
+                 for name in " ".join(ext_parts).split(",")
+                 if name.strip()]
+    cpp_flags = " ".join(cpp_parts).split()
+    return ext_flags, cpp_flags
+
+
 def _build_hscolour(src: Path, ghc: Path, out_bin: Path,
                     autogen: Path, path: str,
                     backend_argv: tuple[str, ...] = ()) -> dict:
     """Compile the real upstream hscolour executable with ``ghc --make``.
 
-    Entry point and language come from the sdist's own ``.cabal``
-    executable stanza (see ``_cabal_exe_info``); ``hscolour`` ships no
-    upstream test suite, so verification is a live functional check
+    Entry point, language, stanza extensions, and ``cpp-options`` come
+    from the sdist's own ``.cabal`` executable stanza (see
+    ``_cabal_exe_info``/``_cabal_exe_extra_flags``); ``hscolour`` ships
+    no upstream test suite, so verification is a live functional check
     (see ``_check_hscolour``), recorded as ``functional-check``.
     ``path`` is the store-helper ``PATH`` (see ``_build_alex``).
     """
     cabal_name, main_is, lang_flag = _cabal_exe_info(src)
+    ext_flags, cpp_flags = _cabal_exe_extra_flags(src)
     argv = [str(ghc), "--make", "-O1", "-rtsopts", *backend_argv,
             f"-i{src}",
-            f"-i{autogen}", lang_flag, str(src / main_is),
-            "-o", str(out_bin)]
+            f"-i{autogen}", lang_flag, *ext_flags, *cpp_flags,
+            str(src / main_is), "-o", str(out_bin)]
     rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT,
                      extra_env={"PATH": path})
     rec["cabal_file"] = cabal_name
     rec["main_is"] = main_is
+    rec["stanza_ext_flags"] = ext_flags
+    rec["stanza_cpp_flags"] = cpp_flags
     return rec
 
 
@@ -1118,7 +1206,7 @@ def _run_wave1_e2e(*, tool: str, binary: Path, input_file: Path,
         return None, [f"{tool}: e2e output echoes input "
                       "(no-op mock refused)"]
     text = out_bytes.decode("utf-8", "replace")
-    hit = _SYNTHETIC_RE.search(text)
+    hit = _WAVE1_E2E_PRODUCT_RE.search(text)
     if hit:
         return None, [f"{tool}: e2e output carries placeholder marker "
                       f"{hit.group(0)!r} (mock refused)"]
@@ -1380,7 +1468,7 @@ def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
             problems.extend(f"{name}/{variant}: {p}"
                             for p in e2e_problems)
             record["status"] = "BUILD_FAILED"
-            record["note"] += " Wave 1 e2e CLI probe failed (fail closed)."
+            record["note"] += " Wave 1 e2e CLI check failed (fail closed)."
         else:
             record["wave1_e2e"] = e2e
             record["note"] += (
@@ -1910,7 +1998,7 @@ def collect_status(*, tarball_dir: Path | None,
                                 for p in e2e_problems)
                             record["status"] = "BUILD_FAILED"
                             record["note"] += (
-                                " Wave 1 e2e CLI probe failed "
+                                " Wave 1 e2e CLI check failed "
                                 "(fail closed).")
                         else:
                             record["wave1_e2e"] = e2e

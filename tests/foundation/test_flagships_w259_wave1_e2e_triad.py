@@ -712,6 +712,156 @@ class TestBuildPathForwardingRegression(E2EBase):
             self.assertEqual(env.get("PATH"), CC_PATH)
 
 
+#: Genuine Happy 2.1.7 codegen vocabulary (observed in live generated
+#: output on ``x86_64-linux-9``): the broad ingest scan tripped on
+#: these, so the product scan must let every one through.
+HAPPY_VOCAB = (
+    "happySimulateReduce r st sts =",
+    "to implement this machinery we need to simulate",
+    "K_ERROR_TOKEN(i) is just some dummy that should not be accessed",
+    "(Implemented in `pop_items`.)",
+)
+
+
+class TestProductScanPositive(E2EBase):
+    def test_genuine_happy_vocab_passes_product_scan(self) -> None:
+        for snippet in HAPPY_VOCAB:
+            with self.subTest(snippet=snippet[:30]):
+                self.assertIsNone(
+                    M._WAVE1_E2E_PRODUCT_RE.search(snippet))
+
+    def test_genuine_output_passes_end_to_end(self) -> None:
+        binary, input_file, work = _e2e_files(self.tmp.name, "happy")
+        product = ("-- Happy parser generated\nhappyParse toks =\n"
+                   + "\n".join(HAPPY_VOCAB) + "\n")
+        with mock.patch.object(M, "_run_child",
+                               side_effect=_make_fake_run(product)):
+            record, problems = M._run_wave1_e2e(
+                tool="happy", binary=binary, input_file=input_file,
+                origin="sdist-tests", work=work, path="")
+        self.assertEqual(problems, [])
+        self.assertIsNotNone(record)
+
+
+class TestProductScanNegative(E2EBase):
+    def test_placeholder_markers_still_refused(self) -> None:
+        for text in ("mock output\n", "placeholder text\n",
+                     "MOCKED LEXER\n", "synthetic grammar\n",
+                     "prebaked parser\n", "fake tokens\n",
+                     "hard-coded-output\n"):
+            with self.subTest(text=text.strip()):
+                self.assertIsNotNone(
+                    M._WAVE1_E2E_PRODUCT_RE.search(text))
+
+
+HSCOLOUR_CABAL = """\
+Name: hscolour
+Version: 1.25
+Cabal-version: >=1.10
+
+Executable HsColour
+  Build-depends: base < 10, containers
+  Default-Language: Haskell98
+  Main-is: HsColour.hs
+  Default-Extensions: CPP
+  Ghc-Options: -O2
+  Other-Extensions: Arrows
+  cpp-options: -DMAJOR=1 -DMINOR=25
+"""
+
+
+class TestStanzaFlagsPositive(E2EBase):
+    def _colour_src(self) -> Path:
+        src = Path(self.tmp.name) / "csrc2"
+        src.mkdir(parents=True)
+        (src / "hscolour.cabal").write_text(HSCOLOUR_CABAL,
+                                            encoding="utf-8")
+        (src / "HsColour.hs").write_text("module Main where\n",
+                                         encoding="utf-8")
+        return src
+
+    def test_hscolour_stanza_flags_parsed(self) -> None:
+        src = self._colour_src()
+        self.assertEqual(M._cabal_exe_info(src)[1], "HsColour.hs")
+        ext, cpp = M._cabal_exe_extra_flags(src)
+        self.assertEqual(ext, ["-XCPP"])
+        self.assertEqual(cpp, ["-DMAJOR=1", "-DMINOR=25"])
+
+    def test_build_argv_carries_stanza_flags(self) -> None:
+        src = self._colour_src()
+        calls: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> dict:
+            calls.append([str(a) for a in argv])
+            return {"command": [str(a) for a in argv], "exit_code": 0,
+                    "stdout": "ok", "stderr": "",
+                    "wall_seconds": 0.1, "timed_out": False}
+
+        with mock.patch.object(M, "_run_child", side_effect=fake_run):
+            rec = M._build_hscolour(
+                src, Path("/nix/store/ghc"), Path(self.tmp.name) / "o",
+                Path(self.tmp.name), CC_PATH)
+        self.assertEqual(rec["exit_code"], 0)
+        self.assertIn("-XCPP", calls[0])
+        self.assertIn("-DMAJOR=1", calls[0])
+        self.assertIn("-DMINOR=25", calls[0])
+        self.assertEqual(rec["stanza_cpp_flags"],
+                         ["-DMAJOR=1", "-DMINOR=25"])
+
+
+class TestStanzaFlagsNegative(E2EBase):
+    def test_other_extensions_and_ghc_options_ignored(self) -> None:
+        src = Path(self.tmp.name) / "csrc3"
+        src.mkdir(parents=True)
+        (src / "hscolour.cabal").write_text(HSCOLOUR_CABAL,
+                                            encoding="utf-8")
+        ext, _cpp = M._cabal_exe_extra_flags(src)
+        self.assertNotIn("-XArrows", ext)
+        self.assertNotIn("-O2", ext)
+
+    def test_missing_cabal_or_stanza_refused(self) -> None:
+        empty = Path(self.tmp.name) / "empty2"
+        empty.mkdir()
+        with self.assertRaises(SystemExit):
+            M._cabal_exe_extra_flags(empty)
+        noexe = Path(self.tmp.name) / "noexe"
+        noexe.mkdir()
+        (noexe / "x.cabal").write_text("Name: x\nVersion: 0\n",
+                                       encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            M._cabal_exe_extra_flags(noexe)
+
+
+class TestNoteWordingRegression(E2EBase):
+    def test_failure_notes_never_trip_probe_kernel_guard(self) -> None:
+        """The e2e failure note once read ``CLI probe failed`` and the
+        receipt validator mistook the honest note for a forbidden
+        probe-kernel record. Notes say ``check`` now."""
+        text = (ROOT / "scripts" /
+                "run_flagship_tools_real.py").read_text(encoding="utf-8")
+        self.assertNotIn("CLI probe failed", text)
+        tools: dict[str, dict] = {}
+        for spec in M.TOOLS:
+            tools[spec["name"]] = {
+                "name": spec["name"], "version": spec["version"],
+                "variants": {"stock": {
+                    "status": "MISSING_OFFLINE_SOURCE",
+                    "reason": "no source offline"}}}
+        tools["happy"]["variants"]["stock"] = {
+            "status": "BUILD_FAILED",
+            "note": ("Real upstream happy built from sdist with "
+                     "stock-stable-ghc compiler; upstream tests/Makefile "
+                     "ran end to end. Wave 1 e2e CLI check failed "
+                     "(fail closed).")}
+        doc = {"schema": M.SCHEMA, "tool": M.TOOL,
+               "variants": [{"key": "stock", "label": "s",
+                             "description": "d"}],
+               "tools": tools}
+        problems = M.validate_receipt(doc)
+        self.assertFalse(any("probe-kernel" in p for p in problems))
+        self.assertTrue(any("BUILD_FAILED" in p for p in problems))
+
+
 class TestWave1E2ERegression(E2EBase):
     def test_wave1_e2e_record_schema_stable(self) -> None:
         binary, input_file, work = _e2e_files(self.tmp.name, "happy")
