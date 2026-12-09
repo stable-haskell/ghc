@@ -773,10 +773,16 @@ final class PureWorkerLowering {
    * legs, the {@code isatty} probe, the {@code lseek64} seek leg, and
    * the {@code __hscore_set_errno}/{@code __hscore_get_errno} errno
    * legs all touch the errno cell or perform syscalls, so they stay
-   * refused here even though the {@code $jvmDirect} worker evaluates
-   * them inline. The {@code __hscore_get_errno} read twin is refused
-   * too: it observes mutable global state, which no {@code $pure}
-   * value leg may do (see the admission bar above).
+   * refused in value position here even though the {@code $jvmDirect}
+   * worker evaluates them inline. The {@code __hscore_get_errno} read
+   * twin is refused too: it observes mutable global state, which no
+   * {@code $pure} value leg may do (see the admission bar above).
+   *
+   * <p>W259-02: {@code __hscore_set_errno} keeps its value-position
+   * refusal above but now sequences through a void {@code multi} case
+   * (see {@link #isVoidForeignMulti}), exactly like the {@code
+   * $jvmDirect} void sequencing: the write itself is the errno effect,
+   * and the setter leg ({@code RtsErrorAndMonadOps}) needs no fiber.
    */
   private static final Set<String> PIXEL_REFUSED_FOREIGN = Set.of(
       "c_fcntl",
@@ -881,6 +887,250 @@ final class PureWorkerLowering {
       return Rep.INT;
     }
     return null;
+  }
+
+  /**
+   * W259-02: exact foreign lane of a value argument for the pinned
+   * alloc/FD legs. Scope-bound formals ride their declared rep;
+   * numeric literals ride their DECLARED type exactly (mirroring {@code
+   * Admission#argReps}: an {@code int32} literal is INT32, never the
+   * collapsed INT {@link #argRepStatic} reports), {@code char} rides
+   * WORD, and {@code string}/{@code null-addr}/{@code label} ride
+   * ADDR. Anything else (including the void token, which the callers
+   * check positionally) is null.
+   */
+  static Rep exactForeignArgRep(Arg a, Map<String, Rep> scope) {
+    if (a instanceof VarArg va) {
+      return scope == null ? null : scope.get(va.id().key());
+    }
+    if (a instanceof LitArg la && la.lit() != null) {
+      Lit l = la.lit();
+      if ("number".equals(l.kind())) {
+        try {
+          return Rep.scalarNamed(l.type());
+        } catch (IllegalArgumentException unknown) {
+          return null;
+        }
+      }
+      if ("char".equals(l.kind())) {
+        return Rep.WORD;
+      }
+      if ("string".equals(l.kind()) || "null-addr".equals(l.kind())
+          || "label".equals(l.kind())) {
+        return Rep.ADDR;
+      }
+    }
+    return null;
+  }
+
+  /** W259-02: one of the pinned 64-bit size lanes (mirrors Admission). */
+  static boolean isSize64Lane(Rep r) {
+    return Rep.WORD64.equals(r) || Rep.INT64.equals(r);
+  }
+
+  /**
+   * W259-02: whether {@code op} is the admitted {@code calloc} shape
+   * ({@code foreign ccall unsafe static} function of {@code
+   * (word64|int64, word64|int64, void#)} to {@code [ADDR]}). Lanes
+   * mirror {@code Admission#callocForeign} exactly (referenced, not
+   * copied, so an Admission rename fails the build).
+   */
+  static boolean isAllocCallocOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.CALLOC_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+      return false;
+    }
+    if (!isSize64Lane(exactForeignArgRep(op.args().get(0), scope))
+        || !isSize64Lane(exactForeignArgRep(op.args().get(1), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(2));
+  }
+
+  /**
+   * W259-02: whether {@code op} is the admitted {@code realloc} shape
+   * ({@code foreign ccall unsafe static} function of {@code (addr,
+   * word64|int64, void#)} to {@code [ADDR]}). Mirrors {@code
+   * Admission#reallocForeign} exactly.
+   */
+  static boolean isAllocReallocOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.REALLOC_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 3
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+      return false;
+    }
+    if (!Rep.ADDR.equals(exactForeignArgRep(op.args().get(0), scope))
+        || !isSize64Lane(exactForeignArgRep(op.args().get(1), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(2));
+  }
+
+  /**
+   * W259-02: whether {@code op} is the admitted {@code lockFile} shape
+   * ({@code foreign ccall unsafe static} function of {@code (word64,
+   * word64, word64, int32, void#)} to {@code [INT32]}). Mirrors {@code
+   * Admission#fdLock} exactly.
+   */
+  static boolean isFdLockOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.FD_LOCK_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 5
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (!Rep.WORD64.equals(exactForeignArgRep(op.args().get(0), scope))
+        || !Rep.WORD64.equals(exactForeignArgRep(op.args().get(1), scope))
+        || !Rep.WORD64.equals(exactForeignArgRep(op.args().get(2), scope))
+        || !Rep.INT32.equals(exactForeignArgRep(op.args().get(3), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(4));
+  }
+
+  /**
+   * W259-02: whether {@code op} is the admitted {@code unlockFile} shape
+   * ({@code foreign ccall unsafe static} function of {@code (word64,
+   * void#)} to {@code [INT32]}). Mirrors {@code Admission#fdUnlock}
+   * exactly.
+   */
+  static boolean isFdUnlockOp(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    if (!Admission.FD_UNLOCK_LABEL.equals(op.op().name())
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2
+        || op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+      return false;
+    }
+    if (!Rep.WORD64.equals(exactForeignArgRep(op.args().get(0), scope))) {
+      return false;
+    }
+    return isPixelVoidToken(op.args().get(1));
+  }
+
+  /**
+   * W259-02: whether {@code l} is the admitted {@code &free} function
+   * label literal ({@code finalizerFree}). Mirrors the {@code
+   * Admission} label row (which admits the same {@code
+   * FINALIZER_FREE_LABEL} function label as ADDR-valued): any other
+   * kind, target, or name stays refused.
+   */
+  static boolean isFinalizerFreeLabel(Lit l) {
+    return l != null && "label".equals(l.kind())
+        && "function".equals(l.labelWhat())
+        && Admission.FINALIZER_FREE_LABEL.equals(l.labelName());
+  }
+
+  /**
+   * W259-02: the admitted void-sequenced foreign legs: {@code
+   * freeHaskellFunctionPtr} (the C label behind {@code
+   * GHC.Internal.Foreign.Ptr.freeHaskellFunPtr}: {@code foreign ccall
+   * unsafe static} function of {@code (addr, void#)} with no results,
+   * mirroring {@code Admission#freeHaskellFunPtrForeign}) and {@code
+   * __hscore_set_errno} ({@code foreign ccall unsafe static} function
+   * of {@code (int32, void#)} with no results, mirroring {@code
+   * Admission#fdSetErrno}). Both sequence through a void {@code
+   * multi} case (never value position); anything else is null.
+   *
+   * @return the admitted label ({@code Admission#FREE_HASKELL_FUN_PTR_LABEL}
+   *     or {@code Admission#FD_SET_ERRNO_LABEL}), or null
+   */
+  static String voidForeignKind(OpE op, Map<String, Rep> scope) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return null;
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return null;
+    }
+    if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+      return null;
+    }
+    if (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(op.op().name())) {
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (!Rep.ADDR.equals(exactForeignArgRep(op.args().get(0), scope))) {
+        return null;
+      }
+      return isPixelVoidToken(op.args().get(1))
+          ? Admission.FREE_HASKELL_FUN_PTR_LABEL : null;
+    }
+    if (Admission.FD_SET_ERRNO_LABEL.equals(op.op().name())) {
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (!Rep.INT32.equals(exactForeignArgRep(op.args().get(0), scope))) {
+        return null;
+      }
+      return isPixelVoidToken(op.args().get(1))
+          ? Admission.FD_SET_ERRNO_LABEL : null;
+    }
+    return null;
+  }
+
+  /**
+   * W259-02: whether {@code c} sequences an admitted void foreign leg
+   * through its {@code (##)} arm: a {@code multi} case with exactly
+   * one {@code data} alternative naming {@code (##)} with no binders
+   * over an admitted {@link #voidForeignKind} scrutinee. The
+   * alternative body carries the case value; the foreign effect runs
+   * once, synchronously, with no park and no capture (the same
+   * replay caveat class as the inlined {@code $jvmDirect} legs: an
+   * abort after the site with an eager re-execution repeats it; the
+   * legs themselves stay fail-closed).
+   */
+  static boolean isVoidForeignMulti(CaseE c, Map<String, Rep> scope) {
+    if (c == null || c.altType() == null || !"multi".equals(c.altType().t())) {
+      return false;
+    }
+    if (c.alts() == null || c.alts().size() != 1) {
+      return false;
+    }
+    Alt a = c.alts().get(0);
+    if (!"data".equals(a.c()) || a.con() == null || !"(##)".equals(a.con().name())) {
+      return false;
+    }
+    if (a.binders() != null && !a.binders().isEmpty()) {
+      return false;
+    }
+    return c.scrut() instanceof OpE op && voidForeignKind(op, scope) != null;
   }
 
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
@@ -2473,6 +2723,11 @@ final class PureWorkerLowering {
         return scope.get(va.id().key());
       }
       if (a instanceof LitArg la) {
+        // W259-02: the admitted &free function label rides the ADDR lane
+        // (every other label stays refused).
+        if (isFinalizerFreeLabel(la.lit())) {
+          return Rep.ADDR;
+        }
         // W19-1: FP literals name their lane by kind (their type is null).
         if ("double".equals(la.lit().kind())) {
           return litWord(la.lit()) == null ? null : Rep.DOUBLE;
@@ -2618,6 +2873,10 @@ final class PureWorkerLowering {
     /** Lane produced by an expression, or null when not a plain value. */
     Rep laneOf(Expr e, Map<String, Rep> scope) {
       if (e instanceof LitE le) {
+        // W259-02: the admitted &free function label rides the ADDR lane.
+        if (isFinalizerFreeLabel(le.lit())) {
+          return Rep.ADDR;
+        }
         // W19-1: FP literals keep their lane (emission is native per lane).
         if ("double".equals(le.lit().kind())) {
           return Rep.DOUBLE;
@@ -2700,6 +2959,11 @@ final class PureWorkerLowering {
         if (multiAlt(c) != null) {
           return multiLane(c, scope);
         }
+        // W259-02: a void foreign multi takes the alternative body lane
+        // (the scrutinee itself sequences an effect with no value).
+        if (isVoidForeignMulti(c, scope)) {
+          return laneOf(c.alts().get(0).rhs(), scope);
+        }
         // Bind the case binder and alt binders before taking each
         // alternative body lane, mirroring the admission gate. W19-1: thread
         // the case binder and alt binders like kase does — without this, any
@@ -2781,6 +3045,11 @@ final class PureWorkerLowering {
 
     boolean expr(Expr e, Map<String, Rep> scope, Set<String> eval) {
       if (e instanceof LitE l) {
+        // W259-02: the admitted &free function label is a pure ADDR
+        // value (every other label still refuses below).
+        if (isFinalizerFreeLabel(l.lit())) {
+          return true;
+        }
         if (litWord(l.lit()) == null) {
           return deny("LIT");
         }
@@ -2992,10 +3261,22 @@ final class PureWorkerLowering {
         // predicates) admit here. The explicitly effectful set stays
         // refused even if a label ever appears in both tables (the
         // refusal wins fail-closed); every other foreign label refuses.
+        // W259-02: the pinned alloc (calloc/realloc) and FD-lock
+        // (lockFile/unlockFile) value legs join the admitted set (exact
+        // Admission shapes; synchronous, non-parking, errno-free). The
+        // void legs (freeHaskellFunPtr, __hscore_set_errno) never admit
+        // in value position: they sequence through a void multi case
+        // (see isVoidForeignMulti), so the value-position refusal above
+        // still guards them here.
         if (op.op() != null && PIXEL_REFUSED_FOREIGN.contains(op.op().name())) {
           return false;
         }
-        return isPixelConstOp(op) || isPixelPredOp(op, scope);
+        return isPixelConstOp(op)
+            || isPixelPredOp(op, scope)
+            || isAllocCallocOp(op, scope)
+            || isAllocReallocOp(op, scope)
+            || isFdLockOp(op, scope)
+            || isFdUnlockOp(op, scope);
       }
       if ("reallyUnsafePtrEquality#".equals(op.op().name())
           || "reallyUnsafePtrEqualityUpToTag#".equals(op.op().name())) {
@@ -3394,6 +3675,10 @@ final class PureWorkerLowering {
             laneRestore(scope, added, old);
           }
         }
+        // W259-02: a void foreign multi takes the alternative body lanes.
+        if (isVoidForeignMulti(c, scope)) {
+          return unboxedLanes(c.alts().get(0).rhs(), scope);
+        }
         if (c.scrut() instanceof App sapp && multiAppOk(sapp, scope)) {
           List<Rep> callee = multiAppLanes(sapp);
           if (callee == null || c.alts() == null || c.alts().size() != 1) {
@@ -3558,6 +3843,11 @@ final class PureWorkerLowering {
         if (multiAlt(c) != null && c.scrut() instanceof OpE op && multiScrut(op, c.alts().get(0),
             scope) != null) {
           return multiCaseUnboxedOk(c, scope, eval, allowRec);
+        }
+        // W259-02: a void foreign multi sequences its effect, then the
+        // alternative body carries the multi result.
+        if (isVoidForeignMulti(c, scope)) {
+          return unboxedPure(c.alts().get(0).rhs(), scope, eval, allowRec);
         }
         if (c.scrut() instanceof App sapp && multiAppOk(sapp, scope)) {
           return multiAppCaseOk(c, sapp, scope, eval, allowRec);
@@ -3756,7 +4046,9 @@ final class PureWorkerLowering {
      */
     boolean scrutPure(Expr e, Map<String, Rep> scope, Set<String> eval, boolean allowRec) {
       if (e instanceof LitE l) {
-        return litWord(l.lit()) != null;
+        // W259-02: the admitted &free function label scrutinizes as a
+        // pure ADDR value (every other label still refuses).
+        return isFinalizerFreeLabel(l.lit()) || litWord(l.lit()) != null;
       }
       if (e instanceof TickE t) {
         return scrutPure(t.body(), scope, eval, allowRec);
@@ -3836,6 +4128,11 @@ final class PureWorkerLowering {
       }
       if (multiAlt(c) != null) {
         return false;
+      }
+      // W259-02: a void foreign multi in scrutinee position sequences its
+      // effect, then the alternative body carries the scrutinee value.
+      if (isVoidForeignMulti(c, scope)) {
+        return scrutPure(c.alts().get(0).rhs(), scope, eval, allowRec);
       }
       if (!scrutPure(c.scrut(), scope, eval, allowRec)) {
         return false;
@@ -4055,6 +4352,15 @@ final class PureWorkerLowering {
       if (multiAlt(c) != null) {
         if (!multiCaseOk(c, scope, eval)) {
           return deny("CASE_MULTI");
+        }
+        return true;
+      }
+      // W259-02: a void multi case over an admitted void foreign leg
+      // (freeHaskellFunPtr, __hscore_set_errno) runs the effect once and
+      // checks only the alternative body (the arm binds nothing).
+      if (isVoidForeignMulti(c, scope)) {
+        if (!expr(c.alts().get(0).rhs(), scope, eval)) {
+          return deny("CASE_VOID_FOREIGN");
         }
         return true;
       }
@@ -5508,6 +5814,39 @@ final class PureWorkerLowering {
   private static final MethodTypeDesc MT_PTR_EQ_UPTOTAG =
       MethodTypeDesc.of(CD_int, CD_Object, CD_Object);
   /**
+   * W259-02: pinned alloc/FD/errno legs reachable from generated {@code
+   * $pure} bodies. All are synchronous, non-parking, fiber-free RTS
+   * legs over the exact eager method types (referenced {@code
+   * MethodTypeDesc}s mirror {@code Codegen}'s pinned emitters, so a
+   * signature drift fails the build instead of mislinking).
+   */
+  private static final ClassDesc CD_PURE_MALLOC = ClassDesc.of("ghcjvm.rts.MallocOps");
+  /** W259-02: {@code calloc(long, long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_CALLOC =
+      MethodTypeDesc.of(Codegen.CD_ADDR, CD_long, CD_long);
+  /** W259-02: {@code realloc(Addr, long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_REALLOC =
+      MethodTypeDesc.of(Codegen.CD_ADDR, Codegen.CD_ADDR, CD_long);
+  /** W259-02: {@code freeHaskellFunPtr(Addr)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_FREE_HASKELL_FUN_PTR =
+      MethodTypeDesc.of(CD_void, Codegen.CD_ADDR);
+  /** W259-02: {@code finalizerFreeAddress()} descriptor. */
+  private static final MethodTypeDesc MT_PURE_FINALIZER_FREE =
+      MethodTypeDesc.of(Codegen.CD_ADDR);
+  /** W259-02: {@code PosixFdTable} for the file-lock legs. */
+  private static final ClassDesc CD_PURE_FDTABLE = ClassDesc.of("ghcjvm.rts.PosixFdTable");
+  /** W259-02: {@code lockFile(int, long, long, int)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_FD_LOCK =
+      MethodTypeDesc.of(CD_int, CD_int, CD_long, CD_long, CD_int);
+  /** W259-02: {@code unlockFile(long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_FD_UNLOCK =
+      MethodTypeDesc.of(CD_int, CD_long);
+  /** W259-02: {@code RtsErrorAndMonadOps} for the errno setter leg. */
+  private static final ClassDesc CD_PURE_RTSERR = ClassDesc.of("ghcjvm.rts.RtsErrorAndMonadOps");
+  /** W259-02: {@code __hscore_set_errno(long)} descriptor. */
+  private static final MethodTypeDesc MT_PURE_SET_ERRNO =
+      MethodTypeDesc.of(CD_void, CD_long);
+  /**
    * W34I: {@code $pureRec} cold-step refill and elision gate. {@code
    * JvmDirectSupport} is on the {@code Loader} runtime allowlist, so
    * generated workers may call these static probes directly.
@@ -6012,7 +6351,11 @@ final class PureWorkerLowering {
         loadLocal(l);
       } else if (a instanceof LitArg la) {
         Lit lit = la.lit();
-        if ("double".equals(lit.kind())) {
+        // W259-02: the admitted &free function label loads the pinned
+        // finalizer address (every other label still refuses below).
+        if (isFinalizerFreeLabel(lit)) {
+          emitFinalizerFree();
+        } else if ("double".equals(lit.kind())) {
           EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
         } else if ("float".equals(lit.kind())) {
           EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
@@ -6022,6 +6365,17 @@ final class PureWorkerLowering {
       } else {
         throw new Codegen.Failure("pure worker: bad argument");
       }
+    }
+
+    /**
+     * W259-02: load the pinned {@code finalizerFreeAddress} (the libc
+     * {@code free} address for the {@code &free} literal). The existing
+     * C-finalizer leg routes it to {@code ghcjvm.rts.MallocOps#free},
+     * so {@code mallocForeignPtr} finalization frees host and libc
+     * owners alike.
+     */
+    void emitFinalizerFree() {
+      m.cb.invokestatic(CD_PURE_MALLOC, "finalizerFreeAddress", MT_PURE_FINALIZER_FREE);
     }
 
     static long litWord(Lit l) throws Codegen.Failure {
@@ -6072,6 +6426,12 @@ final class PureWorkerLowering {
     void value(Expr e) throws Codegen.Failure {
       if (e instanceof LitE l) {
         Lit lit = l.lit();
+        // W259-02: the admitted &free function label evaluates to the
+        // pinned finalizer address (Scan proved the ADDR lane).
+        if (isFinalizerFreeLabel(lit)) {
+          emitFinalizerFree();
+          return;
+        }
         if ("double".equals(lit.kind())) {
           EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
           return;
@@ -7198,7 +7558,21 @@ final class PureWorkerLowering {
       // W257-01: pure Pixel foreign legs evaluate through the dedicated
       // PosixOpenFlags emitter below (Scan admitted exactly these
       // shapes, re-validated fail-closed at the site).
+      // W259-02: the pinned alloc (calloc/realloc) and FD-lock
+      // (lockFile/unlockFile) value legs evaluate through their own
+      // dedicated emitters below (same Scan-then-backstop discipline).
       if (op.op() != null && "foreign".equals(op.op().k())) {
+        String foreignLabel = op.op().name();
+        if (Admission.CALLOC_LABEL.equals(foreignLabel)
+            || Admission.REALLOC_LABEL.equals(foreignLabel)) {
+          allocForeign(op);
+          return;
+        }
+        if (Admission.FD_LOCK_LABEL.equals(foreignLabel)
+            || Admission.FD_UNLOCK_LABEL.equals(foreignLabel)) {
+          fdForeign(op);
+          return;
+        }
         pixelForeign(op);
         return;
       }
@@ -7421,6 +7795,245 @@ final class PureWorkerLowering {
         return;
       }
       throw refuseDetail("bad pixel foreign", label);
+    }
+
+    /**
+     * W259-02: backstop for one {@code ccall unsafe static} function
+     * head: the pinned label, calling convention, and arity. Scan
+     * admitted the exact shape (lanes included); the guards below stay
+     * so a malformed site fails loudly instead of mislinking.
+     */
+    void checkPureForeignHead(OpE op, String wantLabel, int argc) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (!wantLabel.equals(label)
+          || op.op() == null
+          || !"ccall".equals(op.op().conv())
+          || !"unsafe".equals(op.op().safety())
+          || !"static".equals(op.op().target())
+          || !Boolean.TRUE.equals(op.op().isFunction())
+          || op.args() == null || op.args().size() != argc) {
+        throw refuseDetail("bad pure foreign", label);
+      }
+    }
+
+    /**
+     * W259-02: load one word-lane foreign argument: a scope-bound long
+     * local, or a numeric/char literal. Scan proved the exact lane
+     * (WORD64/INT64/INT32); the erased check here is ref-ness plus
+     * literal kind, so anything else fails loudly.
+     */
+    void loadPureWordArg(Arg a, String label) throws Codegen.Failure {
+      if (a instanceof VarArg va) {
+        Codegen.Local l = env.get(va.id().key());
+        if (l == null || l.ref()) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        loadLocal(l);
+        return;
+      }
+      if (a instanceof LitArg la
+          && la.lit() != null
+          && ("number".equals(la.lit().kind()) || "char".equals(la.lit().kind()))) {
+        EmitterSupport.pushLong(m.cb, litWord(la.lit()));
+        return;
+      }
+      throw new Codegen.Failure(label + " argument lanes");
+    }
+
+    /**
+     * W259-02: load one ADDR-lane foreign argument: a scope-bound
+     * reference local cast to {@code Addr}, or the {@code null-addr}
+     * literal (the realloc-NULL and free-NULL edges, which the RTS
+     * legs answer as fresh-alloc and silent no-op). Exotic ADDR
+     * literals (string/label carriers) stay refused at the site: Scan
+     * admitted the shape, but only the eager path owns exotic
+     * carriers, so the worker falls back instead of mislinking.
+     */
+    void loadPureAddrArg(Arg a, String label) throws Codegen.Failure {
+      if (a instanceof VarArg va) {
+        Codegen.Local l = env.get(va.id().key());
+        if (l == null || !l.ref()) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        loadLocal(l);
+        m.cb.checkcast(Codegen.CD_ADDR);
+        return;
+      }
+      if (a instanceof LitArg la && la.lit() != null && "null-addr".equals(la.lit().kind())) {
+        m.cb.aconst_null();
+        return;
+      }
+      throw new Codegen.Failure(label + " argument lanes");
+    }
+
+    /**
+     * W259-02: evaluate an admitted {@code calloc}/{@code realloc}
+     * value leg, leaving the {@code Addr} answer on the stack
+     * (reference lane). Routes to the synchronous {@code MallocOps}
+     * legs (host-managed owner-rooted segments, no park, no errno;
+     * negative/overflow sizes and interior realloc pointers refuse at
+     * runtime). Scan admitted the exact Admission shapes; every guard
+     * below stays as a backstop.
+     */
+    void allocForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null) {
+        throw refuseBadPrimop("<null>");
+      }
+      boolean isCalloc = Admission.CALLOC_LABEL.equals(label);
+      boolean isRealloc = Admission.REALLOC_LABEL.equals(label);
+      if (!isCalloc && !isRealloc) {
+        throw refuseDetail("bad pixel foreign", label);
+      }
+      checkPureForeignHead(op, label, 3);
+      if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+        throw refuseDetail("bad pixel foreign result", label);
+      }
+      if (isCalloc) {
+        loadPureWordArg(op.args().get(0), label);
+        loadPureWordArg(op.args().get(1), label);
+      } else {
+        loadPureAddrArg(op.args().get(0), label);
+        loadPureWordArg(op.args().get(1), label);
+      }
+      if (!isVoidActual(op.args().get(2))) {
+        throw new Codegen.Failure(label + " argument lanes");
+      }
+      if (isCalloc) {
+        m.cb.invokestatic(CD_PURE_MALLOC, "calloc", MT_PURE_CALLOC);
+      } else {
+        m.cb.invokestatic(CD_PURE_MALLOC, "realloc", MT_PURE_REALLOC);
+      }
+    }
+
+    /**
+     * W259-02: evaluate an admitted {@code lockFile}/{@code unlockFile}
+     * value leg, leaving the C int answer on the long lane ({@code i2l}
+     * convention, as in the families). The word64 lanes ride long
+     * lanes; the fd and forWriting lanes narrow with {@code l2i} (their
+     * C values are 32-bit, matching the eager wraparound). Routes to
+     * the synchronous {@code PosixFdTable} legs (in-process
+     * reader/writer tracking, errno untouched). Scan admitted the
+     * exact Admission shapes; every guard below stays as a backstop.
+     */
+    void fdForeign(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (Admission.FD_LOCK_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 5);
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+          throw refuseDetail("bad pixel foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        m.cb.l2i();
+        loadPureWordArg(op.args().get(1), label);
+        loadPureWordArg(op.args().get(2), label);
+        loadPureWordArg(op.args().get(3), label);
+        m.cb.l2i();
+        if (!isVoidActual(op.args().get(4))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_FDTABLE, "lockFile", MT_PURE_FD_LOCK);
+        m.cb.i2l();
+        return;
+      }
+      if (Admission.FD_UNLOCK_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT32))) {
+          throw refuseDetail("bad pixel foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_FDTABLE, "unlockFile", MT_PURE_FD_UNLOCK);
+        m.cb.i2l();
+        return;
+      }
+      throw refuseDetail("bad pixel foreign", label);
+    }
+
+    /**
+     * W259-02: run one admitted void foreign effect ({@code
+     * freeHaskellFunPtr} into {@code MallocOps}, {@code
+     * __hscore_set_errno} into {@code RtsErrorAndMonadOps}): both are
+     * synchronous, need no fiber, and fail closed at runtime (unknown
+     * FunPtr handles and out-of-lane errno values refuse loudly).
+     * Scan admitted the exact Admission shapes; every guard below
+     * stays as a backstop.
+     */
+    void emitVoidForeignEffect(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+          throw refuseDetail("bad pixel void foreign result", label);
+        }
+        loadPureAddrArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_MALLOC, "freeHaskellFunPtr", MT_PURE_FREE_HASKELL_FUN_PTR);
+        return;
+      }
+      if (Admission.FD_SET_ERRNO_LABEL.equals(label)) {
+        checkPureForeignHead(op, label, 2);
+        if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+          throw refuseDetail("bad pixel void foreign result", label);
+        }
+        loadPureWordArg(op.args().get(0), label);
+        if (!isVoidActual(op.args().get(1))) {
+          throw new Codegen.Failure(label + " argument lanes");
+        }
+        m.cb.invokestatic(CD_PURE_RTSERR, "__hscore_set_errno", MT_PURE_SET_ERRNO);
+        return;
+      }
+      throw refuseDetail("bad pixel void foreign", label);
+    }
+
+    /**
+     * W259-02: the validated {@code (##)} arm of a void foreign multi
+     * (backstop re-validates the arm shape Scan admitted).
+     */
+    Alt voidForeignArm(CaseE c) throws Codegen.Failure {
+      if (c.altType() == null || !"multi".equals(c.altType().t())
+          || c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("pure worker: bad void foreign case shape");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null || !"(##)".equals(a.con().name())) {
+        throw new Codegen.Failure("pure worker: bad void foreign alternative");
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        throw new Codegen.Failure("pure worker: bad void foreign binders");
+      }
+      return a;
+    }
+
+    /**
+     * W259-02: sequence an admitted void foreign leg through its {@code
+     * (##)} arm in value/tail position: run the effect once, then lower
+     * the arm body (which binds nothing).
+     */
+    void voidForeignMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      Alt a = voidForeignArm(c);
+      emitVoidForeignEffect(op);
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W259-02: sequence an admitted void foreign leg through its {@code
+     * (##)} arm in multi position (a void multi nested in a {@code
+     * $unboxed} body): run the effect once, then lower the arm body
+     * through {@code multiTail} with the carrier lanes.
+     */
+    void voidForeignMultiInMulti(CaseE c, OpE op, List<Rep> lanes) throws Codegen.Failure {
+      Alt a = voidForeignArm(c);
+      emitVoidForeignEffect(op);
+      multiTail(a.rhs(), lanes);
     }
 
     /**
@@ -8104,6 +8717,16 @@ final class PureWorkerLowering {
         multiCase(c, mop, tail);
         return;
       }
+      // W259-02: a void multi case over an admitted void foreign leg
+      // (freeHaskellFunPtr, __hscore_set_errno) runs the effect once,
+      // then lowers the (##) arm body.
+      if (c.scrut() instanceof OpE fop
+          && "foreign".equals(fop.op().k())
+          && (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(fop.op().name())
+              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name()))) {
+        voidForeignMulti(c, fop, tail);
+        return;
+      }
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
       if (scrutRep == null) {
         // W34AE (slot3 slice C): alg/poly cases carry no declared rep (see
@@ -8587,6 +9210,15 @@ final class PureWorkerLowering {
           && "primop".equals(mop.op().k())
           && MULTI_OPS.containsKey(mop.op().name())) {
         multiCaseMulti(c, mop, lanes);
+        return;
+      }
+      // W259-02: a void foreign multi nested in a $unboxed body runs the
+      // effect once, then the (##) arm body carries the multi result.
+      if (c.scrut() instanceof OpE fop
+          && "foreign".equals(fop.op().k())
+          && (Admission.FREE_HASKELL_FUN_PTR_LABEL.equals(fop.op().name())
+              || Admission.FD_SET_ERRNO_LABEL.equals(fop.op().name()))) {
+        voidForeignMultiInMulti(c, fop, lanes);
         return;
       }
       if (c.scrut() instanceof App sapp) {
