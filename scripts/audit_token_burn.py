@@ -68,44 +68,75 @@ def classify_muse_worker(line: str) -> str:
     return "ambiguous"
 
 
+def _parse_ts(value: object) -> float | None:
+    """Parse an ISO timestamp, or None for missing/malformed values.
+
+    Transcripts are append-only files a writer may truncate mid-line, and
+    fields may carry non-string JSON values; none of that may crash the
+    audit (See audit_transcript).
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(
+            value.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+_ABSENT_TRANSCRIPT = {"present": False, "turns_2h": 0, "turns_6h": 0,
+                      "rate_2h": 0.0, "rate_6h": 0.0,
+                      "invoke_subagent_6h": 0}
+
+
 def audit_transcript(path: Path, *, now: float | None = None) -> dict:
-    """Summarize 2h/6h planner turns and invoke_subagent count."""
+    """Summarize 2h/6h planner turns and invoke_subagent count.
+
+    Missing, unreadable, partially-written, or malformed transcripts are
+    reported as absent (or counted up to the first unreadable chunk)
+    instead of raising.
+    """
     now_ts = time.time() if now is None else float(now)
     c2 = now_ts - 7200.0
     c6 = now_ts - 21600.0
-    if not path.is_file():
-        return {"present": False, "turns_2h": 0, "turns_6h": 0,
-                "rate_2h": 0.0, "rate_6h": 0.0, "invoke_subagent_6h": 0}
+    try:
+        fh = open(path, "r", encoding="utf-8", errors="ignore")
+    except OSError:
+        return dict(_ABSENT_TRANSCRIPT)
     turns_2h = turns_6h = subagents_6h = 0
     # Single-pass streaming read (was read-all + splitlines holding two
     # full copies of the transcript in memory).
-    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
-        for line in fh:
-            # Cheap substring pre-filter: the JSON encoding of the
-            # PLANNER_RESPONSE type string always contains this literal
-            # (plain ASCII, never escaped), so non-matching lines skip
-            # the `json.loads` call with identical results.
-            if '"PLANNER_RESPONSE"' not in line:
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            if obj.get("type") != "PLANNER_RESPONSE":
-                continue
-            ts_s = obj.get("created_at") or ""
-            try:
-                ts = datetime.datetime.fromisoformat(
-                    ts_s.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-            if ts >= c6:
-                turns_6h += 1
-                for tc in obj.get("tool_calls") or []:
-                    if isinstance(tc, dict) and tc.get("name") == "invoke_subagent":
-                        subagents_6h += 1
-            if ts >= c2:
-                turns_2h += 1
+    with fh:
+        try:
+            for line in fh:
+                # Cheap substring pre-filter: the JSON encoding of the
+                # PLANNER_RESPONSE type string always contains this literal
+                # (plain ASCII, never escaped), so non-matching lines skip
+                # the `json.loads` call with identical results.
+                if '"PLANNER_RESPONSE"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict) \
+                        or obj.get("type") != "PLANNER_RESPONSE":
+                    continue
+                ts = _parse_ts(obj.get("created_at"))
+                if ts is None:
+                    continue
+                if ts >= c6:
+                    turns_6h += 1
+                    tool_calls = obj.get("tool_calls")
+                    if isinstance(tool_calls, list):
+                        for tc in tool_calls:
+                            if isinstance(tc, dict) \
+                                    and tc.get("name") == "invoke_subagent":
+                                subagents_6h += 1
+                if ts >= c2:
+                    turns_2h += 1
+        except OSError:
+            pass
     return {
         "present": True,
         "turns_2h": turns_2h,
@@ -172,19 +203,18 @@ def audit_perf_freshness(path: Path, *, now: float | None = None) -> dict:
         return {"present": False, "latest_id": None, "age_hours": None}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        snaps = data.get("snapshots") or []
+        snaps = data.get("snapshots") or [] if isinstance(data, dict) else []
     except Exception:
         return {"present": False, "latest_id": None, "age_hours": None}
+    if not isinstance(snaps, list):
+        snaps = []
     best_ts = None
     best_id = None
     for s in snaps:
         if not isinstance(s, dict):
             continue
-        ts_s = s.get("timestamp") or ""
-        try:
-            ts = datetime.datetime.fromisoformat(
-                ts_s.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        ts = _parse_ts(s.get("timestamp"))
+        if ts is None:
             continue
         if best_ts is None or ts > best_ts:
             best_ts = ts
@@ -203,7 +233,12 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
                       max_perf_age_hours: float = 24.0) -> list[str]:
     """Return list of human-readable warnings/drift items (empty == clean)."""
     warns: list[str] = []
-    for name, stats in report.get("coordinators", {}).items():
+    coordinators = report.get("coordinators", {})
+    if not isinstance(coordinators, dict):
+        coordinators = {}
+    for name, stats in coordinators.items():
+        if not isinstance(stats, dict):
+            continue
         if stats.get("invoke_subagent_6h", 0) > 0:
             warns.append(
                 f"DRIFT {name}: {stats['invoke_subagent_6h']} invoke_subagent calls in 6h"
@@ -213,6 +248,8 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
                 f"BURN {name}: {stats['rate_2h']}/hr turns in 2h (> {tier2_warn_rate}/hr budget; batch harvest/refill)"
             )
     muse = report.get("muse", {})
+    if not isinstance(muse, dict):
+        muse = {}
     if muse.get("wrong_model"):
         warns.append(f"DRIFT muse: {len(muse['wrong_model'])} non-muse-spark-1.3 worker(s)")
     if muse.get("no_session_log"):
@@ -224,11 +261,15 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
             f" foreign={muse.get('foreign_muse_count', 0)})"
         )
     tmux = report.get("tier2_tmux", {})
+    if not isinstance(tmux, dict):
+        tmux = {}
     if tmux.get("task_count", 0) > 2 or tmux.get("per_slot_scripts", 0) > 0:
         warns.append(
             f"THRASH tier2_tmux: task_count={tmux.get('task_count')} per_slot_scripts={tmux.get('per_slot_scripts')}"
         )
     perf = report.get("perf_freshness", {})
+    if not isinstance(perf, dict):
+        perf = {}
     age_h = perf.get("age_hours")
     if isinstance(age_h, (int, float)) and age_h > max_perf_age_hours:
         warns.append(

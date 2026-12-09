@@ -54,6 +54,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -84,12 +85,13 @@ except ImportError:
         VARIANT_ORDER = ()
 
 try:
-    from scripts.check_dashboard_js import lint_html_js
+    from scripts.check_dashboard_js import lint_html_js, lint_many_html
 except ImportError:
     try:
-        from check_dashboard_js import lint_html_js
+        from check_dashboard_js import lint_html_js, lint_many_html
     except ImportError:
         lint_html_js = None  # type: ignore[assignment]
+        lint_many_html = None  # type: ignore[assignment]
 
 # Note [Gate import discipline]: the renderers offer the same importable
 # ground-truth helpers (``track_todo_contradictions``); the gate re-implements
@@ -197,26 +199,61 @@ def check_js_syntax(repo: Path,
     from memory instead of re-reading them from disk; missing entries
     fall back to a disk read with identical diagnostics.
     """
-    if lint_html_js is None:
+    if lint_html_js is None and lint_many_html is None:
         return ["js: check_dashboard_js linter unavailable, "
                 "refusing to pass JS gate blind"]
-    problems: list[str] = []
+    # Note [Single node invocation for the whole gate]: linting per page
+    # spawned one batched `node` process per dashboard (7 spawns, each
+    # with its own 90s timeout), so a loaded fleet could stretch the gate
+    # past any caller timeout. `lint_many_html` parses every page's
+    # blocks in ONE node invocation with identical diagnostics; the
+    # per-page path remains only for linters without the batch API.
+    texts: dict[str, str] = {}
+    problems_by_page: dict[str, list[str]] = {}
     for page in HTML_PAGES:
         if html_cache is not None and page in html_cache:
-            html_text = html_cache[page]
+            texts[page] = html_cache[page]
         else:
             path = repo / REPORTS / page
             try:
-                html_text = path.read_text(encoding="utf-8")
+                texts[page] = path.read_text(encoding="utf-8")
             except OSError as exc:
-                problems.append(f"js: {page}: unreadable: {exc}")
+                problems_by_page[page] = [f"js: {page}: unreadable: {exc}"]
+    problems: list[str] = []
+    if lint_many_html is not None:
+        pairs = [(page, texts[page]) for page in HTML_PAGES if page in texts]
+        if pairs and shutil.which("node") is None:
+            # Fail closed exactly as the per-page linter did, including
+            # pages whose inline blocks happen to be empty.
+            for page, _text in pairs:
+                problems_by_page[page] = [
+                    f"js: {page}: 'node' binary not found for JS syntax "
+                    "check"]
+        elif pairs:
+            try:
+                grouped = lint_many_html(pairs)
+            except Exception as exc:  # fail closed: crashing lint
+                for page, _text in pairs:
+                    problems_by_page[page] = [
+                        f"js: {page}: lint crashed: {exc}"]
+            else:
+                for page, _text in pairs:
+                    errs = grouped.get(page, [])
+                    if errs:
+                        problems_by_page[page] = [
+                            f"js: {page}: {err}" for err in errs]
+    else:
+        for page, html_text in texts.items():
+            try:
+                errors = lint_html_js(html_text, label=page)  # type: ignore[misc]
+            except Exception as exc:  # fail closed: a crashing lint
+                problems_by_page[page] = [f"js: {page}: lint crashed: {exc}"]
                 continue
-        try:
-            errors = lint_html_js(html_text, label=page)
-        except Exception as exc:  # fail closed: a crashing lint is a problem
-            problems.append(f"js: {page}: lint crashed: {exc}")
-            continue
-        problems.extend(f"js: {page}: {err}" for err in errors)
+            if errors:
+                problems_by_page[page] = [
+                    f"js: {page}: {err}" for err in errors]
+    for page in HTML_PAGES:
+        problems.extend(problems_by_page.get(page, []))
     return problems
 
 
@@ -337,7 +374,8 @@ def _load_snapshot_json(repo: Path, name: str,
         return None
 
 
-def check_pixel_matrix(repo: Path) -> list[str]:
+def check_pixel_matrix(repo: Path,
+                       html_cache: dict[str, str] | None = None) -> list[str]:
     """Conformance Matrix: one catalog denominator, pct in [0, 100]."""
     problems: list[str] = []
     try:
@@ -360,12 +398,15 @@ def check_pixel_matrix(repo: Path) -> list[str]:
         problems.append(
             "pixel: catalog_sha256 does not match "
             f"{CATALOG_REL} (stale catalog pin)")
-    try:
-        html_text = (repo / REPORTS /
-                     "testsuite-pixel-normal.html").read_text(
-                         encoding="utf-8")
-    except OSError as exc:
-        return problems + [f"pixel: HTML unreadable: {exc}"]
+    pixel_page = "testsuite-pixel-normal.html"
+    if html_cache is not None and pixel_page in html_cache:
+        html_text = html_cache[pixel_page]
+    else:
+        try:
+            html_text = (repo / REPORTS / pixel_page).read_text(
+                             encoding="utf-8")
+        except OSError as exc:
+            return problems + [f"pixel: HTML unreadable: {exc}"]
     vis = visible_text(html_text)
     denoms = {_strip_int(d) for _, d in _CATALOG_CELL_RE.findall(vis)}
     if denoms and denoms != {catalog_len}:
@@ -475,7 +516,7 @@ def audit_repo(repo: Path,
     snapshot = _load_snapshot_json(repo, "project-dashboard.json", errors)
     if snapshot is not None:
         errors.extend(check_project_math(snapshot))
-    errors.extend(check_pixel_matrix(repo))
+    errors.extend(check_pixel_matrix(repo, html_cache))
     errors.extend(check_variant_dashboards(repo))
     freshness = check_freshness(repo)
     if strict_freshness:
