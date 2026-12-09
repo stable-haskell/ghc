@@ -171,11 +171,39 @@ def _tool_version(argv: list[str], timeout: int) -> str:
     return line[0].strip() if proc.returncode == 0 and line else "unavailable"
 
 
+def _llvm_assembler_override(variant: str, ghc: str,
+                             libdir: str | None) -> list[str]:
+    """Return ``-pgmlas <cc>`` when GHC settings still pin ``llvm-as``.
+
+    job-1714 on x86_64-linux-9 showed GHC 9.14 -fllvm passing clang/gcc
+    flags (-fPIC -x assembler -c) to settings['LLVM llvm-as command'];
+    when settings records bare 'llvm-as' (no clang), gcc assembles it.
+    """
+    if variant != "ghc-ng-llvm":
+        return []
+    effective = _ghc_libdir(ghc, libdir)
+    if effective is None:
+        return []
+    settings_path = Path(effective) / "settings"
+    try:
+        text = settings_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if '("LLVM llvm-as command","llvm-as")' not in text and \
+       '("LLVM llvm-as command", "llvm-as")' not in text:
+        return []
+    for cc in ("clang", "gcc"):
+        if shutil.which(cc) is not None:
+            return ["-pgmlas", cc]
+    return []
+
+
 def resolve_ghc_native_cmd(variant: str, ghc: str, src: Path,
                            out: Path, *,
                            harness_dir: Path | None = None,
                            companions: list[Path] | None = None,
-                           objdir: Path | None = None) -> list[str]:
+                           objdir: Path | None = None,
+                           libdir: str | None = None) -> list[str]:
     """Compile argv for a GHC-native variant (baseline or backend).
 
     Canonical ``benchmarks/suite/**`` programs import
@@ -185,7 +213,8 @@ def resolve_ghc_native_cmd(variant: str, ghc: str, src: Path,
     failure fired before the target leg). Mirrors
     ``run_canonical_multibackend``'s native leg exactly.
     """
-    argv = [ghc, "-O2", *_VARIANT_BACKEND_FLAGS[variant], str(src)]
+    argv = [ghc, "-O2", *_VARIANT_BACKEND_FLAGS[variant],
+            *_llvm_assembler_override(variant, ghc, libdir), str(src)]
     argv += [str(p) for p in (companions or [])]
     if harness_dir is not None:
         argv.append("-i" + str(harness_dir))
@@ -534,7 +563,8 @@ def run_cell(cell: dict, variant: str, args: argparse.Namespace,
         target_cmd: list[str] | None = resolve_ghc_native_cmd(
             variant, args.ghc, source, target_out,
             harness_dir=harness_dir, companions=companions,
-            objdir=work / f"{stem}-target-obj")
+            objdir=work / f"{stem}-target-obj",
+            libdir=getattr(args, "libdir", None))
     else:
         target_cmd = resolve_jar_cmd(
             variant, source, target_out, libdir=args.libdir,

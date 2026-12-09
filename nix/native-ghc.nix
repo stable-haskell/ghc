@@ -232,6 +232,12 @@ stdenv.mkDerivation {
         fi
       fi
     done
+    # job-1714: GHC -fllvm drives its LLVM assembler step with C-driver flags
+    # (-fPIC -x assembler -c); configure's fallback "llvm-as" fails on them,
+    # so rewrite it to "gcc" when settings still records "llvm-as".
+    if [ -e "$out/lib/settings" ]; then
+      sed -i 's/("LLVM llvm-as command","llvm-as")/("LLVM llvm-as command","gcc")/g; s/("LLVM llvm-as command", "llvm-as")/("LLVM llvm-as command", "gcc")/g' "$out/lib/settings"
+    fi
     cp ${cabalInstall317}/share/cabal-install-317/source.json $out/share/native-ghc/cabal-input.json
     cat > $out/share/native-ghc/source.json <<EOF
     {

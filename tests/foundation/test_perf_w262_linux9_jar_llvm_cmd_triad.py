@@ -438,6 +438,18 @@ class NegativeTests(unittest.TestCase):
             if "target_cmd" in cell:
                 self.assertNotIn("--target", cell["target_cmd"])
 
+    def test_llvm_assembler_override_rewrites_llvm_as(self) -> None:
+        """Regression (job-1714): rewrite LLVM llvm-as command to -pgmlas cc."""
+        with tempfile.TemporaryDirectory(prefix="w263-llvmas-") as tmp:
+            lib = Path(tmp)
+            (lib / "settings").write_text('("LLVM llvm-as command","llvm-as")\n', encoding="utf-8")
+            cmd = runner.resolve_ghc_native_cmd(
+                "ghc-ng-llvm", "ghc", Path("Main.hs"), Path("out"), libdir=str(lib))
+            self.assertIn("-pgmlas", cmd)
+            stock_cmd = runner.resolve_ghc_native_cmd(
+                "stock", "ghc", Path("Main.hs"), Path("out"), libdir=str(lib))
+            self.assertNotIn("-pgmlas", stock_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
