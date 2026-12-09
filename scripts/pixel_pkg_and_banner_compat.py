@@ -51,6 +51,8 @@ bytes alongside the unchanged ``UNSUPPORTED`` marker.
 
 from __future__ import annotations
 
+import re
+
 # Note [W254 pinned boot packages]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The three pinned boot packages this slice stages. Exact,
@@ -279,3 +281,143 @@ def wrapper_refusal_suffix(message: str) -> str | None:
     if message.startswith("usage:"):
         return GHC_USAGE_TRAILER
     return None
+
+
+# Note [W255 stderr/diagnostic passthrough]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Top Pixel ``should_fail`` stderr mismatches cluster on three real-GHC
+# diagnostic shapes whose bytes must reach the golden compare
+# byte-identical on GHC 9.14:
+#
+# * ``-Wmissing-home-modules`` warnings (``File.hs:L:C: warning:
+#   ... [-Wmissing-home-modules]``, optionally with a ``[GHC-NNNNN]``
+#   code): the warning control rides the adapter's pinned warning lane
+#   (this module never forwards flags); the stderr shape here is only
+#   *classified*, never rewritten;
+# * module-resolution errors (``Could not find module`` /
+#   ``Could not load module`` / ``Failed to load interface for``):
+#   the pinned ``stm``/``containers``/``text`` units above resolve the
+#   blessed imports; any other name still fails with GHC's own text;
+# * GHC CLI banners (``ghc: unrecognised flag:`` /
+#   ``ghc: on the commandline: missing argument for flag:`` plus the
+#   ``Usage:`` trailer from :data:`GHC_USAGE_TRAILER`).
+#
+# The helpers below are pure classifiers plus one identity
+# (:func:`passthrough_stderr`): they never strip, rewrite, or weaken
+# any normalizer (INV-TEST-001/003). Seam chrome (frontend-failure
+# envelope headers, ``supervisor: tool-terminal`` markers,
+# ``--- stdout ---`` sections, ``[N of M] Compiling/Linking``
+# progress, ``UNSUPPORTED``/``unsupported`` refusal lines) is *not* a
+# real diagnostic and classifies ``False`` so it keeps flowing to the
+# owning seam's stripper instead of being mistaken for GHC output.
+
+#: Pinned warning tag evidencing a ``-Wmissing-home-modules`` diagnostic.
+MISSING_HOME_MODULES_TAG = "[-Wmissing-home-modules]"
+
+#: Exact GHC 9.14 module-resolution sentences (case-sensitive, GHC's
+#: own wording; prefixes/suffixes such as ``Can't`` or ``unknown
+#: symbol`` are different diagnostics and never match here).
+MODULE_RESOLUTION_SENTENCES: tuple[str, ...] = (
+    "Could not find module",
+    "Could not load module",
+    "Failed to load interface for",
+)
+
+#: Location-diagnostic shape: ``Path/File.hs:LINE:COL:`` followed by a
+#: severity (``error``/``warning``/``info``) or a ``[GHC-NNNNN]`` code
+#: (``.lhs`` included; live ``ado002`` rows carry the code with no
+#: severity word: ``ado002.hs:8:8: [GHC-83865]``). ``Main.hs: parse
+#: error`` without ``:COL`` is a fragment, never a location
+#: diagnostic, and stays ``False``.
+_GHC_LOCATION_RE = re.compile(
+    r"^[^:\r\n]*\.(?:hs|lhs):\d+:\d+: (?:(?:error|warning|info)\b|\[GHC-\d+\])",
+    re.MULTILINE,
+)
+
+#: GHC CLI banner shape (British spelling only; the American
+#: ``unrecognized`` spelling never matches, and the wrapper's
+#: lowercase ``usage: ...`` seam refusal never matches).
+_GHC_CLI_BANNER_RE = re.compile(
+    r"(?:^ghc: (?:unrecognised flag:|on the commandline: "
+    r"missing argument for flag:)|^Usage: For basic information)",
+    re.MULTILINE,
+)
+
+
+def _as_bytes(data: bytes | str | object) -> bytes | None:
+    """Raw stderr bytes for classification, or ``None`` when not classifiable."""
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, str):
+        try:
+            return data.encode("utf-8", errors="strict")
+        except UnicodeError:
+            return None
+    return None
+
+
+def is_missing_home_modules_warning(data: bytes | str) -> bool:
+    """True exactly for stderr carrying GHC's ``[-Wmissing-home-modules]`` tag."""
+    raw = _as_bytes(data)
+    if not raw:
+        return False
+    return MISSING_HOME_MODULES_TAG.encode("utf-8") in raw
+
+
+def is_module_resolution_error(data: bytes | str) -> bool:
+    """True exactly for stderr carrying a GHC module-resolution sentence."""
+    raw = _as_bytes(data)
+    if not raw:
+        return False
+    return any(
+        sentence.encode("utf-8") in raw
+        for sentence in MODULE_RESOLUTION_SENTENCES
+    )
+
+
+def is_ghc_cli_banner_text(data: bytes | str) -> bool:
+    """True exactly for stderr carrying GHC's own CLI banner wording."""
+    raw = _as_bytes(data)
+    if not raw:
+        return False
+    return _GHC_CLI_BANNER_RE.search(raw.decode("utf-8", errors="replace")) is not None
+
+
+def is_ghc_location_diagnostic(data: bytes | str) -> bool:
+    """True exactly for stderr carrying a ``File.hs:L:C:`` diagnostic line."""
+    raw = _as_bytes(data)
+    if not raw:
+        return False
+    return _GHC_LOCATION_RE.search(raw.decode("utf-8", errors="replace")) is not None
+
+
+def is_real_ghc_diagnostic(data: bytes | str) -> bool:
+    """True when stderr carries a real GHC diagnostic that must pass through.
+
+    Any one of: a ``File.hs:L:C:`` location diagnostic, a
+    module-resolution sentence, the ``[-Wmissing-home-modules]`` tag,
+    or a GHC CLI banner. Seam chrome (envelope headers, supervisor
+    markers, stdout sections, make-progress lines, ``UNSUPPORTED`` /
+    ``unsupported`` refusals, empty output) is ``False``.
+    """
+    raw = _as_bytes(data)
+    if not raw:
+        return False
+    return (
+        is_ghc_location_diagnostic(raw)
+        or is_module_resolution_error(raw)
+        or is_missing_home_modules_warning(raw)
+        or is_ghc_cli_banner_text(raw)
+    )
+
+
+def passthrough_stderr(data: bytes) -> bytes:
+    """Return compiler stderr byte-identical: real diagnostics are never stripped.
+
+    Identity by contract (INV-TEST-001/003): the owning seams decide
+    what to strip; this helper documents that genuine GHC bytes flow
+    through untouched. Non-``bytes`` input refuses fail-closed.
+    """
+    if not isinstance(data, bytes):
+        raise TypeError(f"stderr must be bytes, got {type(data).__name__}")
+    return data
